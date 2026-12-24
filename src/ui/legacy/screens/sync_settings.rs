@@ -20,7 +20,7 @@ use gpui_component::{Sizable as _, h_flex, v_flex};
 
 use crate::app::actions::{OpenConnect, OpenReconnect};
 use crate::app::time::relative_time_label;
-use crate::app::{SyncBinding, SyncChangeKind, SyncHistoryEntry, SyncStatus};
+use crate::app::{SyncBinding, SyncChangeKind, SyncHistoryEntry, SyncQuestion, SyncStatus};
 use crate::keepass::limits::KdfCost;
 use crate::tr;
 use crate::ui::app_shell::AppShell;
@@ -92,7 +92,7 @@ impl SyncStatusView {
             SyncStatus::Idle => SyncStatusKind::Idle,
             SyncStatus::Synced { .. } => SyncStatusKind::Synced,
             SyncStatus::Syncing => SyncStatusKind::Syncing,
-            SyncStatus::Failed(_) => SyncStatusKind::Failed,
+            SyncStatus::Failed(_) | SyncStatus::Question { .. } => SyncStatusKind::Failed,
             SyncStatus::Waiting => SyncStatusKind::Waiting,
             SyncStatus::Conflict(_) => SyncStatusKind::Conflict,
             SyncStatus::Connecting => SyncStatusKind::Connecting,
@@ -120,6 +120,7 @@ impl SyncStatusView {
             // does not have to guess from the text.
             SyncStatus::Failed(message) => message.clone(),
             SyncStatus::Waiting => tr!("save.sync_waits").to_string(),
+            SyncStatus::Question { about, .. } => question(about).into(),
             SyncStatus::Syncing => "Syncing now…".into(),
             SyncStatus::Connecting => "Connecting…".into(),
             SyncStatus::Conflict(_) => "Awaiting conflict resolution".into(),
@@ -127,6 +128,7 @@ impl SyncStatusView {
         };
         let detail = match status {
             SyncStatus::Failed(message) => Some(message.clone()),
+            SyncStatus::Question { about, .. } => Some(question(about).into()),
             SyncStatus::Reconnect { detail } => detail.clone(),
             _ => None,
         };
@@ -151,6 +153,18 @@ impl SyncStatusView {
             SyncStatusKind::Disconnected | SyncStatusKind::Reconnect => ("Off", ChipTone::Gray),
         };
         (word.into(), tone)
+    }
+}
+
+/// A question in the words of a failed sync.
+pub(super) fn question(about: &SyncQuestion) -> &'static str {
+    match about {
+        SyncQuestion::Cost { .. } => {
+            "The synced vault now takes longer to unlock. Review it in Settings → Sync."
+        }
+        SyncQuestion::OtherPassword => {
+            "Remote file uses a different master password - cannot merge automatically."
+        }
     }
 }
 

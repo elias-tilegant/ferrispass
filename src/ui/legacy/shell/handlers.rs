@@ -459,7 +459,7 @@ impl AppShell {
             }
             // Already in flight or awaiting user input - do nothing.
             SyncActivity::Busy => {}
-            SyncActivity::Resting | SyncActivity::Failed => {
+            SyncActivity::Resting | SyncActivity::Failed | SyncActivity::Waiting => {
                 self.state.update(cx, |state, cx| state.sync_now(cx));
             }
         }

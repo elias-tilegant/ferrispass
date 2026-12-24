@@ -44,6 +44,23 @@ pub enum FaviconError {
     Unusable,
 }
 
+impl FaviconError {
+    /// Whether this says something about the website, or only that nobody
+    /// answered this time.
+    pub fn is_an_answer(&self) -> bool {
+        match self {
+            Self::Network(_) => false,
+            Self::Status(status) => *status < 500 && *status != 429,
+            Self::NoHost | Self::Empty(_) | Self::Oversized(_) | Self::Unusable => true,
+        }
+    }
+}
+
+/// Whether there is a website to ask for in the address of an entry.
+pub fn has_website(entry_url: &str) -> bool {
+    host_from_url(entry_url).is_some()
+}
+
 /// Fetch a favicon for the given entry URL via DuckDuckGo's icon service.
 /// Returns the image bytes only when `crate::custom_icon` takes them, the
 /// same check an icon passes every time the vault is read: a PNG or an ICO,
@@ -118,6 +135,26 @@ mod tests {
         let broken = [&[0, 0, 1, 0, 1, 0][..], &[0; 200]].concat();
         assert!(matches!(usable(broken), Err(FaviconError::Unusable)));
         assert!(matches!(usable(png(600, 600)), Err(FaviconError::Unusable)));
+    }
+
+    /// Only then it is said that there is none.
+    #[test]
+    fn no_answer_is_not_the_answer_that_there_is_none() {
+        for none in [
+            FaviconError::Status(404),
+            FaviconError::Empty(43),
+            FaviconError::Unusable,
+        ] {
+            assert!(none.is_an_answer(), "{none}");
+        }
+        for silence in [
+            FaviconError::Network("offline".into()),
+            FaviconError::Status(503),
+            FaviconError::Status(429),
+        ] {
+            assert!(!silence.is_an_answer(), "{silence}");
+        }
+        assert!(has_website("example.org/login") && !has_website("in the drawer"));
     }
 
     #[test]

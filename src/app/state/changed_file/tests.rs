@@ -25,6 +25,7 @@ use crate::ui::windows::panel::tests::run_in_own_home;
 
 mod answer;
 mod icons;
+mod new_password;
 
 const PASSWORD: &str = "pw";
 

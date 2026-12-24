@@ -2,6 +2,7 @@ use std::fmt;
 use std::io::{self, ErrorKind};
 use std::sync::{PoisonError, RwLock};
 
+use keepass::config::KdfConfig;
 use keepass::db::DatabaseOpenError;
 use serde::{Deserialize, Serialize};
 
@@ -75,6 +76,47 @@ pub enum Argon2Variant {
 }
 
 impl KdfCost {
+    /// What a vault with these key settings takes. `None` for the older AES
+    /// settings.
+    pub fn of(settings: &KdfConfig) -> Option<Self> {
+        let (variant, iterations, memory, parallelism) = match *settings {
+            KdfConfig::Aes { .. } => return None,
+            KdfConfig::Argon2 {
+                iterations,
+                memory,
+                parallelism,
+                ..
+            } => (Argon2Variant::Argon2d, iterations, memory, parallelism),
+            KdfConfig::Argon2id {
+                iterations,
+                memory,
+                parallelism,
+                ..
+            } => (Argon2Variant::Argon2id, iterations, memory, parallelism),
+        };
+        Some(Self {
+            variant,
+            memory,
+            iterations,
+            parallelism,
+        })
+    }
+
+    fn work(&self) -> u64 {
+        argon2_work(self.memory, self.iterations, Some(self.parallelism))
+    }
+
+    /// Whether a vault with this cost opens only after somebody allowed it.
+    pub(crate) fn has_to_be_allowed(&self) -> bool {
+        self.work() > MAX_ARGON2_WORK
+    }
+
+    /// Whether it takes longer than `other`, which may be the older AES
+    /// settings.
+    pub(crate) fn is_above(&self, other: Option<&Self>) -> bool {
+        other.is_none_or(|other| self.work() > other.work())
+    }
+
     pub fn memory_mib(&self) -> u64 {
         self.memory / (1024 * 1024)
     }
@@ -86,9 +128,7 @@ impl KdfCost {
     /// this as "about", never as a promise.
     pub fn estimated_seconds(&self) -> u64 {
         const WORK_PER_SECOND: u64 = 6 * 1024 * 1024 * 1024;
-        argon2_work(self.memory, self.iterations, Some(self.parallelism))
-            .div_ceil(WORK_PER_SECOND)
-            .max(1)
+        self.work().div_ceil(WORK_PER_SECOND).max(1)
     }
 }
 

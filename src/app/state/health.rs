@@ -35,7 +35,7 @@ const AT_A_TIME: usize = 16;
 /// One vault for as long as it is unlocked. The same file after a lock is
 /// another one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct OpenVaultId(VaultSessionId);
+pub struct OpenVaultId(pub(super) VaultSessionId);
 
 /// An entry in one of the open vaults. Two files can hold the same entry under
 /// the same id, a copy above all, so the id alone does not say which is meant.
@@ -386,6 +386,11 @@ impl AppState {
         let mut read = self.health.read.borrow_mut();
         read.notes.insert(path.to_path_buf(), kept);
         Ok(())
+    }
+
+    /// For a vault that is taken off the list.
+    pub(super) fn forget_notes_about(&self, path: &Path) -> Result<(), NotesError> {
+        self.keep_notes_about(path, VaultNotes::default())
     }
 
     /// The vaults FerrisPass knows and that are not open.

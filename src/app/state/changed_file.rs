@@ -23,6 +23,10 @@
 //! 6. A file that doesn't open with this key, is damaged, is beyond the limits
 //!    or has a format FerrisPass can't write is neither merged with nor
 //!    replaced.
+//! 7. A new master password on its way into the file goes along with the merge,
+//!    or with the save of the answer. The file must not have one side of the
+//!    content and another key than the vault. If neither comes about, the change
+//!    has failed, like after any other save.
 //!
 //! What was read from the file goes away with the round, unless its question
 //! is on the screen. A vault behind the lock keeps nothing of it.
@@ -181,21 +185,23 @@ impl AppState {
             }
             return;
         }
+        let message = "The file and this vault both changed the same thing.";
+        if plan != RemoteMergePlan::Ask {
+            return self.leave_the_file(merge, SaveTrouble::BothChanged, message.into(), cx);
+        }
         let target = merge.target.clone();
         let vault = merge.vault;
-        let message = "The file and this vault both changed the same thing.";
-        self.leave_the_file(merge, SaveTrouble::BothChanged, message.into(), cx);
-        if plan == RemoteMergePlan::Ask {
-            self.file_conflict = Some(Box::new(FileConflict {
-                target,
-                vault,
-                file,
-                picks: all_picks(&report, Side::Local),
-                report,
-                base_generation,
-            }));
-            self.overlay = Overlay::FileConflict;
-        }
+        // A new master password waits for the answer.
+        self.count_as_failed(merge, SaveTrouble::BothChanged, message.into(), cx);
+        self.file_conflict = Some(Box::new(FileConflict {
+            target,
+            vault,
+            file,
+            picks: all_picks(&report, Side::Local),
+            report,
+            base_generation,
+        }));
+        self.overlay = Overlay::FileConflict;
     }
 
     fn merge_is_blocked(
@@ -208,8 +214,23 @@ impl AppState {
         self.leave_the_file(merge, SaveTrouble::ChangedElsewhere, message, cx);
     }
 
-    /// The file stays as it is, and the changes stay in the vault.
+    /// The file stays as it is, and the changes stay in the vault. A new
+    /// master password doesn't get into it.
     fn leave_the_file(
+        &mut self,
+        merge: FileMerge,
+        trouble: SaveTrouble,
+        message: String,
+        cx: &mut Context<Self>,
+    ) {
+        if self.the_new_key_was_not_saved(merge.vault, trouble) {
+            let queued = self.saves_in_flight.remove(&merge.target);
+            return self.go_on_without_the_key(&merge, queued, cx);
+        }
+        self.count_as_failed(merge, trouble, message, cx);
+    }
+
+    fn count_as_failed(
         &mut self,
         merge: FileMerge,
         trouble: SaveTrouble,
@@ -226,6 +247,50 @@ impl AppState {
     fn the_vault_is_gone(&mut self, merge: &FileMerge, cx: &mut Context<Self>) {
         let queued = self.saves_in_flight.remove(&merge.target);
         self.go_on_after(merge, queued, cx);
+    }
+
+    /// All that did not get into the file is a new master password.
+    fn go_on_without_the_key(
+        &mut self,
+        merge: &FileMerge,
+        queued: Option<QueuedSave>,
+        cx: &mut Context<Self>,
+    ) {
+        self.nothing_else_is_unsaved(&merge.target, merge.vault);
+        cx.notify();
+        if !self.go_on_after(merge, queued, cx) && !self.finish_deferred_lock_if_ready() {
+            // The save before it left its push to this one.
+            self.push_what_the_cloud_lacks(&merge.target, cx);
+        }
+    }
+
+    /// The vault keeps its old master password, as its file does, and lacks
+    /// nothing else there.
+    fn nothing_else_is_unsaved(&mut self, target: &Path, vault: VaultSessionId) {
+        self.save_worked(vault);
+        self.mark_vault_session_persisted(vault);
+        self.set_save_status_for_session(target, vault, SaveStatus::Idle);
+        self.publish_stalled_save();
+    }
+
+    /// The question about a changed file goes, and nobody has answered it. A
+    /// new master password that waited for the answer has failed with that.
+    /// Returns the vault if that was all it had not saved.
+    pub(super) fn drop_file_conflict(&mut self) -> Option<PathBuf> {
+        let conflict = self.file_conflict.take()?;
+        if !self.the_new_key_was_not_saved(conflict.vault, SaveTrouble::BothChanged) {
+            return None;
+        }
+        self.nothing_else_is_unsaved(&conflict.target, conflict.vault);
+        Some(conflict.target)
+    }
+
+    /// The same while the vault stays open: what a save before the new
+    /// password had left to it goes to the cloud now.
+    pub(super) fn close_file_conflict(&mut self, cx: &mut Context<Self>) {
+        if let Some(target) = self.drop_file_conflict() {
+            self.push_what_the_cloud_lacks(&target, cx);
+        }
     }
 
     /// Another session of the same file had asked for a save meanwhile. What
@@ -266,7 +331,13 @@ impl AppState {
         // FerrisPass never changes the cipher or the cost of a vault, so if
         // they differ, somebody has set them in the other program.
         merged.config = file.database().config.clone();
-        let payload = document.save_payload_over(merged.clone(), file);
+        let mut payload = document.save_payload_over(merged.clone(), file);
+        let new_key = self.new_key_for(merge.vault);
+        if let Some(new) = new_key {
+            payload = payload.with_key(new);
+            new.is_noted_in(&mut merged);
+        }
+        let has_new_key = new_key.is_some();
         let known_icons = document.known_icons_with(file);
         let save = MergeSave {
             target: merge.target.clone(),
@@ -284,7 +355,8 @@ impl AppState {
         cx.spawn(async move |this, cx| {
             let (result, merged) = task.await;
             let _ = this.update(cx, |state, cx| {
-                state.merge_was_written(merge, save, merged, brings_something, result, cx);
+                let written = (result, merged);
+                state.merge_was_written(merge, save, brings_something, has_new_key, written, cx);
             });
         })
         .detach();
@@ -294,9 +366,9 @@ impl AppState {
         &mut self,
         mut merge: FileMerge,
         mut save: MergeSave,
-        merged: Option<DecodedDatabase>,
         brings_something: bool,
-        result: Result<SaveReceipt, SaveError>,
+        has_new_key: bool,
+        (result, merged): (Result<SaveReceipt, SaveError>, Option<DecodedDatabase>),
         cx: &mut Context<Self>,
     ) {
         if !self.is_the_writer(&merge) {
@@ -307,6 +379,20 @@ impl AppState {
             return self.look_at_the_file(merge, cx);
         }
         let queued = self.saves_in_flight.remove(&merge.target);
+        if has_new_key {
+            match &result {
+                // Whatever comes next, the file has to be read with it.
+                Ok(_) => {
+                    let base = Some(save.base_generation);
+                    let base = self.the_file_has_the_new_key(merge.vault, base, cx);
+                    save.base_generation = base.unwrap_or(save.base_generation);
+                }
+                Err(error) if self.the_new_key_was_not_saved(merge.vault, error.trouble()) => {
+                    return self.go_on_without_the_key(&merge, queued, cx);
+                }
+                Err(_) => {}
+            }
+        }
         let sync_after = merge.sync_after || queued.as_ref().is_some_and(|it| it.sync_after);
         let owed_push = self.owes_a_push(merge.vault);
         // What came from the file is new to the cloud as well.
@@ -350,7 +436,14 @@ impl AppState {
                     self.merged_files.push(file_name(&merge.target));
                     cx.notify();
                 }
-                if self.go_on_after(&merge, queued, cx) {
+                let another_goes_on = self.go_on_after(&merge, queued, cx);
+                if self.new_key_for(merge.vault).is_some() {
+                    // Somebody changed the password while the merge was
+                    // written, so it isn't in there.
+                    let target = merge.target.clone();
+                    return self.start_save(target, merge.vault, push || owed_push, cx);
+                }
+                if another_goes_on {
                     return;
                 }
                 if self.finish_deferred_lock_if_ready() {
@@ -358,8 +451,8 @@ impl AppState {
                     return;
                 }
                 if push || owed_push {
-                    let bytes = receipt.bytes();
-                    self.push_after_save(&merge.target, merge.vault, sync_after, bytes, cx);
+                    let published = receipt.published();
+                    self.push_after_save(&merge.target, merge.vault, sync_after, published, cx);
                 }
             }
         }

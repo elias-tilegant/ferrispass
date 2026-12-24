@@ -1,0 +1,65 @@
+# The settings of a vault
+
+What the page of a vault and the Touch ID rows in the new settings need from the code: the actions in the state, and view models that decide what the rows say. Nothing of it is drawn yet. In the old window two things are new: a copy that takes longer to unlock is a question there and no longer a failed sync, and the lock screen turns the Mac password off when the first vault gets Touch ID.
+
+## A new master password
+
+`AppState::change_master_password` checks the current password, asks the judge about the new one and starts a save. `password_change` says how it went.
+
+- The new key goes into the file with an ordinary save: one writer per file, a temporary file that is opened again with the new key, then the rename. Unsaved edits go along.
+- The document takes the new key only when the file has it. If the save fails, both keep the old one, and nothing repeats the change by itself. What was unsaved besides is tried again with the old key.
+- If another program changed the file meanwhile, the new key goes in with the merge. If the merge has a question, the change waits for the answer. Closing the question, another vault in front or a lock ends it, and the vault keeps the old password, as its file does. A file that cannot be merged with, such as one with another password, is not replaced, and the change fails there.
+- Touch ID follows in the same step. If the keychain refuses the new password, the item is deleted. If that is refused too, the answer is `KeepsTheOld`, and Touch ID counts as on so that it can be turned off. `touch_id_is_outdated` remembers this in the list of the vaults with Touch ID, also after a restart, until Touch ID is turned off or on again, or opens the vault.
+- How it went stays until somebody has read it or the next change begins, also behind the lock. An unlock ends it only if there is nothing to add to the new password.
+- A lock in the middle takes the typed password. The save goes on with the key, and Touch ID is off afterwards.
+- The file notes the time of the change (`MasterKeyChanged`).
+- The key file stays what it was. The unlock screen suggests the key file next to the vault, so a vault that lost its own would be refused there with the right password. That has to change first.
+
+**Synced vaults.** The copy in the cloud has the old password until the next upload. If another device writes to it before that, the merge opens it with the former key, which stays in memory until the cloud has a file with the new one, the sync ends or a lock comes. Each key has a number. It is kept with the file that was written with the key, under the same lock, and what is sent takes it along. So neither an edit during the upload nor a sync during the change leaves the vault in doubt about which key the copy has. The first copy in iCloud Drive counts from the moment it is on its way. If it does not come about, the former key goes. A copy that opens with none of the vault's keys has a password of its own, and no page says then that it has the old one. The former key stays, because whoever put that copy there can put the one from before back. Another device then finds a copy it cannot open. Its sync asks (`SyncQuestion::OtherPassword`) instead of failing, and goes on once the password was changed there to the same one, or the vault was unlocked with the new one.
+
+`judge` is a parameter with the signature of `judge_master_password` in the first start: the password, and the names somebody would try first. The state adds the name of the vault to them.
+
+## The other actions
+
+| Function | What it promises |
+|---|---|
+| `turn_on_touch_id` | checks the password against the unlocked vault and stores it. A vault that only a key file opens is refused, because there is nothing to keep for it. When no vault had Touch ID before, "With the Mac password as well" goes off, from the lock screen too |
+| `forget_biometric` | deletes the item, or returns `false` and Touch ID stays on |
+| `stored_for`, `remove_vault` | says what there is; the keychain goes first, and if it fails nothing else happens. The sync settings, the notes of the page Security and the place in the list follow, also those of a connection that was being written when the vault was locked. If the settings or the notes stay, so does the vault, and a notice says so. A vault that is unlocked again meanwhile stays too, without its sync and its Touch ID, and the notice says what is off. Whoever has turned one of them on again by then keeps it. A vault with something unsaved is not removed |
+| `sign_in_after_disconnect`, `disconnect_sync_for` | says whether the Microsoft sign-in goes or which vaults still need it |
+| `remove_vault`, `disconnect_sync_for` and `disconnect_sync` of the old window | are refused while another vault is being connected, because ending a sync ends every connection on its way. The answer asks to finish or cancel that first |
+| `sync_question`, `accept_cost`, `put_off_cost` | the question about the cost of unlocking, with the settings of both sides. The sync rests while it stands, also after "Do not accept" |
+| `unlocked_vault` | everything the page asks about an unlocked vault, in front or behind another one |
+
+Accepting a higher cost also gives the vault on this Mac the stronger settings. Before, the next upload would have undone them.
+
+## The view models
+
+They are in `src/ui/vm/settings/`. Each has `Facts::read`, which looks at files and the state, and functions that make rows of it. `read` is for the moment a page comes up and for every change of the state, and not for every frame.
+
+- `vault.rs`: `Facts::page` has the rows, their sentences and buttons, each button an `Act` with the function it stands for. `Facts::disconnect`, `remove` and `cost` are the questions that unfold in a row, `set_often` and `not_removed` belong to the choice and to a refusal.
+- `new_password.rs`: which field an error belongs to, and how the change went.
+- `touch_id.rs`: one switch per vault, the sentences below them, and the Mac password.
+
+A sentence that is not true is not there. `Facts` has only what is so: whether the file is there, where the copy is, what the sync is doing, what opens the vault and whether Touch ID still has the right password. Each sentence asks these facts and not the usual case. "Goes to SharePoint right away" needs a sync that works, "stays here and in SharePoint" both files, "Up to date" a sync from today with everything in it, and the notice about DuckDuckGo stands wherever "Get" does. Who else needs a new master password stands beside its fields (`new_password_elsewhere`) and not on the page. `no_page_says_what_is_not_so` goes through all combinations of the facts and holds the sentences and buttons against these rules. `SyncFailure` keeps apart what a person can do something about: offline, a copy that is gone, and everything else.
+
+Every vault counts as somebody's own. The name and color of a vault, and one that is shared, have no place in the model yet.
+
+## What the design has and this has not
+
+- "Choose again" for a copy that is gone: there is no single step for it. The row says to disconnect and set up again, and has the button for the first.
+- "One change since then is on this Mac only": FerrisPass knows that the file is ahead and not by how many changes. The sentence has no number.
+- "Up to date" counts from the start of the app. Before the first sync the row says "Not synced since you unlocked it". If the last one was not today, the row says when it was and has no green sign.
+- `start_sharepoint_reconnect`, `start_favicon_download` and setting up a sync work on the vault in front, so their buttons bring it there first.
+
+## To check on a Mac
+
+1. Change the master password of a vault with Touch ID, lock, and unlock it with the finger.
+2. The same with the lid closed: Touch ID may be renewed or off, and the sentence has to fit.
+3. Turn Touch ID on for the first vault: the Mac password is off. Close the lid: the lock screen says that the sensor is out of reach and offers the master password.
+4. Turn Touch ID off and look in Keychain Access: the item is gone.
+5. Remove a vault with SharePoint while a second one uses the same account: the sign-in stays. Remove the second one: it is gone.
+6. Change the password on one Mac and sync a second one: it asks, and goes on after the same change there.
+7. Raise the unlock time in KeePassXC on a synced copy: the question shows both settings, and after "Accept" both sides have the higher ones.
+8. Delete a synced file in iCloud Drive: the row says that it is no longer there. Then again after moving it to the Trash, where macOS may still find it.
+9. The folder of the file is named as in Finder, for `Documents` on a German Mac and for a folder in iCloud Drive.

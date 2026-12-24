@@ -90,7 +90,8 @@ impl AppState {
     }
 
     /// The next save of the vault: its whole content, or only the question
-    /// that is still open when the file has it already. `over` as for
+    /// that is still open when the file has it already. A new master password
+    /// goes along with whatever is written. `over` as for
     /// [`Self::request_save_over`].
     fn what_to_write(
         &self,
@@ -98,19 +99,24 @@ impl AppState {
         session_id: VaultSessionId,
         over: Option<&ChangedFile>,
     ) -> Option<Writing> {
-        if let Some(file) = over {
-            let document = self.document_for_session(target, session_id)?;
-            let payload = document.save_payload_over(document.database().clone(), file);
-            return Some(Writing::All(Box::new(payload)));
-        }
-        if self.only_confirmation_is_missing(target, session_id) {
-            let document = self.document_for_session(target, session_id)?;
+        let document = self.document_for_session(target, session_id)?;
+        let new_key = self.new_key_for(session_id);
+        if over.is_none()
+            && new_key.is_none()
+            && self.only_confirmation_is_missing(target, session_id)
+        {
             return Some(Writing::OnlyConfirm(Box::new(
                 document.confirm_last_save(target),
             )));
         }
-        self.save_payload_for_session(target, session_id)
-            .map(|payload| Writing::All(Box::new(payload)))
+        let payload = match over {
+            Some(file) => document.save_payload_over(document.database().clone(), file),
+            None => self.save_payload_for_session(target, session_id)?,
+        };
+        Some(Writing::All(Box::new(match new_key {
+            Some(new) => payload.with_key(new),
+            None => payload,
+        })))
     }
 
     /// Saves something new. Whoever was warned before was not told about it.
@@ -200,6 +206,7 @@ impl AppState {
         self.apply_save_status_for_session(&target, session_id, SaveStatus::Saving, cx);
 
         let generation = self.document_generation_for_session(&target, session_id);
+        let has_new_key = self.new_key_for(session_id).is_some();
         let save_target = target.clone();
         let task = cx.background_spawn(async move {
             match payload {
@@ -230,17 +237,31 @@ impl AppState {
                     state.saves_in_flight.insert(target, queued);
                     return;
                 }
+                let mut generation = generation;
+                // A new master password that did not get into the file, in
+                // which everything else is.
+                let mut only_the_key = false;
                 let receipt = match result {
-                    Ok(receipt) => Some(receipt),
+                    Ok(receipt) => {
+                        if has_new_key {
+                            generation = state.the_file_has_the_new_key(session_id, generation, cx);
+                        }
+                        Some(receipt)
+                    }
                     Err(error) => {
-                        state.save_failed(
-                            &target,
-                            session_id,
-                            error.trouble(),
-                            sync_after,
-                            error.to_string(),
-                            cx,
-                        );
+                        let trouble = error.trouble();
+                        only_the_key =
+                            has_new_key && state.the_new_key_was_not_saved(session_id, trouble);
+                        if !only_the_key {
+                            state.save_failed(
+                                &target,
+                                session_id,
+                                trouble,
+                                sync_after,
+                                error.to_string(),
+                                cx,
+                            );
+                        }
                         None
                     }
                 };
@@ -258,16 +279,22 @@ impl AppState {
                         cx,
                     );
                 } else if durable {
+                    state.note_saved_state(session_id, generation);
                     if state.save_worked(session_id) {
                         // Also for a vault nobody looks at.
                         cx.notify();
                     }
                     state.apply_save_status_for_session(&target, session_id, SaveStatus::Saved, cx);
+                } else if only_the_key {
+                    state.apply_save_status_for_session(&target, session_id, SaveStatus::Idle, cx);
+                    // Also for a vault nobody looks at.
+                    cx.notify();
                 }
+                let settled = durable || only_the_key;
 
                 // A successful payload makes its owner durable unless that
                 // same session requested a newer trailing snapshot.
-                if durable && queued.pending_session != Some(session_id) {
+                if settled && queued.pending_session != Some(session_id) {
                     state.mark_vault_session_persisted(session_id);
                 }
 
@@ -284,13 +311,19 @@ impl AppState {
 
                 // Lock requests wait for local durability, not cloud sync.
                 // Once the final writer succeeds, clear secrets immediately.
-                if durable && state.finish_deferred_lock_if_ready() {
+                if settled && state.finish_deferred_lock_if_ready() {
                     cx.notify();
                     return;
                 }
+                if only_the_key {
+                    // The save before it left its push to this one.
+                    state.push_what_the_cloud_lacks(&target, cx);
+                    return;
+                }
                 if durable && (sync_after || owed_push) {
-                    let bytes = receipt.expect("durable save has a receipt").bytes();
-                    state.push_after_save(&target, session_id, sync_after, bytes, cx);
+                    let receipt = receipt.expect("durable save has a receipt");
+                    let published = receipt.published();
+                    state.push_after_save(&target, session_id, sync_after, published, cx);
                 }
             });
         })
@@ -306,7 +339,7 @@ impl AppState {
         target: &Path,
         session_id: VaultSessionId,
         interactive: bool,
-        bytes: Arc<Vec<u8>>,
+        published: PublishedBytes,
         cx: &mut Context<Self>,
     ) {
         if self.vault_session_is_current(target, session_id)
@@ -315,7 +348,7 @@ impl AppState {
             // vault has *now*: the save carried none of its own.
             && let Some(session) = self.sync_session_for(target)
         {
-            self.sync_now_for_path_inner(target, session, interactive, Some(bytes), cx);
+            self.sync_now_for_path_inner(target, session, interactive, Some(published), cx);
         }
     }
 }

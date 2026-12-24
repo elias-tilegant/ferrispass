@@ -59,9 +59,11 @@ impl AppState {
                 .iter()
                 .filter_map(|vault| match self.waits_for(vault) {
                     Some(_) => Some(SyncTrouble::Waits),
-                    None => {
-                        matches!(vault.status, SyncStatus::Failed(_)).then_some(SyncTrouble::Failed)
-                    }
+                    None => matches!(
+                        vault.status,
+                        SyncStatus::Failed(_) | SyncStatus::Question { .. }
+                    )
+                    .then_some(SyncTrouble::Failed),
                 })
                 .max(),
         }
@@ -93,7 +95,8 @@ impl AppState {
                 }
                 Some(_) => waiting = true,
                 None => match SyncActivity::of(vault.status) {
-                    SyncActivity::Resting | SyncActivity::Failed => {
+                    // The other password may be the right one by now.
+                    SyncActivity::Resting | SyncActivity::Failed | SyncActivity::Waiting => {
                         ready.push((vault.path.to_path_buf(), false));
                     }
                     SyncActivity::Busy | SyncActivity::Inactive => {}
@@ -121,9 +124,10 @@ impl AppState {
             SyncStatus::Waiting => Some(Wait::PutOff),
             // The cost comes first. Until it is allowed, nobody can look at
             // what the cloud copy has.
-            SyncStatus::Failed(_) if self.remote_kdf_confirmations.contains_key(vault.path) => {
-                Some(Wait::Cost)
-            }
+            SyncStatus::Question {
+                about: SyncQuestion::Cost { .. },
+                ..
+            } => Some(Wait::Cost),
             SyncStatus::Failed(_) if self.deferred_conflicts.contains_key(vault.path) => {
                 Some(Wait::PutOff)
             }
@@ -236,15 +240,21 @@ impl AppState {
 
     /// The same for a cloud copy that now takes longer to unlock.
     pub(crate) fn ask_about_cost_for_test(&mut self, path: &Path, cx: &mut Context<Self>) {
-        let cost = KdfCost {
+        let there = KdfCost {
             variant: crate::keepass::limits::Argon2Variant::Argon2id,
             memory: 256 * 1024 * 1024,
             iterations: 160,
             parallelism: 4,
         };
-        self.remote_kdf_confirmations
-            .insert(path.to_path_buf(), cost);
-        self.apply_sync_status(path, SyncStatus::Failed("Takes longer".into()), cx);
+        let question = SyncStatus::Question {
+            about: SyncQuestion::Cost {
+                here: None,
+                there,
+                put_off: false,
+            },
+            revision: "remote-revision".into(),
+        };
+        self.apply_sync_status(path, question, cx);
     }
 
     pub(crate) fn park_for_test(&mut self) {
@@ -543,7 +553,10 @@ mod tests {
                 .insert(path("one"), "remote-revision".into());
             for _ in 0..2 {
                 assert_eq!(state.sync_every_vault_now(cx), SyncNeeds::Settings);
-                assert!(matches!(status_of(state, "one"), SyncStatus::Failed(_)));
+                assert!(matches!(
+                    status_of(state, "one"),
+                    SyncStatus::Question { .. }
+                ));
                 // A new sync would have withdrawn the question.
                 assert!(state.remote_kdf_confirmation_for_active().is_some());
             }
@@ -580,6 +593,10 @@ mod tests {
             AppState::put_off_conflict_for_test,
             AppState::ask_about_cost_for_test,
         ];
+        let waits = |state: &AppState| {
+            let status = status_of(state, "one");
+            matches!(status, SyncStatus::Failed(_) | SyncStatus::Question { .. })
+        };
         for ask in questions {
             let state = cx.new(|_| AppState::default());
             state.update(cx, |state, cx| {
@@ -589,12 +606,12 @@ mod tests {
                 ask(state, &path("one"), cx);
                 open(state, "two");
                 assert_eq!(state.sync_every_vault_now(cx), SyncNeeds::Window);
-                assert!(matches!(status_of(state, "one"), SyncStatus::Failed(_)));
+                assert!(waits(state));
 
                 // Where the vault in view can sync, that is what happens.
                 state.sync_for_test(&path("two"), SyncStatus::Idle, cx);
                 assert_eq!(state.sync_every_vault_now(cx), SyncNeeds::Nothing);
-                assert!(matches!(status_of(state, "one"), SyncStatus::Failed(_)));
+                assert!(waits(state));
                 assert!(matches!(status_of(state, "two"), SyncStatus::Syncing));
             });
         }

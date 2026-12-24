@@ -177,6 +177,10 @@ pub(crate) mod fake_drive {
 }
 
 pub fn read(bookmark: &str) -> Result<ICloudRead, ICloudError> {
+    #[cfg(test)]
+    if let Some(answer) = super::test_cloud::read() {
+        return answer;
+    }
     let (path, stale) = resolve_bookmark(bookmark)?;
     validate_existing_remote(&path)?;
     request_download(&path)?;
@@ -201,6 +205,10 @@ pub fn publish(
     expected_revision: &str,
     bytes: &[u8],
 ) -> Result<ICloudRead, ICloudError> {
+    #[cfg(test)]
+    if let Some(answer) = super::test_cloud::publish(expected_revision, bytes) {
+        return answer;
+    }
     let before = read(bookmark)?;
     if before.revision != expected_revision {
         return Err(ICloudError::Conflict);
@@ -234,6 +242,10 @@ fn published_or_conflict(written: &[u8], after: ICloudRead) -> Result<ICloudRead
 /// Publish a new remote without ever replacing a file that appeared after
 /// the save panel closed.
 pub fn create_remote(path: &Path, bytes: &[u8]) -> Result<ICloudRead, ICloudError> {
+    #[cfg(test)]
+    if let Some(answer) = super::test_cloud::create(bytes) {
+        return answer;
+    }
     validate_kdbx_path(path)?;
     if path.exists() {
         return Err(io_error(
@@ -313,8 +325,9 @@ mod platform {
     use objc2::runtime::Bool;
     use objc2_foundation::{
         NSData, NSError, NSFileCoordinator, NSFileCoordinatorReadingOptions,
-        NSFileCoordinatorWritingOptions, NSFileManager, NSString, NSURL,
-        NSURLBookmarkCreationOptions, NSURLBookmarkResolutionOptions,
+        NSFileCoordinatorWritingOptions, NSFileManager, NSFileNoSuchFileError,
+        NSFileReadNoSuchFileError, NSString, NSURL, NSURLBookmarkCreationOptions,
+        NSURLBookmarkResolutionOptions,
     };
 
     use super::{ICloudError, revision};
@@ -355,8 +368,19 @@ mod platform {
                 &mut stale,
             )
         }
-        .map_err(|error| ICloudError::Bookmark(error.localizedDescription().to_string()))?;
+        .map_err(|error| unresolved(&error))?;
         Ok((path(&resolved)?, stale.as_bool()))
+    }
+
+    /// A bookmark to a file that was deleted does not resolve at all, so
+    /// nobody gets as far as looking for the file.
+    fn unresolved(error: &NSError) -> ICloudError {
+        let is_gone = error.domain().to_string() == "NSCocoaErrorDomain"
+            && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(&error.code());
+        if is_gone {
+            return ICloudError::Missing;
+        }
+        ICloudError::Bookmark(error.localizedDescription().to_string())
     }
 
     pub(super) fn is_icloud_item(path: &Path) -> bool {
@@ -520,6 +544,26 @@ mod tests {
             validate_kdbx_path(Path::new("vault.txt")),
             Err(ICloudError::NotKdbx)
         ));
+    }
+
+    /// A plain file of this test and a bookmark to it. Neither asks iCloud
+    /// for anything.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_bookmark_to_a_deleted_file_says_that_the_file_is_gone() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let path = folder.path().join("vault.kdbx");
+        fs::write(&path, "the file").expect("a file");
+        let bookmark = create_bookmark(&path).expect("a bookmark");
+        assert!(resolve_bookmark(&bookmark).is_ok());
+        fs::remove_file(&path).expect("it goes");
+        let gone = resolve_bookmark(&bookmark);
+        assert!(matches!(gone, Err(ICloudError::Missing)), "{gone:?}");
+        let damaged = resolve_bookmark("AAAA");
+        assert!(
+            matches!(damaged, Err(ICloudError::Bookmark(_))),
+            "{damaged:?}"
+        );
     }
 
     /// The replace and the read after it are two separate coordinations.

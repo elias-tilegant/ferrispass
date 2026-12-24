@@ -13,8 +13,8 @@ use crate::domain::{VaultEntry, VaultSnapshot};
 use crate::keepass::limits::KdfCost;
 use crate::keepass::merge::{ConflictKind, ConflictReport, Side};
 use crate::keepass::{
-    DecodedDatabase, Deleted, EditOutcome, EntryDraft, MutationError, OpenedEntry, OtpDisplay,
-    SavePayload, StrengthReport, VaultDocument,
+    DecodedDatabase, Deleted, EditOutcome, EntryDraft, KeyNumber, MutationError, OpenedEntry,
+    OtpDisplay, PublishedBytes, SavePayload, StrengthReport, VaultDocument,
 };
 use crate::sync::auth::{AccessToken, DeviceCodeChallenge};
 use crate::sync::config::SyncConfig;
@@ -33,6 +33,8 @@ use std::sync::{
 use std::time::{Duration, SystemTime};
 use zeroize::Zeroizing;
 
+use crate::app::services::settings::SettingsStore;
+
 mod binding;
 mod browse;
 mod changed_file;
@@ -42,17 +44,22 @@ mod health;
 mod held;
 mod launch_file;
 mod lock;
+mod master_password;
 mod merge_save;
 mod mutate;
 mod open;
 mod present;
+mod removal;
 mod routing;
 mod save;
 mod select;
 mod session;
 mod sync;
 mod sync_all;
+mod sync_question;
+mod touch_id;
 mod updates;
+mod vault_page;
 
 pub use changed_file::FileConflict;
 pub(crate) use failed_saves::UnsavedVault;
@@ -60,7 +67,12 @@ pub use health::{
     EntryInVault, FileState, HealthStamp, HideError, OpenVaultId, VaultHealth, VaultPasswords,
     VaultToCheck,
 };
+pub use master_password::{PasswordChange, PasswordRefused, TouchIdAfterwards};
+pub use removal::{AnotherConnects, RemovalRefused, SignInAfterwards, StoredForVault};
 pub use sync_all::{SyncNeeds, SyncOverview, SyncTrouble};
+pub use sync_question::SyncQuestion;
+pub use touch_id::TouchIdRefused;
+pub use vault_page::{SyncFailure, SyncStage, UnlockedVault, VaultIcons, VaultSync};
 
 /// Process-wide ids prevent an async callback from ever confusing a newly
 /// opened copy of the same path with the vault session that started the work.
@@ -165,24 +177,44 @@ impl ConnectOperationGate {
 
     /// Reserve cleanup before returning to the event loop. Newer publication
     /// waits until the matching cleanup has finished.
-    fn reserve_cleanup(&self) {
+    fn reserve_cleanup(&self) -> ReservedCleanup {
         self.advance();
         self.inner.cleanup_pending.fetch_add(1, Ordering::AcqRel);
+        ReservedCleanup(self.clone())
     }
+}
 
-    fn run_reserved_cleanup<T>(&self, operation: impl FnOnce() -> T) -> T {
+/// The place of a cleanup that newer publications wait for. It is given back
+/// when this goes, so a task that is dropped before it ran holds up nobody.
+#[must_use]
+struct ReservedCleanup(ConnectOperationGate);
+
+impl ReservedCleanup {
+    fn run<T>(self, operation: impl FnOnce() -> T) -> T {
         let _commit = self
+            .0
             .inner
             .commit
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let result = operation();
-        let previous = self.inner.cleanup_pending.fetch_sub(1, Ordering::AcqRel);
-        debug_assert!(previous > 0, "cleanup must be reserved before it runs");
-        if previous == 1 {
-            self.inner.cleanup_finished.notify_all();
-        }
-        result
+        operation()
+        // The lock goes first and the place after it, which takes the lock
+        // again. No publication comes in between, since the place still
+        // counts.
+    }
+}
+
+impl Drop for ReservedCleanup {
+    fn drop(&mut self) {
+        let inner = &self.0.inner;
+        // With the lock, or a publication that is just about to wait would
+        // miss the call.
+        let _commit = inner
+            .commit
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        inner.cleanup_pending.fetch_sub(1, Ordering::AcqRel);
+        inner.cleanup_finished.notify_all();
     }
 }
 
@@ -304,6 +336,9 @@ pub struct AppState {
     /// Cancels stale async Connect callbacks and orders persistent publication
     /// against cleanup without blocking the UI thread.
     connect_operations: ConnectOperationGate,
+    /// The vault whose new sign-in or first copy in iCloud Drive was started
+    /// last, and with which of the operations.
+    connecting: Option<(PathBuf, u64)>,
     /// SharePoint binding created by the Connect flow for a vault that has
     /// been downloaded locally but not unlocked yet. Installed only after
     /// the matching vault unlock succeeds so the previously-active vault's
@@ -326,6 +361,8 @@ pub struct AppState {
     /// the UI reads it to render a live "X/Y downloaded" label and
     /// disable the trigger button while a run is in flight.
     favicon_status: FaviconDownloadStatus,
+    /// The vault that is about.
+    favicon_session: Option<VaultSessionId>,
     /// Auto-update flow state. Idle by default; transitions through
     /// Checking → Available → Downloading → ReadyToRestart on the happy path.
     /// Drives the welcome banner + the Settings → Updates row.
@@ -364,6 +401,11 @@ pub struct AppState {
     /// The file names of vaults that were merged with their file, until the
     /// window has said so.
     merged_files: Vec<String>,
+    /// New master passwords on their way into the file.
+    key_changes: HashMap<VaultSessionId, master_password::KeyChange>,
+    /// How the last change of a master password went, by path. Nothing in it
+    /// comes from inside a vault, so a lock leaves it.
+    password_changes: HashMap<PathBuf, PasswordChange>,
     /// A lock requested while a save was unsafe to abandon. Completion of the
     /// final successful local save consumes this flag and performs the lock.
     lock_requested_after_save: bool,
@@ -416,12 +458,6 @@ pub struct AppState {
     /// comes back after the user left and re-entered the same vault is
     /// recognised as stale rather than taken for the current attempt.
     open_attempt: u64,
-    /// A synced remote whose Argon2 cost is above the default budget and not
-    /// yet confirmed, keyed by the local vault it belongs to. The merge stops
-    /// there; Settings → Sync offers the confirmation. Never decided by a
-    /// background sync: raising that cost is exactly what a tampered remote
-    /// would do.
-    remote_kdf_confirmations: HashMap<PathBuf, KdfCost>,
     /// Remote merges whose decrypt is running in the background, by vault,
     /// with the token of the newest one. The continuation only runs while its
     /// token is still here: a newer merge replaces it, and a healthy sync or
@@ -467,6 +503,9 @@ pub struct AppState {
     /// so the tick that follows can tell "still the same disagreement" from
     /// "something new to say" without paying for the whole file again.
     deferred_conflicts: HashMap<PathBuf, String>,
+    /// Why the sync of a vault is `Failed`, for the page of the vault. Goes
+    /// with that status.
+    sync_failures: HashMap<PathBuf, SyncFailure>,
     /// Disk-save serialization per vault path. A key being present means a
     /// background `save_to` is running for that path; the value records
     /// whether another save was requested in the meantime. Only one writer
@@ -622,24 +661,11 @@ struct QueuedSync {
     pending: Option<QueuedSyncRequest>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 struct QueuedSyncRequest {
     session: SyncSession,
     interactive: bool,
-    bytes: Option<Arc<Vec<u8>>>,
-}
-
-/// Redacted by hand: `bytes` is the published KDBX ciphertext, and a derived
-/// `Debug` would print the whole vault into any log or panic message.
-impl std::fmt::Debug for QueuedSyncRequest {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("QueuedSyncRequest")
-            .field("session", &self.session)
-            .field("interactive", &self.interactive)
-            .field("bytes", &self.bytes.as_ref().map(|bytes| bytes.len()))
-            .finish()
-    }
+    bytes: Option<PublishedBytes>,
 }
 
 /// How long a deferred lock may wait on nominally in-flight saves before
@@ -653,8 +679,8 @@ const DEFERRED_LOCK_STUCK_AFTER: std::time::Duration = std::time::Duration::from
 /// takes the same locks a save holds across KDF + fsync and must never
 /// run on the UI thread.
 enum BytesSource {
-    Published(Arc<Vec<u8>>),
-    Read(Box<dyn FnOnce() -> Result<Arc<Vec<u8>>, crate::keepass::SaveError> + Send>),
+    Published(PublishedBytes),
+    Read(Box<dyn FnOnce() -> Result<PublishedBytes, crate::keepass::SaveError> + Send>),
 }
 
 impl QueuedSync {
@@ -739,10 +765,12 @@ impl Default for AppState {
             sync_history: Vec::new(),
             connect_flow: None,
             connect_operations: ConnectOperationGate::default(),
+            connecting: None,
             pending_sync: None,
             reconnect_target: None,
             recents: Vec::new(),
             favicon_status: FaviconDownloadStatus::default(),
+            favicon_session: None,
             update_status: UpdateStatus::default(),
             last_update_look: None,
             whats_new_info: None,
@@ -753,6 +781,8 @@ impl Default for AppState {
             owed_pushes: HashSet::new(),
             file_conflict: None,
             merged_files: Vec::new(),
+            key_changes: HashMap::new(),
+            password_changes: HashMap::new(),
             lock_requested_after_save: false,
             deferred_lock_sessions: HashMap::new(),
             discard_deferred_armed: false,
@@ -765,7 +795,6 @@ impl Default for AppState {
             kdf_check: None,
             kdf_check_generation: 0,
             open_attempt: 0,
-            remote_kdf_confirmations: HashMap::new(),
             remote_merges_in_flight: HashMap::new(),
             remote_merge_token: 0,
             biometric_attempt: BiometricAttempt::default(),
@@ -775,6 +804,7 @@ impl Default for AppState {
             biometric_failure: None,
             auto_sync_in_flight: HashSet::new(),
             deferred_conflicts: HashMap::new(),
+            sync_failures: HashMap::new(),
             saves_in_flight: HashMap::new(),
             syncs_in_flight: HashMap::new(),
             pushes_awaiting_restore: HashMap::new(),
@@ -856,6 +886,8 @@ pub enum SyncActivity {
     /// The last operation failed or stopped before its end, and the tick owns
     /// the next try.
     Failed,
+    /// Only the user can say how it goes on, see [`SyncQuestion`].
+    Waiting,
     /// Connected and settled.
     Resting,
     /// Local-only, or the sign-in expired.
@@ -870,6 +902,7 @@ impl SyncActivity {
             | SyncStatus::Restoring
             | SyncStatus::Conflict(_) => SyncActivity::Busy,
             SyncStatus::Failed(_) | SyncStatus::Waiting => SyncActivity::Failed,
+            SyncStatus::Question { .. } => SyncActivity::Waiting,
             SyncStatus::Synced { .. } | SyncStatus::Idle => SyncActivity::Resting,
             SyncStatus::Disconnected | SyncStatus::Reconnect { .. } => SyncActivity::Inactive,
         }
@@ -920,6 +953,13 @@ pub enum SyncStatus {
     /// Server returned 412 - local + remote diverged. UI opens the Conflict
     /// overlay; resolution clears this back to Synced.
     Conflict(Box<ConflictState>),
+    /// The sync rests until somebody has answered. `revision` is the copy in
+    /// the cloud that the question is about. Never answered by a background
+    /// sync: a raised cost is what a tampered copy would look like.
+    Question {
+        about: SyncQuestion,
+        revision: String,
+    },
     /// Last operation failed. Caller (UI) decides whether to retry.
     Failed(String),
     /// Nothing failed: a sync found something new in the cloud while the vault
@@ -949,6 +989,8 @@ pub enum FaviconDownloadStatus {
     Finished {
         succeeded: usize,
         total: usize,
+        /// For how many no answer came, so that nobody knows about them.
+        unanswered: usize,
     },
 }
 
@@ -1371,7 +1413,7 @@ fn sync_status_label(status: &SyncStatus) -> Option<String> {
             Local::now(),
         )),
         SyncStatus::Conflict(_) => Some("Conflict".into()),
-        SyncStatus::Failed(_) => Some("Sync failed".into()),
+        SyncStatus::Failed(_) | SyncStatus::Question { .. } => Some("Sync failed".into()),
         SyncStatus::Waiting => Some(crate::tr!("save.sync_waiting").to_string()),
         SyncStatus::Reconnect { .. } => Some("Sign-in expired".into()),
     }
@@ -1401,9 +1443,10 @@ fn sync_status_tone(status: &SyncStatus) -> SyncTone {
         SyncStatus::Connecting | SyncStatus::Restoring | SyncStatus::Syncing => {
             SyncTone::Connecting
         }
-        SyncStatus::Reconnect { .. } | SyncStatus::Failed(_) | SyncStatus::Conflict(_) => {
-            SyncTone::Attention
-        }
+        SyncStatus::Reconnect { .. }
+        | SyncStatus::Failed(_)
+        | SyncStatus::Question { .. }
+        | SyncStatus::Conflict(_) => SyncTone::Attention,
         SyncStatus::Waiting => SyncTone::Waiting,
         SyncStatus::Disconnected => SyncTone::Neutral,
     }

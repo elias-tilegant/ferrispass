@@ -8,7 +8,7 @@ impl AppState {
     /// Resolve a path to the exact unlocked session that currently owns it.
     /// The active slot wins if the same path also exists in `parked` during a
     /// close/reopen transition.
-    fn vault_session_id_for(&self, target: &Path) -> Option<VaultSessionId> {
+    pub(super) fn vault_session_id_for(&self, target: &Path) -> Option<VaultSessionId> {
         if self.is_active_vault(target) {
             return self.active_vault_session_id;
         }
@@ -26,19 +26,30 @@ impl AppState {
         self.reconnect_target = None;
         self.sync = None;
         if let Some(target) = target {
-            self.deferred_conflicts.remove(target);
-            self.remote_kdf_confirmations.remove(target);
-            self.remote_merges_in_flight.remove(target);
-            self.last_synced.remove(target);
-        }
-        if let Some(target) = target {
-            let generation = self
-                .sync_binding_generations
-                .entry(target.to_path_buf())
-                .or_insert(0);
-            *generation = generation.wrapping_add(1);
+            self.forget_sync_relationship(target);
         }
         self.sync_status = SyncStatus::Disconnected;
+    }
+
+    /// The part of it that is kept by path, for a vault that is not in front.
+    pub(super) fn forget_sync_relationship(&mut self, target: &Path) {
+        self.deferred_conflicts.remove(target);
+        self.remote_merges_in_flight.remove(target);
+        self.last_synced.remove(target);
+        // The sign-in of a vault that was connected and not unlocked yet.
+        self.pending_sync
+            .take_if(|pending| pending.local_path == target);
+        let generation = self
+            .sync_binding_generations
+            .entry(target.to_path_buf())
+            .or_insert(0);
+        *generation = generation.wrapping_add(1);
+        // There is no copy any more that an old key could be good for.
+        if let Some(session) = self.vault_session_id_for(target)
+            && let Some(document) = self.document_mut_for_session(target, session)
+        {
+            document.forget_former_keys();
+        }
     }
 
     pub(super) fn sync_binding_generation_for(&self, target: &Path) -> u64 {
@@ -153,7 +164,7 @@ impl AppState {
             return;
         }
         self.explicit_selection = None;
-        self.file_conflict = None;
+        self.drop_file_conflict();
         if self.overlay == Overlay::NotSaved {
             self.overlay = Overlay::None;
         }
@@ -358,22 +369,8 @@ impl AppState {
             }
             _ => {}
         }
-        // A cost question belongs to the remote it was asked about. Once the
-        // sync is healthy again or the vault is no longer synced, it is
-        // stale, and allowing a stale cost must not be on offer.
-        // A new attempt (`Syncing`) fetches the remote again, so the notice
-        // would otherwise offer a cost from a revision that is being replaced.
-        if matches!(
-            status,
-            SyncStatus::Synced { .. }
-                | SyncStatus::Idle
-                | SyncStatus::Disconnected
-                | SyncStatus::Syncing
-        ) {
-            self.remote_kdf_confirmations.remove(target);
-        }
-        // Same for a merge still decrypting: a new attempt supersedes it, and
-        // its old remote must not land in the middle of the new one.
+        // A new attempt supersedes a merge that is still decrypting, and its
+        // old remote must not land in the middle of the new one.
         // `handle_remote_conflict_for` sets its token after the `Syncing`
         // that precedes it, so its own merge is unaffected.
         if matches!(
@@ -391,6 +388,7 @@ impl AppState {
         // one of the sites that set a status.
         if !matches!(status, SyncStatus::Failed(_)) {
             self.deferred_conflicts.remove(target);
+            self.sync_failures.remove(target);
         }
         if self.is_active_vault(target) {
             self.sync_status = status;
@@ -543,7 +541,7 @@ impl AppState {
         self.parked.get(target).is_some_and(|p| p.sync.is_some())
     }
 
-    pub(super) fn is_unlocked_path(&self, target: &Path) -> bool {
+    pub fn is_unlocked_path(&self, target: &Path) -> bool {
         self.is_active_vault(target) || self.parked.contains_key(target)
     }
 
@@ -644,22 +642,17 @@ impl AppState {
             .flatten()
     }
 
-    pub(super) fn database_key_for_session(
+    /// The keys the cloud copy of the vault may open with, its own first.
+    pub(super) fn keys_of_the_cloud_copy(
         &self,
         target: &Path,
         session_id: VaultSessionId,
-    ) -> Option<DatabaseKey> {
+    ) -> Option<Vec<DatabaseKey>> {
         if !self.vault_session_is_current(target, session_id) {
             return None;
         }
-        if let VaultStatus::Open { path, document, .. } = &self.vault
-            && path.as_path() == target
-        {
-            return Some(document.database_key());
-        }
-        self.parked
-            .get(target)
-            .map(|session| session.document.database_key())
+        self.document_for_session(target, session_id)
+            .map(VaultDocument::keys_of_the_cloud_copy)
     }
 
     /// Resolve the session's document to a deferred bytes-reader. The lookup
@@ -670,7 +663,7 @@ impl AppState {
         &self,
         target: &Path,
         session_id: VaultSessionId,
-    ) -> Option<impl FnOnce() -> Result<Arc<Vec<u8>>, crate::keepass::SaveError> + Send + 'static>
+    ) -> Option<impl FnOnce() -> Result<PublishedBytes, crate::keepass::SaveError> + Send + 'static>
     {
         if self.active_vault_session_id == Some(session_id)
             && let VaultStatus::Open { path, document, .. } = &self.vault

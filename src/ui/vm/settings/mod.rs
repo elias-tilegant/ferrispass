@@ -1,5 +1,7 @@
-//! What the pages General, Locking and copying and Quick Access of the
-//! settings show. What a vault has in the settings is not here.
+//! What the settings show: the pages General, Locking and copying and Quick
+//! Access in [`general`], [`locking`] and [`quick`], the page of each vault in
+//! [`vault`] and [`new_password`], and Touch ID, which stands on top of
+//! Locking and copying, in [`touch_id`].
 //!
 //! Each page has `Facts`, which [`read`](general::Facts::read) takes from the
 //! app, and `Facts::page`, which makes the rows of them: names, sentences,
@@ -21,7 +23,10 @@
 
 pub mod general;
 pub mod locking;
+pub mod new_password;
 pub mod quick;
+pub mod touch_id;
+pub mod vault;
 
 use gpui::{App, Context, Entity, SharedString, Subscription, Window};
 
@@ -224,6 +229,19 @@ fn never() -> SharedString {
     tr!("app_settings.never")
 }
 
+/// Sentences one after the other, for one text below a row.
+fn say(sentences: impl IntoIterator<Item = SharedString>) -> SharedString {
+    let sentences: Vec<String> = sentences.into_iter().map(Into::into).collect();
+    sentences.join(" ").into()
+}
+
+/// The same for a text that is not there without a sentence.
+fn say_if_any(sentences: impl IntoIterator<Item = SharedString>) -> Option<SharedString> {
+    let said = say(sentences);
+    (!said.is_empty()).then_some(said)
+}
+
+/// Changes a setting of the app and writes it to disk.
 fn change(cx: &mut App, change: impl FnOnce(&mut AppSettings)) {
     SettingsStore::handle(cx).update(cx, |settings, cx| settings.update(change, cx));
 }
