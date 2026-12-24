@@ -59,6 +59,18 @@ pub enum SidebarItem {
     },
 }
 
+impl SidebarItem {
+    /// The folder it stands for: that of a row, or the one with the customers
+    /// in it, which is a head.
+    pub fn folder(&self) -> Option<&str> {
+        match self {
+            Self::Place(Place::Group(id)) => Some(id),
+            Self::Head(Some(Adds::Folder(Some(id)))) => Some(id),
+            _ => None,
+        }
+    }
+}
+
 /// What the button at the end of a head adds.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Adds {
@@ -117,11 +129,7 @@ impl SidebarRow {
 
     /// The folder the row stands for, or the head with the customers in it.
     pub fn folder(&self) -> Option<&str> {
-        match &self.item {
-            SidebarItem::Place(Place::Group(id)) => Some(id),
-            SidebarItem::Head(Some(Adds::Folder(Some(id)))) => Some(id),
-            _ => None,
-        }
+        self.item.folder()
     }
 
     /// The name with what the sign at the end says, for VoiceOver.

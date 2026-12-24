@@ -1,6 +1,7 @@
 //! Folders in the sidebar: a name where the folder stands, the trash, and the
 //! way back.
 
+use super::on_screen::TheKeys;
 use super::*;
 use crate::app::actions::{DeleteEntry, EditEntry};
 use crate::ui::vm::main::{Naming, Zone};
@@ -544,11 +545,9 @@ pub(super) fn four_folders() -> VaultDocument {
 
 impl App {
     pub(super) fn the_sync_takes(&self, cx: &mut TestAppContext, folder: &str) {
-        let id = self.folder_id(cx, folder);
-        self.state.update(cx, |state, cx| {
-            state.delete_group_permanent(&id, cx).expect("it goes");
+        self.the_sync_does(cx, |database| {
+            change_folder(database, folder, |group| group.remove());
         });
-        cx.run_until_parked();
     }
 }
 
@@ -559,14 +558,16 @@ impl App {
 fn a_key_never_means_a_folder_nobody_has_seen(cx: &mut TestAppContext) {
     let app = open(cx, four_folders());
     app.keys_to_folder(cx, "Bank");
-    let first = app.folder_id(cx, "Archive");
     app.with(cx, |view, window, cx| {
-        assert!(view.means_the_folder(window, cx).is_some());
+        assert!(matches!(view.the_keys_mean(window, cx), TheKeys::Folder(_)));
         // Not even drawn yet.
         view.state.update(cx, |state, cx| {
-            state.delete_group_permanent(&first, cx).expect("it goes");
+            state.document_for_test().synced_for_test(|database| {
+                change_folder(database, "Archive", |group| group.remove());
+            });
+            cx.notify();
         });
-        assert!(view.means_the_folder(window, cx).is_none());
+        assert!(view.the_keys_mean(window, cx) == TheKeys::Nothing);
     });
     for keys in ["cmd-backspace", "cmd-e"] {
         app.keys(cx, keys);

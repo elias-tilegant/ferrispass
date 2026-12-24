@@ -42,10 +42,10 @@ pub(super) struct SidebarPane {
     heads: Vec<(SharedString, FocusHandle)>,
     /// Where the row or the head is that the keyboard is on.
     at_the_keys: Measured,
-    /// What the last frame showed: where the keyboard was, the folder there,
+    /// What the last frame showed: where the keyboard was, what was there,
     /// and all rows.
     keys: Option<KeysAt>,
-    pub shown_folder: Drawn<SharedString>,
+    pub shown_item: Drawn<SidebarItem>,
     pub shown_places: Drawn<Vec<SidebarItem>>,
     /// The plus over the vaults: its stop for Tab, and where it is.
     pub new_vault: FocusHandle,
@@ -62,7 +62,7 @@ impl SidebarPane {
             heads: Vec::new(),
             at_the_keys: Measured::default(),
             keys: None,
-            shown_folder: Drawn::default(),
+            shown_item: Drawn::default(),
             shown_places: Drawn::default(),
             new_vault: cx.focus_handle(),
             new_vault_at: Measured::default(),
@@ -74,8 +74,9 @@ impl SidebarPane {
     pub fn forget(&mut self) {
         self.scroll.set_offset(point(px(0.), px(0.)));
         self.heads.clear();
+        self.at_the_keys.set(None);
         self.keys = None;
-        self.shown_folder = Drawn::default();
+        self.shown_item = Drawn::default();
         self.shown_places = Drawn::default();
     }
 
@@ -94,7 +95,30 @@ impl SidebarPane {
         self.scroll.bounds()
     }
 
-    #[cfg(test)]
+    /// The heads are those with these folders now. Returns whether one is gone
+    /// that had the keyboard. That did not go to `rows` by hand.
+    pub fn heads_are(
+        &mut self,
+        folders: Vec<SharedString>,
+        rows: KeysAt,
+        window: &Window,
+        cx: &App,
+    ) -> bool {
+        let lost = self
+            .head_at_the_keys(window)
+            .is_some_and(|folder| !folders.contains(&folder));
+        self.heads.retain(|(id, _)| folders.contains(id));
+        for folder in folders {
+            if self.head_focus(&folder).is_none() {
+                self.heads.push((folder, cx.focus_handle()));
+            }
+        }
+        if lost {
+            self.keys = Some(rows);
+        }
+        lost
+    }
+
     pub fn head_focus(&self, folder: &str) -> Option<FocusHandle> {
         let mut heads = self.heads.iter();
         heads
@@ -124,6 +148,11 @@ impl SidebarPane {
         let gone = -self.scroll.offset().y + px(by);
         let gone = gone.clamp(px(0.), self.scroll.max_offset().y);
         self.scroll.set_offset(point(px(0.), -gone));
+    }
+
+    /// Whether `focus` is that of a button in one of the heads.
+    pub fn has_stop(&self, focus: &FocusHandle) -> bool {
+        *focus == self.new_vault || self.heads.iter().any(|(_, own)| own == focus)
     }
 
     /// The folder whose name stands in the head the keyboard is in.
@@ -166,15 +195,7 @@ impl MainView {
         cx: &App,
     ) -> Option<(Subject, Bounds<Pixels>)> {
         let pane = self.sidebar_pane.read(cx);
-        let about = if let Some(folder) = pane.head_at_the_keys(window) {
-            Subject::Folder(folder)
-        } else {
-            let zones = [Zone::Top, Zone::Middle, Zone::Foot];
-            let zone = zones
-                .into_iter()
-                .find(|zone| self.zone_focus[*zone as usize].is_focused(window))?;
-            subject(&self.rows_of(zone).nth(self.cursor_in(zone))?.item)?
-        };
+        let about = subject(self.item_at_the_keys(pane, window)?)?;
         Some((about, pane.at_the_keys.get()?))
     }
 
@@ -362,14 +383,15 @@ fn zone_head(
             };
             let own = inside.clone().unwrap_or_default();
             let id = ElementId::from((ElementId::from("main-new-folder"), own));
-            let mut plus = Tool::new(id, FpIcon::Plus, words)
-                .keys("cmd-shift-n")
-                .on_click(on(this, {
-                    let inside = inside.clone();
-                    move |main, _: &ClickEvent, window, cx| {
-                        main.begin_folder(inside.clone(), window, cx);
-                    }
-                }));
+            let mut plus = Tool::new(id, FpIcon::Plus, words).on_click(on(this, {
+                let inside = inside.clone();
+                move |main, _: &ClickEvent, window, cx| {
+                    main.begin_folder(inside.clone(), window, cx);
+                }
+            }));
+            if main.new_folder_comes_into(inside.as_ref(), pane, window) {
+                plus = plus.keys("cmd-shift-n");
+            }
             let mut heads = pane.heads.iter();
             if let Some((_, focus)) = heads.find(|(id, _)| Some(id) == inside.as_ref()) {
                 plus = plus.focus_handle(focus.clone());
@@ -466,28 +488,19 @@ impl Render for SidebarPane {
         let Some(main) = this.upgrade() else {
             return around;
         };
-        let customers = |row: &SidebarRow| match &row.item {
-            SidebarItem::Head(Some(Adds::Folder(Some(id)))) => Some(id.clone()),
-            _ => None,
-        };
-        let rows = main.read(cx).vm.sidebar().map(|vm| vm.rows.iter());
-        let ids: Vec<_> = rows.into_iter().flatten().filter_map(customers).collect();
-        for id in ids {
-            if !self.heads.iter().any(|(own, _)| *own == id) {
-                self.heads.push((id, cx.focus_handle()));
-            }
-        }
+        // The row the keyboard is on says it anew, if there is one.
+        self.at_the_keys.set(None);
         let main = main.read(cx);
         if !main.covered {
             let (now, rests) = (cx.background_executor().now(), main.noticed.rests);
-            // With the keyboard where it was, another folder is there because
-            // the rows moved.
-            let keys = main.keys_in_the_middle(self, window);
+            // With the keyboard where it was, another row is there because
+            // they moved.
+            let keys = main.keys_at(self, window);
             let moved = self.keys != keys;
             self.keys = keys;
             let rests_there = if moved { Duration::ZERO } else { rests.places };
-            let folder = main.folder_with_the_keys(self, window);
-            self.shown_folder.shows(folder, rests_there, now);
+            let item = main.item_at_the_keys(self, window).cloned();
+            self.shown_item.shows(item, rests_there, now);
             self.shown_places
                 .shows(main.the_places(), rests.places, now);
         }

@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use gpui_component::input;
 
 use super::menu::MenuKind;
+use super::on_screen::TheKeys;
 use super::sign_in::Button;
 use super::*;
 use crate::app::actions::{DuplicateEntry, EditEntry, MoveEntryToGroup};
@@ -288,15 +289,10 @@ impl Happens {
             Self::AnotherAction | Self::AnotherSystem => {}
             Self::TrashSwitched => {
                 let document = state.document_for_test();
-                let before = document.generation();
-                *document = copy_of(document, document.trash_is_off());
-                // The state after a sync has a number of its own.
-                let any = entries.first().expect("an entry").0.clone();
-                while state.document_for_test().generation() <= before {
-                    let document = state.document_for_test();
-                    document.toggle_starred(&any).expect("a star");
-                    document.toggle_starred(&any).expect("none");
-                }
+                let is_on = document.trash_is_off();
+                document.synced_for_test(|database| {
+                    database.meta.recyclebin_enabled = Some(is_on);
+                });
             }
             Self::CopyOfTheVault => {
                 let document = state.document_for_test();
@@ -311,7 +307,13 @@ impl Happens {
                 let _ = state.move_entry(id, &first_folder, cx);
             }
             Self::FolderGone => {
-                let _ = state.delete_group_permanent(&first_folder, cx);
+                state.document_for_test().synced_for_test(|database| {
+                    let mut groups = database.iter_all_groups();
+                    let first = groups.find(|group| group.id().to_string() == first_folder);
+                    let first = first.map(|group| group.id()).expect("the folder");
+                    drop(groups);
+                    database.group_mut(first).expect("the folder").remove();
+                });
             }
         }
         cx.notify();
@@ -363,7 +365,7 @@ impl Presses {
             Self::ToTrash => app.keys(cx, "enter"),
             // With another vault the menu and the keyboard are elsewhere.
             Self::FolderInMenu if app.menu_is_open(cx) => app.keys(cx, "enter"),
-            Self::FolderToTrash if app.at_the_keys(cx).is_some() => {
+            Self::FolderToTrash if app.keys_are_in_the_sidebar(cx) => {
                 app.keys(cx, "cmd-backspace");
             }
             Self::FolderInMenu | Self::FolderToTrash => {}
@@ -417,11 +419,11 @@ impl Presses {
                     view.toggle_star(key, window, cx);
                 }
             }
-            Self::FolderToTrash => {
-                if let Some(folder) = view.means_the_folder(window, cx) {
-                    view.delete_folder(&folder, window, cx);
-                }
-            }
+            Self::FolderToTrash => match view.the_keys_mean(window, cx) {
+                TheKeys::Folder(folder) => view.delete_folder(&folder, window, cx),
+                TheKeys::Entry => view.delete_by_key(window, cx),
+                TheKeys::Place | TheKeys::Nothing => {}
+            },
             Self::FolderInMenu => {
                 let last = view.menu_rows(MenuKind::Row).len().saturating_sub(1);
                 view.run_menu_row(MenuKind::Row, last, now, window, cx);

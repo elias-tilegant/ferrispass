@@ -577,13 +577,16 @@ impl RowsPane {
         (begins + measured.edges[at], begins + measured.edges[at + 1])
     }
 
-    /// Where a menu hangs from the row of `key`: under it, or at the edge of
-    /// the list when the row is not in view.
-    pub fn under(&self, key: Option<&EntryKey>) -> Option<Point<Pixels>> {
+    /// Brings the row of `key` into view at once, for the menu that hangs from
+    /// it, and returns where that is: under the row.
+    pub fn brings_to(&mut self, key: &EntryKey) -> Option<Point<Pixels>> {
         let measured = self.measured.as_ref()?;
-        let at = measured.items.iter().position(|item| item.key() == key)?;
+        let row = |item: &ListItem| item.key() == Some(key);
+        let at = measured.items.iter().position(row)?;
         let list = self.scroll.bounds();
-        let bottom = list.top() + self.scroll.offset().y + measured.edges[at + 1];
+        let top = measured.scroll_to(at, -self.scroll.offset().y, list.size.height);
+        self.scroll.set_offset(point(px(0.), -top));
+        let bottom = list.top() - top + measured.edges[at + 1];
         let left = list.left() + px(dimension::SPACE_24);
         Some(point(left, bottom.clamp(list.top(), list.bottom())))
     }

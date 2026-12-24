@@ -242,6 +242,10 @@ enum Told {
     Failed(SharedString),
 }
 
+/// What is around the focus in the sidebar, also when that is on one of the
+/// buttons there.
+const SIDEBAR: &str = "MainSidebar";
+
 /// Whether VoiceOver runs, as macOS says.
 fn voiceover_running() -> bool {
     crate::ui::ds::a11y_prefs::read().voiceover
@@ -308,7 +312,12 @@ impl MainView {
             // GPUI says so while it still draws, when nothing can ask to be
             // drawn, so the menu closes a moment later.
             cx.on_focus_out(&menu_focus, window, |_, _, window, cx| {
-                cx.defer_in(window, |view, window, cx| view.close_menu(window, cx));
+                cx.defer_in(window, |view, window, cx| {
+                    // Another one may have opened in its place meanwhile.
+                    if !view.menu_focus.is_focused(window) {
+                        view.close_menu(window, cx);
+                    }
+                });
             }),
         ];
         let mut view = Self {
@@ -548,6 +557,7 @@ impl MainView {
                 self.vm.query().trim().to_string(),
             )),
         };
+        self.heads_follow(window, cx);
         let before = std::mem::replace(&mut self.settled, now);
         let moved = before.selected != self.settled.selected;
         if before.page != self.settled.page {
@@ -556,15 +566,18 @@ impl MainView {
                 .take_if(|question| Some(question.about()) != shown);
             // The menu was about it as well.
             if self.menu_is_open(menu::MenuKind::Entry) || self.has_its_menu(&Subject::Shown) {
-                self.close_menu(window, cx);
+                self.menu_goes(by_hand, window, cx);
             }
             self.stop_waiting(cx);
             self.page_pane.update(cx, |pane, _| pane.begin_again());
         }
-        // The folder or the vault it was about is gone.
-        if self.menu_is_open(menu::MenuKind::Row) && self.menu_rows(menu::MenuKind::Row).is_empty()
+        // The folder or the vault it was about is gone, or there is nothing to
+        // choose from any more.
+        if self
+            .menu
+            .is_some_and(|menu| self.menu_rows(menu.kind).is_empty())
         {
-            self.close_menu(window, cx);
+            self.menu_goes(by_hand, window, cx);
         }
         // A question belongs to what was on the screen, and that is another
         // list by now.
@@ -924,9 +937,41 @@ impl MainView {
             && (self.list_focus.is_focused(window) || !window.last_input_was_keyboard())
     }
 
-    /// Whether the keyboard is in one of the zones of the sidebar.
+    /// Whether the keyboard is in the sidebar: on a row, in a head or on one
+    /// of the buttons.
     fn in_the_sidebar(&self, window: &Window) -> bool {
-        self.zone_focus.iter().any(|zone| zone.is_focused(window))
+        let around = window.context_stack();
+        around.iter().any(|context| context.contains(SIDEBAR))
+    }
+
+    /// Where the keyboard goes back to after a menu or a name: the stop it is
+    /// on in the sidebar, or the search. From everywhere else it goes to the
+    /// list.
+    fn comes_from(&self, window: &Window, cx: &App) -> Option<FocusHandle> {
+        let stays = self.in_the_sidebar(window) || self.search_has_focus(window, cx);
+        window.focused(cx).filter(|_| stays)
+    }
+
+    /// Gives the keyboard back there, if that is still in the window, or to
+    /// the list.
+    fn give_back(&self, to: Option<&FocusHandle>, window: &mut Window, cx: &mut Context<Self>) {
+        let is_there = |focus: &&FocusHandle| {
+            let pane = self.sidebar_pane.read(cx);
+            let in_the_sidebar = self.zone_focus.contains(focus) || pane.has_stop(focus);
+            let searches = self.search.read(cx).focus_handle(cx) == **focus;
+            self.is_shown() && (in_the_sidebar && self.has_sidebar() || searches && !self.starts())
+        };
+        match to.filter(is_there) {
+            Some(focus) => window.focus(focus, cx),
+            None => self.take_focus(window, cx),
+        }
+    }
+
+    /// Whether the vault that is open is the one the view shows. It hears of a
+    /// change a moment later.
+    fn is_the_open_vault(&self, cx: &App) -> bool {
+        let open = self.state.read(cx).open_vault().map(|vault| vault.id());
+        matches!((self.session, open), (Some(shown), Some(open)) if shown.same_session(open))
     }
 }
 
@@ -996,6 +1041,7 @@ impl Render for MainView {
                     .tab_group()
                     .tab_index(1)
                     .tab_stop(false)
+                    .key_context(SIDEBAR)
                     .child(pane(&self.sidebar_pane, full, window)),
             );
         }

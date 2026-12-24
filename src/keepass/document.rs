@@ -1190,6 +1190,13 @@ impl VaultDocument {
         id
     }
 
+    /// Stands for a sync that brought `change`.
+    #[cfg(test)]
+    pub(crate) fn synced_for_test(&mut self, change: impl FnOnce(&mut Database)) {
+        change(&mut self.database);
+        self.refresh_snapshot();
+    }
+
     fn refresh_snapshot(&mut self) {
         enforce_history_limits(&mut self.database);
         // Right after the trim, and after every tracked edit has closed: an

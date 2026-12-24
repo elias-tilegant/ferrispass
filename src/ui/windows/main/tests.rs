@@ -7,6 +7,7 @@ mod drag;
 mod drawing;
 mod first_star;
 mod folders;
+mod keys_in_the_sidebar;
 mod menus;
 mod one_thing;
 mod pages;
@@ -166,6 +167,20 @@ pub(super) fn folder(
     folder.id().to_string()
 }
 
+/// What a sync does to the folder with this name.
+pub(super) fn change_folder(
+    database: &mut Database,
+    name: &str,
+    change: impl FnOnce(GroupMut<'_>),
+) {
+    let id = database
+        .iter_all_groups()
+        .find(|group| group.name == name)
+        .map(|group| group.id())
+        .unwrap_or_else(|| panic!("no folder {name}"));
+    change(database.group_mut(id).expect("the folder"));
+}
+
 /// Three systems of a customer and what goes with them. Every value is said
 /// once in the whole vault, so that a copy tells which entry it came from.
 pub(crate) fn consultant() -> VaultDocument {
@@ -268,6 +283,20 @@ impl App {
     /// entry can be used through it.
     pub fn lock_screen_is_gone(&self, cx: &mut TestAppContext) {
         self.wait(cx, Duration::from_millis(400));
+    }
+
+    /// A sync changes the vault that is open. It is not drawn yet.
+    pub fn the_sync_brings(&self, cx: &mut TestAppContext, change: impl FnOnce(&mut Database)) {
+        self.state.update(cx, |state, cx| {
+            state.document_for_test().synced_for_test(change);
+            cx.notify();
+        });
+    }
+
+    /// The same, and the window shows it.
+    pub fn the_sync_does(&self, cx: &mut TestAppContext, change: impl FnOnce(&mut Database)) {
+        self.the_sync_brings(cx, change);
+        cx.run_until_parked();
     }
 
     /// Changes an entry as the editor does, and saves.

@@ -10,13 +10,15 @@
 //! front of it, the name waits.
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, Focusable as _, IntoElement as _,
-    ParentElement as _, ScrollHandle, SharedString, Subscription, WeakEntity, Window,
+    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _,
+    IntoElement as _, ParentElement as _, ScrollHandle, SharedString, Subscription, WeakEntity,
+    Window,
 };
 use gpui_component::input::{InputEvent, InputState};
 
 use super::MainView;
 use super::entry::{answers_for_good, body, pressed};
+use super::on_screen::TheKeys;
 use super::sidebar::SidebarPane;
 use super::sign_in::Button;
 use crate::tr;
@@ -32,8 +34,8 @@ use crate::ui::vm::question::Question;
 /// The field the name of a folder is written in.
 pub(super) struct NameField {
     pub input: Entity<InputState>,
-    /// The keyboard was in the sidebar before, and goes back there.
-    in_the_sidebar: bool,
+    /// Where the keyboard was in the sidebar or the search, and goes back to.
+    came_from: Option<FocusHandle>,
     _subscriptions: [Subscription; 2],
 }
 
@@ -42,8 +44,9 @@ pub(super) struct NameField {
 pub(super) enum KeysAt {
     /// The button in the head with the customers in it.
     Head(SharedString),
-    /// The row with this number, or that of the place that is shown.
-    Row(Option<usize>),
+    /// The row with this number in a zone, or that of the place that is
+    /// shown.
+    Row(Zone, Option<usize>),
 }
 
 impl MainView {
@@ -67,38 +70,80 @@ impl MainView {
     }
 
     /// The folder the keyboard is on in the sidebar: its row, or the button
-    /// in the head with the customers in it. The keys that change an entry
-    /// change that folder then.
+    /// in the head with the customers in it.
     pub(super) fn folder_at_the_keys(&self, window: &Window, cx: &App) -> Option<SharedString> {
-        self.folder_with_the_keys(self.sidebar_pane.read(cx), window)
+        let item = self.item_at_the_keys(self.sidebar_pane.read(cx), window)?;
+        item.folder().map(|id| id.to_string().into())
     }
 
-    /// The same for the pane itself, while it is drawn.
-    pub(super) fn folder_with_the_keys(
+    /// What the row or the head stands for that the keyboard is on. The
+    /// buttons beside them are neither.
+    pub(super) fn item_at_the_keys(
         &self,
         pane: &SidebarPane,
         window: &Window,
-    ) -> Option<SharedString> {
-        match self.keys_in_the_middle(pane, window)? {
-            KeysAt::Head(folder) => Some(folder),
-            KeysAt::Row(_) => {
-                let at = self.cursor_in(Zone::Middle);
-                let row = self.rows_of(Zone::Middle).nth(at)?;
-                row.folder().map(|id| id.to_string().into())
+    ) -> Option<&SidebarItem> {
+        match self.keys_at(pane, window)? {
+            KeysAt::Head(folder) => {
+                let rows = &self.vm.sidebar()?.rows;
+                let items = rows.iter().map(|row| &row.item);
+                items
+                    .filter(|item| matches!(item, SidebarItem::Head(_)))
+                    .find(|item| item.folder() == Some(&folder))
+            }
+            KeysAt::Row(zone, _) => {
+                let row = self.rows_of(zone).nth(self.cursor_in(zone))?;
+                Some(&row.item)
             }
         }
     }
 
-    pub(super) fn keys_in_the_middle(&self, pane: &SidebarPane, window: &Window) -> Option<KeysAt> {
-        let zone = Zone::Middle as usize;
+    pub(super) fn keys_at(&self, pane: &SidebarPane, window: &Window) -> Option<KeysAt> {
         let head = pane.head_at_the_keys(window).map(KeysAt::Head);
         head.or_else(|| {
-            let focused = self.zone_focus[zone].is_focused(window);
-            focused.then(|| KeysAt::Row(self.cursors[zone]))
+            let zones = [Zone::Top, Zone::Middle, Zone::Foot];
+            let zone = zones
+                .into_iter()
+                .find(|zone| self.zone_focus[*zone as usize].is_focused(window))?;
+            Some(KeysAt::Row(zone, self.cursors[zone as usize]))
         })
     }
 
-    /// Puts the keyboard on the row of a folder, if it has one.
+    /// The buttons of the heads go with the heads. When the one the keyboard
+    /// is on goes, the rows have it: it is in the sidebar still, and what it
+    /// is on now somebody has to read first.
+    pub(super) fn heads_follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let rows = self.vm.sidebar().map(|sidebar| sidebar.rows.iter());
+        let heads: Vec<SharedString> = rows
+            .into_iter()
+            .flatten()
+            .filter(|row| matches!(row.item, SidebarItem::Head(_)))
+            .filter_map(|row| Some(row.folder()?.to_string().into()))
+            .collect();
+        let middle = Zone::Middle as usize;
+        let rows = KeysAt::Row(Zone::Middle, self.cursors[middle]);
+        let lost = self
+            .sidebar_pane
+            .update(cx, |pane, cx| pane.heads_are(heads, rows, window, cx));
+        if lost {
+            window.focus(&self.zone_focus[middle], cx);
+        }
+    }
+
+    /// Whether ⇧⌘N does what the button in the head of a group does, which
+    /// makes a folder in `inside`. Only that one shows the keys.
+    pub(super) fn new_folder_comes_into(
+        &self,
+        inside: Option<&SharedString>,
+        pane: &SidebarPane,
+        window: &Window,
+    ) -> bool {
+        let at_the_keys = self.item_at_the_keys(pane, window);
+        at_the_keys.and_then(SidebarItem::folder) == inside.map(|id| &**id)
+    }
+
+    /// Puts the keyboard on the row of a folder, or on the button in its
+    /// head, if it has one of them.
     fn keys_go_to(&mut self, folder: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let at = self
             .rows_of(Zone::Middle)
@@ -106,8 +151,10 @@ impl MainView {
         if at.is_some() {
             self.cursors[Zone::Middle as usize] = at;
             window.focus(&self.zone_focus[Zone::Middle as usize], cx);
+            return true;
         }
-        at.is_some()
+        let head = self.sidebar_pane.read(cx).head_focus(folder);
+        head.inspect(|focus| window.focus(focus, cx)).is_some()
     }
 
     // --------------------------------------------------------- the names --
@@ -125,9 +172,18 @@ impl MainView {
 
     /// ⇧⌘N: a folder at the top, as the plus beside "Folders" makes one. With
     /// the keyboard on a folder in the sidebar it is what the menu of that
-    /// folder does, which shows the same keys.
+    /// folder does, which shows the same keys. While the name of a new one is
+    /// written it is the next one beside that.
     pub(super) fn begin_folder_here(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let inside = self.folder_at_the_keys(window, cx);
+        let inside = match self.vm.naming() {
+            Some(Naming::New { inside }) => inside.clone(),
+            Some(Naming::Folder(_)) => None,
+            None => match self.the_keys_mean(window, cx) {
+                TheKeys::Folder(folder) => Some(folder),
+                TheKeys::Entry | TheKeys::Place => None,
+                TheKeys::Nothing => return,
+            },
+        };
         self.begin_folder(inside, window, cx);
     }
 
@@ -149,16 +205,12 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.is_shown() {
+        if !self.is_shown() || self.is_covered(cx) {
             return;
         }
-        let in_the_sidebar = self.in_the_sidebar(window)
-            || self
-                .sidebar_pane
-                .read(cx)
-                .head_at_the_keys(window)
-                .is_some();
         self.put_away(window, cx);
+        // Where a name that was written until now has left it.
+        let came_from = self.comes_from(window, cx);
         self.vm.name_folder(Some(naming));
         if self.vm.naming().is_none() {
             return;
@@ -188,7 +240,7 @@ impl MainView {
         });
         self.naming = Some(NameField {
             input,
-            in_the_sidebar,
+            came_from,
             _subscriptions: subscriptions,
         });
         self.opens_over_the_page();
@@ -208,7 +260,7 @@ impl MainView {
     /// another app only comes in between. A press of the mouse ends first:
     /// the rows move once the name is there, and it meant the one it was on.
     pub(super) fn name_is_left(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let waits = self.covered || self.mouse_is_down || !window.is_window_active();
+        let waits = self.is_covered(cx) || self.mouse_is_down || !window.is_window_active();
         if self.naming.is_some() && !waits && !self.name_has_focus(window, cx) {
             self.end_name(true, window, cx);
         }
@@ -235,13 +287,8 @@ impl MainView {
             return;
         }
         let there = named.is_some_and(|folder| self.keys_go_to(&folder, window, cx));
-        if there {
-            return;
-        }
-        if field.in_the_sidebar {
-            window.focus(&self.zone_focus[Zone::Middle as usize], cx);
-        } else {
-            self.focus_list(window, cx);
+        if !there {
+            self.give_back(field.came_from.as_ref(), window, cx);
         }
     }
 
@@ -253,6 +300,10 @@ impl MainView {
         name: &str,
         cx: &mut Context<Self>,
     ) -> Option<SharedString> {
+        // Never into another vault than the one it was written for.
+        if !self.is_the_open_vault(cx) {
+            return None;
+        }
         let done = match naming {
             Naming::Folder(folder) => {
                 if self.vm.folder_name(&folder).is_some_and(|is| is == name) {

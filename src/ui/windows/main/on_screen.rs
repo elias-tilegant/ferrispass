@@ -7,12 +7,15 @@
 //! ([`MainView::means_the_entry`]), one for the two buttons of its page
 //! ([`MainView::means_the_buttons`]), and one for ⌘Z
 //! ([`MainView::means_the_undo`]). The sidebar and the menus have theirs: for
-//! the folder the keyboard is on ([`MainView::means_the_folder`]), for the row
-//! something is let go over ([`MainView::means_the_places`]) and for the row
-//! of a menu ([`MainView::means_the_menu`]). Each brings the view up to date
-//! and then compares what a press would act on with what the last frame
-//! showed. When that is not the same, or the frame is too fresh to have been
-//! read, the press does nothing.
+//! the row something is let go over ([`MainView::means_the_places`]) and for
+//! the row of a menu ([`MainView::means_the_menu`]). Each brings the view up
+//! to date and then compares what a press would act on with what the last
+//! frame showed. When that is not the same, or the frame is too fresh to have
+//! been read, the press does nothing.
+//!
+//! Some keys mean a folder or the entry, by where the keyboard is
+//! ([`MainView::the_keys_mean`]). In the sidebar they never mean the entry,
+//! whatever stands under the keyboard there.
 //!
 //! How long a frame has to stand there depends on who changed it. What came
 //! by itself waits for [`QUESTION_RESTS`]. What somebody chose, the next row
@@ -57,6 +60,12 @@ impl<T: PartialEq> Drawn<T> {
         }
     }
 
+    /// What is shown stays, and a press means it only a moment after `now`: the
+    /// one that is on its way was for something else, which is gone.
+    pub fn waits_again(&mut self, now: Instant) {
+        self.counts_from = Some(now + QUESTION_RESTS);
+    }
+
     /// Whether a press that began at `at` means `now`, what is there by now.
     fn is_meant(&self, now: Option<&T>, at: Instant) -> bool {
         now.is_some()
@@ -98,6 +107,19 @@ pub(super) struct TheMenu {
     /// The entry on the page, when it is about that.
     entry: Option<EntryKey>,
     rows: Vec<Runs>,
+}
+
+/// What a key means that is there for a folder and for an entry.
+#[derive(Clone, PartialEq, Eq)]
+pub(super) enum TheKeys {
+    /// The entry on the page.
+    Entry,
+    /// This folder: the keyboard is on it in the sidebar, or its menu is open.
+    Folder(SharedString),
+    /// Something else in the sidebar, which such a key does nothing to.
+    Place,
+    /// A row that nobody can have read yet.
+    Nothing,
 }
 
 /// How long the next frame has to stand on the screen before a press means
@@ -253,8 +275,13 @@ impl MainView {
     /// one that this view has not heard of yet, and the lock screen fades over
     /// the vault that has just opened.
     fn sees_the_vault(&self, cx: &App) -> bool {
-        let covered = self.covered || self.state.read(cx).overlay().is_active();
-        self.session.is_some() && !covered && !(self.host.veiled)(cx)
+        self.session.is_some() && !self.is_covered(cx) && !(self.host.veiled)(cx)
+    }
+
+    /// Whether a dialog lies over the window, also one that opened after the
+    /// last frame.
+    pub(super) fn is_covered(&self, cx: &App) -> bool {
+        self.covered || self.state.read(cx).overlay().is_active()
     }
 
     /// The way in for whatever uses or changes the entry that is shown, by a
@@ -296,19 +323,41 @@ impl MainView {
         (self.sees_the_vault(cx) && drawn.is_meant(Some(&undo), at)).then_some(undo)
     }
 
-    /// The way in for the keys that change the folder the keyboard is on in
-    /// the sidebar. A sync moves the rows, and not the keyboard.
-    pub(super) fn means_the_folder(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<SharedString> {
+    /// The way in for the keys that mean a folder or the entry: delete, edit,
+    /// new. A sync moves the rows of the sidebar, and not the keyboard, so a
+    /// row has to be the one that somebody could read there. It is asked
+    /// before an open menu is closed, since that shows such keys as well.
+    pub(super) fn the_keys_mean(&mut self, window: &mut Window, cx: &mut Context<Self>) -> TheKeys {
+        let had_menu = self.row_menu.is_some();
         self.catch_up(window, cx);
         let now = cx.background_executor().now();
+        match self.row_menu.as_ref().map(|menu| menu.about.clone()) {
+            Some(Subject::Shown) => return TheKeys::Entry,
+            Some(about) => {
+                return match about {
+                    _ if !self.means_the_menu(MenuKind::Row, now, window, cx) => TheKeys::Nothing,
+                    Subject::Folder(folder) => TheKeys::Folder(folder),
+                    _ => TheKeys::Place,
+                };
+            }
+            // What it was about is gone, and nobody has seen that.
+            None if had_menu => return TheKeys::Nothing,
+            None => {}
+        }
+        if !self.in_the_sidebar(window) {
+            return TheKeys::Entry;
+        }
         let pane = self.sidebar_pane.read(cx);
-        let folder = self.folder_with_the_keys(pane, window)?;
-        (self.sees_the_vault(cx) && pane.shown_folder.is_meant(Some(&folder), now))
-            .then_some(folder)
+        let Some(item) = self.item_at_the_keys(pane, window) else {
+            return TheKeys::Place;
+        };
+        if !self.sees_the_vault(cx) || !pane.shown_item.is_meant(Some(item), now) {
+            return TheKeys::Nothing;
+        }
+        match item.folder() {
+            Some(folder) => TheKeys::Folder(folder.to_string().into()),
+            None => TheKeys::Place,
+        }
     }
 
     /// The way in for what is let go over a row of the sidebar now: whether

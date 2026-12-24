@@ -20,6 +20,7 @@ use gpui::{
 };
 
 use super::commands::Then;
+use super::on_screen::TheKeys;
 use super::{MainView, on};
 use crate::app::actions::{
     AddSharePointVault, DuplicateEntry, EditEntry, LockVault, MoveEntryToGroup, OpenVault,
@@ -211,21 +212,13 @@ impl MainView {
     ) {
         self.put_away(window, cx);
         self.catch_up(window, cx);
-        if self.vm.commands_of(&about).is_empty() {
+        if self.is_covered(cx) || self.vm.commands_of(&about).is_empty() {
             return;
         }
-        let stays = self.in_the_sidebar(window)
-            || self.sidebar_pane.read(cx).new_vault.is_focused(window)
-            || self
-                .sidebar_pane
-                .read(cx)
-                .head_at_the_keys(window)
-                .is_some()
-            || self.search_has_focus(window, cx);
         self.row_menu = Some(RowMenu {
             about,
             hangs,
-            came_from: window.focused(cx).filter(|_| stays),
+            came_from: self.comes_from(window, cx),
         });
         self.menu = Some(OpenMenu {
             kind: MenuKind::Row,
@@ -266,15 +259,27 @@ impl MainView {
             return Then::Done;
         }
         let first = Some(0);
-        if let Some((about, row)) = self.row_at_the_keys(window, cx) {
+        if self.in_the_sidebar(window) {
+            if self.the_keys_mean(window, cx) == TheKeys::Nothing {
+                return Then::Done;
+            }
+            let Some((about, row)) = self.row_at_the_keys(window, cx) else {
+                return Then::GoesOn;
+            };
             let hangs = point(row.left() + px(dimension::SPACE_24), row.bottom());
             self.open_row_menu(about, hangs, first, window, cx);
-        } else if self.keys_mean_the_list(window, cx) && self.vm.selected().is_some() {
-            if let Some(hangs) = self.rows_pane.read(cx).under(self.vm.selected()) {
-                self.open_row_menu(Subject::Shown, hangs, first, window, cx);
-            }
-        } else {
+            return Then::Done;
+        }
+        let selected = self.vm.selected().cloned();
+        let Some(key) = selected.filter(|_| self.keys_mean_the_list(window, cx)) else {
             return Then::GoesOn;
+        };
+        let under = self.rows_pane.update(cx, |rows, cx| {
+            cx.notify();
+            rows.brings_to(&key)
+        });
+        if let Some(hangs) = under {
+            self.open_row_menu(Subject::Shown, hangs, first, window, cx);
         }
         Then::Done
     }
@@ -287,15 +292,27 @@ impl MainView {
         };
         let row_menu = self.row_menu.take();
         if self.menu_focus.is_focused(window) {
-            match row_menu.as_ref().and_then(|menu| menu.came_from.as_ref()) {
-                Some(focus) if self.is_shown() => window.focus(focus, cx),
-                _ => self.take_focus(window, cx),
-            }
+            let came_from = row_menu.as_ref().and_then(|menu| menu.came_from.as_ref());
+            self.give_back(came_from, window, cx);
         }
         if row_menu.is_some() {
             self.draw_sidebar(cx);
         }
         self.menu_changed(menu.kind, cx);
+    }
+
+    /// A menu goes because something changed: what it was about is gone, or it
+    /// has nothing to choose from any more. When that came by itself, the key
+    /// that was on its way to it is none for the entry on the page.
+    pub(super) fn menu_goes(&mut self, by_hand: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_menu(window, cx);
+        if !by_hand {
+            let now = cx.background_executor().now();
+            self.page_pane.update(cx, |page, _| {
+                page.shown_entry.waits_again(now);
+                page.shown_buttons.waits_again(now);
+            });
+        }
     }
 
     /// Draws what the menu hangs in: its pane, or the window.

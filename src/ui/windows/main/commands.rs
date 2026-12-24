@@ -23,6 +23,7 @@ use gpui::{
 
 use gpui_component::input;
 
+use super::on_screen::TheKeys;
 use super::{MainView, menu::OpenMenu};
 use crate::app::actions::{
     APP_CONTEXT, CopyCode, CopyPassword, CopyUrl, CopyUsername, CopyUsernameFormerKey, DeleteEntry,
@@ -126,22 +127,26 @@ pub fn commands(root: Div, view: &Entity<MainView>) -> Div {
         Then::Done
     });
 
-    let root = on(root, view, |main, _: &MainToggleStar, window, cx| {
-        if let Some(key) = main.live_or_say(window, cx) {
+    let root = on_the_keys::<MainToggleStar>(root, view, |main, keys, window, cx| {
+        if keys == TheKeys::Entry
+            && let Some(key) = main.live_or_say(window, cx)
+        {
             main.toggle_star(&key, window, cx);
         }
         Then::Done
     });
-    let root = on(root, view, |main, _: &DeleteEntry, window, cx| {
-        if main.folder_at_the_keys(window, cx).is_none() {
-            main.delete_by_key(window, cx);
-        } else if let Some(folder) = main.means_the_folder(window, cx) {
-            main.delete_folder(&folder, window, cx);
+    let root = on_the_keys::<DeleteEntry>(root, view, |main, keys, window, cx| {
+        match keys {
+            TheKeys::Entry => main.delete_by_key(window, cx),
+            TheKeys::Folder(folder) => main.delete_folder(&folder, window, cx),
+            TheKeys::Place | TheKeys::Nothing => {}
         }
         Then::Done
     });
-    let root = on(root, view, |main, _: &MainNewFolder, window, cx| {
-        main.begin_folder_here(window, cx);
+    let root = in_menus(root, view, |main, _: &MainNewFolder, window, cx| {
+        if !key_repeat::is_a_repeat() {
+            main.begin_folder_here(window, cx);
+        }
         Then::Done
     });
     let root = on(root, view, |main, _: &MainUndo, window, cx| {
@@ -166,23 +171,29 @@ pub fn commands(root: Div, view: &Entity<MainView>) -> Div {
             cx.stop_propagation();
         }
     });
-    let root = on(root, view, |main, _: &DuplicateEntry, window, cx| {
-        main.duplicate_shown(window, cx);
+    let root = on_the_keys::<DuplicateEntry>(root, view, |main, keys, window, cx| {
+        if keys == TheKeys::Entry {
+            main.duplicate_shown(window, cx);
+        }
         Then::Done
     });
 
-    // The editor and the typing into another window are the old code's.
-    let root = on(root, view, |main, _: &EditEntry, window, cx| {
-        if main.folder_at_the_keys(window, cx).is_none() {
-            return main.hand_over(window, cx);
-        }
-        if let Some(folder) = main.means_the_folder(window, cx) {
-            main.begin_rename(&folder, window, cx);
+    // The editor and the typing into another window are the old code's. It is
+    // on the same element, so nothing goes on to it that is not the entry's.
+    let root = on_the_keys::<EditEntry>(root, view, |main, keys, window, cx| {
+        match keys {
+            TheKeys::Entry => return main.hand_over(window, cx),
+            TheKeys::Folder(folder) => main.begin_rename(&folder, window, cx),
+            TheKeys::Place | TheKeys::Nothing => {}
         }
         Then::Done
     });
-    let root = on(root, view, |main, _: &MoveEntryToGroup, window, cx| {
-        main.hand_over(window, cx)
+    let root = on_the_keys::<MoveEntryToGroup>(root, view, |main, keys, window, cx| {
+        if keys == TheKeys::Entry {
+            main.hand_over(window, cx)
+        } else {
+            Then::Done
+        }
     });
     let root = on(
         root,
@@ -191,12 +202,15 @@ pub fn commands(root: Div, view: &Entity<MainView>) -> Div {
     );
     let starts = view.clone();
     let root = root.on_action(move |_: &NewEntry, window, cx| {
-        starts.update(cx, |main, cx| main.put_away(window, cx));
+        if key_repeat::is_a_repeat() {
+            return;
+        }
+        let begins = starts.update(cx, |main, cx| main.of_a_new_entry(window, cx));
         // The shell reads this view on the way, so it is not lent out.
-        let main = starts.read(cx);
-        let (title, folder) = main.of_a_new_entry(window, cx);
-        let new_entry = main.host.new_entry.clone();
-        new_entry(title, folder, window, cx);
+        let new_entry = starts.read(cx).host.new_entry.clone();
+        if let Some((title, folder)) = begins {
+            new_entry(title, folder, window, cx);
+        }
     });
 
     let types = view.clone();
@@ -226,6 +240,25 @@ fn on<A: Action>(
         }
         main.put_away(window, cx);
         run(main, action, window, cx)
+    })
+}
+
+/// A command that means a folder or the entry, by where the keyboard is. That
+/// is asked first: the menu of a folder shows its keys as well, and closes
+/// then. While somebody writes the name of a folder it is about neither, and
+/// the name stays open.
+fn on_the_keys<A: Action>(
+    root: Div,
+    view: &Entity<MainView>,
+    run: impl Fn(&mut MainView, TheKeys, &mut Window, &mut Context<MainView>) -> Then + 'static,
+) -> Div {
+    in_menus(root, view, move |main, _: &A, window, cx| {
+        if key_repeat::is_a_repeat() || main.naming.is_some() {
+            return Then::Done;
+        }
+        let keys = main.the_keys_mean(window, cx);
+        main.put_away(window, cx);
+        run(main, keys, window, cx)
     })
 }
 
@@ -422,23 +455,30 @@ impl MainView {
 
     /// What a new entry begins with: what was searched for without a match,
     /// and the folder the keyboard is on in the sidebar, or else the one that
-    /// is shown.
+    /// is shown. One that has just got its name is that folder too. `None`
+    /// while nobody can have read which one it is.
     pub(super) fn of_a_new_entry(
-        &self,
-        window: &Window,
-        cx: &gpui::App,
-    ) -> (SharedString, Option<String>) {
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<(SharedString, Option<String>)> {
+        let writes = self.naming.is_some();
+        let keys = self.the_keys_mean(window, cx);
+        self.put_away(window, cx);
+        let folder = match keys {
+            _ if writes => self.folder_at_the_keys(window, cx),
+            TheKeys::Folder(folder) => Some(folder),
+            TheKeys::Entry | TheKeys::Place => None,
+            TheKeys::Nothing => return None,
+        };
         let title = match self.vm.page() {
             Some(Page::NoMatch(page)) => page.query.clone(),
             _ => SharedString::default(),
         };
-        let folder = self
-            .folder_at_the_keys(window, cx)
-            .map(|folder| folder.to_string())
-            .or_else(|| match self.vm.place() {
-                Place::Group(folder) => Some(folder.clone()),
-                _ => None,
-            });
-        (title, folder)
+        let shown = match self.vm.place() {
+            Place::Group(folder) => Some(folder.clone()),
+            _ => None,
+        };
+        Some((title, folder.map(|id| id.to_string()).or(shown)))
     }
 }
