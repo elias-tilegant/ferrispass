@@ -67,7 +67,7 @@ Both questions take an answer only once they have been in view for 300 ms. The l
 
 ### One press does one thing
 
-A click arrives when the key or the mouse button comes up, and what counts is what was there when it went down. `ui::windows::press` notes that for quick access and for this window: when the press began, whether it was a key, and which menu was open. A key on a button of the page is a Return like the one in the list, so it waits as long after a question and counts from when it went down. VoiceOver's press is a click. The arrows go on while they are held. No other key does anything more until it comes up, and a Return that opened a form does not save it as well.
+A click arrives when the key or the mouse button comes up, and what counts is what was there when it went down. `ui::windows::press` notes that for quick access and for this window: when the press began, whether it was a key, and which menu was open. A key on a button of the page is a Return like the one in the list, so it waits as long after a question and counts from when it went down. On "Security", where Return signs in to nothing, it is a press on that button. VoiceOver's press is a click. The arrows go on while they are held. No other key does anything more until it comes up, and a Return that opened a form does not save it as well.
 
 ### What is drawn when
 

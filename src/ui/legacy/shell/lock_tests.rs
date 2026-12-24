@@ -13,6 +13,7 @@ use crate::keepass::VaultDocument;
 use crate::launch::{LaunchHandle, TempLaunchFile};
 use crate::platform::key_repeat;
 use crate::platform::secure_input::fake::{Fake, FakeApi};
+use crate::sync::http;
 use crate::ui::vm::switcher::Stop;
 use crate::ui::windows::panel::{
     self,
@@ -644,8 +645,8 @@ fn return_never_gives_the_changes_up(cx: &mut TestAppContext) {
 /// switcher nor a file. Before it, all of them do.
 #[gpui::test]
 fn a_waiting_lock_opens_no_other_vault(cx: &mut TestAppContext) {
-    // The way to SharePoint asks Microsoft at once. Nobody answers here.
-    crate::sync::http::fake::serve(|_| (503, String::new()));
+    // "SharePoint" asks Microsoft for a code at once.
+    http::fake::serve(|_| (503, String::new()));
     let app = bench(cx);
     let main = app.open_window(cx);
     app.unlock(cx);
