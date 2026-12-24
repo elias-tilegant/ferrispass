@@ -1,5 +1,7 @@
 //! One more vault: the window for it, and the way back from there.
 
+use std::path::Path;
+
 use super::*;
 use crate::app::start::purpose::Way;
 use crate::tr;
@@ -37,14 +39,30 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         if self.is_in_the_middle_of_something(cx) {
-            let name = self.shown_vault_name(&vault, cx);
-            window.push_notification(tr!("start.another.waits", vault = name), cx);
+            if let Some(notice) = self.how_to_get_to(&vault, cx) {
+                window.push_notification(notice, cx);
+            }
             return;
         }
         // An editor that nothing was typed into goes like any other overlay.
         self.clear_entry_form(window, cx);
         self.state.update(cx, |state, cx| state.close_overlay(cx));
         self.open_recent(vault, window, cx);
+    }
+
+    /// What the notice says about `vault`, which waits behind what is on the
+    /// screen. One that was joined before may be locked.
+    pub(crate) fn how_to_get_to(&self, vault: &Path, cx: &App) -> Option<SharedString> {
+        // Nothing leads to another vault while a lock waits for a save.
+        if self.waiting_lock(cx).is_some() {
+            return None;
+        }
+        let name = self.shown_vault_name(vault, cx);
+        Some(if self.state.read(cx).is_unlocked_path(vault) {
+            tr!("start.another.waits", vault = name)
+        } else {
+            tr!("start.another.is_here", vault = name)
+        })
     }
 
     fn is_in_the_middle_of_something(&self, cx: &App) -> bool {

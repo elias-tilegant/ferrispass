@@ -9,6 +9,9 @@ use crate::app::time::wall_clock;
 /// A secret that is not in the state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Held {
+    /// What somebody has typed on the pages for one more vault. A lock closes
+    /// them whatever that is.
+    Pages,
     /// The master password of a vault that is being made.
     NewPassword,
     /// The token of the sign-in for a shared vault.

@@ -53,6 +53,27 @@ impl Bench {
         );
     }
 
+    /// The main window begins with no vault, and has none on its lock screen.
+    fn has_nothing_open(&self, cx: &mut TestAppContext) {
+        self.state.update(cx, |state, cx| {
+            state.lock_for_test();
+            state.leave_lock_screen(cx);
+        });
+    }
+
+    /// The folder of the vault in front is not there.
+    fn cannot_save(&self, cx: &mut TestAppContext) {
+        self.state.update(cx, |state, cx| state.save_async(cx));
+        cx.run_until_parked();
+    }
+
+    /// A lock that nobody here has heard of yet.
+    fn waits_for_the_save(&self, cx: &mut TestAppContext) {
+        self.state.update(cx, |state, cx| {
+            assert!(!state.lock_vault(cx), "it waits");
+        });
+    }
+
     fn knows(&self, vault: &Path, cx: &mut TestAppContext) -> bool {
         self.state.read_with(cx, |state, _| {
             state.recents().iter().any(|recent| recent.path == vault)
@@ -301,16 +322,66 @@ async fn the_lock_screen_beside_the_main_window(cx: &mut TestAppContext) {
 fn a_page_that_asks_can_be_locked(cx: &mut TestAppContext) {
     let vault = old_vault("Daneben allein");
     let app = beside(Way::Join, cx);
-    app.state.update(cx, |state, cx| {
-        state.lock_for_test();
-        state.leave_lock_screen(cx);
-    });
-    assert!(!app.watched(cx));
+    app.has_nothing_open(cx);
     let join = app.act(cx, |service, _| service.joining()).unwrap();
     join.update(cx, |_, cx| cx.emit(joined(&vault)));
     cx.run_until_parked();
     assert_eq!(app.step(cx), Step::Unlock);
     assert!(app.watched(cx));
+}
+
+/// So is every other page, also one with nothing but a name or a link on it.
+#[gpui::test]
+fn every_page_can_be_locked(cx: &mut TestAppContext) {
+    for way in [Way::New, Way::Join] {
+        let app = beside(way, cx);
+        app.has_nothing_open(cx);
+        assert!(app.watched(cx), "a Mac that goes to sleep closes the page");
+        cx.update(|cx| lock_all(LockReason::Session, cx));
+        assert_eq!(app.step(cx), Step::Over);
+        assert!(!app.watched(cx));
+        cx.update(end);
+        let app = beside(way, cx);
+        app.has_nothing_open(cx);
+        cx.update(end);
+        assert!(!app.watched(cx), "the window is closed");
+    }
+}
+
+/// The main window could not save something, so its lock waits, and no vault
+/// comes in behind that. The pages end as with any lock: nothing is ready.
+#[gpui::test]
+fn a_lock_that_waits_lets_nothing_in(cx: &mut TestAppContext) {
+    let vault = old_vault("Daneben zu spaet");
+    let app = beside(Way::Join, cx);
+    let join = app.act(cx, |service, _| service.joining()).unwrap();
+    join.update(cx, |_, cx| cx.emit(joined(&vault)));
+    app.cannot_save(cx);
+    let late = app.unlock("alt", cx);
+    app.waits_for_the_save(cx);
+    cx.run_until_parked();
+    drop(late);
+    assert_eq!((app.step(cx), app.to_show(cx)), (Step::Over, None));
+    assert_eq!(cx.update(end), None);
+
+    let app = beside(Way::New, cx);
+    app.cannot_save(cx);
+    let name = "Neu zu spaet";
+    app.act(cx, |service, cx| {
+        service.act(cx, |flow| flow.type_name(name));
+        service.place_done(cx);
+        let words = service.flow().words().unwrap().password().to_owned();
+        service.act(cx, |flow| {
+            flow.words_done();
+            flow.recall_mut().unwrap().type_text(&words);
+        });
+        service.check(cx);
+    });
+    app.waits_for_the_save(cx);
+    cx.run_until_parked();
+    assert_eq!((app.step(cx), app.to_show(cx)), (Step::Over, None));
+    assert!(file(name).exists() && app.knows(&file(name), cx));
+    assert_eq!(cx.update(end), None);
 }
 
 /// With the right password it is unlocked behind the vault in front.

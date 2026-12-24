@@ -25,7 +25,8 @@ impl AppState {
     /// Takes the vault at `path` in, unlocked, behind the one on screen. The
     /// unlock was `started` then. The main window changes only if it asks for
     /// the password of this vault itself. False if a lock still waits for a
-    /// save.
+    /// save: the vault stays locked then, and nobody may be told otherwise.
+    #[must_use]
     pub(crate) fn unlock_behind(
         &mut self,
         path: PathBuf,
@@ -42,6 +43,7 @@ impl AppState {
         }
         if self.is_unlocking(&path) {
             self.begin_open(path.clone(), cx);
+            self.unlock_started_at = Some(started);
             return self.finish_open_attempt(path, Ok(document), cx);
         }
         if !self.has_any_unlocked() {
@@ -80,7 +82,7 @@ impl AppState {
 
     /// Puts the vault at `path` on the list, behind the one on screen: that is
     /// still the one FerrisPass begins with the next time.
-    pub(super) fn list_behind(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+    pub(crate) fn list_behind(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         if self.recents.iter().any(|recent| recent.path == path) {
             return;
         }
@@ -248,6 +250,12 @@ mod tests {
             state.unlocked_since = None;
             assert!(state.unlock_behind(OTHER.into(), document("c"), THEN, cx));
             assert!(state.unlocked_since.is_none(), "that one was open before");
+
+            // The main window was asking for the same one.
+            let mut state = AppState::default();
+            state.begin_open(NEW.into(), cx);
+            assert!(state.unlock_behind(NEW.into(), document("b"), THEN, cx));
+            assert_eq!(state.unlocked_since, Some(THEN), "and not since just now");
         });
     }
 

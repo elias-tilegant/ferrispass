@@ -190,10 +190,14 @@ impl FirstStartService {
         match opened.document() {
             Ok(document) => {
                 let vault = beside.vault.clone();
-                self.state.update(cx, |state, cx| {
-                    state.unlock_behind(vault.clone(), document, started, cx);
+                let is_in = self.state.update(cx, |state, cx| {
+                    state.unlock_behind(vault.clone(), document, started, cx)
                 });
-                self.goes_on_with(vault, cx);
+                if is_in {
+                    self.goes_on_with(vault, cx);
+                } else {
+                    self.locked(cx);
+                }
                 false
             }
             Err(refusal) => {

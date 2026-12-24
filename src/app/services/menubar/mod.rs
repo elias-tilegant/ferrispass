@@ -13,6 +13,7 @@ use gpui::{App, AppContext as _, Entity, Focusable, Global, Subscription, Task};
 use crate::app::registry::CommandId;
 use crate::app::services::activity::{self, ActivitySource};
 use crate::app::services::clipboard;
+use crate::app::services::first_start;
 use crate::app::services::lock::{self, LockReason};
 use crate::app::services::settings::SettingsStore;
 use crate::app::{AppState, SyncNeeds, actions, show_main_window};
@@ -142,8 +143,12 @@ fn run(command: CommandId, just_locked: bool, cx: &mut App) {
     let needs_main = match command {
         CommandId::APP_OPEN | CommandId::APP_SETTINGS => true,
         CommandId::APP_LOCK_ALL => {
-            if !just_locked && !an_unsaved_entry_blocks_it(cx) {
-                lock::lock_all(LockReason::Menu, cx);
+            if !just_locked {
+                if an_unsaved_entry_blocks_it(cx) {
+                    first_start::lock_pages(cx);
+                } else {
+                    lock::lock_all(LockReason::Menu, cx);
+                }
             }
             crate::app::with_shared_state(cx, |state, _| {
                 state.has_any_unlocked()

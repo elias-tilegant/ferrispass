@@ -2,6 +2,7 @@
 //! notices.
 
 use super::*;
+use crate::app::services::first_start;
 use crate::app::start::purpose::Way;
 use crate::platform::key_repeat;
 use crate::ui::vm::lock::Stage;
@@ -244,6 +245,7 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         if self.entry_draft_blocks_close(cx) {
+            first_start::lock_pages(cx);
             return;
         }
         self.note_vault_on_screen(cx);

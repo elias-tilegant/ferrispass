@@ -31,7 +31,7 @@ use gpui::{
 
 use super::emergency_sheet;
 use super::join::{JoinService, Joined};
-use super::lock::{self, Locked};
+use super::lock::{self, LockReason, Locked};
 use crate::app::AppState;
 use crate::app::start::flow::{Contents, Create, FirstStart, Step, Vault, is_keepass};
 use crate::app::start::make::{Made, make};
@@ -96,6 +96,8 @@ pub struct FirstStartService {
     round: u64,
     /// The print dialog is open.
     is_printing: bool,
+    /// The main window was closed, and these pages went with it.
+    hides: bool,
     /// The pages of a shared vault, while they are needed.
     join: Option<(Entity<JoinService>, Subscription)>,
     _subscriptions: [Subscription; 3],
@@ -149,6 +151,17 @@ pub fn end(cx: &mut App) -> Option<PathBuf> {
     running.and_then(|running| running.read(cx).to_show.clone())
 }
 
+/// Somebody locks everything, and the main window asks about an entry that is
+/// not saved before it does. The pages of one more vault do not wait for the
+/// answer: nobody is to read them meanwhile.
+pub(crate) fn lock_pages(cx: &mut App) {
+    if let Some(running) = running(cx)
+        && running.read(cx).flow.purpose().is_another()
+    {
+        running.update(cx, |service, cx| service.locked(cx));
+    }
+}
+
 fn word_language() -> WordLanguage {
     match crate::i18n::current_language() {
         crate::i18n::Language::German => WordLanguage::German,
@@ -194,9 +207,13 @@ impl FirstStartService {
             waiting: None,
             round: 0,
             is_printing: false,
+            hides: false,
             join: None,
             _subscriptions: [
-                cx.subscribe(&locks, |service, _, _: &Locked, cx| service.locked(cx)),
+                cx.subscribe(&locks, |service, _, locked: &Locked, cx| {
+                    service.hides = locked.reason == LockReason::WindowClosed;
+                    service.locked(cx);
+                }),
                 cx.observe(&state, Self::state_changed),
                 cx.on_app_quit(|service, cx| {
                     service.act(cx, FirstStart::lock);
@@ -238,12 +255,15 @@ impl FirstStartService {
     }
 
     /// Tells the state what a lock would wipe here, and that a Mac that wakes
-    /// up finds an unlock under way.
+    /// up finds an unlock under way. A lock closes the pages of one more vault,
+    /// so there is something to lock for as long as they are there.
     fn note_held(&self, cx: &mut Context<Self>) {
+        let is_another = self.flow.purpose().is_another() && self.flow.step() != Step::Over;
         let has_secret = self.flow.holds_a_secret();
         let asks = self.beside.is_some();
         let opens = self.beside.as_ref().is_some_and(Beside::is_opening);
         self.state.update(cx, |state, cx| {
+            state.set_held(Held::Pages, is_another, cx);
             state.set_held(Held::NewPassword, has_secret, cx);
             state.set_held(Held::Password, asks, cx);
             state.set_held(Held::Unlock, opens, cx);
@@ -331,16 +351,21 @@ impl FirstStartService {
             let Ok(Made { file, vault }) = made else {
                 return;
             };
-            state.update(cx, |state, cx| {
+            let is_locked_out = state.update(cx, |state, cx| {
+                let mut is_in = true;
                 if stays_unlocked && is_another {
-                    state.unlock_behind(file.clone(), vault, wall_clock(), cx);
+                    is_in = state.unlock_behind(file.clone(), vault, wall_clock(), cx);
                     state.remember_new_vault(file, cx);
                 } else if stays_unlocked {
                     state.show_new_vault(file, vault, cx);
                 } else {
                     state.remember_new_vault(file, cx);
                 }
+                !is_in
             });
+            if is_locked_out {
+                let _ = service.update(cx, |service, cx| service.locked(cx));
+            }
             if let Some(file) = waiting {
                 cx.update(|cx| super::incoming::open(file, cx));
             }
@@ -532,6 +557,11 @@ impl FirstStartService {
             }
             _ => self.not_fetched(cx),
         }
+    }
+
+    /// Whether FerrisPass goes out of sight with these pages.
+    pub fn hides(&self) -> bool {
+        self.hides
     }
 
     // The end.

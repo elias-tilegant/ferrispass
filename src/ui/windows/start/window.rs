@@ -21,10 +21,10 @@ use gpui::{
 use gpui_component::Root;
 
 use super::StartView;
-use crate::app::services::first_start::{self, LastPage};
+use crate::app::services::first_start::{self, FirstStartService, LastPage};
 use crate::app::services::lock::{self, LockReason};
 use crate::app::start::purpose::{Purpose, Way};
-use crate::app::{AppState, actions, with_shared_shell};
+use crate::app::{AppState, VaultStatus, actions, with_shared_shell, with_shared_state};
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::start::WINDOW;
 use crate::ui::ds::tokens::TEXT_SIZE_STANDARD;
@@ -146,7 +146,20 @@ pub(super) fn open_with(
     last_page: Rc<dyn LastPage>,
     cx: &mut App,
 ) {
+    let locks = lock::locks(cx);
     cx.spawn(async move |cx| {
+        // A lock closes the window for one more vault, also one that was not
+        // there yet.
+        let too_late = cx.update(|cx| {
+            let waits = matches!(
+                state.read(cx).vault_status(),
+                VaultStatus::LockedPendingSave
+            );
+            purpose.is_another() && (waits || lock::locks(cx) != locks)
+        });
+        if too_late {
+            return;
+        }
         // Somebody may ask twice before the window is there.
         let there = cx.update(|cx| handle(cx).filter(|window| cx.windows().contains(window)));
         if let Some(there) = there {
@@ -250,6 +263,9 @@ fn forget(cx: &mut App) {
 
 /// The pages are over: the main window comes or is there already, and this one
 /// goes after that, so that FerrisPass never has no window at all.
+///
+/// After one more vault nothing comes forward, and nothing opens, that would
+/// be in front of another app or that somebody has just closed.
 pub(super) fn hand_over(window: &Window, cx: &mut Context<StartView>) {
     let start = window.window_handle();
     let had_the_keyboard = window.is_window_active();
@@ -257,13 +273,22 @@ pub(super) fn hand_over(window: &Window, cx: &mut Context<StartView>) {
         if handle(cx) != Some(start) {
             return;
         }
-        let was_another = first_start::running(cx)
-            .is_some_and(|running| running.read(cx).flow().purpose().is_another());
+        let running = first_start::running(cx);
+        let running = running.as_ref().map(|running| running.read(cx));
+        let was_another = running.is_some_and(|pages| pages.flow().purpose().is_another());
+        let comes_forward = had_the_keyboard && !running.is_some_and(FirstStartService::hides);
         let to_show = first_start::end(cx);
-        if was_another && !is_the_only_one(cx) {
-            go_on_in_the_main_window(to_show, had_the_keyboard, cx);
-        } else {
+        if !was_another {
             open_the_main_window(cx);
+        } else if !is_the_only_one(cx) {
+            go_on_in_the_main_window(to_show, comes_forward, cx);
+        } else {
+            if let Some(vault) = to_show {
+                with_shared_state(cx, |state, cx| state.request_password(vault, cx));
+            }
+            if comes_forward {
+                open_the_main_window(cx);
+            }
         }
         cx.remove_global::<StartWindow>();
         cx.spawn(async move |cx| {

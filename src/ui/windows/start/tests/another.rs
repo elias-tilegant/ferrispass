@@ -101,9 +101,20 @@ impl Another {
         self.start.on(cx, Step::Sheet);
     }
 
+    /// What the notice of the main window says about `vault`.
+    fn how_to_get_to(&self, cx: &mut TestAppContext, vault: &Path) -> Option<SharedString> {
+        cx.update(|cx| {
+            crate::app::with_shared_shell(cx, |shell, cx| shell.how_to_get_to(vault, cx))
+        })
+        .unwrap()
+    }
+
     fn notices(&self, cx: &mut TestAppContext) -> usize {
-        self.main
-            .window
+        self.notices_in(self.main.window, cx)
+    }
+
+    fn notices_in(&self, window: AnyWindowHandle, cx: &mut TestAppContext) -> usize {
+        window
             .update(cx, |_, window, cx| {
                 use gpui_component::WindowExt as _;
                 window.notifications(cx).len()
@@ -256,12 +267,7 @@ fn a_lock_wipes_and_closes_every_page(cx: &mut TestAppContext) {
         (Way::New, |app, cx| app.with_a_vault(cx, "Gesperrt D")),
         (Way::Join, |app, cx| app.start.type_text(cx, LINK)),
     ];
-    // Also the main window that is closed behind it.
-    let reasons = [
-        LockReason::Idle,
-        LockReason::Session,
-        LockReason::WindowClosed,
-    ];
+    let reasons = [LockReason::Idle, LockReason::Session, LockReason::Menu];
     for (n, ((way, go), why)) in (pages.into_iter().zip(reasons.into_iter().cycle())).enumerate() {
         if n > 0 {
             app.main.unlock(cx, "Work", consultant());
@@ -292,24 +298,132 @@ fn a_lock_wipes_and_closes_every_page(cx: &mut TestAppContext) {
     });
 }
 
-/// Command+L does here what it does in the main window, and asks for an entry
-/// that is not saved.
+/// Command+L does here what it does in the main window. That asks for an entry
+/// that is not saved, wherever the lock was asked for, and this window does not
+/// wait for the answer: what is on it is not to be read meanwhile.
 #[gpui::test]
 fn command_l_locks_from_this_window_as_well(cx: &mut TestAppContext) {
-    let app = another(Way::New, cx);
-    app.start.name_it_up_to_the_words(cx, "Mit der Taste");
-    write_an_entry(&app, cx);
-    app.start.keys(cx, "cmd-l");
-    cx.run_until_parked();
-    let active = cx.update(|cx| cx.active_window());
-    assert_eq!(active, Some(app.main.window), "it asks about the entry");
-    assert!(app.is_unlocked(cx, Path::new(WORK)));
-    app.start.on(cx, Step::Confirm);
+    let mut app = another(Way::New, cx);
+    type Lock = fn(&Another, &mut TestAppContext);
+    let ways: [Lock; 4] = [
+        |app, cx| app.start.keys(cx, "cmd-l"),
+        |app, cx| {
+            bring_forward(app.main.window, cx);
+            cx.simulate_keystrokes(app.main.window, "cmd-l");
+        },
+        |app, cx| {
+            bring_forward(app.main.window, cx);
+            let lock = |window: &mut Window, cx: &mut App| {
+                crate::app::with_shared_shell(cx, |shell, cx| {
+                    shell.click_lock_vault(&gpui::ClickEvent::default(), window, cx);
+                })
+            };
+            let there = app.main.window.update(cx, |_, window, cx| lock(window, cx));
+            assert!(there.unwrap().is_some());
+        },
+        |_, cx| cx.update(menubar::lock_all),
+    ];
+    for (n, lock) in ways.into_iter().enumerate() {
+        if n > 0 {
+            app.main.unlock(cx, "Work", consultant());
+            app.start = ask_for(&app.main, Way::New, cx);
+        }
+        app.start
+            .name_it_up_to_the_words(cx, &format!("Mit der Taste {n}"));
+        write_an_entry(&app, cx);
+        bring_forward(app.start.window, cx);
+        let service = cx.update(|cx| first_start::running(cx)).unwrap();
+        lock(&app, cx);
+        cx.run_until_parked();
+        app.is_over(cx);
+        assert!(!service.read_with(cx, |service, _| service.flow().holds_a_secret()));
+        assert!(app.is_unlocked(cx, Path::new(WORK)), "way {n} asks first");
+        assert!(has_a_draft(&app, cx));
 
-    app.start.keys(cx, "cmd-l");
+        cx.simulate_keystrokes(app.main.window, "cmd-l");
+        cx.run_until_parked();
+        assert!(!app.is_unlocked(cx, Path::new(WORK)));
+    }
+}
+
+/// The window takes a moment to open. A lock in between was meant for it as
+/// well, and with one that waits for a save it does not open at all.
+#[gpui::test]
+fn a_lock_before_the_window_is_there_keeps_it_away(cx: &mut TestAppContext) {
+    let main = main_with_a_vault(cx);
+    let asks = |cx: &mut App| window::open_another(main.state.clone(), Way::New, cx);
+    let is_there = |cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        cx.update(|cx| handle(cx).is_some() || first_start::running(cx).is_some())
+    };
+    cx.update(|cx| {
+        asks(cx);
+        lock_all(LockReason::Session, cx);
+    });
+    assert!(!is_there(cx));
+    cx.update(asks);
+    assert!(is_there(cx), "from the lock screen it does open");
+    cx.update(|cx| lock_all(LockReason::Session, cx));
+    assert!(!is_there(cx));
+
+    main.unlock(cx, "Work", consultant());
+    main.state.update(cx, |state, cx| state.save_async(cx));
     cx.run_until_parked();
-    app.is_over(cx);
-    assert!(!app.is_unlocked(cx, Path::new(WORK)));
+    cx.update(|cx| {
+        asks(cx);
+        main.state
+            .update(cx, |state, cx| assert!(!state.lock_vault(cx)));
+    });
+    assert!(!is_there(cx));
+}
+
+/// Closing the main window hides FerrisPass. It does not come back because this
+/// window goes with it.
+#[gpui::test]
+fn the_main_window_stays_closed(cx: &mut TestAppContext) {
+    let app = another(Way::New, cx);
+    let active = cx.update(|cx| cx.active_window());
+    assert_eq!(active, Some(app.start.window));
+    cx.update(|cx| lock_all(LockReason::WindowClosed, cx));
+    cx.run_until_parked();
+    assert!(!app.start.is_there(cx));
+    assert_ne!(cx.update(|cx| cx.active_window()), Some(app.main.window));
+}
+
+impl Another {
+    /// The main window is gone and not only hidden.
+    fn without_the_main_window(&self, cx: &mut TestAppContext) {
+        let main = self.main.window;
+        main.update(cx, |_, window, _| window.remove_window())
+            .unwrap();
+        cx.run_until_parked();
+        assert_eq!(cx.update(|cx| cx.windows()), [self.start.window]);
+    }
+}
+
+/// A lock that comes by itself opens no window over another app.
+#[gpui::test]
+fn a_lock_by_itself_opens_no_main_window(cx: &mut TestAppContext) {
+    let app = another(Way::New, cx);
+    app.without_the_main_window(cx);
+    app.start.see(cx).deactivate_window();
+    cx.run_until_parked();
+    cx.update(|cx| lock_all(LockReason::Idle, cx));
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| cx.windows()), []);
+}
+
+/// The new vault is what a new main window begins with.
+#[gpui::test]
+fn a_vault_made_without_the_main_window_is_shown_in_a_new_one(cx: &mut TestAppContext) {
+    let app = another(Way::New, cx);
+    app.with_a_vault(cx, "Ohne Hauptfenster");
+    app.without_the_main_window(cx);
+    app.start.with(cx, |view, _, cx| view.sheet_done(cx));
+    assert!(!app.start.is_there(cx));
+    assert_eq!(cx.update(|cx| cx.windows().len()), 1);
+    let vault = file("Ohne Hauptfenster");
+    assert_eq!(app.on_screen(cx), (Some(vault), true));
 }
 
 /// A lock that comes by itself while somebody works in another app closes the
@@ -512,6 +626,46 @@ fn what_somebody_is_doing_there_stays(cx: &mut TestAppContext) {
     assert!(has_a_draft(&app, cx));
     assert!(app.is_unlocked(cx, &file("Wartet dahinter")));
     assert_eq!(app.notices(cx), 1);
+    let ready = app.how_to_get_to(cx, &file("Wartet dahinter"));
+    assert_eq!(
+        ready.as_deref(),
+        Some("“Wartet dahinter” is ready. Press ⌘O to go to it.")
+    );
+}
+
+/// A shared vault that is on this Mac already may be locked, or not on the
+/// list any more. The notice does not call it ready, and the list has it.
+#[gpui::test]
+fn a_notice_says_no_more_than_what_is_so(cx: &mut TestAppContext) {
+    let _microsoft = microsoft("Schon hier", 500);
+    let copy = joined_before("Schon hier");
+    let app = another(Way::Join, cx);
+    write_an_entry(&app, cx);
+    bring_forward(app.start.window, cx);
+    up_to_the_password(&app, cx);
+    app.is_over(cx);
+    assert!(has_a_draft(&app, cx));
+    assert_eq!(app.notices(cx), 1);
+    let listed = app.main.state.read_with(cx, |state, _| {
+        let mut listed = state.recents().iter();
+        listed.any(|recent| recent.path == copy)
+    });
+    assert!(listed, "that is where the notice leads");
+    let locked = app.how_to_get_to(cx, &copy);
+    assert_eq!(
+        locked.as_deref(),
+        Some("“Schon hier” is already on this Mac. Press ⌘O to find it.")
+    );
+
+    // While a lock waits for a save, Command+O leads nowhere.
+    let main = &app.main;
+    main.state.update(cx, |state, cx| state.save_async(cx));
+    cx.run_until_parked();
+    main.state.update(cx, |state, cx| {
+        assert!(!state.lock_vault(cx));
+    });
+    cx.run_until_parked();
+    assert_eq!(app.how_to_get_to(cx, &copy), None);
 }
 
 #[gpui::test]
@@ -584,6 +738,11 @@ fn quitting_waits_for_an_entry_in_the_main_window(cx: &mut TestAppContext) {
         let active = cx.update(|cx| cx.active_window());
         assert_eq!(active, Some(app.main.window));
         assert!(app.notices(cx) > 0);
+        assert_eq!(
+            app.notices_in(app.start.window, cx),
+            0,
+            "nobody sees it there"
+        );
         assert!(has_a_draft(&app, cx));
         app.start.on(cx, Step::Confirm);
         // Settled for the next round.
@@ -780,4 +939,58 @@ fn back_from_a_shared_vault_leaves_the_main_window_alone(cx: &mut TestAppContext
         let listed: Vec<&Path> = state.recents().iter().map(|r| r.path.as_path()).collect();
         assert!(listed.contains(&file("Doch lieber nicht").as_path()));
     });
+}
+
+/// The field for the password is gone while the vault is opened, and for good
+/// if the file turns out to be none. The keys of the window work all the same.
+#[gpui::test]
+fn the_keyboard_is_never_nowhere(cx: &mut TestAppContext) {
+    let cases = [
+        ("Taste A", true, "escape"),
+        ("Taste B", true, "cmd-l"),
+        ("Taste C", false, "escape"),
+        ("Taste D", false, "cmd-l"),
+        ("Taste E", false, "cmd-,"),
+    ];
+    for (name, opens, key) in cases {
+        let mut cx = cx.new_app();
+        let cx = &mut cx;
+        let _keychain = tokens::fake::empty();
+        let _microsoft = microsoft(name, 200);
+        let app = another(Way::Join, cx);
+        up_to_the_password(&app, cx);
+        let copy = file(name);
+        if opens {
+            make_it_real(&copy, name);
+        } else {
+            fs::write(&copy, "a text ".repeat(40)).unwrap();
+        }
+        app.start.type_text(cx, "ihr Passwort");
+        // Nothing waits here, so the key is still to be made after this.
+        app.start
+            .at_once(cx, |view, window, cx| view.unlock(window, cx));
+        if !opens {
+            cx.run_until_parked();
+        }
+        let now = app.start.at_once(cx, |view, window, cx| {
+            let is_opening = view.service.read(cx).is_opening(cx);
+            let has_the_keys = view.focus.is_focused(window);
+            (is_opening, view.went_wrong(cx), has_the_keys)
+        });
+        assert_eq!(now, (opens, !opens, true), "{name}");
+        let heard = app.start.window.update(cx, |_, window, cx| {
+            window.dispatch_keystroke(Keystroke::parse(key).unwrap(), cx)
+        });
+        assert!(heard.unwrap(), "{name}");
+        cx.run_until_parked();
+        assert!(!app.is_unlocked(cx, &copy), "{name}");
+        match key {
+            "escape" => assert!(matches!(app.start.page(cx), Page::Join(_)), "{name}"),
+            "cmd-l" => {
+                app.is_over(cx);
+                assert!(!app.is_unlocked(cx, Path::new(WORK)), "{name}");
+            }
+            _ => assert_eq!(app.main.overlay(cx), Overlay::Settings),
+        }
+    }
 }

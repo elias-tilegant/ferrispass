@@ -65,6 +65,7 @@ impl FirstStartService {
     /// The pages of a shared vault come first for somebody who has asked for
     /// them.
     pub(super) fn begins(&mut self, cx: &mut Context<Self>) {
+        self.note_held(cx);
         if self.flow.step() == Step::Join {
             self.join(cx);
         }
@@ -100,6 +101,9 @@ impl FirstStartService {
     /// its password as for any other on its list.
     pub(super) fn joined_beside(&mut self, copy: PathBuf, was_here: bool, cx: &mut Context<Self>) {
         if was_here || self.state.read(cx).is_unlocked_path(&copy) {
+            // Somebody may have taken it off the list.
+            self.state
+                .update(cx, |state, cx| state.list_behind(copy.clone(), cx));
             self.goes_on_with(copy, cx);
             return;
         }

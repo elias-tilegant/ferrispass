@@ -671,6 +671,9 @@ start:
     waits:
       en: “%{vault}” is ready. Press ⌘O to go to it.
       de: „%{vault}“ ist fertig. Mit ⌘O wechselst du dorthin.
+    is_here:
+      en: “%{vault}” is already on this Mac. Press ⌘O to find it.
+      de: „%{vault}“ ist schon auf diesem Mac. Mit ⌘O findest du ihn.
   # The one hint, next to the first entry of a new vault.
   first_entry:
     saved:
