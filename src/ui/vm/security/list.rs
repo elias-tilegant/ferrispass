@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use chrono::{DateTime, Days, NaiveDate, TimeZone, Utc};
+use chrono::{DateTime, Days, Local, NaiveDate, TimeZone, Utc};
 use gpui::SharedString;
 
 use super::{
@@ -254,6 +254,30 @@ fn came_after<Tz: TimeZone>(
         _ => None,
     });
     new.collect()
+}
+
+/// Whether the password of an expired entry is known to be younger than the
+/// date: it was saved on this visit, or the vault shows that it came after
+/// that day.
+fn is_younger_than_its_date(
+    state: &AppState,
+    health: &VaultHealth<'_>,
+    now: &DateTime<Local>,
+    finding: &Finding,
+    visit: &Visit,
+) -> bool {
+    let key = health.key(finding.at);
+    if visit.saved.iter().any(|saved| saved.key == key) {
+        return true;
+    }
+    let Some(Due::Since(days)) = finding.due else {
+        return false;
+    };
+    let expired_on = now.date_naive().checked_sub_days(Days::new(days));
+    health.entry(finding.at).has_password
+        && expired_on.is_some_and(|day| {
+            came_after(state, key.vault, day, &now.timezone()).contains_key(&*key.id)
+        })
 }
 
 /// Whether what the checks looked at is in the files.
@@ -528,7 +552,18 @@ pub(super) fn beside(
     }
     let selected = visit.selected.as_ref();
     let selected = selected.and_then(|key| Some((key, health.find(key)?)));
-    let overview = || Beside::Overview(overview(health, looked, Files::of(state, health)));
+    let is_younger =
+        |finding: &Finding| is_younger_than_its_date(state, health, &around.now, finding, visit);
+    let overview = || {
+        let first = looked.found.shown.first();
+        let is_younger = first.is_some_and(is_younger);
+        Beside::Overview(overview(
+            health,
+            looked,
+            Files::of(state, health),
+            is_younger,
+        ))
+    };
     let Some((key, at)) = selected else {
         return overview();
     };
@@ -547,9 +582,7 @@ pub(super) fn beside(
         {
             notice::after_a_new_password(health, at, progress, next(items, key))
         }
-        (Some(finding), progress) => {
-            notice::of(health, finding, around, progress == Some(Progress::Done))
-        }
+        (Some(finding), _) => notice::of(health, finding, around, is_younger(finding)),
         // Every row has one of the two.
         (None, None) => return overview(),
     };
@@ -577,7 +610,9 @@ fn next(items: &[Item], key: &EntryInVault) -> Option<(EntryInVault, SharedStrin
     next.map(|row| (row.key.clone(), row.title.clone()))
 }
 
-fn overview(health: &VaultHealth<'_>, looked: &Looked, files: Files) -> Overview {
+/// `is_younger` says that the password of the first entry is known to be younger
+/// than its date.
+fn overview(health: &VaultHealth<'_>, looked: &Looked, files: Files, is_younger: bool) -> Overview {
     let Looked { found, checking } = looked;
     let locked: Vec<LockedVault> = health.locked.iter().map(|path| locked(path)).collect();
     let nothing_left = looked.nothing_left(&files);
@@ -603,7 +638,7 @@ fn overview(health: &VaultHealth<'_>, looked: &Looked, files: Files) -> Overview
         key: health.key(finding.at),
         label: tr!("security.overview.first"),
         title: self::title(health, finding.at),
-        reason: notice::headline(health, finding),
+        reason: notice::on_the_overview(health, finding, is_younger),
         verb: tr!("security.overview.start"),
     });
     let counts = Reason::ALL.into_iter().filter_map(|reason| {

@@ -14,7 +14,11 @@
 //! - A line like "No password used twice" stands only when that is so for the
 //!   hidden entries as well.
 //! - An entry with a new password gets its check mark and "New password saved"
-//!   only when the password is in the file and its estimate is there.
+//!   only when the password is in the file and its estimate is there, and only
+//!   for as long as it has that password.
+//! - "Password expired" stands only while the password can be the one the date
+//!   was meant for. One that is known to be younger did not expire, so the
+//!   page speaks of the date in the entry then.
 //!
 //! While the page is open, the list does not jump. An entry with a new
 //! password stays where it was, and the others keep their order. Leaving the

@@ -950,7 +950,8 @@ fn the_old_date_waits_until_the_new_password_is_known(cx: &mut TestAppContext) {
         state.estimate_for_test(usize::MAX);
         page.refresh(state, &around());
         let said = beside_entry(&page);
-        assert_eq!(said[0], "Password expired 3 days ago");
+        let date = ["Expired", "The date in the entry has passed."];
+        assert_eq!(said[..2], date, "and not the password");
         assert_eq!(said.last().expect("a line"), ">> Change password");
     });
 }
@@ -1223,9 +1224,106 @@ fn a_poor_new_password_for_an_expired_entry_is_changed_again() {
     state.estimate_for_test(usize::MAX);
     page.refresh(&state, &around());
     let lines = beside_entry(&page);
-    assert_eq!(lines[1], "also: Easy to guess");
-    assert!(lines[2].starts_with("1. "), "{lines:?}");
+    let expected = [
+        "Expired",
+        "The date in the entry has passed.",
+        "also: Easy to guess",
+    ];
+    assert_eq!(lines[..3], expected);
+    assert!(lines[3].starts_with("1. "), "{lines:?}");
     assert_eq!(lines.last().map(String::as_str), Some(">> Change password"));
+}
+
+/// What stands on the overview about the entry to start with.
+fn first(page: &SecurityPage) -> String {
+    let Beside::Overview(overview) = &vm(page).beside else {
+        panic!("an entry is selected");
+    };
+    let first = overview.first.as_ref().expect("one to start with");
+    format!("{}: {}", first.title, first.reason)
+}
+
+/// The date is still the old one. It says nothing about a password that was
+/// changed a minute ago, on the overview neither.
+#[test]
+fn the_overview_does_not_call_a_new_password_expired() {
+    for (days, before, after, german_words) in [
+        (
+            -3,
+            "Password expired 3 days ago",
+            "The date in the entry has passed.",
+            "Das Datum im Eintrag ist vorbei.",
+        ),
+        (
+            4,
+            "Password expires in 4 days",
+            "Expires in 4 days",
+            "Läuft in 4 Tagen ab",
+        ),
+    ] {
+        let entry = Held {
+            expires: Some(days),
+            ..held("NHP 100", STRONG[0])
+        };
+        let mut state = opened(&vault("just-changed"), &[entry]);
+        let mut page = page(&state);
+        assert_eq!(first(&page), format!("NHP 100: {before}"));
+        change(&mut state, &mut page, "NHP 100", STRONG[1]);
+        page.refresh(&state, &around());
+        assert_eq!(first(&page), format!("NHP 100: {after}"), "at once");
+        state.estimate_for_test(usize::MAX);
+        page.refresh(&state, &around());
+        assert_eq!(first(&page), format!("NHP 100: {after}"));
+        german(|| {
+            page.refresh(&state, &around());
+            assert_eq!(first(&page), format!("NHP 100: {german_words}"));
+        });
+    }
+}
+
+/// On another day the vault itself shows which came later. Where it cannot,
+/// the date is taken for that of the password, as people mean it.
+#[test]
+fn a_password_younger_than_the_date_did_not_expire() {
+    let old = "Password expired 3 days ago";
+    let of_the_entry = "The date in the entry has passed.";
+    for (what, changed_days_ago, keeps_versions, expected) in [
+        ("before the date", 40, true, old),
+        ("on that very day", 3, true, old),
+        ("after it", 1, true, of_the_entry),
+        ("nobody can tell", 1, false, old),
+    ] {
+        let entry = Held {
+            expires: Some(-3),
+            ..held("NHP 100", STRONG[0])
+        };
+        let mut database = database(&[entry]);
+        database.foreach_entry_mut(|mut entry| {
+            let mut earlier = keepass::db::History::default();
+            earlier.add_entry((*entry).clone());
+            entry.history = Some(earlier);
+            entry.set_protected(fields::PASSWORD, STRONG[1]);
+            let at = now() - TimeDelta::days(changed_days_ago);
+            entry.times.last_modification = Some(at.naive_utc());
+        });
+        if !keeps_versions {
+            database.meta.history_max_items = Some(0);
+        }
+        let mut state = AppState::default();
+        state.open_in_front_for_test(&vault("younger"), database);
+        state.estimate_for_test(usize::MAX);
+        let mut page = page(&state);
+        assert_eq!(first(&page), format!("NHP 100: {expected}"), "{what}");
+        select(&mut page, &state, "NHP 100");
+        let lines = beside_entry(&page);
+        if expected == old {
+            assert_eq!(lines[0], old, "{what}");
+            assert_eq!(lines.last().expect("a line"), ">> Change password");
+        } else {
+            let date = ["Expired", of_the_entry, ">> Enter the new details"];
+            assert_eq!(lines, date, "{what}");
+        }
+    }
 }
 
 /// The file changes its state without any change in the vault.

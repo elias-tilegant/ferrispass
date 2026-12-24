@@ -95,13 +95,14 @@ pub(super) fn is_only_a_date(health: &VaultHealth<'_>, finding: &Finding) -> boo
     dated && finding.reasons.len() == 1 && health.entry(finding.at).has_password
 }
 
-/// The notice of an entry that needs care. `is_done` says that it got a new
-/// password on this visit, which is in the file and not easy to guess.
+/// The notice of an entry that needs care. `is_younger` says that its password
+/// is known to be younger than the date that has passed. Then it is not the
+/// password that expired.
 pub(super) fn of(
     health: &VaultHealth<'_>,
     finding: &Finding,
     around: &Around,
-    is_done: bool,
+    is_younger: bool,
 ) -> Notice {
     let entry = health.entry(finding.at);
     let vault = health.vault_of(finding.at);
@@ -119,7 +120,7 @@ pub(super) fn of(
 
     // Only the date is left: the entry has no password, or a new one that
     // needs nothing else, and still the old date.
-    let only_the_date = is_done && is_only_a_date(health, finding);
+    let only_the_date = is_younger && is_only_a_date(health, finding);
     if (dated && !entry.has_password) || only_the_date {
         let (headline, why) = if entry.has_password {
             (name(reason), why(reason))
@@ -139,8 +140,9 @@ pub(super) fn of(
             }),
         };
     }
+    let of_the_entry = dated && is_younger;
     let reason_why = match reason {
-        Reason::Expired | Reason::ExpiresSoon => None,
+        Reason::Expired | Reason::ExpiresSoon => of_the_entry.then(|| why(reason)),
         Reason::Reused => finding
             .shared
             .as_ref()
@@ -150,7 +152,11 @@ pub(super) fn of(
     let why = Some(sentences([reason_why, shared])).filter(|why| !why.is_empty());
     Notice {
         tone,
-        headline: headline(health, finding),
+        headline: if of_the_entry {
+            name(reason)
+        } else {
+            headline(health, finding)
+        },
         why,
         also,
         steps: steps(health, finding.at, around),
@@ -227,8 +233,21 @@ pub(super) fn sentences<const N: usize>(sentences: [Option<SharedString>; N]) ->
     sentences.join(" ").into()
 }
 
+/// The reason that stands under the entry to start with.
+pub(super) fn on_the_overview(
+    health: &VaultHealth<'_>,
+    finding: &Finding,
+    is_younger: bool,
+) -> SharedString {
+    match (finding.reason(), finding.due) {
+        (reason @ Reason::Expired, _) if is_younger => why(reason),
+        (Reason::ExpiresSoon, Some(due)) if is_younger => entry_due(due),
+        _ => headline(health, finding),
+    }
+}
+
 /// The most urgent reason of an entry, in a few words.
-pub(super) fn headline(health: &VaultHealth<'_>, finding: &Finding) -> SharedString {
+fn headline(health: &VaultHealth<'_>, finding: &Finding) -> SharedString {
     in_a_few_words(health, finding, finding.reason())
 }
 

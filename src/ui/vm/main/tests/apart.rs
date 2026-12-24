@@ -9,9 +9,16 @@ use crate::app::OpenVaultId;
 /// Long and not a word.
 const STRONG: &str = "kGx7#pQ!v2Lm9Rt";
 
+/// Fills a new vault. Its entries are older than every day in these tests:
+/// a new one has the time of the Mac, which is not [`now`].
 fn database(fill: impl FnOnce(&mut GroupMut<'_>)) -> Database {
     let mut database = Database::new();
     fill(&mut database.root_mut());
+    let long_ago = Some((now() - Duration::days(900)).naive_utc());
+    database.foreach_entry_mut(|mut entry| {
+        entry.times.creation = long_ago;
+        entry.times.last_modification = long_ago;
+    });
     database
 }
 
