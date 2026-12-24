@@ -789,11 +789,9 @@ fn disconnect_confirmation(
                         .justify_center()
                         .pressable_dim()
                         .child("Disconnect")
-                        .on_click(cx.listener(
-                            |shell: &mut AppShell, _: &ClickEvent, window, cx| {
-                                shell.confirm_disconnect(window, cx);
-                            },
-                        )),
+                        .on_click(cx.listener(|shell: &mut AppShell, _: &ClickEvent, _, cx| {
+                            shell.confirm_disconnect(cx);
+                        })),
                 )
                 .child(
                     div()

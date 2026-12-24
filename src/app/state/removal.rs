@@ -7,6 +7,7 @@
 //! because that is where Touch ID can be turned off. The notes come last, once
 //! nothing else can keep the vault here.
 
+use super::connect::StaysConnected;
 use super::*;
 
 /// What FerrisPass has stored for a vault besides its place in the list.
@@ -81,9 +82,8 @@ impl AppState {
         if config.provider != SyncProvider::SharePoint {
             return SignInAfterwards::NotUsed;
         }
-        match config::vaults_of_account(&config.account_email) {
+        match config::vaults_that_share_the_account(&config) {
             Ok(mut vaults) => {
-                vaults.retain(|vault| vault != target);
                 if vaults.is_empty() {
                     SignInAfterwards::Deleted
                 } else {
@@ -128,9 +128,16 @@ impl AppState {
                     &state.vault,
                     VaultStatus::Opening { path } if *path == target
                 );
-                if failure.is_some() {
+                if let Some(what) = failure {
                     let vault = state.name_in_the_list(&target);
-                    let stays = crate::tr!("vault_settings.remove.sync_stays", vault = vault);
+                    let stays = match what {
+                        StaysConnected::SignIn => {
+                            crate::tr!("vault_settings.remove.sign_in_stays", vault = vault)
+                        }
+                        StaysConnected::Settings => {
+                            crate::tr!("vault_settings.remove.sync_stays", vault = vault)
+                        }
+                    };
                     let notice = if used_touch_id {
                         let off = crate::tr!("vault_settings.remove.touch_id_is_off");
                         format!("{stays} {off}")
@@ -164,7 +171,7 @@ impl AppState {
                         || !known_to_have_no_sync_config(crate::sync::config::config_path_for(
                             &target,
                         ));
-                    let was_bound = !is_connected && state.unbind(&target).is_some();
+                    let was_bound = !is_connected && state.unbind(&target);
                     let sync_is_off = !is_connected && (was_synced || was_bound);
                     let touch_id_is_off = used_touch_id && !state.uses_touch_id(&target);
                     if sync_is_off || touch_id_is_off {

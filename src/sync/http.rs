@@ -317,6 +317,7 @@ pub(crate) mod fake {
         pub method: String,
         pub url: String,
         pub headers: reqwest::header::HeaderMap,
+        pub body: String,
     }
 
     type Server = Box<dyn FnMut(&Asked) -> (u16, String)>;
@@ -359,10 +360,12 @@ pub(crate) mod fake {
             let request = reqwest::RequestBuilder::from_parts(client, request);
             return Err(Box::new(request));
         }
+        let body = request.body().and_then(reqwest::Body::as_bytes);
         let asked = Asked {
             method: request.method().to_string(),
             url: request.url().to_string(),
             headers: request.headers().clone(),
+            body: String::from_utf8_lossy(body.unwrap_or_default()).into_owned(),
         };
         let (status, body) = SERVER.with_borrow_mut(|server| {
             let server = server.as_mut().expect("a test must not reach the network");

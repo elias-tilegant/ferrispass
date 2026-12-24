@@ -74,6 +74,7 @@ fn synced(cx: &mut TestAppContext) -> Synced {
         config: SyncConfig {
             schema_version: 2,
             provider: SyncProvider::SharePoint,
+            account_id: None,
             account_email: "nora@example.invalid".into(),
             site_id: "site".into(),
             drive_id: "drive".into(),

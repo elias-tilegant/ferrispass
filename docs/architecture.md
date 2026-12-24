@@ -174,7 +174,8 @@ What has to work without a window lives in `src/app/services/`, one global for e
 ┌─────────────────────────────────────────────────────────┐
 │ macOS Keychain                                          │
 │   - service: ferrispass-sync                            │
-│   - account: user-email                                 │
+│   - account: id of the Microsoft account, and for 0.9.6 │
+│              its address too                            │
 │   - secret:  OAuth refresh token (long-lived)           │
 │                                                         │
 │   - service: ferrispass-biometric   (Touch ID only)     │
@@ -351,6 +352,7 @@ If you're touching one of these, get a second pair of eyes:
 | `src/keepass/repository.rs` | Vault open + snapshot extraction. Bug here = entries showing wrong data or password leakage. |
 | `src/sync/auth.rs` | OAuth device-code flow. Bug = users sign in to attacker-controlled apps. |
 | `src/sync/tokens.rs` | Keychain interaction. Bug = refresh tokens written to disk in plaintext. |
+| `src/sync/sign_in.rs` | Which sign-in belongs to which vault. Bug = a vault syncs with the wrong account, or a sign-in stays after disconnecting. |
 | `src/update/client.rs` | Update install path. Bug = unsigned updates accepted, RCE potential. |
 | `bundle/minisign-pub.txt` | The trust anchor for auto-updates. Touching this without intent invalidates every existing install's update path. |
 

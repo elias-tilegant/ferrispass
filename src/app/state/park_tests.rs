@@ -247,6 +247,7 @@ fn fake_binding(email: &str) -> SyncBinding {
         config: SyncConfig {
             schema_version: 2,
             provider: SyncProvider::SharePoint,
+            account_id: None,
             account_email: email.to_string(),
             site_id: "site".into(),
             drive_id: "drive".into(),
@@ -283,6 +284,7 @@ pub(super) fn fake_binding_for(email: &str, local_path: PathBuf, item_id: &str) 
         config: SyncConfig {
             schema_version: 2,
             provider: SyncProvider::SharePoint,
+            account_id: None,
             account_email: email.to_string(),
             site_id: "site".into(),
             drive_id: "drive".into(),

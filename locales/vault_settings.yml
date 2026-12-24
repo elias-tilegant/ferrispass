@@ -436,6 +436,10 @@ vault_settings:
     sync_stays:
       en: “%{vault}” is still in the list. Its sync settings could not be deleted. Try again.
       de: „%{vault}“ steht noch in der Liste. Die Angaben zum Abgleich ließen sich nicht löschen. Versuch es noch einmal.
+    # A notice as well. Both are still there: the sign-in goes first.
+    sign_in_stays:
+      en: “%{vault}” is still in the list and still connected. macOS did not delete the sign-in from the keychain. Try again.
+      de: „%{vault}“ steht noch in der Liste und ist noch verbunden. macOS hat die Anmeldung im Schlüsselbund nicht gelöscht. Versuch es noch einmal.
     # A notice, before the next two. What it kept are the notices that are
     # hidden on this Mac only, and the last day of somebody who leaves.
     notes_stay:
@@ -481,7 +485,11 @@ vault_settings:
       en: “%{vault}” was not connected, because another connection was started. Try again.
       de: „%{vault}“ wurde nicht verbunden, weil inzwischen eine andere Verbindung begonnen hat. Versuch es noch einmal.
   disconnect:
-    # A notice, afterwards. The vault still says that it is synced.
+    # A notice, afterwards. Nothing has changed.
+    sign_in_stays:
+      en: “%{vault}” is still connected. Disconnecting did not work. macOS did not delete the sign-in from the keychain. Try again.
+      de: „%{vault}“ ist noch verbunden. Trennen hat nicht geklappt. macOS hat die Anmeldung im Schlüsselbund nicht gelöscht. Versuch es noch einmal.
+    # The other notice. The vault still says that it is synced.
     data_stays:
       en: “%{vault}” is not fully disconnected. Its sync settings could not be deleted. Try again.
       de: „%{vault}“ ist noch nicht ganz getrennt. Die Angaben zum Abgleich ließen sich nicht löschen. Versuch es noch einmal.
