@@ -59,6 +59,7 @@ The [main window](p2-07d-main-window.md) was made for vaults somebody keeps by h
 - A field without a name, or with nothing in it that shows, is called "Untitled field". Selecting its entry used to end the app.
 - Twenty folders called "Customers" hold customers. The ones after are folders like any other.
 - The lines of a folder, the way into each network and the place of every folder are worked out once for each state of the vault, in time that grows with the vault and not with its square.
+- An address that is covered has a line that says why.
 
 ## Tests
 

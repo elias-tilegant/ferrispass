@@ -611,6 +611,10 @@ main:
     address_broken:
       en: Does not open, because there is a space or an invisible character in it
       de: Lässt sich nicht öffnen, weil ein Leerzeichen oder ein unsichtbares Zeichen darin steht
+    # Where nobody can tell which part of it is the host.
+    address_hidden:
+      en: Hidden, because there may be a password in it
+      de: Verborgen, weil ein Passwort darin stehen kann
     not_shown:
       one:
         en: "%{count} is not shown here"

@@ -215,6 +215,7 @@ fn an_address_nobody_can_read_whole_does_not_open_and_the_page_says_why() {
     let long = format!("https://bank.example/{}", "a".repeat(10_000));
     let too_long = "Address: Too long to open";
     let broken = "Address: Does not open, because there is a space or an invisible character in it";
+    let hidden = "Address: Hidden, because there may be a password in it";
     for (url, why) in [
         ("https://bank.example/x", None),
         ("https://bank.example/x\n", None),
@@ -253,17 +254,33 @@ fn an_address_nobody_can_read_whole_does_not_open_and_the_page_says_why() {
         "mailto:Nora Weiss <nora@bank.example>",
         "Support: help@bank.example",
         "https://{bank}.example/\tx",
+        "Contact nora@bank.example",
+        "Office Berlin\nRoom 12",
+        "Office Berlin",
+        "bank.example\t@evil.example/x",
+        "CORP\\nora",
     ] {
         let mut window = open(vault(|root| {
             new("Bank").login("nora").url(url).add(root);
         }));
         window.pick("Bank");
-        assert!(left_out(&window).is_empty(), "{url}");
+        assert_eq!(left_out(&window), [hidden], "{url}");
         let page = window.entry();
         let mut fields = page.fields.iter();
         let address = fields.find(|field| field.id == FieldId::Address);
         assert!(matches!(address.expect("a line").value, FieldValue::Secret));
     }
+    // One that opens can be covered as well: "nora" or "nas.example" is its
+    // host, and nobody but a browser is certain which.
+    let mut window = open(vault(|root| {
+        let url = "https://nora:12/geheim@nas.example";
+        new("Bank").login("nora").url(url).add(root);
+        new("Mail").login("nora").add(root);
+    }));
+    window.pick("Bank");
+    assert_eq!(left_out(&window), [hidden]);
+    window.pick("Mail");
+    assert!(left_out(&window).is_empty(), "there is no address");
 }
 
 /// Each group of customers has a head and buttons of its own in the sidebar,

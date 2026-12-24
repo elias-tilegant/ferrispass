@@ -839,8 +839,8 @@ fn fields(
     fields
 }
 
-/// How many fields and systems the page does not show, and why it neither
-/// shows nor opens an address.
+/// How many fields and systems the page does not show, and why it covers an
+/// address.
 fn left_out(kind: ListKind, whole: &VaultEntry, line: Option<&LineVm>) -> Vec<Fact> {
     let stops = line.into_iter().flat_map(|line| &line.stops);
     let address = match web_address::read(&whole.url) {
@@ -848,7 +848,8 @@ fn left_out(kind: ListKind, whole: &VaultEntry, line: Option<&LineVm>) -> Vec<Fa
         Err(Unreadable::Broken) if web_address::would_be_a_website(&whole.url) => {
             Some(tr!("main.facts.address_broken"))
         }
-        _ => None,
+        Ok("") => None,
+        _ => (names::address(&whole.url).is_none()).then(|| tr!("main.facts.address_hidden")),
     };
     let address = address.map(|why| Fact::text(tr!("main.field.address"), why));
     let counted = [

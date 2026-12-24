@@ -153,10 +153,20 @@ pub(crate) fn parsed(address: &str) -> Option<Url> {
 }
 
 /// Whether `address` would be a website without what nobody sees in it.
+///
+/// Without a scheme it can be any text, such as "Contact nora@bank.example" or
+/// a note of two lines. There a space stays, since it parts two words.
 pub(crate) fn would_be_a_website(address: &str) -> bool {
+    let Some(address) = whole(address) else {
+        return false;
+    };
     let is_seen = |c: &char| !shows_nothing_alone(*c);
-    let seen = |address: &str| address.chars().filter(is_seen).collect::<String>();
-    whole(address).is_some_and(|address| website(&seen(address)).is_some())
+    let parts_words = |c: &char| is_seen(c) || c.is_whitespace();
+    let mut text: String = address.trim().chars().filter(parts_words).collect();
+    if parts(&text).is_some() {
+        text.retain(|c| is_seen(&c));
+    }
+    website(&text).is_some()
 }
 
 fn is_web(url: &Url) -> bool {
@@ -357,6 +367,34 @@ pub(crate) mod tests {
         for typed in ["nas.example:5001/a://b", "nas.example:5001/?to=smb://b"] {
             let opens = to_open(typed).expect("a website");
             assert!(opens.starts_with("https://nas.example:5001/"), "{opens}");
+        }
+    }
+
+    /// The reason "without the space it would open" is only true for what
+    /// somebody meant to be an address. Without a scheme a space or a line
+    /// break parts two words.
+    #[test]
+    fn two_words_are_no_website_with_a_gap_in_it() {
+        for typed in [
+            "https://bank.example   @evil.example/x",
+            "https://bank.example\n.evil.example/x",
+            " https://bank.example\t@evil.example/x",
+            "bank.example\u{3164}@evil.example/x",
+            "bank.example/my file\u{202e}",
+            "bank\u{200b}.example",
+        ] {
+            assert!(would_be_a_website(typed), "{typed:?}");
+        }
+        for typed in [
+            "Contact nora@bank.example",
+            "Nora Weiss (nora@bank.example)",
+            "Office Berlin\nRoom 12",
+            "Office\nBerlin",
+            "Office\tBerlin",
+            "Office\u{a0}Berlin",
+            "1 + 2\n= 3",
+        ] {
+            assert!(!would_be_a_website(typed), "{typed:?}");
         }
     }
 
