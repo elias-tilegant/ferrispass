@@ -2,8 +2,8 @@
 //!
 //! Such a group is one stop for Tab. The arrow keys, Home and End take the
 //! choice beside the one that holds, and it applies at once, as a click does.
-//! At the ends they do nothing. For VoiceOver it is a group of radio buttons,
-//! and the one that holds is the focused one.
+//! At the ends they do nothing, so an arrow may be held. For VoiceOver it is a
+//! group of radio buttons, and the one that holds is the focused one.
 
 use std::rc::Rc;
 
@@ -16,6 +16,7 @@ use gpui::{
 use super::super::AccessibilityId;
 use super::super::button::PRESSED_OPACITY;
 use super::super::main_window::{keep_press, spoken};
+use super::described;
 
 /// Runs with the place of the choice somebody takes.
 pub(super) type ChooseHandler = Rc<dyn Fn(usize, &mut Window, &mut App)>;
@@ -137,7 +138,10 @@ impl Choices {
             .id(self.id)
             .role(Role::RadioGroup)
             .aria_label(self.name)
-            .when_some(self.about, |this, about| this.aria_description(about))
+            .when_some(
+                described(self.about, self.on_choose.is_some()),
+                |this, words| this.aria_description(words),
+            )
             .when_some(self.accessibility_id, |this, id| id.apply(this))
             .track_focus(&focus.tab_stop(self.on_choose.is_some()));
         spoken(node).when_some(self.on_choose, |this, choose| {

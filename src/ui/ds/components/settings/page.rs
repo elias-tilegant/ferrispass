@@ -8,6 +8,7 @@ use gpui::{
 };
 
 use super::super::main_window::{VaultMark, fold, more_below, spoken, wrapped};
+use super::row::follow;
 use super::{OptionRow, RowNote};
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::tokens::dimension;
@@ -25,7 +26,13 @@ const RIM: f32 = dimension::SPACE_32;
 const TO_LINE: f32 = 3. + 9.;
 
 /// How far the options fade under the title, in points.
-const FADE: f32 = 12.;
+pub(super) const FADE: f32 = 12.;
+
+/// Something in a group.
+enum Part {
+    Row(Box<OptionRow>),
+    Other(AnyElement),
+}
 
 /// Options that belong together, with a word for them before the axis.
 #[derive(IntoElement)]
@@ -34,7 +41,9 @@ pub struct OptionGroup {
     label: SharedString,
     /// The height of the first line, in points.
     line: Option<f32>,
-    parts: Vec<AnyElement>,
+    parts: Vec<Part>,
+    /// The page it is on.
+    page: Option<ScrollHandle>,
 }
 
 impl OptionGroup {
@@ -45,25 +54,26 @@ impl OptionGroup {
             label: label.into(),
             line: None,
             parts: Vec::new(),
+            page: None,
         }
     }
 
     pub fn row(mut self, row: OptionRow) -> Self {
         self.line.get_or_insert(row.line());
-        self.parts.push(row.into_any_element());
+        self.parts.push(Part::Row(Box::new(row)));
         self
     }
 
     /// Something else on the axis, such as the three looks.
     pub fn part(mut self, part: impl IntoElement) -> Self {
         self.line.get_or_insert(18.);
-        self.parts.push(part.into_any_element());
+        self.parts.push(Part::Other(part.into_any_element()));
         self
     }
 }
 
 impl RenderOnce for OptionGroup {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.ds().colors;
         // A line of a label is 16 high.
         let level = TO_LINE + (self.line.unwrap_or(18.) - 16.) / 2.;
@@ -77,6 +87,23 @@ impl RenderOnce for OptionGroup {
             .text_style(TextStyle::Callout)
             .text_color(colors.text_secondary.hsla)
             .child(wrapped(self.label.clone()).debug_selector(|| "fp-option-word".into()));
+        let page = self.page;
+        let parts: Vec<_> = self
+            .parts
+            .into_iter()
+            .enumerate()
+            .map(|(at, part)| match (part, &page) {
+                (Part::Row(row), None) => row.into_any_element(),
+                (Part::Row(row), Some(page)) => row.on_page(page).into_any_element(),
+                (Part::Other(part), None) => part,
+                (Part::Other(part), Some(page)) => {
+                    let id = (self.id.clone(), SharedString::from(at.to_string()));
+                    let (inside, follows) = follow(id.into(), page.clone(), false, window, cx);
+                    let part = div().relative().track_focus(&inside).child(part);
+                    part.child(follows).into_any_element()
+                }
+            })
+            .collect();
         let options = div()
             .debug_selector(|| "fp-options".into())
             .flex()
@@ -87,7 +114,7 @@ impl RenderOnce for OptionGroup {
             .border_color(colors.entry_line.hsla)
             .pt(u(3.))
             .pb(u(9.))
-            .children(self.parts);
+            .children(parts);
         let group = div().id(self.id);
         let group = if self.label.is_empty() {
             group
@@ -105,7 +132,7 @@ impl RenderOnce for OptionGroup {
 }
 
 /// A page on the sheet, as wide as the sheet. When it is longer, the options
-/// scroll under the title.
+/// scroll under the title. What Tab goes to comes into view.
 #[derive(IntoElement)]
 pub struct OptionPage {
     id: ElementId,
@@ -145,7 +172,8 @@ impl OptionPage {
         self
     }
 
-    pub fn group(mut self, group: OptionGroup) -> Self {
+    pub fn group(mut self, mut group: OptionGroup) -> Self {
+        group.page = Some(self.scroll.clone());
         self.groups.push(group);
         self
     }

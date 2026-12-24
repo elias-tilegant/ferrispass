@@ -10,10 +10,19 @@ use super::*;
 use crate::app::services::hotkeys;
 use crate::update::{Trouble, UpdateInfo, UpdateStatus};
 
-/// Where the first answer of the question is on the screen.
+/// Where the first answer of the question is on the screen, once the page has
+/// scrolled to it.
 fn first_answer(cx: &mut TestAppContext) -> Point<Pixels> {
-    let answers = see(cx).debug_bounds("fp-question-answers");
-    let answers = answers.expect("a question");
+    let mut before = None;
+    let answers = loop {
+        with(cx, |_, window, _| window.refresh());
+        cx.run_until_parked();
+        let now = see(cx).debug_bounds("fp-question-answers");
+        let now = now.expect("a question");
+        if before.replace(now) == Some(now) {
+            break now;
+        }
+    };
     point(answers.left() + px(24.), answers.bottom() - px(14.))
 }
 

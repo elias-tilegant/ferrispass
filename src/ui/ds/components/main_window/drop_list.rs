@@ -270,6 +270,7 @@ pub(super) fn parting(cx: &App) -> Div {
 /// only, as in quick access.
 fn mark_edge(cx: &App) -> Div {
     div()
+        .debug_selector(|| "fp-drop-mark".into())
         .absolute()
         .inset_0()
         .rounded(px(dimension::RADIUS_SM))
@@ -521,7 +522,11 @@ impl DropList {
         .on_key_down(move |press: &KeyDownEvent, window, cx| {
             if let Some(act) = act(&press.keystroke, &list, at, typed) {
                 cx.stop_propagation();
-                hands.act(act, window, cx);
+                // A key that is held goes on with the mark. It may have been
+                // down since before the list, so it takes and closes nothing.
+                if !press.is_held || matches!(act, Act::Move(_)) {
+                    hands.act(act, window, cx);
+                }
             }
         })
         .on_mouse_down_out(move |_, window, cx| away.close(window, cx))

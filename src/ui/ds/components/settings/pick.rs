@@ -18,6 +18,7 @@ use super::super::main_window::{
     width_of,
 };
 use super::choices::ChooseHandler;
+use super::described;
 use super::row::OptionControl;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
@@ -129,7 +130,17 @@ impl RenderOnce for Pick {
         });
         let (mark, list) = opened.read_with(cx, |opened, _| (opened.mark, opened.list.clone()));
         let works = self.on_choose.is_some();
-        let mark = mark.filter(|_| works);
+        press.description = described(press.description.take(), works);
+        // Switched off, it closes for good: a list that comes back by itself
+        // would lie over the page without the focus.
+        if !works && mark.is_some() {
+            opened.update(cx, |opened, _| opened.mark = None);
+            if list.is_focused(window) {
+                window.focus(&word, cx);
+            }
+        }
+        let last = self.labels.len() - 1;
+        let mark = mark.filter(|_| works).map(|at| at.min(last));
         let chosen = self.chosen;
         let open = {
             let (opened, list) = (opened.clone(), list.clone());
@@ -189,11 +200,21 @@ impl RenderOnce for Pick {
         )
         .when(works, |this| {
             this.active(|style| style.opacity(PRESSED_OPACITY))
+                // The key that took a row of the list may still be down. The
+                // word has the focus again, and would open when it comes up.
+                .capture_key_down(|press, _, cx| {
+                    let key = press.keystroke.key.as_str();
+                    if press.is_held && matches!(key, "enter" | "space") {
+                        cx.stop_propagation();
+                    }
+                })
                 .on_key_down(move |press: &KeyDownEvent, window, cx| {
                     let key = &press.keystroke;
                     if matches!(key.key.as_str(), "up" | "down") && !key.modifiers.modified() {
                         cx.stop_propagation();
-                        open(window, cx);
+                        if !press.is_held {
+                            open(window, cx);
+                        }
                     }
                 })
         })
@@ -203,13 +224,16 @@ impl RenderOnce for Pick {
         );
         let hangs = mark.map(|at| {
             let close = {
-                let opened = opened.clone();
+                let (opened, list) = (opened.clone(), list.clone());
                 move |window: &mut Window, cx: &mut App| {
                     opened.update(cx, |opened, cx| {
                         opened.mark = None;
                         cx.notify();
                     });
-                    window.focus(&word, cx);
+                    // Unless somebody is at something else by now.
+                    if list.is_focused(window) {
+                        window.focus(&word, cx);
+                    }
                 }
             };
             let goes = opened.clone();

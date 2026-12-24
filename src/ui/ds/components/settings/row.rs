@@ -3,16 +3,19 @@
 //! The control stands level with the first line of the name, whatever its
 //! height, and the sentence is a part of the option: VoiceOver reads it as
 //! the description of the control. In a row without a control, or with verbs
-//! that have names of their own, the words are a text.
+//! that have names of their own, the words are a text. Where they have words
+//! to choose in them, they are the name of the group of these.
 
 use gpui::{
-    AnyElement, App, Bounds, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, RenderOnce, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, canvas, div, point, prelude::FluentBuilder as _, px,
+    AnyElement, App, Bounds, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, RenderOnce, Role, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled as _, WeakFocusHandle, Window, canvas, div, point,
+    prelude::FluentBuilder as _, px,
 };
 
 use super::super::main_window::{FOLD, QuietVerb, VaultMark, VerbTone, spoken, wrapped};
 use super::PickSentence;
+use super::page::FADE;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
 use crate::ui::ds::tokens::dimension;
@@ -72,7 +75,9 @@ pub struct OptionRow {
     wide: bool,
     close: bool,
     under: Vec<AnyElement>,
-    in_view: Option<ScrollHandle>,
+    /// The page it is on.
+    page: Option<ScrollHandle>,
+    grows_in_view: bool,
 }
 
 impl OptionRow {
@@ -92,7 +97,8 @@ impl OptionRow {
             wide: true,
             close: false,
             under: Vec::new(),
-            in_view: None,
+            page: None,
+            grows_in_view: false,
         }
     }
 
@@ -180,7 +186,14 @@ impl OptionRow {
     /// of it shows, or its first line and as much as there is room for. For a
     /// row that has something unfolded; after that anybody can scroll away.
     pub fn stays_in_view(mut self, scroll: &ScrollHandle) -> Self {
-        self.in_view = Some(scroll.clone());
+        self.page = Some(scroll.clone());
+        self.grows_in_view = true;
+        self
+    }
+
+    /// The page scrolls to the row when Tab goes there.
+    pub(super) fn on_page(mut self, scroll: &ScrollHandle) -> Self {
+        self.page.get_or_insert_with(|| scroll.clone());
         self
     }
 
@@ -228,8 +241,8 @@ impl RenderOnce for OptionRow {
         let colors = cx.ds().colors;
         let row = self.id.clone();
         let says = self.says();
-        // A control reads out the words, and so do the picks in a sentence.
-        let speaks = !matches!(self.end, End::Control(_)) && self.sentence.is_none();
+        let controlled = matches!(self.end, End::Control(_));
+        let has_words_to_choose = self.sentence.is_some();
         let line = self.line;
         let name = div()
             .debug_selector(|| "fp-option-name".into())
@@ -266,12 +279,17 @@ impl RenderOnce for OptionRow {
         };
         let words = div().flex_1().min_w(px(0.)).child(name).children(beside);
         // The text says the sentence as well, wherever that stands. The verbs
-        // are beside it: VoiceOver finds no button inside of a text.
-        let words = if speaks {
+        // are beside it: VoiceOver finds no button inside of a text, and
+        // finds the picks of a sentence in its group.
+        let words = if has_words_to_choose {
+            let group = words.id(self.id).role(Role::Group).aria_label(says);
+            spoken(group).into_any_element()
+        } else if controlled {
+            // A control reads them out.
+            words.into_any_element()
+        } else {
             let text = words.id(self.id).role(Role::Label).aria_value(says);
             spoken(text).into_any_element()
-        } else {
-            words.into_any_element()
         };
         let end = div()
             .debug_selector(|| "fp-option-end".into())
@@ -300,31 +318,8 @@ impl RenderOnce for OptionRow {
                     .child(words),
             ),
         };
-        let follows = self.in_view.map(|scroll| {
-            let height = window.use_keyed_state((row, "height"), cx, |_, _| px(0.));
-            canvas(
-                move |bounds, window, cx| {
-                    let now = bounds.size.height;
-                    if height.read(cx) == &now {
-                        return;
-                    }
-                    height.update(cx, |height, _| *height = now);
-                    let by = to_show(
-                        bounds,
-                        scroll.bounds(),
-                        u(FOLD).to_pixels(window.rem_size()),
-                    );
-                    if by != px(0.) {
-                        let at = scroll.offset();
-                        scroll.set_offset(point(at.x, at.y - by));
-                        window.request_animation_frame();
-                    }
-                },
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .inset_0()
-        });
+        let grows = self.grows_in_view;
+        let follows = self.page.map(|page| follow(row, page, grows, window, cx));
         div()
             .debug_selector(|| "fp-option".into())
             .relative()
@@ -344,18 +339,81 @@ impl RenderOnce for OptionRow {
             )
             .children(below)
             .children(self.under)
-            .children(follows)
+            .when_some(follows, |this, (inside, follows)| {
+                this.track_focus(&inside).child(follows)
+            })
     }
 }
 
-/// How far the page has to go down for `row` to show in `view`, whose lowest
-/// `fade` fades out. A row that is higher than the view shows from its top.
-fn to_show(row: Bounds<Pixels>, view: Bounds<Pixels>, fade: Pixels) -> Pixels {
+/// What a page knows about one of its parts from the frame before.
+struct Seen {
+    /// Around everything in it, and no stop for Tab.
+    inside: FocusHandle,
+    focused: Option<WeakFocusHandle>,
+    height: Pixels,
+}
+
+/// Makes `page` scroll to a part of it when the keyboard takes the focus into
+/// it or on in it, and with `grows` whenever it gets another height. The part
+/// tracks the focus handle and holds the element. It does both in one place,
+/// since the two may happen in one frame.
+pub(super) fn follow(
+    id: ElementId,
+    page: ScrollHandle,
+    grows: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> (FocusHandle, AnyElement) {
+    let seen = window.use_keyed_state((id, "seen"), cx, |_, cx| Seen {
+        inside: cx.focus_handle(),
+        focused: None,
+        height: px(0.),
+    });
+    let inside = seen.read(cx).inside.clone();
+    let part = inside.clone();
+    let follows = canvas(
+        move |bounds, window, cx| {
+            let has_focus = part.contains_focused(window, cx);
+            let focused = window.focused(cx).filter(|_| has_focus);
+            let comes = window.last_input_was_keyboard()
+                && focused.as_ref().is_some_and(|focused| {
+                    let before = &seen.read(cx).focused;
+                    before.as_ref().is_none_or(|before| before != focused)
+                });
+            let grew = grows && seen.read(cx).height != bounds.size.height;
+            seen.update(cx, |seen, _| {
+                seen.focused = focused.map(|focused| focused.downgrade());
+                seen.height = bounds.size.height;
+            });
+            if !comes && !grew {
+                return;
+            }
+            let points = |points| u(points).to_pixels(window.rem_size());
+            let by = to_show(bounds, page.bounds(), points(FADE), points(FOLD));
+            if by != px(0.) {
+                let at = page.offset();
+                page.set_offset(point(at.x, (at.y - by).min(px(0.))));
+                window.request_animation_frame();
+            }
+        },
+        |_, _, _, _| {},
+    );
+    (inside, follows.absolute().inset_0().into_any_element())
+}
+
+/// How far the page has to go down for `row` to show in `view`, where what is
+/// scrolled fades out at the top and at the bottom. A row that is higher than
+/// the view shows from its top, and once somebody has scrolled on in it, it
+/// stays where it is for as long as they have something of it before them.
+fn to_show(row: Bounds<Pixels>, view: Bounds<Pixels>, top: Pixels, bottom: Pixels) -> Pixels {
     let above = row.top() - view.top();
-    let below = row.bottom() - (view.bottom() - fade);
-    if below > px(0.) {
-        below.min(above)
+    let below = row.bottom() - (view.bottom() - bottom);
+    let is_high = below > above;
+    if above >= px(0.) {
+        below.min(above).max(px(0.))
+    } else if is_high && row.bottom() > view.center().y {
+        px(0.)
     } else {
-        above.min(px(0.))
+        above.max(below) - top
     }
 }

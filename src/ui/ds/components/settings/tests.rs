@@ -7,9 +7,9 @@ use std::time::Duration;
 
 use gpui::accesskit::{Live, Toggled};
 use gpui::{
-    AnyElement, App, Bounds, FocusHandle, InteractiveElement as _, IntoElement as _, Modifiers,
-    ParentElement as _, Pixels, Role, ScrollHandle, SharedString, Styled as _, TestAppContext,
-    VisualTestContext, Window, div, px,
+    AnyElement, App, Bounds, FocusHandle, InteractiveElement as _, IntoElement as _, KeyDownEvent,
+    KeyUpEvent, Keystroke, Modifiers, MouseButton, ParentElement as _, Pixels, Role, ScrollHandle,
+    SharedString, Styled as _, TestAppContext, VisualTestContext, Window, div, px,
 };
 
 use super::super::main_window::{QuietVerb, heard};
@@ -35,10 +35,13 @@ fn window_at(
     cx: &mut TestAppContext,
     build: impl Fn(&mut Window, &mut App) -> AnyElement + 'static,
 ) -> &mut VisualTestContext {
-    probe::window(cx, move |window, cx| {
+    let cx = probe::window(cx, move |window, cx| {
         window.set_rem_size(px(text_size));
         build(window, cx)
-    })
+    });
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    cx
 }
 
 fn draw(cx: &mut VisualTestContext) {
@@ -73,6 +76,26 @@ fn click(cx: &mut VisualTestContext, part: &'static str) {
 fn press(cx: &mut VisualTestContext, key: &str) {
     cx.update(|_, cx| motion::note_input(Input::Keyboard, cx));
     heard::press(cx, key);
+    draw(cx);
+}
+
+/// The repeats that macOS sends while `key` is held down.
+fn hold(cx: &mut VisualTestContext, key: &str) {
+    let event = KeyDownEvent {
+        keystroke: Keystroke::parse(key).expect("a key"),
+        is_held: true,
+        prefer_character_input: false,
+    };
+    for _ in 0..3 {
+        cx.simulate_event(event.clone());
+        draw(cx);
+    }
+}
+
+/// `key` comes up again.
+fn let_go(cx: &mut VisualTestContext, key: &str) {
+    let keystroke = Keystroke::parse(key).expect("a key");
+    cx.simulate_event(KeyUpEvent { keystroke });
     draw(cx);
 }
 
@@ -124,20 +147,27 @@ fn a_switch_has_the_words_of_its_row(cx: &mut TestAppContext) {
     );
 }
 
-/// What nobody can operate says so, and offers no press.
+/// What nobody can operate says so, with the sentence of its row, and offers
+/// no press.
 #[gpui::test]
 fn what_does_not_work_says_so(cx: &mut TestAppContext) {
-    let said = heard::of(cx, |_, _| {
+    let two = || words(["Standard", "Large"]);
+    let said = heard::of(cx, move |_, _| {
+        let row = |id: &'static str| OptionRow::new(id, "An option").about("Needs macOS 27.");
+        let keys = RecorderShows::Nothing("No shortcut".into());
         div()
-            .child(OptionRow::new("a", "Open at login").control(Toggle::new("off", false)))
-            .child(OptionRow::new("b", "Text size").control(Segments::new(
-                "size",
-                words(["Standard", "Large"]),
-                0,
-            )))
+            .child(row("a").control(Toggle::new("switch", false)))
+            .child(row("b").control(Segments::new("size", two(), 0)))
+            .child(row("c").control(Pick::new("pick", two(), 0)))
+            .child(row("d").control(Recorder::new("keys", keys, "Change shortcut")))
+            .child(OptionRow::new("e", "Text size").control(Segments::new("alone", two(), 0)))
             .into_any_element()
     });
-    assert_eq!(said[0].description, crate::tr!("a11y.not_available"));
+    let off = crate::tr!("a11y.not_available");
+    let controls = said.iter().filter(|node| node.role != Role::RadioButton);
+    let says: Vec<_> = controls.map(|node| node.description.clone()).collect();
+    let whole = format!("{off}. Needs macOS 27.");
+    assert_eq!(says, [&*whole, &*whole, &*whole, &*whole, &*off]);
     assert!(said.iter().all(|node| !node.pressable), "{said:?}");
 }
 
@@ -218,13 +248,23 @@ fn a_pick_says_what_is_chosen(cx: &mut TestAppContext) {
                     .about("For all vaults.")
                     .control(pick("often", 1)),
             )
-            .child(OptionRow::sentence("b", "Lock", sentence))
+            .child(
+                OptionRow::sentence("b", "After 4 minutes without input", sentence)
+                    .about("Keys in other apps don't count."),
+            )
             .into_any_element()
     });
-    assert_eq!(heard::names(&said), ["Get changes", "Time until locking"]);
+    // The words around a pick are read with their group, and what follows
+    // from them too.
+    let whole = "After 4 minutes without input. Keys in other apps don't count.";
+    assert_eq!(
+        heard::names(&said),
+        ["Get changes", whole, "Time until locking"]
+    );
+    assert_eq!(said[1].role, Role::Group);
     assert_eq!(said[0].description, "For all vaults.");
-    assert_eq!([&*said[0].value, &*said[1].value], ["1 hour", "4 minutes"]);
-    for node in &said {
+    assert_eq!([&*said[0].value, &*said[2].value], ["1 hour", "4 minutes"]);
+    for node in [&said[0], &said[2]] {
         assert_eq!((node.role, node.expanded), (Role::ComboBox, Some(false)));
     }
 }
@@ -544,6 +584,133 @@ fn a_pick_opens_and_closes(cx: &mut TestAppContext) {
     assert_eq!(holds.get(), 2);
 }
 
+/// What a test about an open list holds.
+struct OnePick {
+    works: Held<bool>,
+    count: Held<usize>,
+    holds: Held<usize>,
+    /// The keys that got past the pick.
+    past: Rc<RefCell<Vec<String>>>,
+    elsewhere: FocusHandle,
+}
+
+/// A window with one pick of up to three values, and its list open.
+fn an_open_list(cx: &mut TestAppContext) -> (OnePick, &mut VisualTestContext) {
+    let pick = OnePick {
+        works: Held::new(Cell::new(true)),
+        count: Held::new(Cell::new(3)),
+        holds: Held::new(Cell::new(1)),
+        past: Rc::default(),
+        elsewhere: cx.update(|cx| cx.focus_handle()),
+    };
+    let (works, count, holds) = (pick.works.clone(), pick.count.clone(), pick.holds.clone());
+    let (past, elsewhere) = (pick.past.clone(), pick.elsewhere.clone());
+    let cx = window(cx, move |_, _| {
+        let (takes, hears) = (holds.clone(), past.clone());
+        let labels = words(["5 minutes", "15 minutes", "1 hour"]);
+        let often = Pick::new(
+            "often",
+            labels.into_iter().take(count.get()),
+            holds.get().min(count.get() - 1),
+        );
+        let often = if works.get() {
+            often.on_choose(move |to, _, _| takes.set(to))
+        } else {
+            often
+        };
+        div()
+            .size_full()
+            .p(px(40.))
+            .on_key_down(move |press, _, _| {
+                hears.borrow_mut().push(press.keystroke.key.clone());
+            })
+            .child(OptionRow::new("a", "Get changes").control(often))
+            .child(
+                div()
+                    .id("else")
+                    .track_focus(&elsewhere.clone().tab_stop(true)),
+            )
+            .into_any_element()
+    });
+    tab(cx);
+    press(cx, "space");
+    pick.past.take();
+    assert!(cx.debug_bounds("fp-drop-list").is_some());
+    (pick, cx)
+}
+
+/// A pick that is switched off while its list is open closes for good and has
+/// the focus itself: a list nobody opened would lie over the page with no way
+/// out of it.
+#[gpui::test]
+fn a_pick_that_is_switched_off_closes_for_good(cx: &mut TestAppContext) {
+    let (pick, cx) = an_open_list(cx);
+    pick.works.set(false);
+    draw(cx);
+    assert_eq!(cx.debug_bounds("fp-drop-list"), None);
+    pick.works.set(true);
+    draw(cx);
+    assert_eq!(cx.debug_bounds("fp-drop-list"), None, "nobody opened it");
+    press(cx, "space");
+    assert!(
+        cx.debug_bounds("fp-drop-list").is_some(),
+        "its word has the focus"
+    );
+}
+
+/// The mark stays on a row when the list gets shorter under it.
+#[gpui::test]
+fn the_mark_stays_in_a_list_that_gets_shorter(cx: &mut TestAppContext) {
+    let (pick, cx) = an_open_list(cx);
+    press(cx, "end");
+    pick.count.set(2);
+    draw(cx);
+    let (mark, last) = (at(cx, "fp-drop-mark"), at(cx, "fp-drop-row-1"));
+    assert_eq!(mark, last);
+}
+
+/// A list that is closed from beside it gives the focus back only if it still
+/// had it.
+#[gpui::test]
+fn a_list_that_closes_takes_no_focus(cx: &mut TestAppContext) {
+    let (pick, cx) = an_open_list(cx);
+    cx.update(|window, cx| window.focus(&pick.elsewhere, cx));
+    draw(cx);
+    cx.simulate_click(gpui::point(px(4.), px(300.)), Modifiers::default());
+    draw(cx);
+    assert_eq!(cx.debug_bounds("fp-drop-list"), None);
+    assert!(cx.update(|window, _| pick.elsewhere.is_focused(window)));
+}
+
+/// A key that is held goes on with the mark. It opens, takes and closes
+/// nothing, and it is not for the page either.
+#[gpui::test]
+fn a_held_key_opens_and_takes_nothing(cx: &mut TestAppContext) {
+    let (pick, cx) = an_open_list(cx);
+    let open = |cx: &mut VisualTestContext| cx.debug_bounds("fp-drop-list").is_some();
+    for key in ["space", "enter", "escape", "tab"] {
+        hold(cx, key);
+        assert!(open(cx), "{key} is held since before the list");
+    }
+    hold(cx, "up");
+    // It is taken as the key goes down, and the word has the rest of it.
+    cx.simulate_keystrokes("space");
+    draw(cx);
+    assert_eq!((pick.holds.get(), open(cx)), (0, false));
+    for key in ["space", "enter"] {
+        hold(cx, key);
+        let_go(cx, key);
+        assert!(!open(cx), "{key} opens it again");
+    }
+    for key in ["up", "down"] {
+        hold(cx, key);
+        assert!(!open(cx), "{key}");
+    }
+    assert!(pick.past.borrow().is_empty(), "{:?}", pick.past);
+    press(cx, "space");
+    assert!(open(cx), "the next press does");
+}
+
 /// The list is not cut off by the page it hangs over, and keeps clear of the
 /// edge of the window, however near its word stands to it.
 #[gpui::test]
@@ -607,6 +774,32 @@ fn a_recorder_listens_and_forgets(cx: &mut TestAppContext) {
     assert_eq!(did.take(), ["forgets"], "and its tool the second");
 }
 
+/// A press that began on the tool is not one on the field under it, wherever
+/// it ends.
+#[gpui::test]
+fn a_press_on_the_tool_never_listens(cx: &mut TestAppContext) {
+    let did = Rc::new(RefCell::new(Vec::new()));
+    let log = did.clone();
+    let cx = window(cx, move |_, _| {
+        let (records, removes) = (log.clone(), log.clone());
+        let keys = RecorderShows::Keys(words(["⌃", "⌥", "⌘", "P"]).into());
+        let field = Recorder::new("keys", keys, "Change shortcut")
+            .on_record(move |_, _, _| records.borrow_mut().push("listens"))
+            .on_remove("Remove shortcut", move |_, _, _| {
+                removes.borrow_mut().push("forgets")
+            });
+        div().p(px(20.)).flex().child(field).into_any_element()
+    });
+    let (tool, keys) = (at(cx, "fp-tool").center(), at(cx, "fp-caps").center());
+    let none = Modifiers::default();
+    cx.simulate_mouse_down(tool, MouseButton::Left, none);
+    cx.simulate_mouse_up(keys, MouseButton::Left, none);
+    assert!(did.borrow().is_empty(), "{did:?}");
+    cx.simulate_mouse_down(keys, MouseButton::Left, none);
+    cx.simulate_mouse_up(tool, MouseButton::Left, none);
+    assert!(!did.borrow().contains(&"forgets"), "{did:?}");
+}
+
 /// While the field listens it has the ring of the focus, and with keys it does
 /// not take the ring says so. It does not jump with the words.
 #[gpui::test]
@@ -665,7 +858,73 @@ fn return_answers_no_question(cx: &mut TestAppContext) {
     assert_eq!(did.take(), ["goes back"]);
 }
 
+/// An Escape that is still held from something else takes no question back,
+/// and does nothing behind it either.
+#[gpui::test]
+fn a_held_escape_answers_no_question(cx: &mut TestAppContext) {
+    let did = Rc::new(RefCell::new(Vec::new()));
+    let focus = cx.update(|cx| cx.focus_handle());
+    let (log, handle) = (did.clone(), focus.clone());
+    let cx = window(cx, move |_, _| {
+        let behind = log.clone();
+        div()
+            .size_full()
+            .on_key_down(move |_, _, _| behind.borrow_mut().push("goes past"))
+            .child(asks(&handle, &log))
+            .into_any_element()
+    });
+    cx.update(|window, cx| window.focus(&focus, cx));
+    draw(cx);
+    hold(cx, "escape");
+    assert!(did.borrow().is_empty(), "{did:?}");
+    press(cx, "escape");
+    assert_eq!(did.take(), ["goes back"]);
+}
+
+/// An arrow that is held goes on through a group: each step only draws the
+/// next choice, and the end stops it.
+#[gpui::test]
+fn a_held_arrow_goes_on_in_a_group(cx: &mut TestAppContext) {
+    let holds = Held::new(Cell::new(0));
+    let state = holds.clone();
+    let cx = window(cx, move |_, _| {
+        let takes = state.clone();
+        let sizes = Segments::new("size", words(["One", "Two", "Three"]), state.get())
+            .on_choose(move |to, _, _| takes.set(to));
+        div()
+            .p(px(20.))
+            .child(OptionRow::new("a", "Text size").control(sizes))
+            .into_any_element()
+    });
+    tab(cx);
+    hold(cx, "right");
+    assert_eq!(holds.get(), 2);
+}
+
 // Where things stand.
+
+/// Each word of a comparison stands level with what it is about, however many
+/// lines the one over it takes.
+#[gpui::test]
+fn a_comparison_stays_beside_its_words(cx: &mut TestAppContext) {
+    let focus = cx.update(|cx| cx.focus_handle());
+    let cx = window(cx, move |_, _| {
+        let long = "in the folder of the whole team, where three of them change it every day";
+        let asks = Question::new("asks", &focus, "Which one?").compare([
+            ("Here".into(), long.into()),
+            ("In the cloud".into(), "256 MiB".into()),
+        ]);
+        div().w(px(300.)).child(asks).into_any_element()
+    });
+    draw(cx);
+    let (first, second) = (at(cx, "fp-compare-0"), at(cx, "fp-compare-1"));
+    assert!(first.size.height > px(30.), "it takes two lines: {first:?}");
+    assert_eq!(at(cx, "fp-compare-word-0").top(), first.top());
+    assert_eq!(at(cx, "fp-compare-word-1").top(), second.top());
+    assert_eq!(first.left(), second.left(), "one column");
+    let word = at(cx, "fp-compare-word-1");
+    assert!(word.right() < second.left(), "{word:?} {second:?}");
+}
 
 /// The bar under a row is as wide as the row, and as full as it is told.
 #[gpui::test]
@@ -881,6 +1140,89 @@ fn a_row_with_something_unfolded_stays_in_view(cx: &mut TestAppContext) {
     }
 }
 
+/// In a row that is higher than the page somebody reads what is on it. A
+/// sentence that comes or goes there does not take them back to the top.
+#[gpui::test]
+fn a_high_row_stays_where_it_is_read(cx: &mut TestAppContext) {
+    let scroll = ScrollHandle::new();
+    let more = Held::new(Cell::new(px(600.)));
+    let (shown, height) = (scroll.clone(), more.clone());
+    let cx = window(cx, move |_, _| long_page(8, Some(height.get()), &shown));
+    draw(cx);
+    draw(cx);
+    let end = |scroll: &ScrollHandle| gpui::point(px(0.), -scroll.max_offset().y);
+    scroll.set_offset(end(&scroll));
+    draw(cx);
+    let read = at(cx, "last").top();
+    assert!(read < at(cx, "fp-option-scroll").top(), "its top is away");
+    for height in [px(630.), px(600.)] {
+        more.set(height);
+        draw(cx);
+        draw(cx);
+        assert_eq!(at(cx, "last").top(), read, "{height:?}");
+    }
+    // One that is there whole again shows whole.
+    more.set(px(60.));
+    draw(cx);
+    draw(cx);
+    let (view, row) = (at(cx, "fp-option-scroll"), at(cx, "last"));
+    assert!(row.top() >= view.top() && row.bottom() <= view.bottom());
+}
+
+/// Tab goes to nothing that cannot be seen: the page comes along, down and up
+/// again. It stays when somebody scrolls, and for the pointer.
+#[gpui::test]
+fn tab_brings_its_row_into_view(cx: &mut TestAppContext) {
+    let scroll = ScrollHandle::new();
+    let shown = scroll.clone();
+    let after = cx.update(|cx| cx.focus_handle());
+    let handle = after.clone();
+    let cx = window(cx, move |_, _| {
+        let mut group = OptionGroup::new("group", "Start");
+        for at in 0..14_usize {
+            let flips = Toggle::new(("flips", at), false).on_flip(|_, _, _| {});
+            group = group.row(OptionRow::new(at, "Open at login").control(flips));
+        }
+        let last = div()
+            .debug_selector(|| "part".into())
+            .id("after")
+            .h(px(60.))
+            .track_focus(&handle.clone().tab_stop(true));
+        let page = OptionPage::new("page", "General", &shown).group(group.part(last));
+        div().w(px(584.)).h(px(400.)).child(page).into_any_element()
+    });
+    let sees = |cx: &mut VisualTestContext| {
+        draw(cx);
+        let view = at(cx, "fp-option-scroll");
+        let ring = at(cx, "fp-focus-ring");
+        assert!(
+            ring.top() >= view.top() && ring.bottom() <= view.bottom(),
+            "{ring:?} in {view:?}"
+        );
+    };
+    for _ in 0..14 {
+        tab(cx);
+        sees(cx);
+    }
+    assert!(scroll.offset().y < px(-100.));
+    tab(cx);
+    draw(cx);
+    assert!(cx.update(|window, _| after.is_focused(window)));
+    let (view, part) = (at(cx, "fp-option-scroll"), at(cx, "part"));
+    assert!(part.bottom() <= view.bottom(), "{part:?} in {view:?}");
+    for _ in 0..14 {
+        cx.simulate_keystrokes("shift-tab");
+        draw(cx);
+        sees(cx);
+    }
+    assert_eq!(scroll.offset().y, px(0.));
+    // Somebody looks at the rest and leaves the focus where it is.
+    scroll.set_offset(gpui::point(px(0.), px(-150.)));
+    draw(cx);
+    draw(cx);
+    assert_eq!(scroll.offset().y, px(-150.));
+}
+
 /// The sizes of the controls, and that they grow with the text.
 #[gpui::test]
 fn the_controls_grow_with_the_text(cx: &mut TestAppContext) {
@@ -964,44 +1306,144 @@ fn thumb(cx: &mut VisualTestContext) -> Pixels {
     at(cx, "fp-toggle-thumb").left() - at(cx, "fp-toggle").left()
 }
 
-/// The thumb slides after a click. After a key, after something nobody did and
-/// with Reduce Motion it is at the other end at once.
+/// A window with a switch that does what it is asked.
+fn one_switch<'a>(on: &Held<bool>, cx: &'a mut TestAppContext) -> &'a mut VisualTestContext {
+    let holds = on.clone();
+    window(cx, move |_, _| {
+        let takes = holds.clone();
+        let flips = Toggle::new("a", holds.get()).name("Open at login");
+        div()
+            .p(px(20.))
+            .flex()
+            .child(flips.on_flip(move |to, _, _| takes.set(to)))
+            .into_any_element()
+    })
+}
+
+fn wait(cx: &mut VisualTestContext, millis: u64) {
+    cx.executor().advance_clock(Duration::from_millis(millis));
+}
+
+/// The thumb slides after a click on it. After a key, after something nobody
+/// did there and with Reduce Motion it is at the other end at once.
 #[gpui::test]
 fn a_thumb_slides_after_a_click_only(cx: &mut TestAppContext) {
-    for (input, reduce, slides) in [
-        (Input::Pointer, false, true),
-        (Input::Pointer, true, false),
-        (Input::Keyboard, false, false),
-        (Input::System, false, false),
+    type Flips = fn(&Held<bool>, &mut VisualTestContext);
+    let clicks: Flips = |_, cx| click(cx, "fp-toggle");
+    let presses: Flips = |_, cx| {
+        tab(cx);
+        cx.update(|_, cx| motion::note_input(Input::Keyboard, cx));
+        heard::press(cx, "space");
+    };
+    // The pointer was the last thing this window has seen, long ago.
+    let elsewhere: Flips = |on, cx| {
+        cx.update(|_, cx| motion::note_input(Input::Pointer, cx));
+        on.set(true);
+    };
+    for (what, flips, reduce, slides) in [
+        ("a click", clicks, false, true),
+        ("a click with Reduce Motion", clicks, true, false),
+        ("a key", presses, false, false),
+        ("another window", elsewhere, false, false),
     ] {
-        cx.update(|cx| {
-            cx.set_reduce_motion(reduce);
-            motion::note_input(input, cx);
-        });
         let on = Held::new(Cell::new(false));
-        let holds = on.clone();
-        let cx = window(cx, move |_, _| {
-            div()
-                .p(px(20.))
-                .flex()
-                .child(Toggle::new("a", holds.get()).name("Open at login"))
-                .into_any_element()
-        });
+        let cx = one_switch(&on, cx);
         cx.update(|_, cx| cx.set_reduce_motion(reduce));
         assert_eq!(thumb(cx), px(3.), "it is off");
-        on.set(true);
+        flips(&on, cx);
+        assert!(on.get(), "{what}");
         let first = thumb(cx);
-        cx.executor().advance_clock(Duration::from_millis(30));
+        wait(cx, 30);
         let second = thumb(cx);
-        cx.executor().advance_clock(Duration::from_millis(500));
+        wait(cx, 500);
         let end = thumb(cx);
-        assert_eq!(end, px(18.), "{input:?}, {reduce}");
+        assert_eq!(end, px(18.), "{what}");
         if slides {
             assert!(first < second && second < end, "{first:?} {second:?}");
         } else {
-            assert_eq!((first, second), (end, end), "{input:?}, {reduce}");
+            assert_eq!((first, second), (end, end), "{what}");
         }
     }
+}
+
+/// What moves is at its end at once when a key is pressed, when another window
+/// comes to the front and when Reduce Motion is switched on.
+#[gpui::test]
+fn what_moves_ends_at_once(cx: &mut TestAppContext) {
+    type Ends = fn(&mut VisualTestContext);
+    let ways: [(&str, Ends); 3] = [
+        ("a key", |cx| {
+            cx.update(|_, cx| motion::note_input(Input::Keyboard, cx));
+        }),
+        ("another window", |cx| {
+            cx.deactivate_window();
+            cx.run_until_parked();
+        }),
+        ("Reduce Motion", |cx| {
+            cx.update(|_, cx| cx.set_reduce_motion(true));
+        }),
+    ];
+    for (what, ends) in ways {
+        let on = Held::new(Cell::new(false));
+        let cx = one_switch(&on, cx);
+        cx.update(|_, cx| cx.set_reduce_motion(false));
+        draw(cx);
+        click(cx, "fp-toggle");
+        thumb(cx);
+        wait(cx, 30);
+        assert!(thumb(cx) < px(18.), "it is on its way");
+        ends(cx);
+        assert_eq!(thumb(cx), px(18.), "{what}");
+    }
+    let focus = cx.update(|cx| cx.focus_handle());
+    for (what, ends) in ways {
+        let open = Held::new(Cell::new(false));
+        let (shows, handle) = (open.clone(), focus.clone());
+        let cx = window(cx, move |_, _| {
+            let asks = shows.get().then(|| asks(&handle, &Rc::default()));
+            let row = div().w(px(384.)).children(asks);
+            row.into_any_element()
+        });
+        cx.update(|_, cx| {
+            cx.set_reduce_motion(false);
+            motion::note_input(Input::Pointer, cx);
+        });
+        let height = |cx: &mut VisualTestContext| {
+            draw(cx);
+            at(cx, "fp-unfolds").size.height
+        };
+        open.set(true);
+        assert_eq!(height(cx), px(0.));
+        wait(cx, 40);
+        let some = height(cx);
+        ends(cx);
+        let whole = height(cx);
+        assert!(whole > some + px(20.), "{what}: {some:?} {whole:?}");
+        wait(cx, 500);
+        assert_eq!(height(cx), whole, "{what}");
+    }
+}
+
+/// Nothing moves in a window behind another one. What unfolds there is whole
+/// in its first picture, which may be the only one for a while.
+#[gpui::test]
+fn nothing_moves_behind_another_window(cx: &mut TestAppContext) {
+    let focus = cx.update(|cx| cx.focus_handle());
+    let open = Held::new(Cell::new(false));
+    let (shows, handle) = (open.clone(), focus.clone());
+    let cx = window(cx, move |_, _| {
+        let asks = shows.get().then(|| asks(&handle, &Rc::default()));
+        div().w(px(384.)).children(asks).into_any_element()
+    });
+    cx.update(|_, cx| {
+        cx.set_reduce_motion(false);
+        motion::note_input(Input::Pointer, cx);
+    });
+    cx.deactivate_window();
+    cx.run_until_parked();
+    open.set(true);
+    draw(cx);
+    assert!(at(cx, "fp-unfolds").size.height > px(100.));
 }
 
 /// A question unfolds after a click and pushes down what is below it. In every

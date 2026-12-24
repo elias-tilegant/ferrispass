@@ -14,7 +14,7 @@ use gpui::{
 };
 
 use super::super::Button;
-use super::super::main_window::{QuietVerb, inside_ring, spoken, wrapped};
+use super::super::main_window::{QuietVerb, inside_ring, spoken, width_of, wrapped};
 use super::moving::Unfolds;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::tokens::dimension;
@@ -131,26 +131,40 @@ impl RenderOnce for Question {
         let focused = self.focus.is_focused(window) && window.last_input_was_keyboard();
         let ringed = focused || self.ringed;
         let secondary = colors.text_secondary.hsla;
-        // One column as wide as the longest word, and the texts beside it.
-        let labels = div().flex().flex_col().flex_none().gap(u(3.));
-        let labels = labels.text_color(secondary).children(
-            self.compare
-                .iter()
-                .map(|(label, _)| div().child(label.clone())),
-        );
-        let texts = div().flex().flex_col().flex_1().min_w(px(0.)).gap(u(3.));
-        let texts = texts.children(self.compare.iter().map(|(_, words)| wrapped(words.clone())));
-        let compare = (!self.compare.is_empty()).then(|| {
+        // One column as wide as the longest word, and each text beside its
+        // own, however many lines the one over it takes.
+        let widest = self.compare.iter().map(|(label, _)| {
+            let style = TextStyle::Callout;
+            width_of(label, style, style.weight(), window)
+        });
+        let widest = widest.fold(0., f32::max);
+        let lines = self.compare.into_iter().enumerate();
+        let lines: Vec<_> = lines
+            .map(|(at, (label, words))| {
+                let word = div()
+                    .debug_selector(move || format!("fp-compare-word-{at}"))
+                    .flex_none()
+                    .w(u(widest))
+                    .text_color(secondary)
+                    .child(label);
+                let words = wrapped(words)
+                    .debug_selector(move || format!("fp-compare-{at}"))
+                    .flex_1()
+                    .min_w(px(0.));
+                div().flex().gap(u(14.)).child(word).child(words)
+            })
+            .collect();
+        let compare = (!lines.is_empty()).then(|| {
             div()
                 .debug_selector(|| "fp-question-compare".into())
                 .flex()
+                .flex_col()
                 .pt(u(9.))
                 .pb(u(dimension::SPACE_4))
-                .gap(u(14.))
+                .gap(u(3.))
                 .text_style(TextStyle::Callout)
                 .font_features(tabular_figures())
-                .child(labels)
-                .child(texts)
+                .children(lines)
         });
         let more = self.more.map(|words| {
             wrapped(words)
@@ -197,7 +211,10 @@ impl RenderOnce for Question {
                     let key = &press.keystroke;
                     if key.key == "escape" && !key.modifiers.modified() {
                         cx.stop_propagation();
-                        cancel(&ClickEvent::default(), window, cx);
+                        // Held, it was meant for what was there before.
+                        if !press.is_held {
+                            cancel(&ClickEvent::default(), window, cx);
+                        }
                     }
                 })
             });

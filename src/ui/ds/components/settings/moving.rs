@@ -1,8 +1,9 @@
 //! What moves in the settings: the thumb of a switch, and a question that
 //! unfolds.
 //!
-//! Both answer a click. After a key, after something nobody did, and with
-//! Reduce Motion the end shows at once.
+//! Both answer a click. After a key, after something nobody did, behind
+//! another window and with Reduce Motion the end shows at once, also when one
+//! of these comes while something moves.
 
 use std::time::{Duration, Instant};
 
@@ -15,7 +16,9 @@ use crate::ui::ds::motion::{self, Input, Token, ease_out};
 
 /// How long something of `token` may move now, or `None`.
 pub(super) fn time(token: Token, window: &Window, cx: &App) -> Option<Duration> {
-    let clicked = !window.last_input_was_keyboard() && motion::last_input(cx) == Input::Pointer;
+    let clicked = window.is_window_active()
+        && !window.last_input_was_keyboard()
+        && motion::last_input(cx) == Input::Pointer;
     (clicked && motion::springs_allowed(cx)).then(|| motion::duration(token, Input::Pointer, cx))
 }
 
@@ -25,6 +28,9 @@ pub(super) struct Passage {
     on: bool,
     /// Where it was when it began to move, from 0 to 1.
     from: f32,
+    /// Somebody clicked on it and waits for the other end. What comes from
+    /// another window or from macOS is there at once.
+    clicked: bool,
     moves: Option<(Instant, Duration)>,
 }
 
@@ -34,8 +40,14 @@ impl Passage {
         Self {
             on,
             from: 0.,
+            clicked: false,
             moves: None,
         }
+    }
+
+    /// Somebody clicked on it.
+    pub fn click(&mut self) {
+        self.clicked = true;
     }
 
     /// Where it is at `now`, from 0 to 1, and whether it moves.
@@ -53,12 +65,17 @@ impl Passage {
     }
 
     /// Follows `on` for the frame at `now`, from wherever it is. Without a
-    /// time it is there at once.
+    /// time it is there at once, and so is what had begun to move.
     pub fn follow(&mut self, on: bool, time: Option<Duration>, now: Instant) -> (f32, bool) {
+        if time.is_none() {
+            self.clicked = false;
+            self.moves = None;
+        }
         if on != self.on {
             self.from = self.at(now).0;
             self.on = on;
-            self.moves = time.map(|time| (now, time));
+            let clicked = std::mem::take(&mut self.clicked);
+            self.moves = time.filter(|_| clicked).map(|time| (now, time));
         }
         self.at(now)
     }
@@ -99,6 +116,9 @@ impl<E: IntoElement + 'static> RenderOnce for Unfolds<E> {
             began: time.map(|time| (now, time)),
             height: px(0.),
         });
+        if time.is_none() {
+            state.update(cx, |state, _| state.began = None);
+        }
         let (began, height) = state.read_with(cx, |state, _| (state.began, state.height));
         let body = div().debug_selector(|| "fp-unfolds".into()).w_full();
         let Some((began, time)) = began else {

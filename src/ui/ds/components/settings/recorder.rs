@@ -16,8 +16,8 @@ use gpui::{
 use super::super::AccessibilityId;
 use super::super::button::{ClickHandler, PRESSED_OPACITY};
 use super::super::main_window::{Announcement, Press, Tool, ring_instead_of_edge, spoken};
-use super::KeyCaps;
 use super::row::OptionControl;
+use super::{KeyCaps, described};
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::tokens::dimension;
@@ -113,11 +113,12 @@ impl OptionControl for Recorder {
 }
 
 impl RenderOnce for Recorder {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.ds().colors;
         let id = self.press.id.clone();
         let hover = colors.bg_entry_hover.hsla;
         let presses = self.press.handler.is_some();
+        self.press.description = described(self.press.description.take(), presses);
         // Under what the field shows and beside its tool: VoiceOver finds no
         // button inside of another.
         let surface = div()

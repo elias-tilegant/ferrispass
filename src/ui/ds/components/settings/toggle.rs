@@ -17,11 +17,11 @@ use gpui::{
 use super::super::AccessibilityId;
 use super::super::button::PRESSED_OPACITY;
 use super::super::main_window::{Press, outside_ring, spoken};
+use super::described;
 use super::moving::{Passage, time};
 use super::row::OptionControl;
-use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
-use crate::ui::ds::motion::Token;
+use crate::ui::ds::motion::{Input, Token, input_of};
 use crate::ui::ds::typography::u;
 
 /// The track, in points.
@@ -121,15 +121,18 @@ impl RenderOnce for Toggle {
         let side = between(small, large);
         let left = between(near, TRACK.0 - far - large);
         let mut press = Press::new(self.id, self.name.unwrap_or_default()).acts_as(Role::Switch);
-        press.description = match (works, self.about) {
-            (true, about) => about,
-            (false, _) => Some(tr!("a11y.not_available")),
-        };
+        press.description = described(self.about, works);
         press.focus = self.focus;
         press.accessibility_id = self.accessibility_id;
         press.handler = self.on_flip.map(|flip| {
-            Rc::new(move |_: &ClickEvent, window: &mut Window, cx: &mut App| flip(!on, window, cx))
-                as Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>
+            Rc::new(
+                move |click: &ClickEvent, window: &mut Window, cx: &mut App| {
+                    if input_of(click) == Input::Pointer {
+                        thumb.update(cx, |thumb, _| thumb.click());
+                    }
+                    flip(!on, window, cx)
+                },
+            ) as Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>
         });
         let (edge, over) = (colors.switch_off_ring.hsla, colors.text_secondary.hsla);
         let group = "fp-toggle";

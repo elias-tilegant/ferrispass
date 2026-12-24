@@ -38,6 +38,10 @@
 //! of the page, and a row with something unfolded stays in view,
 //! [`OptionRow::stays_in_view`].
 
+use gpui::SharedString;
+
+use crate::tr;
+
 mod ask;
 mod choices;
 mod dots;
@@ -73,3 +77,14 @@ pub use row::{OptionControl, OptionRow, RowSign};
 pub use rows::ChoiceRows;
 pub use segments::Segments;
 pub use toggle::Toggle;
+
+/// What VoiceOver reads after the name of a control: what follows from its
+/// option, and first of all that nobody can operate it, if so. GPUI has no
+/// state for that yet.
+fn described(about: Option<SharedString>, works: bool) -> Option<SharedString> {
+    let off = (!works).then(|| tr!("a11y.not_available"));
+    match (off, about) {
+        (Some(off), Some(about)) => Some(format!("{off}. {about}").into()),
+        (off, about) => off.or(about),
+    }
+}
