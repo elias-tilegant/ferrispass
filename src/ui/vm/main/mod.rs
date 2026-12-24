@@ -178,7 +178,8 @@ struct Choice {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Follow {
     /// The same list in another state of the vault: the selection stays, and
-    /// goes to its neighbor only when its entry is gone.
+    /// goes to its neighbor only when its entry is gone, or when somebody has
+    /// just put it somewhere else.
     #[default]
     Settle,
     /// Another place or kind: the selection stays if the list has it.
@@ -782,7 +783,8 @@ impl MainWindowVm {
     }
 
     /// Somebody has just taken the entry `key` out of the list here: to the
-    /// trash, out of it, or for good. The view says so before it refreshes.
+    /// trash, out of it, to another folder, or for good. The view says so
+    /// before it refreshes.
     /// The entry next to it is the one they go on with.
     pub fn takes_away(&mut self, key: &EntryKey) {
         self.leaving = Some(key.clone());
@@ -828,14 +830,25 @@ impl MainWindowVm {
         });
     }
 
-    /// What was done last to `key` was taken back at `now`, or it came out of
-    /// the trash in another way. When it is one of those that can still be
-    /// taken back, there is as much time again for the one before.
-    pub fn was_taken_back(&mut self, key: &EntryKey, now: Instant) {
+    /// The entry or the folder `key` came out of the trash at `now`, by ⌘Z or
+    /// by its page.
+    pub fn was_restored(&mut self, key: &EntryKey, now: Instant) {
+        let is = |step: &Step| matches!(step, Step::Trashed { key: gone, .. } if gone == key);
+        self.is_over(key, now, is);
+    }
+
+    /// This step was taken back at `now`.
+    pub fn was_taken_back(&mut self, done: &Step, now: Instant) {
+        self.is_over(done.key(), now, |step| step == done);
+    }
+
+    /// Lets go of a step. When it is one of those that can still be taken
+    /// back, there is as much time again for the one before.
+    fn is_over(&mut self, key: &EntryKey, now: Instant, is: impl Fn(&Step) -> bool) {
         self.takes_away(key);
         self.undo.take_if(|undo| now >= undo.until);
         if let Some(undo) = &mut self.undo
-            && let Some(at) = undo.steps.iter().rposition(|step| step.key() == key)
+            && let Some(at) = undo.steps.iter().rposition(is)
         {
             undo.steps.remove(at);
             undo.until = undo.until.max(now + UNDO);
@@ -1124,6 +1137,11 @@ impl MainWindowVm {
             },
         );
         self.builds.list += 1;
+        // What nothing here has any more is over. In a search it can be back
+        // with the next letter.
+        if !self.is_searching() && !list.head.is_narrowed() {
+            self.filter = None;
+        }
         let key = ListKey {
             snapshot: index.id,
             language,
@@ -1149,10 +1167,17 @@ impl MainWindowVm {
             return;
         };
         let lives = |choice: &Choice| index.is_in_trash(&choice.key) == Some(choice.in_trash);
+        // An entry that a sync puts into another folder stays on the page:
+        // somebody is reading it.
+        let is_put_away = |choice: &Choice| {
+            leaving.as_ref() == Some(&choice.key)
+                && list.position(&choice.key).is_none()
+                && before.is_some_and(|before| before.position(&choice.key).is_some())
+        };
         let choice = self.choice.clone();
         let next = match follow {
             Follow::Settle => match choice {
-                Some(choice) if !lives(&choice) => before
+                Some(choice) if !lives(&choice) || is_put_away(&choice) => before
                     .and_then(|before| neighbor(before, list, &choice.key))
                     // The last match of the chosen kind can go with it, and
                     // the list then shows matches of other kinds.

@@ -297,7 +297,6 @@ impl Texts {
                 count: _,
                 current: _,
                 end: _,
-                takes_entries: _,
                 naming: _,
             } = row;
             match item {

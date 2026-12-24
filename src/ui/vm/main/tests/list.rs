@@ -825,7 +825,7 @@ fn a_folder_without_a_readable_name_is_called_something() {
             ["[Ordner ohne Namen]", "Bahn", "[Ohne Ordner]", "Mail"]
         );
         let sidebar = window.vm.sidebar().expect("a sidebar");
-        let row = sidebar.rows.iter().find(|row| row.takes_entries);
+        let row = sidebar.rows.iter().find(|row| row.folder().is_some());
         assert_eq!(row.expect("a folder").name, "Ordner ohne Namen");
         window.vm.go_to(Place::Group(
             window.vm.index.as_ref().expect("an index").folders[1]
@@ -1154,4 +1154,113 @@ fn a_log_has_no_tag() {
     assert_eq!(window.titles(), ["A"]);
     let printed = format!("{:?} {:?}", window.vm, window.list());
     assert!(!printed.contains("geheimwort"), "{printed}");
+}
+
+/// How the head marks what the list is narrowed to.
+fn chosen(window: &Window) -> Vec<String> {
+    let head = &window.list().head;
+    let choices = head.kinds.iter().chain(&head.more);
+    choices
+        .filter(|choice| choice.chosen)
+        .map(|choice| choice.word.to_string())
+        .collect()
+}
+
+/// Whoever narrowed the list sees to what, and can show everything again, also
+/// once every entry that is left has it. In the trash the deleted folders are
+/// what comes back then.
+#[test]
+fn what_the_list_is_narrowed_to_always_has_its_sign() {
+    for narrow in [Narrow::Tag("bank".into()), Narrow::Kind(ListKind::Web)] {
+        let mut window = open(vault(|root| {
+            new("Account")
+                .url("https://bank.example")
+                .tagged("bank")
+                .add(root);
+            new("Wi-Fi").password("x").add(root);
+            folder(root, "Old", |_| {});
+        }));
+        window.vm.narrow(Some(narrow.clone()));
+        window.refresh();
+        let sign = chosen(&window);
+        assert_eq!(sign.len(), 1);
+        let network = window.delete("Wi-Fi");
+        assert_eq!(window.titles(), ["Account"]);
+        assert_eq!(chosen(&window), sign, "{narrow:?} outside a search");
+        assert!(window.list().head.kinds[0].to.is_none(), "and the way back");
+
+        let Place::Group(old) = window.folder("Old") else {
+            panic!("no folder")
+        };
+        window
+            .change(|document| document.delete_group(&old))
+            .expect("deleted");
+        window.delete("Account");
+        window.go_to(Place::Trash);
+        window.vm.narrow(Some(narrow.clone()));
+        window.refresh();
+        window
+            .change(|document| document.delete_entry_permanent(network.as_str()))
+            .expect("deleted");
+        window.refresh();
+        assert_eq!(window.lines(), ["Account"]);
+        assert_eq!(chosen(&window), sign, "{narrow:?} in the trash");
+        window.vm.narrow(None);
+        window.refresh();
+        assert_eq!(window.list().head.count, 2, "the folder is there again");
+    }
+}
+
+/// Outside a search a choice that nothing in the place has any more is over.
+/// Without a sign it would hide the next entry that comes.
+#[test]
+fn a_choice_that_nothing_has_any_more_is_over() {
+    let mut window = open(vault(|root| {
+        new("Account").tagged("bank").login("nora").add(root);
+        new("Wi-Fi").password("x").add(root);
+    }));
+    window.vm.narrow(Some(Narrow::Tag("bank".into())));
+    window.refresh();
+    let account = window.delete("Account");
+    assert_eq!(window.titles(), ["Wi-Fi"]);
+    assert_eq!(window.vm.filter(), None);
+    window
+        .change(|document| document.restore_entry(account.as_str()))
+        .expect("restored");
+    window.refresh();
+    assert_eq!(window.list().head.count, 2, "it hides nothing");
+}
+
+/// "All kinds" says how much it shows, in the trash with the folders.
+#[test]
+fn the_choice_of_everything_counts_the_deleted_folders() {
+    let mut window = open(vault(|root| {
+        new("Portal").url("https://portal.example").add(root);
+        new("Wi-Fi").password("x").add(root);
+        folder(root, "Old", |_| {});
+    }));
+    let Place::Group(old) = window.folder("Old") else {
+        panic!("no folder")
+    };
+    window
+        .change(|document| document.delete_group(&old))
+        .expect("deleted");
+    window.delete("Portal");
+    window.delete("Wi-Fi");
+    window.go_to(Place::Trash);
+    let head = &window.list().head;
+    assert_eq!((head.count, head.kinds[0].count), (3, 3));
+}
+
+/// Other programs write the tag that makes the star in their own way. It is a
+/// star here, and no tag to choose.
+#[test]
+fn the_tag_of_the_star_is_no_choice_however_it_is_written() {
+    for tag in ["Favorite", "favorite", "FAVORITE", " Favorite "] {
+        let window = open(vault(|root| {
+            new("Mail").login("nora").tagged(tag).add(root);
+            new("Shop").login("nora").add(root);
+        }));
+        assert!(more(&window).is_empty(), "{tag:?}: {:?}", more(&window));
+    }
 }

@@ -269,7 +269,7 @@ fn the_next_line_is_selected_when_a_folder_leaves_the_trash() {
     window
         .change(|document| document.restore_group(brenner.as_str()))
         .expect("restored");
-    window.vm.was_taken_back(&brenner, start);
+    window.vm.was_restored(&brenner, start);
     window.refresh();
     assert_eq!(window.vm.selected(), Some(&nordhafen));
     assert!(window.vm.is_picked());
@@ -349,20 +349,18 @@ fn what_was_done_in_a_row_is_taken_back_in_turn() {
     window
         .change(|document| document.restore_group(folder.as_str()))
         .expect("restored");
-    window.vm.was_taken_back(&folder, start);
+    window.vm.was_restored(&folder, start);
     window.refresh();
-    assert_eq!(
-        window.vm.undo_step(start),
-        Some(&Step::Moved {
-            key: mail.clone(),
-            from: top.clone(),
-            to: brenner
-        })
-    );
+    let moved = Step::Moved {
+        key: mail.clone(),
+        from: top.clone(),
+        to: brenner,
+    };
+    assert_eq!(window.vm.undo_step(start), Some(&moved));
     window
         .change(|document| document.move_entry(mail.as_str(), &top))
         .expect("moved back");
-    window.vm.was_taken_back(&mail, start);
+    window.vm.was_taken_back(&moved, start);
     window.refresh();
     assert_eq!(window.vm.undoable(start), None);
 }
@@ -464,4 +462,135 @@ fn what_goes_for_good_is_what_somebody_was_asked_about() {
     window.refresh();
     let more = window.vm.to_delete(&window.state, &key);
     assert!(more.is_some() && more != Some(asked));
+}
+
+/// Somebody drags the entry that is shown out of the folder, or takes back
+/// that it was dragged into it. The one next to it is what they go on with, as
+/// after the trash. A sync that does the same takes nothing off the page.
+#[test]
+fn the_next_entry_is_shown_after_one_was_moved_away() {
+    let start = Instant::now();
+    let mut window = open(consultant());
+    window.go_to_folder("Nordhafen AG");
+    window.pick("Nordhafen AG/NHP 100");
+    let key = window.key("Nordhafen AG/NHP 100");
+    let (from, to) = (
+        window.folder_id("Nordhafen AG"),
+        window.folder_id("Brenner GmbH"),
+    );
+    window
+        .change(|document| document.move_entry(key.as_str(), &to))
+        .expect("moved");
+    window.vm.was_moved(&key, from.clone(), to.clone(), start);
+    window.refresh();
+    assert_eq!(window.entry().title, "BWP 200", "the row under it");
+    assert!(window.vm.is_picked());
+
+    // And back, seen from the folder it was dragged to.
+    window.go_to_folder("Brenner GmbH");
+    window.vm.pick(&key);
+    window.refresh();
+    let step = window.vm.undo_step(start).expect("the move").clone();
+    window
+        .change(|document| document.move_entry(key.as_str(), &from))
+        .expect("moved back");
+    window.vm.was_taken_back(&step, start);
+    window.refresh();
+    let shown = window.entry().key.clone();
+    assert!(shown != key && window.list().row(&shown).is_some());
+
+    // The only one in a folder leaves none to show.
+    let mut window = open(vault(|root| {
+        folder(root, "One", |one| {
+            new("Mail").login("nora").add(one);
+        });
+        folder(root, "Two", |_| {});
+    }));
+    window.go_to_folder("One");
+    window.pick("One/Mail");
+    let key = window.key("One/Mail");
+    let (from, to) = (window.folder_id("One"), window.folder_id("Two"));
+    window
+        .change(|document| document.move_entry(key.as_str(), &to))
+        .expect("moved");
+    window.vm.was_moved(&key, from, to, start);
+    window.refresh();
+    assert!(matches!(window.page(), Page::EmptyPlace(_)));
+    assert_eq!(window.vm.selected(), None);
+}
+
+/// ⌘Z takes back the step it names and leaves the others: an entry can have
+/// several, and a sync can have undone the last of them.
+#[test]
+fn only_the_step_that_was_taken_back_is_over() {
+    let start = Instant::now();
+    let mut window = open(consultant());
+    let key = window.key("Postfach");
+    let top = window.vm.top_folder().expect("the vault");
+    let (one, two) = (
+        window.folder_id("Nordhafen AG"),
+        window.folder_id("Brenner GmbH"),
+    );
+    let put = |window: &mut Window, to: &SharedString| {
+        window
+            .change(|document| document.move_entry(key.as_str(), to))
+            .expect("moved");
+        window.refresh();
+    };
+    put(&mut window, &one);
+    window.vm.was_moved(&key, top.clone(), one.clone(), start);
+    put(&mut window, &two);
+    window.vm.was_moved(&key, one.clone(), two.clone(), start);
+    // A sync has it in the first folder again.
+    put(&mut window, &one);
+    let step = window.vm.undo_step(start).expect("the first step").clone();
+    assert_eq!(
+        step,
+        Step::Moved {
+            key: key.clone(),
+            from: top.clone(),
+            to: one.clone()
+        }
+    );
+    put(&mut window, &top);
+    window.vm.was_taken_back(&step, start);
+    window.refresh();
+    assert_eq!(window.vm.undo_step(start), None);
+    put(&mut window, &one);
+    assert_eq!(window.vm.undo_step(start), None, "that one is over");
+    put(&mut window, &two);
+    assert!(window.vm.undo_step(start).is_some(), "the other is not");
+}
+
+/// The row that gets a name is there, also when a sync folds the folder
+/// around it meanwhile.
+#[test]
+fn a_folder_that_gets_a_name_stays_in_sight() {
+    let mut window = open(customers());
+    let (around, inside) = (window.folder_id("Nordhafen AG"), window.folder_id("SAP"));
+    let folds = |window: &mut Window, open: bool| {
+        window
+            .change(|document| document.set_group_expanded(&around, open))
+            .expect("folded");
+        window.refresh();
+    };
+    folds(&mut window, true);
+    window.name(Naming::Folder(inside.clone()));
+    folds(&mut window, false);
+    let named = |window: &Window| {
+        let sidebar = window.vm.sidebar().expect("a sidebar");
+        sidebar.rows.iter().filter(|row| row.naming).count()
+    };
+    assert_eq!(named(&window), 1);
+    window.vm.name_folder(None);
+    window.refresh();
+    assert_eq!(named(&window), 0);
+    let sidebar = window.vm.sidebar().expect("a sidebar");
+    assert!(
+        sidebar
+            .rows
+            .iter()
+            .all(|row| row.folder() != Some(&*inside)),
+        "it is folded as the vault says"
+    );
 }

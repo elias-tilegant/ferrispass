@@ -106,8 +106,6 @@ pub struct SidebarRow {
     /// The place the window shows.
     pub current: bool,
     pub end: Option<EndSign>,
-    /// An entry can be dropped here to move it.
-    pub takes_entries: bool,
     /// Somebody writes the name of this folder.
     pub naming: bool,
 }
@@ -122,7 +120,6 @@ impl SidebarRow {
             count: None,
             current: false,
             end: None,
-            takes_entries: false,
             naming: false,
         }
     }
@@ -251,12 +248,17 @@ pub(super) fn build(
         None,
     ));
 
-    // The folder a new one comes into shows what is in it, or nobody would
-    // see the row that gets the name.
+    // The row that gets a name is there, whatever is folded: the folder a new
+    // one comes into shows what is in it, and so do those around another.
     let mut opened = match naming {
         Some(Naming::New {
             inside: Some(inside),
         }) => index.way_to(inside),
+        Some(Naming::Folder(id)) => {
+            let mut around = index.way_to(id);
+            around.retain(|at| index.folders[*at].id != *id);
+            around
+        }
         _ => Vec::new(),
     };
     opened.extend(carried_over.iter().flat_map(|id| index.way_to(id)));
@@ -287,7 +289,6 @@ pub(super) fn build(
             Some(folder.all.len()),
         );
         row.indent = folder.depth - top;
-        row.takes_entries = true;
         row.naming = is_named(at);
         row.end = (folder.end > at + 1).then_some(if is_open(at) {
             EndSign::Unfolded

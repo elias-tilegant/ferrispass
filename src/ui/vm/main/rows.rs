@@ -229,8 +229,17 @@ pub struct ListHead {
     /// when nothing tells the entries of the place apart.
     pub kinds: Vec<KindCount>,
     /// What else there is to choose: the entries with a one-time code, then
-    /// the tags. Each only while some of the entries have it and others not.
+    /// the tags. Each only while some of the entries have it and others not,
+    /// or while it is chosen.
     pub more: Vec<KindCount>,
+}
+
+impl ListHead {
+    /// Whether the list leaves something out. One of the choices says what.
+    pub fn is_narrowed(&self) -> bool {
+        let mut choices = self.kinds.iter().chain(&self.more);
+        choices.any(|choice| choice.chosen && choice.to.is_some())
+    }
 }
 
 #[derive(Clone, PartialEq)]
@@ -300,10 +309,15 @@ pub(super) fn build(index: &Index, vault: &OpenVault<'_>, asked: &Asked<'_>) -> 
         })
         .filter(|choice| choice.count > 0)
         .collect();
-    if kinds.len() == 1 && !searching {
+    // One that is chosen stays, or nobody could take it back.
+    if kinds.len() == 1 && !searching && !kinds[0].chosen {
         kinds.clear();
     }
     let more = more_choices(&listed, filter);
+    let deleted: &[_] = match asked.place {
+        Place::Trash if !searching => &index.deleted,
+        _ => &[],
+    };
     if searching || !kinds.is_empty() || !more.is_empty() {
         kinds.insert(
             0,
@@ -316,7 +330,7 @@ pub(super) fn build(index: &Index, vault: &OpenVault<'_>, asked: &Asked<'_>) -> 
                 } else {
                     tr!("main.kind.any")
                 },
-                count: listed.len(),
+                count: deleted.len() + listed.len(),
                 chosen: filter.is_none(),
             },
         );
@@ -326,10 +340,7 @@ pub(super) fn build(index: &Index, vault: &OpenVault<'_>, asked: &Asked<'_>) -> 
         .into_iter()
         .filter(|entry| filter.is_none_or(|to| to.takes(entry)))
         .collect();
-    let folders: &[_] = match asked.place {
-        Place::Trash if !searching && filter.is_none() => &index.deleted,
-        _ => &[],
-    };
+    let folders = if filter.is_none() { deleted } else { &[] };
     let items = if searching || matches!(asked.place, Place::RecentlyUsed | Place::Trash) {
         let entries = shown
             .iter()
@@ -366,7 +377,7 @@ pub(super) fn build(index: &Index, vault: &OpenVault<'_>, asked: &Asked<'_>) -> 
 }
 
 /// The choices beside the kinds. What all entries have, or none, would leave
-/// the list as it is, so it is no choice.
+/// the list as it is, so it is no choice, unless it was chosen before.
 fn more_choices(listed: &[&Indexed], filter: Option<&Narrow>) -> Vec<KindCount> {
     let choice = |to: Narrow, word: SharedString, count: usize| KindCount {
         chosen: filter == Some(&to),
@@ -386,7 +397,7 @@ fn more_choices(listed: &[&Indexed], filter: Option<&Narrow>) -> Vec<KindCount> 
             let word = format!("#{tag}");
             choice(Narrow::Tag(tag.clone()), word.into(), count)
         }))
-        .filter(|choice| (1..listed.len()).contains(&choice.count))
+        .filter(|choice| choice.chosen || (1..listed.len()).contains(&choice.count))
         .collect()
 }
 

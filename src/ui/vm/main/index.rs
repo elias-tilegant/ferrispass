@@ -701,8 +701,9 @@ fn only_names_a_maker(remote: &RemoteAccess, entry: &VaultEntry) -> bool {
 }
 
 fn tags(entry: &VaultEntry) -> Vec<SharedString> {
-    let own = entry.tags.iter().filter(|tag| *tag != FAVORITE_TAG);
-    let mut tags: Vec<_> = own.filter_map(|tag| names::some_name(tag)).collect();
+    let named = entry.tags.iter().filter_map(|tag| names::some_name(tag));
+    let is_star = |tag: &SharedString| tag.eq_ignore_ascii_case(FAVORITE_TAG);
+    let mut tags: Vec<_> = named.filter(|tag| !is_star(tag)).collect();
     tags.sort();
     tags.dedup();
     tags

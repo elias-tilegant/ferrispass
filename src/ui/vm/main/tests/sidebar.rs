@@ -56,12 +56,6 @@ fn folders_stand_in_the_middle_between_the_places_and_the_vaults() {
         assert_eq!(zones[..3], [Zone::Top; 3]);
         assert_eq!(zones[3..8], [Zone::Middle; 5]);
         assert_eq!(zones[8..], [Zone::Foot]);
-        assert!(
-            sidebar.rows.iter().all(
-                |row| row.takes_entries == row.name.contains("GmbH") || row.name.contains("AG")
-            ),
-            "an entry can be dropped on a folder and on nothing else"
-        );
     });
 }
 

@@ -361,7 +361,7 @@ impl MainView {
         let Some(step) = self.means_the_undo(at, window, cx) else {
             return;
         };
-        match step {
+        match step.clone() {
             Step::Trashed { key, place } => {
                 let is_folder = self.vm.is_folder(&key);
                 if !self.restore(&key, window, cx) {
@@ -380,10 +380,19 @@ impl MainView {
                 match done {
                     Ok(()) => {
                         let now = cx.background_executor().now();
-                        self.vm.was_taken_back(&key, now);
-                        self.show_entry(&key, window, cx);
+                        self.vm.was_taken_back(&step, now);
+                        self.settle(window, cx);
+                        // Where the list has it, it is shown. Where it has
+                        // left the list, its neighbor is by now.
+                        let listed = self.vm.list().is_some_and(|list| list.row(&key).is_some());
+                        if listed {
+                            self.show_entry(&key, window, cx);
+                        }
                     }
-                    Err(error) => self.failed(&error, cx),
+                    Err(error) => {
+                        self.failed(&error, cx);
+                        self.settle(window, cx);
+                    }
                 }
             }
         }
@@ -403,7 +412,7 @@ impl MainView {
         match &done {
             Ok(()) => {
                 let now = cx.background_executor().now();
-                self.vm.was_taken_back(key, now);
+                self.vm.was_restored(key, now);
             }
             Err(error) => self.failed(error, cx),
         }
