@@ -14,6 +14,7 @@
 
 mod gallery;
 mod main_window;
+mod news;
 mod pages;
 mod settings;
 mod start;

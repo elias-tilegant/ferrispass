@@ -52,6 +52,7 @@ use gpui_component::input::InputState;
 use zeroize::Zeroizing;
 
 use crate::main_window::{self, Scene};
+use crate::news;
 use crate::settings;
 use crate::start;
 
@@ -106,6 +107,8 @@ pub enum Page {
     MainWindowNoFolders,
     MainWindowEditor,
     MainWindowHardCases,
+    WhatsNew,
+    AnUpdate,
     Security,
     Settings,
     FirstStart,
@@ -143,6 +146,8 @@ impl Page {
         Page::MainWindowNoFolders,
         Page::MainWindowEditor,
         Page::MainWindowHardCases,
+        Page::WhatsNew,
+        Page::AnUpdate,
         Page::Security,
         Page::Settings,
         Page::FirstStart,
@@ -180,6 +185,8 @@ impl Page {
             Page::MainWindowNoFolders => "Main window, no folders",
             Page::MainWindowEditor => "Editor parts",
             Page::MainWindowHardCases => "Main window, long names",
+            Page::WhatsNew => "What's new",
+            Page::AnUpdate => "An update",
             Page::Security => "Security",
             Page::Settings => "Settings parts",
             Page::FirstStart => "First start, a vault of one's own",
@@ -218,6 +225,7 @@ impl Page {
             | Page::MainWindowNoFolders
             | Page::MainWindowEditor
             | Page::MainWindowHardCases => &["main_window"],
+            Page::WhatsNew | Page::AnUpdate => &["news"],
             Page::Security => &["security"],
             Page::Settings => &["settings"],
             Page::FirstStart | Page::FirstStartShared => &["start"],
@@ -269,6 +277,8 @@ impl Page {
             Page::MainWindowNoFolders => "gallery-main-window-no-folders",
             Page::MainWindowEditor => "gallery-main-window-editor",
             Page::MainWindowHardCases => "gallery-main-window-hard-cases",
+            Page::WhatsNew => "gallery-whats-new",
+            Page::AnUpdate => "gallery-an-update",
             Page::Security => "gallery-security",
             Page::Settings => "gallery-settings",
             Page::FirstStart => "gallery-first-start",
@@ -310,6 +320,7 @@ pub struct Samples {
     /// window beside the first one does.
     pub window: main_window::Samples,
     pub small_window: main_window::Samples,
+    pub news: news::Samples,
     settings: settings::Samples,
     /// The same for the pages of the first start.
     pub start: start::Samples,
@@ -349,6 +360,7 @@ impl Samples {
             kit_glyphs: kit_glyphs(),
             window: main_window::Samples::new(false, window, cx),
             small_window: main_window::Samples::new(true, window, cx),
+            news: news::Samples::new(),
             settings: settings::Samples::new(cx),
             start: start::Samples::new(window, cx),
             night: Night::default(),
@@ -417,6 +429,8 @@ pub fn page(page: Page, samples: &Samples, cx: &App) -> AnyElement {
             main_window::editor_parts::page(&samples.window, &samples.small_window, cx)
         }
         Page::MainWindowHardCases => main_window::hard_cases::page(&samples.window, cx),
+        Page::WhatsNew => news::page(&samples.news, &samples.window, news::RUNNING, cx),
+        Page::AnUpdate => news::page(&samples.news, &samples.window, news::OFFERED, cx),
         Page::Security => main_window::security::page(&samples.window, cx),
         Page::Settings => settings::page(&samples.settings, cx),
         Page::FirstStart => start::page(&samples.start, start::MAKE, cx),
