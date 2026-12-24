@@ -4,6 +4,7 @@
 mod add_vault;
 mod asked;
 mod asks_on_the_page;
+mod blank_names;
 mod commands;
 mod drag;
 mod drawing;
