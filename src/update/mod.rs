@@ -43,6 +43,7 @@ pub use notes::{PendingWhatsNew, load_for_version as load_whats_new_for_version}
 pub use notes::{
     mark_auto_shown as mark_whats_new_auto_shown, save_pending as save_pending_whats_new,
 };
+pub(crate) use notes::{app_support_dir, write_json};
 pub use status::UpdateStatus;
 
 /// URL of the JSON manifest the updater fetches. The `/latest/download/...`

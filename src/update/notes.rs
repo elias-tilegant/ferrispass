@@ -73,7 +73,7 @@ fn mark_auto_shown_in(dir: &Path, version: &str) -> Result<(), WhatsNewError> {
     save_in(dir, &pending)
 }
 
-pub(super) fn app_support_dir() -> Result<PathBuf, WhatsNewError> {
+pub(crate) fn app_support_dir() -> Result<PathBuf, WhatsNewError> {
     crate::sync::config::app_support_dir().map_err(|e| WhatsNewError::NoSupportDir(e.to_string()))
 }
 
@@ -91,7 +91,7 @@ fn save_in(dir: &Path, pending: &PendingWhatsNew) -> Result<(), WhatsNewError> {
 }
 
 /// Puts `value` into the file `name` in one step, so nobody reads half of it.
-pub(super) fn write_json(
+pub(crate) fn write_json(
     dir: &Path,
     name: &str,
     value: &impl Serialize,

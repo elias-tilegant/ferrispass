@@ -1,0 +1,157 @@
+{
+  "version": "1.0.0",
+  "headline": {
+    "de": "Neues Hauptfenster und Schnellzugriff",
+    "en": "New main window and Quick Access"
+  },
+  "sentence": {
+    "de": "Ferris hat umgeräumt und Deutsch gelernt. Deine Einträge sind alle da.",
+    "en": "Ferris has moved things around. Your entries are all there."
+  },
+  "from_0_9": {
+    "sentence": {
+      "de": "Jetzt auf Deutsch. Deine Einträge sind, wie sie waren.",
+      "en": "A lot looks different. Your entries are as they were."
+    },
+    "security": {
+      "title": {
+        "de": "Eine Sicherheitslücke ist geschlossen",
+        "en": "A security hole is closed"
+      },
+      "text": {
+        "de": "Bis Version 0.9.4 konnte ein beschädigtes Symbol im Tresor FerrisPass beenden. Deine Passwörter konnte dadurch niemand lesen.",
+        "en": "Up to version 0.9.4, a damaged icon in a vault could quit FerrisPass. Nobody could read your passwords that way."
+      }
+    },
+    "to_do": [
+      {
+        "de": "Nutzt du den Tresor auf mehreren Macs, aktualisiere FerrisPass auf allen.",
+        "en": "If you use the vault on several Macs, update FerrisPass on all of them."
+      },
+      {
+        "de": "Versionen vor 0.9.6 können darin noch Dateien verlieren.",
+        "en": "Versions before 0.9.6 can still lose files in it."
+      }
+    ]
+  },
+  "changed": [
+    {
+      "keys": "cmd-c",
+      "text": {
+        "de": "kopiert jetzt den Benutzer, nicht mehr das Passwort.",
+        "en": "now copies the user, no longer the password."
+      }
+    },
+    {
+      "keys": "cmd-shift-c",
+      "text": {
+        "de": "kopiert das Passwort.",
+        "en": "copies the password."
+      }
+    },
+    {
+      "keys": "cmd-d",
+      "text": {
+        "de": "setzt einen Favoriten. Duplizieren ist im Menü des Eintrags.",
+        "en": "sets a favorite. Duplicate is in the menu of the entry."
+      }
+    },
+    {
+      "text": {
+        "en": "Groups are called folders now."
+      },
+      "only_for": ["english"]
+    }
+  ],
+  "things": [
+    {
+      "id": "quick_access",
+      "name": {
+        "de": "Schnellzugriff",
+        "en": "Quick Access"
+      },
+      "text": {
+        "de": "Hol dir ein Passwort, ohne das Programm zu wechseln.",
+        "en": "Get a password without switching apps."
+      }
+    },
+    {
+      "id": "security",
+      "name": {
+        "de": "Sicherheit",
+        "en": "Security"
+      },
+      "text": {
+        "de": "Sieh auf einen Blick, welche Passwörter abgelaufen, doppelt oder leicht zu erraten sind.",
+        "en": "See which passwords are expired, reused or easy to guess."
+      }
+    }
+  ],
+  "rows": [
+    {
+      "label": {
+        "de": "Sichern",
+        "en": "Saving"
+      },
+      "text": {
+        "de": "Änderst du denselben Tresor an zwei Macs, kommt beides zusammen. Hast du an beiden dasselbe Passwort geändert, fragt FerrisPass, welches gilt.",
+        "en": "Change the same vault on two Macs and both come together. If you changed the same password on both, FerrisPass asks which one counts."
+      }
+    },
+    {
+      "label": {
+        "de": "Löschen",
+        "en": "Deleting"
+      },
+      "text": {
+        "de": "Aus Versehen gelöscht? ⌘Z holt es sofort zurück, später der Papierkorb.",
+        "en": "Deleted by mistake? ⌘Z brings it back right away, and later the trash has it."
+      },
+      "only_for": ["trash"]
+    },
+    {
+      "label": {
+        "de": "Versionen",
+        "en": "Versions"
+      },
+      "text": {
+        "de": "Das Falsche geändert? Beim Eintrag stehen seine früheren Versionen, und du kannst eine zurückholen.",
+        "en": "Changed the wrong thing? The entry lists its earlier versions, and you can bring one back."
+      },
+      "only_for": ["earlier_versions"]
+    },
+    {
+      "label": {
+        "de": "Notfallblatt",
+        "en": "Emergency sheet"
+      },
+      "text": {
+        "de": "Ein Blatt zum Ausdrucken, falls du dein Master-Passwort vergisst. Das Passwort schreibst du von Hand hinein.",
+        "en": "A page to print, in case you forget your master password. You write the password on it by hand."
+      },
+      "only_for": ["master_password"],
+      "open": "emergency_sheet"
+    },
+    {
+      "label": {
+        "de": "Textgröße",
+        "en": "Text size"
+      },
+      "text": {
+        "de": "FerrisPass gibt es jetzt auch mit großer Schrift.",
+        "en": "FerrisPass now comes with large text as well."
+      },
+      "open": "text_size"
+    },
+    {
+      "label": {
+        "de": "Neuer Tresor",
+        "en": "New vault"
+      },
+      "text": {
+        "de": "Einen neuen Tresor legst du jetzt direkt in FerrisPass an.",
+        "en": "You can now create a new vault right in FerrisPass."
+      }
+    }
+  ]
+}
