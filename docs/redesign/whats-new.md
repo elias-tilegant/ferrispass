@@ -37,6 +37,7 @@ It goes by the last version a vault was unlocked with on this Mac.
 - It comes with the first unlock after an update. It goes when the page was opened, with its ×, after seven days, or when there is a newer version. For the same version it does not come back, also not after going back to an older one and coming again.
 - A clock that is set back by more than a day ends it. Otherwise it could stay for years.
 - While its page is open it stays, as the chosen place, also when an update turns up. Locking closes the page.
+- "Update not installed" leads to the page with the reason and another try. Its sign is the triangle of an open security hole in the color of "Not saved", not red: the version from before still runs.
 - A new installation has no line. Nor has a test build nobody has written words for.
 
 `version-seen.json` in the folder of the settings has the version that runs, the one before, the first unlock and whether the line is over. It is no part of `settings.json`: FerrisPass 0.9 writes that file with only the fields it knows, so trying the old version once would bring the line back. If the file cannot be written, the line does not come. It would be there every day. A file that cannot be read counts as "nobody knows which version was here", without a line.

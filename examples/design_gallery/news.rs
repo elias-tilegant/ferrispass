@@ -185,11 +185,13 @@ fn keys() -> Vec<(Option<SharedString>, SharedString)> {
 
 /// The line in the sidebar while the page of `moment` is open.
 fn open_line(moment: Moment, title: SharedString) -> HintLine {
-    let line = HintLine::new("gallery-news-line", title).current(true);
-    if RUNNING.contains(&moment) {
-        line.installed()
-    } else {
-        line
+    let line = |words| HintLine::new("gallery-news-line", words).current(true);
+    match moment {
+        Moment::Failed | Moment::Unresolved | Moment::Offline => {
+            line(tr!("main.update.failed")).failed()
+        }
+        _ if RUNNING.contains(&moment) => line(title).installed(),
+        _ => line(title),
     }
 }
 
@@ -263,6 +265,18 @@ fn lines(cx: &App) -> Div {
         (
             "it loads",
             line("line-loads", tr!("main.update.loads", version = version)),
+        ),
+        (
+            "it could not be installed",
+            line("line-failed", tr!("main.update.failed"))
+                .failed()
+                .on_click(|_, _, _| {}),
+        ),
+        (
+            "the page about that is open",
+            line("line-failed-open", tr!("main.update.failed"))
+                .failed()
+                .current(true),
         ),
     ];
     main_window::on_the_ground(states, cx)

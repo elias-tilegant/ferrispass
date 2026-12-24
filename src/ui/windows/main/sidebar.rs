@@ -17,8 +17,8 @@ use super::folders::KeysAt;
 use super::on_screen::{Drawn, ThePlaces};
 use super::{MainView, on};
 use crate::app::actions::{
-    InstallUpdate, MainToggleSidebar, OpenReconnect, OpenSettings, OpenSyncSettings,
-    RestartToUpdate, SaveVault, SyncNow,
+    InstallUpdate, MainToggleSidebar, OpenReconnect, OpenSyncSettings, RestartToUpdate, SaveVault,
+    SyncNow,
 };
 use crate::app::read::VaultStanding;
 use crate::app::{Overlay, SyncQuestion};
@@ -367,8 +367,11 @@ fn place_row(main: &MainView, this: &WeakEntity<MainView>, row: &SidebarRow, cx:
 fn news_line(line: &NewsLine, this: &WeakEntity<MainView>) -> HintLine {
     let id = "main-news";
     match line {
-        NewsLine::Update(update) => update_line(update),
-        NewsLine::OfferIsOpen(words) => HintLine::new(id, words.clone()).current(true),
+        NewsLine::Update(update) => update_line(update, this),
+        NewsLine::OfferIsOpen { words, failed } => {
+            let line = HintLine::new(id, words.clone()).current(true);
+            if *failed { line.failed() } else { line }
+        }
         NewsLine::Greeting {
             words,
             is_open: true,
@@ -387,7 +390,7 @@ fn news_line(line: &NewsLine, this: &WeakEntity<MainView>) -> HintLine {
 }
 
 /// The line about a new version, with what a press on it does.
-fn update_line(update: &UpdateHint) -> HintLine {
+fn update_line(update: &UpdateHint, this: &WeakEntity<MainView>) -> HintLine {
     let line = HintLine::new("main-update", update.words());
     let line = match update.explains() {
         Some(sentence) => line.explains(sentence),
@@ -401,7 +404,10 @@ fn update_line(update: &UpdateHint) -> HintLine {
             line.on_click(|_, window, cx| window.dispatch_action(Box::new(RestartToUpdate), cx))
         }
         UpdateHint::Failed(_) => {
-            line.on_click(|_, window, cx| window.dispatch_action(Box::new(OpenSettings), cx))
+            let line = line.failed();
+            line.on_click(on(this, |main, _: &ClickEvent, window, cx| {
+                main.open_what_failed(window, cx);
+            }))
         }
         UpdateHint::Loads(_) => line,
     }

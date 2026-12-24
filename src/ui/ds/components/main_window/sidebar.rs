@@ -57,7 +57,7 @@ use super::name::{FadingName, Fitting, tip, yields};
 use super::nodes::spoken;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
-use crate::ui::ds::tokens::dimension;
+use crate::ui::ds::tokens::{Mode, dimension};
 use crate::ui::ds::typography::{MEDIUM, TextStyle, TextStyled as _, tabular_figures, u};
 
 /// The height of a place and of the line at the foot, in points.
@@ -1382,9 +1382,42 @@ impl RenderOnce for SyncLine {
 #[derive(IntoElement)]
 pub struct HintLine {
     press: Press,
-    icon: FpIcon,
+    sign: Sign,
     current: bool,
     hide: Option<Tool>,
+}
+
+/// What the line has in front of its words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Sign {
+    /// An arrow: a version is there, or on its way.
+    Offered,
+    /// A check: it is about the version that runs.
+    Installed,
+    /// The triangle: something did not work. Nothing is lost, so it is not red.
+    Failed,
+}
+
+impl Sign {
+    fn icon(self) -> FpIcon {
+        match self {
+            Self::Offered => FpIcon::Update,
+            Self::Installed => FpIcon::Check,
+            Self::Failed => FpIcon::StatusAttention,
+        }
+    }
+
+    /// The chosen place is a light surface by day, where the inks of the ground
+    /// are too pale.
+    fn ink(self, current: bool, mode: Mode) -> Hsla {
+        let colors = mode.colors();
+        match (self, current) {
+            (Self::Failed, true) => colors.status_attention_text.hsla,
+            (Self::Failed, false) => colors.ground_attention.hsla,
+            (_, true) if !mode.is_dark() => colors.status_ok_text.hsla,
+            _ => colors.ground_ok.hsla,
+        }
+    }
 }
 
 /// Before the text of the line and after it, in points.
@@ -1416,7 +1449,7 @@ impl HintLine {
     pub fn new(id: impl Into<ElementId>, words: impl Into<SharedString>) -> Self {
         Self {
             press: Press::new(id, words),
-            icon: FpIcon::Update,
+            sign: Sign::Offered,
             current: false,
             hide: None,
         }
@@ -1424,7 +1457,14 @@ impl HintLine {
 
     /// It is about the version that runs: a check, and no arrow.
     pub fn installed(mut self) -> Self {
-        self.icon = FpIcon::Check;
+        self.sign = Sign::Installed;
+        self
+    }
+
+    /// The version could not be installed: the sign that something needs a
+    /// look.
+    pub fn failed(mut self) -> Self {
+        self.sign = Sign::Failed;
         self
     }
 
@@ -1460,23 +1500,15 @@ impl HintLine {
 
 impl RenderOnce for HintLine {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let is_dark = cx.ds().mode.is_dark();
-        let colors = cx.ds().colors;
-        let current = self.current;
+        let (colors, mode) = (cx.ds().colors, cx.ds().mode);
+        let (current, sign) = (self.current, self.sign);
         let pressable = self.press.handler.is_some();
         let words = self.press.name.clone();
         let explains = self.press.description.clone();
         let (ink, text) = if current {
-            // The chosen place is a light surface by day, where the green of
-            // the ground is too pale.
-            let ok = if is_dark {
-                colors.ground_ok.hsla
-            } else {
-                colors.status_ok_text.hsla
-            };
-            (ok, colors.ground_selected_text.hsla)
+            (sign.ink(true, mode), colors.ground_selected_text.hsla)
         } else if pressable {
-            (colors.ground_ok.hsla, colors.ground_text.hsla)
+            (sign.ink(false, mode), colors.ground_text.hsla)
         } else {
             let quiet = colors.ground_text_secondary.hsla;
             (quiet, quiet)
@@ -1508,7 +1540,8 @@ impl RenderOnce for HintLine {
                     .flex()
                     .items_center()
                     .h(u(HINT_WORDS))
-                    .child(glyph(self.icon, IconSize::Standard16).text_color(ink)),
+                    .debug_selector(move || format!("fp-hint-sign {sign:?}"))
+                    .child(glyph(sign.icon(), IconSize::Standard16).text_color(ink)),
             )
             .child(
                 div()
@@ -2608,6 +2641,34 @@ mod tests {
             ("", ""),
         ] {
             assert_eq!(in_pairs(words).replace('\u{a0}', "~"), pairs);
+        }
+    }
+
+    /// An update that could not be installed has the sign of an open security
+    /// hole, in the color that says "Not saved" on the ground, and never the
+    /// green one of a version that is there.
+    #[gpui::test]
+    fn what_failed_has_a_sign_of_its_own(cx: &mut TestAppContext) {
+        for (failed, sign) in [
+            (false, "fp-hint-sign Offered"),
+            (true, "fp-hint-sign Failed"),
+        ] {
+            let cx = probe::window(cx, move |_, _| {
+                let line = HintLine::new("line", "Update not installed");
+                let line = if failed { line.failed() } else { line };
+                line.into_any_element()
+            });
+            assert!(cx.debug_bounds(sign).is_some(), "{sign}");
+        }
+        assert_eq!(Sign::Failed.icon(), FpIcon::StatusAttention);
+        for mode in Mode::ALL {
+            let colors = mode.colors();
+            for (current, ink) in [
+                (false, colors.ground_attention),
+                (true, colors.status_attention_text),
+            ] {
+                assert_eq!(Sign::Failed.ink(current, mode), ink.hsla, "{mode:?}");
+            }
         }
     }
 

@@ -64,28 +64,3 @@ fn a_new_version_takes_one_line_over_the_foot(cx: &mut TestAppContext) {
     let words = becomes(cx, UpdateStatus::ReadyToRestart(info()));
     assert_eq!(words.as_deref(), Some("Restart for version 1.1"));
 }
-
-/// What failed after somebody asked for it does not go without a word. Why it
-/// did stands in the settings, and a press leads there.
-#[gpui::test]
-fn a_version_that_was_not_installed_leads_to_the_settings(cx: &mut TestAppContext) {
-    let app = open(cx, consultant());
-    app.state.update(cx, |state, cx| {
-        let failed = UpdateStatus::InstallFailed {
-            info: info(),
-            trouble: Trouble::WrongPlace,
-            reason: "/Volumes/geheim".into(),
-            release_changed: false,
-        };
-        state.pretend_the_update_is(failed, cx);
-    });
-    cx.run_until_parked();
-    app.view.read_with(cx, |view, _| {
-        let line = &view.vm.sidebar().expect("the sidebar").news;
-        let words = line.as_ref().map(|line| line.words().to_string());
-        assert_eq!(words.as_deref(), Some("Update not installed"));
-    });
-    let line = app.at(cx, "fp-hint-line").expect("the line");
-    app.click(cx, line.center());
-    assert_eq!(app.overlay(cx), Overlay::Settings);
-}

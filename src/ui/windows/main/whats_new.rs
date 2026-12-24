@@ -21,6 +21,7 @@ use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::main_window::{EntryShape, entry_width, sidebar_width};
 use crate::ui::vm::main::Zone;
 use crate::ui::windows::news::{Host, NewsPane};
+use crate::update::UpdateStatus;
 
 /// The page while it is open.
 pub(super) struct Opened {
@@ -82,6 +83,16 @@ impl MainView {
         self.settle(window, cx);
         self.draw_all(cx);
         self.focus_list(window, cx);
+    }
+
+    /// The page about an update that could not be installed: why, and what to
+    /// do about it.
+    pub(super) fn open_what_failed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let info = match self.state.read(cx).update_status() {
+            UpdateStatus::InstallFailed { info, .. } => info.clone(),
+            _ => return,
+        };
+        self.open_news(About::Update(Box::new(info)), window, cx);
     }
 
     /// The page has the room of the list as well, and stands in the middle.

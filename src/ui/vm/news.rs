@@ -344,8 +344,8 @@ pub enum NewsLine {
     /// An update that waits for somebody, or runs.
     Update(UpdateHint),
     /// The page about that update is open, and this is its place. The words
-    /// are not those of its button.
-    OfferIsOpen(SharedString),
+    /// are not those of its button. `failed` when it could not be installed.
+    OfferIsOpen { words: SharedString, failed: bool },
     /// "New in version 1.0". While its page is open it is the chosen place and
     /// has no ×.
     Greeting { words: SharedString, is_open: bool },
@@ -365,11 +365,13 @@ impl NewsLine {
             is_open,
         };
         if let Some((info, offer)) = offered.and_then(|shown| Offer::of(status, shown)) {
-            let words = match offer {
-                Offer::Failed(_) => tr!("main.update.failed"),
-                offer => NewsPage::head_of(&offer, &shown_text(&info.version)).title,
+            let failed = matches!(offer, Offer::Failed(_));
+            let words = if failed {
+                tr!("main.update.failed")
+            } else {
+                NewsPage::head_of(&offer, &shown_text(&info.version)).title
             };
-            return Some(Self::OfferIsOpen(words));
+            return Some(Self::OfferIsOpen { words, failed });
         }
         // Nothing takes its place while somebody reads its page, not even an
         // update: the line would become a button under the pointer.
@@ -383,7 +385,7 @@ impl NewsLine {
     pub fn words(&self) -> SharedString {
         match self {
             Self::Update(update) => update.words(),
-            Self::OfferIsOpen(words) | Self::Greeting { words, .. } => words.clone(),
+            Self::OfferIsOpen { words, .. } | Self::Greeting { words, .. } => words.clone(),
         }
     }
 }

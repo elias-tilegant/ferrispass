@@ -452,15 +452,18 @@ fn there_is_one_line_at_a_time() {
     assert_eq!(line(&there, &read, None), update);
 
     let opened = |status: &UpdateStatus| line(status, &read, Some(&info));
-    let is = |words: String| Some(NewsLine::OfferIsOpen(words.into()));
-    assert_eq!(opened(&there), is(format!("Version {new} ist da")));
+    let is = |words: String, failed| {
+        let words = words.into();
+        Some(NewsLine::OfferIsOpen { words, failed })
+    };
+    assert_eq!(opened(&there), is(format!("Version {new} ist da"), false));
     assert_eq!(
         opened(&failed(&info, Trouble::NotReached)),
-        is("Update nicht installiert".into())
+        is("Update nicht installiert".into(), true)
     );
     assert_eq!(
         opened(&UpdateStatus::ReadyToRestart(info.clone())),
-        is(format!("Version {new} ist bereit"))
+        is(format!("Version {new} ist bereit"), false)
     );
     assert_eq!(
         opened(&nothing),

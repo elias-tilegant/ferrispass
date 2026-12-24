@@ -587,6 +587,47 @@ fn the_page_about_an_update_follows_it(cx: &mut TestAppContext) {
     assert_eq!(app.line(cx), None);
 }
 
+/// What failed after somebody asked for it does not go without a word. A press
+/// on the line leads to the page that says why, with another try on it. The
+/// line stays: there is still something to do.
+#[gpui::test]
+fn what_was_not_installed_leads_to_its_page(cx: &mut TestAppContext) {
+    RUNS.set(Some((1, 0, 0)));
+    fake::reset();
+    let app = open(cx, consultant());
+    let key = app.pick(cx, "NHQ 100");
+    let failed = UpdateStatus::InstallFailed {
+        info: fake::info("1.0.1"),
+        trouble: Trouble::WrongPlace,
+        reason: "/Volumes/geheim".into(),
+        release_changed: false,
+    };
+    app.update_is(cx, failed);
+    let sign = "fp-hint-sign Failed";
+    assert_eq!(app.line(cx).as_deref(), Some("Update not installed"));
+    assert!(app.at(cx, sign).is_some());
+
+    app.click_on(cx, "fp-hint-line");
+    assert_eq!(app.overlay(cx), Overlay::None, "and not to the settings");
+    assert!(app.shows_news(cx));
+    assert!(app.news_have_the_keys(cx));
+    assert_eq!(app.news_title(cx), "Version 1.0.1 could not be installed");
+    let pane = app.news_pane(cx).expect("the page");
+    pane.read_with(cx, |pane, _| {
+        let sentence = pane.words().sentence.clone().expect("why");
+        assert!(sentence.contains("Applications"));
+        assert!(!sentence.contains("geheim"));
+    });
+    assert_eq!(app.line(cx).as_deref(), Some("Update not installed"));
+    assert!(app.at(cx, sign).is_some(), "the same sign on its place");
+    app.click_on(cx, "fp-main-action");
+    assert_eq!(fake::installed().len(), 1, "another try");
+
+    app.keys(cx, "escape");
+    assert_eq!(app.shown(cx), Some(key));
+    assert_eq!(app.line(cx).as_deref(), Some("Update not installed"));
+}
+
 /// Return installs what the page shows, once, wherever the keyboard is on it
 /// that is no button. A Return that is held down since before does nothing.
 #[gpui::test]

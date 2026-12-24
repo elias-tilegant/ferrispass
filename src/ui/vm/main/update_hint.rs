@@ -3,7 +3,7 @@
 //! It is there only while there is something to do or something runs that
 //! somebody has started: a version to install, its download, the restart, and
 //! an install that failed. A check that runs, and one that got no answer, are
-//! the business of the settings. So is the reason why an install failed.
+//! the business of the settings.
 
 use gpui::SharedString;
 
@@ -21,7 +21,7 @@ pub enum UpdateHint {
     Loads(SharedString),
     /// It is in place and runs after a restart.
     Restart(SharedString),
-    /// It could not be installed. The settings say why and what helps.
+    /// It could not be installed. Its page says why and what helps.
     Failed(SharedString),
 }
 
