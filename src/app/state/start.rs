@@ -15,16 +15,19 @@ pub(crate) enum Held {
 
 impl AppState {
     /// Shows the vault that was just made at `path`, unlocked. False if a
-    /// lock still waits for a save. Then it is among the vaults to choose
-    /// from and nothing more.
+    /// lock still waits for a save, or somebody has opened another vault
+    /// meanwhile. Then it is among the vaults to choose from and nothing more.
     pub(crate) fn show_new_vault(
         &mut self,
         path: PathBuf,
         document: VaultDocument,
         cx: &mut Context<Self>,
     ) -> bool {
-        self.begin_open(path.clone(), cx);
-        let shown = self.finish_open_attempt(path.clone(), Ok(document), cx);
+        let mut shown = matches!(self.vault, VaultStatus::Empty);
+        if shown {
+            self.begin_open(path.clone(), cx);
+            shown = self.finish_open_attempt(path.clone(), Ok(document), cx);
+        }
         self.remember_new_vault(path, cx);
         shown
     }
@@ -97,6 +100,7 @@ impl AppState {
         copies: &Path,
         cx: &mut Context<Self>,
     ) -> PathBuf {
+        self.stop_waiting_for_a_vault();
         let known = self.recents.iter().any(|recent| recent.path == file);
         if known || !crate::sync::icloud::is_icloud_item(&file) {
             self.request_password(file.clone(), cx);
@@ -114,12 +118,29 @@ impl AppState {
         copy
     }
 
+    /// Nobody waits any more for the vault that is on its way here, or for the
+    /// sign-in to one. It would take the place of what is on screen by then. A
+    /// vault that is being published goes on: that belongs to the open one.
+    fn stop_waiting_for_a_vault(&mut self) {
+        let publishes = matches!(
+            self.connect_flow,
+            Some(ConnectFlow::ICloudTransferring {
+                publishes: true,
+                ..
+            })
+        );
+        if self.connect_flow.is_some() && !publishes {
+            self.unwind_connect_flow();
+        }
+    }
+
     /// Somebody went back from the lock screen of a file they had chosen. What
     /// was unlocked before is on screen again.
     pub(crate) fn leave_lock_screen(&mut self, cx: &mut Context<Self>) {
         if matches!(self.overlay, Overlay::Connect) {
             self.close_overlay(cx);
         }
+        self.stop_waiting_for_a_vault();
         if matches!(
             self.vault,
             VaultStatus::AwaitingPassword { .. } | VaultStatus::Opening { .. }
@@ -177,6 +198,35 @@ mod tests {
     fn document() -> VaultDocument {
         let snapshot = VaultSnapshot::new(crate::domain::VaultGroup::default());
         VaultDocument::new(keepass::Database::new(), snapshot, "pw".into(), None)
+    }
+
+    #[gpui::test]
+    fn a_new_vault_does_not_push_another_one_from_the_screen(cx: &mut TestAppContext) {
+        let [new, other] = ["/a/Neu.kdbx", "/a/Anderer.kdbx"].map(PathBuf::from);
+        let state = cx.new(|_| AppState::default());
+        state.update(cx, |state, cx| {
+            state.request_password(other.clone(), cx);
+            assert!(!state.show_new_vault(new.clone(), document(), cx));
+            assert_eq!(state.pending_unlock_path(), Some(other));
+            assert_eq!(state.recents()[0].path, new);
+            assert!(!state.is_unlocked_path(&new));
+        });
+    }
+
+    /// The download goes on for the vault that is open.
+    #[gpui::test]
+    fn only_a_vault_on_its_way_here_is_not_waited_for(cx: &mut TestAppContext) {
+        let state = cx.new(|_| AppState::default());
+        state.update(cx, |state, cx| {
+            for publishes in [false, true] {
+                state.connect_flow = Some(ConnectFlow::ICloudTransferring {
+                    message: String::new(),
+                    publishes,
+                });
+                state.open_vault_file("/a/Alt.kdbx".into(), Path::new("/a"), cx);
+                assert_eq!(state.connect_flow.is_some(), publishes);
+            }
+        });
     }
 
     #[gpui::test]

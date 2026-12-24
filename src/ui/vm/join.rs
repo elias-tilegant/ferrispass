@@ -97,6 +97,7 @@ pub fn sign_in_text(join: &Join) -> SharedString {
 /// The page with the code.
 #[derive(Clone, PartialEq, Eq)]
 pub struct CodePage {
+    /// Empty while a new one is on its way.
     pub code: SharedString,
     pub text: SharedString,
     /// How long the code is good for, or that it no longer is. In the second
@@ -108,14 +109,18 @@ pub struct CodePage {
 pub fn code_page(join: &Join, now: SystemTime) -> Option<CodePage> {
     let code = join.code()?;
     let left = minutes_left(code, now).filter(|_| join.trouble() != Some(Stop::CodeExpired));
+    // Nobody has to type anything while a new one is on its way, nor once
+    // Microsoft has let them in.
+    let is_needed = code.is_there() && join.account().is_none();
     Some(CodePage {
         code: code.code.clone().into(),
         text: tr!("join.code.text", page = page_name(&code.address)),
         valid: match left {
+            _ if !is_needed => SharedString::default(),
             Some(minutes) => tp!("join.code.valid", minutes),
             None => tr!("join.code.expired"),
         },
-        has_expired: left.is_none(),
+        has_expired: is_needed && left.is_none(),
     })
 }
 
@@ -199,31 +204,33 @@ pub struct FoundPage {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Organization {
     pub address: SharedString,
-    pub compared: SharedString,
-    /// It is the one of the account.
+    /// `None` if nobody knows.
+    pub compared: Option<SharedString>,
+    /// It is known to be the one of the account.
     pub is_own: bool,
 }
 
 pub fn found_page(join: &Join, now: DateTime<Local>) -> Option<FoundPage> {
     let (file, account) = (join.file()?, join.account()?);
     let place = place_of(file);
+    let is_own = place.is_at_the_organization_of(account);
     let organization = place.organization.clone().map(|address| Organization {
         address: address.into(),
-        compared: if account.is_guest {
-            tr!("join.found.not_own")
-        } else {
-            tr!("join.found.own")
+        compared: match (is_own, account.is_guest) {
+            (true, _) => Some(tr!("join.found.own")),
+            (false, true) => Some(tr!("join.found.not_own")),
+            (false, false) => None,
         },
-        is_own: !account.is_guest,
+        is_own,
     });
     Some(FoundPage {
         vault: vault_name(Path::new(&file.name)),
         file: display_untrusted(&file.name),
         place: place_name(&place, account),
-        hint: match &organization {
-            None => Some(tr!("join.found.private_hint")),
-            Some(organization) if !organization.is_own => Some(tr!("join.found.not_own_hint")),
-            Some(_) => None,
+        hint: match (is_own, place.is_private) {
+            (true, _) => None,
+            (_, true) => Some(tr!("join.found.private_hint")),
+            (_, false) => Some(tr!("join.found.not_own_hint")),
         },
         organization,
         saved: saved(file, now),
@@ -247,11 +254,24 @@ pub fn rows(join: &Join, now: DateTime<Local>) -> Vec<Row> {
     (join.choices().into_iter().enumerate())
         .map(|(n, file)| Row {
             vault: vault_name(Path::new(&file.name)),
-            place: place_name(&place_of(file), account),
+            place: place_in_the_list(&place_of(file), account),
             saved: saved(file, now),
             chosen: n == join.chosen(),
         })
         .collect()
+}
+
+/// The list has no line for the organization. So the place begins with it,
+/// unless it is known to be the one of the account.
+fn place_in_the_list(place: &RemotePlace, account: &Account) -> SharedString {
+    let name = place_name(place, account);
+    match &place.organization {
+        Some(host) if !place.is_at_the_organization_of(account) => match &*name {
+            "" => host.clone().into(),
+            name => format!("{host}, {name}").into(),
+        },
+        _ => name,
+    }
 }
 
 /// "Consulting, Documents". SharePoint calls its first library by a name that
@@ -260,7 +280,7 @@ fn place_name(place: &RemotePlace, account: &Account) -> SharedString {
     if place.is_one_drive_of(account) {
         return tr!("join.place.own_one_drive");
     }
-    let is_one_drive = place.one_drive_of.is_some() || place.organization.is_none();
+    let is_one_drive = place.is_private || place.one_drive.is_some();
     let first = is_one_drive.then(|| keeper_name(Keeper::OneDrive));
     let names = place.names.iter().map(|name| match name.as_str() {
         "Shared Documents" | "Freigegebene Dokumente" | "Documents" => tr!("join.place.documents"),

@@ -5,6 +5,7 @@ use chrono::TimeZone as _;
 use super::*;
 use crate::i18n::Language;
 use crate::i18n::shown_in::with;
+use crate::sync::shared_vault::OneDrive;
 
 const TEAM: &str = "https://nordhafen.sharepoint.com/:u:/s/Beratung/EaBcD?e=1";
 const FOLDER: &str = "https://nordhafen.sharepoint.com/:f:/s/Beratung/EaBcD";
@@ -17,10 +18,15 @@ fn now() -> DateTime<Local> {
     Local.with_ymd_and_hms(2026, 12, 23, 15, 0, 0).unwrap()
 }
 
+/// With a OneDrive at `nordhafen`, or invited there.
 fn account(is_guest: bool) -> Account {
     Account {
         address: "n.weiss@nordhafen.example".into(),
         is_guest,
+        one_drive: (!is_guest).then(|| OneDrive {
+            organization: "nordhafen.sharepoint.com".into(),
+            of: "n_weiss_nordhafen_example".into(),
+        }),
     }
 }
 
@@ -54,8 +60,12 @@ fn at_the_code(mut join: Join) -> Join {
 }
 
 fn found(is_guest: bool, web_url: &str) -> FoundPage {
+    found_by(account(is_guest), web_url)
+}
+
+fn found_by(account: Account, web_url: &str) -> FoundPage {
     let mut join = at_the_code(with_link(TEAM));
-    join.signed_in(account(is_guest));
+    join.signed_in(account);
     let saved = Local.with_ymd_and_hms(2026, 12, 23, 9, 12, 0).unwrap();
     join.found(file(web_url, "Team.kdbx", saved));
     german(|| found_page(&join, now()).unwrap())
@@ -124,6 +134,18 @@ fn the_code_counts_down_and_runs_out() {
     let expired = page(&join, 30);
     assert_eq!(expired.valid, "Der Code ist abgelaufen.");
     assert!(expired.has_expired);
+
+    // The new one is on its way. Nobody types the old one now.
+    join.sign_in().unwrap();
+    let none = page(&join, 900);
+    assert_eq!((&*none.code, &*none.valid), ("", ""));
+    assert!(!none.has_expired);
+    assert_eq!(none.text, first.text);
+
+    // Somebody was in time, and the vault is looked for.
+    let mut join = at_the_code(with_link(TEAM));
+    join.signed_in(account(false));
+    assert!(!page(&join, 900).has_expired);
 }
 
 #[test]
@@ -168,19 +190,46 @@ fn the_facts_before_the_master_password() {
     assert!(own.saved.unwrap().starts_with("heute um "));
     let organization = own.organization.unwrap();
     assert_eq!(organization.address, "nordhafen.sharepoint.com");
-    assert_eq!(organization.compared, "Dieselbe wie bei deinem Konto");
+    assert_eq!(
+        organization.compared.unwrap(),
+        "Dieselbe wie bei deinem Konto"
+    );
     assert_eq!(own.hint, None);
 
     let other = found(true, url);
     let organization = other.organization.unwrap();
     assert!(!organization.is_own);
-    assert_eq!(organization.compared, "Eine andere als bei deinem Konto");
+    assert_eq!(
+        organization.compared.unwrap(),
+        "Eine andere als bei deinem Konto"
+    );
     assert!(other.hint.unwrap().starts_with("Das passt, wenn"));
 
     let private = found(false, "https://onedrive.live.com/?cid=1&id=2");
     assert_eq!(private.organization, None);
     assert_eq!(private.place, "OneDrive");
     assert!(private.hint.unwrap().contains("privaten OneDrive"));
+}
+
+/// The page says less, and what to do, where nobody has told whose it is.
+#[test]
+fn a_strange_organization_is_never_called_the_own_one() {
+    let strange = "https://acme-it.sharepoint.com/personal/n_weiss_nordhafen_example/Team.kdbx";
+    let own = "https://nordhafen.sharepoint.com/sites/Beratung/Team.kdbx";
+    let mut unknown = account(false);
+    unknown.one_drive = None;
+    for (account, address, host) in [
+        (account(false), strange, "acme-it.sharepoint.com"),
+        (unknown.clone(), strange, "acme-it.sharepoint.com"),
+        (unknown, own, "nordhafen.sharepoint.com"),
+    ] {
+        let page = found_by(account, address);
+        let organization = page.organization.unwrap();
+        assert_eq!(organization.address, host);
+        assert!(!organization.is_own && organization.compared.is_none());
+        assert!(page.hint.unwrap().starts_with("Das passt, wenn"));
+        assert!(!page.place.contains("OneDrive"), "{}", page.place);
+    }
 }
 
 #[test]
@@ -209,7 +258,8 @@ fn the_list_tells_the_vaults_apart() {
     let mine =
         "https://nordhafen-my.sharepoint.com/personal/n_weiss_nordhafen_example/Documents/A.kdbx";
     let hers = "https://nordhafen-my.sharepoint.com/personal/a_nordhafen_example/Documents/B.kdbx";
-    let mut without = file("", "C.kdbx", now());
+    let strange = "https://acme-it.sharepoint.com/sites/IT/Documents/C.kdbx";
+    let mut without = file(strange, "C.kdbx", now());
     without.last_modified.clear();
     join.listed(vec![
         file(mine, "A.kdbx", at(22, 23)),
@@ -219,7 +269,9 @@ fn the_list_tells_the_vaults_apart() {
     join.choose(1);
     let rows = german(|| rows(&join, now()));
     let places: Vec<&str> = rows.iter().map(|row| &*row.place).collect();
-    assert_eq!(places, ["Dein OneDrive", "OneDrive, Dokumente", "OneDrive"]);
+    // Another organization has no line of its own here.
+    let strange = "acme-it.sharepoint.com, IT, Dokumente";
+    assert_eq!(places, ["Dein OneDrive", "OneDrive, Dokumente", strange]);
     assert!(rows[0].saved.as_ref().unwrap().starts_with("gestern um "));
     assert!(!rows[1].saved.as_ref().unwrap().contains(" um "));
     assert_eq!(rows[2].saved, None);

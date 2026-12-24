@@ -11,9 +11,13 @@
 //! tried a billion times faster. Five words are too few there, and the rules
 //! for those start at six.
 
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
+
 use zeroize::Zeroizing;
 use zxcvbn::Entropy;
 use zxcvbn::feedback::Warning;
+use zxcvbn::matching::Match;
 use zxcvbn::matching::patterns::MatchPattern;
 
 use super::password_rule::{PasswordRule, RuleKind, WordLanguage};
@@ -30,10 +34,16 @@ pub const WORDS: usize = 5;
 pub struct RolledWords(Zeroizing<String>);
 
 impl RolledWords {
+    /// Five different ones. The same word twice is easier to guess and looks
+    /// like a mistake.
     pub fn roll(language: WordLanguage) -> Self {
-        let rolled = PasswordRule::new(RuleKind::Words)
-            .with_length(WORDS)
-            .roll(language);
+        let rule = PasswordRule::new(RuleKind::Words).with_length(WORDS);
+        let rolled = loop {
+            let rolled = rule.roll(language);
+            if rolled.split('-').collect::<HashSet<_>>().len() == WORDS {
+                break rolled;
+            }
+        };
         // Never grows, so no copy of a part of it stays behind.
         let mut words = Zeroizing::new(String::with_capacity(rolled.len()));
         words.extend(rolled.chars().map(|character| match character {
@@ -66,6 +76,8 @@ pub enum TooEasy {
     OneWord,
     /// A word or a name with a year.
     WordWithYear,
+    /// Several names or words that everybody takes.
+    CommonWords,
     /// Among the passwords most people use.
     OnLists,
     Date,
@@ -78,7 +90,10 @@ pub enum TooEasy {
 /// many takes a graphics card sixty years.
 ///
 /// It also lies between three and four words from the lists of FerrisPass,
-/// which everybody can read. So "add two or three words" is always enough.
+/// which everybody can read. So "add two or three words" is the right advice.
+/// Four fail once in a few hundred times, if most of them are words that
+/// everybody takes. Five rolled ones had twenty times what they need in the
+/// worst of 400,000 tries.
 const ENOUGH: f64 = 1e11;
 
 /// Says no to a master password that is easy to guess, and why. `about` is
@@ -89,54 +104,241 @@ const ENOUGH: f64 = 1e11;
 /// password is good.
 pub fn judge_master_password(password: &str, about: &[&str]) -> Result<(), TooEasy> {
     let known = known_words(about);
+    let as_typed = zxcvbn::zxcvbn(password, &known);
     // Three words seem to be worth much more with a space between them,
     // although a space is the first thing a program tries there.
     let mut joined = Zeroizing::new(String::with_capacity(password.len()));
     joined.extend(password.chars().filter(|c| !stands_between(*c)));
-    let easiest = [password, &joined]
-        .map(|password| zxcvbn::zxcvbn(password, &known))
-        .into_iter()
-        .min_by(|a, b| guesses(a).total_cmp(&guesses(b)))
-        .expect("there are two");
-    let from_our_lists = guesses_with_our_lists(&joined).unwrap_or(f64::MAX);
-    match guesses(&easiest).min(from_our_lists) {
-        enough if enough >= ENOUGH => Ok(()),
-        _ => Err(reason(password, &easiest, &known)),
+    let without = zxcvbn::zxcvbn(&joined, &known);
+    let tries = guesses(&as_typed);
+    let tries_without = guesses(&without) * guesses_between(password, &without);
+    let in_words = word_by_word(password, &known);
+    if tries.min(tries_without).min(in_words.guesses) >= ENOUGH {
+        return Ok(());
     }
+    let easiest = if tries_without < tries {
+        without
+    } else {
+        as_typed
+    };
+    Err(match reason(password, &easiest, &known) {
+        TooEasy::Short if in_words.guesses < ENOUGH && in_words.common > 1 => TooEasy::CommonWords,
+        reason => reason,
+    })
+}
+
+/// What the signs are worth that `joined` is an estimate without. Next to a
+/// word they are nothing to guess. In the middle of `k9-m2_x7` they are
+/// characters like the others.
+fn guesses_between(password: &str, joined: &Entropy) -> f64 {
+    let is_known = |at: usize| {
+        let mut parts = joined.sequence().iter();
+        // Beyond its first hundred characters there is no estimate.
+        parts
+            .find(|part| (part.i..=part.j).contains(&at))
+            .is_none_or(is_word)
+    };
+    let length = password.chars().filter(|c| !stands_between(*c)).count();
+    let mut before = 0;
+    let mut guesses = 1.0;
+    for character in password.chars() {
+        if !stands_between(character) {
+            before += 1;
+        } else if !(before > 0 && is_known(before - 1) || before < length && is_known(before)) {
+            guesses *= 10.0;
+        }
+    }
+    guesses
+}
+
+/// Also a row or a date, but not two letters that happen to be in some list.
+fn is_word(part: &Match) -> bool {
+    !matches!(part.pattern, MatchPattern::BruteForce) && part.token.chars().count() > 2
 }
 
 fn stands_between(character: char) -> bool {
     character.is_whitespace() || matches!(character, '-' | '_' | '.' | ',' | '+' | '/')
 }
 
-/// If all letters are words of one of our lists: what somebody needs who has
-/// that list. `joined` has nothing between the words. No word of a list is the
-/// beginning of another, so there is one way at most to take them apart.
-fn guesses_with_our_lists(joined: &str) -> Option<f64> {
-    let mut letters = Zeroizing::new(String::with_capacity(joined.len() * 3));
-    letters.extend(
-        joined
-            .chars()
-            .filter(|c| c.is_alphabetic())
-            .flat_map(char::to_lowercase),
-    );
-    let signs = joined.chars().filter(|c| !c.is_alphabetic()).count();
-    [WordLanguage::German, WordLanguage::English]
-        .iter()
-        .filter_map(|language| {
-            let mut rest: &str = &letters;
-            let mut guesses = 10_f64.powi(signs as i32);
-            while !rest.is_empty() {
-                let word = language.list().lines().find(|word| {
-                    let start = rest.get(..word.len());
-                    start.is_some_and(|start| start.eq_ignore_ascii_case(word))
-                })?;
-                rest = &rest[word.len()..];
-                guesses *= 2048.0;
+/// What it takes somebody who puts passwords together from words.
+struct WordByWord {
+    guesses: f64,
+    /// How many parts are names, years and words that everybody takes.
+    common: usize,
+}
+
+/// Goes through all ways to take a password apart into words, years and single
+/// signs. The library doesn't: it prefers a few long parts to many short ones,
+/// and after a name it takes "king home" for nine signs nobody knows.
+fn word_by_word(password: &str, known: &[&str]) -> WordByWord {
+    /// More words than this are never cheap.
+    const PARTS: usize = 12;
+    /// As many characters as the library looks at.
+    const LOOKED_AT: usize = 100;
+    const YEARS: f64 = 100.0;
+
+    let text = Zeroizing::new(password.to_lowercase());
+    // Never grows, so no copy of a part of it stays behind.
+    let mut characters = Zeroizing::new(Vec::with_capacity(LOOKED_AT));
+    characters.extend(text.char_indices().take(LOOKED_AT));
+    let end = characters.len();
+    let slice = |from: usize, to: usize| {
+        let at = |n: usize| characters.get(n).map(|(at, _)| *at);
+        &text[at(from).unwrap_or(text.len())..at(to).unwrap_or(text.len())]
+    };
+    // What separates a word from the next one is nothing to guess.
+    let after = |word: usize| {
+        let signs = characters[word..].iter();
+        word + signs.take_while(|(_, c)| stands_between(*c)).count()
+    };
+
+    let behind_our_lists = LISTED as usize - 1;
+    let common: HashMap<String, usize> = (known.iter().take(behind_our_lists).enumerate())
+        .map(|(n, word)| (word.to_lowercase(), n + 1))
+        .collect();
+    let lists = [WordLanguage::German, WordLanguage::English].map(WordLanguage::list);
+    let listed: HashSet<String> = (lists.into_iter().flat_map(str::lines))
+        .map(str::to_lowercase)
+        .collect();
+    let longest = (common.keys().chain(&listed)).map(String::len).max();
+    let runs = common_runs(&characters, slice);
+
+    // The cheapest way to the first characters, by how many parts it has and
+    // how many of them are on our lists.
+    let mut best = vec![[[None::<Tries>; PARTS + 1]; PARTS + 1]; end + 1];
+    best[0][0][0] = Some(Tries::NONE);
+    for from in 0..end {
+        let mut words: Vec<(usize, f64, bool)> = Vec::new();
+        for to in from + 1..=end.min(from + longest.unwrap_or(0)) {
+            let word = slice(from, to);
+            let rank = common.get(word).map(|rank| *rank as f64);
+            words.extend(rank.map(|rank| (after(to), rank, false)));
+            if listed.contains(word) {
+                words.push((after(to), LISTED, true));
             }
-            Some(guesses)
-        })
-        .reduce(f64::min)
+            if to == from + 4 && is_year(word) {
+                words.push((after(to), YEARS, false));
+            }
+        }
+        let run = runs.iter().filter(|run| run.0.start == from);
+        words.extend(run.map(|(run, rank)| (after(run.end), *rank, false)));
+        for parts in 0..=PARTS {
+            for on_lists in 0..=parts {
+                let Some(so_far) = best[from][parts][on_lists] else {
+                    continue;
+                };
+                let mut reach = |to: usize, tries: Tries| {
+                    let least = &mut best[to][tries.parts()][tries.listed];
+                    if least.is_none_or(|least| tries.product() < least.product()) {
+                        *least = Some(tries);
+                    }
+                };
+                reach(from + 1, so_far.and_a_sign());
+                if parts == PARTS {
+                    continue;
+                }
+                for &(to, tries, is_listed) in &words {
+                    reach(to, so_far.and(tries, is_listed));
+                }
+            }
+        }
+    }
+    let ways = best[end].iter().flatten().flatten().map(|way| WordByWord {
+        guesses: way.in_any_order(),
+        common: way.common,
+    });
+    ways.min_by(|a, b| a.guesses.total_cmp(&b.guesses))
+        .expect("signs alone are one way")
+}
+
+/// The parts of a password and how many tries they take.
+#[derive(Clone, Copy)]
+struct Tries {
+    /// The signs that are in no part, ten tries each.
+    signs: f64,
+    /// How many parts are words that are only on our lists. No such word comes
+    /// before another one.
+    listed: usize,
+    /// How many others there are, and their tries multiplied.
+    common: usize,
+    places: f64,
+}
+
+impl Tries {
+    const NONE: Self = Self {
+        signs: 1.0,
+        listed: 0,
+        common: 0,
+        places: 1.0,
+    };
+
+    fn and_a_sign(mut self) -> Self {
+        self.signs *= 10.0;
+        self
+    }
+
+    fn and(mut self, tries: f64, is_listed: bool) -> Self {
+        if is_listed {
+            self.listed += 1;
+        } else {
+            self.common += 1;
+            self.places *= tries;
+        }
+        self
+    }
+
+    fn parts(&self) -> usize {
+        self.listed + self.common
+    }
+
+    fn product(&self) -> f64 {
+        self.signs * self.places * LISTED.powi(self.listed as i32)
+    }
+
+    /// What it takes somebody who tries the likely ones first and does not
+    /// know the order.
+    ///
+    /// The place of a word is how many words are tried before it. Whoever
+    /// puts `n` of them together goes by the product of the places, and about
+    /// `x * ln(x)^(n-1) / (n-1)!` rows of them come up to a product of `x`.
+    /// That counts each order. For small numbers it is too few, and then it
+    /// is all orders of these words.
+    fn in_any_order(&self) -> f64 {
+        let (mut rows, mut orders) = (1.0, 1.0);
+        for n in 1..self.common {
+            rows *= self.places.ln() / n as f64;
+            orders *= (n + 1) as f64;
+        }
+        // Where the words from our lists stand among them.
+        for n in 1..=self.common {
+            let between = (self.listed + n) as f64 / n as f64;
+            (rows, orders) = (rows * between, orders * between);
+        }
+        self.product() * rows.max(orders)
+    }
+}
+
+/// The letters between other signs that are one word for the library, such as
+/// "dragon", and how many tries that word takes.
+fn common_runs<'a>(
+    characters: &[(usize, char)],
+    slice: impl Fn(usize, usize) -> &'a str,
+) -> Vec<(Range<usize>, f64)> {
+    let mut runs = Vec::new();
+    let mut from = 0;
+    for run in characters.chunk_by(|a, b| a.1.is_alphabetic() == b.1.is_alphabetic()) {
+        let to = from + run.len();
+        if run[0].1.is_alphabetic() && run.len() > 1 {
+            let estimate = zxcvbn::zxcvbn(slice(from, to), &[]);
+            if let [word] = estimate.sequence()
+                && let MatchPattern::Dictionary(found) = &word.pattern
+            {
+                runs.push((from..to, found.base_guesses as f64));
+            }
+        }
+        from = to;
+    }
+    runs
 }
 
 /// What somebody would need who knows the parts but not their order.
@@ -144,12 +346,12 @@ fn guesses_with_our_lists(joined: &str) -> Option<f64> {
 /// The library's own number assumes ten thousand tries for every part but the
 /// first, whatever it is, and four short parts would always be enough.
 fn guesses(estimate: &Entropy) -> f64 {
-    let mut guesses = 1.0;
-    for (n, part) in estimate.sequence().iter().enumerate() {
+    let mut all = Tries::NONE;
+    for part in estimate.sequence() {
         let tries = match &part.pattern {
             MatchPattern::Dictionary(found) => {
-                // Our lists are public, and none of their words comes before
-                // the others.
+                // Our lists are public, so a word that is on one takes 2048
+                // tries at most. A name or a common word takes fewer.
                 let rank = found.base_guesses as f64;
                 let listed = [WordLanguage::German, WordLanguage::English]
                     .iter()
@@ -157,35 +359,45 @@ fn guesses(estimate: &Entropy) -> f64 {
                         let mut words = language.list().lines();
                         words.any(|word| word.eq_ignore_ascii_case(&found.matched_word))
                     });
-                let common = COMMON_GERMAN.lines().any(|word| word == found.matched_word);
-                let base = if listed && !common { 2048.0 } else { rank };
+                let base = if listed { rank.min(LISTED) } else { rank };
                 let variants = (found.uppercase_variations * found.l33t_variations) as f64;
                 let reversed = if found.reversed { 2.0 } else { 1.0 };
                 (base * variants * reversed).max(part.guesses.unwrap_or(1).min(50) as f64)
             }
             _ => part.guesses.unwrap_or(1) as f64,
         };
-        guesses *= tries * (n + 1) as f64;
+        all = all.and(tries, false);
     }
-    guesses
+    all.in_any_order()
 }
 
-/// What the estimate doesn't know by itself: it speaks English only. What
-/// comes first is tried first.
+/// How many words there are in each of our lists.
+const LISTED: f64 = 2048.0;
+
+/// What the estimate doesn't know by itself: it speaks English only. The place
+/// in here is how many tries a word takes. The library keeps the last place of
+/// a word that is there twice, so each one is there once, at its first.
+///
+/// None of the words on our lists comes before the others. They all begin
+/// behind the place that [`guesses`] gives them, so that a lower number, from
+/// here or from the lists of the library, is always about something that is
+/// tried earlier.
 fn known_words<'a>(about: &[&'a str]) -> Vec<&'a str> {
     let names = about
         .iter()
         .flat_map(|name| name.split(|c: char| !c.is_alphanumeric()))
         .filter(|name| name.chars().count() > 1);
-    let lists = [
-        ROWS,
-        COMMON_GERMAN,
-        WordLanguage::German.list(),
-        WordLanguage::English.list(),
-    ];
-    names
-        .chain(lists.into_iter().flat_map(str::lines))
-        .collect()
+    let mut seen = HashSet::new();
+    let mut is_new = |word: &&str| seen.insert(word.to_lowercase());
+    let mut known: Vec<&str> = names
+        .chain(ROWS.lines())
+        .chain(COMMON_GERMAN.lines())
+        .filter(&mut is_new)
+        .collect();
+    known.resize(known.len().max(LISTED as usize - 1), "");
+    let listed = [WordLanguage::German, WordLanguage::English].map(WordLanguage::list);
+    known.extend(listed.into_iter().flat_map(str::lines).filter(is_new));
+    known
 }
 
 /// Rows of the German and the English keyboard.

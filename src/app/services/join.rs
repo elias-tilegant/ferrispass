@@ -4,11 +4,12 @@
 //!
 //! - The browser opens only when somebody presses the button for it, never by
 //!   itself.
-//! - The token opens files, so it goes with a lock and with the pages.
+//! - The token opens files, so it goes with a lock and with the pages. So does
+//!   a sign-in that somebody is still in the browser for.
 //! - The end is the lock screen of the copy on this Mac, and [`Joined`].
 
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use gpui::{AppContext as _, Context, Entity, EventEmitter, Subscription};
 
@@ -17,7 +18,7 @@ use crate::app::AppState;
 use crate::app::start::Folders;
 use crate::app::start::join::{Ask, Code, Join};
 use crate::app::start::make::free_name;
-use crate::app::state::Held;
+use crate::app::state::{Fetched, Held};
 use crate::sync::auth::{self, AccessToken, DeviceCodeChallenge, PollOutcome};
 use crate::sync::config::copy_of_remote_file;
 use crate::sync::graph::DriveItemHit;
@@ -48,7 +49,7 @@ impl JoinService {
             _subscriptions: [
                 cx.subscribe(&locks, |service, _, _: &Locked, cx| {
                     service.act(cx, |join| {
-                        *join = Join::new();
+                        join.forget();
                         None
                     });
                 }),
@@ -91,9 +92,9 @@ impl JoinService {
         if let Some(ask) = ask {
             self.ask(ask, cx);
         }
-        let has_token = self.token.is_some();
+        let is_held = self.token.is_some() || self.join.is_waiting();
         self.state.update(cx, |state, cx| {
-            state.set_held(Held::SignIn, has_token, cx);
+            state.set_held(Held::SignIn, is_held, cx);
         });
         cx.notify();
         asks
@@ -213,8 +214,13 @@ impl JoinService {
     ) {
         cx.spawn(async move |service, cx| {
             let mut pause = challenge.interval;
+            let valid = challenge.expires_at.duration_since(SystemTime::now());
+            let end = cx.background_executor().now() + valid.unwrap_or_default();
             loop {
-                cx.background_executor().timer(pause).await;
+                // At the end of the code is the last time to ask.
+                let left = end.saturating_duration_since(cx.background_executor().now());
+                cx.background_executor().timer(pause.min(left)).await;
+                let is_over = cx.background_executor().now() >= end;
                 let is_open =
                     service.read_with(cx, |service, _| service.join.question() == question);
                 if !is_open.unwrap_or(false) {
@@ -237,13 +243,15 @@ impl JoinService {
                     }
                 });
                 let signed_in = match came.await {
-                    None => {
-                        pause = pause.saturating_mul(2);
-                        continue;
-                    }
-                    Some(Ok(None)) => continue,
                     Some(Ok(Some(signed_in))) => Ok(signed_in),
                     Some(Err(stop)) => Err(stop),
+                    _ if is_over => Err(Stop::CodeExpired),
+                    Some(Ok(None)) => continue,
+                    None => {
+                        // By five seconds each time, says RFC 8628.
+                        pause += Duration::from_secs(5);
+                        continue;
+                    }
                 };
                 let tenant = challenge.tenant.clone();
                 let _ = service.update(cx, |service, cx| {
@@ -293,15 +301,21 @@ impl JoinService {
             state.fetch_shared_vault(file, token, tenant, copy.clone(), cx)
         });
         cx.spawn(async move |service, cx| {
-            let stopped = fetched.await;
+            let fetched = fetched.await;
             let _ = service.update(cx, |service, cx| {
                 if service.fetching != Some(question) {
                     return;
                 }
                 service.fetching = None;
-                match stopped {
-                    None => service.joined(copy, cx),
-                    Some(stop) => {
+                match fetched {
+                    Fetched::Here => service.joined(copy, cx),
+                    Fetched::Dropped => {
+                        service.act(cx, |join| {
+                            join.fetch_is_over();
+                            None
+                        });
+                    }
+                    Fetched::Failed(stop) => {
                         service
                             .state
                             .update(cx, |state, cx| state.stop_fetching(cx));
@@ -317,7 +331,7 @@ impl JoinService {
     }
 
     fn joined(&mut self, copy: PathBuf, cx: &mut Context<Self>) {
-        self.join.fetched();
+        self.join.fetch_is_over();
         cx.emit(Joined(copy));
         cx.notify();
     }

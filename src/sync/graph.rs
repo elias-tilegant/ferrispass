@@ -188,6 +188,17 @@ pub fn me(token: &AccessToken) -> Result<User, GraphError> {
     Ok(User { email, is_guest })
 }
 
+/// The address of the OneDrive of the account, which names its organization:
+/// `https://contoso-my.sharepoint.com/personal/anna_contoso_com/Documents`.
+///
+/// The permission for files covers it. If the account has a license for a
+/// OneDrive and nobody has opened it yet, Microsoft sets it up with this.
+pub fn my_drive_address(token: &AccessToken) -> Result<String, GraphError> {
+    let url = format!("{GRAPH_BASE}/me/drive?$select=webUrl");
+    let drive: MyDriveResponse = parse_json(&http_get(&url, token)?)?;
+    Ok(drive.web_url)
+}
+
 /// The file behind a link that somebody shared, or behind its address in the
 /// browser. `None` for a folder.
 ///
@@ -743,6 +754,12 @@ struct MeResponse {
     mail: Option<String>,
     #[serde(rename = "userPrincipalName")]
     user_principal_name: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MyDriveResponse {
+    web_url: String,
 }
 
 #[derive(Deserialize)]

@@ -39,6 +39,7 @@ use zeroize::Zeroizing;
 mod binding;
 mod browse;
 mod connect;
+pub(crate) use connect::Fetched;
 mod editor;
 mod failed_saves;
 mod launch_file;
@@ -1023,7 +1024,7 @@ pub enum ConnectFlow {
     /// User picked a file; downloading + persisting config.
     Downloading,
     /// Coordinated iCloud download/publication is running.
-    ICloudTransferring { message: String },
+    ICloudTransferring { message: String, publishes: bool },
     /// Anything went wrong before we hit the unlock screen. Carries a
     /// human-readable message for the UI.
     Failed(String),

@@ -24,8 +24,9 @@ pub fn for_vault(vault: &Path) -> EmergencySheet {
     EmergencySheet::new(&file, &Folders::here(), system::name_of_this_mac(), today)
 }
 
-/// Opens the print dialog for `sheet` on the window in front. Whether it came
-/// up is the answer. What happens in it stays there.
+/// Opens the print dialog for `sheet` on the window in front, unless there is
+/// one already. True once it was printed or saved from there. False if
+/// somebody cancelled, and if no dialog came up.
 pub fn print(sheet: &EmergencySheet, cx: &mut App) -> Task<bool> {
     let paper = system::paper();
     let pdf = system::pdf(sheet, paper);
@@ -33,8 +34,11 @@ pub fn print(sheet: &EmergencySheet, cx: &mut App) -> Task<bool> {
     // The dialog takes the window's place in front, and GPUI hears of that at
     // once. So it must not come up while the app's state is borrowed.
     cx.spawn(async move |_| {
-        let Some(pdf) = pdf else { return false };
-        system::print(&pdf, paper, title.trim_end_matches(".pdf"))
+        let title = title.trim_end_matches(".pdf");
+        let Some(answer) = pdf.and_then(|pdf| system::print(&pdf, paper, title)) else {
+            return false;
+        };
+        answer.recv().await.unwrap_or(false)
     })
 }
 
@@ -58,22 +62,35 @@ mod system {
 pub(crate) mod system {
     use std::cell::RefCell;
 
+    use async_channel::{Receiver, Sender};
+
     use crate::app::start::sheet::Paper;
     pub(super) use crate::platform::paper::pdf;
 
     thread_local! {
-        /// The titles of what would have been printed.
+        /// The titles of what a dialog came up for.
         pub(crate) static PRINTED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+        /// The dialog that is open.
+        static DIALOG: RefCell<Option<Sender<bool>>> = const { RefCell::new(None) };
+    }
+
+    /// Somebody presses a button in the print dialog.
+    pub(crate) fn answer_the_dialog(prints: bool) {
+        let dialog = DIALOG.take().expect("no dialog is open");
+        dialog.try_send(prints).expect("nobody waits for it");
     }
 
     pub(super) fn paper() -> Paper {
         Paper::A4
     }
 
-    pub(super) fn print(pdf: &[u8], _: Paper, title: &str) -> bool {
+    pub(super) fn print(pdf: &[u8], _: Paper, title: &str) -> Option<Receiver<bool>> {
         assert!(pdf.starts_with(b"%PDF-"));
+        let (answer, answers) = async_channel::bounded(1);
+        let open = DIALOG.replace(Some(answer));
+        assert!(open.is_none(), "AppKit ends the app at a second dialog");
         PRINTED.with_borrow_mut(|printed| printed.push(title.to_owned()));
-        true
+        Some(answers)
     }
 
     pub(super) fn name_of_this_mac() -> String {
@@ -95,7 +112,7 @@ mod system {
         None
     }
 
-    pub(super) fn print(_: &[u8], _: Paper, _: &str) -> bool {
-        false
+    pub(super) fn print(_: &[u8], _: Paper, _: &str) -> Option<async_channel::Receiver<bool>> {
+        None
     }
 }

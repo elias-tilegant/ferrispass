@@ -6,14 +6,17 @@ use std::fs;
 
 use gpui::TestAppContext;
 
-use super::super::emergency_sheet::system::PRINTED;
+use super::super::emergency_sheet::system::{PRINTED, answer_the_dialog};
+use super::super::incoming;
 use super::*;
+use crate::app::actions::main_window;
 use crate::app::services::lock::{LockReason, lock_all};
 use crate::app::start::flow::{FileTrouble, ToCopy};
 use crate::app::start::home;
 use crate::app::{VaultStatus, share_state_for_test};
 use crate::keepass::KeePassRepository;
 use crate::keepass::create::CreateError;
+use crate::ui::windows::panel::tests::open_app_without_a_window;
 
 /// The settings, as far as the last page knows them.
 #[derive(Default)]
@@ -148,6 +151,8 @@ fn from_nothing_to_an_unlocked_vault_and_a_sheet(cx: &mut TestAppContext) {
     app.act(cx, FirstStartService::print_sheet);
     cx.run_until_parked();
     assert_eq!(PRINTED.take(), ["Emergency sheet Neu"]);
+    answer_the_dialog(true);
+    cx.run_until_parked();
     assert!(app.flow(cx, FirstStart::has_sheet));
     app.act(cx, |service, cx| {
         service.act(cx, |flow| flow.show_secret(true))
@@ -190,6 +195,32 @@ fn a_pdf_is_written_where_the_dialog_said(cx: &mut TestAppContext) {
     assert!(fs::read(pdf).unwrap().starts_with(b"%PDF-"));
 }
 
+/// AppKit ends the app at the second dialog, and the words are gone with it.
+#[gpui::test]
+fn one_dialog_at_a_time_and_only_paper_counts(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    app.up_to_the_button("Papier", cx);
+    app.act(cx, FirstStartService::check);
+    cx.run_until_parked();
+    let nowhere = home().join("no such folder/a.pdf");
+    app.act(cx, |service, cx| service.save_sheet(nowhere, cx));
+    cx.run_until_parked();
+
+    for prints in [false, true] {
+        app.act(cx, FirstStartService::print_sheet);
+        app.act(cx, FirstStartService::print_sheet);
+        cx.run_until_parked();
+        app.act(cx, FirstStartService::print_sheet);
+        cx.run_until_parked();
+        assert_eq!(PRINTED.take().len(), 1);
+        assert!(!app.flow(cx, FirstStart::has_sheet), "it is only open");
+        answer_the_dialog(prints);
+        cx.run_until_parked();
+        assert_eq!(app.flow(cx, FirstStart::has_sheet), prints);
+        assert_eq!(app.flow(cx, FirstStart::pdf_failed), !prints);
+    }
+}
+
 #[gpui::test]
 fn a_lock_wipes_the_words_and_locks_the_new_vault(cx: &mut TestAppContext) {
     let app = bench(cx);
@@ -224,6 +255,53 @@ fn a_vault_that_was_made_behind_a_lock_is_known_and_locked(cx: &mut TestAppConte
         assert_eq!(state.recents()[0].path, file("Dahinter"));
         assert!(!state.may_offer_touch_id(&file("Dahinter")));
     });
+
+    // The page at the end says so, and the way on is its lock screen.
+    app.act(cx, |service, cx| service.act(cx, FirstStart::sheet_done));
+    assert_eq!(app.step(cx), Step::Ready);
+    assert!(
+        app.service
+            .read_with(cx, |service, cx| service.is_locked(cx))
+    );
+    app.act(cx, FirstStartService::finish);
+    app.state.read_with(cx, |state, _| {
+        assert_eq!(state.pending_unlock_path(), Some(file("Dahinter")));
+    });
+}
+
+#[gpui::test]
+fn the_page_at_the_end_hears_of_a_lock(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let words = app.up_to_the_button("Fertig", cx);
+    app.act(cx, FirstStartService::check);
+    cx.run_until_parked();
+    app.act(cx, |service, cx| service.act(cx, FirstStart::sheet_done));
+    let is_locked = |cx: &mut TestAppContext| {
+        app.service
+            .read_with(cx, |service, cx| service.is_locked(cx))
+    };
+    assert!(!is_locked(cx));
+    let told = Rc::new(std::cell::Cell::new(false));
+    let hears = told.clone();
+    let _watch = cx.update(|cx| {
+        cx.observe(&app.service, move |service, cx| {
+            hears.set(service.read(cx).is_locked(cx));
+        })
+    });
+    cx.update(|cx| lock_all(LockReason::Session, cx));
+    cx.run_until_parked();
+    assert!(is_locked(cx) && told.get(), "the page is drawn again");
+
+    // It is opened from the panel, which the pages have no part in.
+    let vault = file("Fertig");
+    let document = KeePassRepository::open_with_password(&vault, &words).unwrap();
+    app.state.update(cx, |state, cx| {
+        state.request_password(vault.clone(), cx);
+        state.begin_open(vault.clone(), cx);
+        assert!(state.finish_open_attempt(vault.clone(), Ok(document), cx));
+    });
+    cx.run_until_parked();
+    assert!(!is_locked(cx) && !told.get(), "the page is drawn again");
 }
 
 #[gpui::test]
@@ -240,6 +318,123 @@ fn closing_the_window_loses_no_vault_and_keeps_no_words(cx: &mut TestAppContext)
         assert_eq!(state.recents()[0].path, file("Zu"));
         assert!(!state.has_any_unlocked());
         assert!(!state.has_anything_to_lock());
+    });
+}
+
+#[gpui::test]
+fn a_file_from_the_finder_waits_for_the_new_vault(cx: &mut TestAppContext) {
+    let other = old_vault("Dazwischen");
+    open_app_without_a_window(cx, &[]);
+    let app = bench(cx);
+    let has_main_window = |cx: &mut TestAppContext| cx.update(|cx| main_window(cx).is_some());
+    app.up_to_the_button("Davor", cx);
+    app.act(cx, FirstStartService::check);
+    assert!(app.flow(cx, FirstStart::is_making));
+    cx.update(|cx| incoming::open(other.clone(), cx));
+    assert!(!has_main_window(cx));
+    cx.run_until_parked();
+
+    assert_eq!(app.step(cx), Step::Sheet);
+    assert!(has_main_window(cx));
+    app.state.read_with(cx, |state, _| {
+        assert_eq!(state.pending_unlock_path(), Some(other));
+        assert!(state.is_unlocked_path(&file("Davor")));
+    });
+    // The button at the end leads to the new one all the same.
+    app.act(cx, |service, cx| {
+        service.act(cx, FirstStart::sheet_done);
+        service.finish(cx);
+    });
+    let on_screen = app
+        .state
+        .read_with(cx, |state, _| state.current_vault_path());
+    assert_eq!(on_screen, Some(file("Davor")));
+}
+
+#[gpui::test]
+fn without_a_new_vault_the_page_says_why_and_no_file_comes(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    app.up_to_the_button("Kein Platz", cx);
+    fs::create_dir_all(home().join("FerrisPass")).unwrap();
+    fs::write(file("Kein Platz"), "another one").unwrap();
+    app.act(cx, FirstStartService::check);
+    assert!(app.act(cx, |service, cx| service.take_file(file("Neu"), cx)));
+    cx.run_until_parked();
+    assert_eq!(app.step(cx), Step::Place);
+    assert!(app.flow(cx, |flow| flow.failure().is_some()));
+    assert!(app.act(cx, |service, _| service.waiting.is_none()));
+}
+
+/// The main window must not come up over the first pages.
+#[gpui::test]
+fn before_there_is_a_vault_every_file_is_for_this_window(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let photo = PathBuf::from("/drive/Urlaub.jpg");
+    let takes =
+        |cx: &mut TestAppContext| app.act(cx, |service, cx| service.take_file(photo.clone(), cx));
+    assert!(takes(cx));
+    let trouble = app.flow(cx, |flow| flow.file_trouble().cloned());
+    assert_eq!(trouble, Some(FileTrouble::NotKeePass("Urlaub.jpg".into())));
+    app.act(cx, |service, cx| service.act(cx, FirstStart::back));
+    app.up_to_the_button("Bild", cx);
+    assert!(takes(cx));
+    assert_eq!(app.step(cx), Step::Confirm);
+    app.act(cx, FirstStartService::check);
+    assert!(takes(cx));
+    cx.run_until_parked();
+    assert_eq!(app.step(cx), Step::Sheet);
+    assert!(!takes(cx), "from here on there is the main window");
+}
+
+/// Somebody opens a file in iCloud Drive that has no copy on this Mac yet,
+/// and does not wait for it. It is not there, so the download fails later.
+fn start_a_download_that_fails(app: &Bench, name: &str, cx: &mut TestAppContext) {
+    let [remote, copy] = ["Wolke", "Kopie"].map(|kind| home().join(format!("{name} {kind}.kdbx")));
+    app.act(cx, |service, cx| service.take_file(remote.clone(), cx));
+    assert_eq!(app.step(cx), Step::Unlock);
+    app.state.update(cx, |state, cx| {
+        state.connect_icloud_existing(remote, copy, cx)
+    });
+}
+
+#[gpui::test]
+fn an_older_download_does_not_get_in_the_way(cx: &mut TestAppContext) {
+    let path = old_vault("Lieber der");
+    let app = bench(cx);
+    start_a_download_that_fails(&app, "Erst", cx);
+    app.act(cx, |service, cx| service.take_file(path.clone(), cx));
+    cx.run_until_parked();
+    assert_eq!(app.step(cx), Step::Unlock);
+    assert_eq!(app.flow(cx, |flow| flow.file_trouble().cloned()), None);
+    app.state.read_with(cx, |state, _| {
+        assert_eq!(state.pending_unlock_path(), Some(path));
+    });
+
+    // Without another file it says that it failed.
+    start_a_download_that_fails(&app, "Dann", cx);
+    cx.run_until_parked();
+    assert_eq!(app.step(cx), Step::Open);
+    let trouble = app.flow(cx, |flow| flow.file_trouble().cloned());
+    assert_eq!(trouble, Some(FileTrouble::NotFetched));
+}
+
+#[gpui::test]
+fn a_closed_window_leaves_no_lock_screen_and_no_download(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    app.act(cx, |service, cx| service.take_file(old_vault("Offen"), cx));
+    cx.run_until_parked();
+    cx.update(end);
+    assert!(app.state.read_with(cx, |state, _| is_due(state)));
+
+    let app = Bench {
+        service: cx.update(|cx| begin(&app.state, app.settings.clone(), cx)),
+        ..app
+    };
+    start_a_download_that_fails(&app, "Zuletzt", cx);
+    cx.update(end);
+    cx.run_until_parked();
+    app.state.read_with(cx, |state, _| {
+        assert!(is_due(state) && !state.fetching_failed());
     });
 }
 

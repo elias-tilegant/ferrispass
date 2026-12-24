@@ -53,7 +53,7 @@ pub fn render(shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {
             render_picking(shell, results, query, *loading, error.as_deref(), cx),
         ),
         ConnectFlow::Downloading => (3, render_downloading(cx)),
-        ConnectFlow::ICloudTransferring { message } => (3, render_icloud_transferring(message)),
+        ConnectFlow::ICloudTransferring { message, .. } => (3, render_icloud_transferring(message)),
         ConnectFlow::Failed(msg) => (1, render_failed(msg, cx)),
     };
 

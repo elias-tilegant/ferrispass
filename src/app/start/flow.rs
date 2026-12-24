@@ -637,11 +637,12 @@ impl FirstStart {
         }
     }
 
-    /// The sheet was handed to the print dialog, or saved as a PDF. The page
-    /// stays: now the words are needed to write them down.
+    /// The sheet was printed, or saved as a PDF. The page stays: now the words
+    /// are needed to write them down.
     pub fn sheet_is_out(&mut self) {
         if self.step == Step::Sheet {
             self.has_sheet = true;
+            self.pdf_failed = false;
         }
     }
 
@@ -666,14 +667,18 @@ impl FirstStart {
         }
     }
 
-    /// Whether a file can be dropped on the window or come from the Finder.
-    /// After that there is a vault, and it opens in the main window.
+    /// Whether files from outside are for this window. Once there is a vault,
+    /// they open in the main window.
+    pub fn is_before_the_vault(&self) -> bool {
+        !matches!(
+            self.step,
+            Step::Sheet | Step::Ready | Step::Reach | Step::Over
+        )
+    }
+
+    /// Whether a file can be dropped on the window.
     pub fn takes_a_file(&self) -> bool {
-        !self.is_making()
-            && !matches!(
-                self.step,
-                Step::Sheet | Step::Ready | Step::Reach | Step::Over
-            )
+        self.is_before_the_vault() && !self.is_making()
     }
 
     /// A file was chosen, dropped or opened. True if it goes to the lock

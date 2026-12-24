@@ -90,13 +90,94 @@ fn somebody_invited_from_outside_is_a_guest() {
         ("n.weiss@nordhafen.example", false),
         ("anna_example.com#EXT#@nordhafen.onmicrosoft.com", true),
     ] {
-        fake::serve(move |_| {
+        fake::serve(move |asked| {
+            if asked.url.contains("/me/drive") {
+                assert!(!is_guest, "a guest has none here");
+                return (404, "{}".into());
+            }
             let me = format!(r#"{{"mail": "anna@example.com", "userPrincipalName": "{name}"}}"#);
             (200, me)
         });
         let account = account(&token()).unwrap();
         assert_eq!(account.address, "anna@example.com");
         assert_eq!(account.is_guest, is_guest, "{name}");
+        assert_eq!(account.one_drive, None);
+    }
+}
+
+#[test]
+fn the_onedrive_tells_the_organization_of_an_account() {
+    let with = |status: u16, address: &'static str| {
+        fake::serve(move |asked| {
+            if asked.url.contains("/me/drive") {
+                (status, format!(r#"{{"webUrl": "{address}"}}"#))
+            } else {
+                (200, r#"{"mail": "anna@nordhafen.example"}"#.into())
+            }
+        });
+        account(&token()).unwrap().one_drive
+    };
+    let own = with(
+        200,
+        "https://nordhafen-my.sharepoint.com/personal/Anna_nordhafen_example/Documents",
+    );
+    assert_eq!(own, Some(one_drive("nordhafen", "anna_nordhafen_example")));
+    // A private account, and an answer that says nothing.
+    for (status, address) in [
+        (200, "https://onedrive.live.com?cid=1"),
+        (
+            200,
+            "https://nordhafen.sharepoint.com/personal/anna/Documents",
+        ),
+        (200, "https://nordhafen-my.sharepoint.com/personal/"),
+        (200, ""),
+        (403, ""),
+        (500, ""),
+    ] {
+        assert_eq!(with(status, address), None, "{status} {address}");
+    }
+}
+
+fn one_drive(organization: &str, of: &str) -> OneDrive {
+    OneDrive {
+        organization: format!("{organization}.sharepoint.com"),
+        of: of.into(),
+    }
+}
+
+/// Everything here can be made up by the person who sends the link, except
+/// for the host.
+#[test]
+fn only_what_is_known_is_the_own_one() {
+    let account = |is_guest, own: Option<&str>| Account {
+        address: "anna@nordhafen.example".into(),
+        is_guest,
+        one_drive: own.map(|own| one_drive(own, "anna_nordhafen_example")),
+    };
+    let file = |host: &str, path: &str| place_of(&file(&format!("https://{host}/{path}/A.kdbx")));
+    let hers = "personal/anna_nordhafen_example/Documents";
+    let known = account(false, Some("nordhafen"));
+
+    let own = file("nordhafen-my.sharepoint.com", hers);
+    assert!(own.is_one_drive_of(&known) && own.is_at_the_organization_of(&known));
+    let team = file("nordhafen.sharepoint.com", "sites/Team");
+    assert!(!team.is_one_drive_of(&known) && team.is_at_the_organization_of(&known));
+    // A library that only looks like it, and the same at another one.
+    for host in [
+        "nordhafen.sharepoint.com",
+        "hafenbau.sharepoint.com",
+        "hafenbau-my.sharepoint.com",
+        "nordhafen-my.sharepoint.com.example",
+    ] {
+        let looks_like_it = file(host, hers);
+        assert!(!looks_like_it.is_one_drive_of(&known), "{host}");
+    }
+    let other = file("hafenbau.sharepoint.com", "sites/Team");
+    assert!(!other.is_at_the_organization_of(&known));
+    // Nobody has told, or it is not the organization of a guest.
+    for account in [account(false, None), account(true, Some("nordhafen"))] {
+        assert!(!own.is_one_drive_of(&account));
+        assert!(!team.is_at_the_organization_of(&account));
     }
 }
 
@@ -133,7 +214,7 @@ fn the_place_is_read_from_the_address() {
         team.names,
         ["Beratung", "Freigegebene Dokumente", "Zugänge"]
     );
-    assert_eq!(team.one_drive_of, None);
+    assert_eq!(team.one_drive, None);
 
     let anna = place(
         "https://nordhafen-my.sharepoint.com/personal/anna_nordhafen_example/Documents/A.kdbx",
@@ -143,19 +224,28 @@ fn the_place_is_read_from_the_address() {
         Some("nordhafen.sharepoint.com")
     );
     assert_eq!(anna.names, ["Documents"]);
-    let account = |address: &str| Account {
-        address: address.into(),
-        is_guest: false,
-    };
-    assert!(anna.is_one_drive_of(&account("Anna@nordhafen.example")));
-    assert!(!anna.is_one_drive_of(&account("ann@nordhafen.example")));
+    let hers = one_drive("nordhafen", "anna_nordhafen_example");
+    assert_eq!(anna.one_drive, Some(hers));
 
     // The site at the top, a private OneDrive, and nothing.
     let top = place("https://nordhafen.sharepoint.com/Documents/A.kdbx");
     assert_eq!(top.names, ["Documents"]);
-    let private = place("https://onedrive.live.com/?cid=1&id=2");
-    assert_eq!(private, RemotePlace::default());
+    for address in [
+        "https://onedrive.live.com/?cid=1&id=2",
+        "https://my.microsoftpersonalcontent.com/personal/1/Documents/A.kdbx",
+    ] {
+        let private = place(address);
+        assert!(private.is_private);
+        assert_eq!((private.organization, private.one_drive), (None, None));
+    }
     assert_eq!(place(""), RemotePlace::default());
+    // Any other host is named the way it is.
+    let teams = place("https://teams.nordhafen.example/Documents/A.kdbx");
+    assert_eq!(
+        teams.organization.as_deref(),
+        Some("teams.nordhafen.example")
+    );
+    assert!(!teams.is_private);
 }
 
 #[test]

@@ -112,7 +112,7 @@ The crate denies `unsafe_code`. The places below opt in, each for a system API t
 | `src/platform/keyboard.rs` | Carbon calls that read what a key types on the keyboard layout in use and which shortcuts macOS has switched on, so the shortcut fields in the settings can refuse one that types a character. They read when a field asks, and change and register nothing |
 | `src/platform/login_item.rs` | the login item: messages to `SMAppService` that ask for its state, register it, remove it and open System Settings, and one to the Apple event of the launch that says whether a login opened FerrisPass. Our bindings cover neither. It registers only when you turn on "Open at login" |
 | `src/platform/status_item.rs` | the menu bar item declares and initializes an Objective-C click target and sets the target and action for the button and each menu row. AppKit cannot check that the target answers the selector. It also sets the button's accessibility value, which AppKit takes as an object of any class |
-| `src/platform/paper.rs` | the emergency sheet: CoreGraphics and CoreText calls that make a PDF in memory, measure text and draw it, and the AppKit call that opens the print dialog over a window. The bindings mark C calls `unsafe`. The sheet has an empty field for the password and never the password itself |
+| `src/platform/paper.rs` | the emergency sheet: CoreGraphics and CoreText calls that make a PDF in memory, measure text and draw it, and the AppKit call that opens the print dialog over a window, with an Objective-C object that hears whether something was printed. The bindings mark C calls `unsafe`. The sheet has an empty field for the password and never the password itself |
 
 ## Master-password handling - what FerrisPass does and doesn't do
 
@@ -120,7 +120,7 @@ The crate denies `unsafe_code`. The places below opt in, each for a system API t
 |---|---|
 | Password held in memory while vault is unlocked | its SHA-256, which is what KDBX uses; the password itself is dropped at unlock, before the key is derived. If you ticked "Enable Touch ID", one copy is kept until the vault is open or a lock comes |
 | Password of a vault that is being made in the first start | the five words that were rolled, those rolled before, an own password and what was typed to repeat it stay in memory until the page with the emergency sheet is left, because that page can show the password once more to copy it down. Then they are wiped. A lock, closing the window and quitting wipe them earlier. An own password is judged while it is typed, and the copies `zxcvbn` makes for that are freed and not wiped |
-| Sign-in while joining a shared vault | its token is in memory while the pages for it are open. A lock and closing them end it. A pasted link goes to Microsoft Graph as text; FerrisPass never opens an address from it |
+| Sign-in while joining a shared vault | its token is in memory while the pages for it are open. A lock and closing them end it, also while somebody is still in the browser. A pasted link goes to Microsoft Graph as text; FerrisPass never opens an address from it |
 | Password persisted to disk | **never** |
 | Password sent over the network | **never** - the cloud provider only sees ciphertext |
 | Password stored in Keychain | **only if you enable Touch ID for that vault** - see below |

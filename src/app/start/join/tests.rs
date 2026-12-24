@@ -19,6 +19,7 @@ fn account() -> Account {
     Account {
         address: "n.weiss@nordhafen.example".into(),
         is_guest: false,
+        one_drive: None,
     }
 }
 
@@ -85,7 +86,7 @@ fn with_a_link() {
     let taken = join.take().unwrap();
     assert_eq!(taken, Ask::Fetch(Box::new(file("Team", "Beratung"))));
     assert_eq!(join.take(), None, "once is enough");
-    join.fetched();
+    join.fetch_is_over();
     assert_eq!((join.page(), join.is_waiting()), (Page::Found, false));
 }
 
@@ -182,11 +183,47 @@ fn every_stop_has_its_page() {
 }
 
 #[test]
-fn a_new_code_comes_only_when_somebody_asks_for_it() {
+fn a_new_code_comes_as_soon_as_somebody_asks_for_it() {
+    let mut expired = at_the_code();
+    expired.failed(Stop::CodeExpired);
+    // Microsoft is still asked about this one, or a request hangs.
+    let waits = at_the_code();
+    for mut join in [waits, expired] {
+        let asked = join.question();
+        assert!(matches!(join.sign_in(), Some(Ask::Code { .. })));
+        assert_ne!(join.question(), asked, "the old code counts no more");
+        assert!(join.is_waiting() && join.trouble().is_none());
+        assert_eq!(join.page(), Page::Code);
+        assert!(!join.code().unwrap().is_there());
+        assert_eq!(join.sign_in(), None, "one is on its way");
+        let new = code();
+        join.code_came(new.clone());
+        assert_eq!(join.code(), Some(&new));
+        assert!(join.signed_in(account()).is_some());
+    }
+}
+
+/// Without a code there is nothing to type, and no button for another one.
+#[test]
+fn the_page_never_stays_without_a_code() {
     let mut join = at_the_code();
-    assert_eq!(join.sign_in(), None);
     join.failed(Stop::CodeExpired);
+    assert_eq!(join.page(), Page::Code, "the old one is still there");
+    join.sign_in().unwrap();
+    join.failed(Stop::CodeExpired);
+    assert_eq!(join.page(), Page::SignIn);
     assert!(join.sign_in().is_some());
+}
+
+#[test]
+fn a_lock_forgets_everything_but_the_count() {
+    let mut join = at_the_facts();
+    join.take().unwrap();
+    let asked = join.question();
+    join.forget();
+    assert_eq!((join.page(), join.typed()), (Page::Link, ""));
+    assert!(join.account().is_none() && !join.is_waiting());
+    assert!(join.question() > asked);
 }
 
 #[test]
@@ -235,6 +272,7 @@ enum Act {
     TryAgain,
     OtherLink,
     Back,
+    Lock,
     /// Microsoft answers what was asked last.
     Answer(u8),
     Fail(Stop),
@@ -264,6 +302,7 @@ fn act() -> impl Strategy<Value = Act> {
         2 => Just(Act::TryAgain),
         1 => Just(Act::OtherLink),
         2 => Just(Act::Back),
+        1 => Just(Act::Lock),
         9 => (0u8..3).prop_map(Act::Answer),
         2 => stop.prop_map(Act::Fail),
     ]
@@ -279,6 +318,7 @@ proptest! {
         let mut open: Option<(u64, Ask)> = None;
         for act in acts {
             let page = join.page();
+            let before = join.question();
             let asked = match act {
                 Act::Type(text) => { join.type_link(text); None }
                 Act::LinkDone => join.link_done(),
@@ -292,9 +332,10 @@ proptest! {
                 Act::TryAgain => join.try_again(),
                 Act::OtherLink => { join.other_link(); None }
                 Act::Back => { join.back(); None }
+                Act::Lock => { join.forget(); None }
                 Act::Answer(n) => match open.take() {
                     Some((question, ask)) if question == join.question() => match ask {
-                        Ask::Code { tenant } if join.code().is_none() => {
+                        Ask::Code { tenant } if !join.code().is_some_and(Code::is_there) => {
                             join.code_came(code());
                             open = Some((question, Ask::Code { tenant }));
                             None
@@ -308,7 +349,7 @@ proptest! {
                         Ask::Fetch(_) => {
                             match n {
                                 0 => join.failed(Stop::Offline),
-                                _ => join.fetched(),
+                                _ => join.fetch_is_over(),
                             }
                             None
                         }
@@ -322,6 +363,7 @@ proptest! {
                     None
                 }
             };
+            prop_assert!(join.question() >= before, "a number is there twice");
             if let Some(ask) = asked {
                 if matches!(ask, Ask::Fetch(_)) {
                     prop_assert!(matches!(page, Page::Found | Page::Which));
@@ -332,6 +374,9 @@ proptest! {
             let is_open = open.as_ref().is_some_and(|(question, _)| *question == join.question());
             prop_assert_eq!(join.is_waiting(), is_open, "on {:?}", join.page());
             prop_assert_eq!(join.code().is_some(), join.page() == Page::Code);
+            if join.code().is_some_and(|code| !code.is_there()) {
+                prop_assert!(join.is_waiting(), "nobody asks for the new code");
+            }
             prop_assert_eq!(join.file().is_some(), join.page() == Page::Found);
             if matches!(join.page(), Page::Found | Page::Which | Page::Nothing | Page::NoAccess) {
                 prop_assert!(join.account().is_some());

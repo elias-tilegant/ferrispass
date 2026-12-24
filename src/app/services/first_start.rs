@@ -25,7 +25,7 @@ use super::emergency_sheet;
 use super::join::{JoinService, Joined};
 use super::lock::{self, Locked};
 use crate::app::AppState;
-use crate::app::start::flow::{Contents, Create, FirstStart, Step, Vault};
+use crate::app::start::flow::{Contents, Create, FirstStart, Step, Vault, is_keepass};
 use crate::app::start::make::{Made, make};
 use crate::app::start::sheet::EmergencySheet;
 use crate::app::start::{Folders, Place};
@@ -73,6 +73,10 @@ pub struct FirstStartService {
     /// The vault behind the chosen file. For one in iCloud Drive this is the
     /// copy on this Mac.
     opened: Option<PathBuf>,
+    /// A file that was opened in the Finder while the new vault is made.
+    waiting: Option<PathBuf>,
+    /// The print dialog is open.
+    is_printing: bool,
     /// The pages of a shared vault, while they are needed.
     join: Option<(Entity<JoinService>, Subscription)>,
     _subscriptions: [Subscription; 3],
@@ -105,11 +109,16 @@ pub fn begin(
 }
 
 /// The window is closed, or the main window has taken over. The secrets are
-/// wiped. A vault that was made or opened stays.
+/// wiped. A vault that was made or opened stays. One that is still on its way
+/// here, or waits for its password, is not waited for any more.
 pub fn end(cx: &mut App) {
     if let Some(running) = running(cx) {
         running.update(cx, |service, cx| {
             service.leave_page(cx);
+            if service.flow.step() == Step::Unlock {
+                service.back(cx);
+            }
+            service.join = None;
             service.act(cx, FirstStart::lock);
         });
         cx.remove_global::<Running>();
@@ -136,6 +145,8 @@ impl FirstStartService {
             flow: FirstStart::new(folders, word_language(), name, person::names()),
             last_page,
             opened: None,
+            waiting: None,
+            is_printing: false,
             join: None,
             _subscriptions: [
                 cx.subscribe(&locks, |service, _, _: &Locked, cx| service.locked(cx)),
@@ -228,11 +239,13 @@ impl FirstStartService {
         cx.spawn(async move |service, cx| {
             let made = made.await;
             let answer = made.as_ref().map(|_| ()).map_err(|why| *why);
-            let stays_unlocked = service
+            let (stays_unlocked, waiting) = service
                 .update(cx, |service, cx| {
-                    service.act(cx, |flow| flow.made(&chosen, answer))
+                    let unlocked = service.act(cx, |flow| flow.made(&chosen, answer));
+                    (unlocked, service.waiting.take())
                 })
-                .unwrap_or(false);
+                .unwrap_or_default();
+            // The page says what went wrong. That comes first.
             let Ok(Made { file, vault }) = made else {
                 return;
             };
@@ -243,6 +256,9 @@ impl FirstStartService {
                     state.remember_new_vault(file, cx);
                 }
             });
+            if let Some(file) = waiting {
+                cx.update(|cx| super::incoming::open(file, cx));
+            }
         })
         .detach();
     }
@@ -256,17 +272,22 @@ impl FirstStartService {
             .map(|vault| emergency_sheet::for_vault(vault.file()))
     }
 
-    /// Opens the print dialog. The page stays, because now somebody has to
-    /// write.
+    /// Opens the print dialog, one at a time. The page stays, because now
+    /// somebody has to write.
     pub fn print_sheet(&mut self, cx: &mut Context<Self>) {
-        let Some(sheet) = self.sheet() else {
+        let Some(sheet) = self.sheet().filter(|_| !self.is_printing) else {
             return;
         };
+        self.is_printing = true;
         let printed = emergency_sheet::print(&sheet, cx);
         cx.spawn(async move |service, cx| {
-            if printed.await {
-                let _ = service.update(cx, |service, cx| service.act(cx, FirstStart::sheet_is_out));
-            }
+            let is_out = printed.await;
+            let _ = service.update(cx, |service, cx| {
+                service.is_printing = false;
+                if is_out {
+                    service.act(cx, FirstStart::sheet_is_out);
+                }
+            });
         })
         .detach();
     }
@@ -288,11 +309,20 @@ impl FirstStartService {
 
     // A file that is there already.
 
-    /// A file was chosen, dropped on the window or opened in the Finder.
-    /// False if this first start does not take it.
+    /// A file was chosen, dropped on the window or opened in the Finder. False
+    /// if it is for the main window, because there is a vault by now. Before
+    /// that every file is for this window, also one that it does not open: it
+    /// says so, or goes on with what somebody was doing.
     pub fn take_file(&mut self, file: PathBuf, cx: &mut Context<Self>) -> bool {
-        if !self.act(cx, |flow| flow.take_file(&file)) {
+        if !self.flow.is_before_the_vault() {
             return false;
+        }
+        if self.flow.is_making() {
+            self.waiting = Some(file).filter(|file| is_keepass(file));
+            return true;
+        }
+        if !self.act(cx, |flow| flow.take_file(&file)) {
+            return true;
         }
         let copies = self.flow.folders().on_this_mac();
         let opened = self
@@ -331,6 +361,8 @@ impl FirstStartService {
 
     fn state_changed(&mut self, state: Entity<AppState>, cx: &mut Context<Self>) {
         if self.flow.step() != Step::Unlock {
+            // A page says whether the vault is locked.
+            cx.notify();
             return;
         }
         let Some(file) = &self.opened else {
@@ -383,12 +415,36 @@ impl FirstStartService {
     /// To the vault, from either of the last two pages. The window closes
     /// after this, and [`end`] is the end.
     pub fn finish(&mut self, cx: &mut Context<Self>) {
-        let finished = self.act(cx, FirstStart::finish);
-        if let Some(on) = finished.and_then(|finished| finished.open_at_login)
+        let Some(finished) = self.act(cx, FirstStart::finish) else {
+            return;
+        };
+        if let Some(vault) = self.vault_here().map(Path::to_path_buf) {
+            // Nothing changes if it is on screen. After a lock this is its
+            // lock screen.
+            self.state
+                .update(cx, |state, cx| state.request_password(vault, cx));
+        }
+        if let Some(on) = finished.open_at_login
             && self.last_page.can_open_at_login()
         {
             self.last_page.open_at_login(on, cx);
         }
+    }
+
+    /// The file behind the vault at the end. For one in iCloud Drive that was
+    /// there before, this is the copy on this Mac.
+    fn vault_here(&self) -> Option<&Path> {
+        match self.flow.vault()? {
+            Vault::New { file } => Some(file),
+            Vault::Existing { file, .. } => Some(self.opened.as_deref().unwrap_or(file)),
+        }
+    }
+
+    /// Whether the vault at the end is locked. A lock can come at any time,
+    /// also while the vault is made.
+    pub fn is_locked(&self, cx: &App) -> bool {
+        let vault = self.vault_here();
+        vault.is_some_and(|vault| !self.state.read(cx).is_unlocked_path(vault))
     }
 
     /// Whether the vault at the end was made here.
