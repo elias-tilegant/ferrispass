@@ -408,6 +408,38 @@ fn a_change_of_the_open_vault_wipes_without_a_window(cx: &mut TestAppContext) {
     assert!(!launch.exists());
 }
 
+/// The last unlocked vault is taken off the list while another one waits behind
+/// the lock for its save. That is no lock, but nothing of the vault stays.
+#[gpui::test]
+fn removing_the_last_vault_wipes_too(cx: &mut TestAppContext) {
+    if !run_in_own_home(module_path!(), "removing_the_last_vault_wipes_too") {
+        return;
+    }
+    let app = bench(cx);
+    let folder = tempfile::tempdir().expect("a folder");
+    app.unlock("Held", cx);
+    // There is no such file, so the save waits.
+    app.state.update(cx, |state, cx| state.save_async(cx));
+    cx.run_until_parked();
+    app.state
+        .update(cx, |state, cx| assert!(!state.lock_vault(cx)));
+    cx.run_until_parked();
+    app.unlock("Work", cx);
+    let path = app.state.read_with(cx, |state, _| {
+        assert_eq!(state.unsaved_vaults().len(), 1);
+        state.vault_on_screen().0.expect("it is open")
+    });
+    copy(cx);
+    let launch = launch_in(folder.path(), cx);
+    let removed = app
+        .state
+        .update(cx, |state, cx| state.remove_vault(&path, cx));
+    assert_eq!(removed, Ok(()));
+    cx.run_until_parked();
+    assert_eq!(app.pasteboard.ledger().text, None);
+    assert!(!launch.exists());
+}
+
 /// The cleanup time is the user's own, also without a main window, and each
 /// file has its own.
 #[gpui::test]

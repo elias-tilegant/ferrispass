@@ -142,6 +142,7 @@ impl SaveError {
             | Self::StorageState
             | Self::StorageUnbound
             | Self::StalePayload
+            | Self::DoesNotOpen
             | Self::Encode(_) => SaveTrouble::Other,
         }
     }

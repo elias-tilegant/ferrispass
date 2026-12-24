@@ -62,8 +62,8 @@ fn connect_operation_gate_rejects_stale_publication() {
 #[test]
 fn connect_operation_gate_orders_cleanup_before_new_publication() {
     let gate = ConnectOperationGate::default();
-    gate.reserve_cleanup();
-    gate.reserve_cleanup();
+    let first = gate.reserve_cleanup();
+    let second = gate.reserve_cleanup();
     let current = gate.advance();
     let worker_gate = gate.clone();
     let events = Arc::new(Mutex::new(Vec::new()));
@@ -80,10 +80,10 @@ fn connect_operation_gate_orders_cleanup_before_new_publication() {
     });
 
     started_rx.recv().expect("worker started");
-    gate.run_reserved_cleanup(|| {
+    first.run(|| {
         events.lock().expect("events").push("cleanup-1");
     });
-    gate.run_reserved_cleanup(|| {
+    second.run(|| {
         events.lock().expect("events").push("cleanup-2");
     });
 
@@ -98,6 +98,25 @@ fn connect_operation_gate_orders_cleanup_before_new_publication() {
         *events.lock().expect("events"),
         ["cleanup-1", "cleanup-2", "publication"]
     );
+}
+
+/// A task can be dropped before it ran. What it had reserved would otherwise
+/// hold up every connection until the next launch.
+#[test]
+fn a_cleanup_that_never_runs_holds_up_no_publication() {
+    let gate = ConnectOperationGate::default();
+    let cleanup = gate.reserve_cleanup();
+    let current = gate.advance();
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    let publisher = gate.clone();
+    std::thread::spawn(move || {
+        let _ = done_tx.send(publisher.commit_if_current(current, || "published"));
+    });
+    let waits = done_rx.recv_timeout(std::time::Duration::from_millis(50));
+    assert!(waits.is_err(), "it waits for the cleanup");
+    drop(cleanup);
+    let published = done_rx.recv_timeout(std::time::Duration::from_secs(5));
+    assert_eq!(published.expect("it goes on"), Some("published"));
 }
 
 #[test]
@@ -214,6 +233,13 @@ fn has_any_unlocked_false_when_everything_locked() {
 use crate::sync::auth::AccessToken;
 use crate::sync::config::{SyncConfig, SyncProvider};
 use std::time::{Duration, SystemTime};
+
+fn published(bytes: Arc<Vec<u8>>) -> Option<PublishedBytes> {
+    Some(PublishedBytes {
+        bytes,
+        key: KeyNumber::default(),
+    })
+}
 
 fn fake_binding(email: &str) -> SyncBinding {
     SyncBinding {
@@ -468,7 +494,7 @@ fn queued_sync_replaces_all_old_state_for_a_reopened_session() {
     queued.queue(QueuedSyncRequest {
         session: sync_session_of(old_session),
         interactive: false,
-        bytes: Some(old_bytes.clone()),
+        bytes: published(old_bytes.clone()),
     });
     queued.queue(QueuedSyncRequest {
         session: sync_session_of(old_session),
@@ -482,7 +508,7 @@ fn queued_sync_replaces_all_old_state_for_a_reopened_session() {
     queued.queue(QueuedSyncRequest {
         session: sync_session_of(new_session),
         interactive: false,
-        bytes: Some(new_bytes.clone()),
+        bytes: published(new_bytes.clone()),
     });
     let reopened = queued.pending.as_ref().expect("replacement request");
     assert_eq!(queued.owner, sync_session_of(old_session));
@@ -492,7 +518,7 @@ fn queued_sync_replaces_all_old_state_for_a_reopened_session() {
         reopened
             .bytes
             .as_ref()
-            .is_some_and(|b| Arc::ptr_eq(b, &new_bytes))
+            .is_some_and(|published| Arc::ptr_eq(&published.bytes, &new_bytes))
     );
 }
 
@@ -567,15 +593,22 @@ fn a_binding_for_a_parked_vault_never_lands_on_the_active_one() {
         "item-b",
     ));
 
+    // Its screen is still open over the vault that came to the front.
+    state.connect_flow = Some(ConnectFlow::ICloudTransferring {
+        message: String::new(),
+    });
+    state.overlay = Overlay::Connect;
+
     // The production callback body, not the routing helper it calls: a
     // regression that writes `state.sync` directly has to fail here.
     state.apply_icloud_publish_result(
         &published,
         sync_session_of(publishing_session),
         generation,
-        Ok(Some(
+        Ok(Some((
             fake_binding_for("a@example.invalid", published.clone(), "item-a").config,
-        )),
+            KeyNumber::default(),
+        ))),
     );
 
     assert_eq!(
@@ -595,6 +628,8 @@ fn a_binding_for_a_parked_vault_never_lands_on_the_active_one() {
         Some("item-b"),
         "the vault on screen keeps its own remote file"
     );
+    assert!(state.connect_flow.is_none(), "it is over");
+    assert!(matches!(state.overlay, Overlay::None));
 }
 
 /// Publishing writes the file but runs no revision check, so the vault is
@@ -708,6 +743,7 @@ fn a_fast_forward_records_the_merged_file_as_the_new_baseline() {
             sync_session_of(session_id),
             "etag-after".into(),
             merged_bytes,
+            KeyNumber::default(),
         )
         .expect("the vault is still open, so there is a binding to update");
 
@@ -770,43 +806,41 @@ fn heavy_cost() -> KdfCost {
     }
 }
 
-/// A new attempt refetches the remote, so neither the cost notice nor a
+/// A new attempt refetches the remote, so neither the cost question nor a
 /// merge still decrypting from the last one may stay live: both belong
 /// to a remote revision that is being replaced.
 #[test]
-fn a_new_sync_attempt_withdraws_the_remote_cost_notice() {
+fn a_new_sync_attempt_withdraws_the_remote_cost_question() {
     let dir = tempfile::tempdir().expect("tempdir");
     let vault = dir.path().join("heavy.kdbx");
     let mut state = AppState::default();
     fresh_open(&mut state, vault.clone(), "pw");
-
-    state
-        .remote_kdf_confirmations
-        .insert(vault.clone(), heavy_cost());
-    state.remote_merges_in_flight.insert(vault.clone(), 7);
-    state.route_sync_status(&vault, SyncStatus::Syncing);
-    assert!(state.remote_kdf_confirmation_for_active().is_none());
-    assert!(
-        state.remote_merges_in_flight.is_empty(),
-        "an older merge must not land in the middle of a new attempt"
-    );
-
-    state
-        .remote_kdf_confirmations
-        .insert(vault.clone(), heavy_cost());
-    state.remote_merges_in_flight.insert(vault.clone(), 8);
-    state.route_sync_status(
-        &vault,
-        SyncStatus::Synced {
-            at: chrono::Local::now(),
-            auto_merged: 0,
+    let question = || SyncStatus::Question {
+        about: SyncQuestion::Cost {
+            here: None,
+            there: heavy_cost(),
+            put_off: false,
         },
-    );
-    assert!(state.remote_kdf_confirmations.is_empty());
-    assert!(
-        state.remote_merges_in_flight.is_empty(),
-        "an older merge must not land on top of a healthy sync"
-    );
+        revision: "etag".into(),
+    };
+    let healthy = SyncStatus::Synced {
+        at: chrono::Local::now(),
+        auto_merged: 0,
+    };
+
+    for next in [SyncStatus::Syncing, healthy] {
+        state.route_sync_status(&vault, question());
+        assert!(state.remote_kdf_confirmation_for_active().is_some());
+        state.remote_merges_in_flight.insert(vault.clone(), 7);
+        state.route_sync_status(&vault, next);
+        assert!(state.sync_question(&vault).is_none());
+        assert!(state.remote_kdf_confirmation_for_active().is_none());
+        assert!(
+            state.remote_merges_in_flight.is_empty(),
+            "an older merge must not land in the middle of a new attempt \
+             or on top of a healthy sync"
+        );
+    }
 }
 
 /// A failed open for vault A that comes back after the user moved on to
@@ -932,7 +966,13 @@ fn an_answer_from_the_provider_the_user_left_is_refused() {
     );
     assert!(
         state
-            .record_upload_baseline(&vault, in_flight, "etag-a".into(), "rev-a".into())
+            .record_upload_baseline(
+                &vault,
+                in_flight,
+                "etag-a".into(),
+                "rev-a".into(),
+                KeyNumber::default()
+            )
             .is_none(),
         "nor report its upload as this one's"
     );
@@ -992,6 +1032,7 @@ fn a_successful_upload_records_what_it_sent() {
             sync_session_of(session_id),
             "etag-from-server".into(),
             crate::sync::config::local_revision(sent),
+            KeyNumber::default(),
         )
         .expect("the vault is open, so there is a binding to update");
 
@@ -1014,6 +1055,7 @@ fn a_successful_upload_records_what_it_sent() {
             sync_session_of(session_id),
             "etag-late".into(),
             crate::sync::config::local_revision(sent),
+            KeyNumber::default(),
         )
         .expect("the parked vault still has its binding");
     assert_eq!(parked.last_etag, "etag-late");
@@ -1120,7 +1162,7 @@ fn a_queued_push_survives_another_vault_queueing_and_restoring() {
         QueuedSyncRequest {
             session: sync_session_of(session_a),
             interactive: false,
-            bytes: Some(Arc::new(b"vault-a-bytes".to_vec())),
+            bytes: published(Arc::new(b"vault-a-bytes".to_vec())),
         },
     );
     state.park_active();
@@ -1132,7 +1174,7 @@ fn a_queued_push_survives_another_vault_queueing_and_restoring() {
         QueuedSyncRequest {
             session: sync_session_of(session_b),
             interactive: false,
-            bytes: Some(Arc::new(b"vault-b-bytes".to_vec())),
+            bytes: published(Arc::new(b"vault-b-bytes".to_vec())),
         },
     );
 
@@ -1141,7 +1183,7 @@ fn a_queued_push_survives_another_vault_queueing_and_restoring() {
         .expect("vault A's push is still queued");
     assert_eq!(replayed_a.session, sync_session_of(session_a));
     assert_eq!(
-        replayed_a.bytes.as_deref().map(Vec::as_slice),
+        replayed_a.bytes.as_ref().map(|sent| sent.bytes.as_slice()),
         Some(b"vault-a-bytes".as_slice()),
         "vault A replays its own bytes"
     );
@@ -1163,7 +1205,7 @@ fn a_queued_push_debug_omits_the_vault_bytes() {
     let request = QueuedSyncRequest {
         session: sync_session_of(VaultSessionId::next()),
         interactive: true,
-        bytes: Some(Arc::new(b"KDBX-ciphertext-marker".to_vec())),
+        bytes: published(Arc::new(b"KDBX-ciphertext-marker".to_vec())),
     };
 
     let rendered = format!("{request:?}");
@@ -1191,7 +1233,7 @@ fn a_queued_push_from_a_dead_session_is_dropped() {
         QueuedSyncRequest {
             session: sync_session_of(first_session),
             interactive: false,
-            bytes: Some(Arc::new(b"stale".to_vec())),
+            bytes: published(Arc::new(b"stale".to_vec())),
         },
     );
 

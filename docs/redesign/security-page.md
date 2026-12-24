@@ -82,8 +82,8 @@ The password of the vault gets a check mark when `MasterKeyChanged` is after tha
 
 ## Limits
 
-- The app cannot change the password of a vault yet, so that step has no button and is only seen as done when another program did it.
-- The notes on this Mac go by the path of the vault. A vault that is moved starts without them.
+- The step about the password of the vault has no button yet. It is seen as done once the file says that its password is new, no matter which program changed it. The change itself is in the settings of the vault ([vault-settings.md](vault-settings.md)).
+- The notes on this Mac go by the path of the vault. A vault that is moved starts without them. Whoever takes a vault off the list deletes them.
 - A vault that kept no earlier versions for a while and keeps them now does not show the gap. A password that was replaced in that time is not among the known ones, so an entry that has it again counts as new.
 - KeePassXC used to mark entries in a custom field, `KnownBad`. FerrisPass does not read that.
 - `zxcvbn` frees copies of parts of a password without overwriting them.

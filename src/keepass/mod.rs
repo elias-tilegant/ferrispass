@@ -6,12 +6,15 @@ pub mod password_gen;
 pub(crate) mod repository;
 mod save_trouble;
 
-pub(crate) use document::{ChangedFile, DecodedDatabase, Unmergeable, key_from_sources};
+pub(crate) use document::{
+    ChangedFile, DecodedDatabase, KeyNumber, NewKey, Unmergeable, is_wrong_key, key_from_sources,
+    open_with_one_of,
+};
 pub use document::{
     Deleted, EditDone, EditMerge, EditOutcome, EntryDraft, EntryField, EntryPast, FAVORITE_TAG,
     FieldQuestion, FieldValue, FieldWrite, HeldEntry, KnownStrength, MutationError, OpenedEntry,
-    OtpDisplay, PasswordStamp, PasswordState, PasswordToEstimate, SaveAbortHandle, SaveError,
-    SavePayload, SaveReceipt, StrengthReport, VaultDocument, is_reference, merge_edit,
+    OtpDisplay, PasswordStamp, PasswordState, PasswordToEstimate, PublishedBytes, SaveAbortHandle,
+    SaveError, SavePayload, SaveReceipt, StrengthReport, VaultDocument, is_reference, merge_edit,
 };
 #[cfg(test)]
 pub(crate) use history::archive;

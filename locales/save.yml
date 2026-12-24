@@ -466,8 +466,8 @@ save:
   # Why a sync stopped that found something new in the cloud while the
   # question about two versions was on the screen.
   sync_waits:
-    en: The sync goes on once the vault is saved.
-    de: Die Synchronisierung geht weiter, sobald der Tresor gesichert ist.
+    en: The sync goes on with the next save.
+    de: Die Synchronisierung geht weiter, wenn der Tresor das nächste Mal gesichert wird.
   # The first attempt to quit while changes are not saved. The second one goes
   # through.
   quit_loses:

@@ -183,7 +183,7 @@ impl AppState {
         // from.
         let leaving_connect = matches!(self.overlay, Overlay::Connect);
         self.overlay = overlay;
-        self.file_conflict = None;
+        self.drop_file_conflict();
         if leaving_connect {
             self.unwind_connect_flow();
         }
@@ -197,7 +197,7 @@ impl AppState {
         let leaving_connect = matches!(self.overlay, Overlay::Connect);
         let leaving_whats_new = matches!(self.overlay, Overlay::WhatsNew { .. });
         self.overlay = Overlay::None;
-        self.file_conflict = None;
+        self.drop_file_conflict();
         if leaving_connect {
             self.unwind_connect_flow();
         }
@@ -216,7 +216,7 @@ impl AppState {
     /// flow had pushed. Without this the next "Connect SharePoint" click
     /// would also re-open into whichever sub-step the user left it on
     /// (e.g. a stale "Failed" message).
-    fn unwind_connect_flow(&mut self) {
+    pub(super) fn unwind_connect_flow(&mut self) {
         self.connect_operations.advance();
         self.connect_flow = None;
         // A reconnect that's abandoned (Cancel / Esc / overlay switch) must

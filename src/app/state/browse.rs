@@ -158,6 +158,20 @@ impl AppState {
         }
     }
 
+    /// The entries a download of icons is for. Those with a custom icon are
+    /// none: re-running shouldn't blow away user-curated icons, and one
+    /// FerrisPass does not draw (a JPEG, say) is still the user's. Deleted
+    /// entries are none either; fetching an icon for something in the Trash
+    /// would dirty the vault for nothing.
+    pub(super) fn entries_without_icon(
+        document: &VaultDocument,
+    ) -> impl Iterator<Item = &crate::domain::VaultEntry> {
+        let entries = document.snapshot().live_entries().into_iter();
+        entries
+            .filter(|entry| !entry.url.trim().is_empty())
+            .filter(|entry| !entry.favicon.has_custom_icon)
+    }
+
     /// Walk the open vault, find every entry with a non-empty URL and no
     /// existing custom icon, and pull a favicon for each from DuckDuckGo.
     /// Successful fetches are written into the database as Custom Icons;
@@ -189,26 +203,18 @@ impl AppState {
         };
 
         // Snapshot the (id, url) pairs up front so the spawned task
-        // doesn't have to re-borrow the snapshot every iteration. We
-        // skip entries that already have a custom icon - re-running
-        // shouldn't blow away user-curated icons, and one FerrisPass does
-        // not draw (a JPEG, say) is still the user's. Deleted entries are
-        // skipped too; fetching an icon for something in the Trash would
-        // dirty the vault for nothing.
-        let targets: Vec<(String, String)> = document
-            .snapshot()
-            .live_entries()
-            .into_iter()
-            .filter(|entry| !entry.url.trim().is_empty())
-            .filter(|entry| !entry.favicon.has_custom_icon)
+        // doesn't have to re-borrow the snapshot every iteration.
+        let targets: Vec<(String, String)> = Self::entries_without_icon(document)
             .map(|entry| (entry.id.clone(), entry.url.clone()))
             .collect();
 
+        self.favicon_session = Some(session_id);
         let total = targets.len();
         if total == 0 {
             self.favicon_status = FaviconDownloadStatus::Finished {
                 succeeded: 0,
                 total: 0,
+                unanswered: 0,
             };
             cx.notify();
             return;
@@ -223,6 +229,7 @@ impl AppState {
 
         cx.spawn(async move |this, cx| {
             let mut succeeded = 0usize;
+            let mut unanswered = 0usize;
             for (idx, (entry_id, url)) in targets.into_iter().enumerate() {
                 // Each fetch off the UI thread. The favicon path is a
                 // synchronous wrapper around the shared client, so calling it
@@ -231,6 +238,9 @@ impl AppState {
                 let bytes_result = cx
                     .background_spawn(async move { crate::favicon::fetch_favicon(&url_for_task) })
                     .await;
+                if matches!(&bytes_result, Err(error) if !error.is_an_answer()) {
+                    unanswered += 1;
+                }
 
                 let still_ours = this
                     .update(cx, |state, cx| {
@@ -269,7 +279,11 @@ impl AppState {
             }
 
             let _ = this.update(cx, |state, cx| {
-                state.favicon_status = FaviconDownloadStatus::Finished { succeeded, total };
+                state.favicon_status = FaviconDownloadStatus::Finished {
+                    succeeded,
+                    total,
+                    unanswered,
+                };
                 cx.notify();
                 // Persist whichever icons we managed to land, against the
                 // session that fetched them.

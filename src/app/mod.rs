@@ -18,11 +18,13 @@ pub use recents::{RecentEntry, RecentsError};
 pub(crate) use search::match_groups;
 pub use settings::AppSettings;
 pub use state::{
-    AppState, BiometricAttempt, BiometricLaunch, ConflictState, ConnectFlow, CopyValueKind,
-    EntryInVault, FaviconDownloadStatus, FileState, HealthStamp, HideError, LibrarySelection,
-    OpenVaultId, Overlay, SaveStatus, SyncActivity, SyncBinding, SyncNeeds, SyncOverview,
-    SyncStatus, SyncTone, SyncTrouble, UnlockPrompt, VaultBrowserModel, VaultHealth,
-    VaultPasswords, VaultStatus, VaultSummary, VaultToCheck,
+    AnotherConnects, AppState, BiometricAttempt, BiometricLaunch, ConflictState, ConnectFlow,
+    CopyValueKind, EntryInVault, FaviconDownloadStatus, FileState, HealthStamp, HideError,
+    LibrarySelection, OpenVaultId, Overlay, PasswordChange, PasswordRefused, RemovalRefused,
+    SaveStatus, SignInAfterwards, StoredForVault, SyncActivity, SyncBinding, SyncFailure,
+    SyncNeeds, SyncOverview, SyncQuestion, SyncStage, SyncStatus, SyncTone, SyncTrouble,
+    TouchIdAfterwards, TouchIdRefused, UnlockPrompt, UnlockedVault, VaultBrowserModel, VaultHealth,
+    VaultIcons, VaultPasswords, VaultStatus, VaultSummary, VaultSync, VaultToCheck,
 };
 pub use sync_history::{SyncChangeKind, SyncHistoryEntry};
 

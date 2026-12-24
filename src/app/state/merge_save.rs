@@ -112,6 +112,7 @@ impl AppState {
             return MergeSaved::Unconfirmed { message, installed };
         }
         if installed {
+            self.note_saved_state(vault, self.document_generation_for_session(&target, vault));
             if self.save_worked(vault) {
                 cx.notify();
             }

@@ -66,7 +66,11 @@ impl AppState {
             return;
         }
 
+        // While its vault is still where it was: it may have nothing left to
+        // save then, and doesn't wait behind the lock.
+        self.drop_file_conflict();
         self.rotate_auto_type_context();
+        self.forget_new_passwords();
         self.discard_deferred_armed = false;
         self.health = health::Health::default();
         self.deferred_lock_since = Some(std::time::Instant::now());
@@ -113,7 +117,6 @@ impl AppState {
         self.parked_order.clear();
         self.active_vault_session_id = None;
         self.overlay = Overlay::None;
-        self.file_conflict = None;
         self.merged_files.clear();
         self.sync = None;
         self.sync_status = SyncStatus::Disconnected;
@@ -153,7 +156,7 @@ impl AppState {
         self.vault = VaultStatus::Empty;
         self.active_vault_session_id = None;
         self.overlay = Overlay::None;
-        self.file_conflict = None;
+        self.drop_file_conflict();
         self.merged_files.clear();
         self.save_status = SaveStatus::Idle;
         self.sync = None;
@@ -182,6 +185,7 @@ impl AppState {
         self.deferred_lock_sessions.clear();
         self.failed_saves.clear();
         self.owed_pushes.clear();
+        self.give_up_key_changes();
         self.lock_requested_after_save = false;
         // Touch ID UI bits are session-scoped; drop them so the next
         // unlock screen starts clean rather than re-showing a stale
@@ -334,6 +338,9 @@ impl AppState {
     /// Returns `true` only when the lock completed synchronously.
     #[must_use]
     pub fn lock_vault(&mut self, cx: &mut Context<Self>) -> bool {
+        // First of all: without its question a vault may have nothing left to
+        // save.
+        self.drop_file_conflict();
         if self.has_unpersisted_save_work() {
             self.lock_requested_after_save = true;
             self.quarantine_sessions_for_deferred_lock();

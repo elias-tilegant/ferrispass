@@ -3,7 +3,7 @@
 //!
 //! The lock keeps such a vault in memory until it is saved or given up, and
 //! nobody can see it. "Unlock..." leads from there to the ordinary lock
-//! screen. The key the vault was opened with opens it again, with its changes
+//! screen. The key the vault had at the lock opens it again, with its changes
 //! and as the same session: a second copy, read from the file, would have to
 //! overwrite the one or the other. Locking again leads back here.
 
@@ -84,7 +84,9 @@ impl AppState {
         !self.deferred_lock_sessions.is_empty()
     }
 
-    pub(super) fn holds_unsaved_changes_of(&self, path: &Path) -> bool {
+    /// Whether the vault at `path` is one of them. It opens with the key it
+    /// had at the lock, whatever its file has by now.
+    pub(crate) fn holds_unsaved_changes_of(&self, path: &Path) -> bool {
         self.held_session(path).is_some()
     }
 
