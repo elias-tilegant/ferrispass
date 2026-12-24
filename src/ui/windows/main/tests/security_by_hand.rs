@@ -6,6 +6,7 @@ use gpui::{KeyboardClickEvent, size};
 
 use super::menu::MenuKind;
 use super::security::{click, two_weak_ones};
+use super::unseen::Dice;
 use super::*;
 use crate::ui::ds::components::main_window::heard;
 use crate::ui::ds::components::security::DayPicked;
@@ -264,6 +265,112 @@ fn a_key_on_the_large_button_goes_on_at_once(cx: &mut TestAppContext) {
     assert!(press(cx, &by_key));
 }
 
+/// The list goes through two vaults, one entry of each after the other, and
+/// the keys come faster than anything is drawn. Wherever they stop, the entry
+/// of that row is on the page and its vault is the one that shows.
+#[gpui::test]
+fn quick_keys_end_on_the_entry_and_in_its_vault(cx: &mut TestAppContext) {
+    let every_other = |first: usize| {
+        vault(|root| {
+            for at in (first..12).step_by(2) {
+                new(&format!("Entry {at:02}"))
+                    .login("nora", &format!("monkey{at}"))
+                    .add(root);
+            }
+        })
+    };
+    let app = open(cx, every_other(0));
+    app.unlock_as_well(cx, "Second", every_other(1));
+    app.go_to_security(cx);
+    let rows: Vec<String> = app.lines(cx).into_iter().skip(1).collect();
+    assert_eq!(rows.len(), 12);
+    let mut dice = Dice(12);
+    let mut at = 0usize;
+    app.keys(cx, "down");
+    for _ in 0..60 {
+        let keys: Vec<&str> = (0..=dice.below(6))
+            .map(|_| dice.one_of(&["down", "down", "down", "up", "up", "home", "end"]))
+            .collect();
+        for key in &keys {
+            at = match *key {
+                "down" => (at + 1).min(11),
+                "up" => at.saturating_sub(1),
+                "home" => 0,
+                _ => 11,
+            };
+        }
+        let keys = keys.join(" ");
+        app.keys(cx, &keys);
+        assert_eq!(app.title(cx).as_ref(), Some(&rows[at]), "{keys}");
+        let vault = ["Work", "Second"][at % 2];
+        assert_eq!(app.vault_name(cx), vault, "{keys}");
+        assert_eq!(app.apart(cx), Some(Apart::Security), "{keys}");
+        assert_eq!(app.lines(cx)[1..], rows);
+    }
+    app.keys(cx, "home down enter");
+    let id = app.shown(cx).expect("an entry").as_str().to_string();
+    assert_eq!(app.title(cx).as_ref(), Some(&rows[1]));
+    assert_eq!(app.overlay(cx), Overlay::EditEntry { entry_id: id });
+}
+
+/// A copy of a vault has the same ids, and only the folders of the vault that
+/// shows are in the sidebar. A row of the other one is not carried there, and
+/// its twin stays where it is.
+#[gpui::test]
+fn a_row_of_another_vault_moves_no_twin(cx: &mut TestAppContext) {
+    let document = vault(|root| {
+        new("Garden").login("nora", "monkey12").add(root);
+        folder(root, "Work", |_| {});
+    });
+    let copy = {
+        let database = document.database().clone();
+        let snapshot = snapshot_from_database(&database);
+        VaultDocument::new(database, snapshot, "pw".to_string(), None)
+    };
+    let app = open(cx, document);
+    let one = app.id(cx, "Garden");
+    app.unlock_as_well(cx, "Copy", copy);
+    let other = app.id(cx, "Garden");
+    assert_eq!(one.as_str(), other.as_str());
+    let work = app.place_of(cx, "Work");
+    app.go_to_security(cx);
+    app.with(cx, |view, window, cx| view.pick(&other, window, cx));
+    let folders = |cx: &mut TestAppContext| {
+        app.state.read_with(cx, |state, _| {
+            [&one, &other].map(|key| {
+                let key = key.in_vault().expect("a vault");
+                state.entry_in(&key).expect("the entry").group_path.clone()
+            })
+        })
+    };
+    let before = folders(cx);
+    app.drag(cx, &one, work);
+    assert_eq!(folders(cx), before, "neither of the two");
+    assert_eq!(app.vault_name(cx), "Copy");
+    app.drag(cx, &other, work);
+    let after = folders(cx);
+    assert_eq!(after[0], before[0]);
+    assert_ne!(after[1], before[1], "the one that shows can be moved");
+}
+
+/// VoiceOver says of each row which vault it is in, whichever shows.
+#[gpui::test]
+fn a_row_says_its_own_vault(cx: &mut TestAppContext) {
+    let app = open(cx, two_weak_ones());
+    let garden = app.id(cx, "Garden");
+    app.unlock_as_well(cx, "Second", one_more("Garden"));
+    app.go_to_security(cx);
+    app.with(cx, |view, window, cx| view.pick(&garden, window, cx));
+    assert_eq!(app.vault_name(cx), "Work");
+    let heard = heard::again(&mut app.see(cx));
+    for vault in ["Work", "Second"] {
+        let rows = heard.iter().filter(|node| {
+            node.place.is_some() && node.name.contains("Garden") && node.name.contains(vault)
+        });
+        assert_eq!(rows.count(), 1, "{vault}");
+    }
+}
+
 /// A vault goes while its rows are in view, and another one comes to the
 /// front. Its list begins at the top, and holds nothing of the one before.
 #[gpui::test]
@@ -314,6 +421,54 @@ fn nothing_is_kept_of_a_locked_vault(cx: &mut TestAppContext) {
         assert!(view.security.ends.is_none());
         assert!(!view.rows_pane.read(cx).holds_rows());
     });
+}
+
+// ------------------------------------------------------ the large button --
+
+/// The large button is about the entry on the page, wherever the keyboard is:
+/// on a folder in the sidebar, or in the name of one.
+#[gpui::test]
+fn the_large_button_means_the_entry(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    app.go_to_security(cx);
+    let system = app.pick(cx, "NHQ 100");
+    let edits = Overlay::EditEntry {
+        entry_id: system.as_str().to_string(),
+    };
+    let folder = app.folder_id(cx, "Nordhafen AG");
+    for naming in [false, true] {
+        app.keys_to_folder(cx, "Nordhafen AG");
+        if naming {
+            app.with(cx, |view, window, cx| {
+                view.begin_rename(&folder, window, cx);
+            });
+            app.keys(cx, "x");
+            assert!(app.naming(cx).is_some());
+        }
+        app.wait(cx, Duration::from_secs(2));
+        assert_eq!(app.shown(cx).as_ref(), Some(&system));
+        app.click_on(cx, "fp-main-action");
+        assert_eq!(app.naming(cx), None, "{naming}");
+        assert_eq!(app.overlay(cx), edits, "{naming}");
+        app.close_dialog(cx);
+    }
+}
+
+/// A search that finds nothing has a page without that button, and Return
+/// does not press it.
+#[gpui::test]
+fn return_presses_no_button_of_a_page_that_is_not_there(cx: &mut TestAppContext) {
+    let app = open(cx, two_weak_ones());
+    app.go_to_security(cx);
+    app.wait(cx, Duration::from_secs(2));
+    app.keys(cx, "cmd-f q q q");
+    assert!(app.view.read_with(cx, |view, _| {
+        matches!(view.vm.page(), Some(Page::NoMatch(_))) && view.advised().is_none()
+    }));
+    app.wait(cx, Duration::from_secs(2));
+    app.keys(cx, "enter");
+    assert_eq!(app.shown(cx), None);
+    assert_eq!(app.overlay(cx), Overlay::None);
 }
 
 // ------------------------------------------------- the end of the list --

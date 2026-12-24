@@ -16,10 +16,10 @@ use crate::ui::vm::main::{Goal, PressedBy, Zone};
 const ROUNDS: usize = 200;
 
 /// Numbers that look random and are the same in every run.
-struct Dice(u64);
+pub(super) struct Dice(pub u64);
 
 impl Dice {
-    fn below(&mut self, end: usize) -> usize {
+    pub fn below(&mut self, end: usize) -> usize {
         // SplitMix64.
         self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut next = self.0;
@@ -28,7 +28,7 @@ impl Dice {
         ((next ^ (next >> 31)) % end as u64) as usize
     }
 
-    fn one_of<T: Copy>(&mut self, of: &[T]) -> T {
+    pub fn one_of<T: Copy>(&mut self, of: &[T]) -> T {
         of[self.below(of.len())]
     }
 }
