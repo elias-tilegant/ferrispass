@@ -1728,6 +1728,16 @@ const MEANT_ALIKE: [&[&str]; 13] = [
     // A shared vault is joined under one name everywhere, and in a menu an
     // ellipsis follows it.
     &["action.add_sharepoint.label", "join.link.title"],
+    // First what is still so, then why.
+    &[
+        "vault_settings.remove.sign_in_stays",
+        "vault_settings.remove.sync_stays",
+        "vault_settings.remove.unreadable",
+    ],
+    &[
+        "vault_settings.disconnect.sign_in_stays",
+        "vault_settings.disconnect.unreadable",
+    ],
 ];
 
 /// How many words two texts may share at their start before they count as

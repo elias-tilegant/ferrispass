@@ -17,6 +17,7 @@ use std::time::Duration;
 use thiserror::Error;
 
 use crate::sync::auth::AccessToken;
+use crate::sync::config::AccountId;
 use crate::sync::http;
 use crate::sync::link::FileLink;
 
@@ -130,6 +131,9 @@ pub enum UploadOutcome {
 
 #[derive(Debug, Clone)]
 pub struct User {
+    /// Somebody who was invited to an organization has another one there than
+    /// at home. `None` if it cannot be the name of an entry in the keychain.
+    pub id: Option<AccountId>,
     pub email: String,
     /// Invited from outside to the organization the token is for.
     pub is_guest: bool,
@@ -170,10 +174,9 @@ pub fn search_kdbx_files(token: &AccessToken) -> Result<Vec<DriveItemHit>, Graph
     Ok(parsed.flatten_hits())
 }
 
-/// `GET /me` - used after sign-in to learn the user's email for the
-/// keychain key + sync-config display.
+/// `GET /me` - whose sign-in this is.
 pub fn me(token: &AccessToken) -> Result<User, GraphError> {
-    let url = format!("{GRAPH_BASE}/me?$select=mail,userPrincipalName");
+    let url = format!("{GRAPH_BASE}/me?$select=id,mail,userPrincipalName");
     let body = http_get(&url, token)?;
     let resp: MeResponse = parse_json(&body)?;
     // The name of a guest is made from the address at home:
@@ -181,11 +184,17 @@ pub fn me(token: &AccessToken) -> Result<User, GraphError> {
     let is_guest = (resp.user_principal_name.as_deref()).is_some_and(|name| name.contains("#EXT#"));
     // `mail` can be null for some accounts (especially personal MS accounts);
     // userPrincipalName is the always-present fallback.
-    let email = resp
-        .mail
-        .or(resp.user_principal_name)
+    let email = [resp.mail, resp.user_principal_name]
+        .into_iter()
+        .flatten()
+        .find(|address| !address.is_empty())
         .ok_or(GraphError::MissingField("mail or userPrincipalName"))?;
-    Ok(User { email, is_guest })
+    let id = resp.id.as_deref().and_then(AccountId::new);
+    Ok(User {
+        id,
+        email,
+        is_guest,
+    })
 }
 
 /// The address of the OneDrive of the account, which names its organization:
@@ -751,6 +760,7 @@ fn percent_encode_segment(seg: &str) -> String {
 
 #[derive(Deserialize)]
 struct MeResponse {
+    id: Option<String>,
     mail: Option<String>,
     #[serde(rename = "userPrincipalName")]
     user_principal_name: Option<String>,

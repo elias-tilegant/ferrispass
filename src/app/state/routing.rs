@@ -15,23 +15,13 @@ impl AppState {
         self.parked.get(target).map(|session| session.session_id)
     }
 
-    /// Forget the relationship this vault had, in memory.
+    /// Forgets the relationship this vault had, as far as it is kept by path.
+    /// [`Self::unbind`] does the rest.
     ///
     /// The disk side of a disconnect runs on a background task; this is the
-    /// part that matters for anything still in flight, and the part a test
-    /// can drive. What is in flight belongs to the relationship that just
-    /// ended, whatever the user binds this vault to next.
-    pub(super) fn end_sync_relationship(&mut self, target: Option<&Path>) {
-        self.connect_flow = None;
-        self.reconnect_target = None;
-        self.sync = None;
-        if let Some(target) = target {
-            self.forget_sync_relationship(target);
-        }
-        self.sync_status = SyncStatus::Disconnected;
-    }
-
-    /// The part of it that is kept by path, for a vault that is not in front.
+    /// part that matters for anything still in flight. What is in flight
+    /// belongs to the relationship that just ended, whatever the user binds
+    /// this vault to next.
     pub(super) fn forget_sync_relationship(&mut self, target: &Path) {
         self.deferred_conflicts.remove(target);
         self.remote_merges_in_flight.remove(target);
