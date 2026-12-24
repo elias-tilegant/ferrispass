@@ -6,8 +6,9 @@
 //! `sync::http`, metadata and vault transfers alike, on separate timeout
 //! budgets. Throttling is handled here: a 429 or a 503 with `Retry-After`
 //! becomes `GraphError::Throttled`, and the caller backs off rather than
-//! retrying. Resumable uploads are out of scope; the simple content endpoint
-//! supports vaults up to 250 MB.
+//! retrying. A file that is there is replaced through the simple content
+//! endpoint, which supports vaults up to 250 MB. A new one goes through an
+//! upload session, see [`new_file`].
 
 use serde::Deserialize;
 #[cfg(test)]
@@ -20,6 +21,8 @@ use crate::sync::auth::AccessToken;
 use crate::sync::config::AccountId;
 use crate::sync::http;
 use crate::sync::link::FileLink;
+
+pub mod new_file;
 
 const GRAPH_BASE: &str = "https://graph.microsoft.com/v1.0";
 
