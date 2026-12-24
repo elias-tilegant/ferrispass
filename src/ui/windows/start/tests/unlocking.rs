@@ -205,8 +205,7 @@ fn the_caret_waits_for_the_file(cx: &mut TestAppContext) {
     let app = start(cx);
     let file = no_vault("Unterwegs");
     app.opens(cx, &file);
-    let on_its_way = |state: &mut AppState, cx: &mut Context<AppState>| state.leave_lock_screen(cx);
-    app.state.update(cx, on_its_way);
+    app.state.update(cx, |state, cx| state.fetch_for_test(cx));
     cx.run_until_parked();
     app.on(cx, Step::Unlock);
     assert!(!app.password_has_the_caret(cx));
@@ -218,6 +217,13 @@ fn the_caret_waits_for_the_file(cx: &mut TestAppContext) {
         .update(cx, |state, cx| state.request_password(file.clone(), cx));
     cx.run_until_parked();
     app.begins_anew(cx, &file);
+
+    // Nobody waits for it any more in the main window, and so nobody does here.
+    app.state.update(cx, |state, cx| state.fetch_for_test(cx));
+    cx.run_until_parked();
+    app.state.update(cx, |state, cx| state.stop_fetching(cx));
+    cx.run_until_parked();
+    app.on(cx, Step::Open);
 }
 
 /// Another app in front may have a password field of its own.

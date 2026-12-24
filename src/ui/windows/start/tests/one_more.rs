@@ -369,7 +369,38 @@ fn a_removed_vault_is_not_asked_for(cx: &mut TestAppContext) {
         app.state.read_with(cx, |state, _| {
             assert_eq!(state.pending_unlock_path(), None, "{before:?}");
         });
+
+        // Somebody takes it once more, and means it.
+        let again = |cx: &mut TestAppContext| match is_shared {
+            true => app.keys(cx, "enter"),
+            false => app.with(cx, |view, _, cx| view.take_file(vault.clone(), cx)),
+        };
+        again(cx);
+        app.type_text(cx, TYPED);
+        app.state.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        app.on(cx, Step::Unlock);
+        assert_eq!(app.secrets(cx)[2], TYPED, "{before:?}");
     }
+}
+
+/// The same for one that goes from the list before the page has heard anything
+/// of it.
+#[gpui::test]
+fn a_vault_that_goes_at_once_is_not_asked_for(cx: &mut TestAppContext) {
+    let state = with_all_windows(cx);
+    let app = first_start(cx, state);
+    let vault = home().join("Gleich wieder weg.kdbx");
+    fs::write(&vault, b"some vault").unwrap();
+    (app.state).update(cx, |state, _| state.remember_for_test(&vault));
+    app.with(cx, |view, _, cx| view.act(cx, FirstStart::existing_file));
+    app.at_once(cx, |view, _, cx| {
+        view.take_file(vault.clone(), cx);
+        view.state
+            .update(cx, |state, cx| state.remove_recent(&vault, cx));
+    });
+    cx.run_until_parked();
+    app.on(cx, Step::Open);
 }
 
 /// The vault in the main window goes instead, and it was the only one.

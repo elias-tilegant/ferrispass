@@ -237,6 +237,28 @@ impl AppState {
     pub(super) fn is_held(&self, what: Held) -> bool {
         self.held_elsewhere.iter().any(|(held, _)| *held == what)
     }
+
+    /// The vault on the lock screen is still on its way.
+    #[cfg(test)]
+    pub(crate) fn fetch_for_test(&mut self, cx: &mut Context<Self>) {
+        self.leave_lock_screen(cx);
+        self.connect_flow = Some(ConnectFlow::Downloading);
+        cx.notify();
+    }
+
+    /// A file from iCloud Drive or a shared vault is on its way to this Mac.
+    pub(crate) fn is_fetching(&self) -> bool {
+        matches!(
+            self.connect_flow,
+            Some(
+                ConnectFlow::Downloading
+                    | ConnectFlow::ICloudTransferring {
+                        publishes: false,
+                        ..
+                    }
+            )
+        )
+    }
 }
 
 #[cfg(test)]

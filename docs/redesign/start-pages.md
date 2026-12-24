@@ -50,6 +50,8 @@ The password for a file that exists is asked for by the rules of the lock screen
 
 A file from the Finder goes to this window until there is a vault, and it opens the window if there is none. After that the main window opens beside it, and the last pages stay until somebody has read them.
 
+While a file is on its way from iCloud Drive or waits for its password here, somebody can go on in the main window. Another vault there, or an entry, which ends the download, stays. The page goes back to where a file is chosen, and does not wait for one that nobody fetches any more.
+
 Closing the last window locks. An entry in the main window that is not saved yet does not hold this one back. The button at the end does wait for it if it is in another vault, since that vault leaves the screen: the main window comes to the front and says so, and a second press goes on.
 
 Questions of the main window, such as the one about a file that another program changed, do not open while this is the only window. If the last change of a vault could not be saved before a lock, the last page leads to the main window, which says so and helps.

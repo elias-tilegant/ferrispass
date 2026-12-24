@@ -721,6 +721,83 @@ fn a_vault_that_arrives_waits_for_an_entry_too(cx: &mut TestAppContext) {
     assert_eq!(microsoft.asked_for("content"), 0);
 }
 
+/// A file in iCloud Drive is on its way instead. The entry ends that, as
+/// everything does that somebody opens over a download, and the page does not
+/// wait for ever.
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn an_entry_ends_the_wait_for_a_file(cx: &mut TestAppContext) {
+    let drive = home().join("Drive neben einem Eintrag");
+    fs::create_dir_all(&drive).unwrap();
+    crate::sync::icloud::fake_drive::add(&drive);
+    let vault = drive.join("Kommt nicht an.kdbx");
+    fs::write(&vault, b"some vault").unwrap();
+    let state = with_all_windows(cx);
+    let app = first_start(cx, state);
+    unlock_another(cx, &app);
+    let main = open_main(cx);
+    app.with(cx, |view, _, cx| view.act(cx, FirstStart::existing_file));
+    let has_the_entry = |cx: &mut TestAppContext| {
+        app.state
+            .read_with(cx, |state, _| *state.overlay() == Overlay::AddEntry)
+    };
+
+    to_the_front(cx, app.window);
+    app.at_once(cx, |view, _, cx| view.take_file(vault.clone(), cx));
+    app.on(cx, Step::Unlock);
+    app.at_once(cx, |view, window, cx| {
+        let is_here = view.service.read(cx).is_here(cx);
+        assert!(!is_here && !view.asks_for_password(window, cx), "not yet");
+    });
+    options::begin_an_entry(cx, &app.state, main);
+    cx.run_until_parked();
+    app.on(cx, Step::Open);
+    assert!(has_the_entry(cx));
+
+    // The same file once more, first with a word about the entry.
+    for step in [Step::Open, Step::Unlock] {
+        app.with(cx, |view, _, cx| view.take_file(vault.clone(), cx));
+        app.on(cx, step);
+        assert_eq!(has_the_entry(cx), step == Step::Open);
+    }
+    let waits = app
+        .state
+        .read_with(cx, |state, _| state.pending_unlock_path());
+    assert_eq!(waits, Some(file("Kommt nicht an")));
+}
+
+/// Somebody goes on to another vault in the main window. The page is not about
+/// that one, and does not wait for its own any more.
+#[gpui::test]
+fn another_vault_in_the_main_window_ends_the_lock_screen(cx: &mut TestAppContext) {
+    let state = with_all_windows(cx);
+    let app = first_start(cx, state);
+    app.with(cx, |view, _, cx| view.act(cx, FirstStart::existing_file));
+    let vault = home().join("Nicht mehr der.kdbx");
+    fs::write(&vault, b"some vault").unwrap();
+    for is_open in [false, true] {
+        app.with(cx, |view, _, cx| view.take_file(vault.clone(), cx));
+        app.type_text(cx, TYPED);
+        app.on(cx, Step::Unlock);
+        let other = home().join("Lieber der.kdbx");
+        if is_open {
+            unlock_another(cx, &app);
+        } else {
+            app.state
+                .update(cx, |state, cx| state.request_password(other.clone(), cx));
+        }
+        cx.run_until_parked();
+        app.on(cx, Step::Open);
+        assert_eq!(app.secrets(cx)[2], "");
+        app.state.read_with(cx, |state, _| {
+            let (shown, open) = state.vault_on_screen();
+            assert_ne!(shown, Some(vault.clone()));
+            assert_eq!(open, is_open);
+            assert!(shown.is_some(), "the main window stays with it");
+        });
+    }
+}
+
 /// Another app has the shortcut. The settings have the page for another one,
 /// and what is set there can be tried here at once.
 #[gpui::test]

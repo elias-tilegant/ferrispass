@@ -63,9 +63,11 @@ impl Beside {
 }
 
 impl FirstStartService {
-    /// Whether the file is on this Mac.
+    /// Whether the file is on this Mac, and the lock screen about it. The main
+    /// window can have another vault open while a file is on its way.
     pub fn is_here(&self, cx: &App) -> bool {
-        self.beside.is_some() || self.state.read(cx).current_vault_path().is_some()
+        let shown = || self.state.read(cx).current_vault_path();
+        self.beside.is_some() || self.opened.is_some() && shown() == self.opened
     }
 
     /// The vault that waits for its password. `None` while there is none, and

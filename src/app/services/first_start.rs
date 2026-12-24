@@ -89,8 +89,8 @@ pub struct FirstStartService {
     /// The vault behind the chosen file, or behind the one that was made. For
     /// one in iCloud Drive this is the copy on this Mac.
     opened: Option<PathBuf>,
-    /// The vault of the page, once it was on the list. It gets there a moment
-    /// after its page is up.
+    /// The vault of the page, once it was on the list. A new one gets there a
+    /// moment after its page is up.
     listed: Option<PathBuf>,
     /// The lock screen of a shared vault, if it is not that of the app.
     beside: Option<Beside>,
@@ -353,9 +353,9 @@ impl FirstStartService {
             let answer = made.as_ref().map(|_| ()).map_err(|why| *why);
             let (stays_unlocked, waiting) = service
                 .update(cx, |service, cx| {
-                    service.opened = made.as_ref().ok().map(|made| made.file.clone());
+                    let file = made.as_ref().ok().map(|made| made.file.clone());
+                    service.is_about(file, cx);
                     let unlocked = service.act(cx, |flow| flow.made(&chosen, answer));
-                    service.opened = made.as_ref().ok().map(|made| made.file.clone());
                     (unlocked, service.waiting.take())
                 })
                 .unwrap_or_default();
@@ -463,7 +463,7 @@ impl FirstStartService {
         let opened = self
             .state
             .update(cx, |state, cx| state.open_vault_file(file, &copies, cx));
-        self.opened = Some(opened);
+        self.is_about(Some(opened), cx);
         self.round += 1;
         true
     }
@@ -489,7 +489,7 @@ impl FirstStartService {
             let join = cx.new(|cx| JoinService::new(state, purpose, cx));
             let joined = cx.subscribe(&join, |service, _, joined: &Joined, cx| {
                 let copy = joined.copy.clone();
-                service.opened = Some(copy.clone());
+                service.is_about(Some(copy.clone()), cx);
                 service.round += 1;
                 if service.flow.purpose().is_another() {
                     service.joined_beside(copy, joined.was_here, cx);
@@ -551,6 +551,11 @@ impl FirstStartService {
             self.act(cx, |flow| flow.unlocked(contents));
         } else if state.fetching_failed() {
             self.not_fetched(cx);
+        } else if !state.is_fetching() && !self.is_here(cx) {
+            // Somebody has gone on in the main window: to another vault, or to
+            // an entry, which ends the download. The page waits for nothing.
+            self.act(cx, FirstStart::back);
+            self.opened = None;
         }
     }
 
@@ -663,13 +668,23 @@ impl FirstStartService {
         }
     }
 
-    /// Whether FerrisPass knows the vault of the page. It is on the list after
-    /// a lock as well, and only removing it takes it off.
+    /// The page is about `vault` from here on. Whatever happened to one before
+    /// it, also to the same one, is no news about this one.
+    fn is_about(&mut self, vault: Option<PathBuf>, cx: &App) {
+        self.listed = vault.clone().filter(|vault| self.knows(vault, cx));
+        self.opened = vault;
+    }
+
+    /// Whether `vault` is on the list. It is there after a lock as well, and
+    /// only removing it takes it off.
+    fn knows(&self, vault: &Path, cx: &App) -> bool {
+        let known = self.state.read(cx).known_vaults();
+        known.iter().any(|known| known.path == vault)
+    }
+
     fn is_listed(&self, cx: &App) -> bool {
-        self.vault_of_the_page().is_some_and(|vault| {
-            let known = self.state.read(cx).known_vaults();
-            known.iter().any(|known| known.path == vault)
-        })
+        self.vault_of_the_page()
+            .is_some_and(|vault| self.knows(vault, cx))
     }
 
     /// Whether somebody has removed the vault of the page in the settings.
