@@ -40,6 +40,12 @@ impl<A: PartialEq> Question<A> {
         self.drawn_at.get_or_insert(now);
     }
 
+    /// The question is on the page but not on the screen, since the page is
+    /// scrolled past it. Its time begins anew once it can be read again.
+    pub fn out_of_sight(&mut self) {
+        self.drawn_at = None;
+    }
+
     /// Whether a press at `now` that means `about` is the answer.
     pub fn is_answered_by(&self, about: &A, now: Instant) -> bool {
         self.about == *about
@@ -69,5 +75,10 @@ mod tests {
         assert!(!question.is_answered_by(&"sign in to one", at(1_299)));
         assert!(question.is_answered_by(&"sign in to one", at(1_300)));
         assert!(!question.is_answered_by(&"sign in to another", at(1_300)));
+        question.out_of_sight();
+        assert!(!question.is_answered_by(&"sign in to one", at(1_400)));
+        question.question_drawn(at(1_500));
+        assert!(!question.is_answered_by(&"sign in to one", at(1_799)));
+        assert!(question.is_answered_by(&"sign in to one", at(1_800)));
     }
 }

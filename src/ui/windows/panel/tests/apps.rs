@@ -564,9 +564,13 @@ fn the_preview_shows_the_user_and_hides_the_secret_and_the_code(cx: &mut TestApp
     );
     let render = function(&view, "fnrender_open(");
     assert!(!render.contains("totp_for_entry"), "{render}");
+    // The scan covers both windows. The main one reads a value where it
+    // copies it, draws it or signs in with it.
+    let main_window = ["copy.rs", "entry.rs", "sign_in.rs"].map(|file| format!("main/{file}"));
     for (file, code) in panel_sources() {
         for reader in ["password_for_entry", "totp_for_entry"] {
-            let allowed = file.ends_with("panel/view.rs");
+            let allowed = file.ends_with("panel/view.rs")
+                || main_window.iter().any(|reads| file.ends_with(reads));
             assert!(allowed || !code.contains(reader), "{file} calls {reader}");
         }
     }

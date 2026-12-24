@@ -256,17 +256,6 @@ impl AppState {
         };
         self.apply_sync_status(path, question, cx);
     }
-
-    pub(crate) fn park_for_test(&mut self) {
-        self.park_active();
-    }
-
-    pub(crate) fn remember_for_test(&mut self, path: PathBuf) {
-        self.recents.push(RecentEntry {
-            path,
-            last_opened_at: Local::now(),
-        });
-    }
 }
 
 #[cfg(test)]

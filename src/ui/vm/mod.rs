@@ -6,8 +6,11 @@
 
 pub mod after_leave;
 pub mod lock;
+pub mod lock_waits;
+pub mod main;
 pub mod panel;
 pub mod question;
 pub mod save;
 pub mod security;
 pub mod settings;
+pub mod switcher;

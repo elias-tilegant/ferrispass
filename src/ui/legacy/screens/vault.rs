@@ -12,14 +12,12 @@ use crate::app::{
     AppState, CopyValueKind, SaveStatus, SyncTone, VaultBrowserModel, VaultStatus, VaultSummary,
     actions::{
         CopyCode, CopyPassword, CopyUrl, CopyUsername, DeleteEntry, DeleteGroup, DuplicateEntry,
-        EditEntry, LockVault, MoveEntryToGroup, NewEntry, NewGroup, NewSubgroup, OpenAddVault,
-        OpenSettings, OpenSyncSettings, OpenVault, OpenVaultSwitcher, RenameGroupOp, SaveVault,
-        SyncNow,
+        EditEntry, MoveEntryToGroup, NewEntry, NewGroup, NewSubgroup, OpenAddVault, OpenSettings,
+        OpenSyncSettings, OpenVault, OpenVaultSwitcher, RenameGroupOp, SaveVault, SyncNow,
     },
 };
 use crate::domain::{FaviconImage, VaultEntry, VaultGroup, VaultSnapshot};
 use crate::keepass::{OtpDisplay, SaveTrouble};
-use crate::tr;
 use crate::ui::app_shell::AppShell;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::CustomIcon;
@@ -42,7 +40,6 @@ pub fn render(shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {
     let vault_status = state.vault_status();
     let is_busy = matches!(vault_status, VaultStatus::Opening { .. });
     let is_open = matches!(vault_status, VaultStatus::Open { .. });
-    let is_lock_pending = matches!(vault_status, VaultStatus::LockedPendingSave);
 
     // O(1) snapshot share - keeps render off the deep-clone path.
     let snapshot = match vault_status {
@@ -72,7 +69,6 @@ pub fn render(shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {
         cx,
         is_busy,
         is_open,
-        is_lock_pending,
     )
     .into_any_element();
 
@@ -860,29 +856,10 @@ fn workspace(
     cx: &mut Context<AppShell>,
     is_busy: bool,
     is_open: bool,
-    is_lock_pending: bool,
 ) -> impl gpui::IntoElement {
-    let toolbar = workspace_toolbar(summary, update_status, shell, is_open, is_lock_pending, cx)
-        .into_any_element();
+    let toolbar = workspace_toolbar(summary, update_status, shell, is_open, cx).into_any_element();
 
-    let content: AnyElement = if is_lock_pending {
-        let (trouble, ways_out) = {
-            let state = shell.state().read(cx);
-            let trouble = state.save_trouble();
-            let ways_out = LockedWaysOut {
-                save_again: (trouble.is_some() && state.saving_again_can_help())
-                    .then(|| matches!(state.save_status(), SaveStatus::Failed(_))),
-                unlock: state.has_to_be_unlocked_to_save(),
-                discard: state
-                    .deferred_discard_is_offered()
-                    .then(|| state.can_discard_deferred_saves()),
-                discard_armed: state.discard_deferred_armed(),
-                is_publishing: state.deferred_save_is_publishing(),
-            };
-            (trouble, ways_out)
-        };
-        locked_pending_panel(summary, trouble, ways_out, cx).into_any_element()
-    } else if let Some(browser) = browser {
+    let content: AnyElement = if let Some(browser) = browser {
         vault_split(browser, shell, cx).into_any_element()
     } else if is_busy {
         opening_panel(summary).into_any_element()
@@ -891,7 +868,7 @@ fn workspace(
     };
 
     let trouble = shell.state().read(cx).save_trouble();
-    let status = status_bar(summary, &save_status, trouble, is_lock_pending, cx).into_any_element();
+    let status = status_bar(summary, &save_status, trouble, cx).into_any_element();
 
     v_flex()
         .flex_1()
@@ -909,7 +886,6 @@ fn workspace_toolbar(
     update_status: &crate::update::UpdateStatus,
     shell: &AppShell,
     is_open: bool,
-    is_lock_pending: bool,
     cx: &mut Context<AppShell>,
 ) -> impl gpui::IntoElement {
     let search_input = shell.search_input().clone();
@@ -973,14 +949,16 @@ fn workspace_toolbar(
                 AppIcon::Unlock
             }),
             false,
-            !is_lock_pending,
-            cx.listener(move |_: &mut AppShell, _: &ClickEvent, window, cx| {
-                if is_open {
-                    window.dispatch_action(Box::new(LockVault), cx);
-                } else {
-                    window.dispatch_action(Box::new(OpenVault), cx);
-                }
-            }),
+            true,
+            cx.listener(
+                move |shell: &mut AppShell, click: &ClickEvent, window, cx| {
+                    if is_open {
+                        shell.click_lock_vault(click, window, cx);
+                    } else {
+                        window.dispatch_action(Box::new(OpenVault), cx);
+                    }
+                },
+            ),
         ))
 }
 
@@ -2734,159 +2712,6 @@ fn empty_panel(summary: &VaultSummary, cx: &mut Context<AppShell>) -> impl gpui:
         ))
 }
 
-/// What the screen of a lock that waits for a save offers.
-struct LockedWaysOut {
-    /// "Save again", unless that can't help, and whether it can be pressed. It
-    /// can't while a try is running.
-    save_again: Option<bool>,
-    /// Instead of it, the way back to a vault that needs somebody to look at
-    /// it.
-    unlock: bool,
-    /// "Discard changes and lock", as for "Save again".
-    discard: Option<bool>,
-    discard_armed: bool,
-    is_publishing: bool,
-}
-
-/// FerrisPass tries again by itself while somebody looks at this, so nothing a
-/// try changes may move a button: the text stands above the middle and the
-/// buttons below it, and a button that can't be pressed for the moment stays
-/// where it is.
-fn locked_pending_panel(
-    summary: &VaultSummary,
-    trouble: Option<SaveTrouble>,
-    ways_out: LockedWaysOut,
-    cx: &mut Context<AppShell>,
-) -> impl gpui::IntoElement {
-    let explanation = match trouble {
-        Some(trouble) => vm::save::not_saved(trouble, true).in_full(),
-        None => summary.subtitle.clone().into(),
-    };
-    let half = || {
-        v_flex()
-            .flex_1()
-            .flex_basis(px(0.))
-            .w_full()
-            .items_center()
-            .gap_3()
-    };
-    let text = half()
-        .justify_end()
-        .child(
-            div()
-                .text_xl()
-                .font_weight(gpui::FontWeight::BOLD)
-                .text_color(palette::text())
-                .child(summary.title.clone()),
-        )
-        .child(
-            div()
-                .max_w(px(560.))
-                .text_sm()
-                .text_center()
-                .text_color(palette::text_muted())
-                .child(explanation),
-        );
-    let buttons = half()
-        .when_some(ways_out.save_again, |this, enabled| {
-            this.child(toolbar_button(
-                "locked-retry-save",
-                tr!("save.again"),
-                Some(AppIcon::Sync),
-                true,
-                enabled,
-                cx.listener(|_: &mut AppShell, _: &ClickEvent, window, cx| {
-                    window.dispatch_action(Box::new(SaveVault), cx);
-                }),
-            ))
-        })
-        .when(ways_out.unlock, |this| {
-            this.child(toolbar_button(
-                "locked-unlock-unsaved",
-                tr!("save.unlock"),
-                Some(AppIcon::Unlock),
-                true,
-                true,
-                cx.listener(|shell: &mut AppShell, _: &ClickEvent, _, cx| {
-                    shell
-                        .state()
-                        .update(cx, |state, cx| state.unlock_unsaved_vault(cx));
-                }),
-            ))
-        })
-        // Escape hatch: when every remaining save has failed for good
-        // (volume unmounted, disk full), retry alone would wedge the app -
-        // quit is vetoed while saves are pending.
-        .when_some(ways_out.discard, |this, enabled| {
-            if ways_out.discard_armed {
-                this.child(confirm_discard(enabled, cx))
-            } else {
-                this.child(toolbar_button(
-                    "locked-discard-arm",
-                    "Discard changes and lock…",
-                    None,
-                    ways_out.save_again.is_none() && !ways_out.unlock,
-                    enabled,
-                    cx.listener(|shell: &mut AppShell, _: &ClickEvent, _, cx| {
-                        shell.state().update(cx, |state, cx| {
-                            state.arm_discard_deferred(true, cx);
-                        });
-                    }),
-                ))
-            }
-        })
-        .when(ways_out.is_publishing, |this| {
-            this.child(
-                div()
-                    .max_w(px(560.))
-                    .text_sm()
-                    .text_center()
-                    .text_color(palette::red())
-                    .child(
-                        "The save has started publishing and cannot be interrupted safely. If storage remains unresponsive, macOS Force Quit is the only escape; the file may already contain these changes.",
-                    ),
-            )
-        });
-    v_flex().flex_1().gap_3().p_6().child(text).child(buttons)
-}
-
-fn confirm_discard(enabled: bool, cx: &mut Context<AppShell>) -> impl gpui::IntoElement {
-    v_flex()
-        .items_center()
-        .gap_2()
-        .child(
-            div()
-                .text_sm()
-                .text_color(palette::red())
-                .child("The unsaved changes will be lost permanently."),
-        )
-        .child(
-            h_flex()
-                .gap_2()
-                .child(footer_button_if(
-                    enabled,
-                    "locked-discard-confirm",
-                    "Discard and lock",
-                    FooterStyle::Danger,
-                    cx.listener(|shell: &mut AppShell, _: &ClickEvent, _, cx| {
-                        shell.state().update(cx, |state, cx| {
-                            state.discard_deferred_saves_and_lock(cx);
-                        });
-                    }),
-                ))
-                .child(footer_button(
-                    "locked-discard-cancel",
-                    "Cancel",
-                    FooterStyle::Default,
-                    cx.listener(|shell: &mut AppShell, _: &ClickEvent, _, cx| {
-                        shell.state().update(cx, |state, cx| {
-                            state.arm_discard_deferred(false, cx);
-                        });
-                    }),
-                )),
-        )
-}
-
 fn opening_panel(summary: &VaultSummary) -> impl gpui::IntoElement {
     v_flex()
         .flex_1()
@@ -2916,7 +2741,6 @@ fn status_bar(
     summary: &VaultSummary,
     save_status: &SaveStatus,
     trouble: Option<SaveTrouble>,
-    locked: bool,
     cx: &mut Context<AppShell>,
 ) -> impl gpui::IntoElement {
     h_flex()
@@ -2962,7 +2786,7 @@ fn status_bar(
             plural(summary.groups, "group", "groups")
         )))
         .child(div().flex_1())
-        .child(save_status_pill(save_status, trouble, locked, cx))
+        .child(save_status_pill(save_status, trouble, cx))
 }
 
 /// Right-aligned save indicator. Three visual modes:
@@ -2975,11 +2799,10 @@ fn status_bar(
 /// * **Failed** → red dot + the reason in a few words, never cut off, and a
 ///   button that opens the sheet with the rest. With two versions of the same
 ///   thing it leads to the question about them, by the same `SaveVault` action
-///   that `cmd-s` triggers. Behind the lock the screen above says all of it.
+///   that `cmd-s` triggers.
 fn save_status_pill(
     status: &SaveStatus,
     trouble: Option<SaveTrouble>,
-    locked: bool,
     cx: &mut Context<AppShell>,
 ) -> impl gpui::IntoElement {
     match status {
@@ -2997,13 +2820,13 @@ fn save_status_pill(
             .into_any_element(),
         SaveStatus::Failed(msg) => {
             let trouble = trouble.unwrap_or_default();
-            let text = vm::save::not_saved(trouble, locked);
+            let text = vm::save::not_saved(trouble, false);
             let in_full = match trouble {
                 // Without a better name, macOS's own words help more.
                 SaveTrouble::Other => format!("{} ({msg})", text.in_full()).into(),
                 _ => text.in_full(),
             };
-            let button = (!locked).then(|| status_bar_help(vm::save::InTheBar::of(trouble), cx));
+            let button = status_bar_help(vm::save::InTheBar::of(trouble), cx);
             h_flex()
                 .flex_shrink_0()
                 .gap_2()
@@ -3020,7 +2843,7 @@ fn save_status_pill(
                         .child(dot(palette::red(), 6.0))
                         .child(div().text_color(palette::red()).child(text.in_short)),
                 )
-                .children(button)
+                .child(button)
                 .into_any_element()
         }
     }

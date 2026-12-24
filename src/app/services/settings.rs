@@ -27,7 +27,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global};
 
-use crate::app::settings::{self, AppSettings, WindowBoundsSetting};
+use crate::app::settings::{self, AppSettings, Once, WindowBoundsSetting};
 
 /// The one [`SettingsStore`], see [`SettingsStore::handle`].
 struct SharedSettings(Entity<SettingsStore>);
@@ -138,16 +138,30 @@ impl SettingsStore {
         }
     }
 
-    /// Notes that the reminder about the hidden menu bar item was shown. It
-    /// stays dismissed in this session even if the write fails. That write
-    /// touches the one field only and leaves a damaged file as it is.
+    /// Notes that the reminder about the hidden menu bar item was shown.
     pub fn note_notch_hint_shown(&mut self, cx: &mut Context<Self>) {
-        if self.change(|settings| settings.notch_hint_shown = true, cx) {
-            cx.background_spawn(async {
-                let _ = settings::remember_notch_hint();
+        self.note(Once::NotchHint, cx);
+    }
+
+    /// Notes that the user has a favorite now. `true` if it is the first one
+    /// on this Mac.
+    pub fn note_first_star(&mut self, cx: &mut Context<Self>) -> bool {
+        self.note(Once::FirstStar, cx)
+    }
+
+    /// Notes what does not happen a second time, and says whether it was the
+    /// first time. It stays that way in this session even if the write fails.
+    /// That write touches the one field only and leaves a damaged file as it
+    /// is.
+    fn note(&mut self, once: Once, cx: &mut Context<Self>) -> bool {
+        let first = self.change(|settings| once.note(settings), cx);
+        if first {
+            cx.background_spawn(async move {
+                let _ = settings::remember_once(once);
             })
             .detach();
         }
+        first
     }
 
     /// Changes the value in memory and says so. Returns `false` if it is

@@ -3,4 +3,5 @@
 # the next of them would throw away the password somebody has just replaced.
 disallowed-methods = [
     { path = "keepass::db::EntryMut::track_changes", reason = "use `keepass::history::archive`, or `archive_and_move` for a move" },
+    { path = "keepass::db::EntryMut::edit_tracking", reason = "it calls `track_changes`: use `keepass::history::archive`, then change the entry" },
 ]

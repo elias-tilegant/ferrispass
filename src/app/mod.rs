@@ -1,6 +1,6 @@
 pub mod actions;
 pub mod assets;
-
+pub mod confirmed;
 pub mod health;
 pub mod kinds;
 mod recents;
@@ -17,6 +17,7 @@ pub mod unlock;
 pub use recents::{RecentEntry, RecentsError};
 pub(crate) use search::match_groups;
 pub use settings::AppSettings;
+pub use state::read;
 pub use state::{
     AnotherConnects, AppState, BiometricAttempt, BiometricLaunch, ConflictState, ConnectFlow,
     CopyValueKind, EntryInVault, FaviconDownloadStatus, FileState, HealthStamp, HideError,
@@ -29,6 +30,8 @@ pub use state::{
 pub use sync_history::{SyncChangeKind, SyncHistoryEntry};
 
 use crate::ui::AppShell;
+use crate::ui::ds::ActiveTokens as _;
+use crate::ui::windows::main;
 use gpui::{
     App, AppContext as _, Context, Entity, QuitMode, SharedString, Styled as _, TitlebarOptions,
     WeakEntity, WindowBounds, WindowOptions, px, size,
@@ -174,6 +177,7 @@ fn open_main_window(
     saved: Option<crate::app::settings::WindowBoundsSetting>,
     on_screen: bool,
 ) {
+    let new_shape = main::new_main_window();
     // A saved size and position, when it still makes sense. Anything smaller
     // than the window minimum, or with a non-finite coordinate from a
     // hand-edited file, falls back to a centred default rather than opening
@@ -191,45 +195,55 @@ fn open_main_window(
             }
         })
         .collect();
+    let (least, titlebar) = if new_shape {
+        let text_size = cx.ds().text_size;
+        (main::LEAST_SIZE, main::titlebar(APP_NAME, text_size))
+    } else {
+        let titlebar = TitlebarOptions {
+            title: Some(SharedString::from(APP_NAME)),
+            ..TitlebarOptions::default()
+        };
+        ((860., 560.), titlebar)
+    };
     let window_bounds = saved
-        .filter(settings::WindowBoundsSetting::is_usable)
-        .filter(|bounds| bounds.is_reachable_on(&displays))
+        .and_then(|bounds| bounds.reopens_at(least, &displays))
         .map(|bounds| {
             WindowBounds::Windowed(gpui::Bounds {
                 origin: gpui::point(px(bounds.x), px(bounds.y)),
                 size: size(px(bounds.width), px(bounds.height)),
             })
         })
-        .unwrap_or_else(|| WindowBounds::centered(size(px(1120.), px(760.)), cx));
+        .unwrap_or_else(|| {
+            let width = if new_shape { 1180. } else { 1120. };
+            WindowBounds::centered(size(px(width), px(760.)), cx)
+        });
 
     cx.spawn(async move |cx| {
-        cx.open_window(
-            main_window_options(window_bounds, on_screen),
-            |window, cx| {
-                window.on_window_should_close(cx, actions::request_window_close);
-                // The app-level handlers act on this window, not on whichever
-                // window is key, which can be the quick access panel.
-                cx.set_global(actions::MainWindow(window.window_handle()));
+        let options = main_window_options(window_bounds, least, titlebar, on_screen);
+        cx.open_window(options, |window, cx| {
+            window.on_window_should_close(cx, actions::request_window_close);
+            // The app-level handlers act on this window, not on whichever
+            // window is key, which can be the quick access panel.
+            cx.set_global(actions::MainWindow(window.window_handle()));
 
-                let shell = cx.new(|cx| AppShell::new(app_state, window, cx));
-                cx.new(|cx: &mut Context<Root>| {
-                    Root::new(shell, window, cx).bg(cx.theme().background)
-                })
-            },
-        )
+            let shell = cx.new(|cx| AppShell::new(app_state, window, cx));
+            cx.new(|cx: &mut Context<Root>| Root::new(shell, window, cx).bg(cx.theme().background))
+        })
         .expect("failed to open FerrisPass window");
     })
     .detach();
 }
 
-fn main_window_options(bounds: WindowBounds, on_screen: bool) -> WindowOptions {
+fn main_window_options(
+    bounds: WindowBounds,
+    least: (f32, f32),
+    titlebar: TitlebarOptions,
+    on_screen: bool,
+) -> WindowOptions {
     WindowOptions {
         window_bounds: Some(bounds),
-        window_min_size: Some(size(px(860.), px(560.))),
-        titlebar: Some(TitlebarOptions {
-            title: Some(SharedString::from(APP_NAME)),
-            ..TitlebarOptions::default()
-        }),
+        window_min_size: Some(size(px(least.0), px(least.1))),
+        titlebar: Some(titlebar),
         focus: on_screen,
         show: on_screen,
         ..WindowOptions::default()
@@ -269,9 +283,13 @@ mod tests {
         assert!(!starts_on_screen());
 
         let bounds = WindowBounds::Windowed(gpui::Bounds::default());
-        let shown = main_window_options(bounds, true);
+        let options = |on_screen| {
+            let titlebar = TitlebarOptions::default();
+            main_window_options(bounds, main::LEAST_SIZE, titlebar, on_screen)
+        };
+        let shown = options(true);
         assert!(shown.show && shown.focus);
-        let hidden = main_window_options(bounds, false);
+        let hidden = options(false);
         assert!(!hidden.show && !hidden.focus);
 
         cx.update(keep_in_memory);

@@ -11,10 +11,11 @@ pub(crate) use document::{
     open_with_one_of,
 };
 pub use document::{
-    Deleted, EditDone, EditMerge, EditOutcome, EntryDraft, EntryField, EntryPast, FAVORITE_TAG,
-    FieldQuestion, FieldValue, FieldWrite, HeldEntry, KnownStrength, MutationError, OpenedEntry,
-    OtpDisplay, PasswordStamp, PasswordState, PasswordToEstimate, PublishedBytes, SaveAbortHandle,
-    SaveError, SavePayload, SaveReceipt, StrengthReport, VaultDocument, is_reference, merge_edit,
+    Deleted, EditDone, EditMerge, EditOutcome, EntryDraft, EntryField, EntryPast, EntryTimes,
+    EntryVersion, FAVORITE_TAG, FieldQuestion, FieldValue, FieldWrite, HeldEntry, KnownStrength,
+    MutationError, OpenedEntry, OtpDisplay, PasswordStamp, PasswordState, PasswordToEstimate,
+    PublishedBytes, SaveAbortHandle, SaveError, SavePayload, SaveReceipt, StrengthReport,
+    VaultDocument, is_reference, merge_edit,
 };
 #[cfg(test)]
 pub(crate) use history::archive;

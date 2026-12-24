@@ -3,6 +3,7 @@
 //! password generator.
 
 use super::*;
+use crate::platform::key_repeat;
 
 impl AppShell {
     pub(super) fn clear_unlock_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -85,10 +86,6 @@ impl AppShell {
 
     pub fn new_entry_group_filter_input(&self) -> &Entity<InputState> {
         &self.new_entry_group_filter_input
-    }
-
-    pub fn vault_switcher_input(&self) -> &Entity<InputState> {
-        &self.vault_switcher_input
     }
 
     pub fn auto_type_sequence_input(&self) -> &Entity<InputState> {
@@ -207,12 +204,13 @@ impl AppShell {
     /// (or whatever the server gave us) so the user doesn't have to copy/paste.
     pub fn open_browser(url: &str) {
         // macOS only for now (matches the rest of the MVP scope). On other
-        // platforms this is a no-op; the user can copy the URL manually.
-        #[cfg(target_os = "macos")]
+        // platforms this is a no-op; the user can copy the URL manually. In
+        // unit tests it is one too: they open nothing on the Mac.
+        #[cfg(all(target_os = "macos", not(test)))]
         {
             let _ = std::process::Command::new("open").arg(url).spawn();
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(any(not(target_os = "macos"), test))]
         let _ = url;
     }
 
@@ -332,7 +330,8 @@ impl AppShell {
                 cx.notify();
             }
         }
-        if matches!(event, InputEvent::PressEnter { .. }) {
+        // The Return that opened the editor may still be down.
+        if matches!(event, InputEvent::PressEnter { .. }) && !key_repeat::is_a_repeat() {
             self.submit_entry_form(window, cx);
         }
     }
@@ -407,6 +406,13 @@ impl AppShell {
             return true;
         }
         false
+    }
+
+    /// Whether nothing may lead to another vault now: while a lock waits for a
+    /// save, since only that one matters and no other can be opened, and until
+    /// the draft in the editor is settled.
+    pub(super) fn stays_with_this_vault(&mut self, cx: &mut Context<Self>) -> bool {
+        self.waiting_lock(cx).is_some() || self.entry_draft_blocks_close(cx)
     }
 
     /// Close the entry editor, asking first if there is anything to lose.

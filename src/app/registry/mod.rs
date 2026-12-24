@@ -1,11 +1,12 @@
-//! The commands the new surfaces will offer, in one table.
+//! The commands of the new surfaces, in one table.
 //!
-//! Quick Access, the menu bar item's menu, the main window's menus and the
-//! command palette will take their commands from here once they are built:
-//! what a command is called, its keys, where it appears, what it acts on and
-//! when it is available. Each of them will show the same word for a
+//! Quick Access, the menu bar item's menu and the menus of the main window
+//! take their commands from here, and the command palette will once it is
+//! built: what a command is called, its keys, where it appears, what it acts
+//! on and when it is available. Each of them shows the same word for a
 //! command, `action.<verb>.label` in `locales/action.yml`, so a command
-//! never goes by two names.
+//! never goes by two names. Where the word depends on what the command is
+//! about, [`label_for`] knows it.
 //!
 //! Return runs the main action of the selected entry, which depends on what
 //! the entry is and has ([`primary_command`]), and takes that action's word
@@ -13,9 +14,8 @@
 //! surface asks, and the same press again is the answer. Which ones is
 //! [`asks_first`], and is written down nowhere else.
 //!
-//! Nothing here binds a key or builds a menu yet. The surfaces do that as
-//! they are built; until then the old main window keeps its own bindings and
-//! menus in `src/app/actions.rs`.
+//! Nothing here binds a key or builds a menu. The surfaces do that, and the
+//! old main window has its own bindings and menus in `src/app/actions.rs`.
 
 #![forbid(unsafe_code)]
 
@@ -57,6 +57,32 @@ pub enum Surface {
     Panel,
     /// The right-click menu of the menu bar item.
     StatusMenu,
+    /// The main window: "More" on the page of an entry, with what has no
+    /// other place there.
+    MoreMenu,
+    /// The menu of an entry in the list of the main window, for the right
+    /// mouse button.
+    EntryMenu,
+    /// The same for an entry or a folder in the trash.
+    TrashMenu,
+    /// The menu of a folder in the sidebar.
+    FolderMenu,
+    /// The menu of a vault in the sidebar.
+    VaultMenu,
+    /// What adds a vault: under the plus at the head of the vaults, and at
+    /// the foot of the switcher.
+    AddVaultMenu,
+}
+
+impl Surface {
+    /// The menus the right mouse button opens in the main window. Nothing is
+    /// in them alone: whoever does not look there misses nothing.
+    pub const OF_A_ROW: [Surface; 4] = [
+        Self::EntryMenu,
+        Self::TrashMenu,
+        Self::FolderMenu,
+        Self::VaultMenu,
+    ];
 }
 
 /// What a command acts on.
@@ -66,6 +92,12 @@ pub enum TargetKind {
     None,
     /// The selected entry.
     Entry,
+    /// An entry or a folder in the trash.
+    Trashed,
+    /// A folder.
+    Folder,
+    /// A vault, open or locked.
+    Vault,
     /// The window the command is given in.
     Window,
 }
@@ -195,6 +227,28 @@ impl UrlKind {
             }
             _ => UrlKind::Other,
         }
+    }
+}
+
+/// What the word of a command depends on, besides the main action.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Wording {
+    /// The entry is a favorite.
+    pub starred: bool,
+    /// The vault has its trash switched off, so whatever is deleted in it is
+    /// gone.
+    pub trash_is_off: bool,
+}
+
+/// The word for a command in the menu of what it is about.
+pub fn label_for(spec: &CommandSpec, wording: Wording) -> SharedString {
+    match spec.id {
+        CommandId::ENTRY_FAVORITE if wording.starred => tr!("action.favorite.remove"),
+        CommandId::ENTRY_FAVORITE => tr!("action.favorite.add"),
+        CommandId::ENTRY_TO_TRASH | CommandId::FOLDER_TO_TRASH if wording.trash_is_off => {
+            tr!("action.delete_forever.label")
+        }
+        _ => (spec.label)(),
     }
 }
 

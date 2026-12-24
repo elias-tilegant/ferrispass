@@ -12,27 +12,32 @@ use crate::ui::widgets::interaction::Interaction as _;
 
 pub fn render(shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {
     let underlay = crate::ui::screens::vault::render(shell, cx);
-    let modal = modal_card(shell, cx);
 
     div()
         .size_full()
         .relative()
         .child(underlay)
-        .child(
-            div()
-                .absolute()
-                .top_0()
-                .right_0()
-                .bottom_0()
-                .left_0()
-                .bg(palette::transparent_overlay())
-                .occlude()
-                .flex()
-                .items_center()
-                .justify_center()
-                .p(px(16.))
-                .child(modal),
-        )
+        .child(dialog(shell, cx))
+        .into_any_element()
+}
+
+/// The dialog without the vault under it, for a window that draws its own.
+pub fn dialog(shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {
+    let modal = modal_card(shell, cx);
+
+    div()
+        .absolute()
+        .top_0()
+        .right_0()
+        .bottom_0()
+        .left_0()
+        .bg(palette::transparent_overlay())
+        .occlude()
+        .flex()
+        .items_center()
+        .justify_center()
+        .p(px(16.))
+        .child(modal)
         .into_any_element()
 }
 

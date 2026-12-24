@@ -8,7 +8,7 @@ use super::Around;
 use super::list::{Progress, name, title, why};
 use crate::app::health::{Due, Finding, Reason, Shared};
 use crate::app::kinds::{EntryKind, SapSystem, classify};
-use crate::app::{EntryInVault, VaultHealth};
+use crate::app::{AppState, EntryInVault, VaultHealth};
 use crate::ui::vm::panel::{vault_name, web_url};
 use crate::ui::vm::save::not_saved;
 use crate::{tp, tr};
@@ -23,6 +23,14 @@ pub struct Notice {
     pub steps: Vec<Step>,
     /// The one copper button. Return presses it.
     pub main: Option<MainVerb>,
+}
+
+impl Notice {
+    /// Whether all it says is that the new password is not in the file. The
+    /// page has a line of its own for a save that failed, for every entry.
+    pub fn is_about_the_file(&self) -> bool {
+        self.tone == Tone::Attention && self.main.is_none()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -153,6 +161,30 @@ pub(super) fn of(
     }
 }
 
+impl Notice {
+    /// For an entry with a password somebody still knows who should not, as
+    /// `headline` says. `None` when the entry is gone.
+    pub fn to_change(
+        state: &AppState,
+        key: &EntryInVault,
+        headline: SharedString,
+        around: &Around,
+    ) -> Option<Self> {
+        let health = state.vault_health()?;
+        Some(Self {
+            tone: Tone::Attention,
+            headline,
+            why: None,
+            also: Vec::new(),
+            steps: steps(&health, health.find(key)?, around),
+            main: Some(MainVerb {
+                word: tr!("security.change.password"),
+                action: MainAction::ChangePassword,
+            }),
+        })
+    }
+}
+
 /// The notice of an entry with a new password. `next` is the entry to go on
 /// with. After a save that failed there is no button for that: it would lead
 /// away from what is wrong.
@@ -218,13 +250,14 @@ fn in_a_few_words(health: &VaultHealth<'_>, finding: &Finding, reason: Reason) -
 }
 
 fn password_due(due: Due) -> SharedString {
+    let many = |days: u64| usize::try_from(days).unwrap_or(usize::MAX);
     match due {
         Due::Since(0) => tr!("security.notice.expired.today"),
         Due::Since(1) => tr!("security.notice.expired.yesterday"),
-        Due::Since(days) => tr!("security.notice.expired.days", count = days),
-        Due::In(0) => tr!("security.notice.expires.today"),
+        Due::Since(days) => tp!("main.notice.expired_since", many(days)),
+        Due::In(0) => tr!("main.notice.expires_today"),
         Due::In(1) => tr!("security.notice.expires.tomorrow"),
-        Due::In(days) => tr!("security.notice.expires.days", count = days),
+        Due::In(days) => tp!("main.notice.expires_in", many(days)),
     }
 }
 

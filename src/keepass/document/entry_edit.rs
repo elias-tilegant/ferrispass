@@ -812,18 +812,18 @@ impl VaultDocument {
         })
     }
 
-    fn is_in_trash(&self, group: GroupId) -> bool {
+    pub(super) fn is_in_trash(&self, group: GroupId) -> bool {
         self.database
             .recycle_bin()
             .map(|bin| bin.id())
             .is_some_and(|bin| group_is_within(&self.database, group, bin))
     }
 
-    /// The folder an entry can be put into. One in the Trash is refused: the
+    /// The folder an entry or a new folder can be put into. One in the Trash is refused: the
     /// picker leaves the Trash out, but a sync can move the picked folder
     /// there while the editor is open, and the entry would land in the Trash
     /// without anyone having deleted it.
-    fn folder_outside_trash(&self, group_id: &str) -> Result<GroupId, MutationError> {
+    pub(super) fn folder_outside_trash(&self, group_id: &str) -> Result<GroupId, MutationError> {
         let group = find_group_id(&self.database, group_id).ok_or(MutationError::GroupNotFound)?;
         if self.is_in_trash(group) {
             return Err(MutationError::GroupInRecycleBin);

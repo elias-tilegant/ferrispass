@@ -124,25 +124,19 @@ fn panel(cx: &mut App) -> Option<(Entity<PanelVm>, Entity<AppState>)> {
 /// a pick and a wait for a one-time code belong to the vault they were made
 /// in. Any other change shows in the open panel at once.
 fn state_changed(vm: &Entity<PanelVm>, state: &Entity<AppState>, cx: &mut App) {
-    let (path, unlocked) = {
-        let state = state.read(cx);
-        let path = match state.vault_status() {
-            VaultStatus::Open { path, .. } => Some(path.clone()),
-            _ => None,
-        };
-        (path, state.unlocked_paths())
+    let path = match state.read(cx).vault_status() {
+        VaultStatus::Open { path, .. } => Some(path.clone()),
+        _ => None,
     };
     let was = vm.read(cx).vault_path().map(std::path::Path::to_path_buf);
     if was.is_some() && was != path {
         close(cx);
         vm.update(cx, |vm, cx| {
-            vm.forget_search();
-            vm.keep_confirmed(&unlocked);
+            vm.forget();
             cx.notify();
         });
         return;
     }
-    vm.update(cx, |vm, _| vm.keep_confirmed(&unlocked));
     if is_open(cx) {
         vm.update(cx, |vm, cx| {
             vm.refresh(state.read(cx));
@@ -390,12 +384,16 @@ pub fn panel_bounds(display: Bounds<Pixels>, panel: Size<Pixels>) -> Bounds<Pixe
     }
 }
 
-/// Hands the entry to SAP GUI.
-fn sign_in(
+/// Hands the entry to SAP GUI, for this window and for the main one. The
+/// other one may be asking about the same system: it hears that somebody
+/// said yes, also when SAP GUI does not start.
+pub(in crate::ui::windows) fn sign_in(
+    state: &Entity<AppState>,
     target: LaunchTarget,
     context: LaunchContext<'_>,
     cx: &mut App,
 ) -> Result<(), LaunchError> {
+    state.update(cx, |_, cx| cx.notify());
     launches::keep(start(target, context)?, cx);
     Ok(())
 }

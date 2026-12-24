@@ -255,7 +255,7 @@ impl Visitor {
                     self.state.save_for_test(vault);
                     self.unsaved.remove(&vault);
                 } else {
-                    self.state.fail_save_for_test(vault);
+                    self.state.fail_vault_save_for_test(vault);
                     self.unsaved.insert(vault);
                 }
             }

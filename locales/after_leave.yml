@@ -27,6 +27,10 @@ after_leave:
     kept:
       en: Only the day is kept.
       de: Gemerkt wird nur der Tag.
+    # The file on this Mac could not be written.
+    not_kept:
+      en: The day could not be kept.
+      de: Der Tag ließ sich nicht merken.
   # Under the name of the vault. The parts stand side by side, each only when
   # there are some.
   count:
@@ -81,7 +85,7 @@ after_leave:
         en: Afterwards everyone who stays needs the new one.
         de: Danach brauchen alle, die bleiben, das neue.
       change:
-        en: Change …
+        en: Change…
         de: Ändern …
       done:
         en: Changed on %{day}.

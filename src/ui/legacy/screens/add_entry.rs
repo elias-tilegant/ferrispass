@@ -24,37 +24,42 @@ use crate::ui::widgets::secret_input::SecretInput;
 
 pub fn render(shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {
     let underlay = crate::ui::screens::vault::render(shell, cx);
-    let modal = modal_card(shell, cx);
 
     div()
         .size_full()
         .relative()
         .child(underlay)
-        .child(
-            // Center the modal on both axes; on tall windows it sits ~natural
-            // size near the middle, on short ones it caps at viewport height
-            // and the form body inside scrolls. The 16 px padding around the
-            // edges prevents the chrome from kissing the window border.
-            //
-            // `occlude()` blocks every mouse interaction - clicks, hover, AND
-            // scroll-wheel - from reaching the underlay vault view sitting
-            // behind us. Without it, scrolling on the dimmed background (or
-            // past a modal scroll boundary) would bubble through to the
-            // sidebar / entry list and shift the user's place under them.
-            div()
-                .absolute()
-                .top_0()
-                .right_0()
-                .bottom_0()
-                .left_0()
-                .bg(palette::transparent_overlay())
-                .occlude()
-                .flex()
-                .items_center()
-                .justify_center()
-                .p(px(16.))
-                .child(modal),
-        )
+        .child(dialog(shell, cx))
+        .into_any_element()
+}
+
+/// The editor without the vault under it, for a window that draws its own.
+pub fn dialog(shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {
+    let modal = modal_card(shell, cx);
+
+    // Center the modal on both axes; on tall windows it sits ~natural
+    // size near the middle, on short ones it caps at viewport height
+    // and the form body inside scrolls. The 16 px padding around the
+    // edges prevents the chrome from kissing the window border.
+    //
+    // `occlude()` blocks every mouse interaction - clicks, hover, AND
+    // scroll-wheel - from reaching the underlay vault view sitting
+    // behind us. Without it, scrolling on the dimmed background (or
+    // past a modal scroll boundary) would bubble through to the
+    // sidebar / entry list and shift the user's place under them.
+    div()
+        .absolute()
+        .top_0()
+        .right_0()
+        .bottom_0()
+        .left_0()
+        .bg(palette::transparent_overlay())
+        .occlude()
+        .flex()
+        .items_center()
+        .justify_center()
+        .p(px(16.))
+        .child(modal)
         .into_any_element()
 }
 

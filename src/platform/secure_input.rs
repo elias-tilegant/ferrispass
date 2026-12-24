@@ -109,7 +109,9 @@ struct State {
 }
 
 /// Counts the holders for one `SecureInputApi` and turns it on and off.
-/// The app has one, `SYSTEM`; tests make their own around a fake.
+/// The app has one, `SYSTEM`; tests make their own around a fake, and in a
+/// test build `SYSTEM` never reaches Carbon: other programs would not get the
+/// keys they listen for while a test runs.
 pub(crate) struct Switch {
     api: &'static dyn SecureInputApi,
     state: Mutex<State>,
@@ -118,9 +120,9 @@ pub(crate) struct Switch {
     notes: Mutex<Vec<String>>,
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", not(test)))]
 static SYSTEM: Switch = Switch::new(&carbon::Carbon);
-#[cfg(not(target_os = "macos"))]
+#[cfg(any(test, not(target_os = "macos")))]
 static SYSTEM: Switch = Switch::new(&noop::Noop);
 
 impl Switch {
@@ -405,7 +407,7 @@ fn switch(#[cfg_attr(not(test), allow(unused_variables))] cx: &App) -> &'static 
 /// where `OSStatus` is a 32-bit signed integer and `Boolean` an unsigned
 /// char. The header marks all three "Not thread safe"; this module calls
 /// them from the main thread only, and each call checks that in debug builds.
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", not(test)))]
 mod carbon {
     use super::{HoldError, OsStatus, SecureInputApi};
 
@@ -1070,7 +1072,6 @@ mod tests {
         assert!(matches!(switch.hold(), Err(HoldError::Unsupported)));
         assert!(!switch.held());
         assert!(!switch.system_enabled());
-        #[cfg(not(target_os = "macos"))]
         assert!(matches!(SYSTEM.hold(), Err(HoldError::Unsupported)));
     }
 }

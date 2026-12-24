@@ -51,31 +51,37 @@ pub fn day_and_year(day: NaiveDate) -> String {
     format_day(day, "yMMMMd")
 }
 
+/// `day` with `parts` in it, as the region writes them.
 #[cfg(all(target_os = "macos", not(test)))]
-fn format_day(day: NaiveDate, parts: &str) -> String {
+pub(super) fn format_day(day: NaiveDate, parts: &str) -> String {
     system_day(day, parts)
 }
 
 #[cfg(any(not(target_os = "macos"), test))]
-fn format_day(day: NaiveDate, parts: &str) -> String {
-    let pattern = if parts.starts_with('y') {
-        "%Y-%m-%d"
-    } else {
-        "%m-%d"
+pub(super) fn format_day(day: NaiveDate, parts: &str) -> String {
+    let pattern = match parts {
+        "yMMMM" => "%Y-%m",
+        "yMMMMEEEEd" => "%A %Y-%m-%d",
+        _ if parts.starts_with('y') => "%Y-%m-%d",
+        _ => "%m-%d",
     };
     day.format(pattern).to_string()
 }
 
 /// `parts` names what the text has in it. The order and what stands in
-/// between are the user's region.
+/// between are the user's region. The months are those of the days themselves
+/// also where the region counts by other ones, so that a day reads the same in
+/// a sentence and in the calendar it was picked from.
 #[cfg(target_os = "macos")]
-fn system_day(day: NaiveDate, parts: &str) -> String {
-    use objc2_foundation::{NSDate, NSDateFormatter, NSString, NSTimeZone};
+pub(super) fn system_day(day: NaiveDate, parts: &str) -> String {
+    use objc2_foundation::{NSCalendar, NSDate, NSDateFormatter, NSString, NSTimeZone};
 
     // A day has no time zone. Midnight in the one zone, written in the same
     // one, is that day on every Mac.
     let at = day.and_time(chrono::NaiveTime::MIN).and_utc().timestamp();
     let formatter = NSDateFormatter::new();
+    let months = NSCalendar::calendarWithIdentifier(&NSString::from_str("gregorian"));
+    formatter.setCalendar(months.as_deref());
     formatter.setTimeZone(Some(&NSTimeZone::timeZoneForSecondsFromGMT(0)));
     formatter.setLocalizedDateFormatFromTemplate(&NSString::from_str(parts));
     let date = NSDate::dateWithTimeIntervalSince1970(at as f64);

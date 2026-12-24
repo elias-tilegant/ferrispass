@@ -120,7 +120,7 @@ fn list(page: &SecurityPage) -> Vec<String> {
         Item::Entry(row) => {
             let second = row.second_line.as_deref().unwrap_or("-");
             let role = row.role.map(|role| format!(" ({role:?})"));
-            let vault = row.vault.as_ref().map(|vault| format!(" in {vault}"));
+            let vault = row.names_vault.then(|| format!(" in {}", row.vault));
             let saved = match row.state {
                 RowState::NeedsCare => "",
                 RowState::NotDone => " ~",
@@ -320,7 +320,7 @@ fn the_overview_says_what_comes_first() {
             "Things to take care of",
             "7 of 9 entries, checked on this Mac only.",
             "First: NHP 100 / Password expired 3 days ago > Start here",
-            "Attic is locked. The entries in it have not been checked. > Unlock …",
+            "Attic is locked. The entries in it have not been checked. > Unlock…",
             "2 Expired. The date in the entry has passed.",
             "1 Expires soon. Within the next 14 days.",
             "3 Reused. If one gets out, it opens the others too.",
@@ -356,7 +356,7 @@ fn a_notice_has_its_two_steps() {
         shown("NHP 100"),
         [
             "Password expired 3 days ago",
-            "1. Change it in NHP 100 > Type in …",
+            "1. Change it in NHP 100 > Type in…",
             "2. Enter the new one here / Save it only once NHP 100 has accepted it.",
             ">> Change password",
         ]
@@ -586,10 +586,10 @@ fn a_hidden_notice_takes_the_place_of_its_check() {
     );
     assert!(row(&page, "Radio").hidden);
     select(&mut page, &state, "Radio");
-    let Beside::Entry { hide, .. } = &vm(&page).beside else {
+    let Beside::Entry { hidden, .. } = &vm(&page).beside else {
         panic!("an entry");
     };
-    assert!(hide.as_ref().is_some_and(|hide| hide.on), "a check mark");
+    assert_eq!(*hidden, Some(true), "a check mark");
 }
 
 #[test]
@@ -614,20 +614,20 @@ fn while_it_is_checking_nothing_is_called_done() {
     ];
     state.open_in_front_for_test(&vault("checking"), database(&entries[..2]));
     let nothing_yet = page(&state);
-    assert_eq!(list(&nothing_yet), ["Security / Still checking …"]);
-    assert_eq!(overview(&nothing_yet), ["Still checking …"]);
+    assert_eq!(list(&nothing_yet), ["Security / Still checking…"]);
+    assert_eq!(overview(&nothing_yet), ["Still checking…"]);
 
     state.open_in_front_for_test(&vault("checking-too"), database(&entries[2..]));
     state.estimate_for_test(1);
     let some = page(&state);
     let expected = [
-        "Security 1 / Still checking …",
+        "Security 1 / Still checking…",
         "[Expired]",
         "Shop / yesterday",
     ];
     assert_eq!(list(&some), expected, "no part of a group");
     let lines = overview(&some);
-    assert_eq!(lines[..2], ["Things to take care of", "Still checking …"]);
+    assert_eq!(lines[..2], ["Things to take care of", "Still checking…"]);
     assert!(!lines.iter().any(|line| line.contains("entries, checked")));
 
     state.estimate_for_test(usize::MAX);
@@ -656,9 +656,9 @@ fn a_saved_entry_keeps_its_place_and_the_next_one_is_known() {
             "Cat / same as Ant".to_string(),
         ]
     };
-    assert_eq!(list(&page), with("checking … ~"), "no check mark yet");
+    assert_eq!(list(&page), with("checking… ~"), "no check mark yet");
     assert_eq!(notice(&page).tone, Tone::Underway);
-    assert_eq!(beside_entry(&page)[0], "Checking the new password …");
+    assert_eq!(beside_entry(&page)[0], "Checking the new password…");
     state.estimate_for_test(usize::MAX);
     page.refresh(&state, &around());
     assert_eq!(list(&page), with(&format!("new password, {time} +")));
@@ -705,7 +705,7 @@ fn a_saved_entry_has_no_notice_to_hide() {
     let mut page = page(&state);
     select(&mut page, &state, "Radio");
     let offers = |page: &SecurityPage| match &vm(page).beside {
-        Beside::Entry { hide, .. } => hide.is_some(),
+        Beside::Entry { hidden, .. } => hidden.is_some(),
         Beside::Overview(_) => panic!("an entry"),
     };
     assert!(offers(&page));
@@ -797,7 +797,7 @@ fn the_old_date_waits_until_the_new_password_is_known(cx: &mut TestAppContext) {
         let shop = row(&page, "Shop").key.clone();
         change(state, &mut page, "NHP 100", "qwertz99");
         // The page goes on with another entry, and not with the same one.
-        let checking = ["Checking the new password …", ">> Continue with Shop"];
+        let checking = ["Checking the new password…", ">> Continue with Shop"];
         page.refresh(state, &around());
         assert_eq!(beside_entry(&page), checking);
         assert_eq!(notice(&page).tone, Tone::Underway);
@@ -805,7 +805,7 @@ fn the_old_date_waits_until_the_new_password_is_known(cx: &mut TestAppContext) {
         change(state, &mut page, "NHP 100", "qwertz88");
         state.hide_notice(&shop, true, cx).expect("hidden");
         page.refresh(state, &around());
-        assert_eq!(beside_entry(&page), ["Saving the new password …"]);
+        assert_eq!(beside_entry(&page), ["Saving the new password…"]);
         assert_eq!(notice(&page).tone, Tone::Underway);
 
         state.save_for_test(shop.vault);
@@ -826,7 +826,7 @@ fn saved_is_said_only_when_it_is_in_the_file() {
     let id = row(&page, "Radio").key.vault;
     change(&mut state, &mut page, "Radio", STRONG[1]);
     state.estimate_for_test(usize::MAX);
-    state.fail_save_for_test(id);
+    state.fail_vault_save_for_test(id);
     page.refresh(&state, &around());
     assert_eq!(notice(&page).tone, Tone::Attention);
     let said = beside_entry(&page).join(" ");
@@ -872,7 +872,7 @@ fn a_check_mark_stays_when_something_else_is_saved() {
     assert_eq!(row(&page, "Radio").state, RowState::Saved);
     change(&mut state, &mut page, "Shop", STRONG[1]);
     state.estimate_for_test(usize::MAX);
-    state.fail_save_for_test(id);
+    state.fail_vault_save_for_test(id);
     page.refresh(&state, &around());
     assert_eq!(row(&page, "Radio").state, RowState::Saved, "it is in there");
     assert_eq!(row(&page, "Shop").state, RowState::NotDone);
@@ -893,7 +893,7 @@ fn a_poor_new_password_that_was_not_saved_says_so() {
     let id = row(&page, "Radio").key.vault;
     change(&mut state, &mut page, "Radio", "monkey13");
     state.estimate_for_test(usize::MAX);
-    state.fail_save_for_test(id);
+    state.fail_vault_save_for_test(id);
     page.refresh(&state, &around());
     assert_eq!(row(&page, "Radio").state, RowState::NeedsCare);
     let said = "Not saved. The file could not be written.";
@@ -915,7 +915,7 @@ fn nothing_is_called_done_while_a_vault_is_not_in_its_file() {
     );
     state.estimate_for_test(usize::MAX);
     assert_eq!(overview(&page(&state))[0], "Nothing to do right now");
-    state.fail_save_for_test(behind);
+    state.fail_vault_save_for_test(behind);
     let page = page(&state);
     assert_eq!(list(&page), ["Security / Not saved"]);
     let lines = overview(&page);
@@ -929,8 +929,8 @@ fn the_overview_names_each_vault_that_was_not_saved() {
     let mut state = AppState::default();
     let vaults = ["private", "team", "shared"];
     let ids = vaults.map(|name| state.open_in_front_for_test(&vault(name), database(&[])));
-    state.fail_save_for_test(ids[0]);
-    state.fail_save_for_test(ids[1]);
+    state.fail_vault_save_for_test(ids[0]);
+    state.fail_vault_save_for_test(ids[1]);
     let page = page(&state);
     let lines = overview(&page);
     let named = |line: &&String| line.starts_with("! ");
@@ -958,11 +958,8 @@ fn a_weak_new_password_gets_no_check_mark_while_another_vault_is_checked() {
     let another = [held("Shop", "qwertz99")];
     state.open_in_front_for_test(&vault("weak-again-too"), database(&another));
     page.refresh(&state, &around());
-    assert_eq!(list(&page)[0], "Security 1 / Still checking …");
-    assert_eq!(
-        list(&page)[1..],
-        ["[Easy to guess]", "Radio / me in weak-again"]
-    );
+    assert_eq!(list(&page)[0], "Security 1 / Still checking…");
+    assert_eq!(list(&page)[1..], expected);
     assert_eq!(beside_entry(&page)[0], "Easy to guess");
 }
 
@@ -1025,7 +1022,7 @@ fn a_hidden_entry_keeps_its_place_after_a_new_password() {
     let id = row(&page, "Old forum").key.vault;
     change(&mut state, &mut page, "Old forum", STRONG[1]);
     state.estimate_for_test(usize::MAX);
-    state.fail_save_for_test(id);
+    state.fail_vault_save_for_test(id);
     page.refresh(&state, &around());
     assert_eq!(list(&page)[3..], ["[1 hidden]", "Old forum / not saved ~"]);
     assert_eq!(notice(&page).tone, Tone::Attention);
@@ -1073,7 +1070,7 @@ fn the_page_hears_when_a_save_has_failed() {
     page.refresh(&state, &around());
     assert_eq!(notice(&page).tone, Tone::Done);
     assert_eq!(list(&page)[0], "Security / No notices");
-    state.fail_save_for_test(id);
+    state.fail_vault_save_for_test(id);
     assert!(page.refresh(&state, &around()));
     assert_eq!(list(&page)[0], "Security / Not saved");
     assert_eq!(notice(&page).tone, Tone::Done, "this one was saved before");
@@ -1092,15 +1089,15 @@ fn while_the_file_is_written_it_says_so(cx: &mut TestAppContext) {
         // Any change of the vault goes into the same file.
         state.hide_notice(&shop, true, cx).expect("hidden");
         page.refresh(state, &around());
-        assert_eq!(beside_entry(&page), ["Saving the new password …"]);
+        assert_eq!(beside_entry(&page), ["Saving the new password…"]);
         assert_eq!(notice(&page).tone, Tone::Underway);
         assert_eq!(row(&page, "Radio").state, RowState::NotDone);
-        assert_eq!(list(&page)[0], "Security / Still saving …");
+        assert_eq!(list(&page)[0], "Security / Still saving…");
         page.select(None);
         page.refresh(state, &around());
         assert_eq!(
             overview(&page),
-            ["Still saving …", "2 entries checked, on this Mac only."]
+            ["Still saving…", "2 entries checked, on this Mac only."]
         );
     });
 }

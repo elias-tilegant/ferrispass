@@ -164,6 +164,7 @@ impl AppState {
             return;
         }
         self.explicit_selection = None;
+        self.show_request = None;
         self.drop_file_conflict();
         if self.overlay == Overlay::NotSaved {
             self.overlay = Overlay::None;

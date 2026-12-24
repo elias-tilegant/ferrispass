@@ -57,8 +57,6 @@
 //! an argument. The password reaches SAP GUI through the file (mode
 //! 0600 in our 0700 tempdir).
 
-use std::process::Command;
-
 use crate::domain::{CustomField, VaultEntry};
 
 use super::{LaunchContext, LaunchError, LaunchHandle, Launcher, TempLaunchFile};
@@ -110,27 +108,9 @@ impl Launcher for SapGuiMacLauncher {
     }
 
     fn launch(&self, ctx: LaunchContext<'_>) -> Result<LaunchHandle, LaunchError> {
-        let host = lookup(ctx.custom_fields, KEY_HOST)
-            .map(|v| v.trim().to_string())
-            .filter(|v| !v.is_empty())
-            .ok_or(LaunchError::MissingField(KEY_HOST))?;
-        let instance = lookup(ctx.custom_fields, KEY_INSTANCE)
-            .map(|v| resolve_instance_port(v.trim()))
-            .filter(|v| !v.is_empty())
-            .ok_or(LaunchError::MissingField(KEY_INSTANCE))?;
+        let logon = Logon::read(&ctx.entry.username, ctx.custom_fields)?;
         let password = ctx.password.ok_or(LaunchError::NoPassword)?;
-        let user = lookup(ctx.custom_fields, KEY_USER)
-            .filter(|v| !v.is_empty())
-            .unwrap_or_else(|| ctx.entry.username.clone());
-        let lang = lookup(ctx.custom_fields, KEY_LANG)
-            .map(|v| v.trim().to_string())
-            .unwrap_or_default();
-        let client = lookup(ctx.custom_fields, KEY_CLIENT)
-            .map(|v| normalize_client(v.trim()))
-            .unwrap_or_default();
-        let expert = expert_flag(ctx.custom_fields);
-
-        let body = render_sapc_body(&host, &instance, &user, &lang, &client, password, expert)?;
+        let body = launch_file(&logon, ctx.custom_fields, password)?;
         let temp_file = TempLaunchFile::create("sapc", body.as_bytes())?;
 
         // We don't `.wait()` - `open` returns as soon as Launch Services
@@ -138,22 +118,121 @@ impl Launcher for SapGuiMacLauncher {
         // seconds parsing it and connecting. `app::services::launches`
         // keeps the file until the cleanup time from the settings is over,
         // so SAP GUI has time to read it.
-        // Absolute path and a scrubbed environment: this hands a file holding
-        // a cleartext password to a child process, and resolving `open`
-        // through an inherited `$PATH` would let a shim placed anywhere on it
-        // receive that path instead of Launch Services.
-        Command::new("/usr/bin/open")
-            .arg(temp_file.path())
-            .env_clear()
-            .env("PATH", "/usr/bin:/bin")
-            .env("HOME", std::env::var_os("HOME").unwrap_or_default())
-            .spawn()?;
+        open(temp_file.path())?;
 
         Ok(LaunchHandle {
             temp_file: Some(temp_file),
             launcher_id: "sap-gui",
         })
     }
+}
+
+/// What the launch file of an entry says.
+fn launch_file(
+    logon: &Logon,
+    fields: &[CustomField],
+    password: &str,
+) -> Result<String, LaunchError> {
+    let Logon {
+        host,
+        port,
+        client,
+        user,
+    } = logon;
+    let lang = lookup(fields, KEY_LANG)
+        .map(|v| v.trim().to_string())
+        .unwrap_or_default();
+    render_sapc_body(
+        host,
+        port,
+        user,
+        &lang,
+        client,
+        password,
+        expert_flag(fields),
+    )
+}
+
+/// The key of the field that keeps `launch` from writing the file, since the
+/// file cannot carry a sign in it. It writes the same file, without the
+/// password: whoever asks before a sign-in does not have that.
+pub(crate) fn refused_field(entry: &VaultEntry) -> Option<&'static str> {
+    let logon = Logon::of(entry)?;
+    match launch_file(&logon, &entry.custom_fields, "") {
+        Err(LaunchError::UnsupportedCharacter { field }) => Some(field),
+        _ => None,
+    }
+}
+
+/// Absolute path and a scrubbed environment: this hands a file holding a
+/// cleartext password to a child process, and resolving `open` through an
+/// inherited `$PATH` would let a shim placed anywhere on it receive that path
+/// instead of Launch Services.
+#[cfg(not(test))]
+fn open(launch_file: &std::path::Path) -> std::io::Result<()> {
+    std::process::Command::new("/usr/bin/open")
+        .arg(launch_file)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", std::env::var_os("HOME").unwrap_or_default())
+        .spawn()
+        .map(drop)
+}
+
+/// Unit tests never start SAP GUI, whichever way they get here.
+#[cfg(test)]
+fn open(_: &std::path::Path) -> std::io::Result<()> {
+    Err(std::io::Error::other("a unit test starts no other program"))
+}
+
+/// Where a launch goes and as whom, read as the launch file gets it. The
+/// question before a production system reads it here too, so what somebody
+/// says yes to is what the launch does.
+pub(crate) struct Logon {
+    pub host: String,
+    /// The dispatcher's port, see [`resolve_instance_port`].
+    pub port: String,
+    /// Empty when the entry names none.
+    pub client: String,
+    pub user: String,
+}
+
+impl Logon {
+    fn read(username: &str, fields: &[CustomField]) -> Result<Self, LaunchError> {
+        let host = lookup(fields, KEY_HOST)
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+            .ok_or(LaunchError::MissingField(KEY_HOST))?;
+        let port = lookup(fields, KEY_INSTANCE)
+            .map(|v| resolve_instance_port(v.trim()))
+            .filter(|v| !v.is_empty())
+            .ok_or(LaunchError::MissingField(KEY_INSTANCE))?;
+        let client = lookup(fields, KEY_CLIENT)
+            .map(|v| normalize_client(v.trim()))
+            .unwrap_or_default();
+        let user = user_field(fields).map_or(username, |field| &field.value);
+        Ok(Self {
+            host,
+            port,
+            client,
+            user: user.to_string(),
+        })
+    }
+
+    /// `None` when the entry lacks the host or the instance.
+    pub fn of(entry: &VaultEntry) -> Option<Self> {
+        Self::read(&entry.username, &entry.custom_fields).ok()
+    }
+}
+
+/// The field a launch takes its user from in place of the entry's user name:
+/// `SAP_USER`, as soon as anything is in it. The main window reads it here
+/// too, so it names nobody else as the one who signs in.
+pub(crate) fn user_field(fields: &[CustomField]) -> Option<&CustomField> {
+    fields
+        .iter()
+        .find(|field| field.key == KEY_USER)
+        .filter(|field| !field.value.is_empty())
 }
 
 /// First-match lookup. Custom-field keys are unique per entry on
@@ -457,6 +536,56 @@ mod tests {
                 matches!(error, LaunchError::UnsupportedCharacter { field: named } if named == field),
                 "{host}/{user} should name {field}, got {error:?}"
             );
+        }
+    }
+
+    /// The main window names the field before anybody presses the button. It
+    /// has to be the one that a launch refuses.
+    #[test]
+    fn the_field_is_named_before_a_launch_refuses_it() {
+        let whole = |username: &str, changed: &str, value: &str| {
+            let mut fields = vec![
+                cf(KEY_HOST, "nhp.example\n"),
+                cf(KEY_INSTANCE, "00"),
+                cf(KEY_LANG, " DE "),
+                cf(KEY_CLIENT, "100"),
+            ];
+            fields.retain(|field| field.key != changed);
+            if !changed.is_empty() {
+                fields.push(cf(changed, value));
+            }
+            VaultEntry {
+                username: username.into(),
+                custom_fields: fields,
+                ..VaultEntry::default()
+            }
+        };
+        let launched = |entry: &VaultEntry| {
+            let refused = SAP_GUI_MAC.launch(LaunchContext {
+                entry,
+                password: Some("pw"),
+                custom_fields: &entry.custom_fields,
+            });
+            match refused.map(|_| ()) {
+                Err(LaunchError::UnsupportedCharacter { field }) => Some(field),
+                // No test gets any further, see `open`.
+                Err(LaunchError::Io(_)) => None,
+                other => panic!("{other:?}"),
+            }
+        };
+        for (entry, field) in [
+            (whole("N.WEISS", "", ""), None),
+            (whole("N.WEISS", KEY_EXPERT, "a=b"), None),
+            (whole("N&W", "", ""), Some(KEY_USER)),
+            (whole("N&W", KEY_USER, "N.WEISS"), None),
+            (whole("N.WEISS", KEY_USER, "N\nW"), Some(KEY_USER)),
+            (whole("N.WEISS", KEY_HOST, "host=nhp"), Some(KEY_HOST)),
+            (whole("N.WEISS", KEY_INSTANCE, "0&0"), Some(KEY_INSTANCE)),
+            (whole("N.WEISS", KEY_LANG, "D\rE"), Some(KEY_LANG)),
+            (whole("N.WEISS", KEY_CLIENT, "1=0"), Some(KEY_CLIENT)),
+        ] {
+            assert_eq!(refused_field(&entry), field);
+            assert_eq!(launched(&entry), field);
         }
     }
 

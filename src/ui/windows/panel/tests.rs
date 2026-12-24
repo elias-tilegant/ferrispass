@@ -56,7 +56,7 @@ pub(super) fn note_launch(entry_id: String, with_password: bool) {
     LAUNCHES.with(|launches| launches.borrow_mut().push((entry_id, with_password)));
 }
 
-fn launches() -> Vec<(String, bool)> {
+pub(crate) fn launches() -> Vec<(String, bool)> {
     LAUNCHES.with(|launches| launches.borrow().clone())
 }
 
@@ -361,7 +361,7 @@ fn panel_window(cx: &mut TestAppContext) -> Option<AnyWindowHandle> {
     cx.update(|cx| for_test(cx).0)
 }
 
-fn panel_is_open(cx: &mut TestAppContext) -> bool {
+pub(crate) fn panel_is_open(cx: &mut TestAppContext) -> bool {
     cx.update(|cx| is_open(cx))
 }
 
@@ -386,7 +386,7 @@ const KEYS_THAT_WAIT: [&str; 4] = ["enter", "cmd-c", "cmd-shift-c", "alt-cmd-c"]
 /// Presses `keystrokes` in the panel, one after the other, as someone who
 /// looks first: before Return and before a copy the clock moves on by the
 /// moment these keys need. `keys_at_once` leaves that out.
-fn keys(cx: &mut TestAppContext, panel: AnyWindowHandle, keystrokes: &str) {
+pub(crate) fn keys(cx: &mut TestAppContext, panel: AnyWindowHandle, keystrokes: &str) {
     for keystroke in keystrokes.split(' ') {
         if KEYS_THAT_WAIT.contains(&keystroke) {
             look(cx, panel);
@@ -1065,6 +1065,8 @@ fn return_asks_before_it_signs_in_to_a_production_system(cx: &mut TestAppContext
         assert!(!panel_is_open(cx), "{way}");
         // As after a lock, so that the next way is asked too.
         app.vm(cx).update(cx, |vm, _| vm.forget());
+        app.state
+            .read_with(cx, |state, _| state.confirmed().forget());
     }
 }
 
@@ -2969,11 +2971,13 @@ fn a_copy_marks_the_entry_as_recently_used(cx: &mut TestAppContext) {
     assert_eq!(app.recently_used(cx), ["Nordhafen VPN", "Webmail"]);
 }
 
+/// No window writes to the pasteboard itself. The panel and the main window
+/// each have one place that hands a value to the clipboard service.
 #[test]
 fn the_panel_never_touches_the_pasteboard() {
     let import = "use crate::app::services::clipboard::ClipboardService;";
     let mut found = Vec::new();
-    let mut secret_writes = 0;
+    let mut secret_writes = Vec::new();
     for (file, code) in panel_sources() {
         for (at, line) in code.lines().enumerate() {
             let line = line.trim();
@@ -2991,18 +2995,31 @@ fn the_panel_never_touches_the_pasteboard() {
             }
             // The one way in is the clipboard service's import. The setting
             // for the clear timer is the only other name with the word.
+            // The main window also hears from the service, for the countdown
+            // it shows.
             let rest = line.replace("clipboard_clear_secs", "");
-            if rest.contains("clipboard") && line != import {
+            let follows = file.ends_with("windows/main/mod.rs");
+            if rest.contains("clipboard") && line != import && !follows {
                 found.push(format!("{file}:{}: {line}", at + 1));
             }
-            secret_writes += line.matches("write_secret(").count();
+            if line.contains("write_secret(") {
+                secret_writes.push(
+                    file.rsplit_once("/windows/")
+                        .map(|(_, file)| file.to_string()),
+                );
+            }
         }
     }
     assert!(
         found.is_empty(),
-        "the panel reaches the pasteboard: {found:#?}"
+        "a window reaches the pasteboard: {found:#?}"
     );
-    assert_eq!(secret_writes, 1, "every copy goes through one write_secret");
+    secret_writes.sort();
+    assert_eq!(
+        secret_writes.iter().flatten().collect::<Vec<_>>(),
+        ["main/copy.rs", "panel/view.rs"],
+        "every copy goes through one write_secret of its window"
+    );
 }
 
 #[gpui::test]

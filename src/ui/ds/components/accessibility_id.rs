@@ -13,7 +13,7 @@
 //! such calls out of the rest of `src`.
 
 use gpui::{SharedString, StatefulInteractiveElement};
-use gpui_component::input::Input;
+use gpui_component::input::{Input, Textarea};
 
 /// The identifier a control shows to assistive technology and UI tests,
 /// `fp.<window>.<component>.<index>`.
@@ -75,6 +75,11 @@ impl AccessibilityId {
     /// Puts this id on the GPUI Kit's text input, which takes it through a
     /// method of its own that takes any text as well.
     pub(in crate::ui::ds) fn apply_to_input(&self, input: Input) -> Input {
+        input.accessibility_id(self.0.clone())
+    }
+
+    /// The same for the Kit's input of several lines, a type of its own.
+    pub(in crate::ui::ds) fn apply_to_textarea(&self, input: Textarea) -> Textarea {
         input.accessibility_id(self.0.clone())
     }
 }
@@ -303,8 +308,8 @@ mod tests {
 
     /// GPUI's `accessibility_id` takes any text, so a component or a window
     /// could hand it an entry title past the type. In `src` only this file
-    /// calls it, through `apply` and `apply_to_input`, which hand it an
-    /// `AccessibilityId`; the components keep the id as that type until
+    /// calls it, through `apply`, `apply_to_input` and `apply_to_textarea`,
+    /// which hand it an `AccessibilityId`; the components keep the id as that type until
     /// they apply it, and the windows hand it to the components' builders.
     /// The test reads every file under `src/ui/ds` other than this one and
     /// fails for any call to a method named `accessibility_id` or
@@ -341,8 +346,8 @@ mod tests {
         let here = raw_ids(include_str!("accessibility_id.rs"));
         assert_eq!(
             here.len(),
-            2,
-            "apply and apply_to_input are the two places here: {here:?}"
+            3,
+            "apply and its two kinds for the Kit are the places here: {here:?}"
         );
     }
 

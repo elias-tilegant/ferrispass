@@ -14,6 +14,7 @@
 //! passwords are wiped without an estimate, and results that are still on
 //! their way are dropped.
 
+use super::read::VaultSession;
 use super::*;
 use crate::app::health::leaving::{self, Past, Standing};
 use crate::app::health::notes::{self, NotesError, VaultNotes};
@@ -36,6 +37,18 @@ const AT_A_TIME: usize = 16;
 /// another one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct OpenVaultId(pub(super) VaultSessionId);
+
+impl OpenVaultId {
+    /// The open vault that `session` is about, or `None` for no vault.
+    pub fn of(session: VaultSession) -> Option<Self> {
+        session.0.map(Self)
+    }
+
+    /// The same vault, as what the window reads from calls it.
+    pub fn session(self) -> VaultSession {
+        VaultSession(Some(self.0))
+    }
+}
 
 /// An entry in one of the open vaults. Two files can hold the same entry under
 /// the same id, a copy above all, so the id alone does not say which is meant.
@@ -660,21 +673,18 @@ impl AppState {
     }
 
     /// Whether the changes of an open vault are in its file. `None` for a
-    /// vault that is not open.
+    /// vault that is not open. What failed has failed until a save works, also
+    /// while FerrisPass tries again: that is every few seconds at first.
     pub fn file_state(&self, vault: OpenVaultId) -> Option<FileState> {
         self.open_document(vault)?;
         if !self.unpersisted_vault_sessions.contains(&vault.0) {
             return Some(FileState::Written);
         }
-        if self.save_queue_contains_session(vault.0) {
+        let trouble = self.trouble_of(vault.0);
+        if trouble.is_none() && self.save_queue_contains_session(vault.0) {
             return Some(FileState::Writing);
         }
-        let mut unsaved = self.unsaved_vaults().into_iter();
-        let trouble = unsaved
-            .find(|unsaved| unsaved.is_of(vault.0))
-            .map(|unsaved| unsaved.trouble)
-            .unwrap_or_default();
-        Some(FileState::Failed(trouble))
+        Some(FileState::Failed(trouble.unwrap_or_default()))
     }
 
     // ------------------------------------------------- when someone leaves --

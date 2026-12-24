@@ -86,7 +86,7 @@ impl AppState {
     }
 
     /// The document of the vault on screen, for a test that changes it the way
-    /// a sync does.
+    /// an edit or a sync does, without the save that follows one.
     #[cfg(test)]
     pub(crate) fn document_for_test(&mut self) -> &mut VaultDocument {
         let VaultStatus::Open { document, .. } = &mut self.vault else {
@@ -244,6 +244,29 @@ impl AppState {
         if self.switch_to_unlocked(&path, cx) {
             return;
         }
+        let keyfile = self.keyfile_to_try(&path);
+        self.wait_for_password(path, keyfile, cx);
+    }
+
+    /// Asks again for the vault at `path`, which was on the screen when
+    /// everything was locked. Touch ID waits until someone asks for it.
+    ///
+    /// This does not look for a key file next to the vault. The vault can lie
+    /// on a share that no longer answers, and the frame that takes its
+    /// contents off the screen must not wait for that.
+    pub(crate) fn ask_again_after_lock(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        debug_assert!(matches!(self.vault, VaultStatus::Empty));
+        self.wait_for_password(path, None, cx);
+        // Before anything reads the new request.
+        self.require_biometric_confirmation();
+    }
+
+    fn wait_for_password(
+        &mut self,
+        path: PathBuf,
+        keyfile: Option<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
         self.rotate_auto_type_context();
         self.vault_selection_error = None;
         self.clear_pending_sync_unless(&path);
@@ -255,7 +278,7 @@ impl AppState {
         // most-recently parked one).
         self.park_active();
         self.vault = VaultStatus::AwaitingPassword {
-            keyfile: self.keyfile_to_try(&path),
+            keyfile,
             path,
             error: None,
         };

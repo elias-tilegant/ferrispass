@@ -105,6 +105,9 @@ impl AppShell {
             .pending_biometric_enrollment()
             .then(|| password.clone());
 
+        // The vault that waits with its changes opens with the key it had.
+        let is_held = self.state.read(cx).holds_unsaved_changes_of(&path);
+        let look_for_key_file = keyfile.is_none() && !is_held && self.key_file_is_unknown();
         self.confirm_pending_kdf_cost(cx);
         self.clear_unlock_form(window, cx);
         self.note_password_sent(cx);
@@ -117,18 +120,23 @@ impl AppShell {
         let held = self.state.read(cx).held_key(&path);
         let state = self.state.downgrade();
         let path_for_task = path.clone();
-        let keyfile_for_task = keyfile.clone();
-        let keyfile_for_enroll = keyfile.clone();
         let open_task = cx.background_spawn(async move {
+            let keyfile = if look_for_key_file {
+                KeePassRepository::suggested_keyfile(&path_for_task)
+            } else {
+                keyfile
+            };
             // Why it failed is worked out here, off the foreground: telling
             // a missing key file from a missing vault takes a look at the
             // disk.
-            let result = held::open(&path_for_task, password, keyfile_for_task.as_deref(), held);
-            (path_for_task, result)
+            // `open` drops the password before the key derivation.
+            let result = held::open(&path_for_task, password, keyfile.as_deref(), held);
+
+            (path_for_task, keyfile, result)
         });
 
         cx.spawn(async move |this, cx| {
-            let (path, result) = open_task.await;
+            let (path, keyfile, result) = open_task.await;
             // Before the state changes: the form is cleared once it has.
             let password_for_enroll = this
                 .update(cx, |shell, _| {
@@ -165,7 +173,7 @@ impl AppShell {
                 // silent no-op; surface enrolment failure as an in-app
                 // notification instead.
                 let enroll_result = state.update(cx, |state, cx| {
-                    state.complete_biometric_enrollment(path, keyfile_for_enroll, &password, cx)
+                    state.complete_biometric_enrollment(path, keyfile, &password, cx)
                 });
                 if let Ok(Err(error)) = enroll_result {
                     crate::biometric::note_failure(

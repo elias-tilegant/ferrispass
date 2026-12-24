@@ -1,22 +1,19 @@
 //! The list and the overview beside it.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gpui::SharedString;
 
-use super::{
-    Around, Beside, EndRow, HideNotice, Item, Place, Row, RowState, Saved, SecurityVm, Visit,
-    notice,
-};
+use super::{Around, Beside, EndRow, Item, Place, Row, RowState, Saved, SecurityVm, Visit, notice};
 use crate::app::health::{Due, Finding, Findings, Reason, SOON_DAYS, Shared};
 use crate::app::kinds::{EntryKind, classify};
 use crate::app::{AppState, EntryInVault, FileState, OpenVaultId, VaultHealth};
 use crate::i18n::fmt;
 use crate::keepass::SaveTrouble;
 use crate::ui::vm::panel::{display_untrusted, vault_name};
-use crate::ui::vm::save::not_saved;
+use crate::ui::vm::save::{InTheBar, not_saved};
 use crate::{tp, tr};
 
 /// What there is to do, large the first of it.
@@ -52,6 +49,9 @@ pub struct UnsavedVault {
     pub title: SharedString,
     /// What went wrong and what becomes of it, as everywhere in the window.
     pub why: SharedString,
+    /// Leads to what can be done about it. The window does that for the vault
+    /// it shows only.
+    pub verb: Option<SharedString>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -150,7 +150,8 @@ pub(super) fn build(
     for saved in &mut visit.saved {
         saved.in_file |= state.file_state(saved.key.vault) == Some(FileState::Written);
     }
-    let groups = groups(state, health, found, visit);
+    let mut groups = groups(state, health, found, visit);
+    name_the_other_vaults(&mut groups);
     visit.order = groups
         .iter()
         .flat_map(|(place, rows)| rows.iter().map(|row| (*place, row.key.clone())))
@@ -205,6 +206,7 @@ impl Files {
             Some(FileState::Failed(trouble)) => Some(UnsavedVault {
                 title: vault_name(vault.path),
                 why: not_saved(trouble, false).in_full(),
+                verb: vault.shown.then(|| InTheBar::of(trouble).label()),
             }),
             _ => None,
         });
@@ -276,6 +278,20 @@ fn groups(
     groups
 }
 
+/// The rows that are not in the vault most of them are in say where they are.
+/// Of two with as many it is the one that was opened first.
+fn name_the_other_vaults(groups: &mut [Group]) {
+    let mut rows: Vec<&mut Row> = groups.iter_mut().flat_map(|(_, rows)| rows).collect();
+    let mut counts: BTreeMap<OpenVaultId, usize> = BTreeMap::new();
+    for row in &rows {
+        *counts.entry(row.key.vault).or_default() += 1;
+    }
+    let most = counts.into_iter().rev().max_by_key(|(_, count)| *count);
+    for row in &mut rows {
+        row.names_vault = most.is_some_and(|(most, _)| row.key.vault != most);
+    }
+}
+
 fn notice_of(found: &Findings, at: usize) -> Option<&Finding> {
     let mut all = found.shown.iter().chain(&found.hidden);
     all.find(|finding| finding.at == at)
@@ -327,10 +343,15 @@ fn row(health: &VaultHealth<'_>, finding: &Finding) -> Row {
             (!user.is_empty()).then(|| display_untrusted(user))
         }
     };
+    let reason = finding.reason();
+    let says = second_line
+        .clone()
+        .filter(|_| reason != Reason::Guessable)
+        .unwrap_or_else(|| name(reason));
     Row {
         second_line,
         hidden: health.is_hidden(finding.at),
-        ..plain_row(health, finding.at)
+        ..plain_row(health, finding.at, says)
     }
 }
 
@@ -343,17 +364,17 @@ fn changed_row(state: &AppState, health: &VaultHealth<'_>, at: usize, saved: &Sa
         Progress::Done => tr!("security.row.saved", time = fmt::time(&saved.at)),
     };
     Row {
-        second_line: Some(says),
+        second_line: Some(says.clone()),
         state: if progress == Progress::Done {
             RowState::Saved
         } else {
             RowState::NotDone
         },
-        ..plain_row(health, at)
+        ..plain_row(health, at, says)
     }
 }
 
-fn plain_row(health: &VaultHealth<'_>, at: usize) -> Row {
+fn plain_row(health: &VaultHealth<'_>, at: usize, says: SharedString) -> Row {
     let entry = health.entry(at);
     let vault = health.vault_of(at);
     let role = match classify(entry, None) {
@@ -364,9 +385,11 @@ fn plain_row(health: &VaultHealth<'_>, at: usize) -> Row {
         key: health.key(at),
         title: title(health, at),
         second_line: None,
+        says,
         state: RowState::NeedsCare,
         role,
-        vault: (!vault.shown).then(|| vault_name(vault.path)),
+        vault: vault_name(vault.path),
+        names_vault: false,
         hidden: false,
     }
 }
@@ -463,10 +486,7 @@ pub(super) fn beside(
     Beside::Entry {
         key: key.clone(),
         notice,
-        hide: finding.map(|finding| HideNotice {
-            word: tr!("security.hidden.hide"),
-            on: health.is_hidden(finding.at),
-        }),
+        hidden: finding.map(|finding| health.is_hidden(finding.at)),
     }
 }
 

@@ -94,14 +94,15 @@
 //! - Nothing here writes to a log, and no text here holds a password or a
 //!   one-time code.
 
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use gpui::{Keystroke, SharedString};
 
+use crate::app::confirmed::{Confirmed, SignInTarget};
 use crate::app::kinds::{self, EntryKind, SapRole, SapSystem, Sid};
+use crate::app::read::VaultSession;
 use crate::app::registry::{
     self, AsksFirst, CommandCtx, CommandId, Enablement, SelectedKind, Selection, Surface, UrlKind,
 };
@@ -167,6 +168,8 @@ pub struct Hit {
     pub has_otp: bool,
     /// SAP GUI has the host and the instance it needs to sign in.
     sap_connection: bool,
+    /// What a sign-in goes to, for a production system.
+    target: Option<SignInTarget>,
     /// How many listed rows stand for the same system as this one, this one
     /// included: 1 for a row without a twin.
     pub twins: usize,
@@ -205,7 +208,8 @@ impl Hit {
     fn new(entry: &VaultEntry, twins: usize, exact: bool, vault: &SharedString) -> Self {
         let shown = shown_fields(entry);
         let mut kind = kinds::classify(&shown, None);
-        let production = kind.is_production() || kinds::classify(entry, None).is_production();
+        let whole = kinds::classify(entry, None);
+        let production = kind.is_production() || whole.is_production();
         if production && let EntryKind::Sap(sap) = &mut kind {
             sap.role = Some(SapRole::Prd);
         }
@@ -246,6 +250,7 @@ impl Hit {
             has_otp: shown.has_otp,
             sap_connection: matches!(kind, EntryKind::Sap(_))
                 && launch::primary_launcher_for(entry).is_some(),
+            target: SignInTarget::of(entry, &whole).filter(|_| production),
             twins,
             exact,
             login_as_shown,
@@ -837,9 +842,9 @@ pub struct PanelVm {
     explicit: bool,
     /// What the bar asks before a press on a production system runs.
     question: Option<Question<Asked>>,
-    /// The production systems a sign-in was confirmed for, each by its vault
-    /// and its entry, until that vault locks.
-    confirmed: HashSet<(PathBuf, String)>,
+    /// The production systems a sign-in was confirmed for, here or in the
+    /// main window, until their vault locks.
+    confirmed: Confirmed,
     drawn: ResultsDrawn,
     /// Since when the selected row has been fully in view.
     in_view: RowInView,
@@ -851,6 +856,8 @@ pub struct PanelVm {
     remembered_entry: Option<String>,
     /// The open vault's file.
     vault_path: Option<PathBuf>,
+    /// The open vault for as long as it is unlocked.
+    vault: VaultSession,
     /// The state of the vault the results were read from. Every change of a
     /// vault makes a new snapshot.
     read_from: Weak<VaultSnapshot>,
@@ -904,13 +911,14 @@ impl Default for PanelVm {
             selection: ListSelection::first(0),
             explicit: false,
             question: None,
-            confirmed: HashSet::new(),
+            confirmed: Confirmed::default(),
             drawn: ResultsDrawn::new(),
             in_view: RowInView::new(),
             waiting_code: None,
             remembered_at: None,
             remembered_entry: None,
             vault_path: None,
+            vault: VaultSession::default(),
             read_from: Weak::new(),
             vault_name: None,
             parked_vaults: 0,
@@ -994,6 +1002,11 @@ impl PanelVm {
         }
         self.read_from = read_from;
         self.vault_path = Some(path.clone());
+        self.vault = state
+            .open_vault()
+            .map(|vault| vault.id().session())
+            .unwrap_or_default();
+        self.confirmed = state.confirmed();
         let name = vault_name(path);
         self.parked_vaults = state
             .unlocked_paths()
@@ -1011,6 +1024,11 @@ impl PanelVm {
         tell_apart(&mut hits);
         self.vault_name = Some(name);
         self.set_results(hits);
+        // The main window has asked the same by now, and somebody said yes.
+        let asks = |question: &Question<Asked>| self.asks_first(question.about().command);
+        if self.question.as_ref().is_some_and(|q| asks(q).is_none()) {
+            self.question = None;
+        }
     }
 
     /// A new query: the results for it, with the first row selected.
@@ -1149,7 +1167,8 @@ impl PanelVm {
     }
 
     /// Whether the bar has to ask before `command` acts on the selected row,
-    /// by the registry's rule. A sign-in that was confirmed asks no more.
+    /// by the registry's rule. A sign-in to a system that was confirmed asks no
+    /// more, whichever entry or window it was confirmed with.
     fn asks_first(&self, command: CommandId) -> Option<AsksFirst> {
         let hit = self.selected()?;
         let ctx = CommandCtx {
@@ -1161,26 +1180,21 @@ impl PanelVm {
         };
         let why = registry::asks_first(command, &ctx)?;
         let confirmed = why == AsksFirst::SignIn
-            && self
-                .system()
-                .is_some_and(|system| self.confirmed.contains(&system));
+            && hit
+                .target
+                .is_some_and(|target| self.confirmed.contains(self.vault, target));
         (!confirmed).then_some(why)
     }
 
-    /// The question was answered: the row counts as picked, and a sign-in is
-    /// not asked about again until the vault locks.
+    /// The question was answered: the row counts as picked, and a sign-in to
+    /// the same system is not asked about again until the vault locks.
     fn answered(&mut self, why: AsksFirst) {
         self.explicit = true;
         if why == AsksFirst::SignIn
-            && let Some(system) = self.system()
+            && let Some(target) = self.selected().and_then(|hit| hit.target)
         {
-            self.confirmed.insert(system);
+            self.confirmed.add(self.vault, target);
         }
-    }
-
-    /// The selected entry and the vault it is in.
-    fn system(&self) -> Option<(PathBuf, String)> {
-        Some((self.vault_path.clone()?, self.selected()?.entry_id.clone()))
     }
 
     /// The question is on the screen at `now`. The view says so with every
@@ -1212,12 +1226,6 @@ impl PanelVm {
                 asked.by == PressedBy::Return && asked.command != CommandId::ENTRY_PRIMARY
             })
             .is_some()
-    }
-
-    /// The vaults at `unlocked` are the ones still unlocked. What was confirmed
-    /// for an entry of another one has to be confirmed again.
-    pub fn keep_confirmed(&mut self, unlocked: &[PathBuf]) {
-        self.confirmed.retain(|(vault, _)| unlocked.contains(vault));
     }
 
     /// The selected entry's one-time code is about to end: the next one is
@@ -1550,19 +1558,12 @@ impl PanelVm {
             .remembered_at
             .is_some_and(|closed| now.saturating_duration_since(closed) >= MEMORY);
         if stale {
-            self.forget_search();
+            self.forget();
         }
     }
 
-    /// Forgets the search, the results and the selection. A confirmed sign-in
-    /// is no part of them: it counts until its vault locks.
-    pub fn forget_search(&mut self) {
-        let confirmed = std::mem::take(&mut self.confirmed);
-        self.forget();
-        self.confirmed = confirmed;
-    }
-
-    /// Forgets everything, as locking does.
+    /// Forgets the search, the results and the selection. Which sign-ins were
+    /// confirmed is not this model's to forget: it counts until the lock.
     pub fn forget(&mut self) {
         *self = Self::default();
     }

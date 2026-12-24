@@ -20,10 +20,13 @@
 //! licence in `assets/licenses/ISC-Lucide.txt`. The Kit's other glyphs keep
 //! its own weight.
 
-use gpui::{SharedString, Styled as _, Svg, svg};
+use gpui::{SharedString, Styled as _, Svg, Transformation, Window, point, px, radians, svg};
 use gpui_component::IconNamed;
 
 use super::typography::u;
+
+/// The side of the grid the glyphs are drawn on.
+const GRID: f32 = 16.0;
 
 macro_rules! glyphs {
     ($($variant:ident => $name:literal,)*) => {
@@ -106,6 +109,7 @@ glyphs! {
     Person => "person",
     File => "file",
     Cloud => "cloud",
+    Update => "update",
     Key => "key",
     Link => "link",
     // The print of a version, filled.
@@ -114,6 +118,18 @@ glyphs! {
     PrintSquare => "print-square",
     PrintDiamond => "print-diamond",
     PrintStar => "print-star",
+    // The chest: its two parts for a lid that moves, and shut in one piece
+    // as the sign of a locked vault.
+    ChestBase => "chest-base",
+    ChestLid => "chest-lid",
+    ChestShut => "chest-shut",
+    // The six sides of the die that rolls.
+    Dice1 => "dice-1",
+    Dice2 => "dice-2",
+    Dice3 => "dice-3",
+    Dice4 => "dice-4",
+    Dice5 => "dice-5",
+    Dice6 => "dice-6",
 }
 
 impl IconNamed for FpIcon {
@@ -156,6 +172,36 @@ pub fn glyph(icon: FpIcon, size: IconSize) -> Svg {
         .path(icon.asset_path())
         .size(u(size.points()))
         .flex_none()
+}
+
+/// How a glyph stands that turns, such as a lid on its hinge.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Turned {
+    /// Clockwise, in degrees.
+    pub degrees: f32,
+    /// The point it turns around, on the grid of 16.
+    pub around: (f32, f32),
+    /// How far it is lifted afterwards, on the same grid.
+    pub lift: f32,
+}
+
+/// `icon` at `size`, turned. It takes the room it takes when it lies still.
+/// GPUI turns a glyph around its middle, so this moves the middle along.
+pub fn glyph_turned(icon: FpIcon, size: IconSize, turned: Turned, window: &Window) -> Svg {
+    let point_of_grid = f32::from(u(size.points()).to_pixels(window.rem_size())) / GRID;
+    let (sin, cos) = turned.degrees.to_radians().sin_cos();
+    let x = GRID / 2.0 - turned.around.0;
+    let y = GRID / 2.0 - turned.around.1;
+    let moved = (
+        turned.around.0 + x * cos - y * sin - GRID / 2.0,
+        turned.around.1 + x * sin + y * cos - GRID / 2.0 - turned.lift,
+    );
+    glyph(icon, size).with_transformation(
+        Transformation::rotate(radians(turned.degrees.to_radians())).with_translation(point(
+            px(moved.0 * point_of_grid),
+            px(moved.1 * point_of_grid),
+        )),
+    )
 }
 
 #[cfg(test)]
@@ -461,7 +507,7 @@ mod tests {
     fn kebab(variant: &str) -> String {
         let mut name = String::new();
         for c in variant.chars() {
-            if c.is_ascii_uppercase() && !name.is_empty() {
+            if (c.is_ascii_uppercase() || c.is_ascii_digit()) && !name.is_empty() {
                 name.push('-');
             }
             name.push(c.to_ascii_lowercase());
@@ -544,6 +590,20 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The sign of a locked vault is the chest of the lock button with its
+    /// lid down.
+    #[test]
+    fn the_shut_chest_is_its_two_parts() {
+        let read = |icon: FpIcon| {
+            let file = icons_dir().join("fp").join(format!("{}.svg", icon.name()));
+            std::fs::read_to_string(file).expect("read the glyph")
+        };
+        let (base, lid) = (read(FpIcon::ChestBase), read(FpIcon::ChestLid));
+        let lid = &lid[lid.find("<path").expect("a path")..];
+        let shut = base.replace("</svg>\n", lid);
+        assert_eq!(read(FpIcon::ChestShut), shut);
     }
 
     /// The files directly under `assets/icons/` are exactly the Kit glyphs

@@ -601,7 +601,7 @@ impl Facts {
             None => (tr!("vault_settings.sync.up_to_date"), Sign::Good),
             Some(at) if at.date_naive() == self.now.date_naive() => {
                 let time = fmt::time(at);
-                let name = tr!("vault_settings.sync.up_to_date_at", time = time);
+                let name = tr!("main.sync.up_to_date", time = time);
                 (name, Sign::Good)
             }
             Some(at) => {
@@ -692,7 +692,7 @@ impl Facts {
         }
     }
 
-    /// What "Disconnect ..." asks, or `None` when nothing is synced.
+    /// What "Disconnect…" asks, or `None` when nothing is synced.
     pub fn disconnect(&self) -> Option<Question> {
         self.sync()?;
         let ends = Some(tr!("vault_settings.disconnect.no_more"));
@@ -703,7 +703,7 @@ impl Facts {
         })
     }
 
-    /// What "Remove ..." asks. It names what is deleted, and only what there
+    /// What "Remove…" asks. It names what is deleted, and only what there
     /// is.
     pub fn remove(&self) -> Question {
         let goes = match (self.stored.touch_id, self.stored.sync) {

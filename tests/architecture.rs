@@ -1478,6 +1478,244 @@ fn content_reads_are_found_outside_tests_only() {
     );
 }
 
+// ------------------------------------------------- test runs and the Mac --
+
+/// Names that lead to the keyboard, the clipboard and the other programs of
+/// the Mac, and the one file that has each. Real key events go to the program
+/// in front: a unit test that got as far as enigo once typed a user name, a
+/// password and Return into it. The clipboard is the user's as well.
+const KEPT_FROM_TESTS: &[(&str, &str)] = &[
+    ("enigo", "src/autotype/typer.rs"),
+    ("Enigo", "src/autotype/typer.rs"),
+    ("macos_accessibility_client", "src/autotype/permissions.rs"),
+    ("carbon", "src/platform/secure_input.rs"),
+    ("generalPasteboard", "src/clipboard_macos.rs"),
+];
+
+/// Beginnings of the system calls that send a key or a click. enigo makes
+/// them; nothing here does.
+const EVENT_SENDERS: &[&str] = &[
+    "CGEventPost",
+    "CGEventTapPost",
+    "CGEventCreateKeyboardEvent",
+    "CGEventCreateMouseEvent",
+    "CGEventKeyboardSetUnicodeString",
+    "CGPostKeyboardEvent",
+    "CGPostMouseEvent",
+    "AXUIElementPostKeyboardEvent",
+];
+
+/// Modules and types that integration tests and examples stay away from: they
+/// get the library without the stand-ins.
+const NOT_WITHOUT_STAND_INS: &[&str] = &["autotype", "SystemPasteboard", "write_secret_text"];
+
+/// Files that start another program in a unit test build as well. `run`
+/// starts the one the user names on the command line.
+const STARTS_PROGRAMS: &[&str] = &["src/cli.rs"];
+
+/// Unit tests press no key and start no app on the developer's Mac. What does
+/// is switched off in a test build, where it is written, so no test has to
+/// know about it. The same goes for the clipboard.
+#[test]
+fn a_test_run_stays_off_the_keyboard_and_the_clipboard() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let sources: Vec<(String, String)> = rust_sources(root)
+        .into_iter()
+        .map(|(rel, path)| {
+            let source =
+                fs::read_to_string(&path).unwrap_or_else(|err| panic!("cannot read {rel}: {err}"));
+            (rel, source)
+        })
+        .collect();
+    let test_only = test_only_files(&sources).unwrap_or_else(|err| panic!("{err}"));
+
+    let mut problems = Vec::new();
+    let mut keyboards = Vec::new();
+    for (rel, source) in &sources {
+        let in_tests = test_only.contains(rel);
+        let found = reaches(source).unwrap_or_else(|err| panic!("cannot tokenize {rel}: {err}"));
+        for Reach { line, what, build } in found {
+            let allowed = match &what {
+                Way::Keyboard => {
+                    keyboards.push(format!("{rel}:{line}"));
+                    build == Build::NeverInTests
+                }
+                Way::Name(name) => {
+                    let place = (name.as_str(), rel.as_str());
+                    KEPT_FROM_TESTS.contains(&place) && build == Build::NeverInTests
+                }
+                Way::Sender(_) => false,
+                Way::Module(_) => rel.starts_with("src/"),
+                Way::Program => {
+                    let unit_tests_only = in_tests || build == Build::OnlyInTests;
+                    !rel.starts_with("src/")
+                        || unit_tests_only
+                        || build == Build::NeverInTests
+                        || STARTS_PROGRAMS.contains(&rel.as_str())
+                }
+            };
+            if !allowed {
+                problems.push(format!("{rel}:{line}: {what:?} in a build for tests"));
+            }
+        }
+    }
+    assert!(
+        problems.is_empty(),
+        "a test run could reach the keyboard, the clipboard or another program of this Mac. Put it behind \
+         `#[cfg(not(test))]`, with a stand-in for the tests:\n{}",
+        problems.join("\n")
+    );
+    assert_eq!(keyboards.len(), 1, "one place types: {keyboards:?}");
+}
+
+/// Which builds an item is in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Build {
+    OnlyInTests,
+    NeverInTests,
+    Any,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Way {
+    /// `Enigo::new`, the connection to the keyboard.
+    Keyboard,
+    /// A name from [`KEPT_FROM_TESTS`].
+    Name(String),
+    /// A call from [`EVENT_SENDERS`].
+    Sender(String),
+    /// A name from [`NOT_WITHOUT_STAND_INS`]. An entry of the keepass crate
+    /// has a field `autotype`, which is something else.
+    Module(String),
+    /// `Command::new`.
+    Program,
+}
+
+struct Reach {
+    line: usize,
+    what: Way,
+    build: Build,
+}
+
+/// Everything in code that could reach the keyboard, the clipboard or another
+/// program.
+fn reaches(source: &str) -> Result<Vec<Reach>, String> {
+    let p = parse(source)?;
+    let only = cfg_test_items(&p);
+    let never = not_test_items(&p);
+    let t = &p.tokens;
+    let makes_new = |i: usize| {
+        t.get(i + 1).is_some_and(|t| t.is_punct(':'))
+            && t.get(i + 2).is_some_and(|t| t.is_punct(':'))
+            && t.get(i + 3).is_some_and(|t| t.name() == Some("new"))
+    };
+    let mut found = Vec::new();
+    for (i, token) in t.iter().enumerate() {
+        let Some(name) = token.name() else { continue };
+        let what = if name == "Enigo" && makes_new(i) {
+            Way::Keyboard
+        } else if KEPT_FROM_TESTS.iter().any(|(kept, _)| *kept == name) {
+            Way::Name(name.to_string())
+        } else if EVENT_SENDERS.iter().any(|sends| name.starts_with(sends)) {
+            Way::Sender(name.to_string())
+        } else if NOT_WITHOUT_STAND_INS.contains(&name) && !(i > 0 && t[i - 1].is_punct('.')) {
+            Way::Module(name.to_string())
+        } else if name == "Command" && makes_new(i) {
+            Way::Program
+        } else {
+            continue;
+        };
+        let build = if never.iter().any(|item| item.contains(&i)) {
+            Build::NeverInTests
+        } else if only.iter().any(|item| item.contains(&i)) {
+            Build::OnlyInTests
+        } else {
+            Build::Any
+        };
+        found.push(Reach {
+            line: token.line,
+            what,
+            build,
+        });
+    }
+    Ok(found)
+}
+
+/// Token ranges of what an outer `#[cfg(not(test))]`, or a `#[cfg(all(..))]`
+/// with `not(test)` as one of its parts, keeps out of a test build. An `any`
+/// does not, and is no such item.
+fn not_test_items(p: &Parsed) -> Vec<std::ops::RangeInclusive<usize>> {
+    let t = &p.tokens;
+    let word = |token: &Token, word: &str| token.is_keyword(word);
+    attributes(p)
+        .into_iter()
+        .filter(|attr| {
+            let inside = &t[attr.open + 1..attr.close];
+            if attr.inner || inside.len() < 6 || !word(&inside[0], "cfg") {
+                return false;
+            }
+            let not_test = |part: &[Token]| {
+                part.len() == 4
+                    && word(&part[0], "not")
+                    && part[1].is_punct('(')
+                    && word(&part[2], "test")
+                    && part[3].is_punct(')')
+            };
+            let condition = &inside[2..inside.len() - 1];
+            let all = word(&condition[0], "all")
+                && condition.iter().all(|token| !word(token, "any"))
+                && condition[2..condition.len() - 1]
+                    .split(|token| token.is_punct(','))
+                    .any(not_test);
+            not_test(condition) || all
+        })
+        .map(|attr| attr.hash..=item_end(p, attr.close + 1))
+        .collect()
+}
+
+#[test]
+fn ways_out_of_a_test_are_found_with_their_build() {
+    let source = r##"
+        // Enigo::new in a comment
+        const NOTE: &str = "Enigo::new(&settings)";
+        #[cfg(not(test))]
+        mod keyboard { use enigo::Enigo; fn new() { Enigo::new(&s); } }
+        #[cfg(all(target_os = "macos", not(test)))]
+        fn open() { Command::new("/usr/bin/open"); }
+        #[cfg(any(target_os = "macos", not(test)))]
+        fn wrong() { Command::new("open"); }
+        #[cfg(all(target_os = "macos", not(any(test, doc))))]
+        fn unread() { enigo::Enigo::new(&s); }
+        #[cfg(test)]
+        mod tests { fn child() { Command::new("/bin/sh"); } }
+        fn real() { CGEventPostToPid(1, event); crate::autotype::execute(plan); }
+        fn field() { entry.autotype.is_some(); }
+        fn copy() { NSPasteboard::generalPasteboard(); }
+    "##;
+    let found: Vec<_> = reaches(source)
+        .expect("scan")
+        .into_iter()
+        .map(|reach| (reach.line, reach.what, reach.build))
+        .collect();
+    let name = |name: &str| Way::Name(name.to_string());
+    assert_eq!(
+        found,
+        vec![
+            (5, name("enigo"), Build::NeverInTests),
+            (5, name("Enigo"), Build::NeverInTests),
+            (5, Way::Keyboard, Build::NeverInTests),
+            (7, Way::Program, Build::NeverInTests),
+            (9, Way::Program, Build::Any),
+            (11, name("enigo"), Build::Any),
+            (11, Way::Keyboard, Build::Any),
+            (13, Way::Program, Build::OnlyInTests),
+            (14, Way::Sender("CGEventPostToPid".to_string()), Build::Any),
+            (14, Way::Module("autotype".to_string()), Build::Any),
+            (16, name("generalPasteboard"), Build::Any),
+        ]
+    );
+}
+
 // ------------------------------------------------------------- idle clock --
 
 /// Files that may call `activity::touch` or `activity::touch_at`, with the source each call names.
@@ -2944,6 +3182,38 @@ fn files_under_a_test_only_module_are_found() {
             "src/shell/clock_tests/helpers.rs",
             "src/shell/render/render_tests/mod.rs",
         ]
+    );
+}
+
+/// Where the switch for the unfinished main window is read.
+const NEW_WINDOW_SWITCH: &str = "src/ui/windows/main/switch.rs";
+
+/// The new main window is not finished, so nobody can turn it on in a release
+/// build. Its environment variable is named in one file, and what that file
+/// says about it depends on `debug_assertions`.
+#[test]
+fn only_a_debug_build_can_open_the_new_window() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let name = ["FERRISPASS", "NEW", "WINDOW"].join("_");
+    let mut readers = Vec::new();
+    for (file, path) in rust_sources(root) {
+        let source = fs::read_to_string(&path).expect("read a source file");
+        if source.contains(&name) {
+            readers.push(file);
+        }
+    }
+    assert_eq!(readers, [NEW_WINDOW_SWITCH], "the switch has one place");
+
+    let source = fs::read_to_string(root.join(NEW_WINDOW_SWITCH)).expect("read the switch");
+    let reads: Vec<&str> = source
+        .lines()
+        .filter(|line| line.contains("std::env") || line.contains("env!("))
+        .map(str::trim)
+        .collect();
+    assert_eq!(
+        reads,
+        ["cfg!(all(debug_assertions, not(test))) && std::env::var_os(SWITCH).is_some()"],
+        "a release build must not look at the environment for it"
     );
 }
 

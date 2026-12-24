@@ -71,6 +71,9 @@ impl AppState {
         self.drop_file_conflict();
         self.rotate_auto_type_context();
         self.forget_new_passwords();
+        self.confirmed.forget();
+        // A request to show an entry is about the vault that goes away.
+        self.show_request = None;
         self.discard_deferred_armed = false;
         self.health = health::Health::default();
         self.deferred_lock_since = Some(std::time::Instant::now());
@@ -146,6 +149,9 @@ impl AppState {
     pub(super) fn lock_vault_now(&mut self) {
         debug_assert!(!self.has_unpersisted_save_work());
         self.rotate_auto_type_context();
+        self.confirmed.forget();
+        // A request to show an entry is about the vault that goes away.
+        self.show_request = None;
         self.discard_deferred_armed = false;
         self.health = health::Health::default();
         // Nothing is waiting for an answer once there is nothing to answer
@@ -225,11 +231,16 @@ impl AppState {
         is_within(self.unlocked_since, window)
     }
 
-    /// `true` while a vault is being opened with the password Touch ID gave,
-    /// for an unlock that was started `window` ago or earlier. The vault is
-    /// not `Opening` during that time.
-    pub(crate) fn touch_id_opens_since(&self, window: std::time::Duration) -> bool {
-        self.biometric_answer_is_in() && !is_within(self.unlock_started_at, window)
+    /// `true` when the newest unlock was started less than `window` ago, for
+    /// the same check: someone who has just sent a password is back.
+    pub(crate) fn unlock_started_within(&self, window: std::time::Duration) -> bool {
+        is_within(self.unlock_started_at, window)
+    }
+
+    /// `true` while a vault is being opened, also with the password Touch ID
+    /// gave. The vault is not `Opening` during that time.
+    pub(crate) fn is_opening(&self) -> bool {
+        matches!(self.vault, VaultStatus::Opening { .. }) || self.biometric_answer_is_in()
     }
 
     /// Whether the deferred-lock screen may offer "Discard changes and

@@ -40,6 +40,7 @@ use gpui::SharedString;
 use crate::app::health::Reason;
 use crate::app::kinds::SapRole;
 use crate::app::{AppState, EntryInVault, HealthStamp, OpenVaultId};
+use crate::i18n::{Language, current_language};
 
 /// What the model cannot read from the vaults.
 #[derive(Clone, Copy, Debug)]
@@ -59,8 +60,8 @@ pub struct SecurityPage {
     looked: list::Looked,
     stamp: HealthStamp,
     /// What it was built with besides the vaults: the offset of the time zone,
-    /// which says where a day begins, and what [`Around`] has.
-    built_with: Option<(FixedOffset, bool, bool)>,
+    /// which says where a day begins, what [`Around`] has, and the language.
+    built_with: Option<(FixedOffset, bool, bool, Language)>,
     /// When the page shows something else without any change.
     good_until: Option<DateTime<Utc>>,
     /// Something changed here since the page was built.
@@ -134,10 +135,17 @@ pub struct Row {
     pub title: SharedString,
     /// The reason, or the user for a password that is easy to guess.
     pub second_line: Option<SharedString>,
+    /// Why it stands here, which VoiceOver reads after the name. The user
+    /// belongs to the name, so it is not that.
+    pub says: SharedString,
     pub state: RowState,
     pub role: Option<SapRole>,
-    /// The name of its vault, for one that is not on screen.
-    pub vault: Option<SharedString>,
+    /// The name of its vault.
+    pub vault: SharedString,
+    /// It is not in the vault most of the list is in, so the row says where.
+    /// Which vault is on screen does not matter: showing an entry changes
+    /// that, and the names would come and go under the pointer.
+    pub names_vault: bool,
     /// Its notice is hidden.
     pub hidden: bool,
 }
@@ -175,17 +183,11 @@ pub enum Beside {
     Entry {
         key: EntryInVault,
         notice: Notice,
-        /// `None` when nothing is left to hide, after a new password.
-        hide: Option<HideNotice>,
+        /// Whether the notice is hidden, which the menu of the entry shows
+        /// with a check mark. `None` when nothing is left to hide, after a new
+        /// password.
+        hidden: Option<bool>,
     },
-}
-
-/// The command in the menu of the entry.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct HideNotice {
-    pub word: SharedString,
-    /// It is hidden, which the menu shows with a check mark.
-    pub on: bool,
 }
 
 impl SecurityPage {
@@ -200,7 +202,12 @@ impl SecurityPage {
     /// [`AppState::check_passwords`].
     pub fn refresh(&mut self, state: &AppState, around: &Around) -> bool {
         let stamp = state.health_stamp();
-        let with = (around.now.offset().fix(), around.sap_gui, around.typing);
+        let with = (
+            around.now.offset().fix(),
+            around.sap_gui,
+            around.typing,
+            current_language(),
+        );
         let in_time = |until: DateTime<Utc>| around.now.with_timezone(&Utc) < until;
         if !self.stale
             && self.stamp == stamp
@@ -222,9 +229,12 @@ impl SecurityPage {
         self.good_until = Some(health.next_change(&around.now));
         let (vm, looked) = list::build(state, &health, around, &mut self.visit, &mut self.complete);
         let vm = Rc::new(vm);
-        let changed = before.as_ref() != Some(&vm);
-        self.vm = Some(vm);
         self.looked = looked;
+        // The same page stays the same, so that a view can tell by the
+        // pointer.
+        let same = before.filter(|before| *before == vm);
+        let changed = same.is_none();
+        self.vm = Some(same.unwrap_or(vm));
         changed
     }
 
@@ -254,8 +264,10 @@ impl SecurityPage {
 
     /// Shows an entry of the list, or the overview.
     pub fn select(&mut self, key: Option<EntryInVault>) {
-        self.visit.selected = key;
-        self.turned = true;
+        if self.visit.selected != key {
+            self.visit.selected = key;
+            self.turned = true;
+        }
     }
 
     /// The entry got a new password and the vault took it

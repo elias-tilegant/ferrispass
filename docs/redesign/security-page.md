@@ -1,8 +1,8 @@
-# The page "Security", without its drawing
+# The page "Security"
 
 FerrisPass can say which entries of the open vaults need care: expired, expires within 14 days, one password for several logins, easy to guess. For a vault other people read as well it can say which passwords somebody still knows who has left.
 
-Nothing of it is on the screen yet. The rules, the texts and the view models are there, and a window has to ask for them.
+Both are pages of the [new main window](p2-07d-main-window.md), which is still behind its switch: a list in the middle, and on the right what to begin with, or the entry with what to do about it.
 
 | Where | What |
 |---|---|
@@ -11,6 +11,9 @@ Nothing of it is on the screen yet. The rules, the texts and the view models are
 | `src/app/state/health.rs` | all open vaults together, the estimates in the background, hiding a notice, the last day |
 | `src/ui/vm/security/` | the page in words: list, overview, notice above an entry |
 | `src/ui/vm/after_leave.rs` | the page "When someone leaves" in words |
+| `src/ui/vm/main/apart.rs` | both as places of the window: their lists, the selection, the way to an entry of another vault and back |
+| `src/ui/windows/main/security.rs` | what stands on the right, and what a press there does |
+| `src/ui/ds/components/security/` | [the parts](p2-10-security-parts.md) it is drawn with |
 | `locales/security.yml`, `locales/after_leave.yml` | the texts |
 
 ## What counts
@@ -32,7 +35,7 @@ So `accounts.example.com` and `example.com` are one login, and so are a copy in 
 
 ## The estimates
 
-`AppState::check_passwords` starts them; the window calls it when the page is there and after each change. Sixteen passwords at a time go to a background thread. A result is kept with the time of the entry's last change, so an edit costs one estimate. Until that is there the last result counts, unless somebody has given the entry a new password here: a new title does not take an entry out of the list. Hiding a notice costs no estimate. Only the first 100 characters are looked at. A password made to be slow took 1.7 seconds in a debug build, off the main thread.
+`AppState::check_passwords` starts them; the window calls it when a vault is opened and after each change, because the sidebar has the number wherever somebody is. It looks at the entries only when a vault has changed. Sixteen passwords at a time go to a background thread. A result is kept with the time of the entry's last change, so an edit costs one estimate. Until that is there the last result counts, unless somebody has given the entry a new password here: a new title does not take an entry out of the list. Hiding a notice costs no estimate. Only the first 100 characters are looked at. A password made to be slow took 1.7 seconds in a debug build, off the main thread.
 
 The results are a part of the vault's document in memory. When a vault is closed, alone or by a lock, they are gone with it. A lock also ends the run after the password it is at. The copies of passwords from a closed vault are overwritten without being estimated, and a result that comes in late is dropped.
 
@@ -47,9 +50,9 @@ For a shared vault the choice stays on this Mac, in `security/<hash>.json` next 
 ## What the page may say
 
 - "Nothing to do right now" needs every password of every open vault checked, every vault in its file, nothing hidden and no known vault locked. With something hidden or locked, or after a save that failed, it is "Nothing else to do", and the overview names each vault that was not saved.
-- After a vault is opened, the head says "Still checking …" and the overview gives no number of checked entries. The group "Easy to guess" gets the entries of a vault when all its passwords have been estimated once. An entry that is checked again later does not take the group away.
+- After a vault is opened, the head says "Still checking…" and the overview gives no number of checked entries. The group "Easy to guess" gets the entries of a vault when all its passwords have been estimated once. An entry that is checked again later does not take the group away.
 - "No password used twice" and its neighbors stand only when that is so for hidden entries as well, and only when every vault is in its file.
-- The check mark and "New password saved" stand only when the file has the password and its estimate is there. Before that the row says "saving …" or "checking …". After a save that failed it says "not saved", and the notice says what the status bar says and offers no way on. Once the file has had the password, a later save of something else does not take the mark away.
+- The check mark and "New password saved" stand only when the file has the password and its estimate is there. Before that the row says "saving…" or "checking…". After a save that failed it says "not saved", and the notice says what the status bar says and offers no way on. Once the file has had the password, a later save of something else does not take the mark away.
 - "The old one is under Earlier versions" stands only when the vault keeps them.
 
 The list does not jump during a visit. Rows keep their order, an entry with a new password stays in its place, also among the hidden ones, and leaving the page ends that. An entry whose new password is weak, or whose date has still passed, stays a normal entry of the list: changing a password does not change its date. When only the date is left, its notice has no steps and only asks for that.
@@ -70,15 +73,23 @@ The last day stays on this Mac, in the same file as the hidden notices. In the v
 
 The password of the vault gets a check mark when `MasterKeyChanged` is after that day. Taking away access and the earlier versions in SharePoint never get one, because FerrisPass cannot see them.
 
-## For the window
+## In the window
 
-1. Keep one `SecurityPage`. Call `refresh` with every change of the state and at `good_until`, and draw `vm`. That is cheap: without a change it compares a few numbers, and after `select` it only builds what stands beside the list.
-2. Call `AppState::check_passwords` when the page opens and after each change of the state while it is open. It looks at the entries only when a vault has changed.
-3. After a save in the editor, call `password_saved` if `EditDone::new_password` is set, before the next `refresh`.
-4. Call `leave` when another place opens.
-5. `EntryInVault` names an entry together with its open vault, as `EntryKey` does in the model of the main window. Both hold the same session number, so joining them is one conversion.
-6. For the other page, call `after_leave` with a vault from `AppState::shared_vaults`, and `AppState::set_last_day` for the calendar. `Abilities` says which of its two buttons work.
-7. `RowState` says whether a row gets a check mark. `NotDone` and `Tone::Underway` get no symbol that looks like one.
+The row "Security" stands at the foot of the sidebar, with the number of entries that need care and without one when there is none. The list, the arrow keys, the search and the page of an entry are those of every other place. What is different:
+
+**An entry has a notice.** It stands above the fields, in the place of the main button: what is wrong, what to do in two steps, and one button. "Change password" opens the editor. After a new password is in the file the entry stays in its place with a check mark, and the button leads to the next one.
+
+**Return never signs in here,** whatever the entry is. It presses the button of the notice, or "Start here" on the overview. "Sign in" is a button of the first step and has no key. In production it asks as everywhere, under the notice, and the answer is a click there or a second one on "Sign in".
+
+**The list goes through all open vaults, and the window shows one.** To choose an entry of another vault, with the mouse or the arrows, shows that vault, and the page is there again with the entry. The labels in the list do not change with it: a row names its vault when that is not the one most rows are from. Choosing a vault in the sidebar or in the vault switcher is no visit to this page and ends it. A right click on an entry of another vault shows it, and the menu opens with the next one: its commands are about the vault that is shown.
+
+**No entry is chosen by itself.** When the one that is selected goes away, hidden, deleted or taken by a sync, the overview comes back. A neighbor would have another notice, and a Return on its way would mean that one.
+
+**Escape** goes from an entry to the overview, and from "When someone leaves" to "Security". A search goes through the vault as everywhere, and clearing it comes back to the page and its entry.
+
+"Hide notice" is in both menus of the entry, the "…" of the page and the one of the right mouse button, and only where the entry has a notice. A hidden one has a check mark there, and the same command shows it again. "Sign in" stands in the menu without a key here. When someone leaves, an entry with an old or unknown password has the same two steps under the name of its group, and one with a new password is an ordinary page.
+
+The steps "Take away access" and "Change the team password" have no button yet: FerrisPass does not know the address of the file in the browser, and it cannot change the password of a vault. "Type in" beside "Sign in" waits for typing from a button.
 
 ## Limits
 
@@ -112,10 +123,13 @@ Every rule was taken out once, and each time a test failed. Among them:
 
 ## How to check this on a Mac
 
-These need the drawn page and a test vault.
+These need a debug build with `FERRISPASS_NEW_WINDOW=1` and copies of vaults.
 
 1. Hide a notice in a vault of your own, save, and open the file in KeePassXC: the entry is excluded from its reports. Exclude another one there: FerrisPass counts it as hidden.
-2. With 2,000 entries, open the page and scroll the list while it still says "Still checking …". Nothing stalls. Lock during it: the lock is as quick as always.
+2. With 2,000 entries, open the page and scroll the list while it still says "Still checking…". Nothing stalls. Lock during it: the lock is as quick as always.
 3. Open two vaults with one password in both. Both entries are in the list, the one from the vault behind with its vault's name.
 4. In a vault from SharePoint, hide a notice and choose a last day. Nothing is uploaded, and another Mac shows neither.
 5. Set the region to Germany and to the United States: the last day reads "30. November 2026" and "November 30, 2026".
+6. With two vaults open, go through the list with the arrow keys into the other vault and back. The list stays where it is and nothing flickers.
+7. With VoiceOver, go through the list and an entry with a notice: a row says its reason, a step its number and its buttons, and after a new password "New password saved" is read out.
+8. Leave the page open over midnight, or until an entry expires: the list and the number in the sidebar follow by themselves.

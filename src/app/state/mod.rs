@@ -1,6 +1,7 @@
 //! All mutable application state, held in one `AppState` entity. The types
 //! are defined here; the methods are split by concern into the submodules.
 
+use crate::app::confirmed::Confirmed;
 use crate::app::recents::{self, RecentEntry};
 use crate::app::sync_history::{self, SyncHistoryEntry};
 use crate::app::unlock::failure::UnlockFailure;
@@ -49,6 +50,7 @@ mod merge_save;
 mod mutate;
 mod open;
 mod present;
+pub mod read;
 mod removal;
 mod routing;
 mod save;
@@ -288,6 +290,12 @@ pub struct AppState {
     /// Edits, deletes and sync merges leave it set, but they rebuild the list,
     /// so the choice no longer matches and stops counting.
     explicit_selection: Option<select::ExplicitChoice>,
+    /// The entry the new main window was asked to show and has not shown yet.
+    /// It goes with the vault, like the choice above.
+    show_request: Option<String>,
+    /// The production systems somebody has said yes to since their vault was
+    /// unlocked, in either window. It goes with the lock.
+    confirmed: Confirmed,
     /// Identity of the currently-active `VaultStatus::Open`. Kept outside the
     /// public enum so this internal race guard does not widen its public API.
     active_vault_session_id: Option<VaultSessionId>,
@@ -753,6 +761,8 @@ impl Default for AppState {
         Self {
             vault: VaultStatus::default(),
             explicit_selection: None,
+            show_request: None,
+            confirmed: Confirmed::default(),
             active_vault_session_id: None,
             auto_type_cancellation: CancellationToken::new(),
             overlay: Overlay::default(),
@@ -1471,6 +1481,9 @@ mod search_tests;
 
 #[cfg(test)]
 mod merge_icon_tests;
+
+#[cfg(test)]
+mod read_tests;
 
 #[cfg(test)]
 mod characterization_tests;

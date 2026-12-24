@@ -1410,6 +1410,23 @@ fn a_settled_save_failure_is_published_for_the_quit_handler() {
     assert_eq!(stalled_save_vaults(), [""; 0]);
 }
 
+/// The request is about an entry of the vault that was open. The next one
+/// that is unlocked must not be searched for it.
+#[test]
+fn no_lock_keeps_the_entry_that_was_to_be_shown() {
+    for deferred in [false, true] {
+        let mut state = AppState::default();
+        fresh_open(&mut state, PathBuf::from("/tmp/request.kdbx"), "pw");
+        state.ask_to_show("an-entry".into());
+        if deferred {
+            state.quarantine_sessions_for_deferred_lock();
+        } else {
+            state.lock_vault_now();
+        }
+        assert_eq!(state.show_request, None, "deferred: {deferred}");
+    }
+}
+
 #[test]
 fn deferred_lock_waits_for_dirty_session_and_writer_slot() {
     let mut state = AppState::default();

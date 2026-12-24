@@ -159,8 +159,8 @@ app_settings:
       en: Version %{version} was there.
       de: Da gab es Version %{version}.
     checking:
-      en: Checking ...
-      de: Sucht ...
+      en: Checking…
+      de: Sucht …
     asking:
       en: FerrisPass is asking GitHub.
       de: FerrisPass fragt bei GitHub nach.
@@ -182,9 +182,6 @@ app_settings:
     found_about:
       en: You have %{version}. It restarts only when you say so.
       de: Du hast %{version}. Neu gestartet wird erst, wenn du es sagst.
-    loading:
-      en: Getting version %{version}
-      de: Version %{version} wird geladen
     # Not there before the first bytes, nor when GitHub does not say how much
     # it is.
     percent:
@@ -231,10 +228,10 @@ app_settings:
       en: For scripts that need an entry.
       de: Für Skripte, die einen Eintrag brauchen.
     remove:
-      en: Remove …
+      en: Remove…
       de: Entfernen …
     menu:
-      en: Install Command ferrispass-cli …
+      en: Install Command ferrispass-cli…
       de: Befehl ferrispass-cli installieren …
     installed:
       en: You can now use ferrispass-cli in Terminal.
@@ -379,7 +376,7 @@ app_settings:
       de: "%{keys} hat funktioniert."
     not_set_up:
       en: "%{keys} could not be set up, another app may have it. Choose other keys."
-      de: "%{keys} ließ sich nicht einrichten, vielleicht hat es ein anderes Programm. Nimm andere Tasten."
+      de: "%{keys} konnte nicht eingerichtet werden, vielleicht hat es ein anderes Programm. Nimm andere Tasten."
     refused:
       copies:
         en: "%{keys} copies in every app. Add %{add}."
@@ -448,7 +445,7 @@ app_settings:
       en: Order
       de: Reihenfolge
     change:
-      en: Change …
+      en: Change…
       de: Ändern …
     usual:
       en: User, password, Return

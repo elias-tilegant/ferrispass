@@ -101,7 +101,8 @@ fn add_entry(database: &mut Database, title: &str) -> EntryId {
 /// its history.
 fn rename_user(database: &mut Database, entry: EntryId, username: &str, at: NaiveDateTime) {
     let mut entry = database.entry_mut(entry).expect("the entry");
-    entry.edit_tracking(|entry| entry.set_unprotected(fields::USERNAME, username));
+    crate::keepass::archive(&mut entry);
+    entry.set_unprotected(fields::USERNAME, username);
     entry.times.last_modification = Some(at);
 }
 

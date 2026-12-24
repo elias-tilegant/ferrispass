@@ -39,6 +39,8 @@ src/
 │               code goes here (`tests/architecture.rs` keeps the list).
 ├── ui/         GPUI views, screens, widgets. AppShell is the top-level
 │               component that observes AppState and renders the active screen.
+│               `ui/vm/` holds view models: what a window shows and decides,
+│               as plain data that is tested without a window.
 ├── update/     Auto-update system. Wraps cargo-packager-updater. Handles
 │               manifest fetch, version compare, download + verify + install.
 ├── cli.rs      Headless command tree, stable JSON envelope, secret-output
@@ -265,9 +267,9 @@ version dated ahead looks the same and is turned once. Reading a vault this way
 is not a change. The file, its hash and the document's generation stay the same,
 and the next save writes the order.
 
-`clippy.toml` forbids `EntryMut::track_changes` for that reason. Every change goes
-through `history::archive`, a move through `archive_and_move`, and a deletion
-through `history::delete`.
+`clippy.toml` forbids `EntryMut::track_changes` and `edit_tracking` for that
+reason. Every change goes through `history::archive`, a move through
+`archive_and_move`, and a deletion through `history::delete`.
 
 The fork's merge unites two histories by time alone. It puts versions of one
 second in once more at every merge, so a device never stopped saving, and it
@@ -321,6 +323,18 @@ pub fn render(shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {
 ```
 
 Listeners use `cx.listener(|shell, event, window, cx| ...)` to capture mutations + dispatch back through AppShell or AppState methods.
+
+### View models
+
+New windows keep what they show apart from how it looks. A view model in `src/ui/vm/` draws nothing: it turns the state into rows, labels and flags, holds the rules between them, and is tested without a window. The view calls `refresh` when the state changes, draws what it finds and sends commands to `AppState`. Quick access has `ui/vm/panel.rs`; the main window that will replace AppShell has `ui/vm/main/`, which nothing in the app uses yet.
+
+`ui/vm/main/` reads the vault through `app/state/read.rs`. The functions there take `&self` and lend the open vault out, so a second window can list any place and any search without moving the selection of the first, and without a copy of an entry, which would hold protected values in plain text. Three rules hold for the model:
+
+- **No secret in it.** It says that an entry has a password, a one-time code or a protected extra field. The view reads the value by the entry's id while it draws. A test takes every type of the model apart and looks for marked secrets, so a new field has to be decided on before it compiles.
+- **Built once per change.** Each part is kept with a key of what it was made from. Values that tick, such as a one-time code or the time a copy has left, stay out of it.
+- **Every key asks first.** `MainWindowVm::hold` says when a key has to wait: on a production system a search suggested, and on the neighbor of an entry that is gone.
+
+See [redesign/p2-07b-window-model.md](redesign/p2-07b-window-model.md) for the order of the list, the rules and what has no source in the data yet.
 
 ## Security-critical files
 

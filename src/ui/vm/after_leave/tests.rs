@@ -146,7 +146,7 @@ fn without_a_day_it_asks_for_one() {
             "1 Take away access. End the sharing of the file in SharePoint. \
              > Open in SharePoint",
             "2 Change the team password. Afterwards everyone who stays needs the new one. \
-             > Change …",
+             > Change…",
             "3 Change the passwords of the entries. \
              Choose the last day. The list then shows what is still the same.",
             "4 Earlier versions in SharePoint. They still open with the old team password, \
