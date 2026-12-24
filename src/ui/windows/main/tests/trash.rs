@@ -153,7 +153,7 @@ fn undo_brings_back_what_went_in_a_row(cx: &mut TestAppContext) {
 
 // ------------------------------------------------- the trash is off --
 
-fn without_a_trash() -> VaultDocument {
+pub(super) fn without_a_trash() -> VaultDocument {
     let mut database = consultant().database().clone();
     new("Door")
         .notes("It sticks.")

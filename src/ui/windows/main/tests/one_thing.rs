@@ -4,6 +4,7 @@
 use gpui_component::input;
 
 use super::menu::MenuKind;
+use super::trash::without_a_trash;
 use super::*;
 use crate::app::actions::{DeleteEntry, MainMoveDown, MainMoveUp};
 use crate::app::services::clipboard::ClipboardService;
@@ -63,6 +64,32 @@ fn escape_closes_what_came_last_first(cx: &mut TestAppContext) {
     assert!(app.asks(cx) && !app.waits(cx), "the wait first");
     app.keys(cx, "escape");
     assert!(!app.asks(cx));
+
+    // One was there before, and another one opened after it.
+    app.keys(cx, "enter");
+    app.wait_for_the_code(cx);
+    app.open_menu(cx, MenuKind::Entry);
+    app.keys(cx, "escape");
+    assert!(!app.menu_is_open(cx) && app.waits(cx), "the menu first");
+}
+
+/// The question whether to delete takes the place of the one that was there
+/// when the wait began.
+#[gpui::test]
+fn escape_closes_a_question_that_came_after_another(cx: &mut TestAppContext) {
+    let app = open(cx, without_a_trash());
+    let key = app.pick(cx, "NHP 100");
+    app.keys(cx, "enter");
+    assert!(app.asks(cx));
+    app.wait_for_the_code(cx);
+    app.keys(cx, "cmd-backspace");
+    let asks_to_delete =
+        |cx: &mut TestAppContext| app.view.read_with(cx, |view, _| view.asks_to_delete(&key));
+    assert!(asks_to_delete(cx) && !app.asks(cx) && app.waits(cx));
+    app.keys(cx, "escape");
+    assert!(!asks_to_delete(cx) && app.waits(cx), "the question first");
+    app.keys(cx, "escape");
+    assert!(!app.waits(cx));
 }
 
 /// Whoever edits the entry does not wait for its code any more, and nothing

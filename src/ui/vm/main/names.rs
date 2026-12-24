@@ -510,15 +510,15 @@ fn has_a_token(text: &str) -> bool {
     // What comes after the host of an address is `carries_a_token`'s.
     words
         .iter()
-        .any(|word| !word.contains("//") && is_a_token(word))
+        .any(|word| !word.contains("://") && is_a_token(word))
         || words.windows(2).any(is_sent)
 }
 
 /// Whether a word is a token beyond what a name looks like. Names have
 /// letters and digits in them too, "win2019dc01ffm02" and "SapNhpProdServer2",
 /// so a word in one piece has to be longer than those or change more often
-/// than they do. A name in small letters that ends like a host is one,
-/// whatever its parts look like.
+/// than they do. What is written like a host is one, whatever its parts look
+/// like.
 fn is_a_token(word: &str) -> bool {
     /// How the tokens of GitHub, GitLab, Stripe, OpenAI, Anthropic, Slack and
     /// Google begin, and every JWT.
@@ -541,26 +541,26 @@ fn is_a_token(word: &str) -> bool {
         "AIzaSy",
         "eyJ",
     ];
+    // It may stand at the end of a sentence.
+    let word = word.trim_end_matches(['.', ':', '!', '?']);
     if word.len() < 16 {
         return false;
     }
     if BEGINS.iter().any(|begins| word.starts_with(begins)) || is_a_uuid(word) {
         return true;
     }
-    let is_host = word.rsplit_once('.').is_some_and(|(_, last)| {
-        last.bytes().all(|sign| sign.is_ascii_lowercase())
-            && !word.contains(|sign: char| sign.is_uppercase())
-    });
-    if is_host {
+    if is_written_like_a_host(word) {
         return false;
     }
-    // Base64 has two signs more, which part folders as well. In a path most
-    // of the letters are words.
-    let in_base64 = |sign: char| sign.is_ascii_alphanumeric() || "+/=".contains(sign);
+    // Base64 has two signs more, which part folders as well, or words in the
+    // form for addresses. In a path most of the letters are words, and a name
+    // out of many short parts changes less often than a token.
+    let in_base64 = |sign: char| sign.is_ascii_alphanumeric() || "+/=-_".contains(sign);
     let has = |is: fn(&char) -> bool| word.chars().any(|sign| is(&sign));
     let mixed =
         has(char::is_ascii_digit) && has(char::is_ascii_lowercase) && has(char::is_ascii_uppercase);
-    if word.len() >= 32 && mixed && word.chars().all(in_base64) && is_random(word) {
+    let is_a_name = word.contains(['-', '_']) && changes(word) * 4 < word.len();
+    if word.len() >= 32 && mixed && word.chars().all(in_base64) && is_random(word) && !is_a_name {
         return true;
     }
     let groups: Vec<&str> = word.split('-').collect();
@@ -574,6 +574,22 @@ fn is_a_token(word: &str) -> bool {
             .any(|piece| {
                 is_random(piece) && (piece.len() >= 24 || changes(piece) * 3 >= piece.len())
             })
+}
+
+/// Whether a word is a host with a dot in it, with or without a port: the
+/// signs that hosts have, and at the end letters of one size, as in `com`.
+fn is_written_like_a_host(word: &str) -> bool {
+    let host = match word.rsplit_once(':') {
+        Some((host, port)) if port.bytes().all(|digit| digit.is_ascii_digit()) => host,
+        _ => word,
+    };
+    host.rsplit_once('.').is_some_and(|(before, last)| {
+        let of_a_host = |sign: u8| sign.is_ascii_alphanumeric() || b"-.".contains(&sign);
+        before.bytes().all(of_a_host)
+            && last.len() >= 2
+            && (last.bytes().all(|sign| sign.is_ascii_lowercase())
+                || last.bytes().all(|sign| sign.is_ascii_uppercase()))
+    })
 }
 
 /// Whether a word is written like `8f14e45f-ceea-467a-9575-1c2b4e6d7f80`.

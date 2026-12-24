@@ -384,10 +384,17 @@ main:
     complete:
       en: Add it
       de: Ergänzen
+    correct:
+      en: Correct it
+      de: Berichtigen
     # Under a button that does not act yet.
     missing:
       en: "Still missing: %{fields}."
       de: "Es fehlt noch: %{fields}."
+    # The field is one of those above, such as "Server".
+    refused:
+      en: "“%{field}” has a sign in it that SAP GUI does not take: &, = or a line break."
+      de: "In „%{field}“ steht ein Zeichen, das SAP GUI nicht annimmt: &, = oder ein Zeilenumbruch."
     no_sap_gui:
       en: SAP GUI is not installed on this Mac.
       de: SAP GUI ist auf diesem Mac nicht installiert.

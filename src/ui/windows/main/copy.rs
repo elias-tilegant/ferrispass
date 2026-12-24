@@ -60,8 +60,8 @@ pub(super) enum Face {
 /// about to end.
 pub(super) struct WaitingCode {
     pub waiting: Waiting,
-    /// A menu or a question was open already when it began, and still is. Any
-    /// other one came later, and Escape closes that first.
+    /// A menu or a question was open already when it began, and none has
+    /// opened since. Escape closes what came later first.
     pub over_another: bool,
     _task: Task<()>,
 }

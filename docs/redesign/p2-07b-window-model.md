@@ -80,7 +80,7 @@ A system without `SAP_LINE` joins a named line when the second rule leads to exa
 
 ## The page of an entry
 
-The main action goes by the kind: sign in to an SAP system, open a website, copy the password of everything else. A button that cannot act stays and says why: the names of the fields that are missing, or that SAP GUI is not installed. The button names a client only when the launch file will hold it.
+The main action goes by the kind: sign in to an SAP system, open a website, copy the password of everything else. A button that cannot act stays and says why: the names of the fields that are missing, that SAP GUI is not installed, or the field with an `&`, an `=` or a line break in it, which the launch file cannot carry. No model has the password, so whether the file can carry that turns out at the launch. The button names a client only when the launch file will hold it.
 
 The question before a production system says whose it is: "Nordhafen AG, SAP, NHP, client 100". The vault stands in front of that when the system is in no folder, and when FerrisPass knows more than one vault: somebody can keep one for each customer.
 
@@ -119,7 +119,7 @@ An address is shown as its host, with a port when it has one, and with its schem
 A field somebody added can hold a secret although the vault does not mark it as protected. It is hidden when
 
 - it is called a password, a PIN, a key, a token or a seed, by the names KeePassXC, KeePass, KeeOtp, KeeTrayTOTP, 1Password and Bitwarden give the seed of a one-time code among them. Short words count only as whole ones: "Shipping" has no PIN in it, and a "Key User" is a person. What comes after the name makes no difference: "API Key (Prod)" and "api_key_prod" are keys;
-- its value is a token by itself: it begins like those of GitHub, GitLab, Stripe, OpenAI, Anthropic, Slack or Google, it is a JWT, a UUID, a long number in hex or in Base64, or it follows `Bearer` or `Basic`. A name in one piece that has letters and digits in it, `win2019dc01ffm02`, changes less often between them than a token of that length, and stays readable;
+- its value is a token by itself: it begins like those of GitHub, GitLab, Stripe, OpenAI, Anthropic, Slack or Google, it is a JWT, a UUID, a long number in hex or in Base64, or it follows `Bearer` or `Basic`. A name in one piece that has letters and digits in it, `win2019dc01ffm02`, changes less often between them than a token of that length, and stays readable. So does what is written like a host, with or without a port, whatever its parts look like;
 - its value is or holds a seed: `otpauth:`, Google Authenticator's export, `steam://`, or Base32 in one piece or in the groups it is shown in;
 - its value holds a login (`nora:...@host`, `scott/...@db`), names a secret and says it (`password=...`, `Password: ...`), or is a command or a SAProuter string with a password;
 - an address in it carries, behind the host, something called token, key, sig, code, session or password, or a long value from a machine. `?a=1`, `?lang=de` and the words of a title in a path do not hide it.
