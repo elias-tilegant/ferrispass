@@ -5,6 +5,7 @@ use super::super::versions::{BringsBack, OneVersion, Shows, VersionList, WayBack
 use super::*;
 use crate::custom_icon::tests::png;
 use crate::keepass::append_version;
+use crate::launch::sap::{KEY_CLIENT, KEY_HOST, KEY_SID};
 use crate::ui::vm::question::QUESTION_RESTS;
 
 /// The bookshop as a household has it for years: with a new password now and
@@ -397,6 +398,72 @@ fn the_question_names_what_is_lost() {
     assert!(matches!(window.version().1.back, WayBack::Offered { .. }));
 }
 
+/// The limit of a vault can change while the entry stays as it is. What the
+/// page says is another thing then, so a press counts only once that was read,
+/// and a question that has no reason any more is gone: Escape answers nothing
+/// nobody sees.
+#[test]
+fn what_a_version_costs_can_change_with_the_vault() {
+    let keeps = |most: isize| {
+        move |database: &mut ::keepass::Database| {
+            database.meta.history_max_items = Some(most);
+        }
+    };
+    for (case, asks, most) in [("fewer are kept", false, 2), ("they are again", true, 10)] {
+        let mut window = open_shop();
+        if asks {
+            window.change(|document| document.synced_for_test(keeps(0)));
+            window.refresh();
+        }
+        window.open_versions();
+        window.open_version(1);
+        if asks {
+            assert!(window.vm.press_bring_back(Instant::now()) == BringsBack::Asked);
+            window.refresh();
+        }
+        assert_eq!(window.vm.asks(), asks, "{case}");
+        let (before, seen) = (window.vm.the_versions(), window.vm.shown_versions());
+        window.change(|document| document.synced_for_test(keeps(most)));
+        window.refresh();
+        assert!(
+            window.vm.shown_versions() == seen,
+            "{case}: still that version"
+        );
+        assert!(window.vm.the_versions() != before, "{case}: something else");
+        assert!(!window.vm.asks(), "{case}");
+        let (_, one) = window.version();
+        assert!(!matches!(one.back, WayBack::Asks(_)), "{case}");
+        let builds = window.vm.builds().page;
+        window.refresh();
+        assert_eq!(window.vm.builds().page, builds, "{case}: built once");
+    }
+}
+
+/// A folder goes to the trash, and nothing about the entry in it is new. The
+/// page of the version goes, and its question with it.
+#[test]
+fn no_question_about_a_version_stays_for_an_entry_in_the_trash() {
+    let mut window = open_shop();
+    window.change(|document| {
+        document.synced_for_test(|database| database.meta.history_max_items = Some(0));
+    });
+    window.refresh();
+    window.open_versions();
+    window.open_version(1);
+    assert!(window.vm.press_bring_back(Instant::now()) == BringsBack::Asked);
+    window.refresh();
+    assert!(window.vm.asks());
+    window.change(|document| {
+        document.synced_for_test(|database| {
+            database.meta.recyclebin_enabled = Some(true);
+            database.meta.recyclebin_uuid = Some(database.root().id().uuid());
+        });
+    });
+    window.refresh();
+    assert!(!window.vm.asks() && window.vm.shown_versions().is_none());
+    assert!(window.vm.press_bring_back(Instant::now()) == BringsBack::Nothing);
+}
+
 /// A yes counts once the question was there to be read.
 #[test]
 fn a_question_takes_no_answer_before_it_was_read() {
@@ -580,4 +647,126 @@ fn a_long_name_of_a_field_is_cut_like_everywhere() {
     let (page, _) = window.version();
     let longest = page.facts.iter().map(|fact| fact.value.chars().count());
     assert!(longest.max().is_some_and(|longest| longest < 250));
+}
+
+/// Without a time of the last change there is still a line that leads to the
+/// versions.
+#[test]
+fn an_entry_without_a_time_leads_to_its_versions() {
+    let mut window = open_shop();
+    window.change(|document| {
+        change_shop(document, |mut entry| entry.times.last_modification = None);
+    });
+    window.refresh();
+    let page = window.entry();
+    assert_eq!(page.changed.as_deref(), Some("no date"));
+    assert_eq!(page.earlier_versions.as_deref(), Some("3 earlier versions"));
+    window.open_versions();
+    assert_eq!(window.versions().rows.len(), 3);
+
+    window.vm.close_versions();
+    window.change(|document| change_shop(document, |mut entry| entry.history = None));
+    window.refresh();
+    assert_eq!(window.entry().changed, None, "nothing to say");
+}
+
+/// Two fields can read the same on the page. Both count.
+#[test]
+fn a_word_that_stands_for_two_fields_counts_twice() {
+    let mut window = open_shop();
+    window.change(|document| {
+        change_shop(document, |mut entry| {
+            step(&mut entry, at(23, 9, 0), |entry| {
+                entry.set_unprotected(fields::USERNAME, "other");
+                entry.set_unprotected(fields::NOTES, "other");
+                entry.set_unprotected("User", "other");
+                entry.tags = vec!["other".into()];
+            });
+        });
+    });
+    window.refresh();
+    window.open_versions();
+    assert_eq!(window.versions().rows[0].what, "User, Notes and 2 more");
+}
+
+/// What a page leaves out goes by what the entry was at that time.
+#[test]
+fn a_version_counts_what_it_leaves_out_by_its_own_kind() {
+    const SAP: [(&str, &str); 3] = [
+        (KEY_SID, "NHP"),
+        (KEY_CLIENT, "100"),
+        (KEY_HOST, "nhp.example"),
+    ];
+    let mut window = open_shop();
+    window.change(|document| {
+        change_shop(document, |mut entry| {
+            for (key, value) in SAP {
+                entry.set_unprotected(key, value);
+            }
+            for at in 0..1_100 {
+                entry.set_unprotected(format!("A {at:04}"), "1");
+            }
+        });
+    });
+    window.refresh();
+    let then = window.entry();
+    let (kind, left_out) = (then.kind, then.left_out.clone());
+    assert!(kind == ListKind::Sap && !left_out.is_empty());
+    window.change(|document| {
+        change_shop(document, |mut entry| {
+            step(&mut entry, at(23, 9, 0), |entry| {
+                entry
+                    .fields
+                    .retain(|key, _| !SAP.iter().any(|sap| sap.0 == key));
+            });
+        });
+    });
+    window.refresh();
+    assert!(window.entry().kind != ListKind::Sap);
+    window.open_versions();
+    window.open_version(0);
+    assert!(window.version().0.left_out == left_out);
+}
+
+/// The list grows in the state of the vault it was opened in. A change that
+/// comes with it is said like any other.
+#[test]
+fn a_longer_list_says_that_the_entry_has_changed() {
+    let mut window = open_shop();
+    window.open_versions();
+    window.vm.more_versions();
+    window.refresh();
+    assert!(!window.versions().changed, "only longer");
+    window.vm.more_versions();
+    window.change(|document| {
+        change_shop(document, |mut entry| {
+            step(&mut entry, at(23, 9, 0), |entry| {
+                entry.set_protected(fields::PASSWORD, "from another Mac");
+            });
+        });
+    });
+    window.refresh();
+    assert!(window.versions().changed);
+}
+
+/// Between a new selection and the next frame the page is still that of the
+/// entry before. It opens nothing, and versions of one entry never stand on
+/// the page of another.
+#[test]
+fn versions_are_those_of_the_selected_entry() {
+    let mut window = open_shop();
+    let other = window.key("Mail");
+    window.vm.pick(&other);
+    window.vm.open_versions();
+    assert!(!window.vm.is_among_versions());
+    window.refresh();
+    assert!(window.entry().key == other);
+
+    let mut window = open_shop();
+    window.open_versions();
+    window.vm.versions.as_mut().expect("the versions").key = other.clone();
+    window.around.now = at(23, 23, 0);
+    window.vm.open_version(0);
+    window.refresh();
+    assert!(window.vm.versions().is_none());
 }

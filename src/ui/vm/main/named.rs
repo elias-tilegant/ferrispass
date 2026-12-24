@@ -5,29 +5,27 @@ use gpui::SharedString;
 
 use super::detail::Fact;
 use super::names;
+use crate::keepass::FileNames;
 use crate::{tp, tr};
 
-/// So many tags and so many files have their name on the page.
+/// So many tags have their name on the page.
 const NAMED: usize = 5;
 
 /// The lines with the tags of an entry and with the names of its files, for
 /// one that has any.
 pub(super) fn tags_and_files(
     tags: &[SharedString],
-    files: &[String],
+    files: &FileNames,
 ) -> impl Iterator<Item = Fact> {
-    let tags = some(tags, SharedString::clone);
-    let files = some(files, |name| {
-        names::some_name(name).unwrap_or_else(|| tr!("versions.unnamed_file"))
-    });
+    let named = tags.iter().take(NAMED).cloned().collect();
+    let tags = enumerated(named, tags.len().saturating_sub(NAMED));
+    let unnamed = || tr!("versions.unnamed_file");
+    let named = files.first.iter();
+    let named = named.map(|name| names::some_name(name).unwrap_or_else(unnamed));
+    let files = enumerated(named.collect(), files.count - files.first.len());
     let tags = tags.map(|tags| Fact::text(tr!("versions.part.tags"), tags));
     let files = files.map(|files| Fact::text(tr!("versions.part.files"), files));
     tags.into_iter().chain(files)
-}
-
-fn some<T>(all: &[T], name: impl Fn(&T) -> SharedString) -> Option<SharedString> {
-    let shown = all.iter().take(NAMED).map(name).collect();
-    enumerated(shown, all.len().saturating_sub(NAMED))
 }
 
 /// "Password, User and 2 more", or `None` for nothing.

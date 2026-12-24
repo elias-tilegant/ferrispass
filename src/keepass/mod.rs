@@ -16,11 +16,11 @@ mod save_trouble;
 pub use document::{
     BroughtBack, Costs, Deleted, Difference, EditDone, EditMerge, EditOutcome, Editing, EntryDraft,
     EntryField, EntryFile, EntryPast, EntryTimes, EntryVersion, EntryVersions, FAVORITE_TAG,
-    FieldQuestion, FieldValue, FieldWrite, FileTrouble, HeldEntry, HistorySeen, KnownStrength,
-    MutationError, OneTimeKey, OpenedEntry, OtpDisplay, PasswordStamp, PasswordState,
-    PasswordToEstimate, PublishedBytes, SaveAbortHandle, SaveError, SavePayload, SaveReceipt,
-    StrengthReport, VaultDocument, VersionPart, WholeVersion, check_one_time_key, is_reference,
-    merge_edit,
+    FieldQuestion, FieldValue, FieldWrite, FileNames, FileTrouble, HeldEntry, HistorySeen,
+    KnownStrength, MutationError, OneTimeKey, OpenedEntry, OtpDisplay, PasswordStamp,
+    PasswordState, PasswordToEstimate, PublishedBytes, SaveAbortHandle, SaveError, SavePayload,
+    SaveReceipt, StrengthReport, VaultDocument, VersionPart, WholeVersion, check_one_time_key,
+    is_reference, merge_edit,
 };
 pub(crate) use document::{
     ChangedFile, DecodedDatabase, KeyNumber, NewKey, OpenSince, Unmergeable, is_wrong_key,

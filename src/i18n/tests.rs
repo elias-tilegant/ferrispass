@@ -1677,7 +1677,7 @@ const STANDARD_MESSAGES: [&str; 24] = [
 ];
 
 /// Texts that open alike on purpose.
-const MEANT_ALIKE: [&[&str]; 13] = [
+const MEANT_ALIKE: [&[&str]; 15] = [
     // The old editor and the new one ask about the same thing. The new one
     // says since when, and the old one goes.
     &["editor.changed.password", "main.edit.changed_elsewhere"],

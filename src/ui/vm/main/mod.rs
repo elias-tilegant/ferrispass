@@ -1379,7 +1379,7 @@ impl MainWindowVm {
             key.says_evening && key.evening == evening && key.list.place == self.place
         });
         let says_evening = evening.is_some() && (still_says || self.said_evening != evening);
-        let key = PageKey {
+        let mut key = PageKey {
             list: list_key,
             choice: self.choice.clone(),
             sap_gui: around.sap_gui,
@@ -1420,6 +1420,10 @@ impl MainWindowVm {
         if matches!(page, Page::NothingSelected(_)) && says_evening {
             self.said_evening = evening;
         }
+        if self.asks_about_a_version() && !page.asks_about_a_version() {
+            self.ask_about_no_version();
+            key.versions = self.versions.as_ref().map(versions::Versions::shown);
+        }
         self.builds.page += 1;
         self.page = Some((key, page));
         true
@@ -1458,7 +1462,8 @@ impl MainWindowVm {
             let by_return = self.apart().is_none();
             detail::ask(&mut page, entry, whole, key.several_vaults, by_return);
         }
-        if self.versions.is_some() {
+        let versions = self.versions.as_ref();
+        if versions.is_some_and(|versions| versions.key == entry.key) {
             return self.versions_page(index, vault, entry, page, around);
         }
         Some(Page::Entry(Box::new(page)))

@@ -82,6 +82,7 @@ use crate::app::AppState;
 use crate::app::read::SnapshotId;
 use crate::app::services::clipboard::{ClipboardEvent, ClipboardService};
 use crate::app::services::copy_clock::CopyClock;
+use crate::keepass::HistorySeen;
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::main_window::{
@@ -238,8 +239,8 @@ pub struct MainView {
 #[derive(Default)]
 struct Settled {
     page: Option<EntryKey>,
-    /// The earlier versions, and the number of the one that was open.
-    versions: Option<Option<usize>>,
+    /// The earlier versions: which was open, and what the list was read from.
+    versions: Option<(Option<usize>, HistorySeen)>,
     selected: Option<EntryKey>,
     /// Which list it was in: the page or the place, what it is narrowed to and
     /// the search.

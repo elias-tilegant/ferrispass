@@ -114,9 +114,13 @@ impl MainView {
         if !self.means_what_shows(click, key, window, cx) {
             return;
         }
+        self.vm.open_versions();
+        // A sync can have taken the last one away.
+        if !self.vm.is_among_versions() {
+            return self.leave_the_page(window, cx);
+        }
         self.told = None;
         self.vm.answer_no();
-        self.vm.open_versions();
         self.page_pane.update(cx, |pane, _| {
             pane.versions.came_from = Some(pane.scroll_handle().offset());
         });
@@ -205,6 +209,10 @@ impl MainView {
                 window.focus(&focus, cx);
             }
         });
+        if matches!(click, ClickEvent::Mouse(_)) {
+            // The first of the new rows is under the mouse now.
+            self.noticed.rests.for_another_page();
+        }
         self.back_to_the_list(click, window, cx);
     }
 
@@ -348,9 +356,10 @@ impl MainView {
                     Ok(BroughtBack::Done) => self.was_brought_back(&key, window, cx),
                     Ok(BroughtBack::WouldLoseNow) => self.asks_about_the_version(window, cx),
                     // Something was changed that this page has not heard of.
+                    // Nobody here led to the list that comes now.
                     Ok(BroughtBack::IsTheSame | BroughtBack::Changed | BroughtBack::InTrash) => {
                         self.vm.read_versions_again();
-                        self.acted(window, cx);
+                        self.catch_up(window, cx);
                     }
                     Err(error) => {
                         self.failed(&error, cx);

@@ -88,6 +88,25 @@ impl<Name> std::fmt::Debug for VersionPart<Name> {
 /// can have a hundred thousand fields.
 const NAMED: usize = 3;
 
+/// How many files of an entry are named, for the same reason.
+const FILES_NAMED: usize = 5;
+
+/// The files of an entry, as far as a page names them.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct FileNames {
+    /// The first [`FILES_NAMED`], in the order of the alphabet.
+    pub first: Vec<String>,
+    /// How many files there are.
+    pub count: usize,
+}
+
+/// The name of a file is the person's own text, like that of a field.
+impl std::fmt::Debug for FileNames {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "FileNames({})", self.count)
+    }
+}
+
 /// What is not the same in two versions.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Difference {
@@ -187,31 +206,16 @@ pub struct EntryVersion {
 }
 
 /// What one earlier version holds, and what bringing it back would do.
-#[derive(Clone, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct WholeVersion {
     /// As the entry of today is read, with its id, its folder and whether it
     /// is in the trash.
     pub entry: VaultEntry,
     pub times: EntryTimes,
-    /// The names of its files, in the order of the alphabet.
-    pub files: Vec<String>,
+    pub files: FileNames,
     /// What of the entry would change. Its folder and its star never do.
     pub changes: Difference,
     pub costs: Costs,
-}
-
-/// The name of a file is the person's own text, like that of a field.
-impl std::fmt::Debug for WholeVersion {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("WholeVersion")
-            .field("entry", &self.entry)
-            .field("times", &self.times)
-            .field("files", &self.files.len())
-            .field("changes", &self.changes)
-            .field("costs", &self.costs)
-            .finish()
-    }
 }
 
 /// What a vault with a limit for its histories lets go of when a version is
@@ -272,8 +276,7 @@ impl VaultDocument {
         })
     }
 
-    /// The names of the files of an entry, in the order of the alphabet.
-    pub fn file_names(&self, entry_id: &str) -> Vec<String> {
+    pub fn file_names(&self, entry_id: &str) -> FileNames {
         let entry = find_entry_id(&self.database, entry_id);
         let entry = entry.and_then(|id| self.database.entry(id));
         entry.map(|entry| file_names(&entry)).unwrap_or_default()
@@ -433,11 +436,20 @@ fn some_of(name: &str) -> String {
     }
 }
 
-fn file_names(entry: &EntryRef<'_>) -> Vec<String> {
-    let files = entry.named_attachments();
-    let mut names: Vec<_> = files.map(|(name, _)| some_of(name)).collect();
+/// An entry can have a hundred thousand files, and only the few that are named
+/// are copied.
+fn file_names(entry: &EntryRef<'_>) -> FileNames {
+    let mut names: Vec<&str> = entry.named_attachments().map(|(name, _)| name).collect();
+    let count = names.len();
+    if count > FILES_NAMED {
+        names.select_nth_unstable(FILES_NAMED);
+        names.truncate(FILES_NAMED);
+    }
     names.sort_unstable();
-    names
+    FileNames {
+        first: names.into_iter().map(some_of).collect(),
+        count,
+    }
 }
 
 fn seen(entry: &EntryRef<'_>) -> HistorySeen {

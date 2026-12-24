@@ -12,7 +12,7 @@
 //! text; with references there is no second copy to wipe.
 
 use super::*;
-use crate::keepass::{EntryTimes, EntryVersions, VersionPart, WholeVersion};
+use crate::keepass::{EntryTimes, EntryVersions, FileNames, VersionPart, WholeVersion};
 
 /// Which vault something was read from, and in which state. Two equal ids
 /// mean that nothing in the vault changed in between. It says nothing about
@@ -92,7 +92,7 @@ impl<'a> OpenVault<'a> {
     }
 
     /// The names of the files of an entry, in the order of the alphabet.
-    pub fn file_names(&self, entry_id: &str) -> Vec<String> {
+    pub fn file_names(&self, entry_id: &str) -> FileNames {
         self.document.file_names(entry_id)
     }
 

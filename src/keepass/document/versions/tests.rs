@@ -548,7 +548,10 @@ fn a_version_is_read_like_the_entry_of_today() {
     assert!(!version.entry.in_recycle_bin && version.entry.has_otp);
     assert_eq!(version.times.expires_at, Some(at(90_000).and_utc()));
     assert_eq!(version.times.changed_at, Some(at(0).and_utc()));
-    assert_eq!(version.files, ["receipt.txt"]);
+    assert_eq!(
+        (version.files.count, version.files.first),
+        (1, vec!["receipt.txt".into()])
+    );
     // What is covered in it has no value here either.
     let shown = format!("{:?}", version.entry);
     assert!(!shown.contains("pw-one") && !shown.contains("0815"));
@@ -842,7 +845,7 @@ fn a_name_that_goes_on_and_on_is_cut() {
         VersionPart::Field(name) => Some(name.len()),
         _ => None,
     });
-    let files = document.version(&id, 0).expect("the version").files;
+    let files = document.version(&id, 0).expect("the version").files.first;
     let lengths: Vec<usize> = lengths.chain(files.iter().map(String::len)).collect();
     assert!(lengths.len() >= 2, "a field and a file");
     assert!(lengths.iter().all(|length| *length < endless.len() / 10));
@@ -871,6 +874,71 @@ fn a_second_copy_is_no_loss() {
     assert_eq!(version.costs, Costs::default());
     assert_eq!(bring_back(&mut document, &id, 0), BroughtBack::Done);
     assert!(held(&document).is_superset(&before));
+}
+
+/// Other copies of the version that comes back make room first, whenever they
+/// were made: the entry holds the same from then on. So the oldest one stays,
+/// and nobody is told of a loss.
+#[test]
+fn a_copy_of_what_comes_back_goes_before_any_other() {
+    for (case, steps, cap, brings, expected) in [
+        ("two of them", [2, 1, 1, 0], 2, 0, vec!["pw-0", "pw-2"]),
+        ("the older one", [2, 1, 1, 0], 2, 1, vec!["pw-0", "pw-2"]),
+        (
+            "as many as have to",
+            [2, 1, 1, 0],
+            3,
+            0,
+            vec!["pw-0", "pw-1", "pw-2"],
+        ),
+        ("only the two", [1, 1, 1, 0], 1, 0, vec!["pw-0"]),
+    ] {
+        let (mut document, id) = grown(&[]);
+        edit(&mut document, &id, |entry| {
+            put(entry, steps[0]);
+            for (minute, step) in (1..).zip(&steps[1..]) {
+                history::append(entry);
+                put(entry, *step);
+                entry.times.last_modification = Some(at(minute));
+            }
+        });
+        document.database.meta.history_max_items = Some(cap);
+        document.refresh_snapshot();
+        let version = document.version(&id, brings).expect("the version");
+        assert_eq!(version.costs, Costs::default(), "{case}");
+        assert_eq!(bring_back(&mut document, &id, brings), BroughtBack::Done);
+        let entry = document.database.entry(entry_id(&id)).expect("the entry");
+        let earlier = (0..held(&entry)).filter_map(|number| nth(&entry, number));
+        let earlier = earlier.map(|it| it.get_password().unwrap_or_default().to_string());
+        let earlier: Vec<String> = earlier.collect();
+        assert!(earlier == expected, "{case}: {} stay", earlier.len());
+    }
+}
+
+/// The first few by the alphabet, whatever order the file has them in, and how
+/// many there are.
+#[test]
+fn only_the_first_files_are_named() {
+    for files in [0, 1, 5, 6, 40] {
+        let (document, id) = grown(&[|entry| {
+            entry.remove_attachment_by_name("receipt.txt");
+        }]);
+        let mut document = document;
+        edit(&mut document, &id, |entry| {
+            for at in 0..files {
+                // Not in the order of the alphabet.
+                let name = format!("{:02}.pdf", at * 7 % 41);
+                entry.add_attachment(name, Value::protected(vec![1]));
+            }
+        });
+        let names = document.file_names(&id);
+        let mut expected: Vec<_> = (0..files)
+            .map(|at| format!("{:02}.pdf", at * 7 % 41))
+            .collect();
+        expected.sort();
+        expected.truncate(FILES_NAMED);
+        assert_eq!((names.count, names.first), (files, expected));
+    }
 }
 
 /// The password that was still to be changed on a website is gone, and what
@@ -1010,9 +1078,9 @@ proptest! {
             let lost: BTreeSet<_> = was.iter().filter(|it| !is.contains(it)).collect();
             let loses_now = version.costs.loses_now;
             prop_assert_eq!(loses_now, cap == Some(0));
-            // Two of the same, with another time each, count as two.
-            prop_assert!(lost.len() <= version.costs.older + usize::from(loses_now));
-            prop_assert!(lost.is_empty() || version.costs != Costs::default());
+            // Nothing is gone that the page did not count, and it counts
+            // nothing that is still there.
+            prop_assert_eq!(lost.len(), version.costs.older + usize::from(loses_now));
             if !loses_now {
                 prop_assert!(Held::of(&document, &id, Some(0)) == now, "what it was is kept");
             }

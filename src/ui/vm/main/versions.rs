@@ -34,10 +34,18 @@ pub(super) struct Versions {
     pub(super) key: EntryKey,
     pub(super) most: usize,
     pub(super) open: Option<usize>,
-    pub(super) read: Option<(SnapshotId, EntryVersions)>,
+    pub(super) read: Option<Read>,
     /// The entry changed while this was open.
     pub(super) changed: bool,
     pub(super) asks: Option<Question<usize>>,
+}
+
+/// The list as it was read last.
+pub(super) struct Read {
+    snapshot: SnapshotId,
+    /// How many versions were asked for.
+    most: usize,
+    pub(super) list: EntryVersions,
 }
 
 /// What the page is made from, besides the vault.
@@ -70,16 +78,22 @@ impl Versions {
 
     /// Reads the list in the state of the vault that `snapshot` stands for.
     fn read_in(&mut self, snapshot: SnapshotId, vault: &OpenVault<'_>) -> Now {
-        if matches!(&self.read, Some((read_in, _)) if *read_in == snapshot) {
+        let most = self.most;
+        let read = self.read.as_ref();
+        if read.is_some_and(|read| (read.snapshot, read.most) == (snapshot, most)) {
             return Now::TheSame;
         }
-        let now = vault.versions(self.key.as_str(), self.most);
-        let Some(now) = now.filter(|now| now.count > 0) else {
+        let list = vault.versions(self.key.as_str(), most);
+        let Some(list) = list.filter(|list| list.count > 0) else {
             return Now::Gone;
         };
-        let was = self.read.replace((snapshot, now)).map(|(_, was)| was.seen);
-        let seen = self.read.as_ref().map(|(_, now)| now.seen);
-        if was.is_none() || was == seen {
+        let is_another = read.is_some_and(|read| read.list.seen != list.seen);
+        self.read = Some(Read {
+            snapshot,
+            most,
+            list,
+        });
+        if !is_another {
             return Now::TheSame;
         }
         (self.open, self.asks, self.changed) = (None, None, true);
@@ -171,6 +185,9 @@ pub struct TheVersions {
     key: EntryKey,
     seen: HistorySeen,
     shown: Shown,
+    /// What bringing it back does can be another thing while the entry is the
+    /// same: the limit of the vault changes.
+    back: Option<WayBack>,
 }
 
 /// What a press on the button of a version comes to.
@@ -188,6 +205,15 @@ pub enum BringsBack {
     Nothing,
 }
 
+impl Page {
+    /// The question goes with what made it one: the vault can keep earlier
+    /// versions by now.
+    pub(super) fn asks_about_a_version(&self) -> bool {
+        let shows = self.versions().map(|page| &page.shows);
+        matches!(shows, Some(Shows::One(one)) if matches!(one.back, WayBack::Asks(_)))
+    }
+}
+
 impl MainWindowVm {
     pub fn versions(&self) -> Option<&VersionsPage> {
         self.page()?.versions()
@@ -198,11 +224,11 @@ impl MainWindowVm {
         self.versions.is_some()
     }
 
-    /// Which of the two pages is there: `None` for neither, and `Some(None)`
-    /// for the list.
-    pub fn shown_versions(&self) -> Option<Option<usize>> {
-        self.versions()?;
-        Some(self.open_version_page().map(|(_, number)| number))
+    /// Which of the two pages is there: `None` for neither, and with it which
+    /// version is open and what the list was read from.
+    pub fn shown_versions(&self) -> Option<(Option<usize>, HistorySeen)> {
+        let seen = self.versions()?.seen;
+        Some((self.open_version_page().map(|(_, number)| number), seen))
     }
 
     /// Shows the earlier versions of the entry that is shown.
@@ -210,7 +236,7 @@ impl MainWindowVm {
         let Some(page) = self.page().and_then(Page::entry) else {
             return;
         };
-        if page.earlier_versions.is_none() {
+        if page.earlier_versions.is_none() || self.selected() != Some(&page.key) {
             return;
         }
         let key = page.key.clone();
@@ -232,7 +258,7 @@ impl MainWindowVm {
             return;
         };
         let read = versions.read.as_ref();
-        if read.is_some_and(|(_, read)| number < read.list.len()) {
+        if read.is_some_and(|read| number < read.list.list.len()) {
             (versions.open, versions.changed) = (Some(number), false);
             self.reveal = None;
         }
@@ -251,7 +277,6 @@ impl MainWindowVm {
     pub fn more_versions(&mut self) {
         if let Some(versions) = &mut self.versions {
             versions.most = versions.most.saturating_add(AT_ONCE);
-            versions.read = None;
         }
     }
 
@@ -304,8 +329,7 @@ impl MainWindowVm {
     /// The state of the vault the page was read in, which a value of a
     /// version is asked for with.
     pub fn versions_read_in(&self) -> Option<SnapshotId> {
-        let (read_in, _) = self.versions.as_ref()?.read.as_ref()?;
-        Some(*read_in)
+        Some(self.versions.as_ref()?.read.as_ref()?.snapshot)
     }
 
     pub fn the_versions(&self) -> Option<TheVersions> {
@@ -314,6 +338,10 @@ impl MainWindowVm {
             key: page.key.clone(),
             seen: page.seen,
             shown: self.versions.as_ref()?.shown(),
+            back: match &page.shows {
+                Shows::One(one) => Some(one.back.clone()),
+                Shows::List(_) => None,
+            },
         })
     }
 
@@ -400,7 +428,7 @@ impl MainWindowVm {
         around: &Surroundings,
     ) -> Option<Page> {
         let versions = self.versions.as_ref()?;
-        let (_, read) = versions.read.as_ref()?;
+        let read = &versions.read.as_ref()?.list;
         let one = versions.open.and_then(|number| {
             let (page, back) = one(index, vault, entry, &page, number, versions, around)?;
             Some((page, Shows::One(OneVersion { number, back })))
@@ -525,7 +553,7 @@ fn one(
     let page = DetailVm {
         what: Some(as_of(version.times.changed_at, around.now)),
         // The line of its systems is not here, and nothing is missing in it.
-        left_out: detail::left_out(entry.kind, &version.entry, None),
+        left_out: detail::left_out(read.kind, &version.entry, None),
         ..only_to_read(page)
     };
     let back = way_back(&version.changes, version.costs, now, entry.kind, versions);
@@ -545,7 +573,7 @@ fn way_back(
     let Some(parts) = words(changes, kind) else {
         return WayBack::None(tr!("versions.same"));
     };
-    if versions.asks.is_some() {
+    if costs.loses_now && versions.asks.is_some() {
         let lost = match costs.older {
             0 => tr!("versions.loses_now"),
             others => tp!("versions.loses_others", others),
@@ -574,14 +602,17 @@ fn way_back(
 /// "Password, User and 2 more", or `None` if nothing is different.
 fn words(difference: &Difference, kind: ListKind) -> Option<SharedString> {
     let mut parts: Vec<SharedString> = Vec::new();
+    let mut more = difference.more;
     for part in &difference.parts {
         let word = word(part, kind);
         // A field somebody added can be called like a usual one.
-        if !parts.contains(&word) {
+        if parts.contains(&word) {
+            more += 1;
+        } else {
             parts.push(word);
         }
     }
-    enumerated(parts, difference.more)
+    enumerated(parts, more)
 }
 
 fn word(part: &VersionPart, kind: ListKind) -> SharedString {

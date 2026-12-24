@@ -458,7 +458,7 @@ impl Texts {
             asks: _,
         } = versions;
         self.key(key);
-        let read = read.iter().flat_map(|(_, read)| &read.list);
+        let read = read.iter().flat_map(|read| &read.list.list);
         for part in read.flat_map(|version| &version.changed_after.parts) {
             if let VersionPart::Field(name) = part {
                 self.say(name);
