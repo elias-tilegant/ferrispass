@@ -25,6 +25,7 @@ use thiserror::Error;
 
 use crate::sync::auth::{self, AccessToken, AuthError};
 use crate::sync::config::{self, ConfigError, SyncConfig, SyncProvider};
+use crate::sync::graph::new_file::{self, NotMade};
 use crate::sync::graph::{self, DriveItem, DriveItemHit, GraphError, UploadOutcome, User};
 use crate::sync::icloud::{self, ICloudError};
 use crate::sync::sign_in::{self, Opener};
@@ -325,6 +326,92 @@ pub fn publish_icloud_binding(
         return Err(error.into());
     }
     Ok(config)
+}
+
+/// Why a vault has no copy in OneDrive.
+#[derive(Debug, Error)]
+pub enum NotCopied {
+    /// The vault is as it was.
+    #[error(transparent)]
+    Before(#[from] ServiceError),
+    #[error(transparent)]
+    NotMade(#[from] NotMade),
+    /// The copy was made, and the settings or the sign-in could not be stored.
+    /// The copy was not deleted then, or nobody knows whether it was, or somebody
+    /// else can have made it. The vault is as it was.
+    #[error("{why}. The copy can still be in OneDrive, and this vault does not lead to it")]
+    CopyStays {
+        why: Box<ServiceError>,
+        web_url: String,
+    },
+    /// The copy is there and the vault is tied to it, but without a sign-in: that
+    /// could not be stored, and the settings could not be taken back.
+    #[error(transparent)]
+    WithoutSignIn(ServiceError),
+}
+
+/// Puts a copy of the vault at `local_path` into the OneDrive of the account that
+/// has just signed in, and ties both together. `name` is the one it gets there.
+///
+/// This asks Microsoft several times and sends the vault, so it holds the lock
+/// only at the end.
+pub fn copy_to_onedrive(
+    local_path: &Path,
+    name: &str,
+    local_bytes: &Arc<Vec<u8>>,
+    token: &AccessToken,
+) -> Result<SyncConfig, NotCopied> {
+    let has_none = |found: &Option<SyncConfig>| match found {
+        Some(_) => Err(already_configured(local_path)),
+        None => Ok(()),
+    };
+    has_none(&config::load(local_path).map_err(ServiceError::from)?)?;
+    let user = graph::me(token).map_err(ServiceError::from)?;
+    let copy = new_file::make(name, local_bytes, token)?;
+    let config = SyncConfig {
+        schema_version: 2,
+        provider: SyncProvider::SharePoint,
+        account_id: user.id,
+        account_email: user.email,
+        site_id: String::new(),
+        drive_id: copy.drive_id.clone(),
+        item_id: copy.item_id.clone(),
+        last_etag: copy.etag.clone(),
+        local_path: local_path.to_path_buf(),
+        remote_url: copy.web_url.clone(),
+        authenticated_at: now_unix(),
+        // One's own OneDrive is where one signs in anyway.
+        tenant: None,
+        remote_bookmark: None,
+        uploaded_local_revision: Some(config::local_revision(local_bytes)),
+    };
+    let mut found = None;
+    let tied = super::lock::held(super::lock::INTERACTIVE, || {
+        // Another FerrisPass can have connected it while this one sent it.
+        found = config::load_unlocked(local_path).map_err(PublishFailure::rolled_back)?;
+        has_none(&found).map_err(PublishFailure::rolled_back)?;
+        write_binding(&config, None, &token.refresh_token)
+    })
+    .unwrap_or_else(|reason| Err(PublishFailure::rolled_back(ConfigError::from(reason))));
+    match tied {
+        Ok(()) => Ok(config),
+        Err(failure) if failure.keep_vault => Err(NotCopied::WithoutSignIn(failure.error)),
+        Err(failure) => {
+            // That one can have sent the same vault, and what was found is its
+            // copy.
+            let is_theirs =
+                found.is_some_and(|it| it.is_of_remote_file(&copy.drive_id, &copy.item_id));
+            let is_as_before =
+                is_theirs || (copy.is_ours && new_file::take_back(&copy, token).is_ok());
+            Err(match is_as_before {
+                true => failure.error.into(),
+                false => NotCopied::CopyStays {
+                    why: Box::new(failure.error),
+                    web_url: copy.web_url,
+                },
+            })
+        }
+    }
 }
 
 /// Publish a prepared Connect result transactionally. The caller only starts
