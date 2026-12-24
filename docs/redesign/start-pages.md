@@ -42,6 +42,7 @@ They are in `src/ui/ds/components/start/`, and the design gallery shows every pa
 - ⌘L locks, ⌘, opens the settings, and ⌘M is for the window in front, as everywhere. ⌘M covers the words and every password first, so that the picture in the Dock has none. The words come back with the window, a password with its eye.
 - A second ⌘Q loses changes that could not be saved. This window shows no notices, so the main window opens beside it and says so at the first one.
 - If the master password is changed in the settings while the page with the sheet is up, the one there was to copy down is gone, and the page says why.
+- If the vault is removed in the settings while one of the last two pages is up, that is the end of the first start: the main window takes over, or the welcome if there is no vault left. The page with the sheet stays until somebody leaves it, because the file is still there and its words are nowhere else.
 - If the shortcut could not be set up or is switched off, "Another shortcut…" opens the settings where it is chosen. The new one can be tried here at once.
 - What somebody changes in the settings beside this window counts here too: the size of the text, the shortcut, the icon in the menu bar, Touch ID.
 

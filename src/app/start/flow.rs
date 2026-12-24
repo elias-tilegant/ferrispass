@@ -830,6 +830,16 @@ impl FirstStart {
         Some(Finished { open_at_login })
     }
 
+    /// The vault of the last pages was removed in the settings, and there is
+    /// nothing more to say about it. The page with the sheet stays until
+    /// somebody leaves it: its words are nowhere else, and the file they open
+    /// is still there.
+    pub fn vault_removed(&mut self) {
+        if matches!(self.step, Step::Ready | Step::Reach) {
+            self.step = Step::Over;
+        }
+    }
+
     /// Everything is locked. The secrets go, and with them the pages that
     /// need them.
     pub fn lock(&mut self) {

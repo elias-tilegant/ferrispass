@@ -80,6 +80,9 @@ pub struct FirstStartService {
     /// The vault behind the chosen file, or behind the one that was made. For
     /// one in iCloud Drive this is the copy on this Mac.
     opened: Option<PathBuf>,
+    /// The vault at the end is on the list, or was. It gets there a moment
+    /// after its page is up.
+    was_listed: bool,
     /// A file that was opened in the Finder while the new vault is made.
     waiting: Option<PathBuf>,
     /// Goes up with every lock and with every vault that comes to the lock
@@ -155,6 +158,7 @@ impl FirstStartService {
             flow: FirstStart::new(folders, word_language(), name, person::names()),
             last_page,
             opened: None,
+            was_listed: false,
             waiting: None,
             round: 0,
             is_printing: false,
@@ -186,6 +190,9 @@ impl FirstStartService {
     pub fn act<R>(&mut self, cx: &mut Context<Self>, what: impl FnOnce(&mut FirstStart) -> R) -> R {
         let before = self.flow.step();
         let answer = what(&mut self.flow);
+        if self.was_removed(cx) {
+            self.flow.vault_removed();
+        }
         let now = self.flow.step();
         if (before == Step::Reach) != (now == Step::Reach) {
             self.last_page.on_page(now == Step::Reach, cx);
@@ -405,6 +412,10 @@ impl FirstStartService {
             self.act(cx, FirstStart::password_changed);
         }
         if self.flow.step() != Step::Unlock {
+            self.was_listed |= self.is_listed(cx);
+            if self.was_removed(cx) {
+                self.act(cx, FirstStart::vault_removed);
+            }
             // A page says whether the vault is locked.
             cx.notify();
             return;
@@ -512,6 +523,20 @@ impl FirstStartService {
     fn vault_here(&self) -> Option<&Path> {
         let vault = self.flow.vault()?;
         Some(self.opened.as_deref().unwrap_or(vault.file()))
+    }
+
+    /// Whether FerrisPass knows the vault at the end. It is on the list after a
+    /// lock as well, and only removing it takes it off.
+    fn is_listed(&self, cx: &App) -> bool {
+        self.vault_here().is_some_and(|vault| {
+            let known = self.state.read(cx).known_vaults();
+            known.iter().any(|known| known.path == vault)
+        })
+    }
+
+    /// Whether somebody has removed the vault at the end in the settings.
+    fn was_removed(&self, cx: &App) -> bool {
+        self.was_listed && !self.is_listed(cx)
     }
 
     /// Whether the vault at the end is locked. A lock can come at any time,

@@ -399,6 +399,59 @@ fn a_changed_password_is_not_there_to_copy_down(cx: &mut TestAppContext) {
     assert_eq!(why(cx), Some(tr!("start.sheet.changed")));
 }
 
+/// "All set" about a vault that was removed in the settings is about nothing.
+/// The words to copy down stay until somebody leaves them.
+#[gpui::test]
+fn a_removed_vault_ends_the_pages_about_it(cx: &mut TestAppContext) {
+    let state = with_all_windows(cx);
+    let ways = [
+        (Step::Ready, false),
+        (Step::Reach, true),
+        (Step::Sheet, false),
+        (Step::Sheet, true),
+    ];
+    for (n, (step, has_another)) in ways.into_iter().enumerate() {
+        let what = format!("{step:?}, another vault: {has_another}");
+        let app = first_start(cx, state.clone());
+        let name = format!("Wieder weg {n}");
+        app.with_a_vault(cx, &name);
+        if step != Step::Sheet {
+            app.with(cx, |view, _, cx| view.act(cx, FirstStart::sheet_done));
+        }
+        if step == Step::Reach {
+            app.keys(cx, "enter");
+        }
+        app.on(cx, step);
+        let settings = open_settings(cx, Some(&file(&name)));
+        cx.update(|cx| lock_all(LockReason::Idle, cx));
+        cx.run_until_parked();
+        app.on(cx, step);
+        app.state.update(cx, |state, cx| {
+            if has_another {
+                state.remember_for_test("/nonexistent/Another.kdbx");
+            }
+            state.remove_vault(&file(&name), cx).expect("it goes");
+        });
+        cx.run_until_parked();
+        if step == Step::Sheet {
+            app.on(cx, step);
+            app.with(cx, |view, _, cx| view.act(cx, FirstStart::sheet_done));
+        }
+        assert!(!app.is_there(cx), "{what}");
+        let main = cx.update(|cx| actions::main_window(cx)).expect("a window");
+        assert_ne!(main, app.window, "{what}");
+        // Without a vault everything begins at the welcome.
+        let begins_anew = cx.update(|cx| handle(cx)) == Some(main);
+        assert_eq!(begins_anew, !has_another, "{what}");
+        assert!(cx.update(|cx| cx.windows().contains(&settings)), "{what}");
+        assert!(file(&name).exists(), "{what}: the file stays");
+        app.state.update(cx, |state, cx| {
+            state.remove_recent(Path::new("/nonexistent/Another.kdbx"), cx);
+        });
+        close_all(cx);
+    }
+}
+
 /// What a button in the settings leads to is in the main window, which nobody
 /// has opened yet.
 #[gpui::test]

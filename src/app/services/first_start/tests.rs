@@ -454,6 +454,28 @@ fn without_a_new_vault_the_page_says_why_and_no_file_comes(cx: &mut TestAppConte
     assert!(app.act(cx, |service, _| service.waiting.is_none()));
 }
 
+/// The vault is made a moment before it is on the list. Whatever is heard of
+/// the vaults in between, nobody has removed it.
+#[gpui::test]
+fn a_new_vault_that_is_not_on_the_list_yet_was_not_removed(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let (state, mut tells) = (app.state.clone(), true);
+    cx.update(|cx| {
+        cx.observe(&app.service, move |service, cx| {
+            if service.read(cx).flow().step() == Step::Sheet && std::mem::take(&mut tells) {
+                assert!(state.read(cx).known_vaults().is_empty());
+                state.update(cx, |_, cx| cx.notify());
+            }
+        })
+        .detach();
+    });
+    app.up_to_the_button("Noch nicht", cx);
+    app.act(cx, FirstStartService::check);
+    cx.run_until_parked();
+    assert_eq!(app.step(cx), Step::Sheet);
+    assert!(app.is_open(cx));
+}
+
 /// The main window must not come up over the first pages.
 #[gpui::test]
 fn before_there_is_a_vault_every_file_is_for_this_window(cx: &mut TestAppContext) {
