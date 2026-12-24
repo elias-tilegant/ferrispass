@@ -204,7 +204,9 @@ impl Judge<'_> {
             // changed since the two copies were last the same, a password goes
             // without a word whichever of the two is taken.
             let both_changed = self.known.together.is_some_and(|together| {
-                let after = |time: &Option<NaiveDateTime>| time.is_some_and(|at| at > together);
+                // Times have no fractions. One of that second can be a change
+                // after the exchange.
+                let after = |time: &Option<NaiveDateTime>| time.is_some_and(|at| at >= together);
                 times.iter().all(after)
             });
             let asks = both_changed && differs.iter().any(|part| secret(*part));

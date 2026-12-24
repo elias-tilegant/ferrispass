@@ -396,7 +396,7 @@ fn without_a_common_version_two_new_passwords_are_asked_about() {
     assert_eq!(question.other_stays, Both::default());
 
     // Only one of them is newer than that, or nobody knows: by time.
-    assert_eq!(compare(&ours, &theirs, &known(5)).questions(), []);
+    assert_eq!(compare(&ours, &theirs, &known(6)).questions(), []);
     let merged = without_a_word(&ours, &theirs, id);
     assert_eq!(value(&merged, id, fields::PASSWORD), "theirs");
     // And no question about what is no secret.
@@ -661,6 +661,110 @@ fn what_has_outlived_a_deletion_is_not_deleted_by_it_later() {
     relocate(&mut kept, id, 4, work);
     kept.entry_mut(id).expect("it").previous_parent_group = None;
     assert!(without_a_word(&kept, &base, id).entry(id).is_some());
+}
+
+/// The clock of the other Mac is a day ahead. Its list has the first version
+/// behind the second one, because of its time. This side went back to the first
+/// password and not to that version.
+#[test]
+fn an_old_version_with_a_time_far_ahead_is_not_an_answer() {
+    for is_moved in [false, true] {
+        let (mut base, id) = vault();
+        let ahead = 60 * 24 * 4;
+        base.entry_mut(id).expect("it").times.last_modification = Some(at(ahead));
+        let (mut ours, mut theirs) = (base.clone(), base);
+        set(&mut ours, id, 10, fields::PASSWORD, "second");
+        if is_moved {
+            let root = theirs.root().id();
+            relocate(&mut theirs, id, ahead + 1, root);
+        }
+        set(&mut theirs, id, ahead + 2, fields::NOTES, "a note");
+        let theirs = without_a_word(&theirs, &ours, id);
+        set(&mut ours, id, 20, fields::PASSWORD, "first");
+        let merged = without_a_word(&ours, &theirs, id);
+        assert_eq!(value(&merged, id, fields::PASSWORD), "first", "{is_moved}");
+        assert_eq!(value(&merged, id, fields::NOTES), "a note", "{is_moved}");
+    }
+}
+
+/// Somebody keeps a folder, and somebody else throws it away afterwards. The
+/// deletion from before is still in a third copy. It does not count any more.
+#[test]
+fn a_folder_that_was_kept_stays_in_the_trash() {
+    let (base, _) = vault();
+    let (bin, work) = (trash(&base), folder(&base, "Work"));
+    let mut gone = base.clone();
+    let record = deleted::Record::of_folder(&gone.group(work).expect("it"), at(8));
+    gone.group_mut(work).expect("it").remove();
+    gone.deleted_objects.insert(work.uuid(), Some(at(8)));
+    deleted::note(&mut gone, [(work.uuid(), record)]);
+    let known = Known {
+        open: [Thing::Folder(work.uuid())].into(),
+        ..Known::default()
+    };
+    let report = compare(&base, &gone, &known);
+    let mut answers = Answers::default();
+    answers.give(Thing::Folder(work.uuid()), Side::Local);
+    let mut kept = apply(&base, &gone, &answers, &report).expect("the merge");
+    let mut folder = kept.group_mut(work).expect("the folder");
+    folder.move_to(bin).expect("into the trash");
+    folder.times.location_changed = Some(at(7));
+    for (one, two) in [(&kept, &gone), (&gone, &kept)] {
+        let report = diff(one, two);
+        let merged = apply(one, two, &Answers::default(), &report).expect("the merge");
+        assert!(merged.group(work).is_some());
+    }
+}
+
+/// It was deleted together with its folder. Before that a program that does
+/// not date a move has put it somewhere else here.
+#[test]
+fn an_entry_taken_out_of_a_deleted_folder_is_asked_about() {
+    let (mut base, id) = vault();
+    let (bin, work) = (trash(&base), folder(&base, "Work"));
+    base.group_mut(work).expect("it").move_to(bin).expect("it");
+    let mut gone = base.clone();
+    delete_for_good(&mut gone, id, 8);
+    let record = deleted::Record::of_folder(&gone.group(work).expect("it"), at(8));
+    gone.group_mut(work).expect("it").remove();
+    gone.deleted_objects.insert(work.uuid(), Some(at(8)));
+    deleted::note(&mut gone, [(work.uuid(), record)]);
+    // Here the folder has not gone yet: nothing to ask.
+    let mut ours = base.clone();
+    let root = ours.root().id();
+    ours.group_mut(work).expect("it").move_to(root).expect("it");
+    let about_it = |question: &Question| question.thing == Thing::Entry(id.uuid());
+    assert!(!diff(&ours, &gone).questions().iter().any(about_it));
+    // Or it was kept there afterwards, for something else that is in it.
+    let mut kept = gone.clone();
+    kept.deleted_objects.remove(&work.uuid());
+    assert!(!diff(&ours, &kept).questions().iter().any(about_it));
+
+    let mut ours = base;
+    ours.entry_mut(id).expect("it").move_to(root).expect("it");
+    assert!(asked(&ours, &gone, &Known::default()).deleted.is_some());
+}
+
+/// Both have changed it, one of them in the second of the last exchange. No
+/// earlier version says so.
+#[test]
+fn a_change_in_the_second_of_the_last_exchange_counts() {
+    let (base, id) = vault();
+    let [mut ours, mut theirs] = [(8, "ours"), (9, "theirs")].map(|(minute, password)| {
+        let mut db = base.clone();
+        set(&mut db, id, minute, fields::PASSWORD, password);
+        db.entry_mut(id).expect("it").history = None;
+        db
+    });
+    let known = Known {
+        together: Some(at(8)),
+        ..Known::default()
+    };
+    asked(&ours, &theirs, &known);
+    delete_elsewhere(&mut theirs, id, 20);
+    assert!(asked(&ours, &theirs, &known).deleted.is_some());
+    ours.entry_mut(id).expect("it").times.last_modification = Some(at(7));
+    assert_eq!(compare(&ours, &theirs, &known).questions(), []);
 }
 
 /// A move makes a version that holds the same. It is not an answer.

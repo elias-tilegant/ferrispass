@@ -17,6 +17,7 @@
 //! `FERRISPASS_RANDOM_THREADS` for a longer run.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use chrono::{NaiveDateTime, TimeDelta};
 use keepass::db::{Database, Entry, EntryId, EntryMut, GroupId, Times, fields};
@@ -52,6 +53,12 @@ impl Dice {
     }
 }
 
+/// How often somebody was asked although one side knew what the other one had
+/// and all clocks were right. That is safe, and rare.
+static NEEDLESS: AtomicU64 = AtomicU64::new(0);
+/// What was judged by a wrong clock, over all cases.
+static WRONG_CLOCK: AtomicU64 = AtomicU64::new(0);
+
 const PIN: &str = "PIN";
 const SECRETS: [&str; 2] = [fields::PASSWORD, PIN];
 
@@ -71,6 +78,8 @@ struct Event {
     knew: BTreeSet<usize>,
     /// The change a decision has kept.
     kept: Option<usize>,
+    /// By the clock of the Mac it happened on.
+    at: NaiveDateTime,
 }
 
 /// One copy of the vault: a Mac or the file in the cloud.
@@ -220,8 +229,7 @@ impl World {
     /// Whether what somebody has decided against can be forgotten before its
     /// time has come. 0.9.5 puts the newest version where the limit drops first.
     fn is_short_of_versions(&self) -> bool {
-        let most = if self.setup.with_0_9_5 { 11 } else { 10 };
-        !self.setup.clocks_are_right && (0..most).contains(&self.setup.limit)
+        !self.setup.clocks_are_right && (0..=10).contains(&self.setup.limit)
     }
 
     fn story(&self) -> String {
@@ -260,6 +268,7 @@ impl World {
             what,
             knew,
             kept: None,
+            at: clock,
         });
     }
 
@@ -527,6 +536,17 @@ impl World {
         setup.limit < 0 || (setup.clocks_are_right && setup.knows_together && !setup.has_a_cloud)
     }
 
+    /// What is dated a day ahead is not believed, so what was done there can
+    /// count for less than it should. That has to stay rare. A single case is
+    /// told whatever the clocks say.
+    fn is_a_wrong_clock(&self) -> bool {
+        let is_one = !self.setup.clocks_are_right && !self.is_told;
+        if is_one {
+            WRONG_CLOCK.fetch_add(1, Relaxed);
+        }
+        is_one
+    }
+
     fn is_live(&self, copy: usize, id: EntryId) -> bool {
         let db = &self.copies[copy].db;
         let folder = db.entry(id).map(|entry| entry.parent().id());
@@ -537,6 +557,22 @@ impl World {
     fn knew(&self, one: usize, two: usize) -> bool {
         let kept = self.events[two].kept;
         self.events[one].knew.contains(&two) || kept.is_some_and(|kept| self.knew(one, kept))
+    }
+
+    /// Whether somebody has decided against the second change, and whoever made
+    /// the first one knew what was taken instead.
+    fn was_outvoted(&self, knew: &BTreeSet<usize>, [first, second]: [usize; 2]) -> bool {
+        let field = |event: &Event| match event.what {
+            Happened::Set { field, .. } => Some((event.entry, field)),
+            _ => None,
+        };
+        let about = field(&self.events[second]);
+        knew.iter().any(|at| {
+            let answer = &self.events[*at];
+            field(answer) == about
+                && answer.knew.contains(&second)
+                && answer.kept.is_some_and(|kept| self.knew(first, kept))
+        })
     }
 
     /// Hold what a merge has made of the entries against who knew what. Gives
@@ -592,15 +628,20 @@ impl World {
                     // that can be wrong. Then somebody can be asked once more
                     // than needed. After two different answers as well.
                     let is_right = if was_asked {
-                        !self.setup.clocks_are_right || was_decided
+                        let is_judged = is_judged && is_live && is_unlimited;
+                        if self.setup.clocks_are_right && !was_decided && is_judged {
+                            NEEDLESS.fetch_add(1, Relaxed);
+                        }
+                        true
                     } else {
                         // What is no secret goes by time where it is not clear
                         // who knew what.
                         let is_clear = self.setup.clocks_are_right && !was_decided;
                         value == later || (field == fields::NOTES && !is_clear)
                     };
+                    let is_judged = is_judged && is_live && is_unlimited;
                     assert!(
-                        is_right || !is_judged || !is_live || !is_unlimited,
+                        is_right || !is_judged || self.is_a_wrong_clock(),
                         "{field} of {id:?} is {value:?} and not {later:?}, asked: {was_asked}\n{}",
                         story()
                     );
@@ -612,8 +653,10 @@ impl World {
                     // the times are wrong. It was asked about before then.
                     let was_answered = was_decided && self.asked.contains(&(id, field));
                     let is_unclear = was_answered && !self.setup.clocks_are_right;
+                    let is_replaced = self.was_outvoted(&knew, [here.0, there.0])
+                        || self.was_outvoted(&knew, [there.0, here.0]);
                     assert!(
-                        was_asked || !is_live || is_unclear,
+                        was_asked || !is_live || is_unclear || is_replaced,
                         "nobody was asked about {field} of {id:?}\n{}",
                         story()
                     );
@@ -626,6 +669,7 @@ impl World {
                     },
                     knew: knew.clone(),
                     kept: Some(if value == here.1 { here.0 } else { there.0 }),
+                    at: self.now + self.copies[mac].ahead,
                 });
             }
         }
@@ -712,8 +756,14 @@ impl World {
                     self.log.push("what came out and what was there".into());
                     self.tell_versions(&merged, before);
                 }
+                // A folder has no earlier versions. So that question comes
+                // back until the time of the other side has come.
+                let mut again_asked = again.questions().iter();
+                let is_folder = |question: &Question| {
+                    matches!(question.thing, Thing::Folder(_)) && !self.setup.clocks_are_right
+                };
                 assert!(
-                    again.questions().is_empty(),
+                    again_asked.all(is_folder),
                     "{:?} is asked again\n{}",
                     again.questions(),
                     self.story()
@@ -895,9 +945,10 @@ impl World {
             }
         }
         // Where hardly any version stays and a clock is a day ahead, nothing
-        // tells them who knew what until that day has come.
+        // tells them who knew what until that day has come. And 0.9.5 sends
+        // times that nobody else believes until then.
         assert!(
-            self.is_short_of_versions(),
+            self.is_short_of_versions() || (self.setup.with_0_9_5 && !self.setup.clocks_are_right),
             "they never come to rest\n{}",
             self.story()
         );
@@ -954,8 +1005,14 @@ impl World {
         }
         for (at, event) in self.events.iter().enumerate() {
             let id = event.entry;
+            // A version is known by its time, and that has no fractions.
+            let known_by_time = |later: &Event| {
+                let mut knew = later.knew.iter().map(|one| &self.events[*one]);
+                knew.any(|one| one.entry == id && one.at == event.at)
+            };
             let was_deleted = self.events.iter().any(|later| {
-                later.entry == id && later.what == Happened::Gone && later.knew.contains(&at)
+                let is_known = later.knew.contains(&at) || known_by_time(later);
+                later.entry == id && later.what == Happened::Gone && is_known
             });
             if was_deleted
                 || self.asked_whether_it_goes.contains(&id)
@@ -967,14 +1024,18 @@ impl World {
                 Happened::Set { field, value } if SECRETS.contains(field) => {
                     let is_held = held.get(&id).is_some_and(|held| held.contains(value));
                     let replaced = self.replaced(at, id, field);
+                    // 0.9.5 takes over what it does not know to be older.
+                    let is_old = self.setup.with_0_9_5 && event.kept.is_some();
                     let is_fine = is_held
+                        || is_old
                         || self.asked.contains(&(id, *field))
                         || self.lost_by_0_9_5.contains(&(id, value.clone()))
                         || (!is_unlimited && replaced);
                     assert!(is_fine, "{value:?} of {id:?} is lost\n{}", story());
                 }
                 Happened::Restored if !self.setup.with_0_9_5 => {
-                    assert!(db.entry(id).is_some(), "{id:?} was taken back\n{}", story());
+                    let is_fine = db.entry(id).is_some() || self.is_a_wrong_clock();
+                    assert!(is_fine, "{id:?} was taken back\n{}", story());
                 }
                 _ => {}
             }
@@ -1241,4 +1302,9 @@ fn nothing_is_lost_whatever_the_macs_do() {
         failed[0],
         failed.len()
     );
+    let needless = NEEDLESS.load(Relaxed);
+    assert!(needless <= 1 + cases / 500, "{needless} needless questions");
+    let wrong = WRONG_CLOCK.load(Relaxed);
+    assert!(wrong <= 1 + cases / 5000, "{wrong} times by a wrong clock");
+    eprintln!("{needless} needless questions, {wrong} times by a wrong clock");
 }

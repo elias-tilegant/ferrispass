@@ -123,7 +123,8 @@ pub(super) struct Common {
 /// new time. It has to stand behind it on both sides, and on the side with the
 /// later time nothing else must have been there in between. Somebody who went
 /// back to what an entry held before has changed it, although the other side
-/// knows that content too.
+/// knows that content too. Nor is it an old version both have, which stands
+/// further back in one list only because a clock was ahead.
 ///
 /// Where nothing matches in time, content alone has to do. If the two lists
 /// hold the same contents in a different order then, nothing says which was
@@ -165,7 +166,8 @@ pub(super) fn last_common(ours: &mut Line<'_, '_>, theirs: &mut Line<'_, '_>) ->
     let mut same: Vec<[usize; 2]> = Vec::new();
     for here in from[0]..=ours.now() {
         for there in from[1]..=theirs.now() {
-            if ours.parts(here) == theirs.parts(there) {
+            let is_same = ours.parts(here) == theirs.parts(there);
+            if is_same && !is_shared(ours, theirs, here) && !is_shared(theirs, ours, there) {
                 same.push([here, there]);
             }
         }
@@ -206,6 +208,21 @@ pub(super) fn last_common(ours: &mut Line<'_, '_>, theirs: &mut Line<'_, '_>) ->
             dated: true,
             redated: None,
         }),
+    }
+}
+
+/// Whether the other side has this version with its time, or the one this is a
+/// copy of. A move makes such copies.
+fn is_shared(line: &mut Line<'_, '_>, other: &mut Line<'_, '_>, mut at: usize) -> bool {
+    let held = line.parts(at).clone();
+    loop {
+        if find(line, other, at..at + 1).is_some() {
+            return true;
+        }
+        if at == 0 || *line.parts(at - 1) != held {
+            return false;
+        }
+        at -= 1;
     }
 }
 

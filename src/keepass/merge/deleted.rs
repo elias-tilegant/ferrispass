@@ -431,26 +431,26 @@ impl Search<'_> {
     /// `None` to leave it to the times.
     fn folder(&self, folder: &GroupRef<'_>, at: NaiveDateTime, open: bool) -> Option<Fate> {
         let id = folder.id().uuid();
-        if self.is_in_trash(folder.id()) {
-            return None;
-        }
         if self.kept.get(&id).is_some_and(|record| record.names(at)) {
             return Some(Fate::Stays);
         }
+        if self.is_in_trash(folder.id()) {
+            return None;
+        }
         let put_there = told(folder.times.location_changed);
-        let moved_after = |time: i64| put_there.is_some_and(|put| seconds(put) > time);
         let record = self.deleted.get(&id).filter(|record| record.names(at));
         // A folder has no earlier versions. So its time is all there is to
         // see that somebody took it out of the trash again.
         let is_asked = match record {
             Some(record) => {
                 record.in_trash.is_some()
-                    && record.last.last().is_some_and(|last| moved_after(*last))
+                    && put_there.map(seconds) > record.last.last().copied()
+                    && !record.last.is_empty()
             }
             None => self
                 .known
                 .together
-                .is_some_and(|together| moved_after(seconds(together))),
+                .is_some_and(|together| put_there.is_some_and(|put| put >= together)),
         };
         (is_asked || open).then_some(Fate::Asked)
     }
@@ -515,8 +515,18 @@ impl Search<'_> {
         let was_last = |time: NaiveDateTime| record.last.contains(&seconds(time));
         if record.knew(now) {
             // It is not in the trash. So a program that does not date a move
-            // has taken it out.
-            return record.in_trash == Some(Thrown::Itself) && was_last(now);
+            // has taken it out, unless its folder has just not gone here yet,
+            // or has been kept there for something else in it.
+            let folder = entry.parent().id().uuid();
+            let is_out = match record.in_trash {
+                Some(Thrown::Itself) => true,
+                Some(Thrown::WithItsFolder) => {
+                    let is_gone = self.other.deleted_objects.contains_key(&folder);
+                    !is_gone && !self.deleted.contains_key(&folder)
+                }
+                None => false,
+            };
+            return is_out && was_last(now);
         }
         let holds_now = parts(entry, contents);
         // Also what somebody has entered and taken back since is a change.
@@ -538,12 +548,10 @@ impl Search<'_> {
     fn changed_by_time(&self, entry: &EntryRef<'_>, at: NaiveDateTime) -> bool {
         let changed = told(entry.times.last_modification);
         let moved = told(entry.times.location_changed);
-        let after =
-            |time: Option<NaiveDateTime>, than: NaiveDateTime| time.is_some_and(|time| time > than);
-        after(changed, at)
+        changed.is_some_and(|changed| changed > at)
             || self.known.together.is_some_and(|together| {
-                after(changed, together)
-                    || (after(moved, together) && self.came_out_of_the_trash(entry))
+                let since = |time: Option<NaiveDateTime>| time.is_some_and(|time| time >= together);
+                since(changed) || (since(moved) && self.came_out_of_the_trash(entry))
             })
     }
 }
