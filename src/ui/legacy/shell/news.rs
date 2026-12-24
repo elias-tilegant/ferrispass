@@ -40,12 +40,9 @@ fn holds_something(overlay: &Overlay) -> bool {
 }
 
 impl AppShell {
-    /// Shows the page about a version.
+    /// Shows the page about a version. While a lock waits for a save, what
+    /// stands there is about that, and the state opens nothing over it.
     pub(super) fn show_news(&mut self, about: About, window: &mut Window, cx: &mut Context<Self>) {
-        // Only the save matters now, and what stands there is about that.
-        if self.waiting_lock(cx).is_some() {
-            return;
-        }
         let state = self.state.read(cx);
         let is_open = matches!(state.vault_status(), VaultStatus::Open { .. });
         // A lock takes a draft with it.

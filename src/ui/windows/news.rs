@@ -508,11 +508,11 @@ impl Render for NewsPane {
             .on_key_down(cx.listener(move |pane, press: &KeyDownEvent, window, cx| {
                 let key = &press.keystroke;
                 let on_nothing = pane.title.is_focused(window) || pane.focus.is_focused(window);
+                // While Return is held down it does not come here: the view and
+                // the window stop its repeats.
                 if key.key == "enter" && !key.modifiers.modified() && on_nothing {
                     cx.stop_propagation();
-                    if !press.is_held {
-                        pane.primary(drawn_for_a_key.as_deref(), window, cx);
-                    }
+                    pane.primary(drawn_for_a_key.as_deref(), window, cx);
                 }
             }))
             .child(sheet)

@@ -318,6 +318,27 @@ fn a_press_before_the_next_frame_means_nothing(cx: &mut TestAppContext) {
     assert_eq!(means(cx, false), (true, true));
 }
 
+/// The large button of "Security" is behind the page as well, and Return is
+/// not for it.
+#[gpui::test]
+fn the_large_button_behind_the_page_means_nothing(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    app.lock_screen_is_gone(cx);
+    app.with(cx, |view, window, cx| view.open_security(window, cx));
+    let means = |cx: &mut TestAppContext| {
+        app.wait(cx, Duration::from_secs(1));
+        app.with(cx, |view, window, cx| {
+            let now = cx.background_executor().now();
+            view.means_the_advice(now, window, cx).is_some()
+        })
+    };
+    assert!(means(cx));
+    app.dispatch(cx, &OpenWhatsNew);
+    assert!(!means(cx));
+    app.keys(cx, "escape");
+    assert!(means(cx));
+}
+
 /// ⌘Z takes back what the head of the list says, and that is not there.
 #[gpui::test]
 fn nothing_is_taken_back_behind_the_page(cx: &mut TestAppContext) {
@@ -402,6 +423,19 @@ fn a_menu_and_the_page_go_one_after_the_other(cx: &mut TestAppContext) {
     assert!(app.shows_news(cx), "one thing at a time");
     app.keys(cx, "escape");
     assert!(!app.shows_news(cx));
+}
+
+/// The name of a new folder is kept, as it is wherever somebody goes from there.
+#[gpui::test]
+fn a_name_that_was_written_is_kept(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    app.lock_screen_is_gone(cx);
+    app.keys(cx, "cmd-shift-n t w o");
+    app.dispatch(cx, &OpenWhatsNew);
+    assert!(app.shows_news(cx));
+    assert!(app.news_have_the_keys(cx));
+    assert!(app.view.read_with(cx, |view, _| view.naming.is_none()));
+    assert!(app.folder(cx, "two").is_some());
 }
 
 /// Whether the keyboard is nowhere or in the window itself: a letter starts no

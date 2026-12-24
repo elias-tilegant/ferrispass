@@ -34,7 +34,7 @@ impl MainView {
     /// the one way in. An editor in the place of the entry has to refuse here
     /// while something in it is not saved.
     pub(crate) fn open_news(&mut self, about: About, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.is_shown() || self.is_covered(cx) {
+        if self.session.is_none() || self.is_covered(cx) {
             return;
         }
         let open = self.whats_new.as_ref();
