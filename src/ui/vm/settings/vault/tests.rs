@@ -183,10 +183,7 @@ fn how_the_change_went_is_there_behind_the_lock_too() {
         row.result.map(|result| String::from(result.text))
     };
     let said = result(&facts).expect("it says how");
-    assert!(
-        said.contains("is active now. Touch ID is off now."),
-        "{said}"
-    );
+    assert!(said.contains("is active now. Touch ID is off now."));
     facts.open = None;
     assert_eq!(result(&facts), Some(said));
     facts.password_change = None;
