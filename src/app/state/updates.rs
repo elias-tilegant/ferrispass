@@ -31,7 +31,8 @@ impl AppState {
     }
 
     /// Kick off a background update check. No-op when one is already in
-    /// flight or a download is running. Transitions:
+    /// flight, a download is running, or a replacement ended without an
+    /// outcome (`UpdateStatus::is_unresolved`). Transitions:
     ///
     /// - `Idle` (or a failure) → `Checking` → `Available(_) | Idle | LookFailed`
     ///
@@ -44,7 +45,8 @@ impl AppState {
             UpdateStatus::Checking
                 | UpdateStatus::Downloading { .. }
                 | UpdateStatus::ReadyToRestart(_)
-        ) {
+        ) || self.update_status.is_unresolved()
+        {
             return;
         }
         self.update_status = UpdateStatus::Checking;
@@ -106,7 +108,7 @@ impl AppState {
                 info,
                 release_changed: false,
                 ..
-            } => info.clone(),
+            } if !self.update_status.is_unresolved() => info.clone(),
             _ => return,
         };
         let expected = info.clone();
@@ -285,6 +287,36 @@ mod tests {
             UpdateStatus::ReadyToRestart(release.clone())
         );
         assert_eq!(fake::installed(), [release.clone(), release]);
+    }
+
+    /// The only thing left to say is where the copy of the app is, so
+    /// nothing may take its place.
+    #[gpui::test]
+    fn an_app_nobody_knows_the_version_of_is_left_alone(cx: &mut TestAppContext) {
+        fake::reset();
+        let state = cx.new(|_| AppState::default());
+        let release = fake::info("99.1.0");
+        fake::next_look(Ok(Some(release.clone())));
+        look(&state, cx);
+        let kept = std::path::PathBuf::from("/Applications/.FerrisPass-old");
+        let error = UpdateError::Unresolved {
+            kept,
+            detail: "os error 1".into(),
+        };
+        fake::next_install(Err(error));
+        state.update(cx, |state, cx| state.install_update(cx));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        let failed = status(&state, cx);
+        assert!(failed.is_unresolved());
+
+        again(&state, cx);
+        state.update(cx, |state, cx| state.install_update(cx));
+        state.update(cx, |state, cx| state.start_update_check(cx));
+        cx.run_until_parked();
+        assert_eq!(status(&state, cx), failed);
+        assert_eq!(fake::installed(), [release]);
     }
 
     /// Nobody said yes to the new one, so "Try again" shows it first.

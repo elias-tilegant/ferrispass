@@ -7,8 +7,12 @@
 //!   The row of the icon says so while that is the only way.
 //! - The rows below "Type in with a shortcut" are there while it is on, and
 //!   the one about the permission only while it is missing.
+//! - Nobody is asked to try the shortcut for typing in, or told that it
+//!   worked, while the permission is missing or the order cannot be read.
 //! - An order of one's own is stored once FerrisPass can read it and it types
-//!   the user or the password. Until then the one before it applies.
+//!   the user or the password. Until then the one before it applies. One that
+//!   is in the settings already is typed if it can be read, and the row says
+//!   what.
 
 use gpui::{App, SharedString};
 
@@ -177,9 +181,7 @@ impl Facts {
                 about: Note::plain(tr!("app_settings.typing.about")),
                 on: self.typing,
             },
-            type_in: self
-                .typing
-                .then(|| shortcut(Shortcut::AutoType, &self.type_in)),
+            type_in: self.typing.then(|| self.type_in()),
             permission: (self.typing && !self.may_type).then(|| Permission {
                 name: tr!("app_settings.typing.permission"),
                 about: tr!("app_settings.typing.permission_about"),
@@ -187,6 +189,19 @@ impl Facts {
             }),
             order: self.typing.then(|| order(&self.order)),
         }
+    }
+
+    fn type_in(&self) -> ShortcutRow {
+        let mut row = shortcut(Shortcut::AutoType, &self.type_in);
+        let types = self.may_type && sequence::parse(&self.order).is_ok();
+        let pressed = matches!(
+            self.type_in,
+            Field::Set(_) | Field::Fresh(_) | Field::Worked(_)
+        );
+        if pressed && !types {
+            row.notes = vec![Note::plain(tr!("app_settings.shortcut.type_in_later"))];
+        }
+        row
     }
 }
 
@@ -199,7 +214,11 @@ pub fn shortcut(which: Shortcut, field: &Field) -> ShortcutRow {
         ),
         Shortcut::AutoType => (
             tr!("app_settings.shortcut.type_in"),
-            tr!("app_settings.shortcut.type_in_about"),
+            if *field == Field::Off {
+                tr!("app_settings.shortcut.type_in_first")
+            } else {
+                tr!("app_settings.shortcut.type_in_about")
+            },
         ),
     };
     let about = Note::plain(about);
@@ -298,9 +317,16 @@ fn why(which: Shortcut, refused: &Refused) -> SharedString {
         return no_such_key();
     };
     let keys = combo.text();
-    let add = || one_of(&what_helps(combo));
+    let helps = what_helps(combo);
+    let add = || one_of(&helps);
     match &refused.why {
         Refusal::NoSuchKey => no_such_key(),
+        // With ⇧ held already, one more is enough.
+        Refusal::TooFew {
+            one_is_enough: false,
+        } if !helps.is_empty() => {
+            tr!("app_settings.shortcut.refused.one_more", add = add())
+        }
         Refusal::TooFew {
             one_is_enough: false,
         } => tr!("app_settings.shortcut.refused.too_few"),
@@ -360,26 +386,26 @@ fn order(text: &str) -> Order {
             parts = "{USERNAME}, {PASSWORD}, {TAB}, {ENTER}",
             pause = "{DELAY 250}"
         ),
-        broken: read_order(text)
-            .is_none()
+        // The same test that Auto-Type makes before it types.
+        broken: sequence::parse(text)
+            .is_err()
             .then(|| Note::bad(tr!("app_settings.typing.own_broken"))),
     }
 }
 
-/// The steps of an order that types something of an entry. `None` for any
-/// other text.
-fn read_order(text: &str) -> Option<Vec<Token>> {
-    let tokens = sequence::parse(text).ok()?;
-    tokens
-        .iter()
-        .any(|token| matches!(token, Token::Username | Token::Password))
-        .then_some(tokens)
+/// Whether FerrisPass can read `text`, and it types something of an entry.
+fn types_an_entry(text: &str) -> bool {
+    sequence::parse(text).is_ok_and(|tokens| {
+        tokens
+            .iter()
+            .any(|token| matches!(token, Token::Username | Token::Password))
+    })
 }
 
 /// What is typed one after the other, also for the field while somebody
 /// writes in it. Empty when FerrisPass cannot read it.
 pub fn order_parts(text: &str) -> Vec<SharedString> {
-    let tokens = read_order(text).unwrap_or_default();
+    let tokens = sequence::parse(text).unwrap_or_default();
     let shown = tokens.into_iter().map(|token| match token {
         Token::Username => tr!("app_settings.typing.user"),
         Token::Password => tr!("app_settings.typing.password"),
@@ -399,14 +425,15 @@ pub fn choose_order(choice: OrderChoice, cx: &mut App) {
     }
 }
 
-/// Stores what somebody writes into the field, if FerrisPass can read it.
+/// Stores what somebody writes into the field, if FerrisPass can read it and
+/// it types something of an entry.
 /// Otherwise the order from before applies, and this is what to say.
 pub fn write_order(text: &str, cx: &mut App) -> Option<Note> {
     let text = text.trim();
-    if read_order(text).is_none() {
+    if !types_an_entry(text) {
         let settings = SettingsStore::handle(cx);
         let before = &settings.read(cx).get().auto_type_sequence;
-        return Some(Note::bad(if read_order(before).is_some() {
+        return Some(Note::bad(if sequence::parse(before).is_ok() {
             tr!("app_settings.typing.own_not_understood")
         } else {
             tr!("app_settings.typing.own_broken")
@@ -550,10 +577,13 @@ mod tests {
                 "⌘V benutzen viele Programme selbst. Nimm noch ⌃ dazu.",
             ),
             (
-                "⇧K",
+                "K",
                 "Add two of ⌘, ⌥ and ⌃.",
                 "Nimm zwei von ⌘, ⌥ und ⌃ dazu.",
             ),
+            // ⇧ counts already, so one more is enough.
+            ("⇧K", "Add ⌘ or ⌃.", "Nimm noch ⌘ oder ⌃ dazu."),
+            ("⇧S", "Add ⌃.", "Nimm noch ⌃ dazu."),
             ("F5", "Add ⌘, ⌥ or ⌃.", "Nimm ⌘, ⌥ oder ⌃ dazu."),
             (
                 "⌃⌥⌘V",
@@ -700,7 +730,7 @@ mod tests {
         for choice in OrderChoice::ALL {
             if let Some(text) = choice.order() {
                 assert_eq!(chosen(text), choice);
-                assert!(read_order(text).is_some(), "{text}");
+                assert!(types_an_entry(text), "{text}");
             }
         }
         assert_eq!(chosen("{PASSWORD}{ENTER}"), OrderChoice::Own);
@@ -713,6 +743,58 @@ mod tests {
         let broken = order("{USERNAME}{NOPE}");
         assert!(broken.parts.is_empty() && broken.broken.is_some());
         assert!(broken.own_about.contains("{DELAY 250}"));
+    }
+
+    /// Auto-Type types whatever it can read, also what nobody could store
+    /// today.
+    #[test]
+    fn the_row_calls_an_order_broken_only_when_nothing_is_typed() {
+        for text in [
+            "{ENTER}",
+            "admin{TAB}{ENTER}",
+            "hello",
+            "{USERNAME}",
+            "{US",
+            "{NOPE}{PASSWORD}",
+            "{DELAY soon}",
+        ] {
+            let row = order(text);
+            let types = sequence::parse(text).is_ok();
+            assert_eq!(row.broken.is_none(), types, "{text}");
+            assert_eq!(row.parts.is_empty(), !types, "{text}");
+        }
+    }
+
+    #[test]
+    fn nobody_is_sent_to_try_what_cannot_work() {
+        keyboard::reset();
+        let keys = combo("⌃⌥⌘V");
+        let notes = |type_in: Field, may_type: bool, order: &str| {
+            let page = Facts {
+                type_in,
+                may_type,
+                order: order.into(),
+                ..facts()
+            }
+            .page();
+            texts(&page.type_in.expect("typing in is on"))
+        };
+        let good = sequence::DEFAULT_SEQUENCE;
+        let later = vec![(
+            Tone::Plain,
+            "It types nothing yet. What is missing is below.".to_owned(),
+        )];
+        for field in [Field::Set(keys), Field::Fresh(keys), Field::Worked(keys)] {
+            assert_eq!(notes(field.clone(), false, good), later);
+            assert_eq!(notes(field.clone(), true, "{NOPE}"), later);
+            assert_ne!(notes(field, true, good), later);
+        }
+        // These say what is wrong with the keys themselves.
+        for field in [Field::NotSetUp(keys), Field::SameAsOther(keys)] {
+            assert_eq!(notes(field, false, good)[0].0, Tone::Bad);
+        }
+        let none = notes(Field::Off, true, good);
+        assert!(none[0].1.starts_with("Choose one first."), "{none:?}");
     }
 
     #[gpui::test]

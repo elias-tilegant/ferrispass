@@ -1,7 +1,7 @@
 //! The page General: how FerrisPass looks, whether it opens at login, updates,
 //! and the command for Terminal.
 //!
-//! The row for updates has eight states:
+//! The row for updates has nine states:
 //!
 //! | The row says | When |
 //! |---|---|
@@ -13,6 +13,7 @@
 //! | getting it | |
 //! | it is ready | FerrisPass restarts only on a click |
 //! | it could not be installed | |
+//! | nobody knows which version is on the disk | until FerrisPass starts again |
 
 use chrono::{DateTime, Local, TimeZone};
 use gpui::{App, Entity, SharedString};
@@ -220,6 +221,7 @@ pub fn login(facts: LoginFacts) -> Option<Login> {
         LoginItem::On | LoginItem::NeedsApproval => true,
     };
     let about = match facts.refused {
+        Some(false) if waits => Note::bad(tr!("app_settings.login.not_removed")),
         _ if waits => Note::bad(tr!("app_settings.login.needs_approval")),
         Some(true) => Note::bad(tr!("app_settings.login.not_turned_on")),
         Some(false) => Note::bad(tr!("app_settings.login.not_turned_off")),
@@ -348,7 +350,9 @@ fn updates(status: &UpdateStatus, look: Option<&LastLook>, now: &DateTime<Local>
                     tr!("app_settings.updates.unresolved", path = kept.display())
                 }
             });
-            row.buttons = vec![again()];
+            if !status.is_unresolved() {
+                row.buttons = vec![again()];
+            }
         }
     }
     row
@@ -542,6 +546,7 @@ mod tests {
                 let row = row(failed(Trouble::Unresolved { kept }), None);
                 assert!(!row.about.text.contains(APP_VERSION));
                 assert!(row.about.text.contains("/Applications/.FerrisPass-old"));
+                assert!(row.buttons.is_empty(), "another try would lose the path");
             });
         }
     }
@@ -563,15 +568,17 @@ mod tests {
         assert!(!dock.switch.about.text.contains("Quick Access"));
 
         // Switched on, and it does not open yet, so it is never said that it
-        // still does.
-        for refused in [None, Some(true), Some(false)] {
+        // still does. Whoever switched it off does not want to allow it.
+        for (refused, says) in [
+            (None, tr!("app_settings.login.needs_approval")),
+            (Some(true), tr!("app_settings.login.needs_approval")),
+            (Some(false), tr!("app_settings.login.not_removed")),
+        ] {
             let waits = row(LoginItem::NeedsApproval, refused, true);
             assert!(waits.switch.on);
             assert_eq!(waits.settings.as_deref(), Some("System Settings"));
-            assert_eq!(
-                waits.switch.about,
-                Note::bad(tr!("app_settings.login.needs_approval"))
-            );
+            assert!(!waits.switch.about.text.contains("opens"));
+            assert_eq!(waits.switch.about, Note::bad(says));
         }
 
         let refused = row(LoginItem::Off, Some(true), true);

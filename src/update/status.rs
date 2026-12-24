@@ -42,6 +42,19 @@ pub enum UpdateStatus {
 }
 
 impl UpdateStatus {
+    /// Whether nobody knows which version is on the disk. It stays like this
+    /// until FerrisPass starts again: another look or another try would take
+    /// away the one place that says where the copy of the app is.
+    pub fn is_unresolved(&self) -> bool {
+        matches!(
+            self,
+            Self::InstallFailed {
+                trouble: Trouble::Unresolved { .. },
+                ..
+            }
+        )
+    }
+
     /// Convenience for "should the welcome banner be shown right now".
     pub fn has_visible_update(&self) -> bool {
         matches!(

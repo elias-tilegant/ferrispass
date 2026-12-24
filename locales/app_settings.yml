@@ -130,6 +130,10 @@ app_settings:
     not_turned_off:
       en: macOS did not change this. FerrisPass still opens at login.
       de: macOS hat daran nichts geändert. FerrisPass startet weiter mit dem Mac.
+    # It was switched off while macOS still waited for the approval.
+    not_removed:
+      en: FerrisPass is still under “Login Items”. You can remove it there.
+      de: FerrisPass steht noch unter „Anmeldeobjekte“. Dort kannst du es entfernen.
 
   updates:
     installed:
@@ -148,8 +152,8 @@ app_settings:
       en: Last checked %{when}.
       de: Zuletzt gesucht %{when}.
     nothing_newer:
-      en: There is nothing newer.
-      de: Es gibt nichts Neueres.
+      en: There was nothing newer.
+      de: Da gab es nichts Neueres.
     # The last look found this version, before FerrisPass was started again.
     was_there:
       en: Version %{version} was there.
@@ -274,6 +278,13 @@ app_settings:
     at_once:
       en: "Also at once: with the screen saver and the lock screen, when the display or the Mac sleeps, when you switch users and when you close the main window."
       de: "Außerdem sofort: bei Bildschirmschoner und Bildschirmsperre, wenn Bildschirm oder Mac schlafen, beim Benutzerwechsel und wenn du das Hauptfenster schließt."
+    # In the place of the two above for whoever has "Never".
+    never_about:
+      en: Your vaults stay open while the Mac and its screen are awake, even when nobody is there.
+      de: Solange Mac und Bildschirm wach sind, bleiben deine Tresore offen, auch wenn niemand da ist.
+    never_at_once:
+      en: "They lock at once with the screen saver and the lock screen, when the display or the Mac sleeps, when you switch users and when you close the main window."
+      de: "Sofort gesperrt wird bei Bildschirmschoner und Bildschirmsperre, wenn Bildschirm oder Mac schlafen, beim Benutzerwechsel und wenn du das Hauptfenster schließt."
   copying:
     name:
       en: Clear what you copied after %{time}
@@ -288,6 +299,9 @@ app_settings:
     about:
       en: Only what FerrisPass copied. At once when locking.
       de: Nur, was FerrisPass kopiert hat. Beim Sperren sofort.
+    never_about:
+      en: A copied password stays on the clipboard until you copy something else or FerrisPass locks.
+      de: Ein kopiertes Passwort bleibt in der Zwischenablage, bis du etwas anderes kopierst oder FerrisPass sperrt.
   launch_file:
     name:
       en: Delete launch file after %{time}
@@ -312,6 +326,14 @@ app_settings:
     type_in_about:
       en: Press it while the sign-in window is in front.
       de: Drück es, wenn das Fenster zum Anmelden vorn ist.
+    type_in_first:
+      en: Choose one first. Then press it while the sign-in window is in front.
+      de: Leg zuerst eins fest. Drück es dann, wenn das Fenster zum Anmelden vorn ist.
+    # The permission is missing or the order cannot be read, and the rows
+    # below say which.
+    type_in_later:
+      en: It types nothing yet. What is missing is below.
+      de: Noch tippt es nichts. Was fehlt, steht darunter.
     space:
       en: Space
       de: Leertaste
@@ -367,6 +389,10 @@ app_settings:
       too_few:
         en: Add two of ⌘, ⌥ and ⌃.
         de: Nimm zwei von ⌘, ⌥ und ⌃ dazu.
+      # With ⇧ held already.
+      one_more:
+        en: Add %{add}.
+        de: Nimm noch %{add} dazu.
       # F1 to F19 need only one of them.
       too_few_function:
         en: Add ⌘, ⌥ or ⌃.

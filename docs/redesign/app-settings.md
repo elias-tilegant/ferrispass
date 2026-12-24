@@ -45,9 +45,9 @@ FerrisPass keeps its place in the Dock whatever is switched off. A click there o
 
 ## Updates
 
-`last-update-look.json` in the folder of the settings holds the time of the last look that came through and the newest version it heard of. "There is nothing newer" is said only from that, and only if that version is not newer than the one that runs. A look that failed is not written down.
+`last-update-look.json` in the folder of the settings holds the time of the last look that came through and the newest version it heard of. "There was nothing newer" is said only from that, and only if that version is not newer than the one that runs. A look that failed is not written down.
 
-A failed look and a failed install are two states. "Try again" repeats the one that failed. A release that changed since somebody chose to install it is looked up again and shown again first. A failed install says which version is still there, except in the one case where FerrisPass does not know: then it says where the copy of the old app is.
+A failed look and a failed install are two states. "Try again" repeats the one that failed. A release that changed since somebody chose to install it is looked up again and shown again first. A failed install says which version is still there, except in the one case where FerrisPass does not know: then it says where the copy of the old app is. That stays until FerrisPass starts again, without "Try again" and without another look, since either would take the path away.
 
 ## The command for Terminal
 
@@ -57,8 +57,10 @@ The app menu has "Install Command ferrispass-cli …" until it is installed. The
 
 - Locking is one sentence made of two settings, `auto_lock_secs` and `mac_idle_lock_secs`. Changing the place keeps the time as near as it can be and never switches the lock off.
 - "Never" and 5 seconds for what was copied are on the list only for somebody who has them.
+- "Never" says what it means: a copied password stays until something else is copied or FerrisPass locks, and the vaults stay open while the Mac and its screen are awake.
 - The time for the launch file is there only while an open vault has an entry that signs in to SAP GUI.
-- An order for typing in is stored once it can be read and types the user or the password. Until then the one from before applies.
+- An order for typing in is stored once it can be read and types the user or the password. Until then the one from before applies. One that was stored earlier is typed if it can be read, so the row calls it broken only when Auto-Type cannot read it either.
+- Nobody is asked to try the shortcut for typing in, or told that it worked, while the permission is missing or the order is broken.
 - The permission for typing is asked again when the window comes back to the front. The dialog of macOS appears only for a click.
 
 ## Tests

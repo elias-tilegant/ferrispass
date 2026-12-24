@@ -1020,7 +1020,7 @@ fn updates_section(
         "auto-update-check-now",
         "Check now",
         ActionKind::Secondary,
-        true,
+        !update_status.is_unresolved(),
         cx.listener(|shell: &mut AppShell, _: &ClickEvent, _, cx| {
             shell.state().clone().update(cx, |state, cx| {
                 state.start_update_check(cx);

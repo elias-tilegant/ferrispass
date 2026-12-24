@@ -77,8 +77,8 @@ pub struct Lock {
     /// In seconds, `None` for never.
     pub times: Vec<Choice<Option<u64>>>,
     pub places: Vec<Choice<Place>>,
-    /// What the place means. Nothing while FerrisPass never locks after a time.
-    pub about: Option<SharedString>,
+    /// What the place means, or that nothing locks because of the time.
+    pub about: SharedString,
     /// The events that lock whatever the sentence says.
     pub at_once: SharedString,
 }
@@ -121,7 +121,7 @@ impl Facts {
             Place::OnTheMac => tr!("app_settings.locking.on_the_mac"),
         };
         let time_word = (LockWord::Time, time_name(time, minutes));
-        let (sentence, about) = if time.is_some() {
+        let (sentence, about, at_once) = if time.is_some() {
             let sentence = parts(
                 &[time_word, (LockWord::Place, place_name(place))],
                 |marks| {
@@ -136,12 +136,16 @@ impl Facts {
                 Place::InFerrisPass => tr!("app_settings.locking.in_ferrispass_about"),
                 Place::OnTheMac => tr!("app_settings.locking.on_the_mac_about"),
             };
-            (sentence, Some(about))
+            (sentence, about, tr!("app_settings.locking.at_once"))
         } else {
             let sentence = parts(&[time_word], |marks| {
                 tr!("app_settings.locking.not_after", never = marks[0])
             });
-            (sentence, None)
+            (
+                sentence,
+                tr!("app_settings.locking.never_about"),
+                tr!("app_settings.locking.never_at_once"),
+            )
         };
         Lock {
             sentence,
@@ -152,7 +156,7 @@ impl Facts {
             }),
             places: choices([Place::InFerrisPass, Place::OnTheMac], place, place_name),
             about,
-            at_once: tr!("app_settings.locking.at_once"),
+            at_once,
         }
     }
 
@@ -168,7 +172,10 @@ impl Facts {
             times: choices(with_current(COPYING, time), time, |time| {
                 time_name(time, seconds)
             }),
-            about: tr!("app_settings.copying.about"),
+            about: match time {
+                Some(_) => tr!("app_settings.copying.about"),
+                None => tr!("app_settings.copying.never_about"),
+            },
         }
     }
 
@@ -344,8 +351,13 @@ mod tests {
         };
         let lock = never.lock();
         assert_eq!(read(&lock.sentence), "[Never] after a time without input");
-        assert_eq!(lock.about, None);
-        assert!(!lock.at_once.is_empty());
+        assert_eq!(
+            lock.about,
+            "Your vaults stay open while the Mac and its screen are awake, even when nobody is there."
+        );
+        // What locks at once is all there is, and not something on top.
+        assert!(lock.at_once.starts_with("They lock at once"));
+        assert!(facts().lock().at_once.starts_with("Also at once"));
         german(|| {
             assert_eq!(
                 read(&never.lock().sentence),
@@ -371,6 +383,11 @@ mod tests {
         };
         let copying = never.copying();
         assert_eq!(read(&copying.sentence), "[Never] clear what you copied");
+        assert_eq!(
+            copying.about,
+            "A copied password stays on the clipboard until you copy something else or FerrisPass locks."
+        );
+        assert_ne!(copying.about, five.copying().about);
         assert_eq!(copying.times.len(), 5);
         assert_eq!(labels(&copying.times)[4], "Never*");
         german(|| {
@@ -508,7 +525,8 @@ mod tests {
                 let after = shown(&settings);
                 prop_assert_eq!(after.times.iter().filter(|one| one.chosen).count(), 1);
                 let locks = settings.mac_idle_lock_secs.or(settings.auto_lock_secs);
-                prop_assert_eq!(after.about.is_some(), locks.is_some());
+                let never = tr!("app_settings.locking.never_about");
+                prop_assert_eq!(after.about == never, locks.is_none());
                 prop_assert_eq!(after.sentence.len(), if locks.is_some() { 4 } else { 2 });
             }
         }
