@@ -364,18 +364,26 @@ mod tests {
 
     #[test]
     fn a_reference_is_not_a_password_of_the_entry() {
-        for (password, own) in [
-            ("a word", true),
-            ("", false),
-            ("{REF:P@I:46C9B1FFBD4ABC4BBB260C6190BAD20C}", false),
-            ("{ref:p@i:46C9B1FFBD4ABC4BBB260C6190BAD20C}", false),
-            ("{REF", true),
+        for (what, password, own) in [
+            ("a word", "a word", true),
+            ("nothing", "", false),
+            (
+                "a reference",
+                "{REF:P@I:46C9B1FFBD4ABC4BBB260C6190BAD20C}",
+                false,
+            ),
+            (
+                "one in small letters",
+                "{ref:p@i:46C9B1FFBD4ABC4BBB260C6190BAD20C}",
+                false,
+            ),
+            ("the beginning of one", "{REF", true),
         ] {
             let (document, _) = with_password(password);
             let held = &document.held_entries()[0];
-            assert_eq!(held.password().is_some(), own, "{password:?}");
+            assert_eq!(held.password().is_some(), own, "{what}");
             let to_estimate = document.password_to_estimate(held.id());
-            assert_eq!(to_estimate.is_some(), own);
+            assert_eq!(to_estimate.is_some(), own, "{what}");
         }
     }
 
@@ -387,12 +395,17 @@ mod tests {
         let part = PasswordToEstimate::new(&long, &Arc::new(())).part;
         assert_eq!(part.chars().count(), ESTIMATED_CHARS);
         assert_eq!(part.capacity(), part.len(), "nothing was reallocated");
-        for password in ["12345", "sommer2024", "kGx7#pQ!v2Lm9", &long] {
+        for (what, password) in [
+            ("digits", "12345"),
+            ("a word", "sommer2024"),
+            ("random signs", "kGx7#pQ!v2Lm9"),
+            ("a long one", &long),
+        ] {
             let (document, id) = with_password(password);
             let held = document.held_entries()[0].id();
             let (_, part) = document.password_to_estimate(held).expect("one");
             let report = document.strength_for_entry(&id).expect("a report");
-            assert_eq!(part.strength(), report.strength, "{} long", password.len());
+            assert_eq!(part.strength(), report.strength, "{what}");
         }
     }
 
