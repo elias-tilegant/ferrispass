@@ -463,6 +463,27 @@ fn a_login_becomes_a_server_without_a_word_about_the_program() {
     assert_eq!(mail.changes(), [FormField::Kind, FormField::Address]);
 }
 
+/// A star is a tag in the file and a button here.
+#[test]
+fn an_entry_with_nothing_but_a_star_has_no_tags() {
+    let mut starred = editor(&EntryDraft {
+        tags: vec!["Favorite".into()],
+        ..login()
+    });
+    let label = labels(&editor(&login()));
+    assert_eq!(labels(&starred), label);
+    assert!(starred.additions().contains(&Addition::Tags));
+    starred.set_text(FormField::Tags, "mail");
+    assert_eq!(labels(&starred).len(), label.len() + 1);
+    assert!(!starred.additions().contains(&Addition::Tags));
+
+    let slots = starred.lines().into_iter().flatten();
+    let tags = slots.into_iter().find(|slot| slot.field == FormField::Tags);
+    starred.remove(&tags.expect("a field"));
+    assert_eq!(starred.fields().tags, ["Favorite"], "only the word went");
+    assert!(!starred.has_changes());
+}
+
 #[test]
 fn what_is_not_there_can_be_added_and_removed() {
     use Addition::{File, OneTimeCode, OwnField, Tags, ValidUntil};

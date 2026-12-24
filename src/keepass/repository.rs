@@ -335,9 +335,7 @@ fn entry_from_ref(
     // any KeePass client. Recognised case-insensitively so vaults that
     // already use "favorite" / "Favorites" / etc. just work; canonical
     // casing on write lives in `keepass::document::FAVORITE_TAG`.
-    let starred = tags
-        .iter()
-        .any(|t| t.eq_ignore_ascii_case(crate::keepass::document::FAVORITE_TAG));
+    let starred = tags.iter().any(|tag| crate::keepass::is_star(tag));
     let strength = if has_password {
         Strength::from_password_length(password_length)
     } else {

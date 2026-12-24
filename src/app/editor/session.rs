@@ -16,7 +16,7 @@ use crate::domain::CustomField;
 use crate::keepass::password_rule::PasswordRule;
 use crate::keepass::{
     EditMerge, Editing, EntryDraft, EntryField, EntryFile, FieldQuestion, FieldValue, FieldWrite,
-    merge_edit,
+    is_star, merge_edit,
 };
 
 #[cfg(test)]
@@ -241,7 +241,12 @@ impl EditSession {
                 return value.map(|value| value.text).unwrap_or_default();
             }
             FormField::Address => return self.server.address.clone(),
-            FormField::Tags => self.form.fields.tags.join(", "),
+            FormField::Tags => {
+                let has_star = self.has_star_in_file();
+                let tags = self.form.fields.tags.iter().map(String::as_str);
+                let tags = tags.filter(|tag| !(has_star && is_star(tag)));
+                tags.collect::<Vec<_>>().join(", ")
+            }
             FormField::ConnectWith => self.connect_with().name().to_string(),
             FormField::Port => self.server.parts().port,
             FormField::File(name) => name,
@@ -367,9 +372,17 @@ impl EditSession {
         self.form.folder = folder.to_string();
     }
 
-    /// The same tags in another order are no change.
-    pub fn set_tags(&mut self, tags: Vec<String>) {
+    /// The same tags in another order are no change. An entry with a star
+    /// keeps the tag that says so, where it is: the star has a button of its
+    /// own, and [`Self::text`] does not show it among the tags.
+    pub fn set_tags(&mut self, mut tags: Vec<String>) {
+        let mut has_star = self.has_star_in_file();
+        tags.retain(|tag| !(is_star(tag) && std::mem::replace(&mut has_star, true)));
         let in_file = &self.fields_in_file().tags;
+        let stars = in_file.iter().enumerate().filter(|(_, tag)| is_star(tag));
+        for (place, star) in stars {
+            tags.insert(place.min(tags.len()), star.clone());
+        }
         let sorted = |tags: &[String]| {
             let mut tags = tags.to_vec();
             tags.sort_unstable();
@@ -377,6 +390,10 @@ impl EditSession {
         };
         let same = sorted(&tags) == sorted(in_file);
         self.form.fields.tags = if same { in_file.clone() } else { tags };
+    }
+
+    fn has_star_in_file(&self) -> bool {
+        self.fields_in_file().tags.iter().any(|tag| is_star(tag))
     }
 
     /// Adds an extra field and returns its row in `fields().custom_fields`.

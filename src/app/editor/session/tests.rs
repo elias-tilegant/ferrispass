@@ -145,6 +145,48 @@ fn the_expiry_is_one_change_by_its_day() {
     assert_eq!(editor.fields(), editor.fields_in_file());
 }
 
+/// The star of an entry is a tag in the file. Nobody typed it, and nobody may
+/// take it away by emptying the field.
+#[test]
+fn the_star_is_not_among_the_tags() {
+    let tags = ["mail", "favorite", "work"].map(str::to_string).to_vec();
+    let mut editor = editor(&EntryDraft {
+        tags: tags.clone(),
+        ..in_file()
+    });
+    let text = |editor: &EditSession| editor.text(FormField::Tags).to_string();
+    assert_eq!(text(&editor), "mail, work");
+    for (typed, saved, is_change) in [
+        ("mail, work", vec!["mail", "favorite", "work"], false),
+        ("work, mail", vec!["mail", "favorite", "work"], false),
+        (
+            "mail, work, FAVORITE",
+            vec!["mail", "favorite", "work"],
+            false,
+        ),
+        ("mail", vec!["mail", "favorite"], true),
+        (
+            "work, new, old",
+            vec!["work", "favorite", "new", "old"],
+            true,
+        ),
+        ("", vec!["favorite"], true),
+    ] {
+        editor.set_text(FormField::Tags, typed);
+        assert_eq!(editor.fields().tags, saved, "{typed}");
+        assert_eq!(editor.is_changed(&FormField::Tags), is_change, "{typed}");
+    }
+    assert_eq!(text(&editor), "");
+    editor.take_back(&FormField::Tags);
+    assert_eq!(editor.fields().tags, tags);
+
+    // Without a star, the word sets one, as it does in other apps.
+    let mut editor = bench().editor();
+    editor.set_text(FormField::Tags, "Favorite, mail, favorite");
+    assert_eq!(text(&editor), "Favorite, mail");
+    assert_eq!(editor.changes(), [FormField::Tags]);
+}
+
 #[test]
 fn tags_in_another_order_are_no_change() {
     let bench = bench();

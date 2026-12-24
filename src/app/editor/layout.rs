@@ -442,7 +442,6 @@ impl EditSession {
 
     fn is_shown(&self, field: &FormField) -> bool {
         let has_value = match field {
-            FormField::Tags => !self.fields().tags.is_empty(),
             FormField::Entry(EntryField::Expires) => self.fields().expires.is_some(),
             field => !self.text(field).is_empty(),
         };

@@ -36,6 +36,11 @@ use open_steps::OpenSince;
 /// Single canonical casing on write keeps the database tidy.
 pub const FAVORITE_TAG: &str = "Favorite";
 
+/// Whether the tag is the star of an entry and no word somebody chose.
+pub fn is_star(tag: &str) -> bool {
+    tag.eq_ignore_ascii_case(FAVORITE_TAG)
+}
+
 /// A database with its custom icons decoded: the only form in which
 /// [`VaultDocument::replace_database`] takes one. A merge can bring in icons
 /// that take seconds to decode, so whoever has a new database makes this of
@@ -605,17 +610,12 @@ impl VaultDocument {
             .entry_mut(entry_id)
             .ok_or(MutationError::EntryNotFound)?;
 
-        let was_starred = entry
-            .tags
-            .iter()
-            .any(|t| t.eq_ignore_ascii_case(FAVORITE_TAG));
+        let was_starred = entry.tags.iter().any(|tag| is_star(tag));
         let changed_at = next_change_time(entry.times.last_modification);
         let mut entry = entry.track_changes();
         entry.edit(|entry| {
             if was_starred {
-                entry
-                    .tags
-                    .retain(|tag| !tag.eq_ignore_ascii_case(FAVORITE_TAG));
+                entry.tags.retain(|tag| !is_star(tag));
             } else {
                 entry.tags.push(FAVORITE_TAG.to_string());
             }

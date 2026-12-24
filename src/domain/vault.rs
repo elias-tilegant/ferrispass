@@ -384,7 +384,7 @@ impl VaultSnapshot {
         for entry in self.live_entries() {
             let mut counted: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
             for tag in &entry.tags {
-                if tag.eq_ignore_ascii_case(crate::keepass::FAVORITE_TAG) {
+                if crate::keepass::is_star(tag) {
                     continue;
                 }
                 let key = tag.to_lowercase();
