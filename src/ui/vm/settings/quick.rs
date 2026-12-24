@@ -193,14 +193,18 @@ impl Facts {
 
     fn type_in(&self) -> ShortcutRow {
         let mut row = shortcut(Shortcut::AutoType, &self.type_in);
-        let types = self.may_type && sequence::parse(&self.order).is_ok();
-        let pressed = matches!(
-            self.type_in,
-            Field::Set(_) | Field::Fresh(_) | Field::Worked(_)
-        );
-        if pressed && !types {
-            row.notes = vec![Note::plain(tr!("app_settings.shortcut.type_in_later"))];
+        if self.may_type && types_something(&self.order) {
+            return row;
         }
+        // Pressing it leads to nothing yet, so nobody is told to.
+        let instead = match self.type_in {
+            Field::Off => tr!("app_settings.shortcut.type_in_first"),
+            Field::Set(_) | Field::Fresh(_) | Field::Worked(_) => {
+                tr!("app_settings.shortcut.type_in_later")
+            }
+            _ => return row,
+        };
+        row.notes = vec![Note::plain(instead)];
         row
     }
 }
@@ -215,7 +219,10 @@ pub fn shortcut(which: Shortcut, field: &Field) -> ShortcutRow {
         Shortcut::AutoType => (
             tr!("app_settings.shortcut.type_in"),
             if *field == Field::Off {
-                tr!("app_settings.shortcut.type_in_first")
+                both(
+                    &tr!("app_settings.shortcut.type_in_first"),
+                    &tr!("app_settings.shortcut.type_in_then"),
+                )
             } else {
                 tr!("app_settings.shortcut.type_in_about")
             },
@@ -386,20 +393,35 @@ fn order(text: &str) -> Order {
             parts = "{USERNAME}, {PASSWORD}, {TAB}, {ENTER}",
             pause = "{DELAY 250}"
         ),
-        // The same test that Auto-Type makes before it types.
-        broken: sequence::parse(text)
-            .is_err()
-            .then(|| Note::bad(tr!("app_settings.typing.own_broken"))),
+        broken: (!types_something(text)).then(|| Note::bad(tr!("app_settings.typing.own_broken"))),
     }
 }
 
-/// Whether FerrisPass can read `text`, and it types something of an entry.
-fn types_an_entry(text: &str) -> bool {
-    sequence::parse(text).is_ok_and(|tokens| {
-        tokens
-            .iter()
-            .any(|token| matches!(token, Token::Username | Token::Password))
-    })
+/// One sentence after the other.
+fn both(first: &str, then: &str) -> SharedString {
+    format!("{first} {then}").into()
+}
+
+/// Whether Auto-Type types anything with `text`: it can read it, and there is
+/// more in it than pauses.
+fn types_something(text: &str) -> bool {
+    sequence::parse(text)
+        .is_ok_and(|tokens| tokens.iter().any(|token| !matches!(token, Token::Delay(_))))
+}
+
+/// Why `text` is not stored: FerrisPass cannot read it, or it types nothing of
+/// an entry.
+fn what_is_wrong(text: &str) -> Option<SharedString> {
+    let of_an_entry = |token: &Token| matches!(token, Token::Username | Token::Password);
+    match sequence::parse(text) {
+        Err(_) => Some(tr!("app_settings.typing.own_not_understood")),
+        Ok(tokens) if tokens.iter().any(of_an_entry) => None,
+        Ok(_) => Some(tr!(
+            "app_settings.typing.own_needs_entry",
+            user = "{USERNAME}",
+            password = "{PASSWORD}"
+        )),
+    }
 }
 
 /// What is typed one after the other, also for the field while somebody
@@ -430,14 +452,15 @@ pub fn choose_order(choice: OrderChoice, cx: &mut App) {
 /// Otherwise the order from before applies, and this is what to say.
 pub fn write_order(text: &str, cx: &mut App) -> Option<Note> {
     let text = text.trim();
-    if !types_an_entry(text) {
+    if let Some(wrong) = what_is_wrong(text) {
         let settings = SettingsStore::handle(cx);
         let before = &settings.read(cx).get().auto_type_sequence;
-        return Some(Note::bad(if sequence::parse(before).is_ok() {
-            tr!("app_settings.typing.own_not_understood")
+        let meanwhile = if types_something(before) {
+            tr!("app_settings.typing.own_before")
         } else {
-            tr!("app_settings.typing.own_broken")
-        }));
+            tr!("app_settings.typing.own_until_then")
+        };
+        return Some(Note::bad(both(&wrong, &meanwhile)));
     }
     change(cx, |settings| settings.auto_type_sequence = text.into());
     None
@@ -730,7 +753,7 @@ mod tests {
         for choice in OrderChoice::ALL {
             if let Some(text) = choice.order() {
                 assert_eq!(chosen(text), choice);
-                assert!(types_an_entry(text), "{text}");
+                assert_eq!(what_is_wrong(text), None, "{text}");
             }
         }
         assert_eq!(chosen("{PASSWORD}{ENTER}"), OrderChoice::Own);
@@ -749,19 +772,13 @@ mod tests {
     /// today.
     #[test]
     fn the_row_calls_an_order_broken_only_when_nothing_is_typed() {
-        for text in [
-            "{ENTER}",
-            "admin{TAB}{ENTER}",
-            "hello",
-            "{USERNAME}",
-            "{US",
-            "{NOPE}{PASSWORD}",
-            "{DELAY soon}",
-        ] {
+        for text in ["{ENTER}", "admin{TAB}{ENTER}", "hello", "{USERNAME}"] {
             let row = order(text);
-            let types = sequence::parse(text).is_ok();
-            assert_eq!(row.broken.is_none(), types, "{text}");
-            assert_eq!(row.parts.is_empty(), !types, "{text}");
+            assert_eq!(row.broken, None, "{text}");
+            assert!(!row.parts.is_empty(), "{text}");
+        }
+        for text in ["{US", "{NOPE}{PASSWORD}", "{DELAY soon}", "", "{DELAY 250}"] {
+            assert!(order(text).broken.is_some(), "{text}");
         }
     }
 
@@ -787,14 +804,24 @@ mod tests {
         for field in [Field::Set(keys), Field::Fresh(keys), Field::Worked(keys)] {
             assert_eq!(notes(field.clone(), false, good), later);
             assert_eq!(notes(field.clone(), true, "{NOPE}"), later);
+            assert_eq!(notes(field.clone(), true, ""), later);
             assert_ne!(notes(field, true, good), later);
         }
         // These say what is wrong with the keys themselves.
         for field in [Field::NotSetUp(keys), Field::SameAsOther(keys)] {
             assert_eq!(notes(field, false, good)[0].0, Tone::Bad);
         }
-        let none = notes(Field::Off, true, good);
-        assert!(none[0].1.starts_with("Choose one first."), "{none:?}");
+        let none = |may_type, order| {
+            let notes = notes(Field::Off, may_type, order);
+            assert_eq!(notes.len(), 1);
+            notes[0].1.clone()
+        };
+        assert_eq!(
+            none(true, good),
+            "Choose one first. Then press it while the sign-in window is in front."
+        );
+        assert_eq!(none(false, good), "Choose one first.");
+        assert_eq!(none(true, "{NOPE}"), "Choose one first.");
     }
 
     #[gpui::test]
@@ -808,22 +835,33 @@ mod tests {
             choose_order(OrderChoice::NoReturn, cx);
             choose_order(OrderChoice::Own, cx);
             assert_eq!(stored(cx), "{USERNAME}{TAB}{PASSWORD}");
-            for text in ["", "{USERNAME", "{NOPE}", "hello", "{TAB}{ENTER}"] {
+            let unread = "FerrisPass does not understand this yet.";
+            let lacks = "It needs {USERNAME} or {PASSWORD}.";
+            let refused = [
+                ("{USERNAME", unread),
+                ("{NOPE}", unread),
+                ("", lacks),
+                ("hello", lacks),
+                ("{TAB}{ENTER}", lacks),
+            ];
+            for (text, why) in refused {
                 let note = write_order(text, cx).expect("it types nothing of an entry");
-                assert_eq!(
-                    note.text,
-                    tr!("app_settings.typing.own_not_understood"),
-                    "{text}"
-                );
+                let says = format!("{why} The order before it still applies.");
+                assert_eq!(note.text, says, "{text}");
                 assert_eq!(stored(cx), "{USERNAME}{TAB}{PASSWORD}");
             }
             assert_eq!(write_order(" {PASSWORD}{ENTER} ", cx), None);
             assert_eq!(stored(cx), "{PASSWORD}{ENTER}");
 
             // An older version stored whatever was in the field.
-            change_in_memory(cx, |settings| settings.auto_type_sequence = "{US".into());
-            let note = write_order("{USER", cx).expect("neither can be read");
-            assert_eq!(note.text, tr!("app_settings.typing.own_broken"));
+            for before in ["{US", "", "{DELAY 250}"] {
+                change_in_memory(cx, |settings| settings.auto_type_sequence = before.into());
+                for (text, why) in refused {
+                    let note = write_order(text, cx).expect("neither types anything");
+                    let says = format!("{why} Until then nothing is typed.");
+                    assert_eq!(note.text, says, "{text} after {before}");
+                }
+            }
         });
     }
 
