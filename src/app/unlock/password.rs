@@ -12,10 +12,11 @@ use gpui::{App, AppContext as _, Context, Entity, Task};
 use zeroize::Zeroizing;
 
 use super::failure::Refusal;
+use super::held::{self, Unlocked};
 use crate::app::AppState;
 use crate::app::services::settings::SettingsStore;
+use crate::keepass::KeePassRepository;
 use crate::keepass::limits::{KdfCost, confirm_kdf_cost};
-use crate::keepass::{KeePassRepository, VaultDocument};
 
 /// The key file that goes with the password.
 pub enum KeyFile {
@@ -31,7 +32,7 @@ pub struct Opened {
     pub path: PathBuf,
     /// The key file that was used.
     pub keyfile: Option<PathBuf>,
-    result: Result<VaultDocument, Refusal>,
+    result: Result<Unlocked, Refusal>,
 }
 
 /// What the attempt means for the window.
@@ -42,23 +43,28 @@ pub struct Answer {
     pub wrong_password: bool,
 }
 
-/// Opens the vault at `path` in the background.
+/// Opens the vault at `path` in the background. One that waits behind the lock
+/// with its changes comes back from there, see [`held`]. It opens with the key
+/// it had, so nobody looks for a key file next to it.
 pub fn open(
+    state: &Entity<AppState>,
     path: PathBuf,
     password: Zeroizing<String>,
     keyfile: KeyFile,
     cx: &App,
 ) -> Task<Opened> {
+    let held = state.read(cx).held_key(&path);
+    let is_held = state.read(cx).holds_unsaved_changes_of(&path);
     cx.background_spawn(async move {
         let keyfile = match keyfile {
             KeyFile::Chosen(keyfile) => keyfile,
+            KeyFile::LookForIt if is_held => None,
             KeyFile::LookForIt => KeePassRepository::suggested_keyfile(&path),
         };
         // Why it failed is worked out here, off the foreground: telling a
         // missing key file from a missing vault takes a look at the disk.
         // `open` drops the password before the key derivation.
-        let result = KeePassRepository::open(&path, password, keyfile.as_deref())
-            .map_err(|error| Refusal::of(&error, &path, keyfile.as_deref()));
+        let result = held::open(&path, password, keyfile.as_deref(), held);
         Opened {
             path,
             keyfile,

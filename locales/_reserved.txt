@@ -64,7 +64,6 @@ main.notice.new_password             the main window: what a sync brought
 main.notice.see_previous             the main window: what a sync brought
 main.first.type_there                the main window: the page of an entry
 main.first.typed                     the main window: the page of an entry
-main.line.shown                      the main window: the page of an entry
 main.facts.earlier_versions_short    the main window: the page of an entry
 main.facts.window                    the main window: the page of an entry
 main.start.import                    the main window: a new vault

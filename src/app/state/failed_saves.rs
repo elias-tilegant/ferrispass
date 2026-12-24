@@ -3,13 +3,15 @@
 //! `services::save_retry`.
 
 use super::*;
-use crate::keepass::{Remedy, SaveTrouble};
+use crate::keepass::SaveTrouble;
 
 /// The last save of a vault failed. Kept until a later one is through or the
 /// changes are given up.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct FailedSave {
     trouble: SaveTrouble,
+    /// The error in its own words.
+    message: String,
     /// Tries in a row that failed, since the last time somebody asked.
     tries: u32,
     /// All of them, which tells one failure from the next.
@@ -31,6 +33,20 @@ pub(crate) struct UnsavedVault {
 
 #[cfg(test)]
 impl AppState {
+    /// The last save of the open vault failed for `trouble`.
+    pub(crate) fn fail_save_for_test(&mut self, trouble: SaveTrouble) {
+        let session = self.active_vault_session_id.expect("an open vault");
+        let failed = FailedSave {
+            trouble,
+            message: "/geheim".into(),
+            tries: 1,
+            failures: 1,
+            unconfirmed: None,
+        };
+        self.failed_saves.insert(session, failed);
+        self.save_status = SaveStatus::Failed("/geheim".into());
+    }
+
     /// Gives every failed save another reason, for a screen that shows it.
     pub(crate) fn pretend_the_reason_is(&mut self, trouble: SaveTrouble, cx: &mut Context<Self>) {
         for failed in self.failed_saves.values_mut() {
@@ -100,10 +116,10 @@ impl AppState {
         self.try_unsaved_vaults(|_| true, cx);
     }
 
-    /// Tries every vault that waits, at once, unless the same save can never
-    /// work there.
+    /// Tries every vault that waits, at once, unless the same save can't work
+    /// there until somebody has looked at the vault.
     pub(crate) fn retry_unpersisted_vault_saves(&mut self, cx: &mut Context<Self>) {
-        self.try_unsaved_vaults(|trouble| trouble.remedy() != Remedy::NoSave, cx);
+        self.try_unsaved_vaults(|trouble| trouble.remedy().saving_again_helps(), cx);
     }
 
     /// Whatever changed the situation makes the pauses start small again.
@@ -133,6 +149,7 @@ impl AppState {
             let (tries, failures) = before.map_or((0, 0), |it| (it.tries, it.failures));
             let failed = FailedSave {
                 trouble,
+                message: message.clone(),
                 tries: tries.saturating_add(1),
                 failures: failures.wrapping_add(1),
                 unconfirmed: None,
@@ -181,7 +198,9 @@ impl AppState {
     /// also if a later change is still on its way. Returns whether something
     /// had failed.
     pub(super) fn save_worked(&mut self, session_id: VaultSessionId) -> bool {
-        self.failed_saves.remove(&session_id).is_some()
+        let had_failed = self.failed_saves.remove(&session_id).is_some();
+        self.drop_outdated_advice();
+        had_failed
     }
 
     /// Whether a save that failed was to be followed by a push to the cloud.
@@ -190,10 +209,11 @@ impl AppState {
         self.owed_pushes.contains(&session_id)
     }
 
-    /// Why the changes of this vault are not in the file.
-    pub(super) fn trouble_of(&self, session_id: VaultSessionId) -> SaveTrouble {
-        let failed = self.failed_saves.get(&session_id);
-        failed.map(|failed| failed.trouble).unwrap_or_default()
+    /// Why the last save of the vault failed, also while another try runs.
+    pub(super) fn trouble_of(&self, session_id: VaultSessionId) -> Option<SaveTrouble> {
+        self.failed_saves
+            .get(&session_id)
+            .map(|failed| failed.trouble)
     }
 
     pub(super) fn save_has_failed_before(&self, session_id: VaultSessionId) -> bool {
@@ -242,21 +262,37 @@ impl AppState {
 
     /// Why the save the window shows as failed did not work: that of the open
     /// vault, or one the lock waits for. `None` while nothing has failed.
-    /// Behind the lock the reason stays while a repeat runs, so that nothing
-    /// there jumps with every try.
+    /// The reason stays while a repeat runs, so that nothing in the window
+    /// jumps with every try. [`Self::save_status`] says whether one does.
     pub fn save_trouble(&self) -> Option<SaveTrouble> {
         let session = match &self.vault {
-            VaultStatus::LockedPendingSave => Some(self.failed_session_behind_the_lock()?),
-            _ if !matches!(self.save_status, SaveStatus::Failed(_)) => return None,
-            VaultStatus::Open { .. } => self.active_vault_session_id,
+            VaultStatus::LockedPendingSave => self.failed_session_behind_the_lock(),
+            VaultStatus::Open { .. } => self
+                .active_vault_session_id
+                .filter(|session| self.save_is_stalled(*session)),
             _ => None,
-        };
-        Some(
-            session
-                .and_then(|session| self.failed_saves.get(&session))
-                .map(|failed| failed.trouble)
-                .unwrap_or_default(),
-        )
+        }?;
+        let failed = self.failed_saves.get(&session);
+        Some(failed.map(|failed| failed.trouble).unwrap_or_default())
+    }
+
+    /// Why the last save of the vault in front failed, and the error in its
+    /// own words, for the sheet that says what to do. A repeat changes nothing
+    /// before it is over, so the text stays while somebody reads it.
+    pub fn save_advice(&self) -> Option<(SaveTrouble, &str)> {
+        let session = self.active_vault_session_id?;
+        match (self.failed_saves.get(&session), &self.save_status) {
+            (Some(failed), _) => Some((failed.trouble, &failed.message)),
+            (None, SaveStatus::Failed(message)) => Some((SaveTrouble::default(), message)),
+            (None, _) => None,
+        }
+    }
+
+    /// Closes the sheet about a failed save once there is none.
+    pub(super) fn drop_outdated_advice(&mut self) {
+        if self.overlay == Overlay::NotSaved && self.save_advice().is_none() {
+            self.overlay = Overlay::None;
+        }
     }
 
     /// The failed save the screen behind the lock speaks of, in its text and
@@ -274,7 +310,7 @@ impl AppState {
     /// that is no advice while one of them can still be saved.
     pub(super) fn place_behind_the_lock(&self, session: VaultSessionId) -> impl Ord + use<> {
         let failed = self.failed_saves.get(&session);
-        let hopeless = failed.is_some_and(|failed| failed.trouble.remedy() == Remedy::NoSave);
+        let hopeless = failed.is_some_and(|it| !it.trouble.remedy().saving_again_helps());
         (hopeless, session.0)
     }
 
@@ -282,7 +318,7 @@ impl AppState {
     /// the lock speaks of.
     pub fn saving_again_can_help(&self) -> bool {
         self.save_trouble()
-            .is_some_and(|trouble| trouble.remedy() != Remedy::NoSave)
+            .is_some_and(|trouble| trouble.remedy().saving_again_helps())
     }
 }
 

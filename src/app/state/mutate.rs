@@ -270,6 +270,24 @@ impl AppState {
         Ok(new_id)
     }
 
+    /// Makes a folder inside another one, or at the top of the vault, and
+    /// returns its id. What is shown stays: whoever makes a folder may want to
+    /// put into it what is in the list now.
+    pub fn add_folder(
+        &mut self,
+        inside: &str,
+        name: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<String, MutationError> {
+        let VaultStatus::Open { document, .. } = &mut self.vault else {
+            return Err(MutationError::GroupNotFound);
+        };
+        let folder = document.create_group(inside, name)?;
+        cx.notify();
+        self.save_async(cx);
+        Ok(folder)
+    }
+
     /// Rename an existing group. Refreshes `visible_entries` because
     /// `EntryRow::group_path` carries the group names and would
     /// otherwise render stale text in the entry list.
@@ -315,6 +333,16 @@ impl AppState {
         cx: &mut Context<Self>,
     ) -> Result<(), MutationError> {
         self.run_group_mutation(cx, |document| document.delete_group(group_id))
+    }
+
+    /// Deletes a folder for good, with everything in it. Only after a
+    /// question: nothing brings it back.
+    pub fn delete_group_permanent(
+        &mut self,
+        group_id: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<(), MutationError> {
+        self.run_group_mutation(cx, |document| document.delete_group_permanent(group_id))
     }
 
     /// Lift a deleted group back out of the Recycle Bin, subtree included.

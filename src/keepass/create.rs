@@ -66,8 +66,17 @@ pub enum CreateError {
 impl From<SaveTrouble> for CreateError {
     fn from(trouble: SaveTrouble) -> Self {
         match trouble {
-            // Nothing but a file that is there already can have changed.
-            SaveTrouble::ChangedElsewhere | SaveTrouble::SecondName => Self::NameTaken,
+            // Nothing but a file that is there already can have changed, or be
+            // read at all.
+            SaveTrouble::ChangedElsewhere
+            | SaveTrouble::JustChanged
+            | SaveTrouble::BothChanged
+            | SaveTrouble::OtherKey
+            | SaveTrouble::NoVault
+            | SaveTrouble::CostQuestion
+            | SaveTrouble::FileTooLarge
+            | SaveTrouble::FileTooCostly
+            | SaveTrouble::SecondName => Self::NameTaken,
             SaveTrouble::NotAllowed => Self::NotAllowed,
             SaveTrouble::NoRoom => Self::NoRoom,
             SaveTrouble::Missing => Self::FolderMissing,

@@ -1,5 +1,5 @@
 //! What the large button does, the quiet one next to it, and the commands
-//! that change an entry.
+//! that change an entry or put a folder into the trash and back.
 
 use std::time::{Duration, Instant};
 
@@ -14,7 +14,7 @@ use crate::launch::{self, LaunchError};
 use crate::tr;
 use crate::ui::ds::components::FirstStar;
 use crate::ui::errors;
-use crate::ui::vm::main::{Does, EntryKey, FieldId, Page, Press, PressedBy};
+use crate::ui::vm::main::{Does, EntryKey, FieldId, Page, Press, PressedBy, Step};
 use crate::ui::vm::panel::{PanelError, web_url};
 use crate::ui::vm::question::Question;
 
@@ -38,14 +38,20 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // The press meant what was shown when it came. A change of the vault
-        // counts although it is not drawn yet, so when it shows another entry
-        // or took a question back, the press meant nothing that is here now.
-        let meant = (self.shown().cloned(), self.vm.asks());
-        self.settle(window, cx);
-        if meant != (self.shown().cloned(), self.vm.asks()) || !self.means_this_page(at) {
+        if !self.means_the_buttons(at, window, cx) {
             return;
         }
+        self.press_main(by, at, window, cx);
+    }
+
+    /// The same once it is clear that the press means what is there.
+    fn press_main(
+        &mut self,
+        by: PressedBy,
+        at: Instant,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match self.vm.press(by, at) {
             Press::Run(key, does) => {
                 self.acted(window, cx);
@@ -53,6 +59,7 @@ impl MainView {
             }
             Press::Asked => {
                 self.told = None;
+                self.opens_over_the_page();
                 self.acted(window, cx);
                 self.show_question(cx);
             }
@@ -67,7 +74,7 @@ impl MainView {
 
     /// Brings the question on the page into view. It stands at the top, under
     /// the large button.
-    fn show_question(&self, cx: &mut Context<Self>) {
+    pub(super) fn show_question(&self, cx: &mut Context<Self>) {
         self.page_pane.update(cx, |page, cx| {
             page.begin_again();
             cx.notify();
@@ -91,11 +98,11 @@ impl MainView {
         }
     }
 
-    /// Whether the page of `key` asks if the entry is to be deleted for good.
+    /// Whether the page of `key` asks if that is to be deleted for good.
     pub(super) fn asks_to_delete(&self, key: &EntryKey) -> bool {
         self.deleting
             .as_ref()
-            .is_some_and(|question| question.about() == key)
+            .is_some_and(|question| question.about().key() == key)
     }
 
     /// What was pressed on the page is gone: a question has its answer, or the
@@ -122,7 +129,9 @@ impl MainView {
             Does::CopyPassword => self.copy(key, FieldId::Password, window, cx),
             Does::Complete => self.hand_on(&EditEntry, window, cx),
             Does::Restore => {
-                self.restore(key, window, cx);
+                if self.restore(key, window, cx) {
+                    self.leave_the_page(window, cx);
+                }
             }
             Does::DeleteForever => self.ask_to_delete(key, window, cx),
             Does::Cancel => {
@@ -231,7 +240,7 @@ impl MainView {
 
     // --------------------------------------------------- changing entries --
 
-    fn failed(&mut self, error: &MutationError, cx: &mut Context<Self>) {
+    pub(super) fn failed(&mut self, error: &MutationError, cx: &mut Context<Self>) {
         self.say(errors::mutation_message(error), cx);
     }
 
@@ -262,7 +271,8 @@ impl MainView {
     /// ⌘⌫. Pressed again it takes the next entry, as in a list of mail, and ⌘Z
     /// brings them back one after another.
     pub(super) fn delete_by_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.means_this_page(cx.background_executor().now()) {
+        let now = cx.background_executor().now();
+        if self.means_the_entry(now, window, cx) {
             self.delete_shown(window, cx);
         }
     }
@@ -273,7 +283,9 @@ impl MainView {
         if self.shown() == Some(key) && !self.asks_to_delete(key) {
             self.told = None;
             self.vm.answer_no();
-            self.deleting = Some(Question::new(key.clone()));
+            let asks = self.vm.to_delete(self.state.read(cx), key);
+            self.deleting = asks.map(Question::new);
+            self.opens_over_the_page();
             self.settle(window, cx);
         }
         self.show_question(cx);
@@ -298,47 +310,109 @@ impl MainView {
         self.acted(window, cx);
         if self.vm.trash_is_off() {
             self.ask_to_delete(&key, window, cx);
-            return;
+        } else {
+            self.put_into_the_trash(&key, window, cx);
         }
+    }
+
+    /// Puts an entry into the trash, whether it is the one that is shown or
+    /// not.
+    pub(super) fn put_into_the_trash(
+        &mut self,
+        key: &EntryKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let done = self
             .state
             .update(cx, |state, cx| state.delete_entry(key.as_str(), cx));
         match done {
             Ok(()) => {
-                let now = cx.background_executor().now();
-                self.vm.was_deleted(&key, now);
-                self.typed_since_deleting = false;
-                self.settle(window, cx);
+                self.went_to_the_trash(key, window, cx);
                 self.leave_the_page(window, cx);
-                self.rows_pane.update(cx, |rows, _| rows.bring_into_view());
-                self.list_pane.update(cx, |_, cx| cx.notify());
             }
             Err(error) => self.failed(&error, cx),
         }
     }
 
-    /// ⌘Z, and the verb in the head of the list: the entry that went to the
-    /// trash last, and then the one before it. When it does not work, the head
-    /// says so, and it can be tried again.
-    pub(super) fn undo_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let now = cx.background_executor().now();
-        let Some(key) = self.vm.undoable(now).cloned() else {
+    /// An entry or a folder has just gone to the trash. The head of the list
+    /// offers the way back.
+    pub(super) fn went_to_the_trash(
+        &mut self,
+        key: &EntryKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.vm.was_deleted(key, cx.background_executor().now());
+        self.can_be_taken_back(window, cx);
+    }
+
+    pub(super) fn can_be_taken_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.typed_since_deleting = false;
+        self.settle(window, cx);
+        self.rows_pane.update(cx, |rows, _| rows.bring_into_view());
+        self.draw_head(cx);
+    }
+
+    /// ⌘Z, and the verb in the head of the list: what was done last, and then
+    /// what was done before it. When it does not work, the head says so, and
+    /// it can be tried again.
+    pub(super) fn take_back(&mut self, at: Instant, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(step) = self.means_the_undo(at, window, cx) else {
             return;
         };
-        if self.restore(&key, window, cx) {
-            self.show_entry(&key, window, cx);
+        match step.clone() {
+            Step::Trashed { key, place } => {
+                let is_folder = self.vm.is_folder(&key);
+                if !self.restore(&key, window, cx) {
+                    return;
+                }
+                if !is_folder {
+                    self.show_entry(&key, window, cx);
+                } else if let Some(place) = place {
+                    self.go_to(place, window, cx);
+                }
+            }
+            Step::Moved { key, from, .. } => {
+                let done = self
+                    .state
+                    .update(cx, |state, cx| state.move_entry(key.as_str(), &from, cx));
+                match done {
+                    Ok(()) => {
+                        let now = cx.background_executor().now();
+                        self.vm.was_taken_back(&step, now);
+                        self.settle(window, cx);
+                        // Where the list has it, it is shown. Where it has
+                        // left the list, its neighbor is by now.
+                        let listed = self.vm.list().is_some_and(|list| list.row(&key).is_some());
+                        if listed {
+                            self.show_entry(&key, window, cx);
+                        }
+                    }
+                    Err(error) => {
+                        self.failed(&error, cx);
+                        self.settle(window, cx);
+                    }
+                }
+            }
         }
     }
 
-    /// Takes an entry out of the trash. Returns whether it is out.
+    /// Takes an entry or a folder out of the trash. Returns whether it is
+    /// out.
     fn restore(&mut self, key: &EntryKey, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let done = self
-            .state
-            .update(cx, |state, cx| state.restore_entry(key.as_str(), cx));
+        let is_folder = self.vm.is_folder(key);
+        let done = self.state.update(cx, |state, cx| {
+            if is_folder {
+                state.restore_group(key.as_str(), cx)
+            } else {
+                state.restore_entry(key.as_str(), cx)
+            }
+        });
         match &done {
             Ok(()) => {
                 let now = cx.background_executor().now();
-                self.vm.was_taken_back(key, now);
+                self.vm.was_restored(key, now);
             }
             Err(error) => self.failed(error, cx),
         }
@@ -346,8 +420,8 @@ impl MainView {
         done.is_ok()
     }
 
-    /// The answer to the question whether to delete the entry `key` for good,
-    /// which is shown. Like the answer about a production system it counts
+    /// The answer to the question whether to delete `key` for good, which is
+    /// shown. Like the answer about a production system it counts
     /// once the question has been on the screen for a moment.
     fn delete_forever(
         &mut self,
@@ -356,17 +430,23 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let answered = self
-            .deleting
-            .as_ref()
-            .is_some_and(|question| question.is_answered_by(key, at));
+        let answered = self.asks_to_delete(key)
+            && self
+                .deleting
+                .as_ref()
+                .is_some_and(|question| question.is_answered_by(question.about(), at));
         if !answered {
             self.show_question(cx);
             return;
         }
         self.deleting = None;
+        let is_folder = self.vm.is_folder(key);
         let done = self.state.update(cx, |state, cx| {
-            state.delete_entry_permanent(key.as_str(), cx)
+            if is_folder {
+                state.delete_group_permanent(key.as_str(), cx)
+            } else {
+                state.delete_entry_permanent(key.as_str(), cx)
+            }
         });
         match done {
             Ok(()) => self.vm.takes_away(key),
@@ -378,7 +458,7 @@ impl MainView {
 
     /// Makes a copy of the entry that is shown, and shows the copy.
     pub(super) fn duplicate_shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(key) = self.live_or_say(cx) else {
+        let Some(key) = self.live_or_say(window, cx) else {
             return;
         };
         self.acted(window, cx);
@@ -391,9 +471,9 @@ impl MainView {
         }
     }
 
-    /// `button` of the page of `key` was pressed. When another entry is shown
-    /// by now, or the question whether to delete it came or went, the press
-    /// meant neither of the two buttons that are there.
+    /// `button` of the page of `key` was pressed. When the page is another one
+    /// by now, or its buttons do or say something else, the press meant
+    /// neither of the two that are there.
     ///
     /// Return on a button is a Return like any other, and it counts from when
     /// it went down.
@@ -407,38 +487,44 @@ impl MainView {
     ) {
         let began = self.began(click, cx);
         self.back_to_the_list(click, window, cx);
-        self.settle(window, cx);
         let asked = matches!(button, Button::DeleteForever | Button::KeepIt);
-        if self.shown() != Some(key)
+        if !self.means_the_buttons(began.at, window, cx)
+            || self.shown() != Some(key)
             || self.deleting.is_some() != asked
-            || !self.means_this_page(began.at)
         {
             return;
         }
         match button {
-            Button::Main if began.by_key => self.press(PressedBy::Return, began.at, window, cx),
-            Button::Main => self.press(PressedBy::Click, began.at, window, cx),
+            // The keyboard is on the button itself, which is not Return in the
+            // list: on "Security" only the latter signs in to nothing.
+            Button::Main if began.by_key && self.vm.apart().is_none() => {
+                self.press_main(PressedBy::Return, began.at, window, cx);
+            }
+            Button::Main => self.press_main(PressedBy::Click, began.at, window, cx),
             Button::DeleteForever => self.delete_forever(key, began.at, window, cx),
             Button::KeepIt => {
                 self.deleting = None;
+                self.settle(window, cx);
                 self.leave_the_page(window, cx);
             }
             Button::Second => {
-                let page = self.vm.page().and_then(Page::entry);
-                let does = page.and_then(|page| Some(page.second.as_ref()?.does));
+                let does = match self.vm.page() {
+                    Some(Page::Entry(page)) => page.second.as_ref().map(|second| second.does),
+                    Some(Page::Folder(_)) => Some(Does::DeleteForever),
+                    _ => None,
+                };
                 if let Some(does) = does {
                     self.acted(window, cx);
                     self.run(key, does, window, cx);
                 }
             }
         }
-    }
-
-    /// Whether a press that began at `at` can mean the entry that is shown. It
-    /// was there by then, and when it took the place of one that went away by
-    /// itself, somebody had a moment to see it.
-    pub(super) fn means_this_page(&self, at: Instant) -> bool {
-        self.presses_from.is_none_or(|from| at >= from)
+        // Other buttons can be under the mouse now, and the second half of a
+        // double click does not mean them: one on "Restore" would put the next
+        // entry back as well.
+        if !began.by_key {
+            self.noticed.rests.for_the_mouse();
+        }
     }
 
     /// Whether `click` on the page of `key` means the entry that is shown.
@@ -450,7 +536,6 @@ impl MainView {
         cx: &mut Context<Self>,
     ) -> bool {
         let began = self.began(click, cx);
-        self.settle(window, cx);
-        self.shown() == Some(key) && self.means_this_page(began.at)
+        self.means_the_entry(began.at, window, cx) && self.shown() == Some(key)
     }
 }

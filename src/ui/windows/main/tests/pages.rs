@@ -1,6 +1,8 @@
 //! What stands in the window when no entry does, and what a press there does.
 
+use super::super::list::Says;
 use super::*;
+use crate::keepass::SaveTrouble;
 
 /// A household has no word of a customer or a system anywhere, and a vault
 /// without a folder has no zone for them.
@@ -67,6 +69,59 @@ fn ferris_waits_until_the_typing_rests(cx: &mut TestAppContext) {
     assert!(app.at(cx, "fp-ferris").is_none());
     app.wait(cx, Duration::from_millis(150));
     assert!(rested(cx) && app.at(cx, "fp-ferris").is_some());
+}
+
+/// Whoever may have lost something does not want to be cheered up. The pages
+/// he is on say the same without him while a save has failed, and he is back
+/// once one works.
+#[gpui::test]
+fn ferris_stays_away_from_a_failed_save(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    let ferris = |cx: &mut TestAppContext| app.at(cx, "fp-ferris").is_some();
+    let go_to = |cx: &mut TestAppContext, place| {
+        app.with(cx, |view, window, cx| view.go_to(place, window, cx));
+    };
+    assert!(ferris(cx));
+    let portal = app.id(cx, "Ticket portal");
+    // The folder of the vault does not exist.
+    app.state.update(cx, |state, cx| {
+        let starred = state.toggle_starred(portal.as_str(), cx);
+        starred.expect("no star any more");
+    });
+    cx.run_until_parked();
+    assert_eq!(app.shown(cx), None);
+    assert!(!ferris(cx) && app.at(cx, "fp-blank-title").is_some());
+    go_to(cx, Place::Favorites);
+    assert!(app.at(cx, "fp-welcome").is_some() && !ferris(cx));
+    app.keys(cx, "cmd-f z z q");
+    app.wait(cx, Duration::from_millis(400));
+    assert!(app.at(cx, "fp-axis-bare").is_some() && !ferris(cx));
+
+    app.state.update(cx, |state, cx| {
+        state.save_for_test(portal.in_vault().expect("open").vault);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(ferris(cx), "it is in the file now");
+    app.keys(cx, "escape");
+    assert!(ferris(cx));
+}
+
+/// The same in a vault without an entry.
+#[gpui::test]
+fn a_new_vault_that_was_not_saved_has_its_button(cx: &mut TestAppContext) {
+    let app = open(cx, vault(|_| {}));
+    app.state.update(cx, |state, cx| {
+        state.fail_save_for_test(SaveTrouble::NoRoom);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(app.at(cx, "fp-welcome").is_some());
+    assert!(app.at(cx, "fp-main-action").is_some());
+    assert!(app.at(cx, "fp-ferris").is_none());
+    // Without a list only the foot of the sidebar can say it.
+    app.click_on(cx, "fp-sync-line");
+    assert_eq!(app.overlay(cx), Overlay::NotSaved);
 }
 
 /// Ferris sits on one line. The first line of text below it has none of its
@@ -241,4 +296,168 @@ impl OldWindow {
     fn see(&self, cx: &mut TestAppContext) -> VisualTestContext {
         VisualTestContext::from_window(self.0, cx)
     }
+}
+
+/// Without an entry on the page the head of the list says why the last save
+/// failed, also with the sidebar hidden, and leads to the sheet with all of
+/// it. The foot of the sidebar leads there too.
+#[gpui::test]
+fn a_failed_save_is_said_where_no_entry_is_shown(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    let key = app.id(cx, "Ticket portal");
+    let trouble = |cx: &mut TestAppContext| {
+        app.with(cx, |view, _, cx| {
+            matches!(view.says(cx), Some(Says::NotSaved(_)))
+        })
+    };
+    assert!(!trouble(cx));
+    // The folder of the vault does not exist.
+    app.edit(cx, &key, |draft| draft.username = "n.weiss2".into());
+    assert_eq!(app.shown(cx), None);
+    assert!(trouble(cx));
+    let leads_to_the_sheet = |cx: &mut TestAppContext, part| {
+        let there = app.at(cx, part).expect(part);
+        // The button is at the end of the line.
+        app.click(cx, point(there.right() - px(16.), there.center().y));
+        assert_eq!(app.overlay(cx), Overlay::NotSaved, "{part}");
+        assert!(app.at(cx, "not-saved").is_some(), "{part}");
+        assert!(app.at(cx, "fp-main-window").is_some(), "{part}: over it");
+        app.keys(cx, "escape");
+        assert_eq!(app.overlay(cx), Overlay::None, "{part}");
+        let listens = app.with(cx, |view, window, _| view.list_focus.is_focused(window));
+        assert!(listens, "{part}: the keyboard is back");
+    };
+    leads_to_the_sheet(cx, "fp-list-voice");
+    let foot = |cx: &mut TestAppContext| app.at(cx, "fp-sync-line").is_some();
+    assert!(!foot(cx), "the foot does not say it again");
+    // It does while the line over the list says something else.
+    app.with(cx, |view, _, cx| view.say("something else", cx));
+    assert!(foot(cx) && !trouble(cx));
+    leads_to_the_sheet(cx, "fp-sync-line");
+    app.keys(cx, "down up");
+    app.with(cx, |view, window, cx| {
+        view.vm.pick_nothing();
+        view.acted(window, cx);
+    });
+    assert!(trouble(cx) && !foot(cx));
+    app.keys(cx, "ctrl-cmd-s");
+    assert!(
+        app.at(cx, "fp-sync-line").is_none(),
+        "the sidebar is hidden"
+    );
+    assert!(trouble(cx));
+    leads_to_the_sheet(cx, "fp-list-voice");
+    // The page of an entry has room for all of it.
+    app.pick(cx, "Mailbox");
+    assert!(!trouble(cx), "said once");
+    assert!(app.at(cx, "fp-notice").is_some());
+    app.keys(cx, "ctrl-cmd-s");
+    assert!(!foot(cx), "the page says it");
+}
+
+/// The keyboard in a list without a selected row shows on the first one, and
+/// only when Tab or Escape led there. An arrow key selects that row. The list
+/// has no ring around itself.
+#[gpui::test]
+fn tab_rings_the_first_row_and_not_the_list(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    let ring = |cx: &mut TestAppContext| app.at(cx, "fp-focus-ring-inside");
+    app.keys(cx, "ctrl-cmd-s ctrl-cmd-s");
+    assert!(app.with(cx, |view, window, _| view.list_focus.is_focused(window)));
+    assert_eq!(app.shown(cx), None);
+    assert_eq!(ring(cx), None, "nobody came with Tab");
+
+    app.keys(cx, "cmd-f");
+    for _ in 0..12 {
+        app.keys(cx, "tab");
+        if app.with(cx, |view, window, _| view.list_focus.is_focused(window)) {
+            break;
+        }
+    }
+    let first = app.view.read_with(cx, |view, _| {
+        let list = view.vm.list().expect("the list");
+        list.keys().next().cloned().expect("an entry")
+    });
+    let row = ring(cx).expect("the ring");
+    let list = app.at(cx, "fp-entry-list").expect("the list");
+    assert!(row.contains(&app.row_of(cx, &first)), "on the first row");
+    assert!(
+        row.size.height < list.size.height / 2.,
+        "and not around all"
+    );
+    assert_eq!(app.shown(cx), None, "nothing is selected yet");
+    app.keys(cx, "down");
+    assert_eq!(app.shown(cx), Some(first.clone()));
+
+    // What was selected is gone, and nobody came with Tab since.
+    app.with(cx, |view, window, cx| {
+        view.vm.pick_nothing();
+        view.settle(window, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(ring(cx), None, "that was another time");
+
+    app.keys(cx, "cmd-f");
+    app.keys(cx, "escape");
+    assert!(app.with(cx, |view, window, _| view.list_focus.is_focused(window)));
+    assert_eq!(app.shown(cx), None);
+    let row = ring(cx).expect("Escape led there as well");
+    assert!(row.contains(&app.row_of(cx, &first)));
+    app.lock(cx);
+    app.unlock(cx, "Work", consultant());
+    app.lock_screen_is_gone(cx);
+    assert_eq!(ring(cx), None, "a vault that opens is calm");
+}
+
+/// The page says why the last save failed and has the button for another try.
+/// The keyboard is back in the list after a click on it, and what stands
+/// under the notice stays where it is.
+#[gpui::test]
+fn a_failed_save_is_tried_again_from_the_page(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    let key = app.pick(cx, "Ticket portal");
+    assert_eq!(app.at(cx, "fp-notice"), None);
+    // The folder of the vault does not exist.
+    app.edit(cx, &key, |draft| draft.username = "n.weiss2".into());
+    let failure = |cx: &mut TestAppContext| {
+        let unsaved = app.state.read_with(cx, |state, _| state.unsaved_vaults());
+        *unsaved.first().expect("a vault that waits")
+    };
+    let first = failure(cx);
+    let places = |cx: &mut TestAppContext| {
+        ["fp-notice", "fp-main-action"].map(|part| app.at(cx, part).expect(part))
+    };
+    let [notice, action] = places(cx);
+    // The button stands beside the first line of the notice.
+    let verb = point(notice.right() - px(16.), notice.top() + px(14.));
+    app.click(cx, verb);
+    assert!(
+        !failure(cx).is_the_same_failure(&first),
+        "nothing was tried"
+    );
+    assert_eq!(places(cx), [notice, action]);
+    let listens = app.with(cx, |view, window, _| view.list_focus.is_focused(window));
+    assert!(listens, "the keyboard went with the button");
+}
+
+/// A vault without an entry has no list that could say it. The foot of the
+/// sidebar does, which that page always has beside it.
+#[gpui::test]
+fn a_failed_save_is_said_in_a_vault_without_an_entry(cx: &mut TestAppContext) {
+    let app = open(
+        cx,
+        vault(|root| {
+            folder(root, "Work", |_| {});
+        }),
+    );
+    assert!(app.view.read_with(cx, |view, _| view.starts()));
+    assert!(app.at(cx, "fp-sync-line").is_none());
+    let work = app.folder_id(cx, "Work");
+    app.state.update(cx, |state, cx| {
+        // The folder of the vault does not exist.
+        state.rename_group(&work, "Club", cx).expect("a name");
+    });
+    cx.run_until_parked();
+    app.click_on(cx, "fp-sync-line");
+    assert_eq!(app.overlay(cx), Overlay::NotSaved);
 }

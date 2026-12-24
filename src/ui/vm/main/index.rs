@@ -31,6 +31,7 @@ use std::ops::Range;
 use chrono::{DateTime, Utc};
 use gpui::SharedString;
 
+use super::folders::{Deleted, shown_name};
 use super::landscape::{self, System, SystemRole};
 use super::{EntryKey, names};
 use crate::app::confirmed::SignInTarget;
@@ -38,8 +39,9 @@ use crate::app::kinds::{self, EntryKind, RemoteAccess, RemoteProgram, Sid};
 use crate::app::read::{OpenVault, SnapshotId};
 use crate::app::registry::UrlKind;
 use crate::domain::{FaviconImage, VaultEntry, VaultGroup};
-use crate::keepass::EntryTimes;
 use crate::keepass::repository::UNTITLED;
+use crate::keepass::{EntryTimes, FAVORITE_TAG};
+use crate::launch::sap::user_field;
 use crate::tr;
 use crate::ui::ds::components::main_window::TileLetter;
 
@@ -105,6 +107,37 @@ impl ListKind {
     }
 }
 
+/// What the list can be narrowed to. A place offers only what tells its
+/// entries apart, so nobody without tags or one-time codes sees either.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Narrow {
+    Kind(ListKind),
+    /// The entries with a one-time code.
+    WithCode,
+    Tag(SharedString),
+}
+
+impl Narrow {
+    pub(super) fn takes(&self, entry: &Indexed) -> bool {
+        match self {
+            Self::Kind(kind) => entry.kind == *kind,
+            Self::WithCode => entry.has_code,
+            Self::Tag(tag) => entry.tags.contains(tag),
+        }
+    }
+}
+
+/// A tag is a word somebody wrote, so a log does not have it.
+impl std::fmt::Debug for Narrow {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Kind(kind) => kind.fmt(formatter),
+            Self::WithCode => formatter.write_str("WithCode"),
+            Self::Tag(_) => formatter.write_str("Tag"),
+        }
+    }
+}
+
 /// How certain it is that a remote access is the way into a network.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum WayIn {
@@ -150,8 +183,10 @@ pub(super) struct Indexed {
     /// `None` for an entry without a title, see [`Self::title`].
     pub own_title: Option<SharedString>,
     /// Who signs in: for an SAP system `SAP_USER`, where that is written
-    /// down, else the user name of the entry.
+    /// down, else the user name of the entry. `None` too where `SAP_USER` is
+    /// hidden: the user of the entry is not the one who signs in then.
     pub user: Option<SharedString>,
+    pub hides_user: bool,
     /// Where it is, for an entry without a user: something has to stand
     /// under its title.
     pub address: Option<SharedString>,
@@ -169,8 +204,12 @@ pub(super) struct Indexed {
     pub icon: Option<FaviconImage>,
     pub starred: bool,
     pub in_trash: bool,
+    /// The deleted folder it is in, in [`Index::deleted`].
+    pub deleted_with: Option<usize>,
     pub has_password: bool,
     pub has_code: bool,
+    /// Without the one that makes the star, in the order of the alphabet.
+    pub tags: Vec<SharedString>,
     pub times: EntryTimes,
     /// Where it stands among the systems of its folder.
     pub(super) in_lines: usize,
@@ -202,11 +241,7 @@ impl Folder {
     /// The name, or the words for a folder without one that can be read. They
     /// are not kept here: the index stays when the language changes.
     pub fn name(&self) -> SharedString {
-        if self.own_name.is_empty() {
-            tr!("main.place.unnamed_folder")
-        } else {
-            self.own_name.clone()
-        }
+        shown_name(&self.own_name)
     }
 }
 
@@ -220,6 +255,8 @@ pub(super) struct Index {
     /// Where the trash starts.
     pub live: usize,
     pub folders: Vec<Folder>,
+    /// The folders somebody deleted, in the order of the vault.
+    pub deleted: Vec<Deleted>,
     pub(super) by_key: HashMap<EntryKey, usize>,
     /// When entries expire, sorted, to see that one has since.
     pub(super) expiries: Vec<DateTime<Utc>>,
@@ -234,17 +271,30 @@ impl Index {
             entries: Vec::new(),
             live: 0,
             folders: Vec::new(),
+            deleted: Vec::new(),
             by_key: HashMap::new(),
             expiries: Vec::new(),
         };
         let snapshot = vault.snapshot();
         index.walk(&snapshot.root, None, 0, &times);
         index.live = index.entries.len();
+        let mut deleted_with = HashMap::new();
+        for group in snapshot.trashed_groups() {
+            let at = index.deleted.len();
+            let folder = Deleted::of(index.key(&group.id), group);
+            index.deleted.push(folder);
+            for entry in group.entries_recursive() {
+                deleted_with.insert(entry.id.as_str(), at);
+            }
+        }
         for entry in snapshot.trashed_entries() {
             // Where a deleted entry was is not where it is. It belongs to no
-            // folder of the window, so it says the vault.
+            // folder of the window, so it says the vault. One that went with
+            // its folder is still in that one.
             let key = index.key(&entry.id);
-            index.entries.push(Indexed::read(key, entry, 0, &times));
+            let mut read = Indexed::read(key, entry, 0, &times);
+            read.deleted_with = deleted_with.get(entry.id.as_str()).copied();
+            index.entries.push(read);
         }
         index.by_key = index
             .entries
@@ -340,7 +390,7 @@ impl Index {
     /// something above the entry names already.
     pub fn folder_below(&self, entry: &Indexed, depth: usize) -> Option<SharedString> {
         if entry.in_trash {
-            return None;
+            return entry.deleted_with.map(|at| self.deleted[at].name());
         }
         self.path_below(&self.folders[entry.folder], depth)
     }
@@ -378,8 +428,13 @@ impl Index {
         if entry.in_trash || !matches!(entry.kind, ListKind::Sap | ListKind::Server) {
             return None;
         }
+        self.way_into(&self.folders[entry.folder])
+    }
+
+    /// The one remote access that leads to what is in `folder`. It is the
+    /// same for every entry in there.
+    fn way_into(&self, folder: &Folder) -> Option<&Indexed> {
         let above_everybody = |folder: &Folder| folder.depth == 0 || folder.holds_customers;
-        let folder = &self.folders[entry.folder];
         if above_everybody(folder) {
             return None;
         }
@@ -420,12 +475,12 @@ impl Index {
             .iter()
             .enumerate()
             .filter(|(at, folder)| *at == remote.folder || folder.parent == Some(remote.folder))
-            .flat_map(|(_, folder)| &self.entries[folder.own.clone()])
-            .filter(|entry| entry.kind == ListKind::Sap)
-            .filter(|entry| {
-                self.first_step(entry)
+            .filter(|(_, folder)| {
+                self.way_into(folder)
                     .is_some_and(|first| first.key == remote.key)
             })
+            .flat_map(|(_, folder)| &self.entries[folder.own.clone()])
+            .filter(|entry| entry.kind == ListKind::Sap && !entry.in_trash)
             .collect()
     }
 
@@ -502,7 +557,7 @@ fn put_in_order(entries: &mut [Indexed]) {
 impl Indexed {
     /// `whole` is the entry with everything in it. It says the kind, the role
     /// and yes or no, and every text comes from what is shown of it.
-    fn read(
+    pub fn read(
         key: EntryKey,
         whole: &VaultEntry,
         folder: usize,
@@ -517,6 +572,7 @@ impl Indexed {
             kind: list_kind,
             own_title: names::some_name(&entry.title).filter(|_| entry.title != UNTITLED),
             user: names::some_name(&entry.username),
+            hides_user: false,
             address: None,
             sid: None,
             client: None,
@@ -529,8 +585,10 @@ impl Indexed {
             icon: None,
             starred: entry.starred,
             in_trash: entry.in_recycle_bin,
+            deleted_with: None,
             has_password: entry.has_password,
             has_code: entry.has_otp,
+            tags: tags(entry),
             times: times.get(&entry.id).copied().unwrap_or_default(),
             in_lines: 0,
         };
@@ -540,12 +598,13 @@ impl Indexed {
         match &kind {
             EntryKind::Sap(sap) => {
                 indexed.role = sap.role.map(SystemRole::from);
+                if let Some(field) = user_field(&whole.custom_fields) {
+                    indexed.hides_user = names::is_secret(field);
+                    indexed.user = names::some_name(&field.value).filter(|_| !indexed.hides_user);
+                }
                 if let EntryKind::Sap(said) = kinds::classify(entry, Some("sap")) {
                     if said.client == sap.client {
                         indexed.client = said.client.as_deref().and_then(names::some_name);
-                    }
-                    if let Some(user) = said.user.as_deref().and_then(names::some_name) {
-                        indexed.user = Some(user);
                     }
                     indexed.line = said.line.as_deref().and_then(names::some_name);
                     indexed.sid = said.sid.filter(|sid| Some(sid) == sap.sid.as_ref());
@@ -639,6 +698,15 @@ fn only_names_a_maker(remote: &RemoteAccess, entry: &VaultEntry) -> bool {
         && !says_it(&entry.title)
         && !says_it(&entry.url)
         && !entry.tags.iter().any(|tag| says_it(tag))
+}
+
+fn tags(entry: &VaultEntry) -> Vec<SharedString> {
+    let named = entry.tags.iter().filter_map(|tag| names::some_name(tag));
+    let is_star = |tag: &SharedString| tag.eq_ignore_ascii_case(FAVORITE_TAG);
+    let mut tags: Vec<_> = named.filter(|tag| !is_star(tag)).collect();
+    tags.sort();
+    tags.dedup();
+    tags
 }
 
 /// Whether the address of an entry opens as a website.

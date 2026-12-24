@@ -2,6 +2,7 @@ pub mod actions;
 pub mod assets;
 pub mod confirmed;
 pub mod editor;
+pub mod health;
 pub mod kinds;
 mod recents;
 pub mod registry;
@@ -21,9 +22,10 @@ pub use settings::AppSettings;
 pub use state::read;
 pub use state::{
     AppState, BiometricAttempt, BiometricLaunch, ConflictState, ConnectFlow, CopyValueKind,
-    EditorSave, EditorState, FaviconDownloadStatus, LibrarySelection, Overlay, PreviousCopy,
-    SaveStatus, SyncActivity, SyncBinding, SyncNeeds, SyncOverview, SyncStatus, SyncTone,
-    SyncTrouble, UnlockPrompt, VaultBrowserModel, VaultStatus, VaultSummary,
+    EditorSave, EditorState, EntryInVault, FaviconDownloadStatus, FileState, HealthStamp,
+    HideError, LibrarySelection, OpenVaultId, Overlay, PreviousCopy, SaveStatus, SyncActivity,
+    SyncBinding, SyncNeeds, SyncOverview, SyncStatus, SyncTone, SyncTrouble, UnlockPrompt,
+    VaultBrowserModel, VaultHealth, VaultPasswords, VaultStatus, VaultSummary, VaultToCheck,
 };
 pub use sync_history::{SyncChangeKind, SyncHistoryEntry};
 

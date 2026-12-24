@@ -121,7 +121,7 @@ impl AppShell {
             KeyFile::Chosen(keyfile)
         };
         let state = self.state.downgrade();
-        let opening = password::open(path, password, keyfile, cx);
+        let opening = password::open(&self.state, path, password, keyfile, cx);
 
         cx.spawn(async move |this, cx| {
             let opened = opening.await;

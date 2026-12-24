@@ -202,6 +202,7 @@ fn nothing_of_one_vault_stays_in_the_next(cx: &mut TestAppContext) {
         .update(cx, |state, cx| state.request_password(path("Work"), cx));
     cx.run_until_parked();
     assert!(app.is_open(cx), "both stay unlocked");
+    app.lock_screen_is_gone(cx);
 
     let first = app.id(cx, "NHQ 100");
     app.state
@@ -280,7 +281,7 @@ fn a_menu_has_one_mark_for_keys_and_pointer(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let at = app
         .view
-        .read_with(cx, |view, _| view.menu.map(|menu| menu.at));
+        .read_with(cx, |view, _| view.menu.and_then(|menu| menu.at));
     assert_eq!(at, Some(0), "the mark goes with the pointer");
     app.keys(cx, "enter");
     assert_eq!(app.in_trash(cx, &key), Some(false), "the row the keys left");

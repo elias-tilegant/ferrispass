@@ -3,10 +3,11 @@
 use chrono::{DateTime, Days, Duration, Local, NaiveDate, TimeZone, Timelike as _};
 use gpui::SharedString;
 
+use super::folders::FolderPage;
 use super::index::{Index, ListKind};
 use super::rows::{self, EntryRow};
-use super::sidebar::named;
-use super::{DetailVm, Place, names};
+use super::sidebar::vaults_by_name;
+use super::{DetailVm, EntryKey, Place, names};
 use crate::app::read::{KnownVault, OpenVault, VaultStanding};
 use crate::i18n::fmt;
 use crate::tr;
@@ -25,6 +26,8 @@ const EVENING_TO: u32 = 5;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Page {
     Entry(Box<DetailVm>),
+    /// A folder in the trash, or one somebody is asked about.
+    Folder(Box<FolderPage>),
     NothingSelected(NothingSelected),
     /// The vault has no entry at all.
     NewVault,
@@ -32,12 +35,33 @@ pub enum Page {
     /// Another place without entries, with the sentence that says so.
     EmptyPlace(SharedString),
     NoMatch(NoMatch),
+    /// A page that is no place, without an entry selected: the overview of
+    /// "Security", or "When someone leaves". What it says is in
+    /// [`security`](super::MainWindowVm::security) and
+    /// [`leaving`](super::MainWindowVm::leaving).
+    Apart,
 }
 
 impl Page {
     pub fn entry(&self) -> Option<&DetailVm> {
         match self {
             Self::Entry(entry) => Some(entry),
+            _ => None,
+        }
+    }
+
+    pub fn folder(&self) -> Option<&FolderPage> {
+        match self {
+            Self::Folder(folder) => Some(folder),
+            _ => None,
+        }
+    }
+
+    /// What the page is about, an entry or a folder.
+    pub fn key(&self) -> Option<&EntryKey> {
+        match self {
+            Self::Entry(entry) => Some(&entry.key),
+            Self::Folder(folder) => Some(&folder.key),
             _ => None,
         }
     }
@@ -82,15 +106,17 @@ pub struct NoMatch {
     pub not_searched: Vec<NamedVault>,
     pub locked: Vec<NamedVault>,
     /// Ferris turned everything upside down. Only when he really has: with a
-    /// vault he did not look into, the page is the plain one.
+    /// vault he did not look into, the page is the plain one. It is as well
+    /// beside a save that failed.
     pub ferris: bool,
     /// What was searched, in his words or in plain ones.
     pub sentence: SharedString,
 }
 
-pub(super) fn no_match(query: &str, vaults: &[KnownVault]) -> NoMatch {
+/// `quiet`: without Ferris, whatever he did.
+pub(super) fn no_match(query: &str, vaults: &[KnownVault], quiet: bool) -> NoMatch {
     let of = |standing: VaultStanding| -> Vec<NamedVault> {
-        named(vaults)
+        vaults_by_name(vaults)
             .into_iter()
             .filter(|(vault, _)| vault.standing == standing)
             .map(|(vault, name)| NamedVault {
@@ -101,7 +127,7 @@ pub(super) fn no_match(query: &str, vaults: &[KnownVault]) -> NoMatch {
     };
     let not_searched = of(VaultStanding::Unlocked);
     let locked = of(VaultStanding::Locked);
-    let ferris = not_searched.is_empty() && locked.is_empty();
+    let ferris = !quiet && not_searched.is_empty() && locked.is_empty();
     NoMatch {
         query: names::name(query),
         searched: of(VaultStanding::Shown),

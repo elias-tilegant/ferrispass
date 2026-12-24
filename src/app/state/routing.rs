@@ -154,6 +154,10 @@ impl AppState {
         }
         self.explicit_selection = None;
         self.show_request = None;
+        self.file_conflict = None;
+        if self.overlay == Overlay::NotSaved {
+            self.overlay = Overlay::None;
+        }
         let session_id = self
             .active_vault_session_id
             .take()
@@ -245,6 +249,7 @@ impl AppState {
     ) -> bool {
         if self.active_vault_session_id == Some(session_id) && self.is_active_vault(target) {
             self.save_status = status;
+            self.drop_outdated_advice();
             true
         } else if let Some(parked) = self
             .parked
@@ -765,17 +770,18 @@ impl AppState {
 
     /// The save of a merge failed. The vault takes the merge all the same, so
     /// that the next try writes it: the person may have settled a conflict in
-    /// it by hand. Only a change made since then stands in the way. The sync
-    /// after the next save merges with that one again.
+    /// it by hand. Only a change made since then stands in the way. The next
+    /// save, or the sync after it, merges with that one again.
     pub(super) fn install_unsaved_merge(
         &mut self,
         target: &Path,
-        session: SyncSession,
+        session: impl Into<VaultSessionId>,
         base_generation: u64,
         merged: DecodedDatabase,
         cx: &mut Context<Self>,
     ) -> bool {
-        self.document_generation_for_session(target, session.vault) == Some(base_generation)
-            && self.replace_database_for_session(target, session.vault, merged, cx)
+        let session = session.into();
+        self.document_generation_for_session(target, session) == Some(base_generation)
+            && self.replace_database_for_session(target, session, merged, cx)
     }
 }

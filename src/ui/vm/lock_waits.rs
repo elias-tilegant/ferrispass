@@ -1,0 +1,232 @@
+//! What the window shows while FerrisPass is locked and a change is not in the
+//! vault's file yet.
+//!
+//! No entry can be seen any more by then. What is left to say is what becomes
+//! of the change, and this module decides that:
+//!
+//! - While the save runs, one line says so. There is nothing to press.
+//! - Once it has failed, one button does the one thing that can help: save
+//!   again, or unlock the vault where somebody has to look at it. The reason
+//!   stands below the button.
+//! - FerrisPass tries again by itself while somebody looks at this. A try
+//!   changes no button and moves none, it only dims what cannot be pressed
+//!   for the moment.
+//! - Giving the changes up is the other way out. It is quiet, stands away from
+//!   the button and asks first, because nothing brings the changes back.
+
+use gpui::SharedString;
+
+use crate::keepass::SaveTrouble;
+use crate::ui::vm::save;
+use crate::{tp, tr};
+
+/// Everything the screen depends on.
+#[derive(Clone, Debug, Default)]
+pub struct Facts {
+    /// Why the save of the vault the screen speaks of failed.
+    pub trouble: Option<SaveTrouble>,
+    /// The save, or a repeat of it, is running.
+    pub saving: bool,
+    /// The changes can be given up: every save has failed, or one takes far
+    /// too long.
+    pub may_discard: bool,
+    /// Somebody has asked to give the changes up.
+    pub discards: bool,
+    /// A save has begun to replace the file and cannot be stopped any more.
+    pub publishing: bool,
+    /// How many vaults wait with changes.
+    pub vaults: usize,
+}
+
+/// What stands below the name of the vault.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Stage {
+    /// One line: the save is running.
+    Saving {
+        /// It takes longer than any save should.
+        slow: Option<SharedString>,
+    },
+    /// The save has failed.
+    Failed {
+        way: Way,
+        /// A dimmed button keeps its place.
+        can_press: bool,
+        why: SharedString,
+    },
+    /// Whether the changes really are to go.
+    Question {
+        can_press: bool,
+        warns: SharedString,
+        /// Why nothing can be given up for the moment.
+        not_now: Option<SharedString>,
+    },
+}
+
+/// The one thing that can help.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Way {
+    SaveAgain,
+    /// Somebody has to choose, allow or note something in the vault.
+    Unlock,
+}
+
+impl Way {
+    pub fn button(self) -> SharedString {
+        match self {
+            Self::SaveAgain => tr!("save.again"),
+            Self::Unlock => tr!("save.unlock"),
+        }
+    }
+}
+
+impl Facts {
+    pub fn stage(&self) -> Stage {
+        if self.discards && self.may_discard {
+            return Stage::Question {
+                can_press: !self.publishing,
+                warns: tp!("lock.waiting.lost", self.vaults.max(1)),
+                not_now: self.publishing.then(|| tr!("lock.waiting.publishing")),
+            };
+        }
+        let Some(trouble) = self.trouble else {
+            return Stage::Saving {
+                slow: self.may_discard.then(|| tr!("lock.waiting.slow")),
+            };
+        };
+        let way = if trouble.remedy().saving_again_helps() {
+            Way::SaveAgain
+        } else {
+            Way::Unlock
+        };
+        Stage::Failed {
+            way,
+            can_press: way == Way::Unlock || !self.saving,
+            why: save::not_saved(trouble, true).in_full(),
+        }
+    }
+
+    /// Whether the quiet button that gives the changes up is there.
+    pub fn offers_to_discard(&self) -> bool {
+        self.may_discard && !self.discards
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn failed(trouble: SaveTrouble) -> Facts {
+        Facts {
+            trouble: Some(trouble),
+            may_discard: true,
+            vaults: 1,
+            ..Facts::default()
+        }
+    }
+
+    /// Every save waits here for a moment. Nothing in it is worth a word more
+    /// than that it runs.
+    #[test]
+    fn a_save_that_runs_has_one_line_and_no_button() {
+        let facts = Facts {
+            saving: true,
+            vaults: 1,
+            ..Facts::default()
+        };
+        assert_eq!(facts.stage(), Stage::Saving { slow: None });
+        assert!(!facts.offers_to_discard());
+        // One that hangs says so and can be left.
+        let hangs = Facts {
+            may_discard: true,
+            ..facts
+        };
+        assert!(matches!(hangs.stage(), Stage::Saving { slow: Some(_) }));
+        assert!(hangs.offers_to_discard());
+    }
+
+    #[test]
+    fn the_button_is_the_one_thing_that_can_help() {
+        for (trouble, helps) in [
+            (SaveTrouble::NoRoom, Way::SaveAgain),
+            (SaveTrouble::NotAllowed, Way::SaveAgain),
+            (SaveTrouble::BothChanged, Way::Unlock),
+            (SaveTrouble::ChangedElsewhere, Way::Unlock),
+            (SaveTrouble::CostQuestion, Way::Unlock),
+        ] {
+            let Stage::Failed { way, why, .. } = failed(trouble).stage() else {
+                panic!("{trouble:?}");
+            };
+            assert_eq!(way, helps, "{trouble:?}");
+            assert_eq!(why, save::not_saved(trouble, true).in_full());
+        }
+    }
+
+    /// A try dims "Save again" and changes nothing else. Unlocking has nothing
+    /// to do with it.
+    #[test]
+    fn a_try_only_dims_the_button_that_starts_one() {
+        for (trouble, stays) in [
+            (SaveTrouble::NoRoom, false),
+            (SaveTrouble::BothChanged, true),
+        ] {
+            let still = failed(trouble);
+            let tries = Facts {
+                saving: true,
+                ..still.clone()
+            };
+            let (Stage::Failed { why, .. }, Stage::Failed { why: before, .. }) =
+                (tries.stage(), still.stage())
+            else {
+                panic!("{trouble:?}");
+            };
+            assert_eq!(why, before);
+            assert!(
+                matches!(tries.stage(), Stage::Failed { can_press, .. } if can_press == stays),
+                "{trouble:?}"
+            );
+            assert!(tries.offers_to_discard());
+        }
+    }
+
+    /// The question takes the place of the button, counts the vaults whose
+    /// changes go, and cannot be answered while the file is being replaced.
+    #[test]
+    fn giving_the_changes_up_asks_first() {
+        let asked = Facts {
+            discards: true,
+            ..failed(SaveTrouble::NoRoom)
+        };
+        assert!(!asked.offers_to_discard());
+        let warning = |facts: &Facts| match facts.stage() {
+            Stage::Question {
+                can_press,
+                warns,
+                not_now,
+            } => (can_press, warns, not_now),
+            other => panic!("{other:?}"),
+        };
+        let (can_press, one, not_now) = warning(&asked);
+        assert!(can_press && not_now.is_none());
+        let several = Facts {
+            vaults: 3,
+            ..asked.clone()
+        };
+        let (_, three, _) = warning(&several);
+        assert_ne!(one, three);
+        assert!(three.contains('3'), "{three}");
+        let publishes = Facts {
+            publishing: true,
+            ..asked.clone()
+        };
+        let (can_press, _, not_now) = warning(&publishes);
+        assert!(!can_press && not_now.is_some());
+
+        // A save that worked after all takes the question away.
+        let saved = Facts {
+            may_discard: false,
+            trouble: None,
+            ..asked
+        };
+        assert!(matches!(saved.stage(), Stage::Saving { .. }));
+    }
+}

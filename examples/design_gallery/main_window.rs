@@ -39,6 +39,7 @@ use zeroize::Zeroizing;
 use crate::pages::{SECRET, caption};
 
 pub mod hard_cases;
+pub mod security;
 
 /// `de` while the gallery shows German, `en` otherwise.
 fn say(de: &'static str, en: &'static str) -> SharedString {
@@ -67,6 +68,7 @@ pub struct Samples {
     focus: [FocusHandle; 5],
     scroll: [ScrollHandle; 3],
     icons: [Option<FaviconImage>; Site::ALL.len()],
+    days: security::Days,
 }
 
 impl Samples {
@@ -111,6 +113,7 @@ impl Samples {
             focus: std::array::from_fn(|_| cx.focus_handle()),
             scroll: std::array::from_fn(|_| ScrollHandle::new()),
             icons: Site::ALL.map(|site| custom_icon::decode(&site_icon(site))),
+            days: security::Days::new(cx),
         }
     }
 
@@ -797,27 +800,26 @@ fn first_step(id: &'static str, shape: EntryShape) -> FirstStep {
     .on_open(|_, _, _| {})
 }
 
+fn type_there() -> QuietVerb {
+    QuietVerb::new("type-there", say("Dort eintippen", "Type in there")).on_click(|_, _, _| {})
+}
+
 fn first_with_verbs(id: &'static str, shape: EntryShape) -> FirstStep {
-    first_step(id, shape)
-        .verb(
-            QuietVerb::new("type-there", say("Dort eintippen", "Type in there"))
-                .on_click(|_, _, _| {}),
+    first_step(id, shape).verb(type_there()).copy(
+        Tool::new(
+            "copy-first",
+            FpIcon::Copy,
+            say(
+                "Passwort von Nordhafen GP kopieren",
+                "Copy password of Nordhafen GP",
+            ),
         )
-        .copy(
-            Tool::new(
-                "copy-first",
-                FpIcon::Copy,
-                say(
-                    "Passwort von Nordhafen GP kopieren",
-                    "Copy password of Nordhafen GP",
-                ),
-            )
-            .on_click(|_, _, _| {}),
-        )
+        .on_click(|_, _, _| {}),
+    )
 }
 
 fn type_in() -> QuietVerb {
-    QuietVerb::new("type-in", say("Eintippen …", "Type in …"))
+    QuietVerb::new("type-in", say("Eintippen …", "Type in…"))
         .keys("shift-enter")
         .on_click(|_, _, _| {})
 }
@@ -1250,11 +1252,7 @@ fn place_parts(cx: &App) -> Div {
             "at work",
             foot(
                 "l5",
-                sync(
-                    "s5",
-                    SyncState::Running,
-                    say("Gleicht ab ...", "Syncing..."),
-                ),
+                sync("s5", SyncState::Running, say("Gleicht ab …", "Syncing…")),
             ),
         ),
         (
@@ -1755,7 +1753,7 @@ fn value_parts(shape: EntryShape) -> Vec<Div> {
                 shape,
                 say("Systemlinie", "System line"),
                 [
-                    role(say("Spielwiese", "Sandbox"), &["NHS 100"]),
+                    role(say("Sandbox", "Sandbox"), &["NHS 100"]),
                     role(Role::Development.word(), &["NHD 100", "NHD 200"]),
                     SystemRole::gap(Role::Quality.word(), say("fehlt", "missing")),
                     role(say("Vorproduktion", "Pre-production"), &["NHV 100"]),

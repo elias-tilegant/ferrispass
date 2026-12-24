@@ -9,6 +9,7 @@
 
 use super::*;
 use crate::app::time::wall_clock;
+use crate::app::unlock::held::Unlocked;
 
 impl AppState {
     pub fn set_unlock_keyfile(&mut self, keyfile: Option<PathBuf>, cx: &mut Context<Self>) {
@@ -91,17 +92,36 @@ impl AppState {
     /// enough, because the user may have cancelled or switched vaults
     /// between the KDF finishing and this update landing, in which
     /// case we no-op and the vault must stay closed.
+    ///
+    /// A vault that waits behind the lock comes back with its changes, and
+    /// never opens a second time from its file.
     #[must_use]
     pub fn finish_open_attempt(
         &mut self,
         path: PathBuf,
-        result: Result<VaultDocument, UnlockFailure>,
+        result: Result<impl Into<Unlocked>, UnlockFailure>,
         cx: &mut Context<Self>,
     ) -> bool {
         if !matches!(&self.vault, VaultStatus::Opening { path: active } if active == &path) {
             return false;
         }
         self.rotate_auto_type_context();
+        let result = match result.map(Into::into) {
+            Ok(Unlocked::Held) => match self.take_held_vault(&path) {
+                Some((session, document, save_status)) => {
+                    self.save_status = save_status;
+                    Ok((document, Some(session)))
+                }
+                None => Err(UnlockFailure::SavedMeanwhile),
+            },
+            // Never a second copy next to the one with the changes.
+            Ok(Unlocked::File(_)) if self.holds_unsaved_changes_of(&path) => {
+                Err(UnlockFailure::OnlyTheFile)
+            }
+            Ok(Unlocked::File(document)) => Ok((document, None)),
+            Err(failure) => Err(failure),
+        };
+        let mut held_session = None;
 
         // Track whether the unlock succeeded so we can fire post-open
         // side-effects (recents push, sync rebind) below - they need a
@@ -109,7 +129,8 @@ impl AppState {
         let mut opened_path: Option<PathBuf> = None;
         let mut opened_session_id: Option<VaultSessionId> = None;
         self.vault = match result {
-            Ok(document) => {
+            Ok((document, held)) => {
+                held_session = held;
                 let snapshot = document.snapshot();
                 let selection = LibrarySelection::Group(snapshot.root.id.clone());
                 let selected_entry_id = snapshot.root.entries.first().map(|entry| entry.id.clone());
@@ -124,7 +145,7 @@ impl AppState {
                     .and_then(|id| document.strength_for_entry(id));
 
                 opened_path = Some(path.clone());
-                opened_session_id = Some(VaultSessionId::next());
+                opened_session_id = Some(held.unwrap_or_else(VaultSessionId::next));
                 // A vault parked behind this one keeps the count: it was
                 // open before.
                 if self.parked.is_empty() {
@@ -132,7 +153,7 @@ impl AppState {
                 }
                 VaultStatus::Open {
                     path,
-                    document: Box::new(document),
+                    document,
                     selection,
                     selected_entry_id,
                     search_query: String::new(),
@@ -143,7 +164,7 @@ impl AppState {
             }
             Err(failure) => VaultStatus::AwaitingPassword {
                 path: path.clone(),
-                keyfile: crate::keepass::KeePassRepository::suggested_keyfile(&path),
+                keyfile: self.keyfile_to_try(&path),
                 // Nobody typed the password Touch ID keeps, so one that no
                 // longer fits is not a typing mistake.
                 error: Some(match failure {
@@ -182,6 +203,11 @@ impl AppState {
             // Remember the vault for next launch's auto-resume + the
             // Welcome screen's Recents list.
             self.push_recent(opened.clone(), cx);
+            // They unlocked it to get its changes saved, so whatever has to
+            // be decided for that comes up now.
+            if let Some(session) = held_session {
+                self.start_save(opened.clone(), session, true, cx);
+            }
             if self.install_pending_sync_for(&opened) {
                 cx.notify();
                 return did_open;

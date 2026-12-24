@@ -74,6 +74,61 @@ main:
     folder_closed:
       en: folded in
       de: eingeklappt
+  folder:
+    word:
+      en: Folder
+      de: Ordner
+    new:
+      en: New folder
+      de: Neuer Ordner
+    new_in:
+      en: New folder in %{folder}
+      de: Neuer Ordner in %{folder}
+    # A key does nothing while a deleted folder is shown.
+    restore_first:
+      en: This folder is in the trash. Restore it first.
+      de: Dieser Ordner liegt im Papierkorb. Erst wiederherstellen.
+    # A sync brought the folder back before somebody deleted it for good.
+    not_in_trash:
+      en: That folder is not in the trash, so it was not deleted.
+      de: Dieser Ordner liegt nicht im Papierkorb. Er wurde nicht gelöscht.
+    # On the page of a deleted folder: "In it: 12 entries, 3 folders".
+    holds:
+      en: In it
+      de: Darin
+    # The field in the row of a folder, for VoiceOver.
+    name:
+      en: Name of the folder
+      de: Name des Ordners
+    # What is in a folder, in it or in the ones below: "12 entries, 3 folders".
+    entries:
+      one:
+        en: "%{count} entry"
+        de: "%{count} Eintrag"
+      other:
+        en: "%{count} entries"
+        de: "%{count} Einträge"
+    folders:
+      one:
+        en: "%{count} folder"
+        de: "%{count} Ordner"
+      other:
+        en: "%{count} folders"
+        de: "%{count} Ordner"
+    empty:
+      en: Empty
+      de: Leer
+    # A folder in the trash.
+    deleted:
+      en: Deleted folder
+      de: Gelöschter Ordner
+    delete_forever:
+      en: Delete the folder “%{folder}” forever?
+      de: Den Ordner „%{folder}“ endgültig löschen?
+    # The page says under it what that is.
+    delete_with_all:
+      en: Delete the folder “%{folder}” and everything in it forever?
+      de: Den Ordner „%{folder}“ mit allem darin endgültig löschen?
   sidebar:
     show:
       en: Show sidebar
@@ -84,13 +139,32 @@ main:
     lock_all:
       en: Lock everything
       de: Alles sperren
+    # The plus at the head of the vaults, and the menu it opens.
+    add_vault:
+      en: Add vault
+      de: Tresor hinzufügen
+  # The line over the foot of the sidebar about a new version of FerrisPass.
+  update:
+    install:
+      en: Install version %{version}
+      de: Version %{version} installieren
+    loads:
+      en: Downloading version %{version}
+      de: Version %{version} wird geladen
+    restart:
+      en: Restart for version %{version}
+      de: Neustart für Version %{version}
+    # What the restart brings with it.
+    locks:
+      en: This locks your vaults.
+      de: Dabei werden deine Tresore gesperrt.
   sync:
     up_to_date:
       en: Up to date, %{time}
       de: Aktuell, %{time}
     running:
-      en: Syncing...
-      de: Gleicht ab ...
+      en: Syncing…
+      de: Gleicht ab …
     offline:
       en: Offline
       de: Offline
@@ -176,6 +250,10 @@ main:
     web:
       en: Logins
       de: Logins
+    # The entries with a one-time code, in the menu that narrows the list.
+    code:
+      en: With one-time code
+      de: Mit Einmalcode
     # An entry without an address, such as a Wi-Fi password.
     password:
       en: Password
@@ -204,24 +282,11 @@ main:
     loose:
       en: Not in a folder
       de: Ohne Ordner
-  # A system's role in the list and in its line. The entry itself says
-  # "Production system", as in the glossary.
+  # What a system is besides the roles of the glossary.
   role:
-    sandbox:
-      en: Sandbox
-      de: Spielwiese
-    development:
-      en: Development
-      de: Entwicklung
-    quality:
-      en: Quality
-      de: Qualität
     pre_production:
       en: Pre-production
       de: Vorproduktion
-    production:
-      en: Production
-      de: Produktion
     unknown:
       en: Role not known
       de: Rolle unbekannt
@@ -299,15 +364,11 @@ main:
       de: Öffnen
   # The menu behind the three dots.
   menu:
-    duplicate:
-      en: Duplicate
-      de: Duplizieren
-    move:
-      en: Move to folder ...
-      de: In Ordner verschieben ...
-    to_trash:
-      en: Move to trash
-      de: In den Papierkorb
+    # What VoiceOver reads for the menu of a row: an entry, a folder or a
+    # vault by its name.
+    about:
+      en: Menu for %{name}
+      de: Menü für %{name}
   notice:
     expires_today:
       en: Password expires today
@@ -332,9 +393,6 @@ main:
     change_password:
       en: Change password
       de: Passwort wechseln
-    not_saved:
-      en: Not saved. FerrisPass keeps trying while it is running.
-      de: Nicht gesichert. FerrisPass versucht es weiter, solange es offen ist.
     new_password:
       en: New password, taken over at %{time}
       de: Neues Passwort, übernommen um %{time}
@@ -367,6 +425,11 @@ main:
     sign_in_confirmed:
       en: Yes, sign in to %{system}
       de: Ja, in %{system} anmelden
+    # Under the question before a production system, where quick access says
+    # "NHP 100 as N.WEISS": the vault hides who signs in.
+    user_hidden:
+      en: "%{system}, user hidden"
+      de: "%{system}, Benutzer verborgen"
     open_website:
       en: Open website
       de: Website öffnen
@@ -374,8 +437,8 @@ main:
       en: Type into %{program}
       de: In %{program} eintippen
     type_in:
-      en: Type in ...
-      de: Eintippen ...
+      en: Type in…
+      de: Eintippen …
     copy_password:
       en: Copy password
       de: Passwort kopieren
@@ -383,8 +446,8 @@ main:
       en: Restore
       de: Wiederherstellen
     delete_forever:
-      en: Delete forever ...
-      de: Endgültig löschen ...
+      en: Delete forever…
+      de: Endgültig löschen …
     # The answer to the question what deleting forever means.
     delete_forever_confirmed:
       en: Yes, delete forever
@@ -392,10 +455,17 @@ main:
     complete:
       en: Add it
       de: Ergänzen
+    correct:
+      en: Correct it
+      de: Berichtigen
     # Under a button that does not act yet.
     missing:
       en: "Still missing: %{fields}."
       de: "Es fehlt noch: %{fields}."
+    # The field is one of those above, such as "Server".
+    refused:
+      en: "“%{field}” has a sign in it that SAP GUI does not take: &, = or a line break."
+      de: "In „%{field}“ steht ein Zeichen, das SAP GUI nicht annimmt: &, = oder ein Zeilenumbruch."
     no_sap_gui:
       en: SAP GUI is not installed on this Mac.
       de: SAP GUI ist auf diesem Mac nicht installiert.
@@ -503,9 +573,14 @@ main:
       en: "%{count} earlier"
       de: "%{count} frühere"
   undo:
+    # An entry or a folder.
     in_trash:
       en: "In the trash: %{entry}"
       de: "Im Papierkorb: %{entry}"
+    # The entry went to this folder.
+    moved:
+      en: "Now in %{folder}: %{entry}"
+      de: "Jetzt in %{folder}: %{entry}"
     verb:
       en: Undo
       de: Widerrufen
@@ -540,6 +615,10 @@ main:
     title:
       en: Your vault is ready
       de: Dein Tresor ist bereit
+    # The same without Ferris, who does not come beside a save that failed.
+    text:
+      en: It is waiting for your first entry.
+      de: Er wartet auf deinen ersten Eintrag.
     playful:
       text:
         en: Ferris has cleared his things out. Create your first entry.
@@ -548,15 +627,19 @@ main:
       en: Create first entry
       de: Ersten Eintrag anlegen
     import:
-      en: Import passwords ...
-      de: Passwörter importieren ...
+      en: Import passwords…
+      de: Passwörter importieren …
     team_vault:
-      en: Connect team vault ...
-      de: Team-Tresor verbinden ...
+      en: Connect team vault…
+      de: Team-Tresor verbinden …
   favorites:
     title:
       en: No favorites yet
       de: Noch keine Favoriten
+    # The same without Ferris.
+    text:
+      en: ⌘D gives a star to the entry you are looking at.
+      de: ⌘D gibt dem Eintrag, den du gerade siehst, einen Stern.
     playful:
       text:
         en: "This star belongs to Ferris.\nYou give yours with ⌘D."

@@ -192,7 +192,7 @@ impl AppState {
         } else if self.save_queue_contains_session(vault) {
             EditorState::OnItsWay
         } else {
-            EditorState::NotSaved(self.trouble_of(vault))
+            EditorState::NotSaved(self.trouble_of(vault).unwrap_or_default())
         }
     }
 

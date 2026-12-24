@@ -1,0 +1,132 @@
+_version: 2
+# The page "When someone leaves", for a vault other people read as well.
+after_leave:
+  # The last row of the list on the page "Security".
+  row:
+    en: When someone leaves the team
+    de: Wenn jemand das Team verlässt
+  title:
+    en: When someone leaves
+    de: Wenn jemand geht
+  why:
+    en: Whoever was on the team knows the passwords of that time.
+    de: Wer im Team war, kennt die Passwörter von damals.
+  back:
+    en: Back
+    de: Zurück
+  day:
+    title:
+      en: Last day
+      de: Letzter Tag
+    choose:
+      en: Choose the day
+      de: Tag wählen
+    remove:
+      en: Remove the day
+      de: Tag entfernen
+    kept:
+      en: Only the day is kept.
+      de: Gemerkt wird nur der Tag.
+    # The file on this Mac could not be written.
+    not_kept:
+      en: The day could not be kept.
+      de: Der Tag ließ sich nicht merken.
+  # Under the name of the vault. The parts stand side by side, each only when
+  # there are some.
+  count:
+    old:
+      en: "%{number} old"
+      de: "%{number} alt"
+    unknown:
+      en: "%{number} unknown"
+      de: "%{number} unbekannt"
+    new:
+      en: "%{number} new"
+      de: "%{number} neu"
+    all_new:
+      en: All new
+      de: Alle neu
+    # No entry has a password of its own.
+    none:
+      en: No passwords to change
+      de: Keine Passwörter zu wechseln
+    no_day:
+      en: No day chosen yet
+      de: Noch kein Tag gewählt
+  group:
+    all:
+      en: Entries with a password
+      de: Einträge mit Passwort
+    old:
+      en: Still the old password
+      de: Noch das alte Passwort
+    unknown:
+      en: Not known whether new
+      de: Nicht bekannt, ob neu
+    new:
+      en: New since %{day}
+      de: Neu seit dem %{day}
+  step:
+    access:
+      title:
+        en: Take away access
+        de: Zugriff wegnehmen
+      why:
+        en: End the sharing of the file in SharePoint.
+        de: Die Freigabe der Datei in SharePoint beenden.
+      open:
+        en: Open in SharePoint
+        de: In SharePoint öffnen
+    team_password:
+      title:
+        en: Change the team password
+        de: Team-Passwort ändern
+      why:
+        en: Afterwards everyone who stays needs the new one.
+        de: Danach brauchen alle, die bleiben, das neue.
+      change:
+        en: Change…
+        de: Ändern …
+      done:
+        en: Changed on %{day}.
+        de: Geändert am %{day}.
+    entries:
+      title:
+        en: Change the passwords of the entries
+        de: Passwörter der Einträge wechseln
+      choose_first:
+        en: Choose the last day. The list then shows what is still the same.
+        de: Wähl den letzten Tag. Dann steht links, was seitdem noch gleich ist.
+      progress:
+        one:
+          en: "%{count} of %{all} is new since then. The list shows what is left."
+          de: "%{count} von %{all} ist seitdem neu. Links steht, was noch fehlt."
+        other:
+          en: "%{count} of %{all} are new since then. The list shows what is left."
+          de: "%{count} von %{all} sind seitdem neu. Links steht, was noch fehlt."
+      none:
+        en: No entry in this vault has a password of its own.
+        de: Kein Eintrag in diesem Tresor hat ein eigenes Passwort.
+      # In a vault that keeps no earlier versions. "group" is the heading that
+      # the entries with a change stand under.
+      no_versions:
+        en: "FerrisPass can’t tell which are new, because this vault keeps no earlier versions. What was changed since then is under “%{group}”."
+        de: "Welche neu sind, kann FerrisPass nicht sehen, denn dieser Tresor behält keine früheren Versionen. Was seitdem geändert wurde, steht unter „%{group}“."
+      # What VoiceOver reads for the bar.
+      bar:
+        en: "%{new} of %{all}"
+        de: "%{new} von %{all}"
+      done:
+        one:
+          en: The one entry is new since %{day}.
+          de: Der eine Eintrag ist neu seit dem %{day}.
+        other:
+          en: All %{count} new since %{day}.
+          de: Alle %{count} neu seit dem %{day}.
+    versions:
+      title:
+        en: Earlier versions in SharePoint
+        de: Frühere Versionen in SharePoint
+      why:
+        en: They still open with the old team password, and so does every copy someone already has.
+        de: Sie öffnen sich weiter mit dem alten Team-Passwort, so wie jede Kopie, die schon jemand hat.

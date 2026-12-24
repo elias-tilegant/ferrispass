@@ -28,13 +28,18 @@ impl AppShell {
         if let Some(screen) = self.lock_screen(window, cx) {
             return crate::ui::screens::unlock::render(screen, self, window, cx);
         }
+        if let Some(screen) = self.waiting_lock(cx) {
+            return crate::ui::screens::lock_waits::render(&screen, self, window, cx);
+        }
         match vault_status {
             crate::app::VaultStatus::Empty => crate::ui::screens::welcome::render(self, cx),
-            // Both are the lock screen, above.
+            // The two screens of the lock, above.
             crate::app::VaultStatus::AwaitingPassword { .. }
-            | crate::app::VaultStatus::Opening { .. } => div().into_any_element(),
+            | crate::app::VaultStatus::Opening { .. }
+            | crate::app::VaultStatus::LockedPendingSave => div().into_any_element(),
             crate::app::VaultStatus::Open { .. } => match overlay {
                 Overlay::Conflict => crate::ui::screens::conflict::render(self, cx),
+                Overlay::FileConflict => crate::ui::screens::conflict::render_file(self, cx),
                 Overlay::AddEntry | Overlay::EditEntry { .. } => {
                     // The same modal renders both Add and Edit; the variant
                     // tells the inner save handler which AppState method to call.
@@ -45,9 +50,6 @@ impl AppShell {
                 }
                 _ => crate::ui::screens::vault::render(self, cx),
             },
-            crate::app::VaultStatus::LockedPendingSave => {
-                crate::ui::screens::vault::render(self, cx)
-            }
             crate::app::VaultStatus::Error { .. } => crate::ui::screens::vault::render(self, cx),
         }
     }
@@ -87,6 +89,9 @@ impl AppShell {
         }
         if matches!(overlay, Overlay::WhatsNew { .. }) {
             return Some(crate::ui::screens::whats_new::render(self, cx));
+        }
+        if matches!(overlay, Overlay::NotSaved) {
+            return crate::ui::screens::not_saved::render(self, cx);
         }
         if matches!(overlay, Overlay::About) {
             return Some(crate::ui::screens::about::render(self, cx));

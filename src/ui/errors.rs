@@ -27,6 +27,7 @@ pub fn mutation_message(error: &MutationError) -> String {
         MutationError::WouldCreateCycle => "A group cannot be moved inside itself.".into(),
         MutationError::EntryInRecycleBin => "That entry is in the Trash. Restore it first.".into(),
         MutationError::GroupInRecycleBin => "That group is in the Trash. Pick another one.".into(),
+        MutationError::GroupNotInRecycleBin => tr!("main.folder.not_in_trash").to_string(),
         MutationError::BuiltInFieldName(field) => {
             tr!("editor.field_name.built_in", field = field).to_string()
         }
@@ -56,6 +57,7 @@ mod tests {
             MutationError::WouldCreateCycle,
             MutationError::EntryInRecycleBin,
             MutationError::GroupInRecycleBin,
+            MutationError::GroupNotInRecycleBin,
             MutationError::BuiltInFieldName("Password"),
             MutationError::FieldNameTwice,
         ] {

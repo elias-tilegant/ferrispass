@@ -4,10 +4,13 @@
 //! have an NHP 100, and a household's, which has never heard of SAP. What
 //! holds for one has to read well in the other.
 
+mod apart;
 mod builds;
+mod folders;
 mod keys;
 mod lines;
 mod list;
+mod menu;
 mod page;
 mod secrets;
 mod sidebar;
@@ -22,7 +25,7 @@ use super::*;
 use crate::app::{SaveStatus, SyncStatus};
 use crate::i18n::shown_in;
 use crate::keepass::repository::snapshot_from_database;
-use crate::keepass::{FAVORITE_TAG, VaultDocument};
+use crate::keepass::{FAVORITE_TAG, SaveTrouble, VaultDocument};
 
 /// The parent folder does not exist, so nothing could ever be written here.
 const VAULT: &str = "/nonexistent/ferrispass-window-tests/Beratung.kdbx";
@@ -99,6 +102,11 @@ impl New {
 
     fn line(self, line: &str) -> Self {
         self.field("SAP_LINE", line)
+    }
+
+    fn tagged(mut self, tag: &str) -> Self {
+        self.tags.push(tag.into());
+        self
     }
 
     fn starred(mut self) -> Self {
@@ -313,7 +321,8 @@ impl Window {
         self.list().rows().map(|row| row.title.as_ref()).collect()
     }
 
-    /// The list as it reads: heads in brackets, titles without.
+    /// The list as it reads: heads in brackets, titles without, and deleted
+    /// folders with a stroke behind the name.
     fn lines(&self) -> Vec<String> {
         self.list()
             .items
@@ -321,6 +330,8 @@ impl Window {
             .map(|item| match item {
                 ListItem::Head(name) => format!("[{name}]"),
                 ListItem::Entry(row) => row.title.to_string(),
+                ListItem::Folder(row) => format!("{}/", row.name),
+                ListItem::End(end) => format!("> {}", end.words),
             })
             .collect()
     }

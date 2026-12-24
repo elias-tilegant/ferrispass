@@ -184,6 +184,7 @@ impl AppState {
         // from.
         let leaving_connect = matches!(self.overlay, Overlay::Connect);
         self.overlay = overlay;
+        self.file_conflict = None;
         if leaving_connect {
             self.unwind_connect_flow();
         }
@@ -197,6 +198,7 @@ impl AppState {
         let leaving_connect = matches!(self.overlay, Overlay::Connect);
         let leaving_whats_new = matches!(self.overlay, Overlay::WhatsNew { .. });
         self.overlay = Overlay::None;
+        self.file_conflict = None;
         if leaving_connect {
             self.unwind_connect_flow();
         }
@@ -243,7 +245,7 @@ impl AppState {
         if self.switch_to_unlocked(&path, cx) {
             return;
         }
-        let keyfile = crate::keepass::KeePassRepository::suggested_keyfile(&path);
+        let keyfile = self.keyfile_to_try(&path);
         self.wait_for_password(path, keyfile, cx);
     }
 
@@ -277,8 +279,8 @@ impl AppState {
         // most-recently parked one).
         self.park_active();
         self.vault = VaultStatus::AwaitingPassword {
-            path,
             keyfile,
+            path,
             error: None,
         };
         self.overlay = Overlay::None;

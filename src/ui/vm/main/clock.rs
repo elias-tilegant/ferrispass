@@ -1,4 +1,5 @@
-//! What ends by itself: a shown secret, and the way back from the trash.
+//! What ends by itself: a shown secret, and the way back from the trash or to
+//! the folder an entry was in.
 //!
 //! Both are kept as the moment they end, and every function takes the time
 //! it is, so the tests need no waiting and the view owns the one timer:
@@ -6,8 +7,10 @@
 
 use std::time::{Duration, Instant};
 
-use super::EntryKey;
+use gpui::SharedString;
+
 use super::detail::FieldId;
+use super::{EntryKey, Place};
 
 /// How long the button with the eye shows a secret.
 pub const SHOWN_BY_BUTTON: Duration = Duration::from_secs(60);
@@ -15,8 +18,8 @@ pub const SHOWN_BY_BUTTON: Duration = Duration::from_secs(60);
 /// How long ⌘Y shows the password: a look, not a state.
 pub const SHOWN_BY_KEY: Duration = Duration::from_secs(6);
 
-/// How long ⌘Z takes entries back out of the trash, from the last one that
-/// went there or came back.
+/// How long ⌘Z takes something back, from the last one that went or came
+/// back.
 pub const UNDO: Duration = Duration::from_secs(8);
 
 /// What asked for a secret.
@@ -44,10 +47,32 @@ pub struct Reveal {
     pub until: Instant,
 }
 
-/// The entries that went to the trash in a row. ⌘Z brings them back one after
-/// another, the last one first.
+/// Something somebody did here that ⌘Z takes back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// This entry or folder went to the trash. When the window showed the
+    /// folder, or one in it, that is the place again once it is back.
+    Trashed { key: EntryKey, place: Option<Place> },
+    /// This entry went from the folder `from`, by its id, to `to`.
+    Moved {
+        key: EntryKey,
+        from: SharedString,
+        to: SharedString,
+    },
+}
+
+impl Step {
+    pub fn key(&self) -> &EntryKey {
+        match self {
+            Self::Trashed { key, .. } | Self::Moved { key, .. } => key,
+        }
+    }
+}
+
+/// What somebody did in a row. ⌘Z takes it back one after another, the last
+/// one first.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Undo {
-    pub keys: Vec<EntryKey>,
+    pub steps: Vec<Step>,
     pub until: Instant,
 }

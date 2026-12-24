@@ -120,7 +120,7 @@ fn typing_is_offered_only_where_ferrispass_can_type() {
         window.refresh();
         assert_eq!(
             labels(window.entry()),
-            said("Website öffnen", None, Some("Eintippen ..."))
+            said("Website öffnen", None, Some("Eintippen …"))
         );
     });
 }
@@ -163,6 +163,50 @@ fn an_incomplete_system_names_what_is_missing() {
             Some(Does::Complete)
         );
     }
+}
+
+/// The launch file cannot carry `&`, `=` and a line break. The page names the
+/// field before anybody presses, and never says what is in it. SAP GUI is not
+/// to blame.
+#[test]
+fn a_system_whose_field_no_launch_takes_names_it() {
+    let system = || new("NHQ 100").login("N.WEISS").server("nhq.example");
+    let refused = |field: &str| {
+        format!("“{field}” has a sign in it that SAP GUI does not take: &, = or a line break.")
+    };
+    for (entry, field) in [
+        (new("NHQ 100").login("N&W").server("nhq.example"), "User"),
+        (system().field("SAP_USER", "N=W"), "SAP user"),
+        (system().secret("SAP_USER", "N=W"), "SAP user"),
+        (new("NHQ 100").login("N.WEISS").server("host=nhq"), "Server"),
+        (system().secret("SAP_CLIENT", "1\n00"), "SAP client"),
+        (system().field("SAP_LANG", "D&E"), "SAP_LANG"),
+    ] {
+        let mut window = page_of(entry);
+        assert_eq!(
+            labels(window.entry()),
+            said("Sign in to NHQ", Some(&refused(field)), Some("Correct it"))
+        );
+        let page = window.entry();
+        assert_eq!(
+            page.second.as_ref().map(|second| second.does),
+            Some(Does::Complete)
+        );
+        assert!(!page.action.as_ref().expect("an action").takes_return());
+        window.around.sap_gui = SapGui::Missing;
+        window.refresh();
+        let page = window.entry();
+        let lacks = page.action.as_ref().and_then(|action| action.lacks.clone());
+        assert_eq!(lacks, Some(Lacks::SapGui), "{field}");
+    }
+    // What is missing comes first.
+    let window = page_of(new("NHQ 100").user("N&W").server("nhq.example"));
+    let said_first = said(
+        "Sign in to NHQ",
+        Some("Still missing: Password."),
+        Some("Add it"),
+    );
+    assert_eq!(labels(window.entry()), said_first);
 }
 
 /// A host in a protected field is there. The page says neither that it is
@@ -246,10 +290,7 @@ fn the_trash_offers_the_way_back_and_never_signs_in() {
     window.go_to(Place::Trash);
     window.pick("trash/NHP 100");
     let page = window.entry();
-    assert_eq!(
-        labels(page),
-        said("Restore", None, Some("Delete forever ..."))
-    );
+    assert_eq!(labels(page), said("Restore", None, Some("Delete forever…")));
     assert!(page.in_trash);
     assert_eq!(page.folder, None);
     assert_eq!(page.first_step, None);
@@ -628,13 +669,106 @@ fn a_failed_save_is_the_one_notice_there_is_room_for() {
             .set_status_for_test(SaveStatus::Failed("/geheim".into()), SyncStatus::Idle);
         assert!(window.refresh().page);
         let notice = window.entry().notice.expect("a notice");
-        assert_eq!(notice, Notice::NotSaved);
         assert_eq!(
             notice.text(),
-            "Nicht gesichert. FerrisPass versucht es weiter, solange es offen ist."
+            "Nicht gesichert. Die Datei ließ sich nicht schreiben. Deine Änderungen sind noch in \
+             FerrisPass, aber nicht in der Datei. FerrisPass versucht es weiter, solange es \
+             offen ist."
         );
+        assert_eq!(notice.verb().as_deref(), Some("Erneut sichern"));
         assert!(notice.is_trouble());
     });
+}
+
+/// The promise to keep trying stands only where trying can help, and the
+/// button only where the same save can ever work.
+#[test]
+fn a_failed_save_says_why_and_offers_what_can_help() {
+    for (trouble, promises, again) in [
+        (SaveTrouble::NoRoom, true, true),
+        (SaveTrouble::NotAllowed, false, true),
+        (SaveTrouble::ChangedElsewhere, false, false),
+        (SaveTrouble::TooLarge, false, false),
+    ] {
+        let mut window = page_of(new("WLAN").password("pw"));
+        window.state.fail_save_for_test(trouble);
+        window.refresh();
+        let notice = window.entry().notice.expect("a notice");
+        let same = crate::ui::vm::save::not_saved(trouble, false).in_full();
+        assert_eq!(notice.text(), same, "every window says the same");
+        let text = notice.text();
+        let promise = text.contains("keeps trying") || text.contains("saves by itself");
+        assert_eq!(promise, promises, "{text}");
+        assert_eq!(notice.verb().is_some(), again, "{text}");
+    }
+}
+
+/// Without an entry on the page the list says it, and never both do.
+#[test]
+fn a_failed_save_is_said_once() {
+    let mut window = page_of(new("WLAN").password("pw"));
+    assert_eq!(window.vm.unsaved(), None);
+    window.state.fail_save_for_test(SaveTrouble::NoRoom);
+    window.refresh();
+    assert!(window.entry().notice.is_some());
+    assert_eq!(window.vm.unsaved_beside_the_page(), None);
+    window.vm.go_to(Place::Favorites);
+    window.refresh();
+    assert!(window.vm.page().and_then(Page::entry).is_none());
+    let unsaved = window.vm.unsaved_beside_the_page().expect("said here");
+    assert_eq!(unsaved.trouble, SaveTrouble::NoRoom);
+}
+
+/// Nor does it stand beside a joke, and the line of the evening keeps for
+/// later.
+#[test]
+fn a_failed_save_leaves_the_plain_words() {
+    in_german(|| {
+        let mut window = open(household());
+        window.around.now = at(22, 22, 0);
+        window.state.fail_save_for_test(SaveTrouble::NoRoom);
+        window.refresh();
+        let hint = |window: &Window| match window.page() {
+            Page::NothingSelected(page) => page.hint.to_string(),
+            page => panic!("{page:?}"),
+        };
+        assert!(!hint(&window).contains("Ferris"), "{}", hint(&window));
+        window.search("no such thing");
+        let Page::NoMatch(page) = window.page() else {
+            panic!("{:?}", window.page());
+        };
+        assert!(!page.ferris && !page.sentence.contains("Ferris"));
+        window.vm.clear_search();
+        let vault = window.state.open_vault().expect("a vault").id().session();
+        let vault = crate::app::OpenVaultId::of(vault).expect("open");
+        window.state.save_for_test(vault);
+        window.refresh();
+        assert!(hint(&window).contains("Ferris"), "{}", hint(&window));
+    });
+}
+
+/// FerrisPass tries again by itself, every few seconds at first. The page and
+/// the foot of the sidebar keep what they say meanwhile, or the main button
+/// would jump with every try.
+#[test]
+fn a_repeat_of_a_failed_save_moves_nothing() {
+    let mut window = page_of(new("WLAN").password("pw"));
+    window.state.fail_save_for_test(SaveTrouble::NotAllowed);
+    window.refresh();
+    let before = window.entry().notice.expect("a notice");
+    window
+        .state
+        .set_status_for_test(SaveStatus::Saving, SyncStatus::Idle);
+    window.refresh();
+    let meanwhile = window.entry().notice.expect("the notice stays");
+    assert_eq!(meanwhile.text(), before.text());
+    assert_eq!(meanwhile.verb(), before.verb());
+    let Notice::NotSaved(unsaved) = meanwhile else {
+        panic!("another notice");
+    };
+    assert!(unsaved.trying, "the button waits");
+    let sidebar = window.vm.sidebar().expect("a sidebar");
+    assert_eq!(sidebar.sync, SyncState::NotSaved);
 }
 
 /// A note with a date has nothing to change a password of.
@@ -994,6 +1128,57 @@ fn the_plain_question_names_the_customer_too() {
             question(system("Lagerverwaltung").field("SAP_ROLE", "PRD")),
             "Werk, Lagerverwaltung ist ein Produktivsystem. Anmelden?"
         );
+    });
+}
+
+/// SAP GUI signs in with `SAP_USER`, and an entry can have another user
+/// besides. Where that field is hidden the question says so, and neither it
+/// nor the row names the other user, who signs in to nothing here.
+#[test]
+fn only_who_signs_in_is_named() {
+    const TOKEN: &str = "https://b.example/reset-password/8f3k2";
+    let sap = || system("NHP 100").user("alice").field("SAP_CLIENT", "100");
+    let hidden = "NHP 100, user hidden";
+    for (entry, about, second_line) in [
+        (sap(), "NHP 100 as alice", Some("alice")),
+        (
+            sap().field("SAP_USER", "NWEISS"),
+            "NHP 100 as NWEISS",
+            Some("NWEISS"),
+        ),
+        (sap().secret("SAP_USER", "PROD_ADMIN"), hidden, None),
+        (sap().secret("SAP_USER", "alice"), hidden, None),
+        (sap().field("SAP_USER", TOKEN), hidden, None),
+        // The launch takes a field that is not empty, and there is nobody
+        // in this one.
+        (sap().field("SAP_USER", "  "), "NHP 100", None),
+        (
+            sap().user("").secret("SAP_USER", "PROD_ADMIN"),
+            hidden,
+            None,
+        ),
+        (sap().user(""), "NHP 100", None),
+    ] {
+        let mut window = page_of(entry);
+        window.vm.press(PressedBy::Click, std::time::Instant::now());
+        window.refresh();
+        let question = window.entry().question.clone().expect("a question");
+        assert_eq!(question.about, about);
+        for said in [&question.about, &question.says, &question.asks] {
+            assert!(!said.contains("PROD_ADMIN"), "{said}");
+        }
+        let row = window.row("Werk/NHP 100");
+        assert_eq!(row.second_line.as_deref(), second_line, "{about}");
+        assert_eq!(row.user.as_deref(), second_line, "{about}");
+        let name = row.accessible_name(&"Privat".into());
+        assert_eq!(name.contains("alice"), second_line == Some("alice"));
+    }
+    in_german(|| {
+        let mut window = page_of(sap().secret("SAP_USER", "PROD_ADMIN"));
+        window.vm.press(PressedBy::Click, std::time::Instant::now());
+        window.refresh();
+        let question = window.entry().question.clone().expect("a question");
+        assert_eq!(question.about, "NHP 100, Benutzer verborgen");
     });
 }
 
@@ -1539,7 +1724,7 @@ fn a_title_that_a_protected_field_contradicts_is_not_repeated_as_a_fact() {
         assert!(window.entry().facts.is_empty());
         assert_eq!(
             labels(window.entry()),
-            said("Passwort kopieren", None, Some("Eintippen ...")),
+            said("Passwort kopieren", None, Some("Eintippen …")),
             "nor does a button name another program"
         );
     });
@@ -1728,10 +1913,11 @@ fn a_vault_has_the_same_name_wherever_it_is_said() {
             system("NHP 100").add(root);
         }));
         window.refresh();
-        assert_eq!(
-            window.vm.sidebar().expect("a sidebar").rows[4].name,
-            "Beratung"
-        );
+        let rows = &window.vm.sidebar().expect("a sidebar").rows;
+        let row = rows
+            .iter()
+            .find(|row| matches!(row.item, SidebarItem::Vault { .. }));
+        assert_eq!(row.expect("the vault").name, "Beratung");
         window.vm.pick_first();
         window.refresh();
         assert_eq!(window.entry().vault, "Beratung");
@@ -1777,4 +1963,30 @@ fn a_vault_has_the_same_name_wherever_it_is_said() {
         assert_eq!(page.searched[0].name, name);
         assert_eq!(page.locked.len(), 2);
     });
+}
+
+/// The icon the vault has for a website stands in the row and on the page,
+/// as a PNG and as an ICO. One that cannot be read leaves the letter there.
+#[test]
+fn an_icon_of_the_vault_stands_in_the_row_and_on_the_page() {
+    use crate::custom_icon::tests::{plain_ico, png};
+    let mut damaged = plain_ico(32);
+    damaged.truncate(40);
+    for (bytes, shows) in [(png(32, 32), true), (plain_ico(32), true), (damaged, false)] {
+        let mut document = vault(|root| {
+            new("Garden")
+                .login("nora")
+                .url("https://garden.example")
+                .add(root);
+        });
+        let id = document.snapshot().live_entries()[0].id.clone();
+        let _ = document.set_entry_custom_icon(&id, bytes);
+        let mut window = open(document);
+        window.pick("Garden");
+        let list = window.vm.list().expect("a list");
+        let row = list.rows().next().expect("the row");
+        let page = window.entry();
+        assert_eq!((row.icon.is_some(), page.icon.is_some()), (shows, shows));
+        assert!(row.letter.is_some() && page.letter.is_some());
+    }
 }

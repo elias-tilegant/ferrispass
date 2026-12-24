@@ -2,6 +2,7 @@ use crate::custom_icon::CustomIcons;
 use crate::domain::{CustomField, VaultSnapshot};
 use crate::keepass::merge::GENERATED_CUSTOM_DATA;
 use crate::keepass::repository::{find_entry_id, find_group_id, snapshot_with_icons};
+use crate::keepass::save_trouble::SaveTrouble;
 use chrono::{DateTime, Utc};
 use keepass::{
     Database, DatabaseKey,
@@ -20,18 +21,27 @@ use std::{
 use thiserror::Error;
 use zeroize::Zeroizing;
 
+mod changed_file;
 mod editing;
 mod entry_edit;
 mod files;
+mod folders;
+mod health;
 mod open_steps;
 mod previous;
 
+pub(crate) use changed_file::{ChangedFile, Unmergeable};
 pub use editing::Editing;
 pub use entry_edit::{
     Deleted, EditDone, EditMerge, EditOutcome, EntryField, FieldQuestion, FieldValue, FieldWrite,
     OpenedEntry, merge_edit,
 };
 pub use files::{EntryFile, FileTrouble};
+use health::Strengths;
+pub use health::{
+    EntryPast, HeldEntry, KnownStrength, PasswordStamp, PasswordState, PasswordToEstimate,
+    is_reference,
+};
 pub(crate) use open_steps::OpenSince;
 
 /// Tag we use to mark favourites. Compared case-insensitively on read so
@@ -46,7 +56,8 @@ pub(super) const RECYCLE_BIN: &str = "Recycle Bin";
 /// A database with its custom icons decoded: the only form in which
 /// [`VaultDocument::replace_database`] takes one. A merge can bring in icons
 /// that take seconds to decode, so whoever has a new database makes this of
-/// it in the background, and the main thread only puts it in place.
+/// it in the background, and the main thread only puts it in place. What the
+/// person has chosen goes into the vault at once, through [`Self::of_known`].
 pub(crate) struct DecodedDatabase {
     database: Database,
     icons: CustomIcons,
@@ -56,7 +67,7 @@ impl DecodedDatabase {
     /// Decodes the icons that `known`, those of the document the database is
     /// for, does not have yet.
     pub(crate) fn new(database: Database, known: CustomIcons) -> Self {
-        let mut icons = known;
+        let mut icons = known.catching_up();
         // Built to be thrown away. It asks for the same icons in the same
         // order as the snapshot of the document will, so the same ones fit
         // into the budget and none is left to decode then.
@@ -73,6 +84,16 @@ impl DecodedDatabase {
     ) -> Option<Self> {
         let decoded = Self::new(database, known.asking(abort));
         (!abort.is_aborted()).then_some(decoded)
+    }
+
+    /// For the main thread: decodes nothing. An icon `known` doesn't have
+    /// shows as none until a merge in the background or the next unlock has
+    /// decoded it.
+    pub(crate) fn of_known(database: Database, known: CustomIcons) -> Self {
+        Self {
+            database,
+            icons: known.only_known(),
+        }
     }
 }
 
@@ -103,6 +124,8 @@ pub struct VaultDocument {
     /// removed for good. An entry from before cannot be put back after that:
     /// the files and icons it refers to may have other numbers or be gone.
     replaced: u64,
+    /// How strong the passwords are, as far as the page "Security" has asked.
+    strengths: Strengths,
     /// Canonical write target plus the exact bytes revision that was opened or
     /// last saved. Shared with background save payloads so a completed save
     /// advances the baseline before a queued save snapshots again.
@@ -142,12 +165,19 @@ pub struct EntryVersion {
 pub(crate) struct DiskRevision([u8; 32]);
 
 impl DiskRevision {
+    /// The revision of no file, so that every file is another one.
+    fn unknown() -> Self {
+        Self([0; 32])
+    }
+
     pub(crate) fn from_bytes(bytes: &[u8]) -> Self {
         Self(Sha256::digest(bytes).into())
     }
 
     fn from_path(path: &Path) -> Result<Self, io::Error> {
         let mut file = fs::File::open(path)?;
+        // Nobody has opened a file of that size, so it is another one.
+        crate::keepass::limits::validate_kdbx_size(file.metadata()?.len())?;
         let mut hasher = Sha256::new();
         let mut buffer = [0_u8; 64 * 1024];
         loop {
@@ -180,7 +210,8 @@ impl StorageState {
     }
 }
 
-fn database_key_from_sources(
+/// The key a password and a key file make, as KDBX uses it: hashes only.
+pub(crate) fn key_from_sources(
     password: &str,
     keyfile_path: Option<&Path>,
 ) -> Result<DatabaseKey, io::Error> {
@@ -202,7 +233,7 @@ impl VaultDocument {
         password: String,
         keyfile_path: Option<PathBuf>,
     ) -> Self {
-        let database_key = database_key_from_sources(&password, keyfile_path.as_deref())
+        let database_key = key_from_sources(&password, keyfile_path.as_deref())
             .expect("VaultDocument::new keyfile must be readable");
         Self::new_with_key(database, snapshot, keyfile_path, database_key)
     }
@@ -228,6 +259,7 @@ impl VaultDocument {
             in_file: 0,
             replaced: 0,
             open_steps: HashMap::new(),
+            strengths: Strengths::default(),
             storage: Arc::new(Mutex::new(None)),
         }
     }
@@ -257,6 +289,7 @@ impl VaultDocument {
             in_file: 0,
             replaced: 0,
             open_steps: HashMap::new(),
+            strengths: Strengths::default(),
             storage: Arc::new(Mutex::new(Some(StorageState {
                 path: storage_path,
                 revision,
@@ -328,13 +361,8 @@ impl VaultDocument {
         let entropy = zxcvbn::zxcvbn(&password, &[]);
         let score = entropy.score() as u8;
         let bits = (entropy.guesses() as f64).log2().round().max(0.0) as u32;
-        let strength = match score {
-            0 | 1 => crate::domain::Strength::Weak,
-            2 => crate::domain::Strength::Fair,
-            _ => crate::domain::Strength::Strong,
-        };
         Some(StrengthReport {
-            strength,
+            strength: health::strength_of_score(score),
             length,
             bits,
             score,
@@ -503,6 +531,7 @@ impl VaultDocument {
             database_key: self.database_key.clone(),
             storage: Arc::clone(&self.storage),
             expected_storage,
+            over: None,
         }
     }
 
@@ -519,6 +548,7 @@ impl VaultDocument {
             database_key: self.database_key.clone(),
             storage: Arc::clone(&self.storage),
             expected_storage,
+            over: None,
         }
     }
 
@@ -831,8 +861,8 @@ impl VaultDocument {
     ) -> Result<(), MutationError> {
         let entry_id =
             find_entry_id(&self.database, entry_id_str).ok_or(MutationError::EntryNotFound)?;
-        let target_id = find_group_id(&self.database, target_group_id_str)
-            .ok_or(MutationError::GroupNotFound)?;
+        // A sync can have put it into the trash since somebody chose it.
+        let target_id = self.folder_outside_trash(target_group_id_str)?;
         let mut entry = self
             .database
             .entry_mut(entry_id)
@@ -980,9 +1010,9 @@ impl VaultDocument {
 
     /// Create a new group under `parent_id_str` and return its stringified id.
     /// Trims the name and rejects empty values up front so we don't end up
-    /// with anonymous rows in the sidebar. One in the Trash is refused as a
-    /// parent: whatever is put into the new group would be deleted along with
-    /// the rest. Caller is expected to schedule a background save afterwards.
+    /// with anonymous rows in the sidebar. A parent in the trash is refused:
+    /// a sync can have put it there since somebody chose it. Caller is
+    /// expected to schedule a background save afterwards.
     pub fn create_group(
         &mut self,
         parent_id_str: &str,
@@ -1006,8 +1036,9 @@ impl VaultDocument {
     }
 
     /// Rename an existing group. Empty names are rejected (would leave a
-    /// blank row in the sidebar). Bumps `last_modification` so other
-    /// KeePass clients see the change on the next sync.
+    /// blank row in the sidebar), and so is a group in the trash: it comes
+    /// back first. Bumps `last_modification` so other KeePass clients see the
+    /// change on the next sync.
     pub fn rename_group(
         &mut self,
         group_id_str: &str,
@@ -1017,8 +1048,7 @@ impl VaultDocument {
         if new_name.is_empty() {
             return Err(MutationError::GroupNameEmpty);
         }
-        let group_id =
-            find_group_id(&self.database, group_id_str).ok_or(MutationError::GroupNotFound)?;
+        let group_id = self.folder_outside_trash(group_id_str)?;
         let mut group = self
             .database
             .group_mut(group_id)
@@ -1200,6 +1230,13 @@ impl VaultDocument {
         self.database.meta.recyclebin_uuid = Some(id.uuid());
         self.database.meta.recyclebin_changed = Some(keepass::db::Times::now());
         id
+    }
+
+    /// Stands for a sync that brought `change`.
+    #[cfg(test)]
+    pub(crate) fn synced_for_test(&mut self, change: impl FnOnce(&mut Database)) {
+        change(&mut self.database);
+        self.refresh_snapshot();
     }
 
     fn refresh_snapshot(&mut self) {
@@ -1512,6 +1549,8 @@ pub enum MutationError {
     EntryInRecycleBin,
     #[error("the group is in the Recycle Bin")]
     GroupInRecycleBin,
+    #[error("the group is not in the Recycle Bin")]
+    GroupNotInRecycleBin,
     /// It would replace that field, whatever is in it. Names a field every
     /// entry has, never one of the person's own.
     #[error("'{0}' is a built-in field, so no custom field can have this name")]
@@ -1672,6 +1711,9 @@ pub struct SavePayload {
     database_key: DatabaseKey,
     storage: Arc<Mutex<Option<StorageState>>>,
     expected_storage: Option<StorageState>,
+    /// The bytes of another program that `database` was merged with. They are
+    /// what this save may replace, instead of the ones the document knows.
+    over: Option<DiskRevision>,
 }
 
 /// Exact encrypted bytes published by a save. Sync chains upload this receipt
@@ -1752,7 +1794,8 @@ impl SavePayload {
                         actual: current_target,
                     });
                 }
-                (state.path.clone(), Some(state.revision.clone()))
+                let revision = self.over.as_ref().unwrap_or(&state.revision);
+                (state.path.clone(), Some(revision.clone()))
             }
             None => (canonical_target_path(target_path)?, None),
         };
@@ -1800,7 +1843,7 @@ impl SavePayload {
         // Buffer and hash the finished encrypted bytes before the final target
         // check. This keeps the verify-to-publish interval independent of vault
         // size and avoids a second allocation when handing bytes to sync.
-        let published_bytes = match read_bounded_file(&tmp_path) {
+        let published_bytes = match read_back(&tmp_path) {
             Ok(bytes) => bytes,
             Err(error) => {
                 let _ = fs::remove_file(&tmp_path);
@@ -2079,6 +2122,16 @@ fn read_bounded_file(path: &Path) -> Result<Vec<u8>, SaveError> {
     Ok(bytes)
 }
 
+/// What a save has written and is about to publish. If that is more than
+/// FerrisPass would open again, it is this vault that has grown, and not the
+/// file somebody else wrote.
+fn read_back(tmp_path: &Path) -> Result<Vec<u8>, SaveError> {
+    read_bounded_file(tmp_path).map_err(|error| match error.trouble() {
+        SaveTrouble::FileTooLarge => SaveError::TooLarge,
+        _ => error,
+    })
+}
+
 /// Atomically publish `tmp` at `target` without ever replacing a file that
 /// appeared after the caller's exists check. On macOS `renamex_np` with
 /// `RENAME_EXCL` provides that natively even on filesystems without hard
@@ -2315,6 +2368,9 @@ pub enum SaveError {
     #[error("could not read vault revision: {0}")]
     ReadRevision(#[source] io::Error),
 
+    #[error("the vault has grown larger than FerrisPass opens")]
+    TooLarge,
+
     #[error("vault storage state is unavailable")]
     StorageState,
 
@@ -2371,6 +2427,26 @@ mod tests {
     use crate::keepass::repository::snapshot_from_database;
     use keepass::{Database, db::fields};
     use tempfile::TempDir;
+
+    /// Too large is too large, but what helps depends on whose bytes they are:
+    /// the file as another program left it, or this vault on its way there.
+    #[test]
+    fn a_vault_that_grew_is_told_apart_from_a_file_that_did() {
+        let folder = TempDir::new().expect("a folder");
+        let path = folder.path().join("large.kdbx");
+        let file = fs::File::create(&path).expect("the file");
+        // Nothing of it is on the disk.
+        file.set_len(crate::keepass::limits::MAX_KDBX_BYTES + 1)
+            .expect("its size");
+        let trouble = |read: Result<Vec<u8>, SaveError>| read.err().map(|error| error.trouble());
+        assert_eq!(
+            trouble(read_bounded_file(&path)),
+            Some(SaveTrouble::FileTooLarge)
+        );
+        assert_eq!(trouble(read_back(&path)), Some(SaveTrouble::TooLarge));
+        let gone = folder.path().join("gone.kdbx");
+        assert_eq!(trouble(read_back(&gone)), Some(SaveTrouble::Missing));
+    }
 
     /// A vault the library reads and cannot write back is not a broken
     /// write. Reporting it as one gave the user "could not encode database"

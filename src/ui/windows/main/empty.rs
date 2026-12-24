@@ -24,7 +24,8 @@ use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::u;
 use crate::ui::vm::main::{ListKind, NamedVault, NoMatch, NothingSelected, Page, Place};
 
-/// The page the model asks for, or nothing for the page of an entry.
+/// The page the model asks for, that of a folder among them, or nothing for
+/// the page of an entry.
 pub(super) fn page(
     view: &Entity<MainView>,
     scroll: &ScrollHandle,
@@ -34,13 +35,17 @@ pub(super) fn page(
     let this = &view.downgrade();
     let main = view.read(cx);
     let shape = main.shape(window, cx);
-    // He keeps still while something lies over the page.
+    // He keeps still while something lies over the page, and does not come at
+    // all beside a save that failed.
     let covered = main.covered || main.menu.is_some();
+    let quiet = main.vm.unsaved().is_some();
     let children = match main.vm.page()? {
         Page::Entry(_) => return None,
-        Page::NewVault => return Some(new_vault(main, shape, covered)),
-        Page::NoFavorites => return Some(no_favorites(this, shape, covered)),
-        Page::NothingSelected(page) => nothing_selected(main, this, page, shape, covered),
+        Page::Folder(page) => return Some(super::folders::page(main, this, page, shape, scroll)),
+        Page::Apart => return super::security::page(main, this, shape, scroll),
+        Page::NewVault => return Some(new_vault(main, shape, covered, quiet)),
+        Page::NoFavorites => return Some(no_favorites(this, shape, covered, quiet)),
+        Page::NothingSelected(page) => nothing_selected(main, this, page, shape, covered, quiet),
         Page::EmptyPlace(words) => vec![
             AxisLine::bare(shape)
                 .child(BlankTitle::new("main-blank", words.clone()))
@@ -55,23 +60,34 @@ pub(super) fn page(
     Some(column.into_any_element())
 }
 
-fn new_vault(main: &MainView, shape: EntryShape, covered: bool) -> AnyElement {
-    // He waves once for each vault, so the picture belongs to this one.
-    let id = ElementId::from((ElementId::from("main-made-room"), main.vault_name()));
-    Welcome::new(
-        FerrisMoment::made_room(id).covered(covered),
-        BlankTitle::new("main-blank", tr!("main.start.title")).text(tr!("main.start.playful.text")),
-    )
-    .action(
+fn new_vault(main: &MainView, shape: EntryShape, covered: bool, quiet: bool) -> AnyElement {
+    let title = BlankTitle::new("main-blank", tr!("main.start.title"));
+    let welcome = if quiet {
+        Welcome::plain(title.text(tr!("main.start.text")))
+    } else {
+        // He waves once for each vault, so the picture belongs to this one.
+        let id = ElementId::from((ElementId::from("main-made-room"), main.vault_name()));
+        Welcome::new(
+            FerrisMoment::made_room(id).covered(covered),
+            title.text(tr!("main.start.playful.text")),
+        )
+    };
+    let welcome = welcome.action(
         MainAction::new("main-start", shape, tr!("main.start.create"))
             .keys("cmd-n")
             .focus_handle(main.start_focus.clone())
             .on_click(|_, window, cx| window.dispatch_action(Box::new(NewEntry), cx)),
-    )
-    .into_any_element()
+    );
+    welcome.into_any_element()
 }
 
-fn no_favorites(this: &WeakEntity<MainView>, shape: EntryShape, covered: bool) -> AnyElement {
+fn no_favorites(
+    this: &WeakEntity<MainView>,
+    shape: EntryShape,
+    covered: bool,
+    quiet: bool,
+) -> AnyElement {
+    let title = BlankTitle::new("main-blank", tr!("main.favorites.title"));
     // On one line where it fits. Where it does not, each sentence has its own,
     // so that the keys do not stand alone on the second.
     let text = tr!("main.favorites.playful.text");
@@ -87,12 +103,15 @@ fn no_favorites(this: &WeakEntity<MainView>, shape: EntryShape, covered: bool) -
             main.focus_list(window, cx);
         },
     ));
-    Welcome::new(
-        FerrisMoment::star_is_taken("main-star-taken").covered(covered),
-        BlankTitle::new("main-blank", tr!("main.favorites.title")).text(text),
-    )
-    .other(all)
-    .into_any_element()
+    let welcome = if quiet {
+        Welcome::plain(title.text(tr!("main.favorites.text")))
+    } else {
+        Welcome::new(
+            FerrisMoment::star_is_taken("main-star-taken").covered(covered),
+            title.text(text),
+        )
+    };
+    welcome.other(all).into_any_element()
 }
 
 /// The entries used last, by day, to go on with one of them, or some of the
@@ -103,6 +122,7 @@ fn nothing_selected(
     page: &NothingSelected,
     shape: EntryShape,
     covered: bool,
+    quiet: bool,
 ) -> Vec<AnyElement> {
     let ferris = if page.asleep {
         FerrisMoment::turned_in("main-ferris-late")
@@ -119,14 +139,13 @@ fn nothing_selected(
     } else {
         tr!("main.recent.title")
     };
-    let mut children = vec![
-        Shelf::new(
-            shape,
-            ferris.width(Shelf::figure_width(shape)).covered(covered),
-            BlankTitle::new("main-blank", title).text(page.hint.clone()),
-        )
-        .into_any_element(),
-    ];
+    let title = BlankTitle::new("main-blank", title).text(page.hint.clone());
+    let mut children = vec![if quiet {
+        AxisLine::bare(shape).child(title).into_any_element()
+    } else {
+        let ferris = ferris.width(Shelf::figure_width(shape)).covered(covered);
+        Shelf::new(shape, ferris, title).into_any_element()
+    }];
     let vault = main.vault_name();
     for (at, offer) in page.offers.iter().enumerate() {
         let alone = offer
@@ -134,12 +153,12 @@ fn nothing_selected(
             .first()
             .is_some_and(|row| row.second_line.is_none());
         let mut line = AxisLine::rows(shape, offer.word.clone(), alone);
-        if at == 0 {
+        if at == 0 && !quiet {
             line = line.under_a_shelf();
         }
         for row in &offer.rows {
             let key = row.key.clone();
-            let drawn = row_part(row_id("main-recent", row), row, vault.clone())
+            let drawn = row_part(row_id("main-recent", &row.key), row, vault.clone())
                 .opens(tr!("main.tools.open"))
                 .on_click(on(this, move |main, _: &ClickEvent, window, cx| {
                     main.show_entry(&key, window, cx);
@@ -196,8 +215,7 @@ fn no_match(
                         QuietVerb::new((id, SharedString::from(at.to_string())), word)
                             .description(vault.name.clone())
                             .on_click(on(this, move |main, _: &ClickEvent, window, cx| {
-                                let (open, path) = (main.host.open_vault.clone(), path.clone());
-                                window.defer(cx, move |window, cx| open(path, window, cx));
+                                main.open_vault(path.clone(), window, cx);
                             }))
                     });
                     line.text(vault.name.clone(), verb)

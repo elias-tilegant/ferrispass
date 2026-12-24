@@ -312,6 +312,9 @@ pub enum EditOutcome {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct EditDone {
     pub fields_changed: bool,
+    /// The entry has another password now than before the save. One that was
+    /// only taken away does not count.
+    pub new_password: bool,
     /// The folder this save moved the entry to.
     pub moved_to: Option<String>,
     /// The folder the entry is in because it was moved elsewhere while the
@@ -365,6 +368,16 @@ impl std::fmt::Debug for EditMerge {
 impl EditMerge {
     fn is_empty(&self) -> bool {
         self.writes.is_empty() && self.tags.is_none() && self.files.is_empty()
+    }
+
+    /// Whether it writes a password. Taking one away is a write as well, and
+    /// the one the entry has already is never written again.
+    fn gives_a_password(&self) -> bool {
+        let mut writes = self.writes.iter();
+        writes.any(|write| {
+            let text = write.value.as_ref().map(|value| &value.text);
+            write.field == EntryField::Password && text.is_some_and(|text| !text.is_empty())
+        })
     }
 }
 
@@ -713,6 +726,7 @@ impl VaultDocument {
             let new_entry = self.create_entry(&folder, mine)?;
             return Ok(EditOutcome::Done(EditDone {
                 fields_changed: true,
+                new_password: !mine.password.is_empty(),
                 moved_to: Some(folder),
                 new_entry: Some(new_entry),
                 ..EditDone::default()
@@ -763,6 +777,7 @@ impl VaultDocument {
 
         let done = EditDone {
             fields_changed: !merge.is_empty(),
+            new_password: merge.gives_a_password(),
             moved_to: target.map(|target| target.to_string()),
             found_in: (moved_elsewhere && !deleted && picked.is_none()).then(|| parent.to_string()),
             brought_back: deleted,
@@ -844,6 +859,9 @@ impl VaultDocument {
             None => entry.times.last_modification,
         };
         let changed_at = next_change_time(last_change);
+        if merge.gives_a_password() {
+            self.strengths.forget(entry_id);
+        }
         let mut entry = entry.track_changes();
         if let Some(target) = target {
             entry
@@ -930,7 +948,7 @@ impl VaultDocument {
         })
     }
 
-    fn is_in_trash(&self, group: GroupId) -> bool {
+    pub(super) fn is_in_trash(&self, group: GroupId) -> bool {
         self.database
             .recycle_bin()
             .map(|bin| bin.id())

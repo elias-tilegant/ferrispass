@@ -10,12 +10,13 @@
 //!
 //! German stays off until the old main window is translated as well. Until
 //! then the app is English throughout, whatever macOS asks for, so the two
-//! languages never appear side by side. The command line tool never uses
-//! text keys and never calls [`init`]: its output is an interface for scripts
-//! and stays English.
+//! languages never appear side by side. The command line tool prints no text
+//! that comes from a key and never calls [`init`]: its output is an interface
+//! for scripts and stays English.
 
 #![forbid(unsafe_code)]
 
+pub mod calendar;
 pub mod fmt;
 /// Lets a test read the texts in either language. The locale of rust-i18n is
 /// one for the whole process, and the other tests run at the same time, so
@@ -167,10 +168,15 @@ const CATALOGUES: &[(&str, &str)] = &[
     ("a11y.yml", include_str!("../../locales/a11y.yml")),
     ("action.yml", include_str!("../../locales/action.yml")),
     (
+        "after_leave.yml",
+        include_str!("../../locales/after_leave.yml"),
+    ),
+    (
         "app_settings.yml",
         include_str!("../../locales/app_settings.yml"),
     ),
     ("bundle.yml", include_str!("../../locales/bundle.yml")),
+    ("calendar.yml", include_str!("../../locales/calendar.yml")),
     ("common.yml", include_str!("../../locales/common.yml")),
     ("editor.yml", include_str!("../../locales/editor.yml")),
     ("glossary.yml", include_str!("../../locales/glossary.yml")),
@@ -182,7 +188,9 @@ const CATALOGUES: &[(&str, &str)] = &[
     ("msg.yml", include_str!("../../locales/msg.yml")),
     ("quick.yml", include_str!("../../locales/quick.yml")),
     ("save.yml", include_str!("../../locales/save.yml")),
+    ("security.yml", include_str!("../../locales/security.yml")),
     ("start.yml", include_str!("../../locales/start.yml")),
+    ("switcher.yml", include_str!("../../locales/switcher.yml")),
 ];
 
 /// The text for `key` in the current language. Use [`tr!`](crate::tr).

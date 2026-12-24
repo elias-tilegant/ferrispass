@@ -1,7 +1,7 @@
 //! Background saves: the payload per vault session and one writer per file.
 
 use super::*;
-use crate::keepass::{SaveError, SaveReceipt, SaveTrouble};
+use crate::keepass::{ChangedFile, SaveError, SaveReceipt, SaveTrouble};
 
 /// What a writer does.
 enum Writing {
@@ -114,8 +114,19 @@ impl AppState {
     }
 
     /// The next save of the vault: its whole content, or only the question
-    /// that is still open when the file has it already.
-    fn what_to_write(&self, target: &Path, session_id: VaultSessionId) -> Option<Writing> {
+    /// that is still open when the file has it already. `over` as for
+    /// [`Self::request_save_over`].
+    fn what_to_write(
+        &self,
+        target: &Path,
+        session_id: VaultSessionId,
+        over: Option<&ChangedFile>,
+    ) -> Option<Writing> {
+        if let Some(file) = over {
+            let document = self.document_for_session(target, session_id)?;
+            let payload = document.save_payload_over(document.database().clone(), file);
+            return Some(Writing::All(Box::new(payload)));
+        }
         if self.only_confirmation_is_missing(target, session_id) {
             let document = self.document_for_session(target, session_id)?;
             return Some(Writing::OnlyConfirm(Box::new(
@@ -138,6 +149,19 @@ impl AppState {
         self.start_save(target, session_id, sync_after, cx);
     }
 
+    /// Saves a vault that has taken in what another program wrote to its
+    /// file, and replaces exactly that.
+    pub(super) fn request_save_over(
+        &mut self,
+        target: PathBuf,
+        session_id: VaultSessionId,
+        file: &ChangedFile,
+        cx: &mut Context<Self>,
+    ) {
+        forget_the_warning_before_quitting();
+        self.start_writing(target, session_id, true, Some(file), cx);
+    }
+
     /// Run or queue a save for an exact vault session. The per-path slot still
     /// serializes writers, while `session_id` prevents cross-session results.
     pub(super) fn start_save(
@@ -147,7 +171,24 @@ impl AppState {
         sync_after: bool,
         cx: &mut Context<Self>,
     ) {
+        self.start_writing(target, session_id, sync_after, None, cx);
+    }
+
+    fn start_writing(
+        &mut self,
+        target: PathBuf,
+        session_id: VaultSessionId,
+        sync_after: bool,
+        over: Option<&ChangedFile>,
+        cx: &mut Context<Self>,
+    ) {
         if !self.save_session_is_retained(&target, session_id) {
+            return;
+        }
+        // Somebody is just choosing. If the file has changed once more, a save
+        // could settle the same thing past them. The changes still count as
+        // unsaved, and the answer saves them.
+        if self.asks_about(session_id) {
             return;
         }
         // A push that a failed save left undone. Nobody waits for it, so
@@ -165,7 +206,7 @@ impl AppState {
         // then bailing left the session counted as unpersisted with no writer
         // running: quit stayed vetoed, the status never left `Saving`, and the
         // discard escape waits for `Failed`, which would never arrive.
-        let Some(payload) = self.what_to_write(&target, session_id) else {
+        let Some(payload) = self.what_to_write(&target, session_id, over) else {
             self.save_failed(
                 &target,
                 session_id,
@@ -194,6 +235,15 @@ impl AppState {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |state, cx| {
+                let writer = state.saves_in_flight.get(&target);
+                if matches!(result, Err(SaveError::ExternalModification(_)))
+                    && writer.is_some_and(|queued| queued.owner == session_id)
+                {
+                    // Another program wrote the file. This save goes on with
+                    // what is there now, and keeps its slot until then.
+                    state.merge_with_the_file(target, session_id, sync_after, cx);
+                    return;
+                }
                 let Some(queued) = state.saves_in_flight.remove(&target) else {
                     return;
                 };
@@ -265,24 +315,34 @@ impl AppState {
                     cx.notify();
                     return;
                 }
-                // Chain into sync against the same vault that just saved
-                // - even if the user has switched away. `sync_now_for_path`
-                // routes its results back to whichever slot still owns
-                // `target`, so a parked vault's edit still makes it to
-                // SharePoint.
-                if durable
-                    && (sync_after || owed_push)
-                    && state.vault_session_is_current(&target, session_id)
-                    && state.save_should_reach_the_cloud(&target)
-                    // The sync that follows belongs to whatever relationship
-                    // this vault has *now*: the save carried none of its own.
-                    && let Some(session) = state.sync_session_for(&target)
-                {
+                if durable && (sync_after || owed_push) {
                     let bytes = receipt.expect("durable save has a receipt").bytes();
-                    state.sync_now_for_path_inner(&target, session, sync_after, Some(bytes), cx);
+                    state.push_after_save(&target, session_id, sync_after, bytes, cx);
                 }
             });
         })
         .detach();
+    }
+
+    /// Chain into sync against the same vault that just saved - even if the
+    /// user has switched away. `sync_now_for_path` routes its results back to
+    /// whichever slot still owns `target`, so a parked vault's edit still
+    /// makes it to SharePoint. `interactive` as for any sync.
+    pub(super) fn push_after_save(
+        &mut self,
+        target: &Path,
+        session_id: VaultSessionId,
+        interactive: bool,
+        bytes: Arc<Vec<u8>>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.vault_session_is_current(target, session_id)
+            && self.save_should_reach_the_cloud(target)
+            // The sync that follows belongs to whatever relationship this
+            // vault has *now*: the save carried none of its own.
+            && let Some(session) = self.sync_session_for(target)
+        {
+            self.sync_now_for_path_inner(target, session, interactive, Some(bytes), cx);
+        }
     }
 }

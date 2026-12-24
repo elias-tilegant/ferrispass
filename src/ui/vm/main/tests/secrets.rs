@@ -8,7 +8,8 @@
 use std::rc::Rc;
 use std::time::Instant;
 
-use super::clock::{Reveal, Undo};
+use super::super::folders::Deleted;
+use super::clock::{Reveal, Step, Undo};
 use super::index::{Folder, Index, Indexed};
 use super::*;
 use crate::app::read::KnownVault;
@@ -29,6 +30,12 @@ impl Texts {
         self.0.push(text.as_ref().to_string());
     }
 
+    fn narrow(&mut self, to: &Option<Narrow>) {
+        if let Some(Narrow::Tag(tag)) = to {
+            self.say(tag);
+        }
+    }
+
     fn may_say(&mut self, text: &Option<SharedString>) {
         if let Some(text) = text {
             self.say(text);
@@ -44,10 +51,12 @@ impl Texts {
         let MainWindowVm {
             place,
             query,
-            filter: _,
+            filter,
             choice,
             follow: _,
             leaving,
+            naming,
+            unfolded_for_a_drag,
             before_search,
             vault,
             places,
@@ -61,13 +70,18 @@ impl Texts {
             question,
             confirmed,
             said_evening: _,
+            care,
         } = vm;
+        self.care(care);
         self.place(place);
         self.say(query);
+        self.narrow(filter);
         for choice in choice.iter().chain(before_search) {
             self.choice(choice);
         }
         leaving.iter().for_each(|key| self.key(key));
+        self.naming(naming);
+        unfolded_for_a_drag.iter().for_each(|id| self.say(id));
         for path in vault.iter().chain(places.keys()) {
             self.say(path.to_string_lossy());
         }
@@ -82,9 +96,16 @@ impl Texts {
                 place,
                 vaults,
                 sync: _,
+                naming,
+                unfolded_for_a_drag,
+                update,
+                care: _,
             } = key;
+            self.may_say(&update.as_ref().map(UpdateHint::words));
             self.place(place);
             self.vaults(vaults);
+            self.naming(naming);
+            unfolded_for_a_drag.iter().for_each(|id| self.say(id));
             self.sidebar(sidebar);
         }
         if let Some((key, list)) = list {
@@ -97,7 +118,7 @@ impl Texts {
                 choice,
                 sap_gui: _,
                 typing: _,
-                not_saved: _,
+                unsaved: _,
                 question: _,
                 several_vaults: _,
                 used: _,
@@ -119,8 +140,20 @@ impl Texts {
             self.key(key);
             self.field_id(field);
         }
-        if let Some(Undo { keys, until: _ }) = undo {
-            keys.iter().for_each(|key| self.key(key));
+        if let Some(Undo { steps, until: _ }) = undo {
+            for step in steps {
+                match step {
+                    Step::Trashed { key, place } => {
+                        self.key(key);
+                        place.iter().for_each(|place| self.place(place));
+                    }
+                    Step::Moved { key, from, to } => {
+                        self.key(key);
+                        self.say(from);
+                        self.say(to);
+                    }
+                }
+            }
         }
         if let Some(Asked { key, vault: _ }) = question.as_ref().map(Question::about) {
             self.key(key);
@@ -137,6 +170,13 @@ impl Texts {
             | Place::RecentlyUsed
             | Place::Trash
             | Place::TotpEnabled => {}
+        }
+    }
+
+    fn naming(&mut self, naming: &Option<Naming>) {
+        match naming {
+            None | Some(Naming::New { inside: None }) => {}
+            Some(Naming::New { inside: Some(id) } | Naming::Folder(id)) => self.say(id),
         }
     }
 
@@ -162,9 +202,19 @@ impl Texts {
             entries,
             live: _,
             folders,
+            deleted,
             by_key,
             expiries: _,
         } = &**index;
+        for Deleted {
+            key,
+            own_name,
+            holds: _,
+        } in deleted
+        {
+            self.key(key);
+            self.say(own_name);
+        }
         by_key.keys().for_each(|key| self.key(key));
         for Folder {
             id,
@@ -188,6 +238,7 @@ impl Texts {
                 kind: _,
                 own_title,
                 user,
+                hides_user: _,
                 address,
                 sid,
                 client,
@@ -201,12 +252,15 @@ impl Texts {
                 icon: _,
                 starred: _,
                 in_trash: _,
+                deleted_with: _,
                 has_password: _,
                 has_code: _,
                 times: _,
                 in_lines: _,
+                tags,
             } = entry;
             self.key(key);
+            tags.iter().for_each(|tag| self.say(tag));
             for text in [own_title, user, address, client, line, program] {
                 self.may_say(text);
             }
@@ -232,7 +286,9 @@ impl Texts {
             vault,
             sync: _,
             sync_text,
+            update,
         } = sidebar;
+        self.may_say(&update.as_ref().map(UpdateHint::words));
         self.say(vault);
         self.may_say(sync_text);
         for row in rows.iter() {
@@ -242,12 +298,18 @@ impl Texts {
                 name,
                 indent: _,
                 count: _,
+                words,
                 current: _,
                 end: _,
-                takes_entries: _,
+                naming: _,
             } = row;
+            self.may_say(words);
             match item {
-                SidebarItem::Head => {}
+                SidebarItem::Head(Some(Adds::Folder(Some(id)))) => self.say(id),
+                SidebarItem::Head(None | Some(Adds::Folder(None) | Adds::Vault))
+                | SidebarItem::NewFolder
+                | SidebarItem::Draft
+                | SidebarItem::Security => {}
                 SidebarItem::Place(place) => self.place(place),
                 SidebarItem::Vault { path, standing: _ } => self.say(path.to_string_lossy()),
             }
@@ -263,14 +325,17 @@ impl Texts {
             vault,
             place,
             query,
-            filter: _,
+            filter,
             used: _,
             day: _,
             expired: _,
+            // The page it came from, which `care` reads.
+            apart: _,
         } = key;
         self.say(vault);
         self.place(place);
         self.say(query);
+        self.narrow(filter);
     }
 
     fn list(&mut self, list: &ListVm) {
@@ -278,25 +343,46 @@ impl Texts {
         let ListHead {
             name,
             count: _,
+            number: _,
             searching: _,
             scope,
             kinds,
+            more,
         } = head;
         self.say(name);
         self.may_say(scope);
         for KindCount {
-            kind: _,
+            to,
             word,
             count: _,
             chosen: _,
-        } in kinds
+        } in kinds.iter().chain(more)
         {
             self.say(word);
+            self.narrow(to);
         }
         for item in items.iter() {
             match item {
                 ListItem::Head(name) => self.say(name),
                 ListItem::Entry(row) => self.row(row),
+                ListItem::Folder(row) => {
+                    let FolderRow {
+                        key,
+                        name,
+                        holds: _,
+                    } = &**row;
+                    self.key(key);
+                    self.say(name);
+                }
+                ListItem::End(ListEnd {
+                    does: _,
+                    words,
+                    verb,
+                    first: _,
+                }) => {
+                    self.say(words);
+                    self.may_say(verb);
+                }
             }
         }
     }
@@ -314,10 +400,21 @@ impl Texts {
             icon: _,
             letter,
             starred: _,
+            apart,
             folder,
             client,
             user,
         } = row;
+        if let Some(ApartRow {
+            vault,
+            names_vault: _,
+            says,
+            done: _,
+        }) = apart
+        {
+            self.say(vault);
+            self.may_say(says);
+        }
         self.letter(letter);
         self.key(key);
         self.say(title);
@@ -333,6 +430,19 @@ impl Texts {
     fn page(&mut self, page: &Page) {
         match page {
             Page::Entry(entry) => self.entry(entry),
+            Page::Folder(page) => {
+                let FolderPage {
+                    key,
+                    name,
+                    holds: _,
+                    in_trash: _,
+                    vault,
+                } = &**page;
+                self.key(key);
+                for text in [name, vault, &page.what(), &page.question()] {
+                    self.say(text);
+                }
+            }
             Page::NothingSelected(NothingSelected {
                 fresh: _,
                 offers,
@@ -346,7 +456,7 @@ impl Texts {
                     rows.iter().for_each(|row| self.row(row));
                 }
             }
-            Page::NewVault | Page::NoFavorites => {}
+            Page::NewVault | Page::NoFavorites | Page::Apart => {}
             Page::EmptyPlace(sentence) => self.say(sentence),
             Page::NoMatch(NoMatch {
                 query,
@@ -480,6 +590,21 @@ impl Texts {
         }
     }
 
+    /// The pages "Security" and "When someone leaves". What they print has all
+    /// they say.
+    fn care(&mut self, care: &Care) {
+        let Care {
+            shown: _,
+            security,
+            leaving,
+            advice,
+            back_to,
+        } = care;
+        self.say(format!("{:?}", security.vm()));
+        let leaving = leaving.as_ref().map(|(_, page)| page);
+        self.say(format!("{leaving:?} {advice:?} {back_to:?}"));
+    }
+
     fn field_id(&mut self, field: &FieldId) {
         match field {
             FieldId::Custom(key) => self.say(key),
@@ -514,6 +639,7 @@ fn full_of_secrets() -> VaultDocument {
             new("NHQ 100")
                 .login("N.WEISS")
                 .server("nhq.example")
+                .tagged("Umzug")
                 .add(werk);
             new("Werk VPN")
                 .user("nora")
@@ -649,6 +775,13 @@ fn tour(mut look: impl FnMut(&MainWindowVm, &str)) {
         window.search(query);
         look(&window.vm, query);
     }
+    window.search("");
+    window.go_to(Place::AllItems);
+    for to in [Narrow::Tag("Umzug".into()), Narrow::WithCode] {
+        window.vm.narrow(Some(to));
+        window.refresh();
+        look(&window.vm, "narrowed");
+    }
 }
 
 #[test]
@@ -693,6 +826,7 @@ fn debug_names_no_secret_and_nobodys_data() {
                 "4.12",
                 "Beratung",
                 "nonexistent",
+                "Umzug",
             ] {
                 assert!(!printed.contains(name), "{name} in \"{state}\": {printed}");
             }
@@ -722,7 +856,23 @@ fn debug_of_a_button_names_no_system_and_no_program() {
         let printed = format!("{action:?}");
         assert!(!printed.contains(name), "{printed}");
         assert!(printed.contains(&format!("{:?}", action.does)), "{printed}");
+        if let Some(second) = &window.entry().second {
+            assert_eq!(
+                format!("{second:?}"),
+                format!("SecondAction({:?})", second.does)
+            );
+        }
     }
+
+    // The question names the system, who signs in, and the folder it is in.
+    window.pick("Werk/NHP 100");
+    let now = std::time::Instant::now();
+    assert_eq!(window.vm.press(PressedBy::Return, now), Press::Asked);
+    window.refresh();
+    let question = window.entry().question.as_ref().expect("a question");
+    let said = format!("{}{}{}", question.about, question.asks, question.says);
+    assert!(said.contains("NHP") && said.contains("N.WEISS") && said.contains("Werk"));
+    assert_eq!(format!("{question:?}"), "ProductionQuestion");
 }
 
 /// The search above would find a secret if there were one: it finds what
@@ -1129,6 +1279,205 @@ fn what_is_hidden_out_of_caution_is_as_easy_to_use_as_a_password() {
     window.pick("NHP 100");
     let mut fields = window.entry().fields.iter();
     assert!(!fields.any(|field| field.label == "Server"));
+}
+
+/// Fields nobody has marked, by the names people and programs give them. The
+/// value looks like nothing.
+const CALLED_A_SECRET: &[&str] = &[
+    "API Key",
+    "API Key (Prod)",
+    "api_key_prod",
+    "apiKeyV2",
+    "API Keys",
+    "Access Key EU",
+    "AWS_SECRET_ACCESS_KEY",
+    "Private Key (SSH)",
+    "SSHKey",
+    "SSH Keys",
+    "ssh-key-hetzner",
+    "Pre-shared Key",
+    "PSK",
+    "JWT",
+    "Auth",
+    "Bearer",
+    "HMAC",
+    "HMAC Key 2",
+    "Recovery Key (Mac)",
+    "Netzwerkschlüssel",
+    "Netzwerkschluessel Gast",
+    "Lizenzschlüssel Office",
+    "WLAN-Schlüssel",
+    "Client Secret (Test)",
+];
+
+/// Tokens as they come, in a field that says nothing about them. None of them
+/// was ever valid.
+const TOKENS: &[&str] = &[
+    // GitHub, GitLab, Stripe, OpenAI, Anthropic, Slack, Google.
+    concat!("gh", "p_9fKq2ZxT7mVb4RcW1nYs8LdJ3hGp6EaUoQi5"),
+    concat!("github", "_pat_11AAAAAAA0abcdefghijkl_mnopqrstuvwxyz"),
+    concat!("gl", "pat-xY7kQ2mR9tLw4vBn8sZc"),
+    concat!("sk_", "live_4eC39HqLyjWDarjtT1zdp7dc"),
+    concat!("sk-", "proj-aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xY"),
+    concat!("sk-", "ant-api03-abcdefghijklmnop"),
+    concat!(
+        "xo",
+        "xb-263594206564-2343594206574-FGqddMF8t08v8N7Oq4i57vs1"
+    ),
+    concat!("AI", "zaSyD4k9QmX2vB7nR5tL8wZ1cF3hJ6pG0sY"),
+    // A JWT, alone and as it is sent, and a login as it is sent.
+    "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJub3JhIn0.dozjgNryP4J3jVmNHl0w5N",
+    "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJub3JhIn0.dozjgNryP4J3jVmN",
+    "Authorization: Basic bm9yYTpnZWhlaW0=",
+    "Basic bm9yYTpnZWhlaW0",
+    // Hex: 32 signs, 40, 64 and a UUID.
+    "4f9a2b8c1d6e3f7a0b5c8d2e9f1a4b6c",
+    "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "8f14e45f-ceea-467a-9575-1c2b4e6d7f80",
+    // AWS, Azure, and what a generator makes.
+    concat!("wJalrXUtnFEMI", "/K7MDENG/bPxRfiCYEXAMPLEKEY"),
+    "Zk8Q~3xT7mVb4RcW1nYs8LdJ3hGp6EaUoQi5tN",
+    "xK9fQ2mZ7rT4vB1n",
+    "Zugang für das Skript: xK9fQ2mZ7rT4vB1n, bis März",
+    // The key of a program somebody bought.
+    "XK9F2-Q2MZ7-7RT4V-VB1N8-H3J6K",
+    // At the end of a sentence, and with signs that no host has.
+    "Use 4f9a2b8c1d6e3f7a0b5c8d2e9f1a4b6c.",
+    "Tenant 8f14e45f-ceea-467a-9575-1c2b4e6d7f80.",
+    "4f9a2b8c1d6e3f7a0b5c8d2e9f1a4b6c?",
+    "id=4f9a2b8c1d6e3f7a0b5c8d2e9f1a4b6c.prod",
+    "xK9fQ2mZ7rT4vB1nLs8Wd3Yp.aBcDeF",
+    "4f9a2b8c1d6e3f7a0b5c8d2e9f1a4b6c.x",
+    // The other form of Base64, and one with two slashes in a row.
+    "a9Bc3DeF1gH2iJ-k4Lm5NoP6qR_s7Tu8VwX9yZ0aBc",
+    "a9Bc3DeF1gH2iJ//k4Lm5NoP6qR/s7Tu8VwX9yZ0aBc=",
+];
+
+/// What people keep in fields of their own and want to read: hosts, numbers
+/// of customers, contracts and devices, and words.
+const NO_SECRET: &[&str] = &[
+    // Hosts.
+    "sapnhpprodserver2",
+    "win2019dc01ffm02",
+    "SapNhpProdServer2",
+    "SapNordhafenProdServer02Berlin",
+    "sap-nhp-app01-fra1-prod02",
+    "nhp-app01.eu-central-1.compute.example",
+    "ec2-3-120-45-67.eu-central-1.compute.amazonaws.com",
+    "sapnhp-a7b3c2d4e5f6a7b8.z01.azurefd.net",
+    "4f9a2b8c1d6e3f7a0b5c8d2e.apps.example.com:8443",
+    "a1b2c3d4e5f6a7b8.corp.local:50000",
+    "4F9A2B8C1D6E3F7A0B5C8D2E.example.com",
+    "4F9A2B8C1D6E3F7A0B5C8D2E.EXAMPLE.COM",
+    "Der Server ist sapnhp-a7b3c2d4e5f6a7b8.z01.azurefd.net.",
+    "https://4f9a2b8c1d6e3f7a0b5c8d2e.apps.example.com:8443/login",
+    "SapNhpApp01_Fra1_Prod02_Db03_Bck2026",
+    "sk-bratislava-01-prod",
+    "fritz.box",
+    "2001:0db8:85a3:0000:0000:8a2e:0370:7334",
+    "00:1B:44:11:3A:B7",
+    "00-1B-44-11-3A-B7-00-1C",
+    "/usr/sap/NHP/DVEBMGS00/exe",
+    "C:\\Program Files\\SAP\\FrontEnd\\SAPgui\\saplogon.exe",
+    // Numbers.
+    "4711",
+    "0020123456",
+    "1000234567891234",
+    "K-2026-004711",
+    "KD-4711-0815-2026-0001",
+    "4711-0815-2026-0001",
+    "DE44500105175407324931",
+    "GB29NWBK60161331926819",
+    "DE123456789",
+    "6ES7 214-1AG40-0XB0",
+    "6ES7214-1AG40-0XB0",
+    "SN C02XK1ABJGH5",
+    "+49 421 4711-0815",
+    "2026-12-24T10:15:00+01:00",
+    "v2.14.3-beta.2",
+    "SAP_S4HANA_ON-PREMISE_2023_FPS01",
+    "NordhafenKundenportalProd2026",
+    // Words.
+    "Wartungsfenster",
+    "Donaudampfschifffahrtsgesellschaft",
+    "Basic Authentication",
+    "Bearer Token",
+    "Frau Weiss, Durchwahl 4711",
+];
+
+/// Both ways, by the name and by the value. Hiding too much costs a click,
+/// and showing a key cannot be taken back; but a host, a number or a word has
+/// to stay readable, or the page becomes a wall of dots.
+#[test]
+fn a_key_is_hidden_and_a_host_a_number_and_a_word_are_not() {
+    let is_hidden = |key: &str, value: &str| {
+        let mut window = open(vault(|root| {
+            new("Zugang").field(key, value).add(root);
+        }));
+        window.pick("Zugang");
+        let fields = &window.entry().fields;
+        assert_eq!(fields.len(), 1, "{key}: {value}");
+        fields[0].is_secret()
+    };
+    let shown: Vec<&&str> = CALLED_A_SECRET
+        .iter()
+        .filter(|key| !is_hidden(key, "Nordhafen"))
+        .chain(TOKENS.iter().filter(|value| !is_hidden("Raum", value)))
+        .collect();
+    assert!(shown.is_empty(), "not hidden: {shown:#?}");
+    let hidden: Vec<&&str> = NO_SECRET
+        .iter()
+        .filter(|value| is_hidden("Raum", value))
+        .chain(
+            [
+                "Key User",
+                "Key Account",
+                "Keyboard",
+                "Auth Method",
+                "Monkey",
+                "Kundennummer",
+                "Vertragsnummer",
+                "Author",
+                "Autor",
+                "Schlüsseldienst",
+            ]
+            .iter()
+            .filter(|key| is_hidden(key, "Nordhafen")),
+        )
+        .collect();
+    assert!(hidden.is_empty(), "hidden for nothing: {hidden:#?}");
+}
+
+/// A token somebody put into the place of the address is no host.
+#[test]
+fn a_token_in_the_place_of_the_address_is_hidden() {
+    for token in TOKENS {
+        let texts = texts_with(new("Zugang").url(token));
+        assert!(
+            !texts
+                .iter()
+                .any(|text| plain(text).contains(&plain(token)[..12])),
+            "{token}: {texts:?}"
+        );
+    }
+    for host in [
+        "sapnhpprodserver2",
+        "win2019dc01ffm02",
+        "sapnhp-a7b3c2d4e5f6a7b8.z01.azurefd.net",
+        "d111111abcdef8.cloudfront.net",
+        "SapNhpProdServer2",
+        "https://4f9a2b8c1d6e3f7a0b5c8d2e.apps.example.com:8443/login",
+        "https://a1b2c3d4e5f6a7b8.corp.local:50000",
+        "https://4F9A2B8C1D6E3F7A0B5C8D2E.example.com",
+        "4F9A2B8C1D6E3F7A0B5C8D2E.example.com:8443/login",
+    ] {
+        let mut window = open(vault(|root| {
+            new("Zugang").url(host).add(root);
+        }));
+        window.pick("Zugang");
+        assert!(!window.entry().fields[0].is_secret(), "{host}");
+    }
 }
 
 /// What is no secret for certain stays readable.

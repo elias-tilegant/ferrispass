@@ -1,21 +1,31 @@
 //! The new main window as the app shows it: the shell with a test vault, the
 //! view in the place of the old list, driven by keys and by the mouse.
 
+mod add_vault;
 mod commands;
+mod drag;
 mod drawing;
 mod first_star;
+mod folders;
+mod keys_in_the_sidebar;
 mod menus;
+mod one_thing;
 mod pages;
 mod presses;
 mod questions;
 mod quick_access;
+mod row_menu;
 mod secrets;
+mod security;
+mod switcher;
 mod trash;
+mod unseen;
+mod update_hint;
 
 use std::path::PathBuf;
 use std::time::Duration;
 
-use ::keepass::db::{Database, GroupMut, fields};
+use ::keepass::db::{Database, EntryMut, GroupMut, fields};
 use gpui::{
     AnyWindowHandle, AppContext as _, Bounds, Context, Entity, Focusable as _, KeyDownEvent,
     KeyUpEvent, Keystroke, Modifiers, Pixels, Point, ScrollDelta, ScrollWheelEvent, TestAppContext,
@@ -46,6 +56,7 @@ pub(super) struct New {
     notes: String,
     code: bool,
     starred: bool,
+    tags: Vec<String>,
     fields: Vec<(String, String, bool)>,
 }
 
@@ -79,6 +90,11 @@ impl New {
 
     pub fn starred(mut self) -> Self {
         self.starred = true;
+        self
+    }
+
+    pub fn tag(mut self, tag: &str) -> Self {
+        self.tags.push(tag.into());
         self
     }
 
@@ -125,6 +141,7 @@ impl New {
                 entry.set_unprotected(key, value);
             }
         }
+        entry.tags.extend(self.tags);
         if self.starred {
             entry.tags.push(FAVORITE_TAG.into());
         }
@@ -149,6 +166,34 @@ pub(super) fn folder(
     folder.is_expanded = true;
     fill(&mut folder);
     folder.id().to_string()
+}
+
+/// What a sync does to the folder with this name.
+pub(super) fn change_folder(
+    database: &mut Database,
+    name: &str,
+    change: impl FnOnce(GroupMut<'_>),
+) {
+    let id = database
+        .iter_all_groups()
+        .find(|group| group.name == name)
+        .map(|group| group.id())
+        .unwrap_or_else(|| panic!("no folder {name}"));
+    change(database.group_mut(id).expect("the folder"));
+}
+
+/// What a sync does to the entry with this title.
+pub(super) fn change_entry(
+    database: &mut Database,
+    title: &str,
+    change: impl FnOnce(EntryMut<'_>),
+) {
+    let id = database
+        .iter_all_entries()
+        .find(|entry| entry.get_title() == Some(title))
+        .map(|entry| entry.id())
+        .unwrap_or_else(|| panic!("no entry {title}"));
+    change(database.entry_mut(id).expect("the entry"));
 }
 
 /// Three systems of a customer and what goes with them. Every value is said
@@ -246,6 +291,26 @@ impl App {
             state.open_for_test(path(name), document);
             cx.notify();
         });
+        cx.run_until_parked();
+    }
+
+    /// The lock screen fades over a vault that was just unlocked, and no
+    /// entry can be used through it.
+    pub fn lock_screen_is_gone(&self, cx: &mut TestAppContext) {
+        self.wait(cx, Duration::from_millis(400));
+    }
+
+    /// A sync changes the vault that is open. It is not drawn yet.
+    pub fn the_sync_brings(&self, cx: &mut TestAppContext, change: impl FnOnce(&mut Database)) {
+        self.state.update(cx, |state, cx| {
+            state.document_for_test().synced_for_test(change);
+            cx.notify();
+        });
+    }
+
+    /// The same, and the window shows it.
+    pub fn the_sync_does(&self, cx: &mut TestAppContext, change: impl FnOnce(&mut Database)) {
+        self.the_sync_brings(cx, change);
         cx.run_until_parked();
     }
 

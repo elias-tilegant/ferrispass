@@ -1,4 +1,7 @@
-use gpui::{AnyWindowHandle, App, KeyBinding, Menu, MenuItem, SharedString, Window, actions};
+use gpui::{
+    Action as _, AnyWindowHandle, App, KeyBinding, Menu, MenuItem, SharedString, Unbind, Window,
+    actions,
+};
 use gpui_component::WindowExt as _;
 
 use super::services::lock::{self, LockReason};
@@ -21,6 +24,11 @@ pub const PANEL_CONTEXT: &str = "Panel";
 /// a single-line Kit input has no handler for, are bound here too and would
 /// reach the panel either way. Cmd+W goes here too, see `bind_panel_keys`.
 const PANEL_FIELD_CONTEXT: &str = "Panel > Input";
+
+/// The key context of the vault switcher, which lies over the window. Its
+/// arrows are bound on its field as well, where the Kit has some of its own.
+pub const SWITCHER_CONTEXT: &str = "VaultSwitcher";
+const SWITCHER_FIELD_CONTEXT: &str = "VaultSwitcher > Input";
 
 /// The key context of the main window in its new shape, while a vault shows
 /// in it and nothing covers it. The window's root has it beside
@@ -132,6 +140,10 @@ actions!(
         /// Open the quick access panel, from the Window menu. The global
         /// shortcut opens it without an action (`services::hotkeys`).
         OpenQuickAccess,
+        /// ↑, ↓ and Return in the vault switcher.
+        SwitcherUp,
+        SwitcherDown,
+        SwitcherChoose,
         /// Up in the quick access panel's list. Stops at the first row.
         PanelMoveUp,
         /// Down in the quick access panel's list. Stops at the last row.
@@ -180,6 +192,10 @@ actions!(
         /// Take an entry back out of the trash, right after it went there.
         MainUndo,
         MainToggleStar,
+        /// Begins a new folder in the sidebar, where it gets its name.
+        MainNewFolder,
+        /// The menu of the row the keyboard is on.
+        MainRowMenu,
         MainToggleSidebar,
         /// Cmd+C in the search field: the text selected in it, or else the
         /// user of the entry.
@@ -219,6 +235,16 @@ impl gpui::Global for MainWindow {}
 /// The main window, if it was opened.
 pub(crate) fn main_window(cx: &App) -> Option<AnyWindowHandle> {
     cx.try_global::<MainWindow>().map(|main| main.0)
+}
+
+/// Whether anybody can see the main window. Closing it only hides it, and a
+/// vault can be unlocked from the quick access panel then. Not from inside an
+/// update of that window, where the answer is no.
+pub(crate) fn main_window_is_visible(cx: &mut App) -> bool {
+    main_window(cx).is_some_and(|main| {
+        main.update(cx, |_root, window, _cx| window.is_visible())
+            .unwrap_or(false)
+    })
 }
 
 /// Shows `message` in `window`, the main window when one is in hand, or else
@@ -548,6 +574,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("cmd-w", CloseWindow, None),
     ]);
     bind_panel_keys(cx);
+    bind_switcher_keys(cx);
     if crate::ui::windows::main::new_main_window() {
         bind_main_window_keys(cx);
     }
@@ -555,6 +582,18 @@ pub fn init(cx: &mut App) {
     install_app_menus(cx);
     let command = terminal_command::CommandService::handle(cx);
     cx.observe(&command, |_, cx| install_app_menus(cx)).detach();
+}
+
+/// The vault switcher's keys. The field passes Return on to the card around
+/// it, and Escape to the window, which closes whatever lies over it.
+fn bind_switcher_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("up", SwitcherUp, Some(SWITCHER_CONTEXT)),
+        KeyBinding::new("down", SwitcherDown, Some(SWITCHER_CONTEXT)),
+        KeyBinding::new("up", SwitcherUp, Some(SWITCHER_FIELD_CONTEXT)),
+        KeyBinding::new("down", SwitcherDown, Some(SWITCHER_FIELD_CONTEXT)),
+        KeyBinding::new("enter", SwitcherChoose, Some(SWITCHER_CONTEXT)),
+    ]);
 }
 
 /// The quick access panel's keys. They come after the GPUI Kit's, which
@@ -642,12 +681,22 @@ pub fn bind_main_window_keys(cx: &mut App) {
         KeyBinding::new("escape", MainEscape, Some(MAIN_CONTEXT)),
         KeyBinding::new("cmd-y", MainShowPassword, Some(MAIN_CONTEXT)),
         KeyBinding::new("cmd-z", MainUndo, Some(MAIN_CONTEXT)),
-        // Duplicating an entry keeps its place in the menus.
+        // Duplicating an entry keeps its place in the menus, without a key:
+        // they would show one that does something else.
         KeyBinding::new("cmd-d", MainToggleStar, Some(MAIN_CONTEXT)),
+        KeyBinding::new(
+            "cmd-d",
+            Unbind(DuplicateEntry.name().into()),
+            Some(APP_CONTEXT),
+        ),
+        KeyBinding::new("cmd-shift-n", MainNewFolder, Some(MAIN_CONTEXT)),
+        // macOS's own key for the menu of the right mouse button.
+        KeyBinding::new("ctrl-enter", MainRowMenu, Some(MAIN_CONTEXT)),
         KeyBinding::new("cmd-r", SyncNow, Some(MAIN_CONTEXT)),
         KeyBinding::new("ctrl-cmd-s", MainToggleSidebar, Some(MAIN_CONTEXT)),
         KeyBinding::new("cmd-c", MainCopyInField, Some(MAIN_FIELD_CONTEXT)),
     ]);
+    crate::ui::ds::components::security::bind_keys(cx);
 }
 
 /// Register the application-level menu bar. On macOS this populates the
@@ -658,6 +707,14 @@ pub fn bind_main_window_keys(cx: &mut App) {
 /// rendered in a system menu bar.
 fn install_app_menus(cx: &mut App) {
     let app_menu = app_menu(cx);
+    // What only the new window can do has no item without it.
+    let in_the_new_window = crate::ui::windows::main::new_main_window();
+    let new_folder = in_the_new_window.then(|| MenuItem::action("New Folder", MainNewFolder));
+    let move_entry = if in_the_new_window {
+        "Move Entry to Folder…"
+    } else {
+        "Move Entry to Group…"
+    };
     cx.set_menus([
         app_menu,
         Menu::new("File").items([
@@ -672,32 +729,38 @@ fn install_app_menus(cx: &mut App) {
         // The standard editing commands work in every text field through
         // gpui-component's own bindings, but without menu items macOS shows
         // no shortcuts for them and VoiceOver cannot reach them at all.
-        Menu::new("Edit").items([
-            MenuItem::os_action("Undo", gpui_component::input::Undo, gpui::OsAction::Undo),
-            MenuItem::os_action("Redo", gpui_component::input::Redo, gpui::OsAction::Redo),
-            MenuItem::separator(),
-            MenuItem::os_action("Cut", gpui_component::input::Cut, gpui::OsAction::Cut),
-            MenuItem::os_action("Copy", gpui_component::input::Copy, gpui::OsAction::Copy),
-            MenuItem::os_action("Paste", gpui_component::input::Paste, gpui::OsAction::Paste),
-            MenuItem::os_action(
-                "Select All",
-                gpui_component::input::SelectAll,
-                gpui::OsAction::SelectAll,
-            ),
-            MenuItem::separator(),
-            MenuItem::action("New Entry", NewEntry),
-            MenuItem::action("Edit Entry", EditEntry),
-            MenuItem::action("Duplicate Entry", DuplicateEntry),
-            MenuItem::action("Move Entry to Group…", MoveEntryToGroup),
-            MenuItem::action("Delete Entry", DeleteEntry),
-            MenuItem::separator(),
-            MenuItem::action("Copy Username", CopyUsername),
-            MenuItem::action("Copy Password", CopyPassword),
-            MenuItem::action("Copy One-Time Code", CopyCode),
-            MenuItem::action("Copy URL", CopyUrl),
-            MenuItem::separator(),
-            MenuItem::action("Auto-Type Selected Entry", PerformAutoTypeForSelected),
-        ]),
+        Menu::new("Edit").items(
+            [
+                MenuItem::os_action("Undo", gpui_component::input::Undo, gpui::OsAction::Undo),
+                MenuItem::os_action("Redo", gpui_component::input::Redo, gpui::OsAction::Redo),
+                MenuItem::separator(),
+                MenuItem::os_action("Cut", gpui_component::input::Cut, gpui::OsAction::Cut),
+                MenuItem::os_action("Copy", gpui_component::input::Copy, gpui::OsAction::Copy),
+                MenuItem::os_action("Paste", gpui_component::input::Paste, gpui::OsAction::Paste),
+                MenuItem::os_action(
+                    "Select All",
+                    gpui_component::input::SelectAll,
+                    gpui::OsAction::SelectAll,
+                ),
+                MenuItem::separator(),
+                MenuItem::action("New Entry", NewEntry),
+            ]
+            .into_iter()
+            .chain(new_folder)
+            .chain([
+                MenuItem::action("Edit Entry", EditEntry),
+                MenuItem::action("Duplicate Entry", DuplicateEntry),
+                MenuItem::action(move_entry, MoveEntryToGroup),
+                MenuItem::action("Delete Entry", DeleteEntry),
+                MenuItem::separator(),
+                MenuItem::action("Copy Username", CopyUsername),
+                MenuItem::action("Copy Password", CopyPassword),
+                MenuItem::action("Copy One-Time Code", CopyCode),
+                MenuItem::action("Copy URL", CopyUrl),
+                MenuItem::separator(),
+                MenuItem::action("Auto-Type Selected Entry", PerformAutoTypeForSelected),
+            ]),
+        ),
         Menu::new("View").items([
             MenuItem::action("Find in Vault", FocusSearch),
             MenuItem::action("Toggle Theme", ToggleTheme),

@@ -393,9 +393,21 @@ pub enum Voice {
     Legend(Vec<(VaultMark, SharedString)>),
     /// A sentence, such as "In all open vaults".
     Words(SharedString),
+    /// A sentence with a way from here: "115 old, 42 new" and "Back". It is
+    /// not news, so VoiceOver does not read it out by itself.
+    Leads(SharedString, Box<QuietVerb>),
     /// What happened, with what to do about it: "3 new since 9:10" and
     /// "Show". VoiceOver reads it out when it comes up and when it changes.
     News(SharedString, Option<Box<QuietVerb>>),
+    /// What is wrong, in a few words, and stays so until somebody does
+    /// something: "Not saved: disk full" and "What to do". Where that has no
+    /// room it is the second wording, "Not saved".
+    Trouble {
+        words: [SharedString; 2],
+        /// What VoiceOver reads out, which has room for all of it.
+        says: SharedString,
+        verb: Box<QuietVerb>,
+    },
     /// A copy that counts down, while its own line is not on the screen.
     Copied {
         /// The time it has left: "Password copied, 7 s left".
@@ -416,6 +428,7 @@ pub struct ListHead {
     title: Title,
     pick: Option<QuietVerb>,
     voice: Option<AnyElement>,
+    offers_more: bool,
 }
 
 impl ListHead {
@@ -438,6 +451,7 @@ impl ListHead {
             title: Title::Named(name.into(), None),
             pick: None,
             voice: None,
+            offers_more: false,
         }
     }
 
@@ -456,6 +470,7 @@ impl ListHead {
             title: Title::Kinds(kinds.into_iter().collect(), Box::new(all)),
             pick: None,
             voice: None,
+            offers_more: false,
         }
     }
 
@@ -463,6 +478,13 @@ impl ListHead {
         if let Title::Named(_, count) = &mut self.title {
             *count = Some(entries.to_string().into());
         }
+        self
+    }
+
+    /// The pick has choices beside the kinds. Its verb stands behind the
+    /// kinds then, also when each of them has room.
+    pub fn offers_more(mut self, more: bool) -> Self {
+        self.offers_more = more;
         self
     }
 
@@ -537,11 +559,35 @@ impl RenderOnce for VoiceLine {
                     .child(FadingName::new(words, surface).fill())
                     .into_any_element()
             }
+            Voice::Leads(words, verb) => {
+                let sentence = div()
+                    .id(self.id)
+                    .role(Role::Label)
+                    .aria_value(words.clone())
+                    .flex()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .child(FadingName::new(words, surface).fill());
+                line.child(spoken(sentence))
+                    .child(at_the_end(verb))
+                    .into_any_element()
+            }
             Voice::News(words, verb) => {
-                read_out(line, self.id, words.clone(), words, verb, surface).into_any_element()
+                let drawn = FadingName::new(words.clone(), surface).fill();
+                read_out(line, self.id, drawn, words, verb).into_any_element()
+            }
+            Voice::Trouble { words, says, verb } => {
+                let sign = glyph(FpIcon::StatusDanger, IconSize::Chip12)
+                    .flex_none()
+                    .mr(u(dimension::SPACE_6 - dimension::SPACE_16))
+                    .text_color(colors.status_danger_text.hsla);
+                let line = line.text_color(colors.text_primary.hsla).child(sign);
+                let drawn = Fitting::new(words, u(TextStyle::Callout.line_height())).saying_less();
+                read_out(line, self.id, drawn, says, Some(verb)).into_any_element()
             }
             Voice::Copied { words, says, clear } => {
-                read_out(line, self.id, words, says, Some(clear), surface).into_any_element()
+                let drawn = FadingName::new(words, surface).fill();
+                read_out(line, self.id, drawn, says, Some(clear)).into_any_element()
             }
         }
     }
@@ -583,30 +629,28 @@ fn legend(marks: &[(VaultMark, SharedString)], whole: SharedString, surface: Hsl
 fn read_out(
     line: Div,
     id: ElementId,
-    words: SharedString,
+    drawn: impl IntoElement,
     says: SharedString,
     verb: Option<Box<QuietVerb>>,
-    surface: Hsla,
 ) -> Div {
-    let sentence = div()
-        .id(id)
-        .flex()
-        .flex_1()
-        .min_w(px(0.))
-        .child(FadingName::new(words, surface).fill());
+    let sentence = div().id(id).flex().flex_1().min_w(px(0.)).child(drawn);
     line.child(announced(sentence, says, Live::Polite))
-        .children(verb.map(|verb| {
-            div().flex_none().mr(u(-dimension::SPACE_8)).child(
-                verb.size(VerbSize::Head)
-                    .tone(VerbTone::Primary)
-                    .on(Underlay::List),
-            )
-        }))
+        .children(verb.map(at_the_end))
+}
+
+/// The verb of the second line. Its word ends where the line does.
+fn at_the_end(verb: Box<QuietVerb>) -> Div {
+    div().flex_none().mr(u(-dimension::SPACE_8)).child(
+        verb.size(VerbSize::Head)
+            .tone(VerbTone::Primary)
+            .on(Underlay::List),
+    )
 }
 
 /// Which of the kinds a head has room for, as places in their row. `widths`
 /// has the width of each, `gap` lies between two, and `pick` is what the pick
-/// for all of them needs, which shows as soon as one is left out. The last
+/// for all of them needs, which shows as soon as one is left out, or
+/// `always`. The last
 /// ones go first; the first, which is "All", and the chosen one stay as long
 /// as there is any room.
 fn kinds_with_room(
@@ -614,6 +658,7 @@ fn kinds_with_room(
     chosen: Option<usize>,
     gap: Pixels,
     pick: Pixels,
+    always: bool,
     room: Pixels,
 ) -> Vec<usize> {
     let mut shown: Vec<usize> = (0..widths.len()).collect();
@@ -621,10 +666,11 @@ fn kinds_with_room(
         let words = shown.iter().fold(px(0.), |sum, at| sum + widths[*at]);
         words + gap * shown.len().saturating_sub(1) as f32
     };
-    if wide(&shown) <= room {
+    let beside_the_pick = room - pick;
+    if wide(&shown) <= if always { beside_the_pick } else { room } {
         return shown;
     }
-    let room = room - pick;
+    let room = beside_the_pick;
     while shown.len() > 1 && wide(&shown) > room {
         let last = shown
             .iter()
@@ -643,11 +689,13 @@ struct KindLine {
     chosen: Option<usize>,
     all: AnyElement,
     shown: Vec<usize>,
+    /// The pick has something the line has not.
+    offers_more: bool,
     picks: bool,
 }
 
 impl KindLine {
-    fn new(kinds: Vec<KindWord>, all: QuietVerb) -> Self {
+    fn new(kinds: Vec<KindWord>, all: QuietVerb, offers_more: bool) -> Self {
         Self {
             chosen: kinds.iter().position(|kind| kind.chosen),
             kinds: kinds
@@ -659,6 +707,7 @@ impl KindLine {
                 .on(Underlay::List)
                 .into_any_element(),
             shown: Vec::new(),
+            offers_more,
             picks: false,
         }
     }
@@ -719,8 +768,15 @@ impl Element for KindLine {
         let widths: Vec<_> = sizes.iter().map(|size| size.width).collect();
         let pick = self.all.layout_as_root(free, window, cx);
         let gap = u(dimension::SPACE_16).to_pixels(window.rem_size());
-        self.shown = kinds_with_room(&widths, self.chosen, gap, pick.width, bounds.size.width);
-        self.picks = self.shown.len() < self.kinds.len();
+        self.shown = kinds_with_room(
+            &widths,
+            self.chosen,
+            gap,
+            pick.width,
+            self.offers_more,
+            bounds.size.width,
+        );
+        self.picks = self.offers_more || self.shown.len() < self.kinds.len();
         let middle = |height: Pixels| bounds.top() + (bounds.size.height - height) / 2.;
         let mut left = bounds.left();
         if let [only] = self.shown[..] {
@@ -804,7 +860,7 @@ impl RenderOnce for ListHead {
                         .child(count)
                 }))
             }
-            Title::Kinds(kinds, all) => one.child(KindLine::new(kinds, *all)),
+            Title::Kinds(kinds, all) => one.child(KindLine::new(kinds, *all, self.offers_more)),
         };
         let height = Self::height(self.voice.is_some(), true);
         div()
@@ -998,6 +1054,13 @@ mod tests {
                     "words",
                     Voice::Words("In all open vaults".into()),
                 ))
+                .child(VoiceLine::new(
+                    "leads",
+                    Voice::Leads(
+                        "13 old, 3 new".into(),
+                        Box::new(QuietVerb::new("back", "Back")),
+                    ),
+                ))
                 .child(ListHead::new("head", "").count(12))
                 .child(ListHead::new("none", ""))
                 .into_any_element()
@@ -1005,10 +1068,17 @@ mod tests {
         let values: Vec<_> = said.iter().map(|node| node.value.as_str()).collect();
         assert_eq!(
             values,
-            ["Personal 1, Team Hafen 8", "In all open vaults", ""]
+            [
+                "Personal 1, Team Hafen 8",
+                "In all open vaults",
+                "13 old, 3 new",
+                "",
+                ""
+            ]
         );
-        assert!(said[..2].iter().all(|node| node.role == Role::Label));
-        assert_eq!(said[2].name, "12");
+        assert!(said[..3].iter().all(|node| node.role == Role::Label));
+        let last = [&said[3], &said[4]].map(|node| node.name.as_str());
+        assert_eq!(last, ["Back", "12"]);
         assert_eq!(heard::read_out(&said), []);
     }
 
@@ -1123,7 +1193,7 @@ mod tests {
     fn the_last_kinds_give_way_to_the_pick() {
         let widths = [40., 50., 60., 70.].map(px);
         let shown =
-            |room: f32, chosen| kinds_with_room(&widths, chosen, px(10.), px(30.), px(room));
+            |room: f32, chosen| kinds_with_room(&widths, chosen, px(10.), px(30.), false, px(room));
         assert_eq!(shown(250., Some(0)), [0, 1, 2, 3], "exactly the room");
         assert_eq!(shown(249., Some(0)), [0, 1, 2]);
         assert_eq!(shown(200., Some(0)), [0, 1, 2]);
@@ -1131,7 +1201,7 @@ mod tests {
         assert_eq!(shown(199., Some(3)), [0, 3], "the chosen one stays");
         assert_eq!(shown(120., Some(3)), [3], "at last alone");
         assert_eq!(shown(10., None), [0], "never nothing");
-        assert!(kinds_with_room(&[], None, px(10.), px(30.), px(0.)).is_empty());
+        assert!(kinds_with_room(&[], None, px(10.), px(30.), false, px(0.)).is_empty());
     }
 
     /// Every kind there is, in the narrowest list and in large text: nothing

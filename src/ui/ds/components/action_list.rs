@@ -199,8 +199,10 @@ fn row_of(spec: &CommandSpec, word: &CommandSpec) -> Action {
     Action {
         command: word.id,
         section: match spec.target {
-            TargetKind::Entry => ActionSection::Entry,
-            TargetKind::None | TargetKind::Window => ActionSection::App,
+            TargetKind::Entry | TargetKind::Trashed => ActionSection::Entry,
+            TargetKind::None | TargetKind::Folder | TargetKind::Vault | TargetKind::Window => {
+                ActionSection::App
+            }
         },
         label: (word.label)(),
         keys: spec.keys.first().copied().unwrap_or_default(),
@@ -321,7 +323,7 @@ impl ActionList {
 }
 
 /// The layers of an elevation as GPUI draws them.
-fn box_shadows(layers: &[Shadow]) -> Vec<BoxShadow> {
+pub fn box_shadows(layers: &[Shadow]) -> Vec<BoxShadow> {
     layers
         .iter()
         .map(|layer| BoxShadow {

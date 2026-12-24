@@ -326,7 +326,7 @@ impl RenderOnce for AxisLine {
 /// button and what else there is to begin with.
 #[derive(IntoElement)]
 pub struct Welcome {
-    figure: AnyElement,
+    figure: Option<AnyElement>,
     title: BlankTitle,
     action: Option<MainAction>,
     others: Vec<AnyElement>,
@@ -335,7 +335,15 @@ pub struct Welcome {
 impl Welcome {
     pub fn new(figure: impl IntoElement, title: BlankTitle) -> Self {
         Self {
-            figure: figure.into_any_element(),
+            figure: Some(figure.into_any_element()),
+            ..Self::plain(title)
+        }
+    }
+
+    /// The same page with nobody on it.
+    pub fn plain(title: BlankTitle) -> Self {
+        Self {
+            figure: None,
             title: title.centered(),
             action: None,
             others: Vec::new(),
@@ -366,7 +374,7 @@ impl RenderOnce for Welcome {
             .px(u(dimension::SPACE_24))
             // The middle of what is seen, under the line of the title.
             .pb(u(52.))
-            .child(
+            .children(self.figure.map(|figure| {
                 div()
                     .flex()
                     .justify_center()
@@ -374,8 +382,8 @@ impl RenderOnce for Welcome {
                     .mb(u(28.))
                     .border_b_1()
                     .border_color(colors.entry_line.hsla)
-                    .child(div().mb(u(-1.)).child(self.figure)),
-            )
+                    .child(div().mb(u(-1.)).child(figure))
+            }))
             .child(self.title)
             .children(
                 self.action

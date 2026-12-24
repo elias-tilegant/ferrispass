@@ -998,11 +998,11 @@ fn execute_sync(
         .conflicts
         .iter()
         .map(|conflict| {
-            let fields: Vec<&str> = conflict
+            let fields: Vec<_> = conflict
                 .fields
                 .iter()
                 .filter(|field| field.differs)
-                .map(|field| field.label.as_ref())
+                .map(|field| field.label.in_english())
                 .collect();
             json!({"entry_id":conflict.id,"fields":fields})
         })
@@ -1011,11 +1011,11 @@ fn execute_sync(
         .group_conflicts
         .iter()
         .map(|conflict| {
-            let fields: Vec<&str> = conflict
+            let fields: Vec<_> = conflict
                 .fields
                 .iter()
                 .filter(|field| field.differs)
-                .map(|field| field.label.as_ref())
+                .map(|field| field.label.in_english())
                 .collect();
             json!({
                 "group_id":conflict.id,
@@ -1026,11 +1026,11 @@ fn execute_sync(
         })
         .collect();
     let metadata_conflict = report.metadata_conflict.as_ref().map(|conflict| {
-        let fields: Vec<&str> = conflict
+        let fields: Vec<_> = conflict
             .fields
             .iter()
             .filter(|field| field.differs)
-            .map(|field| field.label.as_ref())
+            .map(|field| field.label.in_english())
             .collect();
         json!({ "fields": fields })
     });
@@ -1186,7 +1186,7 @@ fn sync_plan_token(
         hasher.update(b"entry\0");
         hasher.update(conflict.id.as_bytes());
         for field in conflict.fields.iter().filter(|field| field.differs) {
-            hasher.update(field.label.as_bytes());
+            hasher.update(field.label.in_english().as_bytes());
         }
     }
     // Groups belong in the token for the same reason entries do: the commit
@@ -1195,7 +1195,7 @@ fn sync_plan_token(
         hasher.update(b"group\0");
         hasher.update(conflict.id.as_bytes());
         for field in conflict.fields.iter().filter(|field| field.differs) {
-            hasher.update(field.label.as_bytes());
+            hasher.update(field.label.in_english().as_bytes());
         }
     }
     // Same reason again: a decision about the database settings is part of
@@ -1203,7 +1203,7 @@ fn sync_plan_token(
     if let Some(conflict) = &report.metadata_conflict {
         hasher.update(b"metadata\0");
         for field in conflict.fields.iter().filter(|field| field.differs) {
-            hasher.update(field.label.as_bytes());
+            hasher.update(field.label.in_english().as_bytes());
         }
     }
     format!(
@@ -1970,7 +1970,7 @@ mod tests {
         with_metadata.metadata_conflict = Some(crate::keepass::merge::MetadataConflict {
             fields: vec![crate::keepass::merge::FieldDiff {
                 sides_read_alike: false,
-                label: "Database name".into(),
+                label: crate::keepass::merge::FieldName::DatabaseName,
                 local: "Ours".into(),
                 remote: "Theirs".into(),
                 differs: true,

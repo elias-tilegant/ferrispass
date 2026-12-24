@@ -188,7 +188,7 @@ impl AppShell {
 
     /// The name of the vault at `path`, told apart from the other vaults the
     /// app knows.
-    fn shown_vault_name(&self, path: &std::path::Path, cx: &App) -> SharedString {
+    pub(super) fn shown_vault_name(&self, path: &std::path::Path, cx: &App) -> SharedString {
         let state = self.state.read(cx);
         let unlocked = state.unlocked_paths();
         let recent = state.recents().iter().map(|recent| recent.path.as_path());
@@ -628,10 +628,13 @@ impl AppShell {
     /// since, or one is typed there.
     fn take_key_file(&mut self, found: Option<PathBuf>, cx: &mut Context<Self>) {
         let state = self.state.read(cx);
+        let Some(path) = state.pending_unlock_path() else {
+            return;
+        };
         if found.is_none()
             || self.visit.key_file_found.is_some()
-            || state.pending_unlock_path().is_none()
             || state.pending_unlock_keyfile().is_some()
+            || state.holds_unsaved_changes_of(&path)
         {
             return;
         }
@@ -661,6 +664,13 @@ impl AppShell {
             .update(cx, |input, cx| input.focus(window, cx));
         self.follow_focus(window, cx);
         cx.notify();
+    }
+
+    /// Whether the lock screen still fades over the vault that has just
+    /// opened. The vault takes keys and clicks below it, for the search and the
+    /// list, but no command that is about an entry.
+    pub(super) fn lock_screen_fades(&self) -> bool {
+        self.leaving.is_some()
     }
 
     /// In a low window the end of the content lies below the edge. The key

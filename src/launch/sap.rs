@@ -108,19 +108,9 @@ impl Launcher for SapGuiMacLauncher {
     }
 
     fn launch(&self, ctx: LaunchContext<'_>) -> Result<LaunchHandle, LaunchError> {
-        let Logon {
-            host,
-            port,
-            client,
-            user,
-        } = Logon::read(&ctx.entry.username, ctx.custom_fields)?;
+        let logon = Logon::read(&ctx.entry.username, ctx.custom_fields)?;
         let password = ctx.password.ok_or(LaunchError::NoPassword)?;
-        let lang = lookup(ctx.custom_fields, KEY_LANG)
-            .map(|v| v.trim().to_string())
-            .unwrap_or_default();
-        let expert = expert_flag(ctx.custom_fields);
-
-        let body = render_sapc_body(&host, &port, &user, &lang, &client, password, expert)?;
+        let body = launch_file(&logon, ctx.custom_fields, password)?;
         let temp_file = TempLaunchFile::create("sapc", body.as_bytes())?;
 
         // We don't `.wait()` - `open` returns as soon as Launch Services
@@ -134,6 +124,43 @@ impl Launcher for SapGuiMacLauncher {
             temp_file: Some(temp_file),
             launcher_id: "sap-gui",
         })
+    }
+}
+
+/// What the launch file of an entry says.
+fn launch_file(
+    logon: &Logon,
+    fields: &[CustomField],
+    password: &str,
+) -> Result<String, LaunchError> {
+    let Logon {
+        host,
+        port,
+        client,
+        user,
+    } = logon;
+    let lang = lookup(fields, KEY_LANG)
+        .map(|v| v.trim().to_string())
+        .unwrap_or_default();
+    render_sapc_body(
+        host,
+        port,
+        user,
+        &lang,
+        client,
+        password,
+        expert_flag(fields),
+    )
+}
+
+/// The key of the field that keeps `launch` from writing the file, since the
+/// file cannot carry a sign in it. It writes the same file, without the
+/// password: whoever asks before a sign-in does not have that.
+pub(crate) fn refused_field(entry: &VaultEntry) -> Option<&'static str> {
+    let logon = Logon::of(entry)?;
+    match launch_file(&logon, &entry.custom_fields, "") {
+        Err(LaunchError::UnsupportedCharacter { field }) => Some(field),
+        _ => None,
     }
 }
 
@@ -183,14 +210,12 @@ impl Logon {
         let client = lookup(fields, KEY_CLIENT)
             .map(|v| normalize_client(v.trim()))
             .unwrap_or_default();
-        let user = lookup(fields, KEY_USER)
-            .filter(|v| !v.is_empty())
-            .unwrap_or_else(|| username.to_string());
+        let user = user_field(fields).map_or(username, |field| &field.value);
         Ok(Self {
             host,
             port,
             client,
-            user,
+            user: user.to_string(),
         })
     }
 
@@ -198,6 +223,16 @@ impl Logon {
     pub fn of(entry: &VaultEntry) -> Option<Self> {
         Self::read(&entry.username, &entry.custom_fields).ok()
     }
+}
+
+/// The field a launch takes its user from in place of the entry's user name:
+/// `SAP_USER`, as soon as anything is in it. The main window reads it here
+/// too, so it names nobody else as the one who signs in.
+pub(crate) fn user_field(fields: &[CustomField]) -> Option<&CustomField> {
+    fields
+        .iter()
+        .find(|field| field.key == KEY_USER)
+        .filter(|field| !field.value.is_empty())
 }
 
 /// First-match lookup. Custom-field keys are unique per entry on
@@ -507,6 +542,56 @@ mod tests {
                 matches!(error, LaunchError::UnsupportedCharacter { field: named } if named == field),
                 "{host}/{user} should name {field}, got {error:?}"
             );
+        }
+    }
+
+    /// The main window names the field before anybody presses the button. It
+    /// has to be the one that a launch refuses.
+    #[test]
+    fn the_field_is_named_before_a_launch_refuses_it() {
+        let whole = |username: &str, changed: &str, value: &str| {
+            let mut fields = vec![
+                cf(KEY_HOST, "nhp.example\n"),
+                cf(KEY_INSTANCE, "00"),
+                cf(KEY_LANG, " DE "),
+                cf(KEY_CLIENT, "100"),
+            ];
+            fields.retain(|field| field.key != changed);
+            if !changed.is_empty() {
+                fields.push(cf(changed, value));
+            }
+            VaultEntry {
+                username: username.into(),
+                custom_fields: fields,
+                ..VaultEntry::default()
+            }
+        };
+        let launched = |entry: &VaultEntry| {
+            let refused = SAP_GUI_MAC.launch(LaunchContext {
+                entry,
+                password: Some("pw"),
+                custom_fields: &entry.custom_fields,
+            });
+            match refused.map(|_| ()) {
+                Err(LaunchError::UnsupportedCharacter { field }) => Some(field),
+                // No test gets any further, see `open`.
+                Err(LaunchError::Io(_)) => None,
+                other => panic!("{other:?}"),
+            }
+        };
+        for (entry, field) in [
+            (whole("N.WEISS", "", ""), None),
+            (whole("N.WEISS", KEY_EXPERT, "a=b"), None),
+            (whole("N&W", "", ""), Some(KEY_USER)),
+            (whole("N&W", KEY_USER, "N.WEISS"), None),
+            (whole("N.WEISS", KEY_USER, "N\nW"), Some(KEY_USER)),
+            (whole("N.WEISS", KEY_HOST, "host=nhp"), Some(KEY_HOST)),
+            (whole("N.WEISS", KEY_INSTANCE, "0&0"), Some(KEY_INSTANCE)),
+            (whole("N.WEISS", KEY_LANG, "D\rE"), Some(KEY_LANG)),
+            (whole("N.WEISS", KEY_CLIENT, "1=0"), Some(KEY_CLIENT)),
+        ] {
+            assert_eq!(refused_field(&entry), field);
+            assert_eq!(launched(&entry), field);
         }
     }
 

@@ -20,6 +20,7 @@ Started from `rebuild` at `898cbf6` on 2026-12-23.
 | `index.rs` | One pass over the vault: kinds, order, folders, the way into the network |
 | `landscape.rs` | Which SAP systems belong together, as a pure function |
 | `rows.rs`, `sidebar.rs`, `detail.rs`, `pages.rs` | The list, the places, the page of an entry, the pages without one |
+| `apart.rs` | ["Security" and "When someone leaves"](security-page.md): two lists that are no place of the vault |
 | `rules.rs`, `clock.rs` | When a key has to wait, the order of Esc, what ends by itself |
 | `names.rs`, `words.rs` | Cleaning other people's text; words for kinds and roles |
 
@@ -80,7 +81,7 @@ A system without `SAP_LINE` joins a named line when the second rule leads to exa
 
 ## The page of an entry
 
-The main action goes by the kind: sign in to an SAP system, open a website, copy the password of everything else. A button that cannot act stays and says why: the names of the fields that are missing, or that SAP GUI is not installed. The button names a client only when the launch file will hold it.
+The main action goes by the kind: sign in to an SAP system, open a website, copy the password of everything else. A button that cannot act stays and says why: the names of the fields that are missing, that SAP GUI is not installed, or the field with an `&`, an `=` or a line break in it, which the launch file cannot carry. No model has the password, so whether the file can carry that turns out at the launch. The button names a client only when the launch file will hold it.
 
 The question before a production system says whose it is: "Nordhafen AG, SAP, NHP, client 100". The vault stands in front of that when the system is in no folder, and when FerrisPass knows more than one vault: somebody can keep one for each customer.
 
@@ -90,11 +91,11 @@ A vault has one name, in the sidebar, under a search, on the page, in the questi
 
 An SAP system whose `SAP_USER` differs from the user of the entry has both, "SAP user" and "User". Each field has the id its value is read by, so a copy gives what the line shows.
 
-There is room for one notice, the worst first: a failed save, a password that has expired, one that expires within 14 days.
+There is room for one notice, the worst first: a failed save, a password that has expired, one that expires within 14 days. The failed save says what every window says about it (`ui::vm::save`): what stands in the way, where the changes are, and what helps. "Save again" is there where the same save can ever work. The notice stays while FerrisPass tries again by itself, so that the button under it does not jump with every try.
 
 ## What the keys mean
 
-An entry is selected because somebody picked it, because a search put it first, or because the one that was selected is gone. Who deletes or restores an entry goes on with the one next to it, and the next press means that one, as in a list of mail. When the entry went away by itself, by a sync, nobody has seen that coming: `came_by_itself` tells the view, and a press that began before, or in the first 300 ms after, does nothing. An entry that only moved is still the same entry and stays picked.
+An entry is selected because somebody picked it, because a search put it first, or because the one that was selected is gone. Who deletes or restores an entry goes on with the one next to it, and the next press means that one, as in a list of mail. When the entry went away by itself, by a sync, nobody has seen that coming: the view lets a press do nothing that began before, or in the first 300 ms after. An entry that only moved is still the same entry and stays picked.
 
 The first match of a search behaves like any other entry, also when it is a production system. Return always does something there: it asks, as everywhere, and the next one signs in.
 
@@ -118,7 +119,8 @@ An address is shown as its host, with a port when it has one, and with its schem
 
 A field somebody added can hold a secret although the vault does not mark it as protected. It is hidden when
 
-- it is called a password, a PIN, a key, a token or a seed, by the names KeePassXC, KeePass, KeeOtp, KeeTrayTOTP, 1Password and Bitwarden give the seed of a one-time code among them. Short words count only as whole ones: "Shipping" has no PIN in it, and a "Key User" is a person;
+- it is called a password, a PIN, a key, a token or a seed, by the names KeePassXC, KeePass, KeeOtp, KeeTrayTOTP, 1Password and Bitwarden give the seed of a one-time code among them. Short words count only as whole ones: "Shipping" has no PIN in it, and a "Key User" is a person. What comes after the name makes no difference: "API Key (Prod)" and "api_key_prod" are keys;
+- its value is a token by itself: it begins like those of GitHub, GitLab, Stripe, OpenAI, Anthropic, Slack or Google, it is a JWT, a UUID, a long number in hex or in Base64, or it follows `Bearer` or `Basic`. A name in one piece that has letters and digits in it, `win2019dc01ffm02`, changes less often between them than a token of that length, and stays readable. So does what is written like a host, with or without a port, whatever its parts look like;
 - its value is or holds a seed: `otpauth:`, Google Authenticator's export, `steam://`, or Base32 in one piece or in the groups it is shown in;
 - its value holds a login (`nora:...@host`, `scott/...@db`), names a secret and says it (`password=...`, `Password: ...`), or is a command or a SAProuter string with a password;
 - an address in it carries, behind the host, something called token, key, sig, code, session or password, or a long value from a machine. `?a=1`, `?lang=de` and the words of a title in a path do not hide it.
@@ -172,7 +174,6 @@ None of these has a row, a zero or a guess in its place. Their words are in `loc
 |---|---|
 | A mark that a folder is a customer | the folder's name decides |
 | Which entries a sync brought or changed: the history has titles, no ids | no "new", no "changed", no "3 new since" |
-| The number for "Security" | no row |
 | Whether a vault is one's own or a team's | the vault stands with its name alone |
 | Whether SAP GUI is installed: nothing looks for it | `SapGui::Unknown`, and the button acts |
 | Typing into programs | `Surroundings::typing` is false, and a remote access copies its password |

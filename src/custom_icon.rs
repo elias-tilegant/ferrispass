@@ -452,9 +452,27 @@ fn shares(from: u32, to: u32) -> Vec<Vec<(u32, f32)>> {
         .collect()
 }
 
-/// What an icon decoded to, by the hash of its bytes: `None` for data that
-/// [`decode`] refused, so it is not tried again on every change.
-type Decoded = HashMap<[u8; 32], Option<FaviconImage>>;
+/// The icons that have been looked at, by the hash of their bytes.
+type Decoded = HashMap<[u8; 32], Known>;
+
+#[derive(Clone)]
+enum Known {
+    /// `None` for data that [`decode`] refused, so it is not tried again on
+    /// every change.
+    Decoded(Option<FaviconImage>),
+    /// It came up where nothing may be decoded, and shows as none. The next
+    /// [`CustomIcons::catching_up`] is for it.
+    NotYet,
+}
+
+impl Known {
+    fn image(&self) -> Option<FaviconImage> {
+        match self {
+            Self::Decoded(image) => image.clone(),
+            Self::NotYet => None,
+        }
+    }
+}
 
 /// The decoded icons of one open vault. It belongs to the vault's document
 /// and goes away with it when the vault locks. A merge that is being saved
@@ -478,6 +496,8 @@ pub(crate) struct CustomIcons {
     /// The save the snapshot is built for, when that can be aborted. Once it
     /// is, no further icon is looked at.
     abort: Option<SaveAbortHandle>,
+    /// Whether an icon that is not known yet stays so.
+    only_known: bool,
 }
 
 impl Default for CustomIcons {
@@ -496,7 +516,37 @@ impl CustomIcons {
             budget,
             to_hash: MAX_HASHED,
             abort: None,
+            only_known: false,
         }
+    }
+
+    /// With what `other` knows as well: a merge has its icons from two sides.
+    pub(crate) fn and(mut self, other: &Self) -> Self {
+        for (key, known) in &other.decoded {
+            match self.decoded.get(key) {
+                Some(Known::Decoded(_)) => {}
+                Some(Known::NotYet) | None => {
+                    self.decoded.insert(*key, known.clone());
+                }
+            }
+        }
+        self
+    }
+
+    /// Until the end of the next [`Self::rebuild`], decodes nothing: an icon
+    /// that is not known shows as none. It stays that way through every later
+    /// change of the vault, which happens on the main thread.
+    pub(crate) fn only_known(mut self) -> Self {
+        self.only_known = true;
+        self
+    }
+
+    /// For the background: what was left undecoded is decoded with the next
+    /// [`Self::rebuild`].
+    pub(crate) fn catching_up(mut self) -> Self {
+        self.decoded
+            .retain(|_, known| !matches!(known, Known::NotYet));
+        self
     }
 
     /// Until the end of the next [`Self::rebuild`], asks `abort` before each
@@ -516,6 +566,7 @@ impl CustomIcons {
         self.before = Decoded::new();
         self.found = HashMap::new();
         self.abort = None;
+        self.only_known = false;
         built
     }
 
@@ -539,13 +590,17 @@ impl CustomIcons {
         let picture = Picture::find(bytes)?;
         self.to_hash = self.to_hash.checked_sub(bytes.len())?;
         let key: [u8; 32] = Sha256::digest(bytes).into();
-        if let Some(image) = self.decoded.get(&key) {
-            return image.clone();
+        if let Some(known) = self.decoded.get(&key) {
+            return known.image();
         }
         self.left = self.left.checked_sub(cost(bytes.len(), picture.size))?;
-        let before = self.before.remove(&key);
-        let image = before.unwrap_or_else(|| picture.decode());
-        self.decoded.insert(key, image.clone());
+        let known = match self.before.remove(&key) {
+            Some(known) => known,
+            None if self.only_known => Known::NotYet,
+            None => Known::Decoded(picture.decode()),
+        };
+        let image = known.image();
+        self.decoded.insert(key, known);
         image
     }
 }
@@ -1517,6 +1572,32 @@ pub(crate) mod tests {
         });
         assert!(icons.decoded.is_empty(), "not even a hash is kept");
         assert_eq!(icons.left, icons.budget, "and nothing is decoded");
+    }
+
+    /// What came up where nothing may be decoded shows as none, also after a
+    /// later change, until something in the background catches up. An icon
+    /// the other side of a merge has decoded is known.
+    #[test]
+    fn an_icon_nobody_has_decoded_waits_for_the_background() {
+        let icons = [png(32, 32), png(48, 48)];
+        let look = |known: &mut CustomIcons| {
+            known.rebuild(|known| {
+                [0, 1].map(|at| known.image(Uuid::from_u128(at as u128), &icons[at]))
+            })
+        };
+        let both = [0, 1].map(|at| decode(&icons[at]));
+        let mut other = CustomIcons::default();
+        other.rebuild(|known| known.image(Uuid::from_u128(1), &icons[1]));
+
+        let mut known = CustomIcons::default().only_known();
+        for when in ["put in place", "changed later"] {
+            assert_eq!(look(&mut known), [None, None], "{when}");
+        }
+        let mut merged = known.clone().and(&other).only_known();
+        assert_eq!(look(&mut merged), [None, both[1].clone()]);
+        let mut other = other.and(&known);
+        assert_eq!(look(&mut other), [None, both[1].clone()], "it stays known");
+        assert_eq!(look(&mut known.catching_up()), both);
     }
 
     /// Ten thousand entries can share one icon. While a snapshot is built its

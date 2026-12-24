@@ -1,0 +1,345 @@
+//! The keys of the calendar, the pointer, and what VoiceOver hears.
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use gpui::accesskit::Live;
+use gpui::{
+    AppContext as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext,
+    VisualTestContext,
+};
+
+use super::super::super::main_window::EntryStep;
+use super::super::super::main_window::nodes::heard;
+use super::super::super::probe;
+use super::*;
+
+fn date(year: i32, month: u32, day: u32) -> NaiveDate {
+    NaiveDate::from_ymd_opt(year, month, day).expect("a date")
+}
+
+actions!(around_a_calendar, [Around]);
+
+struct Days {
+    field: Entity<DayField>,
+    picked: Rc<RefCell<Vec<Option<NaiveDate>>>>,
+    /// How often a key went to the window around the calendar.
+    around: Rc<Cell<usize>>,
+}
+
+/// A window with one day row, which has a key binding of its own for every
+/// key of the calendar, as the main window does. Like that one it lets a key
+/// go on that is not meant for it.
+fn days(
+    cx: &mut TestAppContext,
+    day: Option<NaiveDate>,
+    shape: EntryShape,
+) -> (Days, &mut VisualTestContext) {
+    cx.update(|cx| {
+        bind_keys(cx);
+        let keys = [
+            "up", "down", "left", "right", "enter", "escape", "pageup", "space",
+        ];
+        cx.bind_keys(keys.map(|key| KeyBinding::new(key, Around, Some("Window"))));
+    });
+    let field = cx.new(DayField::new);
+    let picked = Rc::new(RefCell::new(Vec::new()));
+    let around = Rc::new(Cell::new(0));
+    cx.update(|cx: &mut App| {
+        let picked = picked.clone();
+        cx.subscribe(&field, move |_, event: &DayPicked, _| {
+            picked.borrow_mut().push(event.0);
+        })
+        .detach();
+    });
+    let days = Days {
+        field: field.clone(),
+        picked,
+        around: around.clone(),
+    };
+    let cx = probe::window(cx, move |_, _| {
+        let around = around.clone();
+        div()
+            .size_full()
+            .key_context("Window")
+            .on_action(move |_: &Around, _, cx| {
+                around.set(around.get() + 1);
+                cx.propagate();
+            })
+            .child(DayRow::new(
+                "note",
+                shape,
+                &field,
+                DayShown {
+                    label: "Last day".into(),
+                    day,
+                    today: date(2026, 12, 23),
+                    text: "Choose the day".into(),
+                    note: "Only the day is kept.".into(),
+                    remove: "Remove the day".into(),
+                },
+            ))
+            .into_any_element()
+    });
+    (days, cx)
+}
+
+impl Days {
+    fn is_open(&self, cx: &mut VisualTestContext) -> bool {
+        self.field.read_with(cx, |field, _| field.is_open())
+    }
+
+    fn picked(&self) -> Vec<Option<NaiveDate>> {
+        self.picked.take()
+    }
+}
+
+/// What has the focus: a part of the calendar, with the day the mark is at,
+/// or the field.
+fn focused(days: &Days, cx: &mut VisualTestContext) -> String {
+    cx.update(|window, cx| {
+        let field = days.field.read(cx);
+        let parts = &field.parts;
+        let names = [
+            (&field.field, "field"),
+            (&parts.remove, "remove"),
+            (&parts.before, "before"),
+            (&parts.after, "after"),
+        ];
+        if parts.days.is_focused(window) {
+            return field.open.as_ref().expect("open").at.to_string();
+        }
+        let has = names.iter().find(|(part, _)| part.is_focused(window));
+        has.map(|(_, name)| (*name).to_string()).unwrap_or_default()
+    })
+}
+
+fn click(cx: &mut VisualTestContext, name: &'static str) {
+    let at = cx.debug_bounds(name).unwrap_or_else(|| panic!("{name}"));
+    cx.simulate_click(at.center(), Modifiers::default());
+}
+
+#[gpui::test]
+fn return_picks_the_day_the_arrows_went_to(cx: &mut TestAppContext) {
+    let (days, cx) = days(cx, Some(date(2026, 11, 30)), EntryShape::default());
+    for (keys, there) in [
+        ("left", date(2026, 11, 29)),
+        ("right right", date(2026, 12, 2)),
+        ("up", date(2026, 11, 23)),
+        ("down down", date(2026, 12, 14)),
+        ("pagedown", date(2026, 12, 30)),
+        ("pageup pageup", date(2026, 9, 30)),
+        ("up home", date(2026, 11, 23)),
+        ("up end", date(2026, 11, 29)),
+    ] {
+        click(cx, "fp-day-field");
+        assert!(days.is_open(cx), "{keys}");
+        cx.simulate_keystrokes(keys);
+        assert_eq!(days.picked(), [], "{keys}: nothing is picked by moving");
+        cx.simulate_keystrokes("enter");
+        assert_eq!(days.picked(), [Some(there)], "{keys}");
+        assert!(!days.is_open(cx), "{keys}");
+    }
+    assert_eq!(days.around.get(), 0, "the window has heard none of it");
+}
+
+/// Space does the same, and so does a click.
+#[gpui::test]
+fn space_and_a_click_pick_as_well(cx: &mut TestAppContext) {
+    let (days, cx) = days(cx, None, EntryShape::default());
+    click(cx, "fp-day-field");
+    cx.simulate_keystrokes("left space");
+    assert_eq!(days.picked(), [Some(date(2026, 12, 22))]);
+    click(cx, "fp-day-field");
+    click(cx, "fp-day-2026-12-01");
+    assert_eq!(days.picked(), [Some(date(2026, 12, 1))]);
+    assert!(!days.is_open(cx));
+    // The days that fill up the first week belong to the month before.
+    click(cx, "fp-day-field");
+    click(cx, "fp-day-2026-11-30");
+    assert_eq!(days.picked(), [Some(date(2026, 11, 30))]);
+}
+
+#[gpui::test]
+fn escape_closes_and_gives_the_keyboard_back(cx: &mut TestAppContext) {
+    let (days, cx) = days(cx, Some(date(2026, 11, 30)), EntryShape::default());
+    click(cx, "fp-day-field");
+    assert!(cx.debug_bounds("fp-calendar").is_some());
+    cx.simulate_keystrokes("left escape");
+    assert!(!days.is_open(cx));
+    assert_eq!(days.picked(), []);
+    assert_eq!(days.around.get(), 0);
+    assert_eq!(focused(&days, cx), "field");
+    // The next one is for the window.
+    cx.simulate_keystrokes("escape");
+    assert_eq!(days.around.get(), 1);
+}
+
+/// Picking the day that is there already is no change.
+#[gpui::test]
+fn the_same_day_is_not_picked_again(cx: &mut TestAppContext) {
+    let (days, cx) = days(cx, Some(date(2026, 11, 30)), EntryShape::default());
+    click(cx, "fp-day-field");
+    cx.simulate_keystrokes("enter");
+    assert!(!days.is_open(cx));
+    assert_eq!(days.picked(), []);
+}
+
+/// Tab goes round inside the calendar and never out of it.
+#[gpui::test]
+fn tab_goes_round_in_the_calendar(cx: &mut TestAppContext) {
+    let (days, cx) = days(cx, Some(date(2026, 11, 30)), EntryShape::default());
+    click(cx, "fp-day-field");
+    let round = ["remove", "before", "after", "2026-11-30"];
+    assert_eq!(focused(&days, cx), round[3]);
+    for name in round {
+        cx.simulate_keystrokes("tab");
+        assert_eq!(focused(&days, cx), name);
+    }
+    cx.simulate_keystrokes("shift-tab");
+    assert_eq!(focused(&days, cx), "after");
+    // On a tool Return presses the tool. The mark goes along.
+    heard::press(cx, "enter");
+    assert!(days.is_open(cx));
+    assert_eq!(days.picked(), []);
+    assert_eq!(focused(&days, cx), "after");
+    let month = heard::again(cx);
+    assert_eq!(heard::read_out(&month), [("2026-12", Live::Polite)]);
+    cx.simulate_keystrokes("tab");
+    assert_eq!(focused(&days, cx), "2026-12-30");
+    cx.simulate_keystrokes("tab");
+    heard::press(cx, "enter");
+    assert_eq!(days.picked(), [None]);
+    assert!(!days.is_open(cx));
+}
+
+/// Without a day there is nothing to remove, and the mark is at today.
+#[gpui::test]
+fn without_a_day_the_calendar_opens_at_today(cx: &mut TestAppContext) {
+    let (days, cx) = days(cx, None, EntryShape::default());
+    click(cx, "fp-day-field");
+    assert_eq!(focused(&days, cx), "2026-12-23");
+    cx.simulate_keystrokes("tab");
+    assert_eq!(focused(&days, cx), "before");
+    let selected = heard::again(cx)
+        .iter()
+        .filter(|day| day.selected == Some(true))
+        .count();
+    assert_eq!(selected, 0);
+}
+
+/// A press on the field while the calendar is open closes it, and one beside
+/// it does so too and picks nothing.
+#[gpui::test]
+fn a_press_outside_closes_the_calendar(cx: &mut TestAppContext) {
+    let (days, cx) = days(cx, None, EntryShape::default());
+    click(cx, "fp-day-field");
+    assert!(days.is_open(cx));
+    click(cx, "fp-day-field");
+    assert!(!days.is_open(cx), "the click does not open it again");
+    click(cx, "fp-day-field");
+    assert!(days.is_open(cx));
+    let calendar = cx.debug_bounds("fp-calendar").expect("the calendar");
+    let position = point(calendar.right() + px(40.), calendar.center().y);
+    let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+    cx.simulate_event(MouseDownEvent {
+        button,
+        position,
+        modifiers,
+        click_count: 1,
+        ..MouseDownEvent::default()
+    });
+    cx.simulate_event(MouseUpEvent {
+        button,
+        position,
+        modifiers,
+        click_count: 1,
+    });
+    assert!(!days.is_open(cx));
+    assert_eq!(days.picked(), []);
+}
+
+/// The calendar has the same size in every month, stays in the window, and
+/// stands under its field.
+#[gpui::test]
+fn the_calendar_keeps_its_place(cx: &mut TestAppContext) {
+    for shape in [
+        EntryShape::default(),
+        EntryShape::of(EntryStep::Narrow),
+        EntryShape::of(EntryStep::Stacked),
+    ] {
+        let (_, cx) = days(cx, Some(date(2026, 11, 30)), shape);
+        click(cx, "fp-day-field");
+        let field = cx.debug_bounds("fp-day-field").expect("the field");
+        let first = cx.debug_bounds("fp-calendar").expect("the calendar");
+        assert_eq!(first.left(), field.left());
+        assert!(first.top() > field.bottom());
+        for _ in 0..14 {
+            cx.simulate_keystrokes("pagedown");
+            let calendar = cx.debug_bounds("fp-calendar").expect("the calendar");
+            assert_eq!(calendar, first);
+        }
+    }
+}
+
+/// Every day says its date, today says that it is, and the chosen one is
+/// chosen. The names over the columns are the region's.
+#[gpui::test]
+fn every_day_has_its_name(cx: &mut TestAppContext) {
+    let (_, cx) = days(cx, Some(date(2026, 12, 1)), EntryShape::default());
+    click(cx, "fp-day-field");
+    let heard = heard::again(cx);
+    let days: Vec<_> = heard
+        .iter()
+        .filter(|node| node.name.contains("day 2"))
+        .collect();
+    assert_eq!(days.len(), 42);
+    assert_eq!(days[0].name, "Monday 2026-11-30");
+    let today = days.iter().filter(|day| day.name.ends_with(", today"));
+    assert_eq!(today.count(), 1);
+    let chosen: Vec<_> = days
+        .iter()
+        .filter(|day| day.selected == Some(true))
+        .collect();
+    assert_eq!(chosen.len(), 1);
+    assert_eq!(chosen[0].name, "Tuesday 2026-12-01");
+    assert!(days.iter().all(|day| day.role == Role::Button));
+}
+
+#[gpui::test]
+fn the_ring_shows_for_the_keyboard_only(cx: &mut TestAppContext) {
+    let (_, cx) = days(cx, None, EntryShape::default());
+    click(cx, "fp-day-field");
+    assert!(cx.debug_bounds("fp-focus-ring-inside").is_none());
+    cx.simulate_keystrokes("right");
+    let ring = cx.debug_bounds("fp-focus-ring-inside").expect("a ring");
+    let day = cx.debug_bounds("fp-day-2026-12-24").expect("the day");
+    assert_eq!(ring, day);
+}
+
+/// In a small window it moves over as far as it has to, and not only when it
+/// would be cut off.
+#[gpui::test]
+fn the_calendar_stays_on_the_sheet(cx: &mut TestAppContext) {
+    let shape = EntryShape::of(EntryStep::Narrow);
+    let (_, cx) = days(cx, Some(date(2026, 11, 30)), shape);
+    click(cx, "fp-day-field");
+    let calendar = |cx: &mut VisualTestContext| cx.debug_bounds("fp-calendar").expect("open");
+    cx.simulate_resize(gpui::size(px(2000.), px(1500.)));
+    let free = calendar(cx);
+    let room = px(16.);
+    for less in [-40., 0., 1., 8., 15., 16., 17., 60.].map(px) {
+        let window = gpui::size(free.right() + room - less, free.bottom() + room - less);
+        cx.simulate_resize(window);
+        let now = calendar(cx);
+        assert_eq!(now.size, free.size);
+        // It never leaves at the top: there are the days.
+        let moved = less.max(px(0.));
+        let up = moved.min(free.top());
+        assert!(
+            (free.left() - now.left() - moved).abs() <= px(0.5),
+            "{less:?}"
+        );
+        assert!((free.top() - now.top() - up).abs() <= px(0.5), "{less:?}");
+    }
+}

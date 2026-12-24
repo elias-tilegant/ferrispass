@@ -38,12 +38,16 @@ use zeroize::Zeroizing;
 
 mod binding;
 mod browse;
+mod changed_file;
 mod connect;
 pub(crate) use connect::Fetched;
 mod editor;
 mod failed_saves;
+mod health;
+mod held;
 mod launch_file;
 mod lock;
+mod merge_save;
 mod mutate;
 mod open;
 mod present;
@@ -58,8 +62,13 @@ mod sync;
 mod sync_all;
 mod updates;
 
+pub use changed_file::FileConflict;
 pub use editor::{EditorSave, EditorState, PreviousCopy};
 pub(crate) use failed_saves::UnsavedVault;
+pub use health::{
+    EntryInVault, FileState, HealthStamp, HideError, OpenVaultId, VaultHealth, VaultPasswords,
+    VaultToCheck,
+};
 pub use sync_all::{SyncNeeds, SyncOverview, SyncTrouble};
 
 /// Process-wide ids prevent an async callback from ever confusing a newly
@@ -206,6 +215,12 @@ impl VaultSessionId {
 struct SyncSession {
     vault: VaultSessionId,
     binding: u64,
+}
+
+impl From<SyncSession> for VaultSessionId {
+    fn from(session: SyncSession) -> Self {
+        session.vault
+    }
 }
 
 /// Why the app doesn't quit yet.
@@ -361,6 +376,13 @@ pub struct AppState {
     /// Sessions with a failed save that was to be followed by a push to the
     /// cloud. The last save of the vault brings it along.
     owed_pushes: HashSet<VaultSessionId>,
+    /// The question about a file that another program changed, while
+    /// [`Overlay::FileConflict`] shows it. It holds what was read from the
+    /// file, so it goes with the overlay and with every lock.
+    file_conflict: Option<Box<FileConflict>>,
+    /// The file names of vaults that were merged with their file, until the
+    /// window has said so.
+    merged_files: Vec<String>,
     /// A lock requested while a save was unsafe to abandon. Completion of the
     /// final successful local save consumes this flag and performs the lock.
     lock_requested_after_save: bool,
@@ -495,6 +517,8 @@ pub struct AppState {
     /// vault, so without this a throttled client hammered Graph on every
     /// tick and kept extending the throttle window it was reacting to.
     sync_backoff: HashMap<PathBuf, SyncBackoff>,
+    /// What the page "Security" remembers while vaults are open.
+    health: health::Health,
     /// Lets a test look into `lock_vault_now` at the moment the active
     /// document is dropped, to see what had already been revoked by then.
     #[cfg(test)]
@@ -750,6 +774,8 @@ impl Default for AppState {
             unpersisted_vault_sessions: HashSet::new(),
             failed_saves: HashMap::new(),
             owed_pushes: HashSet::new(),
+            file_conflict: None,
+            merged_files: Vec::new(),
             lock_requested_after_save: false,
             deferred_lock_sessions: HashMap::new(),
             discard_deferred_armed: false,
@@ -776,6 +802,7 @@ impl Default for AppState {
             syncs_in_flight: HashMap::new(),
             pushes_awaiting_restore: HashMap::new(),
             sync_backoff: HashMap::new(),
+            health: health::Health::default(),
             #[cfg(test)]
             wipe_witness: None,
         }
@@ -849,7 +876,8 @@ pub enum SaveStatus {
 pub enum SyncActivity {
     /// An operation is running, or a conflict is waiting for the user.
     Busy,
-    /// The last operation failed and the tick owns the retry.
+    /// The last operation failed or stopped before its end, and the tick owns
+    /// the next try.
     Failed,
     /// Connected and settled.
     Resting,
@@ -864,7 +892,7 @@ impl SyncActivity {
             | SyncStatus::Connecting
             | SyncStatus::Restoring
             | SyncStatus::Conflict(_) => SyncActivity::Busy,
-            SyncStatus::Failed(_) => SyncActivity::Failed,
+            SyncStatus::Failed(_) | SyncStatus::Waiting => SyncActivity::Failed,
             SyncStatus::Synced { .. } | SyncStatus::Idle => SyncActivity::Resting,
             SyncStatus::Disconnected | SyncStatus::Reconnect { .. } => SyncActivity::Inactive,
         }
@@ -917,6 +945,10 @@ pub enum SyncStatus {
     Conflict(Box<ConflictState>),
     /// Last operation failed. Caller (UI) decides whether to retry.
     Failed(String),
+    /// Nothing failed: a sync found something new in the cloud while the vault
+    /// can't be saved, because the person is asked about its file. The save
+    /// after the answer syncs, and so does the next check in the background.
+    Waiting,
     /// Refresh token is gone or revoked - user must re-run Connect. The
     /// optional `detail` carries the Azure `AADSTS…` reason (from
     /// `AuthError::InvalidGrant`) so the reconnect screen can tell the
@@ -1145,6 +1177,12 @@ pub enum Overlay {
     RenameGroup { group_id: String },
     /// Conflict resolution between this copy and the cloud one.
     Conflict,
+    /// The same between the open vault and its file, which another program
+    /// has changed.
+    FileConflict,
+    /// What to do about the vault in front, whose last save failed. It goes
+    /// once the vault is saved.
+    NotSaved,
     /// Quick vault picker - recents list + filter + "Browse other…" row.
     /// Universal like `Settings`: reachable from any vault state, including
     /// Welcome and Unlock screens.
@@ -1191,6 +1229,8 @@ pub enum SyncTone {
     /// Needs the user's attention: sign-in expired, last sync failed, or a
     /// conflict is awaiting resolution (orange).
     Attention,
+    /// The sync goes on by itself once the vault is saved (muted).
+    Waiting,
     /// No cloud sync for this vault, or no vault open - local-only (muted).
     #[default]
     Neutral,
@@ -1355,6 +1395,7 @@ fn sync_status_label(status: &SyncStatus) -> Option<String> {
         )),
         SyncStatus::Conflict(_) => Some("Conflict".into()),
         SyncStatus::Failed(_) => Some("Sync failed".into()),
+        SyncStatus::Waiting => Some(crate::tr!("save.sync_waiting").to_string()),
         SyncStatus::Reconnect { .. } => Some("Sign-in expired".into()),
     }
 }
@@ -1386,6 +1427,7 @@ fn sync_status_tone(status: &SyncStatus) -> SyncTone {
         SyncStatus::Reconnect { .. } | SyncStatus::Failed(_) | SyncStatus::Conflict(_) => {
             SyncTone::Attention
         }
+        SyncStatus::Waiting => SyncTone::Waiting,
         SyncStatus::Disconnected => SyncTone::Neutral,
     }
 }

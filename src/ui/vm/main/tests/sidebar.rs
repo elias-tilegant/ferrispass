@@ -3,8 +3,8 @@
 use super::*;
 
 /// The rows as they read: heads in brackets, folders set in, counts and
-/// signs behind the names.
-fn rows(window: &Window) -> Vec<String> {
+/// signs behind the names, and three dots behind one that is written now.
+pub(super) fn rows(window: &Window) -> Vec<String> {
     window
         .vm
         .sidebar()
@@ -12,7 +12,7 @@ fn rows(window: &Window) -> Vec<String> {
         .rows
         .iter()
         .map(|row| {
-            if row.item == SidebarItem::Head {
+            if let SidebarItem::Head(_) = row.item {
                 return format!("[{}]", row.name);
             }
             let mut said = format!("{}{}", "  ".repeat(row.indent), row.name);
@@ -24,6 +24,9 @@ fn rows(window: &Window) -> Vec<String> {
             }
             if row.current {
                 said += " *";
+            }
+            if row.naming {
+                said += " ...";
             }
             said
         })
@@ -45,6 +48,7 @@ fn folders_stand_in_the_middle_between_the_places_and_the_vaults() {
                 "Nordhafen AG 8",
                 "[Tresore]",
                 "Beratung",
+                "Sicherheit",
                 "Papierkorb 0",
             ]
         );
@@ -52,18 +56,12 @@ fn folders_stand_in_the_middle_between_the_places_and_the_vaults() {
         let zones: Vec<Zone> = sidebar.rows.iter().map(|row| row.zone).collect();
         assert_eq!(zones[..3], [Zone::Top; 3]);
         assert_eq!(zones[3..8], [Zone::Middle; 5]);
-        assert_eq!(zones[8..], [Zone::Foot]);
-        assert!(
-            sidebar.rows.iter().all(
-                |row| row.takes_entries == row.name.contains("GmbH") || row.name.contains("AG")
-            ),
-            "an entry can be dropped on a folder and on nothing else"
-        );
+        assert_eq!(zones[8..], [Zone::Foot; 2]);
     });
 }
 
 #[test]
-fn a_vault_without_folders_has_no_head_for_them() {
+fn a_vault_without_folders_offers_the_first_one() {
     let window = open(vault(|root| {
         new("Mail").login("nora").add(root);
     }));
@@ -73,11 +71,42 @@ fn a_vault_without_folders_has_no_head_for_them() {
             "All entries 1 *",
             "Favorites 0",
             "Recently used",
+            "[Folders]",
+            "New folder",
             "[Vaults]",
             "Beratung",
+            "Security",
             "Trash 0",
         ]
     );
+    // With nothing to put into one there is no talk of folders yet.
+    let window = open(vault(|_| {}));
+    assert_eq!(rows(&window)[2..4], ["Recently used", "[Vaults]"]);
+}
+
+/// After a menu or a name the keyboard goes back to the part of the sidebar it
+/// was in. There is a row for it in each, also in a vault without anything in
+/// it whose trash is switched off.
+#[test]
+fn every_part_of_the_sidebar_has_a_row() {
+    let mut window = open(vault(|_| {}));
+    for trash_is_on in [true, false] {
+        window.change(|document| {
+            document.synced_for_test(|vault| {
+                vault.meta.recyclebin_enabled = Some(trash_is_on);
+            });
+        });
+        window.refresh();
+        assert_eq!(window.vm.trash_is_off(), !trash_is_on);
+        let sidebar = window.vm.sidebar().expect("a sidebar");
+        for zone in [Zone::Top, Zone::Middle, Zone::Foot] {
+            let mut rows = sidebar.rows.iter().filter(|row| row.zone == zone);
+            assert!(
+                rows.any(|row| !matches!(row.item, SidebarItem::Head(_))),
+                "{zone:?}, with the trash: {trash_is_on}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -233,7 +262,7 @@ fn the_foot_says_how_the_sync_stands_and_a_failed_save_comes_first() {
                 SaveStatus::Saving,
                 SyncStatus::Syncing,
                 SyncState::Running,
-                Some("Gleicht ab ...".into()),
+                Some("Gleicht ab …".into()),
             ),
             (
                 SaveStatus::Idle,

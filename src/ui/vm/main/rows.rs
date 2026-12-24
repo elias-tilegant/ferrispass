@@ -20,13 +20,18 @@
 //! - A search, the recently used entries and the trash have no groups. Their
 //!   order is their own: how well an entry matches, when it was used, and
 //!   where it lay.
+//! - Folders that were deleted are lines of the trash too, before the entries.
+//!   Only then does it have two groups. What was in such a folder is among the
+//!   entries, with the name of the folder: one of them can come back alone.
 
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use chrono::{DateTime, Local, TimeZone};
 use gpui::SharedString;
 
-use super::index::{Index, Indexed, ListKind};
+use super::folders::FolderRow;
+use super::index::{Index, Indexed, ListKind, Narrow};
 use super::landscape::SystemRole;
 use super::{EntryKey, Place, words};
 use crate::app::kinds::Sid;
@@ -97,10 +102,25 @@ pub struct EntryRow {
     /// What stands on that tile when it has none.
     pub letter: Option<TileLetter>,
     pub starred: bool,
+    /// Only in the list of a page that is no place (`apart.rs`).
+    pub apart: Option<ApartRow>,
     // For the name VoiceOver reads.
     pub(super) folder: Option<SharedString>,
     pub(super) client: Option<SharedString>,
     pub(super) user: Option<SharedString>,
+}
+
+/// What a row says in a list that goes through all open vaults.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ApartRow {
+    /// The vault the entry is in, which need not be the one that is shown.
+    pub vault: SharedString,
+    /// The row shows it. Most entries of the list are in another one.
+    pub names_vault: bool,
+    /// Why the entry is in the list, for VoiceOver.
+    pub says: Option<SharedString>,
+    /// What there was to do is done.
+    pub done: bool,
 }
 
 impl EntryRow {
@@ -136,13 +156,23 @@ impl EntryRow {
         if let Some(user) = &self.user {
             parts = parts.user(user.clone());
         }
-        parts.vault(vault.clone())
+        let own = self.apart.as_ref().map(|apart| &apart.vault);
+        parts.vault(own.unwrap_or(vault).clone())
     }
 
-    /// The same as one sentence, with the state at its end.
+    /// What VoiceOver reads after the name: the state, or why the entry is in
+    /// the list.
+    pub fn says(&self) -> Option<SharedString> {
+        match &self.apart {
+            Some(apart) => apart.says.clone(),
+            None => self.state_word(),
+        }
+    }
+
+    /// The same as one sentence, with [`Self::says`] at its end.
     pub fn accessible_name(&self, vault: &SharedString) -> SharedString {
         let name = self.parts(vault).accessible_name();
-        match self.state_word() {
+        match self.says() {
             Some(state) => format!("{name}, {state}").into(),
             None => name,
         }
@@ -163,6 +193,29 @@ pub enum ListItem {
     /// The head of a group. No key and no click selects it.
     Head(SharedString),
     Entry(Box<EntryRow>),
+    /// A deleted folder, in the trash.
+    Folder(Box<FolderRow>),
+    /// Stands behind the entries. No key selects it; it is a button.
+    End(ListEnd),
+}
+
+/// A row that ends the list of a page that is no place.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ListEnd {
+    pub does: EndDoes,
+    pub words: SharedString,
+    /// What a press does, where the row does not lead to a page.
+    pub verb: Option<SharedString>,
+    /// A line sets it apart from the entries above.
+    pub first: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EndDoes {
+    /// Puts the hidden notices into the list.
+    ShowHidden,
+    /// Leads to "When someone leaves".
+    SomeoneLeaves,
 }
 
 impl ListItem {
@@ -171,8 +224,9 @@ impl ListItem {
     /// list is the same `Rc`.
     pub fn height(&self, density: Density) -> f32 {
         match (self, density) {
+            (Self::End(end), _) => 36. + if end.first { 17. } else { 0. },
             (Self::Head(_), Density::Comfortable) => 34.,
-            (Self::Entry(_), Density::Comfortable) => 46.,
+            (Self::Entry(_) | Self::Folder(_), Density::Comfortable) => 46.,
             (_, Density::Compact) => 28.,
         }
     }
@@ -180,17 +234,27 @@ impl ListItem {
     pub fn entry(&self) -> Option<&EntryRow> {
         match self {
             Self::Entry(row) => Some(row),
-            Self::Head(_) => None,
+            Self::Head(_) | Self::Folder(_) | Self::End(_) => None,
+        }
+    }
+
+    /// What a click on the line selects. `None` for a head, and for a row
+    /// behind the entries.
+    pub fn key(&self) -> Option<&EntryKey> {
+        match self {
+            Self::Entry(row) => Some(&row.key),
+            Self::Folder(row) => Some(&row.key),
+            Self::Head(_) | Self::End(_) => None,
         }
     }
 }
 
-/// A kind the list can be narrowed to, with how many entries it would show.
-/// Only kinds that occur are among them.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Something the list can be narrowed to, with how many entries it would
+/// show. Only what occurs is among them.
+#[derive(Clone, PartialEq, Eq)]
 pub struct KindCount {
-    /// `None` for all kinds.
-    pub kind: Option<ListKind>,
+    /// `None` for everything.
+    pub to: Option<Narrow>,
     pub word: SharedString,
     pub count: usize,
     pub chosen: bool,
@@ -203,15 +267,31 @@ pub struct ListHead {
     /// is: every customer can have a folder "SAP". While a search is shown the
     /// kinds stand in its stead.
     pub name: SharedString,
-    /// How many entries the list shows.
+    /// How many entries the list shows, in the trash with the folders.
     pub count: usize,
+    /// The number beside the name. On "Security" it is how many need care,
+    /// and there is none when none does.
+    pub number: Option<usize>,
     pub searching: bool,
     /// Where a search went, for the line under the kinds. The vaults this
-    /// window can search are one: the one it shows.
+    /// window can search are one: the one it shows. On a page that is no
+    /// place, what there is to say about its list.
     pub scope: Option<SharedString>,
     /// The kinds to choose from, all of them first. Empty outside a search
-    /// when the place has entries of one kind only.
+    /// when nothing tells the entries of the place apart.
     pub kinds: Vec<KindCount>,
+    /// What else there is to choose: the entries with a one-time code, then
+    /// the tags. Each only while some of the entries have it and others not,
+    /// or while it is chosen.
+    pub more: Vec<KindCount>,
+}
+
+impl ListHead {
+    /// Whether the list leaves something out. One of the choices says what.
+    pub fn is_narrowed(&self) -> bool {
+        let mut choices = self.kinds.iter().chain(&self.more);
+        choices.any(|choice| choice.chosen && choice.to.is_some())
+    }
 }
 
 #[derive(Clone, PartialEq)]
@@ -236,15 +316,18 @@ impl ListVm {
         self.items.iter().filter_map(ListItem::entry)
     }
 
+    /// What can be selected, in the order it is shown.
+    pub fn keys(&self) -> impl DoubleEndedIterator<Item = &EntryKey> {
+        self.items.iter().filter_map(ListItem::key)
+    }
+
     pub fn row(&self, key: &EntryKey) -> Option<&EntryRow> {
         self.rows().find(|row| row.key == *key)
     }
 
-    /// Where the row of an entry stands among all lines, to scroll to it.
+    /// Where the row of `key` stands among all lines, to scroll to it.
     pub fn position(&self, key: &EntryKey) -> Option<usize> {
-        self.items
-            .iter()
-            .position(|item| item.entry().is_some_and(|row| row.key == *key))
+        self.items.iter().position(|item| item.key() == Some(key))
     }
 }
 
@@ -254,7 +337,7 @@ pub(super) struct Asked<'a> {
     /// The name of the vault, see `sidebar::named`.
     pub vault: &'a SharedString,
     pub query: &'a str,
-    pub filter: Option<ListKind>,
+    pub filter: Option<&'a Narrow>,
     pub now: DateTime<Local>,
 }
 
@@ -266,58 +349,109 @@ pub(super) fn build(index: &Index, vault: &OpenVault<'_>, asked: &Asked<'_>) -> 
     // when the kind is back.
     let filter = asked
         .filter
-        .filter(|kind| listed.iter().any(|entry| entry.kind == *kind));
+        .filter(|to| listed.iter().any(|entry| to.takes(entry)));
 
     let mut kinds: Vec<KindCount> = ListKind::ALL
         .into_iter()
         .map(|kind| KindCount {
-            kind: Some(kind),
+            to: Some(Narrow::Kind(kind)),
             word: words::kind_choice(kind),
             count: listed.iter().filter(|entry| entry.kind == kind).count(),
-            chosen: filter == Some(kind),
+            chosen: filter == Some(&Narrow::Kind(kind)),
         })
         .filter(|choice| choice.count > 0)
         .collect();
-    if searching || kinds.len() > 1 {
+    // One that is chosen stays, or nobody could take it back.
+    if kinds.len() == 1 && !searching && !kinds[0].chosen {
+        kinds.clear();
+    }
+    let more = more_choices(&listed, filter);
+    let deleted: &[_] = match asked.place {
+        Place::Trash if !searching => &index.deleted,
+        _ => &[],
+    };
+    if searching || !kinds.is_empty() || !more.is_empty() {
         kinds.insert(
             0,
             KindCount {
-                kind: None,
-                word: if searching {
+                to: None,
+                // Where the entries are of one kind there is no other to
+                // speak of.
+                word: if searching || kinds.is_empty() {
                     tr!("main.kind.all")
                 } else {
                     tr!("main.kind.any")
                 },
-                count: listed.len(),
+                count: deleted.len() + listed.len(),
                 chosen: filter.is_none(),
             },
         );
-    } else {
-        kinds.clear();
     }
 
     let shown: Vec<&Indexed> = listed
         .into_iter()
-        .filter(|entry| filter.is_none_or(|kind| entry.kind == kind))
+        .filter(|entry| filter.is_none_or(|to| to.takes(entry)))
         .collect();
+    let folders = if filter.is_none() { deleted } else { &[] };
     let items = if searching || matches!(asked.place, Place::RecentlyUsed | Place::Trash) {
-        shown
+        let entries = shown
             .iter()
-            .map(|entry| ListItem::Entry(Box::new(row(index, entry, Said::Nothing, &asked.now))))
-            .collect()
+            .map(|entry| ListItem::Entry(Box::new(row(index, entry, Said::Nothing, &asked.now))));
+        let rows = folders
+            .iter()
+            .map(|folder| ListItem::Folder(Box::new(FolderRow::of(folder))));
+        if folders.is_empty() {
+            entries.collect()
+        } else if shown.is_empty() {
+            rows.collect()
+        } else {
+            let head = |name| std::iter::once(ListItem::Head(name));
+            head(tr!("main.place.folders"))
+                .chain(rows)
+                .chain(head(tr!("main.region.entries")))
+                .chain(entries)
+                .collect()
+        }
     } else {
         grouped(index, &shown, asked)
     };
     ListVm {
         head: ListHead {
             name: place_name(index, asked.place, asked.vault),
-            count: shown.len(),
+            count: folders.len() + shown.len(),
+            number: Some(folders.len() + shown.len()),
             searching,
             scope: searching.then(|| tr!("main.search.scope", vault = asked.vault)),
             kinds,
+            more,
         },
         items,
     }
+}
+
+/// The choices beside the kinds. What all entries have, or none, would leave
+/// the list as it is, so it is no choice, unless it was chosen before.
+fn more_choices(listed: &[&Indexed], filter: Option<&Narrow>) -> Vec<KindCount> {
+    let choice = |to: Narrow, word: SharedString, count: usize| KindCount {
+        chosen: filter == Some(&to),
+        to: Some(to),
+        word,
+        count,
+    };
+    let codes = listed.iter().filter(|entry| entry.has_code).count();
+    let mut tags = BTreeMap::<&SharedString, usize>::new();
+    for tag in listed.iter().flat_map(|entry| &entry.tags) {
+        *tags.entry(tag).or_default() += 1;
+    }
+    let mut tags: Vec<_> = tags.into_iter().collect();
+    tags.sort_by_cached_key(|(tag, _)| tag.to_lowercase());
+    std::iter::once(choice(Narrow::WithCode, tr!("main.kind.code"), codes))
+        .chain(tags.into_iter().map(|(tag, count)| {
+            let word = format!("#{tag}");
+            choice(Narrow::Tag(tag.clone()), word.into(), count)
+        }))
+        .filter(|choice| choice.chosen || (1..listed.len()).contains(&choice.count))
+        .collect()
 }
 
 /// The entries of the place or of the search, in the order of the list. A
@@ -498,7 +632,34 @@ fn row(index: &Index, entry: &Indexed, said: Said, now: &DateTime<Local>) -> Ent
         icon: entry.icon.clone(),
         letter: entry.letter(),
         starred: entry.starred,
+        apart: None,
         folder,
+        client: entry.client.clone(),
+        user: entry.user.clone(),
+    }
+}
+
+/// A row of a list that goes through all open vaults. What stands under the
+/// title is why the entry is there, and the page beside it says the rest.
+pub(super) fn apart_row(
+    entry: &Indexed,
+    second_line: Option<SharedString>,
+    apart: ApartRow,
+) -> EntryRow {
+    EntryRow {
+        key: entry.key.clone(),
+        kind: entry.kind,
+        title: entry.title(),
+        second_line,
+        role: entry.role,
+        production: entry.production,
+        state: None,
+        sid: entry.sid.clone(),
+        icon: entry.icon.clone(),
+        letter: entry.letter(),
+        starred: entry.starred,
+        apart: Some(apart),
+        folder: None,
         client: entry.client.clone(),
         user: entry.user.clone(),
     }
@@ -573,7 +734,21 @@ impl std::fmt::Debug for ListItem {
         match self {
             Self::Head(_) => formatter.write_str("Head"),
             Self::Entry(row) => row.fmt(formatter),
+            Self::Folder(row) => row.fmt(formatter),
+            Self::End(end) => write!(formatter, "End({:?})", end.does),
         }
+    }
+}
+
+/// The word of a tag is one somebody wrote, so it is not printed.
+impl std::fmt::Debug for KindCount {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("KindCount")
+            .field("to", &self.to)
+            .field("count", &self.count)
+            .field("chosen", &self.chosen)
+            .finish()
     }
 }
 
@@ -584,6 +759,7 @@ impl std::fmt::Debug for ListVm {
             .field("count", &self.head.count)
             .field("searching", &self.head.searching)
             .field("kinds", &self.head.kinds)
+            .field("more", &self.head.more)
             .field("items", &self.items)
             .finish()
     }

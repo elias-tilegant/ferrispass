@@ -142,6 +142,9 @@ pub struct Ask {
     pub sensor_out_of_reach: bool,
     /// What went wrong, next to the button or the field.
     pub error: Option<SharedString>,
+    /// Why the vault is still locked although nothing went wrong. It stands
+    /// where the error would, and gives way to one.
+    pub note: Option<SharedString>,
 }
 
 /// The password field and what stands below it.
@@ -286,6 +289,8 @@ impl Facts {
             (None, Some(failure)) => touch_id_sentence(failure),
             (None, None) => None,
         });
+        let note = (error.is_none() && self.failure == Some(UnlockFailure::SavedMeanwhile))
+            .then(|| tr!("lock.saved_meanwhile"));
         let second = match (password, way) {
             (true, Way::MasterPassword) => None,
             (true, way) => Some(way),
@@ -314,9 +319,11 @@ impl Facts {
             sensor_out_of_reach: self.enrolled
                 && self.sensor == Sensor::OutOfReach
                 && error.is_none()
+                && note.is_none()
                 && self.cost.is_none(),
             cost: self.cost.as_ref().map(cost_question),
             error,
+            note,
         })
     }
 
@@ -345,6 +352,7 @@ fn is_about_the_password(failure: UnlockFailure) -> bool {
         UnlockFailure::NothingEntered
             | UnlockFailure::WrongPassword { .. }
             | UnlockFailure::SavedPassword
+            | UnlockFailure::OnlyTheFile
     )
 }
 
@@ -355,6 +363,7 @@ fn failure_sentence(failure: UnlockFailure) -> Option<SharedString> {
         UnlockFailure::WrongPassword { key_file: false } => tr!("msg.wrong_master_password"),
         UnlockFailure::WrongPassword { key_file: true } => tr!("lock.error.with_key_file"),
         UnlockFailure::SavedPassword => tr!("lock.error.saved_password"),
+        UnlockFailure::OnlyTheFile => tr!("lock.error.only_the_file"),
         UnlockFailure::KeyFile => tr!("lock.error.key_file"),
         UnlockFailure::NotAllowed => tr!("lock.error.not_allowed"),
         UnlockFailure::Incomplete => tr!("msg.file_incomplete"),
@@ -370,8 +379,11 @@ fn failure_sentence(failure: UnlockFailure) -> Option<SharedString> {
             | LimitExceeded::AesRounds => tr!("lock.error.too_long"),
         },
         // The question is on the screen. A file that was missing is back, or
-        // the screen would have said so before it came to this.
-        UnlockFailure::CostQuestion | UnlockFailure::FileMissing => return None,
+        // the screen would have said so before it came to this. Changes that
+        // were saved are no error, and [`Ask::note`] says so.
+        UnlockFailure::CostQuestion
+        | UnlockFailure::FileMissing
+        | UnlockFailure::SavedMeanwhile => return None,
     })
 }
 
@@ -490,11 +502,11 @@ impl Way {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A vault with Touch ID set up, on a Mac whose sensor is in reach.
-    fn facts() -> Facts {
+    pub(crate) fn facts() -> Facts {
         Facts {
             progress: Progress::Idle,
             file_missing: false,
@@ -517,7 +529,7 @@ mod tests {
         }
     }
 
-    fn ask(facts: &Facts) -> Ask {
+    pub(crate) fn ask(facts: &Facts) -> Ask {
         match facts.stage() {
             Stage::Ask(ask) => ask,
             stage => panic!("the screen waits, but shows {stage:?}"),
@@ -1049,6 +1061,40 @@ mod tests {
         }
     }
 
+    /// The changes that waited behind the lock went into the file while the
+    /// password was checked. That is good news, so the screen says it calmly.
+    #[test]
+    fn changes_that_were_saved_meanwhile_are_no_error() {
+        let saved = Facts {
+            failure: Some(UnlockFailure::SavedMeanwhile),
+            sensor: Sensor::OutOfReach,
+            ..facts()
+        };
+        for password_wanted in [false, true] {
+            let ask = ask(&Facts {
+                password_wanted,
+                ..saved.clone()
+            });
+            assert_eq!(ask.note, Some(tr!("lock.saved_meanwhile")));
+            assert_eq!(ask.error, None);
+            assert!(!ask.sensor_out_of_reach, "one sentence at a time");
+            assert!(!ask.password.is_some_and(|field| field.wrong));
+        }
+        let kept = ask(&Facts {
+            touch_id_kept: true,
+            ..saved.clone()
+        });
+        assert_eq!(kept.error, Some(tr!("lock.error.touch_id_kept")));
+        assert_eq!(kept.note, None, "it gives way to an error");
+        for failure in [None, Some(UnlockFailure::Unreadable)] {
+            let other = ask(&Facts {
+                failure,
+                ..saved.clone()
+            });
+            assert_eq!(other.note, None);
+        }
+    }
+
     #[test]
     fn touch_id_is_offered_where_the_mac_has_it_and_the_vault_does_not_use_it() {
         let offered = |enrolled, sensor| {
@@ -1138,6 +1184,7 @@ mod tests {
             UnlockFailure::WrongPassword { key_file: false },
             UnlockFailure::WrongPassword { key_file: true },
             UnlockFailure::SavedPassword,
+            UnlockFailure::OnlyTheFile,
             UnlockFailure::KeyFile,
             UnlockFailure::NotAllowed,
             UnlockFailure::Incomplete,

@@ -12,7 +12,7 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.entry_draft_blocks_close(cx) {
+        if self.stays_with_this_vault(cx) {
             return;
         }
         self.prompt_for_vault_path(window, cx);
@@ -26,7 +26,7 @@ impl AppShell {
     ) {
         // Opening the switcher replaces the entry editor, so the draft has
         // to be settled first.
-        if self.entry_draft_blocks_close(cx) {
+        if self.stays_with_this_vault(cx) {
             return;
         }
         // Toggle: ⌘O while the switcher is already open closes it. Same
@@ -35,12 +35,8 @@ impl AppShell {
             self.state.update(cx, |state, cx| state.close_overlay(cx));
             return;
         }
-        // Always start with an empty filter so previous queries don't carry
-        // over between invocations.
-        self.vault_switcher_input.update(cx, |input, cx| {
-            input.set_value("", window, cx);
-            input.focus(window, cx);
-        });
+        self.vault_switcher
+            .update(cx, |switcher, cx| switcher.begin(window, cx));
         self.state.update(cx, |state, cx| {
             state.open_overlay(Overlay::VaultSwitcher, cx)
         });
@@ -54,7 +50,7 @@ impl AppShell {
     ) {
         // Every overlay replaces the entry editor, so a draft in it has to
         // be settled first.
-        if self.entry_draft_blocks_close(cx) {
+        if self.stays_with_this_vault(cx) {
             return;
         }
         self.state
@@ -67,6 +63,19 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The sheet's default button, unless the focus is on one of them. The
+        // press that opened it is none of those, however long it is held.
+        if matches!(self.state.read(cx).overlay(), Overlay::NotSaved) {
+            if key_repeat::is_a_repeat() {
+                return;
+            }
+            if self.save_advice_focus.is_focused(window) {
+                self.take_save_advice(window, cx);
+            } else {
+                cx.propagate();
+            }
+            return;
+        }
         // With the vault in its new shape on the screen there is nothing to
         // unlock. Return came past the view because a button has the focus,
         // and goes on to it.
@@ -90,9 +99,23 @@ impl AppShell {
             }
             return;
         }
+        // Over a vault that waits behind the lock Return presses the one
+        // button, unless the focus is on another. One that was held down as
+        // the lock came presses neither.
+        if self.waiting_lock(cx).is_some() {
+            if key_repeat::is_a_repeat() {
+                return;
+            }
+            if self.focus_handle.is_focused(window) {
+                self.help_the_waiting_save(window, cx);
+            } else {
+                cx.propagate();
+            }
+            return;
+        }
         // The binding comes before the button with the focus, which takes
-        // Return as a click.
-        if self.return_belongs_to_a_button(window, cx) {
+        // Return as a click. Over an open vault there is nothing to send.
+        if self.lock_screen(window, cx).is_none() || self.return_belongs_to_a_button(window, cx) {
             cx.propagate();
             return;
         }
@@ -204,6 +227,10 @@ impl AppShell {
         }
         let closed = self.state.update(cx, |state, cx| state.close_overlay(cx));
         if closed {
+            return;
+        }
+        if self.waiting_lock(cx).is_some() {
+            self.ask_to_discard(false, window, cx);
             return;
         }
         self.cancel_unlock(window, cx);
@@ -326,7 +353,7 @@ impl AppShell {
     ) {
         // Every overlay replaces the entry editor, so a draft in it has to
         // be settled first.
-        if self.entry_draft_blocks_close(cx) {
+        if self.stays_with_this_vault(cx) {
             return;
         }
         self.picker_query_input
@@ -533,7 +560,46 @@ impl AppShell {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Whatever comes of it shows in the status bar, and a question about
+        // the file needs the window.
+        self.close_save_advice(cx);
         self.state.update(cx, |state, cx| state.save_on_request(cx));
+    }
+
+    pub(crate) fn save_advice_focus(&self) -> &FocusHandle {
+        &self.save_advice_focus
+    }
+
+    /// Opens the sheet that says what to do about a vault that is not saved.
+    pub(crate) fn show_save_advice(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let opened = self.state.update(cx, |state, cx| {
+            let failed = state.save_advice().is_some();
+            if failed {
+                state.open_overlay(Overlay::NotSaved, cx);
+            }
+            failed
+        });
+        if opened {
+            window.focus(&self.save_advice_focus, cx);
+        }
+    }
+
+    pub(crate) fn close_save_advice(&mut self, cx: &mut Context<Self>) {
+        self.state.update(cx, |state, cx| {
+            if matches!(state.overlay(), Overlay::NotSaved) {
+                state.close_overlay(cx);
+            }
+        });
+    }
+
+    /// Does what the default button of the sheet does.
+    fn take_save_advice(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let advice = self.state.read(cx).save_advice();
+        let action = advice.and_then(|(trouble, _)| crate::ui::vm::save::action(trouble));
+        match action {
+            Some(_) => self.on_action_save_vault(&SaveVault, window, cx),
+            None => self.close_save_advice(cx),
+        }
     }
 
     pub(super) fn on_action_edit_entry(

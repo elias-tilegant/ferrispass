@@ -289,7 +289,7 @@ impl StartView {
             state.open_attempt()
         });
         // The one the page names, and no other.
-        let opening = password::open(path, password, KeyFileOf::Chosen(key_file), cx);
+        let opening = password::open(&self.state, path, password, KeyFileOf::Chosen(key_file), cx);
         let state = self.state.downgrade();
         cx.spawn(async move |view, cx| {
             let opened = opening.await;

@@ -10,6 +10,8 @@
 //! what a program's window was remembered as, or that a colleague changed
 //! the password.
 
+use std::cell::OnceCell;
+use std::collections::HashMap;
 use std::time::Duration;
 
 use chrono::{DateTime, Days, Local, TimeZone};
@@ -18,14 +20,17 @@ use gpui::SharedString;
 use super::index::{Index, Indexed, ListKind, SignInField, opens_as_website};
 use super::landscape::{self, System, SystemRole};
 use super::rows::{Expiry, expiry};
-use super::sidebar::SyncState;
 use super::{EntryKey, names, words};
 use crate::app::kinds::{KEY_REMOTE_CLIENT, Sid};
-use crate::domain::{CustomField, FaviconImage, VaultEntry};
+use crate::domain::{FaviconImage, VaultEntry};
 use crate::i18n::fmt;
+use crate::keepass::SaveTrouble;
 use crate::launch;
-use crate::launch::sap::{KEY_CLIENT, KEY_HOST, KEY_INSTANCE, KEY_USER, normalize_client};
+use crate::launch::sap::{
+    KEY_CLIENT, KEY_HOST, KEY_INSTANCE, KEY_USER, normalize_client, refused_field, user_field,
+};
 use crate::ui::ds::components::main_window::TileLetter;
+use crate::ui::vm::save;
 use crate::{tp, tr};
 
 /// Whether SAP GUI is on this Mac. Nothing in the app looks for it yet, so
@@ -62,6 +67,9 @@ pub enum Does {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Lacks {
     Fields(Vec<SignInField>),
+    /// What this field is called. There is a sign in it that the launch file
+    /// cannot carry.
+    Refused(SharedString),
     SapGui,
 }
 
@@ -84,7 +92,7 @@ impl MainAction {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct SecondAction {
     pub does: Does,
     pub label: SharedString,
@@ -93,35 +101,44 @@ pub struct SecondAction {
 /// The question before the first sign-in to a production system, in the words
 /// of quick access: "Production: press ⏎ again to sign in", "NHP 100 as
 /// N.WEISS".
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ProductionQuestion {
     /// The word before the sentence, which stands where labels do.
     pub word: SharedString,
     pub asks: SharedString,
-    /// The system with its client, and the user.
+    /// The system with its client, and the user who signs in. Where the
+    /// field with that user is hidden it says that and names nobody.
     pub about: SharedString,
     /// The question for VoiceOver, with whose system it is. On the screen the
     /// lines above the button say that.
     pub says: SharedString,
 }
 
+/// The last save of the vault failed, and its changes are in memory only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Unsaved {
+    pub trouble: SaveTrouble,
+    /// The next try is running. The sentence stays meanwhile, and the button
+    /// waits in its place.
+    pub trying: bool,
+}
+
 /// The one notice the page has room for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Notice {
-    /// The last change is in memory only.
-    NotSaved,
+    NotSaved(Unsaved),
     Password(Expiry),
 }
 
 impl Notice {
     /// Something is wrong, rather than about to be.
     pub fn is_trouble(self) -> bool {
-        matches!(self, Self::NotSaved)
+        matches!(self, Self::NotSaved(_))
     }
 
     pub fn text(self) -> SharedString {
         match self {
-            Self::NotSaved => tr!("main.notice.not_saved"),
+            Self::NotSaved(unsaved) => save::not_saved(unsaved.trouble, false).in_full(),
             Self::Password(Expiry::In(0)) => tr!("main.notice.expires_today"),
             Self::Password(Expiry::In(days)) => tp!("main.notice.expires_in", days),
             Self::Password(Expiry::Since(0)) => tr!("main.notice.expired_today"),
@@ -129,10 +146,12 @@ impl Notice {
         }
     }
 
-    /// The word of the notice's button, when it has one.
+    /// The word of the notice's button, when it has one. A save that can
+    /// never work is not offered again, and with two versions of the same
+    /// thing it is the way to the question.
     pub fn verb(self) -> Option<SharedString> {
         match self {
-            Self::NotSaved => None,
+            Self::NotSaved(unsaved) => save::action(unsaved.trouble),
             Self::Password(_) => Some(tr!("main.notice.change_password")),
         }
     }
@@ -304,7 +323,7 @@ pub(super) struct Around {
     pub now: DateTime<Local>,
     pub sap_gui: SapGui,
     pub typing: bool,
-    pub sync: SyncState,
+    pub unsaved: Option<Unsaved>,
     /// The name of the vault, see `sidebar::named`.
     pub vault: SharedString,
     /// How long a one-time code of the entry holds, if it has a readable one.
@@ -356,8 +375,8 @@ pub(super) fn build(
 /// At most one, the worst first. An entry without a password has a date and
 /// nothing to change, so its date stands in the facts alone.
 fn notice(entry: &Indexed, around: &Around) -> Option<Notice> {
-    if around.sync == SyncState::NotSaved {
-        return Some(Notice::NotSaved);
+    if let Some(unsaved) = around.unsaved {
+        return Some(Notice::NotSaved(unsaved));
     }
     if entry.in_trash || !entry.has_password {
         return None;
@@ -412,6 +431,10 @@ fn actions(
     };
     let next = match (&lacks, does) {
         (Some(Lacks::Fields(_)), _) => Some(second(Does::Complete)),
+        (Some(Lacks::Refused(_)), _) => Some(SecondAction {
+            does: Does::Complete,
+            label: tr!("main.action.correct"),
+        }),
         (Some(Lacks::SapGui), _) => whole.has_password.then(|| second(Does::CopyPassword)),
         (None, Does::TypeIntoProgram) => whole.has_password.then(|| second(Does::CopyPassword)),
         (None, _) => types_in.then(|| second(Does::TypeIn)),
@@ -442,7 +465,8 @@ fn second(does: Does) -> SecondAction {
 /// Why this system cannot be signed in to. Without SAP GUI nothing else
 /// helps, so that is said first. The fields are read from the whole entry,
 /// as the launch reads them: a protected host is there, and only whether it
-/// is there gets out.
+/// is there and can be used gets out. Whether the password can be used turns
+/// out at the launch, since no model has it.
 fn lacks(whole: &VaultEntry, sap_gui: SapGui) -> Option<Lacks> {
     if sap_gui == SapGui::Missing {
         return Some(Lacks::SapGui);
@@ -463,13 +487,23 @@ fn lacks(whole: &VaultEntry, sap_gui: SapGui) -> Option<Lacks> {
     if !whole.has_password {
         missing.push(SignInField::Password);
     }
-    (!missing.is_empty()).then_some(Lacks::Fields(missing))
+    if !missing.is_empty() {
+        return Some(Lacks::Fields(missing));
+    }
+    refused_field(whole).map(|key| {
+        Lacks::Refused(match key {
+            KEY_USER if user_field(&whole.custom_fields).is_some() => tr!("main.field.sap_user"),
+            KEY_USER => tr!("main.field.user"),
+            _ => label_elsewhere(key),
+        })
+    })
 }
 
 impl Lacks {
     fn reason(&self) -> SharedString {
         match self {
             Self::SapGui => tr!("main.action.no_sap_gui"),
+            Self::Refused(field) => tr!("main.action.refused", field = field),
             Self::Fields(fields) if fields[..] == [SignInField::SystemNumber] => {
                 tr!("msg.sap_missing_sysnr")
             }
@@ -492,7 +526,16 @@ impl Lacks {
 /// that would be signed in to and whose it is, the yes and the no. Two
 /// customers can both run an NHP with a client 100. The folders say whose it
 /// is, and the vault does where there are none or when there are several.
-pub(super) fn ask(page: &mut DetailVm, entry: &Indexed, whole: &VaultEntry, several_vaults: bool) {
+///
+/// `by_return` says that Return in the list answers it. The question names the
+/// key only then.
+pub(super) fn ask(
+    page: &mut DetailVm,
+    entry: &Indexed,
+    whole: &VaultEntry,
+    several_vaults: bool,
+    by_return: bool,
+) {
     let system = sign_in_target(entry, whole);
     let client = entry
         .client
@@ -514,7 +557,11 @@ pub(super) fn ask(page: &mut DetailVm, entry: &Indexed, whole: &VaultEntry, seve
             system = whose(&system)
         ),
     };
-    let sentence = tr!("quick.question.sign_in", keys = "\u{23ce}");
+    let sentence = if by_return {
+        tr!("quick.question.sign_in", keys = "\u{23ce}")
+    } else {
+        tr!("quick.question.click")
+    };
     let (word, asks) = match sentence.split_once(": ") {
         Some((word, asks)) => (format!("{word}:").into(), asks.to_string().into()),
         None => (SharedString::default(), sentence),
@@ -524,6 +571,7 @@ pub(super) fn ask(page: &mut DetailVm, entry: &Indexed, whole: &VaultEntry, seve
         asks,
         about: match &entry.user {
             Some(user) => tr!("quick.question.about", target = system, user = user),
+            None if entry.hides_user => tr!("main.action.user_hidden", system = system),
             None => system.clone(),
         },
         says,
@@ -580,12 +628,6 @@ fn read_elsewhere(kind: ListKind, key: &str) -> bool {
     }
 }
 
-/// Whether a field somebody added is hidden: because the vault says so, or
-/// because it holds a secret all the same.
-fn is_secret(field: &CustomField) -> bool {
-    field.protected || names::holds_a_secret(&field.key, &field.value)
-}
-
 /// What the page calls a field it reads for a fact.
 fn label_elsewhere(key: &str) -> SharedString {
     match key {
@@ -606,7 +648,7 @@ fn sap_user(entry: &Indexed, whole: &VaultEntry) -> Option<FieldVm> {
         .iter()
         .find(|field| field.key == KEY_USER)
         .filter(|field| entry.kind == ListKind::Sap && !field.value.trim().is_empty())?;
-    let value = if is_secret(field) {
+    let value = if names::is_secret(field) {
         FieldValue::Secret
     } else if field.value.trim() == whole.username.trim() {
         return None;
@@ -677,7 +719,7 @@ fn fields(
             // that is what somebody wanted. Where only this window does, the
             // value stays in reach: a line says it is there, and the eye and
             // a copy work as for a password.
-            if !field.protected && is_secret(field) && field.key != KEY_USER {
+            if !field.protected && names::is_secret(field) && field.key != KEY_USER {
                 fields.push(FieldVm::new(
                     FieldId::Custom(field.key.clone().into()),
                     label_elsewhere(&field.key),
@@ -686,7 +728,7 @@ fn fields(
             }
             continue;
         }
-        let value = if is_secret(field) {
+        let value = if names::is_secret(field) {
             FieldValue::Secret
         } else {
             match names::some_name(&field.value) {
@@ -775,15 +817,25 @@ fn worded(
         &|entry| called(entry, false, true),
         &|entry| called(entry, true, true),
     ];
+    // How many have each name. A folder can hold thousands of systems, so
+    // they are counted once and not compared with one another.
+    let counted: [OnceCell<HashMap<SharedString, usize>>; 5] = Default::default();
     let name = |entry: &Indexed| {
-        names
-            .iter()
-            .find(|of| {
-                let name = of(entry);
-                members.iter().filter(|other| of(other) == name).count() < 2
-            })
-            .unwrap_or(&names[4])(entry)
+        let alone = names.iter().zip(&counted).find_map(|(of, counted)| {
+            let counted = counted.get_or_init(|| {
+                let mut counted = HashMap::new();
+                for member in members {
+                    *counted.entry(of(member)).or_default() += 1;
+                }
+                counted
+            });
+            let name = of(entry);
+            (counted.get(&name).is_none_or(|count| *count < 2)).then_some(name)
+        });
+        alone.unwrap_or_else(|| names[4](entry))
     };
+    let by_key: HashMap<&EntryKey, &Indexed> =
+        members.iter().map(|entry| (&entry.key, *entry)).collect();
     stops
         .into_iter()
         .map(|stop| LineStop {
@@ -795,7 +847,7 @@ fn worded(
             systems: stop
                 .systems
                 .iter()
-                .filter_map(|key| members.iter().find(|entry| entry.key == *key))
+                .filter_map(|key| by_key.get(key))
                 .map(|entry| LineSystem {
                     key: entry.key.clone(),
                     name: name(entry),
@@ -873,6 +925,19 @@ impl std::fmt::Debug for MainAction {
             .field("does", &self.does)
             .field("lacks", &self.lacks)
             .finish()
+    }
+}
+
+impl std::fmt::Debug for SecondAction {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "SecondAction({:?})", self.does)
+    }
+}
+
+/// Every word of it can name a system, a user or a folder.
+impl std::fmt::Debug for ProductionQuestion {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("ProductionQuestion")
     }
 }
 

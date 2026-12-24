@@ -17,6 +17,23 @@ impl CommandId {
     pub const ENTRY_COPY_URL: CommandId = CommandId("entry.copy_url");
     pub const ENTRY_OPEN_URL: CommandId = CommandId("entry.open_url");
     pub const ENTRY_SHOW_IN_APP: CommandId = CommandId("entry.show_in_app");
+    pub const ENTRY_EDIT: CommandId = CommandId("entry.edit");
+    pub const ENTRY_FAVORITE: CommandId = CommandId("entry.favorite");
+    pub const ENTRY_TYPE: CommandId = CommandId("entry.type_elsewhere");
+    pub const ENTRY_DUPLICATE: CommandId = CommandId("entry.duplicate");
+    pub const ENTRY_MOVE: CommandId = CommandId("entry.move_entry");
+    pub const ENTRY_HIDE_NOTICE: CommandId = CommandId("entry.hide_notice");
+    pub const ENTRY_TO_TRASH: CommandId = CommandId("entry.to_trash");
+    pub const TRASH_RESTORE: CommandId = CommandId("trash.restore");
+    pub const TRASH_DELETE_FOREVER: CommandId = CommandId("trash.delete_forever");
+    pub const FOLDER_NEW: CommandId = CommandId("folder.new_folder");
+    pub const FOLDER_RENAME: CommandId = CommandId("folder.rename");
+    pub const FOLDER_TO_TRASH: CommandId = CommandId("folder.folder_to_trash");
+    pub const VAULT_SHOW: CommandId = CommandId("vault.show_vault");
+    pub const VAULT_UNLOCK: CommandId = CommandId("vault.unlock");
+    pub const VAULT_SYNC: CommandId = CommandId("vault.sync_vault");
+    pub const VAULT_OPEN_FILE: CommandId = CommandId("vault.open_vault_file");
+    pub const VAULT_ADD_SHAREPOINT: CommandId = CommandId("vault.add_sharepoint");
     pub const APP_NEW_ENTRY: CommandId = CommandId("app.new_entry");
     pub const APP_GENERATE_PASSWORD: CommandId = CommandId("app.generate_password");
     pub const APP_QUICK_ACCESS: CommandId = CommandId("app.quick_access");
@@ -39,7 +56,7 @@ pub(super) static COMMANDS: &[CommandSpec] = &[
         label_key: "action.primary.label",
         label: || tr!("action.primary.label"),
         keys: &["enter"],
-        surfaces: &[Surface::Panel],
+        surfaces: &[Surface::Panel, Surface::EntryMenu],
         target: TargetKind::Entry,
         enabled: any_entry,
         touches_secret: true,
@@ -75,7 +92,7 @@ pub(super) static COMMANDS: &[CommandSpec] = &[
         label_key: "action.copy_username.label",
         label: || tr!("action.copy_username.label"),
         keys: &["cmd-c"],
-        surfaces: &[Surface::Panel],
+        surfaces: &[Surface::Panel, Surface::EntryMenu],
         target: TargetKind::Entry,
         enabled: with_username,
         touches_secret: false,
@@ -85,7 +102,7 @@ pub(super) static COMMANDS: &[CommandSpec] = &[
         label_key: "action.copy_password.label",
         label: || tr!("action.copy_password.label"),
         keys: &["cmd-shift-c"],
-        surfaces: &[Surface::Panel],
+        surfaces: &[Surface::Panel, Surface::EntryMenu],
         target: TargetKind::Entry,
         enabled: with_password,
         touches_secret: true,
@@ -95,7 +112,7 @@ pub(super) static COMMANDS: &[CommandSpec] = &[
         label_key: "action.copy_code.label",
         label: || tr!("action.copy_code.label"),
         keys: &["alt-cmd-c"],
-        surfaces: &[Surface::Panel],
+        surfaces: &[Surface::Panel, Surface::EntryMenu],
         target: TargetKind::Entry,
         enabled: with_one_time_code,
         touches_secret: true,
@@ -105,7 +122,7 @@ pub(super) static COMMANDS: &[CommandSpec] = &[
         label_key: "action.copy_url.label",
         label: || tr!("action.copy_url.label"),
         keys: &["cmd-shift-l"],
-        surfaces: &[Surface::Panel],
+        surfaces: &[Surface::Panel, Surface::EntryMenu],
         target: TargetKind::Entry,
         enabled: with_address,
         touches_secret: false,
@@ -130,15 +147,113 @@ pub(super) static COMMANDS: &[CommandSpec] = &[
         enabled: any_entry,
         touches_secret: false,
     },
-    // Offered where no entry is selected: a search without a match, or a
-    // vault without an entry. It stands first there, since it is what helps.
-    // Next to an entry the list is about that entry, and Cmd+N still works.
+    // The main window changes entries, folders and vaults with these. A key
+    // means the entry that is shown, or the folder the keyboard is on in the
+    // sidebar.
+    CommandSpec {
+        id: CommandId::ENTRY_EDIT,
+        label_key: "action.edit.label",
+        label: || tr!("action.edit.label"),
+        keys: &["cmd-e"],
+        surfaces: &[Surface::EntryMenu],
+        target: TargetKind::Entry,
+        enabled: any_entry,
+        touches_secret: false,
+    },
+    // One command for both ways; `label_for` says which one it is.
+    CommandSpec {
+        id: CommandId::ENTRY_FAVORITE,
+        label_key: "action.favorite.label",
+        label: || tr!("action.favorite.label"),
+        keys: &["cmd-d"],
+        surfaces: &[Surface::EntryMenu],
+        target: TargetKind::Entry,
+        enabled: any_entry,
+        touches_secret: false,
+    },
+    // Types the user and the password into the window somebody goes to next.
+    CommandSpec {
+        id: CommandId::ENTRY_TYPE,
+        label_key: "action.type_elsewhere.label",
+        label: || tr!("action.type_elsewhere.label"),
+        keys: &["cmd-shift-t"],
+        surfaces: &[Surface::EntryMenu],
+        target: TargetKind::Entry,
+        enabled: with_a_login,
+        touches_secret: true,
+    },
+    CommandSpec {
+        id: CommandId::ENTRY_DUPLICATE,
+        label_key: "action.duplicate.label",
+        label: || tr!("action.duplicate.label"),
+        keys: &[],
+        surfaces: &[Surface::MoreMenu, Surface::EntryMenu],
+        target: TargetKind::Entry,
+        enabled: any_entry,
+        touches_secret: false,
+    },
+    CommandSpec {
+        id: CommandId::ENTRY_MOVE,
+        label_key: "action.move_entry.label",
+        label: || tr!("action.move_entry.label"),
+        keys: &[],
+        surfaces: &[Surface::MoreMenu, Surface::EntryMenu],
+        target: TargetKind::Entry,
+        enabled: any_entry,
+        touches_secret: false,
+    },
+    // On "Security" only, where the window knows whether there is a notice.
+    CommandSpec {
+        id: CommandId::ENTRY_HIDE_NOTICE,
+        label_key: "action.hide_notice.label",
+        label: || tr!("action.hide_notice.label"),
+        keys: &[],
+        surfaces: &[Surface::MoreMenu, Surface::EntryMenu],
+        target: TargetKind::Entry,
+        enabled: any_entry,
+        touches_secret: false,
+    },
+    CommandSpec {
+        id: CommandId::ENTRY_TO_TRASH,
+        label_key: "action.to_trash.label",
+        label: || tr!("action.to_trash.label"),
+        keys: &["cmd-backspace"],
+        surfaces: &[Surface::MoreMenu, Surface::EntryMenu],
+        target: TargetKind::Entry,
+        enabled: any_entry,
+        touches_secret: false,
+    },
+    // Return restores, as the main action of what is in the trash.
+    CommandSpec {
+        id: CommandId::TRASH_RESTORE,
+        label_key: "action.restore.label",
+        label: || tr!("action.restore.label"),
+        keys: &["enter"],
+        surfaces: &[Surface::TrashMenu],
+        target: TargetKind::Trashed,
+        enabled: unlocked,
+        touches_secret: false,
+    },
+    CommandSpec {
+        id: CommandId::TRASH_DELETE_FOREVER,
+        label_key: "action.delete_forever.label",
+        label: || tr!("action.delete_forever.label"),
+        keys: &[],
+        surfaces: &[Surface::TrashMenu],
+        target: TargetKind::Trashed,
+        enabled: unlocked,
+        touches_secret: false,
+    },
+    // Quick Access offers it where no entry is selected: a search without a
+    // match, or a vault without an entry. It stands first there, since it is
+    // what helps. Next to an entry the list is about that entry, and Cmd+N
+    // still works. From the menu of a folder the entry comes into that folder.
     CommandSpec {
         id: CommandId::APP_NEW_ENTRY,
         label_key: "action.new_entry.label",
         label: || tr!("action.new_entry.label"),
         keys: &["cmd-n"],
-        surfaces: &[Surface::Panel],
+        surfaces: &[Surface::Panel, Surface::FolderMenu],
         target: TargetKind::None,
         enabled: without_an_entry,
         touches_secret: false,
@@ -153,6 +268,90 @@ pub(super) static COMMANDS: &[CommandSpec] = &[
         surfaces: &[Surface::Panel],
         target: TargetKind::None,
         enabled: unlocked,
+        touches_secret: false,
+    },
+    CommandSpec {
+        id: CommandId::FOLDER_NEW,
+        label_key: "action.new_folder.label",
+        label: || tr!("action.new_folder.label"),
+        keys: &["cmd-shift-n"],
+        surfaces: &[Surface::FolderMenu],
+        target: TargetKind::Folder,
+        enabled: unlocked,
+        touches_secret: false,
+    },
+    CommandSpec {
+        id: CommandId::FOLDER_RENAME,
+        label_key: "action.rename.label",
+        label: || tr!("action.rename.label"),
+        keys: &["cmd-e"],
+        surfaces: &[Surface::FolderMenu],
+        target: TargetKind::Folder,
+        enabled: unlocked,
+        touches_secret: false,
+    },
+    CommandSpec {
+        id: CommandId::FOLDER_TO_TRASH,
+        label_key: "action.folder_to_trash.label",
+        label: || tr!("action.folder_to_trash.label"),
+        keys: &["cmd-backspace"],
+        surfaces: &[Surface::FolderMenu],
+        target: TargetKind::Folder,
+        enabled: unlocked,
+        touches_secret: false,
+    },
+    // What a click on its row does. The window shows the first one for a vault
+    // that is unlocked, and the other one for a locked vault.
+    CommandSpec {
+        id: CommandId::VAULT_SHOW,
+        label_key: "action.show_vault.label",
+        label: || tr!("action.show_vault.label"),
+        keys: &[],
+        surfaces: &[Surface::VaultMenu],
+        target: TargetKind::Vault,
+        enabled: always,
+        touches_secret: false,
+    },
+    CommandSpec {
+        id: CommandId::VAULT_UNLOCK,
+        label_key: "action.unlock.label",
+        label: || tr!("action.unlock.label"),
+        keys: &[],
+        surfaces: &[Surface::VaultMenu],
+        target: TargetKind::Vault,
+        enabled: always,
+        touches_secret: false,
+    },
+    // Only the vault that is shown, and only where it syncs.
+    CommandSpec {
+        id: CommandId::VAULT_SYNC,
+        label_key: "action.sync_vault.label",
+        label: || tr!("action.sync_vault.label"),
+        keys: &["cmd-r"],
+        surfaces: &[Surface::VaultMenu],
+        target: TargetKind::Vault,
+        enabled: unlocked,
+        touches_secret: false,
+    },
+    // The ways to a vault that is not in the list of vaults.
+    CommandSpec {
+        id: CommandId::VAULT_OPEN_FILE,
+        label_key: "action.open_vault_file.label",
+        label: || tr!("action.open_vault_file.label"),
+        keys: &[],
+        surfaces: &[Surface::AddVaultMenu],
+        target: TargetKind::None,
+        enabled: always,
+        touches_secret: false,
+    },
+    CommandSpec {
+        id: CommandId::VAULT_ADD_SHAREPOINT,
+        label_key: "action.add_sharepoint.label",
+        label: || tr!("action.add_sharepoint.label"),
+        keys: &[],
+        surfaces: &[Surface::AddVaultMenu],
+        target: TargetKind::None,
+        enabled: always,
         touches_secret: false,
     },
     // The menu bar item's menu lists the commands it offers in this order.
@@ -207,7 +406,7 @@ pub(super) static COMMANDS: &[CommandSpec] = &[
         label_key: "action.lock_all.label",
         label: || tr!("action.lock_all.label"),
         keys: &["cmd-l"],
-        surfaces: &[Surface::Panel, Surface::StatusMenu],
+        surfaces: &[Surface::Panel, Surface::StatusMenu, Surface::VaultMenu],
         target: TargetKind::None,
         enabled: unlocked,
         touches_secret: false,
@@ -334,6 +533,10 @@ fn with_password(ctx: &CommandCtx) -> Enablement {
 
 fn with_username(ctx: &CommandCtx) -> Enablement {
     shown_if(entry(ctx).is_some_and(|selection| selection.has_username))
+}
+
+fn with_a_login(ctx: &CommandCtx) -> Enablement {
+    shown_if(entry(ctx).is_some_and(|selection| selection.has_username || selection.has_password))
 }
 
 fn with_one_time_code(ctx: &CommandCtx) -> Enablement {

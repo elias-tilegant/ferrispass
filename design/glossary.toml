@@ -163,8 +163,8 @@ en = ["Pending password", "Emergency sheet", "Open at login"]
 
 [[term]]
 id = "security"
-de = ["Sicherheit", "Nach einem Austritt"]
-en = ["Security", "After someone leaves"]
+de = ["Sicherheit", "Wenn jemand geht"]
+en = ["Security", "When someone leaves"]
 avoid_de = ["Score"]
 
 # ---------------------------------------------------------------- phrases --

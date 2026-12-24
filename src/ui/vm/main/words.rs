@@ -38,11 +38,11 @@ pub(super) fn kind_choice(kind: ListKind) -> SharedString {
 /// A role in a list and in a system line: "Production".
 pub(super) fn role(role: SystemRole) -> SharedString {
     match role {
-        SystemRole::Sandbox => tr!("main.role.sandbox"),
-        SystemRole::Development => tr!("main.role.development"),
-        SystemRole::Quality => tr!("main.role.quality"),
+        SystemRole::Sandbox => tr!("glossary.role_in_a_list.sandbox"),
+        SystemRole::Development => tr!("glossary.role_in_a_list.development"),
+        SystemRole::Quality => tr!("glossary.role_in_a_list.quality"),
         SystemRole::PreProduction => tr!("main.role.pre_production"),
-        SystemRole::Production => tr!("main.role.production"),
+        SystemRole::Production => tr!("glossary.role_in_a_list.production"),
     }
 }
 

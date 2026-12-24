@@ -18,6 +18,7 @@
 
 pub(super) mod axis;
 mod blank;
+mod carried;
 pub(super) mod control;
 mod editor;
 mod entry_head;
@@ -28,7 +29,7 @@ mod field_line;
 mod fold;
 mod list_head;
 mod live;
-mod main_action;
+pub(super) mod main_action;
 mod mark;
 mod measure;
 pub(super) mod name;
@@ -40,6 +41,7 @@ mod tile;
 
 pub use axis::EntryColumn;
 pub use blank::{AxisLine, BlankTitle, Shelf, Welcome};
+pub use carried::{Carried, CarriedCard};
 pub use control::{QuietVerb, Tool, Underlay, VerbSize, VerbTone};
 pub use editor::{
     EditBar, EditField, EditLine, EditNote, EditTitle, HiddenField, MoreFields, SaveButton,
@@ -64,6 +66,8 @@ pub use measure::{
 pub use name::FadingName;
 pub use nodes::Announcement;
 pub use sheet::{GROUND_MARGIN, WindowGround, sheet_radius};
-pub use sidebar::{PlaceRow, PlaceZone, Sidebar, SyncLine, SyncState, moved};
+pub use sidebar::{
+    HintLine, Measured, PlaceRow, PlaceZone, Sidebar, SyncLine, SyncState, ZoneHead, moved,
+};
 pub use system_line::{SystemLine, SystemRole, SystemStop};
 pub use tile::{EntryTile, TileLetter};

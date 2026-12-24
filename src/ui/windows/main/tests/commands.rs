@@ -83,6 +83,16 @@ fn copies_of_the_test_system(app: &App, cx: &mut TestAppContext) -> usize {
 
 const TRASH: &str = "the trash";
 
+/// What changes an entry. In the sidebar the same keys are about a folder, or
+/// about nothing.
+const CHANGES: [&str; 5] = [
+    "the star",
+    "the editor",
+    "another folder",
+    "a second one like it",
+    TRASH,
+];
+
 /// What a command of the first step does to NHQ 100, while the old window's
 /// code has the mailbox selected.
 const CASES: [Case; 12] = [
@@ -196,6 +206,8 @@ const CASES: [Case; 12] = [
     },
 ];
 
+/// Wherever the keyboard is, a command means the entry that is shown and no
+/// other one. Only in the sidebar what changes an entry does not mean it.
 #[gpui::test]
 fn every_command_means_the_entry_that_is_shown(cx: &mut TestAppContext) {
     let app = open(cx, consultant());
@@ -219,15 +231,18 @@ fn every_command_means_the_entry_that_is_shown(cx: &mut TestAppContext) {
             put_focus(&app, cx, on);
             assert!(!(case.meant)(&app, cx, &key), "{} at the start", case.name);
             (case.run)(&app, cx);
-            if (case.meant)(&app, cx, &key) {
+            let meant = (case.meant)(&app, cx, &key);
+            if meant == (on == On::Sidebar && CHANGES.contains(&case.name)) {
+                wrong.push(format!("{} with the focus on {on:?}", case.name));
+            }
+            if meant {
                 (case.back)(&app, cx, &key);
             } else {
-                wrong.push(format!("{} with the focus on {on:?}", case.name));
                 close(&app, cx, &key);
             }
         }
     }
-    assert!(wrong.is_empty(), "missed the entry: {wrong:#?}");
+    assert!(wrong.is_empty(), "meant something else: {wrong:#?}");
 }
 
 /// The key for the trash belongs to the text in the search field.
@@ -427,13 +442,13 @@ fn a_new_entry_begins_with_what_was_searched_for(cx: &mut TestAppContext) {
     app.with(cx, |view, window, cx| {
         view.go_to(Place::Group(folder.clone()), window, cx);
         assert_eq!(
-            view.of_a_new_entry(),
-            (SharedString::default(), Some(folder.clone()))
+            view.of_a_new_entry(window, cx),
+            Some((SharedString::default(), Some(folder.clone())))
         );
     });
     app.keys(cx, "cmd-f z z q");
-    let begins = app.view.read_with(cx, |view, _| view.of_a_new_entry());
-    assert_eq!(begins.0.as_ref(), "zzq");
+    let begins = app.with(cx, |view, window, cx| view.of_a_new_entry(window, cx));
+    assert_eq!(begins.expect("an entry").0.as_ref(), "zzq");
     app.dispatch(cx, &NewEntry);
     assert_eq!(app.overlay(cx), Overlay::AddEntry);
 }
@@ -510,7 +525,7 @@ fn the_keys_in_the_sidebar_stay_on_a_row(cx: &mut TestAppContext) {
         let sidebar = view.vm.sidebar().expect("the places");
         let rows = sidebar.rows.iter();
         rows.filter(|row| row.zone == crate::ui::vm::main::Zone::Middle)
-            .filter(|row| row.item != crate::ui::vm::main::SidebarItem::Head)
+            .filter(|row| !matches!(row.item, crate::ui::vm::main::SidebarItem::Head(_)))
             .count()
     });
     assert_eq!(at, Some(rows - 2), "of {rows} rows");

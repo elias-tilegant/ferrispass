@@ -25,15 +25,16 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Div, ElementId, FocusHandle, HighlightStyle,
-    InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, accesskit, div,
-    prelude::FluentBuilder as _, px, relative,
+    AnyElement, App, AppContext as _, ClickEvent, Div, ElementId, Entity, FocusHandle,
+    HighlightStyle, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point,
+    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    accesskit, div, prelude::FluentBuilder as _, px, relative,
 };
 
 use super::super::button::{ClickHandler, voiceover_press};
 use super::super::{AccessibilityId, RowParts};
-use super::control::inside_ring;
+use super::carried::{Carried, CarriedCard};
+use super::control::{MenuHandler, inside_ring, opens_menu};
 use super::mark::VaultMark;
 use super::name::{FADE, FadingName, fade_right};
 use super::nodes::spoken;
@@ -103,6 +104,10 @@ impl RowName {
     }
 }
 
+/// Runs when somebody begins to carry the row somewhere, with the card that
+/// goes along.
+type CarryHandler = Rc<dyn Fn(&Entity<CarriedCard>, &mut Window, &mut App)>;
+
 /// One entry of the list.
 #[derive(IntoElement)]
 pub struct EntryRow {
@@ -114,6 +119,7 @@ pub struct EntryRow {
     marked: Vec<Range<usize>>,
     role: Option<(SharedString, bool)>,
     word: Option<RowWord>,
+    done: bool,
     selected: bool,
     list_focused: bool,
     list: Option<FocusHandle>,
@@ -123,6 +129,8 @@ pub struct EntryRow {
     opens: Option<SharedString>,
     place: Option<(usize, usize)>,
     on_click: Option<ClickHandler>,
+    on_menu: Option<MenuHandler>,
+    carries: Option<(SharedString, CarryHandler)>,
     accessibility_id: Option<AccessibilityId>,
 }
 
@@ -142,6 +150,7 @@ impl EntryRow {
             marked: Vec::new(),
             role: None,
             word: None,
+            done: false,
             selected: false,
             list_focused: true,
             list: None,
@@ -151,6 +160,8 @@ impl EntryRow {
             opens: None,
             place: None,
             on_click: None,
+            on_menu: None,
+            carries: None,
             accessibility_id: None,
         }
     }
@@ -180,6 +191,13 @@ impl EntryRow {
         self
     }
 
+    /// What there was to do about the entry is done: a check mark ends the
+    /// first line. It has no name of its own, the row says it in words.
+    pub fn done(mut self, done: bool) -> Self {
+        self.done = done;
+        self
+    }
+
     /// Whether the entry shows beside the list.
     pub fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
@@ -204,7 +222,8 @@ impl EntryRow {
         self
     }
 
-    /// Draws the focus ring without the focus, for a picture of it.
+    /// Draws the focus ring without the focus: where the list has the
+    /// keyboard and no row is selected.
     pub fn ringed(mut self, ringed: bool) -> Self {
         self.ringed = ringed;
         self
@@ -235,6 +254,28 @@ impl EntryRow {
     /// groups do not count.
     pub fn place(mut self, at: usize, of: usize) -> Self {
         self.place = Some((at, of));
+        self
+    }
+
+    /// The row can be dragged to a place that takes a [`Carried`]. `entry` is
+    /// what that place is told, and `begins` runs with the card that goes
+    /// along. A press that only slipped is still a click.
+    pub fn carries(
+        mut self,
+        entry: impl Into<SharedString>,
+        begins: impl Fn(&Entity<CarriedCard>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.carries = Some((entry.into(), Rc::new(begins)));
+        self
+    }
+
+    /// Runs with the place of the pointer when the right mouse button goes
+    /// down on the row.
+    pub fn on_menu(
+        mut self,
+        handler: impl Fn(&Point<Pixels>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_menu = Some(Rc::new(handler));
         self
     }
 
@@ -316,6 +357,7 @@ impl RenderOnce for EntryRow {
                         .child(verb),
                 )
         });
+        let carried_name = self.name.clone();
         let compact = self.compact;
         let share = |part: Div| {
             part.flex()
@@ -366,6 +408,12 @@ impl RenderOnce for EntryRow {
                 .text_color(color)
                 .children(before)
                 .child(fading(text))
+        });
+        let done = self.done.then(|| {
+            glyph(FpIcon::Check, IconSize::Chip12)
+                .debug_selector(|| "fp-entry-done".into())
+                .flex_none()
+                .text_color(colors.status_ok_text.hsla)
         });
         let line = || {
             div()
@@ -448,7 +496,8 @@ impl RenderOnce for EntryRow {
                     line()
                         .text_style(title)
                         .child(fading(self.name.clone()).fill())
-                        .children(role),
+                        .children(role)
+                        .children(done),
                 )
                 .when(has_second, |this| {
                     this.child(
@@ -461,7 +510,7 @@ impl RenderOnce for EntryRow {
                     )
                 })
         };
-        let tile = self.tile.selected(self.selected);
+        let tile = self.tile.clone().selected(self.selected);
         let row = div()
             .id(self.id)
             .debug_selector(|| "fp-entry-row".into())
@@ -505,10 +554,30 @@ impl RenderOnce for EntryRow {
             .when(self.selected && self.list_focused, |this| {
                 this.aria_active_descendant()
             })
+            .when_some(self.carries, |this, (entry, begins)| {
+                let carried = Carried::new(entry.clone(), carried_name, self.tile.clone());
+                let click = self.on_click.clone();
+                this.on_drag(carried, move |carried, grip, window, cx| {
+                    let began = window.mouse_position();
+                    let card = cx.new(|_| CarriedCard::new(carried.clone(), grip, began));
+                    begins(&card, window, cx);
+                    card
+                })
+                .can_drop(move |what, _, _| {
+                    what.downcast_ref::<Carried>()
+                        .is_some_and(|carried| *carried.entry() == *entry)
+                })
+                .on_drop::<Carried>(move |carried, window, cx| {
+                    if let Some(click) = click.as_ref().filter(|_| !carried.is_on_its_way()) {
+                        click(&ClickEvent::default(), window, cx);
+                    }
+                })
+            })
             .when_some(self.on_click, |this, handler| {
                 this.on_a11y_action(accesskit::Action::Click, voiceover_press(handler.clone()))
                     .on_click(move |event, window, cx| handler(event, window, cx))
             })
+            .map(|this| opens_menu(this, self.on_menu))
             .child(if self.compact { tile.bare() } else { tile })
             .child(div().flex_1().min_w(px(0.)).child(texts))
             .children(opens)
@@ -562,6 +631,29 @@ mod tests {
         )
         .second("N.WEISS")
         .role("Production", true)
+    }
+
+    /// A check mark ends the first line, behind the role, and leaves the
+    /// second one to what the row says.
+    #[gpui::test]
+    fn a_check_mark_ends_the_first_line(cx: &mut TestAppContext) {
+        let cx = probe::window(cx, |_, _| {
+            let name = RowName::new(RowParts::new("", "BRQ 200"));
+            let row = EntryRow::new("row", EntryTile::new(FpIcon::Key), "BRQ 200", name)
+                .second("new password, 10:42")
+                .role("Quality", false)
+                .done(true);
+            div().w(px(300.)).child(row).into_any_element()
+        });
+        let of = |cx: &mut gpui::VisualTestContext, name| cx.debug_bounds(name).expect(name);
+        let (row, role, done) = (
+            of(cx, "fp-entry-row"),
+            of(cx, "fp-entry-role"),
+            of(cx, "fp-entry-done"),
+        );
+        assert_eq!(done.right(), row.right() - px(8.));
+        assert!(role.right() <= done.left(), "{role:?} {done:?}");
+        assert!(done.center().y < row.center().y, "{done:?} {row:?}");
     }
 
     /// A row says kind, name, role, customer, client, user, vault and what is

@@ -54,6 +54,9 @@ pub(super) enum Face {
 /// about to end.
 pub(super) struct WaitingCode {
     pub waiting: Waiting,
+    /// A menu or a question was open already when it began, and none has
+    /// opened since. Escape closes what came later first.
+    pub over_another: bool,
     _task: Task<()>,
 }
 
@@ -102,11 +105,12 @@ impl MainView {
         }
         self.face = face;
         self.page_pane.update(cx, |_, cx| cx.notify());
-        self.list_pane.update(cx, |_, cx| cx.notify());
+        self.draw_head(cx);
     }
 
     /// The clipboard service has a new copy. When it is not this view's, what
-    /// the page says about an earlier one is over.
+    /// the page says about an earlier one is over, and so is the wait for a
+    /// code.
     pub(super) fn something_was_copied(&mut self, cx: &mut Context<Self>) {
         if self.own_copies > 0 {
             self.own_copies -= 1;
@@ -114,8 +118,9 @@ impl MainView {
         }
         self.copied = None;
         self._flash = None;
+        self.stop_waiting(cx);
         self.page_pane.update(cx, |_, cx| cx.notify());
-        self.list_pane.update(cx, |_, cx| cx.notify());
+        self.draw_head(cx);
     }
 
     /// Clears the copy now. Its button goes with it, so somebody who came
@@ -145,7 +150,7 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(key) = self.live_or_say(cx) else {
+        let Some(key) = self.live_or_say(window, cx) else {
             return;
         };
         // An SAP system can have its user in a field of its own only.
@@ -238,10 +243,11 @@ impl MainView {
         });
         self.waiting = Some(WaitingCode {
             waiting,
+            over_another: self.lies_over_the_page(),
             _task: task,
         });
         self.page_pane.update(cx, |_, cx| cx.notify());
-        self.list_pane.update(cx, |_, cx| cx.notify());
+        self.draw_head(cx);
     }
 
     /// Copies the code now, or says how long it is until the next one starts.
@@ -264,7 +270,7 @@ impl MainView {
     pub(super) fn stop_waiting(&mut self, cx: &mut Context<Self>) {
         if self.waiting.take().is_some() {
             self.page_pane.update(cx, |_, cx| cx.notify());
-            self.list_pane.update(cx, |_, cx| cx.notify());
+            self.draw_head(cx);
         }
     }
 
@@ -312,7 +318,7 @@ impl MainView {
             flash: true,
         });
         self.page_pane.update(cx, |_, cx| cx.notify());
-        self.list_pane.update(cx, |_, cx| cx.notify());
+        self.draw_head(cx);
         self._flash = Some(cx.spawn(async move |view, cx| {
             cx.background_executor()
                 .timer(motion::HOLD_COPY_FLASH)
@@ -437,7 +443,7 @@ impl MainView {
 
     /// ⌘Y: a look at the password.
     pub(super) fn show_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.live_or_say(cx).is_none() {
+        if self.live_or_say(window, cx).is_none() {
             return;
         }
         let now = cx.background_executor().now();

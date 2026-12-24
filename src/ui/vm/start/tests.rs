@@ -118,7 +118,7 @@ fn icloud_drive_is_offered_only_while_it_is_on() {
 fn after_a_failure_the_button_makes_the_vault() {
     let mut start = typed(&[]);
     let create = start.check().unwrap();
-    assert_eq!(german(|| confirm_page(&start)).button, "Wird angelegt ...");
+    assert_eq!(german(|| confirm_page(&start)).button, "Wird angelegt …");
     start.made(&create.path, Err(CreateError::NoRoom));
     let page = german(|| place_page(&start));
     assert!((page.error.unwrap()).starts_with("Dort ist nicht genug Platz. Wähl"));

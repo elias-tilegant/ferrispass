@@ -8,42 +8,51 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, AppContext as _, Context, ElementId, Entity, IntoElement, KeyDownEvent,
-    ParentElement as _, Pixels, Render, SharedString, Size, Styled as _, WeakEntity, Window, div,
-    point, px, size,
+    App, AppContext as _, ClickEvent, Context, ElementId, Entity, IntoElement, KeyDownEvent,
+    ParentElement as _, Pixels, Point, Render, SharedString, Size, Styled as _, WeakEntity, Window,
+    div, point, px, size,
 };
 use gpui_component::input::InputState;
 use gpui_component::{VirtualListScrollHandle, v_virtual_list};
 
 use super::copy::{Copied, Face};
 use super::menu::{MenuKind, hanging};
+use super::on_screen::Drawn;
 use super::{MainView, on, title};
 use crate::app::actions::{MainToggleSidebar, NewEntry};
 use crate::app::kinds::Sid;
 use crate::app::services::copy_clock::CopyClock;
 use crate::domain::FaviconImage;
+use crate::keepass::SaveTrouble;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::main_window::{
     Announcement, ENTRY_ROW_GAP, EntryList, EntryRow, EntryTile, FOLD, GROUP_HEAD,
     GROUP_HEAD_STICKS, GroupHead, KindWord, ListHead, ListZone, QuietVerb, RowName, RowWord,
-    SearchCapsule, TileLetter, Tool, Voice, WindowThread, more_below,
+    SearchCapsule, TileLetter, Tool, VaultMark, Voice, WindowThread, more_below,
 };
+use crate::ui::ds::components::security::ListEnd;
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::tokens::{TEXT_SIZE_STANDARD, dimension};
 use crate::ui::ds::typography::u;
-use crate::ui::vm::main::{Density, EntryKey, EntryRow as RowVm, ListItem, ListKind};
+use crate::ui::vm::main::{
+    Apart, Density, EndDoes, EntryKey, EntryRow as RowVm, FolderRow, ListEnd as EndVm, ListItem,
+    ListKind, Narrow, Step,
+};
+use crate::ui::vm::save;
 use crate::{tp, tr};
 
 /// What the second line of the head says, at most one thing at a time.
 pub(super) enum Says<'a> {
     /// What could not be done.
     News(&'a SharedString),
-    /// An entry went to the trash and can still be taken back.
-    InTrash(SharedString),
+    /// An entry or a folder went somewhere, and ⌘Z still takes it back.
+    TakesBack(SharedString),
     /// A copy waits for the next one-time code.
     WaitsForCode,
     /// A copy of an entry that is not shown any more.
     Copied(&'a Copied, Face),
+    /// The last save failed, and no entry is shown whose page says so.
+    NotSaved(SaveTrouble),
     /// Where the search went.
     Scope(&'a SharedString),
 }
@@ -54,8 +63,8 @@ impl MainView {
         if let Some(news) = &self.news {
             return Some(Says::News(news));
         }
-        if let Some(entry) = self.vm.undoable_title(cx.background_executor().now()) {
-            return Some(Says::InTrash(entry));
+        if let Some(words) = self.vm.undo_words(cx.background_executor().now()) {
+            return Some(Says::TakesBack(words));
         }
         if self.waits_for_code() {
             return Some(Says::WaitsForCode);
@@ -65,20 +74,35 @@ impl MainView {
         {
             return Some(Says::Copied(copied, face));
         }
+        if let Some(unsaved) = self.vm.unsaved_beside_the_page() {
+            return Some(Says::NotSaved(unsaved.trouble));
+        }
         // Where it went says the page, when it found nothing.
         let list = self.vm.list().filter(|list| !list.found_nothing())?;
         list.head.scope.as_ref().map(Says::Scope)
     }
 
+    /// Whether the head of the list or the page of the entry says that the
+    /// last save failed. One place says it, and the foot of the sidebar does
+    /// where neither can: a vault without an entry has no list.
+    pub(super) fn says_what_failed(&self, cx: &App) -> bool {
+        self.vm.unsaved().is_some()
+            && (self.vm.unsaved_beside_the_page().is_none()
+                || !self.starts() && matches!(self.says(cx), Some(Says::NotSaved(_))))
+    }
+
     fn voice(&self, this: &WeakEntity<Self>, cx: &App) -> Option<Voice> {
         Some(match self.says(cx)? {
             Says::News(words) => Voice::News(words.clone(), None),
-            Says::InTrash(entry) => Voice::News(
-                tr!("main.undo.in_trash", entry = entry),
+            Says::TakesBack(words) => Voice::News(
+                words,
                 Some(Box::new(
                     QuietVerb::new("main-undo", tr!("main.undo.verb"))
                         .keys("cmd-z")
-                        .on_click(on(this, |main, _, window, cx| main.undo_delete(window, cx))),
+                        .on_click(on(this, |main, click, window, cx| {
+                            let began = main.began(click, cx);
+                            main.take_back(began.at, window, cx);
+                        })),
                 )),
             ),
             Says::WaitsForCode => Voice::News(tr!("quick.footer.waiting_for_code"), None),
@@ -105,6 +129,33 @@ impl MainView {
             Says::Copied(copied, _) => {
                 Voice::News(tr!("main.head.copied_kept", field = copied.label), None)
             }
+            Says::NotSaved(trouble) => {
+                let text = save::not_saved(trouble, false);
+                let help = save::InTheBar::of(trouble).label();
+                Voice::Trouble {
+                    words: [text.in_short, text.shortest],
+                    says: text.said,
+                    verb: Box::new(
+                        QuietVerb::new("main-save-help", help)
+                            .on_click(on(this, |main, _, window, cx| {
+                                main.about_the_failed_save(window, cx)
+                            })),
+                    ),
+                }
+            }
+            Says::Scope(words) if matches!(self.vm.apart(), Some(Apart::Leaving(_))) => {
+                Voice::Leads(
+                    words.clone(),
+                    Box::new(
+                        QuietVerb::new("main-back", tr!("after_leave.back"))
+                            .keys("escape")
+                            .on_click(on(this, |main, _: &ClickEvent, window, cx| {
+                                main.open_security(window, cx);
+                                main.focus_list(window, cx);
+                            })),
+                    ),
+                )
+            }
             Says::Scope(words) => Voice::Words(words.clone()),
         })
     }
@@ -118,52 +169,64 @@ impl MainView {
         }
         let head = &list.head;
         let open = self.menu_is_open(MenuKind::Kinds);
-        let pick = |label| {
-            QuietVerb::new("main-pick-kind", label)
+        let other = head.more.iter().find(|choice| choice.chosen);
+        let pick = |label: &SharedString| {
+            let verb = QuietVerb::new("main-pick-kind", label.clone())
                 .opens(open)
                 .on_click(on(this, |main, click, window, cx| {
                     main.toggle_menu(MenuKind::Kinds, click, window, cx);
-                }))
+                }));
+            match short(label) {
+                Some(few) => verb.always_short(few),
+                None => verb,
+            }
         };
         if head.searching {
             let kinds = head.kinds.iter().enumerate().map(|(at, kind)| {
-                let shows = kind.kind;
+                let shows = kind.to.clone();
                 KindWord::new(("main-kind", at), kind.word.clone(), kind.count)
                     .chosen(kind.chosen)
                     .on_click(on(this, move |main, click, window, cx| {
-                        main.show_kind(shows, window, cx);
+                        main.narrow(shows.clone(), window, cx);
                         main.back_to_the_list(click, window, cx);
                     }))
             });
-            return Some(ListHead::kinds(
-                "main-list-head",
-                kinds,
-                pick(tr!("main.group.rest")),
-            ));
+            let rest = other.map_or_else(|| tr!("main.group.rest"), |tag| tag.word.clone());
+            let heads = ListHead::kinds("main-list-head", kinds, pick(&rest));
+            return Some(heads.offers_more(!head.more.is_empty()));
         }
-        let named = ListHead::new("main-list-head", head.name.clone()).count(head.count);
-        let chosen = head.kinds.iter().find(|kind| kind.chosen);
+        let named = ListHead::new("main-list-head", head.name.clone());
+        let named = match head.number {
+            Some(number) => named.count(number),
+            None => named,
+        };
+        let chosen = other.or_else(|| head.kinds.iter().find(|kind| kind.chosen));
         Some(match chosen {
-            Some(kind) => named.pick(pick(kind.word.clone())),
+            Some(choice) => named.pick(pick(&choice.word)),
             None => named,
         })
     }
 
-    pub(super) fn show_kind(
+    pub(super) fn narrow(
         &mut self,
-        kind: Option<ListKind>,
+        to: Option<Narrow>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.vm.show_kind(kind);
+        self.vm.narrow(to);
         self.acted(window, cx);
         self.rows_pane.update(cx, |rows, _| rows.begin_again());
     }
 
     /// A click on a row picks its entry and gives the list the keyboard.
-    pub(super) fn click_row(&mut self, row: &RowVm, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn click_row(
+        &mut self,
+        key: &EntryKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.close_menu(window, cx);
-        self.pick(&row.key, window, cx);
+        self.pick(key, window, cx);
         self.focus_list(window, cx);
         self.draw_rows(cx);
     }
@@ -206,6 +269,8 @@ impl MainView {
 pub(super) struct ListPane {
     main: WeakEntity<MainView>,
     thread: Entity<Thread>,
+    /// What the last frame offered to take back.
+    pub shown_undo: Drawn<Step>,
     #[cfg(test)]
     pub drawn: usize,
 }
@@ -231,9 +296,15 @@ impl ListPane {
         Self {
             main,
             thread,
+            shown_undo: Drawn::default(),
             #[cfg(test)]
             drawn: 0,
         }
+    }
+
+    /// The vault is gone, and what was offered of it goes as well.
+    pub fn forget(&mut self) {
+        self.shown_undo = Drawn::default();
     }
 }
 
@@ -249,6 +320,11 @@ impl Render for ListPane {
             return around;
         };
         let main = main.read(cx);
+        if !main.covered {
+            let now = cx.background_executor().now();
+            self.shown_undo
+                .shows(main.the_undo(cx), main.noticed.rests.undo, now);
+        }
         let search = SearchCapsule::new("main-search", main.search_name(cx), &main.search)
             .keys("cmd-f")
             .on_clear(
@@ -348,9 +424,9 @@ struct Measured {
     /// The upper edge of each item, and the lower one of the last.
     edges: Vec<Pixels>,
     sizes: Rc<Vec<Size<Pixels>>>,
-    /// The place of each item among the entries.
+    /// The place of each item among those that can be selected.
     places: Vec<usize>,
-    entries: usize,
+    count: usize,
 }
 
 impl Measured {
@@ -359,14 +435,14 @@ impl Measured {
         let mut edges = Vec::with_capacity(items.len() + 1);
         let mut sizes = Vec::with_capacity(items.len());
         let mut places = Vec::with_capacity(items.len());
-        let (mut end, mut entries) = (px(0.), 0);
+        let (mut end, mut count) = (px(0.), 0);
         for item in items.iter() {
             let height = px(item.height(Density::Comfortable) * unit);
             edges.push(end);
             sizes.push(size(px(0.), height));
-            places.push(entries);
+            places.push(count);
             end += height;
-            entries += usize::from(item.entry().is_some());
+            count += usize::from(item.key().is_some());
         }
         edges.push(end);
         Self {
@@ -375,7 +451,7 @@ impl Measured {
             edges,
             sizes: Rc::new(sizes),
             places,
-            entries,
+            count,
         }
     }
 
@@ -393,7 +469,7 @@ impl Measured {
             .min(last);
         let name = self.items[..=at].iter().rev().find_map(|item| match item {
             ListItem::Head(name) => Some(name),
-            ListItem::Entry(_) => None,
+            ListItem::Entry(_) | ListItem::Folder(_) | ListItem::End(_) => None,
         })?;
         let end = top + unit * GROUP_HEAD.0;
         let pushed = (at + 1..=last)
@@ -425,7 +501,13 @@ impl Measured {
         } else {
             px(0.)
         };
-        let (upper, lower) = (self.edges[at] - above, self.edges[at + 1] + px(FOLD * unit));
+        // Behind the last entry comes what ends the list, which no key goes to.
+        let ends = |item: &&ListItem| matches!(item, ListItem::End(_));
+        let ends = self.items[at + 1..].iter().take_while(ends).count();
+        let (upper, lower) = (
+            self.edges[at] - above,
+            self.edges[at + 1 + ends] + px(FOLD * unit),
+        );
         let last = (self.edges[self.items.len()] + px(ROOM * unit) - view).max(px(0.));
         let wanted = if upper < top {
             upper
@@ -434,7 +516,9 @@ impl Measured {
             let least = lower - view;
             (0..at)
                 .map(|first| match self.items[first] {
-                    ListItem::Entry(_) if headed => self.edges[first] - px(HIDES * unit),
+                    ListItem::Entry(_) | ListItem::Folder(_) if headed => {
+                        self.edges[first] - px(HIDES * unit)
+                    }
                     _ => self.edges[first],
                 })
                 .find(|edge| *edge >= least)
@@ -516,17 +600,31 @@ impl RowsPane {
         let at = measured
             .items
             .iter()
-            .position(|item| item.entry().is_some_and(|row| Some(&row.key) == key))
+            .position(|item| key.is_some() && item.key() == key)
             .expect("the row");
         let begins = self.scroll.bounds().top() + self.scroll.offset().y;
         (begins + measured.edges[at], begins + measured.edges[at + 1])
+    }
+
+    /// Brings the row of `key` into view at once, for the menu that hangs from
+    /// it, and returns where that is: under the row.
+    pub fn brings_to(&mut self, key: &EntryKey) -> Option<Point<Pixels>> {
+        let measured = self.measured.as_ref()?;
+        let row = |item: &ListItem| item.key() == Some(key);
+        let at = measured.items.iter().position(row)?;
+        let list = self.scroll.bounds();
+        let top = measured.scroll_to(at, -self.scroll.offset().y, list.size.height);
+        self.scroll.set_offset(point(px(0.), -top));
+        let bottom = list.top() - top + measured.edges[at + 1];
+        let left = list.left() + px(dimension::SPACE_24);
+        Some(point(left, bottom.clamp(list.top(), list.bottom())))
     }
 
     /// The upper edge of the row of `key` in the list of the last frame, if
     /// anything of it was in view there.
     fn seen_at(&self, key: &EntryKey) -> Option<Pixels> {
         let measured = self.measured.as_ref()?;
-        let row = |item: &ListItem| item.entry().is_some_and(|row| row.key == *key);
+        let row = |item: &ListItem| item.key() == Some(key);
         let at = measured.items.iter().position(row)?;
         let (top, view) = (-self.scroll.offset().y, self.scroll.bounds().size.height);
         measured.shows(at, top, view).then_some(measured.edges[at])
@@ -566,28 +664,68 @@ impl RowsPane {
         let (Some(measured), Some(main)) = (&self.measured, self.main.upgrade()) else {
             return div().into_any_element();
         };
-        let row = match measured.items.get(at) {
+        let main = main.read(cx);
+        let (key, drawn) = match measured.items.get(at) {
             Some(ListItem::Head(name)) => {
                 return GroupHead::new(name.clone()).into_any_element();
             }
-            Some(ListItem::Entry(row)) => row,
+            Some(ListItem::Entry(row)) => {
+                let id = row_id("main-row", &row.key);
+                (&row.key, row_part(id, row, main.vault_name()))
+            }
+            Some(ListItem::Folder(row)) => (&row.key, folder_part(row, main.vault_name())),
+            Some(ListItem::End(end)) => return self.end(end),
             None => return div().into_any_element(),
         };
-        let main = main.read(cx);
-        let drawn = row_part(row_id("main-row", row), row, main.vault_name())
-            .selected(main.vm.selected() == Some(&row.key))
+        let drawn = if main.can_carry(key) {
+            let this = self.main.clone();
+            drawn.carries(key.as_str().to_string(), move |card, window, cx| {
+                let _ = this.update(cx, |main, cx| main.begins_to_carry(card, window, cx));
+            })
+        } else {
+            drawn
+        };
+        let drawn = drawn
+            .selected(main.vm.selected() == Some(key))
+            .ringed(main.rings(key, window))
             .list_focused(main.list_has_focus(window, cx))
             .in_list(&main.list_focus)
-            .place(measured.places[at], measured.entries)
+            .place(measured.places[at], measured.count)
             .on_click(on(&self.main, {
-                let row = row.clone();
-                move |main, _, window, cx| main.click_row(&row, window, cx)
+                let key = key.clone();
+                move |main, _, window, cx| main.click_row(&key, window, cx)
+            }))
+            .on_menu(on(&self.main, {
+                let key = key.clone();
+                move |main, at: &Point<Pixels>, window, cx| {
+                    main.menu_of_entry(&key, *at, window, cx);
+                }
             }));
         div()
             .w_full()
             .pb(u(ENTRY_ROW_GAP))
             .child(drawn)
             .into_any_element()
+    }
+}
+
+impl RowsPane {
+    /// A row behind the entries.
+    fn end(&self, end: &EndVm) -> gpui::AnyElement {
+        let does = end.does;
+        let id = match does {
+            EndDoes::ShowHidden => "main-end-hidden",
+            EndDoes::SomeoneLeaves => "main-end-leaves",
+        };
+        let row = ListEnd::new(id, end.words.clone())
+            .ruled(end.first)
+            .on_click(on(&self.main, move |main, click, window, cx| {
+                main.press_end(does, click, window, cx);
+            }));
+        match &end.verb {
+            Some(verb) => row.verb(verb.clone()).into_any_element(),
+            None => row.into_any_element(),
+        }
     }
 }
 
@@ -608,7 +746,7 @@ impl Render for RowsPane {
         let measured = (!known).then(|| Measured::of(&list.items, text_size));
         let selected = main.vm.selected().and_then(|key| list.position(key));
         let focus = main.list_focus.clone();
-        let empty = list.rows().next().is_none();
+        let empty = list.keys().next().is_none();
         if let Some(measured) = measured {
             let was_at = main.vm.selected().and_then(|key| self.seen_at(key));
             let is_at = selected.map(|at| measured.edges[at]);
@@ -638,7 +776,6 @@ impl Render for RowsPane {
                 .more(move || more_below(&follows))
                 .sticky(head)
                 .empty(empty)
-                .unselected(selected.is_none())
                 .child(rows),
         )
     }
@@ -646,11 +783,19 @@ impl Render for RowsPane {
 
 /// The id of the row of an entry. It goes with the entry, so that a list that
 /// changed does not take the pointer or the focus of one row for another's.
-pub(super) fn row_id(name: &'static str, row: &RowVm) -> ElementId {
-    ElementId::from((
-        ElementId::from(name),
-        SharedString::from(row.key.as_str().to_string()),
-    ))
+/// The vault is in it: "Security" can list an entry and its twin in a copy of
+/// the vault, which has the same id.
+pub(super) fn row_id(name: &'static str, key: &EntryKey) -> ElementId {
+    let own = format!("{key:?}");
+    ElementId::from((ElementId::from(name), SharedString::from(own)))
+}
+
+/// The row of a deleted folder, which says what is in it.
+fn folder_part(row: &FolderRow, vault: SharedString) -> EntryRow {
+    let (id, tile) = (row_id("main-row", &row.key), EntryTile::new(FpIcon::Folder));
+    let holds = row.holds.words();
+    let name = RowName::new(row.parts(&vault)).state(holds.clone());
+    EntryRow::new(id, tile, row.name.clone(), name).second(holds)
 }
 
 /// A row as the parts draw it, with what the model says of the entry.
@@ -663,8 +808,8 @@ pub(super) fn row_part(id: ElementId, row: &RowVm, vault: SharedString) -> Entry
         row.production,
     );
     let mut name = RowName::new(row.parts(&vault));
-    if let Some(state) = row.state_word() {
-        name = name.state(state);
+    if let Some(says) = row.says() {
+        name = name.state(says);
     }
     let mut drawn = EntryRow::new(id, tile, row.title.clone(), name);
     if let Some(second) = &row.second_line {
@@ -675,6 +820,12 @@ pub(super) fn row_part(id: ElementId, row: &RowVm, vault: SharedString) -> Entry
     }
     if let Some(state) = row.state_word() {
         drawn = drawn.word(RowWord::Due(state));
+    }
+    if let Some(apart) = &row.apart {
+        drawn = drawn.done(apart.done);
+        if apart.names_vault {
+            drawn = drawn.word(RowWord::Vault(VaultMark::own(), apart.vault.clone()));
+        }
     }
     drawn
 }
@@ -702,6 +853,17 @@ pub(super) fn tile(
     tile.production(production)
 }
 
+/// The word of a choice where the head of the list has no room for all of it.
+/// The menu has the whole one.
+fn short(word: &SharedString) -> Option<SharedString> {
+    const ROOM: usize = 18;
+    if word.chars().count() <= ROOM {
+        return None;
+    }
+    let kept: String = word.chars().take(ROOM - 1).collect();
+    Some(format!("{}…", kept.trim_end()).into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -714,6 +876,14 @@ mod tests {
 
     /// The head that sticks is the one whose group is under the edge, and
     /// none until the name of the first head has come to its place.
+    /// A word that fits stays as it is, and needs no tooltip then.
+    #[test]
+    fn only_a_long_word_is_cut() {
+        assert_eq!(short(&"With one-time code".into()), None);
+        let cut = short(&"#a-tag-that-has-no-room-there".into());
+        assert_eq!(cut.as_deref(), Some("#a-tag-that-has-n…"));
+    }
+
     #[test]
     fn the_head_of_the_group_under_the_edge_sticks() {
         let measured = Measured::of(&items(3), 13.);

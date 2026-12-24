@@ -1,0 +1,13 @@
+_version: 2
+# The calendar a day is picked from.
+calendar:
+  previous_month:
+    en: Previous month
+    de: Vorheriger Monat
+  next_month:
+    en: Next month
+    de: Nächster Monat
+  # After the date, for VoiceOver: "Monday, November 30, 2026, today".
+  today:
+    en: "%{day}, today"
+    de: "%{day}, heute"

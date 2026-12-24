@@ -88,10 +88,6 @@ impl AppShell {
         &self.new_entry_group_filter_input
     }
 
-    pub fn vault_switcher_input(&self) -> &Entity<InputState> {
-        &self.vault_switcher_input
-    }
-
     pub fn auto_type_sequence_input(&self) -> &Entity<InputState> {
         &self.auto_type_sequence_input
     }
@@ -412,6 +408,13 @@ impl AppShell {
             return true;
         }
         false
+    }
+
+    /// Whether nothing may lead to another vault now: while a lock waits for a
+    /// save, since only that one matters and no other can be opened, and until
+    /// the draft in the editor is settled.
+    pub(super) fn stays_with_this_vault(&mut self, cx: &mut Context<Self>) -> bool {
+        self.waiting_lock(cx).is_some() || self.entry_draft_blocks_close(cx)
     }
 
     /// Close the entry editor, asking first if there is anything to lose.

@@ -32,36 +32,46 @@
 //! first, or because the one that was selected is gone. Who takes an entry
 //! away here goes on with the one next to it, as in a list of mail. When it
 //! went by itself, by a sync, the view waits a moment before a press means the
-//! one that stands in its place ([`MainWindowVm::came_by_itself`]).
+//! one that stands in its place.
 
+mod apart;
 mod clock;
 mod detail;
+mod folders;
 mod index;
 pub mod landscape;
+mod menu;
 mod names;
 mod pages;
 mod rows;
 mod rules;
 mod sidebar;
+mod update_hint;
 mod words;
 
 #[cfg(test)]
 mod tests;
 
-pub use clock::{Reveal, RevealBy, SHOWN_BY_BUTTON, SHOWN_BY_KEY, UNDO, Undo};
+pub use apart::Apart;
+pub use clock::{Reveal, RevealBy, SHOWN_BY_BUTTON, SHOWN_BY_KEY, Step, UNDO, Undo};
 pub use detail::{
     DetailVm, Does, Fact, FieldId, FieldValue, FieldVm, FirstStep, Lacks, LineStop, LineSystem,
-    LineVm, MainAction, Notice, ProductionQuestion, SapGui, SecondAction,
+    LineVm, MainAction, Notice, ProductionQuestion, SapGui, SecondAction, Unsaved,
 };
-pub use index::{ListKind, SignInField};
+pub use folders::{FolderPage, FolderRow, Goal, Holds, Naming, ToDelete};
+pub use index::{ListKind, Narrow, SignInField};
 pub use landscape::SystemRole;
+pub use menu::{MenuCommand, Subject};
 pub use pages::{NamedVault, NoMatch, NothingSelected, Offered, Page, evening};
 pub use rows::{
-    Density, EXPIRES_SOON_DAYS, EntryRow, Expiry, KindCount, ListHead, ListItem, ListVm, RowState,
-    expiry,
+    ApartRow, Density, EXPIRES_SOON_DAYS, EndDoes, EntryRow, Expiry, KindCount, ListEnd, ListHead,
+    ListItem, ListVm, RowState, expiry,
 };
 pub use rules::{CopyShown, EscState, EscStep, esc};
-pub use sidebar::{EndSign, SidebarItem, SidebarRow, SidebarVm, SyncState, Zone};
+pub use sidebar::{
+    Adds, EndSign, SidebarItem, SidebarRow, SidebarVm, SyncState, Zone, vaults_by_name,
+};
+pub use update_hint::UpdateHint;
 
 /// A place of the window: everything, the favorites, a folder. The same type
 /// the old window has.
@@ -75,18 +85,22 @@ use std::time::Instant;
 use chrono::{DateTime, Local, NaiveDate, Utc};
 use gpui::SharedString;
 
-use crate::app::AppState;
 use crate::app::confirmed::{Confirmed, SignInTarget};
 use crate::app::read::{KnownVault, OpenVault, SnapshotId, VaultSession};
+use crate::app::{AppState, SaveStatus};
 use crate::i18n::{Language, current_language};
+use crate::tr;
 use crate::ui::ds::components::{ListSelection, move_selection};
 use crate::ui::vm::question::Question;
+use apart::{Care, Listed};
 use index::{Index, Indexed};
+use sidebar::CareRow;
 
 /// Which entry something is about: its id, and the vault it is in for as long
 /// as that is unlocked. A copy of a vault has the same ids, so a key that is
 /// left over from another vault, or from before a lock, equals none of this
-/// one.
+/// one. A folder in the trash is a line of the list like an entry, and has a
+/// key as well (`folders.rs`).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct EntryKey {
     vault: VaultSession,
@@ -168,7 +182,8 @@ struct Choice {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Follow {
     /// The same list in another state of the vault: the selection stays, and
-    /// goes to its neighbor only when its entry is gone.
+    /// goes to its neighbor only when its entry is gone, or when somebody has
+    /// just put it somewhere else.
     #[default]
     Settle,
     /// Another place or kind: the selection stays if the list has it.
@@ -187,6 +202,11 @@ struct SidebarKey {
     place: Place,
     vaults: Vec<KnownVault>,
     sync: SyncState,
+    naming: Option<Naming>,
+    /// Folders that are unfolded only while something is carried over them.
+    unfolded_for_a_drag: Vec<SharedString>,
+    update: Option<UpdateHint>,
+    care: CareRow,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -197,7 +217,7 @@ struct ListKey {
     vault: SharedString,
     place: Place,
     query: String,
-    filter: Option<ListKind>,
+    filter: Option<Narrow>,
     /// Which entries were used and when, for the list of those. It stays as
     /// it is while an entry is selected: the row somebody copies from does
     /// not jump to the top under the pointer.
@@ -205,6 +225,8 @@ struct ListKey {
     /// The state words go by the day and by what has expired.
     day: NaiveDate,
     expired: usize,
+    /// The list of a page that is no place, instead of all of this.
+    apart: Option<Listed>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -215,7 +237,7 @@ struct PageKey {
     choice: Option<Choice>,
     sap_gui: SapGui,
     typing: bool,
-    not_saved: bool,
+    unsaved: Option<Unsaved>,
     question: bool,
     several_vaults: bool,
     /// Only while no entry is shown.
@@ -257,16 +279,22 @@ struct Asked {
 pub struct MainWindowVm {
     place: Place,
     query: String,
-    filter: Option<ListKind>,
+    filter: Option<Narrow>,
     choice: Option<Choice>,
     follow: Follow,
     /// The entry somebody has just taken out of the list here.
     leaving: Option<EntryKey>,
+    /// The folder that gets a name now.
+    naming: Option<Naming>,
+    /// Folders that are unfolded only while something is carried over them.
+    unfolded_for_a_drag: Vec<SharedString>,
     /// What was selected when the search began.
     before_search: Option<Choice>,
 
     /// The vault that is shown, and the last place in every vault that was,
-    /// for as long as the app runs. In memory only: a place names a folder.
+    /// for as long as the app runs. In memory only, and nothing somebody wrote
+    /// into the vault: a folder is there with its id, and a tag, which is its
+    /// own name, is not kept.
     vault: Option<PathBuf>,
     places: HashMap<PathBuf, Place>,
 
@@ -284,6 +312,8 @@ pub struct MainWindowVm {
     confirmed: Confirmed,
     /// The last evening the page has said that it is late.
     said_evening: Option<NaiveDate>,
+    /// "Security" and "When someone leaves".
+    care: Care,
 }
 
 impl Default for MainWindowVm {
@@ -295,6 +325,8 @@ impl Default for MainWindowVm {
             choice: None,
             follow: Follow::default(),
             leaving: None,
+            naming: None,
+            unfolded_for_a_drag: Vec::new(),
             before_search: None,
             vault: None,
             places: HashMap::new(),
@@ -308,6 +340,7 @@ impl Default for MainWindowVm {
             question: None,
             confirmed: Confirmed::default(),
             said_evening: None,
+            care: Care::default(),
         }
     }
 }
@@ -340,11 +373,11 @@ impl MainWindowVm {
         !self.query.trim().is_empty()
     }
 
-    /// The kind somebody chose. The list shows all kinds while it has none of
-    /// this one, and says so in its head, so a choice never makes a place or a
-    /// search look empty.
-    pub fn filter(&self) -> Option<ListKind> {
-        self.filter
+    /// What somebody narrowed the list to. The list shows everything while it
+    /// has nothing of that, and says so in its head, so a choice never makes a
+    /// place or a search look empty.
+    pub fn filter(&self) -> Option<&Narrow> {
+        self.filter.as_ref()
     }
 
     /// The entry the page shows and the keys act on.
@@ -370,13 +403,20 @@ impl MainWindowVm {
     /// is shown already stays as it is, but the entries used last are put in
     /// order again.
     pub fn go_to(&mut self, place: Place) {
+        let was_apart = self.care.shown.is_some();
+        if was_apart {
+            self.leave_apart();
+        }
         if place == Place::RecentlyUsed
             && let Some((shown, _)) = &mut self.list
         {
             shown.used = None;
-        } else if self.place == place && !self.is_searching() && self.filter.is_none() {
+        } else if self.place == place && !self.is_searching() && self.filter.is_none() && !was_apart
+        {
             return;
         }
+        // It was about what the screen showed, which is another list now.
+        self.question = None;
         self.place = place;
         self.query.clear();
         self.filter = None;
@@ -401,7 +441,12 @@ impl MainWindowVm {
         }
         match (was_searching, self.is_searching()) {
             (false, true) => {
-                self.before_search = self.choice.clone();
+                // The page of a folder that is not in the trash was there for
+                // a question, which is over.
+                self.before_search = self
+                    .choice
+                    .clone()
+                    .filter(|choice| choice.in_trash || !self.is_folder(&choice.key));
                 // What was selected ends here, also when the first match is
                 // the same entry again.
                 self.select(None);
@@ -420,13 +465,14 @@ impl MainWindowVm {
         self.set_query("");
     }
 
-    /// Narrows the list to one kind, or shows all kinds again.
-    pub fn show_kind(&mut self, kind: Option<ListKind>) {
-        if self.filter == kind {
+    /// Narrows the list to one kind, one tag or the entries with a code, or
+    /// shows everything again.
+    pub fn narrow(&mut self, to: Option<Narrow>) {
+        if self.filter == to {
             return;
         }
         self.question = None;
-        self.filter = kind;
+        self.filter = to;
         self.follow = if self.is_searching() {
             Follow::FirstMatch
         } else {
@@ -435,11 +481,16 @@ impl MainWindowVm {
     }
 
     /// A click on a row, on a system of the line or on the first step. An
-    /// entry the vault does not have changes nothing.
+    /// entry the vault does not have changes nothing, and one of another vault
+    /// waits until that is shown ([`Self::wants_vault`]). The key of a folder
+    /// shows its page.
     pub fn pick(&mut self, key: &EntryKey) {
-        let Some(in_trash) = self.indexed(key).map(|entry| entry.in_trash) else {
+        let index = self.index.as_ref();
+        let Some(in_trash) = index.and_then(|index| index.is_in_trash(key)) else {
+            self.pick_elsewhere(key);
             return;
         };
+        self.switches_the_vault();
         self.select(Some(Choice {
             key: key.clone(),
             how: How::Picked,
@@ -455,7 +506,7 @@ impl MainWindowVm {
         };
         let at = self
             .selected()
-            .and_then(|key| list.rows().position(|row| row.key == *key));
+            .and_then(|key| list.keys().position(|listed| listed == key));
         let moved = move_selection(ListSelection::new(at, list.head.count), delta);
         self.pick_row(moved.index());
     }
@@ -472,10 +523,84 @@ impl MainWindowVm {
     }
 
     fn pick_row(&mut self, at: Option<usize>) {
-        let key = at.and_then(|at| Some(self.list()?.rows().nth(at)?.key.clone()));
+        let key = at.and_then(|at| self.list()?.keys().nth(at).cloned());
         if let Some(key) = key {
             self.pick(&key);
         }
+    }
+
+    /// Selects nothing: the page of a folder that was to be deleted goes.
+    pub fn pick_nothing(&mut self) {
+        self.select(None);
+    }
+
+    // ----------------------------------------------------- the folders --
+
+    /// Begins to give a folder its name, or ends it. The view has the field
+    /// and what is written in it. A folder that is not there is not named.
+    pub fn name_folder(&mut self, naming: Option<Naming>) {
+        self.naming = naming.filter(|naming| {
+            let id = match naming {
+                Naming::New { inside: None } => return self.index.is_some(),
+                Naming::New { inside: Some(id) } | Naming::Folder(id) => id,
+            };
+            self.index
+                .as_ref()
+                .is_some_and(|index| index.folder(id).is_some())
+        });
+    }
+
+    /// The folder that gets a name now.
+    pub fn naming(&self) -> Option<&Naming> {
+        self.naming.as_ref()
+    }
+
+    /// The key of the live folder `id`, for its page and for the trash.
+    pub fn folder_key(&self, id: &str) -> Option<EntryKey> {
+        let index = self.index.as_ref()?;
+        index
+            .folder(id)
+            .filter(|folder| folder.depth > 0)
+            .map(|folder| index.key(&folder.id))
+    }
+
+    /// The name of the live folder `id` as the vault has it, to change it.
+    pub fn folder_name(&self, id: &str) -> Option<SharedString> {
+        let folder = self.index.as_ref()?.folder(id)?;
+        Some(folder.own_name.clone())
+    }
+
+    /// The top of the vault, for a folder that comes into no other.
+    pub fn top_folder(&self) -> Option<SharedString> {
+        let top = self.index.as_ref()?.folders.first()?;
+        Some(top.id.clone())
+    }
+
+    /// Whether `key` is that of a folder, live or in the trash.
+    pub fn is_folder(&self, key: &EntryKey) -> bool {
+        self.index
+            .as_ref()
+            .is_some_and(|index| index.get(key).is_none() && index.is_in_trash(key).is_some())
+    }
+
+    /// The folders that have to be unfolded for a new one in the folder `id`
+    /// to be seen, from the outside in.
+    pub fn folded_on_the_way(&self, id: &str) -> Vec<SharedString> {
+        let index = self.index.as_ref();
+        index.map_or_else(Vec::new, |index| index.folded_on_the_way(id))
+    }
+
+    /// Whether the window shows the folder `id` or one in it.
+    pub fn shows_folder(&self, id: &str) -> bool {
+        let (Place::Group(shown), None) = (&self.place, self.apart()) else {
+            return false;
+        };
+        self.index.as_ref().is_some_and(|index| {
+            index
+                .way_to(shown)
+                .into_iter()
+                .any(|at| index.folders[at].id == id)
+        })
     }
 
     /// Shows an entry somebody asked for elsewhere, "Show in FerrisPass" in
@@ -504,15 +629,6 @@ impl MainWindowVm {
 
     // ------------------------------------------------------- the keys --
 
-    /// Whether the selected entry stands where another one was that went away
-    /// by itself. Nobody has seen that coming, so a press right after it can
-    /// still mean the other one, and the view lets a moment pass.
-    pub fn came_by_itself(&self) -> bool {
-        self.choice
-            .as_ref()
-            .is_some_and(|choice| choice.how == How::Neighbor)
-    }
-
     /// The main button was pressed, at `now`: when the key or the button of
     /// the mouse went down, which is what the question goes by. The view
     /// refreshes first, so that a change of the vault counts, runs what comes
@@ -525,7 +641,22 @@ impl MainWindowVm {
     /// [`Self::question_drawn`] says: without that call no press signs in to
     /// a production system. The model cannot tell a second press from a key
     /// that is held down, so the view keeps the repeats of one away.
+    ///
+    /// On "Security" and "When someone leaves" Return changes passwords, so
+    /// it signs in to nothing there, whatever the entry is.
     pub fn press(&mut self, by: PressedBy, now: Instant) -> Press {
+        if by == PressedBy::Return && self.apart().is_some() {
+            return Press::Nothing;
+        }
+        if let Some(folder) = self.page().and_then(Page::folder) {
+            // Of a folder that is still there the page asks, and the answer
+            // is no press of the main action.
+            return if folder.in_trash && self.selected() == Some(&folder.key) {
+                Press::Run(folder.key.clone(), Does::Restore)
+            } else {
+                Press::Nothing
+            };
+        }
         let Some(page) = self.page().and_then(Page::entry) else {
             return Press::Nothing;
         };
@@ -538,9 +669,6 @@ impl MainWindowVm {
             return Press::Nothing;
         }
         let (key, does, production) = (page.key.clone(), action.does, page.production);
-        if by == PressedBy::Click {
-            self.pick(&key);
-        }
         if does == Does::SignIn && production && !self.is_confirmed(&key) {
             let Some(vault) = self.index.as_ref().map(|index| index.id) else {
                 return Press::Nothing;
@@ -556,6 +684,8 @@ impl MainWindowVm {
                     }
                 }
                 _ => {
+                    // First, since picking an entry ends a question.
+                    self.pick_by(by, &key);
                     self.question = Some(Question::new(asked));
                     return Press::Asked;
                 }
@@ -565,7 +695,15 @@ impl MainWindowVm {
             }
         }
         self.question = None;
+        self.pick_by(by, &key);
         Press::Run(key, does)
+    }
+
+    /// A click on the large button also picks its entry.
+    fn pick_by(&mut self, by: PressedBy, key: &EntryKey) {
+        if by == PressedBy::Click {
+            self.pick(key);
+        }
     }
 
     /// What a sign-in with this entry goes to, for a production system.
@@ -669,55 +807,148 @@ impl MainWindowVm {
     }
 
     /// Somebody has just taken the entry `key` out of the list here: to the
-    /// trash, out of it, or for good. The view says so before it refreshes.
+    /// trash, out of it, to another folder, or for good. The view says so
+    /// before it refreshes.
     /// The entry next to it is the one they go on with.
     pub fn takes_away(&mut self, key: &EntryKey) {
         self.leaving = Some(key.clone());
     }
 
-    /// An entry was put into the trash at `now`. Those that went there right
-    /// before it can still be taken back after it.
+    /// An entry or a folder was put into the trash at `now`. Those that went
+    /// there right before it can still be taken back after it.
     pub fn was_deleted(&mut self, key: &EntryKey, now: Instant) {
         self.takes_away(key);
-        let mut keys = match self.undo.take() {
-            Some(undo) if now < undo.until => undo.keys,
+        let place = self.shows_folder(key.as_str()).then(|| self.place.clone());
+        let key = key.clone();
+        self.did(Step::Trashed { key, place }, now);
+    }
+
+    /// An entry was put into the folder `to` at `now`, from the folder `from`,
+    /// both by their ids.
+    pub fn was_moved(
+        &mut self,
+        key: &EntryKey,
+        from: SharedString,
+        to: SharedString,
+        now: Instant,
+    ) {
+        self.takes_away(key);
+        let key = key.clone();
+        self.did(Step::Moved { key, from, to }, now);
+    }
+
+    fn did(&mut self, step: Step, now: Instant) {
+        let mut steps = match self.undo.take() {
+            Some(undo) if now < undo.until => undo.steps,
             _ => Vec::new(),
         };
-        keys.retain(|other| other != key);
-        keys.push(key.clone());
+        // The way back of an entry that was moved twice in a row is two steps.
+        // One that is in the trash again has only the last way out of it.
+        if matches!(step, Step::Trashed { .. }) {
+            steps.retain(|other| !matches!(other, Step::Trashed { key, .. } if key == step.key()));
+        }
+        steps.push(step);
         self.undo = Some(Undo {
-            keys,
+            steps,
             until: now + UNDO,
         });
     }
 
-    /// An entry came back out of the trash at `now`. There is as much time
-    /// again for the one that went there before it.
-    pub fn was_taken_back(&mut self, key: &EntryKey, now: Instant) {
+    /// The entry or the folder `key` came out of the trash at `now`, by ⌘Z or
+    /// by its page.
+    pub fn was_restored(&mut self, key: &EntryKey, now: Instant) {
+        let is = |step: &Step| matches!(step, Step::Trashed { key: gone, .. } if gone == key);
+        self.is_over(key, now, is);
+    }
+
+    /// This step was taken back at `now`.
+    pub fn was_taken_back(&mut self, done: &Step, now: Instant) {
+        self.is_over(done.key(), now, |step| step == done);
+    }
+
+    /// Lets go of a step. When it is one of those that can still be taken
+    /// back, there is as much time again for the one before.
+    fn is_over(&mut self, key: &EntryKey, now: Instant, is: impl Fn(&Step) -> bool) {
         self.takes_away(key);
-        if let Some(undo) = &mut self.undo {
-            undo.keys.retain(|other| other != key);
+        self.undo.take_if(|undo| now >= undo.until);
+        if let Some(undo) = &mut self.undo
+            && let Some(at) = undo.steps.iter().rposition(is)
+        {
+            undo.steps.remove(at);
             undo.until = undo.until.max(now + UNDO);
         }
-        self.undo.take_if(|undo| undo.keys.is_empty());
+        self.undo.take_if(|undo| undo.steps.is_empty());
     }
 
-    /// The entry ⌘Z takes back at `now`: of those that went to the trash in a
-    /// row, the last one that is still there. The offer is over when the time
-    /// is.
-    pub fn undoable(&self, now: Instant) -> Option<&EntryKey> {
+    /// What ⌘Z takes back at `now`: of what was done in a row, the last one
+    /// that still stands. The offer is over when the time is.
+    pub fn undo_step(&self, now: Instant) -> Option<&Step> {
         let undo = self.undo.as_ref().filter(|undo| now < undo.until)?;
+        let index = self.index.as_ref()?;
         // Somebody can have put one back already, here or by a sync.
-        undo.keys
-            .iter()
-            .rev()
-            .find(|key| self.indexed(key).is_some_and(|entry| entry.in_trash))
+        undo.steps.iter().rev().find(|step| match step {
+            Step::Trashed { key, .. } => index.is_in_trash(key) == Some(true),
+            Step::Moved { key, from, to } => {
+                let there = index.get(key).filter(|entry| !entry.in_trash);
+                there.is_some_and(|entry| index.folders[entry.folder].id == *to)
+                    && index.folder(from).is_some()
+            }
+        })
     }
 
-    /// The name of the entry ⌘Z takes back.
-    pub fn undoable_title(&self, now: Instant) -> Option<SharedString> {
-        let entry = self.indexed(self.undoable(now)?)?;
-        Some(entry.title())
+    /// The entry or the folder ⌘Z takes back.
+    pub fn undoable(&self, now: Instant) -> Option<&EntryKey> {
+        self.undo_step(now).map(Step::key)
+    }
+
+    /// What the head of the list says as long as ⌘Z takes something back.
+    pub fn undo_words(&self, now: Instant) -> Option<SharedString> {
+        let index = self.index.as_ref()?;
+        Some(match self.undo_step(now)? {
+            Step::Trashed { key, .. } => {
+                let name = match index.get(key) {
+                    Some(entry) => entry.title(),
+                    None => index.folder_page(key, SharedString::default())?.name,
+                };
+                tr!("main.undo.in_trash", entry = name)
+            }
+            Step::Moved { key, to, .. } => {
+                let folder = index.folder(to)?;
+                let name = if folder.depth == 0 {
+                    tr!("main.group.loose")
+                } else {
+                    folder.name()
+                };
+                tr!(
+                    "main.undo.moved",
+                    folder = name,
+                    entry = index.get(key)?.title()
+                )
+            }
+        })
+    }
+
+    /// The folder a live entry is in, by its id.
+    pub fn folder_of(&self, key: &EntryKey) -> Option<SharedString> {
+        let index = self.index.as_ref()?;
+        let entry = index.get(key).filter(|entry| !entry.in_trash)?;
+        Some(index.folders[entry.folder].id.clone())
+    }
+
+    /// Why the last save failed. The changes are in memory only.
+    pub fn unsaved(&self) -> Option<Unsaved> {
+        self.page.as_ref().and_then(|(key, _)| key.unsaved)
+    }
+
+    /// The same while the page does not say it: that of an entry does, and the
+    /// overview of "Security" has a row for it.
+    pub fn unsaved_beside_the_page(&self) -> Option<Unsaved> {
+        let on_the_page = match self.page() {
+            Some(Page::Entry(_)) => true,
+            Some(Page::Apart) => self.overview_says_unsaved(),
+            _ => false,
+        };
+        self.unsaved().filter(|_| !on_the_page)
     }
 
     /// Whether an entry that is not in the trash is a favorite.
@@ -756,21 +987,34 @@ impl MainWindowVm {
     /// new. Without a change it compares and builds nothing.
     pub fn refresh(&mut self, state: &AppState, around: &Surroundings) -> Refreshed {
         let Some(vault) = state.open_vault() else {
-            return self.close();
+            let had = self.close();
+            self.care.without_a_vault(state, around);
+            return had;
         };
         let index = self.index(&vault);
         self.confirmed = state.confirmed();
-        self.keep_place(&index);
+        self.keep_place(&index, &vault);
+        self.name_folder(self.naming.clone());
         let vaults = state.known_vaults();
-        let sync = SyncState::of(state.save_status(), state.sync_status());
+        let unsaved = state.save_trouble().map(|trouble| Unsaved {
+            trouble,
+            trying: matches!(state.save_status(), SaveStatus::Saving),
+        });
+        let sync = SyncState::of(unsaved.is_some(), state.sync_status());
         let language = current_language();
-        let sidebar = self.refresh_sidebar(&index, language, &vaults, sync);
+        let update = UpdateHint::of(state.update_status());
+        let care_changed = self.care.refresh(state, around);
+        let sidebar = self.refresh_sidebar(&index, language, &vaults, sync, update);
         let name = self.sidebar().map(|sidebar| sidebar.vault.clone());
         let name = name.unwrap_or_default();
+        let list = self.refresh_list(state, &index, &vault, name, language, around);
+        // Only now it is sure which entry is selected.
+        let beside_changed = self.choose_apart(state, around) || care_changed;
+        let page = self.refresh_page(&index, &vault, vaults, unsaved, around);
         Refreshed {
             sidebar,
-            list: self.refresh_list(&index, &vault, name, language, around),
-            page: self.refresh_page(&index, &vault, vaults, sync, around),
+            list,
+            page: page || (beside_changed && self.apart().is_some()),
         }
     }
 
@@ -784,17 +1028,24 @@ impl MainWindowVm {
             page: self.page.is_some(),
         };
         self.remember_place();
+        self.care.put_away();
         *self = Self {
             places: std::mem::take(&mut self.places),
             builds: self.builds,
             said_evening: self.said_evening,
+            care: std::mem::take(&mut self.care),
             ..Self::default()
         };
         had
     }
 
     fn remember_place(&mut self) {
-        if let Some(path) = self.vault.take() {
+        let Some(path) = self.vault.take() else {
+            return;
+        };
+        if self.place.tag().is_some() {
+            self.places.remove(&path);
+        } else {
             self.places.insert(path, self.place.clone());
         }
     }
@@ -813,6 +1064,7 @@ impl MainWindowVm {
             let path = vault.path().to_path_buf();
             self.place = self.places.get(&path).cloned().unwrap_or(Place::AllItems);
             self.vault = Some(path);
+            self.come_back(vault.id().session());
         }
         let index = Rc::new(Index::build(vault));
         self.builds.index += 1;
@@ -820,11 +1072,15 @@ impl MainWindowVm {
         index
     }
 
-    /// A folder that is gone, or is in the trash by now, is no place.
-    fn keep_place(&mut self, index: &Index) {
-        if let Place::Group(id) = &self.place
-            && index.folder(id).is_none()
-        {
+    /// A folder that is gone, or is in the trash by now, is no place, and
+    /// neither is a tag that no entry has any more.
+    fn keep_place(&mut self, index: &Index, vault: &OpenVault<'_>) {
+        let is_there = match &self.place {
+            Place::Group(id) => index.folder(id).is_some(),
+            Place::Tag(tag) => !vault.snapshot().entries_with_tag(tag).is_empty(),
+            _ => true,
+        };
+        if !is_there {
             self.place = Place::AllItems;
         }
     }
@@ -835,17 +1091,35 @@ impl MainWindowVm {
         language: Language,
         vaults: &[KnownVault],
         sync: SyncState,
+        update: Option<UpdateHint>,
     ) -> bool {
+        let care = CareRow {
+            count: self.care.count(),
+            current: self.care.shown.is_some(),
+        };
         if let Some((key, _)) = &self.sidebar
             && key.snapshot == index.id
             && key.language == language
             && key.place == self.place
             && key.vaults == vaults
             && key.sync == sync
+            && key.care == care
+            && key.update == update
+            && key.naming == self.naming
+            && key.unfolded_for_a_drag == self.unfolded_for_a_drag
         {
             return false;
         }
-        let sidebar = sidebar::build(index, &self.place, vaults, sync);
+        let mut sidebar = sidebar::build(
+            index,
+            &self.place,
+            care,
+            vaults,
+            sync,
+            self.naming.as_ref(),
+            &self.unfolded_for_a_drag,
+        );
+        sidebar.update.clone_from(&update);
         self.builds.sidebar += 1;
         let key = SidebarKey {
             snapshot: index.id,
@@ -853,6 +1127,10 @@ impl MainWindowVm {
             place: self.place.clone(),
             vaults: vaults.to_vec(),
             sync,
+            care,
+            naming: self.naming.clone(),
+            unfolded_for_a_drag: self.unfolded_for_a_drag.clone(),
+            update,
         };
         self.sidebar = Some((key, sidebar));
         true
@@ -860,6 +1138,7 @@ impl MainWindowVm {
 
     fn refresh_list(
         &mut self,
+        state: &AppState,
         index: &Index,
         vault: &OpenVault<'_>,
         name: SharedString,
@@ -868,9 +1147,11 @@ impl MainWindowVm {
     ) -> bool {
         let day = around.now.date_naive();
         let expired = index.expired_by(around.now.with_timezone(&Utc));
+        let apart = self.apart();
+        let apart = apart.and_then(|apart| self.care.listed(state, apart));
         let shown = self.list.as_ref().map(|(key, _)| key);
         let used = match &self.place {
-            Place::RecentlyUsed if self.is_searching() => None,
+            Place::RecentlyUsed if self.is_searching() || apart.is_some() => None,
             Place::RecentlyUsed => shown
                 .filter(|key| key.place == self.place && key.query.is_empty())
                 .filter(|_| self.choice.is_some())
@@ -888,37 +1169,52 @@ impl MainWindowVm {
             && key.used == used
             && key.day == day
             && key.expired == expired
+            && key.apart == apart
         {
             // A search that was changed and changed back.
             self.settle(index, None);
             return false;
         }
-        let list = rows::build(
-            index,
-            vault,
-            &rows::Asked {
-                place: &self.place,
-                vault: &name,
-                query: &self.query,
-                filter: self.filter,
-                now: around.now,
-            },
-        );
-        self.builds.list += 1;
+        let asked = rows::Asked {
+            place: &self.place,
+            vault: &name,
+            query: &self.query,
+            filter: self.filter.as_ref(),
+            now: around.now,
+        };
+        let list = match &apart {
+            Some(apart) => apart.list(state),
+            None => rows::build(index, vault, &asked),
+        };
+        // Those lists are built again with every change of a vault, and most
+        // changes are not about them.
+        let same = self.list.as_ref().map(|(_, shown)| shown);
+        let same = same.filter(|shown| apart.is_some() && **shown == list);
+        let (list, is_new) = match same {
+            Some(shown) => (shown.clone(), false),
+            None => (list, true),
+        };
+        self.builds.list += usize::from(is_new);
+        // What nothing here has any more is over. In a search it can be back
+        // with the next letter.
+        if !self.is_searching() && !list.head.is_narrowed() {
+            self.filter = None;
+        }
         let key = ListKey {
             snapshot: index.id,
             language,
             vault: name,
             place: self.place.clone(),
             query: self.query.trim().to_string(),
-            filter: self.filter,
+            filter: self.filter.clone(),
             used,
             day,
             expired,
+            apart,
         };
         let before = self.list.replace((key, list));
         self.settle(index, before.as_ref().map(|(_, list)| list));
-        true
+        is_new
     }
 
     /// Finds the selection its place in the list that is shown now. `before`
@@ -929,15 +1225,27 @@ impl MainWindowVm {
         let Some(list) = self.list.as_ref().map(|(_, list)| list) else {
             return;
         };
-        let lives = |choice: &Choice| {
-            index
-                .get(&choice.key)
-                .is_some_and(|entry| entry.in_trash == choice.in_trash)
+        let lives = |choice: &Choice| index.is_in_trash(&choice.key) == Some(choice.in_trash);
+        // An entry that a sync puts into another folder stays on the page:
+        // somebody is reading it.
+        let is_put_away = |choice: &Choice| {
+            leaving.as_ref() == Some(&choice.key)
+                && list.position(&choice.key).is_none()
+                && before.is_some_and(|before| before.position(&choice.key).is_some())
         };
         let choice = self.choice.clone();
         let next = match follow {
+            // On a page that is no place an entry that left the list has no
+            // neighbor to go on with. The overview says what comes next.
+            _ if self.apart().is_some() => {
+                let listed = |choice: &Choice| lives(choice) && list.row(&choice.key).is_some();
+                let before = self.before_search.take().filter(listed);
+                choice
+                    .filter(|choice| choice.how == How::Picked && listed(choice))
+                    .or(before)
+            }
             Follow::Settle => match choice {
-                Some(choice) if !lives(&choice) => before
+                Some(choice) if !lives(&choice) || is_put_away(&choice) => before
                     .and_then(|before| neighbor(before, list, &choice.key))
                     // The last match of the chosen kind can go with it, and
                     // the list then shows matches of other kinds.
@@ -946,7 +1254,7 @@ impl MainWindowVm {
                         Some(first.key.clone())
                     })
                     .and_then(|key| {
-                        let in_trash = index.get(&key)?.in_trash;
+                        let in_trash = index.is_in_trash(&key)?;
                         let by_hand = leaving.as_ref() == Some(&choice.key);
                         Some(Choice {
                             key,
@@ -956,7 +1264,7 @@ impl MainWindowVm {
                     }),
                 choice => choice,
             },
-            Follow::IfListed => choice.filter(|choice| list.row(&choice.key).is_some()),
+            Follow::IfListed => choice.filter(|choice| list.position(&choice.key).is_some()),
             Follow::FirstMatch => list.rows().next().map(|row| Choice {
                 key: row.key.clone(),
                 how: How::Suggested,
@@ -998,7 +1306,7 @@ impl MainWindowVm {
         index: &Index,
         vault: &OpenVault<'_>,
         vaults: Vec<KnownVault>,
-        sync: SyncState,
+        unsaved: Option<Unsaved>,
         around: &Surroundings,
     ) -> bool {
         let Some((list_key, count)) = self
@@ -1021,12 +1329,15 @@ impl MainWindowVm {
         if over {
             self.question = None;
         }
-        let entry = self
-            .choice
-            .as_ref()
-            .and_then(|choice| index.get(&choice.key));
-        let idle = entry.is_none();
-        let evening = evening(&around.now).filter(|_| idle);
+        let chosen = self.choice.as_ref().map(|choice| &choice.key);
+        let entry = chosen.and_then(|key| index.get(key));
+        let folder = chosen
+            .filter(|_| entry.is_none())
+            .and_then(|key| index.folder_page(key, list_key.vault.clone()));
+        let apart = self.apart().is_some();
+        let idle = entry.is_none() && folder.is_none() && !apart;
+        // Nobody makes a joke beside a save that failed.
+        let evening = evening(&around.now).filter(|_| idle && unsaved.is_none());
         // The line about the evening stays for as long as the page that says
         // it does, and does not come back in the same evening.
         let shown = self.page.as_ref().map(|(key, _)| key);
@@ -1039,7 +1350,7 @@ impl MainWindowVm {
             choice: self.choice.clone(),
             sap_gui: around.sap_gui,
             typing: around.typing,
-            not_saved: sync == SyncState::NotSaved,
+            unsaved,
             question: self.question.is_some(),
             several_vaults: vaults.len() > 1,
             used: idle.then(|| vault.use_mark()),
@@ -1051,12 +1362,16 @@ impl MainWindowVm {
             return false;
         }
         let page = match entry {
-            Some(entry) => self.entry_page(index, vault, entry, sync, around, &key),
-            None => None,
+            Some(entry) => self.entry_page(index, vault, entry, around, &key),
+            None => folder.map(|folder| Page::Folder(Box::new(folder))),
         };
         let page = page.unwrap_or_else(|| {
+            if apart {
+                return Page::Apart;
+            }
             if self.is_searching() && count == 0 {
-                return Page::NoMatch(pages::no_match(self.query.trim(), &key.vaults));
+                let quiet = unsaved.is_some();
+                return Page::NoMatch(pages::no_match(self.query.trim(), &key.vaults, quiet));
             }
             pages::empty_place(index, &self.place, count).unwrap_or_else(|| {
                 Page::NothingSelected(pages::nothing_selected(
@@ -1080,7 +1395,6 @@ impl MainWindowVm {
         index: &Index,
         vault: &OpenVault<'_>,
         entry: &Indexed,
-        sync: SyncState,
         around: &Surroundings,
         key: &PageKey,
     ) -> Option<Page> {
@@ -1093,7 +1407,7 @@ impl MainWindowVm {
                 now: around.now,
                 sap_gui: around.sap_gui,
                 typing: around.typing,
-                sync,
+                unsaved: key.unsaved,
                 vault: key.list.vault.clone(),
                 code_period: vault
                     .code_period(entry.key.as_str())
@@ -1105,7 +1419,8 @@ impl MainWindowVm {
             .as_ref()
             .is_some_and(|question| question.about().key == entry.key)
         {
-            detail::ask(&mut page, entry, whole, key.several_vaults);
+            let by_return = self.apart().is_none();
+            detail::ask(&mut page, entry, whole, key.several_vaults, by_return);
         }
         Some(Page::Entry(Box::new(page)))
     }
@@ -1118,13 +1433,13 @@ impl MainWindowVm {
 /// The entry next to `gone` in the list it was in, among those the new list
 /// still has: the one that moved up into its row, else the one above it.
 fn neighbor(before: &ListVm, now: &ListVm, gone: &EntryKey) -> Option<EntryKey> {
-    let rows: Vec<&EntryRow> = before.rows().collect();
-    let at = rows.iter().position(|row| row.key == *gone)?;
-    let listed: HashSet<&EntryKey> = now.rows().map(|row| &row.key).collect();
+    let rows: Vec<&EntryKey> = before.keys().collect();
+    let at = rows.iter().position(|key| *key == gone)?;
+    let listed: HashSet<&EntryKey> = now.keys().collect();
     rows[at + 1..]
         .iter()
         .chain(rows[..at].iter().rev())
-        .map(|row| &row.key)
+        .copied()
         .find(|key| listed.contains(key))
         .cloned()
 }
@@ -1141,7 +1456,9 @@ impl std::fmt::Debug for MainWindowVm {
             .field("page", &self.page())
             .field("reveal", &self.reveal)
             .field("undo", &self.undo)
+            .field("naming", &self.naming)
             .field("asks", &self.asks())
+            .field("care", &self.care)
             .field("builds", &self.builds)
             .finish()
     }

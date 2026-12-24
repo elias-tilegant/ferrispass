@@ -6,7 +6,8 @@
 //!     SidebarPane          the places and the vaults
 //!     ListPane             search, copy thread, head of the list
 //!     RowsPane             the rows under it, a virtual list
-//!     PagePane             the entry, or what stands there without one
+//!     PagePane             the entry, or what stands there without one,
+//!                          "Security" for example (`security.rs`)
 //! ```
 //!
 //! What is shown is worked out in `ui::vm::main`, what it looks like in
@@ -39,13 +40,20 @@
 //! 7. A question is about the entry that is shown. When another one takes
 //!    its place, by whatever way, the question goes, and an answer that was
 //!    on its way does nothing ([`MainView::settle`]).
+//! 8. A press means what was on the screen when it began. Whatever uses or
+//!    changes an entry goes through one way in, which compares the two
+//!    (`on_screen.rs`).
 
 mod commands;
 mod copy;
+mod drag;
 mod empty;
 mod entry;
+mod folders;
 mod list;
 mod menu;
+mod on_screen;
+mod security;
 mod sidebar;
 mod sign_in;
 mod switch;
@@ -62,9 +70,10 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, FocusHandle, Focusable as _,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, Render, SharedString,
-    StyleRefinement, Styled as _, Subscription, Task, WeakEntity, Window, div, px,
+    AnyElement, App, AppContext as _, ClickEvent, Context, DispatchPhase, Entity, FocusHandle,
+    Focusable as _, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
+    MouseUpEvent, ParentElement as _, Pixels, Point, Render, ScrollHandle, SharedString,
+    StyleRefinement, Styled as _, Subscription, Task, WeakEntity, Window, canvas, div, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 
@@ -80,14 +89,16 @@ use crate::ui::ds::components::main_window::{
 use crate::ui::ds::components::{FirstStar, after_the_caret};
 use crate::ui::ds::typography::u;
 use crate::ui::vm::main::{
-    DetailVm, EntryKey, ListVm, MainWindowVm, Page, Place, Refreshed, SapGui, Surroundings,
+    Apart, EntryKey, ListVm, MainWindowVm, Narrow, Page, Place, Refreshed, SapGui, Subject,
+    Surroundings, ToDelete,
 };
-use crate::ui::vm::question::{QUESTION_RESTS, Question};
+use crate::ui::vm::question::Question;
 
 use super::press::{Began, Presses};
 use copy::{Copied, Face, WaitingCode};
 use list::{ListPane, RowsPane};
 use menu::OpenMenu;
+use on_screen::{Drawn, Noticed, TheMenu};
 use sidebar::SidebarPane;
 
 /// How long somebody has to pause while typing before the result of the
@@ -104,6 +115,9 @@ type OpenVault = Rc<dyn Fn(PathBuf, &mut Window, &mut App)>;
 /// A function of the shell that starts an entry with a title and a folder.
 type NewEntryAt = Rc<dyn Fn(SharedString, Option<String>, &mut Window, &mut App)>;
 
+/// A function of the shell that needs no more than the window.
+type Shows = Rc<dyn Fn(&mut Window, &mut App)>;
+
 /// What the window around the view does for it.
 #[derive(Clone)]
 pub struct Host {
@@ -116,8 +130,13 @@ pub struct Host {
     /// Starts a new entry with this title, in this folder of the vault or in
     /// its first one.
     pub new_entry: NewEntryAt,
+    /// Opens the sheet that says what to do about a failed save.
+    pub save_advice: Shows,
     /// The focus of the window itself, which it has when nothing in it does.
     pub focus: FocusHandle,
+    /// Whether the lock screen still fades over the vault. Nobody can read an
+    /// entry through it, so none is used or changed.
+    pub veiled: Rc<dyn Fn(&App) -> bool>,
 }
 
 /// The vault as the main window shows it.
@@ -134,6 +153,7 @@ pub struct MainView {
     /// The one button of the page of a new vault, which has no list.
     start_focus: FocusHandle,
     menu_focus: FocusHandle,
+    menu_scroll: ScrollHandle,
 
     /// Which row of each zone the keys are on, once they have moved.
     cursors: [Option<usize>; 3],
@@ -141,9 +161,20 @@ pub struct MainView {
     /// Where the three buttons of macOS were put last.
     buttons: Option<Point<Pixels>>,
     menu: Option<OpenMenu>,
+    /// What the open menu is about, while it is that of a row.
+    row_menu: Option<menu::RowMenu>,
+    shown_menu: Drawn<TheMenu>,
+    /// A sync has closed a menu. Until then a key can have been meant for it.
+    keys_wait: Option<Instant>,
     /// How the last press of a key and the last one of the mouse began, and
     /// which menu was open then.
     presses: Presses<menu::MenuKind>,
+    /// Tab or Escape was the last key.
+    led_by_a_key: bool,
+    /// One of them led to the list, and nothing was selected in it. Its first
+    /// row has the ring then, until the keyboard goes on or something is
+    /// selected.
+    keys_came_to_the_list: bool,
 
     clock: Entity<CopyClock>,
     copied: Option<Copied>,
@@ -159,8 +190,16 @@ pub struct MainView {
     /// The very first favorite of all, while a starfish wobbles in the place
     /// of its star.
     first_star: Option<(EntryKey, FirstStar)>,
-    /// The entry somebody is asked about before it is deleted for good.
-    deleting: Option<Question<EntryKey>>,
+    /// The entry or the folder somebody is asked about before it is deleted
+    /// for good.
+    deleting: Option<Question<ToDelete>>,
+    /// The field with the name of a folder, while somebody writes it.
+    naming: Option<folders::NameField>,
+    /// While somebody drags an entry to another place.
+    carrying: Option<drag::Carrying>,
+    mouse_is_down: bool,
+    /// Where its left button went down last.
+    pressed_at: Option<Point<Pixels>>,
     /// What could not be done, in the head of the list.
     news: Option<SharedString>,
     /// Something was typed into the search since an entry went to the trash,
@@ -170,8 +209,8 @@ pub struct MainView {
     /// The entry that was shown and the one that was selected when the view
     /// was last brought up to date. The model moves on its own in between.
     settled: Settled,
-    /// From when on a press means the entry that is shown.
-    presses_from: Option<Instant>,
+    /// What a press would act on then, and how long it has to stand there.
+    noticed: Noticed,
     /// The vault that is shown, from its unlocking on. `None` while none is
     /// open.
     session: Option<SnapshotId>,
@@ -185,6 +224,7 @@ pub struct MainView {
     list_pane: Entity<ListPane>,
     rows_pane: Entity<RowsPane>,
     page_pane: Entity<entry::PagePane>,
+    security: security::Kept,
 
     _flash: Option<Task<()>>,
     _ends: Option<Task<()>>,
@@ -194,10 +234,13 @@ pub struct MainView {
 }
 
 /// What was shown when the view was last brought up to date.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Default)]
 struct Settled {
     page: Option<EntryKey>,
     selected: Option<EntryKey>,
+    /// Which list it was in: the page or the place, what it is narrowed to and
+    /// the search.
+    list: Option<(Option<Apart>, Place, Option<Narrow>, String)>,
 }
 
 /// What the line under the main button says.
@@ -208,6 +251,10 @@ enum Told {
     /// It did not work.
     Failed(SharedString),
 }
+
+/// What is around the focus in the sidebar, also when that is on one of the
+/// buttons there.
+const SIDEBAR: &str = "MainSidebar";
 
 /// Whether VoiceOver runs, as macOS says.
 fn voiceover_running() -> bool {
@@ -228,8 +275,9 @@ impl MainView {
         let this = cx.weak_entity();
         let rows_pane = cx.new(|_| RowsPane::new(this.clone()));
         let list_pane = cx.new(|cx| ListPane::new(this.clone(), &clock, &search, cx));
-        let sidebar_pane = cx.new(|_| SidebarPane::new(this.clone()));
+        let sidebar_pane = cx.new(|cx| SidebarPane::new(this.clone(), cx));
         let page_pane = cx.new(|_| entry::PagePane::new(this));
+        let security = security::Kept::new(window, cx);
         let list_focus = cx.focus_handle();
         let menu_focus = cx.focus_handle();
         let searching = search.read(cx).focus_handle(cx);
@@ -249,22 +297,39 @@ impl MainView {
                 view.window_came_or_went(window, cx);
             }),
             // Every key as it goes down, before its command runs.
-            cx.intercept_keystrokes(move |_, window, cx| {
+            cx.intercept_keystrokes(move |event, window, cx| {
                 if window.window_handle() == this_window {
                     let now = cx.background_executor().now();
-                    let _ = pressed.update(cx, |view, _| view.presses.key_down(now));
+                    let _ = pressed.update(cx, |view, _| {
+                        view.presses.key_down(now);
+                        let key = event.keystroke.key.as_str();
+                        view.led_by_a_key = matches!(key, "tab" | "escape");
+                    });
                 }
             }),
             // The selected row says whether the list has the keyboard.
             cx.on_focus_in(&searching, window, |view, _, cx| view.draw_rows(cx)),
             cx.on_focus_out(&searching, window, |view, _, _, cx| view.draw_rows(cx)),
-            cx.on_focus_in(&list_focus, window, |view, _, cx| view.draw_rows(cx)),
-            cx.on_focus_out(&list_focus, window, |view, _, _, cx| view.draw_rows(cx)),
+            cx.on_focus_in(&list_focus, window, |view, window, cx| {
+                view.draw_rows(cx);
+                if view.led_by_a_key && window.last_input_was_keyboard() {
+                    cx.defer_in(window, |view, _, cx| view.keys_came_to_the_list(cx));
+                }
+            }),
+            cx.on_focus_out(&list_focus, window, |view, _, _, cx| {
+                view.keys_came_to_the_list = false;
+                view.draw_rows(cx);
+            }),
             // Tab goes on to something else, and the keys mean that then.
             // GPUI says so while it still draws, when nothing can ask to be
             // drawn, so the menu closes a moment later.
             cx.on_focus_out(&menu_focus, window, |_, _, window, cx| {
-                cx.defer_in(window, |view, window, cx| view.close_menu(window, cx));
+                cx.defer_in(window, |view, window, cx| {
+                    // Another one may have opened in its place meanwhile.
+                    if !view.menu_focus.is_focused(window) {
+                        view.close_menu(window, cx);
+                    }
+                });
             }),
         ];
         let mut view = Self {
@@ -276,11 +341,17 @@ impl MainView {
             zone_focus: std::array::from_fn(|_| cx.focus_handle()),
             start_focus: cx.focus_handle(),
             menu_focus,
+            menu_scroll: ScrollHandle::new(),
             cursors: [None; 3],
             sidebar_shown: true,
             buttons: None,
             menu: None,
+            row_menu: None,
+            shown_menu: Drawn::default(),
+            keys_wait: None,
             presses: Presses::default(),
+            led_by_a_key: false,
+            keys_came_to_the_list: false,
             clock,
             copied: None,
             face: Face::Nothing,
@@ -289,10 +360,14 @@ impl MainView {
             told: None,
             first_star: None,
             deleting: None,
+            naming: None,
+            carrying: None,
+            mouse_is_down: false,
+            pressed_at: None,
             news: None,
             typed_since_deleting: false,
             settled: Settled::default(),
-            presses_from: None,
+            noticed: Noticed::default(),
             session: None,
             covered: false,
             rested: true,
@@ -301,6 +376,7 @@ impl MainView {
             list_pane,
             rows_pane,
             page_pane,
+            security,
             _flash: None,
             _ends: None,
             _told_ends: None,
@@ -325,6 +401,7 @@ impl MainView {
         let was_covered = std::mem::replace(&mut self.covered, covered);
         let was = std::mem::replace(&mut self.session, session);
         let same = matches!((was, session), (Some(was), Some(is)) if was.same_session(is));
+        let picked = !same && self.vm.wants_vault().is_some();
         if was.is_some() && !same {
             // Locked, or another unlocked vault took its place at once.
             self.forget(window, cx);
@@ -332,6 +409,8 @@ impl MainView {
         if session.is_none() {
             return;
         }
+        // The sidebar says how many entries need care, wherever the window is.
+        self.state.update(cx, |state, cx| state.check_passwords(cx));
         if covered && !was_covered {
             // A dialog shows its own things, and what is under it is not
             // looked after: no secret, no menu, no copy that waits.
@@ -342,7 +421,8 @@ impl MainView {
             self.vm
                 .show_entry(self.state.read(cx), &Self::surroundings(), id);
         }
-        self.settle(window, cx);
+        // What somebody asked to see is no surprise.
+        self.bring_up_to_date(asked.is_some() || picked, window, cx);
         self.search_follows(window, cx);
         if asked.is_some() {
             self.rows_pane.update(cx, |rows, _| rows.bring_into_view());
@@ -353,7 +433,11 @@ impl MainView {
             self.draw_all(cx);
         }
         if !covered && (!same || was_covered) {
-            self.take_focus(window, cx);
+            match &self.naming {
+                // It waited for the dialog to close.
+                Some(field) => field.input.update(cx, |input, cx| input.focus(window, cx)),
+                None => self.take_focus(window, cx),
+            }
         }
     }
 
@@ -362,25 +446,87 @@ impl MainView {
     fn forget(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.vm.refresh(self.state.read(cx), &Self::surroundings());
         self.close_menu(window, cx);
-        self.presses = Presses::default();
-        self.copied = None;
-        self.waiting = None;
-        self.told = None;
-        self.deleting = None;
-        self.news = None;
-        self.typed_since_deleting = false;
-        self.cursors = [None; 3];
-        self.settled = Settled::default();
-        self.rested = true;
-        self._flash = None;
-        self._ends = None;
-        self._told_ends = None;
-        self._rest = None;
-        self.search
-            .update(cx, |search, cx| search.set_value("", window, cx));
-        self.sidebar_pane.update(cx, |sidebar, _| sidebar.forget());
-        self.rows_pane.update(cx, |rows, _| rows.forget());
-        self.page_pane.update(cx, |page, _| page.forget());
+        // The card has the name of an entry on it.
+        cx.stop_active_drag(window);
+        if self.carrying.take().is_some() {
+            self.vm.fold_back();
+        }
+        self.security.close(window, cx);
+        if let Some(field) = &self.naming {
+            field
+                .input
+                .update(cx, |input, cx| input.set_value("", window, cx));
+        }
+        // Every field has its name here, so that a new one does not compile
+        // until somebody says whether it is about the vault.
+        let Self {
+            state: _,
+            host: _,
+            vm,
+            search,
+            list_focus: _,
+            zone_focus: _,
+            start_focus: _,
+            menu_focus: _,
+            menu_scroll: _,
+            cursors,
+            sidebar_shown: _,
+            buttons: _,
+            menu,
+            row_menu,
+            shown_menu,
+            keys_wait,
+            presses,
+            led_by_a_key,
+            keys_came_to_the_list,
+            clock: _,
+            copied,
+            face,
+            own_copies,
+            waiting,
+            told,
+            first_star,
+            deleting,
+            naming,
+            carrying: _,
+            mouse_is_down,
+            pressed_at,
+            news,
+            typed_since_deleting,
+            settled,
+            noticed,
+            session: _,
+            covered: _,
+            rested,
+            assistive: _,
+            security: _,
+            sidebar_pane,
+            list_pane,
+            rows_pane,
+            page_pane,
+            _flash: flash,
+            _ends: ends,
+            _told_ends: told_ends,
+            _rest: rest,
+            _subscriptions: _,
+        } = self;
+        (*cursors, *presses, *mouse_is_down, *pressed_at) = Default::default();
+        (*menu, *row_menu, *shown_menu, *keys_wait) = Default::default();
+        (*copied, *face, *own_copies, *waiting) = Default::default();
+        (*told, *first_star, *deleting, *news) = Default::default();
+        (*naming, *typed_since_deleting) = Default::default();
+        (*led_by_a_key, *keys_came_to_the_list) = Default::default();
+        (*settled, *noticed, *rested) = (Settled::default(), Noticed::default(), true);
+        (*flash, *ends, *told_ends, *rest) = Default::default();
+        search.update(cx, |search, cx| search.set_value("", window, cx));
+        sidebar_pane.update(cx, |sidebar, _| sidebar.forget());
+        list_pane.update(cx, |list, _| list.forget());
+        // An entry of the list was picked that is in the vault that shows now:
+        // the list is the same, and so is what is in view of it.
+        if vm.apart().is_none() {
+            rows_pane.update(cx, |rows, _| rows.forget());
+        }
+        page_pane.update(cx, |page, _| page.forget());
         self.draw_all(cx);
     }
 
@@ -389,7 +535,7 @@ impl MainView {
         if window.is_window_active() {
             self.assistive = voiceover_running();
             // The day may be another one by now, and the evening.
-            self.settle(window, cx);
+            self.catch_up(window, cx);
         } else {
             self.vm.hide_secret();
         }
@@ -415,40 +561,80 @@ impl MainView {
 
     // ------------------------------------------------------- bringing up --
 
+    /// Brings the view up to date after somebody did something in it.
+    fn settle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.bring_up_to_date(true, window, cx);
+    }
+
+    /// The same after something changed by itself, or may have.
+    fn catch_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.bring_up_to_date(false, window, cx);
+    }
+
     /// Brings the model up to date and draws the panes that changed. Every
-    /// way something changes ends here.
+    /// way something changes ends here. `by_hand`: what somebody did in the
+    /// view led to it.
     ///
     /// What was shown before is what this function saw the last time, not
     /// what the model says at its start: the model has often moved by then.
     /// A question that was about another entry goes here.
-    fn settle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn bring_up_to_date(&mut self, by_hand: bool, window: &mut Window, cx: &mut Context<Self>) {
         let refreshed = self.vm.refresh(self.state.read(cx), &Self::surroundings());
         let now = Settled {
             page: self.shown().cloned(),
             selected: self.vm.selected().cloned(),
+            list: Some((
+                self.vm.apart(),
+                self.vm.place().clone(),
+                self.vm.filter().cloned(),
+                self.vm.query().trim().to_string(),
+            )),
         };
+        self.heads_follow(window, cx);
         let before = std::mem::replace(&mut self.settled, now);
         let moved = before.selected != self.settled.selected;
+        self.keys_came_to_the_list &= self.settled.selected.is_none();
         if before.page != self.settled.page {
-            let rests = if self.vm.came_by_itself() {
-                QUESTION_RESTS
-            } else {
-                Duration::ZERO
-            };
-            self.presses_from = Some(cx.background_executor().now() + rests);
-            self.deleting = None;
             // The menu was about it as well.
-            if self.menu_is_open(menu::MenuKind::Entry) {
-                self.close_menu(window, cx);
+            if self.menu_is_open(menu::MenuKind::Entry) || self.has_its_menu(&Subject::Shown) {
+                self.menu_goes(by_hand, window, cx);
             }
             self.stop_waiting(cx);
             self.page_pane.update(cx, |pane, _| pane.begin_again());
         }
-        // The question whether to delete a live entry for good is there only
-        // because the trash is switched off. A sync can switch it on.
-        let live = |page: &DetailVm| !page.in_trash;
-        if !self.vm.trash_is_off() && self.vm.page().and_then(Page::entry).is_some_and(live) {
-            self.deleting = None;
+        // The folder or the vault it was about is gone, or there is nothing to
+        // choose from any more.
+        if self
+            .menu
+            .is_some_and(|menu| self.menu_rows(menu.kind).is_empty())
+        {
+            self.menu_goes(by_hand, window, cx);
+        }
+        // A question belongs to what was on the screen, and that is another
+        // list by now.
+        if before.list != self.settled.list {
+            self.end_the_question(None, cx);
+        }
+        self.question_goes_by_the_vault(cx);
+        // A folder that is not in the trash has a page for that question
+        // alone.
+        let folder = self.vm.page().and_then(Page::folder);
+        if self.deleting.is_none() && folder.is_some_and(|folder| !folder.in_trash) {
+            self.vm.pick_nothing();
+            // With what was brought up to date above.
+            self.draw_all(cx);
+            return self.bring_up_to_date(by_hand, window, cx);
+        }
+        let is_open = self.lies_over_the_page();
+        if let Some(waiting) = &mut self.waiting
+            && !is_open
+        {
+            waiting.over_another = false;
+        }
+        self.notice(by_hand, cx);
+        // The folder that was to get a name is gone.
+        if self.vm.naming().is_none() && self.naming.is_some() {
+            self.end_name(false, window, cx);
         }
         let Refreshed {
             sidebar,
@@ -456,7 +642,8 @@ impl MainView {
             page,
         } = refreshed;
         if sidebar {
-            self.sidebar_pane.update(cx, |_, cx| cx.notify());
+            self.rests_on_nothing();
+            self.draw_sidebar(cx);
         }
         if list || moved {
             self.draw_rows(cx);
@@ -466,26 +653,82 @@ impl MainView {
         }
         if list || page || moved {
             // The voice of the list says what was copied from another entry.
-            self.list_pane.update(cx, |_, cx| cx.notify());
+            self.draw_head(cx);
         }
         self.ends_later(cx);
+        self.care_settled(window, cx);
+    }
+
+    /// The question whether to delete something for good is about that as it
+    /// was then. It goes when the page shows something else, when a sync
+    /// brought that back from the trash, or when there is a trash by now. When
+    /// something else is in it, or it is called something else, or is
+    /// somewhere else, it is asked anew, and an answer to the first is none.
+    fn question_goes_by_the_vault(&mut self, cx: &mut Context<Self>) {
+        let Some(asked) = self.deleting.as_ref().map(Question::about) else {
+            return;
+        };
+        let there = self
+            .vm
+            .to_delete(self.state.read(cx), asked.key())
+            .filter(|now| Some(now.key()) == self.shown() && now.in_trash() == asked.in_trash());
+        if there.as_ref() != Some(asked) {
+            self.end_the_question(there, cx);
+        }
+    }
+
+    /// Takes the question whether to delete something for good back, or puts
+    /// another one in its place. The page is drawn anew in any case.
+    fn end_the_question(&mut self, next: Option<ToDelete>, cx: &mut Context<Self>) {
+        if self.deleting.is_some() {
+            self.deleting = next.map(Question::new);
+            self.page_pane.update(cx, |_, cx| cx.notify());
+        }
+    }
+
+    /// Whether something is open that Escape closes: a menu, a question or
+    /// the name of a folder.
+    fn lies_over_the_page(&self) -> bool {
+        let asks = self.deleting.is_some() || self.vm.asks();
+        self.menu.is_some() || self.naming.is_some() || asks
+    }
+
+    /// A menu, a question or the field for a name opens now, so it came after
+    /// the wait for a code even if another one was open when that began.
+    fn opens_over_the_page(&mut self) {
+        if let Some(waiting) = &mut self.waiting {
+            waiting.over_another = false;
+        }
     }
 
     /// The same, after somebody did something. What an earlier press led to
     /// is no longer the news.
     fn acted(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.news.take().is_some() {
-            self.list_pane.update(cx, |_, cx| cx.notify());
+            self.draw_head(cx);
         }
         self.settle(window, cx);
     }
 
     fn draw_all(&self, cx: &mut Context<Self>) {
-        self.sidebar_pane.update(cx, |_, cx| cx.notify());
-        self.list_pane.update(cx, |_, cx| cx.notify());
+        self.draw_sidebar(cx);
+        self.draw_head(cx);
         self.draw_rows(cx);
         self.page_pane.update(cx, |_, cx| cx.notify());
         cx.notify();
+    }
+
+    /// The head of the list. What it says of a failed save the foot of the
+    /// sidebar does not say again.
+    fn draw_head(&self, cx: &mut Context<Self>) {
+        self.list_pane.update(cx, |_, cx| cx.notify());
+        if self.vm.unsaved().is_some() {
+            self.draw_sidebar(cx);
+        }
+    }
+
+    fn draw_sidebar(&self, cx: &mut Context<Self>) {
+        self.sidebar_pane.update(cx, |_, cx| cx.notify());
     }
 
     fn draw_rows(&self, cx: &mut Context<Self>) {
@@ -496,7 +739,7 @@ impl MainView {
     /// no value.
     fn say(&mut self, words: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.news = Some(words.into());
-        self.list_pane.update(cx, |_, cx| cx.notify());
+        self.draw_head(cx);
     }
 
     /// Waits for the end of the secret on the screen and of the time to undo,
@@ -513,7 +756,7 @@ impl MainView {
                 let now = cx.background_executor().now();
                 if view.vm.end(now) {
                     view.page_pane.update(cx, |_, cx| cx.notify());
-                    view.list_pane.update(cx, |_, cx| cx.notify());
+                    view.draw_head(cx);
                 }
                 view.ends_later(cx);
             });
@@ -536,9 +779,17 @@ impl MainView {
             .unwrap_or_default()
     }
 
-    /// The entry the page shows, which is what a command means.
+    /// The entry the page shows, which is what a command means, or the
+    /// folder.
     fn shown(&self) -> Option<&EntryKey> {
-        self.vm.page().and_then(Page::entry).map(|page| &page.key)
+        self.vm.page().and_then(Page::key)
+    }
+
+    /// What it is called.
+    #[cfg(test)]
+    pub(crate) fn shown_title(&self) -> Option<SharedString> {
+        let page = self.vm.page().and_then(Page::entry)?;
+        Some(page.title.clone())
     }
 
     /// The page of a vault without an entry, which has no list beside it.
@@ -547,6 +798,34 @@ impl MainView {
     }
 
     // ----------------------------------------------------- what people do --
+
+    /// Shows another vault for its own sake, or the lock screen of one that is
+    /// locked. Whoever does that is done with "Security".
+    fn open_vault(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.vm.switches_the_vault();
+        self.open_vault_at(path, window, cx);
+    }
+
+    /// The same without a word on what comes after it: "Security" is there
+    /// again when it led to the other vault. It ends in this view again, once
+    /// the vault is another one.
+    fn open_vault_at(&self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let open = self.host.open_vault.clone();
+        window.defer(cx, move |window, cx| open(path, window, cx));
+    }
+
+    /// Starts a new entry with this title in this folder. The shell reads
+    /// this view on the way, so that has to be over.
+    fn new_entry_in(
+        &self,
+        title: SharedString,
+        folder: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let new_entry = self.host.new_entry.clone();
+        window.defer(cx, move |window, cx| new_entry(title, folder, window, cx));
+    }
 
     fn go_to(&mut self, place: Place, window: &mut Window, cx: &mut Context<Self>) {
         self.close_menu(window, cx);
@@ -560,6 +839,7 @@ impl MainView {
     fn pick(&mut self, key: &EntryKey, window: &mut Window, cx: &mut Context<Self>) {
         self.vm.pick(key);
         self.acted(window, cx);
+        self.show_its_vault(window, cx);
     }
 
     /// Shows an entry of a link: in the list when it is in there, or else
@@ -611,7 +891,7 @@ impl MainView {
             cx.background_executor().timer(TYPING_RESTS).await;
             let _ = view.update(cx, |view, cx| {
                 view.rested = true;
-                view.list_pane.update(cx, |_, cx| cx.notify());
+                view.draw_head(cx);
                 if matches!(view.vm.page(), Some(Page::NoMatch(_))) {
                     view.page_pane.update(cx, |_, cx| cx.notify());
                 }
@@ -654,6 +934,25 @@ impl MainView {
     // ---------------------------------------------------------- the focus --
 
     /// Gives the keyboard to the list, or to the one button of a new vault.
+    /// Without a selected row the first one shows where the keyboard is, and
+    /// that is what an arrow key selects.
+    fn keys_came_to_the_list(&mut self, cx: &mut Context<Self>) {
+        if self.vm.selected().is_none() {
+            self.keys_came_to_the_list = true;
+            self.rows_pane.update(cx, |rows, _| rows.begin_again());
+            self.draw_rows(cx);
+        }
+    }
+
+    /// Whether `key` is the row that has the ring without being selected.
+    fn rings(&self, key: &EntryKey, window: &Window) -> bool {
+        self.keys_came_to_the_list
+            && self.vm.selected().is_none()
+            && self.list_focus.is_focused(window)
+            && window.last_input_was_keyboard()
+            && self.vm.list().and_then(|list| list.keys().next()) == Some(key)
+    }
+
     fn focus_list(&self, window: &mut Window, cx: &mut Context<Self>) {
         let focus = if self.starts() {
             &self.start_focus
@@ -689,18 +988,51 @@ impl MainView {
     }
 
     /// Whether the selected row is in the color of the list. It is neutral
-    /// while the keyboard is somewhere else: in the search, in the entry or
-    /// in another window. A button that was clicked has the focus as well,
-    /// but nobody is on the way with the keyboard there.
+    /// while the keyboard is somewhere else: in the search, in the name of a
+    /// folder, in the entry or in another window. A button that was clicked
+    /// has the focus as well, but nobody is on the way with the keyboard there.
     fn list_has_focus(&self, window: &Window, cx: &App) -> bool {
         window.is_window_active()
             && !self.search_has_focus(window, cx)
+            && !self.name_has_focus(window, cx)
             && (self.list_focus.is_focused(window) || !window.last_input_was_keyboard())
     }
 
-    /// Whether the keyboard is in one of the zones of the sidebar.
+    /// Whether the keyboard is in the sidebar: on a row, in a head or on one
+    /// of the buttons.
     fn in_the_sidebar(&self, window: &Window) -> bool {
-        self.zone_focus.iter().any(|zone| zone.is_focused(window))
+        let around = window.context_stack();
+        around.iter().any(|context| context.contains(SIDEBAR))
+    }
+
+    /// Where the keyboard goes back to after a menu or a name: the stop it is
+    /// on in the sidebar, or the search. From everywhere else it goes to the
+    /// list.
+    fn comes_from(&self, window: &Window, cx: &App) -> Option<FocusHandle> {
+        let stays = self.in_the_sidebar(window) || self.search_has_focus(window, cx);
+        window.focused(cx).filter(|_| stays)
+    }
+
+    /// Gives the keyboard back there, if that is still in the window, or to
+    /// the list.
+    fn give_back(&self, to: Option<&FocusHandle>, window: &mut Window, cx: &mut Context<Self>) {
+        let is_there = |focus: &&FocusHandle| {
+            let pane = self.sidebar_pane.read(cx);
+            let in_the_sidebar = self.zone_focus.contains(focus) || pane.has_stop(focus);
+            let searches = self.search.read(cx).focus_handle(cx) == **focus;
+            self.is_shown() && (in_the_sidebar && self.has_sidebar() || searches && !self.starts())
+        };
+        match to.filter(is_there) {
+            Some(focus) => window.focus(focus, cx),
+            None => self.take_focus(window, cx),
+        }
+    }
+
+    /// Whether the vault that is open is the one the view shows. It hears of a
+    /// change a moment later.
+    fn is_the_open_vault(&self, cx: &App) -> bool {
+        let open = self.state.read(cx).open_vault().map(|vault| vault.id());
+        matches!((self.session, open), (Some(shown), Some(open)) if shown.same_session(open))
     }
 }
 
@@ -738,9 +1070,49 @@ fn pane<V: Render>(pane: &Entity<V>, place: StyleRefinement, window: &Window) ->
     }
 }
 
+/// Hears of every press and release of the mouse, before the menu hears of
+/// the same one and closes. The listeners are the window's, as in quick
+/// access: an element hears nothing under an open menu, and nothing of a
+/// button that is let go outside the window.
+fn hears_the_mouse(view: WeakEntity<MainView>) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |_, _, window, _| {
+            let pressed = view.clone();
+            window.on_mouse_event(move |press: &MouseDownEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture {
+                    let _ = pressed.update(cx, |main, cx| {
+                        main.mouse_is_down = true;
+                        if press.button == MouseButton::Left {
+                            main.pressed_at = Some(press.position);
+                        }
+                        let open = main.menu.map(|menu| menu.kind);
+                        main.presses
+                            .mouse_down(press, cx.background_executor().now(), open);
+                    });
+                }
+            });
+            window.on_mouse_event(move |_: &MouseUpEvent, phase, window, cx| {
+                if phase == DispatchPhase::Capture {
+                    let _ = view.update(cx, |main, cx| {
+                        main.mouse_is_down = false;
+                        if main.naming.is_some() {
+                            // After the click this one ends in.
+                            cx.defer_in(window, MainView::name_is_left);
+                        }
+                    });
+                }
+            });
+        },
+    )
+    .absolute()
+}
+
 impl Render for MainView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.place_buttons(window, cx);
+        self.menu_is_drawn(cx);
+        self.undo_is_there_without_a_list(cx);
         let full = StyleRefinement::default().size_full();
         let mut ground = WindowGround::new(pane(&self.page_pane, full.clone(), window));
         if !self.starts() {
@@ -768,6 +1140,7 @@ impl Render for MainView {
                     .tab_group()
                     .tab_index(1)
                     .tab_stop(false)
+                    .key_context(SIDEBAR)
                     .child(pane(&self.sidebar_pane, full, window)),
             );
         }
@@ -776,12 +1149,7 @@ impl Render for MainView {
             .debug_selector(|| "fp-main-window".into())
             .relative()
             .size_full()
-            // Before the menu hears of the same press and closes.
-            .capture_any_mouse_down(cx.listener(|main, press, _, cx| {
-                let open = main.menu.map(|menu| menu.kind);
-                main.presses
-                    .mouse_down(press, cx.background_executor().now(), open);
-            }))
+            .child(hears_the_mouse(cx.weak_entity()))
             .child(
                 title::moves_the_window("main-strip", window, cx)
                     .absolute()
@@ -789,5 +1157,6 @@ impl Render for MainView {
                     .left_0(),
             )
             .child(ground)
+            .children(self.row_menu(&cx.weak_entity(), cx))
     }
 }

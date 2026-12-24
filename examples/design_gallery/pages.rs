@@ -105,6 +105,7 @@ pub enum Page {
     MainWindowNoFolders,
     MainWindowEditor,
     MainWindowHardCases,
+    Security,
     FirstStart,
     FirstStartShared,
     Glyphs,
@@ -140,6 +141,7 @@ impl Page {
         Page::MainWindowNoFolders,
         Page::MainWindowEditor,
         Page::MainWindowHardCases,
+        Page::Security,
         Page::FirstStart,
         Page::FirstStartShared,
         Page::Glyphs,
@@ -175,6 +177,7 @@ impl Page {
             Page::MainWindowNoFolders => "Main window, no folders",
             Page::MainWindowEditor => "Main window, the editor",
             Page::MainWindowHardCases => "Main window, long names",
+            Page::Security => "Security",
             Page::FirstStart => "First start, a vault of one's own",
             Page::FirstStartShared => "First start, a shared vault",
             Page::Glyphs => "glyphs",
@@ -211,6 +214,7 @@ impl Page {
             | Page::MainWindowNoFolders
             | Page::MainWindowEditor
             | Page::MainWindowHardCases => &["main_window"],
+            Page::Security => &["security"],
             Page::FirstStart | Page::FirstStartShared => &["start"],
             Page::Glyphs | Page::StatusShapes | Page::KitGlyphs => &[],
         }
@@ -260,6 +264,7 @@ impl Page {
             Page::MainWindowNoFolders => "gallery-main-window-no-folders",
             Page::MainWindowEditor => "gallery-main-window-editor",
             Page::MainWindowHardCases => "gallery-main-window-hard-cases",
+            Page::Security => "gallery-security",
             Page::FirstStart => "gallery-first-start",
             Page::FirstStartShared => "gallery-first-start-shared",
             Page::Glyphs => "gallery-glyphs",
@@ -404,6 +409,7 @@ pub fn page(page: Page, samples: &Samples, cx: &App) -> AnyElement {
             cx,
         ),
         Page::MainWindowHardCases => main_window::hard_cases::page(&samples.window, cx),
+        Page::Security => main_window::security::page(&samples.window, cx),
         Page::FirstStart => start::page(&samples.start, start::MAKE, cx),
         Page::FirstStartShared => start::page(&samples.start, start::JOIN, cx),
         Page::Glyphs => glyphs(cx),

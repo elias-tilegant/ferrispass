@@ -69,6 +69,7 @@ mod row_in_view;
 pub mod search_group;
 pub mod search_line;
 pub mod secret_field;
+pub mod security;
 pub mod shortcut;
 pub mod start;
 pub mod switch;
@@ -88,7 +89,7 @@ use gpui::{
 
 pub use accessibility_id::AccessibilityId;
 pub use action_bar::{ActionBar, BarNotice, BarStatus, page_notice};
-pub use action_list::{Action, ActionKey, ActionList, ActionSection, Actions};
+pub use action_list::{Action, ActionKey, ActionList, ActionSection, Actions, box_shadows};
 pub use announced::Announced;
 pub use button::{Button, ButtonKind, ButtonSize, IconButton, is_voiceover_press};
 pub use chip::{Chip, ChipTone};

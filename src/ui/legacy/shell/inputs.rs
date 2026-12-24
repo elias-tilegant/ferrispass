@@ -3,6 +3,7 @@
 use super::*;
 use crate::app::start::Folders;
 use crate::platform::key_repeat;
+use crate::ui::vm::switcher::Stop;
 
 impl AppShell {
     pub(super) fn on_password_input_event(
@@ -136,53 +137,19 @@ impl AppShell {
         self.update_settings(|settings| settings.auto_type_sequence = template, cx);
     }
 
-    /// Snapshot the current filter, intersect it with the recents list, and
-    /// open the top match. Used by Enter on the filter input *and* the
-    /// "Switch" button on each row (the row click takes a path directly so
-    /// it bypasses this).
-    pub(crate) fn activate_vault_switcher_top(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let query = self.vault_switcher_input.read(cx).value().to_string();
-        let needle = query.trim().to_lowercase();
-        let state = self.state.read(cx);
-        let recents = state.recents().to_vec();
-        let unlocked = state.unlocked_paths();
-        let active = state.current_vault_path();
-
-        // Prefer a parked-but-already-unlocked vault if the filter
-        // matches one - Enter then performs an instant switch instead
-        // of a cold password prompt.
-        let unlocked_top = unlocked
-            .iter()
-            .filter(|p| active.as_deref() != Some(p.as_path()))
-            .find(|p| matches_path_needle(p, &needle))
-            .cloned();
-        let recent_top = recents
-            .iter()
-            .filter(|entry| !unlocked.iter().any(|p| p == &entry.path))
-            .find(|entry| matches_path_needle(&entry.path, &needle))
-            .map(|entry| entry.path.clone());
-
-        if let Some(path) = unlocked_top.or(recent_top) {
-            self.state.update(cx, |state, cx| state.close_overlay(cx));
-            self.open_recent(path, window, cx);
+    /// Goes where somebody pointed in the vault switcher. That is a moment
+    /// ago: a second press can have come before the first one was heard, and a
+    /// lock can have begun to wait for a save.
+    pub(crate) fn choose_vault(&mut self, stop: Stop, window: &mut Window, cx: &mut Context<Self>) {
+        let is_there = *self.state.read(cx).overlay() == Overlay::VaultSwitcher;
+        if !is_there || self.stays_with_this_vault(cx) {
             return;
         }
-
-        // No switchable target. If the only thing the filter found was
-        // the currently-active vault (e.g. the user typed its name),
-        // pressing Enter is a no-op - just close the switcher. The file
-        // dialog only opens when nothing in the visible list matched at
-        // all.
-        let active_matches = active
-            .as_deref()
-            .is_some_and(|p| matches_path_needle(p, &needle));
         self.state.update(cx, |state, cx| state.close_overlay(cx));
-        if !active_matches {
-            self.prompt_for_vault_path(window, cx);
+        match stop {
+            Stop::Vault(path) => self.open_recent(path, window, cx),
+            Stop::OpenFile => self.prompt_for_vault_path(window, cx),
+            Stop::SharePoint => window.dispatch_action(Box::new(AddSharePointVault), cx),
         }
     }
 

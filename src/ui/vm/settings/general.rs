@@ -316,7 +316,7 @@ fn updates(status: &UpdateStatus, look: Option<&LastLook>, now: &DateTime<Local>
                 .push((UpdateAction::Install, tr!("app_settings.updates.install")));
         }
         UpdateStatus::Downloading { info, progress } => {
-            row.name = tr!("app_settings.updates.loading", version = info.version);
+            row.name = tr!("main.update.loads", version = info.version);
             row.about.text = tr!("app_settings.updates.loading_about");
             row.progress = (*progress > 0.0).then(|| progress.min(1.0));
             // Rounded down: 100 % stands there only when all of it is.

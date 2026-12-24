@@ -784,6 +784,13 @@ impl Fitting {
         }
     }
 
+    /// The shorter wordings say less than the longest, which the tooltip has
+    /// then.
+    pub fn saying_less(mut self) -> Self {
+        self.leaves_out = true;
+        self
+    }
+
     /// Asks for the room of the longest wording, so that something beside it
     /// that [`yields`] makes room. Without it the words take what is left.
     pub fn asking(mut self) -> Self {

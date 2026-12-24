@@ -5,8 +5,12 @@
 pub struct EscState {
     /// A copy waits for the next one-time code.
     pub waiting_for_code: bool,
+    /// The menu or the question that is open was opened after that.
+    pub opened_since: bool,
     /// A menu, a list or a page over the window.
     pub popover: bool,
+    /// A folder gets its name.
+    pub naming: bool,
     /// "Save first?", or the question before a production system.
     pub question: bool,
     pub editing: bool,
@@ -22,6 +26,8 @@ pub struct EscState {
 pub enum EscStep {
     StopWaiting,
     ClosePopover,
+    /// The folder keeps the name it has, or is not made.
+    DropName,
     /// Takes the harmless answer: go on editing, or do not sign in.
     AnswerNo,
     LeaveEditor,
@@ -36,12 +42,16 @@ pub enum EscStep {
 /// throws a change away: with one in the editor it asks, and a second press
 /// answers "keep editing".
 pub fn esc(state: EscState) -> EscStep {
-    if state.waiting_for_code {
+    if state.waiting_for_code && !state.opened_since {
         EscStep::StopWaiting
     } else if state.popover {
         EscStep::ClosePopover
+    } else if state.naming {
+        EscStep::DropName
     } else if state.question {
         EscStep::AnswerNo
+    } else if state.waiting_for_code {
+        EscStep::StopWaiting
     } else if state.editing && state.changed {
         EscStep::AskToSave
     } else if state.editing {

@@ -157,7 +157,11 @@ pub(in crate::ui::ds::components) mod heard {
         cx: &mut TestAppContext,
         build: impl Fn(&mut Window, &mut App) -> AnyElement + 'static,
     ) -> Vec<Heard> {
-        let cx = probe::window(cx, build);
+        again(probe::window(cx, build))
+    }
+
+    /// The same of a window that is there already, as it is now.
+    pub fn again(cx: &mut VisualTestContext) -> Vec<Heard> {
         HEARD.take();
         cx.update(|window, cx| {
             window.refresh();
@@ -242,20 +246,23 @@ mod tests {
     /// its own.
     #[test]
     fn every_node_of_the_parts_can_be_heard_by_a_test() {
-        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui/ds/components/main_window");
+        let parts = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui/ds/components");
         let mut files = Vec::new();
-        probe::rust_files(&folder, &mut files);
-        assert!(files.len() > 8, "{files:?}");
+        for folder in ["main_window", "security"] {
+            let before = files.len();
+            probe::rust_files(&parts.join(folder), &mut files);
+            assert!(files.len() > before + 7, "{files:?}");
+        }
         for path in files {
-            let name = path.file_name().expect("a name").to_string_lossy();
-            if name == "nodes.rs" {
+            if path.ends_with("main_window/nodes.rs") {
                 continue;
             }
-            let file = format!("main_window/{name}");
-            let mut roles = probe::calls_in(&file, ".role(").len();
-            roles += probe::calls_in(&file, ".make(").len();
-            roles -= probe::calls_in(&file, ".role(self.role)").len();
-            let heard = probe::calls_in(&file, "spoken(").len();
+            let file = path.strip_prefix(&parts).expect("a part");
+            let file = file.to_str().expect("a plain name");
+            let mut roles = probe::calls_in(file, ".role(").len();
+            roles += probe::calls_in(file, ".make(").len();
+            roles -= probe::calls_in(file, ".role(self.role)").len();
+            let heard = probe::calls_in(file, "spoken(").len();
             assert_eq!(roles, heard, "{file}");
         }
     }

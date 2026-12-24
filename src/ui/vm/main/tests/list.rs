@@ -386,7 +386,7 @@ fn a_search_shows_the_kinds_it_found_with_their_counts() {
         );
         assert_eq!(window.list().head.scope.as_deref(), Some("In Beratung"));
 
-        window.vm.show_kind(Some(ListKind::Sap));
+        window.vm.narrow(Some(Narrow::Kind(ListKind::Sap)));
         window.refresh();
         assert_eq!(window.list().head.count, 4);
         assert!(window.list().rows().all(|row| row.kind == ListKind::Sap));
@@ -395,13 +395,47 @@ fn a_search_shows_the_kinds_it_found_with_their_counts() {
     });
 }
 
+/// A search goes through the whole vault, wherever it starts, and says so.
+/// What is in the trash is in no search.
+#[test]
+fn a_search_from_any_place_goes_through_the_whole_vault() {
+    let mut window = open(consultant());
+    window.delete("Brenner GmbH/NHQ 100");
+    window.search("nh");
+    let found = |window: &Window| -> Vec<EntryKey> {
+        let rows = window.list().rows();
+        rows.map(|row| row.key.clone()).collect()
+    };
+    let everywhere = found(&window);
+    let same = window.titles().into_iter().filter(|it| *it == "NHQ 100");
+    assert_eq!(same.count(), 1, "the other one is in the trash");
+    let folder = window.folder("Brenner GmbH");
+    let tag = Place::Tag(FAVORITE_TAG.into());
+    for place in [
+        folder,
+        tag,
+        Place::Favorites,
+        Place::RecentlyUsed,
+        Place::Trash,
+    ] {
+        window.go_to(place.clone());
+        window.search("nh");
+        assert_eq!(found(&window), everywhere, "{place:?}");
+        assert_eq!(
+            window.list().head.scope.as_deref(),
+            Some("In Beratung"),
+            "{place:?}"
+        );
+    }
+}
+
 /// "Nothing found" would be wrong while the search has matches of another
 /// kind.
 #[test]
 fn a_chosen_kind_that_a_search_leaves_behind_hides_nothing() {
     let mut window = open(consultant());
     window.search("n");
-    window.vm.show_kind(Some(ListKind::Server));
+    window.vm.narrow(Some(Narrow::Kind(ListKind::Server)));
     window.search("nhp");
     assert_eq!(window.titles(), ["NHP 100", "NHP 100"]);
     assert!(window.list().head.kinds[0].chosen, "all kinds");
@@ -791,7 +825,7 @@ fn a_folder_without_a_readable_name_is_called_something() {
             ["[Ordner ohne Namen]", "Bahn", "[Ohne Ordner]", "Mail"]
         );
         let sidebar = window.vm.sidebar().expect("a sidebar");
-        let row = sidebar.rows.iter().find(|row| row.takes_entries);
+        let row = sidebar.rows.iter().find(|row| row.folder().is_some());
         assert_eq!(row.expect("a folder").name, "Ordner ohne Namen");
         window.vm.go_to(Place::Group(
             window.vm.index.as_ref().expect("an index").folders[1]
@@ -907,7 +941,7 @@ fn a_chosen_kind_never_makes_a_place_or_a_search_look_empty() {
         new("NHP 100").login("N.WEISS").add(root);
     }));
     window.search("nh");
-    window.vm.show_kind(Some(ListKind::Web));
+    window.vm.narrow(Some(Narrow::Kind(ListKind::Web)));
     window.refresh();
     assert_eq!(window.titles(), ["NH Portal"]);
     window.search("nhp");
@@ -918,7 +952,7 @@ fn a_chosen_kind_never_makes_a_place_or_a_search_look_empty() {
     assert_eq!(window.titles(), ["NHP 100"]);
     assert_eq!(window.entry().title, "NHP 100", "the first match");
     assert!(
-        window.vm.came_by_itself(),
+        !window.vm.is_picked(),
         "the hand meant the one that is gone"
     );
 
@@ -957,7 +991,7 @@ fn a_chosen_kind_never_makes_a_place_or_a_search_look_empty() {
             "trash" => Place::Trash,
             _ => Place::AllItems,
         });
-        window.vm.show_kind(Some(ListKind::Web));
+        window.vm.narrow(Some(Narrow::Kind(ListKind::Web)));
         window.refresh();
         assert_eq!(window.titles(), ["Portal"], "{place}");
         window
@@ -975,10 +1009,10 @@ fn a_chosen_kind_never_makes_a_place_or_a_search_look_empty() {
         );
         let all: Vec<&KindCount> = window.list().head.kinds.iter().collect();
         assert!(
-            all.is_empty() || all[0].chosen && all[0].kind.is_none(),
+            all.is_empty() || all[0].chosen && all[0].to.is_none(),
             "{place}: the head says that all kinds are shown"
         );
-        window.vm.show_kind(Some(ListKind::Note));
+        window.vm.narrow(Some(Narrow::Kind(ListKind::Note)));
         window.refresh();
         assert_eq!(window.list().head.count, 2, "{place}: a kind it never had");
     }
@@ -1026,5 +1060,207 @@ fn an_entry_used_at_an_earlier_time_on_the_clock_is_listed_too() {
             .use_entry_for_test(key.as_str(), at(23, 9, minute));
         window.refresh();
         assert_eq!(window.list().head.count, count, "{path}");
+    }
+}
+
+/// Which choices there are beside the kinds, with their counts.
+fn more(window: &Window) -> Vec<String> {
+    let more = window.list().head.more.iter();
+    more.map(|choice| {
+        let chosen = if choice.chosen { "*" } else { "" };
+        format!("{} {}{chosen}", choice.word, choice.count)
+    })
+    .collect()
+}
+
+/// Codes and tags are a choice only where some entries have them and others
+/// have not. The tag that makes the star is none.
+#[test]
+fn codes_and_tags_are_a_choice_where_they_tell_entries_apart() {
+    let mut window = open(vault(|root| {
+        let bank = |title: &str| new(title).login("nora").url("https://bank.example");
+        bank("Account").code().tagged("bank").starred().add(root);
+        bank("Card")
+            .code()
+            .tagged("bank")
+            .tagged("Abroad")
+            .add(root);
+        bank("Letter").add(root);
+        folder(root, "With both", |both| {
+            bank("Loan").code().tagged("bank").add(both);
+            bank("Savings").code().tagged("bank").add(both);
+        });
+    }));
+    window.go_to(Place::AllItems);
+    assert_eq!(
+        more(&window),
+        ["With one-time code 4", "#Abroad 1", "#bank 4"]
+    );
+    assert_eq!(window.list().head.kinds[0].word, "All");
+    assert_eq!(window.list().head.kinds.len(), 1, "they are of one kind");
+    window.vm.narrow(Some(Narrow::Tag("Abroad".into())));
+    window.refresh();
+    assert_eq!(window.titles(), ["Card"]);
+    assert_eq!(more(&window)[1], "#Abroad 1*");
+    window.vm.narrow(Some(Narrow::WithCode));
+    window.refresh();
+    assert_eq!(window.list().head.count, 4);
+    window.vm.narrow(None);
+    window.refresh();
+    assert_eq!(window.list().head.count, 5);
+
+    let both = window.folder("With both");
+    window.go_to(both);
+    assert!(more(&window).is_empty(), "all of them have both");
+    assert!(window.list().head.kinds.is_empty());
+}
+
+/// Somebody with neither sees what was there before.
+#[test]
+fn without_codes_and_tags_there_is_no_other_choice() {
+    let window = open(vault(|root| {
+        new("Mail")
+            .login("nora")
+            .url("https://mail.example")
+            .add(root);
+        new("Wi-Fi").password("x").add(root);
+    }));
+    assert!(more(&window).is_empty());
+    assert_eq!(window.list().head.kinds[0].word, "All kinds");
+}
+
+/// A search finds them as well, and a choice it leaves behind hides nothing.
+#[test]
+fn a_search_can_be_narrowed_to_the_entries_with_a_code() {
+    let mut window = open(consultant());
+    window.search("nordhafen");
+    assert_eq!(more(&window), ["With one-time code 1"]);
+    window.vm.narrow(Some(Narrow::WithCode));
+    window.refresh();
+    assert_eq!(window.titles(), ["Ticketportal"]);
+    window.search("nhp");
+    assert_eq!(window.titles().len(), 2, "all of them");
+}
+
+/// A tag is a word somebody wrote, and no log has it.
+#[test]
+fn a_log_has_no_tag() {
+    let mut window = open(vault(|root| {
+        new("A").login("nora").tagged("geheimwort").add(root);
+        new("B").login("nora").add(root);
+    }));
+    window.vm.narrow(Some(Narrow::Tag("geheimwort".into())));
+    window.refresh();
+    assert_eq!(window.titles(), ["A"]);
+    let printed = format!("{:?} {:?}", window.vm, window.list());
+    assert!(!printed.contains("geheimwort"), "{printed}");
+}
+
+/// How the head marks what the list is narrowed to.
+fn chosen(window: &Window) -> Vec<String> {
+    let head = &window.list().head;
+    let choices = head.kinds.iter().chain(&head.more);
+    choices
+        .filter(|choice| choice.chosen)
+        .map(|choice| choice.word.to_string())
+        .collect()
+}
+
+/// Whoever narrowed the list sees to what, and can show everything again, also
+/// once every entry that is left has it. In the trash the deleted folders are
+/// what comes back then.
+#[test]
+fn what_the_list_is_narrowed_to_always_has_its_sign() {
+    for narrow in [Narrow::Tag("bank".into()), Narrow::Kind(ListKind::Web)] {
+        let mut window = open(vault(|root| {
+            new("Account")
+                .url("https://bank.example")
+                .tagged("bank")
+                .add(root);
+            new("Wi-Fi").password("x").add(root);
+            folder(root, "Old", |_| {});
+        }));
+        window.vm.narrow(Some(narrow.clone()));
+        window.refresh();
+        let sign = chosen(&window);
+        assert_eq!(sign.len(), 1);
+        let network = window.delete("Wi-Fi");
+        assert_eq!(window.titles(), ["Account"]);
+        assert_eq!(chosen(&window), sign, "{narrow:?} outside a search");
+        assert!(window.list().head.kinds[0].to.is_none(), "and the way back");
+
+        let Place::Group(old) = window.folder("Old") else {
+            panic!("no folder")
+        };
+        window
+            .change(|document| document.delete_group(&old))
+            .expect("deleted");
+        window.delete("Account");
+        window.go_to(Place::Trash);
+        window.vm.narrow(Some(narrow.clone()));
+        window.refresh();
+        window
+            .change(|document| document.delete_entry_permanent(network.as_str()))
+            .expect("deleted");
+        window.refresh();
+        assert_eq!(window.lines(), ["Account"]);
+        assert_eq!(chosen(&window), sign, "{narrow:?} in the trash");
+        window.vm.narrow(None);
+        window.refresh();
+        assert_eq!(window.list().head.count, 2, "the folder is there again");
+    }
+}
+
+/// Outside a search a choice that nothing in the place has any more is over.
+/// Without a sign it would hide the next entry that comes.
+#[test]
+fn a_choice_that_nothing_has_any_more_is_over() {
+    let mut window = open(vault(|root| {
+        new("Account").tagged("bank").login("nora").add(root);
+        new("Wi-Fi").password("x").add(root);
+    }));
+    window.vm.narrow(Some(Narrow::Tag("bank".into())));
+    window.refresh();
+    let account = window.delete("Account");
+    assert_eq!(window.titles(), ["Wi-Fi"]);
+    assert_eq!(window.vm.filter(), None);
+    window
+        .change(|document| document.restore_entry(account.as_str()))
+        .expect("restored");
+    window.refresh();
+    assert_eq!(window.list().head.count, 2, "it hides nothing");
+}
+
+/// "All kinds" says how much it shows, in the trash with the folders.
+#[test]
+fn the_choice_of_everything_counts_the_deleted_folders() {
+    let mut window = open(vault(|root| {
+        new("Portal").url("https://portal.example").add(root);
+        new("Wi-Fi").password("x").add(root);
+        folder(root, "Old", |_| {});
+    }));
+    let Place::Group(old) = window.folder("Old") else {
+        panic!("no folder")
+    };
+    window
+        .change(|document| document.delete_group(&old))
+        .expect("deleted");
+    window.delete("Portal");
+    window.delete("Wi-Fi");
+    window.go_to(Place::Trash);
+    let head = &window.list().head;
+    assert_eq!((head.count, head.kinds[0].count), (3, 3));
+}
+
+/// Other programs write the tag that makes the star in their own way. It is a
+/// star here, and no tag to choose.
+#[test]
+fn the_tag_of_the_star_is_no_choice_however_it_is_written() {
+    for tag in ["Favorite", "favorite", "FAVORITE", " Favorite "] {
+        let window = open(vault(|root| {
+            new("Mail").login("nora").tagged(tag).add(root);
+            new("Shop").login("nora").add(root);
+        }));
+        assert!(more(&window).is_empty(), "{tag:?}: {:?}", more(&window));
     }
 }

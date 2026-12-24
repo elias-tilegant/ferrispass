@@ -47,7 +47,7 @@ use crate::ui::widgets::secret_input::SecretInput;
 /// How wide the content is, in points at text size 13.
 const CONTENT_WIDTH: f32 = 440.0;
 /// The one button.
-const BUTTON_WIDTH: f32 = 320.0;
+pub(super) const BUTTON_WIDTH: f32 = 320.0;
 /// The password field and everything that belongs to it.
 const FIELD_WIDTH: f32 = 360.0;
 /// Both of them while the button also allows a cost, which takes a longer
@@ -85,7 +85,7 @@ pub fn render(
     .after(shell.ride())
     .width(place.figure);
     let footer = footer(&screen, shell, cx);
-    let heading = heading(&screen.vault, Some(&screen.path), cx);
+    let heading = spoken_heading(Some((&screen.vault, &screen.path)), false, cx);
     let action = match &screen.stage {
         Stage::Confirm(way) => pending(
             match way {
@@ -125,7 +125,7 @@ pub fn leaving(
     cx: &Context<AppShell>,
 ) -> AnyElement {
     let place = place(window);
-    let heading = wake_up.text(heading(vault, None, cx), cx);
+    let heading = wake_up.text(heading(title(cx), Some(name(vault, false, cx))), cx);
     let scene = frame()
         .child(content(&place, wake_up.figure(place.figure, cx), heading))
         .child(strip());
@@ -133,19 +133,19 @@ pub fn leaving(
 }
 
 /// The content above the strip.
-fn frame() -> Div {
+pub(super) fn frame() -> Div {
     div().size_full().flex().flex_col()
 }
 
 /// Where the figure stands, in points at text size 13.
-struct Place {
+pub(super) struct Place {
     above: f32,
     /// How wide the figure is.
-    figure: f32,
+    pub(super) figure: f32,
 }
 
 /// The place of the figure in this window, the same for every state.
-fn place(window: &Window) -> Place {
+pub(super) fn place(window: &Window) -> Place {
     place_in(window.viewport_size().height / u(1.0).to_pixels(window.rem_size()))
 }
 
@@ -163,7 +163,7 @@ fn place_in(height: f32) -> Place {
 }
 
 /// The figure and the heading in their place. What a state adds follows.
-fn content(place: &Place, figure: impl IntoElement, heading: Div) -> Div {
+pub(super) fn content(place: &Place, figure: impl IntoElement, heading: Div) -> Div {
     div()
         .flex()
         .flex_col()
@@ -177,42 +177,53 @@ fn content(place: &Place, figure: impl IntoElement, heading: Div) -> Div {
         .child(heading)
 }
 
-/// The title and the vault's name. With a `path` they are nodes, and the
-/// name shows the path of its file to the pointer that rests on it.
-fn heading(vault: &SharedString, path: Option<&SharedString>, cx: &Context<AppShell>) -> Div {
-    let colors = cx.ds().colors;
-    let title = tr!("lock.title");
-    let title_text = div()
+/// The title and the vault's name, as nodes. The name shows the path of its
+/// file to the pointer that rests on it. Several names, of a lock that waits
+/// for all of them, take as many lines as they need.
+pub(super) fn spoken_heading(
+    vault: Option<(&SharedString, &SharedString)>,
+    several: bool,
+    cx: &Context<AppShell>,
+) -> Div {
+    let title = title(cx)
+        .id("lock-title")
+        .role(Role::Heading)
+        .aria_label(tr!("lock.title"))
+        .aria_level(1);
+    let name = vault.map(|(vault, path)| {
+        name(vault, several, cx)
+            .id("lock-vault")
+            .debug_selector(|| "lock-vault".into())
+            .role(Role::Label)
+            .aria_value(vault.clone())
+            .labelled(path.clone())
+    });
+    heading(title, name)
+}
+
+fn title(cx: &Context<AppShell>) -> Div {
+    div()
         .text_style(TextStyle::Display)
-        .text_color(colors.text_primary.hsla)
-        .child(title.clone());
-    let name = div()
+        .text_color(cx.ds().colors.text_primary.hsla)
+        .child(tr!("lock.title"))
+}
+
+fn name(vault: &SharedString, several: bool, cx: &Context<AppShell>) -> Div {
+    div()
         .max_w_full()
-        .truncate()
+        .when(several, |this| this.text_center())
+        .when(!several, |this| this.truncate())
         .text_style(TextStyle::Body)
-        .text_color(colors.text_secondary.hsla)
-        .child(vault.clone());
+        .text_color(cx.ds().colors.text_secondary.hsla)
+        .child(vault.clone())
+}
+
+fn heading(title: impl IntoElement, name: Option<impl IntoElement>) -> Div {
     column(CONTENT_WIDTH)
         .pt(u(dimension::SPACE_24))
         .gap(u(dimension::SPACE_8))
-        .map(|this| match path {
-            Some(path) => this
-                .child(
-                    title_text
-                        .id("lock-title")
-                        .role(Role::Heading)
-                        .aria_label(title)
-                        .aria_level(1),
-                )
-                .child(
-                    name.id("lock-vault")
-                        .debug_selector(|| "lock-vault".into())
-                        .role(Role::Label)
-                        .aria_value(vault.clone())
-                        .labelled(path.clone()),
-                ),
-            None => this.child(title_text).child(name),
-        })
+        .child(title)
+        .children(name)
 }
 
 /// A centered column that never gives way to the space around it.
@@ -227,12 +238,12 @@ fn column(width: f32) -> Div {
 }
 
 /// What stands below the name.
-fn action() -> Div {
+pub(super) fn action() -> Div {
     column(CONTENT_WIDTH).pt(u(dimension::SPACE_32))
 }
 
 /// One line where the button was.
-fn pending(sentence: SharedString, cx: &Context<AppShell>) -> Div {
+pub(super) fn pending(sentence: SharedString, cx: &Context<AppShell>) -> Div {
     action().child(
         div()
             .id("lock-pending")
@@ -262,11 +273,7 @@ fn one_button(ask: &Ask, cx: &mut Context<AppShell>) -> Div {
                 BUTTON_WIDTH
             },
         ))
-        .children(
-            ask.error
-                .clone()
-                .map(|error| errors_below([("lock-error", error)], cx)),
-        )
+        .children(said(ask).map(|said| said_below([said], cx)))
         .children(ask.second.map(|_| {
             div().pt(u(dimension::SPACE_12)).child(
                 Button::quiet("lock-use-password", Way::MasterPassword.second(allows_cost))
@@ -372,14 +379,27 @@ fn password_way(
         )
 }
 
+/// What the screen says about the last try: what went wrong, or calmly why
+/// the vault is still locked although nothing did.
+fn said(ask: &Ask) -> Option<Said> {
+    let error = ask.error.clone();
+    error
+        .map(|error| ("lock-error", NoteTone::Error, error))
+        .or_else(|| {
+            let note = ask.note.clone()?;
+            Some(("lock-note", NoteTone::Hint, note))
+        })
+}
+
+/// The id of a sentence, how it looks, and the sentence.
+pub(super) type Said = (&'static str, NoteTone, SharedString);
+
 /// The sentences right below the password field, which is `width` wide. One
 /// about the key file stands at the field for that.
 fn notes(ask: &Ask, field: &PasswordField, width: f32, cx: &Context<AppShell>) -> Option<Div> {
-    let error = ask
-        .error
-        .clone()
+    let error = said(ask)
         .filter(|_| !field.key_file_wrong)
-        .map(|error| field_note("lock-error", NoteTone::Error, error, cx).into_any_element());
+        .map(|(id, tone, sentence)| field_note(id, tone, sentence, cx).into_any_element());
     let written_down = field.written_down.then(|| {
         field_note("lock-hint", NoteTone::Hint, tr!("lock.written_down"), cx).into_any_element()
     });
@@ -490,10 +510,10 @@ fn another_vault(
             )),
             BUTTON_WIDTH,
         ))
-        .child(errors_below(
+        .child(said_below(
             [
-                Some(("lock-unusable", why)),
-                error.map(|error| ("lock-error", error)),
+                Some(("lock-unusable", NoteTone::Error, why)),
+                error.map(|error| ("lock-error", NoteTone::Error, error)),
             ]
             .into_iter()
             .flatten(),
@@ -501,12 +521,9 @@ fn another_vault(
         ))
 }
 
-/// What went wrong, in the middle below the button. Two sentences begin at
-/// the same edge.
-fn errors_below(
-    errors: impl IntoIterator<Item = (&'static str, SharedString)>,
-    cx: &Context<AppShell>,
-) -> Div {
+/// What there is to say, in the middle below the button. Two sentences begin
+/// at the same edge.
+pub(super) fn said_below(said: impl IntoIterator<Item = Said>, cx: &Context<AppShell>) -> Div {
     column(FIELD_WIDTH).pt(u(dimension::SPACE_12)).child(
         div()
             .flex()
@@ -514,9 +531,8 @@ fn errors_below(
             .max_w_full()
             .gap(u(dimension::SPACE_8))
             .children(
-                errors
-                    .into_iter()
-                    .map(|(id, sentence)| field_note(id, NoteTone::Error, sentence, cx)),
+                said.into_iter()
+                    .map(|(id, tone, sentence)| field_note(id, tone, sentence, cx)),
             ),
     )
 }
@@ -538,7 +554,7 @@ fn aside(id: &'static str, sentence: SharedString, cx: &Context<AppShell>) -> Di
 
 /// The strip at the bottom of the window. It keeps its place while it is
 /// empty, so the content above it does not move either.
-fn strip() -> Div {
+pub(super) fn strip() -> Div {
     div()
         .flex()
         .flex_none()
@@ -559,9 +575,12 @@ fn footer(screen: &LockScreen, shell: &AppShell, cx: &mut Context<AppShell>) -> 
         Stage::Unusable { .. } => false,
         Stage::Confirm(_) | Stage::Opening => return strip(),
     };
-    // What Escape does: back to a vault that is still open, or to the list of
-    // vaults. A vault that can't be opened has that as its one button.
-    let leaves_for = if !shell.state().read(cx).unlocked_paths().is_empty() {
+    // What Escape does: back to a vault that is still open, back to the screen
+    // where unsaved changes wait and can be discarded, or to the list of
+    // vaults. A vault that can't be opened has the list as its one button.
+    let state = shell.state().read(cx);
+    let leads_back = !state.unlocked_paths().is_empty() || state.changes_wait_behind_the_lock();
+    let leaves_for = if leads_back {
         Some(tr!("common.back"))
     } else if matches!(screen.stage, Stage::Unusable { .. }) {
         None
@@ -635,5 +654,36 @@ pub(crate) fn unlock_duration(cost: &KdfCost) -> String {
     match cost.estimated_seconds() {
         seconds @ ..60 => format!("about {seconds} seconds"),
         _ => "over a minute".to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::unlock::failure::UnlockFailure;
+    use crate::ui::vm::lock::{
+        Facts,
+        tests::{ask, facts},
+    };
+
+    /// Changes that were saved meanwhile are good news, so the sentence has
+    /// neither the color nor the glyph of an error.
+    #[test]
+    fn what_was_saved_meanwhile_is_said_as_a_hint() {
+        let after = |failure| {
+            let ask = ask(&Facts {
+                failure: Some(failure),
+                ..facts()
+            });
+            said(&ask).map(|(id, tone, _)| (id, tone))
+        };
+        assert_eq!(
+            after(UnlockFailure::SavedMeanwhile),
+            Some(("lock-note", NoteTone::Hint))
+        );
+        assert_eq!(
+            after(UnlockFailure::Unreadable),
+            Some(("lock-error", NoteTone::Error))
+        );
     }
 }
