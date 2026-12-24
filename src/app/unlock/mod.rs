@@ -3,5 +3,6 @@
 
 pub mod failure;
 pub mod locked_panel;
+pub mod password;
 pub mod touch_id;
 pub mod typed_ahead;

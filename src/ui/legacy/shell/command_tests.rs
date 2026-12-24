@@ -22,7 +22,7 @@ pub(super) fn note_the_entry_was_asked_for() {
 
 /// The commands the test does not run, and why it need not: none of them
 /// knows an entry. A new command is not in here, so it is run.
-const LEFT_OUT: [(&str, &str); 19] = [
+const LEFT_OUT: [(&str, &str); 20] = [
     ("OpenVault", "a dialog of macOS"),
     ("CreateVault", "a dialog of macOS"),
     ("OpenConnect", "the network"),
@@ -30,6 +30,7 @@ const LEFT_OUT: [(&str, &str); 19] = [
     ("AddSharePointVault", "the network"),
     ("InstallUpdate", "the network"),
     ("RestartToUpdate", "ends the app"),
+    ("InstallTerminalCommand", "macOS asks for a password"),
     ("DownloadFavicons", "the network"),
     ("SyncNow", "the network"),
     ("SaveVault", "writes a file"),

@@ -2,7 +2,8 @@
 //! secure event input for the master password field.
 
 use super::*;
-use crate::app::unlock::failure::{Refusal, UnlockFailure};
+use crate::app::unlock::failure::UnlockFailure;
+use crate::app::unlock::password::{self, KeyFile};
 use crate::app::unlock::touch_id::{self, Answer};
 use gpui::App;
 
@@ -105,7 +106,7 @@ impl AppShell {
             .then(|| password.clone());
 
         let look_for_key_file = keyfile.is_none() && self.key_file_is_unknown();
-        self.confirm_pending_kdf_cost(cx);
+        password::allow_pending_cost(&self.state, cx);
         self.clear_unlock_form(window, cx);
         self.note_password_sent(cx);
         let attempt = self.state.update(cx, |state, cx| {
@@ -114,26 +115,16 @@ impl AppShell {
         });
         self.password_to_enroll = password_for_enroll.map(|password| (attempt, password));
 
+        let keyfile = if look_for_key_file {
+            KeyFile::LookForIt
+        } else {
+            KeyFile::Chosen(keyfile)
+        };
         let state = self.state.downgrade();
-        let path_for_task = path.clone();
-        let open_task = cx.background_spawn(async move {
-            let keyfile = if look_for_key_file {
-                KeePassRepository::suggested_keyfile(&path_for_task)
-            } else {
-                keyfile
-            };
-            // Why it failed is worked out here, off the foreground: telling
-            // a missing key file from a missing vault takes a look at the
-            // disk.
-            // `open` drops the password before the key derivation.
-            let result = KeePassRepository::open(&path_for_task, password, keyfile.as_deref())
-                .map_err(|error| Refusal::of(&error, &path_for_task, keyfile.as_deref()));
-
-            (path_for_task, keyfile, result)
-        });
+        let opening = password::open(path, password, keyfile, cx);
 
         cx.spawn(async move |this, cx| {
-            let (path, keyfile, result) = open_task.await;
+            let opened = opening.await;
             // Before the state changes: the form is cleared once it has.
             let password_for_enroll = this
                 .update(cx, |shell, _| {
@@ -142,30 +133,19 @@ impl AppShell {
                 })
                 .ok()
                 .flatten();
-            let refusal = result.as_ref().err().copied();
-            let result = result.map_err(|refusal| refusal.failure);
-            // Gate enrolment on whether the vault *actually* opened for
-            // this path - not merely on a successful KDF. The user may
-            // have cancelled or switched vaults between the KDF
-            // finishing and this update landing, in which case
-            // `finish_open_attempt` no-ops and we must not write this
-            // vault's master password to the keychain. The attempt number
-            // covers A -> B -> A, which the path alone cannot tell apart.
-            let (current, did_open) = state
-                .update(cx, |state, cx| {
-                    if !state.open_attempt_is_current(&path, attempt) {
-                        return (false, false);
-                    }
-                    if let Some(cost) = refusal.and_then(|refusal| refusal.cost) {
-                        state.note_kdf_check(path.clone(), Some(cost), cx);
-                    }
-                    (true, state.finish_open_attempt(path.clone(), result, cx))
-                })
+            let (path, keyfile) = (opened.path.clone(), opened.keyfile.clone());
+            // Touch ID gets the password only if the vault actually opened,
+            // and not when the user has cancelled or gone to another vault
+            // while the key was made.
+            let answer = state
+                .update(cx, |state, cx| opened.show_in(state, attempt, cx))
                 .unwrap_or_default();
-            if current && refusal.is_some_and(|refusal| refusal.failure.is_wrong_password()) {
+            if answer.wrong_password {
                 let _ = this.update(cx, |shell, cx| shell.note_wrong_password(cx));
             }
-            if did_open && let Some((_, password)) = password_for_enroll {
+            if answer.did_open
+                && let Some((_, password)) = password_for_enroll
+            {
                 // Vault is `Open` now, so `set_unlock_error` would be a
                 // silent no-op; surface enrolment failure as an in-app
                 // notification instead.
@@ -204,7 +184,7 @@ impl AppShell {
         }
         // The button is the user's answer to a cost notice, like "Allow and
         // unlock" is, and so is Return, which presses it.
-        self.confirm_pending_kdf_cost(cx);
+        password::allow_pending_cost(&self.state, cx);
         self.start_biometric_unlock(false, cx);
     }
 
@@ -347,51 +327,7 @@ impl AppShell {
             return;
         }
         self.kdf_check_started_for = Some(path.clone());
-        let generation = self.state.update(cx, |state, cx| state.begin_kdf_check(cx));
-        let state = self.state.downgrade();
-        let check_path = path.clone();
-        let check =
-            cx.background_spawn(
-                async move { KeePassRepository::pending_kdf_confirmation(&check_path) },
-            );
-        cx.spawn(async move |_, cx| {
-            let cost = check.await;
-            let _ = state.update(cx, |state, cx| {
-                state.finish_kdf_check(generation, path, cost, cx)
-            });
-        })
-        .detach();
-    }
-
-    /// Starting an unlock while the screen shows a cost notice is the
-    /// confirmation: the notice says so, and the primary button reads
-    /// "Allow and unlock". Remembered as the exact values, so the next
-    /// unlock of this vault asks nothing.
-    fn confirm_pending_kdf_cost(&mut self, cx: &mut Context<Self>) {
-        let (path, cost) = {
-            let state = self.state.read(cx);
-            match (
-                state.pending_unlock_path(),
-                state.kdf_confirmation_for_pending(),
-            ) {
-                (Some(path), Some(cost)) => (path, cost),
-                _ => return,
-            }
-        };
-        self.remember_kdf_cost(cost, cx);
-        // Answered: a wrong password after this must not bring the notice
-        // (and the blocked automatic Touch ID) back for a cost already allowed.
-        self.state
-            .update(cx, |state, cx| state.note_kdf_check(path, None, cx));
-    }
-
-    /// Allow `cost` for the rest of this process at once, and in
-    /// settings.json for later launches and the CLI.
-    fn remember_kdf_cost(&mut self, cost: KdfCost, cx: &mut Context<Self>) {
-        crate::keepass::limits::confirm_kdf_cost(cost);
-        if !self.settings(cx).confirmed_kdf_costs.contains(&cost) {
-            self.update_settings(|settings| settings.confirmed_kdf_costs.push(cost), cx);
-        }
+        password::check_cost(&self.state, path, cx);
     }
 
     /// "Allow and sync" on the Settings → Sync notice: remember the remote's
@@ -404,7 +340,7 @@ impl AppShell {
         else {
             return;
         };
-        self.remember_kdf_cost(cost, cx);
+        password::remember_cost(cost, cx);
         self.state
             .update(cx, |state, cx| state.sync_now_for_path(&target, cx));
     }

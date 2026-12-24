@@ -24,7 +24,7 @@ use crate::{
         },
     },
     autotype,
-    keepass::{KeePassRepository, MutationError, limits::KdfCost},
+    keepass::{KeePassRepository, MutationError},
     launch::{self, LaunchContext, LaunchError},
     platform::secure_input::{self, HoldError, SecureInputGuard},
     ui::{
@@ -577,7 +577,7 @@ impl AppShell {
             }),
             cx.subscribe(&settings, Self::on_settings_event),
             cx.subscribe_in(&lock_service, window, Self::on_locked),
-            Self::count_key_presses(window, cx),
+            crate::ui::windows::input::count_key_presses(window, cx),
         ];
 
         // Sweep launch payloads orphaned by a previous crash. We only
