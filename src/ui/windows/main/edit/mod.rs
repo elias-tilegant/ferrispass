@@ -435,6 +435,81 @@ impl Editor {
         self.stays();
     }
 
+    /// Somebody has given up what they typed, and the form shows what was
+    /// saved. All that is only about what they typed goes with it. Every field
+    /// has its name here, so that a new one does not compile until somebody
+    /// says which kind it is.
+    fn forget_what_was_typed(&mut self) {
+        let Self {
+            touched,
+            odd_date,
+            judged,
+            refused,
+            questions,
+            deleted,
+            replaced,
+            before_roll,
+            rolled_last,
+            // An eye was opened for the text that is gone.
+            shown,
+            other_shown,
+            made_in_the_list,
+            _hides,
+            // What was saved, and where that is.
+            number: _,
+            session: _,
+            entry: _,
+            state: _,
+            saving: _,
+            told: _,
+            is_asked_about: _,
+            // Where somebody wants to go.
+            asks: _,
+            asks_about_the_rest: _,
+            then: _,
+            times_asked: _,
+            // What is on the page is laid out anew from what the form has.
+            lines: _,
+            boxes: _,
+            own: _,
+            numbers: _,
+            labels: _,
+            picture: _,
+            cursor: _,
+            last: _,
+            bring: _,
+            covered: _,
+            rule: _,
+            open: _,
+            key_is_spent: _,
+            bar_shown: _,
+            room: _,
+            scroll: _,
+            folder_search: _,
+            places: _,
+            places_moved: _,
+            lines_moved: _,
+            focus: _,
+            narrow: _,
+            system_lines: _,
+            works: _,
+            _searches: _,
+        } = self;
+        *touched = false;
+        *odd_date = None;
+        judged.clear();
+        *refused = None;
+        questions.clear();
+        *deleted = None;
+        *replaced = None;
+        *before_roll = None;
+        *rolled_last = false;
+        *shown = None;
+        *other_shown = None;
+        *made_in_the_list = false;
+        *_hides = None;
+    }
+
     /// Whoever wanted to go elsewhere does not any more.
     fn stays(&mut self) {
         self.asks = None;

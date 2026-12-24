@@ -6,9 +6,10 @@ use gpui::{point, px, size};
 use super::after::failed;
 use super::*;
 use crate::app::EditorState;
+use crate::app::editor::Addition;
 use crate::app::settings::{TextSize, ThemeChoice};
 use crate::i18n::{Language, shown_in};
-use crate::keepass::EntryDraft;
+use crate::keepass::{Deleted, EntryDraft, FieldQuestion};
 use crate::ui::ds::{self, components::main_window::heard};
 use crate::ui::windows::main::tests::consultant;
 
@@ -227,11 +228,93 @@ fn whoever_waits_for_a_try_hears_that_it_failed(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_value_without_a_name_is_asked_about_as_well(cx: &mut TestAppContext) {
     let app = failed(cx);
-    app.add(cx, crate::app::editor::Addition::OwnField);
+    app.add(cx, Addition::OwnField);
     let number = app.form(cx, |form| form.own.last().expect("the field").number);
     app.go(cx, Key::OwnValue(number));
     app.typed(cx, "4711");
     app.goes_to_alarm(cx);
     app.answers(cx, "escape");
     assert_eq!(app.input(cx, Key::OwnValue(number)), "4711");
+}
+
+impl App {
+    /// Somebody answers "Discard" on the way elsewhere while FerrisPass tries
+    /// the save again. That fails as before.
+    fn discards_during_a_try(&self, cx: &mut TestAppContext) {
+        let alarm = self.id(cx, "Alarm");
+        self.with(cx, |view, window, cx| {
+            view.state.update(cx, |state, cx| state.save_on_request(cx));
+            view.look_at_the_save(window, cx);
+            view.pick(&alarm, window, cx);
+            assert!(view.asks_to_save());
+            view.discard_changes(window, cx);
+            assert!(view.is_editing() && !view.asks_to_save());
+        });
+        assert_eq!(self.value(cx, EntryField::Title), "MailboxX");
+    }
+}
+
+/// The vault refuses a folder that is gone. Once that is given up, the line says
+/// again why the save before it is not in the file.
+#[gpui::test]
+fn a_refusal_goes_with_what_was_refused(cx: &mut TestAppContext) {
+    let app = failed(cx);
+    let failure = app.form(cx, Editor::failure).expect("the reason");
+    app.with(cx, |view, window, cx| {
+        let editor = view.editor.as_mut().expect("open");
+        editor.session.set_folder("no folder");
+        view.form_changed(window, cx);
+    });
+    app.answers(cx, "cmd-s");
+    let refusal = app.form(cx, Editor::failure).expect("the refusal");
+    assert_ne!(refusal, failure);
+    app.discards_during_a_try(cx);
+    assert_eq!(app.form(cx, Editor::failure), Some(failure));
+}
+
+/// So does everything else that is only about what was typed.
+#[gpui::test]
+fn nothing_is_left_of_what_was_given_up(cx: &mut TestAppContext) {
+    let app = failed(cx);
+    app.types_on(cx);
+    let password = EntryField::Password;
+    app.with(cx, |view, _, _| {
+        let editor = view.editor.as_mut().expect("open");
+        let old = || "old".to_string().into();
+        editor.odd_date = Some(old());
+        editor.refused = Some("old".into());
+        editor.before_roll = Some(old());
+        editor.rolled_last = true;
+        editor.replaced = Some((password.clone().into(), old()));
+        editor.questions = vec![FieldQuestion {
+            field: password.clone(),
+            theirs: None,
+            removed_here: false,
+            secret: true,
+        }];
+        editor.deleted = Some(Deleted::ForGood);
+        editor.judged = vec![Editor::name()];
+        editor.shown = Some(password.clone().into());
+        editor.other_shown = Some(password);
+        editor.made_in_the_list = true;
+    });
+    app.discards_during_a_try(cx);
+    let left = app.form(cx, |form| {
+        [
+            ("touched", form.touched),
+            ("odd_date", form.odd_date.is_some()),
+            ("judged", !form.judged.is_empty()),
+            ("refused", form.refused.is_some()),
+            ("questions", !form.questions.is_empty()),
+            ("deleted", form.deleted.is_some()),
+            ("replaced", form.replaced.is_some()),
+            ("before_roll", form.before_roll.is_some()),
+            ("rolled_last", form.rolled_last),
+            ("shown", form.shown.is_some()),
+            ("other_shown", form.other_shown.is_some()),
+            ("made_in_the_list", form.made_in_the_list),
+        ]
+    });
+    let left = left.into_iter().filter(|(_, is_left)| *is_left);
+    assert_eq!(left.map(|(name, _)| name).collect::<Vec<_>>(), [""; 0]);
 }

@@ -144,9 +144,7 @@ impl MainView {
             Ok(EditorDiscard::Done) => None,
             Ok(EditorDiscard::ButTheFolder(words)) => Some(words),
             Ok(EditorDiscard::StillSaving) => {
-                editor.touched = false;
-                editor.odd_date = None;
-                editor.before_roll = None;
+                editor.forget_what_was_typed();
                 self.leaves_after_the_save(window, cx);
                 self.lay_out_form(window, cx);
                 return;
