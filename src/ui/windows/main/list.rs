@@ -8,9 +8,10 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, AppContext as _, ClickEvent, Context, ElementId, Entity, IntoElement, KeyDownEvent,
-    ParentElement as _, Pixels, Point, Render, SharedString, Size, Styled as _, WeakEntity, Window,
-    div, point, px, size,
+    AnyElement, App, AppContext as _, ClickEvent, ContentMask, Context, ElementId, Entity,
+    FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
+    ParentElement as _, Pixels, Point, Render, SharedString, Size, Styled as _, Subscription,
+    WeakEntity, Window, canvas, div, point, px, size,
 };
 use gpui_component::input::InputState;
 use gpui_component::{VirtualListScrollHandle, v_virtual_list};
@@ -547,14 +548,36 @@ pub(super) struct RowsPane {
     /// How high the head above is, and how much it grew since the last frame.
     head: Option<Pixels>,
     grown: Pixels,
+    /// The rows behind the entries: whether the keyboard is in one.
+    show_hidden: FocusHandle,
+    someone_leaves: FocusHandle,
+    _reached: [Subscription; 2],
     #[cfg(test)]
     pub built: Rc<std::cell::Cell<usize>>,
 }
 
 impl RowsPane {
-    pub fn new(main: WeakEntity<MainView>) -> Self {
+    pub fn new(main: WeakEntity<MainView>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let (show_hidden, someone_leaves) = (cx.focus_handle(), cx.focus_handle());
+        // GPUI says so while it still draws, when nothing can ask to be drawn,
+        // so the list scrolls a moment later.
+        let reached = [
+            cx.on_focus_in(&show_hidden, window, |_, window, cx| {
+                cx.defer_in(window, |rows, window, cx| {
+                    rows.end_is_reached(EndDoes::ShowHidden, window, cx);
+                });
+            }),
+            cx.on_focus_in(&someone_leaves, window, |_, window, cx| {
+                cx.defer_in(window, |rows, window, cx| {
+                    rows.end_is_reached(EndDoes::SomeoneLeaves, window, cx);
+                });
+            }),
+        ];
         Self {
             main,
+            show_hidden,
+            someone_leaves,
+            _reached: reached,
             scroll: VirtualListScrollHandle::new(),
             measured: None,
             wanted: false,
@@ -663,7 +686,7 @@ impl RowsPane {
     }
 
     /// The row of the item `at`, or the head of a group.
-    fn item(&self, at: usize, window: &Window, cx: &App) -> gpui::AnyElement {
+    fn item(&self, at: usize, window: &Window, cx: &App) -> AnyElement {
         #[cfg(test)]
         self.built.set(self.built.get() + 1);
         let (Some(measured), Some(main)) = (&self.measured, self.main.upgrade()) else {
@@ -679,8 +702,8 @@ impl RowsPane {
                 (&row.key, row_part(id, row, main.vault_name()))
             }
             Some(ListItem::Folder(row)) => (&row.key, folder_part(row, main.vault_name())),
-            Some(ListItem::End(end)) => return self.end(end),
-            None => return div().into_any_element(),
+            // Its place. The row itself is drawn over it (`ends`).
+            Some(ListItem::End(_)) | None => return div().into_any_element(),
         };
         let drawn = if main.can_carry(key) {
             let this = self.main.clone();
@@ -715,22 +738,91 @@ impl RowsPane {
 }
 
 impl RowsPane {
+    /// The rows behind the entries. The list draws what is in view, and these
+    /// are there for Tab and VoiceOver wherever it is scrolled to, so they are
+    /// drawn always: each at its place under the last entry, in view or not.
+    fn ends(&self, measured: &Measured) -> impl IntoElement {
+        let from_the_last = measured.items.iter().enumerate().rev();
+        let mut rows: Vec<_> = from_the_last
+            .map_while(|(at, item)| match item {
+                ListItem::End(end) => {
+                    let height = measured.edges[at + 1] - measured.edges[at];
+                    Some((measured.edges[at], height, self.end(end)))
+                }
+                _ => None,
+            })
+            .collect();
+        rows.reverse();
+        let scroll = self.scroll.clone();
+        canvas(
+            move |_, window, cx| {
+                // The list has just settled how far it is scrolled.
+                let list = scroll.bounds();
+                let begins = list.origin + point(px(0.), scroll.offset().y);
+                window.with_content_mask(Some(ContentMask { bounds: list }), |window| {
+                    for (top, height, row) in &mut rows {
+                        let room = size(list.size.width.into(), (*height).into());
+                        row.prepaint_as_root(begins + point(px(0.), *top), room, window, cx);
+                    }
+                });
+                (list, rows)
+            },
+            |_, (list, mut rows), window, cx| {
+                window.with_content_mask(Some(ContentMask { bounds: list }), |window| {
+                    for (_, _, row) in &mut rows {
+                        row.paint(window, cx);
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_0()
+    }
+
+    /// The keyboard came to a row behind the entries, which can be far below.
+    /// One that is pressed stays under the pointer.
+    fn end_is_reached(&mut self, does: EndDoes, window: &Window, cx: &mut Context<Self>) {
+        let Some(measured) = &self.measured else {
+            return;
+        };
+        let row = |item: &ListItem| matches!(item, ListItem::End(end) if end.does == does);
+        let Some(at) = measured.items.iter().rposition(row) else {
+            return;
+        };
+        let (top, view) = (-self.scroll.offset().y, self.scroll.bounds().size.height);
+        if window.last_input_was_keyboard() || !measured.shows(at, top, view) {
+            let to = measured.scroll_to(at, top, view);
+            self.scroll.set_offset(point(px(0.), -to));
+            cx.notify();
+        }
+    }
+
     /// A row behind the entries.
-    fn end(&self, end: &EndVm) -> gpui::AnyElement {
+    fn end(&self, end: &EndVm) -> AnyElement {
         let does = end.does;
-        let id = match does {
-            EndDoes::ShowHidden => "main-end-hidden",
-            EndDoes::SomeoneLeaves => "main-end-leaves",
+        let (id, focus) = match does {
+            EndDoes::ShowHidden => ("main-end-hidden", &self.show_hidden),
+            EndDoes::SomeoneLeaves => ("main-end-leaves", &self.someone_leaves),
         };
         let row = ListEnd::new(id, end.words.clone())
             .ruled(end.first)
             .on_click(on(&self.main, move |main, click, window, cx| {
                 main.press_end(does, click, window, cx);
             }));
-        match &end.verb {
-            Some(verb) => row.verb(verb.clone()).into_any_element(),
-            None => row.into_any_element(),
-        }
+        let row = match &end.verb {
+            Some(verb) => row.verb(verb.clone()),
+            None => row,
+        };
+        // Around the row, which has a focus of its own. A press beside it
+        // brings the keyboard nowhere.
+        let around = div()
+            .w_full()
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default());
+        div()
+            .w_full()
+            .track_focus(focus)
+            .child(around.child(row))
+            .into_any_element()
     }
 }
 
@@ -781,7 +873,8 @@ impl Render for RowsPane {
                 .more(move || more_below(&follows))
                 .sticky(head)
                 .empty(empty)
-                .child(rows),
+                .child(rows)
+                .child(self.ends(measured)),
         )
     }
 }

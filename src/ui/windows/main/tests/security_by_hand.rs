@@ -7,9 +7,12 @@ use gpui::{KeyboardClickEvent, size};
 use super::menu::MenuKind;
 use super::security::{click, two_weak_ones};
 use super::*;
+use crate::ui::ds::components::main_window::heard;
 use crate::ui::ds::components::security::DayPicked;
 use crate::ui::vm::main::{Apart, EndDoes};
 use crate::ui::windows::panel::tests::run_in_own_home;
+
+const LEAVES: &str = "When someone leaves the team";
 
 fn many(of: &str) -> VaultDocument {
     vault(|root| {
@@ -28,6 +31,13 @@ fn one_more(title: &str) -> VaultDocument {
 }
 
 impl App {
+    fn hears_a_button(&self, cx: &mut TestAppContext, name: &str) -> Vec<heard::Heard> {
+        let heard = heard::again(&mut self.see(cx)).into_iter();
+        heard
+            .filter(|node| node.pressable && node.name == name)
+            .collect()
+    }
+
     /// A shared vault with the page "When someone leaves" in front.
     /// The day is kept in a file, so each test has a vault of its own.
     fn someone_leaves(cx: &mut TestAppContext, vault: &str) -> Self {
@@ -304,4 +314,105 @@ fn nothing_is_kept_of_a_locked_vault(cx: &mut TestAppContext) {
         assert!(view.security.ends.is_none());
         assert!(!view.rows_pane.read(cx).holds_rows());
     });
+}
+
+// ------------------------------------------------- the end of the list --
+
+/// What stands under the entries can be reached from the top of a list of any
+/// length: VoiceOver has it, Tab leads to it and brings it into view, and the
+/// keyboard does not stay on a row that is gone.
+#[gpui::test]
+fn the_end_of_a_long_list_is_one_tab_away(cx: &mut TestAppContext) {
+    AppState::share_for_test(&path("Long"));
+    let app = open_locked(cx);
+    for count in [3, 40, 5_000] {
+        app.unlock(
+            cx,
+            "Long",
+            vault(|root| {
+                for at in 0..count {
+                    new(&format!("Entry {at:04}"))
+                        .login("nora", "monkey12")
+                        .add(root);
+                }
+            }),
+        );
+        app.lock_screen_is_gone(cx);
+        app.go_to_security(cx);
+        app.with(cx, |view, window, cx| view.focus_list(window, cx));
+        assert_eq!(app.lines(cx).len(), count + 2, "all of them");
+        assert_eq!(app.hears_a_button(cx, LEAVES).len(), 1, "{count}");
+        let list = app.at(cx, "fp-entry-list").expect("the list");
+        let end = |cx: &mut TestAppContext| app.at(cx, "fp-list-end").expect("the row");
+        assert_eq!(end(cx).bottom() > list.bottom(), count > 3, "{count}");
+
+        app.keys(cx, "tab");
+        assert!(!app.list_has_the_keyboard(cx), "{count}");
+        let row = end(cx);
+        assert!(row.bottom() <= list.bottom(), "{count}: {row:?} {list:?}");
+        assert!(row.top() >= list.top(), "{count}: {row:?} {list:?}");
+        assert!(app.at(cx, "fp-focus-ring-inside").is_some(), "{count}");
+        assert_eq!(app.hears_a_button(cx, LEAVES).len(), 1, "{count}");
+        app.keys(cx, "shift-tab");
+        assert!(app.list_has_the_keyboard(cx), "{count}");
+        app.keys(cx, "tab");
+        app.tap(cx, "enter");
+        assert!(app.is_leaving(cx), "{count}");
+        assert!(app.list_has_the_keyboard(cx), "{count}");
+        app.keys(cx, "escape");
+        assert_eq!(app.apart(cx), Some(Apart::Security), "{count}");
+
+        // Under the last entry, as it was.
+        let last = app.view.read_with(cx, |view, _| {
+            let list = view.vm.list().expect("a list");
+            list.keys().last().cloned()
+        });
+        app.keys(cx, "end");
+        let bottom = app.view.read_with(cx, |view, cx| {
+            view.rows_pane.read(cx).place_of(last.as_ref()).1
+        });
+        let gap = end(cx).top() - bottom;
+        assert!((gap - px(17.)).abs() < px(1.), "{count}: {gap:?}");
+        app.lock(cx);
+    }
+}
+
+/// A row that is half in view is pressed. The list does not scroll away under
+/// the pointer, so the press ends on it.
+#[gpui::test]
+fn a_row_at_the_lower_edge_can_be_clicked(cx: &mut TestAppContext) {
+    AppState::share_for_test(&path("Edge"));
+    let app = open_locked(cx);
+    app.unlock(cx, "Edge", many("Entry"));
+    app.lock_screen_is_gone(cx);
+    app.go_to_security(cx);
+    let list = app.at(cx, "fp-entry-list").expect("the list");
+    let row = app.at(cx, "fp-list-end").expect("the row").center();
+    app.see(cx).simulate_event(ScrollWheelEvent {
+        position: list.center(),
+        delta: ScrollDelta::Pixels(point(px(0.), list.bottom() - px(8.) - row.y)),
+        ..ScrollWheelEvent::default()
+    });
+    cx.run_until_parked();
+    let row = app.at(cx, "fp-list-end").expect("the row");
+    assert!(row.center().y < list.bottom() && row.bottom() > list.bottom());
+    app.click(cx, row.center());
+    assert!(app.is_leaving(cx));
+}
+
+/// "Show" puts the hidden entries into the list, and its row is gone then.
+#[gpui::test]
+fn the_keyboard_leaves_a_row_that_goes(cx: &mut TestAppContext) {
+    let app = open(cx, two_weak_ones());
+    app.go_to_security(cx);
+    app.pick(cx, "Garden");
+    app.with(cx, |view, window, cx| {
+        view.hide_shown_notice(true, window, cx)
+    });
+    assert_eq!(app.lines(cx), ["[Easy to guess]", "Mail", "> 1 hidden"]);
+    app.with(cx, |view, window, cx| view.focus_list(window, cx));
+    app.keys(cx, "tab");
+    app.tap(cx, "enter");
+    assert!(app.lines(cx).contains(&"Garden".to_string()));
+    assert!(app.list_has_the_keyboard(cx));
 }
