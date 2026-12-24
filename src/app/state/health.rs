@@ -328,7 +328,7 @@ pub enum HideError {
 impl AppState {
     /// The open vaults, the one on screen first and the others by their path.
     /// Never one that waits behind the lock.
-    fn open_documents(&self) -> Vec<(OpenVaultId, &Path, &VaultDocument)> {
+    pub(super) fn open_documents(&self) -> Vec<(OpenVaultId, &Path, &VaultDocument)> {
         let mut open = Vec::new();
         if let VaultStatus::Open { path, document, .. } = &self.vault
             && let Some(session) = self.active_vault_session_id

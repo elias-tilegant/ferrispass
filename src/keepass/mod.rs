@@ -12,8 +12,8 @@ pub(crate) mod repository;
 mod save_trouble;
 
 pub(crate) use document::{
-    ChangedFile, DecodedDatabase, KeyNumber, NewKey, OpenSince, Unmergeable, is_wrong_key,
-    key_from_sources, open_with_one_of,
+    ChangedFile, DecodedDatabase, KeyNumber, NewKey, OpenSince, Unmergeable, history_cap,
+    is_wrong_key, key_from_sources, open_with_one_of,
 };
 pub use document::{
     Deleted, EditDone, EditMerge, EditOutcome, Editing, EntryDraft, EntryField, EntryFile,

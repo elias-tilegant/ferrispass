@@ -54,6 +54,7 @@ mod lock;
 mod master_password;
 mod merge_save;
 mod mutate;
+mod news;
 mod open;
 mod present;
 pub mod read;
@@ -390,6 +391,8 @@ pub struct AppState {
     update_status: UpdateStatus,
     /// The last look for updates that got an answer.
     last_update_look: Option<LastLook>,
+    /// The line about the version that runs, see `news`.
+    greeting: crate::news::Greeting,
     /// Release notes for the currently-running version, loaded from the
     /// post-update handoff file. Used by Settings → "View What's New" even
     /// after the one-shot startup overlay has been dismissed.
@@ -796,6 +799,7 @@ impl Default for AppState {
             favicon_session: None,
             update_status: UpdateStatus::default(),
             last_update_look: None,
+            greeting: crate::news::Greeting::none(),
             whats_new_info: None,
             made_here: MadeHere::default(),
             held_elsewhere: Vec::new(),

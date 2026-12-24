@@ -9,6 +9,7 @@ pub mod join;
 pub mod lock;
 pub mod lock_waits;
 pub mod main;
+pub mod news;
 pub mod panel;
 pub mod question;
 pub mod save;

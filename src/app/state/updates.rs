@@ -6,6 +6,9 @@ impl AppState {
     /// Shows a state of the update without asking anybody for one.
     #[cfg(test)]
     pub(crate) fn pretend_the_update_is(&mut self, status: UpdateStatus, cx: &mut Context<Self>) {
+        if status.has_visible_update() {
+            self.a_newer_version_is_there();
+        }
         self.update_status = status;
         cx.notify();
     }
@@ -66,6 +69,9 @@ impl AppState {
                 state.update_status = match result {
                     Ok((found, look)) => {
                         state.last_update_look = Some(look);
+                        if found.is_some() {
+                            state.a_newer_version_is_there();
+                        }
                         found.map_or(UpdateStatus::Idle, UpdateStatus::Available)
                     }
                     Err(error) => UpdateStatus::LookFailed {

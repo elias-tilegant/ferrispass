@@ -1,0 +1,83 @@
+_version: 2
+# What FerrisPass says about its own versions. The sentences of each version
+# are in news/ at the root of the repository. Here is what every version says
+# in the same way.
+news:
+  # The line in the sidebar and the title of its page.
+  title:
+    en: New in version %{version}
+    de: Neu in Version %{version}
+  # The line in the sidebar while the page about a failed update is open.
+  not_installed:
+    en: Update not installed
+    de: Update nicht installiert
+
+  # Under the title.
+  under:
+    # Somebody who has never had another version.
+    started:
+      en: This is the version you started with.
+      de: Mit dieser Version hast du angefangen.
+    # Only small corrections, and nothing to do.
+    swept:
+      en: Ferris has swept up. There is nothing for you to do.
+      de: Ferris hat gefegt. Du musst nichts tun.
+    security:
+      en: The most important thing first.
+      de: Das Wichtigste zuerst.
+    since:
+      en: You had %{version}. This is everything that came since.
+      de: Du hattest %{version}. Hier steht alles, was seitdem dazukam.
+
+  # Over what is known about a security hole.
+  hole:
+    closed:
+      en: A security hole is closed
+      de: Eine Sicherheitslücke ist geschlossen
+    closes:
+      one:
+        en: Closes a security hole
+        de: Schließt eine Sicherheitslücke
+      other:
+        en: Closes %{count} security holes
+        de: Schließt %{count} Sicherheitslücken
+
+  # In front of the rows.
+  label:
+    changed:
+      en: Different now
+      de: Jetzt anders
+    to_do:
+      en: To do
+      de: Zu tun
+    earlier:
+      en: Earlier updates
+      de: Updates davor
+  all_versions:
+    en: All versions on GitHub
+    de: Alle Versionen auf GitHub
+
+  # The buttons. VoiceOver reads the second of the two.
+  try_it:
+    en: Try it
+    de: Ausprobieren
+  try_quick_access:
+    en: Try Quick Access
+    de: Schnellzugriff ausprobieren
+  open:
+    en: Open
+    de: Öffnen
+  open_security:
+    en: Open Security
+    de: Sicherheit öffnen
+  open_emergency_sheet:
+    en: Open the emergency sheet
+    de: Notfallblatt öffnen
+  open_text_size:
+    en: Open the text size
+    de: Textgröße öffnen
+
+  # A download of unknown size.
+  loads:
+    en: Downloading…
+    de: Lädt …
