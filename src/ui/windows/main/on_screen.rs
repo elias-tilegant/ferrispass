@@ -164,6 +164,9 @@ pub(super) struct Noticed {
     undo: Option<Step>,
     places: Option<Vec<SidebarItem>>,
     pub rests: Rests,
+    /// A click on a button picked an entry of another vault, which is about to
+    /// be shown.
+    pub clicked: bool,
 }
 
 impl MainView {

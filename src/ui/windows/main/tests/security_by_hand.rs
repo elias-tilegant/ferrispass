@@ -2,11 +2,19 @@
 //! or come one after another, the second half of a double click, and what
 //! lies over the page meanwhile.
 
+use gpui::{KeyboardClickEvent, size};
+
 use super::menu::MenuKind;
 use super::security::{click, two_weak_ones};
 use super::*;
 use crate::ui::ds::components::security::DayPicked;
 use crate::ui::vm::main::{Apart, EndDoes};
+
+fn one_more(title: &str) -> VaultDocument {
+    vault(|root| {
+        new(title).login("nora", "monkey14").add(root);
+    })
+}
 
 impl App {
     /// A shared vault with the page "When someone leaves" in front.
@@ -164,4 +172,73 @@ fn a_calendar_that_goes_takes_no_keyboard(cx: &mut TestAppContext) {
     app.with(cx, |view, window, cx| view.open_security(window, cx));
     assert!(!app.calendar_is_open(cx));
     assert!(app.list_has_the_keyboard(cx), "it was in the calendar");
+}
+
+// --------------------------------------------------------- another vault --
+
+/// The next entry is in another vault, and its button comes up under the
+/// mouse as well. The second half of a double click does not mean it. A key
+/// does: somebody who presses Return twice sees where they are.
+#[gpui::test]
+fn a_double_click_goes_one_step_into_another_vault(cx: &mut TestAppContext) {
+    let app = open(cx, two_weak_ones());
+    let garden = app.id(cx, "Garden");
+    app.unlock_as_well(cx, "Second", one_more("Radio"));
+    app.go_to_security(cx);
+    app.wait(cx, Duration::from_secs(2));
+    app.click_on(cx, "fp-main-action");
+    assert_eq!(app.shown(cx).as_ref(), Some(&garden));
+    assert_eq!(app.vault_name(cx), "Work");
+    app.wait(cx, Duration::from_millis(150));
+    app.click_on(cx, "fp-main-action");
+    assert_eq!(app.overlay(cx), Overlay::None);
+    app.wait(cx, Duration::from_secs(2));
+    app.click_on(cx, "fp-main-action");
+    assert!(matches!(app.overlay(cx), Overlay::EditEntry { .. }));
+    app.close_dialog(cx);
+
+    let radio = app.lines(cx).iter().position(|line| line == "Radio");
+    assert_eq!(radio, Some(3));
+    app.keys(cx, "down down");
+    assert_eq!(app.vault_name(cx), "Second");
+    app.go_to_security(cx);
+    app.keys(cx, "enter enter");
+    assert_eq!(app.vault_name(cx), "Work");
+    assert!(matches!(app.overlay(cx), Overlay::EditEntry { .. }));
+}
+
+/// Somebody whose keyboard is on the large button goes on with Return, and
+/// the next Return counts at once: nothing came up under a mouse.
+#[gpui::test]
+fn a_key_on_the_large_button_goes_on_at_once(cx: &mut TestAppContext) {
+    let app = open(cx, two_weak_ones());
+    app.go_to_security(cx);
+    let garden = app.pick(cx, "Garden");
+    let mail = app.id(cx, "Mail");
+    app.view
+        .update(cx, |view, cx| view.password_saved(garden.as_str(), cx));
+    app.edit(cx, &garden, |draft| {
+        draft.password = zeroize::Zeroizing::new("Tq7!vX3?mK9+rLd".into());
+    });
+    app.state.update(cx, |state, cx| {
+        state.save_for_test(garden.in_vault().expect("a vault").vault);
+        cx.notify();
+    });
+    let press = |cx: &mut TestAppContext, click: &ClickEvent| {
+        app.with(cx, |view, window, cx| view.press_advice(click, window, cx));
+        assert_eq!(app.shown(cx).as_ref(), Some(&mail));
+        app.keys(cx, "enter");
+        matches!(app.overlay(cx), Overlay::EditEntry { .. })
+    };
+    app.wait(cx, Duration::from_secs(2));
+    assert!(!press(cx, &click()));
+
+    app.pick(cx, "Garden");
+    app.wait(cx, Duration::from_secs(2));
+    app.keys(cx, "tab");
+    let by_key = ClickEvent::Keyboard(KeyboardClickEvent {
+        bounds: Bounds::new(point(px(0.), px(0.)), size(px(80.), px(30.))),
+        ..KeyboardClickEvent::default()
+    });
+    assert!(press(cx, &by_key));
 }

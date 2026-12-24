@@ -255,7 +255,12 @@ impl MainView {
     }
 
     /// The large button itself.
-    fn press_advice(&mut self, click: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn press_advice(
+        &mut self,
+        click: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let began = self.began(click, cx);
         let Some(does) = self.means_the_advice(began.at, window, cx) else {
             return;
@@ -263,6 +268,8 @@ impl MainView {
         self.run_advice(does, window, cx);
         if !began.by_key {
             self.noticed.rests.for_the_mouse();
+            // The next entry comes with its vault, which is not there yet.
+            self.noticed.clicked = self.vm.wants_vault().is_some();
         }
     }
 

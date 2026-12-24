@@ -402,6 +402,7 @@ impl MainView {
         let was = std::mem::replace(&mut self.session, session);
         let same = matches!((was, session), (Some(was), Some(is)) if was.same_session(is));
         let picked = !same && self.vm.wants_vault().is_some();
+        let clicked = picked && self.noticed.clicked;
         if was.is_some() && !same {
             // Locked, or another unlocked vault took its place at once.
             self.forget(window, cx);
@@ -424,6 +425,9 @@ impl MainView {
         }
         // What somebody asked to see is no surprise.
         self.bring_up_to_date(asked.is_some() || picked, window, cx);
+        if clicked {
+            self.noticed.rests.for_the_mouse();
+        }
         self.search_follows(window, cx);
         if asked.is_some() {
             self.rows_pane.update(cx, |rows, _| rows.bring_into_view());
