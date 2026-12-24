@@ -4,9 +4,10 @@ A reading guide for someone opening the repo for the first time. Aim: 15 minutes
 
 ## Crate layout
 
-Single crate, no build script, everything compiles via `cargo build`. The
-`unsafe_code` lint is `deny` rather than `forbid`, because seven modules reach
-macOS APIs the safe wrappers do not cover: the Touch ID prompt, the
+Single crate, with a small `build.rs` that embeds the Windows icon, and
+everything compiles via `cargo build`. The `unsafe_code` lint is `deny` rather
+than `forbid`, because seven modules reach platform APIs the safe wrappers do
+not cover: the Touch ID prompt, the
 session-lock notifications, iCloud file coordination, the staged-file
 permissions, the update installer, two POSIX calls in the save path and the
 window in front and the keyboard, for Auto-Type. Each carries the allow at its
@@ -35,8 +36,9 @@ src/
 │               the title is half a second at most. A worker thread then finds
 │               out who has the keyboard (`target.rs`), types, and checks before
 │               each step that the focus has not moved to another app.
-├── platform/   One file per macOS API without a safe wrapper. New `unsafe`
-│               code goes here (`tests/architecture.rs` keeps the list).
+├── platform/   One file per platform API without a safe wrapper (macOS and
+│               Windows foreground window for Auto-Type). New `unsafe` code
+│               goes here (`tests/architecture.rs` keeps the list).
 ├── ui/         GPUI views, screens, widgets. AppShell is the top-level
 │               component that observes AppState and renders the active screen.
 ├── update/     Auto-update system. Wraps cargo-packager-updater. Handles
@@ -54,9 +56,13 @@ src/bin/
 bundle/
 ├── icon.png            App icon master (1024×1024).
 ├── minisign-pub.txt    Update-signing public key, embedded via include_str!.
-└── macos/
-    ├── Info.plist          App-bundle metadata (rendered with __VERSION__ substitution).
-    └── entitlements.plist  Hardened Runtime entitlements (intentionally minimal).
+├── macos/
+│   ├── Info.plist          App-bundle metadata (rendered with __VERSION__ substitution).
+│   └── entitlements.plist  Hardened Runtime entitlements (intentionally minimal).
+└── windows/
+    ├── ferrispass.ico      Application icon embedded into the executable.
+    ├── ferrispass.rc       Resource script for the icon.
+    └── installer.nsi       Per-user NSIS installer.
 
 scripts/
 ├── build-mac.sh         9-stage release pipeline (build → sign → notarize → manifest).

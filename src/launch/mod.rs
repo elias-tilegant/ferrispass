@@ -50,6 +50,7 @@ impl LaunchTarget {
 }
 
 /// Backend that knows how to open one entry in one external app.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) trait Launcher: Send + Sync {
     /// Cheap detection from the snapshot. Must not touch the password
     /// or do I/O - that's reserved for `launch`.
@@ -154,6 +155,7 @@ pub fn primary_launcher_for(entry: &VaultEntry) -> Option<LaunchTarget> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "macos")]
     use crate::{domain::CustomField, launch::sap};
 
     #[test]

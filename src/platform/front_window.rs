@@ -1,5 +1,7 @@
-//! The title of the window an app has in front, and who has the keyboard, read
-//! through the Accessibility API.
+//! The title of the window an app has in front, and who has the keyboard.
+//!
+//! On macOS these come through the Accessibility API; on Windows from
+//! `GetForegroundWindow` and `GetWindowTextW`.
 //!
 //! Auto-Type compares this title with the window associations of an entry.
 //! The window list of CoreGraphics has titles too, but macOS fills them in
@@ -36,36 +38,50 @@
 
 #![allow(unsafe_code)]
 
+#[cfg(target_os = "macos")]
 use std::time::Duration;
 
 /// The longest wait for all answers of an app together. Titles come within
 /// 1 ms once an app has been asked before and within 40 ms the first time;
 /// Safari was seen to take 395 ms while a page loads (docs/gpui-matrix.md,
 /// "Reading browsers through the accessibility API").
+#[cfg(target_os = "macos")]
 const BUDGET: Duration = Duration::from_millis(500);
 
 /// A longer title counts as none. A web page sets its title freely, and the
 /// matcher goes through it once per association.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 const MAX_TITLE_UTF16: usize = 4096;
 
 /// How far up to look for the window that a sheet or popover belongs to. A
 /// popover hangs on a control, which can sit deep in its window.
+#[cfg(target_os = "macos")]
 const MAX_PARENTS: usize = 16;
 
 /// The smallest window that counts as one, in points. Apps keep tiny helper
 /// windows on the screen that nobody sees.
+#[cfg(target_os = "macos")]
 const MIN_WINDOW_SIZE: f64 = 50.0;
 
+#[cfg(target_os = "macos")]
 const FOCUSED_WINDOW: &str = "AXFocusedWindow";
+#[cfg(target_os = "macos")]
 const FOCUSED_APPLICATION: &str = "AXFocusedApplication";
+#[cfg(target_os = "macos")]
 const FOCUSED_CONTROL: &str = "AXFocusedUIElement";
+#[cfg(target_os = "macos")]
 const ROLE: &str = "AXRole";
+#[cfg(target_os = "macos")]
 const TITLE: &str = "AXTitle";
+#[cfg(target_os = "macos")]
 const PARENT: &str = "AXParent";
 
+#[cfg(target_os = "macos")]
 const ROLE_WINDOW: &str = "AXWindow";
+#[cfg(target_os = "macos")]
 const ROLE_APPLICATION: &str = "AXApplication";
 /// The Finder's desktop, which it reports like a window.
+#[cfg(target_os = "macos")]
 const ROLE_DESKTOP: &str = "AXScrollArea";
 
 /// What an app has in front, as far as it can be told.
@@ -81,12 +97,22 @@ pub enum FrontWindow {
     Missing,
 }
 
+/// What the foreground process is, for the platforms that read it.
+#[cfg(target_os = "windows")]
+#[derive(Clone, Debug)]
+pub struct ForegroundProcess {
+    pub pid: i32,
+    pub path: std::path::PathBuf,
+}
+
 /// A question got no answer: there is no value, or it has an unexpected type,
 /// or the app did not answer in time, or FerrisPass may not ask.
+#[cfg(target_os = "macos")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct NoAnswer;
 
 /// An object of another app that can be asked for its attributes.
+#[cfg(target_os = "macos")]
 trait Element: Sized {
     fn text(&self, attribute: &'static str) -> Result<String, NoAnswer>;
     fn element(&self, attribute: &'static str) -> Result<Self, NoAnswer>;
@@ -102,7 +128,12 @@ pub fn of_app(pid: i32) -> FrontWindow {
     seen.unwrap_or_else(|| any_window(pid, window_list::on_screen()))
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "windows")]
+pub fn of_app(pid: i32) -> FrontWindow {
+    windows::of_app(pid)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn of_app(_pid: i32) -> FrontWindow {
     FrontWindow::Untitled
 }
@@ -119,7 +150,12 @@ pub fn keyboard() -> Option<i32> {
     process_of(&system, FOCUSED_APPLICATION)
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "windows")]
+pub fn keyboard() -> Option<i32> {
+    windows::keyboard()
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn keyboard() -> Option<i32> {
     None
 }
@@ -133,20 +169,40 @@ pub fn is_part_of(process: i32, app: i32) -> bool {
     })
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "windows")]
 pub fn is_part_of(process: i32, app: i32) -> bool {
     process == app
 }
 
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+pub fn is_part_of(process: i32, app: i32) -> bool {
+    process == app
+}
+
+/// The window in front and the process that owns it, on Windows.
+#[cfg(target_os = "windows")]
+pub fn foreground_process() -> Option<ForegroundProcess> {
+    windows::foreground_process()
+}
+
+/// The executable path of another process, on Windows.
+#[cfg(target_os = "windows")]
+pub fn process_path(pid: i32) -> Option<std::path::PathBuf> {
+    windows::process_path(pid)
+}
+
+#[cfg(target_os = "macos")]
 fn shows_part_of<E: Element>(process: i32, pid: i32, app: impl FnOnce() -> Option<E>) -> bool {
     process == pid || app().and_then(|app| process_of(&app, FOCUSED_CONTROL)) == Some(process)
 }
 
+#[cfg(target_os = "macos")]
 fn process_of<E: Element>(element: &E, attribute: &'static str) -> Option<i32> {
     element.element(attribute).and_then(|it| it.process()).ok()
 }
 
 /// One window on the screen.
+#[cfg(target_os = "macos")]
 #[derive(Clone, Copy, Debug)]
 struct WindowOnScreen {
     owner: i32,
@@ -157,6 +213,7 @@ struct WindowOnScreen {
 /// Whether an app that names no window has one all the same. The window list
 /// decides, not the app. Without a list the window gets the benefit of the
 /// doubt.
+#[cfg(target_os = "macos")]
 fn any_window(pid: i32, on_screen: Option<Vec<WindowOnScreen>>) -> FrontWindow {
     let has_window = on_screen.is_none_or(|windows| {
         windows.iter().any(|window| {
@@ -173,6 +230,7 @@ fn any_window(pid: i32, on_screen: Option<Vec<WindowOnScreen>>) -> FrontWindow {
 }
 
 /// `None` if the app does not tell whether it has a window in front.
+#[cfg(target_os = "macos")]
 fn front_window<E: Element>(app: &E) -> Option<FrontWindow> {
     let mut element = app.element(FOCUSED_WINDOW).ok()?;
     let mut below = String::new();
@@ -195,6 +253,7 @@ fn front_window<E: Element>(app: &E) -> Option<FrontWindow> {
     None
 }
 
+#[cfg(target_os = "macos")]
 fn titled(title: Result<String, NoAnswer>) -> FrontWindow {
     match title {
         Ok(title) if title.trim().is_empty() => FrontWindow::Untitled,
@@ -432,7 +491,100 @@ mod window_list {
     }
 }
 
-#[cfg(test)]
+#[cfg(target_os = "windows")]
+mod windows {
+    use std::path::PathBuf;
+
+    use windows_sys::Win32::Foundation::{CloseHandle, HWND};
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
+    };
+
+    use super::{ForegroundProcess, FrontWindow, MAX_TITLE_UTF16};
+
+    fn process_of_window(hwnd: HWND) -> Option<i32> {
+        let mut pid = 0u32;
+        // SAFETY: `pid` is a valid out pointer and `hwnd` comes from the system.
+        unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+        (pid != 0).then_some(pid as i32)
+    }
+
+    pub(super) fn keyboard() -> Option<i32> {
+        // SAFETY: takes no arguments and returns the foreground window or null.
+        let hwnd = unsafe { GetForegroundWindow() };
+        if hwnd.is_null() {
+            return None;
+        }
+        process_of_window(hwnd)
+    }
+
+    pub(super) fn foreground_process() -> Option<ForegroundProcess> {
+        // SAFETY: as in `keyboard`.
+        let hwnd = unsafe { GetForegroundWindow() };
+        if hwnd.is_null() {
+            return None;
+        }
+        let pid = process_of_window(hwnd)?;
+        Some(ForegroundProcess {
+            pid,
+            path: process_path(pid)?,
+        })
+    }
+
+    pub(super) fn process_path(pid: i32) -> Option<PathBuf> {
+        let pid = u32::try_from(pid).ok()?;
+        // SAFETY: OpenProcess is given a valid access right mask and pid; the
+        // returned handle is closed before returning.
+        let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        if handle.is_null() {
+            return None;
+        }
+        let mut buffer = vec![0u16; 32 * 1024];
+        let mut len = buffer.len() as u32;
+        // SAFETY: `buffer` has room for `len` UTF-16 units and stays alive for
+        // the call; `handle` is a process handle with query rights.
+        let ok = unsafe { QueryFullProcessImageNameW(handle, 0, buffer.as_mut_ptr(), &mut len) };
+        // SAFETY: `handle` came from OpenProcess and is not used afterwards.
+        unsafe { CloseHandle(handle) };
+        if ok == 0 || len == 0 {
+            return None;
+        }
+        Some(PathBuf::from(String::from_utf16_lossy(
+            &buffer[..len as usize],
+        )))
+    }
+
+    pub(super) fn of_app(pid: i32) -> FrontWindow {
+        // SAFETY: as in `keyboard`.
+        let hwnd = unsafe { GetForegroundWindow() };
+        if hwnd.is_null() || process_of_window(hwnd) != Some(pid) {
+            return FrontWindow::Missing;
+        }
+        // SAFETY: `hwnd` is the foreground window. We copy at most
+        // MAX_TITLE_UTF16 units into a buffer that outlives the call.
+        let length = unsafe { GetWindowTextLengthW(hwnd) };
+        if length <= 0 || length as usize >= MAX_TITLE_UTF16 {
+            return FrontWindow::Untitled;
+        }
+        let mut buffer = vec![0u16; length as usize + 1];
+        // SAFETY: `buffer` holds `length + 1` UTF-16 units as `cchMaxCount` says.
+        let copied = unsafe { GetWindowTextW(hwnd, buffer.as_mut_ptr(), buffer.len() as i32) };
+        if copied <= 0 {
+            return FrontWindow::Untitled;
+        }
+        let title = String::from_utf16_lossy(&buffer[..copied as usize]);
+        if title.trim().is_empty() {
+            FrontWindow::Untitled
+        } else {
+            FrontWindow::Titled(title)
+        }
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
 mod tests {
     use std::cell::Cell;
 

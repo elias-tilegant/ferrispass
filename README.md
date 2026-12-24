@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/elias-tilegant/ferrispass/actions/workflows/ci.yml/badge.svg)](https://github.com/elias-tilegant/ferrispass/actions/workflows/ci.yml)
 
-A native macOS, KeePass-compatible client built in Rust on top of [GPUI](https://github.com/zed-industries/zed).
+A native macOS and Windows KeePass-compatible client built in Rust on top of [GPUI](https://github.com/zed-industries/zed).
 
 Reads and writes KDBX 4 files, interoperable with KeePassXC and KeePass2. Cipher and key derivation come from the file itself, so a vault keeps the settings the client that wrote it chose.
 
@@ -17,7 +17,7 @@ For headless and agent-oriented workflows, see the [FerrisPass CLI](docs/cli.md)
 - **QOL**: click-on-field to copy, password reveal toggle, click-on-URL to open in browser, copy-toast notifications
 - **Auto-lock**: idle-timeout configurable in Settings (default 4 min, "Never" supported)
 - **Clipboard auto-clear**: configurable wipe after copy (default 10 s, "Never" supported); also wipes on lock
-- **Auto-Type**: a global hotkey (default ⌃⌥⌘V) types `{USERNAME}{TAB}{PASSWORD}{ENTER}` into the window in front. FerrisPass picks the entry whose Auto-Type window association (set in KeePassXC or KeePass) matches the title of that window, or whose URL has exactly the app's name as its host. In a browser it picks none, not even by an association, because a page chooses its own title: check the address, select the entry and press ⌘⇧T, which types the selected entry into any app - see [SECURITY.md](./SECURITY.md#auto-type-and-window-titles). Off by default - enable in Settings → Auto-Type. Requires the macOS Accessibility permission, which also covers reading the title; FerrisPass never asks for Screen Recording.
+- **Auto-Type**: a global hotkey (default ⌃⌥⌘V, Ctrl+Alt+V on Windows) types `{USERNAME}{TAB}{PASSWORD}{ENTER}` into the window in front. FerrisPass picks the entry whose Auto-Type window association (set in KeePassXC or KeePass) matches the title of that window, or whose URL has exactly the app's name as its host. In a browser it picks none, not even by an association, because a page chooses its own title: check the address, select the entry and press ⌘⇧T, which types the selected entry into any app - see [SECURITY.md](./SECURITY.md#auto-type-and-window-titles). Off by default - enable in Settings → Auto-Type. On macOS it requires the Accessibility permission, which also covers reading the title; FerrisPass never asks for Screen Recording. Windows needs no permission prompt.
 - **Resume**: most-recently-opened vault auto-loads at startup; Recents list on the welcome screen
 - **Cloud sync**: SharePoint via Microsoft Graph (device-code OAuth, ETag-based conflict detection, merge on conflict) and iCloud Drive - see [Getting Started: SharePoint Sync](./docs/getting-started-sharepoint.md) and [Getting Started: iCloud Drive](./docs/getting-started-icloud.md)
 - **Appearance**: light, dark, or follow macOS (⌘⇧D cycles); the window remembers where you left it
@@ -29,7 +29,7 @@ FerrisPass is still young, so this matrix is intentionally honest about what is 
 
 | Capability | FerrisPass | [KeePassXC](https://keepassxc.org/) | [KeePassium](https://keepassium.com/) | [Strongbox](https://strongboxsafe.com/) |
 |---|---|---|---|---|
-| Platform focus | macOS, Apple Silicon | Windows, macOS, Linux | iPhone, iPad, Mac | iPhone, iPad, Mac, Apple Watch |
+| Platform focus | macOS (Apple Silicon), Windows x64 | Windows, macOS, Linux | iPhone, iPad, Mac | iPhone, iPad, Mac, Apple Watch |
 | License / source model | GPL-3.0-or-later, open source | GPLv3, open source | GPLv3, open source | Open source, commercial Pro tier |
 | KDBX read/write | Yes, KDBX 4 | Yes | Yes, KDB/KDBX | Yes, plus Password Safe |
 | Password generator | Yes | Yes | Yes | Yes |
@@ -69,6 +69,19 @@ Download `FerrisPass-X.Y.Z-arm64.dmg` from the [Releases](https://github.com/eli
 The app is signed with a Developer ID and Apple-notarized, so first launch opens cleanly with no Gatekeeper override.
 
 Requires Apple Silicon (M1 or newer) and macOS 26 or later. Intel Macs are not supported.
+
+On Windows, build the release binaries and the NSIS installer from source:
+
+```powershell
+cargo build --release --bin ferrispass --bin ferrispass-cli
+choco install nsis
+# VERSION is the Cargo.toml version; VI_VERSION drops any -pre suffix.
+makensis -DVERSION=<version> -DVI_VERSION=<MAJOR.MINOR.PATCH> -DBIN_DIR=target\release -DOUTFILE=dist\FerrisPass-Setup-<version>-x64.exe bundle\windows\installer.nsi
+```
+
+The installer is per-user and needs no administrator prompt. The Windows CI
+workflow (`.github/workflows/windows.yml`) builds it on every push and pull
+request and uploads it as `FerrisPass-Windows-Setup`.
 
 ## Command-line interface
 
@@ -117,7 +130,7 @@ cargo clippy --all-targets -- -D warnings
 cargo run
 ```
 
-Tested on macOS only. Linux builds, but SharePoint sync expects the Apple Keychain and iCloud Drive is macOS-only by nature.
+macOS and Windows are supported. Linux builds, but SharePoint sync expects the Apple Keychain on macOS (Windows uses the Credential Manager) and iCloud Drive is macOS-only by nature.
 
 CPU-specific codegen speeds up Argon2 and AES noticeably, but it must not be
 committed: a binary built with it crashes on any Mac older than the build
@@ -171,6 +184,8 @@ If you'd rather keep signing material off GitHub, leave the secrets unset and ru
 
 ## Keyboard shortcuts
 
+On Windows, use `Ctrl` wherever the table shows `⌘`.
+
 | Action | Shortcut |
 |---|---|
 | Open vault | ⌘O |
@@ -199,8 +214,8 @@ the Dock icon brings it back at the unlock screen.
 
 - The master password is consumed once at unlock and reduced to its SHA-256, which is the only form KDBX uses. That composite key, which zeroizes itself on drop, is what re-encrypts on save; the plaintext password is not retained. Enabling Touch ID for a vault is the exception: that writes the password to your login keychain, and [SECURITY.md](./SECURITY.md) describes the boundary.
 - KDBX writer is pinned to a [forked keepass-rs](https://github.com/elias-tilegant/keepass-rs) carrying KDBX 4 interop fixes the upstream lacks, without which written files don't reopen in KeePassXC, plus the attachment-aware and custom-icon-aware merge this app relies on. `Cargo.toml` holds the exact revision; naming it here as well only produces a second copy to go stale.
-- SharePoint refresh tokens live in the macOS Keychain (`ferrispass-sync` service); access tokens are in-memory and ~1 h TTL.
-- Recents file (`~/Library/Application Support/ferrispass/recent.json`) holds **paths only** - no passwords, no tokens.
+- SharePoint refresh tokens live in the macOS Keychain (`ferrispass-sync` service) or the Windows Credential Manager on Windows; access tokens are in-memory and ~1 h TTL.
+- Recents file (`~/Library/Application Support/ferrispass/recent.json` on macOS, `%APPDATA%\ferrispass\recent.json` on Windows) holds **paths only** - no passwords, no tokens.
 
 ## Author
 

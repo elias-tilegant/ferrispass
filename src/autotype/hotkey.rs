@@ -45,10 +45,15 @@ pub enum HotkeyError {
     Init(String),
 }
 
-/// The default combo. ⌃⌥⌘V matches KeePassXC's macOS default and
+/// The default combo on macOS. ⌃⌥⌘V matches KeePassXC's macOS default and
 /// avoids the well-known reserved combos (Spotlight ⌘Space, Mission
 /// Control ⌃↑, Dock toggle ⌘⌥D).
+#[cfg(target_os = "macos")]
 pub const DEFAULT_HOTKEY: &str = "ctrl+alt+super+KeyV";
+/// The default combo elsewhere. On Windows `super` is the Windows key, which
+/// the shell claims for its own shortcuts, so the default leaves it out.
+#[cfg(not(target_os = "macos"))]
+pub const DEFAULT_HOTKEY: &str = "ctrl+alt+KeyV";
 
 /// Owns the OS hotkey registration. Drop = unregister.
 ///

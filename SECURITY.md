@@ -46,7 +46,7 @@ For transparency about the trust assumptions:
 |---|---|---|
 | Vault file encryption | whatever the .kdbx header specifies; a vault FerrisPass writes keeps the cipher the file already had. New KeePassXC and KeePass2 files are AES-256 | derived from the master password by the KDF below |
 | Master-password KDF | whatever the .kdbx header specifies: Argon2d, Argon2id, or the older AES-KDF that KDBX 3 files carry | parameters come from the file, so they are as strong as the client that wrote it. `keepass::limits` refuses a header asking for more memory than we will allocate, but nothing raises a weak one |
-| OAuth refresh tokens | none - opaque strings stored as-is | macOS Keychain, service `ferrispass-sync` |
+| OAuth refresh tokens | none - opaque strings stored as-is | macOS Keychain or Windows Credential Manager, service `ferrispass-sync` |
 | Update bundle signing | minisign Ed25519 | public key embedded in binary at compile time, private key under maintainer custody |
 | Update bundle delivery | TLS via `reqwest` (rustls) | system root CAs |
 | Binary signing | Apple Developer ID + notarization | Apple PKI |
@@ -112,14 +112,16 @@ The enrolment checkbox says this in one line where you decide.
 
 ### Auto-Type and window titles
 
-Auto-Type is off until you turn it on. It needs one macOS permission,
+Auto-Type is off until you turn it on. On macOS it needs one permission,
 Accessibility, and uses it for three things: sending the keystrokes, reading
 the title of the window in front when an attempt starts, and asking which app
 has the keyboard before it types. FerrisPass does not use Screen Recording and
-never asks for it. The title is compared in memory, may be shown in a
-notification, and is not stored or logged.
+never asks for it. On Windows the same three come from `GetForegroundWindow`,
+`GetWindowTextW` and the foreground process path, with no permission prompt.
+The title is compared in memory, may be shown in a notification, and is not
+stored or logged.
 
-What the hotkey (⌃⌥⌘V by default) may type:
+What the hotkey (⌃⌥⌘V by default on macOS, Ctrl+Alt+V on Windows) may type:
 
 - An entry is picked only by a window association set on it (in KeePassXC or
   KeePass), or by an app whose name is exactly the host in the entry's URL. A
@@ -144,10 +146,12 @@ to another app, and stops if it has. If a panel closes on the way, the app
 behind it does not get the rest. The username is one step and the password is
 another.
 
-What counts as a browser: every app that macOS lists as able to open https
-addresses, any copy of it, the web apps that such a browser saved to the Dock,
-every app that names http or https addresses in its own `Info.plist`, and a list
-of known browsers. If macOS gives no list, every app counts. Some of these apps
+What counts as a browser: on macOS every app that macOS lists as able to open
+https addresses, any copy of it, the web apps that such a browser saved to the
+Dock, every app that names http or https addresses in its own `Info.plist`, and
+a list of known browsers. If macOS gives no list, every app counts. On Windows
+the executable name from the foreground process path is compared with the same
+known-browser list. Some of these apps
 are more than a browser, for example a terminal that can show web pages, a video
 player or a program for virtual machines. Associations are not used in them
 either.

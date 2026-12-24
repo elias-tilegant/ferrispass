@@ -1,6 +1,7 @@
 [package]
 name = "ferrispass"
 version = "0.9.6"
+build = "build.rs"
 authors = ["Elias Tilegant <45147025+elias-tilegant@users.noreply.github.com>"]
 edition = "2024"
 publish = false
@@ -72,10 +73,9 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
 bytes = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-# `apple-native` enables the macOS Keychain backend (the only platform we
-# verify in this MVP). Linux/Windows users can build with their own feature
-# flags but those code paths aren't tested.
-keyring = { version = "3", features = ["apple-native"] }
+# `apple-native` enables the macOS Keychain and `windows-native` the Windows
+# Credential Manager for sync refresh tokens. Linux has no backend here.
+keyring = { version = "3", features = ["apple-native", "windows-native"] }
 url = "2"
 sha2 = "0.10"
 notify = "8"
@@ -118,7 +118,6 @@ ctrlc = "3"
 # declares the few functions itself, with the reason in its header.
 global-hotkey = "0.8"
 enigo = "0.6"
-macos-accessibility-client = "0.0"
 
 # Local fuzzy search ranker for the entry list. Pure in-memory, no index on
 # disk - keeps with the rule that no plaintext vault metadata may be persisted.
@@ -131,10 +130,28 @@ nucleo-matcher = "0.3"
 # `src/biometric/noop.rs`, so cargo check still passes on Linux/Windows.
 zeroize = { version = "1", features = ["derive"] }
 
+[target.'cfg(not(target_os = "macos"))'.dev-dependencies]
+# The damaged-file tests seal files again; on macOS the installer already
+# depends on flate2.
+flate2 = "1"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+# Foreground window, its title and the owning process for Auto-Type.
+windows-sys = { version = "0.60", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+# Canonical paths without Windows' `\\?\` verbatim prefix.
+dunce = "1"
+
+[build-dependencies]
+# Embeds the application icon into the Windows executable.
+embed-resource = "3"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [target.'cfg(target_os = "macos")'.dependencies]
+macos-accessibility-client = "0.0"
 async-channel = "2"
 flate2 = "1"
-libc = "0.2"
 tar = "0.4"
 tempfile = "3"
 security-framework = "3"

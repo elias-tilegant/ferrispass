@@ -474,12 +474,13 @@ fn appearance_section(settings: &AppSettings, cx: &mut Context<AppShell>) -> imp
             )
         })
         .collect();
-    section_card(
-        "Appearance",
-        "System follows your macOS setting, including a change while FerrisPass is running. \
-         Cmd+Shift+D cycles the same three.",
-        option_group(items),
-    )
+    #[cfg(target_os = "macos")]
+    let appearance_help = "System follows your macOS setting, including a change while FerrisPass is running. \
+         Cmd+Shift+D cycles the same three.";
+    #[cfg(not(target_os = "macos"))]
+    let appearance_help = "System follows your system setting, including a change while FerrisPass is running. \
+         Ctrl+Shift+D cycles the same three.";
+    section_card("Appearance", appearance_help, option_group(items))
 }
 
 fn auto_lock_section(settings: &AppSettings, cx: &mut Context<AppShell>) -> impl IntoElement {
@@ -680,10 +681,17 @@ fn favicon_section(
 /// plumbing for an interactive combo picker is more work than this
 /// scope warrants. The presets all avoid macOS's reserved combos
 /// (Spotlight ⌘Space, Mission Control ⌃↑, Dock toggle ⌘⌥D).
+#[cfg(target_os = "macos")]
 const AUTO_TYPE_HOTKEY_PRESETS: &[(&str, &str)] = &[
     ("ctrl+alt+super+KeyV", "⌃⌥⌘V"),
     ("alt+shift+KeyV", "⌥⇧V"),
     ("ctrl+shift+KeyV", "⌃⇧V"),
+];
+#[cfg(not(target_os = "macos"))]
+const AUTO_TYPE_HOTKEY_PRESETS: &[(&str, &str)] = &[
+    ("ctrl+alt+KeyV", "Ctrl+Alt+V"),
+    ("alt+shift+KeyV", "Alt+Shift+V"),
+    ("ctrl+shift+KeyV", "Ctrl+Shift+V"),
 ];
 
 /// One-click templates for the sequence editor. Each is a working
@@ -788,12 +796,13 @@ fn auto_type_hotkey_section(
             )
         });
 
-    section_card(
-        "Trigger hotkey",
-        "Pressed from any app or browser to launch Auto-Type. ⌃⌥⌘V is the KeePassXC \
-         default - choose another preset if it conflicts with something else on your Mac.",
-        body,
-    )
+    #[cfg(target_os = "macos")]
+    let hotkey_help = "Pressed from any app or browser to launch Auto-Type. ⌃⌥⌘V is the KeePassXC \
+         default - choose another preset if it conflicts with something else on your Mac.";
+    #[cfg(not(target_os = "macos"))]
+    let hotkey_help = "Pressed from any app or browser to launch Auto-Type. Choose another preset if it \
+         conflicts with another global shortcut.";
+    section_card("Trigger hotkey", hotkey_help, body)
 }
 
 fn auto_type_sequence_section(
@@ -887,13 +896,20 @@ fn auto_type_permission_section(trusted: bool, cx: &mut Context<AppShell>) -> im
             )))
         });
 
-    section_card(
+    #[cfg(target_os = "macos")]
+    let (permission_title, permission_help) = (
         "macOS Accessibility access",
         "Both keystroke simulation and reading the foreground window's title use the macOS \
          Accessibility framework. After granting access in System Settings, restart FerrisPass \
          so the new permission takes effect.",
-        body,
-    )
+    );
+    #[cfg(not(target_os = "macos"))]
+    let (permission_title, permission_help) = (
+        "Input permission",
+        "This platform lets a desktop app send keystrokes to the foreground window without a \
+         separate permission prompt.",
+    );
+    section_card(permission_title, permission_help, body)
 }
 
 fn updates_section(
@@ -906,16 +922,22 @@ fn updates_section(
 
     // Status line - concise plain text below the chips. Cycles through
     // checking → available → idle/failed depending on what `start_update_check`
-    // last produced.
-    let status_label: SharedString = match update_status {
-        UpdateStatus::Idle => "You're on the latest version.".into(),
-        UpdateStatus::Checking => "Checking for updates…".into(),
-        UpdateStatus::Available(info) => {
-            SharedString::from(format!("Update available: FerrisPass {}", info.version))
+    // last produced. Windows builds have no signed update bundle yet.
+    let status_label: SharedString = if cfg!(target_os = "windows") {
+        "Download new releases from the GitHub Releases page.".into()
+    } else {
+        match update_status {
+            UpdateStatus::Idle => "You're on the latest version.".into(),
+            UpdateStatus::Checking => "Checking for updates…".into(),
+            UpdateStatus::Available(info) => {
+                SharedString::from(format!("Update available: FerrisPass {}", info.version))
+            }
+            UpdateStatus::Downloading { .. } => "Downloading update…".into(),
+            UpdateStatus::ReadyToRestart(_) => {
+                "Update installed. Restart FerrisPass to apply.".into()
+            }
+            UpdateStatus::Failed(msg) => SharedString::from(format!("Update check failed: {msg}")),
         }
-        UpdateStatus::Downloading { .. } => "Downloading update…".into(),
-        UpdateStatus::ReadyToRestart(_) => "Update installed. Restart FerrisPass to apply.".into(),
-        UpdateStatus::Failed(msg) => SharedString::from(format!("Update check failed: {msg}")),
     };
 
     // Real toggle switch - same affordance as Auto-Type On/Off.
@@ -993,24 +1015,29 @@ fn updates_section(
 
     let action_row = h_flex()
         .gap_2()
-        .child(check_now)
+        .when(!cfg!(target_os = "windows"), |row| row.child(check_now))
         .when_some(action_chip, |row, chip| row.child(chip))
         .when_some(whats_new_chip, |row, chip| row.child(chip));
 
-    let body = v_flex().gap_3().child(toggle_row).child(action_row).child(
-        div()
-            .text_xs()
-            .text_color(palette::text_muted())
-            .child(status_label),
-    );
+    let body = v_flex()
+        .gap_3()
+        .when(!cfg!(target_os = "windows"), |col| col.child(toggle_row))
+        .child(action_row)
+        .child(
+            div()
+                .text_xs()
+                .text_color(palette::text_muted())
+                .child(status_label),
+        );
 
-    section_card(
-        "Updates",
-        "FerrisPass checks GitHub for new releases on launch (rate-limited \
+    #[cfg(target_os = "macos")]
+    let updates_help = "FerrisPass checks GitHub for new releases on launch (rate-limited \
          to once per day). Update bundles are verified against an embedded \
-         Ed25519 public key before install.",
-        body,
-    )
+         Ed25519 public key before install.";
+    #[cfg(not(target_os = "macos"))]
+    let updates_help = "In-app updates are not available on this platform yet. Download new \
+         releases from the GitHub Releases page.";
+    section_card("Updates", updates_help, body)
 }
 
 fn format_auto_lock_label(secs: Option<u64>) -> SharedString {

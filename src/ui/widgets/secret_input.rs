@@ -195,8 +195,10 @@ mod tests {
         path: ExportPath,
     ) {
         match path {
-            ExportPath::CopyKeys => cx.simulate_keystrokes(window.into(), "cmd-a cmd-c"),
-            ExportPath::CutKeys => cx.simulate_keystrokes(window.into(), "cmd-a cmd-x"),
+            ExportPath::CopyKeys => {
+                cx.simulate_keystrokes(window.into(), "secondary-a secondary-c")
+            }
+            ExportPath::CutKeys => cx.simulate_keystrokes(window.into(), "secondary-a secondary-x"),
             ExportPath::CopyMenu => {
                 cx.dispatch_action(window.into(), input::SelectAll);
                 cx.dispatch_action(window.into(), input::Copy);

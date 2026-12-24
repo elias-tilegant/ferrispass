@@ -227,9 +227,19 @@ pub(crate) fn request_window_close(window: &mut Window, cx: &mut App) -> bool {
     // decrypted vault and a live clipboard behind it.
     lock_all_vaults(cx);
     crate::launch::sweeper::purge_all();
-    cx.hide();
-    // Always veto the platform close. The window stays alive behind the hide.
-    false
+    #[cfg(not(target_os = "windows"))]
+    {
+        cx.hide();
+        // Always veto the platform close. The window stays alive behind the hide.
+        false
+    }
+    #[cfg(target_os = "windows")]
+    {
+        // Windows has no Dock to bring a hidden window back from, so closing
+        // the window really closes it; LastWindowClosed then quits the app.
+        window.remove_window();
+        true
+    }
 }
 
 /// Lock every unlocked vault before the window goes away.
@@ -283,41 +293,45 @@ pub fn init(cx: &mut App) {
         // raw file-dialog action `OpenVault` is still wired so the
         // switcher's "Browse other vault…" row, the Welcome screen, and
         // the Unlock screen's fallback can dispatch it directly.
-        KeyBinding::new("cmd-o", OpenVaultSwitcher, Some(APP_CONTEXT)),
+        KeyBinding::new("secondary-o", OpenVaultSwitcher, Some(APP_CONTEXT)),
         KeyBinding::new("enter", SubmitPassword, Some(APP_CONTEXT)),
         KeyBinding::new("escape", CancelUnlock, Some(APP_CONTEXT)),
-        KeyBinding::new("cmd-l", LockVault, Some(APP_CONTEXT)),
-        KeyBinding::new("cmd-f", FocusSearch, Some(APP_CONTEXT)),
+        KeyBinding::new("secondary-l", LockVault, Some(APP_CONTEXT)),
+        KeyBinding::new("secondary-f", FocusSearch, Some(APP_CONTEXT)),
         // The standard copy gesture copies the password of the currently
         // selected vault entry. Text inputs keep their own, more-specific
         // native copy handling when they have focus. `cmd-shift-p` used to be
         // a second binding for the same action, which left the menu free to
         // display either one.
-        KeyBinding::new("cmd-c", CopyPassword, Some(APP_CONTEXT)),
-        KeyBinding::new("cmd-shift-u", CopyUsername, Some(APP_CONTEXT)),
-        KeyBinding::new("cmd-shift-l", CopyUrl, Some(APP_CONTEXT)),
-        KeyBinding::new("cmd-,", OpenSettings, Some(APP_CONTEXT)),
+        KeyBinding::new("secondary-c", CopyPassword, Some(APP_CONTEXT)),
+        KeyBinding::new("secondary-shift-u", CopyUsername, Some(APP_CONTEXT)),
+        KeyBinding::new("secondary-shift-l", CopyUrl, Some(APP_CONTEXT)),
+        KeyBinding::new("secondary-,", OpenSettings, Some(APP_CONTEXT)),
         // Power-shortcut: jump straight to the Sync tab. Same overlay,
         // pre-selected tab.
-        KeyBinding::new("cmd-shift-,", OpenSyncSettings, Some(APP_CONTEXT)),
-        KeyBinding::new("cmd-n", NewEntry, Some(APP_CONTEXT)),
-        KeyBinding::new("cmd-shift-d", ToggleTheme, Some(APP_CONTEXT)),
-        KeyBinding::new("cmd-s", SaveVault, Some(APP_CONTEXT)),
-        KeyBinding::new("cmd-e", EditEntry, Some(APP_CONTEXT)),
-        KeyBinding::new("cmd-d", DuplicateEntry, Some(APP_CONTEXT)),
-        KeyBinding::new("cmd-backspace", DeleteEntry, Some(APP_CONTEXT)),
+        KeyBinding::new("secondary-shift-,", OpenSyncSettings, Some(APP_CONTEXT)),
+        KeyBinding::new("secondary-n", NewEntry, Some(APP_CONTEXT)),
+        KeyBinding::new("secondary-shift-d", ToggleTheme, Some(APP_CONTEXT)),
+        KeyBinding::new("secondary-s", SaveVault, Some(APP_CONTEXT)),
+        KeyBinding::new("secondary-e", EditEntry, Some(APP_CONTEXT)),
+        KeyBinding::new("secondary-d", DuplicateEntry, Some(APP_CONTEXT)),
+        KeyBinding::new("secondary-backspace", DeleteEntry, Some(APP_CONTEXT)),
         // ⌘⇧T triggers an in-app auto-type for the currently-selected
         // entry with a 3-second countdown so the user has time to
         // switch to the target window. The global hotkey (configured
         // in Settings, default ⌃⌥⌘V) is the more common entry point
         // and works from any app - `PerformAutoType` is dispatched by
         // `AutoTypeService` directly, no KeyBinding here.
-        KeyBinding::new("cmd-shift-t", PerformAutoTypeForSelected, Some(APP_CONTEXT)),
+        KeyBinding::new(
+            "secondary-shift-t",
+            PerformAutoTypeForSelected,
+            Some(APP_CONTEXT),
+        ),
         // No context filter - cmd-q should always quit, even if focus is in
         // some weird state (e.g. inside a modal or before the shell is wired).
-        KeyBinding::new("cmd-m", MinimizeWindow, None),
-        KeyBinding::new("cmd-q", Quit, None),
-        KeyBinding::new("cmd-w", CloseWindow, None),
+        KeyBinding::new("secondary-m", MinimizeWindow, None),
+        KeyBinding::new("secondary-q", Quit, None),
+        KeyBinding::new("secondary-w", CloseWindow, None),
     ]);
 
     install_app_menus(cx);

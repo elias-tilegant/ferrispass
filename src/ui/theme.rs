@@ -25,9 +25,11 @@ pub fn apply(cx: &mut App) {
     // three after the edit and refreshes open windows; `global_mut` would leave
     // the tokens and the projection on the stock palette.
     Theme::update(cx, |theme| {
-        theme.font_family = SharedString::from(
-            "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"Helvetica Neue\", sans-serif",
-        );
+        theme.font_family = SharedString::from(if cfg!(target_os = "windows") {
+            ".SystemUIFont"
+        } else {
+            "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"Helvetica Neue\", sans-serif"
+        });
         theme.mono_font_family = SharedString::from("JetBrains Mono");
 
         let c = &mut theme.colors;

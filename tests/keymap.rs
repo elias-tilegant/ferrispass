@@ -14,6 +14,7 @@
 //! Regenerate the snapshot after a reviewed change with
 //! `UPDATE_KEYMAP_SNAPSHOT=1 cargo test --locked --test keymap`.
 
+#[cfg(target_os = "macos")]
 use std::path::PathBuf;
 
 use ferrispass::app::actions::{self, APP_CONTEXT, CopyPassword, FocusSearch};
@@ -26,8 +27,10 @@ use gpui_component::{
     input::{Input, InputState},
 };
 
+#[cfg(target_os = "macos")]
 const SNAPSHOT: &str = "tests/snapshots/keymap.txt";
 
+#[cfg(target_os = "macos")]
 const SNAPSHOT_HEADER: &str = "\
 # Key binding inventory: gpui_component::init, then ferrispass::app::actions::init,
 # in registration order (a later binding wins over an earlier one in the same context).
@@ -39,8 +42,10 @@ const SNAPSHOT_HEADER: &str = "\
 /// `debug_assertions`, which includes every test build. Release builds compile
 /// the inspector out (no `inspector` feature is enabled anywhere in the tree),
 /// so the snapshot describes the shipped keymap without it.
+#[cfg(target_os = "macos")]
 const DEBUG_ONLY_INSPECTOR: &str = "alt-cmd-i\t-\tinspector::ToggleInspector";
 
+#[cfg(target_os = "macos")]
 fn binding_lines(cx: &mut TestAppContext) -> Vec<String> {
     cx.update(|cx| {
         gpui_component::init(cx);
@@ -66,6 +71,10 @@ fn binding_lines(cx: &mut TestAppContext) -> Vec<String> {
     })
 }
 
+/// The snapshot pins the macOS keymap. Elsewhere `secondary` binds Ctrl and
+/// GPUI Kit ships different bindings, so the inventory differs by design; the
+/// dispatch tests below still run on every platform.
+#[cfg(target_os = "macos")]
 #[gpui::test]
 fn keymap_matches_snapshot(cx: &mut TestAppContext) {
     let lines = binding_lines(cx);
@@ -169,7 +178,7 @@ fn cmd_c_copies_the_password_from_the_list_but_not_from_a_text_field(cx: &mut Te
         })
         .unwrap();
     cx.run_until_parked();
-    cx.simulate_keystrokes(window.into(), "cmd-c");
+    cx.simulate_keystrokes(window.into(), "secondary-c");
     assert_eq!(
         shell.read_with(cx, |shell, _| shell.copy_password_calls),
         1,
@@ -187,14 +196,14 @@ fn cmd_c_copies_the_password_from_the_list_but_not_from_a_text_field(cx: &mut Te
     cx.run_until_parked();
     // Without a selection the field has nothing to copy, and still keeps the
     // gesture: it must not fall through to the password.
-    cx.simulate_keystrokes(window.into(), "cmd-c");
+    cx.simulate_keystrokes(window.into(), "secondary-c");
     assert_eq!(
         shell.read_with(cx, |shell, _| shell.copy_password_calls),
         1,
         "Cmd+C in a focused text field without a selection must not copy the password"
     );
     assert_eq!(cx.read_from_clipboard(), None);
-    cx.simulate_keystrokes(window.into(), "cmd-a cmd-c");
+    cx.simulate_keystrokes(window.into(), "secondary-a secondary-c");
     assert_eq!(
         shell.read_with(cx, |shell, _| shell.copy_password_calls),
         1,
@@ -226,7 +235,7 @@ fn cmd_f_focuses_the_search_from_the_shell_and_from_a_text_field(cx: &mut TestAp
         })
         .unwrap();
     cx.run_until_parked();
-    cx.simulate_keystrokes(window.into(), "cmd-f");
+    cx.simulate_keystrokes(window.into(), "secondary-f");
     assert_eq!(
         shell.read_with(cx, |shell, _| shell.focus_search_calls),
         1,
@@ -241,7 +250,7 @@ fn cmd_f_focuses_the_search_from_the_shell_and_from_a_text_field(cx: &mut TestAp
         })
         .unwrap();
     cx.run_until_parked();
-    cx.simulate_keystrokes(window.into(), "cmd-f");
+    cx.simulate_keystrokes(window.into(), "secondary-f");
     assert_eq!(
         shell.read_with(cx, |shell, _| shell.focus_search_calls),
         2,

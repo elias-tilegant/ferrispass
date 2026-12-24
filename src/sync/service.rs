@@ -97,7 +97,7 @@ impl ServiceError {
 /// Why a connect publication could not finish, and whether the local vault
 /// has to survive it.
 struct PublishFailure {
-    error: ServiceError,
+    error: Box<ServiceError>,
     /// Set when a config was written that could not be taken back. The vault
     /// then has to stay: a leftover config with no vault to open is a state
     /// Disconnect cannot be reached from.
@@ -109,7 +109,7 @@ impl PublishFailure {
     /// the whole cleanup and retrying is the whole remedy.
     fn rolled_back(error: impl Into<ServiceError>) -> Self {
         Self {
-            error: error.into(),
+            error: Box::new(error.into()),
             keep_vault: false,
         }
     }
@@ -129,11 +129,11 @@ impl PublishFailure {
         match removal {
             Ok(()) => Self::rolled_back(error),
             Err(removal) => Self {
-                error: ServiceError::ConnectLeftConfigured {
+                error: Box::new(ServiceError::ConnectLeftConfigured {
                     account: account.to_string(),
                     source: error,
                     removal,
-                },
+                }),
                 keep_vault: true,
             },
         }
@@ -316,7 +316,7 @@ pub fn persist_connect_picked(result: &ConnectResult) -> Result<(), ServiceError
             if failure.keep_vault {
                 staged.commit();
             }
-            return Err(failure.error);
+            return Err(*failure.error);
         }
         Err(reason) => return Err(ConfigError::from(reason).into()),
     }
