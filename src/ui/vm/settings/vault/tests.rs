@@ -65,6 +65,20 @@ fn private() -> Facts {
     }
 }
 
+/// A file can be named with signs that nobody sees, and a row without a name
+/// cannot be drawn.
+#[test]
+fn a_file_without_a_name_that_shows_still_has_a_row() {
+    for file_is_there in [true, false] {
+        let mut facts = private();
+        facts.path = "/Users/anna/\u{202e}\u{200f}".into();
+        facts.file_is_there = file_is_there;
+        for row in facts.page().rows() {
+            assert!(!row.name.trim().is_empty(), "{row:?}");
+        }
+    }
+}
+
 fn synced(place: SyncProvider, stage: SyncStage) -> Facts {
     let mut facts = private();
     facts.open.as_mut().expect("open").sync = Some(sync(place, stage));
