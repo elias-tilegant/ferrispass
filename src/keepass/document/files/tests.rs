@@ -51,11 +51,17 @@ fn a_file_is_read_into_one_place() {
         left: usize,
         given: usize,
         place: Option<usize>,
+        was_interrupted: bool,
     }
     impl io::Read for Slow {
         fn read(&mut self, room: &mut [u8]) -> io::Result<usize> {
             let place = (room.as_ptr() as usize).wrapping_sub(self.given);
             assert_eq!(*self.place.get_or_insert(place), place, "it has moved");
+            // A signal can come at any time, and it is no failure.
+            self.was_interrupted = !self.was_interrupted;
+            if self.was_interrupted {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
             let size = room.len().min(1_000).min(self.left);
             room[..size].fill(b'x');
             self.left -= size;
@@ -68,6 +74,7 @@ fn a_file_is_read_into_one_place() {
         left: 100_000,
         given: 0,
         place: None,
+        was_interrupted: false,
     };
     let contents = contents_of(slow).expect("it is read");
     assert_eq!(*contents, vec![b'x'; 100_000]);

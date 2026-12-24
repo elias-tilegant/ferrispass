@@ -19,7 +19,10 @@ use super::index::{Index, Indexed, ListKind, SignInField, opens_as_website};
 use super::landscape::{self, System, SystemRole};
 use super::rows::{Expiry, expiry};
 use super::{EntryKey, names, words};
-use crate::app::kinds::{KEY_REMOTE_CLIENT, Sid};
+use crate::app::editor::month_text;
+use crate::app::kinds::{
+    self, KEY_CVV, KEY_HOLDER, KEY_NUMBER, KEY_PIN, KEY_REMOTE_CLIENT, KEY_SSID, Sid,
+};
 use crate::domain::{CustomField, FaviconImage, VaultEntry};
 use crate::i18n::fmt;
 use crate::keepass::{Remedy, SaveTrouble};
@@ -50,6 +53,7 @@ pub enum Does {
     /// Types into another app that is chosen first.
     TypeIn,
     CopyPassword,
+    CopyCardNumber,
     /// Opens the editor at what is missing.
     Complete,
     /// Puts an entry in the trash back where it was.
@@ -384,7 +388,8 @@ fn notice(entry: &Indexed, around: &Around) -> Option<Notice> {
 ///   what, rather than turning into another button.
 /// - A remote access types into its program once FerrisPass can do that.
 ///   Until then it copies its password, as Return does in quick access.
-/// - A website opens. Everything else copies its password.
+/// - A website opens, and a card copies its number. Everything else copies its
+///   password.
 /// - An entry with nothing to do, a note above all, has no button.
 fn actions(
     entry: &Indexed,
@@ -419,6 +424,7 @@ fn actions(
         ListKind::Web if opens_as_website(whole) => {
             (Does::OpenWebsite, tr!("main.action.open_website"), None)
         }
+        ListKind::Card => (Does::CopyCardNumber, tr!("action.copy_number.label"), None),
         _ if whole.has_password => (Does::CopyPassword, tr!("main.action.copy_password"), None),
         _ => return (None, None),
     };
@@ -584,11 +590,27 @@ fn read_elsewhere(kind: ListKind, key: &str) -> bool {
     match kind {
         ListKind::Sap => names::is_read_for_sap(key),
         ListKind::Remote => key == KEY_REMOTE_CLIENT,
+        ListKind::Wifi | ListKind::Card => own_lines(kind).iter().any(|(known, _)| *known == key),
         ListKind::Web
         | ListKind::Server
         | ListKind::Password
         | ListKind::Note
         | ListKind::Other => false,
+    }
+}
+
+/// What only an entry of this kind has a line for, with what the line is
+/// called, in the order of the form.
+fn own_lines(kind: ListKind) -> Vec<(&'static str, SharedString)> {
+    match kind {
+        ListKind::Wifi => vec![(KEY_SSID, tr!("editor.label.network"))],
+        ListKind::Card => vec![
+            (KEY_NUMBER, tr!("editor.label.card_number")),
+            (KEY_CVV, tr!("editor.label.security_code")),
+            (KEY_PIN, tr!("editor.label.pin")),
+            (KEY_HOLDER, tr!("editor.label.holder")),
+        ],
+        _ => Vec::new(),
     }
 }
 
@@ -632,8 +654,13 @@ fn sap_user(entry: &Indexed, whole: &VaultEntry) -> Option<FieldVm> {
     ))
 }
 
-/// User, password, code and address, each where the entry has one, then the
-/// fields somebody added. A one-time code holds for `period`.
+/// What only this kind of entry has, then user, password, code and address,
+/// each where the entry has one, and the fields somebody added. A one-time
+/// code holds for `period`.
+///
+/// The numbers of a card are hidden here whatever the file says about them:
+/// another program may have written them as open ones, and two cards would
+/// look different for no reason anybody sees.
 fn fields(
     entry: &Indexed,
     shown: &VaultEntry,
@@ -641,6 +668,21 @@ fn fields(
     period: Option<Duration>,
 ) -> Vec<FieldVm> {
     let mut fields = Vec::from_iter(sap_user(entry, whole));
+    for (key, label) in own_lines(entry.kind) {
+        let field = whole.custom_fields.iter().find(|field| field.key == key);
+        let Some(field) = field.filter(|field| !field.value.trim().is_empty()) else {
+            continue;
+        };
+        let value = if kinds::is_secret(key) || is_secret(field) {
+            FieldValue::Secret
+        } else {
+            match names::some_name(&field.value) {
+                Some(value) => FieldValue::Text(value),
+                None => continue,
+            }
+        };
+        fields.push(FieldVm::new(FieldId::Custom(key.into()), label, value));
+    }
     if let Some(user) = names::some_name(&shown.username) {
         fields.push(FieldVm::new(
             FieldId::User,
@@ -689,7 +731,8 @@ fn fields(
             // that is what somebody wanted. Where only this window does, the
             // value stays in reach: a line says it is there, and the eye and
             // a copy work as for a password.
-            if !field.protected && is_secret(field) && field.key != KEY_USER {
+            let has_a_line = field.key == KEY_USER || !own_lines(entry.kind).is_empty();
+            if !field.protected && is_secret(field) && !has_a_line {
                 fields.push(FieldVm::new(
                     FieldId::Custom(field.key.clone().into()),
                     label_elsewhere(&field.key),
@@ -759,6 +802,8 @@ fn line(index: &Index, entry: &Indexed) -> Option<LineVm> {
         }
         ListKind::Web
         | ListKind::Server
+        | ListKind::Wifi
+        | ListKind::Card
         | ListKind::Password
         | ListKind::Note
         | ListKind::Other => None,
@@ -847,15 +892,20 @@ fn facts(entry: &Indexed, shown: &VaultEntry) -> Vec<Fact> {
         }
         ListKind::Web
         | ListKind::Server
+        | ListKind::Wifi
+        | ListKind::Card
         | ListKind::Password
         | ListKind::Note
         | ListKind::Other => {}
     }
     if let Some(at) = entry.times.expires_at {
-        facts.push(Fact::text(
-            tr!("editor.label.valid_until"),
-            fmt::date(&at.with_timezone(&Local)).into(),
-        ));
+        let at = at.with_timezone(&Local);
+        // A card says a month and no day.
+        let until = match entry.kind {
+            ListKind::Card => month_text(at.date_naive()),
+            _ => fmt::date(&at),
+        };
+        facts.push(Fact::text(tr!("editor.label.valid_until"), until.into()));
     }
     facts
 }

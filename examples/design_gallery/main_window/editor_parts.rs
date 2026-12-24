@@ -258,10 +258,11 @@ fn passwords(ed: &Ed) -> Vec<Div> {
             .revealed(Zeroizing::new("hkma 7wpe 3tqx 9bnr".into()), true)
             .rule(Some(list))
     };
-    let number = || ed.card_secret("card-number", tr!("main.edit.card_number"));
+    let number = || ed.card_secret("card-number", tr!("editor.label.card_number"));
     let shown = |digits: &str| number().revealed(Zeroizing::new(digits.into()), false);
-    let card =
-        |field: PasswordField| EditLine::new(ed.shape, tr!("main.edit.card_number")).field(field);
+    let card = |field: PasswordField| {
+        EditLine::new(ed.shape, tr!("editor.label.card_number")).field(field)
+    };
     let ruled = |rolled: Rolled| {
         field()
             .revealed(rolled.secret(), rolled == Rolled::Words)

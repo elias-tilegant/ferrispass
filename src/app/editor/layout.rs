@@ -9,7 +9,8 @@ use url::Url;
 use super::address::{ServerAddress, split_scheme};
 use super::{EditKind, EditSession, FormField};
 use crate::app::kinds::{
-    EntryKind, KEY_LINE, KEY_REMOTE_CLIENT, KEY_ROLE, KEY_SID, RemoteProgram, SapRole, classify,
+    EntryKind, KEY_CVV, KEY_HOLDER, KEY_LINE, KEY_NUMBER, KEY_PIN, KEY_REMOTE_CLIENT, KEY_ROLE,
+    KEY_SID, KEY_SSID, RemoteProgram, SapRole, classify, is_secret,
 };
 use crate::domain::CustomField;
 use crate::keepass::{EntryDraft, EntryField};
@@ -36,6 +37,13 @@ pub(super) enum Place {
     Role,
     SystemLine,
     Server,
+    Network,
+    CardNumber,
+    /// The last month a card is valid in.
+    ValidMonth,
+    SecurityCode,
+    Pin,
+    Holder,
     Notes,
     /// The notes of an entry that has nothing else.
     Note,
@@ -69,9 +77,9 @@ const EVERYTHING: &[Addition] = &[
     Addition::File,
 ];
 
-/// A new kind needs its line here, and in [`EditKind::of`] what tells it from
-/// the others. For everything else about it the compiler asks.
-pub(super) const KINDS: [KindRow; 5] = [
+/// A new kind needs its line here, and in [`crate::app::kinds`] what tells it
+/// from the others. For everything else about it the compiler asks.
+pub(super) const KINDS: [KindRow; 7] = [
     KindRow {
         kind: EditKind::Login,
         key: "login",
@@ -87,6 +95,29 @@ pub(super) const KINDS: [KindRow; 5] = [
         kind: EditKind::Note,
         key: "note",
         lines: &[&[Place::Note]],
+        additions: &[Addition::Tags, Addition::OwnField, Addition::File],
+    },
+    KindRow {
+        kind: EditKind::Wifi,
+        key: "wifi",
+        lines: &[&[Place::Network], &[Place::Password], &[Place::Notes]],
+        additions: &[
+            Addition::ValidUntil,
+            Addition::Tags,
+            Addition::OwnField,
+            Addition::File,
+        ],
+    },
+    KindRow {
+        kind: EditKind::Card,
+        key: "card",
+        lines: &[
+            &[Place::CardNumber],
+            &[Place::ValidMonth, Place::SecurityCode],
+            &[Place::Pin],
+            &[Place::Holder],
+            &[Place::Notes],
+        ],
         additions: &[Addition::Tags, Addition::OwnField, Addition::File],
     },
     KindRow {
@@ -180,8 +211,23 @@ impl Place {
             Self::Role => extra(KEY_ROLE),
             Self::SystemLine => extra(KEY_LINE),
             Self::Server => extra(KEY_HOST),
+            Self::Network => extra(KEY_SSID),
+            Self::CardNumber => extra(KEY_NUMBER),
+            Self::ValidMonth => EntryField::Expires,
+            Self::SecurityCode => extra(KEY_CVV),
+            Self::Pin => extra(KEY_PIN),
+            Self::Holder => extra(KEY_HOLDER),
             Self::Notes | Self::Note => EntryField::Notes,
         }
+    }
+
+    /// Whether its field has a name anybody may give one. A login can have an
+    /// own field "PIN", and that has nothing to do with a card.
+    fn is_a_common_word(self) -> bool {
+        matches!(
+            self,
+            Self::CardNumber | Self::SecurityCode | Self::Pin | Self::Holder
+        )
     }
 
     fn field(self) -> FormField {
@@ -209,6 +255,12 @@ impl Place {
             Self::Role => tr!("editor.label.role"),
             Self::SystemLine => tr!("editor.label.system_line"),
             Self::Server => tr!("editor.label.server"),
+            Self::Network => tr!("editor.label.network"),
+            Self::CardNumber => tr!("editor.label.card_number"),
+            Self::ValidMonth => tr!("editor.label.valid_until"),
+            Self::SecurityCode => tr!("editor.label.security_code"),
+            Self::Pin => tr!("editor.label.pin"),
+            Self::Holder => tr!("editor.label.holder"),
             Self::Notes => tr!("editor.label.notes"),
             Self::Note => tr!("editor.label.note"),
         }
@@ -264,6 +316,8 @@ impl EditKind {
         match self {
             Self::Login => tr!("glossary.type.web_login"),
             Self::Note => tr!("editor.label.note"),
+            Self::Wifi => tr!("glossary.type.wifi"),
+            Self::Card => tr!("glossary.type.card"),
             Self::Server => tr!("glossary.type.server"),
             Self::Remote => tr!("glossary.type.remote_access"),
             Self::Sap => tr!("glossary.type.sap_system"),
@@ -339,21 +393,23 @@ impl EditSession {
     }
 
     /// The places of every kind: those of this one, then those of the kinds
-    /// that were shown here before, the last one first. The others go by what
-    /// the entry is by itself.
+    /// that were shown here before, the last one first, and those of what the
+    /// entry is by itself. The other kinds have only the places nobody else
+    /// has a field for. An address goes by what it is.
     fn known_places(&self) -> impl Iterator<Item = Place> {
         let is_server = ServerAddress::of(&self.fields().url).program.is_some();
-        let by_itself = if is_server {
+        let by_its_address = if is_server {
             EditKind::Server
         } else {
             EditKind::Login
         };
         let before = self.kinds_before.iter().rev().copied();
         let kinds = [self.kind()].into_iter().chain(before);
+        let others = EditKind::ALL.into_iter().flat_map(places);
         kinds
-            .chain([by_itself])
-            .chain(EditKind::ALL)
+            .chain([EditKind::of(self.fields()), by_its_address])
             .flat_map(places)
+            .chain(others.filter(|place| !place.is_a_common_word()))
     }
 
     /// Whether some kind has a place for this field. The others are fields
@@ -374,7 +430,8 @@ impl EditSession {
         let mut slots = Vec::new();
         for place in self.known_places() {
             let field = place.stored();
-            if seen.contains(&field) {
+            // The date has a place of its own among what can be added.
+            if seen.contains(&field) || field == EntryField::Expires {
                 continue;
             }
             // While somebody types the name of an own field it can be this one
@@ -393,8 +450,15 @@ impl EditSession {
     }
 
     fn added(&self) -> Vec<Slot> {
+        let has_a_place = |field: &FormField| {
+            let mut places = places(self.kind());
+            places.any(|place| *field == place.stored().into())
+        };
         let slot = |addition: Addition| {
             let field = addition.field().filter(|field| self.is_shown(field))?;
+            if has_a_place(&field) {
+                return None;
+            }
             Some(Slot {
                 field,
                 label: addition.label(),
@@ -440,9 +504,23 @@ impl EditSession {
         slots
     }
 
+    /// Whether the field shows dots until somebody wants to see the text. The
+    /// number of a card does not, although it is a protected one: it gets
+    /// compared with the card in somebody's hand.
+    pub fn shows_dots(&self, field: &FormField) -> bool {
+        let FormField::Entry(field) = field else {
+            return false;
+        };
+        let is_a_place = places(self.kind()).any(|place| place.stored() == *field);
+        match field {
+            EntryField::Extra(key) if is_a_place && key == KEY_NUMBER => false,
+            EntryField::Extra(key) if is_a_place && is_secret(key) => true,
+            field => self.value(field).is_some_and(|value| value.protected),
+        }
+    }
+
     fn is_shown(&self, field: &FormField) -> bool {
         let has_value = match field {
-            FormField::Tags => !self.fields().tags.is_empty(),
             FormField::Entry(EntryField::Expires) => self.fields().expires.is_some(),
             field => !self.text(field).is_empty(),
         };
@@ -512,7 +590,12 @@ impl EditSession {
             EditKind::Login | EditKind::Remote => site_name(&fields.url),
             EditKind::Server => server_name(&fields.url),
             EditKind::Sap => system_name(fields),
-            EditKind::Note => None,
+            EditKind::Wifi => {
+                let network = self.text(EntryField::Extra(KEY_SSID.to_string()));
+                let network = network.trim();
+                (!network.is_empty()).then(|| network.to_string())
+            }
+            EditKind::Note | EditKind::Card => None,
         }
     }
 }

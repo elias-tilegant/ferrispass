@@ -11,7 +11,7 @@
 //! The entries of one folder stand next to each other. The folders of a level
 //! stand by name, customers in front of the others, as in the sidebar. Inside a folder the way into the network comes first,
 //! then the SAP systems by line, each from development to production, then
-//! websites, servers, passwords and notes, each by title. The entries of a
+//! websites, servers, networks, cards, passwords and notes, each by title. The entries of a
 //! place are a piece of this order or a selection from it, so an entry has
 //! the same neighbors wherever it is listed.
 //!
@@ -34,7 +34,7 @@ use gpui::SharedString;
 use super::landscape::{self, System, SystemRole};
 use super::{EntryKey, names};
 use crate::app::confirmed::SignInTarget;
-use crate::app::kinds::{self, EntryKind, RemoteAccess, RemoteProgram, Sid};
+use crate::app::kinds::{self, EntryKind, KEY_SSID, RemoteAccess, RemoteProgram, Sid};
 use crate::app::read::{OpenVault, SnapshotId};
 use crate::app::registry::UrlKind;
 use crate::domain::{FaviconImage, VaultEntry, VaultGroup};
@@ -45,62 +45,49 @@ use crate::ui::ds::components::main_window::TileLetter;
 
 /// What an entry is, in the order the list shows the kinds of one folder.
 ///
-/// `app::kinds` tells SAP systems and remote access from everything else,
-/// which it calls a web login. Until it knows more, the rest is told apart
-/// here by what the entry has: a server by the address of one, a website by
-/// an address a browser opens, a password by a password, and a note by a note
-/// and nothing else. A Wi-Fi password is no web login. What is none of these
-/// is `Other`, and the window claims nothing about it.
+/// `app::kinds` says what an entry is, and calls everything it has no other
+/// word for a web login. That rest is told apart here by what the entry has: a
+/// website by an address a browser opens, a password by a password, and a note
+/// by a text and nothing to sign in with. The code of a bicycle lock is no web
+/// login. What is none of these is `Other`, and the window claims nothing
+/// about it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ListKind {
     Remote,
     Sap,
     Web,
     Server,
+    Wifi,
+    Card,
     Password,
     Note,
     Other,
 }
 
 impl ListKind {
-    pub const ALL: [ListKind; 7] = [
+    pub const ALL: [ListKind; 9] = [
         Self::Remote,
         Self::Sap,
         Self::Web,
         Self::Server,
+        Self::Wifi,
+        Self::Card,
         Self::Password,
         Self::Note,
         Self::Other,
     ];
 
     fn of(kind: &EntryKind, entry: &VaultEntry) -> Self {
-        let server = matches!(
-            names::scheme(&entry.url).as_deref(),
-            Some("rdp" | "ssh" | "vnc")
-        );
         match kind {
             EntryKind::Sap(_) => Self::Sap,
-            // A word in the title makes a remote access only while the
-            // address does not say what it really is.
-            EntryKind::Remote(remote)
-                if !(remote.source.is_recognised()
-                    && (server || only_names_a_maker(remote, entry))) =>
-            {
-                Self::Remote
-            }
-            EntryKind::Remote(_) | EntryKind::Web(_) => {
-                if server {
-                    Self::Server
-                } else if opens_as_website(entry) {
-                    Self::Web
-                } else if entry.has_password {
-                    Self::Password
-                } else if is_only_a_note(entry) {
-                    Self::Note
-                } else {
-                    Self::Other
-                }
-            }
+            EntryKind::Remote(_) => Self::Remote,
+            EntryKind::Server(_) => Self::Server,
+            EntryKind::Wifi(_) => Self::Wifi,
+            EntryKind::Card(_) => Self::Card,
+            EntryKind::Web(_) if opens_as_website(entry) => Self::Web,
+            EntryKind::Web(_) if entry.has_password => Self::Password,
+            EntryKind::Web(_) if kinds::is_note(entry) => Self::Note,
+            EntryKind::Web(_) => Self::Other,
         }
     }
 }
@@ -551,7 +538,7 @@ impl Indexed {
                     indexed.sid = said.sid.filter(|sid| Some(sid) == sap.sid.as_ref());
                 }
             }
-            EntryKind::Remote(remote) if list_kind == ListKind::Remote => {
+            EntryKind::Remote(remote) => {
                 indexed.way_in = WayIn::of(remote, &entry.title);
                 if let EntryKind::Remote(said) = kinds::classify(entry, Some("remote"))
                     && said.program == remote.program
@@ -559,12 +546,20 @@ impl Indexed {
                     indexed.program = said.program.as_ref().and_then(program_name);
                 }
             }
-            EntryKind::Remote(_) | EntryKind::Web(_) => {}
+            // The name of a network says more under the title than nothing.
+            EntryKind::Wifi(_) => {
+                let mut fields = entry.custom_fields.iter();
+                let network = fields.find(|field| field.key == KEY_SSID);
+                indexed.address = network.and_then(|field| names::some_name(&field.value));
+            }
+            EntryKind::Server(_) | EntryKind::Card(_) | EntryKind::Web(_) => {}
         }
         if list_kind == ListKind::Web {
             indexed.icon = entry.favicon.image.clone();
         }
-        if indexed.user.is_none() {
+        if indexed.user.is_some() {
+            indexed.address = None;
+        } else if indexed.address.is_none() {
             indexed.address = names::address(&entry.url);
         }
         indexed
@@ -620,39 +615,7 @@ fn program_name(program: &RemoteProgram) -> Option<SharedString> {
     Some(SharedString::new_static(name))
 }
 
-/// Whether an entry with the address of a website says no more of a remote
-/// access than the name of Cisco or Citrix. Both make a lot besides ways into
-/// a network: "Cisco Webex" and "Citrix ShareFile" are websites.
-fn only_names_a_maker(remote: &RemoteAccess, entry: &VaultEntry) -> bool {
-    let says_it = |text: &str| {
-        text.split(|sign: char| !sign.is_alphanumeric())
-            .any(|word| {
-                ["vpn", "anyconnect"]
-                    .iter()
-                    .any(|known| word.eq_ignore_ascii_case(known))
-            })
-    };
-    matches!(
-        remote.program,
-        Some(RemoteProgram::Cisco | RemoteProgram::Citrix)
-    ) && opens_as_website(entry)
-        && !says_it(&entry.title)
-        && !says_it(&entry.url)
-        && !entry.tags.iter().any(|tag| says_it(tag))
-}
-
 /// Whether the address of an entry opens as a website.
 pub(super) fn opens_as_website(entry: &VaultEntry) -> bool {
     UrlKind::of(&entry.url) == UrlKind::Web
-}
-
-/// Whether an entry is a note for certain: it has one, and nothing to sign
-/// in with and no field beside it.
-fn is_only_a_note(entry: &VaultEntry) -> bool {
-    !entry.notes.trim().is_empty()
-        && !entry.has_password
-        && !entry.has_otp
-        && entry.username.trim().is_empty()
-        && entry.url.trim().is_empty()
-        && entry.custom_fields.is_empty()
 }

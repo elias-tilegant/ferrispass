@@ -1,6 +1,7 @@
 //! The editor in the window, driven as a person does.
 
 mod fields;
+mod kinds;
 mod leaving;
 mod lists;
 mod random;

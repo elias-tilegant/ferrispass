@@ -15,6 +15,8 @@ use zeroize::Zeroizing;
 
 use super::MainView;
 use crate::app::PreviousCopy;
+use crate::app::kinds::{KEY_CVV, KEY_NUMBER, KEY_PIN, KEY_SSID};
+use crate::app::registry::{self, CommandId, SelectedKind};
 use crate::app::services::clipboard::ClipboardService;
 use crate::app::services::one_time_code::{self, Copying, Waiting};
 use crate::app::services::settings::SettingsStore;
@@ -23,7 +25,7 @@ use crate::launch::sap::KEY_USER;
 use crate::tr;
 use crate::ui::ds::components::ThreadState;
 use crate::ui::ds::motion;
-use crate::ui::vm::main::{CopyShown, EntryKey, FieldId, Page, RevealBy};
+use crate::ui::vm::main::{CopyShown, EntryKey, FieldId, ListKind, Page, RevealBy};
 use crate::ui::vm::panel::{PanelError, Value};
 
 /// A copy this window made, until it is gone from the clipboard.
@@ -158,18 +160,50 @@ impl MainView {
         let Some(key) = self.live_or_say(cx) else {
             return;
         };
+        let field = self.meant_by_keys(field);
         // An SAP system can have its user in a field of its own only.
         let sap_user = FieldId::Custom(KEY_USER.into());
-        let shows = |id: &FieldId| {
-            let page = self.vm.page().and_then(Page::entry);
-            page.is_some_and(|page| page.fields.iter().any(|line| line.id == *id))
-        };
-        let field = if field == FieldId::User && !shows(&field) && shows(&sap_user) {
+        let field = if field == FieldId::User && !self.shows(&field) && self.shows(&sap_user) {
             sap_user
         } else {
             field
         };
         self.copy(&key, field, window, cx);
+    }
+
+    /// Whether the page that is shown has a line for `field`.
+    fn shows(&self, field: &FieldId) -> bool {
+        let page = self.vm.page().and_then(Page::entry);
+        page.is_some_and(|page| page.fields.iter().any(|line| line.id == *field))
+    }
+
+    /// What the keys for `field` stand for on this page: a card has its
+    /// numbers under them, and a network its name, see
+    /// [`registry::by_the_same_keys`].
+    fn meant_by_keys(&self, field: FieldId) -> FieldId {
+        let shows = |key: &str| self.shows(&FieldId::Custom(key.into()));
+        let kind = match self.vm.page().and_then(Page::entry).map(|page| page.kind) {
+            Some(ListKind::Wifi) => SelectedKind::Wifi,
+            Some(ListKind::Card) => SelectedKind::Card {
+                pin: shows(KEY_PIN),
+                security_code: shows(KEY_CVV),
+            },
+            _ => return field,
+        };
+        let command = match field {
+            FieldId::User => CommandId::ENTRY_COPY_USERNAME,
+            FieldId::Password => CommandId::ENTRY_COPY_PASSWORD,
+            FieldId::Code => CommandId::ENTRY_COPY_CODE,
+            FieldId::Address | FieldId::Custom(_) => return field,
+        };
+        let key = match registry::by_the_same_keys(command, kind) {
+            CommandId::ENTRY_COPY_NETWORK => KEY_SSID,
+            CommandId::ENTRY_COPY_NUMBER => KEY_NUMBER,
+            CommandId::ENTRY_COPY_PIN => KEY_PIN,
+            CommandId::ENTRY_COPY_SECURITY_CODE => KEY_CVV,
+            _ => return field,
+        };
+        FieldId::Custom(key.into())
     }
 
     /// Copies `field` of the entry `key`: from its button, which names what
@@ -287,8 +321,8 @@ impl MainView {
             .map(Duration::from_secs)
     }
 
-    /// Hands `value` to the clipboard service. A password or a user copied
-    /// counts as using the entry.
+    /// Hands `value` to the clipboard service. A password, a user, the name of
+    /// a network or a number of a card copied counts as using the entry.
     fn write(
         &mut self,
         key: &EntryKey,
@@ -304,7 +338,14 @@ impl MainView {
             self.fail_to_copy(key, None, &field, cx);
             return;
         }
-        if matches!(field, FieldId::Password | FieldId::User) {
+        let is_used = match &field {
+            FieldId::Password | FieldId::User => true,
+            FieldId::Custom(name) => {
+                [KEY_SSID, KEY_NUMBER, KEY_PIN, KEY_CVV].contains(&name.as_ref())
+            }
+            FieldId::Address | FieldId::Code => false,
+        };
+        if is_used {
             self.state
                 .update(cx, |state, _| state.mark_entry_used(key.as_str()));
         }
@@ -483,13 +524,14 @@ impl MainView {
         self.page_pane.update(cx, |_, cx| cx.notify());
     }
 
-    /// ⌘Y: a look at the password.
+    /// ⌘Y: a look at the password, or at the PIN of a card.
     pub(super) fn show_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.live_or_say(cx).is_none() {
             return;
         }
         let now = cx.background_executor().now();
-        self.vm.reveal(FieldId::Password, RevealBy::Key, now);
+        let field = self.meant_by_keys(FieldId::Password);
+        self.vm.reveal(field, RevealBy::Key, now);
         self.acted(window, cx);
         self.page_pane.update(cx, |_, cx| cx.notify());
     }

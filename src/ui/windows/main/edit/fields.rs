@@ -12,9 +12,12 @@ use super::draw::{Form, does, with};
 use super::lists::{Open, OwnVerb, ROLES, rule_row};
 use super::{Key, MainView, Shown, dates};
 use crate::app::editor::{
-    AfterRoll, EditKind, FormField, Remark, rolled_text, rule_kinds, size_text, typed_text,
+    AfterRoll, EditKind, FormField, Remark, Slot, month_text, rolled_text, rule_kinds, size_text,
+    typed_text,
 };
-use crate::app::kinds::{KEY_LINE, KEY_ROLE, KEY_SID, SapRole};
+use crate::app::kinds::{
+    KEY_CVV, KEY_LINE, KEY_NUMBER, KEY_PIN, KEY_ROLE, KEY_SID, KEY_SSID, SapRole, is_secret,
+};
 use crate::i18n::current_language;
 use crate::keepass::password_rule::RuleKind;
 use crate::keepass::{EntryField, FieldQuestion};
@@ -33,6 +36,10 @@ use crate::{tp, tr};
 
 /// The width of the name of an own field, in points.
 const OWN_NAME: f32 = 144.;
+
+/// The dots of a hidden value in a small field, as many as a PIN has. Longer
+/// ones look the same.
+const FEW_DOTS: usize = 4;
 
 /// How a field differs from the file.
 enum Mark {
@@ -76,20 +83,31 @@ macro_rules! marks {
 
 marks!(EditField, PasswordField, SelectField);
 
-/// How a value is set, and the room it takes beside others.
-fn look(field: &FormField, kind: EditKind) -> (bool, Option<f32>) {
+/// How a value is set, and the room it takes beside others. A value the kind
+/// has no field for has a line to itself, and buttons that need the room.
+fn look(slot: &Slot, kind: EditKind) -> (bool, Option<f32>) {
+    let (identifier, width) = look_of(&slot.field, kind);
+    let is_left_over =
+        slot.removable && matches!(slot.field, FormField::Entry(EntryField::Extra(_)));
+    (identifier, width.filter(|_| !is_left_over))
+}
+
+fn look_of(field: &FormField, kind: EditKind) -> (bool, Option<f32>) {
     match field {
         FormField::Address | FormField::Entry(EntryField::Url | EntryField::OneTimeCode) => {
             (true, None)
         }
         FormField::ConnectWith => (false, Some(120.)),
         FormField::Port => (true, Some(82.)),
+        FormField::Entry(EntryField::Expires) if kind == EditKind::Card => (true, Some(94.)),
         FormField::Entry(EntryField::Expires) => (false, Some(OWN_NAME)),
         FormField::Entry(EntryField::Extra(name)) => match name.as_str() {
             KEY_SID | KEY_CLIENT => (true, Some(76.)),
             KEY_INSTANCE => (true, Some(82.)),
             KEY_ROLE => (false, Some(150.)),
-            KEY_HOST => (true, None),
+            KEY_HOST | KEY_SSID | KEY_NUMBER => (true, None),
+            KEY_CVV => (true, Some(114.)),
+            KEY_PIN => (true, Some(140.)),
             KEY_LINE => (false, None),
             _ if kind == EditKind::Remote => (false, Some(170.)),
             _ => (false, None),
@@ -143,6 +161,11 @@ impl Form<'_> {
                 });
             }
             if let Some(note) = self.says_under(shown) {
+                row = row.under(note);
+            }
+            if shown.slot.field == EntryField::Password.into()
+                && let Some(note) = self.still_expired()
+            {
                 row = row.under(note);
             }
         }
@@ -217,7 +240,7 @@ impl Form<'_> {
             return row;
         };
         let mark = self.mark(shown);
-        let (identifier, width) = look(field, self.editor.session.kind());
+        let (identifier, width) = look(&shown.slot, self.editor.session.kind());
         let removes = shown
             .slot
             .removable
@@ -259,6 +282,14 @@ impl Form<'_> {
                 if *field == EntryField::Password.into() {
                     secret = self.with_die(secret);
                 }
+                if let FormField::Entry(EntryField::Extra(name)) = field
+                    && is_secret(name)
+                {
+                    secret = secret.number();
+                }
+                if let Some(width) = width {
+                    secret = secret.width(width).dots(FEW_DOTS);
+                }
                 row.field(secret.marked(mark, self))
             }
             Body::Line(state) => {
@@ -287,7 +318,7 @@ impl Form<'_> {
     }
 
     fn days_left(&self, field: &FormField) -> Option<SharedString> {
-        let is_date = *field == EntryField::Expires.into();
+        let is_date = *field == EntryField::Expires.into() && !self.editor.has_month();
         if !is_date || self.editor.odd_date.is_some() {
             return None;
         }
@@ -456,10 +487,13 @@ impl Form<'_> {
         let field = PasswordField::new(("edit", place.id), name, self.shape)
             .hangs_in(&editor.room)
             .assistive(self.main.assistive);
-        let eye = key.clone();
-        let field =
-            field.on_eye(self.click(move |main, window, cx| main.toggle_eye(&eye, window, cx)));
-        let shows = editor.shown.as_ref() == Some(key);
+        let field = if editor.has_no_eye(key) {
+            field
+        } else {
+            let eye = key.clone();
+            field.on_eye(self.click(move |main, window, cx| main.toggle_eye(&eye, window, cx)))
+        };
+        let shows = editor.shows(key);
         if place.has_text() {
             return field.typed(state, shows, secret_input(state));
         }
@@ -550,7 +584,7 @@ impl Form<'_> {
             return None;
         };
         if editor.judged.contains(&key) {
-            if *field == EntryField::Expires {
+            if *field == EntryField::Expires && !editor.has_month() {
                 let example = super::draw::an_example_of_a_day();
                 return Some(EditNote::wrong(
                     id,
@@ -568,7 +602,9 @@ impl Form<'_> {
         let remark = session.remark(field).filter(|_| !is_in)?;
         Some(match remark {
             Remark::KeyRecognized => EditNote::new(id, remark.text()),
-            Remark::LaunchFile | Remark::LaunchValue => EditNote::hint(id, remark.text()),
+            Remark::LaunchFile | Remark::LaunchValue | Remark::NetworkPassword => {
+                EditNote::hint(id, remark.text())
+            }
         })
     }
 
@@ -626,6 +662,21 @@ impl Form<'_> {
         Some(note.away(away))
     }
 
+    /// The entry has a new password and goes on counting as expired, which
+    /// nobody would think of. Which day is next is for them to say.
+    fn still_expired(&self) -> Option<EditNote> {
+        let editor = self.editor;
+        if matches!(editor.open, Some(Open::Rule(_))) || editor.odd_date.is_some() {
+            return None;
+        }
+        let words = editor.session.still_expired()?;
+        let new_date = QuietVerb::new("edit-new-date", words.new_date)
+            .on_click(self.click(MainView::ask_for_a_new_date));
+        let no_expiry = QuietVerb::new("edit-no-expiry", words.no_expiry)
+            .on_click(self.click(MainView::expire_no_more));
+        Some(EditNote::hint("edit-expired", words.text).offers([new_date, no_expiry]))
+    }
+
     /// The value from elsewhere, with what takes it over.
     pub fn other_version(&self, question: &FieldQuestion) -> OtherVersion {
         let editor = self.editor;
@@ -649,7 +700,10 @@ impl Form<'_> {
             EntryField::Expires => {
                 let day = theirs.time().map(|time| {
                     let there = chrono::TimeZone::from_utc_datetime(&chrono::Local, &time);
-                    dates::written(there.date_naive(), current_language())
+                    match there.date_naive() {
+                        day if editor.has_month() => month_text(day),
+                        day => dates::written(day, current_language()),
+                    }
                 });
                 Zeroizing::new(day.unwrap_or_default())
             }
@@ -662,6 +716,10 @@ impl Form<'_> {
         };
         let other = OtherVersion::new(("edit-other", id), self.shape, there, label, take)
             .assistive(self.main.assistive);
+        let other = match &field {
+            EntryField::Extra(name) if is_secret(name) => other.number(),
+            _ => other,
+        };
         match text {
             None => other.open(""),
             Some(text) if !question.secret => other.open(text.to_string()),

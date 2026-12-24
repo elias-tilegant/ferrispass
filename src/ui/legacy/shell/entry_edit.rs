@@ -225,7 +225,7 @@ impl AppShell {
             password: text(EntryField::Password),
             url: text(EntryField::Url).to_string(),
             notes: text(EntryField::Notes).to_string(),
-            // The editor shows neither tags nor expiry nor files.
+            // The editor shows neither tags nor expiry nor files nor the icon.
             tags: opened.fields().tags.clone(),
             expires: opened.fields().expires,
             otp: text(EntryField::OneTimeCode),
@@ -235,6 +235,7 @@ impl AppShell {
                 .map(|(_, row)| row)
                 .collect(),
             files: opened.fields().files.clone(),
+            standard_icon: opened.fields().standard_icon,
         }
     }
 

@@ -1060,7 +1060,7 @@ fn wifi_entry(samples: &Samples, shape: EntryShape, _: &App) -> EntryColumn {
         FieldLine::text(
             "network",
             shape,
-            ferrispass::tr!("main.edit.network"),
+            ferrispass::tr!("editor.label.network"),
             "Hausboot-5G",
         )
         .on_copy(say("Netzwerk kopieren", "Copy network"), |_, _, _| {}),

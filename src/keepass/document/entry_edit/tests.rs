@@ -57,6 +57,7 @@ fn full_draft() -> EntryDraft {
         expires: None,
         custom_fields: vec![extra("SAP_CLIENT", "100", false)],
         files: Vec::new(),
+        standard_icon: None,
     }
 }
 

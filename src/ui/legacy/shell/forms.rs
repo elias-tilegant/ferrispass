@@ -246,6 +246,7 @@ impl AppShell {
             expires: None,
             custom_fields,
             files: Vec::new(),
+            standard_icon: None,
         }
     }
 

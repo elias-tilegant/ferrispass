@@ -67,6 +67,7 @@ fn bench(cx: &mut TestAppContext) -> Bench {
             field("SAP_CLIENT", "100", false),
         ],
         files: vec![key_file()],
+        standard_icon: None,
     };
     let entry = document.create_entry(&work, &draft).expect("an entry");
 

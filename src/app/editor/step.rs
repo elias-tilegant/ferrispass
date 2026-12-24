@@ -121,6 +121,8 @@ pub(in crate::app) fn open_step(entry: &EntryDraft, has_previous: bool) -> OpenS
 /// Where the password has to be changed as well.
 enum Elsewhere {
     Website,
+    /// The network has its password there.
+    Router,
     /// A server or a portal, by its name.
     Host(String),
     /// An SAP system, by its name if it has one.
@@ -138,7 +140,8 @@ impl Elsewhere {
             }
             EditKind::Server => server_name(&entry.url),
             EditKind::Remote => host_as_typed(&entry.url).map(str::to_string),
-            EditKind::Login | EditKind::Note => {
+            EditKind::Wifi => return Self::Router,
+            EditKind::Login | EditKind::Note | EditKind::Card => {
                 let is_website = UrlKind::of(&entry.url) == UrlKind::Web;
                 return if is_website {
                     Self::Website
@@ -153,6 +156,7 @@ impl Elsewhere {
     fn place(&self) -> String {
         match self {
             Self::Website => tr!("editor.step.place.website"),
+            Self::Router => tr!("editor.step.place.router"),
             Self::Host(name) => tr!("editor.step.place.host", name = name),
             Self::System(Some(name)) => tr!("editor.step.place.system", name = name),
             Self::System(None) => tr!("editor.step.place.system_unnamed"),

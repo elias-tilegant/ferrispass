@@ -11,8 +11,8 @@ use gpui_component::input::{InputEvent, InputState, TextareaState};
 use zeroize::{Zeroize as _, Zeroizing};
 
 use super::{Editor, Key, MainView, dates};
-use crate::app::editor::{EditKind, FormField};
-use crate::app::kinds::{KEY_ROLE, KEY_SID};
+use crate::app::editor::{EditKind, FormField, month_text};
+use crate::app::kinds::{KEY_ROLE, KEY_SID, KEY_SSID, is_secret};
 use crate::i18n::current_language;
 use crate::keepass::EntryField;
 use crate::launch::sap::KEY_HOST;
@@ -219,9 +219,8 @@ impl Editor {
         let extras = &self.session.fields().custom_fields;
         match key {
             Key::Field(FormField::Entry(EntryField::Password | EntryField::OneTimeCode)) => true,
-            Key::Field(FormField::Entry(EntryField::Extra(name))) => {
-                let extra = extras.iter().find(|extra| extra.key == *name);
-                extra.is_some_and(|extra| extra.protected)
+            Key::Field(field @ FormField::Entry(EntryField::Extra(_))) => {
+                self.session.shows_dots(field) || self.has_no_eye(key)
             }
             Key::OwnValue(number) => {
                 let extra = self.row(*number).and_then(|row| extras.get(row));
@@ -229,6 +228,21 @@ impl Editor {
             }
             _ => false,
         }
+    }
+
+    /// Whether a field is as much a secret as a password and shows all the
+    /// same: the number of a card, which somebody compares with the card in
+    /// their hand.
+    pub(super) fn has_no_eye(&self, key: &Key) -> bool {
+        let Key::Field(field @ FormField::Entry(EntryField::Extra(name))) = key else {
+            return false;
+        };
+        is_secret(name) && !self.session.shows_dots(field)
+    }
+
+    /// Whether the text of a secret can be seen.
+    pub(super) fn shows(&self, key: &Key) -> bool {
+        self.shown.as_ref() == Some(key) || self.has_no_eye(key)
     }
 
     /// The same for the field as it is now. A key for one-time codes can be
@@ -316,6 +330,9 @@ impl Editor {
             FormField::Entry(EntryField::Extra(name)) if name == KEY_HOST => {
                 tr!("entry.sap.server_empty")
             }
+            FormField::Entry(EntryField::Extra(name)) if name == KEY_SSID => {
+                tr!("main.edit.network_empty")
+            }
             _ => SharedString::default(),
         }
     }
@@ -396,7 +413,9 @@ impl Editor {
             Some((row, editor.session.fields().custom_fields.get(row)?.clone()))
         };
         match key {
-            Key::Field(FormField::Entry(EntryField::Expires)) => self.write_date(text),
+            Key::Field(FormField::Entry(EntryField::Expires)) if !self.has_month() => {
+                self.write_date(text);
+            }
             Key::Field(field) => {
                 let rows = |editor: &Self| -> Vec<String> {
                     let extras = editor.session.fields().custom_fields.iter();
@@ -448,7 +467,9 @@ impl Editor {
     /// Whether something in the field has to be put right before a save.
     pub(super) fn is_wrong(&self, key: &Key) -> bool {
         match key {
-            Key::Field(FormField::Entry(EntryField::Expires)) => self.odd_date.is_some(),
+            Key::Field(FormField::Entry(EntryField::Expires)) if !self.has_month() => {
+                self.odd_date.is_some()
+            }
             Key::Field(FormField::Entry(field)) => self.session.wrong(field).is_some(),
             Key::Field(_) | Key::OwnValue(_) => false,
             Key::OwnName(number) => {
@@ -484,6 +505,14 @@ impl Editor {
             self.replaced = None;
         }
         self.judge(&key);
+        // "1129" is a month too, and stands there as on the card from now on.
+        if self.has_month()
+            && key == EntryField::Expires.into()
+            && !self.is_wrong(&key)
+            && let Some(day) = self.session.valid_until()
+        {
+            self.session.set_text(EntryField::Expires, &month_text(day));
+        }
         // The name of an own field stands before its value, so nobody is told
         // about it before they were there.
         if let Key::OwnValue(number) = key {
@@ -496,7 +525,7 @@ impl Editor {
     /// Puts the cursor into a field: at the end of a name, and into a secret
     /// that shows so that it can be changed.
     pub(super) fn go_to(&mut self, key: &Key, window: &mut Window, cx: &mut Context<MainView>) {
-        let shows = self.shown.as_ref() == Some(key);
+        let shows = self.shows(key);
         let text = self.text(key);
         let Some(field) = self.at_mut(key) else {
             return;
@@ -579,7 +608,7 @@ impl Editor {
             let Some(state) = field.line() else {
                 continue;
             };
-            let masked = self.shown.as_ref() != Some(&field.key);
+            let masked = !self.shows(&field.key);
             if state.read(cx).presentation().is_masked() != masked {
                 state.update(cx, |state, cx| state.set_masked(masked, window, cx));
             }

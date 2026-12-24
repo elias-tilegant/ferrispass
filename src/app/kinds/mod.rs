@@ -1,4 +1,5 @@
-//! What an entry is: an SAP system, remote access or a web login.
+//! What an entry is: an SAP system, remote access, a server, a Wi-Fi network,
+//! a card or a web login.
 //!
 //! The kind is worked out from what the entry already holds (custom fields,
 //! title, tags and URL) every time it is needed. Nothing is written back:
@@ -20,35 +21,54 @@
 //!    program the field names.
 //! 4. A title that starts with a SID and a three-digit client, like
 //!    "NHP 100" (see [`title_pattern`]): an SAP system, [`Source::Title`].
-//! 5. The title, the URL or a tag contains one of the words VPN,
+//! 5. A URL that says how to connect, `ssh://`, `rdp://` or `vnc://`: a
+//!    server, [`Source::Heuristic`].
+//! 6. `SSID` set: a Wi-Fi network, [`Source::Fields`].
+//! 7. `Number` set, together with `CVV`, `PIN`, `Holder` or the standard icon
+//!    of a card: a card, [`Source::Fields`]. A login with a PIN has no number
+//!    and stays a login.
+//! 8. The title, the URL or a tag contains one of the words VPN, AnyConnect,
 //!    GlobalProtect, Cisco, Forti, FortiClient, Citrix or Workspot, in any
-//!    case, or the URL is one of a remote desktop, `rdp://` or `vnc://`:
-//!    remote access, [`Source::Heuristic`]. A word is a run of letters,
+//!    case: remote access, [`Source::Heuristic`]. A word is a run of letters,
 //!    digits and underscores, so "vpn.example.com" counts and "myvpn" does
-//!    not.
-//! 6. Anything else is a web login, [`Source::Fallback`].
+//!    not. Cisco and Citrix have websites as well, "Cisco Webex" for one: an
+//!    entry with the address of a website that names only one of them, and
+//!    neither VPN nor AnyConnect, is a web login.
+//! 9. Anything else is a web login, [`Source::Fallback`]. One that holds
+//!    nothing to sign in with is a note, see [`is_note`].
 //!
 //! A field that holds nothing but whitespace counts as empty in every rule.
 //! The order matters where rules overlap: "NHP 100" tagged VPN is an SAP
-//! system, and an entry with both `SAP_SID` and `REMOTE_CLIENT` is too.
+//! system, and an entry with both `SAP_SID` and `REMOTE_CLIENT` is too. A
+//! network called "Cisco-Guest" is a network: what a field says goes before
+//! what a word may mean.
 
+mod card;
 mod remote;
 mod sap;
+mod server;
 mod web;
+mod wifi;
 
 #[cfg(test)]
 mod tests;
 
+pub use card::{CARD_ICON, Card, KEY_CVV, KEY_HOLDER, KEY_NUMBER, KEY_PIN};
 pub use remote::{KEY_REMOTE_CLIENT, RemoteAccess, RemoteProgram};
 pub use sap::{KEY_LINE, KEY_ROLE, KEY_SID, SapRole, SapSystem, Sid, role_from_sid, title_pattern};
+pub use server::{Server, ServerProgram};
 pub use web::WebLogin;
+pub use wifi::{KEY_NETWORK_TYPE, KEY_SSID, WIFI_ICON, Wifi};
 
-use crate::domain::{VaultEntry, VaultSnapshot};
+use crate::domain::{CustomField, VaultEntry, VaultSnapshot};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EntryKind {
     Sap(SapSystem),
     Remote(RemoteAccess),
+    Server(Server),
+    Wifi(Wifi),
+    Card(Card),
     Web(WebLogin),
 }
 
@@ -57,6 +77,9 @@ impl EntryKind {
         match self {
             Self::Sap(sap) => sap.source,
             Self::Remote(remote) => remote.source,
+            Self::Server(server) => server.source,
+            Self::Wifi(wifi) => wifi.source,
+            Self::Card(card) => card.source,
             Self::Web(web) => web.source,
         }
     }
@@ -72,7 +95,8 @@ impl EntryKind {
 pub enum Source {
     /// The type marker the caller passed.
     Marker,
-    /// Custom fields that belong to the kind (`SAP_*`, `REMOTE_CLIENT`).
+    /// Custom fields that belong to the kind (`SAP_*`, `REMOTE_CLIENT`,
+    /// `SSID`, `Number` and the others of a card).
     Fields,
     /// A title of the form "SID client".
     Title,
@@ -106,10 +130,49 @@ pub fn classify(entry: &VaultEntry, marker: Option<&str>) -> EntryKind {
     if title_pattern(&entry.title).is_some() {
         return EntryKind::Sap(SapSystem::read(entry, Source::Title));
     }
+    if let Some(server) = Server::at(&entry.url) {
+        return EntryKind::Server(server);
+    }
+    if let Some(wifi) = Wifi::of(entry) {
+        return EntryKind::Wifi(wifi);
+    }
+    if let Some(card) = Card::of(entry) {
+        return EntryKind::Card(card);
+    }
     if let Some(remote) = remote::guess(entry) {
         return EntryKind::Remote(remote);
     }
     EntryKind::Web(WebLogin::read(entry, Source::Fallback))
+}
+
+/// Whether a web login is a note: it has a text, a file or a field somebody
+/// gave a name, and nothing to sign in with. Tags change nothing about it.
+///
+/// This reads the whole entry, its notes and protected fields too, and keeps
+/// only the answer. What the entry is otherwise is for [`classify`] to say.
+pub fn is_note(entry: &VaultEntry) -> bool {
+    let has = |text: &str| !text.trim().is_empty();
+    let is_filled = |field: &&CustomField| has(&field.value);
+    let mut filled = entry.custom_fields.iter().filter(is_filled);
+    let has_own_field = filled.clone().next().is_some();
+    let signs_in = has(&entry.username)
+        || has(&entry.url)
+        || entry.has_password
+        || entry.has_otp
+        || filled.any(|field| belongs_to_a_kind(&field.key));
+    !signs_in && (has(&entry.notes) || entry.has_files || has_own_field)
+}
+
+/// Whether only one kind of entry has a field of this name. Those of a card
+/// are words that anybody may have picked.
+fn belongs_to_a_kind(key: &str) -> bool {
+    key.starts_with("SAP_") || [KEY_REMOTE_CLIENT, KEY_SSID].contains(&key)
+}
+
+/// Whether a new field of this name is written as a protected one. KeePassDX
+/// leaves the number of a card open and shows a protected one just as well.
+pub fn is_secret(key: &str) -> bool {
+    [KEY_NUMBER, KEY_CVV, KEY_PIN].contains(&key)
 }
 
 /// The kind of every entry in the snapshot, the Recycle Bin included, in the

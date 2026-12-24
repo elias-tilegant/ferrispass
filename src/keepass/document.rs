@@ -40,6 +40,11 @@ use open_steps::OpenSince;
 /// Single canonical casing on write keeps the database tidy.
 pub const FAVORITE_TAG: &str = "Favorite";
 
+/// Whether the tag is the star of an entry and no word somebody chose.
+pub fn is_star(tag: &str) -> bool {
+    tag.eq_ignore_ascii_case(FAVORITE_TAG)
+}
+
 /// A database with its custom icons decoded: the only form in which
 /// [`VaultDocument::replace_database`] takes one. A merge can bring in icons
 /// that take seconds to decode, so whoever has a new database makes this of
@@ -609,6 +614,9 @@ impl VaultDocument {
         for file in &draft.files {
             entry.add_attachment(file.name(), file.value());
         }
+        if let Some(icon) = draft.standard_icon {
+            entry.set_icon_builtin(icon);
+        }
         let id = entry.id().to_string();
         self.refresh_snapshot();
         Ok(id)
@@ -720,17 +728,12 @@ impl VaultDocument {
             .entry_mut(entry_id)
             .ok_or(MutationError::EntryNotFound)?;
 
-        let was_starred = entry
-            .tags
-            .iter()
-            .any(|t| t.eq_ignore_ascii_case(FAVORITE_TAG));
+        let was_starred = entry.tags.iter().any(|tag| is_star(tag));
         let changed_at = next_change_time(entry.times.last_modification);
         let mut entry = entry.track_changes();
         entry.edit(|entry| {
             if was_starred {
-                entry
-                    .tags
-                    .retain(|tag| !tag.eq_ignore_ascii_case(FAVORITE_TAG));
+                entry.tags.retain(|tag| !is_star(tag));
             } else {
                 entry.tags.push(FAVORITE_TAG.to_string());
             }
@@ -1312,6 +1315,10 @@ pub struct EntryDraft {
     pub custom_fields: Vec<CustomField>,
     /// The files by their names, which are all different.
     pub files: Vec<EntryFile>,
+    /// The number of its standard icon. `None` if it has none, or a picture.
+    /// It is there to tell what the entry is, and only a new entry is given
+    /// it: an edit leaves the icon as it is.
+    pub standard_icon: Option<usize>,
 }
 
 /// The password must stay in a zeroizing container. A plain `String`
@@ -2520,6 +2527,7 @@ mod tests {
                 protected: true,
             }],
             files: Vec::new(),
+            standard_icon: None,
         };
         let otp = OtpDisplay {
             code: sentinels[9].into(),
@@ -2959,8 +2967,7 @@ mod tests {
             tags: vec!["Work".to_string(), "2FA".to_string()],
             otp: Zeroizing::new(String::new()),
             expires: None,
-            custom_fields: Vec::new(),
-            files: Vec::new(),
+            ..EntryDraft::default()
         };
         let new_id = doc
             .create_entry(&root_id, &draft)
@@ -3890,6 +3897,7 @@ mod tests {
                         },
                     ],
                     files: Vec::new(),
+                    standard_icon: None,
                 },
             )
             .expect("create");

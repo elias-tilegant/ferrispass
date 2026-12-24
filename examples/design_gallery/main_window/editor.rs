@@ -888,8 +888,8 @@ impl Kind {
         match self {
             Self::Web => KindChoice::new(FpIcon::TypeWeb, tr!("glossary.type.web_login")),
             Self::Note => KindChoice::new(FpIcon::TypeNote, tr!("editor.label.note")),
-            Self::Wifi => KindChoice::new(FpIcon::TypeWifi, tr!("main.edit.kinds.wifi")),
-            Self::Card => KindChoice::new(FpIcon::TypeCard, tr!("main.edit.kinds.card")),
+            Self::Wifi => KindChoice::new(FpIcon::TypeWifi, tr!("glossary.type.wifi")),
+            Self::Card => KindChoice::new(FpIcon::TypeCard, tr!("glossary.type.card")),
             Self::Server => KindChoice::new(FpIcon::TypeServer, tr!("glossary.type.server")),
             Self::Remote => KindChoice::new(FpIcon::TypeRemote, tr!("glossary.type.remote_access")),
             Self::Sap => KindChoice::new(FpIcon::TypeSap, tr!("glossary.type.sap_system")),
@@ -1312,7 +1312,7 @@ impl Ed<'_> {
     }
 
     fn new_wifi(&self) -> EntryColumn {
-        let network = tr!("main.edit.network");
+        let network = tr!("editor.label.network");
         let password = self
             .password_typed("wifi-password")
             .ringed(self.samples.rings);
@@ -1336,10 +1336,10 @@ impl Ed<'_> {
 
     fn new_card(&self) -> EntryColumn {
         let number = self
-            .card_secret("card-number", tr!("main.edit.card_number"))
+            .card_secret("card-number", tr!("editor.label.card_number"))
             .revealed(Zeroizing::new("0000111122223333".into()), false);
         let until = self.text("card-until", tr!("editor.label.valid_until"), "card-until");
-        let code = self.card_secret("security-code", tr!("main.edit.security_code"));
+        let code = self.card_secret("security-code", tr!("editor.label.security_code"));
         let page = self.page(self.bar_new(true)).child(self.title(
             EntryTile::new(FpIcon::TypeCard),
             self.name("card-name"),
@@ -1351,7 +1351,7 @@ impl Ed<'_> {
 
     /// A card that is no bank's, already saved and valid for longer now.
     fn library_card(&self) -> EntryColumn {
-        let number = self.card_secret("card-number", tr!("main.edit.card_number"));
+        let number = self.card_secret("card-number", tr!("editor.label.card_number"));
         let until = self
             .text(
                 "card-until",
@@ -1362,7 +1362,7 @@ impl Ed<'_> {
             .ringed(self.samples.rings);
         let empty = self.samples.fields.line("card-no-code");
         let code = self
-            .card_secret("security-code", tr!("main.edit.security_code"))
+            .card_secret("security-code", tr!("editor.label.security_code"))
             .empty(empty, secret_input(empty, true));
         let page = self.page(self.bar(1)).child(self.title(
             EntryTile::new(FpIcon::TypeCard),
@@ -1392,22 +1392,22 @@ impl Ed<'_> {
         in_pin: bool,
     ) -> EntryColumn {
         let shape = self.shape;
-        let pin = tr!("main.edit.pin");
+        let pin = tr!("editor.label.pin");
         let pin_field = self
             .card_secret("pin", pin.clone())
             .dots(4)
             .width(140.)
             .ringed(in_pin);
         page.child(self.says(SaysRoom::Action))
-            .child(EditLine::new(shape, tr!("main.edit.card_number")).field(number))
+            .child(EditLine::new(shape, tr!("editor.label.card_number")).field(number))
             .child(
                 EditLine::new(shape, tr!("editor.label.valid_until"))
                     .field(until.identifier().width(94.))
-                    .label_apart_from(EntryStep::Narrow, tr!("main.edit.security_code"))
+                    .label_apart_from(EntryStep::Narrow, tr!("editor.label.security_code"))
                     .field(code.width(114.)),
             )
             .child(EditLine::new(shape, pin).field(pin_field))
-            .child(self.line(tr!("main.edit.name_on_card"), "card-owner", "card-owner"))
+            .child(self.line(tr!("editor.label.holder"), "card-owner", "card-owner"))
             .child(self.notes("empty"))
             .child(self.adds(&[Add::Tags, Add::Own, Add::File]))
     }
@@ -1717,7 +1717,7 @@ impl Ed<'_> {
     /// one that can be removed.
     fn holiday_house(&self) -> EntryColumn {
         let shape = self.shape;
-        let network = tr!("main.edit.network");
+        let network = tr!("editor.label.network");
         let user = tr!("editor.label.user");
         let user_field = self
             .text("user", user.clone(), "hut-user")

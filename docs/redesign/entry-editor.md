@@ -36,6 +36,17 @@ The window decides nothing a second time. A word that stands in the form and in 
 
 A random test does anything of this in any order and compares the vault, the file and the inputs after each step (`tests/random.rs`).
 
+## Wi-Fi and cards
+
+Both are kinds of their own, in the list, on the page and in the form. The words for the kinds follow what is in the vault: with an SAP system, a server or a named remote access in it the ones for work come first, otherwise login, note, Wi-Fi and card. "VPN" in the title of a login is no sign of work.
+
+- The number of a card shows in the form, because people compare it with the card in their hand. It is a protected value all the same: it leaves its input with the cursor, and no copy gets out of the field. On the page it is under dots like the PIN and the security code.
+- A card is valid until a month. "1129" becomes "11/29" when the cursor leaves the field, and a month that is none is said then.
+- The copy keys go to what the entry has in that place: Command-C copies the number of a card and the name of a network, Shift-Command-C the PIN and Option-Command-C the security code.
+- A network gets a password made of words, which a guest can type on a television.
+
+An entry that has expired and gets a new password goes on counting as expired. A line under the password says so and offers "New date" and "No expiry".
+
 ## After a new password
 
 The page says that the password still has to be changed on the website or in the system, and copies the one before for it. It stays until "Done" or the lock. For an SAP system Return in the list does not sign in while it stands, because SAP GUI would send a password the system does not know yet; the button still does.
@@ -46,7 +57,6 @@ The copy of the previous password goes through the clipboard service like every 
 
 - Attachments are added with the file dialog, not by dropping them on the form.
 - "Take from a message" and "Connect first" are drawn and not built.
-- Wi-Fi and cards get kinds of their own.
 
 ## To try on a Mac
 

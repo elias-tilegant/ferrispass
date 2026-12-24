@@ -44,8 +44,9 @@
 //! it would sit above the system itself in the first row. It ranks by its
 //! other tiers instead: as a favorite, as recently used, or by its text.
 //!
-//! Custom fields are still never search text, and a protected one counts for
-//! nothing (see [`kind_without_protected_fields`]).
+//! Custom fields are still never search text, except for the name of a Wi-Fi
+//! network, and a protected one counts for nothing (see
+//! [`kind_without_protected_fields`]).
 //!
 //! Two results can stand for the same system, typically the same SID and
 //! client at two customers. [`tie_count`] says how many results share the
@@ -213,6 +214,8 @@ fn identifier_view(entry: &VaultEntry) -> VaultEntry {
         in_recycle_bin,
         auto_type_enabled,
         auto_type_windows,
+        standard_icon,
+        has_files,
         custom_fields,
     } = entry;
     VaultEntry {
@@ -233,6 +236,8 @@ fn identifier_view(entry: &VaultEntry) -> VaultEntry {
         in_recycle_bin: *in_recycle_bin,
         auto_type_enabled: *auto_type_enabled,
         auto_type_windows: auto_type_windows.clone(),
+        standard_icon: *standard_icon,
+        has_files: *has_files,
         custom_fields: custom_fields
             .iter()
             .filter(|field| !field.protected)

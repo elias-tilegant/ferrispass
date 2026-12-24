@@ -37,7 +37,7 @@ use gpui_component::{FocusableExt as _, Size};
 use super::super::AccessibilityId;
 use super::super::button::ClickHandler;
 use super::axis::{SPILL, label};
-use super::control::{Press, Tool, keep_press, outside_ring};
+use super::control::{Press, QuietVerb, Tool, VerbSize, VerbTone, keep_press, outside_ring};
 use super::drop_list::cover;
 use super::edit_picks::Picks;
 use super::field_line::{DOT_GAP, DOTS, dots_with_room};
@@ -1431,6 +1431,7 @@ pub struct EditNote {
     words: SharedString,
     then: Option<SharedString>,
     away: bool,
+    offers: Vec<QuietVerb>,
 }
 
 impl EditNote {
@@ -1459,7 +1460,18 @@ impl EditNote {
             words: words.into(),
             then: None,
             away: false,
+            offers: Vec::new(),
         }
+    }
+
+    /// What can be done about it, as words behind the sentence. They go below
+    /// it where the field is too narrow for all of it.
+    pub fn offers(mut self, verbs: impl IntoIterator<Item = QuietVerb>) -> Self {
+        let verbs = verbs.into_iter();
+        self.offers = verbs
+            .map(|verb| verb.size(VerbSize::Field).tone(VerbTone::Primary))
+            .collect();
+        self
     }
 
     /// What is still to do once the entry is saved, in the color of the text,
@@ -1529,7 +1541,24 @@ impl RenderOnce for EditNote {
         if self.away {
             return note.invisible().into_any_element();
         }
-        announced(note, says, Live::Polite).into_any_element()
+        let note = announced(note, says, Live::Polite);
+        if self.offers.is_empty() {
+            return note.into_any_element();
+        }
+        div()
+            .debug_selector(|| "fp-edit-offers".into())
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .child(note)
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .pt(u(dimension::SPACE_2))
+                    .children(self.offers),
+            )
+            .into_any_element()
     }
 }
 

@@ -28,6 +28,7 @@ fn in_file() -> EntryDraft {
         expires: Some(NaiveDate::default().and_time(NaiveTime::MIN) + chrono::Days::new(20_000)),
         custom_fields: vec![extra("Portal", "north"), extra("Empty", "")],
         files: Vec::new(),
+        standard_icon: None,
     }
 }
 
@@ -143,6 +144,48 @@ fn the_expiry_is_one_change_by_its_day() {
     assert_eq!(editor.changes(), std::slice::from_ref(&expires));
     editor.take_back(&expires);
     assert_eq!(editor.fields(), editor.fields_in_file());
+}
+
+/// The star of an entry is a tag in the file. Nobody typed it, and nobody may
+/// take it away by emptying the field.
+#[test]
+fn the_star_is_not_among_the_tags() {
+    let tags = ["mail", "favorite", "work"].map(str::to_string).to_vec();
+    let mut editor = editor(&EntryDraft {
+        tags: tags.clone(),
+        ..in_file()
+    });
+    let text = |editor: &EditSession| editor.text(FormField::Tags).to_string();
+    assert_eq!(text(&editor), "mail, work");
+    for (typed, saved, is_change) in [
+        ("mail, work", vec!["mail", "favorite", "work"], false),
+        ("work, mail", vec!["mail", "favorite", "work"], false),
+        (
+            "mail, work, FAVORITE",
+            vec!["mail", "favorite", "work"],
+            false,
+        ),
+        ("mail", vec!["mail", "favorite"], true),
+        (
+            "work, new, old",
+            vec!["work", "favorite", "new", "old"],
+            true,
+        ),
+        ("", vec!["favorite"], true),
+    ] {
+        editor.set_text(FormField::Tags, typed);
+        assert_eq!(editor.fields().tags, saved, "{typed}");
+        assert_eq!(editor.is_changed(&FormField::Tags), is_change, "{typed}");
+    }
+    assert_eq!(text(&editor), "");
+    editor.take_back(&FormField::Tags);
+    assert_eq!(editor.fields().tags, tags);
+
+    // Without a star, the word sets one, as it does in other apps.
+    let mut editor = bench().editor();
+    editor.set_text(FormField::Tags, "Favorite, mail, favorite");
+    assert_eq!(text(&editor), "Favorite, mail");
+    assert_eq!(editor.changes(), [FormField::Tags]);
 }
 
 #[test]
@@ -376,6 +419,8 @@ fn an_extra_field_goes_by_the_name_it_will_have() {
     let mut both = super::super::testing::editor_in(database, &id);
     assert_eq!(both.fields().custom_fields.len(), 2);
     both.set_extra(0, extra(" Foo", "x"));
+    assert_eq!(both.text(key(" Foo")).as_str(), "x");
+    assert_eq!(both.text(key("Foo")).as_str(), "2");
     assert_eq!(both.changes(), [key(" Foo").into()]);
     both.take_back(&key(" Foo").into());
     assert!(!both.has_changes());
@@ -390,6 +435,25 @@ fn a_value_that_went_into_another_field_is_two_changes() {
     nhp.set_text(key("SAP_LINE"), "sap.example.com");
     let changes = nhp.changes();
     assert_eq!(changes, [key(KEY_HOST).into(), key("SAP_LINE").into()]);
+
+    // An own field that goes, and a field of a system with the same value.
+    let mut own = editor(&EntryDraft {
+        title: "Mail".into(),
+        username: "alice".into(),
+        custom_fields: vec![extra("Line", "db02")],
+        ..EntryDraft::default()
+    });
+    own.remove_extra(0);
+    own.set_kind(EditKind::Sap);
+    own.set_text(key("SAP_LINE"), "db02");
+    assert_eq!(own.changes(), [key("Line").into(), key("SAP_LINE").into()]);
+
+    // The other way round.
+    let mut nhp = editor(&system());
+    nhp.set_text(key(KEY_HOST), "");
+    nhp.add_extra(extra("Old host", "sap.example.com"));
+    let changes = nhp.changes();
+    assert_eq!(changes, [key("Old host").into(), key(KEY_HOST).into()]);
 }
 
 /// Other programs write what they like into a date.
@@ -481,4 +545,147 @@ fn a_kind_that_is_not_saved_is_no_change() {
     mail.set_text(key("REMOTE_CLIENT"), "Citrix");
     let expected = [FormField::Kind, key("REMOTE_CLIENT").into()];
     assert_eq!(mail.changes(), expected);
+}
+
+fn card(expires: Option<NaiveDateTime>) -> EntryDraft {
+    EntryDraft {
+        title: "Everyday".into(),
+        expires,
+        custom_fields: vec![extra("Number", "4000 0012"), extra("PIN", "4711")],
+        ..EntryDraft::default()
+    }
+}
+
+/// The month on a card stands for its last day, and one the file has already
+/// is no change, whatever day of it the file names.
+#[test]
+fn a_card_is_valid_until_the_end_of_a_month() {
+    let expires = FormField::from(EntryField::Expires);
+    let day = |year, month, day| NaiveDate::from_ymd_opt(year, month, day).expect("a day");
+    let mut plain = editor(&card(None));
+    assert_eq!(plain.kind(), EditKind::Card);
+    assert_eq!(plain.text(&expires).as_str(), "");
+    plain.set_text(&expires, "11/29");
+    assert_eq!(plain.valid_until(), Some(day(2029, 11, 30)));
+    assert_eq!(plain.changes(), std::slice::from_ref(&expires));
+    assert_eq!(
+        plain.fields().expires,
+        Some(end_of_day(day(2029, 11, 30), &Local))
+    );
+    plain.set_text(&expires, " ");
+    assert_eq!(plain.valid_until(), None);
+    assert!(!plain.has_changes());
+
+    let on_the_ninth = end_of_day(day(2029, 11, 9), &Local);
+    let mut dated = editor(&card(Some(on_the_ninth)));
+    assert_eq!(dated.text(&expires).as_str(), "11/29");
+    for same in ["11/29", "11/2029", " 11 / 29"] {
+        dated.set_text(&expires, same);
+        assert!(!dated.has_changes(), "{same}");
+        assert_eq!(dated.fields().expires, Some(on_the_ninth));
+        assert_eq!(dated.text(&expires).as_str(), same, "as it was typed");
+    }
+    dated.set_text(&expires, "12/29");
+    assert_eq!(dated.changes(), std::slice::from_ref(&expires));
+    dated.take_back(&expires);
+    assert_eq!(dated.text(&expires).as_str(), "11/29");
+    assert!(!dated.has_changes());
+}
+
+/// While somebody types, it is no month for a moment. That stays in the field,
+/// the date in the file stays as well, and nothing can be saved.
+#[test]
+fn half_a_month_changes_no_date() {
+    let expires = FormField::from(EntryField::Expires);
+    let in_file = Some(end_of_day(march(14), &Local));
+    let mut card = editor(&card(in_file));
+    card.set_text(&expires, "11/2");
+    assert_eq!(card.text(&expires).as_str(), "11/2");
+    assert_eq!(card.fields().expires, in_file);
+    assert_eq!(card.changes(), std::slice::from_ref(&expires));
+    assert!(card.has_no_month());
+
+    // Whatever puts another date there takes the text away.
+    let mut others: Vec<(&str, EditSession)> = Vec::new();
+    for way in ["taken back", "another kind", "a day", "an answer"] {
+        let mut card = editor(&self::card(in_file));
+        card.set_text(&expires, "11/2");
+        match way {
+            "taken back" => card.take_back(&expires),
+            "another kind" => card.set_kind(EditKind::Login),
+            "a day" => card.set_valid_until(Some(march(14))),
+            _ => {
+                let question = FieldQuestion {
+                    field: EntryField::Expires,
+                    theirs: card.fields_in_file().value(&EntryField::Expires),
+                    removed_here: false,
+                    secret: false,
+                };
+                card.answer(&question, true);
+            }
+        }
+        others.push((way, card));
+    }
+    for (way, card) in others {
+        assert!(!card.has_no_month(), "{way}");
+        assert_ne!(card.text(&expires).as_str(), "11/2", "{way}");
+    }
+}
+
+/// KeePassDX leaves the number of a card open. A new one is protected here,
+/// and one that is there keeps what it has.
+#[test]
+fn the_secrets_of_a_new_card_are_protected() {
+    let protected = |editor: &EditSession, name: &str| {
+        let value = editor.fields().value(&key(name));
+        value.expect("a value").protected
+    };
+    let mut new = new_editor(EditKind::Card);
+    for name in ["Number", "CVV", "PIN", "Holder"] {
+        new.set_text(key(name), "1");
+        assert_eq!(protected(&new, name), name != "Holder", "{name}");
+    }
+    let mut network = new_editor(EditKind::Wifi);
+    network.set_text(key("SSID"), "Seven Gulls");
+    assert!(!protected(&network, "SSID"));
+
+    let mut there = editor(&card(None));
+    there.set_text(key("Number"), "4000 0099");
+    assert!(!protected(&there, "Number"));
+    there.set_text(key("Number"), "");
+    there.set_text(key("Number"), "4000 0099");
+    assert!(!protected(&there, "Number"), "typed again");
+}
+
+/// The icon is for other programs, and for a card with nothing but a number.
+/// It counts as no change, and an entry that exists keeps what it has.
+#[test]
+fn a_new_card_or_network_gets_its_icon() {
+    for (kind, icon) in [
+        (EditKind::Wifi, Some(12)),
+        (EditKind::Card, Some(37)),
+        (EditKind::Login, None),
+        (EditKind::Sap, None),
+    ] {
+        let new = new_editor(kind);
+        assert_eq!(new.to_save().standard_icon, icon, "{kind:?}");
+        assert!(!new.has_changes());
+    }
+    let mut library = new_editor(EditKind::Card);
+    library.set_text(key("Number"), "0042");
+    assert_eq!(library.kind_after_saving(), EditKind::Card);
+    // Nobody chose the kind, but the fields say it.
+    let mut cabin = new_editor(EditKind::Login);
+    cabin.add_extra(extra("SSID", "Seven Gulls"));
+    assert_eq!(cabin.to_save().standard_icon, Some(12));
+
+    let mut mail = editor(&in_file());
+    mail.set_kind(EditKind::Card);
+    mail.set_text(key("Number"), "0042");
+    assert_eq!(mail.to_save().standard_icon, None);
+    let starred = EntryDraft {
+        standard_icon: Some(5),
+        ..in_file()
+    };
+    assert_eq!(editor(&starred).to_save().standard_icon, Some(5));
 }

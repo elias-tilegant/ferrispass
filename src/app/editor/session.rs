@@ -9,14 +9,15 @@ use chrono::{Local, NaiveDate, NaiveDateTime, NaiveTime, Offset, TimeDelta, Time
 use zeroize::Zeroizing;
 
 use super::EditKind;
-use super::address::{ServerAddress, ServerProgram};
-use crate::app::kinds::KEY_SID;
+use super::address::ServerAddress;
+use super::month::{last_day_of, month_text};
+use crate::app::kinds::{KEY_SID, ServerProgram, is_secret};
 use crate::app::state::VaultSessionId;
 use crate::domain::CustomField;
 use crate::keepass::password_rule::PasswordRule;
 use crate::keepass::{
     EditMerge, Editing, EntryDraft, EntryField, EntryFile, FieldQuestion, FieldValue, FieldWrite,
-    merge_edit,
+    is_star, merge_edit,
 };
 
 #[cfg(test)]
@@ -90,8 +91,20 @@ pub struct EditSession {
     pub(super) opened: Vec<FormField>,
     /// The address in the form as a server has it.
     server: ServerAddress,
+    /// The month a card is valid until as somebody typed it, which can be no
+    /// month yet.
+    month: Option<Typed>,
     /// The rule the password in the form was made with.
     rolled: Option<PasswordRule>,
+}
+
+/// A text that is not printed.
+struct Typed(String);
+
+impl std::fmt::Debug for Typed {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "Typed({} chars)", self.0.chars().count())
+    }
 }
 
 /// Wiped when dropped, as [`EntryDraft`] is, and as silent about its content.
@@ -125,6 +138,7 @@ impl EditSession {
             kinds_before: Vec::new(),
             opened: Vec::new(),
             server: ServerAddress::default(),
+            month: None,
             rolled: None,
         };
         session.show_what_is_in_the_vault();
@@ -159,6 +173,8 @@ impl EditSession {
         let was_server = self.kind == EditKind::Server;
         self.kinds_before.push(self.kind);
         self.kind = kind;
+        // Nobody would see any more what is wrong with it.
+        self.month = None;
         if kind == EditKind::Server {
             self.take_address_apart();
         }
@@ -233,15 +249,26 @@ impl EditSession {
         in_file.map_or(&self.blank.folder, |entry| entry.group_id())
     }
 
-    /// The text of a field, empty for one that is not there or has none.
+    /// The text of a field, empty for one that is not there or has none. For
+    /// the day the entry expires it is the month, as a card has it. See also
+    /// [`Self::valid_until`].
     pub fn text(&self, field: impl Into<FormField>) -> Zeroizing<String> {
         let text = match field.into() {
+            FormField::Entry(EntryField::Expires) => match &self.month {
+                Some(Typed(text)) => text.clone(),
+                None => self.valid_until().map(month_text).unwrap_or_default(),
+            },
             FormField::Entry(field) => {
                 let value = self.value(&field);
                 return value.map(|value| value.text).unwrap_or_default();
             }
             FormField::Address => return self.server.address.clone(),
-            FormField::Tags => self.form.fields.tags.join(", "),
+            FormField::Tags => {
+                let has_star = self.has_star_in_file();
+                let tags = self.form.fields.tags.iter().map(String::as_str);
+                let tags = tags.filter(|tag| !(has_star && is_star(tag)));
+                tags.collect::<Vec<_>>().join(", ")
+            }
             FormField::ConnectWith => self.connect_with().name().to_string(),
             FormField::Port => self.server.parts().port,
             FormField::File(name) => name,
@@ -260,6 +287,7 @@ impl EditSession {
     /// bring its port along.
     pub fn set_text(&mut self, field: impl Into<FormField>, text: &str) {
         match field.into() {
+            FormField::Entry(EntryField::Expires) => self.set_month(text),
             FormField::Entry(field) => {
                 self.set_entry_text(&field, text);
                 if field == EntryField::Url {
@@ -299,10 +327,10 @@ impl EditSession {
         };
         let value = FieldValue {
             text: Zeroizing::new(text),
-            protected: self
-                .value(field)
-                .or_else(|| before.clone())
-                .is_some_and(|value| value.protected),
+            protected: self.value(field).or_else(|| before.clone()).map_or_else(
+                || matches!(field, EntryField::Extra(key) if is_secret(key)),
+                |value| value.protected,
+            ),
         };
         let is_extra = matches!(field, EntryField::Extra(_));
         let is_gone = is_extra && value.text.is_empty() && before.as_ref() != Some(&value);
@@ -314,7 +342,7 @@ impl EditSession {
 
     /// What the form has for a field of the entry. An extra field goes by the
     /// name it will be saved under.
-    fn value(&self, field: &EntryField) -> Option<FieldValue> {
+    pub(super) fn value(&self, field: &EntryField) -> Option<FieldValue> {
         let EntryField::Extra(key) = field else {
             return self.form.fields.value(field);
         };
@@ -356,6 +384,7 @@ impl EditSession {
     /// Lets the entry expire at the end of this day, or never. The day the
     /// file has is no change, whatever time of the day it has there.
     pub fn set_valid_until(&mut self, day: Option<NaiveDate>) {
+        self.month = None;
         let in_file = self.fields_in_file().expires;
         let same_day = |time: &NaiveDateTime| Some(day_of(time, &Local)) == day;
         self.form.fields.expires = in_file
@@ -363,13 +392,44 @@ impl EditSession {
             .or_else(|| day.map(|day| end_of_day(day, &Local)));
     }
 
+    /// The same for a card, which is valid until the end of a month. The month
+    /// the file has is no change, whatever day it has there. A text that is no
+    /// month stays in the field and changes nothing else.
+    fn set_month(&mut self, text: &str) {
+        let in_file = self.fields_in_file().expires;
+        let day = last_day_of(text);
+        if day.is_none() && !text.trim().is_empty() {
+            self.form.fields.expires = in_file;
+        } else {
+            let was = in_file.map(|time| day_of(&time, &Local));
+            let month = day.map(month_text);
+            let is_the_same = was.is_some() && was.map(month_text) == month;
+            self.set_valid_until(if is_the_same { was } else { day });
+        }
+        self.month = Some(Typed(text.to_string()));
+    }
+
+    /// Whether the field for the month has something in it that is none.
+    pub(super) fn has_no_month(&self) -> bool {
+        let typed = self.month.as_ref();
+        typed.is_some_and(|Typed(text)| !text.trim().is_empty() && last_day_of(text).is_none())
+    }
+
     pub fn set_folder(&mut self, folder: &str) {
         self.form.folder = folder.to_string();
     }
 
-    /// The same tags in another order are no change.
-    pub fn set_tags(&mut self, tags: Vec<String>) {
+    /// The same tags in another order are no change. An entry with a star
+    /// keeps the tag that says so, where it is: the star has a button of its
+    /// own, and [`Self::text`] does not show it among the tags.
+    pub fn set_tags(&mut self, mut tags: Vec<String>) {
+        let mut has_star = self.has_star_in_file();
+        tags.retain(|tag| !(is_star(tag) && std::mem::replace(&mut has_star, true)));
         let in_file = &self.fields_in_file().tags;
+        let stars = in_file.iter().enumerate().filter(|(_, tag)| is_star(tag));
+        for (place, star) in stars {
+            tags.insert(place.min(tags.len()), star.clone());
+        }
         let sorted = |tags: &[String]| {
             let mut tags = tags.to_vec();
             tags.sort_unstable();
@@ -377,6 +437,10 @@ impl EditSession {
         };
         let same = sorted(&tags) == sorted(in_file);
         self.form.fields.tags = if same { in_file.clone() } else { tags };
+    }
+
+    fn has_star_in_file(&self) -> bool {
+        self.fields_in_file().tags.iter().any(|tag| is_star(tag))
     }
 
     /// Adds an extra field and returns its row in `fields().custom_fields`.
@@ -448,6 +512,10 @@ impl EditSession {
                 changes.push(write.field.clone().into());
             }
         }
+        let expires = FormField::from(EntryField::Expires);
+        if self.has_no_month() && !changes.contains(&expires) {
+            changes.push(expires);
+        }
         if tags.is_some() {
             changes.push(FormField::Tags);
         }
@@ -502,6 +570,9 @@ impl EditSession {
         if *field == EntryField::Password {
             self.rolled = None;
         }
+        if *field == EntryField::Expires {
+            self.month = None;
+        }
         let was = self.fields_in_file().value(field);
         let EntryField::Extra(key) = field else {
             self.form.fields.put(field, was);
@@ -551,6 +622,9 @@ impl EditSession {
         if question.field == EntryField::Password {
             self.rolled = None;
         }
+        if question.field == EntryField::Expires {
+            self.month = None;
+        }
         match (&question.field, &question.theirs) {
             (EntryField::Folder, Some(folder)) => self.form.folder = folder.text.to_string(),
             (field, theirs) => self.put_back(field, theirs.clone()),
@@ -574,6 +648,7 @@ impl EditSession {
         self.kind = in_vault.map_or(self.blank_kind, |entry| EditKind::of(entry.fields()));
         self.kinds_before.clear();
         self.opened.clear();
+        self.month = None;
         self.take_address_apart();
     }
 
@@ -583,6 +658,10 @@ impl EditSession {
         let mut fields = self.form.fields.clone();
         if let Some(name) = self.proposed(&EntryField::Title.into()) {
             fields.title = name;
+        }
+        if self.is_new() {
+            let icon = self.kind.standard_icon();
+            fields.standard_icon = icon.or_else(|| EditKind::of(&fields).standard_icon());
         }
         fields
     }

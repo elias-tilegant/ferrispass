@@ -257,6 +257,9 @@ impl Editor {
         self.entry = vault
             .zip(self.session.entry_id())
             .map(|(vault, id)| EntryKey::new(vault.session(), id));
+        if self.has_month() {
+            self.odd_date = None;
+        }
         let lines = self.session.lines();
         let own = lines.iter().flatten();
         let own: Vec<_> = own
@@ -295,6 +298,12 @@ impl Editor {
         EntryField::Title.into()
     }
 
+    /// Whether the day the entry expires is written as a month, as it stands
+    /// on a card. The model reads that one itself.
+    fn has_month(&self) -> bool {
+        self.session.kind() == EditKind::Card
+    }
+
     /// The row of an own field.
     fn row(&self, number: usize) -> Option<usize> {
         let own = self.own.iter().find(|own| own.number == number)?;
@@ -308,14 +317,16 @@ impl Editor {
             self.session.fields().custom_fields.get(row)
         };
         match key {
-            Key::Field(FormField::Entry(EntryField::Expires)) => match &self.odd_date {
-                Some(typed) => typed.clone(),
-                None => {
-                    let day = self.session.valid_until();
-                    let day = day.map(|day| dates::written(day, current_language()));
-                    Zeroizing::new(day.unwrap_or_default())
+            Key::Field(FormField::Entry(EntryField::Expires)) if !self.has_month() => {
+                match &self.odd_date {
+                    Some(typed) => typed.clone(),
+                    None => {
+                        let day = self.session.valid_until();
+                        let day = day.map(|day| dates::written(day, current_language()));
+                        Zeroizing::new(day.unwrap_or_default())
+                    }
                 }
-            },
+            }
             Key::Field(field) => self.session.text(field.clone()),
             Key::OwnName(number) => {
                 let name = extra(*number).map(|extra| extra.key.clone());

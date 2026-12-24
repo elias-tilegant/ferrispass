@@ -176,7 +176,7 @@ main:
     web:
       en: Logins
       de: Logins
-    # An entry without an address, such as a Wi-Fi password.
+    # An entry without an address, such as the code of a bicycle lock.
     password:
       en: Password
       de: Passwort
@@ -194,6 +194,9 @@ main:
     servers:
       en: Servers
       de: Server
+    cards:
+      en: Cards
+      de: Karten
     notes:
       en: Notes
       de: Notizen
@@ -290,8 +293,8 @@ main:
       en: Duplicate
       de: Duplizieren
     move:
-      en: Move to folder ...
-      de: In Ordner verschieben ...
+      en: Move to folder…
+      de: In Ordner verschieben…
     to_trash:
       en: Move to trash
       de: In den Papierkorb
@@ -650,13 +653,6 @@ main:
     kind:
       en: Kind
       de: Art
-    kinds:
-      wifi:
-        en: Wi-Fi
-        de: WLAN
-      card:
-        en: Card
-        de: Karte
     more_kinds:
       en: More
       de: Mehr
@@ -745,25 +741,9 @@ main:
     user_empty:
       en: Name or email
       de: Name oder E-Mail
-    network:
-      en: Network
-      de: Netzwerk
     network_empty:
       en: Name of the network
       de: Name des Netzwerks
-    card_number:
-      en: Card number
-      de: Kartennummer
-    security_code:
-      en: Security code
-      de: Prüfnummer
-    pin:
-      en: PIN
-      de: PIN
-    name_on_card:
-      en: Name on card
-      # The no-break space puts "der" on the line of "Karte".
-      de: "Name auf der\u00a0Karte"
     not_needed:
       en: Not needed
       de: Nicht nötig

@@ -696,6 +696,8 @@ pub(super) fn tile(
         (None, None, ListKind::Sap) => EntryTile::new(FpIcon::TypeSap),
         (None, None, ListKind::Remote) => EntryTile::new(FpIcon::TypeRemote),
         (None, None, ListKind::Server) => EntryTile::new(FpIcon::TypeServer),
+        (None, None, ListKind::Wifi) => EntryTile::new(FpIcon::TypeWifi),
+        (None, None, ListKind::Card) => EntryTile::new(FpIcon::TypeCard),
         (None, None, ListKind::Note) => EntryTile::new(FpIcon::TypeNote),
         (None, None, ListKind::Password | ListKind::Other) => EntryTile::new(FpIcon::Key),
     };

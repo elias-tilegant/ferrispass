@@ -72,13 +72,5 @@ main.facts.window                    the main window: the page of an entry
 main.start.import                    the main window: a new vault
 main.start.team_vault                the main window: a new vault
 main.edit.applies_to                 the main window: the editor
-main.edit.card_number                the main window: the editor
-main.edit.kinds.card                 the main window: the editor
-main.edit.kinds.wifi                 the main window: the editor
-main.edit.name_on_card               the main window: the editor
-main.edit.network                    the main window: the editor
-main.edit.network_empty              the main window: the editor
 main.edit.not_needed                 the main window: the editor
 main.edit.only_here                  the main window: the editor
-main.edit.pin                        the main window: the editor
-main.edit.security_code              the main window: the editor

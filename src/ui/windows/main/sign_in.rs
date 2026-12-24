@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use gpui::{Action, ClickEvent, Context, Window};
 
 use super::{MainView, Told};
+use crate::app::kinds::KEY_NUMBER;
 use crate::app::services::settings::SettingsStore;
 use crate::i18n::fmt;
 use crate::keepass::MutationError;
@@ -119,6 +120,9 @@ impl MainView {
             Does::SignIn => self.sign_in(key, cx),
             Does::OpenWebsite => self.open_website(key, cx),
             Does::CopyPassword => self.copy(key, FieldId::Password, window, cx),
+            Does::CopyCardNumber => {
+                self.copy(key, FieldId::Custom(KEY_NUMBER.into()), window, cx);
+            }
             Does::Complete => self.edit_shown(window, cx),
             Does::Restore => {
                 self.restore(key, window, cx);

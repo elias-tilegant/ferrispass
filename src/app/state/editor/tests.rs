@@ -706,7 +706,7 @@ fn giving_up_does_not_confirm_the_save_before(cx: &mut TestAppContext) {
     again(cx);
     bench.state.read_with(cx, |state, _| {
         assert!(
-            !only_asks(state, &good),
+            !only_asks(state, Path::new(AWAY)),
             "there was no answer, so all is written again"
         );
     });
@@ -818,4 +818,64 @@ fn an_editor_is_told_that_its_vault_is_locked(cx: &mut TestAppContext) {
         assert_eq!(is_gone, is_saved, "what is not saved is kept");
         assert_eq!(bench.now(cx), EditorState::Locked);
     }
+}
+
+/// What each copy command stands for, whichever window asks. A field without a
+/// value is as good as none, and what copies nothing has no value.
+#[gpui::test]
+fn each_copy_command_has_its_value(cx: &mut TestAppContext) {
+    use crate::app::registry::{CommandId, commands};
+    let bench = bench(cx);
+    let extra = |key: &str, value: &str| crate::domain::CustomField {
+        key: key.into(),
+        value: value.into(),
+        protected: true,
+    };
+    let entry = bench.state.update(cx, |state, _| {
+        let VaultStatus::Open { document, .. } = &mut state.vault else {
+            panic!("it is open");
+        };
+        let root = document.database().root().id().to_string();
+        let draft = EntryDraft {
+            title: "Everyday".into(),
+            username: "alice".into(),
+            password: Zeroizing::new("portal".into()),
+            url: "https://bank.example".into(),
+            otp: Zeroizing::new("JBSWY3DPEHPK3PXP".into()),
+            custom_fields: vec![
+                extra("Number", "4000 0012"),
+                extra("PIN", "4711"),
+                extra("CVV", "123"),
+                extra("SSID", "Seven Gulls"),
+            ],
+            ..EntryDraft::default()
+        };
+        document.create_entry(&root, &draft).expect("an entry")
+    });
+    let values = |entry: &str, cx: &mut TestAppContext| -> Vec<(&'static str, String)> {
+        bench.state.read_with(cx, |state, _| {
+            let value = |command: CommandId| {
+                let value = state.value_copied_by(command, entry)?;
+                Some((command.as_str(), value.to_string()))
+            };
+            commands()
+                .iter()
+                .filter_map(|spec| value(spec.id))
+                .collect()
+        })
+    };
+    let expected = [
+        ("entry.copy_username", "alice"),
+        ("entry.copy_password", "portal"),
+        ("entry.copy_network", "Seven Gulls"),
+        ("entry.copy_number", "4000 0012"),
+        ("entry.copy_pin", "4711"),
+        ("entry.copy_security_code", "123"),
+        ("entry.copy_url", "https://bank.example"),
+    ];
+    let expected = expected.map(|(command, value)| (command, value.to_string()));
+    assert_eq!(values(&entry, cx), expected);
+    let only_a_password = [("entry.copy_password", "in the file".to_string())];
+    assert_eq!(values(&bench.entry, cx), only_a_password);
+    assert_eq!(values("nobody", cx), []);
 }

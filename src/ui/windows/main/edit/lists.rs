@@ -12,7 +12,7 @@ use crate::app::AppState;
 use crate::app::editor::{
     Addition, EditKind, FolderList, FormField, REMOTE_APPS, ServerProgram, Slot,
 };
-use crate::app::kinds::{KEY_LINE, KEY_REMOTE_CLIENT, KEY_ROLE, SapRole};
+use crate::app::kinds::{EntryKind, KEY_LINE, KEY_REMOTE_CLIENT, KEY_ROLE, SapRole, classify};
 use crate::app::services::settings::SettingsStore;
 use crate::domain::VaultGroup;
 use crate::keepass::password_rule::{PasswordRule, RuleKind};
@@ -95,15 +95,14 @@ impl Editor {
         };
         let (mut lines, mut works) = (Vec::new(), false);
         entries(&vault.snapshot().root, &mut |entry| {
-            let extras = &entry.custom_fields;
-            works |= extras
-                .iter()
-                .any(|extra| extra.key.starts_with("SAP_") || extra.key == KEY_REMOTE_CLIENT);
-            works |= ServerProgram::ALL.iter().any(|program| {
-                let scheme = format!("{}://", program.name().to_ascii_lowercase());
-                entry.url.to_ascii_lowercase().starts_with(&scheme)
-            });
-            let line = extras.iter().find(|extra| extra.key == KEY_LINE);
+            works |= match classify(entry, None) {
+                EntryKind::Sap(_) | EntryKind::Server(_) => true,
+                // "VPN" in a title is what many have at home.
+                EntryKind::Remote(remote) => !remote.source.is_recognised(),
+                EntryKind::Wifi(_) | EntryKind::Card(_) | EntryKind::Web(_) => false,
+            };
+            let mut extras = entry.custom_fields.iter();
+            let line = extras.find(|extra| extra.key == KEY_LINE);
             lines.extend(line.map(|line| SharedString::from(line.value.trim().to_string())));
         });
         lines.retain(|line| !line.is_empty());
@@ -116,11 +115,11 @@ impl Editor {
     /// The kinds in the order somebody has use for them, and how many of them
     /// stand as words.
     pub(super) fn kinds(&self) -> (&'static [EditKind], usize) {
-        use EditKind::{Login, Note, Remote, Sap, Server};
+        use EditKind::{Card, Login, Note, Remote, Sap, Server, Wifi};
         if self.works {
-            (&[Login, Sap, Remote, Server, Note], 4)
+            (&[Login, Sap, Remote, Server, Note, Wifi, Card], 4)
         } else {
-            (&[Login, Note, Server, Remote, Sap], 2)
+            (&[Login, Note, Wifi, Card, Server, Remote, Sap], 4)
         }
     }
 
@@ -693,6 +692,31 @@ impl MainView {
         if let Some(next) = next {
             self.go_to_field(&next, window, cx);
         }
+    }
+
+    /// Goes to the day the entry expired, to type another one over it.
+    pub(super) fn ask_for_a_new_date(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let key = Key::from(EntryField::Expires);
+        self.go_to_field(&key, window, cx);
+        let field = self.editor.as_ref().and_then(|editor| editor.at(&key));
+        if let Some(state) = field.and_then(|field| field.line()) {
+            state.update(cx, |state, cx| {
+                let end = state.value().len();
+                state.set_selected_range(0..end, cx);
+            });
+        }
+    }
+
+    /// Takes the day away that is over. The die has the keyboard then, since
+    /// the button is gone.
+    pub(super) fn expire_no_more(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(editor) = &mut self.editor else {
+            return;
+        };
+        editor.session.set_valid_until(None);
+        editor.touched = true;
+        window.focus(&editor.focus.die, cx);
+        self.form_changed(window, cx);
     }
 
     /// Takes a file out of the entry.

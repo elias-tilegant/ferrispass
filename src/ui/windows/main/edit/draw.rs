@@ -304,6 +304,8 @@ impl Form<'_> {
         let kind = match self.editor.session.kind() {
             EditKind::Login => ListKind::Web,
             EditKind::Note => ListKind::Note,
+            EditKind::Wifi => ListKind::Wifi,
+            EditKind::Card => ListKind::Card,
             EditKind::Server => ListKind::Server,
             EditKind::Remote => ListKind::Remote,
             EditKind::Sap => ListKind::Sap,
@@ -361,6 +363,8 @@ impl Form<'_> {
             let icon = match kind {
                 EditKind::Login => FpIcon::TypeWeb,
                 EditKind::Note => FpIcon::TypeNote,
+                EditKind::Wifi => FpIcon::TypeWifi,
+                EditKind::Card => FpIcon::TypeCard,
                 EditKind::Server => FpIcon::TypeServer,
                 EditKind::Remote => FpIcon::TypeRemote,
                 EditKind::Sap => FpIcon::TypeSap,
@@ -461,7 +465,9 @@ impl Form<'_> {
         let room = match session.kind() {
             EditKind::Note => SaysRoom::Note,
             EditKind::Server | EditKind::Sap => SaysRoom::Steps,
-            EditKind::Login | EditKind::Remote => SaysRoom::Action,
+            EditKind::Login | EditKind::Wifi | EditKind::Card | EditKind::Remote => {
+                SaysRoom::Action
+            }
         };
         let says = EditSays::new("edit-says", self.shape, room);
         if let Some(words) = editor.failure() {
