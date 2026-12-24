@@ -42,7 +42,7 @@ use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::tokens::{ColorSet, dimension};
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
-use crate::ui::shown::line;
+use crate::ui::shown::line_of_a_secret;
 
 /// What a hidden secret shows, whatever its length: twelve dots.
 pub(super) const MASK: &str = "••••••••••••";
@@ -110,7 +110,7 @@ impl SecretField {
     /// very long one it shows the start: the whole of it is drawn in every
     /// frame.
     pub fn value(mut self, value: Zeroizing<String>) -> Self {
-        self.value = Some(Zeroizing::new(line(&value)));
+        self.value = Some(line_of_a_secret(value));
         self
     }
 

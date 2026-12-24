@@ -8,6 +8,7 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Sizable as _, h_flex, v_flex};
+use zeroize::Zeroizing;
 
 use crate::keepass::{Deleted, EntryField, FieldQuestion};
 use crate::ui::app_shell::AppShell;
@@ -181,10 +182,8 @@ pub(crate) fn value_on_screen(asked: &Asked) -> SharedString {
         return "••••••••••••".into();
     }
     let theirs = asked.question.theirs.as_ref();
-    theirs
-        .map(|value| line(&value.text))
-        .unwrap_or_default()
-        .into()
+    let shown = theirs.map(|value| Zeroizing::new(line(&value.text)));
+    SharedString::new(shown.as_deref().map_or("", String::as_str))
 }
 
 /// The other value, so that the person knows what they choose between. A

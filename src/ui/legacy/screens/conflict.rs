@@ -511,11 +511,12 @@ impl Room {
                 break;
             }
             self.rows -= 1;
+            let label = label_on_screen(&field.label);
+            let notes = field.label == FieldName::Notes;
             for (column, side) in columns.iter_mut().zip([Side::Local, Side::Remote]) {
                 let value = value(field, side);
-                let notes = field.label == FieldName::Notes;
                 let row = ConflictRow {
-                    label: line(&field.label.shown()),
+                    label: label.clone(),
                     notes,
                     value: if notes {
                         paragraphs(&value)
@@ -529,6 +530,15 @@ impl Room {
             }
         }
         columns
+    }
+}
+
+/// What the rows of a field are called. The one name that comes from the file
+/// is cut before it is put into its sentence.
+fn label_on_screen(name: &FieldName) -> String {
+    match name {
+        FieldName::PluginDataOf(key) => FieldName::PluginDataOf(line(key)).shown(),
+        _ => name.shown(),
     }
 }
 
@@ -1169,6 +1179,28 @@ mod tests {
         assert!((100_000..101_000).contains(&local.rows[1].value.len()));
         let [local, _] = room.rows(&vec![field(FieldName::Notes, &long); 100], plain_value);
         assert!(local.rows.len() < 10 && local.left_out > 90);
+    }
+
+    /// The name of plugin data comes from the file, and the screen is built
+    /// anew with every frame.
+    #[test]
+    fn a_long_name_of_plugin_data_does_not_stop_the_window() {
+        let field = FieldDiff {
+            sides_read_alike: false,
+            label: FieldName::PluginDataOf("key ".repeat(5_000_000)),
+            local: "one".into(),
+            remote: "two".into(),
+            differs: true,
+        };
+        let start = std::time::Instant::now();
+        for _ in 0..200 {
+            let [local, remote] = Room::default().rows(std::slice::from_ref(&field), plain_value);
+            assert!(local.rows[0].label.contains("key key"));
+            assert!(local.rows[0].label.len() < 1_200);
+            assert_eq!(local.rows[0].label, remote.rows[0].label);
+        }
+        let taken = start.elapsed();
+        assert!(taken.as_millis() < 500, "{taken:?}");
     }
 
     /// Two secrets of one length redact to one string, and the screen builds

@@ -15,14 +15,17 @@ The rules for new code that reads a vault:
 | a name, a user, an address or a field in one line | `line` or, for several with something between them, `joined` in `src/ui/shown.rs` |
 | notes that can be scrolled | `paragraphs` in the same file |
 | a list that is drawn as a whole | `MOST_ROWS` in the same file and `rows_left_out` in `src/ui/widgets/atoms.rs`; better a list that draws only the rows in view |
-| finding an entry or its kind in a text | `search::start_of` |
+| finding an entry or its kind in a text | `search::start_of`, for the tags `search::start_of_tags`, and for the extra fields `kinds::unprotected_fields` |
+| saying that a text is exactly another one | `search::whole`: a text that was cut is never the same as anything |
+| the start of an address | `start_of_address` in `src/ui/ds/components/field_card.rs`, which shows no part of a password |
+| a secret that shows | `line_of_a_secret` in `src/ui/shown.rs`, which leaves no copy behind |
 | sorting by title | `sort_by_cached_key` with `search::by_title` |
 | an icon from a vault | `src/custom_icon.rs`, which draws every icon again as a small picture |
 | why a file did not open, in English | `keepass::repository::open_error_text` |
 | why a file did not open, for the window | `UnlockFailure` |
 | why a save did not work | `SaveTrouble` and the sentences in `src/ui/vm/save.rs` |
 
-An address is cut after a password in it was taken out. The other way round nobody could tell any more that there was one.
+An address is cut before a password in it is taken out, because it can be long. When the start that is kept ends where a password could stand, nothing after the scheme is shown.
 
 ## What changed on the way into the redesign
 
@@ -31,7 +34,7 @@ An address is cut after a password in it was taken out. The other way round nobo
 - Search, the kinds of entries and quick access went over the whole of every text with every key. Quick access copied all of an entry for each row and drew it whole.
 - Saving an edit compared every tag and every extra field with all others.
 - The page "Security" copied the title of an entry once for each entry with the same password.
-- The editor of the old window opens an entry with up to 1,000 extra fields and 1 MB of text. With more it says so and stays closed, and nothing else about the entry changes. `OpenedEntry::is_too_much_to_edit` decides that for any editor. Its questions show the start of the other value.
+- The editor of the old window opens an entry with up to 1,000 tags, 1,000 extra fields and 1 MB of text. With more it says so and stays closed, and nothing else about the entry changes. `OpenedEntry::is_too_much_to_edit` decides that for any editor. Its questions show the start of the other value.
 - The list of deleted groups shows the first 5,000, and a revealed secret in the new look shows its start.
 
 ## Tests

@@ -11,9 +11,9 @@ use gpui::SharedString;
 use url::Url;
 
 use crate::app::kinds::{KEY_LINE, KEY_ROLE, KEY_SID};
-use crate::domain::{CustomField, VaultEntry};
+use crate::domain::{CustomField, Favicon, VaultEntry};
 use crate::launch::sap::{KEY_CLIENT, KEY_EXPERT, KEY_HOST, KEY_INSTANCE, KEY_LANG, KEY_USER};
-use crate::ui::vm::panel::{NAME_MAX, display_untrusted, shown_fields};
+use crate::ui::vm::panel::{NAME_MAX, display_untrusted};
 
 /// The most characters of a title, a user or a host this window holds. The
 /// view cuts to the width it has and VoiceOver reads the whole name, so this
@@ -172,6 +172,64 @@ fn authority(text: &str) -> (usize, usize) {
 }
 
 // ---------------------------------------------- secrets nobody marked --
+
+/// What a window reads of an entry: everything but its notes and its
+/// protected custom fields. A protected `SAP_USER` or `SAP_SID` therefore
+/// counts as not set, as it does for the search, and never reaches a name.
+///
+/// Built field by field, so neither is copied, and so a field added to
+/// `VaultEntry` does not compile here until someone decides whether the
+/// window may read it.
+fn shown_fields(entry: &VaultEntry) -> VaultEntry {
+    let VaultEntry {
+        id,
+        title,
+        username,
+        url,
+        notes: _,
+        has_password,
+        password_length,
+        has_otp,
+        updated,
+        tags,
+        starred,
+        favicon,
+        strength,
+        group_path,
+        in_recycle_bin,
+        auto_type_enabled,
+        auto_type_windows,
+        custom_fields,
+    } = entry;
+    VaultEntry {
+        id: id.clone(),
+        title: title.clone(),
+        username: username.clone(),
+        url: url.clone(),
+        notes: String::new(),
+        has_password: *has_password,
+        password_length: *password_length,
+        has_otp: *has_otp,
+        updated: updated.clone(),
+        tags: tags.clone(),
+        starred: *starred,
+        // The icon only. The letter comes from the title and is not shown.
+        favicon: Favicon {
+            image: favicon.image.clone(),
+            ..Favicon::default()
+        },
+        strength: *strength,
+        group_path: group_path.clone(),
+        in_recycle_bin: *in_recycle_bin,
+        auto_type_enabled: *auto_type_enabled,
+        auto_type_windows: auto_type_windows.clone(),
+        custom_fields: custom_fields
+            .iter()
+            .filter(|field| !field.protected)
+            .cloned()
+            .collect(),
+    }
+}
 
 /// What the window shows of an entry: `shown_fields`, and of the fields
 /// somebody added only those that hold no secret. An SAP system without a

@@ -59,7 +59,7 @@ use chrono::{DateTime, Local};
 use crate::app::kinds::{self, EntryKind, SapRole, SapSystem, Sid};
 use crate::domain::{CustomField, VaultEntry, VaultSnapshot};
 
-use super::{TextQuery, by_title, start_of};
+use super::{TextQuery, by_title, start_of, start_of_tags, whole};
 
 /// What [`rank`] needs to order the results of one query.
 #[derive(Clone, Copy)]
@@ -184,7 +184,8 @@ pub fn tie_count(ranked: &[Ranked<'_>]) -> usize {
 /// entry holds a protected value: type guesses and watch which entry turns
 /// up as an exact match.
 pub fn kind_without_protected_fields(entry: &VaultEntry) -> EntryKind {
-    if !entry.custom_fields.iter().any(|field| field.protected) {
+    let mut fields = entry.custom_fields.iter().take(kinds::MOST_FIELDS);
+    if !fields.any(|field| field.protected) {
         return kinds::classify(entry, None);
     }
     kinds::classify(&identifier_view(entry), None)
@@ -196,7 +197,10 @@ pub fn kind_without_protected_fields(entry: &VaultEntry) -> EntryKind {
 /// never copied, not even for a moment. The pattern lists every field on
 /// purpose: a new one does not compile here until someone decides whether an
 /// identifier may read it.
-fn identifier_view(entry: &VaultEntry) -> VaultEntry {
+///
+/// The rows of the quick access panel are made of the same copy, so a row says
+/// of an entry what the search has found it by.
+pub(crate) fn identifier_view(entry: &VaultEntry) -> VaultEntry {
     let VaultEntry {
         id,
         title,
@@ -215,7 +219,7 @@ fn identifier_view(entry: &VaultEntry) -> VaultEntry {
         in_recycle_bin,
         auto_type_enabled,
         auto_type_windows: _,
-        custom_fields,
+        custom_fields: _,
     } = entry;
     let start = |text: &String| start_of(text).to_string();
     VaultEntry {
@@ -228,7 +232,7 @@ fn identifier_view(entry: &VaultEntry) -> VaultEntry {
         password_length: *password_length,
         has_otp: *has_otp,
         updated: updated.clone(),
-        tags: tags.iter().map(start).collect(),
+        tags: start_of_tags(tags).map(str::to_string).collect(),
         starred: *starred,
         favicon: favicon.clone(),
         strength: *strength,
@@ -236,9 +240,7 @@ fn identifier_view(entry: &VaultEntry) -> VaultEntry {
         in_recycle_bin: *in_recycle_bin,
         auto_type_enabled: *auto_type_enabled,
         auto_type_windows: Vec::new(),
-        custom_fields: custom_fields
-            .iter()
-            .filter(|field| !field.protected && kinds::reads(&field.key))
+        custom_fields: kinds::unprotected_fields(entry)
             .map(|field| CustomField {
                 key: field.key.clone(),
                 value: start(&field.value),
@@ -246,6 +248,15 @@ fn identifier_view(entry: &VaultEntry) -> VaultEntry {
             })
             .collect(),
     }
+}
+
+/// Whether `query` names `entry` exactly, which puts it into the first tier:
+/// its whole title, or the SID and client of the SAP system it names. For the
+/// quick access panel, which gets its rows without their tiers and starts what
+/// is named exactly at once.
+pub(crate) fn names_exactly(entry: &VaultEntry, query: &str) -> bool {
+    let query = normalize(query);
+    !query.is_empty() && exact_identifier(entry, kind_without_protected_fields, &query)
 }
 
 /// Whether `query`, already passed through [`normalize`], names `entry`
@@ -301,6 +312,9 @@ fn system_identifier(entry: &VaultEntry, kind_of: fn(&VaultEntry) -> EntryKind) 
 /// "NHP 100 PRD", but not "NHP 100 Nordhafen alt", "NHP 100 PROD" or
 /// "NHP 100-PRD".
 fn names_only_the_system(title: &str, sid: &Sid, client: &str) -> bool {
+    let Some(title) = whole(title) else {
+        return false;
+    };
     let mut words = title.split_whitespace();
     words.next() == Some(sid.as_str())
         && words.next() == Some(client)
@@ -312,7 +326,7 @@ fn names_only_the_system(title: &str, sid: &Sid, client: &str) -> bool {
 
 /// "nhp 100" for an SAP system with SID NHP and client 100. `None` unless
 /// the kind has both.
-fn sid_and_client(kind: &EntryKind) -> Option<String> {
+pub(crate) fn sid_and_client(kind: &EntryKind) -> Option<String> {
     let EntryKind::Sap(SapSystem {
         sid: Some(sid),
         client: Some(client),
@@ -330,10 +344,14 @@ fn identifier_of(sid: &Sid, client: &str) -> String {
 }
 
 /// Whether [`normalize`] makes `query` out of `title`. It stops at the first
-/// word that differs: every entry is asked with every key.
-pub fn is_named(title: &str, query: &str) -> bool {
-    let words = start_of(title).split_whitespace().map(str::to_lowercase);
-    words.eq(query.split(' '))
+/// word that differs: every entry is asked with every key. A title that is too
+/// long to look at the whole of it has no name: behind ten thousand blanks it
+/// can say that it is something else.
+fn is_named(title: &str, query: &str) -> bool {
+    whole(title).is_some_and(|title| {
+        let words = title.split_whitespace().map(str::to_lowercase);
+        words.eq(query.split(' '))
+    })
 }
 
 /// Lowercase words joined by single spaces, so neither case nor runs of

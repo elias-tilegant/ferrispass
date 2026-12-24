@@ -97,6 +97,7 @@ pub use custom_icon::CustomIcon;
 pub use ferris::{
     BreathPhase, Ferris, FerrisMoment, FirstStar, Holds, LOCK_SCREEN_WIDTH, Ride, WakeUp,
 };
+pub(crate) use field_card::start_of_address;
 pub use field_card::{FieldCard, without_password};
 pub use fitted_text::{FittedText, GivesWay};
 pub use otp::{OtpRing, OtpSize};

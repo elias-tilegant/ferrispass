@@ -979,3 +979,60 @@ fn of_a_long_text_only_the_start_is_read() {
     };
     assert_eq!(program.len(), 10_000);
 }
+
+/// Blanks at the start or the end count as part of a long text: to find where
+/// they end is to go through all of it.
+#[test]
+fn a_long_value_is_cut_before_its_blanks_are() {
+    let read = |value: &str| match classify(&entry("Nordhafen", &[("REMOTE_CLIENT", value)]), None)
+    {
+        EntryKind::Remote(remote) => remote.program,
+        _ => None,
+    };
+    let blanks = " ".repeat(20_000);
+    assert_eq!(read("  Citrix  "), Some(RemoteProgram::Citrix));
+    assert_eq!(read(&format!("{blanks}Citrix")), None);
+    assert_eq!(
+        read(&format!("Citrix{blanks}")),
+        Some(RemoteProgram::Citrix)
+    );
+    assert_eq!(
+        read(&format!("Citrix{blanks}2")),
+        Some(RemoteProgram::Citrix),
+        "without the blanks it was cut in"
+    );
+}
+
+/// The kind is read with every key, of every entry.
+#[test]
+fn of_many_fields_and_tags_only_the_first_are_read() {
+    for (others, is_read) in [(900, true), (100_000, false)] {
+        let many: Vec<String> = (0..others)
+            .map(|number| format!("SAP_{number:04}"))
+            .collect();
+        let mut by_field = entry("Nordhafen", &[]);
+        by_field.custom_fields = many
+            .iter()
+            .map(|key| (key.as_str(), "x"))
+            .chain([("SAP_SID", "NHP")])
+            .map(|(key, value)| CustomField {
+                key: key.to_string(),
+                value: value.to_string(),
+                protected: false,
+            })
+            .collect();
+        assert_eq!(
+            matches!(classify(&by_field, None), EntryKind::Sap(_)),
+            is_read
+        );
+        assert_eq!(unprotected_fields(&by_field).count(), usize::from(is_read));
+
+        let mut by_tag = entry("Nordhafen", &[]);
+        by_tag.tags = many;
+        by_tag.tags.push("VPN".into());
+        assert_eq!(
+            matches!(classify(&by_tag, None), EntryKind::Remote(_)),
+            is_read
+        );
+    }
+}

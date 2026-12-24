@@ -833,6 +833,28 @@ fn a_kind_is_read_without_the_fields_that_say_nothing_about_it() {
     assert_eq!(read, ["SAP_SID", "REMOTE_CLIENT"]);
 }
 
+/// Return starts what is named exactly at once. In a vault of several people
+/// somebody else has written the title, and a row shows only its start.
+#[test]
+fn a_title_that_goes_on_out_of_sight_is_not_named_exactly() {
+    let blanks = " ".repeat(10_000);
+    for (query, start) in [("github", "GitHub"), ("nhp 100", "NHP 100")] {
+        for (end, exact) in [("", true), ("   ", true), (&*format!("{blanks}old"), false)] {
+            let entry = entry("a", &format!("{start}{end}"));
+            assert_eq!(
+                names_exactly(&entry, query),
+                exact,
+                "{start}, {}",
+                end.len()
+            );
+            let snapshot = snapshot(Vec::new(), vec![entry]);
+            let none = HashMap::new();
+            let found = rank(RankInput::new(&snapshot, query, &none));
+            assert_eq!(found[0].tier == Tier::ExactIdentifier, exact);
+        }
+    }
+}
+
 /// Sorting compares each entry with many others, and a title can be long.
 #[test]
 fn a_title_is_made_ready_for_sorting_once() {

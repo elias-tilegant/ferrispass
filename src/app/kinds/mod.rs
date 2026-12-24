@@ -44,7 +44,8 @@ pub use sap::{KEY_LINE, KEY_ROLE, KEY_SID, SapRole, SapSystem, Sid, role_from_si
 pub use web::WebLogin;
 
 use crate::app::search::start_of;
-use crate::domain::{VaultEntry, VaultSnapshot};
+use crate::domain::{CustomField, VaultEntry, VaultSnapshot};
+use crate::launch::sap::{KEY_CLIENT, KEY_HOST, KEY_INSTANCE, KEY_LANG, KEY_USER};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EntryKind {
@@ -136,10 +137,36 @@ fn from_marker(entry: &VaultEntry, marker: &str) -> Option<EntryKind> {
     }
 }
 
-/// Whether the kind of an entry can depend on its custom field `key`. A field
-/// that is added to the rules above has to be here as well.
-pub fn reads(key: &str) -> bool {
-    key.starts_with("SAP_") || key == KEY_REMOTE_CLIENT
+/// The custom fields the kind of an entry can depend on. A field that is added
+/// to the rules above has to be here as well.
+const KEYS: [&str; 9] = [
+    KEY_SID,
+    KEY_ROLE,
+    KEY_LINE,
+    KEY_CLIENT,
+    KEY_HOST,
+    KEY_INSTANCE,
+    KEY_USER,
+    KEY_LANG,
+    KEY_REMOTE_CLIENT,
+];
+
+/// More custom fields than somebody gives an entry. The ones behind them say
+/// nothing about its kind: it is read with every key of a search, and a file
+/// can hold an entry with a hundred thousand.
+pub(crate) const MOST_FIELDS: usize = 1_000;
+
+/// The first of the custom fields of `entry` that `is_it`.
+fn first_field(entry: &VaultEntry, is_it: impl Fn(&CustomField) -> bool) -> Option<&CustomField> {
+    let mut fields = entry.custom_fields.iter().take(MOST_FIELDS);
+    fields.find(|field| is_it(field))
+}
+
+/// The custom fields the kind of `entry` is read from when the protected ones
+/// count as not set.
+pub(crate) fn unprotected_fields(entry: &VaultEntry) -> impl Iterator<Item = &CustomField> {
+    KEYS.iter()
+        .filter_map(|key| first_field(entry, |field| !field.protected && field.key == *key))
 }
 
 /// The value of the custom field `key`, trimmed. `None` when the entry has no
@@ -150,12 +177,9 @@ pub fn reads(key: &str) -> bool {
 /// read from a vault has each key once: keepass-rs keeps an entry's fields in
 /// a map.
 fn field<'a>(entry: &'a VaultEntry, key: &str) -> Option<&'a str> {
-    debug_assert!(reads(key), "{key} is missing in reads");
-    entry
-        .custom_fields
-        .iter()
-        .find(|field| field.key == key)
-        .map(|field| start_of(field.value.trim()))
+    debug_assert!(KEYS.contains(&key), "{key} is missing in KEYS");
+    first_field(entry, |field| field.key == key)
+        .map(|field| start_of(&field.value).trim())
         .filter(|value| !value.is_empty())
 }
 
