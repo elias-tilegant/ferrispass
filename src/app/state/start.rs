@@ -125,14 +125,15 @@ impl AppState {
             self.request_password(file.clone(), cx);
             return file;
         }
-        if let Some(copy) = crate::sync::config::copy_of_icloud_file(&file, &self.unlocked_paths())
-        {
+        let places = self.places();
+        let before = crate::sync::config::copies_of_icloud_file(&file);
+        if let Some(copy) = places.copy_among(&before) {
             self.request_password(copy.clone(), cx);
             return copy;
         }
         // The download fails without it, and says so.
         let _ = std::fs::create_dir_all(copies);
-        let copy = self.places().free_name(copies, &file);
+        let copy = places.free_name(copies, &file);
         self.overlay = Overlay::Connect;
         self.connect_icloud_existing(file, copy.clone(), cx);
         copy
@@ -277,6 +278,50 @@ mod tests {
             assert!(state.unlocked_paths().is_empty());
         });
         assert_eq!(is_free(cx), Err(CreateError::IsOpen));
+    }
+
+    /// Its copy is in use, only the file of it is not there at the moment.
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn a_vault_in_use_is_not_fetched_again(cx: &mut TestAppContext) {
+        let folder = tempfile::tempdir().unwrap();
+        crate::sync::icloud::fake_drive::add(folder.path());
+        let file = folder.path().join("Haus.kdbx");
+        std::fs::write(&file, "a vault").unwrap();
+        // Nothing can be saved in a folder that is not there.
+        let copies = folder.path().join("weg");
+        let copy = copies.join("Haus.kdbx");
+        let [bookmark, revision] = Default::default();
+        crate::sync::config::save(&SyncConfig::new_icloud(
+            copy.clone(),
+            file.clone(),
+            bookmark,
+            revision,
+        ))
+        .unwrap();
+        let state = cx.new(|_| AppState::default());
+        let is_known = |cx: &mut TestAppContext| {
+            state.update(cx, |state, cx| {
+                state.open_vault_file(file.clone(), &copies, cx) == copy
+                    && state.connect_flow.is_none()
+            })
+        };
+        state.update(cx, |state, cx| state.begin_open(copy.clone(), cx));
+        assert!(is_known(cx), "its key is made");
+
+        state.update(cx, |state, cx| {
+            state.begin_open(copy.clone(), cx);
+            assert!(state.finish_open_attempt(copy.clone(), Ok(document()), cx));
+        });
+        assert!(is_known(cx), "it is open");
+
+        state.update(cx, |state, cx| {
+            state.request_password(copy.clone(), cx);
+            state.save_async(cx);
+        });
+        cx.run_until_parked();
+        state.update(cx, |state, cx| assert!(!state.lock_vault(cx)));
+        assert!(is_known(cx), "a lock waits for its save");
     }
 
     /// The download goes on for the vault that is open.

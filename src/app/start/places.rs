@@ -57,6 +57,13 @@ impl Places {
         }
     }
 
+    /// The copy on this Mac of a vault that has its place at one of `known`.
+    /// One that is open counts without its file as well.
+    pub fn copy_among(&self, known: &[PathBuf]) -> Option<PathBuf> {
+        let is_here = |copy: &&PathBuf| copy.exists() || self.open.contains(&spelled(copy));
+        known.iter().find(is_here).cloned()
+    }
+
     /// A free place in `folder`, with the name of `file` or a number after it.
     pub fn free_name(&self, folder: &Path, file: &Path) -> PathBuf {
         let name = file.file_stem().unwrap_or_default().to_string_lossy();
