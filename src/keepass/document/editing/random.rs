@@ -163,6 +163,8 @@ struct World {
     /// Passwords an editor saved into the open vault and that no file ever
     /// had.
     never_saved: Vec<String>,
+    /// Those of versions that have stayed for somebody who has never seen them.
+    have_stayed: BTreeSet<String>,
     /// Every text that was in the file at some time.
     saved: BTreeSet<String>,
     pending: Option<Pending>,
@@ -530,6 +532,7 @@ impl World {
             values: 0,
             typed: Vec::new(),
             never_saved: Vec::new(),
+            have_stayed: BTreeSet::new(),
             pending: None,
             since: Vec::new(),
             before_it_went: None,
@@ -1255,6 +1258,7 @@ impl World {
             if has_lost_one || texts.any(is_new) {
                 let password = version.entry.get_password().unwrap_or_default();
                 self.never_saved.retain(|it| it != password);
+                self.have_stayed.insert(password.to_string());
                 can_stay = true;
             } else if others.any(|it| !is_there_anyway.contains(&it) && !knows(&it)) {
                 can_stay = true;
@@ -1267,8 +1271,10 @@ impl World {
     fn after_a_save(&mut self, editor: &Editor, done: &EditDone) {
         let entry = editor.entry().expect("the entry").to_string();
         let password = editor.form.password.to_string();
-        // One that a sync was put over can be there, and is typed once more.
-        let is_there = passwords(&self.vault, &entry).contains(&password);
+        // One that a sync was put over can be there, and is typed once more. It
+        // is not in the list if there was no room for it.
+        let is_there = passwords(&self.vault, &entry).contains(&password)
+            || self.have_stayed.contains(&password);
         let is_new = !self.saved.contains(&password) && !is_there;
         if editor.editing.is_unsaved() && password.starts_with("mine") && is_new {
             self.never_saved.push(password);
@@ -1822,10 +1828,15 @@ impl World {
             } else {
                 &self.file
             };
-            let in_file = file.held(entry).or_else(|| self.vault.held(entry));
-            let password = in_file.as_ref().map_or("", Held::password);
-            let was_saved = password.starts_with("mine") && self.saved.contains(password);
-            assert!(was_saved, "the file has {password}");
+            let was_saved = |vault: &VaultDocument| {
+                let in_file = vault.held(entry).or_else(|| self.vault.held(entry));
+                let password = in_file.as_ref().map_or("", Held::password);
+                password.starts_with("mine") && self.saved.contains(password)
+            };
+            // The vault can have kept its own where the one without the edit
+            // took what a sync brought.
+            let kept_its_own = self.is_synced && was_saved(&self.file);
+            assert!(was_saved(file) || kept_its_own, "the file has another");
         }
     }
 }

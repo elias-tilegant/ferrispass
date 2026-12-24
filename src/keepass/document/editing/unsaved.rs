@@ -69,9 +69,9 @@ pub(super) struct Version {
     pub(super) files: Vec<EntryFile>,
 }
 
-/// Whether the two are the same version, whatever numbers their files have. A
-/// version does not say which folder the entry was in, so it makes no
-/// difference when it got there.
+/// Whether the two are the same version, whatever numbers their files have.
+/// Nobody sees in a version which folder the entry was in, so it makes no
+/// difference when it got there, or where it came from.
 impl PartialEq for Version {
     fn eq(&self, other: &Self) -> bool {
         // Tells most of them apart, and costs nothing.
@@ -80,6 +80,7 @@ impl PartialEq for Version {
         }
         let mut like_other = self.with_the_numbers_of(other.entry.clone());
         like_other.times.location_changed = other.entry.times.location_changed;
+        like_other.previous_parent_group = other.entry.previous_parent_group;
         self.files == other.files
             && self.entry.icon() == other.entry.icon()
             && like_other == other.entry
@@ -366,13 +367,18 @@ impl Unsaved {
     /// The entry is `with` after another try, which is in the state
     /// `generation` of the vault. None of its `versions` is a try any more.
     pub(super) fn is_tried_again(&mut self, generation: u64, with: Held, versions: Vec<Version>) {
+        // There may have been no room for all of them with the one the try has
+        // made.
+        self.pushed_out = self.earlier();
+        for version in &versions {
+            let at = self.pushed_out.iter().position(|it| it == version);
+            at.map(|at| self.pushed_out.remove(at));
+        }
         self.versions = all_in_both(versions);
         let is_made = |it: &&mut Earlier| Self::is_the_entry(self.without.as_ref(), &it.with);
         if let Some(made) = self.versions.iter_mut().find(is_made) {
             made.without = Vec::new();
         }
-        // The vault has the list as a whole until its limit is looked at.
-        self.pushed_out = Vec::new();
         self.with = with;
         self.generation = generation;
         self.is_touched = false;

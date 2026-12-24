@@ -2596,16 +2596,25 @@ fn what_makes_no_version_makes_none_without_the_edit() {
 /// for an editor that has never shown what was typed it stays, but once.
 #[test]
 fn a_version_does_not_stay_twice_because_the_edit_has_moved_the_entry() {
-    let mut bench = bench();
-    let other = bench.folder_called("Other");
-    let mut first = bench.doc.edit_entry(&bench.entry).expect("the entry");
-    bench.try_to_save(&mut first, &named("Mail", "mine"), &other);
-    bench.elsewhere(|it| it.password = Zeroizing::new("theirs".into()));
-    bench.star();
-    let mut second = bench.doc.edit_entry(&bench.entry).expect("the entry");
-    bench.give_up(&mut second);
-    let (_, versions) = bench.passwords();
-    assert_eq!(versions, ["theirs", "mine", "in the file"]);
+    for is_deleted in [false, true] {
+        let mut bench = bench();
+        let mut stay = vec!["theirs", "mine", "in the file"];
+        let other = bench.folder_called("Other");
+        let mut first = bench.doc.edit_entry(&bench.entry).expect("the entry");
+        bench.try_to_save(&mut first, &named("Mail", "mine"), &other);
+        if is_deleted {
+            // It comes from another folder then, and there is one more version
+            // with the edit and one without it.
+            bench.doc.delete_entry(&bench.entry).expect("it goes");
+            stay.extend(["mine", "in the file"]);
+        }
+        bench.elsewhere(|it| it.password = Zeroizing::new("theirs".into()));
+        bench.star();
+        let mut second = bench.doc.edit_entry(&bench.entry).expect("the entry");
+        bench.give_up(&mut second);
+        let (_, versions) = bench.passwords();
+        assert_eq!(versions, stay);
+    }
 }
 
 /// Another device moves the entry into the folder where the edit has put it.
