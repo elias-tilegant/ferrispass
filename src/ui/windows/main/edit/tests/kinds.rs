@@ -4,8 +4,8 @@ use super::*;
 use crate::app::editor::{EditKind, Remark};
 use crate::app::kinds::{KEY_CVV, KEY_HOLDER, KEY_NUMBER, KEY_PIN, KEY_SSID};
 use crate::keepass::password_rule::RuleKind;
-use crate::ui::ds::components::main_window::KindPick;
-use crate::ui::vm::main::FieldId;
+use crate::ui::ds::components::main_window::{KindPick, TileLetter};
+use crate::ui::vm::main::{FieldId, ListKind, Page};
 
 const NUMBER: &str = "0000111122223333";
 
@@ -259,4 +259,74 @@ fn a_network_gets_a_password_of_words(cx: &mut TestAppContext) {
     let words = Remark::NetworkPassword;
     let said = app.form(cx, |form| form.session.remark(&EntryField::Password));
     assert_eq!(said, Some(words));
+}
+
+/// The picture of an entry is the one its page has. It changes while somebody
+/// types, to the one the page has after the save.
+#[gpui::test]
+fn the_picture_is_the_one_of_the_page(cx: &mut TestAppContext) {
+    let saved = Saved::open(
+        cx,
+        vault(|root| {
+            new("Bakery")
+                .url("https://bakery.example")
+                .login("nora", "pw")
+                .add(root);
+            new("Garden").login("nora", "pw-garden").add(root);
+            new("Odd")
+                .login("nora", "pw-odd")
+                .url("in the shed")
+                .add(root);
+            new("Diary").notes("Quiet").add(root);
+        }),
+    );
+    let app = &saved.app;
+    // Both kinds have a key.
+    let looks = |kind: ListKind, letter: Option<TileLetter>| match kind {
+        ListKind::Password => (ListKind::Other, letter),
+        kind => (kind, letter),
+    };
+    let on_the_page = |cx: &mut TestAppContext| {
+        app.view.read_with(cx, |view, _| {
+            let page = view.vm.page().and_then(Page::entry).expect("a page");
+            looks(page.kind, page.letter.clone())
+        })
+    };
+    let in_the_form =
+        |cx: &mut TestAppContext| app.form(cx, |form| looks(form.kind_now(), form.letter_now()));
+    let types = |cx: &mut TestAppContext, field: EntryField, text: &str| {
+        app.go(cx, field);
+        app.keys(cx, "cmd-a backspace");
+        app.typed(cx, text);
+    };
+    type Change<'a> = &'a dyn Fn(&mut TestAppContext);
+    let cases: [(&str, bool, Change); 7] = [
+        ("Bakery", false, &|cx| {
+            types(cx, EntryField::Username, "tim")
+        }),
+        ("Bakery", true, &|cx| types(cx, EntryField::Title, "Crafts")),
+        ("Crafts", true, &|cx| types(cx, EntryField::Url, "")),
+        ("Garden", true, &|cx| {
+            types(cx, EntryField::Url, "garden.example")
+        }),
+        ("Garden", true, &|cx| {
+            app.choose_kind(cx, EditKind::Wifi);
+            types(cx, EntryField::Extra(KEY_SSID.into()), "Garden-7");
+        }),
+        ("Odd", false, &|cx| types(cx, EntryField::Username, "tim")),
+        ("Diary", false, &|cx| types(cx, EntryField::Notes, "Loud")),
+    ];
+    for (at, (title, changes, change)) in cases.into_iter().enumerate() {
+        app.wait(cx, QUESTION_RESTS);
+        app.pick(cx, title);
+        let before = on_the_page(cx);
+        app.keys(cx, "cmd-e");
+        assert!(in_the_form(cx) == before, "case {at}, open");
+        change(cx);
+        let now = in_the_form(cx);
+        assert_eq!(now != before, changes, "case {at}, changed");
+        app.keys(cx, "cmd-s");
+        assert!(!app.is_editing(cx), "case {at}");
+        assert!(on_the_page(cx) == now, "case {at}, saved");
+    }
 }

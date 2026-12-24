@@ -26,12 +26,12 @@ use crate::platform::key_repeat;
 use crate::ui::ds::components::main_window::{
     AddLine, EditBar, EditField, EditLine, EditNote, EditSays, EditTitle, EntryColumn, EntryShape,
     EntryTile, Fact, Facts, KindChoice, KindWords, PlaceChoice, PlaceList, PlaceWord, QuietVerb,
-    RemovedField, SaveButton, SaysRoom, VaultMark,
+    RemovedField, SaveButton, SaysRoom, TileLetter, VaultMark,
 };
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::vm::main::{DetailVm, ListKind, Page, field_name, file_name, folder_name};
 use crate::ui::vm::question_text;
-use crate::ui::vm::readable::cleaned;
+use crate::ui::vm::readable::{cleaned, entry_title};
 use crate::ui::windows::main::list::tile;
 use crate::ui::windows::main::on;
 use crate::{tp, tr};
@@ -108,9 +108,16 @@ impl MainView {
 }
 
 impl Editor {
-    /// The kind as the list has it.
+    /// The kind the list would have for it now. An entry without a website has
+    /// no kind there, and a new one shows what it is going to be.
     fn list_kind(&self) -> ListKind {
-        match self.session.kind() {
+        let session = &self.session;
+        match session.kind() {
+            EditKind::Login
+                if !session.is_new() && session.text(EntryField::Url).trim().is_empty() =>
+            {
+                ListKind::Other
+            }
             EditKind::Login => ListKind::Web,
             EditKind::Note => ListKind::Note,
             EditKind::Wifi => ListKind::Wifi,
@@ -121,10 +128,32 @@ impl Editor {
         }
     }
 
-    /// The picture of the entry, for as long as it is of the kind that has it.
+    /// The picture of the entry, until somebody makes something else of it.
     pub(super) fn picture_now(&self) -> Option<&Picture> {
+        let session = &self.session;
+        let is_the_same = session.kind() == EditKind::of(session.fields_in_file())
+            && !session.is_changed(&EntryField::Url.into());
         let kind = self.list_kind();
-        self.picture.as_ref().filter(|picture| picture.kind == kind)
+        let picture = self.picture.as_ref();
+        picture.filter(|picture| is_the_same || picture.kind == kind)
+    }
+
+    /// The kind its picture is of.
+    pub(super) fn kind_now(&self) -> ListKind {
+        let picture = self.picture_now();
+        picture.map_or_else(|| self.list_kind(), |picture| picture.kind)
+    }
+
+    /// The letter of a website, which follows the title.
+    pub(super) fn letter_now(&self) -> Option<TileLetter> {
+        if self.kind_now() != ListKind::Web || self.session.is_new() {
+            return None;
+        }
+        let title: FormField = EntryField::Title.into();
+        match self.picture_now() {
+            Some(picture) if !self.session.is_changed(&title) => picture.letter.clone(),
+            _ => entry_title(&self.session.text(title)).and_then(|name| TileLetter::of(&name)),
+        }
     }
 }
 
@@ -390,16 +419,13 @@ impl Form<'_> {
     }
 
     fn tile(&self) -> EntryTile {
-        let kind = self.editor.list_kind();
+        let kind = self.editor.kind_now();
         let sid = (kind == ListKind::Sap)
             .then(|| Sid::parse(self.said(KEY_SID).trim()))
             .flatten();
         let picture = self.editor.picture_now();
         let icon = picture.and_then(|picture| picture.icon.clone());
-        let letter = picture.and_then(|picture| picture.letter.clone());
-        if kind == ListKind::Web && icon.is_none() && letter.is_none() {
-            return EntryTile::new(FpIcon::TypeWeb);
-        }
+        let letter = self.editor.letter_now();
         tile(kind, sid.as_ref(), icon, letter, self.is_production())
     }
 
