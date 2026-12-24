@@ -395,6 +395,40 @@ fn a_search_shows_the_kinds_it_found_with_their_counts() {
     });
 }
 
+/// A search goes through the whole vault, wherever it starts, and says so.
+/// What is in the trash is in no search.
+#[test]
+fn a_search_from_any_place_goes_through_the_whole_vault() {
+    let mut window = open(consultant());
+    window.delete("Brenner GmbH/NHQ 100");
+    window.search("nh");
+    let found = |window: &Window| -> Vec<EntryKey> {
+        let rows = window.list().rows();
+        rows.map(|row| row.key.clone()).collect()
+    };
+    let everywhere = found(&window);
+    let same = window.titles().into_iter().filter(|it| *it == "NHQ 100");
+    assert_eq!(same.count(), 1, "the other one is in the trash");
+    let folder = window.folder("Brenner GmbH");
+    let tag = Place::Tag(FAVORITE_TAG.into());
+    for place in [
+        folder,
+        tag,
+        Place::Favorites,
+        Place::RecentlyUsed,
+        Place::Trash,
+    ] {
+        window.go_to(place.clone());
+        window.search("nh");
+        assert_eq!(found(&window), everywhere, "{place:?}");
+        assert_eq!(
+            window.list().head.scope.as_deref(),
+            Some("In Beratung"),
+            "{place:?}"
+        );
+    }
+}
+
 /// "Nothing found" would be wrong while the search has matches of another
 /// kind.
 #[test]

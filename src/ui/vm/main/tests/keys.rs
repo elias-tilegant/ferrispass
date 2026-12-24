@@ -278,6 +278,37 @@ fn a_vault_comes_back_to_its_last_place_and_forgets_the_rest() {
     assert_eq!(window.titles().len(), 7);
 }
 
+/// A tag is what somebody wrote into the vault, so none is kept over a lock.
+/// One that no entry has any more is no place.
+#[test]
+fn a_tag_is_no_place_to_come_back_to() {
+    let mut window = open(vault(|root| {
+        // A star is a tag like any other in the file.
+        for title in ["Portal", "Router"] {
+            new(title).login("nora").starred().add(root);
+        }
+        new("Postfach").login("nora").add(root);
+    }));
+    let tag = || Place::Tag(FAVORITE_TAG.into());
+    window.go_to(tag());
+    assert_eq!(window.titles(), ["Portal", "Router"]);
+    window.delete("Portal");
+    assert_eq!(*window.vm.place(), tag(), "one is left");
+    window.delete("Router");
+    assert_eq!(*window.vm.place(), Place::AllItems);
+
+    window
+        .change(|document| {
+            let id = document.snapshot().trashed_entries()[0].id.clone();
+            document.restore_entry(&id)
+        })
+        .expect("restored");
+    window.go_to(tag());
+    window.state.park_for_test();
+    window.refresh();
+    assert!(window.vm.places.is_empty(), "nothing of it is left");
+}
+
 /// A copy of a vault has the same entries under the same ids. What somebody
 /// picked, saw and agreed to in the one says nothing about the other.
 #[test]
@@ -570,6 +601,66 @@ fn the_question_after_a_click_takes_return() {
     );
 }
 
+/// Return asks about an entry nobody has picked, the first match of a search
+/// or the one a sync has put there, and the answer comes with the mouse or
+/// from VoiceOver. It is the answer to that question, and picks the entry.
+#[test]
+fn a_click_answers_what_return_has_asked() {
+    for by_a_sync in [false, true] {
+        let mut window = open(consultant());
+        if by_a_sync {
+            window.go_to_folder("Nordhafen AG");
+            window.pick("Nordhafen AG/NHQ 100");
+            window.delete("Nordhafen AG/NHQ 100");
+        } else {
+            window.search("nhp nordhafen");
+        }
+        assert_eq!(window.selected_title().as_deref(), Some("NHP 100"));
+        assert!(!window.vm.is_picked());
+        let key = window.vm.selected().expect("an entry").clone();
+        let start = Instant::now();
+        assert_eq!(window.vm.press(PressedBy::Return, start), Press::Asked);
+        window.refresh();
+        window.vm.question_drawn(start);
+        let early = start + Duration::from_millis(299);
+        assert_eq!(window.vm.press(PressedBy::Click, early), Press::Nothing);
+        window.refresh();
+        assert!(window.vm.asks(), "the question stays");
+        let later = start + Duration::from_millis(300);
+        assert_eq!(
+            window.vm.press(PressedBy::Click, later),
+            Press::Run(key, Does::SignIn),
+            "by a sync: {by_a_sync}"
+        );
+        assert!(window.vm.is_picked());
+    }
+}
+
+/// A question belongs to what was on the screen. Another place ends it, also
+/// one that lists the same entry, and the place that is shown already does
+/// not.
+#[test]
+fn another_place_takes_the_question_back() {
+    let mut window = open(consultant());
+    let folder = window.folder("Nordhafen AG");
+    for to in [folder, Place::Favorites] {
+        window.go_to(Place::AllItems);
+        window.pick("Nordhafen AG/NHP 100");
+        let now = Instant::now();
+        assert_eq!(window.vm.press(PressedBy::Return, now), Press::Asked);
+        window.refresh();
+        window.vm.question_drawn(now);
+        window.go_to(Place::AllItems);
+        assert!(window.vm.asks(), "nothing has changed");
+        window.go_to(to);
+        assert_eq!(window.selected_title().as_deref(), Some("NHP 100"));
+        assert!(!window.vm.asks() && window.entry().question.is_none());
+        let later = now + Duration::from_secs(1);
+        assert_eq!(window.vm.press(PressedBy::Return, later), Press::Asked);
+        window.vm.answer_no();
+    }
+}
+
 /// A button that lacks something does nothing, so a click on it picks
 /// nothing either.
 #[test]
@@ -822,6 +913,34 @@ fn entries_are_taken_back_one_after_another() {
         .expect("restored");
     window.refresh();
     assert_eq!(window.vm.undoable(at(49)), None);
+}
+
+/// An offer that is over does not come back because of another entry, and one
+/// that still stands gets no more time from it.
+#[test]
+fn another_entry_out_of_the_trash_changes_no_offer() {
+    let mut window = open(consultant());
+    let start = Instant::now();
+    let at = |seconds| start + Duration::from_secs(seconds);
+    let old = window.delete("Nordhafen AG/mw-db02");
+    let deleted = window.key("Postfach");
+    let restore = |window: &mut Window, now| {
+        window
+            .change(|document| document.restore_entry(old.as_str()))
+            .expect("restored");
+        window.vm.was_taken_back(&old, now);
+        window.refresh();
+    };
+    window.vm.was_deleted(&deleted, start);
+    window.delete("Postfach");
+    restore(&mut window, at(4));
+    assert_eq!(window.vm.undoable(at(7)), Some(&deleted));
+    assert_eq!(window.vm.undoable(at(8)), None, "no more time");
+
+    window.delete("Nordhafen AG/mw-db02");
+    restore(&mut window, at(9));
+    assert_eq!(window.vm.undoable(at(10)), None, "it was over");
+    assert_eq!(window.vm.next_end(), None);
 }
 
 /// Only a vault that says so has its trash switched off. One that says nothing
