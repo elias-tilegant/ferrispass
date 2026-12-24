@@ -303,7 +303,7 @@ pub(super) fn weigh<'a>(
     let mut asked: Vec<Part<&'a str>> = Vec::new();
     for part in differing(ours.now, theirs.now) {
         // Whether a field is hidden goes with the field if only one side has
-        // it. A password must not come back without its cover.
+        // it. It would be settled for one side while the field is asked about.
         if let Part::Hidden(key) = part {
             let field = Part::Field(key);
             if ours.now.contains_key(&field) != theirs.now.contains_key(&field) {

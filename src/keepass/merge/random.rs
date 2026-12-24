@@ -123,6 +123,10 @@ struct World {
     /// Entries somebody was asked about as a whole.
     asked_whether_it_goes: HashSet<EntryId>,
     lost_by_0_9_5: HashSet<(EntryId, String)>,
+    /// Entries with two new secrets of which the later one was taken, because
+    /// the entry lay in the trash. Nobody is asked there, and nobody has
+    /// decided anything when it comes out again.
+    settled_in_the_trash: std::cell::RefCell<HashSet<EntryId>>,
     /// Entries a merge has made one version of out of two.
     brought_together: HashSet<EntryId>,
     /// Entries that lay in the trash of one Mac when another one had deleted
@@ -202,6 +206,7 @@ impl World {
             asked: HashSet::new(),
             asked_whether_it_goes: HashSet::new(),
             lost_by_0_9_5: HashSet::new(),
+            settled_in_the_trash: std::cell::RefCell::default(),
             brought_together: HashSet::new(),
             gone_from_the_trash: HashSet::new(),
             is_resting: false,
@@ -655,6 +660,11 @@ impl World {
                     let is_unclear = was_answered && !self.setup.clocks_are_right;
                     let is_replaced = self.was_outvoted(&knew, [here.0, there.0])
                         || self.was_outvoted(&knew, [there.0, here.0]);
+                    let mut in_the_trash = self.settled_in_the_trash.borrow_mut();
+                    let is_replaced = is_replaced || in_the_trash.contains(&id);
+                    if !is_live && !was_asked {
+                        in_the_trash.insert(id);
+                    }
                     assert!(
                         was_asked || !is_live || is_unclear || is_replaced,
                         "nobody was asked about {field} of {id:?}\n{}",
@@ -948,7 +958,9 @@ impl World {
         // tells them who knew what until that day has come. And 0.9.5 sends
         // times that nobody else believes until then.
         assert!(
-            self.is_short_of_versions() || (self.setup.with_0_9_5 && !self.setup.clocks_are_right),
+            self.is_short_of_versions()
+                || (self.setup.with_0_9_5 && !self.setup.clocks_are_right)
+                || self.is_a_wrong_clock(),
             "they never come to rest\n{}",
             self.story()
         );

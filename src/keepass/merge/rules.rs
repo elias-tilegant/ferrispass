@@ -193,6 +193,78 @@ fn who_knows_the_other_version_wins_against_any_clock() {
             assert!(time > Some(at(5 + ahead)), "{ahead} minutes ahead");
         }
         assert!(time < Some(Times::now()), "a time nobody believes");
+        if at(5 + ahead) > Times::now() {
+            assert_eq!(time, Some(at(6)), "the time it was made at stays");
+        }
+    }
+}
+
+/// One clock is behind, so the two lists have two versions in another order.
+/// Both Macs have to go on from the same one.
+#[test]
+fn two_lists_in_a_different_order_are_read_the_same_way() {
+    let (base, id) = vault();
+    let (mut ours, mut theirs) = (base.clone(), base);
+    set(&mut ours, id, 5, fields::URL, "one");
+    set(&mut ours, id, 3, fields::URL, "two");
+    set(&mut ours, id, 7, fields::NOTES, "a note");
+    set(&mut theirs, id, 3, fields::URL, "two");
+    set(&mut theirs, id, 5, fields::URL, "one");
+    set(&mut theirs, id, 8, "Customer", "4711");
+    let merged = without_a_word(&ours, &theirs, id);
+    assert_eq!(value(&merged, id, fields::URL), "one");
+    assert_eq!(value(&merged, id, fields::NOTES), "a note");
+    assert_eq!(value(&merged, id, "Customer"), "4711");
+}
+
+#[test]
+fn tags_of_both_sides_are_brought_together() {
+    let (mut base, id) = vault();
+    let tags = |tags: &[&str]| tags.iter().map(|tag| tag.to_string()).collect::<Vec<_>>();
+    base.entry_mut(id).expect("it").tags = tags(&["bank", "old"]);
+    let (mut ours, mut theirs) = (base.clone(), base);
+    change(&mut ours, id, 5, |entry| {
+        entry.tags = tags(&["bank", "here"])
+    });
+    change(&mut theirs, id, 6, |entry| {
+        entry.tags = tags(&["bank", "old", "there"])
+    });
+    let mut merged = without_a_word(&ours, &theirs, id);
+    let mut held = merged.entry_mut(id).expect("it").tags.clone();
+    held.sort_unstable();
+    assert_eq!(held, ["bank", "here", "there"]);
+}
+
+/// One side has removed a hidden field, the other one has changed it. Whoever
+/// takes the value takes its cover with it.
+#[test]
+fn a_hidden_field_comes_back_hidden() {
+    let (mut base, id) = vault();
+    let mut entry = base.entry_mut(id).expect("it");
+    entry.set_protected("Code", "1111");
+    let (mut ours, mut theirs) = (base.clone(), base);
+    change(&mut ours, id, 5, |entry| {
+        entry.fields.remove("Code");
+    });
+    change(&mut theirs, id, 6, |entry| {
+        entry.set_protected("Code", "2222")
+    });
+    let known = Known::default();
+    let question = asked(&ours, &theirs, &known);
+    let code = What::Own("Code".into());
+    assert_eq!(whats(&question), [code.clone()]);
+    assert!(question.settled.iter().all(|(what, _)| *what != code));
+    for (here, there, side) in [
+        (&ours, &theirs, Side::Remote),
+        (&theirs, &ours, Side::Local),
+    ] {
+        let merged = answered(here, there, &known, side);
+        let entry = merged.entry(id).expect("it");
+        let code = entry.fields.get("Code").expect("the field");
+        assert_eq!(code.get(), "2222");
+        assert!(code.is_protected());
+        // Taken as it is, and not put together from both.
+        assert_eq!(passwords_before(&merged, id).len(), 2);
     }
 }
 
@@ -668,9 +740,14 @@ fn what_has_outlived_a_deletion_is_not_deleted_by_it_later() {
 /// password and not to that version.
 #[test]
 fn an_old_version_with_a_time_far_ahead_is_not_an_answer() {
-    for is_moved in [false, true] {
+    let ahead = 60 * 24 * 4;
+    // The other Mac brings both together by its own clock, or by the right one.
+    let clocks = [None, Some(at(ahead + 3))];
+    let cases = clocks
+        .into_iter()
+        .flat_map(|clock| [(false, clock), (true, clock)]);
+    for (is_moved, clock) in cases {
         let (mut base, id) = vault();
-        let ahead = 60 * 24 * 4;
         base.entry_mut(id).expect("it").times.last_modification = Some(at(ahead));
         let (mut ours, mut theirs) = (base.clone(), base);
         set(&mut ours, id, 10, fields::PASSWORD, "second");
@@ -679,7 +756,9 @@ fn an_old_version_with_a_time_far_ahead_is_not_an_answer() {
             relocate(&mut theirs, id, ahead + 1, root);
         }
         set(&mut theirs, id, ahead + 2, fields::NOTES, "a note");
+        CLOCK.set(clock);
         let theirs = without_a_word(&theirs, &ours, id);
+        CLOCK.set(None);
         set(&mut ours, id, 20, fields::PASSWORD, "first");
         let merged = without_a_word(&ours, &theirs, id);
         assert_eq!(value(&merged, id, fields::PASSWORD), "first", "{is_moved}");
@@ -691,13 +770,24 @@ fn an_old_version_with_a_time_far_ahead_is_not_an_answer() {
 /// deletion from before is still in a third copy. It does not count any more.
 #[test]
 fn a_folder_that_was_kept_stays_in_the_trash() {
-    let (base, _) = vault();
+    for is_marked in [true, false] {
+        a_folder_was_kept(is_marked);
+    }
+}
+
+fn a_folder_was_kept(is_marked: bool) {
+    let (mut base, id) = vault();
     let (bin, work) = (trash(&base), folder(&base, "Work"));
+    // With nothing in it, so that nothing else holds it.
+    let root = base.root().id();
+    base.entry_mut(id).expect("it").move_to(root).expect("it");
     let mut gone = base.clone();
     let record = deleted::Record::of_folder(&gone.group(work).expect("it"), at(8));
     gone.group_mut(work).expect("it").remove();
     gone.deleted_objects.insert(work.uuid(), Some(at(8)));
-    deleted::note(&mut gone, [(work.uuid(), record)]);
+    if is_marked {
+        deleted::note(&mut gone, [(work.uuid(), record)]);
+    }
     let known = Known {
         open: [Thing::Folder(work.uuid())].into(),
         ..Known::default()
@@ -708,7 +798,9 @@ fn a_folder_that_was_kept_stays_in_the_trash() {
     let mut kept = apply(&base, &gone, &answers, &report).expect("the merge");
     let mut folder = kept.group_mut(work).expect("the folder");
     folder.move_to(bin).expect("into the trash");
+    // By a clock that is behind.
     folder.times.location_changed = Some(at(7));
+    folder.times.last_modification = Some(at(7));
     for (one, two) in [(&kept, &gone), (&gone, &kept)] {
         let report = diff(one, two);
         let merged = apply(one, two, &Answers::default(), &report).expect("the merge");
@@ -743,6 +835,93 @@ fn an_entry_taken_out_of_a_deleted_folder_is_asked_about() {
     let mut ours = base;
     ours.entry_mut(id).expect("it").move_to(root).expect("it");
     assert!(asked(&ours, &gone, &Known::default()).deleted.is_some());
+}
+
+/// The folder it was in lies in the trash here. The other side has deleted the
+/// entry where it was, so its deletion knows nothing of a trash.
+#[test]
+fn an_entry_taken_out_of_a_folder_in_the_trash_is_asked_about() {
+    let (base, id) = vault();
+    let (mut ours, mut gone) = (base.clone(), base);
+    delete_for_good(&mut gone, id, 8);
+    let (bin, work, root) = (trash(&ours), folder(&ours, "Work"), ours.root().id());
+    relocate(&mut ours, id, 5, root);
+    let is_asked = |ours: &Database| {
+        let report = diff(ours, &gone);
+        let mut questions = report.questions().iter();
+        questions.any(|question| question.thing == Thing::Entry(id.uuid()))
+    };
+    assert!(!is_asked(&ours), "a move alone goes by time");
+    let mut folder = ours.group_mut(work).expect("it");
+    folder.move_to(bin).expect("the trash");
+    folder.times.location_changed = Some(at(4));
+    assert!(is_asked(&ours));
+}
+
+/// Nothing has changed since another program deleted it, so the time would
+/// settle it. But the question was put before.
+#[test]
+fn a_question_about_a_deletion_stays_open() {
+    let (ours, id) = vault();
+    let mut gone = ours.clone();
+    delete_elsewhere(&mut gone, id, 8);
+    assert_eq!(diff(&ours, &gone).questions(), []);
+    let known = Known {
+        open: [Thing::Entry(id.uuid())].into(),
+        ..Known::default()
+    };
+    assert!(asked(&ours, &gone, &known).deleted.is_some());
+}
+
+/// The clock that made the last move here is behind. An earlier version has a
+/// later move than the one there, so this side has gone on from it.
+#[test]
+fn a_later_move_among_the_earlier_versions_counts() {
+    let (mut base, id) = vault();
+    let [one, two, three] = [(); 3].map(|()| {
+        let folder = base.root_mut().add_group().id();
+        let mut it = base.group_mut(folder).expect("it");
+        it.times.last_modification = Some(at(0));
+        it.times.location_changed = Some(at(0));
+        folder
+    });
+    let (mut ours, mut theirs) = (base.clone(), base);
+    relocate(&mut ours, id, 20, one);
+    relocate(&mut ours, id, 3, two);
+    relocate(&mut theirs, id, 10, three);
+    let merged = without_a_word(&ours, &theirs, id);
+    assert_eq!(merged.entry(id).expect("it").parent().id(), two);
+}
+
+/// Thrown away here, moved there, and nothing says which was last.
+#[test]
+fn what_one_side_can_see_stays_where_it_can_be_seen() {
+    let (mut base, id) = vault();
+    let root = base.root().id();
+    base.entry_mut(id).expect("it").times.location_changed = None;
+    let (mut ours, mut theirs) = (base.clone(), base);
+    let bin = trash(&ours);
+    relocate(&mut ours, id, 5, bin);
+    relocate(&mut theirs, id, 4, root);
+    theirs.entry_mut(id).expect("it").times.location_changed = None;
+    let merged = without_a_word(&ours, &theirs, id);
+    assert_eq!(merged.entry(id).expect("it").parent().id(), root);
+}
+
+#[test]
+fn a_move_with_a_time_far_ahead_does_not_give_that_time_away() {
+    let (base, id) = vault();
+    let root = base.root().id();
+    let (mut ours, mut theirs) = (base.clone(), base);
+    let ahead = 60 * 24 * 4;
+    relocate(&mut ours, id, 3, root);
+    relocate(&mut theirs, id, ahead, root);
+    for (here, there, minute) in [(&ours, &theirs, 3), (&theirs, &ours, ahead)] {
+        let merged = apply(here, there, &Answers::default(), &diff(here, there));
+        let merged = merged.expect("the merge");
+        let time = merged.entry(id).expect("it").times.location_changed;
+        assert_eq!(time, Some(at(minute)));
+    }
 }
 
 /// Both have changed it, one of them in the second of the last exchange. No
@@ -1185,6 +1364,9 @@ fn a_folder_taken_out_of_the_trash_is_one_question() {
     assert_eq!(question.deleted.expect("a deletion").entries, 1);
     let kept = answered(&ours, &base, &Known::default(), Side::Local);
     assert_eq!(kept.entry(id).expect("it").parent().id(), work);
+    // Other programs go by these times.
+    assert!(kept.entry(id).expect("it").times.last_modification > Some(at(7)));
+    assert!(kept.group(work).expect("it").times.last_modification > Some(at(8)));
     assert_eq!(
         kept.group(work).expect("it").parent().expect("it").id(),
         root
