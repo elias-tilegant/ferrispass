@@ -55,9 +55,10 @@ impl VaultDocument {
 /// found the deletion older would bring the entry back.
 fn note_what_goes(group: &GroupRef<'_>, gone: &mut Gone) {
     let after = |times: &keepass::db::Times| {
-        Some(next_change_time(
-            times.last_modification.max(times.location_changed),
-        ))
+        Some(next_change_time([
+            times.last_modification,
+            times.location_changed,
+        ]))
     };
     gone.push((group.id().uuid(), after(&group.times)));
     gone.extend(
@@ -80,7 +81,7 @@ mod tests {
     /// as after a few quick edits.
     fn vault() -> (VaultDocument, [Uuid; 4], String) {
         let mut database = keepass::Database::new();
-        let late = next_change_time(Some(keepass::db::Times::now()));
+        let late = next_change_time([Some(keepass::db::Times::now())]);
         let mut root = database.root_mut();
         let mut stays = root.add_group();
         stays.name = "Stays".into();

@@ -852,14 +852,8 @@ impl VaultDocument {
             .entry_mut(entry_id)
             .ok_or(MutationError::EntryNotFound)?;
         // A move advances both clocks, as in `move_entry`.
-        let last_change = match target {
-            Some(_) => entry
-                .times
-                .last_modification
-                .max(entry.times.location_changed),
-            None => entry.times.last_modification,
-        };
-        let changed_at = next_change_time(last_change);
+        let moved = target.and(entry.times.location_changed);
+        let changed_at = next_change_time([entry.times.last_modification, moved]);
         if merge.gives_a_password() {
             self.strengths.forget(entry_id);
         }

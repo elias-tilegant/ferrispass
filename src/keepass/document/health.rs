@@ -316,7 +316,7 @@ impl VaultDocument {
         if (entry.quality_check == Some(false)) == left_out {
             return Ok(false);
         }
-        let changed_at = next_change_time(entry.times.last_modification);
+        let changed_at = next_change_time([entry.times.last_modification]);
         archive(&mut entry);
         // Taking the entry in again is the default, and the default is not
         // written.
