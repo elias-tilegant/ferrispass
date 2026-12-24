@@ -119,8 +119,8 @@ struct Open {
     /// The day with the mark.
     at: NaiveDate,
     week: Week,
-    /// A tool turned the page. The focus stays on the tool, so the month has
-    /// to be read out.
+    /// The page was turned while something else than a day has the focus. It
+    /// stays there, so the month has to be read out.
     turned: bool,
     texts: Option<Texts>,
     /// Hears when one of the parts loses the keyboard.
@@ -304,7 +304,17 @@ impl DayField {
         }
     }
 
-    /// A tool turns the page.
+    /// Page Up and Page Down. On a day the focus goes along, and VoiceOver
+    /// reads the day.
+    fn page(&mut self, months: i32, window: &mut Window, cx: &mut Context<Self>) {
+        if self.parts.days.is_focused(window) {
+            self.go(Go::Months(months), cx);
+        } else {
+            self.turn(months, cx);
+        }
+    }
+
+    /// Turns the page while the focus is on something else than a day.
     fn turn(&mut self, months: i32, cx: &mut Context<Self>) {
         self.go(Go::Months(months), cx);
         if let Some(open) = &mut self.open {
@@ -394,8 +404,8 @@ impl DayField {
                 .aria_label(shown.label.clone()),
         )
         .key_context(CALENDAR)
-        .on_action(cx.listener(|this, _: &MonthBefore, _, cx| this.go(Go::Months(-1), cx)))
-        .on_action(cx.listener(|this, _: &MonthAfter, _, cx| this.go(Go::Months(1), cx)))
+        .on_action(cx.listener(|this, _: &MonthBefore, window, cx| this.page(-1, window, cx)))
+        .on_action(cx.listener(|this, _: &MonthAfter, window, cx| this.page(1, window, cx)))
         .on_action(cx.listener(|this, _: &CloseCalendar, window, cx| {
             if !key_repeat::is_a_repeat() {
                 this.close(window, cx);

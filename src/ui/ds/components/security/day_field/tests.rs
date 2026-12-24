@@ -506,6 +506,30 @@ fn a_held_return_picks_once(cx: &mut TestAppContext) {
     }
 }
 
+/// On a day the focus goes along and VoiceOver reads the day. On anything else
+/// it stays, so the month is read out whichever way it came.
+#[gpui::test]
+fn a_new_month_is_read_out(cx: &mut TestAppContext) {
+    let (days, cx) = days(cx, Some(date(2026, 11, 30)), EntryShape::default());
+    click(cx, "fp-day-field");
+    cx.simulate_keystrokes("pagedown");
+    let on_a_day = heard::again(cx);
+    assert_eq!(heard::read_out(&on_a_day), []);
+    assert_eq!(focused(&days, cx), "2026-12-30");
+    for (part, keys, month) in [
+        ("remove", "pagedown", "2027-01"),
+        ("before", "pageup", "2026-12"),
+        ("after", "pagedown", "2027-01"),
+    ] {
+        cx.simulate_keystrokes("tab");
+        assert_eq!(focused(&days, cx), part);
+        cx.simulate_keystrokes(keys);
+        let heard = heard::again(cx);
+        assert_eq!(heard::read_out(&heard), [(month, Live::Polite)], "{part}");
+        assert_eq!(focused(&days, cx), part);
+    }
+}
+
 /// The day goes away while the focus is on the verb that would remove it. The
 /// verb is gone, and the keys of the calendar work on.
 #[gpui::test]
