@@ -60,7 +60,7 @@ fn minimizing_takes_the_password_away(cx: &mut TestAppContext) {
     app.unlock(cx, "Work");
     let a_moment = std::time::Duration::from_secs(2);
     type Way = fn(&mut TestAppContext, std::time::Duration);
-    let ways: [(&str, Way); 3] = [
+    let ways: [(&str, Way); 4] = [
         ("⌘M", |cx, _| {
             let own = handle(cx);
             cx.simulate_keystrokes(own, "cmd-m");
@@ -75,6 +75,17 @@ fn minimizing_takes_the_password_away(cx: &mut TestAppContext) {
                 cx.executor().advance_clock(a_moment);
             },
         ),
+        ("the yellow button on a busy Mac", |cx, _| {
+            see(cx).simulate_visibility_change(WindowVisibility::Hidden);
+            for pause in &TO_THE_DOCK[..2] {
+                cx.run_until_parked();
+                cx.executor().advance_clock(*pause);
+            }
+            cx.run_until_parked();
+            minimized::fake::put(Some(&title()));
+            assert_eq!(typed(cx), PASSWORD, "it is still on its way");
+            cx.executor().advance_clock(TO_THE_DOCK[2]);
+        }),
         ("the yellow button", |cx, a_moment| {
             see(cx).simulate_visibility_change(WindowVisibility::Hidden);
             cx.run_until_parked();
@@ -83,6 +94,11 @@ fn minimizing_takes_the_password_away(cx: &mut TestAppContext) {
             assert_eq!(typed(cx), PASSWORD, "covered by another window");
             see(cx).simulate_visibility_change(WindowVisibility::Visible);
             minimized::fake::put(Some(&title()));
+            for pause in TO_THE_DOCK {
+                cx.executor().advance_clock(pause);
+                cx.run_until_parked();
+            }
+            assert_eq!(typed(cx), PASSWORD, "nobody looks at one that shows");
             see(cx).simulate_visibility_change(WindowVisibility::Hidden);
         }),
     ];

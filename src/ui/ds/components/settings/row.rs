@@ -355,7 +355,7 @@ struct Seen {
     inside: FocusHandle,
     focused: Option<WeakFocusHandle>,
     height: Pixels,
-    says: Option<SharedString>,
+    error: Option<usize>,
 }
 
 /// What else than Tab brings a part of a page into view.
@@ -363,8 +363,8 @@ enum Also {
     Nothing,
     /// Another height: a row in which something unfolds.
     Height,
-    /// Other words than before.
-    Words(Option<SharedString>),
+    /// An error, by its number.
+    Error(Option<usize>),
 }
 
 /// A part of a page that Tab goes to, in a row that can be higher than there is
@@ -374,7 +374,7 @@ pub struct InView {
     id: ElementId,
     page: ScrollHandle,
     part: AnyElement,
-    says: Option<SharedString>,
+    error: Option<usize>,
 }
 
 impl InView {
@@ -383,21 +383,22 @@ impl InView {
             id: id.into(),
             page: page.clone(),
             part: part.into_any_element(),
-            says: None,
+            error: None,
         }
     }
 
-    /// What is wrong with it, if anything is. The page comes along for new
-    /// words as well, wherever the focus is.
-    pub fn says(mut self, words: Option<SharedString>) -> Self {
-        self.says = words;
+    /// The number of the error it shows, if it shows one. The page comes along
+    /// for another number as well, wherever the focus is. The same words the
+    /// next time are another error: somebody has tried again.
+    pub fn error(mut self, number: Option<usize>) -> Self {
+        self.error = number;
         self
     }
 }
 
 impl RenderOnce for InView {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let (inside, follows) = follow(self.id, self.page, Also::Words(self.says), window, cx);
+        let (inside, follows) = follow(self.id, self.page, Also::Error(self.error), window, cx);
         div()
             .relative()
             .track_focus(&inside)
@@ -426,7 +427,7 @@ fn follow(
         inside: cx.focus_handle(),
         focused: None,
         height: px(0.),
-        says: None,
+        error: None,
     });
     let inside = seen.read(cx).inside.clone();
     let part = inside.clone();
@@ -440,17 +441,17 @@ fn follow(
                     let before = &before.focused;
                     before.as_ref().is_none_or(|before| before != focused)
                 });
-            let is_row = !matches!(also, Also::Words(_));
+            let is_row = !matches!(also, Also::Error(_));
             let calls = match &also {
                 Also::Nothing => comes,
                 Also::Height => comes || before.height != bounds.size.height,
-                Also::Words(says) => comes || (says.is_some() && *says != before.says),
+                Also::Error(error) => comes || (error.is_some() && *error != before.error),
             };
             seen.update(cx, |seen, _| {
                 seen.focused = focused.map(|focused| focused.downgrade());
                 seen.height = bounds.size.height;
-                if let Also::Words(says) = also {
-                    seen.says = says;
+                if let Also::Error(error) = also {
+                    seen.error = error;
                 }
             });
             if !calls {

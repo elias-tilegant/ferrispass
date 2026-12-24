@@ -220,6 +220,51 @@ fn the_form_and_its_errors_are_seen_in_a_small_window(cx: &mut TestAppContext) {
     is_seen("about all of them", cx);
 }
 
+/// Somebody scrolls away from an error and presses Return once more. Nothing
+/// about it has changed, and they have to see why nothing happens.
+#[gpui::test]
+fn the_same_error_is_seen_again(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    app.unlock(cx, "Work");
+    let new = Stop::Act(vault_vm::Act::ChangePassword);
+    let new_ones: &[&str] = &[PASSWORD, "wide awake gravel", "wide awake pebble"];
+    let forms = [
+        (vault("Work"), new, new_ones),
+        (Place::App(Page::Locking), touch_id_of("Work"), &["not it"]),
+    ];
+    app.open(cx, None);
+    let small = size_for(TEXT_SIZE_STANDARD, Some(size(px(1024.), px(340.))));
+    see(cx).simulate_resize(small);
+    let is_seen = |cx: &mut TestAppContext| {
+        for _ in 0..2 {
+            let second = std::time::Duration::from_secs(1);
+            cx.executor().advance_clock(second);
+            with(cx, |_, window, _| window.refresh());
+            cx.run_until_parked();
+        }
+        let view = with(cx, |view, _, _| view.scroll.bounds());
+        let note = see(cx).debug_bounds("fp-row-note").expect("the error");
+        note.top() >= view.top() && note.bottom() <= view.bottom()
+    };
+    for (page, stop, texts) in forms {
+        app.open(cx, page.clone());
+        press_on(cx, &stop);
+        for text in texts {
+            write(cx, text);
+            press(cx, "enter");
+        }
+        assert!(is_seen(cx), "{page:?}");
+        let ends = with(cx, |view, _, _| [px(0.), -view.scroll.max_offset().y]);
+        let is_away = ends.into_iter().any(|end| {
+            with(cx, |view, _, _| view.scroll.set_offset(point(px(0.), end)));
+            !is_seen(cx)
+        });
+        assert!(is_away, "{page:?}");
+        press(cx, "enter");
+        assert!(is_seen(cx), "{page:?}, again");
+    }
+}
+
 /// A finger goes down on the page of one vault. When it comes up, the next
 /// picture has the same button in the same place, on the page of another.
 #[gpui::test]

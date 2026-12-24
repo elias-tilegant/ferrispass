@@ -54,7 +54,7 @@ use std::time::Duration;
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Context, ElementId, Entity, FocusHandle, Global,
     InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels,
-    PlatformDisplay, Render, ScrollHandle, SharedString, Size, Styled as _, Subscription,
+    PlatformDisplay, Render, ScrollHandle, SharedString, Size, Styled as _, Subscription, Task,
     WeakEntity, Window, WindowBounds, WindowOptions, WindowVisibility, div, point, px, size,
 };
 use gpui_component::input::Enter;
@@ -81,8 +81,14 @@ use steps::{Fields, Step, Wrong};
 const SIZE: (f32, f32) = (800., 660.);
 const SIDEBAR: f32 = 208.;
 
-/// Longer than a window takes on its way to the Dock.
-const TO_THE_DOCK: Duration = Duration::from_secs(1);
+/// The pauses before each look whether a window that went from the screen has
+/// got to the Dock. It takes less than a second, and longer on a busy Mac.
+const TO_THE_DOCK: [Duration; 4] = [
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+    Duration::from_secs(8),
+];
 
 /// A page of the window.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -261,6 +267,8 @@ pub struct SettingsView {
     away: Option<Stop>,
     fields: Fields,
     wrong: Option<Wrong>,
+    /// How many times something was wrong with a password.
+    errors: usize,
     /// Why the last press did not do what it says, under its row.
     refused: Option<Refused>,
     /// The settings did not reach the disk.
@@ -269,6 +277,10 @@ pub struct SettingsView {
     /// Rule 5. `None` when they have to be read again.
     vault: Option<Rc<vault_vm::Facts>>,
     touch_id: Option<Rc<touch_id::Facts>>,
+
+    /// Looks whether the window has got to the Dock, until it has or shows
+    /// again.
+    to_the_dock: Option<Task<()>>,
 
     /// The size of the text the window has its size from.
     fits: f32,
@@ -352,15 +364,19 @@ impl SettingsView {
             }),
             // The yellow button. ⌘M comes through `minimize_in_front`.
             cx.observe_window_visibility(window, |view, visibility, window, cx| {
+                view.to_the_dock = None;
                 if visibility == WindowVisibility::Hidden && !view.is_in_the_dock(window, cx) {
                     // Only once it has got there may macOS say so.
-                    cx.spawn_in(window, async move |view, cx| {
-                        cx.background_executor().timer(TO_THE_DOCK).await;
-                        let _ = view.update_in(cx, |view, window, cx| {
-                            view.is_in_the_dock(window, cx);
-                        });
-                    })
-                    .detach();
+                    view.to_the_dock = Some(cx.spawn_in(window, async move |view, cx| {
+                        for pause in TO_THE_DOCK {
+                            cx.background_executor().timer(pause).await;
+                            let is_there = view
+                                .update_in(cx, |view, window, cx| view.is_in_the_dock(window, cx));
+                            if !matches!(is_there, Ok(false)) {
+                                return;
+                            }
+                        }
+                    }));
                 }
             }),
             // A button can go while it has the keyboard. The keys of the
@@ -381,10 +397,12 @@ impl SettingsView {
             away: None,
             fields,
             wrong: None,
+            errors: 0,
             refused: None,
             not_saved: false,
             vault: None,
             touch_id: None,
+            to_the_dock: None,
             fits: cx.ds().text_size,
             _subscriptions: subscriptions,
         };

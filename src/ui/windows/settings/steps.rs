@@ -20,7 +20,7 @@ use crate::platform::key_repeat;
 use crate::platform::secure_input::{self, HoldError, SecureInputGuard};
 use crate::tr;
 use crate::ui::ds::components::Button;
-use crate::ui::ds::components::settings::{AskField, NoteSign, RowNote, RowText, Unfolds};
+use crate::ui::ds::components::settings::{AskField, InView, NoteSign, RowNote, RowText, Unfolds};
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::u;
 use crate::ui::vm::settings::new_password::Field;
@@ -335,6 +335,7 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) {
         self.wrong = Some(Wrong { field, words });
+        self.errors += 1;
         // What is about none of them stands under the last one, and the
         // keyboard stays beside it.
         if let Some(field) = field {
@@ -350,6 +351,11 @@ impl SettingsView {
     pub(super) fn wrong_at(&self, field: Option<Field>) -> Option<SharedString> {
         let wrong = self.wrong.as_ref().filter(|wrong| wrong.field == field);
         wrong.map(|wrong| wrong.words.clone())
+    }
+
+    /// The number of that error, for [`InView::error`].
+    pub(super) fn error_at(&self, field: Option<Field>) -> Option<usize> {
+        self.wrong_at(field).map(|_| self.errors)
     }
 
     pub(super) fn password_field(
@@ -442,6 +448,8 @@ impl SettingsView {
             )
             .error(self.wrong_at(Some(Field::Current)))
             .action(send);
+        let field = InView::new(("touch-id-password", 0usize), &self.scroll, field)
+            .error(self.error_at(Some(Field::Current)));
         let ask = RowText::new("touch-id-ask", touch_id::ask(vault));
         Unfolds::new(
             "touch-id-step",
