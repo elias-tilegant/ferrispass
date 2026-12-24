@@ -531,8 +531,88 @@ fn start_a_download_that_fails(app: &Bench, name: &str, cx: &mut TestAppContext)
     app.act(cx, |service, cx| service.take_file(remote.clone(), cx));
     assert_eq!(app.step(cx), Step::Unlock);
     app.state.update(cx, |state, cx| {
+        // It has no lock screen before it is there.
+        state.leave_lock_screen(cx);
         state.open_overlay(Overlay::Connect, cx);
         state.connect_icloud_existing(remote, copy, cx)
+    });
+}
+
+/// Somebody connects another vault in the main window, and that fails. The
+/// file of this page is on the Mac all the same.
+#[gpui::test]
+fn a_failure_elsewhere_leaves_the_lock_screen(cx: &mut TestAppContext) {
+    let path = old_vault("Schon hier");
+    let app = bench(cx);
+    app.act(cx, |service, cx| service.take_file(path.clone(), cx));
+    cx.run_until_parked();
+    let [remote, copy] = ["Fern", "Nah"].map(|name| home().join(format!("{name}.kdbx")));
+    app.state.update(cx, |state, cx| {
+        state.open_overlay(Overlay::Connect, cx);
+        state.connect_icloud_existing(remote, copy, cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(app.step(cx), Step::Unlock);
+    app.state.read_with(cx, |state, _| {
+        assert!(state.fetching_failed());
+        assert_eq!(state.overlay(), &Overlay::Connect, "it says so there");
+        assert_eq!(state.pending_unlock_path(), Some(path));
+    });
+}
+
+/// The state has nothing to do for these files, and says nothing.
+#[gpui::test]
+fn a_file_that_nobody_asks_for_does_not_hold_the_page(cx: &mut TestAppContext) {
+    let [open, other] = ["Schon offen", "Nicht jetzt"].map(old_vault);
+    let app = bench(cx);
+    let take = |file: &Path, cx: &mut TestAppContext| {
+        app.act(cx, |service, cx| {
+            service.act(cx, FirstStart::existing_file);
+            assert!(service.take_file(file.to_path_buf(), cx));
+        });
+        cx.run_until_parked();
+    };
+    // Refused in the main window.
+    take(&other, cx);
+    app.state.update(cx, |state, cx| {
+        state.fail_vault_selection(Some(other.clone()), "no", cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(app.step(cx), Step::Open);
+
+    // Unlocked there, and its last save fails before a lock.
+    let document = KeePassRepository::open_with_password(&open, "alt").unwrap();
+    app.state.update(cx, |state, cx| {
+        state.begin_open(open.clone(), cx);
+        assert!(state.finish_open_attempt(open.clone(), Ok(document), cx));
+    });
+    cx.run_until_parked();
+    fs::remove_file(&open).unwrap();
+    app.state.update(cx, |state, cx| state.save_async(cx));
+    cx.run_until_parked();
+    app.state
+        .update(cx, |state, cx| assert!(!state.lock_vault(cx)));
+    cx.run_until_parked();
+    take(&other, cx);
+    assert_eq!(app.step(cx), Step::Open);
+}
+
+/// Somebody has unlocked it in the main window already, and it is on screen.
+#[gpui::test]
+fn a_file_that_is_open_goes_on_to_the_last_pages(cx: &mut TestAppContext) {
+    let path = old_vault("Längst offen");
+    let app = bench(cx);
+    let document = KeePassRepository::open_with_password(&path, "alt").unwrap();
+    app.state.update(cx, |state, cx| {
+        state.begin_open(path.clone(), cx);
+        assert!(state.finish_open_attempt(path.clone(), Ok(document), cx));
+    });
+    cx.run_until_parked();
+    app.act(cx, |service, cx| service.take_file(path.clone(), cx));
+    cx.run_until_parked();
+    assert_eq!(app.step(cx), Step::Ready);
+    app.flow(cx, |flow| {
+        assert!(matches!(flow.vault(), Some(Vault::Existing { file, .. }) if *file == path));
     });
 }
 

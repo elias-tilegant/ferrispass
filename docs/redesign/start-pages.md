@@ -50,7 +50,7 @@ The password for a file that exists is asked for by the rules of the lock screen
 
 A file from the Finder goes to this window until there is a vault, and it opens the window if there is none. After that the main window opens beside it, and the last pages stay until somebody has read them.
 
-While a file is on its way from iCloud Drive or waits for its password here, somebody can go on in the main window. Another vault there, or an entry, which ends the download, stays. The page goes back to where a file is chosen, and does not wait for one that nobody fetches any more.
+While a file is on its way from iCloud Drive or waits for its password here, somebody can go on in the main window. Another vault there, or an entry, which ends the download, stays. The page goes back to where a file is chosen, and does not wait for one that nobody fetches any more. It goes back as well if the file cannot be asked for right now, because a lock still waits for the save of another vault. A file that is open in the main window already goes on to the last pages. A sign-in or a download that fails in the main window changes nothing on the lock screen of a file that is on this Mac.
 
 Closing the last window locks. An entry in the main window that is not saved yet does not hold this one back. The button at the end does wait for it if it is in another vault, since that vault leaves the screen: the main window comes to the front and says so, and a second press goes on.
 
@@ -94,6 +94,7 @@ The old window keeps its own screen for a shared vault. Signing in again and con
 - "Unlock with a key file" opens a dialog, but has no "…" at its end.
 - ⌘M covers the words and the passwords, but a copy that waits for the next one-time code goes on waiting.
 - Closing the main window hides the first start as well.
+- "Install Command ferrispass-cli…" in the menu says in the main window what came of it, so nobody sees that while this is the only window. The settings have a row for the command once it is installed, but do not say why it was not.
 
 ## Left to check on a Mac
 

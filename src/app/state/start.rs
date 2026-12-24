@@ -153,6 +153,10 @@ impl AppState {
             self.request_password(copy.clone(), cx);
             return copy;
         }
+        if matches!(self.vault, VaultStatus::LockedPendingSave) {
+            // Nobody could be asked for its password.
+            return file;
+        }
         // The download fails without it, and says so.
         let _ = std::fs::create_dir_all(copies);
         let copy = places.place_to_fetch(&before, copies, &file);
@@ -381,6 +385,15 @@ mod tests {
         cx.run_until_parked();
         state.update(cx, |state, cx| assert!(!state.lock_vault(cx)));
         assert!(is_known(cx), "a lock waits for its save");
+
+        // No other one can be asked for until then.
+        let other = folder.path().join("Garten.kdbx");
+        std::fs::write(&other, "a vault").unwrap();
+        state.update(cx, |state, cx| {
+            state.open_vault_file(other, &copies, cx);
+            assert!(state.connect_flow.is_none());
+            assert_eq!(state.overlay, Overlay::None);
+        });
     }
 
     /// The copy was deleted, and the file in iCloud Drive has another name by

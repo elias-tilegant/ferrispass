@@ -465,6 +465,8 @@ impl FirstStartService {
             .update(cx, |state, cx| state.open_vault_file(file, &copies, cx));
         self.is_about(Some(opened), cx);
         self.round += 1;
+        // The state says nothing where it has nothing to do.
+        self.look_at_the_file(cx);
         true
     }
 
@@ -542,18 +544,27 @@ impl FirstStartService {
             }
             return;
         }
+        self.look_at_the_file(cx);
+    }
+
+    /// Goes on from the lock screen of a chosen file once that is open, and
+    /// back if nobody asks for it.
+    fn look_at_the_file(&mut self, cx: &mut Context<Self>) {
         let Some(file) = &self.opened else {
             return;
         };
-        let state = state.read(cx);
+        let state = self.state.read(cx);
         let contents: Option<Contents> = state.contents_of(file);
         if let Some(contents) = contents {
             self.act(cx, |flow| flow.unlocked(contents));
+        } else if self.is_here(cx) || state.is_fetching() {
+            // It waits for its password, or is on its way. Another download or
+            // sign-in that fails in the main window is nothing to this page.
         } else if state.fetching_failed() {
             self.not_fetched(cx);
-        } else if !state.is_fetching() && !self.is_here(cx) {
+        } else {
             // Somebody has gone on in the main window: to another vault, or to
-            // an entry, which ends the download. The page waits for nothing.
+            // an entry, which ends the download. Or a lock waits for its save.
             self.act(cx, FirstStart::back);
             self.opened = None;
         }

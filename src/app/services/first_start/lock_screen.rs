@@ -64,10 +64,15 @@ impl Beside {
 
 impl FirstStartService {
     /// Whether the file is on this Mac, and the lock screen about it. The main
-    /// window can have another vault open while a file is on its way.
+    /// window can have another vault open while a file is on its way. One that
+    /// was refused there has its path in the state, and nobody asks for it.
     pub fn is_here(&self, cx: &App) -> bool {
-        let shown = || self.state.read(cx).current_vault_path();
-        self.beside.is_some() || self.opened.is_some() && shown() == self.opened
+        let state = self.state.read(cx);
+        let is_shown = || match state.vault_status() {
+            VaultStatus::Error { .. } => false,
+            _ => state.current_vault_path() == self.opened,
+        };
+        self.beside.is_some() || self.opened.is_some() && is_shown()
     }
 
     /// The vault that waits for its password. `None` while there is none, and
