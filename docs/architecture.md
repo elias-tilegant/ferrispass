@@ -139,7 +139,7 @@ Reference implementation: `try_restore_sync_binding` in `app/state/binding.rs`, 
 
 `AppShell` (in `src/ui/legacy/shell/`, split the same way) holds UI-local state (input fields, scroll positions, focus handles, debounce tasks) and subscribes to `AppState` via `cx.observe`. AppShell never mutates AppState directly - it dispatches actions or calls public methods on the `Entity<AppState>`.
 
-What has to work without a window lives in `src/app/services/`, one global for each: the clipboard, the settings, the lock with its idle check, the launch files, the global shortcuts and the menu bar item. `services::lock::lock_all` is the only way to lock.
+What has to work without a window lives in `src/app/services/`, one global for each: the clipboard, the settings, the lock with its idle check, the launch files, the global shortcuts, what macOS has allowed (the login item, typing into other apps), the command for Terminal and the menu bar item. `services::lock::lock_all` is the only way to lock.
 
 ## Trust boundaries
 
@@ -159,6 +159,7 @@ What has to work without a window lives in `src/app/services/`, one global for e
 │ Disk: ~/Library/Application Support/ferrispass/         │
 │   - settings.json    plain JSON, no secrets             │
 │   - recent.json      paths only, no passwords           │
+│   - last-update-look.json  a time and a version         │
 │   - sync/<hash>.json site/drive/item ids, no tokens     │
 └─────────────────────────────────────────────────────────┘
               │ Security framework (keyring crate)

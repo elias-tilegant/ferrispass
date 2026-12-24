@@ -170,6 +170,10 @@ const CATALOGUES: &[(&str, &str)] = &[
         "after_leave.yml",
         include_str!("../../locales/after_leave.yml"),
     ),
+    (
+        "app_settings.yml",
+        include_str!("../../locales/app_settings.yml"),
+    ),
     ("bundle.yml", include_str!("../../locales/bundle.yml")),
     ("common.yml", include_str!("../../locales/common.yml")),
     ("editor.yml", include_str!("../../locales/editor.yml")),

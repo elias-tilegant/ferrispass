@@ -71,6 +71,13 @@ pub fn set_menu(build: impl Fn() -> Menu + 'static) {
     system::set_menu(Rc::new(build));
 }
 
+/// Takes the item off the menu bar and puts it back. macOS remembers it for
+/// the name the item has, also after FerrisPass has quit, so whoever installs
+/// the item says which it is.
+pub fn set_visible(visible: bool) {
+    system::set_visible(visible);
+}
+
 /// Only the display holding our button matters. A missing window or
 /// screen gives us no reason to show a hint.
 pub fn item_screen_has_a_notch() -> bool {
@@ -373,6 +380,17 @@ mod system {
         });
     }
 
+    pub(super) fn set_visible(visible: bool) {
+        if MainThreadMarker::new().is_none() {
+            return;
+        }
+        INSTALLED.with(|slot| {
+            if let Some(installed) = slot.get() {
+                installed.item.setVisible(visible);
+            }
+        });
+    }
+
     pub(super) fn item_screen_has_a_notch() -> bool {
         let inset = INSTALLED.with(|slot| {
             let mtm = MainThreadMarker::new()?;
@@ -392,6 +410,7 @@ mod system {
     pub(super) fn set_image(_: &TemplateImage, _: &str) {}
     pub(super) fn set_value(_: Option<&str>) {}
     pub(super) fn set_menu(_: BuildMenu) {}
+    pub(super) fn set_visible(_: bool) {}
     pub(super) fn item_screen_has_a_notch() -> bool {
         false
     }
@@ -430,6 +449,7 @@ pub(crate) mod fake {
         misuse: bool,
         safe_top: Option<f64>,
         visibility_reads: usize,
+        hidden: bool,
     }
 
     thread_local! {
@@ -518,9 +538,27 @@ pub(crate) mod fake {
         });
     }
 
+    pub(super) fn set_visible(visible: bool) {
+        STATE.with_borrow_mut(|state| {
+            state.misuse |= state.events.is_none();
+            state.hidden = !visible;
+        });
+    }
+
+    /// Whether the item is on the menu bar.
+    pub(crate) fn is_visible() -> bool {
+        STATE.with_borrow(|state| state.events.is_some() && !state.hidden)
+    }
+
+    /// Hidden by an earlier run, which macOS remembers.
+    pub(crate) fn hide_as_macos_remembers() {
+        STATE.with_borrow_mut(|state| state.hidden = true);
+    }
+
     pub(crate) fn click() {
         STATE.with_borrow(|state| {
             if state.shown.is_none()
+                && !state.hidden
                 && let Some(sender) = &state.events
             {
                 let _ = sender.try_send(Event::Click(SystemTime::now()));
@@ -881,6 +919,7 @@ mod tests {
             "event.r#type()==NSEventType::RightMouseDown||control_click",
             "event.r#type()==NSEventType::LeftMouseDown&&event.modifierFlags().contains(NSEventModifierFlags::Control)",
             "row.tag()",
+            "installed.item.setVisible(visible)",
         ] {
             assert!(code.contains(call), "missing {call}");
         }
