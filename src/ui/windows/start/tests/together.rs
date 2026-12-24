@@ -675,6 +675,28 @@ fn the_last_page_waits_for_an_entry_that_is_not_saved(cx: &mut TestAppContext) {
     }
 }
 
+/// Somebody goes back from the last page while the main window asks. The answer
+/// does not end what they are at.
+#[gpui::test]
+fn an_answer_ends_no_page_somebody_went_back_to(cx: &mut TestAppContext) {
+    let state = with_all_windows(cx);
+    let app = first_start(cx, state);
+    app.with_a_vault(cx, "Noch einmal");
+    app.with(cx, |view, _, cx| view.act(cx, FirstStart::sheet_done));
+    unlock_another(cx, &app);
+    let main = open_main(cx);
+    unsaved::begin(cx, main);
+    to_the_front(cx, app.window);
+    app.keys(cx, "enter");
+    app.on(cx, Step::Reach);
+    app.keys(cx, "enter");
+    assert!(unsaved::is_asked_about(cx));
+    app.with(cx, |view, _, cx| view.back(cx));
+    unsaved::give_up(cx, main);
+    assert!(!unsaved::is_there(cx) && app.is_there(cx));
+    app.on(cx, Step::Ready);
+}
+
 /// The same for a file that somebody opens here, however it comes, and for a
 /// shared vault. The main window asks about it first, and nothing has changed
 /// yet. With the answer it goes on by itself.

@@ -166,6 +166,23 @@ fn without_a_link_there_is_a_list_to_search() {
     assert_eq!(join.take(), None);
 }
 
+/// Something held "Use this one" up. Once that is out of the way the same vault
+/// is fetched, and none that was chosen since.
+#[test]
+fn what_was_held_up_is_taken_again() {
+    let mut join = at_the_list();
+    join.choose(1);
+    let Some(Ask::Fetch(file)) = join.take() else {
+        panic!("there is a vault to take");
+    };
+    join.fetch_is_over();
+    join.choose(2);
+    assert_eq!(join.take_again(&file), None);
+    join.choose(1);
+    assert_eq!(join.take_again(&file), Some(Ask::Fetch(file.clone())));
+    assert_eq!(join.take_again(&file), None, "it is on its way");
+}
+
 #[test]
 fn an_empty_list_can_be_asked_for_again() {
     let mut join = at_the_list();

@@ -301,17 +301,12 @@ impl JoinService {
     // The file.
 
     /// Whether the main window asks about an entry first. The page is as it
-    /// was before then, and `file` is taken again once there is an answer,
-    /// unless somebody has gone on here.
+    /// was before then, and `file` is taken again once there is an answer.
     fn waits_for_an_entry(&mut self, file: &DriveItemHit, cx: &mut Context<Self>) -> bool {
-        // The number the next question gets, see `fetch_is_over`.
-        let question = self.join.question() + 1;
         let (service, file) = (cx.weak_entity(), file.clone());
         let again = move |cx: &mut App| {
             let _ = service.update(cx, |service, cx| {
-                if service.join.question() == question {
-                    service.act(cx, |join| join.take_again(&file));
-                }
+                service.act(cx, |join| join.take_again(&file));
             });
         };
         let waits = holds_an_entry(again, cx);

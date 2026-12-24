@@ -413,7 +413,7 @@ impl Join {
     }
 
     /// The same once more for `file`, after something held it up. Nothing
-    /// happens if somebody has chosen another one since.
+    /// happens if somebody has chosen another one since or left the page.
     pub fn take_again(&mut self, file: &DriveItemHit) -> Option<Ask> {
         self.meant().filter(|meant| *meant == file)?;
         self.take()
