@@ -38,6 +38,7 @@ use super::calendar::{Go, can_be_picked, go, sheet};
 use super::hang::sentence;
 use crate::i18n::calendar::{Week, month, region, week, whole_day};
 use crate::i18n::{Language, current_language};
+use crate::platform::key_repeat;
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::FpIcon;
@@ -72,11 +73,13 @@ actions!(
         CloseCalendar,
         NextPart,
         PartBefore,
+        KeyOnField,
     ]
 );
 
-/// The context of the open calendar, and of its days: on a tool in it Return
-/// and Space press the tool.
+/// The context of the field and everything in it, of the open calendar, and of
+/// its days: on a tool in it Return and Space press the tool.
+const FIELD: &str = "DayField";
 const CALENDAR: &str = "DayCalendar";
 const DAYS: &str = "DaysOfCalendar";
 
@@ -84,6 +87,12 @@ const DAYS: &str = "DaysOfCalendar";
 /// window around it.
 pub fn bind_keys(cx: &mut App) {
     let of = |context| Some(context);
+    // The first press closes the calendar or picks a day, and the field has the
+    // keyboard then. Without these the repeats would go on: Escape would leave
+    // the page, and Return open the calendar again when it comes up.
+    cx.bind_keys(
+        ["enter", "space", "escape"].map(|key| KeyBinding::new(key, KeyOnField, of(FIELD))),
+    );
     cx.bind_keys([
         KeyBinding::new("left", DayBefore, of(DAYS)),
         KeyBinding::new("right", DayAfter, of(DAYS)),
@@ -387,7 +396,11 @@ impl DayField {
         .key_context(CALENDAR)
         .on_action(cx.listener(|this, _: &MonthBefore, _, cx| this.go(Go::Months(-1), cx)))
         .on_action(cx.listener(|this, _: &MonthAfter, _, cx| this.go(Go::Months(1), cx)))
-        .on_action(cx.listener(|this, _: &CloseCalendar, window, cx| this.close(window, cx)))
+        .on_action(cx.listener(|this, _: &CloseCalendar, window, cx| {
+            if !key_repeat::is_a_repeat() {
+                this.close(window, cx);
+            }
+        }))
         .on_action(cx.listener(|this, _: &NextPart, window, cx| this.tab(1, window, cx)))
         .on_action(cx.listener(|this, _: &PartBefore, window, cx| this.tab(-1, window, cx)))
         .on_mouse_down_out(cx.listener(|this, _, window, cx| this.close(window, cx)))
@@ -416,8 +429,10 @@ impl DayField {
                 .on_action(cx.listener(|this, _: &WeekStart, _, cx| this.go(Go::WeekStart, cx)))
                 .on_action(cx.listener(|this, _: &WeekEnd, _, cx| this.go(Go::WeekEnd, cx)))
                 .on_action(cx.listener(|this, _: &PickDay, window, cx| {
-                    let day = this.open.as_ref().map(|open| open.at);
-                    this.pick(day, window, cx);
+                    if !key_repeat::is_a_repeat() {
+                        let day = this.open.as_ref().map(|open| open.at);
+                        this.pick(day, window, cx);
+                    }
                 }))
                 .children(days),
         )
@@ -656,6 +671,12 @@ impl Render for DayField {
         });
         div()
             .debug_selector(|| "fp-day-field".into())
+            .key_context(FIELD)
+            .on_action(|_: &KeyOnField, _, cx| {
+                if !key_repeat::is_a_repeat() {
+                    cx.propagate();
+                }
+            })
             .relative()
             .max_w_full()
             // Before the calendar hears of the same press and closes.

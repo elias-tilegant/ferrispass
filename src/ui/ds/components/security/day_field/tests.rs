@@ -5,8 +5,8 @@ use std::rc::Rc;
 
 use gpui::accesskit::Live;
 use gpui::{
-    AppContext as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point,
-    TestAppContext, VisualTestContext,
+    AppContext as _, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent,
+    MouseUpEvent, Pixels, Point, TestAppContext, VisualTestContext,
 };
 
 use super::super::super::main_window::EntryStep;
@@ -127,6 +127,22 @@ fn focused(days: &Days, cx: &mut VisualTestContext) -> String {
         let has = names.iter().find(|(part, _)| part.is_focused(window));
         has.map(|(_, name)| (*name).to_string()).unwrap_or_default()
     })
+}
+
+/// `key` as macOS sends it, the first time or once more while it is held.
+fn key_down(cx: &mut VisualTestContext, key: &str, is_held: bool) {
+    key_repeat::fake::set_held(is_held);
+    cx.simulate_event(KeyDownEvent {
+        keystroke: Keystroke::parse(key).expect("a key"),
+        is_held,
+        prefer_character_input: false,
+    });
+    key_repeat::fake::set_held(false);
+}
+
+fn key_up(cx: &mut VisualTestContext, key: &str) {
+    let keystroke = Keystroke::parse(key).expect("a key");
+    cx.simulate_event(KeyUpEvent { keystroke });
 }
 
 fn button_down(cx: &mut VisualTestContext, position: Point<Pixels>) {
@@ -438,6 +454,56 @@ fn the_calendar_stays_while_the_window_is_in_the_background(cx: &mut TestAppCont
     settle(cx);
     assert!(days.is_open(cx));
     assert_eq!(focused(&days, cx), "2026-11-30");
+}
+
+/// A held Escape closes the calendar and goes no further.
+#[gpui::test]
+fn a_held_escape_closes_only_the_calendar(cx: &mut TestAppContext) {
+    let (days, cx) = days(cx, Some(date(2026, 11, 30)), EntryShape::default());
+    click(cx, "fp-day-field");
+    key_down(cx, "escape", false);
+    assert!(!days.is_open(cx));
+    for _ in 0..3 {
+        key_down(cx, "escape", true);
+    }
+    key_up(cx, "escape");
+    assert_eq!(days.around.get(), 0, "the window has heard none of it");
+    key_down(cx, "escape", false);
+    assert_eq!(days.around.get(), 1, "but it hears the next one");
+
+    // Nor does one that was held before close a calendar that opens.
+    click(cx, "fp-day-field");
+    key_down(cx, "escape", true);
+    assert!(days.is_open(cx));
+}
+
+/// A held Return picks one day. It opens the calendar neither again nor for
+/// a second day.
+#[gpui::test]
+fn a_held_return_picks_once(cx: &mut TestAppContext) {
+    for key in ["enter", "space"] {
+        let (days, cx) = days(cx, Some(date(2026, 11, 30)), EntryShape::default());
+        click(cx, "fp-day-field");
+        key_down(cx, key, true);
+        assert!(days.is_open(cx), "{key}: it was held before");
+        assert_eq!(days.picked(), []);
+        cx.simulate_keystrokes("right");
+        key_down(cx, key, false);
+        assert_eq!(days.picked(), [Some(date(2026, 12, 1))], "{key}");
+        for _ in 0..3 {
+            key_down(cx, key, true);
+        }
+        key_up(cx, key);
+        assert!(!days.is_open(cx), "{key}");
+        assert_eq!(days.picked(), []);
+        assert_eq!(days.around.get(), 0);
+        // A press of its own opens it, and one that is held a little too.
+        key_down(cx, key, false);
+        key_down(cx, key, true);
+        key_up(cx, key);
+        assert!(days.is_open(cx), "{key}");
+        cx.simulate_keystrokes("escape");
+    }
 }
 
 /// The day goes away while the focus is on the verb that would remove it. The
