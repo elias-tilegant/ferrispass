@@ -1,13 +1,16 @@
-//! Every `settings.json` this build writes has to load into 0.9.2.
+//! Every `settings.json` this build writes has to load into 0.9.2 and every
+//! version up to 0.9.5, which read the same fields the same way.
 //!
-//! Someone who tries a newer build and goes back to 0.9.2 keeps the same
+//! Someone who tries a newer build and goes back to one of them keeps the same
 //! settings file. 0.9.2 parses it with `serde_json` and, on any error, falls
 //! back to the defaults without saying so. A renamed field, a changed type or a
 //! renamed value would quietly reset their auto-lock, clipboard and Touch ID
 //! choices. New fields are fine: 0.9.2 ignores what it does not know, which is
 //! why the copy below has no `deny_unknown_fields`.
 
-use ferrispass::app::settings::{AppSettings, TextSize, ThemeChoice, WindowBoundsSetting};
+use ferrispass::app::settings::{
+    AppSettings, ListDensity, TextSize, ThemeChoice, WindowBoundsSetting,
+};
 use ferrispass::keepass::limits::{Argon2Variant, KdfCost};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -108,12 +111,15 @@ fn every_field_set(theme: ThemeChoice) -> AppSettings {
         auto_type_enabled: true,
         auto_type_hotkey: "ctrl+shift+KeyA".to_string(),
         quick_access_hotkey_enabled: false,
+        quick_access_hotkey: "alt+shift+super+KeyK".to_string(),
+        menu_bar_item: false,
         notch_hint_shown: true,
         auto_type_sequence: "{PASSWORD}{ENTER}".to_string(),
         biometric_allow_passcode_fallback: false,
         auto_sync_secs: Some(300),
         theme,
         text_size: TextSize::Large,
+        list_density: ListDensity::Compact,
         window: Some(WindowBoundsSetting {
             x: 40.0,
             y: 64.5,
@@ -271,5 +277,45 @@ fn settings_from_before_read_the_field_as_not_shown() {
             shown
         );
         serde_json::from_str::<Settings092>(&json).unwrap();
+    }
+}
+
+/// Before the shortcut was free, before the menu bar item could be switched
+/// off and before the list had two densities, a file meant ⌃⌥⌘P, an item and
+/// two lines. It still does, and nothing else in it is lost.
+#[test]
+fn a_settings_file_from_before_these_choices_means_what_it_meant() {
+    let mut before = serde_json::to_value(every_field_set(ThemeChoice::Dark)).unwrap();
+    let fields = before.as_object_mut().unwrap();
+    for field in ["quick_access_hotkey", "menu_bar_item", "list_density"] {
+        fields.remove(field).expect(field);
+    }
+    let loaded: AppSettings = serde_json::from_value(before).unwrap();
+    let expected = AppSettings {
+        quick_access_hotkey: "ctrl+alt+super+KeyP".to_string(),
+        menu_bar_item: true,
+        list_density: ListDensity::TwoLines,
+        ..every_field_set(ThemeChoice::Dark)
+    };
+    assert_eq!(loaded, expected);
+}
+
+/// A density this build has never heard of, from a newer one.
+#[test]
+fn an_unknown_list_density_costs_nothing_but_itself() {
+    let mut newer = serde_json::to_value(every_field_set(ThemeChoice::Dark)).unwrap();
+    for unknown in [
+        Value::from("three_lines"),
+        Value::from(7),
+        Value::Null,
+        serde_json::json!({ "lines": 3 }),
+    ] {
+        newer["list_density"] = unknown;
+        let loaded: AppSettings = serde_json::from_value(newer.clone()).unwrap();
+        let expected = AppSettings {
+            list_density: ListDensity::TwoLines,
+            ..every_field_set(ThemeChoice::Dark)
+        };
+        assert_eq!(loaded, expected);
     }
 }

@@ -1,10 +1,14 @@
 //! The menu bar item follows the vaults and the copy on the clipboard, also
 //! when the main window is hidden. AppKit sends plain events. Only this
 //! listener calls back into the app.
+//!
+//! The settings can take the item off the menu bar. It is still there then,
+//! and its menu and image follow as before, so it is right the moment it
+//! comes back. The ways into the app without it are the Dock and the shortcut.
 
 #![forbid(unsafe_code)]
 
-use gpui::{App, AppContext as _, Entity, Focusable, Global, Task};
+use gpui::{App, AppContext as _, Entity, Focusable, Global, Subscription, Task};
 
 use crate::app::registry::CommandId;
 use crate::app::services::activity::{self, ActivitySource};
@@ -24,6 +28,7 @@ struct Listener {
     /// Only the tests ask it anything. The item follows it by itself.
     _follower: Entity<follow::Follower>,
     _events: Task<()>,
+    _visible: Subscription,
 }
 
 impl Global for Listener {}
@@ -34,6 +39,11 @@ pub fn install(state: Entity<AppState>, cx: &mut App) {
     let Some(events) = status_item::install() else {
         return;
     };
+    let settings = SettingsStore::handle(cx);
+    status_item::set_visible(settings.read(cx).get().menu_bar_item);
+    let visible = cx.observe(&settings, |settings, cx| {
+        status_item::set_visible(settings.read(cx).get().menu_bar_item);
+    });
     let follower = cx.new(|cx| follow::Follower::new(state.clone(), cx));
     let listen = cx.spawn(async move |cx| {
         let mut choice = None;
@@ -49,6 +59,7 @@ pub fn install(state: Entity<AppState>, cx: &mut App) {
     cx.set_global(Listener {
         _follower: follower,
         _events: listen,
+        _visible: visible,
     });
 }
 
@@ -57,6 +68,7 @@ pub fn install(state: Entity<AppState>, cx: &mut App) {
 pub fn notch_hint_due(cx: &mut App) -> bool {
     let settings = SettingsStore::handle(cx).read(cx).get();
     !settings.notch_hint_shown
+        && settings.menu_bar_item
         && settings.quick_access_hotkey_enabled
         && super::hotkeys::registered(cx).quick_access.is_some()
         && status_item::item_screen_has_a_notch()

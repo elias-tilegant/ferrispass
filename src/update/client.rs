@@ -27,7 +27,8 @@ const MAX_BUNDLE_BYTES: u64 = 512 * 1024 * 1024;
 
 /// Ask the GitHub-hosted, signed manifest whether a newer release exists.
 /// Blocking: call from `cx.background_spawn`.
-pub fn check() -> Result<Option<UpdateInfo>, UpdateError> {
+#[cfg_attr(test, allow(dead_code))]
+pub(super) fn check() -> Result<Option<UpdateInfo>, UpdateError> {
     ensure_signing_configured()?;
 
     let release = fetch_verified_manifest()?;
@@ -50,7 +51,8 @@ pub fn check() -> Result<Option<UpdateInfo>, UpdateError> {
 ///
 /// `on_progress(downloaded, total)` receives cumulative downloaded bytes.
 /// Blocking: call from `cx.background_spawn`.
-pub fn install<F>(expected: &UpdateInfo, on_progress: F) -> Result<UpdateInfo, UpdateError>
+#[cfg_attr(test, allow(dead_code))]
+pub(super) fn install<F>(expected: &UpdateInfo, on_progress: F) -> Result<UpdateInfo, UpdateError>
 where
     F: Fn(usize, Option<u64>) + Send + 'static,
 {
@@ -62,7 +64,8 @@ where
     let current = current_version()?;
     let update = check_update(current, config)
         .map_err(map_err)?
-        .ok_or_else(|| UpdateError::Network("no update available at install time".into()))?;
+        // The manifest has one, so the two answers are not from one release.
+        .ok_or(UpdateError::ManifestMismatch)?;
 
     release.validate_candidate(&update)?;
     let info = release.info();

@@ -8,10 +8,11 @@
 //!    once, on the state and the services, and leaves nothing to an observer
 //!    of a window: a window that closes in the same update never hears of the
 //!    lock.
-//! 2. The order is fixed: secure event input, the Auto-Type token, the quick
-//!    access panel, the vaults (set aside while a save is open), our copy on
-//!    the clipboard, the launch files, and then the views, which hear
-//!    [`Locked`] once all of that is done.
+//! 2. The order is fixed: secure event input, a shortcut field that listens
+//!    in the settings, the Auto-Type token, the quick access panel, the vaults
+//!    (set aside while a save is open), our copy on the clipboard, the launch
+//!    files, and then the views, which hear [`Locked`] once all of that is
+//!    done.
 //! 3. [`wipe`] is the one place that clears the clipboard and the launch
 //!    files. A lock ends in it, and so do quitting, however the quit started,
 //!    and any other change of the open vault, which this service sees by
@@ -31,7 +32,7 @@ use std::time::{Duration, SystemTime};
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Subscription, Task};
 
 use super::settings::{SettingsEvent, SettingsStore};
-use super::{activity, clipboard, launches, save_retry};
+use super::{activity, clipboard, launches, save_retry, shortcuts};
 #[cfg(target_os = "macos")]
 use crate::app::VaultStatus;
 use crate::app::{AppState, actions};
@@ -134,6 +135,8 @@ pub fn lock_all(reason: LockReason, cx: &mut App) {
             == Some(true);
 
     secure_input::release_all(cx);
+    // It takes every key of its window, and the next ones are the password.
+    shortcuts::cancel(cx);
     state.update(cx, |state, _| state.rotate_auto_type_context());
     panel::close_and_forget(cx);
     // Queued before the state's own change, so that is the order in which
@@ -240,6 +243,8 @@ impl LockService {
         let vault = state.read(cx).vault_on_screen();
         if self.vault_seen != vault {
             self.vault_seen = vault;
+            // Another vault may ask for its password in the same window.
+            shortcuts::cancel(cx);
             wipe(cx);
         }
     }

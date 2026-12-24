@@ -1,11 +1,12 @@
 //! One listener for the global shortcuts.
 //!
-//! FerrisPass has two: ⌃⌥⌘P opens the quick access panel, and the Auto-Type
-//! shortcut (⌃⌥⌘V unless the user picked another) types into the app in
-//! front. Both are registered through one [`HotkeyRegistry`], so the process
-//! has one `GlobalHotKeyManager`, and one poll loop reads the channel both
-//! report on. The loop runs at app level, not on a window: the panel opens
-//! without one, and hiding the main window with Cmd+W does not stop it.
+//! FerrisPass has two: one opens the quick access panel, ⌃⌥⌘P unless the user
+//! picked another, and the Auto-Type shortcut (⌃⌥⌘V to begin with) types into
+//! the app in front. Both are registered through one [`HotkeyRegistry`], so
+//! the process has one `GlobalHotKeyManager`, and one poll loop reads the
+//! channel both report on. The loop runs at app level, not on a window: the
+//! panel opens without one, and hiding the main window with Cmd+W does not
+//! stop it.
 //!
 //! - Each pass takes every event that arrived and hands each press of a
 //!   registered shortcut on, in the order they came ([`drain_pressed`]).
@@ -27,6 +28,10 @@
 //!   manager. What a save changes is let go of before anything is
 //!   registered, so a combo one shortcut gives up goes to the other in the
 //!   same save.
+//! - [`change`] is the way to a new shortcut. It registers the new one before
+//!   it lets go of the old one, so a refusal by macOS costs nothing.
+//! - While a shortcut field of the settings listens, a press is not carried
+//!   out but goes to the field (`super::shortcuts`).
 
 use std::time::Duration;
 
@@ -35,12 +40,11 @@ use gpui::{App, Global, Task};
 
 use crate::app::AppSettings;
 use crate::app::services::activity::{self, ActivitySource};
-use crate::autotype::hotkey::{self, HotkeyRegistry};
+use crate::app::services::settings::SettingsStore;
+use crate::app::services::shortcuts;
+use crate::app::shortcuts::Combo;
+use crate::autotype::hotkey::{self, HotkeyError, HotkeyRegistry};
 use crate::ui::AppShell;
-
-/// The quick access shortcut, ⌃⌥⌘P. It is not configurable; the settings
-/// only switch it on and off.
-pub const QUICK_ACCESS_HOTKEY: &str = "ctrl+alt+super+KeyP";
 
 /// How often the loop drains the channel. ~30 Hz: fast enough that nobody
 /// notices a delay between the press and what it opens, slow enough that
@@ -90,6 +94,11 @@ impl Registered {
             Shortcut::QuickAccess => &mut self.quick_access,
             Shortcut::AutoType => &mut self.auto_type,
         }
+    }
+
+    /// Whether a press of `shortcut` arrives here at all.
+    pub fn holds(mut self, shortcut: Shortcut) -> bool {
+        self.slot(shortcut).is_some()
     }
 }
 
@@ -190,6 +199,22 @@ impl HotkeyLoop {
         }
     }
 
+    /// Registers `combo` for `shortcut` and only then lets go of the one it
+    /// had. If macOS refuses, nothing is different.
+    fn swap(&mut self, shortcut: Shortcut, combo: Combo) -> Result<(), HotkeyError> {
+        if *self.registered.slot(shortcut) == Some(combo.id()) {
+            return Ok(());
+        }
+        let registry = match &mut self.registry {
+            Some(registry) => registry,
+            none => none.insert(Registry::new()?),
+        };
+        let id = registry.register(&combo.to_setting())?;
+        self.unregister(shortcut);
+        *self.registered.slot(shortcut) = Some(id);
+        Ok(())
+    }
+
     fn unregister(&mut self, shortcut: Shortcut) {
         if let Some(id) = self.registered.slot(shortcut).take()
             && let Some(registry) = &mut self.registry
@@ -199,15 +224,65 @@ impl HotkeyLoop {
     }
 }
 
+/// Makes `combo` the keys of `shortcut`, in the settings and with macOS, and
+/// says whether macOS took them. If not, the shortcut from before still works
+/// and the settings still name it. Auto-Type that is switched off gets its
+/// keys for later and registers nothing.
+pub fn change(shortcut: Shortcut, combo: Combo, cx: &mut App) -> bool {
+    let settings = SettingsStore::handle(cx);
+    let used = match shortcut {
+        Shortcut::QuickAccess => true,
+        Shortcut::AutoType => settings.read(cx).get().auto_type_enabled,
+    };
+    if used
+        && cx
+            .default_global::<HotkeyLoop>()
+            .swap(shortcut, combo)
+            .is_err()
+    {
+        return false;
+    }
+    settings.update(cx, |settings, cx| {
+        settings.update(
+            |settings| match shortcut {
+                Shortcut::QuickAccess => {
+                    settings.quick_access_hotkey = combo.to_setting();
+                    settings.quick_access_hotkey_enabled = true;
+                }
+                Shortcut::AutoType => settings.auto_type_hotkey = combo.to_setting(),
+            },
+            cx,
+        );
+    });
+    follow_the_settings(cx);
+    true
+}
+
+/// Switches the quick access shortcut off. Its keys stay in the settings.
+pub fn switch_quick_access_off(cx: &mut App) {
+    SettingsStore::handle(cx).update(cx, |settings, cx| {
+        settings.update(|settings| settings.quick_access_hotkey_enabled = false, cx);
+    });
+    follow_the_settings(cx);
+}
+
+/// [`reconcile`] with the settings as they are now, for a change that must
+/// not wait for a main window to hear of it.
+pub fn follow_the_settings(cx: &mut App) {
+    let settings = SettingsStore::handle(cx).read(cx).get().clone();
+    reconcile(&settings, cx);
+}
+
 /// Registers and unregisters the shortcuts to match `settings`: the quick
-/// access shortcut with `quick_access_hotkey_enabled`, the Auto-Type one with
+/// access shortcut with `quick_access_hotkey_enabled` and
+/// `quick_access_hotkey`, the Auto-Type one with
 /// `auto_type_enabled` and `auto_type_hotkey`. Starts the loop when the first
 /// shortcut is registered and stops it when none is left. Main thread only,
 /// like every call into the manager.
 pub fn reconcile(settings: &AppSettings, cx: &mut App) {
     let quick_access = settings
         .quick_access_hotkey_enabled
-        .then_some(QUICK_ACCESS_HOTKEY);
+        .then_some(settings.quick_access_hotkey.as_str());
     let auto_type = settings
         .auto_type_enabled
         .then_some(settings.auto_type_hotkey.as_str());
@@ -236,6 +311,12 @@ pub fn reconcile(settings: &AppSettings, cx: &mut App) {
     }
 }
 
+/// Drops the presses the loop has not looked at yet. Called when a shortcut
+/// field stops listening: they were meant for the field.
+pub(super) fn drop_waiting_presses() {
+    drop(take_events());
+}
+
 /// The ids of the shortcuts registered now.
 pub fn registered(cx: &App) -> Registered {
     cx.try_global::<HotkeyLoop>()
@@ -255,13 +336,31 @@ pub fn error(shortcut: Shortcut, cx: &App) -> Option<String> {
     }
 }
 
+/// The keys that open the quick access panel now. `None` while there are none:
+/// the shortcut is switched off, or macOS did not register it.
+pub fn quick_access(cx: &mut App) -> Option<Combo> {
+    let id = registered(cx).quick_access?;
+    let settings = SettingsStore::handle(cx).read(cx).get();
+    Combo::from_setting(&settings.quick_access_hotkey).filter(|combo| combo.id() == id)
+}
+
 /// Hands each press in `events` on: the quick access shortcut opens or
 /// closes the panel and counts as activity, the Auto-Type shortcut goes to
 /// the main window, the way it did when the loop ran on the window, unless
 /// the panel is open.
+///
+/// If one of the presses ends the recording of a shortcut in the settings, the
+/// ones after it are dropped. They were pressed before anybody could see that.
 fn handle(events: Vec<GlobalHotKeyEvent>, cx: &mut App) {
     let ids = registered(cx);
+    let recording = shortcuts::is_listening(cx);
     for shortcut in drain_pressed(events.into_iter(), &ids) {
+        if recording && !shortcuts::is_listening(cx) {
+            return;
+        }
+        if shortcuts::arrived(shortcut, cx) {
+            continue;
+        }
         match shortcut {
             Shortcut::QuickAccess => {
                 activity::touch(ActivitySource::Hotkey);
@@ -270,7 +369,9 @@ fn handle(events: Vec<GlobalHotKeyEvent>, cx: &mut App) {
                     panel::close(cx);
                 } else {
                     let hint = super::menubar::notch_hint_due(cx)
-                        .then_some(crate::ui::vm::panel::Hint::MenuBarOverflow);
+                        .then(|| quick_access(cx))
+                        .flatten()
+                        .map(crate::ui::vm::panel::Hint::MenuBarOverflow);
                     panel::open_with_hint(hint, cx);
                 }
             }
@@ -295,6 +396,7 @@ mod tests {
     use gpui::TestAppContext;
 
     use super::*;
+    use crate::app::shortcuts::QUICK_ACCESS_DEFAULT;
     use crate::autotype::hotkey::{DEFAULT_HOTKEY, fake, parse_combo};
 
     const QUICK: u32 = 7;
@@ -398,7 +500,7 @@ mod tests {
     #[gpui::test]
     fn one_manager_carries_both_registrations(cx: &mut TestAppContext) {
         fake::reset();
-        let quick = id_of(QUICK_ACCESS_HOTKEY);
+        let quick = id_of(QUICK_ACCESS_DEFAULT);
         let auto = id_of(DEFAULT_HOTKEY);
 
         cx.update(|cx| reconcile(&settings(true, true), cx));
@@ -425,7 +527,7 @@ mod tests {
     #[gpui::test]
     fn reconcile_registers_only_what_the_settings_ask_for(cx: &mut TestAppContext) {
         fake::reset();
-        let quick = id_of(QUICK_ACCESS_HOTKEY);
+        let quick = id_of(QUICK_ACCESS_DEFAULT);
         let auto = id_of(DEFAULT_HOTKEY);
         let cases = [
             ((true, true), (Some(quick), Some(auto))),
@@ -473,7 +575,7 @@ mod tests {
         fake::refuse(DEFAULT_HOTKEY);
         cx.update(|cx| reconcile(&settings(true, true), cx));
         let registered = cx.update(|cx| registered(cx));
-        assert_eq!(registered.quick_access, Some(id_of(QUICK_ACCESS_HOTKEY)));
+        assert_eq!(registered.quick_access, Some(id_of(QUICK_ACCESS_DEFAULT)));
         assert_eq!(registered.auto_type, None);
         assert!(cx.update(|cx| error(Shortcut::AutoType, cx)).is_some());
         assert_eq!(cx.update(|cx| error(Shortcut::QuickAccess, cx)), None);
@@ -495,9 +597,9 @@ mod tests {
     #[gpui::test]
     fn a_combo_auto_type_lets_go_of_goes_to_quick_access_in_the_same_save(cx: &mut TestAppContext) {
         fake::reset();
-        let quick = id_of(QUICK_ACCESS_HOTKEY);
+        let quick = id_of(QUICK_ACCESS_DEFAULT);
         let mut clash = settings(false, true);
-        clash.auto_type_hotkey = QUICK_ACCESS_HOTKEY.to_string();
+        clash.auto_type_hotkey = QUICK_ACCESS_DEFAULT.to_string();
         cx.update(|cx| reconcile(&clash, cx));
         assert_eq!(cx.update(|cx| registered(cx)).auto_type, Some(quick));
 
@@ -533,7 +635,7 @@ mod tests {
 
         let _app = panel::tests::open_app(cx, &[panel::tests::entry("Salesforce")]);
         cx.update(|cx| reconcile(&settings(true, true), cx));
-        let quick = id_of(QUICK_ACCESS_HOTKEY);
+        let quick = id_of(QUICK_ACCESS_DEFAULT);
         let ten_minutes = Duration::from_secs(600);
 
         activity::reset(SystemTime::now() - ten_minutes);
