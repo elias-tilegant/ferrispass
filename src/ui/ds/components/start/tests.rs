@@ -790,6 +790,52 @@ fn the_middle_of_a_page_scrolls(cx: &mut TestAppContext) {
     assert_eq!(at(cx, "row-a").top(), first);
 }
 
+/// What went wrong stands at the end. It is in view as soon as it is there,
+/// and again when it is something else. Until then the page stays where
+/// somebody has scrolled to.
+#[gpui::test]
+fn what_went_wrong_comes_into_view(cx: &mut TestAppContext) {
+    let wrong = Rc::new(Cell::new(None::<&str>));
+    let says = wrong.clone();
+    let cx = probe::window(cx, move |window, _| {
+        window.set_rem_size(px(13.));
+        let part = |name: &'static str, height| {
+            div()
+                .debug_selector(move || name.into())
+                .flex_none()
+                .h(px(height))
+        };
+        let page = StartPage::new("Title")
+            .child(part("begins", 400.))
+            .child(part("ends", 30.))
+            .went_wrong(says.get().map(Into::into))
+            .action(go());
+        StartFrame::new(Stage::Low, page).into_any_element()
+    });
+    cx.simulate_resize(size(px(460.), px(400.)));
+    let mut ends_in_view = |now: Option<&'static str>, scrolls_up: bool| {
+        wrong.set(now);
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        let middle = cx.debug_bounds("fp-start-middle").expect("the middle");
+        let end = cx.debug_bounds("ends").expect("the end").bottom();
+        if scrolls_up {
+            cx.simulate_event(gpui::ScrollWheelEvent {
+                position: middle.center(),
+                delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(500.))),
+                ..Default::default()
+            });
+        }
+        end <= middle.bottom()
+    };
+    assert!(!ends_in_view(None, false));
+    assert!(ends_in_view(Some("No room"), true));
+    assert!(!ends_in_view(Some("No room"), false), "it was read");
+    assert!(ends_in_view(Some("Not allowed"), true));
+    assert!(!ends_in_view(None, false));
+    assert!(ends_in_view(Some("Not allowed"), false));
+}
+
 /// A list takes the room there is and scrolls on its own, down to three rows.
 /// In a window that is lower still the page scrolls.
 #[gpui::test]

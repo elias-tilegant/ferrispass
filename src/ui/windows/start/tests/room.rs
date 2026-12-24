@@ -8,6 +8,7 @@
 
 use super::*;
 use crate::app::settings::{TextSize, ThemeChoice};
+use crate::app::start::Place;
 use crate::app::unlock::failure::UnlockFailure;
 use crate::i18n::Language;
 use crate::i18n::shown_in::with;
@@ -70,7 +71,7 @@ fn a_new_vault_has_room(cx: &mut TestAppContext) {
         let folder = home().join(format!("Neu, {LONG}"));
         fs::create_dir_all(&folder).unwrap();
         app.keys(cx, "1");
-        let far = crate::app::start::Place::Folder(folder);
+        let far = Place::Folder(folder);
         app.with(cx, |view, _, cx| {
             view.act(cx, |flow| {
                 flow.type_name(LONG);
@@ -149,6 +150,23 @@ fn a_place_that_does_not_work_has_room(cx: &mut TestAppContext) {
             Some(CreateError::NameTaken)
         );
         has_room(&app, cx, "a name that is taken");
+
+        // Whoever pressed the button sees why nothing came of it.
+        for (text, width, height) in WINDOWS {
+            cx.update(|cx| ds::apply_choice(ThemeChoice::Light, text, None, cx));
+            app.see(cx).simulate_resize(size(px(width), px(height)));
+            app.with(cx, |view, _, cx| {
+                view.act(cx, |flow| flow.choose_place(Place::ThisMac));
+            });
+            assert_eq!(app.flow(cx, FirstStart::failure), None);
+            app.with(cx, |view, window, cx| view.go_on(window, cx));
+            assert!(app.flow(cx, FirstStart::failure).is_some());
+            let mut cx = app.see(cx);
+            let middle = cx.debug_bounds("fp-start-middle").expect("the middle");
+            let says = cx.debug_bounds("fp-start-hint").expect("what is wrong");
+            assert!(middle.contains(&says.center()), "{width} by {height}");
+            assert!(says.bottom() <= middle.bottom() + px(1.));
+        }
     });
 }
 

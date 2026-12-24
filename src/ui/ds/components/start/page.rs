@@ -9,7 +9,8 @@
 //!
 //! What is between the title and the foot scrolls where it has no room: on a
 //! small display, or with a long name in it. So nothing ever lies behind the
-//! main action or below the window. Tab scrolls to where it leads.
+//! main action or below the window. Tab scrolls to where it leads, and what
+//! went wrong scrolls into view.
 
 use std::ops::Range;
 
@@ -89,6 +90,7 @@ pub struct StartPage {
     content: Vec<AnyElement>,
     in_the_middle: bool,
     has_a_list: bool,
+    wrong: Option<SharedString>,
     action: Option<MainAction>,
     others: Vec<QuietVerb>,
 }
@@ -99,9 +101,19 @@ struct Middle {
     scroll: ScrollHandle,
     /// What had the keyboard when the page was drawn last.
     keyboard: Option<WeakFocusHandle>,
+    /// And what it said went wrong.
+    wrong: Option<SharedString>,
 }
 
 impl Middle {
+    /// Goes to the end, where `wrong` stands, once that is another one.
+    fn note(&mut self, wrong: Option<SharedString>) {
+        if wrong.is_some() && wrong != self.wrong {
+            self.scroll.scroll_to_bottom();
+        }
+        self.wrong = wrong;
+    }
+
     /// Scrolls until `what` is in `room`, and says whether that is a change.
     fn show(&self, what: Bounds<Pixels>, room: Bounds<Pixels>, fold: Pixels) -> bool {
         let up = room.top() - what.top();
@@ -172,6 +184,7 @@ impl StartPage {
             content: Vec::new(),
             in_the_middle: false,
             has_a_list: false,
+            wrong: None,
             action: None,
             others: Vec::new(),
         }
@@ -228,6 +241,13 @@ impl StartPage {
         self
     }
 
+    /// The last thing on the page says what went wrong, if something did.
+    /// Whoever pressed the button has to see it, also in a low window.
+    pub fn went_wrong(mut self, wrong: Option<SharedString>) -> Self {
+        self.wrong = wrong;
+        self
+    }
+
     pub fn children(mut self, content: impl IntoIterator<Item = impl IntoElement>) -> Self {
         self.content
             .extend(content.into_iter().map(IntoElement::into_any_element));
@@ -261,7 +281,10 @@ impl RenderOnce for StartPage {
             cx,
             |_, _| Middle::default(),
         );
-        let scroll = middle.read(cx).scroll.clone();
+        let scroll = middle.update(cx, |middle, _| {
+            middle.note(self.wrong);
+            middle.scroll.clone()
+        });
         let centered = self.centered;
         let secondary = colors.text_secondary.hsla;
         // The window stays the same one, so VoiceOver would not notice that

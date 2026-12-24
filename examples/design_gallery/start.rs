@@ -516,6 +516,7 @@ pub fn window(samples: &Samples, moment: Moment, cx: &App) -> AnyElement {
                 .child(name)
                 .child(div().pt(u(18.)).child(places))
                 .child(div().pt(u(12.)).child(below))
+                .went_wrong(taken.then(|| tr!("start.place.error.name_taken")))
                 .action(main_action(tr!("start.go_on")));
             StartFrame::new(Stage::Low, page).step(1, tr!("start.step", n = 1))
         }

@@ -79,13 +79,13 @@ impl StartView {
             };
             places = places.choice(icon, choice.title, choice.text);
         }
-        let line = match page.error {
+        let line = match page.error.clone() {
             Some(error) => Some(Hint::danger("start-error", error)),
             None => page
                 .sentence
                 .map(|sentence| Hint::plain("start-where", sentence)),
         };
-        let why_not = page.why_not;
+        let (wrong, why_not) = (page.error, page.why_not);
         let page = StartPage::new(tr!("start.place.title"))
             .lead(tr!("start.place.text"))
             .child(TextField::new(
@@ -95,6 +95,7 @@ impl StartView {
             ))
             .child(below(18., places))
             .children(line.map(|line| below(12., line)))
+            .went_wrong(wrong)
             .action(self.main_action(page.button, window, cx).why_not(why_not));
         self.dotted(StartFrame::new(Stage::Low, page), cx)
     }
@@ -277,10 +278,13 @@ impl StartView {
         } else {
             sheet.child(self.slots(&page, cx))
         };
-        let sheet = sheet.children(hint.map(|hint| below(14., hint))).action(
-            self.main_action(page.button, window, cx)
-                .why_not(page.why_not),
-        );
+        let sheet = sheet
+            .children(hint.map(|hint| below(14., hint)))
+            .went_wrong(page.wrong)
+            .action(
+                self.main_action(page.button, window, cx)
+                    .why_not(page.why_not),
+            );
         self.dotted(StartFrame::new(Stage::Low, sheet), cx)
     }
 

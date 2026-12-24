@@ -145,10 +145,11 @@ impl StartView {
                     tr!("start.existing.drag"),
                     Some(tr!("start.existing.ending")),
                 ))
-                .children(trouble.map(|trouble| {
+                .children(trouble.clone().map(|trouble| {
                     below(12., Hint::attention("start-trouble", trouble)).pb(u(12.))
                 }))
                 .child(div().flex_none().h(u(24.)))
+                .went_wrong(trouble)
                 .action(self.main_action(tr!("start.existing.choose"), window, cx))
                 .other(self.verb(
                     "start-not-here",

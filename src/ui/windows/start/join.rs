@@ -8,7 +8,7 @@
 use std::time::{Duration, SystemTime};
 
 use chrono::Local;
-use gpui::{App, Context, ParentElement as _, Styled as _, Window, div};
+use gpui::{App, Context, ParentElement as _, SharedString, Styled as _, Window, div};
 
 use super::{StartView, below};
 use crate::app::start::join::{Ask, Join, Page as JoinPage};
@@ -158,9 +158,8 @@ impl StartView {
     }
 
     /// What Microsoft did not do, on a page that has no better place for it.
-    fn trouble(&self, cx: &App) -> Option<Hint> {
-        let stop = self.joins(cx)?.trouble()?;
-        Some(Hint::danger("start-error", vm::trouble(stop)))
+    fn trouble(&self, cx: &App) -> Option<SharedString> {
+        self.joins(cx)?.trouble().map(vm::trouble)
     }
 
     fn is_waiting(&self, cx: &App) -> bool {
@@ -170,7 +169,7 @@ impl StartView {
     /// The button of a page, or that an answer is on its way.
     fn asks(
         &self,
-        label: gpui::SharedString,
+        label: SharedString,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> crate::ui::ds::components::main_window::MainAction {
@@ -227,10 +226,12 @@ impl StartView {
                 tr!("join.sign_in.afterwards.title"),
                 tr!("join.sign_in.afterwards.text"),
             );
+        let trouble = self.trouble(cx);
         let page = StartPage::new(tr!("join.sign_in.title"))
             .lead(text)
             .child(facts)
-            .children(self.trouble(cx).map(|hint| below(14., hint)))
+            .children(trouble.clone().map(|trouble| below(14., error(trouble))))
+            .went_wrong(trouble)
             .action(self.asks(tr!("join.sign_in.button"), window, cx));
         StartFrame::new(Stage::Low, page)
     }
@@ -291,7 +292,7 @@ impl StartView {
         let page = StartPage::new(tr!("join.looking.title")).lead(looking.text);
         let page = match looking.trouble {
             Some(trouble) => page
-                .child(Hint::danger("start-error", trouble))
+                .child(error(trouble))
                 .action(self.main_action(tr!("join.looking.again"), window, cx))
                 .other(self.account_verb(tr!("join.no_access.use_another"), cx)),
             None => page.action(self.asks(tr!("join.looking.again"), window, cx)),
@@ -323,7 +324,8 @@ impl StartView {
             facts = facts.fact(tr!("join.found.saved"), saved);
         }
         let facts = facts.fact(tr!("join.found.account"), found.account);
-        let hint = (self.trouble(cx)).unwrap_or_else(|| {
+        let trouble = self.trouble(cx);
+        let hint = trouble.clone().map(error).unwrap_or_else(|| {
             let says = found.hint.unwrap_or_else(|| tr!("join.found.copy_kept"));
             Hint::plain("start-below", says)
         });
@@ -337,6 +339,7 @@ impl StartView {
             .lead(tr!("join.found.text"))
             .child(facts)
             .child(below(6., hint))
+            .went_wrong(trouble)
             .action(take)
             .other(self.other_link("join.found.not_this", cx));
         StartFrame::new(Stage::Low, page)
@@ -411,11 +414,12 @@ impl StartView {
             self.main_action(tr!("join.found.take"), window, cx)
                 .why_not(is_empty.then(|| tr!("join.which.nothing_fits")))
         };
-        let hint = trouble.or_else(|| {
+        let hint = trouble.clone().map(error).or_else(|| {
             (!is_empty).then(|| Hint::plain("start-below", tr!("join.which.copy_kept")))
         });
         let page = page
             .children(hint.map(|hint| below(12., hint)))
+            .went_wrong(trouble)
             .action(take)
             .others(is_old.then(|| self.search_again(cx)))
             .other(self.other_link("join.which.paste_link", cx));
@@ -424,7 +428,7 @@ impl StartView {
 
     fn account_verb(
         &self,
-        label: gpui::SharedString,
+        label: SharedString,
         cx: &mut Context<Self>,
     ) -> crate::ui::ds::components::main_window::QuietVerb {
         self.verb(
@@ -528,4 +532,8 @@ fn sign_in_anew(join: &mut Join) -> Option<Ask> {
 fn other_link(join: &mut Join) -> Option<Ask> {
     join.other_link();
     None
+}
+
+fn error(says: SharedString) -> Hint {
+    Hint::danger("start-error", says)
 }
