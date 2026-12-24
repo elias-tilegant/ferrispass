@@ -11,6 +11,7 @@
 //! upload session, see [`new_file`].
 
 use serde::Deserialize;
+use serde_json::Value;
 #[cfg(test)]
 use std::io;
 use std::sync::Arc;
@@ -35,9 +36,8 @@ const GRAPH_BASE: &str = "https://graph.microsoft.com/v1.0";
 /// <https://learn.microsoft.com/graph/api/driveitem-put-content>
 const MAX_VAULT_CONTENT_BYTES: usize = 250_000_000;
 
-/// Error responses are surfaced in toasts. A small prefix is enough to keep
-/// Graph's diagnostic code/request ID without retaining an arbitrary server
-/// body in UI state.
+/// Of an error response only the code is kept, see [`refused`]. Graph's are a few
+/// hundred bytes.
 const MAX_ERROR_BODY_BYTES: usize = 8 * 1024;
 const MAX_ITEM_RESPONSE_BYTES: usize = 1024 * 1024;
 const READ_CHUNK_BYTES: usize = 64 * 1024;
@@ -60,8 +60,9 @@ pub enum GraphError {
         kind: crate::sync::http::NetworkErrorKind,
         detail: String,
     },
-    #[error("graph returned HTTP {status}: {body}")]
-    Status { status: u16, body: String },
+    /// `code` is what Graph calls it, if it does. See [`refused`].
+    #[error("graph returned HTTP {status}{}", match .code { Some(code) => format!(" ({code})"), None => String::new() })]
+    Status { status: u16, code: Option<String> },
     /// Graph asked us to slow down (429, or 503 with a `Retry-After`).
     /// Distinct from `Status` because the recovery is "wait", not "report":
     /// the auto-sync tick used to re-upload the whole vault on every tick
@@ -363,7 +364,7 @@ pub fn download_content(
     let request = match http::fake::answer(request) {
         Ok(answer) if answer.status == 200 => return Ok((answer.body.into(), "1".into())),
         Ok(http::MetadataResponse { status, body, .. }) => {
-            return Err(GraphError::Status { status, body });
+            return Err(refused(status, &body));
         }
         Err(request) => *request,
     };
@@ -458,10 +459,19 @@ async fn reqwest_success(response: reqwest::Response) -> Result<reqwest::Respons
     if is_throttle_status(status) {
         return Err(GraphError::Throttled { retry_after });
     }
-    let body = read_reqwest_text_truncated(response, MAX_ERROR_BODY_BYTES)
-        .await
-        .unwrap_or_else(|error| format!("could not read error response: {error}"));
-    Err(GraphError::Status { status, body })
+    // Without a text there is no code, and the status has to do.
+    let body = read_reqwest_text_limited(response, MAX_ERROR_BODY_BYTES).await;
+    Err(refused(status, &body.unwrap_or_default()))
+}
+
+/// The error for an answer that says no. Only its code stays: the text can quote
+/// an address that opens a file without a sign-in. A download is answered by a
+/// storage behind such an address, and an upload session is one.
+fn refused(status: u16, body: &str) -> GraphError {
+    let said: Value = serde_json::from_str(body).unwrap_or_default();
+    let code = said["error"]["code"].as_str().and_then(http::name_of_error);
+    let code = code.map(str::to_owned);
+    GraphError::Status { status, code }
 }
 
 fn map_reqwest_error(error: reqwest::Error) -> GraphError {
@@ -551,32 +561,6 @@ async fn read_reqwest_text_limited(
     String::from_utf8(bytes).map_err(|error| GraphError::Parse(error.to_string()))
 }
 
-async fn read_reqwest_text_truncated(
-    mut response: reqwest::Response,
-    limit: usize,
-) -> Result<String, reqwest::Error> {
-    let mut bytes = Vec::with_capacity(limit.min(1024));
-    let mut truncated = false;
-    while let Some(chunk) = response.chunk().await? {
-        let remaining = limit.saturating_sub(bytes.len());
-        let accepted = chunk.len().min(remaining);
-        bytes.extend_from_slice(&chunk[..accepted]);
-        if accepted < chunk.len() {
-            truncated = true;
-            break;
-        }
-    }
-    let display_bytes = match std::str::from_utf8(&bytes) {
-        Err(error) if truncated && error.error_len().is_none() => &bytes[..error.valid_up_to()],
-        _ => &bytes,
-    };
-    let mut text = String::from_utf8_lossy(display_bytes).into_owned();
-    if truncated {
-        text.push_str("\n[truncated]");
-    }
-    Ok(text)
-}
-
 fn http_get(url: &str, token: &AccessToken) -> Result<String, GraphError> {
     send_metadata(
         http::metadata_client()
@@ -600,19 +584,11 @@ fn send_metadata(request: reqwest::RequestBuilder) -> Result<String, GraphError>
             retry_after: response.retry_after,
         });
     }
-    Err(GraphError::Status {
-        status: response.status,
-        body: truncate_text(&response.body, MAX_ERROR_BODY_BYTES),
-    })
+    Err(refused(response.status, &response.body))
 }
 
-/// The error says what kind it is and where, and nothing of the answer. That can
-/// have an address that opens a file without a sign-in, and serde quotes values.
 fn parse_json<T: for<'de> Deserialize<'de>>(body: &str) -> Result<T, GraphError> {
-    serde_json::from_str(body).map_err(|e| {
-        let (kind, line, column) = (e.classify(), e.line(), e.column());
-        GraphError::Parse(format!("{kind:?} error at line {line}, column {column}"))
-    })
+    serde_json::from_str(body).map_err(|error| GraphError::Parse(http::unreadable(&error)))
 }
 
 /// 429 is always a throttle. 503 is only one when the server says how long to
@@ -707,17 +683,6 @@ fn read_vault_body(
         }
         bytes.extend_from_slice(&chunk[..count]);
     }
-}
-
-fn truncate_text(text: &str, limit: usize) -> String {
-    if text.len() <= limit {
-        return text.to_string();
-    }
-    let mut end = limit;
-    while end > 0 && !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}\n[truncated]", &text[..end])
 }
 
 fn item_from_response(resp: ItemResponse) -> DriveItem {
@@ -997,14 +962,30 @@ mod tests {
     }
 
     #[test]
-    fn short_status_body_is_preserved() {
-        assert_eq!(truncate_text("graph error", 64), "graph error");
-    }
-
-    #[test]
-    fn parse_error_body_is_utf8_safely_truncated() {
-        let body = "ééé";
-        assert_eq!(truncate_text(body, 5), "éé\n[truncated]");
+    fn of_a_refusal_only_the_code_stays() {
+        let said = |code: &str| {
+            let body = format!(
+                r#"{{"error": {{"code": "{code}", "message": "GET https://down.example"}}}}"#
+            );
+            refused(403, &body).to_string()
+        };
+        assert_eq!(
+            said("accessDenied"),
+            "graph returned HTTP 403 (accessDenied)"
+        );
+        let without = "graph returned HTTP 403";
+        for odd in ["", "https://down.example", "two words", &"a".repeat(65)] {
+            assert_eq!(said(odd), without);
+        }
+        for odd in [
+            "",
+            "<Error>https://down.example</Error>",
+            "{",
+            "[]",
+            r#"{"error": 5}"#,
+        ] {
+            assert_eq!(refused(403, odd).to_string(), without, "{odd}");
+        }
     }
 
     #[test]
