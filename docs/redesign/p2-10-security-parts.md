@@ -2,7 +2,7 @@
 
 What the pages "Security" and "When someone leaves" need besides the parts of the main window. [security-page.md](security-page.md) says what the pages find out and what they may say; this is only about how it is drawn.
 
-The parts live in `src/ui/ds/components/security/`. They take values, words and handlers and know no vault. The pages are ordinary places of the main window, so lists, titles, fields, tiles, the main action and the quiet verbs are the ones it has.
+The parts live in `src/ui/ds/components/security/`. They take values, words and handlers and know no vault. The pages are places of the main window, so lists, titles, fields, tiles, the main action and the quiet verbs are the ones it has.
 
 | Part | For | Not for |
 |---|---|---|
@@ -14,6 +14,7 @@ The parts live in `src/ui/ds/components/security/`. They take values, words and 
 | `MarkedRow` | A row with a number, a check mark or a sign before it: a check, a locked vault, a step of the other page | |
 | `ThinBar` | How far a step is that takes many days | A task the app is doing right now |
 | `SideNote` | What is never checked | |
+| `ListEnd` | A row behind the last entry of a list: what is hidden, or the way to another page | Something the arrow keys go to |
 | `DayField`, `DayRow` | A day out of a calendar, and the row it stands in | A time, or a range of days |
 
 ## Rules
@@ -49,6 +50,8 @@ The words of a row are one stop: the title, and the sentence under it. A step sa
 
 ## What was added to other parts
 
+- `EntryRow::done` ends the first line of a row with a check mark, behind the role of the system.
+- `Voice::Leads` puts a verb beside the second line of the list's head: "115 old, 42 new" and "Back". VoiceOver does not read it out by itself.
 - `QuietVerb::leaves` draws the arrow out of a box behind words that open another app.
 - `SelectField::unset` shows what to do in the quieter color while nothing is chosen.
 - `src/i18n/calendar.rs` has the week, the names of days and months, and whole dates.

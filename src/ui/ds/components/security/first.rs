@@ -4,10 +4,11 @@
 use gpui::{
     App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, Role,
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px, relative,
+    prelude::FluentBuilder as _, px,
 };
 
 use super::super::main_window::axis::{Hairline, label, line};
+use super::super::main_window::main_action::in_its_width;
 use super::super::main_window::name::wrapped;
 use super::super::main_window::nodes::spoken;
 use super::super::main_window::{EntryShape, EntryTile, MainAction};
@@ -103,13 +104,15 @@ impl RenderOnce for First {
         // As wide as the action of an entry, without the line that one keeps
         // free under itself for a question.
         let narrow = shape.narrow();
-        let action = div()
-            .w(relative(if narrow { 1. } else { 2. / 3. }))
-            .child(self.action.alone());
+        let button = self.action.alone();
         let action = div()
             .pt(u(dimension::SPACE_16))
             .pb(u(if narrow { BELOW.1 } else { BELOW.0 }))
-            .child(action);
+            .child(if narrow {
+                button.into_any_element()
+            } else {
+                in_its_width(shape, button, None).into_any_element()
+            });
         div().w_full().pt(u(ABOVE)).child(first).child(line(
             shape,
             None,

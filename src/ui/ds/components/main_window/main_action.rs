@@ -15,7 +15,7 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, ClickEvent, Div, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
+    AnyElement, App, ClickEvent, Div, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
     ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
     Styled as _, Window, accesskit::Live, canvas, div, prelude::FluentBuilder as _, px,
 };
@@ -436,7 +436,7 @@ impl RenderOnce for MainAction {
                 (state, _) => hangs(div().children(state)),
             };
             let second = second.map(IntoElement::into_any_element);
-            let row = thirds(capsule, second, shape.tight().then_some(TIGHT_WIDTH));
+            let row = in_its_width(shape, capsule, second);
             return div()
                 .child(hangs(row))
                 .child(room(LINE_TOP + LINE).pt(u(LINE_TOP)).child(under));
@@ -473,6 +473,16 @@ impl RenderOnce for MainAction {
             .child(hangs(div().child(capsule)))
             .child(room(NARROW_ROOM).child(under))
     }
+}
+
+/// The button as wide as it is in an entry that is not narrow, with the verb
+/// beside it.
+pub(in crate::ui::ds::components) fn in_its_width(
+    shape: EntryShape,
+    button: impl IntoElement,
+    verb: Option<AnyElement>,
+) -> Div {
+    thirds(button, verb, shape.tight().then_some(TIGHT_WIDTH))
 }
 
 #[cfg(test)]

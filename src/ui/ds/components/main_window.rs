@@ -28,7 +28,7 @@ mod field_line;
 mod fold;
 mod list_head;
 mod live;
-mod main_action;
+pub(super) mod main_action;
 mod mark;
 mod measure;
 pub(super) mod name;

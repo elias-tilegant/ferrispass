@@ -550,7 +550,43 @@ pub fn scene(
     }
 }
 
-/// Every scene, wide, narrow and in the narrowest shape.
+/// What the lists beside these pages have and no other list does: a head with
+/// a way back, a row that is done, and the rows at the end.
+fn list(samples: &super::Samples, cx: &App) -> impl IntoElement {
+    let back = quiet("back", tr!("after_leave.back")).keys("escape");
+    let words = say(
+        "115 alt, 42 neu, 14 unbekannt",
+        "115 old, 42 new, 14 unknown",
+    );
+    let photos = say("Fotoalbum", "Photo album");
+    let saved: SharedString = tr!("security.row.saved", time = "9:41");
+    on(cx.ds().colors.bg_window.hsla, 320., 8.)
+        .id("list")
+        .child(
+            ListHead::new("leaving", team())
+                .count(171)
+                .voice(Voice::Leads(words, Box::new(back))),
+        )
+        .child(GroupHead::new(tr!("security.reason.guessable.name")))
+        .child(
+            mine(
+                photos,
+                saved,
+                SharedString::default(),
+                samples.website(Site::Mail),
+            )
+            .done(true),
+        )
+        .child(
+            ListEnd::new("hidden", tp!("security.hidden.count", 1))
+                .verb(tr!("security.hidden.show"))
+                .ruled(true)
+                .on_click(|_, _, _| {}),
+        )
+        .child(ListEnd::new("leaves", tr!("after_leave.row")).on_click(|_, _, _| {}))
+}
+
+/// The list, and every scene, wide, narrow and in the narrowest shape.
 pub fn page(samples: &super::Samples, cx: &App) -> Div {
     let entry = cx.ds().colors.bg_entry.hsla;
     let shapes = [
@@ -562,6 +598,7 @@ pub fn page(samples: &super::Samples, cx: &App) -> Div {
         .flex()
         .flex_col()
         .gap(u(dimension::SPACE_24))
+        .child(list(samples, cx))
         .children(Scene::ALL.map(|shown| {
             div()
                 .flex()

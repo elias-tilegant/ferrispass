@@ -10,7 +10,7 @@
 //! do, in numbered steps. The pages without an entry begin with a
 //! [`PageHead`]; under it stand [`First`], [`Tallies`], a [`MarkedRow`] for
 //! each check and each step, and [`SideNote`]. [`DayField`] is the one field:
-//! a day out of a calendar.
+//! a day out of a calendar. [`ListEnd`] stands under the entries of the list.
 //!
 //! The parts are calm on purpose. One button is copper, a sign stands only
 //! where it says something, and nothing moves or counts by itself. As in the
@@ -23,6 +23,7 @@ mod calendar;
 mod day_field;
 mod first;
 mod hang;
+mod list_end;
 mod page;
 mod row;
 mod tallies;
@@ -33,6 +34,7 @@ pub use advice::{Advice, AdviceStep, AdviceTone};
 pub use bar::ThinBar;
 pub use day_field::{DayField, DayPicked, DayRow, DayShown, bind_keys};
 pub use first::First;
+pub use list_end::{LIST_END, ListEnd};
 pub use page::{PageHead, SideNote};
 pub use row::{MarkedRow, RowMark};
 pub use tallies::{Tallies, Tally};

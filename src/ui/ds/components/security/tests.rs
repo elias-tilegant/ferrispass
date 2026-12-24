@@ -299,3 +299,69 @@ fn what_comes_first_stands_over_the_steps(cx: &mut TestAppContext) {
         assert!(first.bottom() < step.top(), "{shape:?}");
     }
 }
+
+/// The rows that end a list say what they do, and their words begin where
+/// those of an entry's row do. The first one is as high as it claims.
+#[gpui::test]
+fn what_ends_a_list_is_a_button_as_wide_as_a_row(cx: &mut TestAppContext) {
+    let ends = || {
+        let shows = ListEnd::new("hidden", "1 hidden")
+            .verb("Show")
+            .ruled(true)
+            .on_click(|_, _, _| {});
+        let leads = ListEnd::new("leaves", "When someone leaves").on_click(|_, _, _| {});
+        [shows, leads]
+    };
+    says(
+        cx,
+        move || div().children(ends()).into_any_element(),
+        ["Button: 1 hidden, Show", "Button: When someone leaves"],
+    );
+    let cx = probe::window(cx, move |_, _| {
+        let [first, second] = ends();
+        div()
+            .w(px(300.))
+            .child(div().debug_selector(|| "first".into()).child(first))
+            .child(div().debug_selector(|| "second".into()).child(second))
+            .into_any_element()
+    });
+    let rem = cx.update(|window, _| window.rem_size());
+    let high = |points: f32| u(points).to_pixels(rem);
+    let of = |cx: &mut VisualTestContext, name| cx.debug_bounds(name).expect(name);
+    let (first, second) = (of(cx, "first"), of(cx, "second"));
+    assert!((first.size.height - high(LIST_END.0 + LIST_END.1)).abs() < px(1.5));
+    assert!((second.size.height - high(LIST_END.0)).abs() < px(0.5));
+    let line = of(cx, "fp-list-end-line");
+    assert_eq!(line.left(), first.left() + px(8.));
+    assert_eq!(line.right(), first.right() - px(8.));
+    // The ring is inside: the list cuts off what stands over the edge.
+    cx.simulate_keystrokes("tab");
+    cx.update(|window, cx| window.focus_next(cx));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let ring = of(cx, "fp-focus-ring-inside");
+    assert!(ring.top() > line.bottom() && ring.bottom() <= of(cx, "first").bottom());
+}
+
+/// The button under what comes first is as wide as the one of an entry, so it
+/// stays where it is when it is pressed and the entry comes up.
+#[gpui::test]
+fn the_button_is_as_wide_as_in_an_entry(cx: &mut TestAppContext) {
+    for shape in [EntryStep::Full, EntryStep::Narrow, EntryStep::Stacked].map(EntryShape::of) {
+        let [overview, entry] = [true, false].map(|overview| {
+            let cx = probe::window(cx, move |_, _| {
+                let button = act(shape);
+                let part = if overview {
+                    let tile = EntryTile::new(FpIcon::Key);
+                    First::new("first", shape, "First", tile, "Library", "Old", button)
+                        .into_any_element()
+                } else {
+                    button.into_any_element()
+                };
+                div().w(px(480.)).child(part).into_any_element()
+            });
+            let button = cx.debug_bounds("fp-main-action").expect("a button");
+            (button.left(), button.size.width)
+        });
+        assert_eq!(overview, entry, "{shape:?}");
+    }
+}
