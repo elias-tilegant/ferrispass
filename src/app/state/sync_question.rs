@@ -114,7 +114,7 @@ impl AppState {
         self.parked.get(target).map(|parked| &parked.sync_status)
     }
 
-    fn sync_status_mut_for(&mut self, target: &Path) -> Option<&mut SyncStatus> {
+    pub(super) fn sync_status_mut_for(&mut self, target: &Path) -> Option<&mut SyncStatus> {
         if self.is_active_vault(target) {
             return Some(&mut self.sync_status);
         }

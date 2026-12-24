@@ -552,6 +552,34 @@ fn what_a_merge_brought_in_goes_out_without_the_change_behind_it(cx: &mut TestAp
     assert!(behind_a_merge > 0);
 }
 
+/// If the file is another program's by then, a push would find only that. It
+/// waits for the next save, and that is what the sync says.
+#[gpui::test]
+fn an_edit_waits_if_the_file_has_changed_behind_it(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let file = app.open("personal.kdbx", cx);
+    bind(&app, &file, cx);
+    app.start_edit(&file, "first", cx);
+    app.start(&file, OLD, NEW, cx).expect("it begins");
+    until_the_change_follows(&app, &file, cx);
+    // Their file is a vault too, so that a push could read it. It changed the
+    // same entry in the same second, and here is nobody to ask.
+    let ours = fs::read(&file.path).expect("the file");
+    let at = file.changed_at(OLD);
+    let theirs = with_username(&ours, OLD, &file.entry, "theirs", at);
+    fs::write(&file.path, theirs).expect("the other program");
+    cx.run_until_parked();
+    let failed = PasswordChange::Failed(SaveTrouble::BothChanged);
+    assert_eq!(app.result(&file, cx), Some(failed));
+    app.state.read_with(cx, |state, _| {
+        let status = state.sync_status();
+        assert!(matches!(status, SyncStatus::Waiting), "{status:?}");
+        let session = state.active_vault_session_id.expect("it is open");
+        assert!(state.owes_a_push(session), "the next save sends it");
+    });
+    assert!(app.is_settled(cx));
+}
+
 /// The other device: the copy has a new password already, and the vault here
 /// still the old one. The same change here lets the two find each other.
 #[gpui::test]

@@ -336,7 +336,7 @@ fn the_state_of_the_sync_reads_like_the_design() {
             SharePoint,
             SyncStage::Waiting,
             "Wartet",
-            "Die Synchronisierung geht weiter, sobald der Tresor gesichert ist.",
+            "Die Synchronisierung geht weiter, wenn der Tresor das nächste Mal gesichert wird.",
         ),
         (
             SharePoint,

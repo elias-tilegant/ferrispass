@@ -962,9 +962,11 @@ pub enum SyncStatus {
     },
     /// Last operation failed. Caller (UI) decides whether to retry.
     Failed(String),
-    /// Nothing failed: a sync found something new in the cloud while the vault
-    /// can't be saved, because the person is asked about its file. The save
-    /// after the answer syncs, and so does the next check in the background.
+    /// Nothing failed: the sync goes on with the next save of the vault. It
+    /// found something new in the cloud while the person is asked about the
+    /// vault's file, or something that was saved here can't be sent because
+    /// another program has written the file since. The next check in the
+    /// background tries it too.
     Waiting,
     /// Refresh token is gone or revoked - user must re-run Connect. The
     /// optional `detail` carries the Azure `AADSTS…` reason (from
@@ -1248,7 +1250,7 @@ pub enum SyncTone {
     /// Needs the user's attention: sign-in expired, last sync failed, or a
     /// conflict is awaiting resolution (orange).
     Attention,
-    /// The sync goes on by itself once the vault is saved (muted).
+    /// The sync goes on by itself with the next save (muted).
     Waiting,
     /// No cloud sync for this vault, or no vault open - local-only (muted).
     #[default]

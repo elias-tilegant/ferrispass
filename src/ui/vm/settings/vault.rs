@@ -557,8 +557,8 @@ impl Facts {
                 self.other_password(place),
                 Some(Act::SyncNow),
             ),
-            // The question is in the main window, and another try would only
-            // find it there again.
+            // Another program has written the file. Another try would only
+            // find that again, or the question about it in the main window.
             SyncStage::Waiting => (
                 tr!("save.sync_waiting"),
                 Sign::None,

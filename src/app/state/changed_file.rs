@@ -28,6 +28,10 @@
 //!    content and another key than the vault. If neither comes about, the change
 //!    has failed, like after any other save. Whatever way a save or a merge
 //!    ends, the change has an end with it, or another save that takes it along.
+//! 8. If the password was all that was not in the file, no save follows a change
+//!    that failed. The file is another program's by then, so nothing is sent
+//!    either. What the cloud still lacks goes with the next save, and the sync
+//!    says that it waits.
 //!
 //! What was read from the file goes away with the round, unless its question
 //! is on the screen. A vault behind the lock keeps nothing of it.
@@ -270,38 +274,53 @@ impl AppState {
     ) {
         self.nothing_else_is_unsaved(&merge.target, merge.vault);
         cx.notify();
-        if !self.go_on_after(merge, queued, cx) && !self.finish_deferred_lock_if_ready() {
-            // The save before it left its push to this one.
-            self.push_what_the_cloud_lacks(&merge.target, cx);
+        if !self.go_on_after(merge, queued, cx) {
+            self.finish_deferred_lock_if_ready();
         }
     }
 
-    /// The vault keeps its old master password, as its file does, and lacks
-    /// nothing else there.
+    /// The vault keeps its old master password, as its file does, and nothing
+    /// else of it is unsaved.
     fn nothing_else_is_unsaved(&mut self, target: &Path, vault: VaultSessionId) {
         self.save_worked(vault);
         self.mark_vault_session_persisted(vault);
         self.set_save_status_for_session(target, vault, SaveStatus::Idle);
         self.publish_stalled_save();
+        self.leave_the_push_to_the_next_save(target, vault);
+    }
+
+    /// The save before the new password may have left its push to it. By now
+    /// the file is another program's, and nobody has looked at that yet, so
+    /// there is nothing to send. If the cloud lacks something, that goes with
+    /// the next save, and the sync says so. If it has everything, a sync that
+    /// waited for this save has nothing to wait for any more.
+    fn leave_the_push_to_the_next_save(&mut self, target: &Path, vault: VaultSessionId) {
+        let sent = self
+            .snapshot_sync_inputs(target)
+            .and_then(|(config, _)| config.uploaded_local_revision);
+        let saved = self
+            .document_for_session(target, vault)
+            .and_then(VaultDocument::own_revision);
+        let waits = sent.is_none() || sent != saved;
+        if waits {
+            self.owed_pushes.insert(vault);
+        }
+        match self.sync_status_mut_for(target) {
+            Some(status @ (SyncStatus::Idle | SyncStatus::Synced { .. })) if waits => {
+                *status = SyncStatus::Waiting;
+            }
+            Some(status @ SyncStatus::Waiting) if !waits => *status = SyncStatus::Idle,
+            _ => {}
+        }
     }
 
     /// The question about a changed file goes, and nobody has answered it. A
     /// new master password that waited for the answer has failed with that.
-    /// Returns the vault if that was all it had not saved.
-    pub(super) fn drop_file_conflict(&mut self) -> Option<PathBuf> {
-        let conflict = self.file_conflict.take()?;
-        if !self.the_new_key_was_not_saved(conflict.vault, SaveTrouble::BothChanged) {
-            return None;
-        }
-        self.nothing_else_is_unsaved(&conflict.target, conflict.vault);
-        Some(conflict.target)
-    }
-
-    /// The same while the vault stays open: what a save before the new
-    /// password had left to it goes to the cloud now.
-    pub(super) fn close_file_conflict(&mut self, cx: &mut Context<Self>) {
-        if let Some(target) = self.drop_file_conflict() {
-            self.push_what_the_cloud_lacks(&target, cx);
+    pub(super) fn drop_file_conflict(&mut self) {
+        if let Some(conflict) = self.file_conflict.take()
+            && self.the_new_key_was_not_saved(conflict.vault, SaveTrouble::BothChanged)
+        {
+            self.nothing_else_is_unsaved(&conflict.target, conflict.vault);
         }
     }
 

@@ -183,7 +183,10 @@ impl fmt::Debug for PublishedBytes {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct StorageState {
     path: PathBuf,
+    /// Unknown once a save has looked at a file that somebody else has written.
     revision: DiskRevision,
+    /// The one FerrisPass has opened or written last, whatever is there by now.
+    own_revision: DiskRevision,
     /// The key of the file at that revision.
     key: KeyNumber,
 }
@@ -291,6 +294,7 @@ impl VaultDocument {
             strengths: Strengths::default(),
             storage: Arc::new(Mutex::new(Some(StorageState {
                 path: storage_path,
+                own_revision: revision.clone(),
                 revision,
                 key: KeyNumber::default(),
             }))),
@@ -301,6 +305,14 @@ impl VaultDocument {
     /// for equality only; the absolute value carries no meaning.
     pub fn generation(&self) -> u64 {
         self.generation
+    }
+
+    /// The bytes this vault was read from or last written as, named as
+    /// [`crate::sync::config::local_revision`] does it. The file can have others
+    /// by now. `None` while a save runs.
+    pub(crate) fn own_revision(&self) -> Option<String> {
+        let storage = self.storage.try_lock().ok()?;
+        storage.as_ref().map(|state| state.own_revision.name())
     }
 
     pub fn snapshot(&self) -> &VaultSnapshot {
@@ -1738,6 +1750,7 @@ impl SavePayload {
         abort.mark_published();
         *storage = Some(StorageState {
             path: write_path.clone(),
+            own_revision: new_revision.clone(),
             revision: new_revision,
             key: self.key_number,
         });
