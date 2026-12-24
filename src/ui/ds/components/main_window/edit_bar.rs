@@ -346,7 +346,10 @@ impl RenderOnce for EditBar {
                         if stacked {
                             this.w_full().pb(u(dimension::SPACE_8))
                         } else {
-                            this.flex_auto().child(before())
+                            // A long one goes under its answers here as well.
+                            // The room over and under it is no more than the
+                            // zone has, so it moves nothing beside them.
+                            this.flex_auto().py(u(dimension::SPACE_8)).child(before())
                         }
                     })
                     .child(words);
@@ -575,6 +578,7 @@ mod tests {
     /// before one lies on another.
     #[gpui::test]
     fn the_bar_has_room_for_long_words(cx: &mut TestAppContext) {
+        let mut under_unstacked = 0;
         for width in [250., 320., 350., 400., 521., 551., 601., 628.] {
             let cx = probe::window(cx, move |_, _| {
                 let shape = EntryShape::for_width(px(width), px(13.));
@@ -605,7 +609,18 @@ mod tests {
             }
             assert!(!question.intersects(&verbs), "{width}: {question:?}");
             assert!(!verb.intersects(&save), "{width}: {verb:?} {save:?}");
+            // The name of the entry comes next, in a box of its own.
+            if question.top() >= verbs.bottom() {
+                let free = whole.bottom() - question.bottom();
+                assert!(free >= px(dimension::SPACE_8 - 0.5), "{width}: {free:?}");
+                let shape = EntryShape::for_width(px(width), px(13.));
+                under_unstacked += usize::from(!shape.stacked());
+            }
         }
+        assert!(
+            under_unstacked > 0,
+            "beside its answers it needs no such room"
+        );
     }
 
     /// The save button takes the copper from the main action, which an
