@@ -416,3 +416,76 @@ fn the_keyboard_leaves_a_row_that_goes(cx: &mut TestAppContext) {
     assert!(app.lines(cx).contains(&"Garden".to_string()));
     assert!(app.list_has_the_keyboard(cx));
 }
+
+/// The keyboard is on "Unlock" when that vault leaves the list, and the row
+/// of the next one comes up in its place. Return does not mean that one.
+#[gpui::test]
+fn a_button_goes_with_its_vault(cx: &mut TestAppContext) {
+    if !run_in_own_home(module_path!(), "a_button_goes_with_its_vault") {
+        return;
+    }
+    let app = open(cx, two_weak_ones());
+    app.state.update(cx, |state, _| {
+        state.remember_for_test(path("Home"));
+        state.remember_for_test(path("Old"));
+    });
+    let asks_for = |cx: &mut TestAppContext| {
+        app.state
+            .read_with(cx, |state, _| match state.vault_status() {
+                VaultStatus::AwaitingPassword { path, .. } => Some(path.clone()),
+                _ => None,
+            })
+    };
+    let go = |cx: &mut TestAppContext, tabs: usize| {
+        app.go_to_security(cx);
+        app.with(cx, |view, window, cx| view.focus_list(window, cx));
+        app.keys(cx, &["tab"].repeat(tabs).join(" "));
+    };
+    // How far it is from the list to that button.
+    let tabs = (1..10).find(|tabs| {
+        go(cx, *tabs);
+        app.tap(cx, "enter");
+        app.close_dialog(cx);
+        asks_for(cx).is_some()
+    });
+    let tabs = tabs.expect("the button");
+    assert_eq!(asks_for(cx), Some(path("Home")));
+    app.state
+        .update(cx, |state, cx| state.request_password(path("Work"), cx));
+    cx.run_until_parked();
+    app.lock_screen_is_gone(cx);
+
+    go(cx, tabs);
+    app.state.update(cx, |state, cx| {
+        state.remove_vault(&path("Home"), cx).expect("it goes");
+    });
+    cx.run_until_parked();
+    app.tap(cx, "enter");
+    assert!(app.is_open(cx), "nobody asked for another vault");
+    app.close_dialog(cx);
+    go(cx, tabs);
+    app.tap(cx, "enter");
+    assert_eq!(asks_for(cx), Some(path("Old")));
+}
+
+/// Each button of the overview says which vault it is about.
+#[gpui::test]
+fn a_button_of_the_overview_names_its_vault(cx: &mut TestAppContext) {
+    let app = open(cx, two_weak_ones());
+    app.go_to_security(cx);
+    let bank = app.id(cx, "Bank");
+    // The folder of the vault does not exist.
+    app.edit(cx, &bank, |draft| draft.username = "nora2".into());
+    let label = app.view.read_with(cx, |view, _| {
+        let page = view.vm.security().expect("the page").clone();
+        match &page.beside {
+            crate::ui::vm::security::Beside::Overview(overview) => {
+                overview.unsaved[0].verb.clone().expect("a verb")
+            }
+            crate::ui::vm::security::Beside::Entry { .. } => panic!("the overview"),
+        }
+    });
+    let buttons = app.hears_a_button(cx, &label);
+    assert_eq!(buttons.len(), 1);
+    assert_eq!(buttons[0].description, "Work");
+}

@@ -9,7 +9,7 @@
 //! And an entry can be in a vault the window does not show. That vault is
 //! shown then, and the page comes back in it.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -487,6 +487,7 @@ fn overview(
         if let Some(verb) = &vault.verb {
             row = row.verb(
                 QuietVerb::new("main-security-save-help", verb.clone())
+                    .description(vault.title.clone())
                     .on_click(on(this, |main, _: &ClickEvent, window, cx| {
                         main.about_the_failed_save(window, cx)
                     })),
@@ -494,9 +495,10 @@ fn overview(
         }
         parts.push(row.into_any_element());
     }
-    for (at, vault) in page.locked.iter().enumerate() {
+    for vault in &page.locked {
         let path = vault.path.clone();
-        let unlock = QuietVerb::new(("main-security-unlock", at), vault.verb.clone())
+        let id = |name| of_the_vault(name, &vault.path);
+        let unlock = QuietVerb::new(id("main-security-unlock"), vault.verb.clone())
             .description(vault.title.clone())
             .on_click(on(this, move |main, _: &ClickEvent, window, cx| {
                 main.vm.unlocks_a_vault();
@@ -504,7 +506,7 @@ fn overview(
             }));
         parts.push(
             MarkedRow::new(
-                ("main-security-locked", at),
+                id("main-security-locked"),
                 shape,
                 RowMark::Sign(FpIcon::ChestShut),
                 vault.title.clone(),
@@ -536,7 +538,7 @@ fn overview(
                     why.clone(),
                 )
                 .verb(
-                    QuietVerb::new(("main-security-show", at), verb.clone())
+                    QuietVerb::new("main-security-show", verb.clone())
                         .description(title.clone())
                         .on_click(on(this, |main, _: &ClickEvent, window, cx| {
                             main.show_hidden(window, cx);
@@ -557,6 +559,13 @@ fn overview(
         .into_any_element(),
     );
     parts
+}
+
+/// The id of something in the row of a vault. It goes with the vault, so that
+/// the keyboard stays on the button when a row above it goes.
+fn of_the_vault(name: &'static str, path: &Path) -> ElementId {
+    let path = path.to_string_lossy().into_owned();
+    ElementId::from((ElementId::from(name), SharedString::from(path)))
 }
 
 fn leaving(main: &MainView, page: &AfterLeaveVm, shape: EntryShape) -> Vec<AnyElement> {
