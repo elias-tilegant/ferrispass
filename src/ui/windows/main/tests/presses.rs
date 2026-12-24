@@ -134,6 +134,38 @@ fn a_return_from_a_dialog_ends_with_it(cx: &mut TestAppContext) {
     assert_eq!(app.overlay(cx), Overlay::AddEntry, "a new press begins one");
 }
 
+/// A key that is held down never answers the question it has asked, whichever
+/// key it is and wherever the keyboard is. A button is pressed when its key
+/// comes up, and that is once.
+#[gpui::test]
+fn a_held_key_never_confirms(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    app.pick(cx, "NHP 100");
+    for on_the_button in [false, true] {
+        for key in ["enter", "space"] {
+            app.with(cx, |view, window, cx| view.take_focus(window, cx));
+            if on_the_button {
+                app.tab_to_the_button(cx);
+            }
+            app.hold(cx, key, 40);
+            app.wait(cx, A_MOMENT);
+            assert_eq!(
+                launches().len(),
+                0,
+                "{key}, on the button: {on_the_button}"
+            );
+            assert_eq!(app.asks(cx), on_the_button || key == "enter", "{key}");
+            app.keys(cx, "escape");
+        }
+    }
+    // Two presses of the space bar are a question and its answer.
+    app.tab_to_the_button(cx);
+    app.tap(cx, "space");
+    app.wait(cx, A_MOMENT);
+    app.tap(cx, "space");
+    assert_eq!(launches().len(), 1);
+}
+
 // ------------------------------------------------- a key on the button --
 
 /// Return on the large button is a Return and no click. The second one comes

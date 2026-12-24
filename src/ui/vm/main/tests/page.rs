@@ -1046,6 +1046,57 @@ fn the_plain_question_names_the_customer_too() {
     });
 }
 
+/// SAP GUI signs in with `SAP_USER`, and an entry can have another user
+/// besides. Where that field is hidden the question says so, and neither it
+/// nor the row names the other user, who signs in to nothing here.
+#[test]
+fn only_who_signs_in_is_named() {
+    const TOKEN: &str = "https://b.example/start?token=geheim";
+    let sap = || system("NHP 100").user("alice").field("SAP_CLIENT", "100");
+    let hidden = "NHP 100, user hidden";
+    for (entry, about, second_line) in [
+        (sap(), "NHP 100 as alice", Some("alice")),
+        (
+            sap().field("SAP_USER", "NWEISS"),
+            "NHP 100 as NWEISS",
+            Some("NWEISS"),
+        ),
+        (sap().secret("SAP_USER", "PROD_ADMIN"), hidden, None),
+        (sap().secret("SAP_USER", "alice"), hidden, None),
+        (sap().field("SAP_USER", TOKEN), hidden, None),
+        // The launch takes a field that is not empty, and there is nobody
+        // in this one.
+        (sap().field("SAP_USER", "  "), "NHP 100", None),
+        (
+            sap().user("").secret("SAP_USER", "PROD_ADMIN"),
+            hidden,
+            None,
+        ),
+        (sap().user(""), "NHP 100", None),
+    ] {
+        let mut window = page_of(entry);
+        window.vm.press(PressedBy::Click, std::time::Instant::now());
+        window.refresh();
+        let question = window.entry().question.clone().expect("a question");
+        assert_eq!(question.about, about);
+        for said in [&question.about, &question.says, &question.asks] {
+            assert!(!said.contains("PROD_ADMIN"), "{said}");
+        }
+        let row = window.row("Werk/NHP 100");
+        assert_eq!(row.second_line.as_deref(), second_line, "{about}");
+        assert_eq!(row.user.as_deref(), second_line, "{about}");
+        let name = row.accessible_name(&"Privat".into());
+        assert_eq!(name.contains("alice"), second_line == Some("alice"));
+    }
+    in_german(|| {
+        let mut window = page_of(sap().secret("SAP_USER", "PROD_ADMIN"));
+        window.vm.press(PressedBy::Click, std::time::Instant::now());
+        window.refresh();
+        let question = window.entry().question.clone().expect("a question");
+        assert_eq!(question.about, "NHP 100, Benutzer verborgen");
+    });
+}
+
 /// What an entry is, is said only where it is certain. A customer number is
 /// no password, and a passport is no note.
 #[test]

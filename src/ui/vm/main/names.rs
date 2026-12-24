@@ -11,7 +11,7 @@ use gpui::SharedString;
 use url::Url;
 
 use crate::app::kinds::{KEY_LINE, KEY_ROLE, KEY_SID};
-use crate::domain::VaultEntry;
+use crate::domain::{CustomField, VaultEntry};
 use crate::launch::sap::{KEY_CLIENT, KEY_EXPERT, KEY_HOST, KEY_INSTANCE, KEY_LANG, KEY_USER};
 use crate::ui::vm::panel::{NAME_MAX, display_untrusted, shown_fields};
 
@@ -199,6 +199,12 @@ pub(super) fn holds_a_secret(key: &str, value: &str) -> bool {
                 || names_its_secret(value)
                 || is_a_command_with_a_password(value)
                 || is_a_route_with_a_password(value))
+}
+
+/// Whether a field somebody added is hidden: because the vault says so, or
+/// because it holds a secret all the same.
+pub(super) fn is_secret(field: &CustomField) -> bool {
+    field.protected || holds_a_secret(&field.key, &field.value)
 }
 
 /// Whether `key` is one of the fields FerrisPass keeps an SAP system in. None

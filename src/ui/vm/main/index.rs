@@ -40,6 +40,7 @@ use crate::app::registry::UrlKind;
 use crate::domain::{FaviconImage, VaultEntry, VaultGroup};
 use crate::keepass::EntryTimes;
 use crate::keepass::repository::UNTITLED;
+use crate::launch::sap::user_field;
 use crate::tr;
 use crate::ui::ds::components::main_window::TileLetter;
 
@@ -150,8 +151,10 @@ pub(super) struct Indexed {
     /// `None` for an entry without a title, see [`Self::title`].
     pub own_title: Option<SharedString>,
     /// Who signs in: for an SAP system `SAP_USER`, where that is written
-    /// down, else the user name of the entry.
+    /// down, else the user name of the entry. `None` too where `SAP_USER` is
+    /// hidden: the user of the entry is not the one who signs in then.
     pub user: Option<SharedString>,
+    pub hides_user: bool,
     /// Where it is, for an entry without a user: something has to stand
     /// under its title.
     pub address: Option<SharedString>,
@@ -517,6 +520,7 @@ impl Indexed {
             kind: list_kind,
             own_title: names::some_name(&entry.title).filter(|_| entry.title != UNTITLED),
             user: names::some_name(&entry.username),
+            hides_user: false,
             address: None,
             sid: None,
             client: None,
@@ -540,12 +544,13 @@ impl Indexed {
         match &kind {
             EntryKind::Sap(sap) => {
                 indexed.role = sap.role.map(SystemRole::from);
+                if let Some(field) = user_field(&whole.custom_fields) {
+                    indexed.hides_user = names::is_secret(field);
+                    indexed.user = names::some_name(&field.value).filter(|_| !indexed.hides_user);
+                }
                 if let EntryKind::Sap(said) = kinds::classify(entry, Some("sap")) {
                     if said.client == sap.client {
                         indexed.client = said.client.as_deref().and_then(names::some_name);
-                    }
-                    if let Some(user) = said.user.as_deref().and_then(names::some_name) {
-                        indexed.user = Some(user);
                     }
                     indexed.line = said.line.as_deref().and_then(names::some_name);
                     indexed.sid = said.sid.filter(|sid| Some(sid) == sap.sid.as_ref());
