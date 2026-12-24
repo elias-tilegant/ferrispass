@@ -883,7 +883,6 @@ impl MainWindowVm {
         Some(index.folders[entry.folder].id.clone())
     }
 
-    /// Whether an entry that is not in the trash is a favorite.
     /// Why the last save failed. The changes are in memory only.
     pub fn unsaved(&self) -> Option<Unsaved> {
         self.page.as_ref().and_then(|(key, _)| key.unsaved)
@@ -895,6 +894,7 @@ impl MainWindowVm {
         self.unsaved().filter(|_| !on_the_page)
     }
 
+    /// Whether an entry that is not in the trash is a favorite.
     pub fn has_favorites(&self) -> bool {
         self.index.as_ref().is_some_and(|index| {
             index.entries[..index.live]

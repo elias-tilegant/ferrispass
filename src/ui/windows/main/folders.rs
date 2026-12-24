@@ -97,15 +97,11 @@ impl MainView {
         self.begin_name(Naming::New { inside }, SharedString::default(), window, cx);
     }
 
-    /// ⇧⌘N: a folder in the one the keyboard is on in the sidebar, or else in
-    /// the one that is shown.
+    /// ⇧⌘N: a folder at the top, as the plus beside "Folders" makes one. With
+    /// the keyboard on a folder in the sidebar it is what the menu of that
+    /// folder does, which shows the same keys.
     pub(super) fn begin_folder_here(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let inside = self
-            .folder_at_the_keys(window, cx)
-            .or_else(|| match self.vm.place() {
-                Place::Group(folder) => Some(folder.clone().into()),
-                _ => None,
-            });
+        let inside = self.folder_at_the_keys(window, cx);
         self.begin_folder(inside, window, cx);
     }
 

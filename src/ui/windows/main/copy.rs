@@ -102,7 +102,7 @@ impl MainView {
         }
         self.face = face;
         self.page_pane.update(cx, |_, cx| cx.notify());
-        self.list_pane.update(cx, |_, cx| cx.notify());
+        self.draw_head(cx);
     }
 
     /// The clipboard service has a new copy. When it is not this view's, what
@@ -115,7 +115,7 @@ impl MainView {
         self.copied = None;
         self._flash = None;
         self.page_pane.update(cx, |_, cx| cx.notify());
-        self.list_pane.update(cx, |_, cx| cx.notify());
+        self.draw_head(cx);
     }
 
     /// Clears the copy now. Its button goes with it, so somebody who came
@@ -241,7 +241,7 @@ impl MainView {
             _task: task,
         });
         self.page_pane.update(cx, |_, cx| cx.notify());
-        self.list_pane.update(cx, |_, cx| cx.notify());
+        self.draw_head(cx);
     }
 
     /// Copies the code now, or says how long it is until the next one starts.
@@ -264,7 +264,7 @@ impl MainView {
     pub(super) fn stop_waiting(&mut self, cx: &mut Context<Self>) {
         if self.waiting.take().is_some() {
             self.page_pane.update(cx, |_, cx| cx.notify());
-            self.list_pane.update(cx, |_, cx| cx.notify());
+            self.draw_head(cx);
         }
     }
 
@@ -312,7 +312,7 @@ impl MainView {
             flash: true,
         });
         self.page_pane.update(cx, |_, cx| cx.notify());
-        self.list_pane.update(cx, |_, cx| cx.notify());
+        self.draw_head(cx);
         self._flash = Some(cx.spawn(async move |view, cx| {
             cx.background_executor()
                 .timer(motion::HOLD_COPY_FLASH)

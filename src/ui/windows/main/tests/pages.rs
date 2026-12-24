@@ -273,7 +273,19 @@ fn a_failed_save_is_said_where_no_entry_is_shown(cx: &mut TestAppContext) {
         let listens = app.with(cx, |view, window, _| view.list_focus.is_focused(window));
         assert!(listens, "{part}: the keyboard is back");
     };
+    leads_to_the_sheet(cx, "fp-list-voice");
+    let foot = |cx: &mut TestAppContext| app.at(cx, "fp-sync-line").is_some();
+    assert!(!foot(cx), "the foot does not say it again");
+    // It does while the line over the list says something else.
+    app.with(cx, |view, _, cx| view.say("something else", cx));
+    assert!(foot(cx) && !trouble(cx));
     leads_to_the_sheet(cx, "fp-sync-line");
+    app.keys(cx, "down up");
+    app.with(cx, |view, window, cx| {
+        view.vm.pick_nothing();
+        view.acted(window, cx);
+    });
+    assert!(trouble(cx) && !foot(cx));
     app.keys(cx, "ctrl-cmd-s");
     assert!(
         app.at(cx, "fp-sync-line").is_none(),
@@ -285,6 +297,43 @@ fn a_failed_save_is_said_where_no_entry_is_shown(cx: &mut TestAppContext) {
     app.pick(cx, "Mailbox");
     assert!(!trouble(cx), "said once");
     assert!(app.at(cx, "fp-notice").is_some());
+    app.keys(cx, "ctrl-cmd-s");
+    assert!(!foot(cx), "the page says it");
+}
+
+/// The keyboard in a list without a selected row shows on the first one, and
+/// only when Tab led there. An arrow key selects that row. The list has no
+/// ring around itself.
+#[gpui::test]
+fn tab_rings_the_first_row_and_not_the_list(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    let ring = |cx: &mut TestAppContext| app.at(cx, "fp-focus-ring-inside");
+    app.keys(cx, "ctrl-cmd-s ctrl-cmd-s");
+    assert!(app.with(cx, |view, window, _| view.list_focus.is_focused(window)));
+    assert_eq!(app.shown(cx), None);
+    assert_eq!(ring(cx), None, "nobody came with Tab");
+
+    app.keys(cx, "cmd-f");
+    for _ in 0..12 {
+        app.keys(cx, "tab");
+        if app.with(cx, |view, window, _| view.list_focus.is_focused(window)) {
+            break;
+        }
+    }
+    let first = app.view.read_with(cx, |view, _| {
+        let list = view.vm.list().expect("the list");
+        list.keys().next().cloned().expect("an entry")
+    });
+    let row = ring(cx).expect("the ring");
+    let list = app.at(cx, "fp-entry-list").expect("the list");
+    assert!(row.contains(&app.row_of(cx, &first)), "on the first row");
+    assert!(
+        row.size.height < list.size.height / 2.,
+        "and not around all"
+    );
+    assert_eq!(app.shown(cx), None, "nothing is selected yet");
+    app.keys(cx, "down");
+    assert_eq!(app.shown(cx), Some(first));
 }
 
 /// The page says why the last save failed and has the button for another try.

@@ -153,6 +153,11 @@ pub struct MainView {
     /// How the last press of a key and the last one of the mouse began, and
     /// which menu was open then.
     presses: Presses<menu::MenuKind>,
+    /// Tab was the last key.
+    tab_was_last: bool,
+    /// Tab led to the list, and nothing was selected in it. Its first row has
+    /// the ring then, until the keyboard goes on or something is selected.
+    tab_came_to_the_list: bool,
 
     clock: Entity<CopyClock>,
     copied: Option<Copied>,
@@ -264,17 +269,28 @@ impl MainView {
                 view.window_came_or_went(window, cx);
             }),
             // Every key as it goes down, before its command runs.
-            cx.intercept_keystrokes(move |_, window, cx| {
+            cx.intercept_keystrokes(move |event, window, cx| {
                 if window.window_handle() == this_window {
                     let now = cx.background_executor().now();
-                    let _ = pressed.update(cx, |view, _| view.presses.key_down(now));
+                    let _ = pressed.update(cx, |view, _| {
+                        view.presses.key_down(now);
+                        view.tab_was_last = event.keystroke.key == "tab";
+                    });
                 }
             }),
             // The selected row says whether the list has the keyboard.
             cx.on_focus_in(&searching, window, |view, _, cx| view.draw_rows(cx)),
             cx.on_focus_out(&searching, window, |view, _, _, cx| view.draw_rows(cx)),
-            cx.on_focus_in(&list_focus, window, |view, _, cx| view.draw_rows(cx)),
-            cx.on_focus_out(&list_focus, window, |view, _, _, cx| view.draw_rows(cx)),
+            cx.on_focus_in(&list_focus, window, |view, window, cx| {
+                view.draw_rows(cx);
+                if view.tab_was_last && window.last_input_was_keyboard() {
+                    cx.defer_in(window, |view, _, cx| view.tab_came_to_the_list(cx));
+                }
+            }),
+            cx.on_focus_out(&list_focus, window, |view, _, _, cx| {
+                view.tab_came_to_the_list = false;
+                view.draw_rows(cx);
+            }),
             // Tab goes on to something else, and the keys mean that then.
             // GPUI says so while it still draws, when nothing can ask to be
             // drawn, so the menu closes a moment later.
@@ -297,6 +313,8 @@ impl MainView {
             menu: None,
             row_menu: None,
             presses: Presses::default(),
+            tab_was_last: false,
+            tab_came_to_the_list: false,
             clock,
             copied: None,
             face: Face::Nothing,
@@ -518,7 +536,7 @@ impl MainView {
         }
         if list || page || moved {
             // The voice of the list says what was copied from another entry.
-            self.list_pane.update(cx, |_, cx| cx.notify());
+            self.draw_head(cx);
         }
         self.ends_later(cx);
     }
@@ -527,17 +545,26 @@ impl MainView {
     /// is no longer the news.
     fn acted(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.news.take().is_some() {
-            self.list_pane.update(cx, |_, cx| cx.notify());
+            self.draw_head(cx);
         }
         self.settle(window, cx);
     }
 
     fn draw_all(&self, cx: &mut Context<Self>) {
         self.draw_sidebar(cx);
-        self.list_pane.update(cx, |_, cx| cx.notify());
+        self.draw_head(cx);
         self.draw_rows(cx);
         self.page_pane.update(cx, |_, cx| cx.notify());
         cx.notify();
+    }
+
+    /// The head of the list. What it says of a failed save the foot of the
+    /// sidebar does not say again.
+    fn draw_head(&self, cx: &mut Context<Self>) {
+        self.list_pane.update(cx, |_, cx| cx.notify());
+        if self.vm.unsaved().is_some() {
+            self.draw_sidebar(cx);
+        }
     }
 
     fn draw_sidebar(&self, cx: &mut Context<Self>) {
@@ -552,7 +579,7 @@ impl MainView {
     /// no value.
     fn say(&mut self, words: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.news = Some(words.into());
-        self.list_pane.update(cx, |_, cx| cx.notify());
+        self.draw_head(cx);
     }
 
     /// Waits for the end of the secret on the screen and of the time to undo,
@@ -569,7 +596,7 @@ impl MainView {
                 let now = cx.background_executor().now();
                 if view.vm.end(now) {
                     view.page_pane.update(cx, |_, cx| cx.notify());
-                    view.list_pane.update(cx, |_, cx| cx.notify());
+                    view.draw_head(cx);
                 }
                 view.ends_later(cx);
             });
@@ -688,7 +715,7 @@ impl MainView {
             cx.background_executor().timer(TYPING_RESTS).await;
             let _ = view.update(cx, |view, cx| {
                 view.rested = true;
-                view.list_pane.update(cx, |_, cx| cx.notify());
+                view.draw_head(cx);
                 if matches!(view.vm.page(), Some(Page::NoMatch(_))) {
                     view.page_pane.update(cx, |_, cx| cx.notify());
                 }
@@ -731,6 +758,25 @@ impl MainView {
     // ---------------------------------------------------------- the focus --
 
     /// Gives the keyboard to the list, or to the one button of a new vault.
+    /// Without a selected row the first one shows where the keyboard is, and
+    /// that is what an arrow key selects.
+    fn tab_came_to_the_list(&mut self, cx: &mut Context<Self>) {
+        if self.vm.selected().is_none() {
+            self.tab_came_to_the_list = true;
+            self.rows_pane.update(cx, |rows, _| rows.begin_again());
+            self.draw_rows(cx);
+        }
+    }
+
+    /// Whether `key` is the row that has the ring without being selected.
+    fn rings(&self, key: &EntryKey, window: &Window) -> bool {
+        self.tab_came_to_the_list
+            && self.vm.selected().is_none()
+            && self.list_focus.is_focused(window)
+            && window.last_input_was_keyboard()
+            && self.vm.list().and_then(|list| list.keys().next()) == Some(key)
+    }
+
     fn focus_list(&self, window: &mut Window, cx: &mut Context<Self>) {
         let focus = if self.starts() {
             &self.start_focus

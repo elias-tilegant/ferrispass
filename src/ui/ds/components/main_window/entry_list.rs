@@ -5,9 +5,9 @@
 //! virtual list for a vault of thousands, which scrolls by itself. The keys
 //! that move the selection belong to the window.
 //!
-//! The ring of the list is that of its selected row. Without a row to show it
-//! the caller says so, [`EntryList::empty`] and [`EntryList::unselected`]: the
-//! focus is never somewhere nobody sees.
+//! The ring of the list is that of one of its rows, and the list never has
+//! one around itself: a line around half the window looks like a mistake. The
+//! caller rings the first row where nothing is selected and Tab led here.
 
 use gpui::{
     AnyElement, App, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
@@ -15,7 +15,6 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
-use super::control::inside_ring;
 use super::fold::{fold, more_below};
 use super::list_head::{GROUP_HEAD, GroupHead};
 use super::nodes::spoken;
@@ -36,7 +35,6 @@ pub struct EntryList {
     more: Option<More>,
     sticky: Option<GroupHead>,
     empty: bool,
-    unselected: bool,
     children: Vec<AnyElement>,
 }
 
@@ -58,7 +56,6 @@ impl EntryList {
             more: None,
             sticky: None,
             empty: false,
-            unselected: false,
             children: Vec::new(),
         }
     }
@@ -90,13 +87,6 @@ impl EntryList {
         self
     }
 
-    /// No row is selected. While the list has the focus from the keyboard, it
-    /// shows the ring itself, inside its edge.
-    pub fn unselected(mut self, unselected: bool) -> Self {
-        self.unselected = unselected;
-        self
-    }
-
     pub fn child(mut self, child: impl IntoElement) -> Self {
         self.children.push(child.into_any_element());
         self
@@ -109,12 +99,8 @@ impl EntryList {
 }
 
 impl RenderOnce for EntryList {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let colors = cx.ds().colors;
-        let surface = colors.bg_window.hsla;
-        let ringed = (self.empty || self.unselected)
-            && self.focus.is_focused(window)
-            && window.last_input_was_keyboard();
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let surface = cx.ds().colors.bg_window.hsla;
         let more = self.more.or_else(|| {
             let scroll = self.scroll.clone()?;
             Some(Box::new(move || more_below(&scroll)) as More)
@@ -150,9 +136,6 @@ impl RenderOnce for EntryList {
                     .child(head)
             }))
             .children(more.map(|more| fold(surface, more)))
-            .children(
-                ringed.then(|| inside_ring(colors.focus_ring.hsla, Some(dimension::RADIUS_MD))),
-            )
     }
 }
 
@@ -192,21 +175,15 @@ mod tests {
         assert!(cx.update(|window, _| focus.is_focused(window)));
     }
 
-    /// The focus is never where nobody sees it: a list without entries is no
-    /// stop, and one without a selected row has the ring itself.
+    /// Tab passes a list without entries by. One with entries has no ring
+    /// around itself, also when none of them is selected.
     #[gpui::test]
-    fn a_list_without_a_row_to_stand_on_shows_the_focus(cx: &mut TestAppContext) {
-        for (empty, unselected, stops, rings) in [
-            (false, false, true, false),
-            (false, true, true, true),
-            (true, true, false, false),
-        ] {
+    fn the_list_has_no_ring_around_itself(cx: &mut TestAppContext) {
+        for empty in [false, true] {
             let focus = cx.update(|cx| cx.focus_handle());
             let handle = focus.clone();
             let cx = probe::window(cx, move |_, _| {
-                let list = EntryList::new("list", "Entries", handle.clone())
-                    .empty(empty)
-                    .unselected(unselected);
+                let list = EntryList::new("list", "Entries", handle.clone()).empty(empty);
                 div().flex().size(px(200.)).child(list).into_any_element()
             });
             cx.simulate_keystrokes("tab");
@@ -217,24 +194,9 @@ mod tests {
                 window.draw(cx).clear(cx);
             });
             let focused = cx.update(|window, _| focus.is_focused(window));
-            assert_eq!(focused, stops, "empty {empty}, unselected {unselected}");
-            let ring = cx.debug_bounds("fp-focus-ring-inside");
-            assert_eq!(ring.is_some(), rings, "empty {empty}, {unselected}");
+            assert_eq!(focused, !empty);
+            assert_eq!(cx.debug_bounds("fp-focus-ring-inside"), None);
         }
-        // The last entry goes while the list has the focus: it is seen still.
-        let focus = cx.update(|cx| cx.focus_handle());
-        let handle = focus.clone();
-        let cx = probe::window(cx, move |_, _| {
-            let list = EntryList::new("list", "Entries", handle.clone()).empty(true);
-            div().flex().size(px(200.)).child(list).into_any_element()
-        });
-        cx.simulate_keystrokes("a");
-        cx.update(|window, cx| {
-            window.focus(&focus, cx);
-            window.refresh();
-            window.draw(cx).clear(cx);
-        });
-        assert!(cx.debug_bounds("fp-focus-ring-inside").is_some());
     }
 
     /// The head that sticks covers rows, and a press on it reaches none of

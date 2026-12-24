@@ -261,7 +261,7 @@ impl MainView {
     /// Draws what the menu hangs in: its pane, or the window.
     fn menu_changed(&self, kind: MenuKind, cx: &mut Context<Self>) {
         match kind {
-            MenuKind::Kinds => self.list_pane.update(cx, |_, cx| cx.notify()),
+            MenuKind::Kinds => self.draw_head(cx),
             MenuKind::Entry => self.page_pane.update(cx, |_, cx| cx.notify()),
             MenuKind::Row => cx.notify(),
         }

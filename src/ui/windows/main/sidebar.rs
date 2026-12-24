@@ -453,7 +453,8 @@ impl Render for SidebarPane {
                 .on_click(|_, window, cx| window.dispatch_action(Box::new(MainToggleSidebar), cx)),
             );
         }
-        if let Some(words) = &vm.sync_text {
+        let said = vm.sync == SyncState::NotSaved && main.says_what_failed(cx);
+        if let Some(words) = vm.sync_text.as_ref().filter(|_| !said) {
             let mark = match vm.sync {
                 SyncState::UpToDate(_) | SyncState::Silent => Mark::UpToDate,
                 SyncState::Running => Mark::Running,

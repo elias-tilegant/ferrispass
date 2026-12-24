@@ -157,7 +157,7 @@ impl MainView {
                     Err(error) => self.failed(&error, cx),
                 }
             }
-            Goal::Trash => self.to_the_trash(key, window, cx),
+            Goal::Trash => self.put_into_the_trash(key, window, cx),
         }
         self.focus_list(window, cx);
     }

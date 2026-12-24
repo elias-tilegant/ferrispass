@@ -299,13 +299,13 @@ impl MainView {
         if self.vm.trash_is_off() {
             self.ask_to_delete(&key, window, cx);
         } else {
-            self.to_the_trash(&key, window, cx);
+            self.put_into_the_trash(&key, window, cx);
         }
     }
 
     /// Puts an entry into the trash, whether it is the one that is shown or
     /// not.
-    pub(super) fn to_the_trash(
+    pub(super) fn put_into_the_trash(
         &mut self,
         key: &EntryKey,
         window: &mut Window,
@@ -339,7 +339,7 @@ impl MainView {
         self.typed_since_deleting = false;
         self.settle(window, cx);
         self.rows_pane.update(cx, |rows, _| rows.bring_into_view());
-        self.list_pane.update(cx, |_, cx| cx.notify());
+        self.draw_head(cx);
     }
 
     /// ⌘Z, and the verb in the head of the list: what was done last, and then

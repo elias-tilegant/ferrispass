@@ -213,7 +213,8 @@ impl EntryRow {
         self
     }
 
-    /// Draws the focus ring without the focus, for a picture of it.
+    /// Draws the focus ring without the focus: where the list has the
+    /// keyboard and no row is selected.
     pub fn ringed(mut self, ringed: bool) -> Self {
         self.ringed = ringed;
         self

@@ -120,13 +120,23 @@ impl App {
 
 // --------------------------------------------------------------- the names --
 
-/// ⇧⌘N, a name, and Return: the folder is in the one that is shown, which
-/// stays unfolded. Nothing is made before there is a name. The keys are on
-/// the new row, and another Return opens it.
+/// ⇧⌘N makes a folder at the top, also while another one is shown. On the row
+/// of a folder in the sidebar it makes one in there, as the menu of that row
+/// does.
+///
+/// A name and Return, and the folder is there and stays unfolded. Nothing is
+/// made before there is a name. The keys are on the new row, and another
+/// Return opens it.
 #[gpui::test]
-fn a_new_folder_comes_into_the_one_that_is_shown(cx: &mut TestAppContext) {
+fn a_new_folder_comes_into_the_one_at_the_keys(cx: &mut TestAppContext) {
     let app = open(cx, with_folders());
     app.go_to_folder(cx, "Private");
+    app.with(cx, |view, window, cx| view.take_focus(window, cx));
+    app.keys(cx, "cmd-shift-n");
+    assert_eq!(app.naming(cx), Some(Naming::New { inside: None }));
+    app.keys(cx, "escape");
+
+    app.keys_to_folder(cx, "Private");
     app.keys(cx, "cmd-shift-n");
     assert!(app.name_has_the_keys(cx));
     assert!(app.at(cx, "fp-place-field").is_some(), "in the sidebar");
