@@ -547,8 +547,8 @@ start:
         de: Dein Tresor „%{vault}“ liegt verschlüsselt %{place}.
     # Below the others, if the vault was locked before this page came.
     locked:
-      en: The vault is locked right now. Its master password unlocks it.
-      de: Der Tresor ist gerade gesperrt. Sein Master-Passwort entsperrt ihn.
+      en: "The vault is locked right now.\nIts master password unlocks it."
+      de: "Der Tresor ist gerade gesperrt.\nSein Master-Passwort entsperrt ihn."
     touch_id_later:
       en: "After you have unlocked it a few times,\nFerrisPass offers you Touch ID."
       de: "Nach ein paar Mal Entsperren\nbietet dir FerrisPass Touch ID an."
