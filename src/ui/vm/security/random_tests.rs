@@ -18,6 +18,7 @@ use super::*;
 use crate::app::health::{Due, Reason, due};
 use crate::keepass::EntryDraft;
 use crate::ui::vm::after_leave::{Abilities, after_leave};
+use crate::ui::vm::panel::display_untrusted;
 
 /// The first two are easy to guess. None of them is part of a name.
 const PASSWORDS: [&str; 6] = [
@@ -103,7 +104,8 @@ fn doing() -> impl Strategy<Value = Doing> {
     prop_oneof![
         2 => (1usize..6).prop_map(Doing::Estimate),
         3 => Just(Doing::EstimateAll),
-        5 => (0usize..7, 0..PASSWORDS.len() - 1).prop_map(|(at, to)| Doing::Change(at, to)),
+        // The last one of them takes the password away.
+        5 => (0usize..7, 0..PASSWORDS.len()).prop_map(|(at, to)| Doing::Change(at, to)),
         1 => (0usize..7).prop_map(Doing::ChangeNotes),
         2 => (0usize..7, any::<bool>()).prop_map(|(at, hidden)| Doing::Hide(at, hidden)),
         2 => any::<bool>().prop_map(Doing::Save),
@@ -225,9 +227,14 @@ impl Visitor {
                 let edit = |draft: &mut EntryDraft| draft.password = new.into();
                 let document = self.state.document_for_test();
                 document.change_entry(&known.key.id, edit).expect("changed");
-                self.changed.insert(known.key.clone());
                 self.in_file.remove(&known.key);
-                self.page.password_saved(&known.key, self.now);
+                if PASSWORDS[*to].is_empty() {
+                    // The window hears of none that was saved.
+                    self.changed.remove(&known.key);
+                } else {
+                    self.changed.insert(known.key.clone());
+                    self.page.password_saved(&known.key, self.now);
+                }
             }
             Doing::Hide(at, hidden) => {
                 let Some(at) = self.in_front(*at) else {
@@ -341,6 +348,9 @@ impl Visitor {
             return;
         };
         assert!(!self.paths.is_empty(), "no page after a lock");
+        for text in said::on_the_page(&vm) {
+            self.no_password_in(&text);
+        }
         self.no_password_in(&format!("{vm:?}"));
         self.no_password_in(&format!("{:?}", self.state));
         self.check_the_leaving_page();
@@ -405,7 +415,7 @@ impl Visitor {
         let mut texts = vec![vm.line.clone()];
         texts.extend(vm.ends.iter().filter_map(|end| match end {
             EndRow::Hidden { text, .. } => Some(text.clone()),
-            EndRow::SomeoneLeaves(_) => None,
+            EndRow::SomeoneLeaves { .. } => None,
         }));
         texts.extend(vm.items.iter().filter_map(|item| match item {
             Item::Group(text) => Some(text.clone()),
@@ -435,7 +445,7 @@ impl Visitor {
         hidden: &BTreeSet<&EntryInVault>,
         pending: usize,
     ) {
-        let said = format!("{vm:?}");
+        let said = said::on_the_page(vm).join("\n");
         let nothing = said.contains("Nothing to do right now");
         let nothing_else = said.contains("Nothing else to do");
         let done = pending == 0 && open.is_empty();
@@ -518,6 +528,9 @@ impl Visitor {
         for (vault, _) in self.state.shared_vaults() {
             let page = after_leave(&self.state, vault, Abilities::default(), self.now);
             let page = page.expect("a page for a shared vault");
+            for text in said::when_someone_leaves(&page) {
+                self.no_password_in(&text);
+            }
             self.no_password_in(&format!("{page:?}"));
             let rows = page.groups.iter().flat_map(|group| &group.rows);
             let keys: BTreeSet<EntryInVault> = rows.map(|row| row.key.clone()).collect();
@@ -569,6 +582,24 @@ fn database(entries: &[Invented], now: DateTime<Local>) -> (Database, Vec<String
     database.meta.recyclebin_enabled = Some(true);
     database.meta.recyclebin_uuid = Some(trash.uuid());
     (database, ids)
+}
+
+/// Up to a little more than what is shown of a title, and often about as much.
+fn titles() -> impl Strategy<Value = String> {
+    prop_oneof![
+        "[ -~]{0,58}",
+        "[ -~]{59,62}",
+        "[a-cA-C \u{1}\u{202E}äÄßΣςİK]{0,64}"
+    ]
+}
+
+proptest! {
+    /// The short way for a plain title leads to the same as the long one.
+    #[test]
+    fn titles_are_compared_as_they_are_shown(title in titles()) {
+        let shown = display_untrusted(&title).to_lowercase();
+        prop_assert_eq!(names::reads_as(&title), shown);
+    }
 }
 
 proptest! {

@@ -1,17 +1,28 @@
 //! The pages "Security" and "When someone leaves" as places of the window:
 //! what their list holds, what stands beside it, and which vault is shown.
 
+use std::rc::Rc;
+
 use proptest::prelude::*;
 
 use super::*;
 use crate::app::OpenVaultId;
+use crate::ui::vm::after_leave::notices_looked_for;
+use crate::ui::vm::security::names;
 
 /// Long and not a word.
 const STRONG: &str = "kGx7#pQ!v2Lm9Rt";
 
+/// Fills a new vault. Its entries are older than every day in these tests:
+/// a new one has the time of the Mac, which is not [`now`].
 fn database(fill: impl FnOnce(&mut GroupMut<'_>)) -> Database {
     let mut database = Database::new();
     fill(&mut database.root_mut());
+    let long_ago = Some((now() - Duration::days(900)).naive_utc());
+    database.foreach_entry_mut(|mut entry| {
+        entry.times.creation = long_ago;
+        entry.times.last_modification = long_ago;
+    });
     database
 }
 
@@ -66,24 +77,63 @@ fn two_vaults() -> Two {
         }),
     );
     state.estimate_for_test(usize::MAX);
-    let mut window = Window {
-        state,
-        vm: MainWindowVm::default(),
-        around: Surroundings {
-            now: now(),
-            sap_gui: SapGui::Installed,
-            typing: false,
-        },
-    };
-    window.refresh();
     Two {
-        window,
+        window: Window::of(state),
         first,
         second,
     }
 }
 
+/// A shared vault with these entries, each with a password that is easy to
+/// guess. `name` is the file: what this Mac keeps about a vault goes by that,
+/// and the tests run at the same time.
+fn one_vault(name: &str, titles: &[&str]) -> (Window, OpenVaultId) {
+    let path = format!("/nonexistent/ferrispass-window-tests/{name}.kdbx");
+    let path = PathBuf::from(path);
+    AppState::share_for_test(&path);
+    let mut state = AppState::default();
+    let vault = state.open_in_front_for_test(
+        &path,
+        database(|root| {
+            for (at, title) in titles.iter().enumerate() {
+                let password = format!("monkey{at}");
+                new(title).login("nora").password(&password).add(root);
+            }
+        }),
+    );
+    state.estimate_for_test(usize::MAX);
+    (Window::of(state), vault)
+}
+
 impl Window {
+    fn of(state: AppState) -> Self {
+        let mut window = Self {
+            state,
+            vm: MainWindowVm::default(),
+            around: Surroundings {
+                now: now(),
+                sap_gui: SapGui::Installed,
+                typing: false,
+            },
+        };
+        window.refresh();
+        window
+    }
+
+    /// Saves a good password for an entry of the vault on screen, as the
+    /// editor does, and waits for its estimate.
+    fn give_a_password(&mut self, title: &str) {
+        let key = self.key(title);
+        self.vm.password_saved(&key, now());
+        let password = format!("{STRONG}{title}");
+        self.change(|document| {
+            document.change_entry(key.as_str(), |draft| draft.password = password.into())
+        })
+        .expect("changed");
+        self.state.estimate_for_test(usize::MAX);
+        self.refresh();
+    }
+
     fn go_to_security(&mut self) {
         self.vm.go_to_security();
         self.refresh();
@@ -314,24 +364,11 @@ fn the_pages_end_with_their_vaults() {
         }),
     );
     state.estimate_for_test(usize::MAX);
-    let mut window = Window {
-        state,
-        vm: MainWindowVm::default(),
-        around: Surroundings {
-            now: now(),
-            sap_gui: SapGui::Installed,
-            typing: false,
-        },
-    };
-    window.refresh();
+    let mut window = Window::of(state);
     window.go_to_security();
     let ends = window.lines();
-    assert_eq!(
-        ends,
-        ["> When someone leaves the team"],
-        "nothing else to do"
-    );
-    window.vm.go_to_leaving(&window.state);
+    assert_eq!(ends, ["> When someone leaves"], "nothing else to do");
+    window.vm.go_to_leaving(shared);
     window.refresh();
     assert_eq!(window.vm.apart(), Some(Apart::Leaving(shared)));
     assert_eq!(window.titles(), ["Shop"]);
@@ -346,6 +383,194 @@ fn the_pages_end_with_their_vaults() {
         format!("{:?}", window.vm.care),
         format!("{:?}", Care::default())
     );
+}
+
+/// Whoever comes to "Security" from another place begins a new visit. What
+/// was done before, on the last one or elsewhere, is not in the list then.
+#[test]
+fn from_another_place_a_visit_begins() {
+    let saved = |window: &Window| {
+        let rows = window.list().rows();
+        rows.filter(|row| row.apart.as_ref().is_some_and(|apart| apart.done))
+            .count()
+    };
+    let mut window = one_vault("visit", &["Shop", "Radio"]).0;
+    window.go_to_security();
+    window.pick_listed("Shop");
+    window.give_a_password("Shop");
+    assert_eq!(saved(&window), 1);
+    // Its own row in the sidebar leads to the overview and ends nothing.
+    window.go_to_security();
+    assert_eq!(saved(&window), 1);
+    window.vm.set_query("rad");
+    window.refresh();
+    window.vm.clear_search();
+    window.refresh();
+    assert_eq!(saved(&window), 1, "neither does a search");
+    window.go_to(Place::AllItems);
+    window.go_to_security();
+    assert_eq!(saved(&window), 0);
+    assert_eq!(window.titles(), ["Radio"]);
+    // The other places change passwords too.
+    window.go_to(Place::AllItems);
+    window.give_a_password("Radio");
+    window.go_to_security();
+    assert_eq!(saved(&window), 0, "that was before this visit");
+    assert_eq!(window.titles(), [""; 0]);
+}
+
+/// "When someone leaves" belongs to the visit: the way back leads to the list
+/// as it was.
+#[test]
+fn the_way_back_from_when_someone_leaves_stays_in_the_visit() {
+    let (mut window, vault) = one_vault("way-back", &["Shop", "Radio"]);
+    window.go_to_security();
+    window.give_a_password("Shop");
+    let before = window.lines();
+    window.vm.go_to_leaving(vault);
+    window.refresh();
+    assert_ne!(window.lines(), before);
+    window.go_to_security();
+    assert_eq!(window.lines(), before);
+}
+
+/// Behind each of the two pages is one vault, or several of them. An entry
+/// that reads like another one says its folder, as in a search.
+#[test]
+fn entries_that_read_the_same_are_told_apart() {
+    let path = PathBuf::from("/nonexistent/ferrispass-window-tests/Gleich.kdbx");
+    AppState::share_for_test(&path);
+    let mut state = AppState::default();
+    let vault = state.open_in_front_for_test(
+        &path,
+        database(|root| {
+            for (customer, password) in [("Nordhafen", "monkey12"), ("Brenner", "qwertz99")] {
+                folder(root, customer, |group| {
+                    new("Portal").login("nora").password(password).add(group);
+                });
+            }
+        }),
+    );
+    state.estimate_for_test(usize::MAX);
+    let mut window = Window::of(state);
+    let both = ["Brenner · nora", "Nordhafen · nora"];
+    let under = |window: &Window| {
+        let rows = window.list().rows();
+        let mut lines: Vec<_> = rows
+            .map(|row| {
+                let folder = row.folder.as_deref().expect("a folder");
+                let name = row.accessible_name(&"".into());
+                assert!(name.contains(folder), "VoiceOver hears it: {name}");
+                row.second_line.clone().expect("a line").to_string()
+            })
+            .collect();
+        lines.sort_unstable();
+        lines
+    };
+    window.go_to_security();
+    assert_eq!(under(&window), both);
+    window.vm.go_to_leaving(vault);
+    window.refresh();
+    assert_eq!(under(&window), both);
+}
+
+/// The pages take the folders from the entry, since only the vault on screen
+/// has an index. Both say the same of any entry.
+#[test]
+fn a_folder_reads_the_same_everywhere() {
+    let mut state = AppState::default();
+    state.open_in_front_for_test(
+        &PathBuf::from(VAULT),
+        database(|root| {
+            let put = |group: &mut GroupMut<'_>| {
+                new("Shop").password("monkey12").add(group);
+            };
+            put(root);
+            folder(root, " Kunden ", |customers| {
+                put(customers);
+                folder(customers, "Nordhafen", |nordhafen| {
+                    put(nordhafen);
+                    folder(nordhafen, "SAP", put);
+                });
+            });
+            folder(root, "Privat", |own| {
+                put(own);
+                folder(own, "Customers", |customers| {
+                    folder(customers, "Brenner", put);
+                });
+                folder(own, "  ", put);
+            });
+        }),
+    );
+    let window = Window::of(state);
+    let index = window.vm.index.as_ref().expect("an index");
+    let open = window.state.open_vault().expect("open").id().session();
+    let health = window.state.vault_health().expect("open");
+    let entries = health.findings(&now()).entries;
+    assert_eq!(entries, 7);
+    for at in 0..entries {
+        let entry = health.entry(at);
+        let indexed = index.get(&EntryKey::new(open, &entry.id)).expect("indexed");
+        assert_eq!(names::folder(entry), index.folder_name(indexed));
+    }
+}
+
+/// The end of a check of the passwords changes the number in the sidebar at
+/// most. "When someone leaves" says nothing about how good a password is, so
+/// neither the page nor its list are built again.
+#[test]
+fn a_check_does_not_build_when_someone_leaves_again() {
+    let (mut window, vault) = one_vault("check", &["Shop", "Radio", "Mail"]);
+    let today = Some(now().date_naive());
+    window.state.keep_last_day(vault, today).expect("kept");
+    window.state.document_for_test().forget_strengths();
+    window.vm.go_to_leaving(vault);
+    window.refresh();
+    let page = Rc::clone(window.vm.leaving().expect("the page"));
+    let before = window.vm.builds().list;
+    window.state.estimate_for_test(usize::MAX);
+    window.refresh();
+    assert!(Rc::ptr_eq(&page, window.vm.leaving().expect("the page")));
+    assert_eq!(window.vm.builds().list, before);
+
+    // What it does say brings another one.
+    window.give_a_password("Shop");
+    assert!(!Rc::ptr_eq(&page, window.vm.leaving().expect("the page")));
+    assert_eq!(window.vm.builds().list, before + 1);
+    window.give_a_password("Radio");
+    window.give_a_password("Mail");
+    let page = Rc::clone(window.vm.leaving().expect("the page"));
+    window.state.fail_vault_save_for_test(vault);
+    window.refresh();
+    assert!(!Rc::ptr_eq(&page, window.vm.leaving().expect("the page")));
+    let page = Rc::clone(window.vm.leaving().expect("the page"));
+    window.state.keep_last_day(vault, None).expect("kept");
+    window.refresh();
+    assert!(!Rc::ptr_eq(&page, window.vm.leaving().expect("the page")));
+}
+
+/// Whether an entry has a notice is looked up once, also when the answer is
+/// that it has none, and again when the answer can be another one.
+#[test]
+fn a_notice_is_looked_for_once() {
+    let (mut window, vault) = one_vault("notice", &["Shop", "Radio"]);
+    window.vm.go_to_leaving(vault);
+    window.refresh();
+    window.pick_listed("Shop");
+    for day in [None, Some(now().date_naive())] {
+        window.state.keep_last_day(vault, day).expect("kept");
+        window.refresh();
+        assert_eq!(window.vm.advice().is_some(), day.is_some());
+        let before = notices_looked_for();
+        for _ in 0..20 {
+            assert!(!window.refresh().any());
+        }
+        assert_eq!(notices_looked_for(), before, "{day:?}");
+    }
+    let before = notices_looked_for();
+    window.around.typing = !window.around.typing;
+    window.refresh();
+    assert_eq!(notices_looked_for(), before + 1, "a verb can come or go");
 }
 
 /// Unlocking another vault from the page comes back to it. When everything

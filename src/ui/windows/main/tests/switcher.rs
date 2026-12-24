@@ -65,7 +65,7 @@ fn the_arrows_leave_the_keyboard_in_the_field(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_switcher_leads_to_a_vault_it_does_not_know(cx: &mut TestAppContext) {
     // The last way asks Microsoft for a code at once.
-    http::fake::serve(|_| (503, String::new()));
+    let _server = http::fake::serve(|_| (503, String::new()));
     let app = open(cx, consultant());
     app.keys(cx, "cmd-o enter");
     assert!(cx.did_prompt_for_paths(), "the only vault is shown already");

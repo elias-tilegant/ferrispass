@@ -332,6 +332,9 @@ fn place_row(main: &MainView, this: &WeakEntity<MainView>, row: &SidebarRow, cx:
     };
     if let Some(words) = &row.words {
         drawn = drawn.words(words.clone());
+        if let Some(count) = row.count {
+            drawn = drawn.or_count(count);
+        }
     }
     let drawn = super::drag::takes(drawn, row, main, this);
     match (row.end, &row.item) {

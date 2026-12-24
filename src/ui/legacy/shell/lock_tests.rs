@@ -646,7 +646,7 @@ fn return_never_gives_the_changes_up(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_waiting_lock_opens_no_other_vault(cx: &mut TestAppContext) {
     // "SharePoint" asks Microsoft for a code at once.
-    http::fake::serve(|_| (503, String::new()));
+    let _server = http::fake::serve(|_| (503, String::new()));
     let app = bench(cx);
     let main = app.open_window(cx);
     app.unlock(cx);

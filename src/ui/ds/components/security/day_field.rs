@@ -4,27 +4,41 @@
 //! open: the arrows go from day to day, Page Up and Page Down from month to
 //! month, Home and End to the ends of a week, Return picks, and Escape closes
 //! it without a change. Tab goes round inside it. The day with the mark has the
-//! focus itself, so VoiceOver reads it as it moves.
+//! focus itself, so VoiceOver reads it as it moves, and no other day can have
+//! it. A key that is held down closes or picks once, and goes no further than
+//! this field.
+//!
+//! The calendar closes when the keyboard leaves it, whoever takes it.
 //!
 //! The weeks start as the region says. Today has a dot, and the days of the
-//! months before and after are paler, but they can be picked as well.
+//! months before and after are paler, but they can be picked as well. macOS
+//! makes a formatter for the text of every day, so the texts of a month stay
+//! while it is shown.
 
-use chrono::{Datelike as _, NaiveDate};
+use std::rc::Rc;
+
+use chrono::{Datelike as _, NaiveDate, Weekday};
 use gpui::{
     Anchor, AnyElement, App, BoxShadow, ClickEvent, Context, ElementId, Entity, EventEmitter,
     FocusHandle, Focusable, FontWeight, InteractiveElement as _, IntoElement, KeyBinding,
-    ParentElement as _, Render, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, accesskit::Live, actions, anchored, deferred, div, point,
-    prelude::FluentBuilder as _, px,
+    MouseButton, ParentElement as _, Render, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window,
+    accesskit::{self, Live},
+    actions, anchored, deferred, div, point,
+    prelude::FluentBuilder as _,
+    px,
 };
 
+use super::super::button::{ClickHandler, voiceover_press};
 use super::super::main_window::axis::{Hairline, label, line};
 use super::super::main_window::control::{Press, inside_ring};
 use super::super::main_window::nodes::{announced, spoken};
 use super::super::main_window::{EntryShape, QuietVerb, SelectField, Tool};
-use super::calendar::{Go, go, sheet};
+use super::calendar::{Go, can_be_picked, go, sheet};
 use super::hang::sentence;
-use crate::i18n::calendar::{Week, month, week, whole_day};
+use crate::i18n::calendar::{Week, month, region, week, whole_day};
+use crate::i18n::{Language, current_language};
+use crate::platform::key_repeat;
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::FpIcon;
@@ -59,11 +73,13 @@ actions!(
         CloseCalendar,
         NextPart,
         PartBefore,
+        KeyOnField,
     ]
 );
 
-/// The context of the open calendar, and of its days: on a tool in it Return
-/// and Space press the tool.
+/// The context of the field and everything in it, of the open calendar, and of
+/// its days: on a tool in it Return and Space press the tool.
+const FIELD: &str = "DayField";
 const CALENDAR: &str = "DayCalendar";
 const DAYS: &str = "DaysOfCalendar";
 
@@ -71,6 +87,12 @@ const DAYS: &str = "DaysOfCalendar";
 /// window around it.
 pub fn bind_keys(cx: &mut App) {
     let of = |context| Some(context);
+    // The first press closes the calendar or picks a day, and the field has the
+    // keyboard then. Without these the repeats would go on: Escape would leave
+    // the page, and Return open the calendar again when it comes up.
+    cx.bind_keys(
+        ["enter", "space", "escape"].map(|key| KeyBinding::new(key, KeyOnField, of(FIELD))),
+    );
     cx.bind_keys([
         KeyBinding::new("left", DayBefore, of(DAYS)),
         KeyBinding::new("right", DayAfter, of(DAYS)),
@@ -89,7 +111,7 @@ pub fn bind_keys(cx: &mut App) {
 }
 
 /// Somebody picked a day, or took it away.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct DayPicked(pub Option<NaiveDate>);
 
 /// The calendar while it is open.
@@ -97,9 +119,52 @@ struct Open {
     /// The day with the mark.
     at: NaiveDate,
     week: Week,
-    /// A tool turned the page. The focus stays on the tool, so the month has
-    /// to be read out.
+    /// The page was turned while something else than a day has the focus. It
+    /// stays there, so the month has to be read out.
     turned: bool,
+    texts: Option<Texts>,
+    /// Hears when one of the parts loses the keyboard.
+    _leaves: Vec<Subscription>,
+}
+
+/// What the calendar says of the month it shows.
+struct Texts {
+    of: TextsOf,
+    month: SharedString,
+    /// The days of its sheet, each with everything there is to say about it.
+    weeks: Vec<[(NaiveDate, SharedString); 7]>,
+}
+
+/// What the texts depend on.
+#[derive(PartialEq)]
+struct TextsOf {
+    month: (i32, u32),
+    first: Weekday,
+    language: Language,
+    region: String,
+}
+
+impl Open {
+    /// The texts of the month that is shown.
+    fn texts(&mut self) -> &Texts {
+        let of = TextsOf {
+            month: (self.at.year(), self.at.month()),
+            first: self.week.first,
+            language: current_language(),
+            region: region(),
+        };
+        let kept = self.texts.take().filter(|texts| texts.of == of);
+        self.texts.insert(kept.unwrap_or_else(|| {
+            let weeks = sheet(self.at, of.first).into_iter();
+            Texts {
+                month: month(self.at).into(),
+                weeks: weeks
+                    .map(|week| week.map(|day| (day, whole_day(day).into())))
+                    .collect(),
+                of,
+            }
+        }))
+    }
 }
 
 /// What can have the keyboard in the open calendar, in the order of Tab.
@@ -111,7 +176,7 @@ struct Parts {
 }
 
 /// The day and the words around it, new with every frame.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct DayShown {
     /// What the day is, on the axis: "Last day".
     pub label: SharedString,
@@ -156,6 +221,15 @@ impl DayField {
         }
     }
 
+    /// Empties the field, for a lock: the day, the words about it, and the
+    /// calendar. The next frame that draws a [`DayRow`] brings a new day.
+    pub fn forget(&mut self, cx: &mut Context<Self>) {
+        self.shown = None;
+        self.open = None;
+        self.was_open = false;
+        cx.notify();
+    }
+
     fn day(&self) -> Option<NaiveDate> {
         self.shown.as_ref().and_then(|shown| shown.day)
     }
@@ -174,10 +248,21 @@ impl DayField {
         let Some(shown) = &self.shown else {
             return;
         };
+        let at = shown.day.filter(|day| can_be_picked(*day));
+        let at = at.unwrap_or(shown.today);
+        let parts = &self.parts;
+        let parts = [&parts.days, &parts.remove, &parts.before, &parts.after];
+        let leaves = parts.map(|part| {
+            cx.on_focus_out(part, window, |this, _, window, cx| {
+                this.a_part_was_left(window, cx);
+            })
+        });
         self.open = Some(Open {
-            at: shown.day.unwrap_or(shown.today),
+            at,
             week,
             turned: false,
+            texts: None,
+            _leaves: leaves.into(),
         });
         window.focus(&self.parts.days, cx);
         cx.notify();
@@ -189,10 +274,28 @@ impl DayField {
         if self.open.take().is_none() {
             return;
         }
-        if self.in_turn().iter().any(|part| part.is_focused(window)) {
+        if self.has_the_keyboard(window) {
             window.focus(&self.field, cx);
         }
         cx.notify();
+    }
+
+    fn has_the_keyboard(&self, window: &Window) -> bool {
+        self.in_turn().iter().any(|part| part.is_focused(window))
+    }
+
+    /// One of the parts has lost the keyboard, to another one as a rule. The
+    /// window can be in the background too, and then nothing else has it.
+    fn a_part_was_left(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.has_the_keyboard(window) {
+            return;
+        }
+        if self.is_open() && self.parts.remove.is_focused(window) {
+            // The day went away, and with it the verb.
+            window.focus(&self.parts.days, cx);
+        } else {
+            self.close(window, cx);
+        }
     }
 
     fn pick(&mut self, day: Option<NaiveDate>, window: &mut Window, cx: &mut Context<Self>) {
@@ -210,7 +313,17 @@ impl DayField {
         }
     }
 
-    /// A tool turns the page.
+    /// Page Up and Page Down. On a day the focus goes along, and VoiceOver
+    /// reads the day.
+    fn page(&mut self, months: i32, window: &mut Window, cx: &mut Context<Self>) {
+        if self.parts.days.is_focused(window) {
+            self.go(Go::Months(months), cx);
+        } else {
+            self.turn(months, cx);
+        }
+    }
+
+    /// Turns the page while the focus is on something else than a day.
     fn turn(&mut self, months: i32, cx: &mut Context<Self>) {
         self.go(Go::Months(months), cx);
         if let Some(open) = &mut self.open {
@@ -254,7 +367,7 @@ impl DayField {
 
     fn calendar(
         &self,
-        open: &Open,
+        open: &mut Open,
         shown: &DayShown,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -271,15 +384,18 @@ impl DayField {
                 inset: layer.inset,
             })
             .collect();
-        let weeks = sheet(open.at, open.week.first);
-        let mut days = Vec::with_capacity(weeks.len());
-        for week in weeks {
+        let at = open.at;
+        let texts = open.texts();
+        let mut days = Vec::with_capacity(texts.weeks.len());
+        for week in &texts.weeks {
             days.push(
-                div()
-                    .flex()
-                    .children(week.map(|day| self.day_of(open, shown, day, window, cx))),
+                div().flex().children(
+                    week.each_ref()
+                        .map(|(day, says)| self.day_of(at, shown, *day, says, window, cx)),
+                ),
             );
         }
+        let month = texts.month.clone();
         let names = open.week.names.iter().map(|name| {
             div()
                 .flex()
@@ -297,9 +413,13 @@ impl DayField {
                 .aria_label(shown.label.clone()),
         )
         .key_context(CALENDAR)
-        .on_action(cx.listener(|this, _: &MonthBefore, _, cx| this.go(Go::Months(-1), cx)))
-        .on_action(cx.listener(|this, _: &MonthAfter, _, cx| this.go(Go::Months(1), cx)))
-        .on_action(cx.listener(|this, _: &CloseCalendar, window, cx| this.close(window, cx)))
+        .on_action(cx.listener(|this, _: &MonthBefore, window, cx| this.page(-1, window, cx)))
+        .on_action(cx.listener(|this, _: &MonthAfter, window, cx| this.page(1, window, cx)))
+        .on_action(cx.listener(|this, _: &CloseCalendar, window, cx| {
+            if !key_repeat::is_a_repeat() {
+                this.close(window, cx);
+            }
+        }))
         .on_action(cx.listener(|this, _: &NextPart, window, cx| this.tab(1, window, cx)))
         .on_action(cx.listener(|this, _: &PartBefore, window, cx| this.tab(-1, window, cx)))
         .on_mouse_down_out(cx.listener(|this, _, window, cx| this.close(window, cx)))
@@ -310,7 +430,7 @@ impl DayField {
         .rounded(px(dimension::RADIUS_LG))
         .bg(colors.bg_elevated.hsla)
         .shadow(shadows)
-        .child(self.head(open, cx))
+        .child(self.head(month, open.turned, cx))
         .child(
             div()
                 .flex()
@@ -328,8 +448,10 @@ impl DayField {
                 .on_action(cx.listener(|this, _: &WeekStart, _, cx| this.go(Go::WeekStart, cx)))
                 .on_action(cx.listener(|this, _: &WeekEnd, _, cx| this.go(Go::WeekEnd, cx)))
                 .on_action(cx.listener(|this, _: &PickDay, window, cx| {
-                    let day = this.open.as_ref().map(|open| open.at);
-                    this.pick(day, window, cx);
+                    if !key_repeat::is_a_repeat() {
+                        let day = this.open.as_ref().map(|open| open.at);
+                        this.pick(day, window, cx);
+                    }
                 }))
                 .children(days),
         )
@@ -350,8 +472,7 @@ impl DayField {
     }
 
     /// The month and the two tools that turn the page.
-    fn head(&self, open: &Open, cx: &mut Context<Self>) -> AnyElement {
-        let words = SharedString::from(month(open.at));
+    fn head(&self, words: SharedString, turned: bool, cx: &mut Context<Self>) -> AnyElement {
         let title = div()
             .id("month")
             .debug_selector(|| "fp-calendar-month".into())
@@ -361,7 +482,7 @@ impl DayField {
             .text_style(TextStyle::Headline)
             .text_color(cx.ds().colors.text_primary.hsla)
             .child(words.clone());
-        let title = if open.turned {
+        let title = if turned {
             announced(title, words, Live::Polite).into_any_element()
         } else {
             let heading = title.role(Role::Heading).aria_level(3);
@@ -397,21 +518,27 @@ impl DayField {
             .into_any_element()
     }
 
+    /// `at` has the mark.
     fn day_of(
         &self,
-        open: &Open,
+        at: NaiveDate,
         shown: &DayShown,
         day: NaiveDate,
+        says: &SharedString,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let colors = cx.ds().colors;
-        let marked = day == open.at;
+        let marked = day == at;
         let chosen = shown.day == Some(day);
         let today = day == shown.today;
-        let of_month = day.month() == open.at.month();
+        let of_month = day.month() == at.month();
         let (width, height) = DAY;
-        let mut says = SharedString::from(whole_day(day));
+        if !can_be_picked(day) {
+            // Its place alone, so that the others keep their columns.
+            return div().w(u(width)).h(u(height)).into_any_element();
+        }
+        let mut says = says.clone();
         if today {
             says = tr!("calendar.today", day = says);
         }
@@ -463,17 +590,37 @@ impl DayField {
                         .bg(ink.hsla),
                 )
             });
-        // The mark is the focus itself: one handle, and it goes along.
-        let focus = marked.then(|| self.parts.days.clone());
-        let handler = cx.listener(move |this, _: &ClickEvent, window, cx| {
-            this.pick(Some(day), window, cx);
-        });
+        let handler: ClickHandler =
+            Rc::new(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.pick(Some(day), window, cx);
+            }));
         let id = ElementId::Name(day.format("%Y-%m-%d").to_string().into());
-        let (button, ringed) = Press::new(id, says)
-            .focus(focus)
-            .handler(Some(std::rc::Rc::new(handler)))
-            .make(number, window, cx);
-        spoken(button.aria_selected(chosen))
+        // The mark is the focus itself: one handle, and it goes along. A day
+        // without the mark has none, or a press that ends beside it would leave
+        // the keyboard on a day the arrows do not start from.
+        let (button, ringed) = if marked {
+            let press = Press::new(id, says).focus(Some(self.parts.days.clone()));
+            let (button, ringed) = press.handler(Some(handler)).make(number, window, cx);
+            (spoken(button.aria_selected(chosen)), ringed)
+        } else {
+            let click = handler.clone();
+            let button = number
+                .id(id)
+                .role(Role::Button)
+                .aria_label(says)
+                .cursor_pointer()
+                .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                })
+                .on_a11y_action(accesskit::Action::Click, voiceover_press(handler))
+                .on_click(move |event, window, cx| {
+                    cx.stop_propagation();
+                    click(event, window, cx);
+                });
+            (spoken(button.aria_selected(chosen)), false)
+        };
+        button
             .debug_selector(move || format!("fp-day-{day}"))
             .children(
                 ringed.then(|| inside_ring(colors.focus_ring.hsla, Some(dimension::RADIUS_SM))),
@@ -486,6 +633,23 @@ impl DayField {
 const DOT: f32 = 3.;
 
 impl EventEmitter<DayPicked> for DayField {}
+
+/// When somebody was there last is nobody's business in a log. These two say
+/// only whether there is a day.
+impl std::fmt::Debug for DayPicked {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "DayPicked(is_a_day: {})", self.0.is_some())
+    }
+}
+
+impl std::fmt::Debug for DayShown {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("DayShown")
+            .field("is_a_day", &self.day.is_some())
+            .finish()
+    }
+}
 
 impl Focusable for DayField {
     fn focus_handle(&self, _: &App) -> FocusHandle {
@@ -504,8 +668,8 @@ impl Render for DayField {
             .width(WIDTH)
             .focus_handle(self.field.clone())
             .on_open(cx.listener(|this, event, window, cx| this.click(event, window, cx)));
-        let hung = self.open.take().map(|open| {
-            let calendar = self.calendar(&open, &shown, window, cx);
+        let hung = self.open.take().map(|mut open| {
+            let calendar = self.calendar(&mut open, &shown, window, cx);
             self.open = Some(open);
             // Under the field, with the same left edge. The sheet of the window
             // ends 8 before the window does, and the calendar stays on it. The
@@ -526,6 +690,12 @@ impl Render for DayField {
         });
         div()
             .debug_selector(|| "fp-day-field".into())
+            .key_context(FIELD)
+            .on_action(|_: &KeyOnField, _, cx| {
+                if !key_repeat::is_a_repeat() {
+                    cx.propagate();
+                }
+            })
             .relative()
             .max_w_full()
             // Before the calendar hears of the same press and closes.

@@ -157,11 +157,11 @@ pub(crate) mod heard {
         cx: &mut TestAppContext,
         build: impl Fn(&mut Window, &mut App) -> AnyElement + 'static,
     ) -> Vec<Heard> {
-        in_a_frame(probe::window(cx, build))
+        again(probe::window(cx, build))
     }
 
     /// The same of the window `cx` belongs to.
-    pub fn in_a_frame(cx: &mut VisualTestContext) -> Vec<Heard> {
+    pub fn again(cx: &mut VisualTestContext) -> Vec<Heard> {
         HEARD.take();
         cx.update(|window, cx| {
             window.refresh();

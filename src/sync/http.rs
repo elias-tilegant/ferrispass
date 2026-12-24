@@ -309,6 +309,7 @@ async fn wall_clock_deadline(budget: Duration) {
 #[cfg(test)]
 pub(crate) mod fake {
     use std::cell::RefCell;
+    use std::marker::PhantomData;
 
     use super::MetadataResponse;
 
@@ -324,9 +325,21 @@ pub(crate) mod fake {
         static SERVER: RefCell<Option<Server>> = const { RefCell::new(None) };
     }
 
+    /// The server answers as long as its test keeps this. A thread runs one
+    /// test after another, and the next one starts without it.
+    #[must_use = "the server goes with it"]
+    pub struct Serving(PhantomData<*const ()>);
+
+    impl Drop for Serving {
+        fn drop(&mut self) {
+            SERVER.set(None);
+        }
+    }
+
     /// Answers every request of this test's thread from now on.
-    pub fn serve(server: impl FnMut(&Asked) -> (u16, String) + 'static) {
+    pub fn serve(server: impl FnMut(&Asked) -> (u16, String) + 'static) -> Serving {
         SERVER.set(Some(Box::new(server)));
+        Serving(PhantomData)
     }
 
     /// Where the real clients lead in a test, whatever the address: a port of
@@ -386,7 +399,7 @@ mod tests {
     /// back as if it came from there.
     #[test]
     fn a_test_answers_in_place_of_the_network() {
-        fake::serve(|asked| {
+        let _server = fake::serve(|asked| {
             assert_eq!(asked.method, "GET");
             assert_eq!(asked.url, "https://example.com/me");
             assert_eq!(asked.headers["accept"], "text/plain");
@@ -395,6 +408,20 @@ mod tests {
         let request = metadata_client().unwrap().get("https://example.com/me");
         let answer = send_metadata(request.header("accept", "text/plain")).unwrap();
         assert_eq!((answer.status, answer.body.as_str()), (404, "nobody"));
+    }
+
+    /// With one thread for all tests, the next one that asks something and
+    /// brings no server has to fail.
+    #[test]
+    fn the_server_goes_with_its_test() {
+        let ask = || {
+            let request = metadata_client().unwrap().get("https://example.com/me");
+            send_metadata(request).unwrap().status
+        };
+        let server = fake::serve(|_| (200, String::new()));
+        assert_eq!(ask(), 200);
+        drop(server);
+        assert!(std::panic::catch_unwind(ask).is_err());
     }
 
     /// Every HTTP path in the app goes through these two clients, and both are

@@ -5,6 +5,7 @@
 //! private park/unpark helpers and the `parked` map. Save completion
 //! routing is exercised through the pure session-aware status helper.
 use super::*;
+use crate::app::confirmed::SignInTarget;
 use crate::domain::VaultGroup;
 use keepass::{Database, db::fields};
 use std::path::PathBuf;
@@ -1476,19 +1477,27 @@ fn a_settled_save_failure_is_published_for_the_quit_handler() {
 }
 
 /// The request is about an entry of the vault that was open. The next one
-/// that is unlocked must not be searched for it.
+/// that is unlocked must not be searched for it. A yes to a production system
+/// goes as well.
 #[test]
 fn no_lock_keeps_the_entry_that_was_to_be_shown() {
     for deferred in [false, true] {
         let mut state = AppState::default();
         fresh_open(&mut state, PathBuf::from("/tmp/request.kdbx"), "pw");
         state.ask_to_show("an-entry".into());
+        let vault = read::VaultSession(state.active_vault_session_id);
+        let system = SignInTarget::for_test(1);
+        state.confirmed().add(vault, system);
         if deferred {
             state.quarantine_sessions_for_deferred_lock();
         } else {
             state.lock_vault_now();
         }
         assert_eq!(state.show_request, None, "deferred: {deferred}");
+        assert!(
+            !state.confirmed().contains(vault, system),
+            "deferred: {deferred}"
+        );
     }
 }
 

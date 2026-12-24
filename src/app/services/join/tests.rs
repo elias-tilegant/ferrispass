@@ -2,6 +2,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::fs;
+use std::ops::Deref;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -34,7 +35,22 @@ pub(crate) struct Microsoft {
     asked: RefCell<Vec<String>>,
 }
 
-pub(crate) fn microsoft(item: &'static str, download: u16) -> Rc<Microsoft> {
+/// It answers as long as the test keeps this.
+#[must_use = "the server goes with it"]
+pub(crate) struct Answering {
+    microsoft: Rc<Microsoft>,
+    _server: fake::Serving,
+}
+
+impl Deref for Answering {
+    type Target = Microsoft;
+
+    fn deref(&self) -> &Microsoft {
+        &self.microsoft
+    }
+}
+
+pub(crate) fn microsoft(item: &'static str, download: u16) -> Answering {
     let microsoft = Rc::new(Microsoft {
         still_typing: Cell::new(2),
         slow_down: Cell::new(false),
@@ -43,7 +59,7 @@ pub(crate) fn microsoft(item: &'static str, download: u16) -> Rc<Microsoft> {
         asked: RefCell::default(),
     });
     let here = microsoft.clone();
-    fake::serve(move |request| {
+    let server = fake::serve(move |request| {
         let address = request.url.split('?').next().unwrap().to_owned();
         let last = address.rsplit('/').next().unwrap().to_owned();
         here.asked.borrow_mut().push(address.clone());
@@ -85,7 +101,10 @@ pub(crate) fn microsoft(item: &'static str, download: u16) -> Rc<Microsoft> {
             other => panic!("nobody asks for {other}"),
         }
     });
-    microsoft
+    Answering {
+        microsoft,
+        _server: server,
+    }
 }
 
 impl Microsoft {
@@ -219,7 +238,7 @@ fn from_a_link_to_the_facts_and_to_a_vault_that_was_joined_before(cx: &mut TestA
 #[gpui::test]
 fn the_vault_comes_to_this_mac_and_stays_connected(cx: &mut TestAppContext) {
     let keychain = tokens::fake::empty();
-    microsoft("fetched", 200);
+    let _microsoft = microsoft("fetched", 200);
     let app = bench(cx);
     app.up_to_the_facts(cx);
     let copy = copy_of("fetched");
@@ -250,7 +269,7 @@ fn the_vault_comes_to_this_mac_and_stays_connected(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_keychain_that_says_no_leaves_nothing_behind(cx: &mut TestAppContext) {
     tokens::fake::denied();
-    microsoft("denied", 200);
+    let _microsoft = microsoft("denied", 200);
     let app = bench(cx);
     app.up_to_the_facts(cx);
     app.act(cx, Join::take);
@@ -267,7 +286,7 @@ fn a_keychain_that_says_no_leaves_nothing_behind(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_download_that_fails_leaves_nothing_and_says_why(cx: &mut TestAppContext) {
     for (status, page) in [(403, Page::NoAccess), (500, Page::Found)] {
-        microsoft("fails", status);
+        let _microsoft = microsoft("fails", status);
         let app = bench(cx);
         app.up_to_the_facts(cx);
         app.act(cx, Join::take);
@@ -345,7 +364,7 @@ fn a_code_that_nobody_used_is_not_replaced_by_itself(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_lock_ends_the_sign_in(cx: &mut TestAppContext) {
-    microsoft("locked", 500);
+    let _microsoft = microsoft("locked", 500);
     let app = bench(cx);
     app.up_to_the_facts(cx);
     assert!(
@@ -360,7 +379,7 @@ fn a_lock_ends_the_sign_in(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn another_account_drops_the_token(cx: &mut TestAppContext) {
-    microsoft("other", 500);
+    let _microsoft = microsoft("other", 500);
     let app = bench(cx);
     app.up_to_the_facts(cx);
     app.act(cx, |join| {
@@ -435,7 +454,7 @@ fn what_was_asked_before_a_lock_has_no_answer_after_it(cx: &mut TestAppContext) 
 #[gpui::test]
 fn a_download_that_something_else_ended_is_no_vault(cx: &mut TestAppContext) {
     let _keychain = tokens::fake::empty();
-    microsoft("ended", 200);
+    let _microsoft = microsoft("ended", 200);
     let app = bench(cx);
     app.up_to_the_facts(cx);
     app.act(cx, Join::take);

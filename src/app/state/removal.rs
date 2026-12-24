@@ -245,6 +245,10 @@ impl AppState {
     /// if this one was there, and without any it is a lock.
     fn close_vault(&mut self, target: &Path) {
         let was_in_front = self.is_active_vault(target);
+        if let Some(session) = self.vault_session_id_for(target) {
+            let session = read::VaultSession(Some(session));
+            self.confirmed.forget_vault(session);
+        }
         if was_in_front {
             self.park_active();
         }

@@ -203,6 +203,11 @@ impl VaultHealth<'_> {
         )
     }
 
+    /// When an entry expires or did, if it is set to.
+    pub fn expires_at(&self, at: usize) -> Option<DateTime<Utc>> {
+        self.entries[at].held.expires_at()
+    }
+
     /// Whether somebody has hidden the notice of an entry.
     pub fn is_hidden(&self, at: usize) -> bool {
         self.entries[at].hidden
@@ -265,6 +270,14 @@ impl VaultPasswords<'_> {
         last_day: Option<NaiveDate>,
         zone: &Tz,
     ) -> Vec<(&VaultEntry, Option<Standing>)> {
+        self.standings_from(last_day.map(|day| leaving::end_of(day, zone)))
+    }
+
+    /// The same for a moment. What was changed from then on is new.
+    pub fn standings_from(
+        &self,
+        moment: Option<DateTime<Utc>>,
+    ) -> Vec<(&VaultEntry, Option<Standing>)> {
         let pasts: Vec<Past<'_>> = self
             .entries
             .iter()
@@ -275,8 +288,8 @@ impl VaultPasswords<'_> {
                 earlier: past.earlier().collect(),
             })
             .collect();
-        let judged = match last_day {
-            Some(day) => leaving::judge(&pasts, leaving::end_of(day, zone), self.keeps_versions),
+        let judged = match moment {
+            Some(moment) => leaving::judge(&pasts, moment, self.keeps_versions),
             None => vec![None; pasts.len()],
         };
         self.entries
@@ -334,12 +347,6 @@ impl AppState {
     /// The file of an open vault.
     pub fn open_vault_path(&self, vault: OpenVaultId) -> Option<&Path> {
         self.open_document(vault).map(|(path, _)| path)
-    }
-
-    /// An entry of any open vault, also one that is not on screen.
-    pub fn entry_in(&self, key: &EntryInVault) -> Option<&VaultEntry> {
-        let (_, document) = self.open_document(key.vault)?;
-        document.snapshot().find_entry(&key.id)
     }
 
     fn open_document(&self, vault: OpenVaultId) -> Option<(&Path, &VaultDocument)> {

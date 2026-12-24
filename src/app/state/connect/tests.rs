@@ -335,7 +335,7 @@ fn a_new_sign_in_pushes_a_first_copy_aside(cx: &mut TestAppContext) {
     if !run_in_own_home(module_path!(), "a_new_sign_in_pushes_a_first_copy_aside") {
         return;
     }
-    fake::serve(|_| (400, "{}".into()));
+    let _server = fake::serve(|_| (400, "{}".into()));
     let mut config = sign_in(path("Other"));
     config.provider = SyncProvider::SharePoint;
     crate::sync::config::save(&config).expect("written down");
