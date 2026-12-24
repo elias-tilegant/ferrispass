@@ -12,6 +12,7 @@ pub mod join;
 pub mod made_here;
 pub mod make;
 mod place;
+pub(crate) mod places;
 pub mod purpose;
 pub mod recall;
 pub mod sheet;

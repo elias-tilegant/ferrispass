@@ -421,9 +421,10 @@ fn the_keys_are_spelled_out_and_named_only_if_they_are_set_up() {
 
 // ------------------------------------------ every page with every fact --
 
-const FAILURES: [CreateError; 7] = [
+const FAILURES: [CreateError; 8] = [
     CreateError::NameTaken,
     CreateError::IsOpen,
+    CreateError::FileMissing,
     CreateError::NotAllowed,
     CreateError::NoRoom,
     CreateError::FolderMissing,

@@ -3,6 +3,7 @@
 //! Touch ID.
 
 use super::*;
+use crate::app::start::places::Places;
 use crate::app::time::wall_clock;
 
 /// A secret that is not in the state.
@@ -90,6 +91,18 @@ impl AppState {
         .detach();
     }
 
+    /// The places that belong to a vault, for a new one that needs its own. A
+    /// vault also holds its place while it is being opened, and while a lock
+    /// waits for its save.
+    pub(crate) fn places(&self) -> Places {
+        let mut open = self.unlocked_paths();
+        if let VaultStatus::Opening { path, .. } = &self.vault {
+            open.push(path.clone());
+        }
+        open.extend((self.deferred_lock_sessions.values()).map(|held| held.path.clone()));
+        Places::beside(&open)
+    }
+
     /// Opens a vault file that somebody has chosen, dropped on the window or
     /// opened in the Finder, and says which file the lock screen is for.
     ///
@@ -109,11 +122,12 @@ impl AppState {
             self.request_password(file.clone(), cx);
             return file;
         }
-        if let Some(copy) = crate::sync::config::copy_of_icloud_file(&file) {
+        if let Some(copy) = crate::sync::config::copy_of_icloud_file(&file, &self.unlocked_paths())
+        {
             self.request_password(copy.clone(), cx);
             return copy;
         }
-        let copy = crate::app::start::make::free_name(copies, &file);
+        let copy = self.places().free_name(copies, &file);
         // The download fails without it, and says so.
         let _ = std::fs::create_dir_all(copies);
         self.overlay = Overlay::Connect;
@@ -200,6 +214,7 @@ mod tests {
 
     use super::*;
     use crate::domain::VaultSnapshot;
+    use crate::keepass::create::CreateError;
 
     fn document() -> VaultDocument {
         let snapshot = VaultSnapshot::new(crate::domain::VaultGroup::default());
@@ -217,6 +232,48 @@ mod tests {
             assert_eq!(state.recents()[0].path, new);
             assert!(!state.is_unlocked_path(&new));
         });
+    }
+
+    /// The copy on this Mac would be saved over by the vault that is open.
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn a_file_from_icloud_drive_keeps_away_from_an_open_vault(cx: &mut TestAppContext) {
+        let folder = tempfile::tempdir().unwrap();
+        crate::sync::icloud::fake_drive::add(folder.path());
+        let file = folder.path().join("Haus.kdbx");
+        std::fs::write(&file, "a vault").unwrap();
+        let copies = tempfile::tempdir().unwrap();
+        let state = cx.new(|_| AppState::default());
+        state.update(cx, |state, cx| {
+            // Its own file is gone.
+            state.open_for_test(copies.path().join("haus.kdbx"), document());
+            let copy = state.open_vault_file(file, copies.path(), cx);
+            assert_eq!(copy, copies.path().join("Haus 2.kdbx"));
+        });
+    }
+
+    /// Something is still written to its file, or will be in a moment.
+    #[gpui::test]
+    fn a_vault_holds_its_place_before_and_after_it_is_open(cx: &mut TestAppContext) {
+        let vault = PathBuf::from("/nonexistent/a/Haus.kdbx");
+        let state = cx.new(|_| AppState::default());
+        let is_free = |cx: &mut TestAppContext| {
+            state.read_with(cx, |state, _| state.places().is_free(&vault))
+        };
+        assert_eq!(is_free(cx), Ok(()));
+        state.update(cx, |state, cx| state.begin_open(vault.clone(), cx));
+        assert_eq!(is_free(cx), Err(CreateError::IsOpen), "its key is made");
+
+        state.update(cx, |state, cx| {
+            assert!(state.finish_open_attempt(vault.clone(), Ok(document()), cx));
+            state.save_async(cx);
+        });
+        cx.run_until_parked();
+        state.update(cx, |state, cx| {
+            assert!(!state.lock_vault(cx), "it waits for the save");
+            assert!(state.unlocked_paths().is_empty());
+        });
+        assert_eq!(is_free(cx), Err(CreateError::IsOpen));
     }
 
     /// The download goes on for the vault that is open.

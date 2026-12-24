@@ -286,10 +286,8 @@ impl FirstStartService {
 
     /// On from the page of the place.
     pub fn place_done(&mut self, cx: &mut Context<Self>) {
-        let open = self.state.read(cx).unlocked_paths();
-        let create = self.act(cx, |flow| {
-            flow.place_done(|file| another::is_free(file, &open))
-        });
+        let places = self.state.read(cx).places();
+        let create = self.act(cx, |flow| flow.place_done(|file| places.is_free(file)));
         self.make(create, cx);
     }
 
@@ -305,14 +303,17 @@ impl FirstStartService {
         };
         let chosen = create.path.clone();
         // The words take their time, and the main window is there meanwhile.
-        let open = self.state.read(cx).unlocked_paths();
-        if another::is_free(&chosen, &open) == Err(CreateError::IsOpen) {
-            self.act(cx, |flow| flow.made(&chosen, Err(CreateError::IsOpen)));
+        let places = self.state.read(cx).places();
+        if let Err(why) = places.is_free(&chosen)
+            // This one the disk says, at the moment the file is written.
+            && why != CreateError::NameTaken
+        {
+            self.act(cx, |flow| flow.made(&chosen, Err(why)));
             return;
         }
         let is_another = self.flow.purpose().is_another();
         let copies = self.flow.folders().on_this_mac();
-        let made = cx.background_spawn(async move { make(create, &copies) });
+        let made = cx.background_spawn(async move { make(create, &copies, &places) });
         let state = self.state.clone();
         // Not kept with the window: a vault that is there has to be known,
         // whoever still looks.

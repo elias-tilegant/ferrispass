@@ -14,36 +14,21 @@ use super::{FirstStartService, begin_flow, first_name};
 use crate::app::AppState;
 use crate::app::start::flow::{FirstStart, Step};
 use crate::app::start::join::Page;
+use crate::app::start::places::same_letters;
 use crate::app::start::purpose::{Purpose, Way};
 use crate::app::start::{Folders, Place};
-use crate::keepass::create::{CreateError, is_taken};
-
-/// Whether a vault can be made at `file` next to the ones that are `open`, or
-/// why not. One that is open keeps its place also when somebody has deleted
-/// its file: its next save brings that back.
-pub(super) fn is_free(file: &Path, open: &[PathBuf]) -> Result<(), CreateError> {
-    if is_taken(file) {
-        return Err(CreateError::NameTaken);
-    }
-    // macOS takes capital and small letters for the same.
-    let same = |path: &Path| path.to_string_lossy().to_lowercase();
-    if open.iter().any(|open| same(open) == same(file)) {
-        return Err(CreateError::IsOpen);
-    }
-    Ok(())
-}
 
 /// Whether a vault of this name is known, or lies where a new one would go.
 pub(super) fn is_used(name: &str, state: &AppState, folders: &Folders) -> bool {
+    let wanted = same_letters(name);
     let known = |path: &Path| {
         path.file_stem()
-            .is_some_and(|stem| stem.to_string_lossy().to_lowercase() == name.to_lowercase())
+            .is_some_and(|stem| same_letters(&stem.to_string_lossy()) == wanted)
     };
     let file = folders.on_this_mac().join(format!("{name}.kdbx"));
-    let open = state.unlocked_paths();
     (state.recents().iter()).any(|recent| known(&recent.path))
-        || open.iter().any(|open| known(open))
-        || is_taken(&file)
+        || state.unlocked_paths().iter().any(|open| known(open))
+        || state.places().is_free(&file).is_err()
 }
 
 impl FirstStartService {

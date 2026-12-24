@@ -19,7 +19,6 @@ use super::lock::{self, Locked};
 use crate::app::AppState;
 use crate::app::start::Folders;
 use crate::app::start::join::{Ask, Code, Join};
-use crate::app::start::make::free_name;
 use crate::app::start::purpose::Purpose;
 use crate::app::state::{Fetched, Fetching, Held};
 use crate::sync::auth::{self, AccessToken, DeviceCodeChallenge, PollOutcome};
@@ -297,7 +296,8 @@ impl JoinService {
 
     fn fetch(&mut self, file: DriveItemHit, cx: &mut Context<Self>) {
         // Joined before. A second copy would only be one more to look after.
-        if let Some(copy) = copy_of_remote_file(&file.drive_id, &file.item_id) {
+        let open = self.state.read(cx).unlocked_paths();
+        if let Some(copy) = copy_of_remote_file(&file.drive_id, &file.item_id, &open) {
             if !self.purpose.is_another() {
                 self.state
                     .update(cx, |state, cx| state.request_password(copy.clone(), cx));
@@ -312,7 +312,8 @@ impl JoinService {
         let copies = Folders::here().on_this_mac();
         // The download fails without it, and says so.
         let _ = std::fs::create_dir_all(&copies);
-        let copy = free_name(&copies, Path::new(&file.name));
+        let places = self.state.read(cx).places();
+        let copy = places.free_name(&copies, Path::new(&file.name));
         let question = self.join.question();
         let is_another = self.purpose.is_another();
         let (beside, fetched) = self.state.update(cx, |state, cx| {

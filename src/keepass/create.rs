@@ -53,6 +53,9 @@ pub enum CreateError {
     NameTaken,
     /// No file is there, but the vault that was is still open.
     IsOpen,
+    /// No file is there, but a vault that FerrisPass is connected with has its
+    /// place there.
+    FileMissing,
     /// FerrisPass may not write to the folder, or nobody may.
     NotAllowed,
     /// The disk is full.

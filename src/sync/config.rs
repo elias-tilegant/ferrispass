@@ -277,11 +277,16 @@ pub(super) fn delete_unlocked(local_path: &Path) -> Result<(), ConfigError> {
     deleted
 }
 
+/// Every connected vault, also one whose file is not there at the moment.
+pub fn on_record() -> Vec<SyncConfig> {
+    sync_dir().map_or_else(|_| Vec::new(), |dir| all_in(&dir).collect())
+}
+
 /// The copy on this Mac that a vault in iCloud Drive is opened through, if
 /// there is one already. A vault that was moved or renamed there is found by
-/// its bookmark.
-pub fn copy_of_icloud_file(file: &Path) -> Option<PathBuf> {
-    copy_of_icloud_file_in(&sync_dir().ok()?, file, |bookmark| {
+/// its bookmark, and one of the `open` ones also without its file.
+pub fn copy_of_icloud_file(file: &Path, open: &[PathBuf]) -> Option<PathBuf> {
+    copy_of_icloud_file_in(&sync_dir().ok()?, file, open, |bookmark| {
         super::icloud::resolve_bookmark(bookmark)
             .ok()
             .map(|(path, _)| path)
@@ -289,9 +294,9 @@ pub fn copy_of_icloud_file(file: &Path) -> Option<PathBuf> {
 }
 
 /// The copy on this Mac of a vault in SharePoint or OneDrive, if there is one
-/// already.
-pub fn copy_of_remote_file(drive_id: &str, item_id: &str) -> Option<PathBuf> {
-    bindings_in(&sync_dir().ok()?)
+/// already. One of the `open` ones is found without its file as well.
+pub fn copy_of_remote_file(drive_id: &str, item_id: &str, open: &[PathBuf]) -> Option<PathBuf> {
+    copies_in(&sync_dir().ok()?, open)
         .find(|config| config.drive_id == drive_id && config.item_id == item_id)
         .map(|config| config.local_path)
 }
@@ -383,20 +388,25 @@ pub(crate) fn delete_in(dir: &Path, local_path: &Path) -> Result<(), ConfigError
 
 /// The bindings of all vaults that are still on this Mac. One that cannot be
 /// read is left out.
-fn bindings_in(dir: &Path) -> impl Iterator<Item = SyncConfig> + use<> {
+fn all_in(dir: &Path) -> impl Iterator<Item = SyncConfig> + use<> {
     (fs::read_dir(dir).into_iter().flatten().flatten())
         .map(|entry| entry.path())
         .filter(|path| path.extension().is_some_and(|ending| ending == "json"))
         .filter_map(|path| serde_json::from_slice::<SyncConfig>(&fs::read(path).ok()?).ok())
-        .filter(|config| config.local_path.exists())
+}
+
+/// Those with a copy on this Mac to go on with.
+fn copies_in(dir: &Path, open: &[PathBuf]) -> impl Iterator<Item = SyncConfig> {
+    all_in(dir).filter(|config| config.local_path.exists() || open.contains(&config.local_path))
 }
 
 fn copy_of_icloud_file_in(
     dir: &Path,
     file: &Path,
+    open: &[PathBuf],
     resolve: impl Fn(&str) -> Option<PathBuf>,
 ) -> Option<PathBuf> {
-    bindings_in(dir)
+    copies_in(dir, open)
         .filter(|config| config.provider == SyncProvider::ICloudDrive)
         .find(|config| {
             // The bookmark knows better than the path it was made for.
@@ -741,7 +751,7 @@ mod tests {
             save_in(dir.path(), &config).unwrap();
         }
         let found = |file: &str, resolve: &dyn Fn(&str) -> Option<PathBuf>| {
-            copy_of_icloud_file_in(dir.path(), Path::new(file), resolve)
+            copy_of_icloud_file_in(dir.path(), Path::new(file), &[], resolve)
         };
         let gone = |_: &str| None;
         assert_eq!(found("/drive/A.kdbx", &gone), Some(copy.clone()));

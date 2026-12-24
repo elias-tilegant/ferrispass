@@ -132,6 +132,10 @@ start:
       is_open:
         en: An unlocked vault already has this name there. Choose another name or another place.
         de: So heißt dort schon ein Tresor, der gerade entsperrt ist. Nimm einen anderen Namen oder einen anderen Ort.
+      # A connected vault whose file was deleted or moved.
+      file_missing:
+        en: A vault that FerrisPass knows has its place there. Only its file is missing at the moment. Choose another name or another place.
+        de: Ein Tresor, den FerrisPass schon kennt, hat dort seinen Platz. Nur seine Datei fehlt gerade. Nimm einen anderen Namen oder einen anderen Ort.
       # The place is one of "start.where".
       not_allowed:
         en: FerrisPass is not allowed to create a file %{place}. Choose another place.

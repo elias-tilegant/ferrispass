@@ -21,6 +21,7 @@ use crate::keepass::create::CreateError;
 use crate::ui::windows::panel::tests::open_app_without_a_window;
 
 mod another;
+mod places;
 
 /// The settings, as far as the last page knows them.
 #[derive(Default)]

@@ -200,6 +200,7 @@ fn failure_sentence(failure: CreateError, start: &FirstStart) -> SharedString {
             tr!("start.place.error.not_allowed", place = place)
         }
         CreateError::IsOpen => tr!("start.place.error.is_open"),
+        CreateError::FileMissing => tr!("start.place.error.file_missing"),
         CreateError::NoRoom => tr!("start.place.error.no_room"),
         CreateError::FolderMissing => tr!("start.place.error.folder_missing"),
         CreateError::NotReadable | CreateError::Other => tr!("start.place.error.not_created"),

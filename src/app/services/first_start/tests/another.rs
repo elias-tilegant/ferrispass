@@ -9,7 +9,7 @@ use crate::keepass::limits::KdfCost;
 
 const FRONT: &str = "/nonexistent/ferrispass-another/Vorn.kdbx";
 
-fn some_vault() -> VaultDocument {
+pub(super) fn some_vault() -> VaultDocument {
     VaultDocument::new(
         ::keepass::Database::new(),
         crate::domain::VaultSnapshot::new(crate::domain::VaultGroup::default()),
@@ -19,7 +19,7 @@ fn some_vault() -> VaultDocument {
 }
 
 /// With a vault in front.
-fn beside(way: Way, cx: &mut TestAppContext) -> Bench {
+pub(super) fn beside(way: Way, cx: &mut TestAppContext) -> Bench {
     fs::create_dir_all(home()).unwrap();
     let state = cx.new(|_| AppState::default());
     state.update(cx, |state, _| {
@@ -38,7 +38,7 @@ fn beside(way: Way, cx: &mut TestAppContext) -> Bench {
 }
 
 impl Bench {
-    fn to_show(&self, cx: &mut TestAppContext) -> Option<PathBuf> {
+    pub(super) fn to_show(&self, cx: &mut TestAppContext) -> Option<PathBuf> {
         self.service
             .read_with(cx, |service, _| service.to_show().map(Path::to_path_buf))
     }
@@ -78,7 +78,7 @@ impl Bench {
 }
 
 /// A new vault at `place`, up to its emergency sheet.
-fn make_one(app: &Bench, name: &str, place: Option<&Path>, cx: &mut TestAppContext) {
+pub(super) fn make_one(app: &Bench, name: &str, place: Option<&Path>, cx: &mut TestAppContext) {
     app.act(cx, |service, cx| {
         if service.flow().step() == Step::Welcome {
             service.act(cx, FirstStart::new_vault);
@@ -372,16 +372,4 @@ fn a_slow_vault_asks_on_the_page(cx: &mut TestAppContext) {
         settings.read(cx).get().confirmed_kdf_costs.contains(&cost)
     });
     assert!(allowed);
-}
-
-/// A name is taken in any spelling, as macOS sees it.
-#[test]
-fn an_open_vault_keeps_its_place() {
-    let open = [PathBuf::from("/nonexistent/a/Haus.kdbx")];
-    let is_free = |file: &str| super::super::another::is_free(Path::new(file), &open);
-    assert_eq!(is_free("/nonexistent/a/Garten.kdbx"), Ok(()));
-    assert_eq!(is_free("/nonexistent/b/Haus.kdbx"), Ok(()));
-    let taken = Err(CreateError::IsOpen);
-    assert_eq!(is_free("/nonexistent/a/Haus.kdbx"), taken);
-    assert_eq!(is_free("/nonexistent/A/HAUS.kdbx"), taken);
 }
