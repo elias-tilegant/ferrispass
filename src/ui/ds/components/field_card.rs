@@ -48,7 +48,7 @@ use super::otp::{MASKED_CODE, announced_seconds, ring_canvas, seconds_color, sec
 use super::secret_field::{MASK, copy_glyph};
 use super::{AccessibilityId, CopyState, OtpSize};
 use crate::domain::shows_nothing;
-use crate::domain::web_address::{as_browsers_read_it, read, with_two_slashes};
+use crate::domain::web_address::{as_browsers_read_it, is_a_host, read, with_two_slashes};
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::tokens::{ColorSet, dimension};
@@ -288,7 +288,8 @@ fn without_password_in(address: &str) -> String {
     if colon > end {
         return format!("{}{LEFT_OUT}", &address[..start + end]);
     }
-    if url::Url::parse(&format!("https://{host}")).is_err() {
+    let (_, name) = host.rsplit_once('@').unwrap_or(("", host));
+    if !is_a_host(name) {
         return format!("{user}{}", &rest[last..]);
     }
     let at = host.rfind('@').filter(|at| colon < *at);
@@ -748,25 +749,40 @@ mod tests {
                 "smb://CORP\\nora@files.example/team",
             ),
             (
+                "smb://CORP\\nora:geheim@files.example/n@team",
+                "smb://CORP\\nora@files.example\u{2026}",
+            ),
+            // No host has a backslash in its name where it ends none, and
+            // macOS opens nothing with one of these signs in it.
+            (
                 "rdp://CORP\\nora:20/26@srv.example",
-                "rdp://CORP\\nora\u{2026}",
+                "rdp://CORP\\nora@srv.example",
             ),
             (
                 "smb://CORP\\nora:ge:he/im@files.example",
-                "smb://CORP\\nora\u{2026}",
+                "smb://CORP\\nora@files.example",
             ),
             (
                 "smb://CORP\\nora:ge]he/im@files.example",
-                "smb://CORP\\nora\u{2026}",
+                "smb://CORP\\nora@files.example",
             ),
             (
-                "smb://[::1]\\nora:ge:he/im@files.example",
-                "smb://[::1]\\nora\u{2026}",
+                "smb://nora:p@x\\geheim/y@files.example",
+                "smb://nora@files.example",
             ),
+            (
+                "smb://[::1]\\geheim/x@files.example",
+                "smb://[@files.example",
+            ),
+            (
+                "https://nora:p@ge{heim}/x@host.example",
+                "https://nora@host.example",
+            ),
+            ("nora:p@ge\"heim?x@host.example", "nora@host.example"),
             // Two logins, one behind the other.
             (
                 "smb://a:b@CORP\\nora:geheim/x@files.example",
-                "smb://a@CORP\\nora\u{2026}",
+                "smb://a@files.example",
             ),
             (
                 "https://a:b@nora:2026/x@host.example",
@@ -787,7 +803,7 @@ mod tests {
             ),
             (
                 "smb://[CORP@files\\nora:ge]he:im/x@files.example",
-                "smb://[CORP@files\\nora\u{2026}",
+                "smb://[CORP@files\\nora@files.example",
             ),
             (
                 "https://CORP\\nora:geheim@proxy.example",
@@ -862,7 +878,7 @@ mod tests {
             other in select(vec!["", "", "a:b@", "a:b@c\\", "a:/b@"]),
             user in "[a-d.\\\\]{0,8}",
             repeats in prop_oneof![3 => 1..4_usize, 1 => 1_000..2_500_usize],
-            sign in select(vec!["", "/", "@", ":", "?", "#", "%"]),
+            sign in select(vec!["", "/", "@", ":", "?", "#", "%", "\\", "{", "@x\\", "\u{fe0f}"]),
             path in "(/[x-z@:]{0,6}){0,2}",
             filler in select(vec![0_usize, 12_000]),
         ) {

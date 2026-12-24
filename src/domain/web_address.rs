@@ -140,6 +140,12 @@ fn as_https(address: &str) -> Option<Url> {
     url.filter(has_a_host)
 }
 
+/// Whether `host`, with its port when it has one, can be a host somebody opens
+/// something at. A backslash is not a part of any.
+pub(crate) fn is_a_host(host: &str) -> bool {
+    !host.contains('\\') && Url::parse(&format!("https://{host}")).is_ok_and(|url| has_a_host(&url))
+}
+
 fn is_web(url: &Url) -> bool {
     matches!(url.scheme(), "http" | "https")
 }
