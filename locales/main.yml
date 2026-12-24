@@ -514,6 +514,10 @@ main:
     address:
       en: Address
       de: Adresse
+    # For a field somebody added whose name has no sign that can be shown.
+    unnamed:
+      en: Untitled field
+      de: Feld ohne Namen
     # For a field somebody added to the entry, by its name.
     copy_failed:
       en: "“%{field}” couldn't be copied."

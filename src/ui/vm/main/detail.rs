@@ -642,8 +642,14 @@ fn label_elsewhere(key: &str) -> SharedString {
         KEY_INSTANCE => tr!("glossary.system_number"),
         KEY_CLIENT => tr!("glossary.sap_client"),
         KEY_REMOTE_CLIENT => tr!("main.facts.program"),
-        _ => names::name(key),
+        _ => label_of(key),
     }
+}
+
+/// What the page calls a field somebody added. A name can be empty or have
+/// nothing in it that shows, and a line without a name cannot be drawn.
+fn label_of(key: &str) -> SharedString {
+    names::some_name(key).unwrap_or_else(|| tr!("main.field.unnamed"))
 }
 
 /// The user SAP GUI signs in with, where `SAP_USER` names another one than
@@ -757,7 +763,7 @@ fn fields(
         };
         fields.push(FieldVm::new(
             FieldId::Custom(field.key.clone().into()),
-            names::name(&field.key),
+            label_of(&field.key),
             value,
         ));
     }

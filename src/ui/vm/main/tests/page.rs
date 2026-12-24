@@ -822,6 +822,24 @@ fn a_field_that_is_not_there_has_no_line() {
     });
 }
 
+/// Other programs write a field without a name, or with one that has nothing
+/// to show. What it holds is there all the same.
+#[test]
+fn a_field_without_a_readable_name_is_shown() {
+    for name in ["", "  ", "\u{202e}\u{7}"] {
+        let window = page_of(new("Router").login("nora").field(name, "Raum 417"));
+        assert_eq!(
+            window.entry().fields.last().map(|it| &*it.label),
+            Some("Untitled field")
+        );
+        let hidden = page_of(new("Router").login("nora").secret(name, "geheim"));
+        assert_eq!(
+            hidden.entry().fields.last().map(|it| &*it.label),
+            Some("Untitled field")
+        );
+    }
+}
+
 /// A copy reads a value by the id of its field, so the id has to lead to the
 /// value the line shows. SAP GUI signs in with `SAP_USER`, a copy of the user
 /// takes the one of the entry.
