@@ -267,6 +267,8 @@ pub struct SettingsView {
     away: Option<Stop>,
     fields: Fields,
     wrong: Option<Wrong>,
+    /// How many times something was wrong with a password.
+    errors: usize,
     /// Why the last press did not do what it says, under its row.
     refused: Option<Refused>,
     /// The settings did not reach the disk.
@@ -395,6 +397,7 @@ impl SettingsView {
             away: None,
             fields,
             wrong: None,
+            errors: 0,
             refused: None,
             not_saved: false,
             vault: None,
