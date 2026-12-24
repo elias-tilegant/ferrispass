@@ -2,8 +2,8 @@
 //! then each part in every state.
 //!
 //! The controls work: what somebody chooses here holds until the gallery
-//! closes. The words are samples in German and in English, as on the pages of
-//! the main window.
+//! closes. What the settings say comes from `locales/`, and the rest are
+//! samples in German and in English.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -16,6 +16,7 @@ use ferrispass::ui::ds::components::settings::{
 };
 use ferrispass::ui::ds::tokens::dimension;
 use ferrispass::ui::ds::typography::u;
+use ferrispass::{tp, tr};
 use gpui::{
     App, Div, ElementId, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
     ScrollHandle, SharedString, Styled as _, Window, div, px,
@@ -26,6 +27,9 @@ use crate::pages::caption;
 
 /// The sheet of the settings window, in points.
 const SHEET: (f32, f32) = (584., 644.);
+
+/// Where the copies of the vaults are.
+const ICLOUD: &str = "iCloud Drive";
 
 /// How wide the column of the options is, in points.
 const COLUMN: f32 = 384.;
@@ -98,15 +102,22 @@ fn space() -> &'static str {
 fn looks(id: &'static str, samples: &Samples) -> LookPicker {
     LookPicker::new(
         id,
-        say("Darstellung", "Appearance"),
-        ["System".into(), say("Hell", "Light"), say("Dunkel", "Dark")],
+        tr!("app_settings.look.name"),
+        [
+            tr!("app_settings.look.system"),
+            tr!("app_settings.look.light"),
+            tr!("app_settings.look.dark"),
+        ],
         samples.look.get(),
     )
     .on_choose(keeps(&samples.look))
 }
 
 fn sizes(id: &'static str, samples: &Samples) -> Segments {
-    let labels = ["Standard".into(), say("Groß", "Large")];
+    let labels = [
+        tr!("app_settings.text_size.standard"),
+        tr!("app_settings.text_size.large"),
+    ];
     Segments::new(id, labels, samples.size.get()).on_choose(keeps(&samples.size))
 }
 
@@ -128,20 +139,20 @@ fn sentence(samples: &Samples) -> PickSentence {
         say("1 Stunde", "1 hour"),
     ];
     let counts = [
-        say("in FerrisPass", "in FerrisPass"),
-        say("am Mac", "on the Mac"),
+        tr!("app_settings.locking.in_ferrispass"),
+        tr!("app_settings.locking.on_the_mac"),
     ];
     PickSentence::new()
         .words(say("Nach", "After"))
         .pick(
             Pick::new("after", after, samples.after.get())
-                .name(say("Zeit bis zum Sperren", "Time until locking"))
+                .name(tr!("app_settings.locking.time_label"))
                 .on_choose(keeps(&samples.after)),
         )
         .words(say("ohne Eingabe", "without input"))
         .pick(
             Pick::new("counts", counts, samples.counts.get())
-                .name(say("Was als Eingabe zählt", "What counts as input"))
+                .name(tr!("app_settings.locking.where_label"))
                 .on_choose(keeps(&samples.counts)),
         )
 }
@@ -167,101 +178,108 @@ fn disconnects(id: &'static str, focus: &FocusHandle) -> Question {
     Question::new(
         id,
         focus,
-        say(
-            "Die Datei bleibt, hier und in iCloud Drive. Änderungen gehen dann nicht mehr hin und her.",
-            "The file stays, here and in iCloud Drive. Changes no longer go back and forth.",
+        both(
+            tr!("vault_settings.disconnect.stays", place = ICLOUD),
+            tr!("vault_settings.disconnect.no_more"),
         ),
     )
-    .verb(say("Trennen", "Disconnect"), |_, _, _| {})
-    .cancel(say("Abbrechen", "Cancel"), |_, _, _| {})
+    .verb(tr!("vault_settings.disconnect.do_it"), |_, _, _| {})
+    .cancel(tr!("common.cancel"), |_, _, _| {})
 }
 
 /// The page about the look, as the window will have it.
 fn general(samples: &Samples) -> OptionPage {
-    let list_says = say(
-        "Kompakt zeigt mehr Einträge auf einmal.",
-        "Compact shows more entries at once.",
-    );
-    OptionPage::new("general", say("Allgemein", "General"), &samples.scroll[0])
-        .group(
-            OptionGroup::new("looks", say("Darstellung", "Appearance"))
-                .part(looks("look", samples))
-                .row(OptionRow::new("size", say("Textgröße", "Text size")).control(sizes("sizes", samples)))
-                .row(
-                    OptionRow::new("list", say("Liste", "List")).about(list_says).control(
+    let list_says = tr!("app_settings.list.about");
+    OptionPage::new(
+        "general",
+        tr!("app_settings.page.general"),
+        &samples.scroll[0],
+    )
+    .group(
+        OptionGroup::new("looks", tr!("app_settings.group.look"))
+            .part(looks("look", samples))
+            .row(
+                OptionRow::new("size", tr!("app_settings.text_size.name"))
+                    .control(sizes("sizes", samples)),
+            )
+            .row(
+                OptionRow::new("list", tr!("app_settings.list.name"))
+                    .about(list_says)
+                    .control(
                         Segments::new(
                             "lists",
-                            [say("Zweizeilig", "Two lines"), say("Kompakt", "Compact")],
+                            [
+                                tr!("app_settings.list.two_lines"),
+                                tr!("app_settings.list.compact"),
+                            ],
                             samples.list.get(),
                         )
                         .on_choose(keeps(&samples.list)),
                     ),
-                ),
-        )
-        .group(
-            OptionGroup::new("start", say("Start", "Start")).row(
-                OptionRow::new("login", say("Mit dem Mac starten", "Open at login"))
-                    .about(say(
-                        "Der Schnellzugriff ist dann gleich da. Deine Tresore bleiben gesperrt.",
-                        "Quick Access is there right away. Your vaults stay locked.",
-                    ))
-                    .control(toggle("login", &samples.login)),
             ),
-        )
-        .group(
-            OptionGroup::new("updates", "Updates")
-                .row(
-                    OptionRow::new("version", "FerrisPass 1.0")
-                        .about(say(
-                            "Zuletzt gesucht heute, 10:42. Es gibt nichts Neueres.",
-                            "Last checked today, 10:42. There is nothing newer.",
-                        ))
-                        .verb(verb("check", say("Jetzt suchen", "Check now"))),
+    )
+    .group(
+        OptionGroup::new("start", tr!("app_settings.group.start")).row(
+            OptionRow::new("login", tr!("app_settings.login.name"))
+                .about(tr!("app_settings.login.about"))
+                .control(toggle("login", &samples.login)),
+        ),
+    )
+    .group(
+        OptionGroup::new("updates", tr!("app_settings.group.updates"))
+            .row(
+                OptionRow::new(
+                    "version",
+                    tr!("app_settings.updates.installed", version = "1.0"),
                 )
-                .row(
-                    OptionRow::new("asks", say("Beim Start nach Updates sehen", "Look for updates at launch"))
-                        .about(say(
-                            "FerrisPass fragt dann bei GitHub nach. Installiert wird erst, wenn du es sagst.",
-                            "FerrisPass then asks GitHub. You decide when to install.",
-                        ))
-                        .control(toggle("asks", &samples.login)),
-                ),
-        )
+                .about(both(
+                    tr!(
+                        "app_settings.updates.last",
+                        when = tr!("app_settings.today", time = "10:42")
+                    ),
+                    tr!("app_settings.updates.nothing_newer"),
+                ))
+                .verb(verb("check", tr!("app_settings.updates.check"))),
+            )
+            .row(
+                OptionRow::new("asks", tr!("app_settings.updates.at_launch"))
+                    .about(tr!("app_settings.updates.at_launch_about"))
+                    .control(toggle("asks", &samples.login)),
+            ),
+    )
 }
 
-/// The page of a shared vault while it asks before it disconnects.
+/// Two sentences after each other.
+fn both(first: SharedString, second: SharedString) -> SharedString {
+    format!("{first} {second}").into()
+}
+
+/// The page of a vault while it asks before it disconnects.
 fn vault(samples: &Samples, cx: &App) -> OptionPage {
     let mark = VaultMark::team(cx.ds().colors.team_teal.hsla);
-    let finder = || say("Im Finder zeigen", "Show in Finder");
     OptionPage::new("vault", say("Familie", "Family"), &samples.scroll[1])
         .under(Some(mark), say("187 Einträge", "187 entries"))
         .group(
-            OptionGroup::new("sync", say("Abgleich", "Sync"))
+            OptionGroup::new("sync", tr!("vault_settings.section.sync"))
                 .row(
-                    OptionRow::new("state", say("Aktuell, 10:42", "Up to date, 10:42"))
+                    OptionRow::new("state", tr!("main.sync.up_to_date", time = "10:42"))
                         .sign(RowSign::Good)
                         .under(disconnects("parting", &samples.questions[0])),
                 )
                 .row(
-                    OptionRow::new(
-                        "often",
-                        say("Änderungen anderer holen", "Get changes by others"),
-                    )
-                    .about(say(
-                        "Deine gehen gleich nach dem Sichern hinaus. Gilt für alle Tresore.",
-                        "Yours go out right after saving. Applies to all vaults.",
-                    ))
-                    .control(often("often", samples)),
+                    OptionRow::new("often", tr!("vault_settings.often.name"))
+                        .about(both(
+                            tr!("vault_settings.often.at_once", place = ICLOUD),
+                            tr!("vault_settings.often.every_vault"),
+                        ))
+                        .control(often("often", samples)),
                 ),
         )
         .group(
-            OptionGroup::new("password", say("Passwort", "Password")).row(
-                OptionRow::new("master", say("Master-Passwort", "Master password"))
-                    .about(say(
-                        "Alle brauchen dann das neue. Ältere Kopien öffnet noch das alte.",
-                        "Everyone then needs the new one. The old one opens older copies.",
-                    ))
-                    .verb(verb("change", say("Ändern …", "Change …"))),
+            OptionGroup::new("password", tr!("vault_settings.section.password")).row(
+                OptionRow::new("master", tr!("glossary.password.master"))
+                    .about(tr!("vault_settings.password.about"))
+                    .verb(verb("change", tr!("vault_settings.password.change"))),
             ),
         )
         .group(
@@ -271,10 +289,13 @@ fn vault(samples: &Samples, cx: &App) -> OptionPage {
             ),
         )
         .group(
-            OptionGroup::new("file", say("Datei", "File")).row(
+            OptionGroup::new("file", tr!("vault_settings.section.file")).row(
                 OptionRow::new("where", say("Familie.kdbx", "Family.kdbx"))
-                    .about(say("Im Ordner Dokumente", "In the folder Documents"))
-                    .verb(verb("finder", finder())),
+                    .about(tr!(
+                        "vault_settings.file.folder",
+                        folder = say("Dokumente", "Documents")
+                    ))
+                    .verb(verb("finder", tr!("vault_settings.file.show"))),
             ),
         )
 }
@@ -296,7 +317,12 @@ fn switches(samples: &Samples) -> Vec<OptionRow> {
 }
 
 fn choices(samples: &Samples, cx: &App) -> Vec<OptionRow> {
-    let two = || ["Standard".into(), say("Groß", "Large")];
+    let two = || {
+        [
+            tr!("app_settings.text_size.standard"),
+            tr!("app_settings.text_size.large"),
+        ]
+    };
     vec![
         stands("s1", "Segments", sizes("s-works", samples)),
         stands("s2", "Focus", sizes("s-focus", samples).ringed(true)),
@@ -306,10 +332,8 @@ fn choices(samples: &Samples, cx: &App) -> Vec<OptionRow> {
         stands("p3", "Not available", Pick::new("p-off", two(), 0)),
         stands("d1", "Dots", dots("d-works", samples, cx)),
         stands("d2", "Focus", dots("d-focus", samples, cx).ringed(true)),
-        OptionRow::sentence("after", "Lock", sentence(samples)).about(say(
-            "Was du in anderen Programmen tust, hält deine Tresore nicht offen.",
-            "What you do in other apps does not keep your vaults open.",
-        )),
+        OptionRow::sentence("after", "Lock", sentence(samples))
+            .about(tr!("app_settings.locking.in_ferrispass_about")),
     ]
 }
 
@@ -382,45 +406,49 @@ fn shortcuts() -> Vec<OptionRow> {
 }
 
 fn states(samples: &Samples) -> Vec<OptionRow> {
-    let last = || {
-        say(
-            "Zuletzt abgeglichen heute, 10:42.",
-            "Last synced today, 10:42.",
-        )
-    };
-    let part = |id: &'static str| verb(id, say("Trennen …", "Disconnect …"));
+    let part = |id: &'static str| verb(id, tr!("vault_settings.sync.disconnect"));
     let cost = Question::new(
         "cost",
         &samples.questions[1],
-        say(
-            "Die Kopie in iCloud Drive braucht zum Entsperren jetzt etwa 7 Sekunden.",
-            "The copy in iCloud Drive now takes about 7 seconds to unlock.",
+        tr!(
+            "vault_settings.cost.copy",
+            place = ICLOUD,
+            long = tp!("vault_settings.cost.seconds", 7)
         ),
     )
     .compare([
         (
-            say("Hier", "Here"),
-            say("Argon2id, 64 MiB, 10 Durchläufe, 4 Threads", "Argon2id, 64 MiB, 10 iterations, 4 threads"),
+            tr!("vault_settings.cost.here"),
+            say(
+                "Argon2id, 64 MiB, 10 Durchläufe, 4 Threads",
+                "Argon2id, 64 MiB, 10 iterations, 4 threads",
+            ),
         ),
         (
-            say("Dort", "There"),
-            say("Argon2id, 256 MiB, 160 Durchläufe, 4 Threads", "Argon2id, 256 MiB, 160 iterations, 4 threads"),
+            tr!("vault_settings.cost.there"),
+            say(
+                "Argon2id, 256 MiB, 160 Durchläufe, 4 Threads",
+                "Argon2id, 256 MiB, 160 iterations, 4 threads",
+            ),
         ),
     ])
-    .more(say(
-        "Hat jemand von euch den Schutz verstärkt, übernimm es. Weiß niemand davon, lass es. Der Abgleich ruht so lange.",
-        "If one of you made the protection stronger, accept it. If nobody knows about it, leave it. Sync waits until then.",
+    .more(both(
+        tr!("vault_settings.cost.yourself"),
+        tr!("vault_settings.cost.leave_it"),
     ))
-    .verb(say("Nicht übernehmen", "Do not accept"), |_, _, _| {})
-    .other(say("Übernehmen", "Accept"), |_, _, _| {});
+    .verb(tr!("vault_settings.cost.leave"), |_, _, _| {})
+    .other(tr!("vault_settings.cost.accept"), |_, _, _| {});
     vec![
-        OptionRow::new("a1", say("Aktuell, 10:42", "Up to date, 10:42"))
+        OptionRow::new("a1", tr!("main.sync.up_to_date", time = "10:42"))
             .sign(RowSign::Good)
-            .about(say("Mit iCloud Drive.", "With iCloud Drive."))
+            .about(tr!("vault_settings.sync.icloud"))
             .quieter(part("a1-part"))
-            .verb(verb("a1-now", say("Jetzt abgleichen", "Sync now"))),
-        OptionRow::new("a2", say("Gleicht ab ...", "Syncing ..."))
-            .about(last())
+            .verb(verb("a1-now", tr!("vault_settings.sync.now"))),
+        OptionRow::new("a2", tr!("vault_settings.sync.running"))
+            .about(tr!(
+                "vault_settings.sync.last",
+                when = tr!("app_settings.today", time = "10:42")
+            ))
             .quieter(part("a2-part")),
         OptionRow::new("a3", say("Erlaubnis fehlt noch", "Permission is missing"))
             .sign(RowSign::Attention)
@@ -428,25 +456,25 @@ fn states(samples: &Samples) -> Vec<OptionRow> {
                 "Schalte FerrisPass dort unter „Bedienungshilfen“ ein. Danach startest du es einmal neu.",
                 "Turn on FerrisPass there under “Accessibility”. Then restart it once.",
             ))
-            .verb(verb("a3-in", say("Systemeinstellungen", "System Settings")).leads_out()),
-        OptionRow::new("a4", say("Entscheidung nötig", "Decision needed"))
+            .verb(verb("a3-in", tr!("app_settings.system_settings")).leads_out()),
+        OptionRow::new("a4", tr!("vault_settings.sync.decision"))
             .sign(RowSign::Decision)
             .quieter(part("a4-part"))
             .under(cost),
         OptionRow::new("a5", say("Version 1.1 wird geladen", "Getting version 1.1"))
             .about(say("Du kannst weiterarbeiten.", "You can keep working."))
             .doing("42 %"),
-        OptionRow::new("a6", say("Diesen Tresor nicht mehr zeigen", "Stop showing this vault")).under(
+        OptionRow::new("a6", tr!("vault_settings.remove.name")).under(
             Question::new(
                 "gone",
                 &samples.questions[2],
-                say(
-                    "Die Datei bleibt, wo sie ist. Touch ID und Abgleich für diesen Tresor werden gelöscht.",
-                    "The file stays where it is. Touch ID and sync for this vault are deleted.",
+                both(
+                    tr!("vault_settings.remove.stays"),
+                    tr!("vault_settings.remove.both"),
                 ),
             )
-            .verb(say("Entfernen", "Remove"), |_, _, _| {})
-            .cancel(say("Abbrechen", "Cancel"), |_, _, _| {})
+            .verb(tr!("vault_settings.remove.do_it"), |_, _, _| {})
+            .cancel(tr!("common.cancel"), |_, _, _| {})
             .ringed(true),
         ),
     ]
