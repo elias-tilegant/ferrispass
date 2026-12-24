@@ -1873,8 +1873,10 @@ const LOCK_CALL_SITES: &[(&str, &str, &str)] = &[
     ("src/ui/windows/panel/view.rs", "on_lock_all", "lock_all"),
     ("src/ui/windows/panel/view.rs", "perform", "lock_all"),
     ("src/ui/windows/panel/view.rs", "lock_all", "lock_all"),
-    // Cmd+L in the settings, which calls the menu bar item's too.
+    // Cmd+L in the settings and in the first start, which call the menu bar
+    // item's too.
     ("src/ui/windows/settings/mod.rs", "on_lock", "lock_all"),
+    ("src/ui/windows/start/mod.rs", "on_lock", "lock_all"),
     // The one place for each part of it.
     ("src/app/services/lock.rs", "lock_all", "lock_vault"),
     ("src/app/services/lock.rs", "wipe", "clear_owned"),

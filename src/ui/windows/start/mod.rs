@@ -428,6 +428,13 @@ impl StartView {
         }
     }
 
+    /// ⌘L, as in the main window.
+    fn on_lock(&mut self, _: &LockVault, _: &mut Window, cx: &mut Context<Self>) {
+        cx.defer(|cx| {
+            menubar::lock_all(cx);
+        });
+    }
+
     /// A key that no field and no button took.
     fn key_down(&mut self, key: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let pressed = &key.keystroke;
@@ -745,7 +752,7 @@ impl Render for StartView {
             .track_focus(&self.focus)
             .relative()
             .size_full()
-            .on_action(|_: &LockVault, _, cx| cx.defer(menubar::lock_all))
+            .on_action(cx.listener(Self::on_lock))
             .capture_key_down(cx.listener(Self::any_key_down))
             .on_key_down(cx.listener(Self::key_down))
             .on_drag_move(cx.listener(
