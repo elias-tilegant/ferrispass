@@ -7,9 +7,11 @@
 //! focus itself, so VoiceOver reads it as it moves.
 //!
 //! The weeks start as the region says. Today has a dot, and the days of the
-//! months before and after are paler, but they can be picked as well.
+//! months before and after are paler, but they can be picked as well. macOS
+//! makes a formatter for the text of every day, so the texts of a month stay
+//! while it is shown.
 
-use chrono::{Datelike as _, NaiveDate};
+use chrono::{Datelike as _, NaiveDate, Weekday};
 use gpui::{
     Anchor, AnyElement, App, BoxShadow, ClickEvent, Context, ElementId, Entity, EventEmitter,
     FocusHandle, Focusable, FontWeight, InteractiveElement as _, IntoElement, KeyBinding,
@@ -24,7 +26,8 @@ use super::super::main_window::nodes::{announced, spoken};
 use super::super::main_window::{EntryShape, QuietVerb, SelectField, Tool};
 use super::calendar::{Go, go, sheet};
 use super::hang::sentence;
-use crate::i18n::calendar::{Week, month, week, whole_day};
+use crate::i18n::calendar::{Week, month, region, week, whole_day};
+use crate::i18n::{Language, current_language};
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::FpIcon;
@@ -100,6 +103,47 @@ struct Open {
     /// A tool turned the page. The focus stays on the tool, so the month has
     /// to be read out.
     turned: bool,
+    texts: Option<Texts>,
+}
+
+/// What the calendar says of the month it shows.
+struct Texts {
+    of: TextsOf,
+    month: SharedString,
+    /// The days of its sheet, each with everything there is to say about it.
+    weeks: Vec<[(NaiveDate, SharedString); 7]>,
+}
+
+/// What the texts depend on.
+#[derive(PartialEq)]
+struct TextsOf {
+    month: (i32, u32),
+    first: Weekday,
+    language: Language,
+    region: String,
+}
+
+impl Open {
+    /// The texts of the month that is shown.
+    fn texts(&mut self) -> &Texts {
+        let of = TextsOf {
+            month: (self.at.year(), self.at.month()),
+            first: self.week.first,
+            language: current_language(),
+            region: region(),
+        };
+        let kept = self.texts.take().filter(|texts| texts.of == of);
+        self.texts.insert(kept.unwrap_or_else(|| {
+            let weeks = sheet(self.at, of.first).into_iter();
+            Texts {
+                month: month(self.at).into(),
+                weeks: weeks
+                    .map(|week| week.map(|day| (day, whole_day(day).into())))
+                    .collect(),
+                of,
+            }
+        }))
+    }
 }
 
 /// What can have the keyboard in the open calendar, in the order of Tab.
@@ -178,6 +222,7 @@ impl DayField {
             at: shown.day.unwrap_or(shown.today),
             week,
             turned: false,
+            texts: None,
         });
         window.focus(&self.parts.days, cx);
         cx.notify();
@@ -254,7 +299,7 @@ impl DayField {
 
     fn calendar(
         &self,
-        open: &Open,
+        open: &mut Open,
         shown: &DayShown,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -271,15 +316,18 @@ impl DayField {
                 inset: layer.inset,
             })
             .collect();
-        let weeks = sheet(open.at, open.week.first);
-        let mut days = Vec::with_capacity(weeks.len());
-        for week in weeks {
+        let at = open.at;
+        let texts = open.texts();
+        let mut days = Vec::with_capacity(texts.weeks.len());
+        for week in &texts.weeks {
             days.push(
-                div()
-                    .flex()
-                    .children(week.map(|day| self.day_of(open, shown, day, window, cx))),
+                div().flex().children(
+                    week.each_ref()
+                        .map(|(day, says)| self.day_of(at, shown, *day, says, window, cx)),
+                ),
             );
         }
+        let month = texts.month.clone();
         let names = open.week.names.iter().map(|name| {
             div()
                 .flex()
@@ -310,7 +358,7 @@ impl DayField {
         .rounded(px(dimension::RADIUS_LG))
         .bg(colors.bg_elevated.hsla)
         .shadow(shadows)
-        .child(self.head(open, cx))
+        .child(self.head(month, open.turned, cx))
         .child(
             div()
                 .flex()
@@ -350,8 +398,7 @@ impl DayField {
     }
 
     /// The month and the two tools that turn the page.
-    fn head(&self, open: &Open, cx: &mut Context<Self>) -> AnyElement {
-        let words = SharedString::from(month(open.at));
+    fn head(&self, words: SharedString, turned: bool, cx: &mut Context<Self>) -> AnyElement {
         let title = div()
             .id("month")
             .debug_selector(|| "fp-calendar-month".into())
@@ -361,7 +408,7 @@ impl DayField {
             .text_style(TextStyle::Headline)
             .text_color(cx.ds().colors.text_primary.hsla)
             .child(words.clone());
-        let title = if open.turned {
+        let title = if turned {
             announced(title, words, Live::Polite).into_any_element()
         } else {
             let heading = title.role(Role::Heading).aria_level(3);
@@ -397,21 +444,23 @@ impl DayField {
             .into_any_element()
     }
 
+    /// `at` has the mark.
     fn day_of(
         &self,
-        open: &Open,
+        at: NaiveDate,
         shown: &DayShown,
         day: NaiveDate,
+        says: &SharedString,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let colors = cx.ds().colors;
-        let marked = day == open.at;
+        let marked = day == at;
         let chosen = shown.day == Some(day);
         let today = day == shown.today;
-        let of_month = day.month() == open.at.month();
+        let of_month = day.month() == at.month();
         let (width, height) = DAY;
-        let mut says = SharedString::from(whole_day(day));
+        let mut says = says.clone();
         if today {
             says = tr!("calendar.today", day = says);
         }
@@ -521,8 +570,8 @@ impl Render for DayField {
             .width(WIDTH)
             .focus_handle(self.field.clone())
             .on_open(cx.listener(|this, event, window, cx| this.click(event, window, cx)));
-        let hung = self.open.take().map(|open| {
-            let calendar = self.calendar(&open, &shown, window, cx);
+        let hung = self.open.take().map(|mut open| {
+            let calendar = self.calendar(&mut open, &shown, window, cx);
             self.open = Some(open);
             // Under the field, with the same left edge. The sheet of the window
             // ends 8 before the window does, and the calendar stays on it. The

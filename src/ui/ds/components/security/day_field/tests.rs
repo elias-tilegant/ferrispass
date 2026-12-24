@@ -13,6 +13,9 @@ use super::super::super::main_window::EntryStep;
 use super::super::super::main_window::nodes::heard;
 use super::super::super::probe;
 use super::*;
+use crate::i18n::calendar::in_region;
+use crate::i18n::fmt::days_written;
+use crate::i18n::shown_in;
 
 fn date(year: i32, month: u32, day: u32) -> NaiveDate {
     NaiveDate::from_ymd_opt(year, month, day).expect("a date")
@@ -81,6 +84,8 @@ fn days(
             ))
             .into_any_element()
     });
+    cx.update(|window, _| window.activate_window());
+    settle(cx);
     (days, cx)
 }
 
@@ -112,6 +117,18 @@ fn focused(days: &Days, cx: &mut VisualTestContext) -> String {
         let has = names.iter().find(|(part, _)| part.is_focused(window));
         has.map(|(_, name)| (*name).to_string()).unwrap_or_default()
     })
+}
+
+/// Draws until the window has heard where the focus went. It hears of that
+/// only while it is in front.
+fn settle(cx: &mut VisualTestContext) {
+    for _ in 0..3 {
+        cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        cx.run_until_parked();
+    }
 }
 
 fn click(cx: &mut VisualTestContext, name: &'static str) {
@@ -342,6 +359,35 @@ fn the_calendar_stays_on_the_sheet(cx: &mut TestAppContext) {
         );
         assert!((free.top() - now.top() - up).abs() <= px(0.5), "{less:?}");
     }
+}
+
+/// On a Mac every text of a day makes a formatter. The month keeps its 43
+/// texts until another one is shown, or they would read differently.
+#[gpui::test]
+fn the_texts_of_a_month_are_made_once(cx: &mut TestAppContext) {
+    let (_, cx) = days(cx, Some(date(2026, 11, 12)), EntryShape::default());
+    let mut written = days_written();
+    let mut new = || {
+        let before = std::mem::replace(&mut written, days_written());
+        written - before
+    };
+    click(cx, "fp-day-field");
+    settle(cx);
+    assert_eq!(new(), 43);
+    cx.simulate_keystrokes("right down home end");
+    settle(cx);
+    assert_eq!(new(), 0, "the same month");
+    cx.simulate_keystrokes("pagedown");
+    settle(cx);
+    assert_eq!(new(), 43);
+    in_region::go_to("en_GB");
+    settle(cx);
+    assert_eq!(new(), 43);
+    shown_in::with(Language::German, || {
+        settle(cx);
+        settle(cx);
+    });
+    assert_eq!(new(), 43);
 }
 
 /// Neither the day nor the words about it get into a log.
