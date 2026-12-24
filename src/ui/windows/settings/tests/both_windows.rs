@@ -69,6 +69,49 @@ impl Bench {
         self.state.read_with(cx, |state, _| state.overlay().clone())
     }
 
+    /// Unlocks a vault in a file of its own, "Harbor", whose entry has just been
+    /// changed here and by another program. Nothing says which is newer, so the
+    /// next save asks.
+    fn unlock_one_that_asks(&self, cx: &mut TestAppContext) -> (tempfile::TempDir, PathBuf) {
+        let folder = tempfile::tempdir().expect("a folder for the vault");
+        let file = folder.path().join("Harbor.kdbx");
+        let write = |database: &Database| {
+            let mut bytes = Vec::new();
+            let key = ::keepass::DatabaseKey::new().with_password(PASSWORD);
+            database.save(&mut bytes, key).expect("the bytes");
+            std::fs::write(&file, bytes).expect("the file");
+        };
+        let mut theirs = Database::with_config(::keepass::config::DatabaseConfig {
+            kdf_config: ::keepass::config::KdfConfig::Aes { rounds: 1_000 },
+            ..Default::default()
+        });
+        theirs
+            .root_mut()
+            .add_entry()
+            .set_unprotected(fields::TITLE, "Mailbox");
+        write(&theirs);
+        let document = KeePassRepository::open_with_password(&file, PASSWORD).expect("it opens");
+        let id = theirs.iter_all_entries().next().expect("the entry").id();
+        let at = self.state.update(cx, |state, cx| {
+            state.park_for_test();
+            state.remember_for_test(file.clone());
+            state.open_for_test(file.clone(), document);
+            cx.notify();
+            let document = state.document_for_test();
+            document
+                .change_entry(&id.to_string(), |draft| draft.username = "ours".into())
+                .expect("changed");
+            let entry = document.database().entry(id).expect("the entry");
+            entry.times.last_modification
+        });
+        let mut entry = theirs.entry_mut(id).expect("the entry");
+        crate::keepass::archive(&mut entry);
+        entry.set_unprotected(fields::USERNAME, "theirs");
+        entry.times.last_modification = at;
+        write(&theirs);
+        (folder, file)
+    }
+
     /// What the vault is like: any change raises the number.
     fn generation(&self, cx: &mut TestAppContext) -> u64 {
         self.state
@@ -83,43 +126,7 @@ impl Bench {
 fn a_question_behind_the_settings_is_spoken_of(cx: &mut TestAppContext) {
     const NEW: &str = "harbour quilt seven lantern";
     let app = both(cx);
-    let folder = tempfile::tempdir().expect("a folder for the vault");
-    let file = folder.path().join("Harbor.kdbx");
-    let write = |database: &Database| {
-        let mut bytes = Vec::new();
-        let key = ::keepass::DatabaseKey::new().with_password(PASSWORD);
-        database.save(&mut bytes, key).expect("the bytes");
-        std::fs::write(&file, bytes).expect("the file");
-    };
-    let mut theirs = Database::with_config(::keepass::config::DatabaseConfig {
-        kdf_config: ::keepass::config::KdfConfig::Aes { rounds: 1_000 },
-        ..Default::default()
-    });
-    theirs
-        .root_mut()
-        .add_entry()
-        .set_unprotected(fields::TITLE, "Mailbox");
-    write(&theirs);
-    let document = KeePassRepository::open_with_password(&file, PASSWORD).expect("it opens");
-    let id = theirs.iter_all_entries().next().expect("the entry").id();
-    let at = app.state.update(cx, |state, cx| {
-        state.park_for_test();
-        state.remember_for_test(file.clone());
-        state.open_for_test(file.clone(), document);
-        cx.notify();
-        let document = state.document_for_test();
-        document
-            .change_entry(&id.to_string(), |draft| draft.username = "ours".into())
-            .expect("changed");
-        let entry = document.database().entry(id).expect("the entry");
-        entry.times.last_modification
-    });
-    let mut entry = theirs.entry_mut(id).expect("the entry");
-    crate::keepass::archive(&mut entry);
-    entry.set_unprotected(fields::USERNAME, "theirs");
-    entry.times.last_modification = at;
-    write(&theirs);
-
+    let (_folder, file) = app.unlock_one_that_asks(cx);
     app.open(cx, Place::Vault(file.clone()));
     let new = zeroize::Zeroizing::new(NEW.to_string());
     let judge = |_: &str, _: &[&str]| Ok::<_, ()>(());
@@ -145,6 +152,36 @@ fn a_question_behind_the_settings_is_spoken_of(cx: &mut TestAppContext) {
         "{change:?}"
     );
     assert!(says(cx, &tr!("vault_settings.new_password.done")) && !says(cx, &asks));
+}
+
+/// The settings bring another vault to the front while something lies over the
+/// one that is there. It goes with its vault: a question without one would
+/// leave the main window empty.
+#[gpui::test]
+fn what_lies_over_a_vault_goes_with_it(cx: &mut TestAppContext) {
+    let app = both(cx);
+    let (_folder, file) = app.unlock_one_that_asks(cx);
+    app.state.update(cx, |state, cx| state.save_on_request(cx));
+    cx.run_until_parked();
+    assert_eq!(app.overlay(cx), Overlay::FileConflict);
+    let bring = |cx: &mut TestAppContext, vault: &PathBuf| {
+        app.open(cx, Place::Vault(vault.clone()));
+        with(cx, |view, window, cx| {
+            view.run(vault_vm::Act::GetIcons, vault, window, cx);
+        });
+    };
+    bring(cx, &path("Work"));
+    assert_eq!(app.overlay(cx), Overlay::None);
+    assert!(app.main_says(cx, "Work") && app.main_says(cx, "Mailbox"));
+
+    // The editor for a new entry, with nothing in it so far.
+    app.state
+        .update(cx, |state, cx| state.open_overlay(Overlay::AddEntry, cx));
+    cx.run_until_parked();
+    assert_eq!(app.overlay(cx), Overlay::AddEntry);
+    bring(cx, &file);
+    assert_eq!(app.overlay(cx), Overlay::None);
+    assert!(app.main_says(cx, "Harbor") && app.main_says(cx, "Mailbox"));
 }
 
 /// ⌘L with the settings in front is about everything: what is typed there,

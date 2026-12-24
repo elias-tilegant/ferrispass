@@ -243,7 +243,7 @@ impl AppState {
         let was_in_front = self.is_active_vault(target);
         if was_in_front {
             self.park_active();
-            if matches!(self.overlay, Overlay::Conflict | Overlay::Connect) {
+            if self.overlay == Overlay::Connect {
                 self.overlay = Overlay::None;
             }
         }
