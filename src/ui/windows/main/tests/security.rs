@@ -611,7 +611,7 @@ fn the_last_day_comes_from_the_calendar(cx: &mut TestAppContext) {
     let lines = app.lines(cx);
     assert_eq!(
         lines.last().map(String::as_str),
-        Some("> When someone leaves the team")
+        Some("> When someone leaves")
     );
     app.click_on(cx, "fp-list-end");
     assert!(matches!(app.apart(cx), Some(Apart::Leaving(_))));

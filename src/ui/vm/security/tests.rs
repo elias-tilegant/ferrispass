@@ -316,7 +316,7 @@ fn the_list_says_every_reason() {
             "[Easy to guess]",
             "Radio / me",
             "1 hidden > Show",
-            "When someone leaves the team >",
+            "When someone leaves >",
         ]
     );
     german(|| {
@@ -336,7 +336,7 @@ fn the_list_says_every_reason() {
                 "[Leicht zu erraten]",
                 "Radio / me",
                 "1 ausgeblendet > Zeigen",
-                "Wenn jemand das Team verlässt >",
+                "Wenn jemand geht >",
             ]
         );
     });
@@ -1646,7 +1646,7 @@ fn each_shared_vault_has_a_row_when_somebody_leaves() {
     };
     let one = ends(&state);
     assert_eq!(one.len(), 1);
-    assert_eq!(one[0].1, "When someone leaves the team");
+    assert_eq!(one[0].1, "When someone leaves");
     let werft = one[0].0;
 
     let alone = state.open_in_front_for_test(&path("Allein"), database(&[]));

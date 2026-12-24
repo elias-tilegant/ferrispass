@@ -367,11 +367,7 @@ fn the_pages_end_with_their_vaults() {
     let mut window = Window::of(state);
     window.go_to_security();
     let ends = window.lines();
-    assert_eq!(
-        ends,
-        ["> When someone leaves the team"],
-        "nothing else to do"
-    );
+    assert_eq!(ends, ["> When someone leaves"], "nothing else to do");
     window.vm.go_to_leaving(shared);
     window.refresh();
     assert_eq!(window.vm.apart(), Some(Apart::Leaving(shared)));

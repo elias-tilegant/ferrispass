@@ -18,7 +18,7 @@ use crate::ui::ds::{self, A11yPrefs, Appearance};
 use crate::ui::vm::main::{Apart, EndDoes};
 use crate::ui::windows::panel::tests::run_in_own_home;
 
-const LEAVES: &str = "When someone leaves the team";
+const LEAVES: &str = "When someone leaves";
 
 fn many(of: &str) -> VaultDocument {
     vault(|root| {
