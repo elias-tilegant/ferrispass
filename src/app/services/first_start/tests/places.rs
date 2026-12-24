@@ -162,6 +162,32 @@ fn a_name_is_taken_in_every_spelling(cx: &mut TestAppContext) {
     assert_eq!(app.refused("Graue Akte", None, cx), None);
 }
 
+/// Another vault came to the place while somebody read the words. Its file can
+/// be gone again before the new one is written, and the place is still not
+/// free then.
+#[gpui::test]
+fn a_place_that_was_taken_meanwhile_is_not_used(cx: &mut TestAppContext) {
+    let mut app = beside(Way::New, cx);
+    for (name, is_open) in [("Kurz da", false), ("Kurz offen", true)] {
+        app = once_more(app, cx);
+        app.up_to_the_button(name, cx);
+        let why = if is_open {
+            app.has_open(file(name), cx);
+            CreateError::IsOpen
+        } else {
+            CreateError::NameTaken
+        };
+        fs::create_dir_all(home().join("FerrisPass")).unwrap();
+        fs::write(file(name), "another one").unwrap();
+        app.act(cx, FirstStartService::check);
+        fs::remove_file(file(name)).unwrap();
+        cx.run_until_parked();
+        assert_eq!(app.flow(cx, FirstStart::failure), Some(why), "{name}");
+        assert_eq!(app.step(cx), Step::Place);
+        assert!(!file(name).exists());
+    }
+}
+
 /// It is locked, and its file is not there at the moment. A new vault in its
 /// place would be brought together with what it is connected to.
 #[gpui::test]

@@ -42,13 +42,14 @@ impl Places {
         }
     }
 
-    /// Whether `file` can be a new vault, or why not.
+    /// Whether `file` can be a new vault, or why not. That a vault is open
+    /// comes first: its file may be there or not, and that can change.
     pub fn is_free(&self, file: &Path) -> Result<(), CreateError> {
         let place = spelled(file);
-        if is_taken(file) {
-            Err(CreateError::NameTaken)
-        } else if self.open.contains(&place) {
+        if self.open.contains(&place) {
             Err(CreateError::IsOpen)
+        } else if is_taken(file) {
+            Err(CreateError::NameTaken)
         } else if self.connected.contains(&place) || config::is_on_record(file) {
             Err(CreateError::FileMissing)
         } else {
@@ -124,6 +125,9 @@ mod tests {
         assert_eq!(places.is_free(&at("HAUS.kdbx")), taken);
         assert_eq!(places.is_free(&at("Garten.kdbx")), Ok(()));
         assert_eq!(places.is_free(Path::new("/nonexistent/Haus.kdbx")), Ok(()));
+        // With its file it is still an open vault, and not only a file.
+        fs::write(at("Haus.kdbx"), "the open one").unwrap();
+        assert_eq!(places.is_free(&at("Haus.kdbx")), taken);
 
         fs::write(at("Haus 2.kdbx"), "another one").unwrap();
         assert_eq!(

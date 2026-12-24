@@ -40,7 +40,6 @@ use crate::app::start::sheet::EmergencySheet;
 use crate::app::start::{Folders, Place};
 use crate::app::state::Held;
 use crate::app::time::wall_clock;
-use crate::keepass::create::CreateError;
 use crate::keepass::password_rule::WordLanguage;
 use crate::platform::person;
 use crate::sync::shared_vault::Stop;
@@ -323,11 +322,9 @@ impl FirstStartService {
         };
         let chosen = create.path.clone();
         // The words take their time, and the main window is there meanwhile.
+        // The disk is asked once more when the file is written.
         let places = self.state.read(cx).places();
-        if let Err(why) = places.is_free(&chosen)
-            // This one the disk says, at the moment the file is written.
-            && why != CreateError::NameTaken
-        {
+        if let Err(why) = places.is_free(&chosen) {
             self.act(cx, |flow| flow.made(&chosen, Err(why)));
             return;
         }

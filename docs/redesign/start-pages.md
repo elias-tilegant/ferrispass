@@ -65,7 +65,7 @@ What the pages are for is a value, `Purpose` in `src/app/start/purpose.rs`. It s
 - A file belongs to the main window, wherever it is dropped, and what was typed here stays.
 - A new file never takes the place of another vault, also if no file is there. `Places` in `src/app/start/places.rs` answers that for all of them: a vault that is made, one that is joined, the copy on this Mac of one in iCloud Drive, and a file from iCloud Drive that is opened. An unlocked vault holds its place because its next save writes there. A connected one holds it because its connection is found by the path. One in iCloud Drive holds two places, the copy and the file there. A vault that was moved in iCloud Drive holds the old place until the next sync, because macOS looks there first.
 - Two paths are the same if macOS takes them for the same: capital and small letters, "ü" in one or in two characters, and folders that are reached through a link.
-- The page of the place says why it does not go on. The others take the next free name, with a number after it. This is asked again right before a new vault is made.
+- The page of the place says why it does not go on. The others take the next free name, with a number after it. This is asked again right before a new vault is made, and it is made only if the place is still free.
 - A shared vault that is on this Mac already is not fetched again, also if it is unlocked and its file is gone. The main window shows it, or asks for its password.
 - The name is filled in only if no vault has it yet.
 
