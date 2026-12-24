@@ -6,8 +6,8 @@
 //! its own schedule, and motion reads the kind when something is about to move.
 
 use gpui::{
-    App, DispatchPhase, IntoElement, MouseDownEvent, MouseMoveEvent, ScrollWheelEvent, Styled as _,
-    Subscription, Window, canvas,
+    App, DispatchPhase, InputEvent as _, IntoElement, MouseDownEvent, MouseMoveEvent,
+    ScrollWheelEvent, Styled as _, Subscription, Window, canvas,
 };
 
 use crate::app::services::activity::{self, ActivitySource};
@@ -32,13 +32,28 @@ pub fn count_key_presses(window: &Window, cx: &mut App) -> Subscription {
 /// not input to FerrisPass. The listeners go on the window, painted by an
 /// empty canvas, rather than on an element: a dialog that blocks the
 /// pointer for everything below it would hide an element's listeners.
+///
+/// It also lets go of the keyboard for a file from another app.
 pub fn pointer_activity() -> impl IntoElement {
     canvas(
         |_, _, _| {},
         |_, _, window, _| {
-            window.on_mouse_event(|_: &MouseMoveEvent, phase, window, cx| {
-                if phase == DispatchPhase::Capture && window.is_window_active() {
+            window.on_mouse_event(|moved: &MouseMoveEvent, phase, window, cx| {
+                if phase != DispatchPhase::Capture {
+                    return;
+                }
+                if window.is_window_active() {
                     note(Input::Pointer, cx);
+                }
+                // After a key nothing counts as under the pointer until it
+                // moves, and a file that is held over the window does not
+                // count as that. It could be dropped, and nothing would take
+                // it. So the same move comes once more, as one of the pointer.
+                if window.last_input_was_keyboard() {
+                    let moved = moved.clone();
+                    window.defer(cx, move |window, cx| {
+                        window.dispatch_event(moved.to_platform_input(), cx);
+                    });
                 }
             });
             window.on_mouse_event(|_: &MouseDownEvent, phase, _, cx| {
