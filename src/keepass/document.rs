@@ -1509,23 +1509,24 @@ pub(crate) fn group_is_within(
     false
 }
 
-/// KDBX timestamps have one-second precision. Advancing past an existing
-/// timestamp avoids creating two divergent revisions that native merge cannot
-/// order when a user performs multiple mutations during the same second.
-/// How far past the wall clock a synthetic timestamp may be pushed. KDBX
-/// stores second precision, so back-to-back mutations need a nudge to stay
-/// ordered, but an unbounded nudge would stamp an entry minutes ahead and let
-/// it beat real concurrent edits on last-write-wins for that long. Well
-/// inside `merge::MAX_CLOCK_SKEW`, so our own writes never look implausible.
-const MAX_TIMESTAMP_LEAD: chrono::TimeDelta = chrono::TimeDelta::seconds(5);
-
+/// The time a change made now gets: later than the version it replaces.
+///
+/// Two versions with the same time are ones no merge can put in order, and
+/// KDBX only knows whole seconds, so a second change within one second is
+/// dated a second later. The version may also come from a Mac whose clock is
+/// ahead. A change dated earlier than what it replaces loses to it at the next
+/// sync, without a question. So it goes one second past every time the merge
+/// believes, up to `merge::MAX_CLOCK_SKEW` ahead.
+///
+/// A later time than that is a claim about the future and not taken over:
+/// the merge asks about it, and an entry carrying it would win everywhere
+/// until that day has come.
 fn next_change_time(previous: Option<chrono::NaiveDateTime>) -> chrono::NaiveDateTime {
     let now = keepass::db::Times::now();
     match previous {
-        Some(previous) if now <= previous => previous
-            .checked_add_signed(chrono::Duration::seconds(1))
-            .filter(|next| *next <= now + MAX_TIMESTAMP_LEAD)
-            .unwrap_or(now),
+        Some(previous) if now <= previous && !super::merge::is_future_dated(previous) => {
+            previous + chrono::TimeDelta::seconds(1)
+        }
         _ => now,
     }
 }
@@ -2458,9 +2459,9 @@ impl fmt::Debug for VaultDocument {
 mod tests {
     use super::*;
     use crate::domain::VaultGroup;
-    use crate::keepass::history::put_in_order;
     use crate::keepass::repository::snapshot_from_database;
-    use keepass::db::{Entry, History};
+    use crate::keepass::{history::put_in_order, merge};
+    use keepass::db::{Entry, EntryId, History};
     use keepass::{Database, db::fields};
     use tempfile::TempDir;
 
@@ -3226,6 +3227,121 @@ mod tests {
                 find_group_id(&merged, &target_id).expect("target id"),
             );
         }
+    }
+
+    /// A vault with one entry, and the same vault on another Mac whose clock
+    /// runs `ahead` seconds fast: that one changes the password, a sync
+    /// brings the change here, and then something is changed here.
+    fn after_a_change_from_a_fast_clock(
+        ahead: i64,
+        change: impl FnOnce(&mut VaultDocument, &str),
+    ) -> (EntryId, VaultDocument, Database) {
+        let first = EntryDraft {
+            title: "Bank".into(),
+            password: "first".to_string().into(),
+            ..Default::default()
+        };
+        let mut here = VaultDocument::new(
+            Database::new(),
+            VaultSnapshot::new(VaultGroup::default()),
+            "pw".into(),
+            None,
+        );
+        let root_id = here.database.root().id().to_string();
+        let id = here
+            .create_entry(&root_id, &first)
+            .expect("entry");
+        let entry_id = find_entry_id(&here.database, &id).expect("entry id");
+        let earlier = keepass::db::Times::now() - chrono::TimeDelta::hours(1);
+        let times = &mut here.database.entry_mut(entry_id).unwrap().times;
+        times.last_modification = Some(earlier);
+        times.location_changed = Some(earlier);
+
+        let there = here.database.clone();
+        let mut there = VaultDocument::new(
+            there.clone(),
+            snapshot_from_database(&there),
+            "pw".into(),
+            None,
+        );
+        there
+            .change_entry(&id, |entry| {
+                entry.password = "from the other Mac".to_string().into();
+            })
+            .expect("change there");
+        there
+            .database
+            .entry_mut(entry_id)
+            .unwrap()
+            .times
+            .last_modification =
+            Some(keepass::db::Times::now() + chrono::TimeDelta::seconds(ahead));
+
+        let merged = synced(&here.database, &there.database);
+        here.replace_database(DecodedDatabase::new(merged, here.known_icons()));
+        assert_eq!(
+            here.password_for_entry(&id).expect("password").as_str(),
+            "from the other Mac"
+        );
+        change(&mut here, &id);
+        (entry_id, here, there.database)
+    }
+
+    /// What a sync writes when it has nothing to ask.
+    fn synced(local: &Database, remote: &Database) -> Database {
+        let report = merge::diff(local, remote);
+        assert!(report.conflicts.is_empty(), "nothing to ask");
+        merge::apply_picks(local, remote, &merge::Resolutions::default(), &report)
+            .expect("nothing in the way of a merge")
+    }
+
+    #[test]
+    fn a_new_password_outranks_the_one_it_replaces_whatever_the_other_clock_says() {
+        for ahead in [0, 3, 10, 60, 300, 590] {
+            let (id, here, there) = after_a_change_from_a_fast_clock(ahead, |here, id| {
+                here.change_entry(id, |entry| {
+                    entry.password = "from here".to_string().into();
+                })
+                .expect("change here");
+            });
+
+            for merged in [
+                synced(&here.database, &there),
+                synced(&there, &here.database),
+            ] {
+                let entry = merged.entry(id).expect("entry");
+                assert_eq!(
+                    entry.get(fields::PASSWORD),
+                    Some("from here"),
+                    "the other clock is {ahead} seconds ahead"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_deletion_outranks_the_version_it_deletes_whatever_the_other_clock_says() {
+        for ahead in [0, 3, 10, 60, 300, 590] {
+            let (id, here, there) = after_a_change_from_a_fast_clock(ahead, |here, id| {
+                here.delete_entry_permanent(id).expect("delete here");
+            });
+
+            assert!(
+                synced(&here.database, &there).entry(id).is_none(),
+                "the other clock is {ahead} seconds ahead"
+            );
+        }
+    }
+
+    /// The merge asks about such a time. A change here does not take it over,
+    /// or it would win everywhere until that day has come.
+    #[test]
+    fn a_change_does_not_take_over_a_time_nobody_believes() {
+        let now = keepass::db::Times::now();
+        let next = next_change_time(Some(now + chrono::TimeDelta::days(365)));
+
+        assert!(next >= now);
+        assert!(next <= keepass::db::Times::now());
     }
 
     #[test]
