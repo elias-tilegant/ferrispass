@@ -541,7 +541,11 @@ fn a_new_sign_in_leaves_the_one_of_the_old_version_alone() {
         app.sign_in_again(&config, app.new_token(who, number))
             .unwrap();
     };
+    // It is not even read: macOS could ask about it, and "Deny" would keep
+    // somebody from signing in.
+    let before = app.keychain.reads();
     again("new", "private", 2);
+    assert_eq!(app.keychain.reads() - before, 1);
     app.entries([of_old, of("private", 2)]);
 
     // Its own vault signs in again, and from then on it has an id.
@@ -844,11 +848,23 @@ fn nothing_is_deleted_as_long_as_nobody_knows_who_needs_it() {
         assert_eq!(app.keychain.entries().len(), 1);
     };
     as_before();
-    assert!(app.connect("new", "private", 1).is_err());
-    assert!(!app.path("new").exists());
-    assert_eq!(app.on_disk("vault"), Some(settings));
+    // The place of the vault goes to another account, and the old sign-in with
+    // it. That is the same question.
+    assert!(app.connect("vault", "private", 1).is_err());
+    assert!(!app.path("vault").exists());
+    let settings_now = || app.on_disk("vault").unwrap();
+    assert_eq!(settings_now(), settings);
     assert_eq!(app.keychain.entries().len(), 1);
+    // Settings that lead nowhere are those of a vault that was disconnected
+    // while somebody looked through all of them.
+    let gone = config::ensure_dir().unwrap().join("gone.json");
+    std::os::unix::fs::symlink(app.folder.path().join("nowhere"), &gone).unwrap();
+    // Where nothing is left behind, nobody has to ask.
+    let again = app.sign_in_again(&settings_now(), app.new_token("work", 1));
+    again.unwrap();
+    app.connect("new", "private", 1).unwrap();
     std::fs::remove_dir(&unread).unwrap();
+    service::disconnect(&app.path("new")).unwrap();
 
     let own = config::config_path_for(&app.path("vault")).unwrap();
     let aside = own.with_extension("aside");

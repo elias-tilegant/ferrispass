@@ -387,7 +387,14 @@ fn write_binding(
     old: Option<&SyncConfig>,
     sign_in: &str,
 ) -> Result<(), PublishFailure> {
-    let others = config::others_than(&new.local_path).map_err(PublishFailure::rolled_back)?;
+    // The other vaults matter only if `old` leaves a sign-in behind. Otherwise
+    // settings of one of them that cannot be read are no reason to stop here.
+    let leaves_one = old.is_some_and(|old| !sign_in::nobody_needs(old, &[new]).is_empty());
+    let others = if leaves_one {
+        config::others_than(&new.local_path).map_err(PublishFailure::rolled_back)?
+    } else {
+        Vec::new()
+    };
     config::write_unlocked(new).map_err(PublishFailure::rolled_back)?;
     // A config with no token is not a state to leave behind: the next attempt
     // to connect meets the guard above and cannot get past it.
@@ -935,6 +942,16 @@ pub enum StillConnected {
 impl StillConnected {
     pub fn is_busy(&self) -> bool {
         matches!(self, Self::AsBefore(error) if error.is_busy())
+    }
+
+    /// The file that cannot be read, if that is why. Trying again does not help
+    /// then. It can be the one of another vault.
+    pub fn unreadable(&self) -> Option<PathBuf> {
+        match self {
+            Self::AsBefore(ConfigError::Io(path, _)) => Some(path.clone()),
+            Self::AsBefore(ConfigError::Lock(_)) => super::lock::path().ok(),
+            _ => None,
+        }
     }
 }
 

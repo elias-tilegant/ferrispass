@@ -298,11 +298,13 @@ pub(super) fn put(
     let Some(name) = its_entry(new) else {
         return Ok(());
     };
-    let of_old = old.map(|old| [by_address(old), by_id(old)]);
-    let before = Before::of(of_old.into_iter().flatten().flatten().chain([name]))?;
     let left: Vec<_> = others.iter().chain([new]).collect();
+    let goes = old.map_or_else(Vec::new, |old| nobody_needs(old, &left));
+    // Only what changes here. macOS can ask for each entry that is read, and
+    // what comes back is written.
+    let before = Before::of(goes.iter().copied().chain([name]))?;
     tokens::store_unlocked(name, sign_in)
-        .and_then(|()| old.map_or(Ok(()), |old| let_go(old, &left)))
+        .and_then(|()| goes.into_iter().try_for_each(tokens::delete_unlocked))
         .inspect_err(|_| before.comes_back())
 }
 
@@ -319,23 +321,24 @@ fn needs_its_address(it: &SyncConfig, gone: &SyncConfig) -> bool {
         && (by_id(it).is_none() || by_id(it) == by_id(gone))
 }
 
-/// Deletes what only the settings `gone` led to. `left` are those that stay.
+/// The entries that only the settings `gone` lead to, if `left` are those that
+/// stay.
 ///
-/// The caller has the lock. The entry of the account comes last: if macOS
-/// refuses that, the vault goes on syncing with it. The one under the address
-/// is gone then, and only 0.9.6 would miss it.
+/// The one of the account comes last: if macOS refuses to delete that, the
+/// vault goes on syncing with it. The one under the address is gone then, and
+/// only 0.9.6 would miss it.
+pub(super) fn nobody_needs<'a>(gone: &'a SyncConfig, left: &[&SyncConfig]) -> Vec<&'a str> {
+    let address = by_address(gone);
+    let address = address.filter(|_| !left.iter().any(|it| needs_its_address(it, gone)));
+    let id = by_id(gone).filter(|_| !left.iter().any(|it| needs_its_id(it, gone)));
+    address.into_iter().chain(id).collect()
+}
+
+/// Deletes them. The caller has the lock.
 pub(super) fn let_go(gone: &SyncConfig, left: &[&SyncConfig]) -> Result<(), TokenError> {
-    if let Some(address) = by_address(gone)
-        && !left.iter().any(|it| needs_its_address(it, gone))
-    {
-        tokens::delete_unlocked(address)?;
-    }
-    if let Some(id) = by_id(gone)
-        && !left.iter().any(|it| needs_its_id(it, gone))
-    {
-        tokens::delete_unlocked(id)?;
-    }
-    Ok(())
+    nobody_needs(gone, left)
+        .into_iter()
+        .try_for_each(tokens::delete_unlocked)
 }
 
 /// The other vaults that [`let_go`] would leave a sign-in for, if the one at

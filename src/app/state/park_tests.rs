@@ -951,7 +951,7 @@ fn a_deferred_conflict_does_not_retry_itself_every_tick() {
     state
         .deferred_conflicts
         .insert(vault.clone(), "etag-at-defer".into());
-    state.end_sync_relationship(Some(&vault));
+    state.unbind(&vault);
     assert!(!state.deferred_conflicts.contains_key(&vault));
     state
         .deferred_conflicts
@@ -1004,7 +1004,7 @@ fn an_answer_from_the_provider_the_user_left_is_refused() {
     let in_flight = sync_session(&state, &vault);
     assert!(state.sync_session_is_current(&vault, in_flight));
 
-    state.end_sync_relationship(Some(&vault));
+    state.unbind(&vault);
     state.sync = Some(fake_binding_for(
         "b@example.invalid",
         vault.clone(),
@@ -1055,7 +1055,7 @@ fn an_answer_from_the_provider_the_user_left_is_refused() {
     let parked_session = sync_session(&state, &vault);
     let active_session = sync_session(&state, &other);
 
-    state.end_sync_relationship(Some(&vault));
+    state.unbind(&vault);
     assert!(
         state.sync_session_is_current(&other, active_session),
         "disconnecting the parked vault does not end the active one's"
@@ -1067,7 +1067,7 @@ fn an_answer_from_the_provider_the_user_left_is_refused() {
 
     let active_session = sync_session(&state, &other);
     let parked_session = sync_session(&state, &vault);
-    state.end_sync_relationship(Some(&other));
+    state.unbind(&other);
     assert!(
         state.sync_session_is_current(&vault, parked_session),
         "and disconnecting the active vault does not end the parked one's"

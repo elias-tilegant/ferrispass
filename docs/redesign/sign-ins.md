@@ -37,10 +37,12 @@ An entry goes with the last vault that needs it:
 
 The page that asks before disconnecting goes by the same rule, so it says what will happen.
 
-- **Disconnecting** deletes the sign-in first and then the settings, all in one hold of the lock. If macOS keeps the sign-in, the settings are still there: the vault stays connected, a notice says so, and the button works again. The entry under the address goes first, so it can be gone by then, and only 0.9.6 would miss it. `keyring` reports a refused deletion as one that worked, so FerrisPass looks again afterwards. That reads no secret, and macOS has no reason to ask. If the settings of any vault cannot be read, nothing is deleted, because nobody knows who needs the sign-in. Damaged ones name no account and go alone.
+- **Disconnecting** deletes the sign-in first and then the settings, all in one hold of the lock. If macOS keeps the sign-in, the settings are still there: the vault stays connected, a notice says so, and the button works again. The entry under the address goes first, so it can be gone by then, and only 0.9.6 would miss it. `keyring` reports a refused deletion as one that worked, so FerrisPass looks again afterwards. That reads no secret, and macOS has no reason to ask. If the settings of any vault cannot be read, nothing is deleted, because nobody knows who needs the sign-in. The notice names the file. Damaged ones name no account and go alone.
 - **Taking a vault off the list** does the same. The vault stays in the list and connected.
 - **Joining the same place with another account** writes the new settings and the new sign-in and deletes the old one. If one of these fails, all of it is as it was.
 - **Signing in again** takes only the account it was. With an id the address may have changed. Without one the address has to be the same, and the file has to answer. If the settings name another account by the time it is written, nothing is.
+
+Connecting and signing in again ask for the settings of the other vaults only if a sign-in is left behind. So a file that cannot be read does not keep a new vault from being connected.
 
 ## What stays behind
 

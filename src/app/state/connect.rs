@@ -44,7 +44,14 @@ pub(super) fn fetch(
 /// The notice about a vault that was to be disconnected and is not.
 fn says(why: &StillConnected, vault: &str) -> gpui::SharedString {
     match why {
-        StillConnected::AsBefore(_) => crate::tr!("vault_settings.as_before", vault = vault),
+        StillConnected::AsBefore(_) => match why.unreadable() {
+            Some(file) => crate::tr!(
+                "vault_settings.disconnect.unreadable",
+                vault = vault,
+                file = file.display()
+            ),
+            None => crate::tr!("vault_settings.as_before", vault = vault),
+        },
         StillConnected::SignInStays(_) => {
             crate::tr!("vault_settings.disconnect.sign_in_stays", vault = vault)
         }
@@ -62,33 +69,16 @@ impl AppState {
     ///
     /// Refused while another vault is being connected, with a notice.
     pub fn disconnect_sync(&mut self, cx: &mut Context<Self>) -> Result<(), AnotherConnects> {
-        let current_path = match &self.vault {
-            VaultStatus::Open { path, .. } => Some(path.clone()),
-            _ => None,
+        // The button is there only for an open vault with a sync.
+        let VaultStatus::Open { path, .. } = &self.vault else {
+            return Ok(());
         };
-        if let Some(path) = &current_path
-            && self.connects_another(path)
-        {
+        let path = path.clone();
+        if self.connects_another(&path) {
             self.leave_pending_notice(crate::tr!("vault_settings.another_connects"));
             cx.notify();
             return Err(AnotherConnects);
         }
-        let path = match current_path {
-            Some(path) => path,
-            None => {
-                let bound = self.sync.take().map(|binding| binding.config);
-                let config = bound.or_else(|| self.reconnect_target.take());
-                self.end_sync_relationship(None);
-                self.sync_history.clear();
-                match config {
-                    Some(config) => config.local_path,
-                    None => {
-                        cx.notify();
-                        return Ok(());
-                    }
-                }
-            }
-        };
         self.end_sync_and_say(&path, Some("Cloud sync disconnected."), cx);
         Ok(())
     }

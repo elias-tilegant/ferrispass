@@ -306,7 +306,7 @@ fn a_decided_merge_decodes_new_icons_in_the_background(cx: &mut TestAppContext) 
         state.apply_conflict_resolution(cx);
         assert!(state.saves_in_flight.contains_key(&vault.path));
         // A decision is uploaded, and there is nowhere to upload it to.
-        state.end_sync_relationship(Some(&vault.path));
+        state.unbind(&vault.path);
     });
     cx.run_until_parked();
 
@@ -410,7 +410,7 @@ fn a_change_during_a_merge_is_kept(cx: &mut TestAppContext) {
         document.toggle_starred(&ours).expect("the entry");
         state.request_save_for_session(vault.path.clone(), vault.session.vault, false, cx);
         // The save of the change would start the next sync.
-        state.end_sync_relationship(Some(&vault.path));
+        state.unbind(&vault.path);
     });
     cx.run_until_parked();
 

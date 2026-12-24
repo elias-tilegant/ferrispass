@@ -409,11 +409,14 @@ fn sync_settings_that_stay_keep_the_vault(cx: &mut TestAppContext) {
 
     // Nobody can read them. Nothing was deleted then, and nobody says so.
     std::fs::create_dir(&settings).unwrap();
-    let notice = disconnect(cx);
-    assert!(notice.contains("did not work with"), "{notice}");
+    let names_it = |notice: &str, begins: &str| {
+        assert!(notice.contains(begins), "{notice}");
+        let file = settings.display().to_string();
+        assert!(notice.contains(&file), "{notice}");
+    };
+    names_it(&disconnect(cx), "is still connected.");
     assert_eq!(app.remove("one", cx), Ok(()));
-    let notice = take_notice(cx);
-    assert!(notice.contains("did not work with"), "{notice}");
+    names_it(&take_notice(cx), "is still in the list.");
     assert_eq!(app.listed(cx).len(), 2);
     std::fs::remove_dir(&settings).unwrap();
 

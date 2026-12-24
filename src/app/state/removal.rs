@@ -116,9 +116,14 @@ impl AppState {
                 if let Some(why) = failure {
                     let vault = state.name_in_the_list(&target);
                     let stays = match why {
-                        StillConnected::AsBefore(_) => {
-                            crate::tr!("vault_settings.as_before", vault = vault)
-                        }
+                        StillConnected::AsBefore(_) => match why.unreadable() {
+                            Some(file) => crate::tr!(
+                                "vault_settings.remove.unreadable",
+                                vault = vault,
+                                file = file.display()
+                            ),
+                            None => crate::tr!("vault_settings.as_before", vault = vault),
+                        },
                         StillConnected::SignInStays(_) => {
                             crate::tr!("vault_settings.remove.sign_in_stays", vault = vault)
                         }

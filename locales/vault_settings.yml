@@ -440,6 +440,11 @@ vault_settings:
     sign_in_stays:
       en: “%{vault}” is still in the list and still connected. macOS did not delete the sign-in from the keychain. Try again.
       de: „%{vault}“ steht noch in der Liste und ist noch verbunden. macOS hat die Anmeldung im Schlüsselbund nicht gelöscht. Versuch es noch einmal.
+    # The same when a file cannot be read, also one of another vault. `file` is
+    # where it is.
+    unreadable:
+      en: "“%{vault}” is still in the list. A file with sync settings cannot be read: “%{file}”"
+      de: "„%{vault}“ steht noch in der Liste. Eine Datei mit Einstellungen zum Abgleichen lässt sich nicht lesen: „%{file}“"
     # A notice, before the next two. What it kept are the notices that are
     # hidden on this Mac only, and the last day of somebody who leaves.
     notes_stay:
@@ -465,10 +470,9 @@ vault_settings:
     en: A vault is being connected right now. Finish or cancel that first.
     de: Gerade wird ein Tresor verbunden. Schließ das erst ab oder brich es ab.
   # A notice after disconnecting or removing. It never got as far as deleting
-  # something about the sync: another FerrisPass was busy, or a file could not be
-  # read.
+  # something about the sync, because another FerrisPass was busy.
   as_before:
-    en: That did not work with “%{vault}” just now. Try again in a moment.
+    en: This did not work with “%{vault}” just now. Try again in a moment.
     de: Das hat mit „%{vault}“ gerade nicht geklappt. Versuch es gleich noch einmal.
   # What becomes of a vault while it is connected. Mostly notices: another vault
   # can be in front by then.
@@ -495,6 +499,10 @@ vault_settings:
     sign_in_stays:
       en: “%{vault}” is still connected. Disconnecting did not work. macOS did not delete the sign-in from the keychain. Try again.
       de: „%{vault}“ ist noch verbunden. Trennen hat nicht geklappt. macOS hat die Anmeldung im Schlüsselbund nicht gelöscht. Versuch es noch einmal.
+    # Nothing was deleted. See `remove.unreadable`.
+    unreadable:
+      en: "“%{vault}” is still connected. A file with sync settings cannot be read: “%{file}”"
+      de: "„%{vault}“ ist noch verbunden. Eine Datei mit Einstellungen zum Abgleichen lässt sich nicht lesen: „%{file}“"
     # The other notice. The vault still says that it is synced.
     data_stays:
       en: “%{vault}” is not fully disconnected. Its sync settings could not be deleted. Try again.

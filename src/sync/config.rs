@@ -511,7 +511,12 @@ fn every_one_in(dir: &Path, but: Option<&str>) -> Result<Vec<SyncConfig>, Config
         {
             continue;
         }
-        let text = fs::read(&path).map_err(|error| ConfigError::Io(path.clone(), error))?;
+        let text = match fs::read(&path) {
+            Ok(text) => text,
+            // Another FerrisPass has just disconnected that vault.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(ConfigError::Io(path, error)),
+        };
         found.extend(serde_json::from_slice::<SyncConfig>(&text).ok());
     }
     Ok(found)

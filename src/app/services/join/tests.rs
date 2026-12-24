@@ -86,7 +86,10 @@ pub(crate) fn microsoft(item: &'static str, download: u16) -> Answering {
                 let token = r#"{"access_token": "a", "refresh_token": "r", "expires_in": 3600}"#;
                 (200, token.into())
             }
-            "me" => (200, r#"{"mail": "n.weiss@nordhafen.example"}"#.into()),
+            "me" => {
+                let me = r#"{"id": "n-weiss", "mail": "n.weiss@nordhafen.example"}"#;
+                (200, me.into())
+            }
             "drive" => {
                 let own = "https://nordhafen-my.sharepoint.com/personal/n_weiss_nordhafen_example";
                 (200, format!(r#"{{"webUrl": "{own}/Documents"}}"#))
@@ -264,7 +267,7 @@ fn the_vault_comes_to_this_mac_and_stays_connected(cx: &mut TestAppContext) {
     let kept = config::load(&copy).unwrap().expect("a binding");
     assert_eq!((&*kept.drive_id, &*kept.item_id), ("drive", "fetched"));
     assert_eq!(kept.tenant.as_deref(), Some("nordhafen.onmicrosoft.com"));
-    let token = keychain.read(&kept.account_email).unwrap();
+    let token = keychain.read("n-weiss").unwrap();
     assert_eq!(token.as_deref(), Some("r"));
 
     // Another time the same link leads to the same copy.
