@@ -346,6 +346,26 @@ fn one_quick_move_is_a_drag_as_well(cx: &mut TestAppContext) {
     assert_eq!(app.inside(cx, &key).as_deref(), Some("Work"));
 }
 
+/// A press that only slipped shows no card, so the place it slipped onto takes
+/// nothing.
+#[gpui::test]
+fn a_press_that_slipped_is_no_drop(cx: &mut TestAppContext) {
+    let app = open(cx, with_folders());
+    app.lock_screen_is_gone(cx);
+    let key = app.id(cx, "Mailbox");
+    let (row, work) = (app.row_of(cx, &key), app.place_of(cx, "Work"));
+    app.press(cx, row);
+    // As if the row lay beside the folder.
+    app.view.update(cx, |view, _| {
+        view.pressed_at = Some(work + point(px(3.), px(2.)));
+    });
+    app.carry(cx, work);
+    assert!(app.at(cx, "fp-carried").is_none());
+    app.let_go(cx, work);
+    assert_eq!(app.inside(cx, &key).as_deref(), Some("the vault"));
+    assert_eq!(app.offers(cx), None);
+}
+
 /// What the head of the list said before a drop is over with it, wherever it
 /// went. The press on the row has brought the keyboard to the list, and there
 /// it stays.

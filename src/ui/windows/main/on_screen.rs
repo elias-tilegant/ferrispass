@@ -382,21 +382,16 @@ impl MainView {
     /// row has to be the one that somebody could read there. It is asked
     /// before an open menu is closed, since that shows such keys as well.
     pub(super) fn the_keys_mean(&mut self, window: &mut Window, cx: &mut Context<Self>) -> TheKeys {
-        let had_menu = self.row_menu.is_some();
         self.catch_up(window, cx);
         let now = cx.background_executor().now();
-        match self.row_menu.as_ref().map(|menu| menu.about.clone()) {
-            Some(Subject::Shown) => return TheKeys::Entry,
-            Some(about) => {
-                return match about {
-                    _ if !self.means_the_menu(MenuKind::Row, now, window, cx) => TheKeys::Nothing,
-                    Subject::Folder(folder) => TheKeys::Folder(folder),
-                    _ => TheKeys::Place,
-                };
-            }
-            // What it was about is gone, and nobody has seen that.
-            None if had_menu => return TheKeys::Nothing,
-            None => {}
+        // When a sync has closed the menu, the entry waits (`menu_goes`).
+        if let Some(menu) = &self.row_menu {
+            return match menu.about.clone() {
+                Subject::Shown => TheKeys::Entry,
+                _ if !self.means_the_menu(MenuKind::Row, now, window, cx) => TheKeys::Nothing,
+                Subject::Folder(folder) => TheKeys::Folder(folder),
+                _ => TheKeys::Place,
+            };
         }
         if !self.in_the_sidebar(window) {
             return TheKeys::Entry;
