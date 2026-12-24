@@ -144,8 +144,8 @@ fn a_row_says_its_folder_wherever_no_head_does() {
         .filter_map(|row| row.second_line.as_deref())
         .collect();
     assert_eq!(lines.len(), 2);
-    assert!(lines.contains(&"Nordhafen AG · N.WEISS"), "{lines:?}");
-    assert!(lines.contains(&"Brenner GmbH · NWEISS"), "{lines:?}");
+    assert!(lines.contains(&"Nordhafen AG · N.WEISS"));
+    assert!(lines.contains(&"Brenner GmbH · NWEISS"));
 
     let used = window.key("Brenner GmbH/NHP 100");
     window.state.use_entry_for_test(used.as_str(), now());
@@ -590,7 +590,7 @@ fn a_private_vault_says_no_word_about_sap() {
     for language in [Language::English, Language::German] {
         shown_in::with(language, || {
             let mut window = open(household());
-            let mut said = String::new();
+            let mut said = Vec::new();
             let paths = [
                 "Mail",
                 "Familie/WLAN zu Hause",
@@ -601,15 +601,17 @@ fn a_private_vault_says_no_word_about_sap() {
             ];
             for path in paths {
                 window.pick(path);
-                said += &secrets::texts(&window.vm).join("\n");
+                said.push((path, secrets::texts(&window.vm).join("\n")));
             }
             window.search("no such thing");
-            said += &secrets::texts(&window.vm).join("\n");
+            said.push(("a search", secrets::texts(&window.vm).join("\n")));
             for word in [
                 "SAP", "Mandant", "Portal", "Kunde", "Customer", "Produkti", "Producti", "Netz",
                 "network", "System",
             ] {
-                assert!(!said.contains(word), "{word} in\n{said}");
+                for (at, said) in &said {
+                    assert!(!said.contains(word), "{word}, {at}");
+                }
             }
         });
     }
@@ -817,7 +819,7 @@ fn a_folder_without_a_readable_name_is_called_something() {
     in_german(|| {
         let mut window = open(vault(|root| {
             new("Mail").login("nora").add(root);
-            folder(root, "\u{202E}\u{0007}", |group| {
+            folder(root, "\u{202E}\u{200B}", |group| {
                 new("Bahn").login("nora").add(group);
             });
         }));
@@ -914,18 +916,27 @@ fn a_website_is_a_login_beside_a_vpn_and_for_a_video_call() {
         }
 
         // What is a way into a network stays one, whatever its address.
-        for entry in [
-            webex().field("REMOTE_CLIENT", "Cisco"),
-            new("Cisco AnyConnect").url("https://gw.nordhafen.example"),
-            new("Cisco").url("https://vpn.nordhafen.example"),
-            new("GlobalProtect").url("https://gw.nordhafen.example"),
-            new("Citrix").login("nora"),
+        for (why, entry) in [
+            ("its field", webex().field("REMOTE_CLIENT", "Cisco")),
+            (
+                "a program of Cisco",
+                new("Cisco AnyConnect").url("https://gw.nordhafen.example"),
+            ),
+            (
+                "its address",
+                new("Cisco").url("https://vpn.nordhafen.example"),
+            ),
+            (
+                "a program for nothing else",
+                new("GlobalProtect").url("https://gw.nordhafen.example"),
+            ),
+            ("no address", new("Citrix").login("nora")),
         ] {
             let title = entry.title.clone();
             let window = open(vault(|root| {
                 entry.add(root);
             }));
-            assert_eq!(window.row(&title).kind, ListKind::Remote, "{title}");
+            assert_eq!(window.row(&title).kind, ListKind::Remote, "{why}");
         }
     });
 }
@@ -1154,7 +1165,7 @@ fn a_log_has_no_tag() {
     window.refresh();
     assert_eq!(window.titles(), ["A"]);
     let printed = format!("{:?} {:?}", window.vm, window.list());
-    assert!(!printed.contains("geheimwort"), "{printed}");
+    assert!(!printed.contains("geheimwort"));
 }
 
 /// How the head marks what the list is narrowed to.

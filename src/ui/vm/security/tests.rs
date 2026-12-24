@@ -1730,6 +1730,95 @@ fn entries_that_read_the_same_say_where_they_are() {
     );
 }
 
+/// Two titles that differ in signs nobody sees are the same to whoever reads
+/// them. Each is shown as it is.
+#[test]
+fn titles_that_look_the_same_say_where_they_are() {
+    let mut state = AppState::default();
+    state.open_in_front_for_test(
+        &vault("unseen"),
+        in_folders(&[
+            (&["Privat"], held("\u{2764}\u{fe0f} Haus", STRONG[0])),
+            (&["Brenner"], held("\u{2764} Ha\u{200b}us", STRONG[0])),
+        ]),
+    );
+    state.estimate_for_test(usize::MAX);
+    let mut rows = list(&page(&state))[1..].to_vec();
+    rows.sort_unstable();
+    let (red, black) = ("\u{2764}\u{fe0f} Haus", "\u{2764} Ha\u{200b}us");
+    let mut said = [
+        "[Reused]".to_string(),
+        format!("{red} / Privat · same as {black} in Brenner"),
+        format!("{black} / Brenner · same as {red} in Privat"),
+    ];
+    said.sort_unstable();
+    assert_eq!(rows, said);
+}
+
+/// Folders that look the same tell nothing apart. In two vaults the vault does.
+#[test]
+fn folders_that_look_the_same_leave_it_to_the_vault() {
+    let mut state = AppState::default();
+    for (name, folder, user) in [("Alt", "Work", "nora"), ("Neu", "Wo\u{200b}rk", "ida")] {
+        let vpn = Held {
+            user,
+            ..held("VPN", STRONG[0])
+        };
+        let path = vault(&format!("look/{name}"));
+        state.open_in_front_for_test(&path, in_folders(&[(&[folder], vpn)]));
+    }
+    state.estimate_for_test(usize::MAX);
+    let mut rows = list(&page(&state))[2..].to_vec();
+    rows.sort_unstable();
+    assert_eq!(
+        rows,
+        [
+            "VPN / same as VPN in Alt in Neu",
+            "VPN / same as VPN in Neu",
+        ]
+    );
+}
+
+/// Of a title of any length only the start is looked at, and what is shown of
+/// it decides whether it looks like another one.
+#[test]
+fn a_very_long_title_looks_like_what_is_shown_of_it() {
+    let far = " ".repeat(20_000);
+    let reads_as = super::names::reads_as;
+    assert_eq!(reads_as(&format!("{far}Haus")), "\u{2026}");
+    assert_eq!(reads_as(&format!("Haus{far}")), "haus\u{2026}");
+    assert_eq!(reads_as(" Haus "), "haus");
+    assert_eq!(reads_as("Untitled"), reads_as(""));
+}
+
+/// An entry with a title nobody can read is one without a title, in a row and
+/// in a sentence.
+#[test]
+fn a_title_nobody_can_read_is_untitled() {
+    let mut state = AppState::default();
+    state.open_in_front_for_test(
+        &vault("untitled"),
+        in_folders(&[
+            (&["Nordhafen"], held("", STRONG[0])),
+            (&["Brenner"], held("\u{200b}", STRONG[0])),
+            (&[], held("\u{202e}\u{2060}", "monkey12")),
+        ]),
+    );
+    state.estimate_for_test(usize::MAX);
+    let mut rows = list(&page(&state))[1..].to_vec();
+    rows.sort_unstable();
+    assert_eq!(
+        rows,
+        [
+            "Untitled / Brenner · same as Untitled in Nordhafen",
+            "Untitled / Nordhafen · same as Untitled in Brenner",
+            "Untitled / me",
+            "[Easy to guess]",
+            "[Reused]",
+        ]
+    );
+}
+
 /// The same entry in the same folder of two vaults: a copy of a file. The
 /// vault tells them apart, and two of one name say their folder on the disk.
 #[test]

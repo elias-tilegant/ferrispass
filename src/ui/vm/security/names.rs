@@ -14,9 +14,11 @@ use gpui::SharedString;
 
 use crate::app::{AppState, OpenVaultId, VaultHealth};
 use crate::domain::{VaultEntry, whole};
+use crate::keepass::repository::UNTITLED;
 use crate::tr;
 use crate::ui::vm::lock::shown_name;
 use crate::ui::vm::panel::{NAME_MAX, display_untrusted};
+use crate::ui::vm::readable::{entry_title_in_words, looks_like, readable_up_to};
 
 /// The vaults FerrisPass knows, to tell one from the others.
 #[derive(Default)]
@@ -47,12 +49,7 @@ pub(in crate::ui::vm) fn folder(entry: &VaultEntry) -> Option<SharedString> {
         all => all,
     };
     let names = folders.iter().map(|folder| {
-        let name = display_untrusted(whole(folder).map_or(folder, str::trim));
-        if name.is_empty() {
-            tr!("main.place.unnamed_folder")
-        } else {
-            name
-        }
+        readable_up_to(NAME_MAX, folder).unwrap_or_else(|| tr!("main.place.unnamed_folder"))
     });
     let names: Vec<SharedString> = names.collect();
     (!names.is_empty()).then(|| names.join(", ").into())
@@ -65,16 +62,17 @@ pub(in crate::ui::vm) struct Needs {
     pub vault: bool,
 }
 
-/// What titles that read the same have in common. Large and small letters make
-/// no difference to somebody who reads in a hurry. Every title of a vault comes
-/// by here, and most are shown as they are.
+/// What titles that read the same have in common ([`looks_like`]). Every title
+/// of a vault comes by here, and most are shown as they are.
 pub(super) fn reads_as(title: &str) -> String {
-    let is_shown_as_it_is =
-        title.len() <= NAME_MAX && title.bytes().all(|byte| matches!(byte, b' '..=b'~'));
-    if is_shown_as_it_is {
-        title.to_ascii_lowercase()
-    } else {
-        display_untrusted(title).to_lowercase()
+    let is_shown_as_it_is = |plain: &&str| {
+        (1..=NAME_MAX).contains(&plain.len())
+            && plain.bytes().all(|byte| matches!(byte, b' '..=b'~'))
+    };
+    let plain = whole(title).filter(|title| *title != UNTITLED);
+    match plain.map(str::trim_ascii).filter(is_shown_as_it_is) {
+        Some(plain) => plain.to_ascii_lowercase(),
+        None => looks_like(&shown_title(title)),
     }
 }
 
@@ -98,8 +96,9 @@ pub(in crate::ui::vm) fn alike<'a>(
     }
     let mut found = HashMap::new();
     for same in by_first.into_values() {
-        // Under each folder the vaults that have one of that name.
-        let mut folders: HashMap<Option<SharedString>, HashSet<OpenVaultId>> = HashMap::new();
+        // Under each folder the vaults that have one that looks like it.
+        let mut folders: HashMap<Option<String>, HashSet<OpenVaultId>> = HashMap::new();
+        let folder = |entry| folder(entry).map(|name| looks_like(&name));
         let placed: Vec<_> = same
             .iter()
             .map(|at| (*at, all[*at].0, folder(all[*at].1)))
@@ -185,9 +184,18 @@ impl Names {
     }
 }
 
-/// The title as the app shows names.
 pub(super) fn title(health: &VaultHealth<'_>, at: usize) -> SharedString {
-    display_untrusted(&health.entry(at).title)
+    shown_title(&health.entry(at).title)
+}
+
+/// The title of an entry as both pages show it, or the words for one without.
+pub(in crate::ui::vm) fn shown_title(title: &str) -> SharedString {
+    display_untrusted(&entry_title_in_words(title))
+}
+
+/// The user of an entry as both pages show it.
+pub(in crate::ui::vm) fn shown_user(entry: &VaultEntry) -> Option<SharedString> {
+    readable_up_to(NAME_MAX, &entry.username)
 }
 
 /// The second line of a row whose title another entry has too: the folder

@@ -597,6 +597,7 @@ mod tests {
 
     use super::super::{GivesWay, announced, probe};
     use super::*;
+    use crate::i18n::{Language, shown_in};
 
     fn text(value: &'static str) -> SharedString {
         SharedString::new_static(value)
@@ -793,6 +794,43 @@ mod tests {
             "{abouts:?}"
         );
         assert!(questions[3] < questions[0], "then the question");
+    }
+
+    /// Every question the panel asks is there as a whole beside both buttons,
+    /// with some of what it is about. The panel grows with its text, so this
+    /// holds for large text as well.
+    #[gpui::test]
+    fn the_questions_of_the_panel_have_their_room(cx: &mut TestAppContext) {
+        for language in [Language::German, Language::English] {
+            for ask in [
+                || tr!("quick.question.sign_in", keys = "\u{23ce}"),
+                || tr!("quick.question.copy", keys = "\u{21e7}\u{2318}C"),
+                || tr!("quick.question.open", keys = "\u{23ce}"),
+                || tr!("quick.question.click"),
+            ] {
+                let mut width_in = |width: f32| {
+                    let cx = probe::window(cx, move |_, _| {
+                        shown_in::with(language, || {
+                            let bar = ActionBar::new("bar")
+                                .notice(BarNotice::Asks {
+                                    question: ask(),
+                                    about: text("NHP 100 as N.WEISS"),
+                                    gives: Vec::new(),
+                                })
+                                .on_clear(|_, _, _| {})
+                                .actions("cmd-k", |_, _, _| {});
+                            div().w(u(width)).child(bar).into_any_element()
+                        })
+                    });
+                    let mut part = |name| cx.debug_bounds(name).expect(name).size.width;
+                    (part("fp-action-bar-sentence"), part("fp-action-bar-about"))
+                };
+                let (whole, _) = width_in(2000.);
+                let (asked, about) = width_in(dimension::WIDTH_PANEL);
+                assert_eq!(asked, whole, "{language:?}, {}", ask());
+                assert!(about > px(20.), "{language:?}, {}: {about:?}", ask());
+            }
+        }
     }
 
     /// On a page a notice has the glyph and the color it has in the bar, and

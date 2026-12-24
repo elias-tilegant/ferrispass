@@ -636,8 +636,9 @@ fn every_page_on_the_way_is_right_with_every_fact() {
 
 #[test]
 fn the_page_with_the_facts_is_right_for_every_place() {
-    for (account, address) in accounts()
+    for ((at, account), address) in accounts()
         .iter()
+        .enumerate()
         .flat_map(|account| addresses().into_iter().map(move |it| (account, it)))
     {
         for name in ["Team.kdbx", &format!("{STRANGE}.kdbx"), ".kdbx"] {
@@ -649,7 +650,7 @@ fn the_page_with_the_facts_is_right_for_every_place() {
             let page = whole(&[], || texts(&join, now()));
             let is_own = place.is_at_the_organization_of(account);
             let is = |what: &str, fact: bool| {
-                assert_eq!(page.has(what), fact, "{what:?} for {address} {account:?}");
+                assert_eq!(page.has(what), fact, "{what:?} for {address}, account {at}");
             };
             let knows = account.is_guest || account.one_drive.is_some();
             let elsewhere = !is_own && place.organization.is_some();

@@ -1025,6 +1025,177 @@ fn the_selected_row_carries_the_bars_text_and_the_empty_group_says_what_is_missi
     assert_eq!(described(cx), Some(format!("{expected} {copied}")));
 }
 
+/// A title, a user or a folder nobody can read says nothing: the row, the
+/// preview and the bar have the words for an entry without a title and leave
+/// the rest out. What of a name can turn the direction is not shown either.
+#[gpui::test]
+fn a_name_nobody_can_read_is_none(cx: &mut TestAppContext) {
+    const UNSEEN: &str = "\u{202e}\u{200b}";
+    let system = |title: &'static str, user: &'static str| {
+        entry(title)
+            .user(user)
+            .password("pw")
+            .field("SAP_SID", "NHQ")
+            .field("SAP_CLIENT", "100")
+            .field("SAP_HOST", "nhq.example")
+            .field("SAP_INSTANCE", "00")
+    };
+    let app = open_app(
+        cx,
+        &[
+            entry(UNSEEN)
+                .user(UNSEEN)
+                .password("pw")
+                .url("https://alone.example")
+                .in_folder(&[UNSEEN]),
+            entry("")
+                .user("nora")
+                .url("https://pair.example")
+                .in_folder(&[UNSEEN]),
+            entry(UNSEEN)
+                .user("nora")
+                .url("https://pair.example")
+                .in_folder(&["Work"]),
+            system("Radio\u{202e}", "N.\u{202e}WEISS"),
+        ],
+    );
+    let panel = app.open_panel(cx);
+    let hits = |cx: &mut TestAppContext| -> Vec<(String, String, Option<SharedString>)> {
+        app.vm(cx).read_with(cx, |vm, _| {
+            let hits = vm.results().iter();
+            hits.map(|hit| {
+                let name = hit.parts.accessible_name().to_string();
+                (hit.title.to_string(), name, vm.preview().expect("one").user)
+            })
+            .collect()
+        })
+    };
+    let vault = app
+        .vm(cx)
+        .read_with(cx, |vm, _| vm.vault_name().cloned())
+        .expect("a vault");
+
+    type_into(cx, panel, "alone");
+    let [(title, name, user)] = &hits(cx)[..] else {
+        panic!("one row");
+    };
+    assert_eq!((title.as_str(), user), ("Untitled", &None));
+    assert_eq!(*name, format!("Login Untitled, {vault}"));
+
+    keys(cx, panel, "escape");
+    type_into(cx, panel, "pair");
+    let mut names: Vec<_> = hits(cx).into_iter().map(|(_, name, _)| name).collect();
+    names.sort();
+    // Only a folder that can be read tells one from the other.
+    let one = format!("Login Untitled, Work, nora, {vault}");
+    assert_eq!(names, [one, format!("Login Untitled, nora, {vault}")]);
+
+    // The row shows another user than the one SAP GUI would get, so the bar
+    // does not name one.
+    keys(cx, panel, "escape");
+    type_into(cx, panel, "radio");
+    let [(title, name, user)] = &hits(cx)[..] else {
+        panic!("one row");
+    };
+    assert_eq!(title, "Radio");
+    assert_eq!(user.as_deref(), Some("N.WEISS"));
+    assert!(name.contains("N.WEISS"));
+    let says = words(cx).expect("the bar says what Return does");
+    assert!(!says.contains("WEISS"));
+    assert!(!says.contains('\u{202e}'));
+}
+
+/// SAP GUI gets `SAP_USER` as soon as anything is in it. A row names nobody
+/// else as the one who signs in, and the bar names somebody only where all of
+/// the name can be seen.
+#[gpui::test]
+fn a_row_names_nobody_else_as_the_one_who_signs_in(cx: &mut TestAppContext) {
+    let system = |title: &'static str| {
+        entry(title)
+            .user("OTTO")
+            .password("pw")
+            .field("SAP_CLIENT", "100")
+            .field("SAP_HOST", "host.example")
+            .field("SAP_INSTANCE", "00")
+    };
+    let app = open_app(
+        cx,
+        &[
+            system("NHA 100"),
+            system("NHB 100").field("SAP_USER", " \t"),
+            system("NHC 100").field("SAP_USER", "N.WEISS"),
+            system("NHE 100").field("SAP_USER", "\u{200b}"),
+            system("NHF 100").protected("SAP_USER", "ADMIN"),
+            system("NHG 100").field("SAP_USER", "N.\u{200b}WEISS"),
+            system("NHH 100").field("SAP_USER", "N.WEISS\u{fe0f}"),
+            system("NHI 100").field("SAP_USER", "\u{200b}N.WEISS"),
+        ],
+    );
+    let panel = app.open_panel(cx);
+    for (title, row, bar) in [
+        ("NHA 100", Some("OTTO"), true),
+        ("NHB 100", Some("OTTO"), true),
+        ("NHC 100", Some("N.WEISS"), true),
+        ("NHE 100", None, false),
+        ("NHF 100", None, false),
+        ("NHG 100", Some("WEISS"), false),
+        ("NHH 100", Some("WEISS"), false),
+        ("NHI 100", Some("WEISS"), false),
+    ] {
+        type_into(cx, panel, title);
+        let name = app.vm(cx).read_with(cx, |vm, _| {
+            let [hit] = vm.results() else {
+                panic!("one row");
+            };
+            hit.parts.accessible_name()
+        });
+        let says = words(cx).expect("the bar says what Return does");
+        for user in ["OTTO", "WEISS", "ADMIN"] {
+            let is_it = row.is_some_and(|row| row.contains(user));
+            assert_eq!(name.contains(user), is_it, "the row of {title}");
+            assert_eq!(says.contains(user), is_it && bar, "the bar for {title}");
+        }
+        keys(cx, panel, "escape");
+    }
+}
+
+/// Rows look the same also where a sign nobody sees makes the difference. In a
+/// folder it tells nothing apart, so there the host does.
+#[gpui::test]
+fn rows_that_look_the_same_say_their_folder(cx: &mut TestAppContext) {
+    let app = open_app(
+        cx,
+        &[
+            entry("Radio").user("nora").in_folder(&["Home"]),
+            entry("Ra\u{200b}dio").user("nora").in_folder(&["Work"]),
+            entry("Fax")
+                .user("emil")
+                .url("https://one.example")
+                .in_folder(&["Work"]),
+            entry("Fax")
+                .user("emil")
+                .url("https://two.example")
+                .in_folder(&["Wo\u{200b}rk"]),
+        ],
+    );
+    let panel = app.open_panel(cx);
+    for (user, told_by) in [
+        ("nora", ["Home", "Work"]),
+        ("emil", ["one.example", "two.example"]),
+    ] {
+        type_into(cx, panel, user);
+        let names: Vec<_> = app.vm(cx).read_with(cx, |vm, _| {
+            let hits = vm.results().iter();
+            hits.map(|hit| hit.parts.accessible_name()).collect()
+        });
+        assert_eq!(names.len(), 2);
+        for word in told_by {
+            assert!(names.iter().any(|name| name.contains(word)), "{word}");
+        }
+        keys(cx, panel, "escape");
+    }
+}
+
 /// Return always has an answer. On a production system it asks first, the
 /// bar says what it asks about, and Return again signs in: from an empty
 /// search and after a search, whether or not somebody picked the row.
@@ -2036,11 +2207,11 @@ fn panel_ids_carry_no_title_user_or_host(cx: &mut TestAppContext) {
 /// The panel shows an entry without its notes and its protected custom
 /// fields. An SAP system with a note, a protected SAP user and a protected
 /// token of its own: neither the model, its `Debug` output included, nor a
-/// row's node nor the bar holds any of them. The row names the user from
-/// the entry's user name field instead; the bar names no user, since
-/// signing in uses the protected one. What the panel takes from protected
-/// fields, whether the entry is a production system and whether signing in
-/// uses the login the row shows, is a yes or no each, held by
+/// row's node nor the bar holds any of them. Neither names the user of the
+/// entry instead, since signing in uses the protected one. What the panel
+/// takes from protected fields, whether the entry is a production system and
+/// whether signing in uses the login the row shows, is a yes or no each, held
+/// by
 /// `a_production_role_in_a_protected_field_counts_in_the_panel` and
 /// `the_bar_names_client_and_user_only_as_signing_in_uses_them`.
 #[gpui::test]
@@ -2095,8 +2266,8 @@ fn the_panel_shows_no_notes_and_no_protected_fields(cx: &mut TestAppContext) {
         }
     }
     assert!(
-        hit.parts.accessible_name().contains("N.WEISS"),
-        "the row names the user from the user name field"
+        !hit.parts.accessible_name().contains("N.WEISS"),
+        "the row names a user signing in does not use"
     );
     assert_eq!(
         words(cx),

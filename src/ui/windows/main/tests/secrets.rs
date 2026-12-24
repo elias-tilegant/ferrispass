@@ -217,10 +217,9 @@ fn no_sentence_names_a_secret(cx: &mut TestAppContext) {
         });
     }
     assert!(said.len() > 8, "something was said");
-    for words in &said {
-        for secret in secrets {
-            assert!(!words.contains(secret), "{words}");
-        }
+    for (at, words) in said.iter().enumerate() {
+        let is_in = secrets.iter().position(|secret| words.contains(secret));
+        assert_eq!(is_in, None, "text {at} has the secret of this number");
     }
 }
 
@@ -258,6 +257,7 @@ fn an_error_names_the_field(cx: &mut TestAppContext) {
                 .system("nhq.example", "100")
                 .field("SAP_USER", "OTHER")
                 .field("Contract", "4711")
+                .field("\u{200b}", "4712")
                 .add(root);
         }),
     );
@@ -277,6 +277,10 @@ fn an_error_names_the_field(cx: &mut TestAppContext) {
         (
             FieldId::Custom("Contract".into()),
             tr!("main.field.nothing_to_copy", field = "Contract"),
+        ),
+        (
+            FieldId::Custom("\u{200b}".into()),
+            tr!("main.field.nothing_to_copy", field = "Untitled field"),
         ),
         (FieldId::Address, tr!("quick.error.nothing_to_copy.address")),
         (
