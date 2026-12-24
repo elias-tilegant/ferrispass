@@ -68,6 +68,12 @@ impl AppState {
         })
     }
 
+    /// The connection `operation` is over, whatever came of it. Its vault may
+    /// have been locked meanwhile, and then nothing else says so.
+    pub(super) fn rebinding_ended(&mut self, operation: u64) {
+        self.rebinding.take_if(|(_, its)| *its == operation);
+    }
+
     fn say_what_stayed(
         &mut self,
         deleted: gpui::Task<Option<String>>,
@@ -731,9 +737,7 @@ impl AppState {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |state, cx| {
-                state
-                    .rebinding
-                    .take_if(|(_, operation)| *operation == generation);
+                state.rebinding_ended(generation);
                 if !state.connect_operations.is_current(generation)
                     || !state.sync_session_is_current(&path, session)
                 {

@@ -148,7 +148,7 @@ fn a_vault_without_a_password_has_nothing_for_touch_id(cx: &mut TestAppContext) 
     app.state.update(cx, |state, _| {
         let database = Database::new();
         let snapshot = crate::keepass::repository::snapshot_from_database(&database);
-        let document = VaultDocument::new(database, snapshot, String::new().into(), None);
+        let document = VaultDocument::new(database, snapshot, String::new(), None);
         state.park_active();
         state.open_for_test(vault.clone(), document.opened_without_password(true));
         assert_eq!(state.has_password(&vault), Some(false));

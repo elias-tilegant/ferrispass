@@ -443,7 +443,19 @@ fn nothing_ends_while_another_vault_is_being_connected(cx: &mut TestAppContext) 
         });
         cx.run_until_parked();
     }
-    // It is over, and nothing stands in the way any more.
+    // One that ends without a word is over as well, and an earlier one ends
+    // no later one.
+    app.state.update(cx, |state, _| {
+        let earlier = state.connect_operations.advance();
+        let operation = state.connect_operations.advance();
+        state.rebinding = Some((four.clone(), operation));
+        state.rebinding_ended(earlier);
+        assert!(state.connects_another(&app.path("one")));
+        state.rebinding_ended(operation);
+        assert!(state.connect_operations.is_current(operation));
+        assert!(!state.connects_another(&app.path("one")));
+    });
+    // Nothing stands in the way any more.
     for name in ["one", "two", "three"] {
         assert_eq!(app.remove(name, cx), Ok(()));
     }

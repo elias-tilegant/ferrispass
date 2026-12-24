@@ -737,10 +737,13 @@ fn pick<T: Clone>(number: &mut u64, choices: &[T]) -> T {
     choices[(*number >> 33) as usize % choices.len()].clone()
 }
 
+/// The place, if the settings of the sync can be read, and how it stands.
+type Sync = (Option<SyncProvider>, SyncStage);
+
 /// Every sync there can be: unlocked with none, with one whose settings nobody
 /// can read, and with one in each place at each stage. Without the outer
 /// `Some` the vault is locked.
-fn syncs() -> Vec<Option<Option<(Option<SyncProvider>, SyncStage)>>> {
+fn syncs() -> Vec<Option<Option<Sync>>> {
     let mut syncs = vec![None, Some(None)];
     for stage in stages() {
         for place in [None, Some(PLACES[0]), Some(PLACES[1])] {
