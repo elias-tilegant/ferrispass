@@ -25,6 +25,7 @@ use crate::app::kinds::{KEY_REMOTE_CLIENT, Sid};
 use crate::domain::{FaviconImage, VaultEntry};
 use crate::i18n::fmt;
 use crate::keepass::SaveTrouble;
+use crate::keepass::VersionPart;
 use crate::launch;
 use crate::launch::sap::{
     KEY_CLIENT, KEY_HOST, KEY_INSTANCE, KEY_USER, normalize_client, refused_field, user_field,
@@ -175,6 +176,19 @@ pub enum FieldId {
     Custom(SharedString),
 }
 
+impl FieldId {
+    /// The same in an earlier version. A code of today is not read from one.
+    pub fn in_a_version(&self) -> Option<VersionPart<&str>> {
+        match self {
+            Self::User => Some(VersionPart::User),
+            Self::Password => Some(VersionPart::Password),
+            Self::Address => Some(VersionPart::Address),
+            Self::Custom(key) => Some(VersionPart::Field(key)),
+            Self::Code => None,
+        }
+    }
+}
+
 /// What the model knows of a field's value.
 #[derive(Clone, PartialEq, Eq)]
 pub enum FieldValue {
@@ -261,7 +275,7 @@ pub struct Fact {
 }
 
 impl Fact {
-    fn text(label: SharedString, value: SharedString) -> Self {
+    pub(super) fn text(label: SharedString, value: SharedString) -> Self {
         Self {
             label,
             value,
@@ -629,7 +643,7 @@ fn read_elsewhere(kind: ListKind, key: &str) -> bool {
 }
 
 /// What the page calls a field it reads for a fact.
-fn label_elsewhere(key: &str) -> SharedString {
+pub(super) fn label_elsewhere(key: &str) -> SharedString {
     match key {
         KEY_HOST => tr!("main.facts.server"),
         KEY_INSTANCE => tr!("glossary.system_number"),

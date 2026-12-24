@@ -14,6 +14,7 @@ mod menu;
 mod page;
 mod secrets;
 mod sidebar;
+mod versions;
 
 use std::path::PathBuf;
 

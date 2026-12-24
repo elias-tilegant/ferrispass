@@ -44,6 +44,9 @@ impl RevealBy {
 pub struct Reveal {
     pub key: EntryKey,
     pub field: FieldId,
+    /// The number of the earlier version it is from, or `None` for the entry
+    /// as it is.
+    pub version: Option<usize>,
     pub until: Instant,
 }
 

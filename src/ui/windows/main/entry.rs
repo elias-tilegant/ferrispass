@@ -17,6 +17,7 @@ use super::list::tile;
 use super::menu::{MenuKind, with_menu};
 use super::on_screen::{Drawn, TheAdvice, TheButtons, TheEntry};
 use super::sign_in::Button;
+use super::versions::Stops;
 use super::{MainView, Told, on};
 use crate::app::actions::{EditEntry, SaveVault};
 use crate::app::services::one_time_code;
@@ -32,7 +33,7 @@ use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::u;
 use crate::ui::vm::main::{
     DetailVm, Does, EntryKey, FieldId, FieldValue, FieldVm, LineVm, ListKind, Notice, Page,
-    ProductionQuestion, SystemRole,
+    ProductionQuestion, SystemRole, TheVersions,
 };
 use crate::{tp, tr};
 
@@ -55,10 +56,12 @@ pub(super) struct PagePane {
     /// The stop for Tab of each field, so that the focus can come back to the
     /// line a copy was made from.
     lines: Vec<(FieldId, FocusHandle)>,
+    pub versions: Stops,
     /// What the keys and the buttons did in the last frame.
     pub shown_entry: Drawn<TheEntry>,
     pub shown_buttons: Drawn<TheButtons>,
     pub shown_advice: Drawn<TheAdvice>,
+    pub shown_versions: Drawn<TheVersions>,
     #[cfg(test)]
     pub drawn: usize,
     /// The entry of the last frame.
@@ -70,16 +73,18 @@ pub(super) struct PagePane {
 }
 
 impl PagePane {
-    pub fn new(main: WeakEntity<MainView>) -> Self {
+    pub fn new(main: WeakEntity<MainView>, cx: &mut Context<Self>) -> Self {
         Self {
             main,
             scroll: ScrollHandle::new(),
             goes_to_the_question: false,
             code: None,
             lines: Vec::new(),
+            versions: Stops::new(cx),
             shown_entry: Drawn::default(),
             shown_buttons: Drawn::default(),
             shown_advice: Drawn::default(),
+            shown_versions: Drawn::default(),
             #[cfg(test)]
             drawn: 0,
             #[cfg(test)]
@@ -92,6 +97,10 @@ impl PagePane {
     /// Scrolls back to the top.
     pub fn begin_again(&mut self) {
         self.scroll.set_offset(point(px(0.), px(0.)));
+    }
+
+    pub(super) fn scroll_handle(&self) -> &ScrollHandle {
+        &self.scroll
     }
 
     /// Goes to the question with the next frame that has it. What stands over
@@ -129,11 +138,25 @@ impl PagePane {
     pub fn forget(&mut self) {
         self.stop_ticking();
         self.lines.clear();
+        self.versions.forget();
         self.shown_entry = Drawn::default();
         self.shown_buttons = Drawn::default();
         self.shown_advice = Drawn::default();
+        self.shown_versions = Drawn::default();
         self.goes_to_the_question = false;
         self.begin_again();
+    }
+
+    /// These lines are on the page. What another entry had, or this one before
+    /// a change, is no stop any more, and nothing gives the keyboard to a line
+    /// that is gone.
+    pub(super) fn has_lines(&mut self, ids: &[FieldId], cx: &mut Context<Self>) {
+        self.lines.retain(|(id, _)| ids.contains(id));
+        for id in ids {
+            if self.line_focus(id).is_none() {
+                self.lines.push((id.clone(), cx.focus_handle()));
+            }
+        }
     }
 
     pub fn line_focus(&self, field: &FieldId) -> Option<&FocusHandle> {
@@ -227,7 +250,7 @@ impl On<'_> {
         })
     }
 
-    fn title(&self) -> EntryTitle {
+    pub(super) fn title(&self) -> EntryTitle {
         let page = self.page;
         let tile = tile(
             page.kind,
@@ -320,7 +343,9 @@ impl On<'_> {
     pub(super) fn told(&self) -> Option<StateLine> {
         match &self.main.told {
             Some((key, told)) if *key == self.page.key => Some(match told {
-                Told::HandedOver(words) => StateLine::told("main-told", words.clone()),
+                Told::HandedOver(words) | Told::BroughtBack(words) => {
+                    StateLine::told("main-told", words.clone())
+                }
                 Told::Failed(words) => StateLine::asks("main-failed", words.clone()),
             }),
             _ => None,
@@ -399,8 +424,12 @@ impl On<'_> {
         if let Some(focus) = focus {
             line = line.focus_handle(focus.clone());
         }
-        let (face, flash) = self.main.copy_at(key, &field.id);
-        let line = line.flash(flash);
+        let (face, flash) = self.main.copy_at(key, &field.id, None);
+        self.copy_says(line.flash(flash), label, face)
+    }
+
+    /// The line with what it says of a copy of its value.
+    pub(super) fn copy_says(&self, line: FieldLine, label: &SharedString, face: Face) -> FieldLine {
         match face {
             Face::Nothing => line,
             Face::Running(seconds) => {
@@ -516,7 +545,7 @@ impl On<'_> {
         }
     }
 
-    fn facts(&self) -> Option<Facts> {
+    pub(super) fn facts(&self) -> Option<Facts> {
         let facts: Vec<_> = self
             .page
             .facts
@@ -532,19 +561,24 @@ impl On<'_> {
         (!facts.is_empty()).then(|| Facts::new("main-facts", self.shape, facts))
     }
 
-    /// When the entry was changed. How many versions came before is said and
-    /// leads nowhere yet, so it is text like the rest of the line.
-    fn changed(&self) -> Option<Facts> {
+    /// When the entry was changed, and the way to what it was before.
+    fn changed(&self, way_in: &FocusHandle) -> Option<Facts> {
         let changed = self.page.changed.as_ref()?;
-        let value: SharedString = match &self.page.earlier_versions {
-            Some(versions) => format!("{changed} \u{b7} {versions}").into(),
-            None => changed.clone(),
-        };
-        let fact = Fact::new(tr!("main.facts.changed"), value);
+        let mut fact = Fact::new(tr!("main.facts.changed"), changed.clone());
+        if let Some(versions) = &self.page.earlier_versions {
+            let key = self.page.key.clone();
+            fact = fact.verb(
+                QuietVerb::new("main-to-versions", versions.clone())
+                    .focus_handle(way_in.clone())
+                    .on_click(on(self.this, move |main, click, window, cx| {
+                        main.open_versions(click, &key, window, cx);
+                    })),
+            );
+        }
         Some(Facts::new("main-changed", self.shape, [fact]))
     }
 
-    fn notes(&self) -> Option<NoteText> {
+    pub(super) fn notes(&self) -> Option<NoteText> {
         let notes = self.page.notes.as_ref()?;
         Some(if self.page.kind == ListKind::Note {
             NoteText::secure("main-notes", self.shape, notes).assistive(self.main.assistive)
@@ -577,7 +611,7 @@ pub(super) fn body(shape: EntryShape) -> Div {
 
 /// A question that says when it is on the screen. No answer counts before
 /// that.
-fn heard(this: &WeakEntity<MainView>, question: StateLine) -> StateLine {
+pub(super) fn heard(this: &WeakEntity<MainView>, question: StateLine) -> StateLine {
     let main = this.clone();
     question.on_seen(move |seen, below, window, cx| {
         let now = cx.background_executor().now();
@@ -682,19 +716,12 @@ impl PagePane {
             self.drawn_entry = Some(key.clone());
         }
         let ids: Vec<FieldId> = page.fields.iter().map(|field| field.id.clone()).collect();
-        // What another entry had, or this one before a change, is no stop any
-        // more, and nothing gives the keyboard to a line that is gone.
-        self.lines.retain(|(id, _)| ids.contains(id));
-        for id in &ids {
-            if self.line_focus(id).is_none() {
-                self.lines.push((id.clone(), cx.focus_handle()));
-            }
-        }
         let code = code_at(page);
         // Nothing counts down for a seed nobody can read, or under a dialog.
         let counts = code.is_some_and(|at| {
             matches!(page.fields[at].value, FieldValue::Code { period: Some(_) })
         });
+        self.has_lines(&ids, cx);
         let ticking = if counts && !main.read(cx).covered {
             Some(self.code_line(&key, window, cx))
         } else {
@@ -746,7 +773,7 @@ impl PagePane {
             .children(page.line.as_ref().map(|line| on.system_line(line)))
             .children(on.facts())
             .children(after)
-            .children(on.changed());
+            .children(on.changed(&self.versions.way_in));
         let mut column = EntryColumn::new(
             ElementId::from("main-entry"),
             tr!("main.region.entry"),
@@ -785,14 +812,14 @@ impl Render for PagePane {
                 .shows(view.the_buttons(), rests.buttons, now);
             self.shown_advice
                 .shows(view.the_advice(), rests.advice, now);
+            self.shown_versions
+                .shows(view.vm.the_versions(), rests.versions, now);
         }
-        let page = match self.entry(&main, window, cx) {
-            entry @ Some(_) => entry,
-            None => {
-                self.stop_ticking();
-                super::empty::page(&main, &self.scroll, window, cx)
-            }
-        };
+        let page = self.entry(&main, window, cx).or_else(|| {
+            self.stop_ticking();
+            self.earlier_versions(&main, window, cx)
+                .or_else(|| super::empty::page(&main, &self.scroll, window, cx))
+        });
         div().size_full().children(page)
     }
 }

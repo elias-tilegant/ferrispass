@@ -1,0 +1,649 @@
+//! The earlier versions of an entry: the way there and back, that nothing
+//! there is taken for the entry of today, and that a version comes back only
+//! when somebody has read which one it is.
+
+use std::collections::BTreeSet;
+
+use super::unseen::Dice;
+use super::*;
+use crate::app::actions::{DuplicateEntry, EditEntry, MainPrimary, MoveEntryToGroup};
+use crate::app::services::settings::change_in_memory;
+use crate::keepass::append_version;
+use crate::ui::vm::main::{Place, Shows, WayBack};
+
+/// The passwords the entry has had, the first one first.
+const PASSWORDS: [&str; 4] = ["pw-first", "pw-second", "pw-third", "pw-today"];
+
+const A_MOMENT: Duration = Duration::from_millis(500);
+
+/// An entry that has had four passwords. It has no other secret.
+fn with_versions() -> VaultDocument {
+    let mut document = vault(|root| {
+        folder(root, "Shops", |shops| {
+            new("Bookshop")
+                .login("nora", PASSWORDS[0])
+                .url("https://shop.example")
+                .add(shops);
+        });
+        new("Alone").login("somebody", "pw-alone").add(root);
+    });
+    document.synced_for_test(|database| {
+        change_entry(database, "Bookshop", |mut entry| {
+            for password in &PASSWORDS[1..] {
+                append_version(&mut entry);
+                entry.set_protected(fields::PASSWORD, *password);
+            }
+        });
+    });
+    document
+}
+
+fn keeps_no_versions(database: &mut Database) {
+    database.meta.history_max_items = Some(0);
+}
+
+fn new_password(database: &mut Database) {
+    change_entry(database, "Bookshop", |mut entry| {
+        append_version(&mut entry);
+        entry.set_protected(fields::PASSWORD, "pw-of-another-mac");
+    });
+}
+
+impl App {
+    /// `None` on the page of the entry, `Some(None)` on the list.
+    fn on_versions(&self, cx: &mut TestAppContext) -> Option<Option<usize>> {
+        self.view.read_with(cx, |view, _| view.vm.shown_versions())
+    }
+
+    fn list_len(&self, cx: &mut TestAppContext) -> usize {
+        self.view
+            .read_with(cx, |view, _| match &view.vm.versions()?.shows {
+                Shows::List(list) => Some(list.rows.len()),
+                Shows::One(_) => None,
+            })
+            .expect("the list")
+    }
+
+    fn password_of_today(&self, cx: &mut TestAppContext, key: &EntryKey) -> Option<String> {
+        self.state.read_with(cx, |state, _| {
+            let password = state.password_for_entry(key.as_str())?;
+            Some(password.to_string())
+        })
+    }
+
+    /// The entry with its list open, by the mouse.
+    fn open_the_list(&self, cx: &mut TestAppContext) -> EntryKey {
+        let key = self.pick(cx, "Bookshop");
+        self.wait(cx, A_MOMENT);
+        self.click_on(cx, "fp-quiet-verb");
+        assert_eq!(self.on_versions(cx), Some(None), "the list");
+        self.wait(cx, A_MOMENT);
+        key
+    }
+
+    /// And the version in the row `at`.
+    fn open_a_version(&self, cx: &mut TestAppContext, at: usize) -> EntryKey {
+        let key = self.open_the_list(cx);
+        let row = ["fp-version-0", "fp-version-1", "fp-version-2"][at];
+        self.click_on(cx, row);
+        assert_eq!(self.on_versions(cx), Some(Some(at)));
+        self.wait(cx, A_MOMENT);
+        key
+    }
+
+    fn old_password_on_screen(&self, cx: &mut TestAppContext) -> Option<String> {
+        self.view.read_with(cx, |view, cx| {
+            let value = view.revealed_in_version(&FieldId::Password, cx)?;
+            Some(value.to_string())
+        })
+    }
+
+    fn eye(&self, cx: &mut TestAppContext) {
+        self.with(cx, |view, window, cx| {
+            view.toggle_in_version(&ClickEvent::default(), FieldId::Password, window, cx);
+        });
+    }
+}
+
+// ------------------------------------------------- the way there and back --
+
+#[gpui::test]
+fn the_mouse_goes_to_a_version_and_back(cx: &mut TestAppContext) {
+    let app = open(cx, with_versions());
+    let key = app.open_the_list(cx);
+    assert_eq!(app.list_len(cx), 3);
+    app.click_on(cx, "fp-version-1");
+    assert_eq!(app.on_versions(cx), Some(Some(1)));
+    assert!(app.list_has_the_keyboard(cx), "as after every click");
+    app.keys(cx, "escape");
+    assert_eq!(app.on_versions(cx), Some(None), "one step back");
+    app.keys(cx, "escape");
+    assert_eq!(app.on_versions(cx), None, "and the entry");
+    assert_eq!(app.shown(cx), Some(key));
+}
+
+/// The keyboard goes along: to the row, to "Back", to the same row, and to
+/// the word it came from, with the page where it was.
+#[gpui::test]
+fn the_keyboard_goes_along(cx: &mut TestAppContext) {
+    let app = open(cx, with_versions());
+    app.pick(cx, "Bookshop");
+    app.keys(cx, "tab");
+    let focus = |view: &MainView, cx: &gpui::App| view.page_pane.read(cx).versions.way_in.clone();
+    app.with(cx, |view, window, cx| {
+        let way_in = focus(view, cx);
+        window.focus(&way_in, cx);
+    });
+    app.tap(cx, "enter");
+    assert_eq!(app.on_versions(cx), Some(None));
+    app.keys(cx, "down");
+    app.keys(cx, "down");
+    app.tap(cx, "enter");
+    assert_eq!(app.on_versions(cx), Some(Some(2)), "two rows further down");
+    app.tap(cx, "enter");
+    assert_eq!(app.on_versions(cx), Some(None), "\"Back\" has the keyboard");
+    app.keys(cx, "up");
+    app.tap(cx, "enter");
+    assert_eq!(app.on_versions(cx), Some(Some(1)), "from the row it was in");
+    app.keys(cx, "escape");
+    app.keys(cx, "escape");
+    assert_eq!(app.on_versions(cx), None);
+    let is_back = app.with(cx, |view, window, cx| focus(view, cx).is_focused(window));
+    assert!(is_back, "the word that leads there has it");
+    app.tap(cx, "enter");
+    assert_eq!(app.on_versions(cx), Some(None), "and works again");
+}
+
+/// The way back leads to where the page of the entry was.
+#[gpui::test]
+fn the_page_of_the_entry_is_where_it_was(cx: &mut TestAppContext) {
+    let app = open(cx, with_versions());
+    app.the_sync_does(cx, |database| {
+        change_entry(database, "Bookshop", |mut entry| {
+            entry.set_unprotected(fields::NOTES, "One more line.\n".repeat(120));
+        });
+    });
+    app.pick(cx, "Bookshop");
+    app.scroll_page(cx, 5_000.);
+    app.wait(cx, A_MOMENT);
+    let at = |cx: &mut TestAppContext| {
+        app.view.read_with(cx, |view, cx| {
+            view.page_pane.read(cx).scroll_handle().offset().y
+        })
+    };
+    let before = at(cx);
+    assert!(before < px(-500.), "it is scrolled down");
+    app.click_on(cx, "fp-quiet-verb");
+    assert_eq!((app.on_versions(cx), at(cx)), (Some(None), px(0.)));
+    app.keys(cx, "escape");
+    assert_eq!((app.on_versions(cx), at(cx)), (None, before));
+}
+
+/// Escape takes back one thing at a time: a search that is being typed goes
+/// before the page.
+#[gpui::test]
+fn escape_belongs_to_the_search_while_somebody_types(cx: &mut TestAppContext) {
+    let app = open(cx, with_versions());
+    app.open_the_list(cx);
+    app.keys(cx, "cmd-f");
+    app.keys(cx, "escape");
+    assert_eq!(app.on_versions(cx), Some(None), "the page stays");
+}
+
+/// What comes up under the mouse is not what a double click means.
+#[gpui::test]
+fn a_double_click_goes_one_step(cx: &mut TestAppContext) {
+    let app = open(cx, with_versions());
+    app.open_the_list(cx);
+    let at = app.at(cx, "fp-version-0").expect("the row").center();
+    app.click(cx, at);
+    app.with(cx, |view, window, cx| {
+        view.bring_back(&ClickEvent::default(), window, cx);
+    });
+    assert_eq!(app.on_versions(cx), Some(Some(0)), "nothing came back");
+    app.wait(cx, A_MOMENT);
+    app.with(cx, |view, window, cx| {
+        view.bring_back(&ClickEvent::default(), window, cx);
+    });
+    assert_eq!(app.on_versions(cx), None, "a moment later it does");
+}
+
+/// Another entry, another folder and a lock close it. Nobody finds an old
+/// version there later.
+#[gpui::test]
+fn it_does_not_wait_behind_another_entry(cx: &mut TestAppContext) {
+    let app = open(cx, with_versions());
+    app.open_a_version(cx, 1);
+    app.pick(cx, "Alone");
+    assert_eq!(app.on_versions(cx), None);
+    app.pick(cx, "Bookshop");
+    assert_eq!(app.on_versions(cx), None);
+
+    app.open_a_version(cx, 1);
+    app.lock(cx);
+    app.unlock(cx, "Work", with_versions());
+    assert_eq!(app.on_versions(cx), None);
+}
+
+// ----------------------------------------------------- not the entry --
+
+/// No key means a version, also not the ones of the menu bar.
+#[gpui::test]
+fn no_key_does_anything_to_the_entry_or_the_version(cx: &mut TestAppContext) {
+    let app = open(cx, with_versions());
+    for number in [None, Some(1)] {
+        let key = match number {
+            None => app.open_the_list(cx),
+            Some(at) => app.open_a_version(cx, at),
+        };
+        for press in [
+            "enter",
+            "cmd-c",
+            "cmd-shift-c",
+            "cmd-y",
+            "cmd-d",
+            "cmd-e",
+            "cmd-backspace",
+            "cmd-z",
+        ] {
+            app.keys(cx, press);
+            assert_eq!(app.on_versions(cx), Some(number), "{press}");
+        }
+        let actions: [&dyn gpui::Action; 4] =
+            [&MainPrimary, &EditEntry, &DuplicateEntry, &MoveEntryToGroup];
+        for action in actions {
+            app.dispatch(cx, action);
+            assert_eq!(app.on_versions(cx), Some(number), "{}", action.name());
+        }
+        assert_eq!(app.copied(), None);
+        assert_eq!(app.overlay(cx), Overlay::None);
+        assert_eq!(app.in_trash(cx, &key), Some(false));
+        assert!(app.old_password_on_screen(cx).is_none());
+        assert!(app.password_of_today(cx, &key).as_deref() == Some(PASSWORDS[3]));
+        app.pick(cx, "Alone");
+    }
+}
+
+/// A press on the dots or the text of a version copies nothing.
+#[gpui::test]
+fn only_the_button_of_a_value_copies_it(cx: &mut TestAppContext) {
+    let app = open(cx, with_versions());
+    cx.update(|cx| {
+        change_in_memory(cx, |settings| settings.clipboard_clear_secs = Some(12));
+    });
+    let key = app.open_a_version(cx, 1);
+    for value in ["fp-field-dots", "fp-field-value"] {
+        app.click_on(cx, value);
+        assert_eq!(app.copied(), None, "{value}");
+    }
+    let used = |cx: &mut TestAppContext| {
+        app.state.read_with(cx, |state, _| {
+            let vault = state.open_vault().expect("a vault");
+            vault.last_used(key.as_str()).is_some()
+        })
+    };
+    app.with(cx, |view, window, cx| {
+        let click = ClickEvent::default();
+        view.copy_from_version(&click, FieldId::Password, "Password".into(), window, cx);
+    });
+    assert!(app.copied().as_deref() == Some(PASSWORDS[1]));
+    assert!(!used(cx), "the entry was not used");
+
+    // It is said at its line, then in the head of the list, and never at the
+    // password of today.
+    let said = |cx: &mut TestAppContext| {
+        app.view.read_with(cx, |view, cx| {
+            let of = |from| view.copy_at(&key, &FieldId::Password, from).0 != Face::Nothing;
+            let head = matches!(view.says(cx), Some(list::Says::Copied(..)));
+            (of(view.version_shown()), of(None), head)
+        })
+    };
+    assert_eq!(said(cx), (true, false, false));
+    app.keys(cx, "escape");
+    assert_eq!(said(cx), (false, false, true), "on the list");
+    app.keys(cx, "escape");
+    assert_eq!(said(cx), (false, false, true), "on the entry");
+    app.wait(cx, Duration::from_secs(13));
+    assert_eq!(app.copied(), None, "cleared like any copy");
+}
+
+#[gpui::test]
+fn an_old_password_covers_itself_again(cx: &mut TestAppContext) {
+    let app = open(cx, with_versions());
+    app.open_a_version(cx, 2);
+    let shows = |cx: &mut TestAppContext| app.old_password_on_screen(cx);
+    let drawn = |cx: &mut TestAppContext| app.at(cx, "fp-field-secret").is_some();
+    assert!(shows(cx).is_none() && !drawn(cx), "covered at first");
+    app.eye(cx);
+    assert!(shows(cx).as_deref() == Some(PASSWORDS[0]) && drawn(cx));
+    app.wait(cx, Duration::from_secs(59));
+    assert!(shows(cx).is_some(), "as long as the one of today");
+    app.wait(cx, Duration::from_secs(2));
+    assert!(shows(cx).is_none() && !drawn(cx), "after a minute");
+
+    app.eye(cx);
+    app.see(cx).deactivate_window();
+    cx.run_until_parked();
+    assert!(shows(cx).is_none(), "another app is in front");
+    app.window
+        .update(cx, |_, window, _| window.activate_window())
+        .expect("the window");
+    cx.run_until_parked();
+    assert!(shows(cx).is_none(), "and it does not come back");
+
+    app.eye(cx);
+    app.keys(cx, "escape");
+    app.wait(cx, A_MOMENT);
+    app.click_on(cx, "fp-version-2");
+    assert!(shows(cx).is_none(), "nor on the way there again");
+
+    app.wait(cx, A_MOMENT);
+    app.eye(cx);
+    app.lock(cx);
+    assert!(shows(cx).is_none(), "nor after a lock");
+}
+
+/// The eye of a version says nothing about the entry, and the other way
+/// round.
+#[gpui::test]
+fn the_password_of_today_stays_covered_beside_an_old_one(cx: &mut TestAppContext) {
+    let app = open(cx, with_versions());
+    let key = app.open_a_version(cx, 0);
+    app.eye(cx);
+    assert!(app.old_password_on_screen(cx).is_some());
+    app.view.read_with(cx, |view, cx| {
+        let today = view.revealed_value(&key, &FieldId::Password, cx);
+        assert!(today.is_none());
+    });
+}
+
+// ------------------------------------------------------- a sync meanwhile --
+
+#[gpui::test]
+fn a_sync_shows_the_list_anew(cx: &mut TestAppContext) {
+    let app = open(cx, with_versions());
+    app.open_a_version(cx, 1);
+    app.eye(cx);
+    app.the_sync_does(cx, new_password);
+    assert_eq!(app.on_versions(cx), Some(None), "back to the list");
+    assert_eq!(app.list_len(cx), 4);
+    assert!(app.at(cx, "fp-notice").is_some(), "and it says why");
+    assert!(app.old_password_on_screen(cx).is_none());
+    app.click_on(cx, "fp-version-0");
+    app.keys(cx, "escape");
+    assert!(app.at(cx, "fp-notice").is_none(), "once");
+}
+
+#[gpui::test]
+fn a_sync_of_another_entry_leaves_the_version_open(cx: &mut TestAppContext) {
+    let app = open(cx, with_versions());
+    app.open_a_version(cx, 1);
+    app.eye(cx);
+    app.the_sync_does(cx, |database| {
+        change_entry(database, "Alone", |mut entry| {
+            entry.set_protected(fields::PASSWORD, "pw-other");
+        });
+    });
+    assert_eq!(app.on_versions(cx), Some(Some(1)));
+    assert!(app.old_password_on_screen(cx).as_deref() == Some(PASSWORDS[1]));
+}
+
+#[gpui::test]
+fn versions_that_are_gone_lead_back_to_the_entry(cx: &mut TestAppContext) {
+    let app = open(cx, with_versions());
+    let key = app.open_a_version(cx, 1);
+    app.the_sync_does(cx, |database| {
+        change_entry(database, "Bookshop", |mut entry| entry.history = None);
+    });
+    assert_eq!(app.on_versions(cx), None);
+    assert_eq!(app.shown(cx), Some(key));
+    assert!(app.list_has_the_keyboard(cx));
+}
+
+/// The keyboard was in the version, whose page is gone now.
+#[gpui::test]
+fn the_keyboard_stays_on_the_page_when_a_sync_changes_it(cx: &mut TestAppContext) {
+    let app = open(cx, with_versions());
+    app.open_a_version(cx, 1);
+    app.keys(cx, "tab");
+    app.with(cx, |view, window, cx| {
+        let line = view.page_pane.read(cx).line_focus(&FieldId::Password);
+        window.focus(&line.expect("the line").clone(), cx);
+    });
+    app.the_sync_does(cx, new_password);
+    app.tap(cx, "enter");
+    assert_eq!(app.on_versions(cx), Some(None), "nobody has seen it yet");
+    app.wait(cx, A_MOMENT);
+    app.tap(cx, "enter");
+    assert_eq!(
+        app.on_versions(cx),
+        Some(Some(0)),
+        "the first row has the keyboard"
+    );
+    app.the_sync_does(cx, |database| {
+        change_entry(database, "Bookshop", |mut entry| entry.history = None);
+    });
+    assert!(app.list_has_the_keyboard(cx), "nothing is left there");
+}
+
+// ------------------------------------------------------- bringing back --
+
+#[gpui::test]
+fn a_version_comes_back_and_goes_again(cx: &mut TestAppContext) {
+    let app = open(cx, with_versions());
+    let key = app.open_a_version(cx, 2);
+    app.click_on(cx, "fp-main-action");
+    assert_eq!(app.on_versions(cx), None, "the entry is there again");
+    assert!(app.password_of_today(cx, &key).as_deref() == Some(PASSWORDS[0]));
+    assert!(
+        app.at(cx, "fp-state-line").is_some(),
+        "and says what happened"
+    );
+    assert!(app.list_has_the_keyboard(cx));
+
+    // What it was is on top of the list, and the same way leads to it.
+    app.open_a_version(cx, 0);
+    app.eye(cx);
+    assert!(app.old_password_on_screen(cx).as_deref() == Some(PASSWORDS[3]));
+    app.click_on(cx, "fp-main-action");
+    assert!(app.password_of_today(cx, &key).as_deref() == Some(PASSWORDS[3]));
+}
+
+/// A press that was on its way when the sync came means the version that was
+/// on the screen, and no other one is brought back for it.
+#[gpui::test]
+fn a_late_press_brings_nothing_back(cx: &mut TestAppContext) {
+    let app = open(cx, with_versions());
+    let key = app.open_a_version(cx, 1);
+    app.the_sync_brings(cx, new_password);
+    app.with(cx, |view, window, cx| {
+        view.bring_back(&ClickEvent::default(), window, cx);
+    });
+    assert_eq!(app.on_versions(cx), Some(None), "the list, anew");
+    assert!(app.password_of_today(cx, &key).as_deref() == Some("pw-of-another-mac"));
+}
+
+/// The same with changes, versions and presses in any order: what comes back
+/// is what the page showed, or nothing does, and no password is lost.
+#[gpui::test]
+fn what_comes_back_is_what_was_on_the_page(cx: &mut TestAppContext) {
+    let app = open(cx, with_versions());
+    let key = app.open_the_list(cx);
+    let mut dice = Dice(20_261_224);
+    let all = |cx: &mut TestAppContext| {
+        app.state.update(cx, |state, _| {
+            let document = state.document_for_test();
+            let earlier = document.versions(key.as_str(), usize::MAX).expect("it");
+            let earlier = earlier.list.iter().map(|version| {
+                let part = crate::keepass::VersionPart::Password;
+                let value = document.version_secret(key.as_str(), version.number, part);
+                value.expect("a password").to_string()
+            });
+            earlier.collect::<BTreeSet<String>>()
+        })
+    };
+    let (mut came_back, mut refused) = (0, 0);
+    for round in 0..150 {
+        if app.on_versions(cx).is_none() {
+            app.open_the_list(cx);
+        }
+        let number = dice.below(app.list_len(cx).min(6));
+        app.with(cx, |view, window, cx| {
+            view.open_version(&ClickEvent::default(), number, window, cx);
+        });
+        app.wait(cx, A_MOMENT);
+        app.eye(cx);
+        let read = app.old_password_on_screen(cx).expect("the password");
+        let today = app.password_of_today(cx, &key).expect("a password");
+        match dice.below(3) {
+            0 => {}
+            1 => app.the_sync_brings(cx, |database| {
+                change_entry(database, "Bookshop", |mut entry| {
+                    append_version(&mut entry);
+                    entry.set_protected(fields::PASSWORD, format!("pw-{round}"));
+                });
+            }),
+            _ => app.the_sync_brings(cx, |database| {
+                change_entry(database, "Alone", |mut entry| {
+                    entry.set_protected(fields::PASSWORD, format!("pw-{round}"));
+                });
+            }),
+        }
+        let before = app.password_of_today(cx, &key).expect("a password");
+        app.with(cx, |view, window, cx| {
+            view.bring_back(&ClickEvent::default(), window, cx);
+        });
+        let after = app.password_of_today(cx, &key).expect("a password");
+        if after == before && read != before {
+            refused += 1;
+            assert!(before != today, "round {round}: refused without a reason");
+        } else {
+            came_back += 1;
+            assert!(after == read, "round {round}: another version came back");
+        }
+        let mut kept = all(cx);
+        kept.insert(after.clone());
+        assert!(
+            after == before || kept.contains(&before),
+            "round {round}: what the entry had is lost"
+        );
+        assert!(kept.contains(&read), "round {round}: the version is lost");
+        app.wait(cx, A_MOMENT);
+        if app.on_versions(cx).is_some_and(|open| open.is_some()) {
+            app.keys(cx, "escape");
+        }
+    }
+    assert!(came_back > 40 && refused > 20, "{came_back} and {refused}");
+}
+
+/// In a vault without earlier versions the button asks first, and the yes is
+/// another press, not the rest of this one.
+#[gpui::test]
+fn it_asks_before_the_entry_as_it_is_gets_lost(cx: &mut TestAppContext) {
+    let app = open(cx, with_versions());
+    app.the_sync_does(cx, keeps_no_versions);
+    let key = app.open_a_version(cx, 1);
+    let press = |cx: &mut TestAppContext| {
+        app.with(cx, |view, window, cx| {
+            view.bring_back(&ClickEvent::default(), window, cx);
+        });
+    };
+    let is = |cx: &mut TestAppContext, password: &str| {
+        app.password_of_today(cx, &key).as_deref() == Some(password)
+    };
+    press(cx);
+    assert!(app.asks(cx) && is(cx, PASSWORDS[3]), "a question first");
+    press(cx);
+    assert!(app.asks(cx) && is(cx, PASSWORDS[3]), "no answer yet");
+    app.keys(cx, "enter");
+    assert!(is(cx, PASSWORDS[3]), "Return is none either");
+    app.keys(cx, "escape");
+    assert!(!app.asks(cx), "Escape says no");
+    assert_eq!(app.on_versions(cx), Some(Some(1)), "and only that");
+    app.wait(cx, A_MOMENT);
+    press(cx);
+    app.wait(cx, A_MOMENT);
+    press(cx);
+    assert!(is(cx, PASSWORDS[1]), "a yes that was read");
+    assert_eq!(app.on_versions(cx), None);
+}
+
+/// A yes is for what was read. After a sync there is a new list, and the
+/// question is gone.
+#[gpui::test]
+fn a_yes_does_not_outlive_a_sync(cx: &mut TestAppContext) {
+    let app = open(cx, with_versions());
+    app.the_sync_does(cx, keeps_no_versions);
+    let key = app.open_a_version(cx, 1);
+    app.click_on(cx, "fp-main-action");
+    app.wait(cx, A_MOMENT);
+    assert!(app.asks(cx));
+    app.the_sync_brings(cx, new_password);
+    app.with(cx, |view, window, cx| {
+        view.bring_back(&ClickEvent::default(), window, cx);
+    });
+    assert!(!app.asks(cx));
+    assert!(app.password_of_today(cx, &key).as_deref() == Some("pw-of-another-mac"));
+}
+
+/// An entry in the trash can be read, and no way back is offered.
+#[gpui::test]
+fn nothing_comes_back_in_the_trash(cx: &mut TestAppContext) {
+    let app = open(cx, with_versions());
+    let key = app.pick(cx, "Bookshop");
+    app.with(cx, |view, window, cx| view.delete_shown(window, cx));
+    app.with(cx, |view, window, cx| {
+        view.go_to(Place::Trash, window, cx);
+        view.pick(&key, window, cx);
+    });
+    app.wait(cx, A_MOMENT);
+    app.click_on(cx, "fp-quiet-verb");
+    app.wait(cx, A_MOMENT);
+    app.click_on(cx, "fp-version-1");
+    app.wait(cx, A_MOMENT);
+    assert!(app.at(cx, "fp-main-action").is_none());
+    app.view.read_with(cx, |view, _| {
+        let page = view.vm.versions().expect("the version");
+        let Shows::One(one) = &page.shows else {
+            panic!("one version");
+        };
+        assert!(matches!(one.back, WayBack::None(_)));
+    });
+    app.eye(cx);
+    assert!(app.old_password_on_screen(cx).is_some());
+    app.with(cx, |view, window, cx| {
+        view.bring_back(&ClickEvent::default(), window, cx);
+    });
+    assert!(app.password_of_today(cx, &key).as_deref() == Some(PASSWORDS[3]));
+}
+
+// ---------------------------------------------------------- a long list --
+
+/// Thousands of versions: a hundred at a time, and the keyboard goes on with
+/// the first new one.
+#[gpui::test]
+fn a_long_list_comes_in_parts(cx: &mut TestAppContext) {
+    let app = open(cx, with_versions());
+    app.the_sync_does(cx, |database| {
+        change_entry(database, "Bookshop", |mut entry| {
+            let mut history = ::keepass::db::History::default();
+            let mut was = (*entry).clone();
+            was.history = None;
+            for at in 0..5_000 {
+                was.set_protected(fields::PASSWORD, format!("pw-{at}"));
+                history.add_entry(was.clone());
+            }
+            entry.history = Some(history);
+        });
+    });
+    app.open_the_list(cx);
+    assert_eq!(app.list_len(cx), 100);
+    app.keys(cx, "tab");
+    app.with(cx, |view, window, cx| {
+        let click = ClickEvent::Keyboard(gpui::KeyboardClickEvent::default());
+        view.more_versions(&click, window, cx);
+    });
+    assert_eq!(app.list_len(cx), 200);
+    app.tap(cx, "enter");
+    assert_eq!(app.on_versions(cx), Some(Some(100)));
+}

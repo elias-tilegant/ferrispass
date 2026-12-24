@@ -6,7 +6,8 @@
 //! frame before. So there is one way in for whatever uses or changes an entry
 //! ([`MainView::means_the_entry`]), one for the two buttons of its page
 //! ([`MainView::means_the_buttons`]), one for the large button of the page
-//! "Security" ([`MainView::means_the_advice`]), and one for ⌘Z
+//! "Security" ([`MainView::means_the_advice`]), one for the earlier versions
+//! ([`MainView::means_the_versions`]), and one for ⌘Z
 //! ([`MainView::means_the_undo`]). The sidebar and the menus have theirs: for
 //! the row something is let go over ([`MainView::means_the_places`]) and for
 //! the row of a menu ([`MainView::means_the_menu`]). Each brings the view up
@@ -31,7 +32,7 @@ use gpui::{App, Context, SharedString, Window};
 
 use super::MainView;
 use super::menu::{MenuKind, Runs};
-use crate::ui::vm::main::{Does, EntryKey, Page, SidebarItem, Step, Subject};
+use crate::ui::vm::main::{Does, EntryKey, Page, SidebarItem, Step, Subject, TheVersions};
 use crate::ui::vm::question::QUESTION_RESTS;
 use crate::ui::vm::security::MainAction;
 
@@ -144,6 +145,7 @@ pub(super) struct Rests {
     pub entry: Duration,
     pub buttons: Duration,
     pub advice: Duration,
+    pub versions: Duration,
     pub undo: Duration,
     pub places: Duration,
 }
@@ -153,6 +155,12 @@ impl Rests {
     pub fn for_the_mouse(&mut self) {
         (self.buttons, self.advice) = (QUESTION_RESTS, QUESTION_RESTS);
     }
+
+    /// The same when a whole page has come up under it.
+    pub fn for_another_page(&mut self) {
+        self.for_the_mouse();
+        (self.entry, self.versions) = (QUESTION_RESTS, QUESTION_RESTS);
+    }
 }
 
 /// What there was when the view was last brought up to date.
@@ -161,6 +169,7 @@ pub(super) struct Noticed {
     entry: Option<TheEntry>,
     buttons: Option<TheButtons>,
     advice: Option<TheAdvice>,
+    versions: Option<TheVersions>,
     undo: Option<Step>,
     places: Option<Vec<SidebarItem>>,
     pub rests: Rests,
@@ -203,7 +212,7 @@ impl MainView {
 
     /// A question has its answers where that button is.
     pub(super) fn the_advice(&self) -> Option<TheAdvice> {
-        if self.vm.asks() || self.deleting.is_some() {
+        if self.vm.asks() || self.deleting.is_some() || self.vm.versions().is_some() {
             return None;
         }
         Some(TheAdvice {
@@ -278,7 +287,7 @@ impl MainView {
     pub(super) fn notice(&mut self, by_hand: bool, cx: &mut Context<Self>) {
         let (entry, buttons, undo) = (self.the_entry(), self.the_buttons(), self.the_undo(cx));
         let places = self.the_places();
-        let advice = self.the_advice();
+        let (advice, versions) = (self.the_advice(), self.vm.the_versions());
         let before = &mut self.noticed;
         let rests = |at_once| {
             if at_once {
@@ -300,6 +309,10 @@ impl MainView {
             before.rests.advice = rests(by_hand);
             page = true;
         }
+        if before.versions != versions {
+            before.rests.versions = rests(by_hand);
+            page = true;
+        }
         if before.undo != undo {
             before.rests.undo = rests(by_hand);
             self.list_pane.update(cx, |_, cx| cx.notify());
@@ -309,7 +322,7 @@ impl MainView {
         }
         (before.entry, before.buttons) = (entry, buttons);
         (before.undo, before.places) = (undo, places);
-        before.advice = advice;
+        (before.advice, before.versions) = (advice, versions);
         if page {
             self.page_pane.update(cx, |_, cx| cx.notify());
         }
@@ -366,6 +379,18 @@ impl MainView {
         let advice = self.the_advice()?;
         let drawn = &self.page_pane.read(cx).shown_advice;
         (self.sees_the_vault(cx) && drawn.is_meant(Some(&advice), at)).then_some(advice.does)
+    }
+
+    /// The way in for the buttons on the pages with the earlier versions.
+    pub(super) fn means_the_versions(
+        &mut self,
+        at: Instant,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.catch_up(window, cx);
+        let drawn = &self.page_pane.read(cx).shown_versions;
+        self.sees_the_vault(cx) && drawn.is_meant(self.vm.the_versions().as_ref(), at)
     }
 
     /// The way in for ⌘Z, and for the verb in the head of the list.

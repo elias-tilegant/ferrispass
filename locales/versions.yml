@@ -1,0 +1,147 @@
+_version: 2
+# The earlier versions of an entry: the list of them, and one of them. The
+# names of the fields are those of main.yml and glossary.yml.
+versions:
+  # Over the days, and over what was different.
+  as_of_head:
+    en: As of
+    de: Stand
+  changed_after_head:
+    en: Changed after that
+    de: Danach geändert
+  today:
+    en: today
+    de: heute
+  yesterday:
+    en: yesterday
+    de: gestern
+  # The file does not say when the version was made.
+  no_date:
+    en: no date
+    de: ohne Datum
+  # Two or three names of fields, or names and "2 more".
+  and:
+    en: "%{parts} and %{last}"
+    de: "%{parts} und %{last}"
+  more:
+    one:
+      en: "%{count} more"
+      de: "%{count} weiteres"
+    other:
+      en: "%{count} more"
+      de: "%{count} weitere"
+  # Another program has written the entry again without changing it.
+  nothing:
+    en: nothing
+    de: nichts
+  # A row for VoiceOver: "today, 10:39, changed after that: Password".
+  row:
+    en: "%{as_of}, changed after that: %{what}"
+    de: "%{as_of}, danach geändert: %{what}"
+  # Under a long list, with the verb that shows more of them.
+  left_out:
+    one:
+      en: "%{count} older one is not shown."
+      de: "%{count} ältere ist nicht gezeigt."
+    other:
+      en: "%{count} older ones are not shown."
+      de: "%{count} ältere sind nicht gezeigt."
+  show_more:
+    en: Show more
+    de: Mehr zeigen
+  # A sync or a change of one's own while the list was on the screen.
+  changed:
+    en: The entry has just changed. This is the new list.
+    de: Der Eintrag hat sich gerade geändert. Das ist die neue Liste.
+  # A field of an earlier version, for what is said of a copy elsewhere:
+  # "Password (earlier) copied, 7 s left".
+  from_before:
+    en: "%{field} (earlier)"
+    de: "%{field} von früher"
+  part:
+    title:
+      en: Title
+      de: Titel
+    passkey:
+      en: Passkey
+      de: Passkey
+    expires:
+      en: Expiry date
+      de: Ablaufdatum
+    files:
+      en: Files
+      de: Dateien
+    tags:
+      en: Tags
+      de: Tags
+    star:
+      en: Favorite
+      de: Favorit
+    icon:
+      en: Icon
+      de: Symbol
+    folder:
+      en: Folder
+      de: Ordner
+    # Auto-Type, colors and what other programs keep with an entry.
+    rest:
+      en: Other settings
+      de: Sonstiges
+  # The day is "today", "yesterday" or a date.
+  as_of:
+    en: "As of %{day}, %{time}"
+    de: "Stand %{day}, %{time}"
+  as_of_no_date:
+    en: Earlier version, no date
+    de: Frühere Version, ohne Datum
+  # The version has a one-time code, and none is shown from an old key.
+  code_is_there:
+    en: set up
+    de: eingerichtet
+  bring_back:
+    en: Bring this version back
+    de: Diese Version zurückholen
+  # In a vault that keeps no earlier versions, where the button asks first.
+  bring_back_asks:
+    en: Bring back…
+    de: Zurückholen …
+  # The names of the fields.
+  changes:
+    en: "Changes: %{parts}."
+    de: "Ändert: %{parts}."
+  keeps_now:
+    en: The entry as it is now becomes an earlier version.
+    de: Der jetzige Stand wird eine frühere Version.
+  # After that sentence: the vault keeps fewer versions than the entry has.
+  older_go:
+    one:
+      en: "%{count} older one goes, because this vault does not keep that many."
+      de: "%{count} ältere fällt weg, weil dieser Tresor nicht so viele aufhebt."
+    other:
+      en: "%{count} older ones go, because this vault does not keep that many."
+      de: "%{count} ältere fallen weg, weil dieser Tresor nicht so viele aufhebt."
+  # The question. "Bring back anyway" is the yes.
+  loses_now:
+    en: Bringing it back loses the entry as it is now, because this vault keeps no earlier versions.
+    de: Der jetzige Stand geht dabei verloren, weil dieser Tresor keine früheren Versionen aufhebt.
+  # After that sentence.
+  loses_others:
+    one:
+      en: "%{count} other version is lost too."
+      de: "%{count} andere Version geht auch verloren."
+    other:
+      en: "%{count} other versions are lost too."
+      de: "%{count} andere Versionen gehen auch verloren."
+  bring_back_anyway:
+    en: Bring back anyway
+    de: Trotzdem zurückholen
+  same:
+    en: The entry is like this now as well.
+    de: Genau so ist der Eintrag auch jetzt.
+  in_trash:
+    en: The entry is in the trash. Restore it first, then a version can come back.
+    de: Der Eintrag ist im Papierkorb. Stell ihn zuerst wieder her, dann kann eine Version zurückkommen.
+  # Under the large button of the entry, afterwards.
+  brought_back:
+    en: Brought back. The entry as it was is now the newest earlier version.
+    de: Zurückgeholt. Der Stand davor ist jetzt die neueste frühere Version.
