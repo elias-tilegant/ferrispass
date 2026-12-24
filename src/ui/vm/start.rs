@@ -50,6 +50,17 @@ fn folder_name(start: Start, depth: usize, name: &str) -> SharedString {
     }
 }
 
+/// The name of the vault, or of the file if nothing of the other can be shown.
+pub fn name_of_the_vault(file: &Path) -> SharedString {
+    Some(vault_name(file))
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| name_of_the_file(file))
+}
+
+fn name_of_the_file(file: &Path) -> SharedString {
+    display_untrusted(&file.file_name().unwrap_or_default().to_string_lossy())
+}
+
 /// The folder `file` is in, for the middle of a sentence: "in the folder
 /// “Documents”".
 fn where_it_is(file: &Path, folders: &Folders) -> SharedString {
@@ -62,6 +73,9 @@ fn where_it_is(file: &Path, folders: &Folders) -> SharedString {
         };
     };
     let folder = folder_name(start, names.len() - 1, name);
+    if folder.trim().is_empty() {
+        return tr!("start.where.no_name");
+    }
     match start {
         Start::ICloudDrive => tr!("start.where.icloud_folder", folder = folder),
         _ if file.parent() == Some(&folders.on_this_mac()) => {
@@ -81,6 +95,7 @@ pub fn way(file: &Path, folders: &Folders) -> SharedString {
         Start::Computer => None,
     };
     let names = (names.iter().enumerate()).map(|(depth, name)| folder_name(start, depth, name));
+    let names = names.filter(|name| !name.trim().is_empty());
     let all: Vec<SharedString> = first.into_iter().chain(names).collect();
     match all.is_empty() {
         true => "/".into(),
@@ -92,8 +107,8 @@ pub fn way(file: &Path, folders: &Folders) -> SharedString {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlacePage {
     pub choices: Vec<Choice>,
-    /// Where the file will be. Without a name there is nothing to say, nor for
-    /// a folder that takes no file.
+    /// Where the file will be. Without a name there is nothing to say, and as
+    /// long as something is in the way it would not be true.
     pub sentence: Option<SharedString>,
     pub error: Option<SharedString>,
     pub button: SharedString,
@@ -147,17 +162,13 @@ pub fn place_page(start: &FirstStart) -> PlacePage {
         matches!(start.place(), Place::Folder(_)),
     ));
     let creates = start.is_confirmed();
-    let takes_no_file = matches!(
-        start.failure(),
-        Some(CreateError::FolderMissing | CreateError::NotAllowed)
-    );
     let needs_a_name = start.file_name().is_none() && !start.is_making();
     PlacePage {
         choices,
         sentence: (start.new_file())
-            .filter(|_| !takes_no_file)
+            .filter(|_| start.failure().is_none())
             .map(|file| new_file_sentence(&file, folders)),
-        error: start.failure().map(failure_sentence),
+        error: (start.failure()).map(|failure| failure_sentence(failure, start)),
         button: match (creates, start.is_making()) {
             (_, true) => tr!("start.confirm.creating"),
             (true, false) => tr!("start.confirm.create"),
@@ -168,10 +179,9 @@ pub fn place_page(start: &FirstStart) -> PlacePage {
 }
 
 fn new_file_sentence(file: &Path, folders: &Folders) -> SharedString {
-    let name = file.file_name().unwrap_or_default().to_string_lossy();
     let sentence = tr!(
         "start.place.where",
-        file = display_untrusted(&name),
+        file = name_of_the_file(file),
         place = where_it_is(file, folders)
     );
     // Also for a folder somebody chose there: it goes the same way.
@@ -181,10 +191,14 @@ fn new_file_sentence(file: &Path, folders: &Folders) -> SharedString {
     }
 }
 
-fn failure_sentence(failure: CreateError) -> SharedString {
+fn failure_sentence(failure: CreateError, start: &FirstStart) -> SharedString {
     match failure {
         CreateError::NameTaken => tr!("start.place.error.name_taken"),
-        CreateError::NotAllowed => tr!("start.place.error.not_allowed"),
+        CreateError::NotAllowed => {
+            let file = start.new_file().unwrap_or_default();
+            let place = where_it_is(&file, start.folders());
+            tr!("start.place.error.not_allowed", place = place)
+        }
         CreateError::NoRoom => tr!("start.place.error.no_room"),
         CreateError::FolderMissing => tr!("start.place.error.folder_missing"),
         CreateError::NotReadable | CreateError::Other => tr!("start.place.error.not_created"),
@@ -357,8 +371,8 @@ pub fn sheet_page(start: &FirstStart) -> Option<SheetPage> {
         } else {
             tr!("start.sheet.text")
         },
-        slip_vault: tr!("start.sheet.slip.vault", vault = vault_name(file)),
-        slip_file: display_untrusted(&file.file_name().unwrap_or_default().to_string_lossy()),
+        slip_vault: tr!("start.sheet.slip.vault", vault = name_of_the_vault(file)),
+        slip_file: name_of_the_file(file),
         slip_way: way(file, folders),
         to_copy: start.has_secret_to_copy().then(|| match start.takes_own() {
             true => tr!("start.sheet.own"),
@@ -373,9 +387,10 @@ pub fn sheet_page(start: &FirstStart) -> Option<SheetPage> {
 /// The page for choosing a file, below the area to drop it on.
 pub fn file_trouble(start: &FirstStart) -> Option<SharedString> {
     Some(match start.file_trouble()? {
-        FileTrouble::NotKeePass(file) => {
-            tr!("start.existing.not_keepass", file = display_untrusted(file))
-        }
+        FileTrouble::NotKeePass(file) => match display_untrusted(file) {
+            name if name.trim().is_empty() => tr!("lock.error.not_a_vault"),
+            name => tr!("start.existing.not_keepass", file = name),
+        },
         FileTrouble::NotFetched { from_icloud: true } => tr!("start.existing.not_fetched"),
         FileTrouble::NotFetched { from_icloud: false } => tr!("start.existing.not_reached"),
     })
@@ -423,7 +438,7 @@ pub fn ready_page(start: &FirstStart, has_sensor: bool, is_locked: bool) -> Opti
     Some(match start.vault()? {
         Vault::New { file } => {
             let folders = start.folders();
-            let vault = vault_name(file);
+            let vault = name_of_the_vault(file);
             ReadyPage {
                 title: tr!("start.ready.made"),
                 text: match (folders.way_to(file).0, start.place()) {
@@ -450,7 +465,8 @@ pub fn ready_page(start: &FirstStart, has_sensor: bool, is_locked: bool) -> Opti
                 false => tr!("start.ready.unchanged", what = what_is_in_it(*contents)),
             },
             second: Some(match (contents.read_only, shared) {
-                (true, _) => tr!("start.ready.read_only"),
+                (true, true) => tr!("start.ready.shared_read_only"),
+                (true, false) => tr!("start.ready.read_only"),
                 (false, true) => tr!("start.ready.all_see_it"),
                 (false, false) => tr!("start.ready.not_at_once"),
             }),

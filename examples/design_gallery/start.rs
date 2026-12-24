@@ -883,14 +883,7 @@ pub fn window(samples: &Samples, moment: Moment, cx: &App) -> AnyElement {
                 ],
             );
             let page = StartPage::new(tr!("join.blocked.title"))
-                .lead(format!(
-                    "{} {}",
-                    tr!(
-                        "join.blocked.has_to_allow",
-                        organization = "nordhafen.sharepoint.example"
-                    ),
-                    tr!("join.blocked.or_code")
-                ))
+                .lead(tr!("join.blocked.has_to_allow"))
                 .child(letter)
                 .child(
                     div()

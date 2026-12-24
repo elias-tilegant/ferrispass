@@ -121,12 +121,71 @@ fn after_a_failure_the_button_makes_the_vault() {
     assert_eq!(german(|| confirm_page(&start)).button, "Wird angelegt ...");
     start.made(&create.path, Err(CreateError::NoRoom));
     let page = german(|| place_page(&start));
-    assert_eq!(page.error.unwrap(), "Dort ist nicht genug Platz.");
+    assert!((page.error.unwrap()).starts_with("Dort ist nicht genug Platz. Wähl"));
     assert_eq!(page.button, "Tresor anlegen");
     start.type_name("");
     let page = german(|| place_page(&start));
     assert_eq!(page.why_not.unwrap(), "Der Tresor braucht noch einen Namen");
     assert!(page.sentence.is_none() && page.error.is_none());
+}
+
+/// What did not work comes with what to do about it, and the page does not say
+/// in the same breath that the file will be there.
+#[test]
+fn what_went_wrong_says_what_to_do() {
+    let page = |failure| {
+        let mut start = typed(&[]);
+        let create = start.check().unwrap();
+        start.made(&create.path, Err(failure));
+        let page = german(|| place_page(&start));
+        assert_eq!(page.sentence, None, "{failure:?}");
+        page.error.unwrap().to_string()
+    };
+    assert!(
+        page(CreateError::NameTaken).ends_with("Nimm einen anderen Namen oder einen anderen Ort.")
+    );
+    assert_eq!(
+        page(CreateError::NotAllowed),
+        "FerrisPass darf in deinem Benutzerordner unter „FerrisPass“ keine Datei anlegen. \
+         Wähl einen anderen Ort."
+    );
+    assert!(page(CreateError::NoRoom).contains("Wähl einen anderen Ort"));
+    assert!(page(CreateError::FolderMissing).contains("Wähl"));
+}
+
+/// Nobody can convert a file that belongs to somebody else.
+#[test]
+fn a_shared_vault_that_is_only_shown_is_not_sent_to_another_app() {
+    let mut start = start();
+    start.join();
+    start.joined(Path::new("/Users/anna/FerrisPass/Team.kdbx"));
+    start.unlocked(Contents {
+        entries: 214,
+        folders: 9,
+        sap_systems: 0,
+        remote: 0,
+        read_only: true,
+    });
+    let second = german(|| ready_page(&start, false, false).unwrap())
+        .second
+        .unwrap();
+    assert!(!second.contains("KeePassXC"));
+    assert!(second.contains("die Person, der er gehört"), "{second}");
+}
+
+/// A name can be made of signs that are never shown.
+#[test]
+fn a_name_that_cannot_be_shown_leaves_no_hole() {
+    let folders = Folders::new("/Users/anna".into(), true);
+    let file = Path::new("/Users/anna/\u{202e}/\u{202e}.kdbx");
+    assert_eq!(german(|| way(file, &folders)), "Benutzerordner");
+    assert_eq!(name_of_the_vault(file), ".kdbx");
+    let said = german(|| new_file_sentence(file, &folders));
+    assert_eq!(said, "„.kdbx“ liegt dann in einem Ordner ohne Namen.");
+    let mut start = start();
+    start.take_file(Path::new("/Users/anna/\u{202e}"));
+    let said = german(|| file_trouble(&start)).unwrap();
+    assert!(said.starts_with("Das ist keine KeePass-Datei"), "{said}");
 }
 
 #[test]
@@ -315,7 +374,7 @@ fn a_shared_vault_says_what_is_in_it_and_who_sees_it() {
     let none = page(0, 0, true);
     assert_eq!(none.text, "214 Einträge in 9 Ordnern.");
     let second = none.second.unwrap();
-    assert!(second.starts_with("Du kannst die Datei ansehen."));
+    assert!(second.starts_with("FerrisPass kann dir diesen Tresor nur zeigen."));
 }
 
 #[test]
@@ -375,6 +434,7 @@ fn places() -> Vec<Place> {
         folder("/Users/anna/FerrisPass"),
         folder("/Users/anna/Documents"),
         folder(&format!("/Users/anna/{STRANGE}")),
+        folder("/Users/anna/\u{202e}"),
     ]
 }
 
@@ -437,14 +497,11 @@ fn the_page_of_the_place_is_right_with_every_fact() {
                     });
                     let file = start.new_file();
                     let failure = start.failure();
-                    let takes_none = matches!(
-                        failure,
-                        Some(CreateError::FolderMissing | CreateError::NotAllowed)
-                    );
-                    page.says("will be", file.is_some() && !takes_none);
+                    let will_be = file.is_some() && failure.is_none();
+                    page.says("will be", will_be);
                     page.says("still needs a name", file.is_none());
                     let copied = file.is_some_and(|file| goes_to_icloud(&start, &file));
-                    page.says("An encrypted copy will be kept", copied && !takes_none);
+                    page.says("An encrypted copy will be kept", copied && will_be);
                     page.says(
                         "This folder is gone",
                         failure == Some(CreateError::FolderMissing),
@@ -612,7 +669,8 @@ fn the_page_at_the_end_is_right_with_every_fact() {
             let page = Page::new(about, || texts(&start, has_sensor, is_locked));
             page.says("Touch ID", false);
             page.says("locked right now", is_locked);
-            page.says("You can view the file", read_only);
+            page.says("You can view the file", read_only && !shared);
+            page.says("can only show you", read_only && shared);
             page.says("sees what you change", shared && !read_only);
             page.says("in another app", !shared && !read_only);
             page.says("SAP", shared && contents.sap_systems > 0);

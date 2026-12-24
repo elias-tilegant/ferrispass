@@ -64,6 +64,10 @@ start:
     top:
       en: at the top level of this Mac
       de: ganz oben auf diesem Mac
+    # Nothing of its name can be shown.
+    no_name:
+      en: in a folder without a name
+      de: in einem Ordner ohne Namen
     folder:
       en: in the folder “%{folder}”
       de: im Ordner „%{folder}“
@@ -122,14 +126,15 @@ start:
     # Why there is no vault.
     error:
       name_taken:
-        en: There already is a file with this name.
-        de: Dort liegt schon eine Datei mit diesem Namen.
+        en: There already is a file with this name. Choose another name or another place.
+        de: Dort liegt schon eine Datei mit diesem Namen. Nimm einen anderen Namen oder einen anderen Ort.
+      # The place is one of "start.where".
       not_allowed:
-        en: FerrisPass is not allowed to write to this folder.
-        de: In diesen Ordner darf FerrisPass nicht schreiben.
+        en: FerrisPass is not allowed to create a file %{place}. Choose another place.
+        de: FerrisPass darf %{place} keine Datei anlegen. Wähl einen anderen Ort.
       no_room:
-        en: There is not enough room there.
-        de: Dort ist nicht genug Platz.
+        en: There is not enough room there. Choose another place, or make some room.
+        de: Dort ist nicht genug Platz. Wähl einen anderen Ort oder schaff etwas Platz.
       folder_missing:
         en: This folder is gone. Choose another one.
         de: Diesen Ordner gibt es nicht mehr. Wähl einen anderen.
@@ -593,6 +598,10 @@ start:
     read_only:
       en: You can view the file. To change it, convert it in KeePassXC.
       de: Du kannst die Datei ansehen. Zum Ändern wandle sie in KeePassXC um.
+    # Nobody can convert a file that somebody else shares.
+    shared_read_only:
+      en: FerrisPass can only show you this vault. The person it belongs to can change that.
+      de: FerrisPass kann dir diesen Tresor nur zeigen. Ändern kann das die Person, der er gehört.
     to_vault:
       en: Straight to the vault
       de: Direkt zum Tresor

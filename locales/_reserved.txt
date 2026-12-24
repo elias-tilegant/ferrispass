@@ -13,6 +13,7 @@ common.why                           the "Why?" links next to settings and hints
 
 msg.offline                          sync status
 msg.signin_expired                   sync status
+msg.consent_missing                  sync status and team onboarding
 msg.no_access_write                  sync status
 msg.decision_needed                  sync status
 msg.concurrent_change                sync decisions

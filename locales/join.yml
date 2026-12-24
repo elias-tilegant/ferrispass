@@ -38,8 +38,8 @@ join:
         en: It has to lead to the file of the vault in SharePoint or OneDrive. They offer “Copy link” for that.
         de: Er muss zur Datei des Tresors in SharePoint oder OneDrive führen. Dort gibt es dafür „Link kopieren“.
       why_not:
-        en: The link does not lead to a file
-        de: Der Link führt nicht zu einer Datei
+        en: The link has to lead to SharePoint or OneDrive
+        de: Der Link muss zu SharePoint oder OneDrive führen
       no_vault_why_not:
         en: The link leads to no vault
         de: Hinter dem Link ist kein Tresor
@@ -156,19 +156,16 @@ join:
     again:
       en: Try again
       de: Erneut versuchen
-  # Microsoft refused the sign-in. An organization and its IT are named only
-  # if the link or the account belongs to one.
+  # Microsoft refused the sign-in. An organization and its IT are spoken of
+  # only if the link or the account belongs to one. Which of the two refused,
+  # only the browser says.
   blocked:
     title:
       en: The IT can help
       de: Hier hilft die IT
-    # Without a name for it this is "msg.consent_missing".
     has_to_allow:
-      en: The organization “%{organization}” may have to allow FerrisPass first.
-      de: Die Organisation „%{organization}“ muss FerrisPass vielleicht erst erlauben.
-    or_code:
-      en: Or it blocks signing in with a code.
-      de: Oder sie sperrt Anmeldungen mit einem Code.
+      en: "An organization may have to allow FerrisPass first: the one of your account, or the one that keeps the vault. Or it blocks signing in with a code."
+      de: Vielleicht muss eine Organisation FerrisPass erst erlauben, die deines Kontos oder die, bei der der Tresor liegt. Oder sie sperrt Anmeldungen mit einem Code.
     # For everybody else.
     nobody:
       title:
@@ -246,8 +243,8 @@ join:
       en: Which vault?
       de: Welcher Tresor?
     text:
-      en: "These are the KeePass files that\n“%{account}” has access to."
-      de: "Das sind die KeePass-Dateien, auf die\n„%{account}“ Zugriff hat."
+      en: "These are the vaults that\n“%{account}” has access to."
+      de: "Das sind die Tresore, auf die\n„%{account}“ Zugriff hat."
     search:
       en: Search
       de: Suchen
@@ -262,8 +259,8 @@ join:
         en: No vault found
         de: Kein Tresor gefunden
       text:
-        en: "Microsoft finds no KeePass file that\n“%{account}” has access to."
-        de: "Microsoft findet keine KeePass-Datei, auf die\n„%{account}“ Zugriff hat."
+        en: "Microsoft finds no vault that\n“%{account}” has access to."
+        de: "Microsoft findet keinen Tresor, auf den\n„%{account}“ Zugriff hat."
       link:
         title:
           en: With a link
@@ -312,6 +309,10 @@ join:
     not_own_hint:
       en: "That is fine if somebody from there invited you.\nIf you are not sure, ask first."
       de: "Das passt, wenn dich jemand von dort eingeladen hat.\nBist du nicht sicher, frag kurz nach."
+    # The account does not say which organization it belongs to.
+    maybe_own_hint:
+      en: FerrisPass cannot tell whether this is the organization of your account. If you are not sure, ask first.
+      de: Ob das die Organisation deines Kontos ist, weiß FerrisPass nicht. Bist du nicht sicher, frag kurz nach.
     private_hint:
       en: It is in a private OneDrive. If you are not sure whose it is, ask first.
       de: Er liegt in einem privaten OneDrive. Bist du nicht sicher, wessen es ist, frag kurz nach.
