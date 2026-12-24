@@ -691,7 +691,8 @@ fn a_saved_entry_keeps_its_place_and_the_next_one_is_known() {
     };
     assert_eq!(list(&page), with("checking… ~"), "no check mark yet");
     assert_eq!(notice(&page).tone, Tone::Underway);
-    assert_eq!(beside_entry(&page)[0], "Checking the new password…");
+    // Nor a way on, before it is known that this one is done.
+    assert_eq!(beside_entry(&page), ["Checking the new password…"]);
     state.estimate_for_test(usize::MAX);
     page.refresh(&state, &around());
     assert_eq!(list(&page), with(&format!("new password, {time} +")));
@@ -829,10 +830,8 @@ fn the_old_date_waits_until_the_new_password_is_known(cx: &mut TestAppContext) {
         select(&mut page, state, "NHP 100");
         let shop = row(&page, "Shop").key.clone();
         change(state, &mut page, "NHP 100", "qwertz99");
-        // The page goes on with another entry, and not with the same one.
-        let checking = ["Checking the new password…", ">> Continue with Shop"];
         page.refresh(state, &around());
-        assert_eq!(beside_entry(&page), checking);
+        assert_eq!(beside_entry(&page), ["Checking the new password…"]);
         assert_eq!(notice(&page).tone, Tone::Underway);
 
         change(state, &mut page, "NHP 100", "qwertz88");

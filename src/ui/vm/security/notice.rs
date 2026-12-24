@@ -186,8 +186,8 @@ impl Notice {
 }
 
 /// The notice of an entry with a new password. `next` is the entry to go on
-/// with. After a save that failed there is no button for that: it would lead
-/// away from what is wrong.
+/// with, once this one is done. Before that a button would lead away from what
+/// is wrong, or from what may turn out to be.
 pub(super) fn after_a_new_password(
     health: &VaultHealth<'_>,
     at: usize,
@@ -218,7 +218,7 @@ pub(super) fn after_a_new_password(
         why,
         also: Vec::new(),
         steps: Vec::new(),
-        main: go_on.filter(|_| tone != Tone::Attention),
+        main: go_on.filter(|_| tone == Tone::Done),
     }
 }
 
