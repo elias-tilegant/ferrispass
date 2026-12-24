@@ -20,7 +20,7 @@
 //! in-app "type selected entry" route does not use this matcher.
 
 use crate::autotype::window::ForegroundInfo;
-use crate::domain::{VaultEntry, VaultSnapshot};
+use crate::domain::{VaultEntry, VaultSnapshot, web_address};
 
 /// One ranked match. Scores are calibrated against
 /// [`MIN_AUTOMATIC_SCORE`]; callers must use [`select_automatic`] rather than
@@ -177,19 +177,21 @@ fn glob_match(pattern: &[char], text: &[char]) -> bool {
 /// Scheme-less values are parsed by adding an `https://` base. Using `Url` for
 /// both shapes rejects spaces, malformed ports and user-info edge cases that a
 /// manual splitter can accidentally reinterpret as a host.
+///
+/// What the app neither shows nor opens ([`web_address::read`]) has none.
 pub fn host_of(raw: &str) -> Option<String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
+    let address = web_address::read(raw).ok()?;
+    if address.is_empty() {
         return None;
     }
 
-    let parsed = match url::Url::parse(trimmed) {
+    let parsed = match url::Url::parse(address) {
         Ok(url) if url.host_str().is_some() => url,
         // Do not reinterpret hostless explicit schemes such as `mailto:` or
         // `javascript:` as scheme-less web addresses.
         Ok(_) => return None,
         Err(url::ParseError::RelativeUrlWithoutBase) => {
-            url::Url::parse(&format!("https://{trimmed}")).ok()?
+            url::Url::parse(&format!("https://{address}")).ok()?
         }
         Err(_) => return None,
     };
@@ -234,6 +236,31 @@ mod tests {
             host_of("https://login.example.com/path?x=1").as_deref(),
             Some("login.example.com"),
         );
+    }
+
+    /// Such an address has no host on the screen and does not open. So it picks
+    /// no window either, and no icon is asked for (`favicon::has_website`).
+    #[test]
+    fn an_address_nobody_can_read_whole_has_no_host() {
+        let far = |sign: &str| sign.repeat(10_000);
+        for url in [
+            "https://bank.example\t@evil.example/x".into(),
+            "https://bank.example\n.evil.example/x".into(),
+            "bank.example\r\n.evil.example".into(),
+            format!("https://bank.example/{}", far("a")),
+            format!("https://bank.example.{}@evil.example/x", far("a")),
+            format!("{}https://bank.example", far(" ")),
+        ] {
+            let start: String = url.trim_start().chars().take(40).collect();
+            assert_eq!(host_of(&url), None, "{start:?}");
+            assert!(!crate::favicon::has_website(&url), "{start:?}");
+            let snapshot = snapshot_with(vec![entry("a", "Login", "nora", &url)]);
+            for app in ["bank.example", "evil.example", "bank.example.evil.example"] {
+                assert!(rank(&snapshot, &fg(app, app)).is_empty(), "{start:?}");
+            }
+        }
+        let copied = "\u{200b}https://bank.example/x\r\n";
+        assert_eq!(host_of(copied).as_deref(), Some("bank.example"));
     }
 
     #[test]
