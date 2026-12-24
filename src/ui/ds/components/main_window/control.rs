@@ -229,14 +229,23 @@ pub(in crate::ui::ds::components) fn inside_ring(color: Hsla, radius: Option<f32
     inner_ring(color, radius).top_0().left_0().size_full()
 }
 
+/// The same around a row something is dragged over, which does not have the
+/// keyboard.
+pub(super) fn inside_edge(color: Hsla, radius: Option<f32>) -> Div {
+    inner_edge(color, radius).top_0().left_0().size_full()
+}
+
 /// The same ring without a place: the caller says where its four sides are.
 pub(super) fn inner_ring(color: Hsla, radius: Option<f32>) -> Div {
+    inner_edge(color, radius).child(is_here())
+}
+
+fn inner_edge(color: Hsla, radius: Option<f32>) -> Div {
     div()
         .debug_selector(|| "fp-focus-ring-inside".into())
         .absolute()
         .border(px(dimension::FOCUS_WIDTH))
         .border_color(color)
-        .child(is_here())
         .map(|this| match radius {
             Some(radius) => this.rounded(px(radius)),
             None => this.rounded_full(),
