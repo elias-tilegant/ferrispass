@@ -39,7 +39,7 @@ The window decides nothing a second time. A word that stands in the form and in 
 | The verb beside the notice that an entry expires, on its page | In the password |
 | "Add it" and "Correct it" on the page of a system | In the field the page has just named |
 
-An entry with more than 1,000 tags, extra fields or files, with more than 1 MB of text or with files of more than 1 GB can only be read: the form goes over all of it with every key. The head of the list says so on each of these ways.
+An entry with more than 1,000 tags, extra fields or files, with more than 1 MB of text or with files of more than 1 GB can only be read: the form goes over all of it with every key. The head of the list says so on each of these ways, in as many lines as that takes.
 
 "Duplicate" makes the copy at once and shows it. Shift-Command-N while the list of the folders is open asks for the name of a new one there. `ferrispass-cli` changes the file by itself and opens no window.
 
@@ -60,7 +60,8 @@ An entry with more than 1,000 tags, extra fields or files, with more than 1 MB o
 - **The form does not move under the hands.** Its lines are laid out anew when the cursor leaves a field or after a press, never while somebody types.
 - **The keyboard is always somewhere.** Whoever removes a field, takes a change back or closes a list is on what stands there now. Whoever was asked on the way out is in the list of the place they get to, unless something there takes the keyboard. The arrow, the eye and the cross of a field keep it, although a secret is drawn in another way once its eye opens or the cursor leaves it. Only what lies over the window keeps the keyboard from the form, also when a save ends meanwhile.
 - **Everything has a name.** Other programs write fields, files and folders without one, or with nothing in it that shows. In the form they go by the words the page has for them, and VoiceOver reads those (`tests/blank_names.rs`). A name typed here has to be one that can be read: a title or a field name of nothing but unseen characters counts as none. What the file already has like that stays as it is and stops no save.
-- **Everything shows in the smallest window.** The bar goes on in a second line before a verb is cut, and a list that is higher than the entry scrolls inside. The page does not scroll under an open list (`tests/room.rs`).
+- **Everything shows in the smallest window.** The bar goes on in a second line before a verb is cut, and a list that is higher than the entry scrolls inside. The page does not scroll under an open list (`tests/room.rs`). The list of the folders is as wide as its widest row, up to a limit. Where that is not enough the keys of a row go, and its words are cut last. A bar without room to count the changes tells VoiceOver with the value of "Save".
+- **The picture is the one of the list.** While somebody types it changes to the one the list has after the save: a key without a website, the letter of a new title, the sign of another kind. A new entry has the sign of its kind.
 - **Every key the drawings name works.** Return goes to the next field and never saves. Command-S saves, also from the question. A Save that cannot be goes to the field that is missing or wrong.
 
 A random test does anything of this in any order and compares the vault, the file and the inputs after each step (`tests/random.rs`).
@@ -79,6 +80,8 @@ An entry that has expired and gets a new password goes on counting as expired. A
 ## After a new password
 
 The page says that the password still has to be changed on the website or in the system, and copies the one before for it. It stays until "Done" or the lock. For an SAP system Return in the list does not sign in while it stands, because SAP GUI would send a password the system does not know yet; the button still does.
+
+On the page "Security" the notice "New password saved" waits until that is done, because it would say the same twice. Its button to the next entry is there at once, and says only "Continue" where the name of that entry has no room.
 
 The copy of the previous password goes through the clipboard service like every other. The head of the list says that it is the previous one, and the line of the password does not claim to have been copied.
 

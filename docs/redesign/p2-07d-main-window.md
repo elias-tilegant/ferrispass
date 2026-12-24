@@ -78,7 +78,7 @@ The four panes stand side by side and are cached, so a tick of the copy thread, 
 
 The pointer over the list draws the rows on the screen again, since a row shows that it is under the pointer. The model builds nothing for it.
 
-The line that says what was copied elsewhere makes the head of the list higher. A list that is scrolled keeps its rows where they are, and a selected row on the screen stays clear of the edge. At the top the rows move down.
+The line that says what was copied elsewhere makes the head of the list higher, and so does a sentence about what cannot be done, by as many lines as it takes. A list that is scrolled keeps its rows where they are, and a selected row on the screen stays clear of the edge. At the top the rows move down.
 
 When the arrows scroll the list down it stops where a whole row, or the head of a group, stands at its upper edge. The rest of a row under the head that sticks looks like a mistake. After the head has grown over a scrolled list that rest can show until the next key, since the rows keep their place.
 
