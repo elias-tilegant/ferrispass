@@ -52,9 +52,11 @@ Under a dialog the commands are the old window's again, and its selection is on 
 
 "Delete for good?", the question before a production system, an open menu and a copy that waits for the next one-time code are all about one entry. `bring_up_to_date` compares the entry that is shown with the one it saw the last time and drops all four when it is another, whatever brought it there. The two questions also end with another place, kind or search, although that list may show the same entry. An answer names its entry too: a click that was made on one page and arrives on the next does nothing.
 
+"Delete for good?" is also about what is in a folder, what it is called and where it is. When a sync changes one of these it is asked anew, and it goes when the folder is back from the trash or the vault has a trash again. A press in a menu answers neither question, not even on the row that would have asked it.
+
 ### A press means what was on the screen
 
-Every key, menu item and button about an entry has one of three ways in, in `on_screen.rs`: by the entry, by the two large buttons, or by "Take back". A folder on the page counts as an entry. The sidebar and the menus have ways of their own: the keys that change a folder go by the folder the keyboard is on, an entry that is dropped goes by the rows of the sidebar, and a row of a menu by the rows it had. The page and the head of the list note with each frame what they showed: which entry of which vault, whether it was in the trash, what the buttons said and did, and whether a question was open. The way in brings the model up to date once and compares. When it is not the same any more, the press does nothing.
+Every key, menu item and button about an entry has one of three ways in, in `on_screen.rs`: by the entry, by the two large buttons, or by "Take back". A folder on the page counts as an entry. The sidebar and the menus have ways of their own: the keys that change a folder go by the folder the keyboard is on, an entry that is dropped goes by the rows of the sidebar, and a row of a menu by the rows it had and their words. In the sidebar no key deletes, edits, stars, duplicates or moves the entry on the page, whatever stands under the keyboard there. The keys that only read it, such as ⇧⌘C and ⌘Y, work from there. The page and the head of the list note with each frame what they showed: which entry of which vault, whether it was in the trash, what the buttons said and did, and whether a question was open. The way in brings the model up to date once and compares. When it is not the same any more, the press does nothing.
 
 What somebody chose by hand takes a press at once. What came there by itself, by a sync or under a dialog, takes one after 300 ms. So do the buttons that come up under the mouse after a click on one: a double click on "Restore" puts one entry back and not the next one too. `a_press_never_acts_on_what_nobody_has_seen` lets any change of the vault happen between two frames and then presses anything.
 
@@ -94,13 +96,13 @@ Deleting a folder moves it to the trash with everything in it, and ⌘Z or "Undo
 
 ### The menu with the right mouse button
 
-On an entry, also one in the trash, on a folder and on a vault. It has the commands that the "…" of the page and the keyboard have, in the same words and with the same keys, because all of them come from the table in `src/app/registry`. `Surface` says where a command is offered. On a Mac without a mouse button ⌃⏎ opens it for the row the keyboard is on.
+On an entry, also one in the trash, on a folder and on a vault. It has the commands that the "…" of the page and the keyboard have, in the same words and with the same keys, because all of them come from the table in `src/app/registry`. `Surface` says where a command is offered. On a Mac without a mouse button ⌃⏎ opens it for the row the keyboard is on. VoiceOver has an action of its own to show such a menu, and GPUI does not pass it on. With VoiceOver it is ⌃⏎ as well, or the "…" of the page.
 
 A right click on an entry selects it, so the page shows what the menu is about. A folder or a vault is not opened by it; its row stays marked while the menu is open. "Show password" is left out, because the eye on the page does it where the value stands.
 
 ### Taking an entry to a folder
 
-An entry can be dragged to a folder, to the open vault, which means no folder, and to the trash. Production systems as well, since nothing is signed in to. A place takes the color of a target only if the entry can go there, so its own folder stays as it is. A folded folder unfolds after a moment under the pointer and folds again, and the sidebar scrolls near its edges. ⌘Z takes the move back. The list marks one entry, so one is dragged.
+An entry can be dragged to a folder, to the open vault, which means no folder, and to the trash. Production systems as well, since nothing is signed in to. A place takes the color of a target only if the entry can go there, so its own folder stays as it is. A folded folder unfolds after a moment under the pointer and folds again, and the sidebar scrolls near its edges. ⌘Z takes the move back. The list marks one entry, so one is dragged. When the entry on the page leaves the list by that, the page goes on with the next one, as after the trash. An entry that a sync moves stays on the page: somebody is reading it.
 
 GPUI begins to drag after two points. A press that slips by up to six is still a click.
 
@@ -112,9 +114,13 @@ The plus beside "Vaults" offers the two ways there are: a file on this Mac and S
 
 While a lock waits for a save, neither leads anywhere, because no other vault can be opened then.
 
+### A lock that waits for a save
+
+A lock with a change that is not saved keeps the vault in memory and shows nothing of it but its name and what is missing. When several vaults wait it names all of them, says whose save failed, and the question whether to give the changes up is about all of them. Return presses the one button. One that was held down as the lock came presses nothing.
+
 ### What the list can be narrowed to
 
-The menu in the head of the list has the kinds, then the entries with a one-time code, then the tags. Each choice is there only if it tells the entries of the place apart, so somebody without tags and codes sees nothing new. The tag that makes the star is not among them.
+The menu in the head of the list has the kinds, then the entries with a one-time code, then the tags. Each choice is there only if it tells the entries of the place apart, so somebody without tags and codes sees nothing new. The one that is chosen stays there and in the head while anything has it, so it can always be taken back. Outside a search it is over once nothing has it any more. The tag that makes the star is not among them.
 
 ### A failed save is said once
 
@@ -126,7 +132,7 @@ One line above the foot of the sidebar, only while there is something to do: ins
 
 ### Where the keyboard is
 
-A list with the keyboard and no selected row has no frame around itself. If Tab led there, the first row has the ring, and an arrow key selects it.
+A list with the keyboard and no selected row has no frame around itself. If Tab or Escape led there, the first row has the ring, and an arrow key selects it.
 
 ### Keys
 
