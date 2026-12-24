@@ -8,7 +8,7 @@ use chrono::{NaiveDateTime, Utc};
 
 use super::{EditKind, EditSession, FormField};
 use crate::app::kinds::KEY_NETWORK_TYPE;
-use crate::domain::CustomField;
+use crate::domain::{CustomField, can_be_read};
 use crate::keepass::{EntryField, OneTimeKey, check_one_time_key};
 use crate::launch::sap::{
     KEY_CLIENT, KEY_HOST, KEY_INSTANCE, KEY_LANG, KEY_USER, fits_launch_file,
@@ -170,7 +170,7 @@ impl EditSession {
         (0..rows.len()).find(|&at| {
             let row = &rows[at];
             let same = |rows: &[CustomField]| rows.iter().filter(|other| *other == row).count();
-            let is_unnamed = row.key.trim().is_empty() && !row.value.is_empty();
+            let is_unnamed = !can_be_read(&row.key) && !row.value.is_empty();
             is_unnamed && same(&rows[..=at]) > same(in_file)
         })
     }
@@ -178,7 +178,7 @@ impl EditSession {
     /// The first thing that has to be put right before this can be saved.
     pub fn unready(&self) -> Option<Unready> {
         let changes = self.changes();
-        let no_name = self.to_save().title.trim().is_empty();
+        let no_name = !can_be_read(&self.to_save().title);
         if no_name && (self.is_new() || changes.contains(&EntryField::Title.into())) {
             return Some(Unready::NoName);
         }

@@ -244,10 +244,14 @@ fn a_new_field_needs_a_name(cx: &mut TestAppContext) {
     let app = open(cx, family());
     app.edit_entry(cx, "Mailbox");
     app.add(cx, Addition::OwnField);
+    // A mark without a width, which nobody can see.
+    app.typed(cx, "\u{200b}");
     app.keys(cx, "enter");
     app.typed(cx, "blue");
     app.keys(cx, "cmd-s");
     assert!(app.is_editing(cx));
+    assert_eq!(app.form(cx, |form| form.judged.len()), 1, "it is marked");
+    app.keys(cx, "cmd-a");
     app.typed(cx, "Color");
     app.keys(cx, "cmd-s");
     assert_eq!(app.own(cx), [("Color".into(), "blue".into(), false)]);

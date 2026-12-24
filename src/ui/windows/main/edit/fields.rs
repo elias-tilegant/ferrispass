@@ -32,6 +32,7 @@ use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
 use crate::ui::shown::{line, line_of_a_secret};
 use crate::ui::vm::main::{field_name, file_name, role_word};
+use crate::ui::vm::readable::readable;
 use crate::ui::widgets::secret_input::SecretInput;
 use crate::{tp, tr};
 
@@ -718,6 +719,10 @@ impl Form<'_> {
                     }
                 });
                 Zeroizing::new(day.unwrap_or_default())
+            }
+            // As the page shows them.
+            EntryField::Title | EntryField::Username => {
+                Zeroizing::new(readable(&theirs.text).unwrap_or_default().to_string())
             }
             _ => theirs.text.clone(),
         });

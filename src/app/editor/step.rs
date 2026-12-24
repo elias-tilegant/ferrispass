@@ -8,6 +8,7 @@
 use super::layout::{host_as_typed, server_name, system_name};
 use super::{EditKind, EditSession};
 use crate::app::registry::UrlKind;
+use crate::domain::can_be_read;
 use crate::keepass::EntryDraft;
 use crate::tr;
 
@@ -134,7 +135,7 @@ impl Elsewhere {
     fn of(entry: &EntryDraft) -> Self {
         let host = match EditKind::of(entry) {
             EditKind::Sap => {
-                let title = Some(entry.title.trim()).filter(|title| !title.is_empty());
+                let title = Some(entry.title.trim()).filter(|title| can_be_read(title));
                 let name = system_name(entry).or_else(|| title.map(str::to_string));
                 return Self::System(name);
             }

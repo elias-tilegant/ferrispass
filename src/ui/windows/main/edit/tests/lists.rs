@@ -5,7 +5,7 @@ use crate::app::actions::MoveEntryToGroup;
 use crate::app::editor::EditKind;
 use crate::app::services::settings::SettingsStore;
 use crate::keepass::password_rule::RuleKind;
-use crate::ui::ds::components::main_window::{PlacePick, RuleKind as RuleRow, RulePick};
+use crate::ui::ds::components::main_window::{PlacePick, RuleKind as RuleRow, RulePick, heard};
 
 impl App {
     fn list_is_open(&self, cx: &mut TestAppContext) -> bool {
@@ -51,6 +51,29 @@ fn moving_opens_the_places(cx: &mut TestAppContext) {
         let bank = &vault.snapshot().root.groups[0];
         assert!(bank.entries.iter().any(|entry| entry.id == key.as_str()));
     });
+}
+
+/// A folder that was searched for says which ones it is in, and no mark in
+/// their names turns the line around.
+#[gpui::test]
+fn a_folder_that_was_found_says_where_it_is(cx: &mut TestAppContext) {
+    let vault = vault(|root| {
+        new("Mailbox").add(root);
+        folder(root, "Har\u{202e}bor", |inside| {
+            folder(inside, "Cards", |_| {});
+        });
+    });
+    let app = open(cx, vault);
+    app.edit_entry(cx, "Mailbox");
+    app.open_places(cx);
+    app.with(cx, |view, window, cx| {
+        let search = view.editor.as_ref().expect("open").folder_search.clone();
+        search.update(cx, |search, cx| search.set_value("Cards", window, cx));
+    });
+    let said = heard::again(&mut app.see(cx));
+    // The sidebar has a row of that name as well.
+    let mut found = said.iter().filter(|it| it.name == "Cards");
+    assert!(found.any(|it| it.description == "Harbor"));
 }
 
 /// Escape closes the list and nothing else.

@@ -13,7 +13,7 @@ use super::address::ServerAddress;
 use super::month::{last_day_of, month_text};
 use crate::app::kinds::{KEY_SID, ServerProgram, is_secret};
 use crate::app::state::VaultSessionId;
-use crate::domain::CustomField;
+use crate::domain::{CustomField, can_be_read};
 use crate::keepass::password_rule::PasswordRule;
 use crate::keepass::{
     EditMerge, Editing, EntryDraft, EntryField, EntryFile, FieldQuestion, FieldValue, FieldWrite,
@@ -738,7 +738,7 @@ impl EditSession {
 
     /// Whether the file has the entry without a name.
     pub(super) fn has_no_name(&self) -> bool {
-        !self.is_new() && self.fields_in_file().title.trim().is_empty()
+        !self.is_new() && !can_be_read(&self.fields_in_file().title)
     }
 
     pub(in crate::app) fn forget_the_rule(&mut self) {

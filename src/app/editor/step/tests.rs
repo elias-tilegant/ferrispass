@@ -73,6 +73,17 @@ fn it_says_where_else_the_password_has_to_change() {
             system(),
             "After saving, change it in NHP 100 too, or it won't work there.",
         ),
+        // A name nobody can see is none.
+        (
+            EntryDraft {
+                custom_fields: vec![
+                    field("SAP_HOST", "sap.example"),
+                    field("SAP_INSTANCE", "00"),
+                ],
+                ..entry("\u{200b}", "")
+            },
+            "After saving, change it in the SAP system too, or it won't work there.",
+        ),
     ] {
         assert_eq!(said(&entry)[0], before, "{} {}", entry.title, entry.url);
     }
@@ -221,5 +232,5 @@ fn what_is_said_is_not_printed() {
         rolled.after_roll(false),
         open_step(&server, true)
     );
-    assert!(text.contains("Kept") && !text.contains("mw-db02"), "{text}");
+    assert!(text.contains("Kept") && !text.contains("mw-db02"));
 }

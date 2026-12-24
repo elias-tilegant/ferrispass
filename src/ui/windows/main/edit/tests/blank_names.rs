@@ -5,13 +5,8 @@
 use super::*;
 use crate::app::editor::Addition;
 use crate::ui::vm::main::Place;
-use crate::ui::vm::panel::display_untrusted;
+use crate::ui::vm::readable::can_be_read;
 use crate::ui::windows::main::tests::blank_names::{BLANK, nameless};
-
-/// Whether there is something to read without the marks nobody sees.
-fn can_be_read(name: &str) -> bool {
-    !display_untrusted(name).trim().is_empty()
-}
 
 impl App {
     /// Whatever the form shows or says is gone has a name.

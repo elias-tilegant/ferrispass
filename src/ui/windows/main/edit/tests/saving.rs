@@ -278,9 +278,17 @@ fn a_name_from_elsewhere_stands_under_the_head(cx: &mut TestAppContext) {
     let app = open(cx, family());
     let key = app.edit_entry(cx, "Mailbox");
     app.typed(cx, "1");
-    app.edit(cx, &key, |mine| mine.title = "Elsewhere".into());
+    // It is shown as on the page, without the mark that turns the direction.
+    app.edit(cx, &key, |mine| mine.title = "Else\u{202e}where".into());
     app.keys(cx, "cmd-s");
     assert_eq!(app.form(cx, |form| form.questions.len()), 1);
+    let said = heard::again(&mut app.see(cx));
+    let texts = said.iter().flat_map(|it| [&*it.name, &*it.value]);
+    let there = texts
+        .filter(|text| text.contains("where"))
+        .collect::<Vec<_>>();
+    assert!(there.iter().any(|text| text.contains("Elsewhere")));
+    assert!(!there.iter().any(|text| text.contains('\u{202e}')));
     let first = app.form(cx, |form| {
         let field = form.boxes.get(1).expect("the first field");
         field.seen.get().expect("it is drawn")

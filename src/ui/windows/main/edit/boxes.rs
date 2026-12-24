@@ -19,6 +19,7 @@ use crate::launch::sap::KEY_HOST;
 use crate::platform::key_repeat;
 use crate::tr;
 use crate::ui::vm::question::QUESTION_RESTS;
+use crate::ui::vm::readable::can_be_read;
 use crate::ui::widgets::secret_input::SecretInput;
 
 /// The room a field keeps from the edges of the entry when it is brought into
@@ -603,7 +604,7 @@ impl Editor {
                 let row = self.row(*number);
                 let extras = &self.session.fields().custom_fields;
                 let extra = row.and_then(|row| extras.get(row));
-                extra.is_some_and(|extra| extra.key.trim().is_empty() && !extra.value.is_empty())
+                extra.is_some_and(|extra| !can_be_read(&extra.key) && !extra.value.is_empty())
             }
         }
     }

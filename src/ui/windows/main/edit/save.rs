@@ -10,7 +10,9 @@ use crate::domain::CustomField;
 use crate::keepass::{EditDone, EntryField, MutationError, SaveTrouble};
 use crate::tr;
 use crate::ui::errors;
+use crate::ui::vm::main::field_name;
 use crate::ui::vm::question::QUESTION_RESTS;
+use crate::ui::vm::readable::can_be_read;
 use crate::ui::vm::save::not_saved;
 
 /// A save that is in the vault and on its way to the file.
@@ -173,7 +175,7 @@ impl Editor {
                     !name.is_empty() && names.clone().take(*at).any(|it| it == *name)
                 });
                 match twice {
-                    Some((_, name)) => tr!("editor.field_name.twice", field = name),
+                    Some((_, name)) => tr!("editor.field_name.twice", field = field_name(name)),
                     None => errors::mutation_message(error).into(),
                 }
             }
@@ -185,7 +187,7 @@ impl Editor {
     /// just added has neither name nor value yet.
     fn goes_on(&self, cx: &App) -> bool {
         let mut own = self.session.fields().custom_fields.iter();
-        let is_new = |own: &CustomField| own.key.trim().is_empty() && own.value.is_empty();
+        let is_new = |own: &CustomField| !can_be_read(&own.key) && own.value.is_empty();
         self.touched && (self.has_more() || own.any(is_new))
             || self.boxes.iter().any(|field| field.is_typed_in(cx))
     }

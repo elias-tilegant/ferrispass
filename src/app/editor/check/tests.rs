@@ -15,7 +15,7 @@ fn german(line: &[LinePart]) -> String {
 #[test]
 fn a_system_number_is_two_digits_or_a_port() {
     let number = extra(KEY_INSTANCE);
-    for (text, right) in [
+    for (at, (text, right)) in [
         ("01", true),
         (" 01 ", true),
         ("3200", true),
@@ -25,13 +25,16 @@ fn a_system_number_is_two_digits_or_a_port() {
         ("32000", false),
         ("ab", false),
         ("٠١", false),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let mut editor = editor(&system());
         editor.set_text(&number, text);
         let expected = (!right).then_some(Wrong::SystemNumber);
-        assert_eq!(editor.wrong(&number), expected, "{text:?}");
+        assert_eq!(editor.wrong(&number), expected, "number {at}");
         let unready = expected.map(|wrong| Unready::Wrong(number.clone(), wrong));
-        assert_eq!(editor.unready(), unready, "{text:?}");
+        assert_eq!(editor.unready(), unready, "number {at}");
     }
     // The same field of another entry is somebody's own, and anything goes.
     let mut login = new_editor(EditKind::Login);
@@ -135,14 +138,19 @@ fn only_what_was_changed_is_judged() {
 fn an_entry_needs_a_name_and_so_does_each_field() {
     let mut new = new_editor(EditKind::Login);
     assert_eq!(new.unready(), Some(Unready::NoName));
-    new.set_text(EntryField::Title, "  ");
-    assert_eq!(new.unready(), Some(Unready::NoName));
+    // The second one is a mark without a width.
+    for blank in ["  ", "\u{200b}"] {
+        new.set_text(EntryField::Title, blank);
+        assert_eq!(new.unready(), Some(Unready::NoName), "{blank:?}");
+    }
     new.set_text(EntryField::Title, "Mail");
     assert_eq!(new.unready(), None);
     let row = new.add_extra(field(" ", ""));
     assert_eq!(new.unready(), None, "nobody has filled it");
-    new.set_extra(row, field(" ", "x"));
-    assert_eq!(new.unready(), Some(Unready::NoFieldName(row)));
+    for blank in [" ", "\u{200b}"] {
+        new.set_extra(row, field(blank, "x"));
+        assert_eq!(new.unready(), Some(Unready::NoFieldName(row)), "{blank:?}");
+    }
 
     // One that came from somewhere else stops nothing. It is not lost either.
     let mut database = keepass::Database::new();
@@ -183,14 +191,17 @@ fn a_sign_the_launch_file_cannot_carry_gets_a_remark() {
         } else {
             Remark::LaunchValue
         };
-        for (text, remark) in [
+        for (at, (text, remark)) in [
             ("a&b", Some(remark)),
             ("a=b", Some(remark)),
             ("a\nb", Some(remark)),
             ("ab", None),
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
             system.set_text(field, text);
-            assert_eq!(system.remark(field), remark, "{field:?}: {text}");
+            assert_eq!(system.remark(field), remark, "{field:?}: number {at}");
         }
         system.set_text(field, "a&b");
         assert_eq!(system.unready(), None, "it can be saved");
@@ -382,18 +393,21 @@ fn a_card_is_not_saved_with_half_a_month() {
     // Any card has a number, and nobody knows what they all look like.
     card.set_text(extra(KEY_NUMBER), "no. 7");
     assert_eq!(card.unready(), None);
-    for (typed, wrong) in [
+    for (at, (typed, wrong)) in [
         ("1", true),
         ("11/2", true),
         ("13/29", true),
         ("11/29", false),
         ("", false),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         card.set_text(&expires, typed);
         let wrong = wrong.then_some(Wrong::Month);
-        assert_eq!(card.wrong(&expires), wrong, "{typed}");
+        assert_eq!(card.wrong(&expires), wrong, "number {at}");
         let unready = wrong.map(|wrong| Unready::Wrong(expires.clone(), wrong));
-        assert_eq!(card.unready(), unready, "{typed}");
+        assert_eq!(card.unready(), unready, "number {at}");
     }
     for key in [KEY_NUMBER, "CVV", "PIN"] {
         card.set_text(extra(key), "x");
@@ -412,7 +426,7 @@ fn a_password_a_network_will_not_take_gets_a_remark() {
         ..EntryDraft::default()
     };
     let key = "0123456789abcdefABCDEF".repeat(3)[..64].to_string();
-    for (kind, typed, fits) in [
+    for (at, (kind, typed, fits)) in [
         ("WPA2", "1234567".to_string(), false),
         ("WPA2", "12345678".to_string(), true),
         ("WPA2", "x".repeat(63), true),
@@ -424,17 +438,20 @@ fn a_password_a_network_will_not_take_gets_a_remark() {
         ("", "\u{fc}".repeat(7), false),
         ("WEP", "abcde".to_string(), true),
         ("wep 128", "abcde".to_string(), true),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let mut cabin = editor(&network(kind));
         assert_eq!(cabin.remark(&password), None, "it was there before");
         cabin.set_text(&password, &typed);
         let remark = (!fits).then_some(Remark::NetworkPassword);
-        assert_eq!(cabin.remark(&password), remark, "{kind} {typed}");
+        assert_eq!(cabin.remark(&password), remark, "number {at}");
         // It may be right all the same, so nothing stops the save.
         assert_eq!(cabin.unready(), None);
         // It is still a network, whatever the form shows.
         cabin.set_kind(EditKind::Login);
-        assert_eq!(cabin.remark(&password), remark, "{kind} {typed}");
+        assert_eq!(cabin.remark(&password), remark, "number {at}");
     }
     let mut mail = new_editor(EditKind::Login);
     mail.set_text(&password, "short");

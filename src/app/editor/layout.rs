@@ -12,7 +12,7 @@ use crate::app::kinds::{
     EntryKind, KEY_CVV, KEY_HOLDER, KEY_LINE, KEY_NUMBER, KEY_PIN, KEY_REMOTE_CLIENT, KEY_ROLE,
     KEY_SID, KEY_SSID, RemoteProgram, SapRole, classify, is_secret,
 };
-use crate::domain::CustomField;
+use crate::domain::{CustomField, can_be_read};
 use crate::keepass::{EntryDraft, EntryField};
 use crate::launch::sap::{KEY_CLIENT, KEY_HOST, KEY_INSTANCE};
 use crate::tr;
@@ -536,7 +536,7 @@ impl EditSession {
     /// form already says it. Only a name is saved from here: a list needs one,
     /// and everything else is worked out again wherever it is shown.
     pub fn proposed(&self, field: &FormField) -> Option<String> {
-        if !self.text(field).trim().is_empty() {
+        if can_be_read(&self.text(field)) {
             return None;
         }
         match (self.kind(), field) {

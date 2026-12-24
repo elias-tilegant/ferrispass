@@ -31,6 +31,7 @@ use crate::ui::ds::components::main_window::{
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::vm::main::{DetailVm, ListKind, Page, field_name, file_name, folder_name};
 use crate::ui::vm::question_text;
+use crate::ui::vm::readable::cleaned;
 use crate::ui::windows::main::list::tile;
 use crate::ui::windows::main::on;
 use crate::{tp, tr};
@@ -518,7 +519,7 @@ impl Form<'_> {
             let name = folder_name(&folder.name);
             let choice = if searches {
                 let marked = found_in(&name, &query);
-                PlaceChoice::found(name, marked, folder.inside.clone())
+                PlaceChoice::found(name, marked, cleaned(&folder.inside))
             } else {
                 PlaceChoice::folder(name, folder.depth)
             };

@@ -383,7 +383,7 @@ fn the_three_fields_of_a_server_show_what_is_saved() {
             ["db02/?next=https://other", "SSH", ""],
         ),
     ];
-    for (file, typed, saved, shown) in rows {
+    for (at, (file, typed, saved, shown)) in rows.into_iter().enumerate() {
         let mut fields = login();
         fields.url = file.into();
         let mut db = editor(&fields);
@@ -391,9 +391,9 @@ fn the_three_fields_of_a_server_show_what_is_saved() {
         for (field, text) in typed {
             db.set_text(field, text);
         }
-        assert_eq!(db.to_save().url, saved, "{file} {typed:?}");
+        assert_eq!(db.to_save().url, saved, "number {at}");
         let texts = [Address, ConnectWith, Port].map(|field| db.text(field).to_string());
-        assert_eq!(texts, shown, "{file} {typed:?}");
+        assert_eq!(texts, shown, "number {at}");
     }
 }
 
@@ -600,17 +600,20 @@ fn a_field_that_is_being_named_stays_in_its_place() {
         let own = slots.filter(|slot| slot.own.is_some());
         own.map(|slot| slot.label).collect::<Vec<_>>()
     };
-    for (kind, value) in [
+    for (at, (kind, value)) in [
         (EditKind::Login, ""),
         (EditKind::Login, "x"),
         (EditKind::Sap, ""),
         (EditKind::Sap, "x"),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let mut new = new_editor(kind);
         new.add(Addition::OwnField);
         for name in ["SAP_SI", KEY_SID, "SAP_SID2"] {
             new.set_extra(0, field(name, value));
-            assert_eq!(names(&new), [name], "{kind:?} {value:?}");
+            assert_eq!(names(&new), [name], "number {at}");
             let slots = new.lines().into_iter().flatten();
             let of_this_name = slots.filter(|slot| slot.field == extra(name));
             let is_a_place = kind == EditKind::Sap && name == KEY_SID;
@@ -744,6 +747,9 @@ fn a_proposed_name_is_enough_to_save() {
     assert_eq!(mail.unready(), None);
     assert_eq!(mail.to_save().title, "Mail");
     assert_eq!(mail.fields().title, "", "the form still shows it in gray");
+    mail.set_text(EntryField::Title, "\u{200b}");
+    assert_eq!(mail.to_save().title, "Mail", "nobody can read that name");
+    mail.set_text(EntryField::Title, "");
     // Nobody can take back what nobody typed.
     assert_eq!(mail.changes(), [EntryField::Url.into()]);
 
@@ -757,13 +763,16 @@ fn a_proposed_name_is_enough_to_save() {
     assert_eq!(nhp.to_save().title, "NHP 200");
 
     // Somebody left it without a name, and this edit is about the notes.
-    let mut old = login();
-    old.title = String::new();
-    let mut old = editor(&old);
-    assert_eq!(old.proposed(&EntryField::Title.into()), None);
-    old.set_text(EntryField::Notes, "x");
-    assert_eq!(old.to_save().title, "");
-    assert_eq!(old.changes(), [EntryField::Notes.into()]);
+    for blank in ["", "\u{200b}"] {
+        let mut old = login();
+        old.title = blank.into();
+        let mut old = editor(&old);
+        assert_eq!(old.proposed(&EntryField::Title.into()), None);
+        old.set_text(EntryField::Notes, "x");
+        assert_eq!(old.to_save().title, blank);
+        assert_eq!(old.changes(), [EntryField::Notes.into()]);
+        assert_eq!(old.unready(), None, "{blank:?}");
+    }
 }
 
 /// The name of an own field is the person's own text.
@@ -773,10 +782,7 @@ fn a_slot_does_not_print_its_label() {
     mail.custom_fields = vec![field("Geheimnis", "x")];
     let mail = editor(&mail);
     let text = format!("{:?}", mail.lines());
-    assert!(
-        text.contains("own") && !text.contains("Geheimnis"),
-        "{text}"
-    );
+    assert!(text.contains("own") && !text.contains("Geheimnis"));
 }
 
 #[test]
