@@ -508,12 +508,15 @@ impl Render for DayField {
             let calendar = self.calendar(&open, &shown, window, cx);
             self.open = Some(open);
             // Under the field, with the same left edge. The sheet of the window
-            // ends 8 before the window does, and the calendar stays on it.
+            // ends 8 before the window does, and the calendar stays on it. The
+            // room is part of what hangs here: a margin of `anchored` counts
+            // only once the calendar is past the edge of the window.
+            let room = px(dimension::SPACE_16);
             let hung = anchored()
                 .anchor(Anchor::TopLeft)
                 .offset(point(px(0.), px(dimension::SPACE_4)))
-                .snap_to_window_with_margin(px(dimension::SPACE_16))
-                .child(calendar);
+                .snap_to_window()
+                .child(div().pr(room).pb(room).child(calendar));
             div()
                 .absolute()
                 .left_0()

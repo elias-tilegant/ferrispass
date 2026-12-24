@@ -377,7 +377,7 @@ impl RenderOnce for EntryRow {
                 .child(fading(text))
         });
         let done = self.done.then(|| {
-            glyph(FpIcon::Check, IconSize::Standard16)
+            glyph(FpIcon::Check, IconSize::Chip12)
                 .debug_selector(|| "fp-entry-done".into())
                 .flex_none()
                 .text_color(colors.status_ok_text.hsla)

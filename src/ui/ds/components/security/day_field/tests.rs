@@ -316,3 +316,30 @@ fn the_ring_shows_for_the_keyboard_only(cx: &mut TestAppContext) {
     let day = cx.debug_bounds("fp-day-2026-12-24").expect("the day");
     assert_eq!(ring, day);
 }
+
+/// In a small window it moves over as far as it has to, and not only when it
+/// would be cut off.
+#[gpui::test]
+fn the_calendar_stays_on_the_sheet(cx: &mut TestAppContext) {
+    let shape = EntryShape::of(EntryStep::Narrow);
+    let (_, cx) = days(cx, Some(date(2026, 11, 30)), shape);
+    click(cx, "fp-day-field");
+    let calendar = |cx: &mut VisualTestContext| cx.debug_bounds("fp-calendar").expect("open");
+    cx.simulate_resize(gpui::size(px(2000.), px(1500.)));
+    let free = calendar(cx);
+    let room = px(16.);
+    for less in [-40., 0., 1., 8., 15., 16., 17., 60.].map(px) {
+        let window = gpui::size(free.right() + room - less, free.bottom() + room - less);
+        cx.simulate_resize(window);
+        let now = calendar(cx);
+        assert_eq!(now.size, free.size);
+        // It never leaves at the top: there are the days.
+        let moved = less.max(px(0.));
+        let up = moved.min(free.top());
+        assert!(
+            (free.left() - now.left() - moved).abs() <= px(0.5),
+            "{less:?}"
+        );
+        assert!((free.top() - now.top() - up).abs() <= px(0.5), "{less:?}");
+    }
+}
