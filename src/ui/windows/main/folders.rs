@@ -28,7 +28,7 @@ use crate::ui::ds::components::main_window::{
     VaultMark,
 };
 use crate::ui::ds::icons::FpIcon;
-use crate::ui::vm::main::{FolderPage, Naming, Place, SidebarItem, SidebarRow, Zone};
+use crate::ui::vm::main::{FolderPage, Naming, Place, SidebarItem, SidebarRow, Subject, Zone};
 use crate::ui::vm::question::Question;
 
 /// The field the name of a folder is written in.
@@ -138,8 +138,22 @@ impl MainView {
         pane: &SidebarPane,
         window: &Window,
     ) -> bool {
-        let at_the_keys = self.item_at_the_keys(pane, window);
-        at_the_keys.and_then(SidebarItem::folder) == inside.map(|id| &**id)
+        self.next_folder_in(pane, window) == inside.map(|id| &**id)
+    }
+
+    /// The folder ⇧⌘N makes the next one in: beside the one whose name is
+    /// written, or else in the one whose menu is open or the keyboard is on.
+    /// `None` is the top of the vault.
+    fn next_folder_in(&self, pane: &SidebarPane, window: &Window) -> Option<&str> {
+        match (self.vm.naming(), &self.row_menu) {
+            (Some(Naming::New { inside }), _) => inside.as_deref(),
+            (Some(Naming::Folder(_)), _) => None,
+            (None, Some(menu)) => match &menu.about {
+                Subject::Folder(folder) => Some(folder),
+                _ => None,
+            },
+            (None, None) => self.item_at_the_keys(pane, window)?.folder(),
+        }
     }
 
     /// Puts the keyboard on the row of a folder, or on the button in its
@@ -175,15 +189,11 @@ impl MainView {
     /// folder does, which shows the same keys. While the name of a new one is
     /// written it is the next one beside that.
     pub(super) fn begin_folder_here(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let inside = match self.vm.naming() {
-            Some(Naming::New { inside }) => inside.clone(),
-            Some(Naming::Folder(_)) => None,
-            None => match self.the_keys_mean(window, cx) {
-                TheKeys::Folder(folder) => Some(folder),
-                TheKeys::Entry | TheKeys::Place => None,
-                TheKeys::Nothing => return,
-            },
-        };
+        if self.vm.naming().is_none() && self.the_keys_mean(window, cx) == TheKeys::Nothing {
+            return;
+        }
+        let inside = self.next_folder_in(self.sidebar_pane.read(cx), window);
+        let inside = inside.map(|id| id.to_string().into());
         self.begin_folder(inside, window, cx);
     }
 

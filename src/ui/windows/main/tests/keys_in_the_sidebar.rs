@@ -459,6 +459,58 @@ fn one_plus_shows_the_keys_for_a_new_folder(cx: &mut TestAppContext) {
     assert!(!shows(cx, None) && !shows(cx, Some(&head)));
 }
 
+/// While a name is written or a menu is open the keyboard is on no row. The
+/// button that shows the keys goes by what is open then, as they do.
+#[gpui::test]
+fn the_plus_with_the_keys_goes_by_what_is_open(cx: &mut TestAppContext) {
+    let app = open(cx, customers());
+    app.lock_screen_is_gone(cx);
+    let head = app.folder_id(cx, "Customers");
+    let work = app.folder_id(cx, "Work");
+    let vault = app.view.read_with(cx, |view, _| view.vault_name());
+    let of_the_vault = app.place_row(cx, Zone::Middle, &vault);
+    let of_work = app.place_of(cx, "Work");
+    // What is open, the keys that open it, and where the next folder comes.
+    let opens = [
+        ("a new customer", "Customers", "cmd-shift-n", Some(&head)),
+        ("a new folder", "", "cmd-shift-n", None),
+        ("another name", "Work", "cmd-e", None),
+        (
+            "the menu of the customers",
+            "Customers",
+            "ctrl-enter",
+            Some(&head),
+        ),
+        ("the menu of a folder", "", "", Some(&work)),
+        ("the menu of a vault", "Customers", "", None),
+    ];
+    for (what, on, keys, inside) in opens {
+        app.with(cx, |view, window, cx| view.focus_list(window, cx));
+        match on {
+            "Customers" => app.keys_on_the_head(cx, on),
+            "" => {}
+            folder => app.keys_to_folder(cx, folder),
+        }
+        match (keys, inside) {
+            ("", Some(_)) => app.right_click(cx, of_work),
+            ("", None) => app.right_click(cx, of_the_vault),
+            _ => app.keys(cx, keys),
+        }
+        app.wait(cx, READ);
+        let (at_the_top, in_the_head) = app.with(cx, |view, window, cx| {
+            let pane = view.sidebar_pane.read(cx);
+            let shows = |inside| view.new_folder_comes_into(inside, pane, window);
+            (shows(None), shows(Some(&head)))
+        });
+        assert_eq!(at_the_top, inside.is_none(), "{what}");
+        assert_eq!(in_the_head, inside == Some(&head), "{what}");
+        app.keys(cx, "cmd-shift-n");
+        let inside = inside.cloned();
+        assert_eq!(app.naming(cx), Some(Naming::New { inside }), "{what}");
+        app.keys(cx, "escape");
+    }
+}
+
 /// The menu of the row that is selected opens by key also when that row was
 /// scrolled out of sight.
 #[gpui::test]
