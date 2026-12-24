@@ -115,7 +115,7 @@ fn a_change_builds_what_it_touches_once_and_nothing_else() {
         "a space at the end is no other search"
     );
     assert_eq!(
-        built(&mut |window| window.vm.show_kind(Some(ListKind::Web))),
+        built(&mut |window| window.vm.narrow(Some(Narrow::Kind(ListKind::Web)))),
         [0, 0, 1, 1]
     );
     assert_eq!(

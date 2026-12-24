@@ -425,7 +425,7 @@ fn typing_on_closes_the_question() {
     window.search("nhp");
     let now = Instant::now();
     assert_eq!(window.vm.press(PressedBy::Return, now), Press::Asked);
-    window.vm.show_kind(Some(ListKind::Sap));
+    window.vm.narrow(Some(Narrow::Kind(ListKind::Sap)));
     assert!(!window.vm.asks());
 }
 

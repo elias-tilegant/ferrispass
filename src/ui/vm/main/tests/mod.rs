@@ -103,6 +103,11 @@ impl New {
         self.field("SAP_LINE", line)
     }
 
+    fn tagged(mut self, tag: &str) -> Self {
+        self.tags.push(tag.into());
+        self
+    }
+
     fn starred(mut self) -> Self {
         self.tags.push(FAVORITE_TAG.into());
         self

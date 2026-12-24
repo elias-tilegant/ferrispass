@@ -31,15 +31,19 @@ use crate::ui::ds::components::Shortcut;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, tabular_figures, u};
-use crate::ui::vm::main::{Does, EntryKey, FieldId, ListKind, MenuCommand, PressedBy, Subject};
+use crate::ui::vm::main::{Does, EntryKey, FieldId, MenuCommand, Narrow, PressedBy, Subject};
 
 /// How wide a menu is, in points.
 pub(super) const WIDTH: f32 = 240.;
 
+/// How high a menu grows before it scrolls, in points. Every command of an
+/// entry has room in it, and it has room in the lowest window.
+const HEIGHT: f32 = 460.;
+
 /// Which menu is open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum MenuKind {
-    /// The kinds to narrow the list to.
+    /// The kinds and what else the list can be narrowed to.
     Kinds,
     /// What else to do with the entry.
     Entry,
@@ -66,9 +70,9 @@ pub(super) struct RowMenu {
 }
 
 /// What a row does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Runs {
-    Show(Option<ListKind>),
+    Show(Option<Narrow>),
     Command(CommandId),
 }
 
@@ -101,16 +105,27 @@ impl MainView {
     pub(super) fn menu_rows(&self, kind: MenuKind) -> Vec<MenuRow> {
         let commands = match kind {
             MenuKind::Kinds => {
-                let kinds = self.vm.list().map(|list| list.head.kinds.as_slice());
-                let kinds = kinds.unwrap_or_default().iter();
-                return kinds
-                    .map(|kind| MenuRow {
-                        label: kind.word.clone(),
-                        runs: Runs::Show(kind.kind),
+                let Some(head) = self.vm.list().map(|list| &list.head) else {
+                    return Vec::new();
+                };
+                let begins_the_tags = |at: usize| {
+                    let is_tag = |at: usize| matches!(head.more[at].to, Some(Narrow::Tag(_)));
+                    is_tag(at) && at.checked_sub(1).is_none_or(|before| !is_tag(before))
+                };
+                let more = head.more.iter().enumerate();
+                let more = more.map(|(at, choice)| (choice, at == 0 || begins_the_tags(at)));
+                return head
+                    .kinds
+                    .iter()
+                    .map(|kind| (kind, false))
+                    .chain(more)
+                    .map(|(choice, apart)| MenuRow {
+                        label: choice.word.clone(),
+                        runs: Runs::Show(choice.to.clone()),
                         keys: None,
-                        count: Some(kind.count),
-                        chosen: Some(kind.chosen),
-                        apart: false,
+                        count: Some(choice.count),
+                        chosen: Some(choice.chosen),
+                        apart,
                     })
                     .collect();
             }
@@ -162,6 +177,7 @@ impl MainView {
             .unwrap_or(0);
         self.close_menu(window, cx);
         self.menu = Some(OpenMenu { kind, at: Some(at) });
+        self.menu_scroll.scroll_to_item(at);
         window.focus(&self.menu_focus, cx);
         self.menu_changed(kind, cx);
     }
@@ -320,6 +336,8 @@ impl MainView {
     }
 
     fn go_in_menu(&mut self, menu: OpenMenu, at: usize, cx: &mut Context<Self>) {
+        // Many tags are more than the menu has room for.
+        self.menu_scroll.scroll_to_item(at);
         let at = Some(at);
         self.menu = Some(OpenMenu { at, ..menu });
         self.menu_changed(menu.kind, cx);
@@ -334,14 +352,14 @@ impl MainView {
     ) {
         // A menu that is about another entry by now, or has other rows, is
         // not the one that was chosen from.
-        let row = |main: &Self| main.menu_rows(kind).get(at).map(|row| row.runs);
+        let row = |main: &Self| main.menu_rows(kind).get(at).map(|row| row.runs.clone());
         let meant = row(self);
         self.settle(window, cx);
-        let runs = row(self).filter(|runs| self.menu_is_open(kind) && meant == Some(*runs));
+        let runs = row(self).filter(|runs| self.menu_is_open(kind) && meant.as_ref() == Some(runs));
         let about = self.row_menu.as_ref().map(|menu| menu.about.clone());
         self.close_menu(window, cx);
         match runs {
-            Some(Runs::Show(kind)) => self.show_kind(kind, window, cx),
+            Some(Runs::Show(to)) => self.narrow(to, window, cx),
             Some(Runs::Command(id)) => {
                 self.run_command(id, &about.unwrap_or(Subject::Shown), window, cx);
             }
@@ -451,7 +469,7 @@ fn drawn(
             tr!("main.menu.about", name = about.unwrap_or_default())
         }
     };
-    Some(list(name, rows, open, &main.menu_focus, this.clone(), cx))
+    Some(list(name, rows, open, main, this.clone(), cx))
 }
 
 /// The menu `kind` while it is open, hung with its right upper corner under
@@ -500,7 +518,7 @@ fn list(
     name: SharedString,
     rows: Vec<MenuRow>,
     open: OpenMenu,
-    focus: &FocusHandle,
+    main: &MainView,
     this: WeakEntity<MainView>,
     cx: &App,
 ) -> AnyElement {
@@ -523,11 +541,14 @@ fn list(
         .debug_selector(|| "fp-main-menu".into())
         .role(Role::Menu)
         .aria_label(name)
-        .track_focus(focus)
+        .track_focus(&main.menu_focus)
         .occlude()
         .flex()
         .flex_col()
         .w(u(WIDTH))
+        .max_h(u(HEIGHT))
+        .overflow_y_scroll()
+        .track_scroll(&main.menu_scroll)
         .p(u(dimension::SPACE_6))
         .rounded(px(dimension::RADIUS_LG))
         .bg(colors.bg_elevated.hsla)
@@ -535,7 +556,7 @@ fn list(
         .on_mouse_down_out(on(&this, move |main, _, window, cx| {
             main.close_menu(window, cx);
         }))
-        .children(rows.into_iter().enumerate().flat_map(|(at, row)| {
+        .children(rows.into_iter().enumerate().map(|(at, row)| {
             let line = row.apart.then(|| {
                 div()
                     .flex_none()
@@ -543,7 +564,6 @@ fn list(
                     .mx(u(dimension::SPACE_8))
                     .my(u(dimension::SPACE_6))
                     .bg(colors.border_separator.hsla)
-                    .into_any_element()
             });
             let label = match row.count {
                 Some(count) => SharedString::from(format!("{}, {count}", row.label)),
@@ -623,7 +643,12 @@ fn list(
                         .text_color(colors.text_secondary.hsla)
                         .child(count.to_string())
                 }));
-            [line, Some(drawn.into_any_element())].into_iter().flatten()
+            div()
+                .flex_none()
+                .flex()
+                .flex_col()
+                .children(line)
+                .child(drawn)
         }))
         .into_any_element()
 }

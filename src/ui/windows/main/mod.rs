@@ -65,8 +65,8 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Entity, FocusHandle, Focusable as _,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, Render, SharedString,
-    StyleRefinement, Styled as _, Subscription, Task, WeakEntity, Window, div, px,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, Render, ScrollHandle,
+    SharedString, StyleRefinement, Styled as _, Subscription, Task, WeakEntity, Window, div, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 
@@ -141,6 +141,7 @@ pub struct MainView {
     /// The one button of the page of a new vault, which has no list.
     start_focus: FocusHandle,
     menu_focus: FocusHandle,
+    menu_scroll: ScrollHandle,
 
     /// Which row of each zone the keys are on, once they have moved.
     cursors: [Option<usize>; 3],
@@ -307,6 +308,7 @@ impl MainView {
             zone_focus: std::array::from_fn(|_| cx.focus_handle()),
             start_focus: cx.focus_handle(),
             menu_focus,
+            menu_scroll: ScrollHandle::new(),
             cursors: [None; 3],
             sidebar_shown: true,
             buttons: None,

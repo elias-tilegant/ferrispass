@@ -425,6 +425,7 @@ pub struct ListHead {
     title: Title,
     pick: Option<QuietVerb>,
     voice: Option<AnyElement>,
+    offers_more: bool,
 }
 
 impl ListHead {
@@ -447,6 +448,7 @@ impl ListHead {
             title: Title::Named(name.into(), None),
             pick: None,
             voice: None,
+            offers_more: false,
         }
     }
 
@@ -465,6 +467,7 @@ impl ListHead {
             title: Title::Kinds(kinds.into_iter().collect(), Box::new(all)),
             pick: None,
             voice: None,
+            offers_more: false,
         }
     }
 
@@ -472,6 +475,13 @@ impl ListHead {
         if let Title::Named(_, count) = &mut self.title {
             *count = Some(entries.to_string().into());
         }
+        self
+    }
+
+    /// The pick has choices beside the kinds. Its verb stands behind the
+    /// kinds then, also when each of them has room.
+    pub fn offers_more(mut self, more: bool) -> Self {
+        self.offers_more = more;
         self
     }
 
@@ -620,7 +630,8 @@ fn read_out(
 
 /// Which of the kinds a head has room for, as places in their row. `widths`
 /// has the width of each, `gap` lies between two, and `pick` is what the pick
-/// for all of them needs, which shows as soon as one is left out. The last
+/// for all of them needs, which shows as soon as one is left out, or
+/// `always`. The last
 /// ones go first; the first, which is "All", and the chosen one stay as long
 /// as there is any room.
 fn kinds_with_room(
@@ -628,6 +639,7 @@ fn kinds_with_room(
     chosen: Option<usize>,
     gap: Pixels,
     pick: Pixels,
+    always: bool,
     room: Pixels,
 ) -> Vec<usize> {
     let mut shown: Vec<usize> = (0..widths.len()).collect();
@@ -635,10 +647,11 @@ fn kinds_with_room(
         let words = shown.iter().fold(px(0.), |sum, at| sum + widths[*at]);
         words + gap * shown.len().saturating_sub(1) as f32
     };
-    if wide(&shown) <= room {
+    let beside_the_pick = room - pick;
+    if wide(&shown) <= if always { beside_the_pick } else { room } {
         return shown;
     }
-    let room = room - pick;
+    let room = beside_the_pick;
     while shown.len() > 1 && wide(&shown) > room {
         let last = shown
             .iter()
@@ -657,11 +670,13 @@ struct KindLine {
     chosen: Option<usize>,
     all: AnyElement,
     shown: Vec<usize>,
+    /// The pick has something the line has not.
+    offers_more: bool,
     picks: bool,
 }
 
 impl KindLine {
-    fn new(kinds: Vec<KindWord>, all: QuietVerb) -> Self {
+    fn new(kinds: Vec<KindWord>, all: QuietVerb, offers_more: bool) -> Self {
         Self {
             chosen: kinds.iter().position(|kind| kind.chosen),
             kinds: kinds
@@ -673,6 +688,7 @@ impl KindLine {
                 .on(Underlay::List)
                 .into_any_element(),
             shown: Vec::new(),
+            offers_more,
             picks: false,
         }
     }
@@ -733,8 +749,15 @@ impl Element for KindLine {
         let widths: Vec<_> = sizes.iter().map(|size| size.width).collect();
         let pick = self.all.layout_as_root(free, window, cx);
         let gap = u(dimension::SPACE_16).to_pixels(window.rem_size());
-        self.shown = kinds_with_room(&widths, self.chosen, gap, pick.width, bounds.size.width);
-        self.picks = self.shown.len() < self.kinds.len();
+        self.shown = kinds_with_room(
+            &widths,
+            self.chosen,
+            gap,
+            pick.width,
+            self.offers_more,
+            bounds.size.width,
+        );
+        self.picks = self.offers_more || self.shown.len() < self.kinds.len();
         let middle = |height: Pixels| bounds.top() + (bounds.size.height - height) / 2.;
         let mut left = bounds.left();
         if let [only] = self.shown[..] {
@@ -818,7 +841,7 @@ impl RenderOnce for ListHead {
                         .child(count)
                 }))
             }
-            Title::Kinds(kinds, all) => one.child(KindLine::new(kinds, *all)),
+            Title::Kinds(kinds, all) => one.child(KindLine::new(kinds, *all, self.offers_more)),
         };
         let height = Self::height(self.voice.is_some(), true);
         div()
@@ -1137,7 +1160,7 @@ mod tests {
     fn the_last_kinds_give_way_to_the_pick() {
         let widths = [40., 50., 60., 70.].map(px);
         let shown =
-            |room: f32, chosen| kinds_with_room(&widths, chosen, px(10.), px(30.), px(room));
+            |room: f32, chosen| kinds_with_room(&widths, chosen, px(10.), px(30.), false, px(room));
         assert_eq!(shown(250., Some(0)), [0, 1, 2, 3], "exactly the room");
         assert_eq!(shown(249., Some(0)), [0, 1, 2]);
         assert_eq!(shown(200., Some(0)), [0, 1, 2]);
@@ -1145,7 +1168,7 @@ mod tests {
         assert_eq!(shown(199., Some(3)), [0, 3], "the chosen one stays");
         assert_eq!(shown(120., Some(3)), [3], "at last alone");
         assert_eq!(shown(10., None), [0], "never nothing");
-        assert!(kinds_with_room(&[], None, px(10.), px(30.), px(0.)).is_empty());
+        assert!(kinds_with_room(&[], None, px(10.), px(30.), false, px(0.)).is_empty());
     }
 
     /// Every kind there is, in the narrowest list and in large text: nothing

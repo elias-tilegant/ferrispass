@@ -57,7 +57,7 @@ pub use detail::{
     LineVm, MainAction, Notice, ProductionQuestion, SapGui, SecondAction, Unsaved,
 };
 pub use folders::{FolderPage, FolderRow, Goal, Holds, Naming};
-pub use index::{ListKind, SignInField};
+pub use index::{ListKind, Narrow, SignInField};
 pub use landscape::SystemRole;
 pub use menu::{MenuCommand, Subject};
 pub use pages::{NamedVault, NoMatch, NothingSelected, Offered, Page, evening};
@@ -200,6 +200,7 @@ struct SidebarKey {
     naming: Option<Naming>,
     /// Folders that are unfolded only while something is carried over them.
     unfolded_for_a_drag: Vec<SharedString>,
+    update: Option<UpdateHint>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -210,7 +211,7 @@ struct ListKey {
     vault: SharedString,
     place: Place,
     query: String,
-    filter: Option<ListKind>,
+    filter: Option<Narrow>,
     /// Which entries were used and when, for the list of those. It stays as
     /// it is while an entry is selected: the row somebody copies from does
     /// not jump to the top under the pointer.
@@ -270,7 +271,7 @@ struct Asked {
 pub struct MainWindowVm {
     place: Place,
     query: String,
-    filter: Option<ListKind>,
+    filter: Option<Narrow>,
     choice: Option<Choice>,
     follow: Follow,
     /// The entry somebody has just taken out of the list here.
@@ -359,11 +360,11 @@ impl MainWindowVm {
         !self.query.trim().is_empty()
     }
 
-    /// The kind somebody chose. The list shows all kinds while it has none of
-    /// this one, and says so in its head, so a choice never makes a place or a
-    /// search look empty.
-    pub fn filter(&self) -> Option<ListKind> {
-        self.filter
+    /// What somebody narrowed the list to. The list shows everything while it
+    /// has nothing of that, and says so in its head, so a choice never makes a
+    /// place or a search look empty.
+    pub fn filter(&self) -> Option<&Narrow> {
+        self.filter.as_ref()
     }
 
     /// The entry the page shows and the keys act on.
@@ -439,13 +440,14 @@ impl MainWindowVm {
         self.set_query("");
     }
 
-    /// Narrows the list to one kind, or shows all kinds again.
-    pub fn show_kind(&mut self, kind: Option<ListKind>) {
-        if self.filter == kind {
+    /// Narrows the list to one kind, one tag or the entries with a code, or
+    /// shows everything again.
+    pub fn narrow(&mut self, to: Option<Narrow>) {
+        if self.filter == to {
             return;
         }
         self.question = None;
-        self.filter = kind;
+        self.filter = to;
         self.follow = if self.is_searching() {
             Follow::FirstMatch
         } else {
@@ -1051,6 +1053,7 @@ impl MainWindowVm {
             sync,
             naming: self.naming.clone(),
             unfolded_for_a_drag: self.unfolded_for_a_drag.clone(),
+            update,
         };
         self.sidebar = Some((key, sidebar));
         true
@@ -1098,7 +1101,7 @@ impl MainWindowVm {
                 place: &self.place,
                 vault: &name,
                 query: &self.query,
-                filter: self.filter,
+                filter: self.filter.as_ref(),
                 now: around.now,
             },
         );
@@ -1109,7 +1112,7 @@ impl MainWindowVm {
             vault: name,
             place: self.place.clone(),
             query: self.query.trim().to_string(),
-            filter: self.filter,
+            filter: self.filter.clone(),
             used,
             day,
             expired,

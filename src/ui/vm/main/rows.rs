@@ -24,13 +24,14 @@
 //!   Only then does it have two groups. What was in such a folder is among the
 //!   entries, with the name of the folder: one of them can come back alone.
 
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use chrono::{DateTime, Local, TimeZone};
 use gpui::SharedString;
 
 use super::folders::FolderRow;
-use super::index::{Index, Indexed, ListKind};
+use super::index::{Index, Indexed, ListKind, Narrow};
 use super::landscape::SystemRole;
 use super::{EntryKey, Place, words};
 use crate::app::kinds::Sid;
@@ -200,12 +201,12 @@ impl ListItem {
     }
 }
 
-/// A kind the list can be narrowed to, with how many entries it would show.
-/// Only kinds that occur are among them.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Something the list can be narrowed to, with how many entries it would
+/// show. Only what occurs is among them.
+#[derive(Clone, PartialEq, Eq)]
 pub struct KindCount {
-    /// `None` for all kinds.
-    pub kind: Option<ListKind>,
+    /// `None` for everything.
+    pub to: Option<Narrow>,
     pub word: SharedString,
     pub count: usize,
     pub chosen: bool,
@@ -225,8 +226,11 @@ pub struct ListHead {
     /// window can search are one: the one it shows.
     pub scope: Option<SharedString>,
     /// The kinds to choose from, all of them first. Empty outside a search
-    /// when the place has entries of one kind only.
+    /// when nothing tells the entries of the place apart.
     pub kinds: Vec<KindCount>,
+    /// What else there is to choose: the entries with a one-time code, then
+    /// the tags. Each only while some of the entries have it and others not.
+    pub more: Vec<KindCount>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -272,7 +276,7 @@ pub(super) struct Asked<'a> {
     /// The name of the vault, see `sidebar::named`.
     pub vault: &'a SharedString,
     pub query: &'a str,
-    pub filter: Option<ListKind>,
+    pub filter: Option<&'a Narrow>,
     pub now: DateTime<Local>,
 }
 
@@ -284,24 +288,30 @@ pub(super) fn build(index: &Index, vault: &OpenVault<'_>, asked: &Asked<'_>) -> 
     // when the kind is back.
     let filter = asked
         .filter
-        .filter(|kind| listed.iter().any(|entry| entry.kind == *kind));
+        .filter(|to| listed.iter().any(|entry| to.takes(entry)));
 
     let mut kinds: Vec<KindCount> = ListKind::ALL
         .into_iter()
         .map(|kind| KindCount {
-            kind: Some(kind),
+            to: Some(Narrow::Kind(kind)),
             word: words::kind_choice(kind),
             count: listed.iter().filter(|entry| entry.kind == kind).count(),
-            chosen: filter == Some(kind),
+            chosen: filter == Some(&Narrow::Kind(kind)),
         })
         .filter(|choice| choice.count > 0)
         .collect();
-    if searching || kinds.len() > 1 {
+    if kinds.len() == 1 && !searching {
+        kinds.clear();
+    }
+    let more = more_choices(&listed, filter);
+    if searching || !kinds.is_empty() || !more.is_empty() {
         kinds.insert(
             0,
             KindCount {
-                kind: None,
-                word: if searching {
+                to: None,
+                // Where the entries are of one kind there is no other to
+                // speak of.
+                word: if searching || kinds.is_empty() {
                     tr!("main.kind.all")
                 } else {
                     tr!("main.kind.any")
@@ -310,13 +320,11 @@ pub(super) fn build(index: &Index, vault: &OpenVault<'_>, asked: &Asked<'_>) -> 
                 chosen: filter.is_none(),
             },
         );
-    } else {
-        kinds.clear();
     }
 
     let shown: Vec<&Indexed> = listed
         .into_iter()
-        .filter(|entry| filter.is_none_or(|kind| entry.kind == kind))
+        .filter(|entry| filter.is_none_or(|to| to.takes(entry)))
         .collect();
     let folders: &[_] = match asked.place {
         Place::Trash if !searching && filter.is_none() => &index.deleted,
@@ -351,9 +359,35 @@ pub(super) fn build(index: &Index, vault: &OpenVault<'_>, asked: &Asked<'_>) -> 
             searching,
             scope: searching.then(|| tr!("main.search.scope", vault = asked.vault)),
             kinds,
+            more,
         },
         items,
     }
+}
+
+/// The choices beside the kinds. What all entries have, or none, would leave
+/// the list as it is, so it is no choice.
+fn more_choices(listed: &[&Indexed], filter: Option<&Narrow>) -> Vec<KindCount> {
+    let choice = |to: Narrow, word: SharedString, count: usize| KindCount {
+        chosen: filter == Some(&to),
+        to: Some(to),
+        word,
+        count,
+    };
+    let codes = listed.iter().filter(|entry| entry.has_code).count();
+    let mut tags = BTreeMap::<&SharedString, usize>::new();
+    for tag in listed.iter().flat_map(|entry| &entry.tags) {
+        *tags.entry(tag).or_default() += 1;
+    }
+    let mut tags: Vec<_> = tags.into_iter().collect();
+    tags.sort_by_cached_key(|(tag, _)| tag.to_lowercase());
+    std::iter::once(choice(Narrow::WithCode, tr!("main.kind.code"), codes))
+        .chain(tags.into_iter().map(|(tag, count)| {
+            let word = format!("#{tag}");
+            choice(Narrow::Tag(tag.clone()), word.into(), count)
+        }))
+        .filter(|choice| (1..listed.len()).contains(&choice.count))
+        .collect()
 }
 
 /// The entries of the place or of the search, in the order of the list. A
@@ -614,6 +648,18 @@ impl std::fmt::Debug for ListItem {
     }
 }
 
+/// The word of a tag is one somebody wrote, so it is not printed.
+impl std::fmt::Debug for KindCount {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("KindCount")
+            .field("to", &self.to)
+            .field("count", &self.count)
+            .field("chosen", &self.chosen)
+            .finish()
+    }
+}
+
 impl std::fmt::Debug for ListVm {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
@@ -621,6 +667,7 @@ impl std::fmt::Debug for ListVm {
             .field("count", &self.head.count)
             .field("searching", &self.head.searching)
             .field("kinds", &self.head.kinds)
+            .field("more", &self.head.more)
             .field("items", &self.items)
             .finish()
     }

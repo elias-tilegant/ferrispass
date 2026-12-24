@@ -386,7 +386,7 @@ fn a_search_shows_the_kinds_it_found_with_their_counts() {
         );
         assert_eq!(window.list().head.scope.as_deref(), Some("In Beratung"));
 
-        window.vm.show_kind(Some(ListKind::Sap));
+        window.vm.narrow(Some(Narrow::Kind(ListKind::Sap)));
         window.refresh();
         assert_eq!(window.list().head.count, 4);
         assert!(window.list().rows().all(|row| row.kind == ListKind::Sap));
@@ -401,7 +401,7 @@ fn a_search_shows_the_kinds_it_found_with_their_counts() {
 fn a_chosen_kind_that_a_search_leaves_behind_hides_nothing() {
     let mut window = open(consultant());
     window.search("n");
-    window.vm.show_kind(Some(ListKind::Server));
+    window.vm.narrow(Some(Narrow::Kind(ListKind::Server)));
     window.search("nhp");
     assert_eq!(window.titles(), ["NHP 100", "NHP 100"]);
     assert!(window.list().head.kinds[0].chosen, "all kinds");
@@ -907,7 +907,7 @@ fn a_chosen_kind_never_makes_a_place_or_a_search_look_empty() {
         new("NHP 100").login("N.WEISS").add(root);
     }));
     window.search("nh");
-    window.vm.show_kind(Some(ListKind::Web));
+    window.vm.narrow(Some(Narrow::Kind(ListKind::Web)));
     window.refresh();
     assert_eq!(window.titles(), ["NH Portal"]);
     window.search("nhp");
@@ -957,7 +957,7 @@ fn a_chosen_kind_never_makes_a_place_or_a_search_look_empty() {
             "trash" => Place::Trash,
             _ => Place::AllItems,
         });
-        window.vm.show_kind(Some(ListKind::Web));
+        window.vm.narrow(Some(Narrow::Kind(ListKind::Web)));
         window.refresh();
         assert_eq!(window.titles(), ["Portal"], "{place}");
         window
@@ -975,10 +975,10 @@ fn a_chosen_kind_never_makes_a_place_or_a_search_look_empty() {
         );
         let all: Vec<&KindCount> = window.list().head.kinds.iter().collect();
         assert!(
-            all.is_empty() || all[0].chosen && all[0].kind.is_none(),
+            all.is_empty() || all[0].chosen && all[0].to.is_none(),
             "{place}: the head says that all kinds are shown"
         );
-        window.vm.show_kind(Some(ListKind::Note));
+        window.vm.narrow(Some(Narrow::Kind(ListKind::Note)));
         window.refresh();
         assert_eq!(window.list().head.count, 2, "{place}: a kind it never had");
     }
@@ -1027,4 +1027,97 @@ fn an_entry_used_at_an_earlier_time_on_the_clock_is_listed_too() {
         window.refresh();
         assert_eq!(window.list().head.count, count, "{path}");
     }
+}
+
+/// Which choices there are beside the kinds, with their counts.
+fn more(window: &Window) -> Vec<String> {
+    let more = window.list().head.more.iter();
+    more.map(|choice| {
+        let chosen = if choice.chosen { "*" } else { "" };
+        format!("{} {}{chosen}", choice.word, choice.count)
+    })
+    .collect()
+}
+
+/// Codes and tags are a choice only where some entries have them and others
+/// have not. The tag that makes the star is none.
+#[test]
+fn codes_and_tags_are_a_choice_where_they_tell_entries_apart() {
+    let mut window = open(vault(|root| {
+        let bank = |title: &str| new(title).login("nora").url("https://bank.example");
+        bank("Account").code().tagged("bank").starred().add(root);
+        bank("Card")
+            .code()
+            .tagged("bank")
+            .tagged("Abroad")
+            .add(root);
+        bank("Letter").add(root);
+        folder(root, "With both", |both| {
+            bank("Loan").code().tagged("bank").add(both);
+            bank("Savings").code().tagged("bank").add(both);
+        });
+    }));
+    window.go_to(Place::AllItems);
+    assert_eq!(
+        more(&window),
+        ["With one-time code 4", "#Abroad 1", "#bank 4"]
+    );
+    assert_eq!(window.list().head.kinds[0].word, "All");
+    assert_eq!(window.list().head.kinds.len(), 1, "they are of one kind");
+    window.vm.narrow(Some(Narrow::Tag("Abroad".into())));
+    window.refresh();
+    assert_eq!(window.titles(), ["Card"]);
+    assert_eq!(more(&window)[1], "#Abroad 1*");
+    window.vm.narrow(Some(Narrow::WithCode));
+    window.refresh();
+    assert_eq!(window.list().head.count, 4);
+    window.vm.narrow(None);
+    window.refresh();
+    assert_eq!(window.list().head.count, 5);
+
+    let both = window.folder("With both");
+    window.go_to(both);
+    assert!(more(&window).is_empty(), "all of them have both");
+    assert!(window.list().head.kinds.is_empty());
+}
+
+/// Somebody with neither sees what was there before.
+#[test]
+fn without_codes_and_tags_there_is_no_other_choice() {
+    let window = open(vault(|root| {
+        new("Mail")
+            .login("nora")
+            .url("https://mail.example")
+            .add(root);
+        new("Wi-Fi").password("x").add(root);
+    }));
+    assert!(more(&window).is_empty());
+    assert_eq!(window.list().head.kinds[0].word, "All kinds");
+}
+
+/// A search finds them as well, and a choice it leaves behind hides nothing.
+#[test]
+fn a_search_can_be_narrowed_to_the_entries_with_a_code() {
+    let mut window = open(consultant());
+    window.search("nordhafen");
+    assert_eq!(more(&window), ["With one-time code 1"]);
+    window.vm.narrow(Some(Narrow::WithCode));
+    window.refresh();
+    assert_eq!(window.titles(), ["Ticketportal"]);
+    window.search("nhp");
+    assert_eq!(window.titles().len(), 2, "all of them");
+}
+
+/// A tag is a word somebody wrote, and no log has it.
+#[test]
+fn a_log_has_no_tag() {
+    let mut window = open(vault(|root| {
+        new("A").login("nora").tagged("geheimwort").add(root);
+        new("B").login("nora").add(root);
+    }));
+    window.vm.narrow(Some(Narrow::Tag("geheimwort".into())));
+    window.refresh();
+    assert_eq!(window.titles(), ["A"]);
+    let printed = format!("{:?} {:?}", window.vm, window.list());
+    assert!(!printed.contains("geheimwort"), "{printed}");
 }

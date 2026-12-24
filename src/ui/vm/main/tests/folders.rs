@@ -201,7 +201,7 @@ fn the_trash_lists_deleted_folders_before_the_entries() {
             Some("Brenner GmbH · NWEISS")
         );
         // A choice of a kind is one among the entries.
-        window.vm.show_kind(Some(ListKind::Sap));
+        window.vm.narrow(Some(Narrow::Kind(ListKind::Sap)));
         window.refresh();
         assert_eq!(window.lines(), ["NHP 100", "NHQ 100"]);
     });

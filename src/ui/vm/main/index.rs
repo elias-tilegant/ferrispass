@@ -39,8 +39,8 @@ use crate::app::kinds::{self, EntryKind, RemoteAccess, RemoteProgram, Sid};
 use crate::app::read::{OpenVault, SnapshotId};
 use crate::app::registry::UrlKind;
 use crate::domain::{FaviconImage, VaultEntry, VaultGroup};
-use crate::keepass::EntryTimes;
 use crate::keepass::repository::UNTITLED;
+use crate::keepass::{EntryTimes, FAVORITE_TAG};
 use crate::tr;
 use crate::ui::ds::components::main_window::TileLetter;
 
@@ -102,6 +102,37 @@ impl ListKind {
                     Self::Other
                 }
             }
+        }
+    }
+}
+
+/// What the list can be narrowed to. A place offers only what tells its
+/// entries apart, so nobody without tags or one-time codes sees either.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Narrow {
+    Kind(ListKind),
+    /// The entries with a one-time code.
+    WithCode,
+    Tag(SharedString),
+}
+
+impl Narrow {
+    pub(super) fn takes(&self, entry: &Indexed) -> bool {
+        match self {
+            Self::Kind(kind) => entry.kind == *kind,
+            Self::WithCode => entry.has_code,
+            Self::Tag(tag) => entry.tags.contains(tag),
+        }
+    }
+}
+
+/// A tag is a word somebody wrote, so a log does not have it.
+impl std::fmt::Debug for Narrow {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Kind(kind) => kind.fmt(formatter),
+            Self::WithCode => formatter.write_str("WithCode"),
+            Self::Tag(_) => formatter.write_str("Tag"),
         }
     }
 }
@@ -174,6 +205,8 @@ pub(super) struct Indexed {
     pub deleted_with: Option<usize>,
     pub has_password: bool,
     pub has_code: bool,
+    /// Without the one that makes the star, in the order of the alphabet.
+    pub tags: Vec<SharedString>,
     pub times: EntryTimes,
     /// Where it stands among the systems of its folder.
     pub(super) in_lines: usize,
@@ -546,6 +579,7 @@ impl Indexed {
             deleted_with: None,
             has_password: entry.has_password,
             has_code: entry.has_otp,
+            tags: tags(entry),
             times: times.get(&entry.id).copied().unwrap_or_default(),
             in_lines: 0,
         };
@@ -654,6 +688,14 @@ fn only_names_a_maker(remote: &RemoteAccess, entry: &VaultEntry) -> bool {
         && !says_it(&entry.title)
         && !says_it(&entry.url)
         && !entry.tags.iter().any(|tag| says_it(tag))
+}
+
+fn tags(entry: &VaultEntry) -> Vec<SharedString> {
+    let own = entry.tags.iter().filter(|tag| *tag != FAVORITE_TAG);
+    let mut tags: Vec<_> = own.filter_map(|tag| names::some_name(tag)).collect();
+    tags.sort();
+    tags.dedup();
+    tags
 }
 
 /// Whether the address of an entry opens as a website.

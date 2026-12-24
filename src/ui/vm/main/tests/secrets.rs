@@ -30,6 +30,12 @@ impl Texts {
         self.0.push(text.as_ref().to_string());
     }
 
+    fn narrow(&mut self, to: &Option<Narrow>) {
+        if let Some(Narrow::Tag(tag)) = to {
+            self.say(tag);
+        }
+    }
+
     fn may_say(&mut self, text: &Option<SharedString>) {
         if let Some(text) = text {
             self.say(text);
@@ -45,7 +51,7 @@ impl Texts {
         let MainWindowVm {
             place,
             query,
-            filter: _,
+            filter,
             choice,
             follow: _,
             leaving,
@@ -67,6 +73,7 @@ impl Texts {
         } = vm;
         self.place(place);
         self.say(query);
+        self.narrow(filter);
         for choice in choice.iter().chain(before_search) {
             self.choice(choice);
         }
@@ -246,8 +253,10 @@ impl Texts {
                 has_code: _,
                 times: _,
                 in_lines: _,
+                tags,
             } = entry;
             self.key(key);
+            tags.iter().for_each(|tag| self.say(tag));
             for text in [own_title, user, address, client, line, program] {
                 self.may_say(text);
             }
@@ -310,7 +319,7 @@ impl Texts {
             vault,
             place,
             query,
-            filter: _,
+            filter,
             used: _,
             day: _,
             expired: _,
@@ -318,6 +327,7 @@ impl Texts {
         self.say(vault);
         self.place(place);
         self.say(query);
+        self.narrow(filter);
     }
 
     fn list(&mut self, list: &ListVm) {
@@ -328,17 +338,19 @@ impl Texts {
             searching: _,
             scope,
             kinds,
+            more,
         } = head;
         self.say(name);
         self.may_say(scope);
         for KindCount {
-            kind: _,
+            to,
             word,
             count: _,
             chosen: _,
-        } in kinds
+        } in kinds.iter().chain(more)
         {
             self.say(word);
+            self.narrow(to);
         }
         for item in items.iter() {
             match item {
@@ -583,6 +595,7 @@ fn full_of_secrets() -> VaultDocument {
             new("NHQ 100")
                 .login("N.WEISS")
                 .server("nhq.example")
+                .tagged("Umzug")
                 .add(werk);
             new("Werk VPN")
                 .user("nora")
@@ -718,6 +731,13 @@ fn tour(mut look: impl FnMut(&MainWindowVm, &str)) {
         window.search(query);
         look(&window.vm, query);
     }
+    window.search("");
+    window.go_to(Place::AllItems);
+    for to in [Narrow::Tag("Umzug".into()), Narrow::WithCode] {
+        window.vm.narrow(Some(to));
+        window.refresh();
+        look(&window.vm, "narrowed");
+    }
 }
 
 #[test]
@@ -762,6 +782,7 @@ fn debug_names_no_secret_and_nobodys_data() {
                 "4.12",
                 "Beratung",
                 "nonexistent",
+                "Umzug",
             ] {
                 assert!(!printed.contains(name), "{name} in \"{state}\": {printed}");
             }

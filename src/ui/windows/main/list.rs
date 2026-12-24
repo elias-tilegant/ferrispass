@@ -32,7 +32,9 @@ use crate::ui::ds::components::main_window::{
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::tokens::{TEXT_SIZE_STANDARD, dimension};
 use crate::ui::ds::typography::u;
-use crate::ui::vm::main::{Density, EntryKey, EntryRow as RowVm, FolderRow, ListItem, ListKind};
+use crate::ui::vm::main::{
+    Density, EntryKey, EntryRow as RowVm, FolderRow, ListItem, ListKind, Narrow,
+};
 use crate::ui::vm::save;
 use crate::{tp, tr};
 
@@ -148,6 +150,7 @@ impl MainView {
         }
         let head = &list.head;
         let open = self.menu_is_open(MenuKind::Kinds);
+        let other = head.more.iter().find(|choice| choice.chosen);
         let pick = |label| {
             QuietVerb::new("main-pick-kind", label)
                 .opens(open)
@@ -157,35 +160,33 @@ impl MainView {
         };
         if head.searching {
             let kinds = head.kinds.iter().enumerate().map(|(at, kind)| {
-                let shows = kind.kind;
+                let shows = kind.to.clone();
                 KindWord::new(("main-kind", at), kind.word.clone(), kind.count)
                     .chosen(kind.chosen)
                     .on_click(on(this, move |main, click, window, cx| {
-                        main.show_kind(shows, window, cx);
+                        main.narrow(shows.clone(), window, cx);
                         main.back_to_the_list(click, window, cx);
                     }))
             });
-            return Some(ListHead::kinds(
-                "main-list-head",
-                kinds,
-                pick(tr!("main.group.rest")),
-            ));
+            let rest = other.map_or_else(|| tr!("main.group.rest"), |tag| short(&tag.word));
+            let heads = ListHead::kinds("main-list-head", kinds, pick(rest));
+            return Some(heads.offers_more(!head.more.is_empty()));
         }
         let named = ListHead::new("main-list-head", head.name.clone()).count(head.count);
-        let chosen = head.kinds.iter().find(|kind| kind.chosen);
+        let chosen = other.or_else(|| head.kinds.iter().find(|kind| kind.chosen));
         Some(match chosen {
-            Some(kind) => named.pick(pick(kind.word.clone())),
+            Some(choice) => named.pick(pick(short(&choice.word))),
             None => named,
         })
     }
 
-    pub(super) fn show_kind(
+    pub(super) fn narrow(
         &mut self,
-        kind: Option<ListKind>,
+        to: Option<Narrow>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.vm.show_kind(kind);
+        self.vm.narrow(to);
         self.acted(window, cx);
         self.rows_pane.update(cx, |rows, _| rows.begin_again());
     }
@@ -774,6 +775,17 @@ pub(super) fn tile(
         (None, None, ListKind::Password | ListKind::Other) => EntryTile::new(FpIcon::Key),
     };
     tile.production(production)
+}
+
+/// The word of a choice as the head of the list has room for it. The menu has
+/// the whole one.
+fn short(word: &SharedString) -> SharedString {
+    const ROOM: usize = 18;
+    if word.chars().count() <= ROOM {
+        return word.clone();
+    }
+    let kept: String = word.chars().take(ROOM - 1).collect();
+    format!("{}…", kept.trim_end()).into()
 }
 
 #[cfg(test)]

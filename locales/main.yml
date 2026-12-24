@@ -246,6 +246,10 @@ main:
     web:
       en: Logins
       de: Logins
+    # The entries with a one-time code, in the menu that narrows the list.
+    code:
+      en: With one-time code
+      de: Mit Einmalcode
     # An entry without an address, such as a Wi-Fi password.
     password:
       en: Password
