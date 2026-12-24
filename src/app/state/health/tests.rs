@@ -76,6 +76,12 @@ impl AppState {
         document.snapshot().find_entry(&key.id)
     }
 
+    /// Closes one open vault. The others stay.
+    pub(crate) fn close_for_test(&mut self, vault: OpenVaultId) {
+        let path = self.open_vault_path(vault).expect("open").to_path_buf();
+        self.close_vault(&path);
+    }
+
     pub(crate) fn lock_for_test(&mut self) {
         self.lock_vault_now();
     }
