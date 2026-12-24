@@ -5,15 +5,16 @@
 use gpui::SharedString;
 
 use super::Around;
-use super::list::{Progress, name, title, why};
+use super::list::{Progress, name, why};
+use super::names::{Names, title};
 use crate::app::health::{Due, Finding, Reason, Shared};
 use crate::app::kinds::{EntryKind, SapSystem, classify};
 use crate::app::{AppState, EntryInVault, VaultHealth};
-use crate::ui::vm::panel::{vault_name, web_url};
+use crate::ui::vm::panel::web_url;
 use crate::ui::vm::save::not_saved;
 use crate::{tp, tr};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Notice {
     pub tone: Tone,
     pub headline: SharedString,
@@ -45,7 +46,7 @@ pub enum Tone {
 }
 
 /// One numbered step.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Step {
     pub number: usize,
     pub title: SharedString,
@@ -56,7 +57,7 @@ pub struct Step {
     pub spoken: SharedString,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct StepVerb {
     pub word: SharedString,
     pub action: StepAction,
@@ -71,7 +72,7 @@ pub enum StepAction {
     SignIn,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct MainVerb {
     pub word: SharedString,
     pub action: MainAction,
@@ -95,20 +96,22 @@ pub(super) fn is_only_a_date(health: &VaultHealth<'_>, finding: &Finding) -> boo
     dated && finding.reasons.len() == 1 && health.entry(finding.at).has_password
 }
 
-/// The notice of an entry that needs care. `is_done` says that it got a new
-/// password on this visit, which is in the file and not easy to guess.
+/// The notice of an entry that needs care. `is_younger` says that its password
+/// is known to be younger than the date that has passed. Then it is not the
+/// password that expired.
 pub(super) fn of(
     health: &VaultHealth<'_>,
+    names: &Names,
     finding: &Finding,
     around: &Around,
-    is_done: bool,
+    is_younger: bool,
 ) -> Notice {
     let entry = health.entry(finding.at);
     let vault = health.vault_of(finding.at);
     let reason = finding.reason();
     let dated = matches!(reason, Reason::Expired | Reason::ExpiresSoon);
     let shared = vault.shared.then(|| {
-        let vault = vault_name(vault.path);
+        let vault = names.vault(vault.path);
         tr!("security.notice.shared", vault = vault)
     });
     let tone = if dated { Tone::Date } else { Tone::Attention };
@@ -119,7 +122,7 @@ pub(super) fn of(
 
     // Only the date is left: the entry has no password, or a new one that
     // needs nothing else, and still the old date.
-    let only_the_date = is_done && is_only_a_date(health, finding);
+    let only_the_date = is_younger && is_only_a_date(health, finding);
     if (dated && !entry.has_password) || only_the_date {
         let (headline, why) = if entry.has_password {
             (name(reason), why(reason))
@@ -139,18 +142,23 @@ pub(super) fn of(
             }),
         };
     }
+    let of_the_entry = dated && is_younger;
     let reason_why = match reason {
-        Reason::Expired | Reason::ExpiresSoon => None,
+        Reason::Expired | Reason::ExpiresSoon => of_the_entry.then(|| why(reason)),
         Reason::Reused => finding
             .shared
             .as_ref()
-            .and_then(|shared| also_for(health, shared)),
+            .and_then(|shared| also_for(health, names, shared)),
         Reason::Guessable => Some(why(reason)),
     };
     let why = Some(sentences([reason_why, shared])).filter(|why| !why.is_empty());
     Notice {
         tone,
-        headline: headline(health, finding),
+        headline: if of_the_entry {
+            name(reason)
+        } else {
+            headline(health, finding)
+        },
         why,
         also,
         steps: steps(health, finding.at, around),
@@ -186,8 +194,8 @@ impl Notice {
 }
 
 /// The notice of an entry with a new password. `next` is the entry to go on
-/// with. After a save that failed there is no button for that: it would lead
-/// away from what is wrong.
+/// with, once this one is done. Before that a button would lead away from what
+/// is wrong, or from what may turn out to be.
 pub(super) fn after_a_new_password(
     health: &VaultHealth<'_>,
     at: usize,
@@ -218,7 +226,7 @@ pub(super) fn after_a_new_password(
         why,
         also: Vec::new(),
         steps: Vec::new(),
-        main: go_on.filter(|_| tone != Tone::Attention),
+        main: go_on.filter(|_| tone == Tone::Done),
     }
 }
 
@@ -227,8 +235,21 @@ pub(super) fn sentences<const N: usize>(sentences: [Option<SharedString>; N]) ->
     sentences.join(" ").into()
 }
 
+/// The reason that stands under the entry to start with.
+pub(super) fn on_the_overview(
+    health: &VaultHealth<'_>,
+    finding: &Finding,
+    is_younger: bool,
+) -> SharedString {
+    match (finding.reason(), finding.due) {
+        (reason @ Reason::Expired, _) if is_younger => why(reason),
+        (Reason::ExpiresSoon, Some(due)) if is_younger => entry_due(due),
+        _ => headline(health, finding),
+    }
+}
+
 /// The most urgent reason of an entry, in a few words.
-pub(super) fn headline(health: &VaultHealth<'_>, finding: &Finding) -> SharedString {
+fn headline(health: &VaultHealth<'_>, finding: &Finding) -> SharedString {
     in_a_few_words(health, finding, finding.reason())
 }
 
@@ -290,8 +311,8 @@ fn number(number: usize) -> SharedString {
     }
 }
 
-fn also_for(health: &VaultHealth<'_>, shared: &Shared) -> Option<SharedString> {
-    let mut with = shared.with.iter().map(|at| title(health, *at));
+fn also_for(health: &VaultHealth<'_>, names: &Names, shared: &Shared) -> Option<SharedString> {
+    let mut with = shared.with.iter().map(|at| names.entry(health, *at));
     let first = with.next()?;
     Some(match with.next() {
         None => tr!("security.notice.reused.single", first = first),

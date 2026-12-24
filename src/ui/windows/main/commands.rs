@@ -303,10 +303,11 @@ fn in_menus<A: Action>(
 }
 
 impl MainView {
-    /// Ends what is open for a moment: a menu, and the naming of a folder,
-    /// which keeps what was written. Under a dialog the name waits.
+    /// Ends what is open for a moment: a menu, the calendar, and the naming of
+    /// a folder, which keeps what was written. Under a dialog the name waits.
     pub(super) fn put_away(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_menu(window, cx);
+        self.security.close(window, cx);
         if !self.is_covered(cx) {
             self.end_name(true, window, cx);
         }
@@ -330,7 +331,7 @@ impl MainView {
 
     fn step(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) -> Then {
         if self.menu.is_some() {
-            self.move_in_menu(delta, cx);
+            self.move_in_menu(delta, window, cx);
             return Then::Done;
         }
         if !self.keys_mean_the_list(window, cx) {
@@ -346,7 +347,7 @@ impl MainView {
 
     fn step_to_end(&mut self, last: bool, window: &mut Window, cx: &mut Context<Self>) -> Then {
         if self.menu.is_some() {
-            self.move_to_end_of_menu(last, cx);
+            self.move_to_end_of_menu(last, window, cx);
             return Then::Done;
         }
         if !self.keys_mean_the_list(window, cx) {
@@ -416,7 +417,7 @@ impl MainView {
         Then::Done
     }
 
-    /// Escape takes back one thing at a time.
+    /// Escape takes back one thing at a time. One that is held is one press.
     fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Then {
         // One that is held would answer the question it has just asked, or
         // clear the search once the editor is closed.
@@ -429,7 +430,7 @@ impl MainView {
                 .waiting
                 .as_ref()
                 .is_some_and(|waiting| !waiting.over_another && self.lies_over_the_page()),
-            popover: self.menu.is_some() || self.list_is_open(),
+            popover: self.menu.is_some() || self.list_is_open() || self.security.is_open(cx),
             naming: self.naming.is_some(),
             question: self.asks_to_save() || self.vm.asks() || self.deleting.is_some(),
             editing: self.is_editing() && !self.search_has_focus(window, cx),
@@ -440,7 +441,8 @@ impl MainView {
         match step {
             EscStep::StopWaiting => self.stop_waiting(cx),
             EscStep::ClosePopover if self.list_is_open() => self.close_list(true, window, cx),
-            EscStep::ClosePopover => self.close_menu(window, cx),
+            EscStep::ClosePopover if self.menu.is_some() => self.close_menu(window, cx),
+            EscStep::ClosePopover => self.security.close(window, cx),
             EscStep::DropName => self.end_name(false, window, cx),
             EscStep::AnswerNo if self.is_editing() => {
                 self.answer(Answer::Keep, None, window, cx);

@@ -1,6 +1,7 @@
 //! Servers somebody signs in to with a terminal or over a remote desktop.
 
 use super::Source;
+use crate::domain::start_of;
 
 /// What connects to a server.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -49,7 +50,7 @@ impl Server {
     /// A server has an address that says how to connect to it, such as
     /// `ssh://db02.example`. No browser goes there.
     pub(super) fn at(url: &str) -> Option<Self> {
-        let (scheme, _) = url.trim().split_once("://")?;
+        let (scheme, _) = start_of(url).trim().split_once("://")?;
         Some(Self {
             program: ServerProgram::named(scheme)?,
             source: Source::Heuristic,

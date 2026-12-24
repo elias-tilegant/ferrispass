@@ -1,0 +1,361 @@
+//! The window itself: when there is one, how large it is, and how it makes
+//! room for the main window.
+//!
+//! While it is the only window, everything that asks for the main window gets
+//! this one: the Dock, the item in the menu bar, Quick Access. A file from the
+//! Finder that is not for the first start any more opens the main window
+//! beside it, and the pages stay until somebody has read them.
+//!
+//! For one more vault it opens in front of the main window, which stays what
+//! it is for everything else. A second request brings the same window to the
+//! front.
+
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use gpui::{
+    AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, Global, Pixels, Size,
+    Styled as _, TitlebarOptions, Window, WindowBounds, WindowOptions, point, px, size,
+};
+use gpui_component::Root;
+
+use super::StartView;
+use crate::app::services::first_start::{self, FirstStartService, LastPage};
+use crate::app::services::lock::{self, LockReason};
+use crate::app::start::purpose::{Purpose, Way};
+use crate::app::{AppState, VaultStatus, actions, with_shared_shell, with_shared_state};
+use crate::platform::on_display;
+use crate::ui::ds::ActiveTokens as _;
+use crate::ui::ds::components::start::WINDOW;
+use crate::ui::ds::tokens::TEXT_SIZE_STANDARD;
+use crate::ui::windows::main;
+
+const TITLE: &str = "FerrisPass";
+
+/// Where the buttons of the window begin, and the middle of the low stage they
+/// are in. macOS draws them 14 pixels high whatever the text size is.
+const BUTTONS_LEFT: f32 = 19.;
+const BUTTONS_MIDDLE: f32 = 22.;
+const BUTTON_HEIGHT: f32 = 14.;
+
+/// The window of the first start, while there is one.
+struct StartWindow(AnyWindowHandle);
+
+impl Global for StartWindow {}
+
+/// Whether FerrisPass begins with this window and not with the main one.
+pub(crate) fn is_wanted(state: &Entity<AppState>, cx: &App) -> bool {
+    comes_with_the_app(cx) && first_start::is_due(state.read(cx))
+}
+
+#[cfg(not(test))]
+fn comes_with_the_app(_: &App) -> bool {
+    main::new_main_window()
+}
+
+/// A test puts this there by hand, like the new main window.
+#[cfg(test)]
+pub(super) struct ComesWithTheApp;
+
+#[cfg(test)]
+impl Global for ComesWithTheApp {}
+
+#[cfg(test)]
+fn comes_with_the_app(cx: &App) -> bool {
+    main::new_main_window() || cx.has_global::<ComesWithTheApp>()
+}
+
+pub(crate) fn handle(cx: &App) -> Option<AnyWindowHandle> {
+    cx.try_global::<StartWindow>().map(|window| window.0)
+}
+
+/// In the middle of the main window, and wholly on the display that is on. Not
+/// from inside an update of the main window.
+fn over_the_main_window(size: Size<Pixels>, cx: &mut App) -> Option<Bounds<Pixels>> {
+    let main = actions::main_window(cx)?;
+    let middle = main
+        .update(cx, |_, window, _| window.bounds().center())
+        .ok()?;
+    let displays = cx.displays();
+    let room = (displays.iter().map(|display| display.visible_bounds()))
+        .find(|room| room.contains(&middle))?;
+    Some(within(room, Bounds::centered_at(middle, size)))
+}
+
+/// `window`, moved into `room` as far as it sticks out.
+pub(super) fn within(room: Bounds<Pixels>, mut window: Bounds<Pixels>) -> Bounds<Pixels> {
+    let most = room.bottom_right() - point(window.size.width, window.size.height);
+    window.origin.x = window.origin.x.min(most.x).max(room.origin.x);
+    window.origin.y = window.origin.y.min(most.y).max(room.origin.y);
+    window
+}
+
+fn options(over: Option<Bounds<Pixels>>, cx: &App) -> WindowOptions {
+    let scale = cx.ds().text_size / TEXT_SIZE_STANDARD;
+    let points = |points: f32| px((points * scale).round());
+    let middle = f32::from(points(BUTTONS_MIDDLE));
+    // Never higher than the room on the display.
+    let bounds = match over {
+        Some(bounds) => WindowBounds::Windowed(bounds),
+        None => WindowBounds::centered(points_of_the_window(cx), cx),
+    };
+    WindowOptions {
+        window_bounds: Some(bounds),
+        titlebar: Some(TitlebarOptions {
+            title: Some(TITLE.into()),
+            appears_transparent: true,
+            traffic_light_position: Some(point(
+                px(BUTTONS_LEFT),
+                px((middle - BUTTON_HEIGHT / 2.).round()),
+            )),
+        }),
+        is_resizable: false,
+        ..WindowOptions::default()
+    }
+}
+
+fn points_of_the_window(cx: &App) -> Size<Pixels> {
+    let scale = cx.ds().text_size / TEXT_SIZE_STANDARD;
+    size(
+        px((WINDOW.0 * scale).round()),
+        px((WINDOW.1 * scale).round()),
+    )
+}
+
+/// Gives the window the size of another text size, which the settings can
+/// change beside it. It stays on its display.
+pub(super) fn fit(window: &mut Window, cx: &mut App) {
+    let options = options(None, cx);
+    if let Some(bounds) = options.window_bounds {
+        window.resize(bounds.get_bounds().size);
+    }
+    let buttons = options.titlebar.and_then(|bar| bar.traffic_light_position);
+    if let Some(at) = buttons {
+        window.set_traffic_light_position(at);
+    }
+    // It is found by its title, which the main window has as well. That one
+    // stays where somebody has put it.
+    if is_the_only_one(cx) {
+        // GPUI hands the size to macOS a moment later, in the order in which
+        // such things were asked for.
+        cx.spawn(async |_| on_display::keep_on_display(TITLE))
+            .detach();
+    }
+}
+
+/// Opens the window, or goes on where an earlier one was closed.
+pub(crate) fn open(state: Entity<AppState>, cx: &mut App) {
+    open_with(
+        state,
+        Purpose::First,
+        super::last_page::from_the_settings(),
+        cx,
+    );
+}
+
+/// Opens it in front of the main window, for one more vault.
+pub(crate) fn open_another(state: Entity<AppState>, way: Way, cx: &mut App) {
+    open_with(
+        state,
+        Purpose::Another(way),
+        super::last_page::from_the_settings(),
+        cx,
+    );
+}
+
+pub(super) fn open_with(
+    state: Entity<AppState>,
+    purpose: Purpose,
+    last_page: Rc<dyn LastPage>,
+    cx: &mut App,
+) {
+    let locks = lock::locks(cx);
+    cx.spawn(async move |cx| {
+        // A lock closes the window for one more vault, also one that was not
+        // there yet.
+        let too_late = cx.update(|cx| {
+            let waits = matches!(
+                state.read(cx).vault_status(),
+                VaultStatus::LockedPendingSave
+            );
+            purpose.is_another() && (waits || lock::locks(cx) != locks)
+        });
+        if too_late {
+            return;
+        }
+        // Somebody may ask twice before the window is there.
+        let there = cx.update(|cx| handle(cx).filter(|window| cx.windows().contains(window)));
+        if let Some(there) = there {
+            if let Purpose::Another(way) = purpose
+                && let Some(running) = cx.update(|cx| first_start::running(cx))
+            {
+                running.update(cx, |running, cx| running.ask_for(way, cx));
+            }
+            let _ = there.update(cx, |_, window, cx| {
+                // Whoever wanted the main window gets this one, and may have
+                // taken the way to it.
+                if purpose == Purpose::First && actions::main_window(cx).is_none() {
+                    cx.set_global(actions::MainWindow(there));
+                }
+                window.activate_window();
+            });
+            return;
+        }
+        let options = cx.update(|cx| {
+            let size = points_of_the_window(cx);
+            let over = purpose
+                .is_another()
+                .then(|| over_the_main_window(size, cx))
+                .flatten();
+            options(over, cx)
+        });
+        cx.open_window(options, |window, cx| {
+            window.on_window_should_close(cx, actions::request_window_close);
+            cx.set_global(StartWindow(window.window_handle()));
+            if purpose == Purpose::First {
+                cx.set_global(actions::MainWindow(window.window_handle()));
+            }
+            let view = cx.new(|cx| StartView::new(state, purpose, last_page, window, cx));
+            let ground = cx.ds().colors.ground_bg.hsla;
+            cx.new(|cx| Root::new(view, window, cx).bg(ground))
+        })
+        .expect("failed to open the window of the first start");
+    })
+    .detach();
+}
+
+/// The red button, Cmd+W, and Close in the menu. The window goes, and with it
+/// what somebody has typed; the first start begins anew the next time, unless
+/// there is a vault by then. The main window is the next one if it is there,
+/// also for the keyboard. True if `window` was this one.
+pub(crate) fn closed(window: &mut Window, cx: &mut App) -> bool {
+    if handle(cx) != Some(window.window_handle()) {
+        return false;
+    }
+    let is_alone = is_the_only_one(cx);
+    let had_the_keyboard = window.is_window_active();
+    let to_show = first_start::end(cx);
+    forget(cx);
+    if !is_alone {
+        cx.defer(move |cx| go_on_in_the_main_window(to_show, had_the_keyboard, cx));
+    }
+    if is_alone {
+        // A window that is not on screen must not leave a decrypted vault and
+        // a live clipboard behind it.
+        lock::lock_all(LockReason::WindowClosed, cx);
+    }
+    window.remove_window();
+    true
+}
+
+/// ⌘M: covers the secrets on the page, for the picture the Dock keeps of the
+/// window. True if `window` was this one.
+pub(crate) fn cover(window: &mut Window, cx: &mut App) -> bool {
+    if handle(cx) != Some(window.window_handle()) {
+        return false;
+    }
+    let view = window
+        .root::<Root>()
+        .flatten()
+        .and_then(|root| root.read(cx).view().clone().downcast::<StartView>().ok());
+    if let Some(view) = view {
+        view.update(cx, |view, cx| view.cover(window, cx));
+    }
+    true
+}
+
+/// Whether `window` is this one, with the main window behind it.
+pub(crate) fn is_in_front_of_the_main_one(window: &Window, cx: &App) -> bool {
+    handle(cx) == Some(window.window_handle()) && !is_the_only_one(cx)
+}
+
+/// `to_show` is the vault that was just made or joined. The main window gets
+/// the keyboard only from this one: a lock that comes by itself does not bring
+/// FerrisPass in front of another app.
+fn go_on_in_the_main_window(to_show: Option<PathBuf>, keyboard: bool, cx: &mut App) {
+    let Some(main) = actions::main_window(cx) else {
+        return;
+    };
+    let _ = main.update(cx, |_, window, cx| {
+        if keyboard {
+            window.activate_window();
+        }
+        if let Some(vault) = to_show {
+            with_shared_shell(cx, |shell, cx| shell.show_added_vault(vault, window, cx));
+        }
+    });
+}
+
+/// Whether the main window is not open.
+fn is_the_only_one(cx: &App) -> bool {
+    let main = actions::main_window(cx).filter(|main| cx.windows().contains(main));
+    main.is_none() || main == handle(cx)
+}
+
+/// Nothing leads to this window any more.
+fn forget(cx: &mut App) {
+    if is_the_only_one(cx) && cx.has_global::<actions::MainWindow>() {
+        cx.remove_global::<actions::MainWindow>();
+    }
+    cx.remove_global::<StartWindow>();
+}
+
+/// The pages are over: the main window comes or is there already, and this one
+/// goes after that, so that FerrisPass never has no window at all.
+///
+/// After one more vault nothing comes forward, and nothing opens, that would
+/// be in front of another app or that somebody has just closed.
+pub(super) fn hand_over(window: &Window, cx: &mut Context<StartView>) {
+    let start = window.window_handle();
+    let had_the_keyboard = window.is_window_active();
+    cx.defer(move |cx| {
+        if handle(cx) != Some(start) {
+            return;
+        }
+        let running = first_start::running(cx);
+        let running = running.as_ref().map(|running| running.read(cx));
+        let was_another = running.is_some_and(|pages| pages.flow().purpose().is_another());
+        let comes_forward = had_the_keyboard && !running.is_some_and(FirstStartService::hides);
+        let to_show = first_start::end(cx);
+        if !was_another {
+            open_the_main_window(cx);
+        } else if !is_the_only_one(cx) {
+            go_on_in_the_main_window(to_show, comes_forward, cx);
+        } else {
+            if let Some(vault) = to_show {
+                with_shared_state(cx, |state, cx| state.request_password(vault, cx));
+            }
+            if comes_forward {
+                open_the_main_window(cx);
+            }
+        }
+        cx.remove_global::<StartWindow>();
+        cx.spawn(async move |cx| {
+            let _ = start.update(cx, |_, window, _| window.remove_window());
+        })
+        .detach();
+    });
+}
+
+/// The main window, beside this one if it is still open.
+pub(crate) fn open_the_main_window(cx: &mut App) {
+    if handle(cx).is_some() && is_the_only_one(cx) && cx.has_global::<actions::MainWindow>() {
+        cx.remove_global::<actions::MainWindow>();
+    }
+    crate::app::show_main_window(cx);
+}
+
+/// The same, and `then` once it is there and in front: it may still be opening,
+/// and that is over by the next turn.
+pub(crate) fn with_the_main_window(cx: &mut App, then: impl FnOnce(&mut App) + 'static) {
+    open_the_main_window(cx);
+    cx.spawn(async move |cx| {
+        cx.update(|cx| {
+            if let Some(main) = actions::main_window(cx) {
+                let _ = main.update(cx, |_, window, _| window.activate_window());
+            }
+            then(cx);
+        });
+    })
+    .detach();
+}

@@ -396,17 +396,27 @@ impl Join {
         }
     }
 
+    /// The vault "Use this one" is about.
+    fn meant(&self) -> Option<&DriveItemHit> {
+        match self.page() {
+            _ if self.is_waiting => None,
+            Page::Found => self.file.as_ref(),
+            Page::Which => self.choices().get(self.chosen).copied(),
+            _ => None,
+        }
+    }
+
     /// "Use this one".
     pub fn take(&mut self) -> Option<Ask> {
-        if self.is_waiting {
-            return None;
-        }
-        let file = match self.page() {
-            Page::Found => self.file.clone()?,
-            Page::Which => (*self.choices().get(self.chosen)?).clone(),
-            _ => return None,
-        };
+        let file = self.meant()?.clone();
         self.ask(Ask::Fetch(Box::new(file)))
+    }
+
+    /// The same once more for `file`, after something held it up. Nothing
+    /// happens if somebody has chosen another one since.
+    pub fn take_again(&mut self, file: &DriveItemHit) -> Option<Ask> {
+        self.meant().filter(|meant| *meant == file)?;
+        self.take()
     }
 
     /// The file is on this Mac, or nobody fetches it any more. The page stays:

@@ -21,10 +21,10 @@ use chrono::NaiveDateTime;
 use keepass::db::{EntryId, GroupId, Times, Value, fields};
 use zeroize::Zeroizing;
 
-use super::files::{FileWrites, merge_files};
+use super::files::{EntryFile, FileWrites, are_too_large, merge_files};
 use super::{
-    EntryDraft, EntryFile, MutationError, VaultDocument, archive_and_move, find_entry_id,
-    find_group_id, group_is_within, next_change_time,
+    EntryDraft, MutationError, VaultDocument, archive_and_move, find_entry_id, find_group_id,
+    group_is_within, next_change_time,
 };
 use crate::domain::CustomField;
 use crate::keepass::history::archive;
@@ -261,6 +261,40 @@ impl OpenedEntry {
         }
     }
 
+    /// Whether an editor should leave this entry alone. An editor draws its
+    /// text fields all at once and goes over the whole draft with every key,
+    /// and a vault can hold a hundred thousand fields, tags or files or a
+    /// hundred million letters in one entry.
+    pub fn is_too_much_to_edit(&self) -> bool {
+        /// Extra fields, tags, and files.
+        const MOST_FIELDS: usize = 1_000;
+        const MOST_TEXT: usize = 1_000_000;
+        let EntryDraft {
+            title,
+            username,
+            password,
+            url,
+            notes,
+            tags,
+            otp,
+            expires: _,
+            standard_icon: _,
+            custom_fields,
+            files,
+        } = &self.fields;
+        let texts = [title, username, &**password, url, notes, &**otp];
+        let extra = custom_fields
+            .iter()
+            .flat_map(|field| [&field.key, &field.value]);
+        let text = texts.into_iter().chain(tags).chain(extra);
+        let text = text.map(String::len);
+        let names = files.iter().map(|file| file.name().len());
+        let counts = [custom_fields.len(), tags.len(), files.len()];
+        counts.into_iter().any(|count| count > MOST_FIELDS)
+            || text.chain(names).sum::<usize>() > MOST_TEXT
+            || are_too_large(files.iter().map(EntryFile::size))
+    }
+
     /// The person has answered `question`, and `took_other` says how. From
     /// here on the other value counts as the one the editor opened with: a
     /// field kept as it was typed differs from it and is written, and a field
@@ -467,8 +501,14 @@ impl EditMerge {
         self.writes.is_empty() && self.tags.is_none() && self.files.is_empty()
     }
 
-    /// Whether it writes a password. Taking one away is a write as well, and
-    /// the one the entry has already is never written again.
+    /// Whether the entry has another password afterwards, or none any more.
+    /// The one it has already is never written again.
+    fn writes_the_password(&self) -> bool {
+        let mut writes = self.writes.iter();
+        writes.any(|write| write.field == EntryField::Password)
+    }
+
+    /// The same, but not for a password that is taken away.
     fn gives_a_password(&self) -> bool {
         let mut writes = self.writes.iter();
         writes.any(|write| {
@@ -657,10 +697,11 @@ pub(super) fn check_names(
     mine: &[CustomField],
     held: &[&[CustomField]],
 ) -> Result<(), MutationError> {
-    let entry_has = |key: &str| {
-        held.iter()
-            .any(|fields| fields.iter().any(|it| it.key == key))
-    };
+    let held: BTreeSet<&str> = held
+        .iter()
+        .flat_map(|fields| fields.iter().map(|it| it.key.as_str()))
+        .collect();
+    let entry_has = |key: &str| held.contains(key);
     let mut names = BTreeSet::new();
     for field in mine {
         let name = saved_name(&field.key, entry_has);
@@ -774,23 +815,32 @@ pub(super) fn merge_tags(
         Side::Mine => return Some(mine.to_vec()),
         Side::Ask => {}
     }
-    let find = |tags: &'_ [String], tag: &str| -> Option<usize> {
-        let tag = tag.to_lowercase();
-        tags.iter().position(|other| other.to_lowercase() == tag)
+    // Each spelling by the tag it is one of. The first one counts.
+    let spellings = |tags: &'_ [String]| -> HashMap<String, String> {
+        let mut spellings = HashMap::new();
+        for tag in tags {
+            spellings
+                .entry(tag.to_lowercase())
+                .or_insert_with(|| tag.clone());
+        }
+        spellings
     };
+    let [was, now, is] = [opened, mine, current].map(spellings);
     let mut merged: Vec<String> = Vec::new();
     for tag in current {
-        let kept = match (find(opened, tag), find(mine, tag)) {
+        let key = tag.to_lowercase();
+        let kept = match (was.get(&key), now.get(&key)) {
             // Taken away here.
             (Some(_), None) => continue,
             // Written differently here, and as before there.
-            (Some(was), Some(now)) if opened[was] == *tag => &mine[now],
+            (Some(was), Some(now)) if was == tag => now,
             _ => tag,
         };
         merged.push(kept.clone());
     }
     for tag in mine {
-        if find(opened, tag).is_none() && find(current, tag).is_none() {
+        let key = tag.to_lowercase();
+        if !was.contains_key(&key) && !is.contains_key(&key) {
             merged.push(tag.clone());
         }
     }
@@ -1033,7 +1083,7 @@ impl VaultDocument {
             None => entry.times.last_modification,
         };
         let changed_at = next_change_time(last_change);
-        if merge.gives_a_password() {
+        if merge.writes_the_password() {
             self.strengths.forget(entry_id);
         }
         match target {

@@ -460,6 +460,26 @@ vault_settings:
   another_connects:
     en: A vault is being connected right now. Finish or cancel that first.
     de: Gerade wird ein Tresor verbunden. Schließ das erst ab oder brich es ab.
+  # What becomes of a vault while it is connected. Mostly notices: another vault
+  # can be in front by then.
+  connect:
+    # Above the dialog, while it is about a vault that is not in front.
+    for_vault:
+      en: This is about the vault “%{vault}”.
+      de: Es geht um den Tresor „%{vault}“.
+    already_there:
+      en: “%{vault}” is already in iCloud Drive. Connect the file there instead, and choose a place outside iCloud Drive for the copy on this Mac.
+      de: „%{vault}“ liegt schon in iCloud Drive. Verbinde stattdessen die Datei dort und leg die Kopie auf diesem Mac außerhalb von iCloud Drive ab.
+    not_copied:
+      en: “%{vault}” was not copied to iCloud Drive. %{why}
+      de: „%{vault}“ wurde nicht nach iCloud Drive kopiert. %{why}
+    # It was fetched while somebody edited an entry.
+    is_here:
+      en: “%{vault}” is on this Mac now. You find it in the list of your vaults.
+      de: „%{vault}“ ist jetzt auf diesem Mac. Du findest ihn in der Liste deiner Tresore.
+    given_up:
+      en: “%{vault}” was not connected, because another connection was started. Try again.
+      de: „%{vault}“ wurde nicht verbunden, weil inzwischen eine andere Verbindung begonnen hat. Versuch es noch einmal.
   disconnect:
     # A notice, afterwards. The vault still says that it is synced.
     data_stays:

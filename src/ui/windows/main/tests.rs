@@ -3,7 +3,10 @@
 
 mod add_vault;
 mod asked;
+mod asks_on_the_page;
+mod blank_names;
 mod commands;
+mod damaged;
 mod drag;
 mod drawing;
 mod first_star;
@@ -11,6 +14,7 @@ mod folders;
 mod into_the_form;
 mod keys_in_the_sidebar;
 mod menus;
+mod much;
 mod one_thing;
 mod pages;
 mod presses;
@@ -19,8 +23,10 @@ mod quick_access;
 mod row_menu;
 mod secrets;
 mod security;
+mod security_by_hand;
 mod switcher;
 mod trash;
+pub(crate) mod unsaved;
 mod unseen;
 mod update_hint;
 
@@ -29,20 +35,20 @@ use std::time::Duration;
 
 use ::keepass::db::{Database, EntryMut, GroupMut, fields};
 use gpui::{
-    AnyWindowHandle, AppContext as _, Bounds, Context, Entity, Focusable as _, KeyDownEvent,
-    KeyUpEvent, Keystroke, Modifiers, Pixels, Point, ScrollDelta, ScrollWheelEvent, TestAppContext,
-    VisualTestContext, Window, point,
+    AnyWindowHandle, AppContext as _, Bounds, ClickEvent, Context, Entity, Focusable as _,
+    KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, Pixels, Point, ScrollDelta, ScrollWheelEvent,
+    TestAppContext, VisualTestContext, Window, point,
 };
 
 use super::*;
 use crate::app::actions;
 use crate::app::services::lock::{LockReason, lock_all};
-use crate::app::{Overlay, VaultStatus};
+use crate::app::{OpenVaultId, Overlay, VaultStatus};
 use crate::clipboard::{AccessBehavior, fake::FakePasteboard};
 use crate::keepass::repository::snapshot_from_database;
 use crate::keepass::{FAVORITE_TAG, VaultDocument};
 use crate::platform::key_repeat;
-use crate::ui::vm::main::FieldId;
+use crate::ui::vm::main::{EndDoes, FieldId};
 use crate::ui::vm::question::QUESTION_RESTS;
 use crate::ui::windows::panel::tests::{apps, launches};
 
@@ -63,6 +69,7 @@ pub(super) struct New {
     /// In UTC, as the file has it.
     expires: Option<chrono::NaiveDateTime>,
     fields: Vec<(String, String, bool)>,
+    files: Vec<String>,
 }
 
 pub(super) fn new(title: &str) -> New {
@@ -123,6 +130,12 @@ impl New {
         self
     }
 
+    /// A file of this name.
+    pub fn file(mut self, name: &str) -> Self {
+        self.files.push(name.into());
+        self
+    }
+
     /// What SAP GUI needs to sign in.
     pub fn system(self, host: &str, client: &str) -> Self {
         self.field("SAP_HOST", host)
@@ -155,6 +168,9 @@ impl New {
             } else {
                 entry.set_unprotected(key, value);
             }
+        }
+        for name in self.files {
+            entry.add_attachment(name, keepass::db::Value::unprotected(b"a plan".to_vec()));
         }
         entry.tags.extend(self.tags);
         if self.expires.is_some() {
@@ -547,6 +563,27 @@ impl App {
             .at(cx, selector)
             .unwrap_or_else(|| panic!("no {selector} on the screen"));
         self.click(cx, bounds.center());
+    }
+
+    /// Opens "When someone leaves" for the vault that is shown.
+    pub fn open_leaving(&self, cx: &mut TestAppContext) {
+        let vault = self.vault_id(cx);
+        self.with(cx, |view, window, cx| {
+            view.press_end(
+                EndDoes::SomeoneLeaves(vault),
+                &ClickEvent::default(),
+                window,
+                cx,
+            );
+        });
+    }
+
+    /// The vault that is shown.
+    pub fn vault_id(&self, cx: &mut TestAppContext) -> OpenVaultId {
+        self.view.read_with(cx, |view, _| {
+            let shown = view.session.expect("an open vault");
+            OpenVaultId::of(shown.session()).expect("an open vault")
+        })
     }
 
     pub fn lock(&self, cx: &mut TestAppContext) {

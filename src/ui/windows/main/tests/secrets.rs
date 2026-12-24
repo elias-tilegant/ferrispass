@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::app::services::{one_time_code, settings::change_in_memory};
+use crate::platform::minimized;
 
 impl App {
     fn password_on_screen(&self, cx: &mut TestAppContext, key: &EntryKey) -> bool {
@@ -38,6 +39,18 @@ fn a_shown_password_hides_by_itself(cx: &mut TestAppContext) {
     app.show_password(cx, &key);
     app.wait(cx, Duration::from_secs(61));
     assert!(!app.password_on_screen(cx, &key), "the eye has its end too");
+}
+
+/// The Dock keeps the last picture of the window.
+#[gpui::test]
+fn a_shown_password_does_not_go_to_the_dock(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    let key = app.pick(cx, "NHQ 100");
+    app.show_password(cx, &key);
+    minimized::fake::take();
+    app.keys(cx, "cmd-m");
+    assert!(!app.password_on_screen(cx, &key));
+    assert_eq!(minimized::fake::take(), (1, 0), "with a new picture");
 }
 
 #[gpui::test]

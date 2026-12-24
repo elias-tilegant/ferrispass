@@ -1,16 +1,17 @@
 //! The ways in and out.
 
 use super::*;
-use crate::app::VaultStatus;
 use crate::app::actions::{
-    self, AddSharePointVault, GeneratePassword, OpenAddVault, OpenConnect, OpenReconnect,
-    OpenVault, OpenVaultSwitcher,
+    self, GeneratePassword, OpenAddVault, OpenConnect, OpenReconnect, OpenVault, OpenVaultSwitcher,
 };
 use crate::app::services::lock::{LockReason, lock_all};
+use crate::app::{OpenVaultId, VaultStatus};
 use crate::keepass::repository::snapshot_from_database;
+use crate::tr;
 use crate::ui::AppShell;
 use crate::ui::vm::main::{EndDoes, Place};
 use crate::ui::vm::switcher::Stop;
+use crate::ui::windows::main::tests::change_entry;
 
 /// The form stands where the page was. The cursor is at the end of the name,
 /// and Escape goes back without a question while nothing has changed.
@@ -66,13 +67,8 @@ fn another_vault_waits_for_the_answer(cx: &mut TestAppContext) {
     let app = open(cx, family());
     app.edit_entry(cx, "Mailbox");
     app.typed(cx, "X");
-    let commands: [&dyn gpui::Action; 5] = [
-        &OpenVault,
-        &OpenAddVault,
-        &OpenConnect,
-        &OpenReconnect,
-        &AddSharePointVault,
-    ];
+    let commands: [&dyn gpui::Action; 4] =
+        [&OpenVault, &OpenAddVault, &OpenConnect, &OpenReconnect];
     for command in commands {
         app.dispatch(cx, command);
         assert!(app.asks_to_save(cx), "{}", command.name());
@@ -307,8 +303,9 @@ fn the_keyboard_is_there_as_well(cx: &mut TestAppContext) {
         }),
         ("Security", MainView::open_security),
         ("when someone leaves", |view, window, cx| {
-            let click = ClickEvent::default();
-            view.press_end(EndDoes::SomeoneLeaves, &click, window, cx);
+            let shown = view.session.expect("a vault").session();
+            let leaves = EndDoes::SomeoneLeaves(OpenVaultId::of(shown).expect("a vault"));
+            view.press_end(leaves, &ClickEvent::default(), window, cx);
         }),
         ("a deleted folder", |view, window, cx| {
             let vault = view.state.read(cx).open_vault().expect("a vault");
@@ -572,4 +569,46 @@ fn a_second_value_without_a_name_is_not_lost(cx: &mut TestAppContext) {
     assert!(app.is_editing(cx));
     assert!(app.cursor_is_in(cx, Key::OwnName(number)));
     assert_eq!(app.input(cx, Key::OwnValue(number)), "4711");
+}
+
+/// The form goes over the whole entry with every key, so one with too much in
+/// it can only be read. The window says so on every way into the form, and
+/// says nothing about an entry that a sync has just taken away.
+#[gpui::test]
+fn an_entry_with_too_much_in_it_is_only_read(cx: &mut TestAppContext) {
+    let tags: Vec<String> = (0..1_001).map(|tag| format!("tag {tag}")).collect();
+    let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
+    let document = vault(|root| {
+        new("Archive").login("nora", "pw").tags(&tags).add(root);
+    });
+    let app = open(cx, document);
+    app.lock_screen_is_gone(cx);
+    app.pick(cx, "Archive");
+    let ways = [
+        Begin::Name,
+        Begin::In(EntryField::Password),
+        Begin::In(EntryField::Expires),
+        Begin::Places,
+    ];
+    for way in ways {
+        app.with(cx, |view, window, cx| {
+            view.news = None;
+            view.edit_shown(way, window, cx);
+        });
+        assert!(!app.is_editing(cx));
+        assert_eq!(app.says(cx), Some(tr!("editor.too_much")));
+    }
+    app.with(cx, |view, _, _| view.news = None);
+    app.keys(cx, "cmd-e");
+    assert_eq!(app.says(cx), Some(tr!("editor.too_much")));
+
+    app.with(cx, |view, _, _| view.news = None);
+    app.the_sync_brings(cx, |database| {
+        change_entry(database, "Archive", |entry| entry.remove());
+    });
+    app.with(cx, |view, window, cx| {
+        view.edit_shown(Begin::Name, window, cx);
+        assert!(!view.is_editing());
+        assert_eq!(view.news, None);
+    });
 }

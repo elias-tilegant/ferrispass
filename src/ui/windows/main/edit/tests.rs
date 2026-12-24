@@ -21,7 +21,7 @@ mod untouched;
 
 use std::path::PathBuf;
 
-use gpui::{ClickEvent, Keystroke, Modifiers, TestAppContext};
+use gpui::{ClickEvent, EntityInputHandler as _, Keystroke, Modifiers, TestAppContext};
 
 use super::*;
 use crate::app::Overlay;
@@ -53,6 +53,22 @@ fn family() -> VaultDocument {
             new("Alarm").notes("In the kitchen").add(home);
         });
     })
+}
+
+impl MainView {
+    /// Types into the name of the entry that is edited, without waiting.
+    pub(in crate::ui::windows::main) fn type_the_name(
+        &self,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let editor = self.editor.as_ref().expect("the editor is open");
+        let name = editor.at(&Editor::name()).and_then(|field| field.line());
+        name.expect("a line").clone().update(cx, |state, cx| {
+            state.replace_text_in_range(None, text, window, cx);
+        });
+    }
 }
 
 /// The app with a vault whose file is in a folder of its own, so that a save

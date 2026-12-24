@@ -285,6 +285,43 @@ fn a_system_whose_field_no_launch_takes_names_it() {
     assert_eq!(labels(window.entry()), said_first);
 }
 
+/// The kind of an entry is read from the start of its fields. What goes on
+/// behind that signs in to nothing, and the page says which field it is, also
+/// where it looks as if the field was empty.
+#[test]
+fn a_system_with_a_field_that_goes_on_out_of_sight_names_it() {
+    let far = |value: &str| format!("{}{value}", " ".repeat(10_000));
+    let system = || new("NHQ 100").login("N.WEISS").server("nhq.example");
+    let too_long = |field: &str| format!("“{field}” is too long to sign in with.");
+    for (entry, field) in [
+        (
+            new("NHQ 100").login(&far("N.WEISS")).server("nhq.example"),
+            "User",
+        ),
+        (system().field("SAP_USER", &far("NWEISS")), "SAP user"),
+        (system().secret("SAP_USER", &far("NWEISS")), "SAP user"),
+        (
+            new("NHQ 100").login("N.WEISS").server(&far("nhq.example")),
+            "Server",
+        ),
+        (system().secret("SAP_CLIENT", &far("200")), "SAP client"),
+        (system().field("SAP_SID", &far("NHP")), "SAP_SID"),
+        (system().field("SAP_ROLE", &far("PRD")), "SAP_ROLE"),
+    ] {
+        let window = page_of(entry);
+        assert_eq!(
+            labels(window.entry()),
+            said("Sign in to NHQ", Some(&too_long(field)), Some("Correct it"))
+        );
+        let action = window.entry().action.as_ref().expect("an action");
+        assert!(!action.takes_return());
+    }
+    let title = format!("NHQ 100 {}", "x".repeat(10_000));
+    let window = page_of(new(&title).login("N.WEISS").server("nhq.example"));
+    let action = window.entry().action.as_ref().expect("an action");
+    assert_eq!(action.reason, Some(too_long("Name").into()));
+}
+
 /// A host in a protected field is there. The page says neither that it is
 /// missing nor what it is.
 #[test]
@@ -547,7 +584,7 @@ fn a_remote_access_shows_the_systems_it_leads_to() {
 
 // ---------------------------------------------------------------- line --
 
-fn columns(line: &LineVm) -> Vec<String> {
+pub(super) fn columns(line: &LineVm) -> Vec<String> {
     line.stops
         .iter()
         .map(|stop| {
@@ -898,6 +935,24 @@ fn a_field_that_is_not_there_has_no_line() {
     });
 }
 
+/// Other programs write a field without a name, or with one that has nothing
+/// to show. What it holds is there all the same.
+#[test]
+fn a_field_without_a_readable_name_is_shown() {
+    for name in ["", "  ", "\u{202e}\u{7}"] {
+        let window = page_of(new("Router").login("nora").field(name, "Raum 417"));
+        assert_eq!(
+            window.entry().fields.last().map(|it| &*it.label),
+            Some("Untitled field")
+        );
+        let hidden = page_of(new("Router").login("nora").secret(name, "geheim"));
+        assert_eq!(
+            hidden.entry().fields.last().map(|it| &*it.label),
+            Some("Untitled field")
+        );
+    }
+}
+
 /// A copy reads a value by the id of its field, so the id has to lead to the
 /// value the line shows. SAP GUI signs in with `SAP_USER`, a copy of the user
 /// takes the one of the entry.
@@ -953,7 +1008,7 @@ fn a_copy_gives_what_the_line_shows() {
                     .find_entry(id)
                     .map(|entry| entry.username.clone()),
                 FieldId::Custom(key) => document
-                    .custom_field_value(id, key)
+                    .custom_field_value(id, key.as_str())
                     .map(|value| value.to_string()),
                 other => panic!("{other:?} is no text"),
             };
@@ -1225,9 +1280,12 @@ fn only_who_signs_in_is_named() {
         (sap().secret("SAP_USER", "PROD_ADMIN"), hidden, None),
         (sap().secret("SAP_USER", "alice"), hidden, None),
         (sap().field("SAP_USER", TOKEN), hidden, None),
-        // The launch takes a field that is not empty, and there is nobody
-        // in this one.
-        (sap().field("SAP_USER", "  "), "NHP 100", None),
+        // There is nobody in this one, so the launch takes the other.
+        (
+            sap().field("SAP_USER", "  "),
+            "NHP 100 as alice",
+            Some("alice"),
+        ),
         (
             sap().user("").secret("SAP_USER", "PROD_ADMIN"),
             hidden,
@@ -1414,7 +1472,7 @@ fn names_and_addresses_on_the_page_are_cleaned() {
     let window = page_of(
         new("Portal\u{202E}")
             .login("nora\u{0000}weiss")
-            .url("https://n.weiss:geheim@portal.example/a\u{202E}b")
+            .url("\u{202E}https://n.weiss:geheim@portal.example/ab\u{200B}")
             .field("Raum\u{2067}", "4.12\u{0007}"),
     );
     let page = window.entry();

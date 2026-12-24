@@ -35,6 +35,7 @@ use gpui::{
 
 use super::super::AccessibilityId;
 use super::super::button::{ClickHandler, PRESSED_OPACITY, voiceover_press};
+use super::super::focus_ring::is_here;
 use super::super::keycap::{keys_text, parse_keys};
 use super::EntryShape;
 use super::name::{CutValue, tip};
@@ -228,8 +229,18 @@ pub(in crate::ui::ds::components) fn inside_ring(color: Hsla, radius: Option<f32
     inner_ring(color, radius).top_0().left_0().size_full()
 }
 
+/// The same around a row something is dragged over, which does not have the
+/// keyboard.
+pub(super) fn inside_edge(color: Hsla, radius: Option<f32>) -> Div {
+    inner_edge(color, radius).top_0().left_0().size_full()
+}
+
 /// The same ring without a place: the caller says where its four sides are.
 pub(super) fn inner_ring(color: Hsla, radius: Option<f32>) -> Div {
+    inner_edge(color, radius).child(is_here())
+}
+
+fn inner_edge(color: Hsla, radius: Option<f32>) -> Div {
     div()
         .debug_selector(|| "fp-focus-ring-inside".into())
         .absolute()
@@ -243,6 +254,12 @@ pub(super) fn inner_ring(color: Hsla, radius: Option<f32>) -> Div {
 
 /// The focus ring of a button, outside it with a gap of 1.
 pub(in crate::ui::ds::components) fn outside_ring(color: Hsla, radius: Option<f32>) -> Div {
+    outside_edge(color, radius).child(is_here())
+}
+
+/// The same around something that is wrong and does not have the keyboard. No
+/// page scrolls there for it.
+pub(in crate::ui::ds::components) fn outside_edge(color: Hsla, radius: Option<f32>) -> Div {
     let outset = dimension::FOCUS_GAP + dimension::FOCUS_WIDTH;
     div()
         .debug_selector(|| "fp-focus-ring".into())
@@ -502,6 +519,10 @@ pub struct QuietVerb {
 }
 
 impl QuietVerb {
+    /// The room at both sides of the word, in points. Where the word stands at
+    /// the edge of a page, this much hangs over.
+    pub const PADDING: f32 = dimension::SPACE_8;
+
     /// `label` is also the name VoiceOver reads.
     pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
         Self {
@@ -705,7 +726,7 @@ impl QuietVerb {
             .items_center()
             .gap(u(dimension::SPACE_6))
             .h(u(height))
-            .px(u(dimension::SPACE_8))
+            .px(u(QuietVerb::PADDING))
             .rounded(px(radius))
             .whitespace_nowrap()
             .map(|this| {

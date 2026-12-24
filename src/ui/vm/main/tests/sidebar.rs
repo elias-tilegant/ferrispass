@@ -51,7 +51,7 @@ fn folders_stand_in_the_middle_between_the_places_and_the_vaults() {
                 "Nordhafen AG 8",
                 "[Tresore]",
                 "Beratung",
-                "Sicherheit",
+                "Sicherheit 9",
                 "Papierkorb 0",
             ]
         );

@@ -16,7 +16,7 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
+    ParentElement as _, Pixels, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
     Styled as _, Window, accesskit::Live, canvas, div, prelude::FluentBuilder as _, px,
 };
 
@@ -26,7 +26,7 @@ use super::super::keycap::{Keycap, keys_text, parse_keys};
 use super::EntryShape;
 use super::axis::{Hairline, line, thirds};
 use super::control::{Press, QuietVerb, outside_ring};
-use super::name::{CutValue, wrapped};
+use super::name::{CutValue, tip, wrapped};
 use super::nodes::{announced, spoken};
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
 use crate::ui::ds::tokens::dimension;
@@ -66,8 +66,9 @@ struct Question {
     about: SharedString,
 }
 
-/// Hears with every frame whether the line can be read in it.
-type Seen = Box<dyn Fn(bool, &mut Window, &mut App)>;
+/// Hears with every frame whether the line can be read in it, and how far below
+/// the edge of the page it ends.
+type Seen = Box<dyn Fn(bool, Pixels, &mut Window, &mut App)>;
 
 /// Why the line is there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -149,9 +150,10 @@ impl StateLine {
     }
 
     /// Runs `seen` with every frame that has the line in it, and says whether
-    /// the line is on the screen as a whole. A page that is scrolled past it
-    /// still has it.
-    pub fn on_seen(mut self, seen: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
+    /// the line is on the screen as a whole, and how far below the lower edge
+    /// it ends, less than nothing where it ends above it. A page that is
+    /// scrolled past it still has it.
+    pub fn on_seen(mut self, seen: impl Fn(bool, Pixels, &mut Window, &mut App) + 'static) -> Self {
         self.seen = Some(Box::new(seen));
         self
     }
@@ -166,14 +168,14 @@ fn sign(cx: &App) -> impl IntoElement + use<> {
 }
 
 /// Tells `seen` with every frame whether what it lies over is on the screen
-/// as a whole.
+/// as a whole, and how far below the edge it ends.
 fn watch(seen: Seen) -> impl IntoElement {
     canvas(
         |_, _, _| {},
         move |line, (), window, cx| {
             let shown = window.content_mask().bounds;
             let whole = line.top() >= shown.top() && line.bottom() <= shown.bottom();
-            seen(whole, window, cx);
+            seen(whole, line.bottom() - shown.bottom(), window, cx);
         },
     )
     .absolute()
@@ -285,6 +287,7 @@ pub struct MainAction {
     shape: EntryShape,
     keys: &'static str,
     calm: bool,
+    why_not: Option<SharedString>,
     alone: bool,
     second: Option<QuietVerb>,
     state: Option<StateLine>,
@@ -302,6 +305,7 @@ impl MainAction {
             shape,
             keys: "enter",
             calm: false,
+            why_not: None,
             alone: false,
             second: None,
             state: None,
@@ -318,6 +322,18 @@ impl MainAction {
     /// has to say why.
     pub fn calm(mut self, calm: bool) -> Self {
         self.calm = calm;
+        self
+    }
+
+    /// It cannot run yet, and `why` is what VoiceOver and the tooltip say
+    /// about that. It is calm then.
+    pub fn why_not(mut self, why: Option<impl Into<SharedString>>) -> Self {
+        if let Some(why) = why {
+            let why = why.into();
+            self.press.description = Some(why.clone());
+            self.why_not = Some(why);
+            self.calm = true;
+        }
         self
     }
 
@@ -430,7 +446,8 @@ impl RenderOnce for MainAction {
         let capsule = spoken(
             capsule
                 .active(|style| style.opacity(PRESSED_OPACITY))
-                .when(!calm, |this| this.aria_keyshortcuts(keys_text(&keys))),
+                .when(!calm, |this| this.aria_keyshortcuts(keys_text(&keys)))
+                .when_some(self.why_not, |this, why| this.tooltip(tip(why))),
         )
         .children(ringed.then(|| outside_ring(colors.focus_ring.hsla, None)));
         if self.alone {

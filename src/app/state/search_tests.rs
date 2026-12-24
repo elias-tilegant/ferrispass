@@ -566,7 +566,8 @@ fn every_implicit_selection_site_rebuilds_the_list() {
         "show_without_entry",
         "run_group_mutation",
         "replace_database_for_session",
-        "finish_open_attempt",
+        // `FirstLook::at`, for a vault that was just unlocked.
+        "at",
     ] {
         assert!(
             setters.iter().any(|name| name == known),

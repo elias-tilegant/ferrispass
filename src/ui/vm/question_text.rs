@@ -2,6 +2,7 @@
 
 use crate::keepass::{EntryField, FieldQuestion};
 use crate::tr;
+use crate::ui::shown::line;
 
 pub fn question_text(question: &FieldQuestion) -> gpui::SharedString {
     match &question.field {
@@ -14,11 +15,11 @@ pub fn question_text(question: &FieldQuestion) -> gpui::SharedString {
         EntryField::Expires => tr!("editor.changed.expires"),
         EntryField::Folder => tr!("editor.changed.folder"),
         EntryField::Extra(key) if question.removed_here => {
-            tr!("editor.changed.extra_removed_here", field = key)
+            tr!("editor.changed.extra_removed_here", field = line(key))
         }
         EntryField::Extra(key) if question.theirs.is_none() => {
-            tr!("editor.changed.extra_gone", field = key)
+            tr!("editor.changed.extra_gone", field = line(key))
         }
-        EntryField::Extra(key) => tr!("editor.changed.extra", field = key),
+        EntryField::Extra(key) => tr!("editor.changed.extra", field = line(key)),
     }
 }

@@ -44,7 +44,7 @@ pub struct SecretInput {
     protected: bool,
     content_type: Option<InputContentType>,
     name: Option<SharedString>,
-    framed_elsewhere: bool,
+    framed_elsewhere: Option<TextStyle>,
     in_password_field: bool,
 }
 
@@ -59,7 +59,7 @@ impl SecretInput {
             protected,
             content_type,
             name: None,
-            framed_elsewhere: false,
+            framed_elsewhere: None,
             in_password_field: false,
         }
     }
@@ -83,8 +83,13 @@ impl SecretInput {
 
     /// Without an edge, a ring or a surface of its own, for a field that
     /// stands in a frame such as the design system's `CapsuleField`.
-    pub fn framed_elsewhere(mut self) -> Self {
-        self.framed_elsewhere = true;
+    pub fn framed_elsewhere(self) -> Self {
+        self.framed_elsewhere_in(TextStyle::Body)
+    }
+
+    /// The same with the text in `style`, for a larger frame.
+    pub fn framed_elsewhere_in(mut self, style: TextStyle) -> Self {
+        self.framed_elsewhere = Some(style);
         self
     }
 
@@ -115,17 +120,14 @@ impl RenderOnce for SecretInput {
         }
 
         // What an empty field says is no password.
-        let style = if self.in_password_field && !self.state.read(cx).value().is_empty() {
-            TextStyle::Secret
-        } else {
-            TextStyle::Body
-        };
+        let is_secret = self.in_password_field && !self.state.read(cx).value().is_empty();
         let input = Input::new(&self.state)
             .when_some(self.content_type, |input, content_type| {
                 input.content_type(content_type)
             })
             .when_some(self.name, |input, name| input.aria_label(name))
-            .when(self.framed_elsewhere, |input| {
+            .when_some(self.framed_elsewhere, |input, style| {
+                let style = if is_secret { TextStyle::Secret } else { style };
                 input
                     .appearance(false)
                     .focus_ring(false)
@@ -137,7 +139,7 @@ impl RenderOnce for SecretInput {
                     input.context_menu(|_, _, _| NativeMenu::from(protected_context_menu()));
                 if self.in_password_field {
                     input
-                } else if self.framed_elsewhere {
+                } else if self.framed_elsewhere.is_some() {
                     input.suffix(reveal_button(&self.state, cx))
                 } else {
                     input.mask_toggle()

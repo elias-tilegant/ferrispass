@@ -309,7 +309,9 @@ impl Bench {
         self.state.update(cx, |state, _| {
             assert_eq!(state.save_status(), &SaveStatus::Saved);
             assert!(state.saves_in_flight.is_empty());
-            let vault = state.document_for_test().database();
+            let vault = state.document_for_test();
+            assert!(vault.is_in_file(), "the editor would call it unsaved");
+            let vault = vault.database();
             let saved = file.saved();
             assert_eq!(titles(vault), titles(&saved));
             for id in [file.bank, file.mail] {
@@ -353,6 +355,45 @@ fn titles(database: &Database) -> BTreeSet<String> {
 fn username(database: &Database, entry: EntryId) -> Option<String> {
     let entry = database.entry(entry)?;
     entry.get_username().map(str::to_string)
+}
+
+/// Folders are moved on both sides, each as far as a vault allows. Together
+/// they are nested deeper than any vault can be, and one like that would never
+/// be saved again.
+#[gpui::test]
+fn folders_moved_on_both_sides_are_never_too_deep_to_save(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let file = app.open("work.kdbx", cx);
+    let mut chains = Vec::new();
+    file.change(|theirs| {
+        for _ in 0..3 {
+            let mut chain = vec![theirs.root().id()];
+            for depth in 0..50 {
+                let mut above = theirs.group_mut(chain[depth]).expect("the folder");
+                let mut folder = above.add_group();
+                folder.times.location_changed = Some(long_ago());
+                chain.push(folder.id());
+            }
+            chains.push(chain.split_off(1));
+        }
+    });
+    app.edit(file.bank, "with the folders", cx);
+    app.is_saved(&file, cx);
+
+    app.state.update(cx, |state, _| {
+        let [folder, target] = [chains[0][0], chains[1][49]].map(|id| id.to_string());
+        let moved = state.document_for_test().move_group(&folder, &target);
+        moved.expect("a hundred deep");
+    });
+    file.change(|theirs| {
+        let mut folder = theirs.group_mut(chains[1][0]).expect("the folder");
+        folder.move_to(chains[2][49]).expect("a hundred deep");
+        folder.times.location_changed = Some(an_hour_ago());
+    });
+    app.edit(file.bank, "ours", cx);
+    app.is_saved(&file, cx);
+    let saved = file.saved();
+    assert!(chains.iter().flatten().all(|id| saved.group(*id).is_some()));
 }
 
 /// An entry, a folder, a deletion and an attachment that only one side has,

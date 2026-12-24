@@ -56,6 +56,11 @@ impl AppState {
         sync_config::save_unlocked(&config(path, SyncProvider::SharePoint)).expect("saved");
     }
 
+    /// The vault at `path` does not come from SharePoint any more.
+    pub(crate) fn share_no_more_for_test(path: &Path) {
+        sync_config::delete(path).expect("deleted");
+    }
+
     /// Shows another open vault and sets the one before it aside.
     pub(crate) fn show_for_test(&mut self, vault: OpenVaultId) {
         let path = self.open_vault_path(vault).expect("open").to_path_buf();
@@ -63,6 +68,18 @@ impl AppState {
             self.park_active();
             assert!(self.unpark(&path));
         }
+    }
+
+    /// An entry of any open vault, also one that is not on screen.
+    pub(crate) fn entry_in(&self, key: &EntryInVault) -> Option<&VaultEntry> {
+        let (_, document) = self.open_document(key.vault)?;
+        document.snapshot().find_entry(&key.id)
+    }
+
+    /// Closes one open vault. The others stay.
+    pub(crate) fn close_for_test(&mut self, vault: OpenVaultId) {
+        let path = self.open_vault_path(vault).expect("open").to_path_buf();
+        self.close_vault(&path);
     }
 
     pub(crate) fn lock_for_test(&mut self) {
@@ -107,6 +124,7 @@ fn config(path: &Path, provider: SyncProvider) -> SyncConfig {
         schema_version: 2,
         provider,
         account_email: "someone@example.com".into(),
+        tenant: None,
         site_id: "site".into(),
         drive_id: "drive".into(),
         item_id: "item".into(),
@@ -114,7 +132,6 @@ fn config(path: &Path, provider: SyncProvider) -> SyncConfig {
         local_path: path.to_path_buf(),
         remote_url: "https://example.invalid/team.kdbx".into(),
         authenticated_at: None,
-        tenant: None,
         remote_bookmark: None,
         uploaded_local_revision: None,
     }

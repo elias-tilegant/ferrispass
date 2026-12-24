@@ -237,7 +237,7 @@ fn an_answer_that_is_not_saved_waits_with_the_old_password(cx: &mut TestAppConte
 fn without_an_answer_the_old_password_stays(cx: &mut TestAppContext) {
     let app = bench(cx);
     type Way = fn(&Bench, &mut TestAppContext);
-    let ways: [(&str, Way); 4] = [
+    let ways: [(&str, Way); 5] = [
         ("later", |app, cx| {
             app.state.update(cx, |state, cx| state.close_overlay(cx));
         }),
@@ -249,6 +249,20 @@ fn without_an_answer_the_old_password_stays(cx: &mut TestAppContext) {
             let other = app.folder.path().join("other.kdbx");
             app.state
                 .update(cx, |state, cx| state.request_password(other, cx));
+        }),
+        // At once, and not only when the download has ended.
+        ("a file from iCloud Drive", |app, cx| {
+            let drive = app.folder.path().join("Drive");
+            fs::create_dir_all(&drive).expect("a folder");
+            crate::sync::icloud::fake_drive::add(&drive);
+            let other = drive.join("Other.kdbx");
+            fs::write(&other, "a vault").expect("a file");
+            app.state.update(cx, |state, cx| {
+                state.open_vault_file(other, app.folder.path(), cx);
+                assert_eq!(state.overlay, Overlay::Connect);
+                assert!(state.key_changes.is_empty(), "it still waits");
+                state.close_overlay(cx);
+            });
         }),
         ("a lock", |app, cx| app.lock(cx)),
     ];
@@ -670,7 +684,8 @@ fn an_answer_that_fails_leaves_another_save_alone(cx: &mut TestAppContext) {
         state.start_key_change(&file.path, other, new, NEW.to_string().into());
         state.start_save(file.path.clone(), other, true, cx);
         let conflict = state.file_conflict.as_mut().expect("a question");
-        conflict.report.conflicts[0].id = "no entry".into();
+        let report = Arc::get_mut(&mut conflict.report).expect("nobody else has it");
+        report.conflicts[0].id = "no entry".into();
         state.apply_file_conflict(cx);
     });
     cx.run_until_parked();

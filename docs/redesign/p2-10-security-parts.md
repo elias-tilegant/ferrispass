@@ -40,13 +40,17 @@ A button with the day in it opens a sheet of six weeks, so that it has one size 
 | Escape | close and change nothing |
 | Tab | round through the days, "Remove the day" and the two arrows; not out of the calendar |
 
-The keys belong to the calendar while it is open. The window around it, where Return and the arrows mean the list, hears none of them. A press outside closes it, and so does one on its own field. The day that is chosen already is no change. "Remove the day" is there only while there is one.
+The keys belong to the calendar while it is open. The window around it, where Return and the arrows mean the list, hears none of them. A key that is held down closes it or picks a day once; the rest of that press goes nowhere. A press outside closes the calendar, and so does one on its own field. It also closes when the keyboard goes elsewhere, and does not take it back. While the window is in the background it stays.
 
-`DayField` keeps nothing but the focus and the month that is open. The day comes from outside with every frame, and `DayPicked` says what somebody chose.
+Only the day with the mark can have the focus. A press on another day that ends beside it leaves the keyboard where it was. When the day is removed from outside while the focus is on "Remove the day", the focus goes to the days.
+
+The calendar goes from the year 1000 to 9999. The first and the last month leave the places of other years empty, and no day there can be picked. The day that is chosen already is no change. "Remove the day" is there only while there is one.
+
+`DayField` keeps the focus, the month that is open and its texts. macOS makes a formatter for the text of every day, 43 of them for a month, so the texts stay until the month, the language or the region is another one. The day comes from outside with every frame, and `DayPicked` says what somebody chose. `DayField::forget` empties the field for a lock.
 
 ## What VoiceOver hears
 
-The words of a row are one stop: the title, and the sentence under it. A step says its place first, "Step 2 of 4, done". `ThinBar` is a progress indicator whose name says the numbers. A day of the calendar has its whole date as its name, with "today" where it is, and says that it is the chosen one. A new month is read out. `Advice` reads its headline out only when it came up by itself, such as "New password saved" (`Advice::news`).
+The words of a row are one stop: the title, and the sentence under it. A step says its place first, "Step 2 of 4, done". `ThinBar` is a progress indicator whose name says the numbers. A day of the calendar has its whole date as its name, with "today" where it is, and says that it is the chosen one. A new month is read out whenever the focus is not on a day, whether an arrow or a key turned the page. On a day the focus goes along, and VoiceOver reads the day. `Advice` reads its headline out only when it came up by itself, such as "New password saved" (`Advice::news`).
 
 ## What was added to other parts
 

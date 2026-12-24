@@ -755,7 +755,7 @@ fn a_changed_entry_starts_the_time_again_for_a_website_too(cx: &mut TestAppConte
     keys_at_once(cx, panel, "enter");
     assert_eq!(
         cx.opened_url().as_deref(),
-        Some("https://other.example.com")
+        Some("https://other.example.com/")
     );
 }
 

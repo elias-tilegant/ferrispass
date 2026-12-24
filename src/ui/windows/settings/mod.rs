@@ -43,7 +43,7 @@ mod quick;
 mod sidebar;
 mod steps;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod vault;
 
 use std::cell::Cell;
@@ -62,12 +62,12 @@ use gpui_component::input::Enter;
 use gpui_component::{ActiveTheme as _, Root};
 
 use crate::app::actions::{LockVault, SETTINGS_CONTEXT, SettingsSelect};
+use crate::app::services::lock::{self, LockWaits, Locked};
 use crate::app::services::settings::{SettingsEvent, SettingsStore};
 use crate::app::services::{menubar, shortcuts};
 use crate::app::{AppState, RemovalRefused, VaultStatus};
 use crate::platform::{minimized, on_display};
 use crate::tr;
-use crate::ui::AppShell;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::main_window::WindowGround;
 use crate::ui::ds::components::settings::{NoteSign, OptionPage, RowNote};
@@ -75,6 +75,7 @@ use crate::ui::ds::tokens::TEXT_SIZE_STANDARD;
 use crate::ui::ds::typography::u;
 use crate::ui::vm::settings::{self as vm, Choice, Note, Page, Tone, touch_id, vault as vault_vm};
 use crate::ui::windows::main::{buttons_at, moves_the_window, new_main_window, titlebar};
+use crate::ui::windows::{input, start};
 
 use steps::{Fields, Step, Wrong};
 
@@ -190,19 +191,14 @@ pub(crate) fn close_in_front(cx: &mut App) -> bool {
     })
 }
 
-/// ⌘M. The Dock shows the last picture that was drawn, so the window goes
-/// there after the one without the password.
+/// ⌘M. The window goes to the Dock with a picture without the password.
 pub(crate) fn minimize_in_front(cx: &mut App) -> bool {
     in_front(cx, |window, cx| {
         let view = cx.try_global::<SettingsWindow>();
         if let Some(view) = view.map(|open| open.view.clone()) {
             let _ = view.update(cx, |view, cx| view.put_passwords_away(window, cx));
         }
-        // What waits for the next frame runs before that one is drawn, and
-        // what waits for the one after it when it has been.
-        window.on_next_frame(|window, _| {
-            window.on_next_frame(|window, _| minimized::minimize(window));
-        });
+        minimized::minimize_after_the_next_picture(window);
     })
 }
 
@@ -274,6 +270,9 @@ pub struct SettingsView {
     refused: Option<Refused>,
     /// The settings did not reach the disk.
     not_saved: bool,
+    /// Somebody wants the emergency sheet on paper, and the dialog is open or
+    /// about to come up.
+    prints: bool,
 
     /// Rule 5. `None` when they have to be read again.
     vault: Option<Rc<vault_vm::Facts>>,
@@ -345,9 +344,18 @@ impl SettingsView {
     ) -> Self {
         let settings = SettingsStore::handle(cx);
         let (fields, typing) = Fields::new(window, cx);
+        let lock = lock::install(&state, cx);
         let mut subscriptions = vm::watch(&state, Self::look_again, window, cx);
         subscriptions.extend(typing);
         subscriptions.extend([
+            // What was typed goes with the vault it was for. A dialog that has
+            // not come up yet has to hear of it.
+            cx.subscribe(&lock, |view, _, _: &Locked, _| view.prints = false),
+            // The vault stays unlocked for as long as the main window asks.
+            cx.subscribe_in(&lock, window, |view, _, _: &LockWaits, window, cx| {
+                view.prints = false;
+                view.put_passwords_away(window, cx);
+            }),
             cx.subscribe_in(&settings, window, |view, _, event, window, cx| {
                 view.not_saved = matches!(event, SettingsEvent::NotSaved { .. });
                 if let SettingsEvent::Changed { before } = event {
@@ -383,7 +391,7 @@ impl SettingsView {
             // A button can go while it has the keyboard. The keys of the
             // window would have nobody then.
             cx.on_focus_lost(window, |view, window, cx| window.focus(&view.focus, cx)),
-            AppShell::count_key_presses(window, cx),
+            input::count_key_presses(window, cx),
         ]);
         let view = Self {
             state,
@@ -401,6 +409,7 @@ impl SettingsView {
             errors: 0,
             refused: None,
             not_saved: false,
+            prints: false,
             vault: None,
             touch_id: None,
             to_the_dock: None,
@@ -483,6 +492,7 @@ impl SettingsView {
     fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.write_order(cx);
         self.fold(window, cx);
+        self.prints = false;
         self.refused = None;
         self.away = None;
         match &self.place {
@@ -608,7 +618,7 @@ impl Render for SettingsView {
             }))
             .relative()
             .size_full()
-            .child(AppShell::pointer_activity())
+            .child(input::pointer_activity())
             .child(strip.absolute().top_0().left_0())
             .child(WindowGround::new(page).sidebar(sidebar, self.sidebar(cx)))
     }
@@ -616,16 +626,18 @@ impl Render for SettingsView {
 
 /// Shows the main window and runs `then`, which puts a dialog over it. The
 /// editor of the old window would be gone then, so an entry in there that is
-/// not saved holds it up. The one of the new window stays under the dialog. Not
-/// from inside a window, so a moment later.
+/// not saved holds it up. The one of the new window stays under the dialog. It
+/// opens beside the first start, whose window shows no vault. Not from inside a
+/// window, so a moment later.
 fn show_over_the_main_window(cx: &mut App, then: impl FnOnce(&mut App) + 'static) {
     cx.defer(move |cx| {
-        crate::app::show_main_window(cx);
-        let held_up =
-            crate::app::with_shared_shell(cx, |shell, cx| shell.entry_draft_blocks_close(cx));
-        if held_up != Some(true) {
-            then(cx);
-        }
+        start::with_the_main_window(cx, move |cx| {
+            let held_up =
+                crate::app::with_shared_shell(cx, |shell, cx| shell.entry_draft_blocks_close(cx));
+            if held_up != Some(true) {
+                then(cx);
+            }
+        });
     });
 }
 
@@ -634,22 +646,24 @@ fn show_over_the_main_window(cx: &mut App, then: impl FnOnce(&mut App) + 'static
 /// with it. `then` runs once that has its answer (rule 6).
 fn show_in_the_main_window(cx: &mut App, then: impl FnOnce(&mut App) + 'static) {
     cx.defer(move |cx| {
-        crate::app::show_main_window(cx);
-        // Whichever of the two runs it: the editor after its answer, or this.
-        let then = Rc::new(Cell::new(Some(then)));
-        let later = then.clone();
-        let runs_it = move |cx: &mut App| {
-            if let Some(then) = later.take() {
+        start::with_the_main_window(cx, move |cx| {
+            // Whichever of the two runs it: the editor after its answer, or this.
+            let then = Rc::new(Cell::new(Some(then)));
+            let later = then.clone();
+            let runs_it = move |cx: &mut App| {
+                if let Some(then) = later.take() {
+                    then(cx);
+                }
+            };
+            let held_up = crate::app::with_shared_shell(cx, |shell, cx| {
+                shell.draft_keeps_the_vault(runs_it, cx)
+            });
+            if held_up != Some(true)
+                && let Some(then) = then.take()
+            {
                 then(cx);
             }
-        };
-        let held_up =
-            crate::app::with_shared_shell(cx, |shell, cx| shell.draft_keeps_the_vault(runs_it, cx));
-        if held_up != Some(true)
-            && let Some(then) = then.take()
-        {
-            then(cx);
-        }
+        });
     });
 }
 

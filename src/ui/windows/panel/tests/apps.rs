@@ -1820,7 +1820,7 @@ fn the_keys_in_the_action_list_work_in_the_panel(cx: &mut TestAppContext) {
     keys(cx, panel, "alt-enter");
     assert_eq!(
         cx.opened_url().as_deref(),
-        Some("https://login.salesforce.com"),
+        Some("https://login.salesforce.com/"),
         "Option+Return"
     );
     assert!(!panel_is_open(cx), "the website takes over");

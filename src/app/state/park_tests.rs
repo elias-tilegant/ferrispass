@@ -5,6 +5,7 @@
 //! private park/unpark helpers and the `parked` map. Save completion
 //! routing is exercised through the pure session-aware status helper.
 use super::*;
+use crate::app::confirmed::SignInTarget;
 use crate::domain::VaultGroup;
 use keepass::{Database, db::fields};
 use std::path::PathBuf;
@@ -33,7 +34,7 @@ fn conflict_state_debug_omits_databases_and_remote_revision() {
         remote_db: local_db.clone(),
         local_db,
         remote_etag: etag_secret.into(),
-        report: ConflictReport::default(),
+        report: Arc::default(),
         picks: crate::keepass::merge::Resolutions::default(),
         base_generation: 7,
         session: sync_session_of(VaultSessionId::next()),
@@ -633,6 +634,68 @@ fn a_binding_for_a_parked_vault_never_lands_on_the_active_one() {
     );
     assert!(state.connect_flow.is_none(), "it is over");
     assert!(matches!(state.overlay, Overlay::None));
+}
+
+/// The first pages of the connect dialog offer something for the vault in
+/// front. When another window brings another vault there, they would mean that
+/// one, so they go. Later on the dialog knows its vault, or brings a new one.
+#[test]
+fn an_offer_to_connect_goes_with_its_vault() {
+    let steps = [
+        (None, true),
+        (Some(ConnectFlow::PickProvider), true),
+        (Some(ConnectFlow::ICloudActions), true),
+        (Some(ConnectFlow::Authorizing), false),
+        (Some(ConnectFlow::Downloading), false),
+        (
+            Some(ConnectFlow::ICloudTransferring {
+                message: String::new(),
+                publishes: true,
+            }),
+            false,
+        ),
+        (Some(ConnectFlow::Failed(String::new())), false),
+    ];
+    for (step, goes) in steps {
+        let said = format!("{step:?}");
+        let mut state = AppState::default();
+        let first = PathBuf::from("/tmp/first.kdbx");
+        fresh_open(&mut state, first.clone(), "pw-a");
+        state.overlay = Overlay::Connect;
+        state.connect_flow = step;
+        state.park_active();
+        assert_eq!(state.overlay == Overlay::None, goes, "{said}");
+        assert_eq!(state.connect_flow.is_none(), goes, "{said}");
+    }
+}
+
+/// Whoever gives up a new sign-in or a first copy gives it up for its vault,
+/// also if another one is in front by now.
+#[test]
+fn a_connection_given_up_is_over_in_its_vault() {
+    for signs_in in [true, false] {
+        let mut state = AppState::default();
+        let first = PathBuf::from("/tmp/first.kdbx");
+        fresh_open(&mut state, first.clone(), "pw-a");
+        if signs_in {
+            let binding = fake_binding_for("a@example.invalid", first.clone(), "item-a");
+            state.reconnect_target = Some(binding.config);
+        } else {
+            let operation = state.connect_operations.advance();
+            state.connecting = Some((first.clone(), operation));
+        }
+        state.sync_status = SyncStatus::Connecting;
+        state.park_active();
+        fresh_open(&mut state, PathBuf::from("/tmp/second.kdbx"), "pw-b");
+        state.unwind_connect_flow();
+        let status = &state.parked[&first].sync_status;
+        let is_as_before = match status {
+            SyncStatus::Reconnect { .. } => signs_in,
+            SyncStatus::Disconnected => !signs_in,
+            _ => false,
+        };
+        assert!(is_as_before, "{status:?}");
+    }
 }
 
 /// Publishing writes the file but runs no revision check, so the vault is
@@ -1414,19 +1477,27 @@ fn a_settled_save_failure_is_published_for_the_quit_handler() {
 }
 
 /// The request is about an entry of the vault that was open. The next one
-/// that is unlocked must not be searched for it.
+/// that is unlocked must not be searched for it. A yes to a production system
+/// goes as well.
 #[test]
 fn no_lock_keeps_the_entry_that_was_to_be_shown() {
     for deferred in [false, true] {
         let mut state = AppState::default();
         fresh_open(&mut state, PathBuf::from("/tmp/request.kdbx"), "pw");
         state.ask_to_show("an-entry".into());
+        let vault = read::VaultSession(state.active_vault_session_id);
+        let system = SignInTarget::for_test(1);
+        state.confirmed().add(vault, system);
         if deferred {
             state.quarantine_sessions_for_deferred_lock();
         } else {
             state.lock_vault_now();
         }
         assert_eq!(state.show_request, None, "deferred: {deferred}");
+        assert!(
+            !state.confirmed().contains(vault, system),
+            "deferred: {deferred}"
+        );
     }
 }
 
@@ -1893,4 +1964,54 @@ fn a_merge_copies_the_open_vault_after_the_decrypt(cx: &mut gpui::TestAppContext
         assert_eq!(conflict.local_db.iter_all_entries().count(), 2);
         assert_eq!(Some(conflict.base_generation), before);
     });
+}
+
+/// No password opens a file that is damaged, so nobody is sent to look for
+/// another one.
+#[gpui::test]
+fn a_damaged_file_in_the_cloud_is_not_another_password(cx: &mut gpui::TestAppContext) {
+    use gpui::AppContext as _;
+    let path = PathBuf::from("/nonexistent/ferrispass-merge-tests/work.kdbx");
+    let vault = Database::with_config(keepass::config::DatabaseConfig {
+        kdf_config: keepass::config::KdfConfig::Aes { rounds: 1_000 },
+        ..Default::default()
+    });
+    let file = |password: &str| {
+        let key = keepass::DatabaseKey::new().with_password(password);
+        let mut file = Vec::new();
+        vault.save(&mut file, key).expect("the file in the cloud");
+        file
+    };
+    let mut damaged = file("pw");
+    *damaged.last_mut().expect("a file") ^= 1;
+    let mut without_its_end = file("pw");
+    without_its_end.truncate(without_its_end.len() - 8);
+
+    for (file, is_another_password) in [
+        (file("another"), true),
+        (damaged, false),
+        (without_its_end, false),
+    ] {
+        let state = cx.new(|_| AppState::default());
+        state.update(cx, |state, cx| {
+            let snapshot = VaultSnapshot::new(VaultGroup::default());
+            let document = VaultDocument::new(vault.clone(), snapshot, "pw".to_string(), None);
+            state.open_for_test(path.clone(), document);
+            state.sync = Some(fake_binding_for("a@example.invalid", path.clone(), "item"));
+            let session = sync_session(state, &path);
+            state.handle_remote_conflict_for(&path, session, file, "etag-1".into(), true, cx);
+        });
+        cx.run_until_parked();
+        state.read_with(cx, |state, _| match &state.sync_status {
+            SyncStatus::Question { about, .. } => {
+                assert_eq!(*about, SyncQuestion::OtherPassword);
+                assert!(is_another_password, "the file is damaged");
+            }
+            SyncStatus::Failed(message) => {
+                assert!(!is_another_password, "{message}");
+                assert!(message.contains("is damaged"), "{message}");
+            }
+            status => panic!("the file does not open: {status:?}"),
+        });
+    }
 }

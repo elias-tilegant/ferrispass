@@ -58,6 +58,17 @@ impl AppState {
             });
     }
 
+    /// What somebody said and asked for while the vaults were unlocked. Every
+    /// lock begins with it, also one that still has to wait for a save.
+    fn forget_what_was_said(&mut self) {
+        self.rotate_auto_type_context();
+        self.confirmed.forget();
+        // A request to show an entry is about the vault that goes away.
+        self.show_request = None;
+        self.discard_deferred_armed = false;
+        self.health = health::Health::default();
+    }
+
     /// Revoke all user access immediately while retaining only documents that
     /// still need a local durability retry. Every public vault lookup ignores
     /// `deferred_lock_sessions` by construction.
@@ -69,13 +80,8 @@ impl AppState {
         // While its vault is still where it was: it may have nothing left to
         // save then, and doesn't wait behind the lock.
         self.drop_file_conflict();
-        self.rotate_auto_type_context();
+        self.forget_what_was_said();
         self.forget_new_passwords();
-        self.confirmed.forget();
-        // A request to show an entry is about the vault that goes away.
-        self.show_request = None;
-        self.discard_deferred_armed = false;
-        self.health = health::Health::default();
         self.deferred_lock_since = Some(std::time::Instant::now());
         let previous_vault = std::mem::replace(&mut self.vault, VaultStatus::LockedPendingSave);
         let mut candidates = Vec::with_capacity(self.parked.len() + 1);
@@ -148,12 +154,7 @@ impl AppState {
     /// local save work can still be lost.
     pub(super) fn lock_vault_now(&mut self) {
         debug_assert!(!self.has_unpersisted_save_work());
-        self.rotate_auto_type_context();
-        self.confirmed.forget();
-        // A request to show an entry is about the vault that goes away.
-        self.show_request = None;
-        self.discard_deferred_armed = false;
-        self.health = health::Health::default();
+        self.forget_what_was_said();
         // Nothing is waiting for an answer once there is nothing to answer
         // about: the next unlock starts from whatever the file says then.
         self.deferred_conflicts.clear();
@@ -238,9 +239,19 @@ impl AppState {
     }
 
     /// `true` while a vault is being opened, also with the password Touch ID
-    /// gave. The vault is not `Opening` during that time.
+    /// gave, and beside the main window. The vault is not `Opening` during
+    /// that time.
     pub(crate) fn is_opening(&self) -> bool {
-        matches!(self.vault, VaultStatus::Opening { .. }) || self.biometric_answer_is_in()
+        matches!(self.vault, VaultStatus::Opening { .. })
+            || self.biometric_answer_is_in()
+            || self.is_held(Held::Unlock)
+    }
+
+    /// `true` when nobody has touched a master password on a page or in a field
+    /// for `window`, for the same check: whoever is typing one is back.
+    pub(crate) fn has_left_a_secret_for(&self, window: std::time::Duration) -> bool {
+        (self.held_elsewhere.iter())
+            .any(|(held, touched)| held.is_in_sight() && !is_within(Some(*touched), window))
     }
 
     /// Whether the deferred-lock screen may offer "Discard changes and

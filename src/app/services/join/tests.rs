@@ -2,6 +2,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::fs;
+use std::ops::Deref;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -26,6 +27,8 @@ pub(crate) struct Microsoft {
     still_typing: Cell<u32>,
     /// It wants to be asked less often, as long as they are not.
     slow_down: Cell<bool>,
+    /// It has no time to look for a file.
+    pub(crate) is_busy: Cell<bool>,
     /// The id of the file behind the link, and its name. The tests share one
     /// home folder, so each one has its own.
     item: &'static str,
@@ -34,16 +37,32 @@ pub(crate) struct Microsoft {
     asked: RefCell<Vec<String>>,
 }
 
-pub(crate) fn microsoft(item: &'static str, download: u16) -> Rc<Microsoft> {
+/// It answers as long as the test keeps this.
+#[must_use = "the server goes with it"]
+pub(crate) struct Answering {
+    microsoft: Rc<Microsoft>,
+    _server: fake::Serving,
+}
+
+impl Deref for Answering {
+    type Target = Microsoft;
+
+    fn deref(&self) -> &Microsoft {
+        &self.microsoft
+    }
+}
+
+pub(crate) fn microsoft(item: &'static str, download: u16) -> Answering {
     let microsoft = Rc::new(Microsoft {
         still_typing: Cell::new(2),
         slow_down: Cell::new(false),
+        is_busy: Cell::new(false),
         item,
         download,
         asked: RefCell::default(),
     });
     let here = microsoft.clone();
-    fake::serve(move |request| {
+    let server = fake::serve(move |request| {
         let address = request.url.split('?').next().unwrap().to_owned();
         let last = address.rsplit('/').next().unwrap().to_owned();
         here.asked.borrow_mut().push(address.clone());
@@ -72,6 +91,7 @@ pub(crate) fn microsoft(item: &'static str, download: u16) -> Rc<Microsoft> {
                 let own = "https://nordhafen-my.sharepoint.com/personal/n_weiss_nordhafen_example";
                 (200, format!(r#"{{"webUrl": "{own}/Documents"}}"#))
             }
+            "driveItem" if here.is_busy.get() => (504, String::new()),
             "driveItem" => {
                 let file = format!(
                     r#"{{"id": "{item}", "name": "{item}.kdbx", "file": {{}},
@@ -85,12 +105,15 @@ pub(crate) fn microsoft(item: &'static str, download: u16) -> Rc<Microsoft> {
             other => panic!("nobody asks for {other}"),
         }
     });
-    microsoft
+    Answering {
+        microsoft,
+        _server: server,
+    }
 }
 
 impl Microsoft {
     /// How often it was asked for something since the last time.
-    fn asked_for(&self, what: &str) -> usize {
+    pub(crate) fn asked_for(&self, what: &str) -> usize {
         let asked = self.asked.take();
         let ends = |address: &&String| address.rsplit('/').next() == Some(what);
         asked.iter().filter(ends).count()
@@ -104,17 +127,21 @@ struct Bench {
 }
 
 fn bench(cx: &mut TestAppContext) -> Bench {
+    bench_for(Purpose::First, cx)
+}
+
+fn bench_for(purpose: Purpose, cx: &mut TestAppContext) -> Bench {
     fs::create_dir_all(home()).unwrap();
     let state = cx.new(|_| AppState::default());
     let service = cx.update(|cx| {
         share_state_for_test(cx, state.clone());
-        cx.new(|cx| JoinService::new(state.clone(), cx))
+        cx.new(|cx| JoinService::new(state.clone(), purpose, cx))
     });
     let joined = Rc::new(RefCell::new(Vec::new()));
     let log = joined.clone();
     cx.update(|cx| {
-        cx.subscribe(&service, move |_, Joined(copy), _| {
-            log.borrow_mut().push(copy.clone());
+        cx.subscribe(&service, move |_, joined: &Joined, _| {
+            log.borrow_mut().push(joined.copy.clone());
         })
         .detach();
     });
@@ -184,7 +211,7 @@ fn copy_of(name: &str) -> PathBuf {
 }
 
 /// Remembers a vault as a copy of the file `item`.
-fn joined_before(item: &str) -> PathBuf {
+pub(crate) fn joined_before(item: &str) -> PathBuf {
     let copy = home().join(format!("{item}.kdbx"));
     fs::create_dir_all(home()).unwrap();
     fs::write(&copy, "").unwrap();
@@ -219,7 +246,7 @@ fn from_a_link_to_the_facts_and_to_a_vault_that_was_joined_before(cx: &mut TestA
 #[gpui::test]
 fn the_vault_comes_to_this_mac_and_stays_connected(cx: &mut TestAppContext) {
     let keychain = tokens::fake::empty();
-    microsoft("fetched", 200);
+    let _microsoft = microsoft("fetched", 200);
     let app = bench(cx);
     app.up_to_the_facts(cx);
     let copy = copy_of("fetched");
@@ -250,7 +277,7 @@ fn the_vault_comes_to_this_mac_and_stays_connected(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_keychain_that_says_no_leaves_nothing_behind(cx: &mut TestAppContext) {
     tokens::fake::denied();
-    microsoft("denied", 200);
+    let _microsoft = microsoft("denied", 200);
     let app = bench(cx);
     app.up_to_the_facts(cx);
     app.act(cx, Join::take);
@@ -267,7 +294,7 @@ fn a_keychain_that_says_no_leaves_nothing_behind(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_download_that_fails_leaves_nothing_and_says_why(cx: &mut TestAppContext) {
     for (status, page) in [(403, Page::NoAccess), (500, Page::Found)] {
-        microsoft("fails", status);
+        let _microsoft = microsoft("fails", status);
         let app = bench(cx);
         app.up_to_the_facts(cx);
         app.act(cx, Join::take);
@@ -345,7 +372,7 @@ fn a_code_that_nobody_used_is_not_replaced_by_itself(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_lock_ends_the_sign_in(cx: &mut TestAppContext) {
-    microsoft("locked", 500);
+    let _microsoft = microsoft("locked", 500);
     let app = bench(cx);
     app.up_to_the_facts(cx);
     assert!(
@@ -360,7 +387,7 @@ fn a_lock_ends_the_sign_in(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn another_account_drops_the_token(cx: &mut TestAppContext) {
-    microsoft("other", 500);
+    let _microsoft = microsoft("other", 500);
     let app = bench(cx);
     app.up_to_the_facts(cx);
     app.act(cx, |join| {
@@ -435,7 +462,7 @@ fn what_was_asked_before_a_lock_has_no_answer_after_it(cx: &mut TestAppContext) 
 #[gpui::test]
 fn a_download_that_something_else_ended_is_no_vault(cx: &mut TestAppContext) {
     let _keychain = tokens::fake::empty();
-    microsoft("ended", 200);
+    let _microsoft = microsoft("ended", 200);
     let app = bench(cx);
     app.up_to_the_facts(cx);
     app.act(cx, Join::take);

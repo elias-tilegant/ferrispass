@@ -425,6 +425,7 @@ impl MainView {
         let was = std::mem::replace(&mut self.session, session);
         let same = matches!((was, session), (Some(was), Some(is)) if was.same_session(is));
         let picked = !same && self.vm.wants_vault().is_some();
+        let clicked = picked && self.noticed.clicked;
         if was.is_some() && !same {
             // Locked, or another unlocked vault took its place at once.
             self.forget(window, cx);
@@ -440,6 +441,7 @@ impl MainView {
             self.hide_secrets(cx);
             self.close_menu(window, cx);
             self.cover_the_editor(window, cx);
+            self.security.close(window, cx);
         }
         self.editor_hears(window, cx);
         // An entry the editor has just made is asked for as well.
@@ -455,6 +457,9 @@ impl MainView {
         }
         // What somebody asked to see is no surprise.
         self.bring_up_to_date(asked.is_some() || picked, window, cx);
+        if clicked {
+            self.noticed.rests.for_the_mouse();
+        }
         self.search_follows(window, cx);
         if asked.is_some() {
             self.rows_pane.update(cx, |rows, _| rows.bring_into_view());
@@ -483,7 +488,7 @@ impl MainView {
         if self.carrying.take().is_some() {
             self.vm.fold_back();
         }
-        self.security.close(window, cx);
+        self.security.forget_the_day(window, cx);
         if let Some(field) = &self.naming {
             field
                 .input
@@ -540,7 +545,7 @@ impl MainView {
             covered: _,
             rested,
             assistive: _,
-            security: _,
+            security,
             sidebar_pane,
             list_pane,
             rows_pane,
@@ -560,6 +565,7 @@ impl MainView {
         (*led_by_a_key, *keys_came_to_the_list) = Default::default();
         (*settled, *noticed, *rested) = (Settled::default(), Noticed::default(), true);
         (*flash, *ends, *told_ends, *rest) = Default::default();
+        security.ends = None;
         search.update(cx, |search, cx| search.set_value("", window, cx));
         sidebar_pane.update(cx, |sidebar, _| sidebar.forget());
         list_pane.update(cx, |list, _| list.forget());
@@ -589,8 +595,13 @@ impl MainView {
 
     /// Hides what is shown and copies nothing any more.
     pub fn hide_secrets(&mut self, cx: &mut Context<Self>) {
-        self.vm.hide_secret();
+        self.cover_secrets(cx);
         self.stop_waiting(cx);
+    }
+
+    /// Hides what is shown. A copy that waits for its code goes on.
+    pub fn cover_secrets(&mut self, cx: &mut Context<Self>) {
+        self.vm.hide_secret();
         self.page_pane.update(cx, |_, cx| cx.notify());
     }
 
@@ -1211,6 +1222,6 @@ impl Render for MainView {
                     .left_0(),
             )
             .child(ground)
-            .children(self.row_menu(&cx.weak_entity(), cx))
+            .children(self.row_menu(&cx.weak_entity(), window, cx))
     }
 }

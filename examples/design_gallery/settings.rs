@@ -220,7 +220,7 @@ fn general(samples: &Samples) -> OptionPage {
     )
     .group(
         OptionGroup::new("start", tr!("app_settings.group.start")).row(
-            OptionRow::new("login", tr!("start.reach.login.title"))
+            OptionRow::new("login", tr!("app_settings.login.name"))
                 .about(tr!("app_settings.login.about"))
                 .control(toggle("login", &samples.login)),
         ),

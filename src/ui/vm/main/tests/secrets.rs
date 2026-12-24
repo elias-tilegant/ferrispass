@@ -8,12 +8,14 @@
 use std::rc::Rc;
 use std::time::Instant;
 
+use super::super::apart::{Advised, Leaving, Seen};
 use super::super::folders::Deleted;
 use super::clock::{Reveal, Step, Undo};
 use super::index::{Folder, Index, Indexed};
 use super::*;
 use crate::app::read::KnownVault;
 use crate::ui::ds::components::main_window::TileLetter;
+use crate::ui::vm::security::said;
 
 /// Every text the model holds, from the index to the page.
 pub(super) fn texts(vm: &MainWindowVm) -> Vec<String> {
@@ -164,7 +166,8 @@ impl Texts {
 
     fn place(&mut self, place: &Place) {
         match place {
-            Place::Group(text) | Place::Tag(text) => self.say(text),
+            Place::Group(id) => self.say(id),
+            Place::Tag(tag) => self.say(tag),
             Place::AllItems
             | Place::Favorites
             | Place::RecentlyUsed
@@ -202,10 +205,16 @@ impl Texts {
             entries,
             live: _,
             folders,
+            heads: _,
             deleted,
+            deleted_at,
             by_key,
+            folder_at,
+            ways: _,
             expiries: _,
         } = &**index;
+        deleted_at.keys().for_each(|key| self.key(key));
+        folder_at.keys().for_each(|id| self.say(id));
         for Deleted {
             key,
             own_name,
@@ -257,6 +266,7 @@ impl Texts {
                 has_code: _,
                 times: _,
                 in_lines: _,
+                line_at: _,
                 tags,
             } = entry;
             self.key(key);
@@ -283,6 +293,7 @@ impl Texts {
     fn sidebar(&mut self, sidebar: &SidebarVm) {
         let SidebarVm {
             rows,
+            groups: _,
             vault,
             sync: _,
             sync_text,
@@ -302,6 +313,7 @@ impl Texts {
                 current: _,
                 end: _,
                 naming: _,
+                among: _,
             } = row;
             self.may_say(words);
             match item {
@@ -348,6 +360,7 @@ impl Texts {
             scope,
             kinds,
             more,
+            more_left_out: _,
         } = head;
         self.say(name);
         self.may_say(scope);
@@ -497,6 +510,7 @@ impl Texts {
             second,
             fields,
             line,
+            left_out,
             facts,
             notes,
             changed,
@@ -565,6 +579,7 @@ impl Texts {
                 role: _,
                 word,
                 systems,
+                left_out: _,
             } in stops
             {
                 self.say(word);
@@ -583,31 +598,62 @@ impl Texts {
             label,
             value,
             identifier: _,
-        } in facts
+        } in left_out.iter().chain(facts)
         {
             self.say(label);
             self.say(value);
         }
     }
 
-    /// The pages "Security" and "When someone leaves". What they print has all
-    /// they say.
+    /// The pages "Security" and "When someone leaves".
     fn care(&mut self, care: &Care) {
         let Care {
             shown: _,
             security,
             leaving,
-            advice,
+            advised,
             back_to,
         } = care;
-        self.say(format!("{:?}", security.vm()));
-        let leaving = leaving.as_ref().map(|(_, page)| page);
-        self.say(format!("{leaving:?} {advice:?} {back_to:?}"));
+        let page = security.vm().into_iter();
+        page.flat_map(|page| said::on_the_page(page))
+            .for_each(|text| self.say(text));
+        if let Some(Leaving {
+            key: _,
+            stamp: _,
+            seen,
+            page,
+        }) = leaving
+        {
+            let texts = said::when_someone_leaves(page);
+            texts.into_iter().for_each(|text| self.say(text));
+            if let Some(Seen {
+                entries: _,
+                file: _,
+                shared: _,
+                last_day: _,
+                master_key_changed_at: _,
+                name,
+            }) = seen
+            {
+                self.say(name);
+            }
+        }
+        let Advised {
+            about,
+            notice,
+            stale: _,
+        } = advised;
+        if let Some((key, _, _)) = about {
+            self.key(key);
+        }
+        let notice = notice.iter().flat_map(said::in_a_notice);
+        notice.for_each(|text| self.say(text));
+        self.say(format!("{back_to:?}"));
     }
 
     fn field_id(&mut self, field: &FieldId) {
         match field {
-            FieldId::Custom(key) => self.say(key),
+            FieldId::Custom(key) => self.say(key.as_str()),
             FieldId::User | FieldId::Password | FieldId::Code | FieldId::Address => {}
         }
     }
@@ -1203,7 +1249,7 @@ fn what_is_hidden_out_of_caution_is_as_easy_to_use_as_a_password() {
     let token = "https://b.example/start?token=geheim";
     let system = || new("NHP 100").login("N.WEISS").field("SAP_INSTANCE", "00");
     let remote = || new("Werk VPN").login("nora");
-    let key = |key: &str| FieldId::Custom(key.to_string().into());
+    let key = |key: &str| FieldId::Custom(key.into());
     for (entry, id, value, name) in [
         (
             new("Portal").field("Handbuch", token),
@@ -1262,7 +1308,7 @@ fn what_is_hidden_out_of_caution_is_as_easy_to_use_as_a_password() {
         let document = window.state.document_for_test();
         let read = match &id {
             FieldId::Custom(key) => document
-                .custom_field_value(page.key.as_str(), key)
+                .custom_field_value(page.key.as_str(), key.as_str())
                 .map(|value| value.to_string()),
             _ => document
                 .snapshot()

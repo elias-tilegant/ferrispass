@@ -624,8 +624,8 @@ fn a_file_waits_for_the_try_that_works() {
 }
 
 /// Contents go with the last entry that has them. So when another entry is
-/// removed for good, an earlier state of this one may refer to nothing, and is
-/// not put back.
+/// removed for good, alone or with its folder, an earlier state of this one may
+/// refer to nothing, and is not put back.
 #[test]
 fn a_file_comes_back_although_another_entry_went() {
     for goes in ["given up", "for good", "with its folder"] {

@@ -2,7 +2,7 @@
 //! they can reach anything else.
 
 use crate::app::registry::UrlKind;
-use crate::domain::VaultEntry;
+use crate::domain::{VaultEntry, start_of, start_of_tags};
 
 use super::{Source, field, is_word_char};
 
@@ -80,7 +80,7 @@ pub(super) fn guess(entry: &VaultEntry) -> Option<RemoteAccess> {
         || match program {
             // Both make websites as well.
             Some(RemoteProgram::Cisco | RemoteProgram::Citrix) => {
-                UrlKind::of(&entry.url) != UrlKind::Web
+                UrlKind::of(start_of(&entry.url)) != UrlKind::Web
             }
             Some(_) => true,
             None => false,
@@ -98,9 +98,9 @@ fn named_program(entry: &VaultEntry) -> Option<RemoteProgram> {
 }
 
 fn words(entry: &VaultEntry) -> impl Iterator<Item = &str> {
-    [entry.title.as_str(), entry.url.as_str()]
+    [start_of(&entry.title), start_of(&entry.url)]
         .into_iter()
-        .chain(entry.tags.iter().map(String::as_str))
+        .chain(start_of_tags(&entry.tags))
         .flat_map(|text| text.split(|c: char| !is_word_char(c)))
         .filter(|word| !word.is_empty())
 }

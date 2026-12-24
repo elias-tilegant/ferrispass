@@ -3,6 +3,8 @@
 //! A new one is read when somebody chooses it and is in the vault once the
 //! entry is saved, together with everything else in the form.
 
+use std::collections::HashSet;
+
 use super::EditSession;
 use crate::i18n::Language;
 use crate::keepass::limits::MAX_NEW_FILE_BYTES;
@@ -24,8 +26,8 @@ impl EditSession {
     /// Adds a file from [`EntryFile::read`]. If the form has one of that name,
     /// the new one gets a number. Returns the name it has then.
     pub fn add_file(&mut self, file: EntryFile) -> String {
-        let names = self.files().iter().map(EntryFile::name);
-        let file = file.with_free_name(names);
+        let names: HashSet<&str> = self.files().iter().map(EntryFile::name).collect();
+        let file = file.with_free_name(|name| names.contains(name));
         let name = file.name().to_string();
         let files = self.files_mut();
         files.push(file);

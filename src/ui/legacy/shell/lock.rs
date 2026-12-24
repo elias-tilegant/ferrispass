@@ -32,8 +32,7 @@ impl AppShell {
     /// in this view sees to both itself.
     pub(crate) fn before_lock(&mut self, cx: &App) -> bool {
         self.note_vault_on_screen(cx);
-        let view = self.main_view.as_ref();
-        self.entry_form_is_dirty(cx) || view.is_some_and(|view| view.read(cx).has_unsaved_entry(cx))
+        self.has_an_unsaved_entry(cx)
     }
 
     /// The lock service has locked and wiped everything. This is what is left:
@@ -80,6 +79,27 @@ impl AppShell {
     pub(super) fn hide_secrets(&mut self, cx: &mut Context<Self>) {
         self.revealed_entry_id = None;
         self.cancel_waiting_code(cx);
+    }
+
+    /// Covers every secret this window shows, for the picture the Dock keeps
+    /// of it. They are all still there, and their eyes show them again.
+    pub(crate) fn cover_secrets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.revealed_entry_id = None;
+        if let Some(view) = &self.main_view {
+            view.update(cx, |view, cx| view.cover_secrets(cx));
+        }
+        let own = self.new_entry_custom_fields.iter();
+        let own = own.filter(|row| row.protected).map(|row| &row.value_input);
+        let fields = [
+            &self.password_input,
+            &self.new_entry_password_input,
+            &self.new_entry_otp_input,
+        ];
+        for field in fields.into_iter().chain(own) {
+            field.update(cx, |field, cx| field.set_masked(true, window, cx));
+        }
+        self.entry_edit.cover_other_values();
+        cx.notify();
     }
 
     /// Moves the focus into the vault search. Since GPUI Kit 0.7 a text field

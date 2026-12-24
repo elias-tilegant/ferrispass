@@ -84,8 +84,15 @@ impl AppShell {
         self.state.update(cx, |state, _| {
             state.ask_for_an_unsaved_form(unsaved);
         });
+        self.vault_switcher
+            .update(cx, |switcher, _| switcher.offer_new_vaults());
         cx.notify();
         view
+    }
+
+    #[cfg(test)]
+    pub(crate) fn main_view_for_test(&self) -> Option<Entity<MainView>> {
+        self.main_view.clone()
     }
 
     /// The view the window shows its vault in, also while a dialog lies over
@@ -207,6 +214,12 @@ impl AppShell {
         view.is_some_and(|view| view.update(cx, |view, cx| view.holds_back(then, cx)))
     }
 
+    /// Whether something was typed into either editor that is not saved.
+    pub(super) fn has_an_unsaved_entry(&self, cx: &App) -> bool {
+        let view = self.main_view.as_ref();
+        self.entry_form_is_dirty(cx) || view.is_some_and(|view| view.read(cx).has_unsaved_entry(cx))
+    }
+
     /// The gate in front of what takes the vault from the screen, with either
     /// editor. The one of the new view stays open under the settings and the
     /// other dialogs, so only these ask it.
@@ -216,6 +229,20 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) -> bool {
         self.entry_draft_blocks_close(cx) || self.unsaved_entry_holds_back(then, cx)
+    }
+
+    /// The same in front of a lock that somebody chose. Everybody else hears
+    /// that one is wanted, also while this window asks.
+    pub(super) fn draft_holds_up_a_lock(
+        &mut self,
+        lock: impl FnOnce(&mut App) + 'static,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let waits = self.draft_keeps_the_vault(lock, cx);
+        if waits {
+            lock_service::lock_waits(cx);
+        }
+        waits
     }
 
     /// What `then` does in this window, for a gate that waits for an answer.

@@ -1,6 +1,6 @@
 # The first start
 
-FerrisPass could not make a vault. Whoever had none needed KeePassXC first. This is what stands behind the pages for that: making a vault, learning its master password, the emergency sheet, opening a file somebody already has, and joining a vault that is shared. There are no pages yet. They are drawn on top of the parts below.
+FerrisPass could not make a vault. Whoever had none needed KeePassXC first. This is what stands behind the pages for that: making a vault, learning its master password, the emergency sheet, opening a file somebody already has, and joining a vault that is shared. The pages themselves are in [start-pages.md](start-pages.md).
 
 ## A new vault
 
@@ -55,6 +55,8 @@ It can be chosen, dropped on the window, or opened in the Finder: `.kdbx` is a d
 
 `incoming::open` decides whom a file belongs to. Until there is a vault, every file is for the window of the first start, also one of another kind. While the vault is made, a file waits and opens in the main window afterwards. From the emergency sheet on, files go to the main window. A vault that is still on its way here from iCloud Drive is not waited for any more as soon as somebody opens another file, goes back or closes the window.
 
+If the main window is open beside it and has an entry that is not saved, no other vault takes its place before that is settled: the main window comes forward and asks. After "Save" or "Discard" the first start goes on by itself with the vault somebody wanted, unless they have gone to another page meanwhile. "Keep editing" leaves both windows as they are.
+
 A file in iCloud Drive is opened through a copy on this Mac. Opened directly, two Macs would write over each other. A vault that is on the list of recent vaults keeps the way it was opened before.
 
 A file in the older KDBX 3 format opens, and the page says that it can only be read. The file does not say whether it needs a YubiKey, so that is mentioned only after a password did not match.
@@ -105,5 +107,7 @@ The tests go through every page with every combination of facts and in both lang
 - the name of the Mac on the sheet;
 - a `.kdbx` opened in the Finder with FerrisPass running, not running, and with the first start open;
 - a file dropped on the window;
+- the main window closed with the first start beside it: both go, everything is locked, and a click on the Dock icon brings both back;
+- the print dialog: not after Command-Tab to another app, not with the window in the Dock, and not after a lock;
 - iCloud Drive: a new vault in it, whether a new folder there counts at once as part of iCloud Drive, and whether the choice goes away when it is switched off;
 - the time to unlock a new vault on an iPhone.

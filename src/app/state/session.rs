@@ -128,13 +128,7 @@ impl AppState {
             return false;
         }
 
-        let snapshot = recents::RecentVaults {
-            entries: self.recents.clone(),
-        };
-        cx.background_spawn(async move {
-            let _ = recents::save(&snapshot);
-        })
-        .detach();
+        self.save_recents(cx);
         cx.notify();
         true
     }
@@ -212,27 +206,13 @@ impl AppState {
     /// Drop any in-flight Connect state when the Connect overlay is left,
     /// regardless of whether we're closing to None or jumping to a
     /// different overlay. The device-code polling loop watches
-    /// `connect_flow` and exits when it observes `None`; the sync status
-    /// reset clears whichever transient `Connecting` / `Failed` pill the
-    /// flow had pushed. Without this the next "Connect SharePoint" click
-    /// would also re-open into whichever sub-step the user left it on
-    /// (e.g. a stale "Failed" message).
+    /// `connect_flow` and exits when it observes `None`. Without this the next
+    /// "Connect SharePoint" click would also re-open into whichever sub-step
+    /// the user left it on (e.g. a stale "Failed" message), and a reconnect
+    /// that was abandoned would leave its target armed: the next plain
+    /// Connect's token would rebind that vault instead of opening the picker.
     pub(super) fn unwind_connect_flow(&mut self) {
-        self.connect_operations.advance();
-        self.connect_flow = None;
-        // A reconnect that's abandoned (Cancel / Esc / overlay switch) must
-        // not leave its target armed - otherwise the next plain Connect's
-        // token would rebind this vault instead of opening the picker.
-        self.reconnect_target = None;
-        if matches!(
-            self.sync_status,
-            SyncStatus::Connecting | SyncStatus::Failed(_)
-        ) {
-            self.sync_status = match &self.sync {
-                Some(_) => SyncStatus::Idle,
-                None => SyncStatus::Disconnected,
-            };
-        }
+        self.give_up_connection();
     }
 
     pub fn request_password(&mut self, path: PathBuf, cx: &mut Context<Self>) {
@@ -374,10 +354,17 @@ impl AppState {
             || !self.held_elsewhere.is_empty()
     }
 
-    /// `true` whenever any vault is unlocked in memory (active or parked).
-    /// Drives the global auto-lock task gate: the idle timer must keep
-    /// ticking even when the active slot is `Empty`/`AwaitingPassword` but
-    /// parked vaults are still decrypted in memory.
+    /// Whether a lock has to come when nobody uses the app or the Mac. That is
+    /// so while a vault is unlocked, and while the words of a new one or a
+    /// master password are on the pages of the first start or on the unlock
+    /// screen. The settings ask for a master password only while its vault is
+    /// unlocked.
+    pub(crate) fn locks_when_idle(&self) -> bool {
+        self.has_any_unlocked() || (self.held_elsewhere.iter()).any(|(held, _)| held.is_in_sight())
+    }
+
+    /// `true` whenever any vault is unlocked in memory (active or parked),
+    /// also when the active slot is `Empty`/`AwaitingPassword`.
     pub fn has_any_unlocked(&self) -> bool {
         matches!(self.vault, VaultStatus::Open { .. }) || !self.parked.is_empty()
     }

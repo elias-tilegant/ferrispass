@@ -270,7 +270,7 @@ fn a_field_from_the_file_needs_a_name_as_well(cx: &mut TestAppContext) {
         view.begin(session.expect("the entry"), window, cx);
     });
     let says = |cx: &mut TestAppContext| {
-        let said = heard::in_a_frame(&mut app.see(cx));
+        let said = heard::again(&mut app.see(cx));
         said.iter()
             .any(|it| it.texts().contains(&"This field needs a name."))
     };

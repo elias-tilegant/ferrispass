@@ -1151,7 +1151,6 @@ impl PanelView {
         let context = launch::LaunchContext {
             entry: &entry,
             password: password.as_deref().map(String::as_str),
-            custom_fields: &entry.custom_fields,
         };
         match super::sign_in(&self.state, target, context, cx) {
             Ok(()) => {

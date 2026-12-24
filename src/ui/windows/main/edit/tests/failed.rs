@@ -17,8 +17,8 @@ const SAVED: [&str; 3] = ["Alarm", "MailboxX", "Savings"];
 
 impl App {
     /// Whether the window says `words`, for VoiceOver as well.
-    fn hears(&self, cx: &mut TestAppContext, words: &str) -> bool {
-        let said = heard::in_a_frame(&mut self.see(cx));
+    fn is_heard(&self, cx: &mut TestAppContext, words: &str) -> bool {
+        let said = heard::again(&mut self.see(cx));
         said.iter().any(|it| it.name == words || it.value == words)
     }
 
@@ -55,7 +55,7 @@ fn discard_on_the_way_out_keeps_what_was_saved(cx: &mut TestAppContext) {
     let app = failed(cx);
     app.types_on(cx);
     let alarm = app.goes_to_alarm(cx);
-    assert!(app.hears(cx, "Save the new changes too?"));
+    assert!(app.is_heard(cx, "Save the new changes too?"));
     app.answers(cx, "cmd-backspace");
     assert!(!app.is_editing(cx));
     assert_eq!(app.shown(cx), Some(alarm));
@@ -79,7 +79,7 @@ fn the_question_about_the_rest_fits_the_smallest_window(cx: &mut TestAppContext)
         app.types_on(cx);
         app.goes_to_alarm(cx);
         app.wait(cx, QUESTION_RESTS);
-        assert!(app.hears(cx, "Auch die neuen Änderungen sichern?"));
+        assert!(app.is_heard(cx, "Auch die neuen Änderungen sichern?"));
         let mut at = |name| app.at(cx, name).expect(name);
         let (zone, question) = (at("fp-entry-zone"), at("fp-edit-question"));
         let (verbs, save) = (at("fp-edit-verbs"), at("fp-save-button"));
@@ -115,7 +115,7 @@ fn discard_leaves_what_a_sync_has_brought(cx: &mut TestAppContext) {
     let app = failed(cx);
     app.a_sync_names_it_post(cx);
     app.goes_to_alarm(cx);
-    assert!(app.hears(cx, "Save first?"));
+    assert!(app.is_heard(cx, "Save first?"));
     app.answers(cx, "cmd-backspace");
     assert!(!app.is_editing(cx));
     assert_eq!(app.titles(cx), ["Alarm", "Post", "Savings"]);

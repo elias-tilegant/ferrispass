@@ -60,7 +60,8 @@ pub use server::{Server, ServerProgram};
 pub use web::WebLogin;
 pub use wifi::{KEY_NETWORK_TYPE, KEY_SSID, WIFI_ICON, Wifi};
 
-use crate::domain::{CustomField, VaultEntry, VaultSnapshot};
+use crate::domain::{self, CustomField, VaultEntry, VaultSnapshot, said};
+use crate::launch::sap::{KEY_CLIENT, KEY_HOST, KEY_INSTANCE, KEY_LANG, KEY_USER};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EntryKind {
@@ -151,7 +152,8 @@ pub fn classify(entry: &VaultEntry, marker: Option<&str>) -> EntryKind {
 /// This reads the whole entry, its notes and protected fields too, and keeps
 /// only the answer. What the entry is otherwise is for [`classify`] to say.
 pub fn is_note(entry: &VaultEntry) -> bool {
-    let has = |text: &str| !text.trim().is_empty();
+    // One that is too long to look at has something in it, if only blanks.
+    let has = |text: &str| domain::whole(text).is_none_or(|text| !text.trim().is_empty());
     let is_filled = |field: &&CustomField| has(&field.value);
     let mut filled = entry.custom_fields.iter().filter(is_filled);
     let has_own_field = filled.clone().next().is_some();
@@ -198,19 +200,52 @@ fn from_marker(entry: &VaultEntry, marker: &str) -> Option<EntryKind> {
     }
 }
 
+/// The custom fields the kind of an entry can depend on. A field that is added
+/// to the rules above has to be here as well.
+const KEYS: [&str; 14] = [
+    KEY_SID,
+    KEY_ROLE,
+    KEY_LINE,
+    KEY_CLIENT,
+    KEY_HOST,
+    KEY_INSTANCE,
+    KEY_USER,
+    KEY_LANG,
+    KEY_REMOTE_CLIENT,
+    KEY_SSID,
+    KEY_NUMBER,
+    KEY_CVV,
+    KEY_PIN,
+    KEY_HOLDER,
+];
+
+/// The custom field `key` of `entry`, as the SAP launcher takes it.
+fn first_field<'a>(entry: &'a VaultEntry, key: &str) -> Option<&'a CustomField> {
+    domain::field(&entry.custom_fields, key)
+}
+
+/// The custom fields the kind of `entry` is read from.
+fn fields(entry: &VaultEntry) -> impl Iterator<Item = &CustomField> {
+    KEYS.iter().filter_map(|key| first_field(entry, key))
+}
+
+/// Whether the vault protects one of the custom fields the kind is read from.
+pub(crate) fn reads_a_protected_field(entry: &VaultEntry) -> bool {
+    fields(entry).any(|field| field.protected)
+}
+
+/// The custom fields the kind of `entry` is read from when the protected ones
+/// count as not set. Behind a protected one no other with its key counts.
+pub(crate) fn unprotected_fields(entry: &VaultEntry) -> impl Iterator<Item = &CustomField> {
+    fields(entry).filter(|field| !field.protected)
+}
+
 /// The value of the custom field `key`, trimmed. `None` when the entry has no
-/// such field or the value is only whitespace.
-///
-/// Takes the first field with that key, as the SAP launcher does. An entry
-/// read from a vault has each key once: keepass-rs keeps an entry's fields in
-/// a map.
+/// such field or the value is only whitespace. Of a very long one it is the
+/// start, and SAP GUI is not started with such a one.
 fn field<'a>(entry: &'a VaultEntry, key: &str) -> Option<&'a str> {
-    entry
-        .custom_fields
-        .iter()
-        .find(|field| field.key == key)
-        .map(|field| field.value.trim())
-        .filter(|value| !value.is_empty())
+    debug_assert!(KEYS.contains(&key), "{key} is missing in KEYS");
+    first_field(entry, key).and_then(|field| said(&field.value))
 }
 
 /// Letters, digits and the underscore: what `\w` matches in a regular

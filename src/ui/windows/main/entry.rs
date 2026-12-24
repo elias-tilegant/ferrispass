@@ -4,12 +4,13 @@
 //! view and never the list. A secret is read from the vault for the frame it
 //! is drawn in, and nothing here keeps it.
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, IntoElement,
-    ParentElement as _, Render, ScrollHandle, SharedString, Styled as _, WeakEntity, Window, div,
-    point, px,
+    ParentElement as _, Pixels, Render, ScrollHandle, SharedString, Styled as _, WeakEntity,
+    Window, div, point, px,
 };
 
 use super::copy::Face;
@@ -25,13 +26,15 @@ use crate::app::services::one_time_code;
 use crate::keepass::EntryField;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::main_window::{
-    EntryColumn, EntryShape, EntryTitle, EntryTop, Fact, Facts, FieldLine, FirstStep, LiveLine,
-    MainAction, NoteText, Notice as NoticeLine, NoticeTone, QuietVerb, StateLine, SystemLine,
-    SystemRole as RoleColumn, SystemStop, Tool, VaultMark, entry_width, list_width, sidebar_width,
+    EntryColumn, EntryShape, EntryTitle, EntryTop, FOLD, Fact, Facts, FieldLine, FirstStep,
+    LiveLine, MainAction, NoteText, Notice as NoticeLine, NoticeTone, QuietVerb, StateLine,
+    SystemLine, SystemRole as RoleColumn, SystemStop, Tool, VaultMark, entry_width, list_width,
+    sidebar_width,
 };
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::u;
+use crate::ui::vm;
 use crate::ui::vm::main::{
     DetailVm, Does, EntryKey, FieldId, FieldValue, FieldVm, LineVm, ListKind, Notice, Page,
     ProductionQuestion, SystemRole,
@@ -42,10 +45,16 @@ use crate::{tp, tr};
 /// no end, only a next one, so this is longer than any window stays open.
 const ALWAYS: Duration = Duration::from_secs(60 * 60 * 24 * 365);
 
+/// The room under the words of a question: in a narrow entry "Cancel" stands
+/// there, and the lower edge fades while more follows.
+const UNDER_A_QUESTION: f32 = dimension::SPACE_40 + FOLD;
+
 /// Whatever the right side of the window shows.
 pub(super) struct PagePane {
     main: WeakEntity<MainView>,
     scroll: ScrollHandle,
+    /// A question was asked, and the page has not gone to it yet.
+    goes_to_the_question: bool,
     /// The line of the one-time code, and whose it is.
     code: Option<(EntryKey, Entity<LiveLine>)>,
     /// The stop for Tab of each field, so that the focus can come back to the
@@ -70,6 +79,7 @@ impl PagePane {
         Self {
             main,
             scroll: ScrollHandle::new(),
+            goes_to_the_question: false,
             code: None,
             lines: Vec::new(),
             shown_entry: Drawn::default(),
@@ -89,6 +99,31 @@ impl PagePane {
         self.scroll.set_offset(point(px(0.), px(0.)));
     }
 
+    /// Goes to the question with the next frame that has it. What stands over
+    /// it can be higher than the page, such as why a save failed.
+    pub fn show_question(&mut self, cx: &mut Context<Self>) {
+        self.goes_to_the_question = true;
+        cx.notify();
+    }
+
+    /// The question is in the frame and ends that far below the edge. The page
+    /// is scrolled no further than it takes to see it with both answers, and
+    /// only once: whoever scrolls on stays there.
+    fn question_is_drawn(&mut self, below: Pixels, window: &Window, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.goes_to_the_question) {
+            return;
+        }
+        let at = self.scroll.offset();
+        let room = u(UNDER_A_QUESTION).to_pixels(window.rem_size());
+        let to = (at.y - below - room).min(px(0.));
+        if to != at.y {
+            self.scroll.set_offset(point(at.x, to));
+            // Nothing can ask for a frame while one is drawn.
+            let page = cx.entity_id();
+            cx.defer(move |cx| cx.notify(page));
+        }
+    }
+
     /// Lets go of the line of the one-time code. It comes back with the next
     /// frame, at the rate the window needs by then.
     pub fn stop_ticking(&mut self) {
@@ -102,6 +137,7 @@ impl PagePane {
         self.shown_entry = Drawn::default();
         self.shown_buttons = Drawn::default();
         self.shown_advice = Drawn::default();
+        self.goes_to_the_question = false;
         self.begin_again();
     }
 
@@ -193,6 +229,7 @@ impl On<'_> {
                 self.main,
                 MenuKind::Entry,
                 self.this,
+                window,
                 cx,
             ),
         ]
@@ -541,10 +578,8 @@ impl On<'_> {
         }
     }
 
-    fn facts(&self) -> Option<Facts> {
-        let facts: Vec<_> = self
-            .page
-            .facts
+    fn fact_lines(&self, id: &'static str, facts: &[vm::main::Fact]) -> Option<Facts> {
+        let facts: Vec<_> = facts
             .iter()
             .map(|fact| {
                 if fact.identifier {
@@ -554,7 +589,7 @@ impl On<'_> {
                 }
             })
             .collect();
-        (!facts.is_empty()).then(|| Facts::new("main-facts", self.shape, facts))
+        (!facts.is_empty()).then(|| Facts::new(id, self.shape, facts))
     }
 
     /// When the entry was changed. How many versions came before is said and
@@ -604,9 +639,13 @@ pub(super) fn body(shape: EntryShape) -> Div {
 /// that.
 fn heard(this: &WeakEntity<MainView>, question: StateLine) -> StateLine {
     let main = this.clone();
-    question.on_seen(move |seen, _, cx| {
+    question.on_seen(move |seen, below, window, cx| {
         let now = cx.background_executor().now();
-        let _ = main.update(cx, |main, _| main.question_is_seen(seen, now));
+        let _ = main.update(cx, |main, cx| {
+            main.question_is_seen(seen, now);
+            let page = main.page_pane.clone();
+            page.update(cx, |page, cx| page.question_is_drawn(below, window, cx));
+        });
     })
 }
 
@@ -705,12 +744,15 @@ impl PagePane {
         }
         let ids: Vec<FieldId> = page.fields.iter().map(|field| field.id.clone()).collect();
         // What another entry had, or this one before a change, is no stop any
-        // more, and nothing gives the keyboard to a line that is gone.
-        self.lines.retain(|(id, _)| ids.contains(id));
+        // more, and nothing gives the keyboard to a line that is gone. No two
+        // lines share a stop, which would hold the keyboard on its way back: a
+        // vault has each field of an entry once.
+        let mut before: HashMap<FieldId, FocusHandle> = self.lines.drain(..).collect();
         for id in &ids {
-            if self.line_focus(id).is_none() {
-                self.lines.push((id.clone(), cx.focus_handle()));
-            }
+            let focus = before
+                .entry(id.clone())
+                .or_insert_with(|| cx.focus_handle());
+            self.lines.push((id.clone(), focus.clone()));
         }
         let code = code_at(page);
         // Nothing counts down for a seed nobody can read, or under a dialog.
@@ -736,7 +778,7 @@ impl PagePane {
         let fields = (0..ids.len()).filter_map(|at| match &ticking {
             Some(line) if code == Some(at) => Some(line.clone().into_any_element()),
             _ => Some(
-                on.field(at, self.line_focus(&ids[at]), cx)?
+                on.field(at, Some(&self.lines[at].1), cx)?
                     .into_any_element(),
             ),
         });
@@ -744,7 +786,7 @@ impl PagePane {
         // What to do about the password takes the place of what the entry is
         // for. That a change is not in the file comes before both, and then
         // what is still to do elsewhere: it may be from the save before.
-        let advice = main.vm.advice().map(|notice| on.advice(notice));
+        let advice = main.vm.advice();
         let trouble = page.notice.filter(|notice| notice.is_trouble());
         let not_saved = trouble.is_some();
         if let (Some(step), None) = (&on.step, trouble) {
@@ -752,9 +794,11 @@ impl PagePane {
         } else if let Some(notice) = page.notice.filter(|_| advice.is_none() || not_saved) {
             top = top.notice(on.notice(notice));
         }
-        let about_the_file = main.vm.advice().is_some_and(|it| it.is_about_the_file());
-        let said_above = not_saved && about_the_file;
-        if advice.is_none() {
+        let said_above = not_saved && advice.is_some_and(|it| it.is_about_the_file());
+        // The answers to a question stand in the notice below, and so does
+        // what became of a press. Without that one they are up here.
+        let speaks = on.asks() || on.told().is_some();
+        if advice.is_none() || (said_above && speaks) {
             if let Some(first) = on.first_step() {
                 top = top.first(first);
             }
@@ -769,7 +813,8 @@ impl PagePane {
             .children(before)
             .children(fields)
             .children(page.line.as_ref().map(|line| on.system_line(line)))
-            .children(on.facts())
+            .children(on.fact_lines("main-left-out", &page.left_out))
+            .children(on.fact_lines("main-facts", &page.facts))
             .children(after)
             .children(on.changed());
         let mut column = EntryColumn::new(
@@ -781,7 +826,7 @@ impl PagePane {
         .scroll(&self.scroll)
         .child(top);
         if let Some(advice) = advice.filter(|_| !said_above) {
-            column = column.child(advice);
+            column = column.child(on.advice(advice));
         }
         Some(column.child(body).into_any_element())
     }

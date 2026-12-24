@@ -11,7 +11,7 @@
 //! AddEntry) so even with many conflicts the Apply button is always
 //! reachable.
 
-use std::borrow::Cow;
+use std::{borrow::Cow, sync::Arc};
 
 use gpui::{
     AnyElement, ClickEvent, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
@@ -22,14 +22,14 @@ use gpui_component::{ActiveTheme as _, Sizable as _, WindowExt as _, h_flex, v_f
 
 use crate::app::SyncStatus;
 use crate::keepass::merge::{
-    ConflictKind, ConflictReport, EntryConflict, EntryView, FieldDiff, FieldName, MetadataConflict,
-    Resolutions, Side,
-    words::{hidden, place},
+    ConflictKind, ConflictReport, EntryConflict, EntryView, FieldDiff, FieldName, GroupConflict,
+    MetadataConflict, Resolutions, Side,
+    words::{hidden, steps, top_level},
 };
 use crate::ui::app_shell::AppShell;
 use crate::ui::icons::AppIcon;
 use crate::ui::palette;
-use crate::ui::widgets::atoms::{ChipTone, chip, plural};
+use crate::ui::widgets::atoms::{ChipTone, MOST_ROWS, chip, joined, line, paragraphs, plural};
 use crate::ui::widgets::interaction::Interaction as _;
 use crate::{tp, tr};
 
@@ -118,12 +118,17 @@ struct Words {
     same: SharedString,
     settings: SharedString,
     group: SharedString,
+    /// That so many conflicts are not on the screen, and what becomes of them.
+    left_out: fn(usize) -> SharedString,
+    /// That so many fields of one are not.
+    fields_left_out: fn(usize) -> SharedString,
 }
 
 impl Words {
     fn of_a_sync(snapshot: &ConflictSnapshot) -> Self {
-        let entries = snapshot.conflicts.len();
-        let groups = snapshot.group_conflicts.len();
+        let report = &snapshot.report;
+        let entries = report.conflicts.len();
+        let groups = report.group_conflicts.len();
         let mut subjects = Vec::new();
         if entries > 0 {
             subjects.push(plural(entries, "entry", "entries"));
@@ -131,7 +136,7 @@ impl Words {
         if groups > 0 {
             subjects.push(plural(groups, "group", "groups"));
         }
-        if snapshot.metadata_conflict.is_some() {
+        if report.metadata_conflict.is_some() {
             subjects.push("the database settings".to_string());
         }
         let title = match subjects.split_last() {
@@ -140,17 +145,13 @@ impl Words {
             Some((last, rest)) => format!("Sync conflict on {} and {last}", rest.join(", ")),
         };
         let mut subtitle_parts = Vec::new();
-        if snapshot.local_only_count > 0 {
-            subtitle_parts.push(format!(
-                "{} local-only auto-merged",
-                snapshot.local_only_count
-            ));
+        let local_only = report.local_only.len();
+        if local_only > 0 {
+            subtitle_parts.push(format!("{local_only} local-only auto-merged"));
         }
-        if snapshot.remote_only_count > 0 {
-            subtitle_parts.push(format!(
-                "{} remote-only auto-merged",
-                snapshot.remote_only_count
-            ));
+        let remote_only = report.remote_only.len();
+        if remote_only > 0 {
+            subtitle_parts.push(format!("{remote_only} remote-only auto-merged"));
         }
         // Not "per entry": a group or the database settings can be the only
         // thing on the screen.
@@ -163,8 +164,8 @@ impl Words {
         // is decided entirely by that number inside the shared file, so anyone
         // who can write the file could have set it to win silently. It buys a
         // prompt instead, and the prompt has to say why.
-        let future_dated_note = (snapshot.future_dated_count > 0).then(|| {
-            let n = snapshot.future_dated_count;
+        let n = report.future_dated.len();
+        let future_dated_note = (n > 0).then(|| {
             let subject = if n == 1 { "entry is" } else { "entries are" };
             format!(
                 "{n} {subject} dated in the future. A modification time nobody \
@@ -192,11 +193,23 @@ impl Words {
             same: "Same".into(),
             settings: "Database settings".into(),
             group: "Group".into(),
+            left_out: |count| {
+                let left_out = plural(count, "more conflict is", "more conflicts are");
+                let text = format!(
+                    "{left_out} not shown. The version of this Mac is kept there, unless you \
+                     choose \"All remote\"."
+                );
+                text.into()
+            },
+            fields_left_out: |count| {
+                let left_out = plural(count, "more field", "more fields");
+                format!("{left_out} not shown").into()
+            },
         }
     }
 
     fn of_a_file(snapshot: &ConflictSnapshot) -> Self {
-        let future_dated = snapshot.future_dated_count;
+        let future_dated = snapshot.report.future_dated.len();
         Self {
             about_the_file: true,
             title: tr!("save.two_versions.title"),
@@ -221,6 +234,8 @@ impl Words {
             same: tr!("save.two_versions.same"),
             settings: tr!("save.two_versions.settings"),
             group: tr!("save.two_versions.folder"),
+            left_out: |count| tp!("save.two_versions.left_out", count),
+            fields_left_out: |count| tp!("save.two_versions.fields_left_out", count),
         }
     }
 }
@@ -383,9 +398,10 @@ fn header(words: &Words, cx: &mut Context<AppShell>) -> AnyElement {
 }
 
 fn body(snapshot: ConflictSnapshot, words: &Words, cx: &mut Context<AppShell>) -> AnyElement {
-    if snapshot.conflicts.is_empty()
-        && snapshot.group_conflicts.is_empty()
-        && snapshot.metadata_conflict.is_none()
+    let report = &snapshot.report;
+    if report.conflicts.is_empty()
+        && report.group_conflicts.is_empty()
+        && report.metadata_conflict.is_none()
     {
         // Edge case: report is non-empty (remote_only > 0) but no per-entry
         // conflicts. Just show a "ready to merge" prompt + the auto-merge
@@ -419,155 +435,119 @@ fn body(snapshot: ConflictSnapshot, words: &Words, cx: &mut Context<AppShell>) -
     // Widest scope first: the database settings frame the whole file, a
     // group decides where entries live and what they are called, and only
     // then does an entry row read the way the user expects.
-    if let Some(conflict) = snapshot.metadata_conflict {
+    let mut room = Room::default();
+    if let Some(conflict) = &report.metadata_conflict {
         let pick = snapshot.picks.metadata.unwrap_or(Side::Local);
-        col = col.child(metadata_conflict_block(&conflict, pick, words, cx));
+        col = col.child(metadata_conflict_block(
+            conflict, pick, &mut room, words, cx,
+        ));
     }
-    for conflict in snapshot.group_conflicts {
-        let pick = snapshot
-            .picks
-            .groups
-            .get(&conflict.id)
-            .copied()
-            .unwrap_or(Side::Local);
-        col = col.child(group_conflict_block(conflict, pick, words, cx));
+    let mut shown = 0;
+    for conflict in &report.group_conflicts {
+        if room.is_used_up() {
+            break;
+        }
+        let pick = snapshot.picks.groups.get(&conflict.id);
+        let pick = pick.copied().unwrap_or(Side::Local);
+        col = col.child(group_conflict_block(conflict, pick, &mut room, words, cx));
+        shown += 1;
     }
-    for conflict in snapshot.conflicts {
-        let pick = snapshot
-            .picks
-            .entries
-            .get(&conflict.id)
-            .copied()
-            .unwrap_or(Side::Local);
-        col = col.child(conflict_block(conflict, pick, words, cx));
+    for conflict in &report.conflicts {
+        if room.is_used_up() {
+            break;
+        }
+        let pick = snapshot.picks.entries.get(&conflict.id);
+        let pick = pick.copied().unwrap_or(Side::Local);
+        col = col.child(conflict_block(conflict, pick, &mut room, words, cx));
+        shown += 1;
+    }
+    let left_out = report.group_conflicts.len() + report.conflicts.len() - shown;
+    if left_out > 0 {
+        col = col.child(
+            div()
+                .text_sm()
+                .text_color(palette::text_muted())
+                .child((words.left_out)(left_out)),
+        );
     }
 
     col.into_any_element()
 }
 
-/// The database's own settings as two columns. There is at most one of these
-/// per merge, so the element id below is a constant rather than an object id.
-fn metadata_conflict_block(
-    conflict: &MetadataConflict,
-    pick: Side,
-    words: &Words,
-    cx: &mut Context<AppShell>,
-) -> AnyElement {
-    let rows = |side: Side| -> Vec<ConflictRow> {
-        conflict
-            .fields
-            .iter()
-            .map(|field| ConflictRow {
-                label: field.label.shown(),
-                notes: field.label == FieldName::Notes,
-                value: match side {
-                    Side::Local => field.local.clone(),
-                    Side::Remote => field.remote.clone(),
-                },
-                differs: field.differs,
-            })
-            .collect()
-    };
-    v_flex()
-        .gap_2()
-        .child(
-            div()
-                .text_xs()
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(palette::text_muted())
-                .child(words.settings.clone()),
-        )
-        .child(
-            h_flex()
-                .gap_3p5()
-                .child(column(
-                    words,
-                    &rows(Side::Local),
-                    None,
-                    pick == Side::Local,
-                    ConflictKind::Metadata,
-                    String::new(),
-                    Side::Local,
-                    cx,
-                ))
-                .child(column(
-                    words,
-                    &rows(Side::Remote),
-                    None,
-                    pick == Side::Remote,
-                    ConflictKind::Metadata,
-                    String::new(),
-                    Side::Remote,
-                    cx,
-                )),
-        )
-        .into_any_element()
+/// How much the screen still has room for. All of it is laid out, also what is
+/// scrolled away, and a small file can make a hundred thousand conflicts, or
+/// one with as many fields.
+struct Room {
+    rows: usize,
+    text: usize,
 }
 
-/// One group's two columns. Same shape as an entry conflict, minus the
-/// password redaction it has no field for, plus the path, because two groups
-/// can share a name and the user has to know which one they are deciding.
-fn group_conflict_block(
-    conflict: crate::keepass::merge::GroupConflict,
-    pick: Side,
-    words: &Words,
-    cx: &mut Context<AppShell>,
-) -> AnyElement {
-    let rows = |side: Side| -> Vec<ConflictRow> {
-        conflict
-            .fields
-            .iter()
-            .map(|field| ConflictRow {
-                label: field.label.shown(),
-                notes: field.label == FieldName::Notes,
-                value: match side {
-                    Side::Local => field.local.clone(),
-                    Side::Remote => field.remote.clone(),
-                },
-                differs: field.differs,
-            })
-            .collect()
-    };
-    v_flex()
-        .gap_2()
-        .child(
-            div()
-                .text_xs()
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(palette::text_muted())
-                .child(which_folder(&conflict, words)),
-        )
-        .child(
-            h_flex()
-                .gap_3p5()
-                .child(column(
-                    words,
-                    &rows(Side::Local),
-                    None,
-                    pick == Side::Local,
-                    ConflictKind::Group,
-                    conflict.id.clone(),
-                    Side::Local,
-                    cx,
-                ))
-                .child(column(
-                    words,
-                    &rows(Side::Remote),
-                    None,
-                    pick == Side::Remote,
-                    ConflictKind::Group,
-                    conflict.id.clone(),
-                    Side::Remote,
-                    cx,
-                )),
-        )
-        .into_any_element()
+impl Default for Room {
+    fn default() -> Self {
+        Room {
+            rows: MOST_ROWS,
+            text: 2_000_000,
+        }
+    }
 }
 
-fn which_folder(conflict: &crate::keepass::merge::GroupConflict, words: &Words) -> String {
-    let mut folders = conflict.path.clone();
-    folders.push(conflict.name.clone());
-    format!("{} · {}", words.group, place(&folders))
+impl Room {
+    fn is_used_up(&self) -> bool {
+        self.rows == 0 || self.text == 0
+    }
+
+    /// The rows of both sides, as far as there is room for them.
+    fn rows<'a>(
+        &mut self,
+        fields: &'a [FieldDiff],
+        value: impl Fn(&'a FieldDiff, Side) -> Cow<'a, str>,
+    ) -> [ConflictColumn; 2] {
+        let mut columns = <[ConflictColumn; 2]>::default();
+        for (place, field) in fields.iter().enumerate() {
+            if self.is_used_up() {
+                for column in &mut columns {
+                    column.left_out = fields.len() - place;
+                }
+                break;
+            }
+            self.rows -= 1;
+            let label = label_on_screen(&field.label);
+            let notes = field.label == FieldName::Notes;
+            for (column, side) in columns.iter_mut().zip([Side::Local, Side::Remote]) {
+                let value = value(field, side);
+                let row = ConflictRow {
+                    label: label.clone(),
+                    notes,
+                    value: if notes {
+                        paragraphs(&value)
+                    } else {
+                        line(&value)
+                    },
+                    differs: field.differs,
+                };
+                self.text = self.text.saturating_sub(row.label.len() + row.value.len());
+                column.rows.push(row);
+            }
+        }
+        columns
+    }
+}
+
+/// What the rows of a field are called. The one name that comes from the file
+/// is cut before it is put into its sentence.
+fn label_on_screen(name: &FieldName) -> String {
+    match name {
+        FieldName::PluginDataOf(key) => FieldName::PluginDataOf(line(key)).shown(),
+        _ => name.shown(),
+    }
+}
+
+/// What one side of a conflict shows.
+#[derive(Default)]
+struct ConflictColumn {
+    rows: Vec<ConflictRow>,
+    /// How many fields there are besides that.
+    left_out: usize,
 }
 
 /// One labelled row of a conflict column, already reduced to the string the
@@ -580,53 +560,141 @@ struct ConflictRow {
     differs: bool,
 }
 
-fn conflict_block(
-    conflict: EntryConflict,
+/// The value of a row that has nothing to redact.
+fn plain_value(field: &FieldDiff, side: Side) -> Cow<'_, str> {
+    Cow::Borrowed(match side {
+        Side::Local => &field.local,
+        Side::Remote => &field.remote,
+    })
+}
+
+/// The database's own settings as two columns. There is at most one of these
+/// per merge, so the element id below is a constant rather than an object id.
+fn metadata_conflict_block(
+    conflict: &MetadataConflict,
+    pick: Side,
+    room: &mut Room,
+    words: &Words,
+    cx: &mut Context<AppShell>,
+) -> AnyElement {
+    let columns = room.rows(&conflict.fields, plain_value);
+    let title = words.settings.clone();
+    titled_block(title, columns, ConflictKind::Metadata, "", pick, words, cx)
+}
+
+/// One group's two columns. Same shape as an entry conflict, minus the
+/// password redaction it has no field for, plus the path, because two groups
+/// can share a name and the user has to know which one they are deciding.
+fn group_conflict_block(
+    conflict: &GroupConflict,
+    pick: Side,
+    room: &mut Room,
+    words: &Words,
+    cx: &mut Context<AppShell>,
+) -> AnyElement {
+    let columns = room.rows(&conflict.fields, plain_value);
+    let title = which_folder(conflict, words).into();
+    titled_block(
+        title,
+        columns,
+        ConflictKind::Group,
+        &conflict.id,
+        pick,
+        words,
+        cx,
+    )
+}
+
+fn titled_block(
+    title: SharedString,
+    columns: [ConflictColumn; 2],
+    kind: ConflictKind,
+    id: &str,
     pick: Side,
     words: &Words,
     cx: &mut Context<AppShell>,
 ) -> AnyElement {
+    v_flex()
+        .gap_2()
+        .child(
+            div()
+                .text_xs()
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(palette::text_muted())
+                .child(title),
+        )
+        .child(two_columns(columns, [None; 2], kind, id, pick, words, cx))
+        .into_any_element()
+}
+
+/// Which of the folders it is, however many have the same name.
+fn which_folder(conflict: &GroupConflict, words: &Words) -> String {
+    let folders = conflict.path.iter().chain([&conflict.name]);
+    let steps = steps(folders.map(String::as_str));
+    let steps: Vec<&str> = steps.iter().map(|step| &**step).collect();
+    let place = match steps.is_empty() {
+        true => top_level(),
+        false => joined(&steps, " > "),
+    };
+    format!("{} · {place}", words.group)
+}
+
+fn conflict_block(
+    conflict: &EntryConflict,
+    pick: Side,
+    room: &mut Room,
+    words: &Words,
+    cx: &mut Context<AppShell>,
+) -> AnyElement {
     // The value comes from the side being rendered, and the password is
-    // redacted from that side's own view, so each column is built separately.
-    let local_rows: Vec<ConflictRow> = conflict
-        .fields
-        .iter()
-        .map(|field| ConflictRow {
-            label: field.label.shown(),
-            notes: field.label == FieldName::Notes,
-            value: conflict_field_value(&conflict.local, field, Side::Local).into_owned(),
-            differs: field.differs,
-        })
-        .collect();
-    let remote_rows: Vec<ConflictRow> = conflict
-        .fields
-        .iter()
-        .map(|field| ConflictRow {
-            label: field.label.shown(),
-            notes: field.label == FieldName::Notes,
-            value: conflict_field_value(&conflict.remote, field, Side::Remote).into_owned(),
-            differs: field.differs,
-        })
-        .collect();
+    // redacted from that side's own view.
+    let columns = room.rows(&conflict.fields, |field, side| {
+        let view = match side {
+            Side::Local => &conflict.local,
+            Side::Remote => &conflict.remote,
+        };
+        conflict_field_value(view, field, side)
+    });
+    let modified = [conflict.local.modified, conflict.remote.modified];
+    two_columns(
+        columns,
+        modified,
+        ConflictKind::Entry,
+        &conflict.id,
+        pick,
+        words,
+        cx,
+    )
+}
+
+fn two_columns(
+    [local, remote]: [ConflictColumn; 2],
+    [local_modified, remote_modified]: [Option<chrono::NaiveDateTime>; 2],
+    kind: ConflictKind,
+    id: &str,
+    pick: Side,
+    words: &Words,
+    cx: &mut Context<AppShell>,
+) -> AnyElement {
     h_flex()
         .gap_3p5()
         .child(column(
             words,
-            &local_rows,
-            conflict.local.modified,
+            local,
+            local_modified,
             pick == Side::Local,
-            ConflictKind::Entry,
-            conflict.id.clone(),
+            kind,
+            id.to_string(),
             Side::Local,
             cx,
         ))
         .child(column(
             words,
-            &remote_rows,
-            conflict.remote.modified,
+            remote,
+            remote_modified,
             pick == Side::Remote,
-            ConflictKind::Entry,
-            conflict.id.clone(),
+            kind,
+            id.to_string(),
             Side::Remote,
             cx,
         ))
@@ -636,7 +704,7 @@ fn conflict_block(
 #[allow(clippy::too_many_arguments)]
 fn column(
     words: &Words,
-    fields: &[ConflictRow],
+    fields: ConflictColumn,
     modified: Option<chrono::NaiveDateTime>,
     selected: bool,
     kind: ConflictKind,
@@ -763,9 +831,11 @@ fn column(
             }),
         );
 
-    for (i, f) in fields.iter().enumerate() {
-        let last = i == fields.len() - 1;
-        let value = f.value.as_str();
+    let ConflictColumn { rows, left_out } = fields;
+    let last = rows.len().saturating_sub(1);
+    for (i, f) in rows.into_iter().enumerate() {
+        let last = i == last;
+        let value = f.value;
         let chip_el = if f.differs {
             Some(chip(words.differs.clone(), ChipTone::Orange))
         } else if !value.is_empty() {
@@ -790,7 +860,7 @@ fn column(
                                 .text_xs()
                                 .font_weight(gpui::FontWeight::BOLD)
                                 .text_color(palette::text_faint())
-                                .child(SharedString::from(f.label.clone())),
+                                .child(f.label.clone()),
                         )
                         .when_some(chip_el, |this, c| this.child(c)),
                 )
@@ -799,8 +869,18 @@ fn column(
                         .text_xs()
                         .text_color(palette::text())
                         .font_family(if f.notes { "" } else { "JetBrains Mono" })
-                        .child(value.to_owned()),
+                        .child(value),
                 ),
+        );
+    }
+
+    if left_out > 0 {
+        col = col.child(
+            div()
+                .p_3()
+                .text_xs()
+                .text_color(palette::text_faint())
+                .child((words.fields_left_out)(left_out)),
         );
     }
 
@@ -949,27 +1029,14 @@ fn cancel_button(words: &Words, cx: &mut Context<AppShell>) -> AnyElement {
 /// Cheap clone of the conflict shape - separates the borrow lifetime from
 /// the `Context<AppShell>` we hand to button listeners.
 struct ConflictSnapshot {
-    conflicts: Vec<EntryConflict>,
-    group_conflicts: Vec<crate::keepass::merge::GroupConflict>,
-    metadata_conflict: Option<MetadataConflict>,
-    local_only_count: usize,
-    remote_only_count: usize,
-    /// How many of these entries carry a modification time nobody could have
-    /// written yet. Anyone who can write the shared file can set one, so the
-    /// user has to be told why the decision landed here.
-    future_dated_count: usize,
+    report: Arc<ConflictReport>,
     picks: Resolutions,
 }
 
 impl ConflictSnapshot {
-    fn of(report: &ConflictReport, picks: &Resolutions) -> Self {
+    fn of(report: &Arc<ConflictReport>, picks: &Resolutions) -> Self {
         Self {
-            conflicts: report.conflicts.clone(),
-            group_conflicts: report.group_conflicts.clone(),
-            metadata_conflict: report.metadata_conflict.clone(),
-            local_only_count: report.local_only.len(),
-            remote_only_count: report.remote_only.len(),
-            future_dated_count: report.future_dated.len(),
+            report: Arc::clone(report),
             picks: picks.clone(),
         }
     }
@@ -978,8 +1045,8 @@ impl ConflictSnapshot {
 #[cfg(test)]
 mod tests {
     use super::{
-        ConflictSnapshot, EntryView, FieldDiff, FieldName, Side, Words, conflict_field_value,
-        redact_password,
+        ConflictSnapshot, EntryView, FieldDiff, FieldName, Room, Side, Words, conflict_field_value,
+        plain_value, redact_password,
     };
 
     fn entry_view(password: &str) -> EntryView {
@@ -1079,6 +1146,61 @@ mod tests {
         assert_eq!(rendered, "••• (13 characters)");
         assert!(!rendered.contains("screen-secret"));
         assert!(!rendered.contains("must-not-render"));
+    }
+
+    /// The screen lays out all conflicts at once, so what it shows of them has
+    /// an end. The rows that are left out are counted.
+    #[test]
+    fn the_screen_shows_no_more_than_there_is_room_for() {
+        let field = |label: FieldName, value: &str| FieldDiff {
+            sides_read_alike: false,
+            label,
+            local: value.into(),
+            remote: value.into(),
+            differs: true,
+        };
+        let mut room = Room::default();
+        let fields = vec![field(FieldName::Title, "Mail"); 3_000];
+        let [local, remote] = room.rows(&fields, plain_value);
+        assert_eq!((local.rows.len(), local.left_out), (3_000, 0));
+        assert_eq!((remote.rows.len(), remote.left_out), (3_000, 0));
+        let [local, remote] = room.rows(&fields, plain_value);
+        assert_eq!((local.rows.len(), local.left_out), (2_000, 1_000));
+        assert_eq!((remote.rows.len(), remote.left_out), (2_000, 1_000));
+        assert!(room.is_used_up());
+
+        let long = "a".repeat(1_000_000);
+        let mut room = Room::default();
+        let [local, _] = room.rows(
+            &[field(FieldName::Url, &long), field(FieldName::Notes, &long)],
+            plain_value,
+        );
+        assert!(local.rows[0].value.len() < 1_100);
+        assert!((100_000..101_000).contains(&local.rows[1].value.len()));
+        let [local, _] = room.rows(&vec![field(FieldName::Notes, &long); 100], plain_value);
+        assert!(local.rows.len() < 10 && local.left_out > 90);
+    }
+
+    /// The name of plugin data comes from the file, and the screen is built
+    /// anew with every frame.
+    #[test]
+    fn a_long_name_of_plugin_data_does_not_stop_the_window() {
+        let field = FieldDiff {
+            sides_read_alike: false,
+            label: FieldName::PluginDataOf("key ".repeat(5_000_000)),
+            local: "one".into(),
+            remote: "two".into(),
+            differs: true,
+        };
+        let start = std::time::Instant::now();
+        for _ in 0..200 {
+            let [local, remote] = Room::default().rows(std::slice::from_ref(&field), plain_value);
+            assert!(local.rows[0].label.contains("key key"));
+            assert!(local.rows[0].label.len() < 1_200);
+            assert_eq!(local.rows[0].label, remote.rows[0].label);
+        }
+        let taken = start.elapsed();
+        assert!(taken.as_millis() < 500, "{taken:?}");
     }
 
     /// Two secrets of one length redact to one string, and the screen builds

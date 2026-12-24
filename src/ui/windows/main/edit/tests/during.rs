@@ -279,7 +279,7 @@ fn the_question_outlives_the_save(key: &str, name: &str, cx: &mut TestAppContext
     });
     assert_eq!(app.form(cx, |form| form.state), EditorState::InFile);
     assert!(app.asks_to_save(cx));
-    let said = heard::in_a_frame(&mut app.see(cx));
+    let said = heard::again(&mut app.see(cx));
     let of = |words: &str| said.iter().any(|it| it.name == words || it.value == words);
     assert!(of("Save the new changes too?") && !of("Save first?"));
     assert!(app.focus_of(cx, |focus| &focus.keep));
@@ -357,7 +357,7 @@ fn a_save_that_runs_is_closed_and_not_canceled(cx: &mut TestAppContext) {
     app.typed(cx, "X");
     let bar = |cx: &mut TestAppContext| {
         let mut window = app.see(cx);
-        let said = heard::in_a_frame(&mut window);
+        let said = heard::again(&mut window);
         let of = |word: &str| said.iter().any(|it| it.name == word);
         let width = window.debug_bounds("fp-edit-verbs").expect("the bar");
         (of("Cancel"), of("Close"), width.size.width)

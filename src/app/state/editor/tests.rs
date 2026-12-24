@@ -34,6 +34,21 @@ fn document() -> (VaultDocument, String) {
     (document, entry)
 }
 
+/// The editor goes over all of it with every key.
+#[test]
+fn an_entry_with_too_much_in_it_has_no_editor() {
+    for (letters, opens) in [(1_000, true), (2_000_000, false)] {
+        let (mut document, entry) = document();
+        let notes = "a".repeat(letters);
+        document
+            .change_entry(&entry, |draft| draft.notes = notes)
+            .expect("changed");
+        let mut state = AppState::default();
+        state.open_for_test(PathBuf::from(AWAY), document);
+        assert_eq!(state.open_editor(&entry).is_some(), opens, "{letters}");
+    }
+}
+
 struct Bench {
     state: Entity<AppState>,
     folder: tempfile::TempDir,

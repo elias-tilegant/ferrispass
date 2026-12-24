@@ -6,25 +6,25 @@ use crate::ui::vm::main::Zone;
 use gpui::MouseButton;
 
 impl App {
-    fn press(&self, cx: &mut TestAppContext, at: Point<Pixels>) {
+    pub(super) fn press(&self, cx: &mut TestAppContext, at: Point<Pixels>) {
         self.see(cx)
             .simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
     }
 
-    fn carry(&self, cx: &mut TestAppContext, to: Point<Pixels>) {
+    pub(super) fn carry(&self, cx: &mut TestAppContext, to: Point<Pixels>) {
         let mut window = self.see(cx);
         window.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
         window.run_until_parked();
     }
 
-    fn let_go(&self, cx: &mut TestAppContext, at: Point<Pixels>) {
+    pub(super) fn let_go(&self, cx: &mut TestAppContext, at: Point<Pixels>) {
         let mut window = self.see(cx);
         window.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
         window.run_until_parked();
     }
 
     /// Drags the row of `key` to `to` and lets it go there.
-    fn drag(&self, cx: &mut TestAppContext, key: &EntryKey, to: Point<Pixels>) {
+    pub(super) fn drag(&self, cx: &mut TestAppContext, key: &EntryKey, to: Point<Pixels>) {
         self.lock_screen_is_gone(cx);
         let row = self.row_of(cx, key);
         self.press(cx, row);

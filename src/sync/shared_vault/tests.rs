@@ -36,7 +36,7 @@ const FILE: &str = r#"{
 
 #[test]
 fn a_link_leads_to_its_file() {
-    fake::serve(|asked| {
+    let _server = fake::serve(|asked| {
         assert_eq!(asked.method, "GET");
         let link = link();
         let (address, _) = asked.url.split_once('?').unwrap();
@@ -64,7 +64,7 @@ fn a_folder_or_another_file_is_no_vault() {
     let folder = FILE.replace("\"file\"", "\"folder\"");
     let letter = FILE.replace(".KDBX", ".docx");
     for answer in [folder, letter] {
-        fake::serve(move |_| (200, answer.clone()));
+        let _server = fake::serve(move |_| (200, answer.clone()));
         assert_eq!(look(&link(), &token()).unwrap_err(), Stop::NoVault);
     }
 }
@@ -79,7 +79,7 @@ fn what_microsoft_refuses_becomes_a_stop() {
         (500, Stop::Other),
     ] {
         let error = r#"{"error": {"code": "accessDenied", "message": "no"}}"#;
-        fake::serve(move |_| (status, error.into()));
+        let _server = fake::serve(move |_| (status, error.into()));
         assert_eq!(look(&link(), &token()).unwrap_err(), stop, "{status}");
     }
 }
@@ -90,7 +90,7 @@ fn somebody_invited_from_outside_is_a_guest() {
         ("n.weiss@nordhafen.example", false),
         ("anna_example.com#EXT#@nordhafen.onmicrosoft.com", true),
     ] {
-        fake::serve(move |asked| {
+        let _server = fake::serve(move |asked| {
             if asked.url.contains("/me/drive") {
                 assert!(!is_guest, "a guest has none here");
                 return (404, "{}".into());
@@ -108,7 +108,7 @@ fn somebody_invited_from_outside_is_a_guest() {
 #[test]
 fn the_onedrive_tells_the_organization_of_an_account() {
     let with = |status: u16, address: &'static str| {
-        fake::serve(move |asked| {
+        let _server = fake::serve(move |asked| {
             if asked.url.contains("/me/drive") {
                 (status, format!(r#"{{"webUrl": "{address}"}}"#))
             } else {
@@ -262,7 +262,7 @@ fn the_list_has_only_vaults_and_the_newest_first() {
         hit("Brief.docx", "2026-12-23T09:00:00Z"),
     ]
     .join(",");
-    fake::serve(move |asked| {
+    let _server = fake::serve(move |asked| {
         assert_eq!(asked.method, "POST");
         let body = format!(r#"{{"value": [{{"hitsContainers": [{{"hits": [{hits}]}}]}}]}}"#);
         (200, body)

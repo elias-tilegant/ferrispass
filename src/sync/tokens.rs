@@ -100,12 +100,12 @@ pub fn load(account_email: &str) -> Result<Option<String>, TokenError> {
 
 /// Remove the refresh token for the given account. No-op when the entry
 /// already doesn't exist (Disconnect should be safe to retry).
-pub fn delete(account_email: &str) -> Result<(), TokenError> {
-    super::lock::held(super::lock::INTERACTIVE, || {
-        let _guard = locked();
-        remove(account_email)
-    })
-    .unwrap_or_else(|reason| Err(reason.into()))
+///
+/// Whether another vault needs it is asked in the same hold of the
+/// cross-process lock, so the caller has that already.
+pub(super) fn delete_unlocked(account_email: &str) -> Result<(), TokenError> {
+    let _guard = locked();
+    remove(account_email)
 }
 
 /// Replace the stored refresh token, but only while the one we started from
@@ -317,7 +317,7 @@ mod tests {
         let token = "abc123-refresh-token";
 
         // Pre-clean in case a prior run left state behind.
-        let _ = delete(account);
+        let _ = delete_unlocked(account);
         assert_eq!(load(account).unwrap(), None);
 
         store(account, token).unwrap();
@@ -327,10 +327,10 @@ mod tests {
         store(account, "rotated").unwrap();
         assert_eq!(load(account).unwrap().as_deref(), Some("rotated"));
 
-        delete(account).unwrap();
+        delete_unlocked(account).unwrap();
         assert_eq!(load(account).unwrap(), None);
 
         // Second delete must be a no-op (idempotent - Disconnect retries).
-        delete(account).unwrap();
+        delete_unlocked(account).unwrap();
     }
 }

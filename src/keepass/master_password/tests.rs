@@ -423,24 +423,35 @@ fn a_word_by_chance_does_no_harm() {
     }
 }
 
-/// Somebody pastes a whole file. The page judges with each key press.
+/// Somebody pastes a whole file. The page judges with each key press, and a
+/// hundred times the text takes no longer.
 #[test]
 fn a_long_text_is_judged_at_its_beginning() {
     let marks = "\u{301}".repeat(100_000);
     assert_eq!(beginning(&marks).chars().count(), LOOKED_AT * 8);
 
-    let start = std::time::Instant::now();
-    let long = "a1b2".repeat(250_000);
-    assert_eq!(judge(&long), Err(TooEasy::Rows));
-    let words = "regen tuba blechdach sieben ".repeat(40_000);
-    assert_eq!(judge(&words), Ok(()));
+    let best_of_five = |times: usize| {
+        let long = "a1b2".repeat(25 * times);
+        let words = "regen tuba blechdach sieben ".repeat(4 * times);
+        // Marks without letters, and more of them than letters.
+        let marks = "\u{301}\u{327}".repeat(200 * times);
+        let after_a_letter = format!("a{marks}");
+        let judge_all = || {
+            let start = std::time::Instant::now();
+            assert_eq!(judge(&long), Err(TooEasy::Rows));
+            assert_eq!(judge(&words), Ok(()));
+            assert!(judge(&marks).is_err());
+            assert!(judge(&after_a_letter).is_err());
+            start.elapsed()
+        };
+        (0..5).map(|_| judge_all()).min().expect("five rounds")
+    };
+    let (long, longer) = (best_of_five(100), best_of_five(10_000));
+    assert!(longer < 4 * long, "{longer:?} instead of {long:?}");
+
     // One letter that is two in small letters.
     assert!(judge(&"İ".repeat(LOOKED_AT + 1)).is_err());
     assert!(judge("İpasswort").is_err());
-    // Marks without letters, and more of them than letters.
-    assert!(judge(&"\u{301}\u{327}".repeat(2_000_000)).is_err());
-    assert!(judge(&format!("a{}", "\u{301}\u{327}".repeat(2_000_000))).is_err());
-    assert!(start.elapsed().as_secs() < 5);
 }
 
 #[test]

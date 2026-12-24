@@ -38,7 +38,7 @@ use crate::app::confirmed::SignInTarget;
 use crate::app::kinds::{self, EntryKind, KEY_SSID, RemoteAccess, RemoteProgram, Sid};
 use crate::app::read::{OpenVault, SnapshotId};
 use crate::app::registry::UrlKind;
-use crate::domain::{FaviconImage, VaultEntry, VaultGroup};
+use crate::domain::{FaviconImage, VaultEntry, VaultGroup, whole};
 use crate::keepass::repository::UNTITLED;
 use crate::keepass::{EntryTimes, is_star};
 use crate::launch::sap::user_field;
@@ -200,6 +200,9 @@ pub(super) struct Indexed {
     pub times: EntryTimes,
     /// Where it stands among the systems of its folder.
     pub(super) in_lines: usize,
+    /// Which of the lines of its folder it is in. Those of one line stand next
+    /// to each other in [`Index::entries`].
+    pub(super) line_at: usize,
 }
 
 /// A folder of the vault. The first one is the vault itself.
@@ -242,9 +245,17 @@ pub(super) struct Index {
     /// Where the trash starts.
     pub live: usize,
     pub folders: Vec<Folder>,
+    /// How many of them hold customers.
+    pub heads: usize,
     /// The folders somebody deleted, in the order of the vault.
     pub deleted: Vec<Deleted>,
     pub(super) by_key: HashMap<EntryKey, usize>,
+    /// Where each folder stands in `folders`, by its id, and each deleted one
+    /// in `deleted`.
+    pub folder_at: HashMap<SharedString, usize>,
+    pub deleted_at: HashMap<EntryKey, usize>,
+    /// The entry that is the way into each folder, see [`Self::way_into`].
+    pub ways: Vec<Option<usize>>,
     /// When entries expire, sorted, to see that one has since.
     pub(super) expiries: Vec<DateTime<Utc>>,
 }
@@ -258,8 +269,12 @@ impl Index {
             entries: Vec::new(),
             live: 0,
             folders: Vec::new(),
+            heads: 0,
             deleted: Vec::new(),
             by_key: HashMap::new(),
+            folder_at: HashMap::new(),
+            deleted_at: HashMap::new(),
+            ways: Vec::new(),
             expiries: Vec::new(),
         };
         let snapshot = vault.snapshot();
@@ -289,6 +304,14 @@ impl Index {
             .enumerate()
             .map(|(at, entry)| (entry.key.clone(), at))
             .collect();
+        // Where two have one id the first one has it.
+        for (at, folder) in index.folders.iter().enumerate() {
+            index.folder_at.entry(folder.id.clone()).or_insert(at);
+        }
+        for (at, folder) in index.deleted.iter().enumerate() {
+            index.deleted_at.entry(folder.key.clone()).or_insert(at);
+        }
+        index.ways = index.ways();
         index.expiries = index
             .entries
             .iter()
@@ -313,6 +336,8 @@ impl Index {
             .filter(|entry| !entry.in_recycle_bin)
             .map(|entry| Indexed::read(self.key(&entry.id), entry, at, times))
             .collect();
+        let is_head = depth == 1 && self.heads < MOST_HEADS && holds_customers(group);
+        self.heads += usize::from(is_head);
         put_in_order(&mut own);
         self.entries.append(&mut own);
         let own = start..self.entries.len();
@@ -326,7 +351,7 @@ impl Index {
             parent,
             depth,
             expanded: group.is_expanded,
-            holds_customers: depth == 1 && holds_customers(group),
+            holds_customers: is_head,
             end: at + 1,
             all: own.clone(),
             own,
@@ -358,7 +383,17 @@ impl Index {
     }
 
     pub fn folder(&self, id: &str) -> Option<&Folder> {
-        self.folders.iter().find(|folder| folder.id == id)
+        self.place_of_folder(id).map(|at| &self.folders[at])
+    }
+
+    /// Where the live folder `id` stands in [`Self::folders`].
+    pub fn place_of_folder(&self, id: &str) -> Option<usize> {
+        self.folder_at.get(id).copied()
+    }
+
+    /// The deleted folder with this key.
+    pub fn deleted_folder(&self, key: &EntryKey) -> Option<&Deleted> {
+        self.deleted_at.get(key).map(|at| &self.deleted[*at])
     }
 
     /// Where `entry` is, from the customer or the folder of the first level
@@ -415,42 +450,57 @@ impl Index {
         if entry.in_trash || !matches!(entry.kind, ListKind::Sap | ListKind::Server) {
             return None;
         }
-        self.way_into(&self.folders[entry.folder])
+        self.way_into(entry.folder)
     }
 
-    /// The one remote access that leads to what is in `folder`. It is the
-    /// same for every entry in there.
-    fn way_into(&self, folder: &Folder) -> Option<&Indexed> {
-        let above_everybody = |folder: &Folder| folder.depth == 0 || folder.holds_customers;
-        if above_everybody(folder) {
-            return None;
-        }
-        let mut ways = self.ways_in(folder);
-        if ways.is_empty() {
-            let above = &self.folders[folder.parent?];
-            if above_everybody(above) {
-                return None;
+    /// The one remote access that leads to what is in the folder at `folder`.
+    /// It is the same for every entry in there.
+    fn way_into(&self, folder: usize) -> Option<&Indexed> {
+        self.ways[folder].map(|at| &self.entries[at])
+    }
+
+    /// [`Self::way_into`] for every folder. The entries of each are gone
+    /// through once: thousands of folders can be in one with thousands of
+    /// entries.
+    fn ways(&self) -> Vec<Option<usize>> {
+        let own: Vec<Ways> = self.folders.iter().map(|it| self.ways_in(it)).collect();
+        let above_everybody = |at: usize| {
+            let folder = &self.folders[at];
+            folder.depth == 0 || folder.holds_customers
+        };
+        let way = |(at, folder): (usize, &Folder)| {
+            let ways = match own[at] {
+                _ if above_everybody(at) => return None,
+                Ways::None => folder
+                    .parent
+                    .filter(|above| !above_everybody(*above))
+                    .map(|above| own[above])?,
+                ways => ways,
+            };
+            match ways {
+                Ways::Only(at) => Some(at),
+                Ways::None | Ways::Several => None,
             }
-            ways = self.ways_in(above);
-        }
-        match ways[..] {
-            [only] => Some(only),
-            _ => None,
-        }
+        };
+        self.folders.iter().enumerate().map(way).collect()
     }
 
     /// The remote accesses of a folder itself that are the way into a
     /// network for certain. One that is written down goes before those that
     /// are only called VPN: "VPN certificate" beside the VPN is no second
     /// way in.
-    fn ways_in(&self, folder: &Folder) -> Vec<&Indexed> {
+    fn ways_in(&self, folder: &Folder) -> Ways {
         let ways = || {
-            self.entries[folder.own.clone()]
-                .iter()
-                .filter(|entry| entry.kind == ListKind::Remote && entry.way_in.is_some())
+            let own = folder.own.clone().zip(&self.entries[folder.own.clone()]);
+            own.filter(|(_, entry)| entry.kind == ListKind::Remote && entry.way_in.is_some())
         };
-        let surest = ways().map(|entry| entry.way_in).max().flatten();
-        ways().filter(|entry| entry.way_in == surest).collect()
+        let surest = ways().map(|(_, entry)| entry.way_in).max().flatten();
+        let mut surest = ways().filter(|(_, entry)| entry.way_in == surest);
+        match (surest.next(), surest.next()) {
+            (None, _) => Ways::None,
+            (Some((at, _)), None) => Ways::Only(at),
+            (Some(_), Some(_)) => Ways::Several,
+        }
     }
 
     /// The SAP systems that `remote` is the first step to.
@@ -462,8 +512,8 @@ impl Index {
             .iter()
             .enumerate()
             .filter(|(at, folder)| *at == remote.folder || folder.parent == Some(remote.folder))
-            .filter(|(_, folder)| {
-                self.way_into(folder)
+            .filter(|(at, _)| {
+                self.way_into(*at)
                     .is_some_and(|first| first.key == remote.key)
             })
             .flat_map(|(_, folder)| &self.entries[folder.own.clone()])
@@ -471,16 +521,17 @@ impl Index {
             .collect()
     }
 
-    /// The SAP systems of the folder `entry` is in, as the landscape reads
-    /// them.
-    pub fn systems_around(&self, entry: &Indexed) -> Vec<&Indexed> {
-        if entry.in_trash {
-            return Vec::new();
+    /// The SAP systems of the line `entry` is in, from development to
+    /// production. For one in the trash there is none.
+    pub fn line_of(&self, entry: &Indexed) -> &[Indexed] {
+        if entry.in_trash || entry.kind != ListKind::Sap {
+            return &[];
         }
-        self.entries[self.folders[entry.folder].own.clone()]
-            .iter()
-            .filter(|entry| entry.kind == ListKind::Sap)
-            .collect()
+        let own = &self.entries[self.folders[entry.folder].own.clone()];
+        let order = |other: &Indexed| (other.kind, other.line_at);
+        let start = own.partition_point(|other| order(other) < order(entry));
+        let end = own.partition_point(|other| order(other) <= order(entry));
+        &own[start..end]
     }
 
     /// The SAP systems of the customer or the folder of the first level that
@@ -503,16 +554,32 @@ impl Index {
     }
 }
 
+/// The ways into a network that a folder has itself, by their place in
+/// [`Index::entries`].
+#[derive(Clone, Copy)]
+enum Ways {
+    None,
+    Only(usize),
+    Several,
+}
+
+/// How many folders can hold customers. A file can have fifty thousand with
+/// that name.
+const MOST_HEADS: usize = 20;
+
 /// Whether the folders in a folder of the first level are customers: when
 /// somebody called it "Customers", in either language of the app, since a
 /// vault has readers with both. This is the one place that decides what a
 /// customer is, and it never guesses from the entries. A mark on a single
 /// folder would be read here too; the vault has none yet.
+///
+/// The first [`MOST_HEADS`] of them do in a vault, and the ones after are
+/// folders like any other: each has a head in the sidebar with a button of its
+/// own.
 fn holds_customers(group: &VaultGroup) -> bool {
-    matches!(
-        group.name.trim().to_lowercase().as_str(),
-        "customers" | "kunden"
-    ) && group.groups.iter().any(|child| !child.in_recycle_bin)
+    let is_called_so = whole(&group.name)
+        .is_some_and(|name| matches!(&*name.trim().to_lowercase(), "customers" | "kunden"));
+    is_called_so && group.groups.iter().any(|child| !child.in_recycle_bin)
 }
 
 /// The entries of one folder in the order of the list.
@@ -522,10 +589,11 @@ fn put_in_order(entries: &mut [Indexed]) {
         .collect();
     let systems: Vec<System> = sap.iter().map(|at| entries[*at].system()).collect();
     let mut place = 0;
-    for line in landscape::lines(&systems) {
+    for (line_at, line) in landscape::lines(&systems).into_iter().enumerate() {
         for member in line.members {
             let entry = &mut entries[sap[member]];
             entry.in_lines = place;
+            entry.line_at = line_at;
             entry.line = line.name.clone().map(|name| names::name(&name));
             place += 1;
         }
@@ -575,9 +643,10 @@ impl Indexed {
             deleted_with: None,
             has_password: entry.has_password,
             has_code: entry.has_otp,
-            tags: tags(entry),
+            tags: tags(whole),
             times: times.get(&entry.id).copied().unwrap_or_default(),
             in_lines: 0,
+            line_at: 0,
         };
         // What is shown is read as the kind the whole entry is. Where a field
         // is not shown the title says the system or the program instead, and
@@ -585,7 +654,7 @@ impl Indexed {
         match &kind {
             EntryKind::Sap(sap) => {
                 indexed.role = sap.role.map(SystemRole::from);
-                if let Some(field) = user_field(&whole.custom_fields) {
+                if let Some(field) = user_field(whole) {
                     indexed.hides_user = names::is_secret(field);
                     indexed.user = names::some_name(&field.value).filter(|_| !indexed.hides_user);
                 }
@@ -619,7 +688,7 @@ impl Indexed {
         if indexed.user.is_some() {
             indexed.address = None;
         } else if indexed.address.is_none() {
-            indexed.address = names::address(&entry.url);
+            indexed.address = names::address(&whole.url);
         }
         indexed
     }
@@ -675,7 +744,8 @@ fn program_name(program: &RemoteProgram) -> Option<SharedString> {
 }
 
 /// The tags of an entry as the list shows them, without the one that makes it
-/// a favorite.
+/// a favorite. All of them: a search looks at the first ones only, and what the
+/// menu of the list leaves out it counts itself.
 fn tags(entry: &VaultEntry) -> Vec<SharedString> {
     let named = entry.tags.iter().filter_map(|tag| names::some_name(tag));
     let mut tags: Vec<_> = named.filter(|tag| !is_star(tag)).collect();

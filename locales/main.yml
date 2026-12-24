@@ -48,6 +48,10 @@ main:
     unnamed_folder:
       en: Untitled folder
       de: Ordner ohne Namen
+    # For a vault whose file name has no sign that can be shown.
+    unnamed_vault:
+      en: Untitled vault
+      de: Tresor ohne Namen
     vaults:
       en: Vaults
       de: Tresore
@@ -261,6 +265,14 @@ main:
     code:
       en: With one-time code
       de: Mit Einmalcode
+    # Below the last tag in that menu, where there are thousands of them.
+    more_tags:
+      one:
+        en: "%{count} more tag is not in this menu"
+        de: "%{count} weiteres Schlagwort steht nicht in diesem Menü"
+      other:
+        en: "%{count} more tags are not in this menu"
+        de: "%{count} weitere Schlagwörter stehen nicht in diesem Menü"
     # An entry without an address, such as the code of a bicycle lock.
     password:
       en: Password
@@ -476,6 +488,11 @@ main:
     refused:
       en: "“%{field}” has a sign in it that SAP GUI does not take: &, = or a line break."
       de: "In „%{field}“ steht ein Zeichen, das SAP GUI nicht annimmt: &, = oder ein Zeilenumbruch."
+    # The same field, with thousands of letters in it. FerrisPass does not read
+    # all of them before a sign-in, and does not guess.
+    too_long:
+      en: "“%{field}” is too long to sign in with."
+      de: "„%{field}“ ist zu lang, um sich damit anzumelden."
     no_sap_gui:
       en: SAP GUI is not installed on this Mac.
       de: SAP GUI ist auf diesem Mac nicht installiert.
@@ -497,6 +514,10 @@ main:
     sap_user:
       en: SAP user
       de: SAP-Benutzer
+    # For a field somebody added whose name has no sign that can be shown.
+    unnamed:
+      en: Untitled field
+      de: Feld ohne Namen
     # For a field somebody added to the entry, by its name.
     copy_failed:
       en: "“%{field}” couldn't be copied."
@@ -549,6 +570,31 @@ main:
       other:
         en: "%{count} earlier versions"
         de: "%{count} frühere Versionen"
+    # In a list with more of them than the page has room for.
+    more_fields:
+      en: More fields
+      de: Weitere Felder
+    more_systems:
+      en: More systems
+      de: Weitere Systeme
+    # An address with more than 10,000 characters.
+    address_too_long:
+      en: Too long to open
+      de: Zu lang zum Öffnen
+    address_broken:
+      en: Does not open, because there is a space or an invisible character in it
+      de: Lässt sich nicht öffnen, weil ein Leerzeichen oder ein unsichtbares Zeichen darin steht
+    # Where nobody can tell which part of it is the host.
+    address_hidden:
+      en: Hidden, because there may be a password in it
+      de: Verborgen, weil ein Passwort darin stehen kann
+    not_shown:
+      one:
+        en: "%{count} is not shown here"
+        de: "%{count} wird hier nicht gezeigt"
+      other:
+        en: "%{count} are not shown here"
+        de: "%{count} werden hier nicht gezeigt"
     earlier_versions_short:
       en: "%{count} earlier"
       de: "%{count} frühere"

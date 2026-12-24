@@ -6,6 +6,7 @@
 //!
 //! A place is one row of 28: a glyph or the mark of a vault, or neither, the
 //! name, and on the right one thing at most, a count, a few words, or a sign.
+//! Of words with a number the number stands alone before the name is cut.
 //! The row of the place that is shown is raised, not colored. A name that is
 //! too long fades, and the tooltip has all of it. A folder stands further in
 //! than the one it is in, down to [`DEEPEST`]; deeper ones share a place, and
@@ -29,6 +30,7 @@
 
 use std::any::Any;
 use std::cell::Cell;
+use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{
@@ -45,11 +47,13 @@ use gpui_component::input::{Input, InputState};
 use super::super::AccessibilityId;
 use super::super::button::{ClickHandler, PRESSED_OPACITY, voiceover_press};
 use super::control::{
-    MenuHandler, Press, Tool, Underlay, inside_ring, keep_press, opens_menu, outside_ring,
+    MenuHandler, Press, Tool, Underlay, inside_edge, inside_ring, keep_press, opens_menu,
+    outside_ring,
 };
 use super::fold::{FOLD, fold, more_below};
+use super::in_view::{DRAWN_WHOLE, brought_into_view, rows_to_draw};
 use super::mark::{MarkOn, VaultMark};
-use super::name::{FadingName, tip, yields};
+use super::name::{FadingName, Fitting, tip, yields};
 use super::nodes::spoken;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
@@ -94,7 +98,8 @@ enum Lead {
 /// What stands at the right end.
 enum End {
     Nothing,
-    Words(SharedString),
+    /// The words, and what stands there alone where they do not fit.
+    Words(SharedString, Option<SharedString>),
     Attention(SharedString),
     Drawn(AnyElement, SharedString),
 }
@@ -212,8 +217,18 @@ impl PlaceRow {
         self.end = if words.is_empty() {
             End::Nothing
         } else {
-            End::Words(words)
+            End::Words(words, None)
         };
+        self
+    }
+
+    /// The number in the words. It stands there alone where the words and the
+    /// whole name do not fit. VoiceOver reads the words all the same, and the
+    /// tooltip has them.
+    pub fn or_count(mut self, count: usize) -> Self {
+        if let End::Words(_, short) = &mut self.end {
+            *short = Some(count.to_string().into());
+        }
         self
     }
 
@@ -252,6 +267,13 @@ impl PlaceRow {
     /// The place whose entries the list shows.
     pub fn current(mut self, current: bool) -> Self {
         self.current = current;
+        self
+    }
+
+    /// Which place the row has among its neighbors, and how many they are, for
+    /// a zone that does not get all of them ([`neighbors`]).
+    pub fn among(mut self, (at, of): (usize, usize)) -> Self {
+        self.place = Some((at, of));
         self
     }
 
@@ -304,7 +326,7 @@ impl PlaceRow {
                     })
                     .on_drop::<T>(on_drop)
                     .child(
-                        inside_ring(transparent_black(), Some(dimension::RADIUS_MD))
+                        inside_edge(transparent_black(), Some(dimension::RADIUS_MD))
                             .debug_selector(|| "fp-place-accept".into())
                             .can_drop(move |what, _, cx| may(what, cx))
                             // GPUI looks at the style for a drag only where an
@@ -356,7 +378,9 @@ impl PlaceRow {
     /// The name with what stands at its end.
     fn spoken_name(&self) -> SharedString {
         match &self.end {
-            End::Words(says) | End::Attention(says) | End::Drawn(_, says) if !says.is_empty() => {
+            End::Words(says, _) | End::Attention(says) | End::Drawn(_, says)
+                if !says.is_empty() =>
+            {
                 format!("{}{SEPARATOR}{says}", self.name).into()
             }
             _ => self.name.clone(),
@@ -465,7 +489,11 @@ impl RenderOnce for PlaceRow {
         // The group carries the row's id, so that the pointer over one row
         // does not change the fade of another.
         let group: SharedString = format!("place {}", self.id).into();
-        let name = FadingName::new(self.name.clone(), surface).fill();
+        // A name asks for all of its room only beside words that can do with
+        // less.
+        let words_give_way = matches!(self.end, End::Words(_, Some(_)));
+        let name = FadingName::new(self.name.clone(), surface);
+        let name = if words_give_way { name } else { name.fill() };
         let name = if self.current {
             name
         } else {
@@ -507,12 +535,26 @@ impl RenderOnce for PlaceRow {
         }
         let end = match self.end {
             End::Nothing => None,
-            End::Words(words) => {
-                let words = FadingName::new(words, surface);
-                let words = if self.current {
-                    words
-                } else {
-                    words.hover(group.clone(), hover)
+            End::Words(words, short) => {
+                let words = match short {
+                    Some(short) => {
+                        let line = u(TextStyle::Caption.line_height());
+                        Fitting::new([words, short], line)
+                            .saying_less()
+                            .asking()
+                            .or_nothing(u(0.))
+                            .at_the_end()
+                            .into_any_element()
+                    }
+                    None => {
+                        let words = FadingName::new(words, surface);
+                        let words = if self.current {
+                            words
+                        } else {
+                            words.hover(group.clone(), hover)
+                        };
+                        words.into_any_element()
+                    }
                 };
                 Some(
                     yields(div())
@@ -628,7 +670,13 @@ impl RenderOnce for PlaceRow {
                 div()
                     .debug_selector(|| "fp-place-name".into())
                     .flex()
-                    .flex_1()
+                    .map(|this| {
+                        if words_give_way {
+                            this.flex_auto()
+                        } else {
+                            this.flex_1()
+                        }
+                    })
                     .min_w(px(NAME_MIN))
                     .child(name),
             )
@@ -636,7 +684,7 @@ impl RenderOnce for PlaceRow {
             .children(chevron)
             .when(self.dropping, |this| {
                 this.child(
-                    inside_ring(edge, Some(dimension::RADIUS_MD))
+                    inside_edge(edge, Some(dimension::RADIUS_MD))
                         .debug_selector(|| "fp-place-drop".into()),
                 )
             })
@@ -698,35 +746,75 @@ fn span(
 /// Which place among its neighbors each row of a group has and how many they
 /// are: the rows as deep as it is and in the same folder. `depths` has how
 /// deep each row stands.
-fn neighbors(depths: &[usize]) -> Vec<(usize, usize)> {
-    let deep = |at: usize| depths[at];
-    (0..depths.len())
-        .map(|at| {
-            let own = deep(at);
-            let near = |row: &usize| deep(*row) >= own;
-            let same = |row: &usize| deep(*row) == own;
-            let before = (0..at).rev().take_while(near).filter(same).count();
-            let after = (at + 1..depths.len()).take_while(near).filter(same);
-            (before, before + 1 + after.count())
+pub fn neighbors(depths: &[usize]) -> Vec<(usize, usize)> {
+    // The folders that are open at a row, from the outside in: how deep the
+    // rows in each stand, and which set of neighbors they are.
+    let mut open: Vec<(usize, usize)> = Vec::new();
+    let mut sets: Vec<usize> = Vec::new();
+    let placed: Vec<(usize, usize)> = depths
+        .iter()
+        .map(|depth| {
+            while open.last().is_some_and(|(deep, _)| deep > depth) {
+                open.pop();
+            }
+            let set = match open.last() {
+                Some((deep, set)) if deep == depth => *set,
+                _ => {
+                    sets.push(0);
+                    open.push((*depth, sets.len() - 1));
+                    sets.len() - 1
+                }
+            };
+            sets[set] += 1;
+            (sets[set] - 1, set)
         })
-        .collect()
+        .collect();
+    let with_all = |(at, set): (usize, usize)| (at, sets[set]);
+    placed.into_iter().map(with_all).collect()
 }
 
-/// How far a zone of `height` has to be scrolled down so that a row from
-/// `top` to `bottom` stands free of both edges by `clear`, or in the middle
-/// if there is not that much room. It stays at `scrolled` when the row does
-/// already. Of a row higher than the zone the start shows.
-fn brought_into_view(
-    scrolled: Pixels,
-    height: Pixels,
-    (top, bottom): (Pixels, Pixels),
-    clear: Pixels,
-) -> Pixels {
-    let clear = clear.min((height - (bottom - top)) / 2.).max(px(0.));
-    scrolled
-        .max(bottom + clear - height)
-        .min(top - clear)
-        .max(px(0.))
+/// How high a row and a head of a zone are. As layout does it: each height on
+/// its own on whole pixels, which adds up over many rows.
+fn heights(window: &Window) -> (Pixels, Pixels) {
+    let whole = |points| window.pixel_snap(u(points).to_pixels(window.rem_size()));
+    let line = TextStyle::Caption.line_height();
+    let head = whole(HEAD_ROOM.0) + whole(line) + whole(HEAD_ROOM.1);
+    (whole(ROW), head)
+}
+
+/// The rows to draw of a zone that scrolls, as pieces in their order: all of a
+/// few, and of many those that can show in the next frame ([`rows_to_draw`]).
+/// Each of `groups` has a head or not, and so many rows, which are counted
+/// through all of them. The row the `cursor` is on is always among them, and
+/// the one that is `named`: the zone scrolls to either before its rows are
+/// drawn, and the keys act on what the first of them does.
+pub fn places_to_draw(
+    groups: &[(bool, usize)],
+    cursor: usize,
+    named: Option<usize>,
+    scroll: &ScrollHandle,
+    window: &Window,
+) -> Vec<Range<usize>> {
+    let count = groups.iter().map(|(_, rows)| rows).sum();
+    if count <= DRAWN_WHOLE {
+        return Vec::from_iter((count > 0).then_some(0..count));
+    }
+    let (row, head) = heights(window);
+    let span = |at| span(groups.iter().copied(), at, row, head);
+    // The zone is not as high as the window. How high it gets is known once
+    // it is laid out.
+    let height = window.viewport_size().height;
+    let end = span(count - 1).1;
+    let scrolled = (-scroll.offset().y).min(end - height).max(px(0.));
+    let clear = window.pixel_snap(u(FOLD).to_pixels(window.rem_size()));
+    let follows = named.unwrap_or(cursor).min(count - 1);
+    let followed = brought_into_view(scrolled, height, span(follows), clear);
+    rows_to_draw(
+        count,
+        |at| span(at).0,
+        [scrolled, followed].map(|from| from..from + height),
+        [Some(cursor), named].into_iter().flatten(),
+    )
 }
 
 /// What stands over a group of rows: its name, and what adds to it. A word
@@ -795,13 +883,21 @@ impl<T: Into<SharedString>> From<T> for ZoneHead {
     }
 }
 
+/// Rows of a zone that belong together.
+struct PlaceGroup {
+    head: Option<ZoneHead>,
+    count: usize,
+    /// Those that are drawn, each with its number in the group.
+    rows: Vec<(usize, PlaceRow)>,
+}
+
 /// A zone of the sidebar: its rows, in groups with a head or without one.
 #[derive(IntoElement)]
 pub struct PlaceZone {
     id: ElementId,
     name: SharedString,
     focus: FocusHandle,
-    groups: Vec<(Option<ZoneHead>, Vec<PlaceRow>)>,
+    groups: Vec<PlaceGroup>,
     cursor: usize,
     scroll: Option<ScrollHandle>,
     first: bool,
@@ -831,25 +927,39 @@ impl PlaceZone {
     }
 
     /// Rows without a head.
-    pub fn rows(mut self, rows: impl IntoIterator<Item = PlaceRow>) -> Self {
-        self.groups.push((None, rows.into_iter().collect()));
+    pub fn rows(self, rows: impl IntoIterator<Item = PlaceRow>) -> Self {
+        let rows: Vec<_> = rows.into_iter().enumerate().collect();
+        let count = rows.len();
+        self.some_rows(None, count, rows)
+    }
+
+    /// A group of `count` rows of which only `rows` are drawn, each with its
+    /// number in the group. The others leave their room. [`places_to_draw`]
+    /// says which it takes, and [`PlaceRow::among`] what each has to say of
+    /// the rows that are not there.
+    pub fn some_rows(
+        mut self,
+        head: Option<ZoneHead>,
+        count: usize,
+        rows: Vec<(usize, PlaceRow)>,
+    ) -> Self {
+        let head = head.filter(|head| !head.name.trim().is_empty());
+        if count > 0 {
+            self.groups.push(PlaceGroup { head, count, rows });
+        }
         self
     }
 
     /// Rows under `head`, such as "Vaults". Without rows there is no head,
     /// and without a word in it the rows stand as in [`Self::rows`].
     pub fn group(
-        mut self,
+        self,
         head: impl Into<ZoneHead>,
         rows: impl IntoIterator<Item = PlaceRow>,
     ) -> Self {
-        let rows: Vec<PlaceRow> = rows.into_iter().collect();
-        let head: ZoneHead = head.into();
-        let head = (!head.name.trim().is_empty()).then_some(head);
-        if !rows.is_empty() {
-            self.groups.push((head, rows));
-        }
-        self
+        let rows: Vec<_> = rows.into_iter().enumerate().collect();
+        let count = rows.len();
+        self.some_rows(Some(head.into()), count, rows)
     }
 
     /// The row the keys stand on, counted through all groups.
@@ -932,26 +1042,26 @@ fn drawn_head(index: usize, head: ZoneHead, window: &Window, cx: &App) -> Div {
 impl RenderOnce for PlaceZone {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.ds().colors;
-        let count: usize = self.groups.iter().map(|(_, rows)| rows.len()).sum();
+        let count: usize = self.groups.iter().map(|group| group.count).sum();
         let cursor = self.cursor.min(count.saturating_sub(1));
         let focused = self.focus.is_focused(window);
         let ringed = focused && window.last_input_was_keyboard();
         let groups: Vec<_> = self
             .groups
             .iter()
-            .map(|(head, rows)| (head.is_some(), rows.len()))
+            .map(|group| (group.head.is_some(), group.count))
             .collect();
         // The keyboard is in the row that gets a name, if there is one, or in
         // the head of a group: the first row of that comes with its head.
         let mut named = None;
         let mut before = 0;
-        for (head, rows) in &self.groups {
+        for PlaceGroup { head, count, rows } in &self.groups {
             if head.as_ref().is_some_and(|head| head.naming.is_some()) {
                 named = Some((before, true));
-            } else if let Some(at) = rows.iter().position(|row| row.naming.is_some()) {
+            } else if let Some((at, _)) = rows.iter().find(|(_, row)| row.naming.is_some()) {
                 named = Some((before + at, false));
             }
-            before += rows.len();
+            before += count;
         }
         let follows = named.or(ringed.then_some((cursor, false)));
         let room = if self.first { dimension::SPACE_8 } else { 0. };
@@ -972,16 +1082,14 @@ impl RenderOnce for PlaceZone {
                     let Some(((to, with_head), _)) = now else {
                         return;
                     };
-                    // As layout does it: each height on its own on whole
-                    // pixels, which adds up over many rows.
-                    let whole = |points| window.pixel_snap(u(points).to_pixels(window.rem_size()));
-                    let line = TextStyle::Caption.line_height();
-                    let head = whole(HEAD_ROOM.0) + whole(line) + whole(HEAD_ROOM.1);
-                    let (top, bottom) = span(groups, to, whole(ROW), head);
+                    let (row, head) = heights(window);
+                    let (top, bottom) = span(groups, to, row, head);
                     let top = if with_head { top - head } else { top };
-                    let row = (top + whole(room), bottom + whole(room));
+                    let room = window.pixel_snap(u(room).to_pixels(window.rem_size()));
+                    let row = (top + room, bottom + room);
                     let offset = scroll.offset();
-                    let to = brought_into_view(-offset.y, height, row, whole(FOLD));
+                    let clear = window.pixel_snap(u(FOLD).to_pixels(window.rem_size()));
+                    let to = brought_into_view(-offset.y, height, row, clear);
                     scroll.set_offset(point(offset.x, -to));
                 },
                 |_, _, _, _| {},
@@ -993,23 +1101,33 @@ impl RenderOnce for PlaceZone {
         });
         let mut open: Option<ClickHandler> = None;
         let mut fold_at: Option<Fold> = None;
-        let mut at = 0;
+        let mut before = 0;
         let mut content: Vec<AnyElement> = Vec::new();
-        for (index, (head, rows)) in self.groups.into_iter().enumerate() {
-            let mut group = Vec::with_capacity(rows.len());
-            let depths: Vec<_> = rows.iter().map(|row| row.depth).collect();
-            for (mut row, place) in rows.into_iter().zip(neighbors(&depths)) {
-                if at == cursor {
+        let (row_height, _) = heights(window);
+        for (index, PlaceGroup { head, count, rows }) in self.groups.into_iter().enumerate() {
+            let mut group: Vec<AnyElement> = Vec::with_capacity(rows.len() + 1);
+            let depths: Vec<_> = rows.iter().map(|(_, row)| row.depth).collect();
+            let mut next = 0;
+            // The room of the rows that are not drawn.
+            let room = |rows: usize| {
+                let room = div().flex_none().h(row_height * rows as f32);
+                (rows > 0).then(|| room.into_any_element())
+            };
+            for ((at, mut row), place) in rows.into_iter().zip(neighbors(&depths)) {
+                group.extend(room(at - next));
+                next = at + 1;
+                if before + at == cursor {
                     row.cursor = focused;
                     row.ringed |= ringed;
                     open = row.on_open.clone();
                     fold_at = row.fold.clone();
                 }
-                row.place = Some(place);
+                row.place = row.place.or(Some(place));
                 row.zone = Some(self.focus.clone());
-                at += 1;
-                group.push(row);
+                group.push(row.into_any_element());
             }
+            group.extend(room(count - next));
+            before += count;
             match head {
                 Some(head) => content.push(
                     spoken(
@@ -1025,7 +1143,7 @@ impl RenderOnce for PlaceZone {
                     )
                     .into_any_element(),
                 ),
-                None => content.extend(group.into_iter().map(IntoElement::into_any_element)),
+                None => content.extend(group),
             }
         }
         let on_move = self.on_move;
@@ -1473,8 +1591,10 @@ mod tests {
     use std::cell::{Cell, RefCell};
 
     use gpui::{AppContext as _, Modifiers, TestAppContext, VisualTestContext};
+    use proptest::prelude::*;
 
     use super::super::super::probe;
+    use super::super::measure::sidebar_width;
     use super::super::name::fade_right;
     use super::super::nodes::heard;
     use super::*;
@@ -1694,6 +1814,148 @@ mod tests {
         );
     }
 
+    proptest! {
+        /// The same as looking at the rows around each one.
+        #[test]
+        fn neighbors_are_the_rows_as_deep_in_the_same_folder(
+            depths in proptest::collection::vec(0_usize..4, 0..40),
+        ) {
+            let slowly: Vec<_> = (0..depths.len())
+                .map(|at| {
+                    let own = depths[at];
+                    let near = |row: &usize| depths[*row] >= own;
+                    let same = |row: &usize| depths[*row] == own;
+                    let before = (0..at).rev().take_while(near).filter(same).count();
+                    let after = (at + 1..depths.len()).take_while(near).filter(same);
+                    (before, before + 1 + after.count())
+                })
+                .collect();
+            prop_assert_eq!(neighbors(&depths), slowly);
+        }
+    }
+
+    /// Where things stand after a step.
+    #[derive(Debug, PartialEq)]
+    struct Stands {
+        scrolled: Pixels,
+        to_scroll: Pixels,
+        ring: Option<Bounds<Pixels>>,
+        in_view: Vec<(usize, Bounds<Pixels>)>,
+    }
+
+    /// Goes through a zone of 300 rows with the keys and the wheel, once with
+    /// `all` rows in it and once with those that [`places_to_draw`] takes.
+    fn walk(cx: &mut TestAppContext, all: bool) -> Vec<Stands> {
+        const GROUPS: [usize; 2] = [220, 80];
+        let (zone, scroll) = (focus(cx), ScrollHandle::new());
+        let cursor = Rc::new(Cell::new(0));
+        let places: Rc<[Measured]> = (0..300).map(|_| Measured::default()).collect();
+        let (at, handle, scrolled, rows) =
+            (cursor.clone(), zone.clone(), scroll.clone(), places.clone());
+        let cx = probe::window(cx, move |window, _| {
+            rows.iter().for_each(|row| row.set(None));
+            let heads = GROUPS.map(|rows| (true, rows));
+            let pieces = if all {
+                vec![0..150, 150..300]
+            } else {
+                places_to_draw(&heads, at.get(), None, &scrolled, window)
+            };
+            let to = at.clone();
+            let mut middle = PlaceZone::new("middle", "Folders", handle.clone())
+                .scrolls(&scrolled)
+                .cursor(at.get())
+                .on_move(move |row, window, _| {
+                    to.set(row);
+                    window.refresh();
+                });
+            let mut before = 0;
+            for count in GROUPS {
+                let end = before + count;
+                let numbers = pieces
+                    .iter()
+                    .flat_map(|piece| piece.start.max(before)..piece.end.min(end));
+                let drawn = numbers.map(|n| {
+                    let row = PlaceRow::new(("place", n), format!("Folder {n}"));
+                    (n - before, row.measured(&rows[n]))
+                });
+                middle = middle.some_rows(Some("Folders".into()), count, drawn.collect());
+                before = end;
+            }
+            div()
+                .w(px(224.))
+                .h(px(500.))
+                .child(Sidebar::new("side", "Places").middle(middle))
+                .into_any_element()
+        });
+        cx.simulate_keystrokes("tab");
+        cx.update(|window, cx| window.focus(&zone, cx));
+        let mut stands = Vec::new();
+        let steps = "start end up up up up up up up up up up up up up up up up up up up up \
+                     wheel:-3000 wheel:-90 down home wheel:2500 down down wheel:99999 \
+                     wheel:-17 up wheel:-99999 end wheel:-400 home down down down down";
+        for step in steps.split_whitespace() {
+            draw(cx);
+            if let Some(by) = step.strip_prefix("wheel:") {
+                let by: f32 = by.parse().expect("a number");
+                let zone = cx.debug_bounds("fp-place-middle").expect("the zone");
+                cx.simulate_event(gpui::ScrollWheelEvent {
+                    position: zone.center(),
+                    delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-by))),
+                    ..Default::default()
+                });
+            } else if step != "start" {
+                cx.simulate_keystrokes(step);
+            }
+            draw(cx);
+            let zone = cx.debug_bounds("fp-place-middle").expect("the zone");
+            let drawn = places.iter().enumerate();
+            let drawn: Vec<_> = drawn
+                .filter_map(|(at, place)| Some((at, place.get()?)))
+                .collect();
+            assert!(all || drawn.len() <= DRAWN_WHOLE, "{step}: {}", drawn.len());
+            let shows =
+                |place: &Bounds<Pixels>| place.bottom() > zone.top() && place.top() < zone.bottom();
+            stands.push(Stands {
+                scrolled: scroll.offset().y,
+                to_scroll: scroll.max_offset().y,
+                ring: cx.debug_bounds("fp-focus-ring-inside"),
+                in_view: drawn
+                    .into_iter()
+                    .filter(|(_, place)| shows(place))
+                    .collect(),
+            });
+        }
+        stands
+    }
+
+    /// Whoever looks at a long zone sees the same as with all its rows in it,
+    /// wherever the keys and the wheel lead.
+    #[gpui::test]
+    fn a_long_zone_looks_as_if_all_rows_were_drawn(cx: &mut TestAppContext) {
+        let whole = walk(cx, true);
+        let some = walk(cx, false);
+        for (step, (some, whole)) in some.iter().zip(&whole).enumerate() {
+            assert!(whole.in_view.len() > 8, "step {step}");
+            assert_eq!(some, whole, "step {step}");
+        }
+    }
+
+    /// VoiceOver hears of a row that is drawn how many there are in all.
+    #[gpui::test]
+    fn a_row_of_a_long_zone_has_its_place_among_all(cx: &mut TestAppContext) {
+        let zone = focus(cx);
+        let said = heard::of(cx, move |_, _| {
+            let row = |n: usize| PlaceRow::new(("place", n), format!("Folder {n}"));
+            let drawn = vec![(7, row(7).among((7, 400))), (8, row(8).among((8, 400)))];
+            PlaceZone::new("zone", "Zone", zone.clone())
+                .some_rows(None, 400, drawn)
+                .into_any_element()
+        });
+        let rows = said.iter().filter(|node| node.role == Role::TreeItem);
+        let places: Vec<_> = rows.map(|row| row.place).collect();
+        assert_eq!(places, [Some((8, 400)), Some((9, 400))]);
+    }
+
     /// A key that is held down moves the cursor on and on, and opens and
     /// folds once.
     #[gpui::test]
@@ -1820,6 +2082,48 @@ mod tests {
                 assert!(starts[..5].is_sorted_by(|a, b| a < b), "{starts:?}");
             }
             assert_eq!(starts[5], starts[6], "from some depth on in one place");
+        }
+    }
+
+    /// "10 Hinweise" stands beside "Sicherheit" while both are whole. With
+    /// large text the word goes before the name is cut, and the number stands
+    /// where it stood, at the end of the row. VoiceOver reads all of it.
+    #[gpui::test]
+    fn a_number_stays_when_its_word_has_no_room(cx: &mut TestAppContext) {
+        const NAME: &str = "Sicherheit";
+        for (points, window, count, says, has_word) in [
+            (13., 900., 10, "10 Hinweise", true),
+            (13., 900., 113, "113 Hinweise", false),
+            (15., 900., 7, "7 Hinweise", false),
+            (15., 900., 10, "10 Hinweise", false),
+            (15., 1600., 10, "10 Hinweise", true),
+            (26., 900., 113, "113 Hinweise", false),
+        ] {
+            let what = format!("{says} at {points} in {window}");
+            let row = move || {
+                let row = PlaceRow::new("security", NAME).current(true);
+                row.glyph(FpIcon::Security).words(says).or_count(count)
+            };
+            // As in the sidebar, without the margins of the zone.
+            let wide = sidebar_width(px(window), px(points)) - px(16.);
+            let shown = probe::window(cx, move |window, _| {
+                window.set_rem_size(px(points));
+                div().w(wide).child(row()).into_any_element()
+            });
+            let whole = shown.debug_bounds("fp-wording-0");
+            assert_eq!(whole.is_some(), has_word, "{what}");
+            if points < 26. {
+                let fade = shown.debug_bounds("fp-name-fade");
+                assert!(fade.is_none(), "{what}");
+                let words = whole.or(shown.debug_bounds("fp-wording-last"));
+                let row = shown.debug_bounds("fp-place").expect("the row");
+                let edge = row.right() - px(10. * points / 13.);
+                let off = words.expect("the number").right() - edge;
+                assert!(off.abs() < px(0.6), "{what}: {off:?}");
+            }
+            let said = heard::of(cx, move |_, _| row().into_any_element());
+            let name = format!("{NAME}{SEPARATOR}{says}");
+            assert!(said.iter().any(|node| node.name == name), "{said:?}");
         }
     }
 

@@ -1,7 +1,8 @@
 //! The vault switcher over the window (Command+O).
 
+use super::add_vault::page_for_a_vault;
 use super::*;
-use crate::sync::http;
+use crate::app::start::flow::Step;
 
 const SWITCHER: Overlay = Overlay::VaultSwitcher;
 
@@ -48,10 +49,7 @@ fn the_arrows_leave_the_keyboard_in_the_field(cx: &mut TestAppContext) {
     assert_eq!(app.at(cx, "vault-switcher-row-1"), None, "one is left");
     app.keys(cx, "x");
     assert!(app.at(cx, "vault-switcher-nothing").is_some());
-    assert!(
-        app.at(cx, "vault-switcher-file").is_some(),
-        "the two ways stay"
-    );
+    assert!(app.at(cx, "vault-switcher-file").is_some(), "the ways stay");
     app.keys(cx, "escape");
     assert_eq!(app.overlay(cx), Overlay::None);
     assert_eq!(app.vault_shown(cx), shown);
@@ -61,16 +59,18 @@ fn the_arrows_leave_the_keyboard_in_the_field(cx: &mut TestAppContext) {
     assert!(app.at(cx, "vault-switcher-row-1").is_some());
 }
 
-/// The last two rows are the ways to a vault that is not in the list.
+/// The last three rows are the ways to a vault that is not in the list.
 #[gpui::test]
 fn the_switcher_leads_to_a_vault_it_does_not_know(cx: &mut TestAppContext) {
-    // The last way asks Microsoft for a code at once.
-    http::fake::serve(|_| (503, String::new()));
     let app = open(cx, consultant());
-    app.keys(cx, "cmd-o enter");
-    assert!(cx.did_prompt_for_paths(), "the only vault is shown already");
     app.keys(cx, "cmd-o down enter");
-    assert_eq!(app.overlay(cx), Overlay::Connect);
+    assert!(cx.did_prompt_for_paths(), "a file");
+    app.keys(cx, "cmd-o enter");
+    let first = page_for_a_vault(cx);
+    assert_eq!(first, Some(Step::Place), "the only vault is shown already");
+    app.keys(cx, "cmd-o down down enter");
+    assert_eq!(page_for_a_vault(cx), Some(Step::Join));
+    assert_eq!(app.overlay(cx), Overlay::None);
 }
 
 /// A click on a row goes to its vault, and one next to the card closes it.

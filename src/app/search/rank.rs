@@ -52,39 +52,40 @@
 //! client at two customers. [`tie_count`] says how many results share the
 //! first row's identifier or title.
 
+use std::cmp::Reverse;
 use std::collections::HashMap;
 
 use chrono::{DateTime, Local};
 
-use crate::app::kinds::{self, EntryKind, SapRole, SapSystem, Sid};
-use crate::domain::{VaultEntry, VaultSnapshot};
+use crate::app::kinds::{self, EntryKind, KEY_SID, SapRole, SapSystem, Sid};
+use crate::domain::{CustomField, VaultEntry, VaultSnapshot};
+use crate::launch::sap::KEY_CLIENT;
 
-use super::{TextQuery, by_title};
+use super::{SearchTexts, TextQuery, searched, start_of, start_of_tags, whole};
 
 /// What [`rank`] needs to order the results of one query.
 #[derive(Clone, Copy)]
-pub struct RankInput<'a> {
+pub struct RankInput<'a, 'q> {
     pub snapshot: &'a VaultSnapshot,
-    pub query: &'a str,
+    pub query: &'q str,
     /// When each entry was last used in this session, by entry id.
-    pub last_used: &'a HashMap<String, DateTime<Local>>,
-    /// Works out the kind an exact identifier is read from.
-    pub kind_of: fn(&VaultEntry) -> EntryKind,
+    pub last_used: &'q HashMap<String, DateTime<Local>>,
+    /// The texts of `snapshot`, where the caller has kept them.
+    pub texts: Option<&'q SearchTexts>,
 }
 
-impl<'a> RankInput<'a> {
-    /// The input the app ranks with, reading kinds through
-    /// [`kind_without_protected_fields`].
+impl<'a, 'q> RankInput<'a, 'q> {
+    /// The input of a caller that has kept no texts.
     pub fn new(
         snapshot: &'a VaultSnapshot,
-        query: &'a str,
-        last_used: &'a HashMap<String, DateTime<Local>>,
+        query: &'q str,
+        last_used: &'q HashMap<String, DateTime<Local>>,
     ) -> Self {
         Self {
             snapshot,
             query,
             last_used,
-            kind_of: kind_without_protected_fields,
+            texts: None,
         }
     }
 }
@@ -109,16 +110,32 @@ pub struct Ranked<'a> {
 
 /// Every live entry that matches the query, in the order the app lists them.
 /// Deleted entries never show up, not even by their identifier.
-pub fn rank(input: RankInput<'_>) -> Vec<Ranked<'_>> {
+pub fn rank<'a>(input: RankInput<'a, '_>) -> Vec<Ranked<'a>> {
     let Some(mut text) = TextQuery::new(input.query) else {
         return Vec::new();
     };
     let query = normalize(input.query);
 
-    let mut ranked: Vec<Ranked<'_>> = Vec::new();
-    for entry in input.snapshot.live_entries() {
-        let score = text.score(entry);
-        let tier = if exact_identifier(entry, input.kind_of, &query) {
+    let made;
+    let texts = match input.texts {
+        Some(kept) => kept,
+        None => {
+            made = SearchTexts::of(input.snapshot);
+            &made
+        }
+    };
+    let entries = input.snapshot.live_entries();
+    debug_assert_eq!(texts.entries.len(), entries.len());
+    let systems = can_name_a_system(&query).then(|| {
+        let systems = || entries.iter().copied().map(system_identifier).collect();
+        texts.systems.get_or_init(systems)
+    });
+
+    let mut ranked: Vec<(Ranked<'_>, &str)> = Vec::new();
+    for (at, (entry, texts)) in entries.iter().copied().zip(&texts.entries).enumerate() {
+        let score = text.score_in(entry, texts);
+        let system = systems.and_then(|systems| systems[at].as_ref());
+        let tier = if is_named(entry, &texts.title, &query) || system == Some(&query) {
             Tier::ExactIdentifier
         } else if score.is_none() {
             continue;
@@ -129,28 +146,29 @@ pub fn rank(input: RankInput<'_>) -> Vec<Ranked<'_>> {
         } else {
             Tier::Text
         };
-        ranked.push(Ranked {
+        let found = Ranked {
             entry,
             tier,
             score: score.unwrap_or(0),
-        });
+        };
+        ranked.push((found, &texts.title));
     }
 
     let last_used = input.last_used;
-    ranked.sort_by(|a, b| {
-        a.tier
-            .cmp(&b.tier)
-            .then_with(|| b.entry.starred.cmp(&a.entry.starred))
-            // `None` sorts before any time, so comparing b with a puts the
-            // most recent use first and entries never used last.
-            .then_with(|| last_used.get(&b.entry.id).cmp(&last_used.get(&a.entry.id)))
-            .then_with(|| match a.tier {
-                Tier::Text => b.score.cmp(&a.score),
-                _ => std::cmp::Ordering::Equal,
-            })
-            .then_with(|| by_title(a.entry, b.entry))
+    ranked.sort_by_cached_key(|(ranked, title)| {
+        let Ranked { entry, tier, score } = *ranked;
+        (
+            tier,
+            Reverse(entry.starred),
+            // `None` sorts before any time, so the reverse puts the most
+            // recent use first and entries never used last.
+            Reverse(last_used.get(&entry.id)),
+            (tier == Tier::Text).then_some(Reverse(score)),
+            // As in `by_title`.
+            (*title, &entry.id),
+        )
     });
-    ranked
+    ranked.into_iter().map(|(ranked, _)| ranked).collect()
 }
 
 /// How many results stand for the same thing as the first row, the first row
@@ -163,12 +181,8 @@ pub fn tie_count(ranked: &[Ranked<'_>]) -> usize {
     let Some(first) = ranked.first() else {
         return 0;
     };
-    let identity = |entry: &VaultEntry| {
-        (
-            normalize(&entry.title),
-            system_identifier(entry, kind_without_protected_fields),
-        )
-    };
+    let identity =
+        |entry: &VaultEntry| (normalize(start_of(&entry.title)), system_identifier(entry));
     let (title, system) = identity(first.entry);
     ranked
         .iter()
@@ -185,17 +199,22 @@ pub fn tie_count(ranked: &[Ranked<'_>]) -> usize {
 /// entry holds a protected value: type guesses and watch which entry turns
 /// up as an exact match.
 pub fn kind_without_protected_fields(entry: &VaultEntry) -> EntryKind {
-    if !entry.custom_fields.iter().any(|field| field.protected) {
+    if !kinds::reads_a_protected_field(entry) {
         return kinds::classify(entry, None);
     }
     kinds::classify(&identifier_view(entry), None)
 }
 
-/// A copy of `entry` without its notes and its protected custom fields.
-/// It is built field by field, so neither is ever copied, not even for a
-/// moment. The pattern lists every field on purpose: a new one does not
-/// compile here until someone decides whether an identifier may read it.
-fn identifier_view(entry: &VaultEntry) -> VaultEntry {
+/// A copy of `entry` with what its kind is read from: without its notes, its
+/// protected custom fields and those that say nothing about the kind, and of
+/// long texts only the start. It is built field by field, so the first two are
+/// never copied, not even for a moment. The pattern lists every field on
+/// purpose: a new one does not compile here until someone decides whether an
+/// identifier may read it.
+///
+/// The rows of the quick access panel are made of the same copy, so a row says
+/// of an entry what the search has found it by.
+pub(crate) fn identifier_view(entry: &VaultEntry) -> VaultEntry {
     let VaultEntry {
         id,
         title,
@@ -213,66 +232,80 @@ fn identifier_view(entry: &VaultEntry) -> VaultEntry {
         group_path,
         in_recycle_bin,
         auto_type_enabled,
-        auto_type_windows,
+        auto_type_windows: _,
         standard_icon,
         has_files,
-        custom_fields,
+        custom_fields: _,
     } = entry;
+    let start = |text: &String| start_of(text).to_string();
     VaultEntry {
         id: id.clone(),
-        title: title.clone(),
-        username: username.clone(),
-        url: url.clone(),
+        title: start(title),
+        username: start(username),
+        url: start(url),
         notes: String::new(),
         has_password: *has_password,
         password_length: *password_length,
         has_otp: *has_otp,
         updated: updated.clone(),
-        tags: tags.clone(),
+        tags: start_of_tags(tags).map(str::to_string).collect(),
         starred: *starred,
         favicon: favicon.clone(),
         strength: *strength,
         group_path: group_path.clone(),
         in_recycle_bin: *in_recycle_bin,
         auto_type_enabled: *auto_type_enabled,
-        auto_type_windows: auto_type_windows.clone(),
+        auto_type_windows: Vec::new(),
         standard_icon: *standard_icon,
         has_files: *has_files,
-        custom_fields: custom_fields
-            .iter()
-            .filter(|field| !field.protected)
-            .cloned()
+        custom_fields: kinds::unprotected_fields(entry)
+            .map(|field| CustomField {
+                key: field.key.clone(),
+                value: start(&field.value),
+                protected: false,
+            })
             .collect(),
     }
 }
 
-/// Whether `query`, already passed through [`normalize`], names `entry`
-/// exactly: its whole title, or the SID and client of the SAP system it
-/// names (see [`system_identifier`]).
-fn exact_identifier(
-    entry: &VaultEntry,
-    kind_of: fn(&VaultEntry) -> EntryKind,
-    query: &str,
-) -> bool {
-    if normalize(&entry.title) == query {
-        return true;
-    }
-    // A SID and a client are at least two words. A one-word query can never
-    // name a system, so the kind need not be worked out for it.
-    if !query.contains(' ') {
-        return false;
-    }
-    system_identifier(entry, kind_of).is_some_and(|system| system == query)
+/// Whether `query` names `entry` exactly, which puts it into the first tier:
+/// its whole title, or the SID and client of the SAP system it names. For the
+/// quick access panel, which gets its rows without their tiers and starts what
+/// is named exactly at once.
+pub(crate) fn names_exactly(entry: &VaultEntry, query: &str) -> bool {
+    let query = normalize(query);
+    let is_the_system = || {
+        can_name_a_system(&query) && system_identifier(entry).is_some_and(|system| system == query)
+    };
+    !query.is_empty() && (is_named(entry, &searched(&entry.title), &query) || is_the_system())
+}
+
+/// Whether `query`, already passed through [`normalize`], can be what
+/// [`system_identifier`] gives. A SID and a client are at least two words. A
+/// one-word query can never name a system, so the kind need not be worked out
+/// for it.
+fn can_name_a_system(query: &str) -> bool {
+    query.contains(' ')
 }
 
 /// "nhp 100" when `entry` names the SAP system NHP 100, in the form
-/// [`normalize`] gives. The kind `kind_of` works out has to have a SID and a
-/// client, and either both come from the custom fields, or the title is the
-/// same SID and client and nothing else, or followed by one role word. A
-/// title that goes on after the client, like "NHP 100 Nordhafen alt", names
-/// no system, although the kinds read it as NHP 100. `None` otherwise.
-fn system_identifier(entry: &VaultEntry, kind_of: fn(&VaultEntry) -> EntryKind) -> Option<String> {
-    let identifier = sid_and_client(&kind_of(entry))?;
+/// [`normalize`] gives. The kind has to have a SID and a client, read without
+/// the protected fields ([`kind_without_protected_fields`]), and either both
+/// come from the custom fields, or the title is the same SID and client and
+/// nothing else, or followed by one role word. A title that goes on after the
+/// client, like "NHP 100 Nordhafen alt", names no system, although the kinds
+/// read it as NHP 100. Neither does a field that is too long to look at whole.
+/// `None` otherwise.
+fn system_identifier(entry: &VaultEntry) -> Option<String> {
+    let identifier = sid_and_client(&kind_without_protected_fields(entry))?;
+    // The kinds read the start of a field that is too long to look at. What is
+    // cut can go on with anything, so it names no system exactly.
+    let is_cut = |field: &CustomField| {
+        [KEY_SID, KEY_CLIENT].contains(&field.key.as_str()) && whole(&field.value).is_none()
+    };
+    if kinds::unprotected_fields(entry).any(is_cut) {
+        return None;
+    }
     let Some((sid, client)) = kinds::title_pattern(&entry.title) else {
         // The kinds take a SID or a client from the title only when it
         // starts with both. This one does not, so both came from the fields.
@@ -291,7 +324,7 @@ fn system_identifier(entry: &VaultEntry, kind_of: fn(&VaultEntry) -> EntryKind) 
         title: String::new(),
         ..identifier_view(entry)
     };
-    sid_and_client(&kind_of(&fields_only))
+    sid_and_client(&kind_without_protected_fields(&fields_only))
 }
 
 /// Whether `title` is `sid` and `client` and nothing else, or followed by
@@ -299,6 +332,9 @@ fn system_identifier(entry: &VaultEntry, kind_of: fn(&VaultEntry) -> EntryKind) 
 /// "NHP 100 PRD", but not "NHP 100 Nordhafen alt", "NHP 100 PROD" or
 /// "NHP 100-PRD".
 fn names_only_the_system(title: &str, sid: &Sid, client: &str) -> bool {
+    let Some(title) = whole(title) else {
+        return false;
+    };
     let mut words = title.split_whitespace();
     words.next() == Some(sid.as_str())
         && words.next() == Some(client)
@@ -310,7 +346,7 @@ fn names_only_the_system(title: &str, sid: &Sid, client: &str) -> bool {
 
 /// "nhp 100" for an SAP system with SID NHP and client 100. `None` unless
 /// the kind has both.
-fn sid_and_client(kind: &EntryKind) -> Option<String> {
+pub(crate) fn sid_and_client(kind: &EntryKind) -> Option<String> {
     let EntryKind::Sap(SapSystem {
         sid: Some(sid),
         client: Some(client),
@@ -325,6 +361,15 @@ fn sid_and_client(kind: &EntryKind) -> Option<String> {
 /// A SID and a client in the form [`normalize`] gives, "nhp 100".
 fn identifier_of(sid: &Sid, client: &str) -> String {
     normalize(&format!("{} {client}", sid.as_str()))
+}
+
+/// Whether [`normalize`] makes `query` out of the title of `entry`, which is
+/// `title` as [`searched`] gives it. It stops at the first word that differs:
+/// every entry is asked with every key. A title that is too long to look at
+/// the whole of it has no name: behind ten thousand blanks it can say that it
+/// is something else.
+fn is_named(entry: &VaultEntry, title: &str, query: &str) -> bool {
+    whole(&entry.title).is_some() && title.split_whitespace().eq(query.split(' '))
 }
 
 /// Lowercase words joined by single spaces, so neither case nor runs of

@@ -38,7 +38,7 @@ use crate::i18n::fmt;
 use crate::keepass::limits::KdfCost;
 use crate::sync::config::SyncProvider;
 use crate::ui::vm::lock::cost_settings;
-use crate::ui::vm::panel::display_untrusted;
+use crate::ui::vm::panel::{display_untrusted, vault_name};
 use crate::{tp, tr};
 
 /// How often the changes of other devices can come, in seconds.
@@ -752,7 +752,12 @@ impl Facts {
     }
 
     fn file(&self) -> Row {
-        let name = file_name(&self.path);
+        let mut name = file_name(&self.path);
+        // Nothing in it may be a sign that shows, and then the row needs a
+        // word.
+        if name.trim().is_empty() {
+            name = vault_name(&self.path);
+        }
         if self.file_is_there {
             Row::new(name, &[Act::ShowFile])
                 .about([tr!("vault_settings.file.folder", folder = self.folder)])

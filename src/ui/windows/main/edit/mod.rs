@@ -49,6 +49,7 @@ use crate::i18n::current_language;
 use crate::keepass::password_rule::PasswordRule;
 use crate::keepass::{Deleted, EntryField, FieldQuestion, SaveTrouble};
 use crate::platform::key_repeat;
+use crate::tr;
 use crate::ui::ds::components::main_window::{HangRoom, TileLetter};
 use crate::ui::vm::main::{EntryKey, ListKind};
 pub(super) use answer::Answer;
@@ -612,7 +613,13 @@ impl MainView {
         let Some(key) = self.live_or_say(window, cx) else {
             return;
         };
-        let Some(session) = self.state.read(cx).open_editor(key.as_str()) else {
+        let state = self.state.read(cx);
+        let Some(session) = state.open_editor(key.as_str()) else {
+            // One that a sync has just taken away goes from the page as well.
+            let vault = state.open_vault();
+            if vault.is_some_and(|vault| vault.snapshot().find_entry(key.as_str()).is_some()) {
+                self.say(tr!("editor.too_much"), cx);
+            }
             return;
         };
         // The page is about this entry from now on, also when the list goes on

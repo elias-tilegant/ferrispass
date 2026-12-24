@@ -238,7 +238,7 @@ impl MainView {
             FieldId::Address => entry.as_ref().and_then(|entry| filled(entry.url.clone())),
             FieldId::Password => state.password_for_entry(key.as_str()),
             FieldId::Custom(name) => state
-                .custom_field_value(key.as_str(), name)
+                .custom_field_value(key.as_str(), name.as_str())
                 .filter(|value| !value.trim().is_empty()),
             FieldId::Code => None,
         };
@@ -348,7 +348,7 @@ impl MainView {
         let is_used = match &field {
             FieldId::Password | FieldId::User => true,
             FieldId::Custom(name) => {
-                [KEY_SSID, KEY_NUMBER, KEY_PIN, KEY_CVV].contains(&name.as_ref())
+                [KEY_SSID, KEY_NUMBER, KEY_PIN, KEY_CVV].contains(&name.as_str())
             }
             FieldId::Address | FieldId::Code => false,
         };
@@ -446,7 +446,7 @@ impl MainView {
             (None, FieldId::Password) => tr!("editor.label.password"),
             (None, FieldId::Address) => tr!("editor.label.address"),
             (None, FieldId::Code) => tr!("glossary.one_time_code"),
-            (None, FieldId::Custom(name)) => name.clone(),
+            (None, FieldId::Custom(name)) => name.label(),
         }
     }
 
@@ -474,7 +474,7 @@ impl MainView {
             FieldId::Password => Value::Password,
             FieldId::Code => Value::Code,
             // The user of an SAP system can stand in a field of its own.
-            FieldId::Custom(name) if name.as_ref() == KEY_USER => Value::User,
+            FieldId::Custom(name) if name.as_str() == KEY_USER => Value::User,
             FieldId::Custom(_) => {
                 let field = self.label_of(key, field);
                 let words = if there {
@@ -557,7 +557,7 @@ impl MainView {
         let state = self.state.read(cx);
         match field {
             FieldId::Password => state.password_for_entry(key.as_str()),
-            FieldId::Custom(name) => state.custom_field_value(key.as_str(), name),
+            FieldId::Custom(name) => state.custom_field_value(key.as_str(), name.as_str()),
             // An address with a login in it is a secret as well.
             FieldId::Address => state
                 .open_vault()
