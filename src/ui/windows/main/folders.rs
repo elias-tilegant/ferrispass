@@ -357,7 +357,8 @@ impl MainView {
             self.vm.answer_no();
             self.go_to(Place::Group(folder.to_string()), window, cx);
             self.vm.pick(&key);
-            self.deleting = Some(Question::new(key));
+            let asks = self.vm.to_delete(self.state.read(cx), &key);
+            self.deleting = asks.map(Question::new);
             self.opens_over_the_page();
             self.settle(window, cx);
             self.show_question(cx);

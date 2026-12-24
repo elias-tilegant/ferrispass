@@ -5,6 +5,7 @@
 use super::menu::MenuKind;
 use super::*;
 use crate::app::actions::{DuplicateEntry, EditEntry, NewEntry, PerformAutoTypeForSelected};
+use crate::app::registry::CommandId;
 use crate::autotype::typer::fake::take_typed;
 
 impl App {
@@ -212,4 +213,137 @@ fn a_row_that_moved_is_not_run(cx: &mut TestAppContext) {
         assert!(!app.menu_is_open(cx), "it closes in any case");
         assert_eq!(narrows(cx), runs, "after {waits} ms");
     }
+}
+
+/// The press that chooses a row began in the menu, whatever was clicked
+/// before it opened.
+#[gpui::test]
+fn a_click_in_a_menu_began_there(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    app.lock_screen_is_gone(cx);
+    let key = app.id(cx, "Ticket portal");
+    let row = app.row_of(cx, &key);
+    let second = Duration::from_secs(1);
+    app.click(cx, row);
+    app.wait(cx, second);
+    app.right_click(cx, row);
+    app.wait(cx, second);
+    app.choose(cx, CommandId::ENTRY_COPY_PASSWORD);
+    assert_eq!(app.copied().as_deref(), Some("pw-tickets"));
+
+    app.pick(cx, "NHQ 100");
+    app.wait(cx, second);
+    app.open_menu(cx, MenuKind::Entry);
+    app.wait(cx, second);
+    app.choose(cx, CommandId::ENTRY_DUPLICATE);
+    assert_ne!(app.shown(cx), Some(app.id(cx, "Mailbox")));
+    let twice = app.state.read_with(cx, |state, _| {
+        let vault = state.open_vault().expect("a vault");
+        let live = vault.snapshot().live_entries().into_iter();
+        live.filter(|entry| entry.username == "NWEISS_TEST").count()
+    });
+    assert_eq!(twice, 2);
+}
+
+/// A sync gives a row other words and another meaning. The press that was on
+/// its way was for the one before.
+#[gpui::test]
+fn a_row_with_other_words_is_not_run(cx: &mut TestAppContext) {
+    let app = open(
+        cx,
+        vault(|root| {
+            new("Portal").login("nora", "pw-portal").add(root);
+            folder(root, "Work", |_| {});
+        }),
+    );
+    app.lock_screen_is_gone(cx);
+    app.pick(cx, "Portal");
+    app.keys(cx, "ctrl-enter");
+    assert!(app.row_menu_is_open(cx));
+    app.the_sync_does(cx, |database| {
+        change_entry(database, "Portal", |mut entry| {
+            entry.set_unprotected(fields::URL, "https://portal.example");
+        });
+    });
+    app.keys(cx, "enter");
+    assert_eq!(cx.opened_url(), None, "it was to copy the password");
+    assert_eq!(app.copied(), None);
+    app.keys(cx, "ctrl-enter");
+    app.wait(cx, Duration::from_millis(300));
+    app.keys(cx, "enter");
+    assert_eq!(cx.opened_url().as_deref(), Some("https://portal.example"));
+
+    // The last command of a folder goes by the trash.
+    app.keys_to_folder(cx, "Work");
+    app.keys(cx, "ctrl-enter end");
+    app.the_sync_does(cx, |database| {
+        database.meta.recyclebin_enabled = Some(false);
+    });
+    app.keys(cx, "enter");
+    assert!(app.view.read_with(cx, |view, _| view.deleting.is_none()));
+    assert!(app.folder(cx, "Work").is_some());
+}
+
+/// A sync puts the entry into the trash whose menu is open, and there it has
+/// none. The menu closes, and the keyboard is in the list again.
+#[gpui::test]
+fn a_menu_without_rows_closes(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    app.lock_screen_is_gone(cx);
+    let key = app.pick(cx, "Mailbox");
+    app.keys(cx, "cmd-backspace cmd-z");
+    app.open_menu(cx, MenuKind::Entry);
+    app.state.update(cx, |state, cx| {
+        state.delete_entry(key.as_str(), cx).expect("a sync");
+    });
+    cx.run_until_parked();
+    let rows = app.view.read_with(cx, |view, _| {
+        view.menu.map(|menu| view.menu_rows(menu.kind).len())
+    });
+    assert_ne!(rows, Some(0), "an open menu with nothing in it");
+    assert_eq!(app.menu_is_open(cx), app.menu_is_painted(cx));
+    assert_eq!(app.menu_has_the_keyboard(cx), app.menu_is_open(cx));
+}
+
+/// No row of a menu runs under a dialog, also when that opened after the last
+/// frame.
+#[gpui::test]
+fn no_menu_runs_under_a_dialog(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    app.lock_screen_is_gone(cx);
+    app.open_menu(cx, MenuKind::Kinds);
+    app.wait(cx, Duration::from_secs(1));
+    app.with(cx, |view, window, cx| {
+        view.state
+            .update(cx, |state, cx| state.open_overlay(Overlay::About, cx));
+        let now = cx.background_executor().now();
+        view.run_menu_row(MenuKind::Kinds, 1, now, window, cx);
+        assert!(view.vm.filter().is_none());
+    });
+}
+
+/// The page asks about a production system. "Sign in" in a menu is no answer
+/// to that, neither with the mouse nor with Return, however long the question
+/// has been there.
+#[gpui::test]
+fn a_menu_answers_no_question_that_was_open(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    app.lock_screen_is_gone(cx);
+    let key = app.pick(cx, "NHP 100");
+    let row = app.row_of(cx, &key);
+    let second = Duration::from_secs(1);
+    app.keys(cx, "enter");
+    app.wait(cx, second);
+    app.right_click(cx, row);
+    app.wait(cx, second);
+    app.choose(cx, CommandId::ENTRY_PRIMARY);
+    assert!(app.asks(cx) && launches().is_empty(), "with the mouse");
+    app.wait(cx, second);
+    app.keys(cx, "ctrl-enter");
+    app.wait(cx, second);
+    app.keys(cx, "enter");
+    assert!(app.asks(cx) && launches().is_empty(), "with Return");
+    app.wait(cx, second);
+    app.keys(cx, "enter");
+    assert_eq!(launches().len(), 1, "Return in the list is the answer");
 }

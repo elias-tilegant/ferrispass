@@ -381,7 +381,8 @@ impl MainView {
         match row.filter(|_| means).map(|row| row.runs) {
             Some(Runs::Show(to)) => self.narrow(to, window, cx),
             Some(Runs::Command(id)) => {
-                self.run_command(id, &about.unwrap_or(Subject::Shown), window, cx);
+                let about = about.unwrap_or(Subject::Shown);
+                self.run_command(id, &about, began, window, cx);
             }
             None => {}
         }
@@ -394,11 +395,12 @@ impl MainView {
         &mut self,
         id: CommandId,
         about: &Subject,
+        began: Instant,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match about {
-            Subject::Shown => self.run_on_the_shown(id, window, cx),
+            Subject::Shown => self.run_on_the_shown(id, began, window, cx),
             Subject::Folder(folder) => match id {
                 CommandId::APP_NEW_ENTRY => {
                     self.new_entry_in(
@@ -431,15 +433,21 @@ impl MainView {
         }
     }
 
-    fn run_on_the_shown(&mut self, id: CommandId, window: &mut Window, cx: &mut Context<Self>) {
+    fn run_on_the_shown(
+        &mut self,
+        id: CommandId,
+        began: Instant,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(key) = self.shown().cloned() else {
             return;
         };
         match id {
-            CommandId::ENTRY_PRIMARY => {
-                let now = cx.background_executor().now();
-                self.press(PressedBy::Click, now, window, cx);
-            }
+            // The page has the answers to its question. No row of a menu is
+            // one, so this only brings it back into view.
+            CommandId::ENTRY_PRIMARY if self.vm.asks() => self.show_question(cx),
+            CommandId::ENTRY_PRIMARY => self.press(PressedBy::Click, began, window, cx),
             CommandId::ENTRY_TYPE => self.hand_on(&PerformAutoTypeForSelected, window, cx),
             CommandId::ENTRY_COPY_USERNAME => self.copy_by_key(FieldId::User, window, cx),
             CommandId::ENTRY_COPY_PASSWORD => self.copy_by_key(FieldId::Password, window, cx),
@@ -450,8 +458,14 @@ impl MainView {
             CommandId::ENTRY_DUPLICATE => self.hand_on(&DuplicateEntry, window, cx),
             CommandId::ENTRY_MOVE => self.hand_on(&MoveEntryToGroup, window, cx),
             CommandId::ENTRY_TO_TRASH => self.delete_shown(window, cx),
-            CommandId::TRASH_RESTORE => self.run(&key, Does::Restore, window, cx),
-            CommandId::TRASH_DELETE_FOREVER => self.run(&key, Does::DeleteForever, window, cx),
+            CommandId::TRASH_RESTORE => {
+                self.acted(window, cx);
+                self.run(&key, Does::Restore, window, cx);
+            }
+            CommandId::TRASH_DELETE_FOREVER => {
+                self.acted(window, cx);
+                self.run(&key, Does::DeleteForever, window, cx);
+            }
             _ => {}
         }
     }

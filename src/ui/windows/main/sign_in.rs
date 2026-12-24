@@ -102,7 +102,7 @@ impl MainView {
     pub(super) fn asks_to_delete(&self, key: &EntryKey) -> bool {
         self.deleting
             .as_ref()
-            .is_some_and(|question| question.about() == key)
+            .is_some_and(|question| question.about().key() == key)
     }
 
     /// What was pressed on the page is gone: a question has its answer, or the
@@ -283,7 +283,8 @@ impl MainView {
         if self.shown() == Some(key) && !self.asks_to_delete(key) {
             self.told = None;
             self.vm.answer_no();
-            self.deleting = Some(Question::new(key.clone()));
+            let asks = self.vm.to_delete(self.state.read(cx), key);
+            self.deleting = asks.map(Question::new);
             self.opens_over_the_page();
             self.settle(window, cx);
         }
@@ -420,10 +421,11 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let answered = self
-            .deleting
-            .as_ref()
-            .is_some_and(|question| question.is_answered_by(key, at));
+        let answered = self.asks_to_delete(key)
+            && self
+                .deleting
+                .as_ref()
+                .is_some_and(|question| question.is_answered_by(question.about(), at));
         if !answered {
             self.show_question(cx);
             return;

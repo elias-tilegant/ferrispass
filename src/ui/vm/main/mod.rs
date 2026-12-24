@@ -56,7 +56,7 @@ pub use detail::{
     DetailVm, Does, Fact, FieldId, FieldValue, FieldVm, FirstStep, Lacks, LineStop, LineSystem,
     LineVm, MainAction, Notice, ProductionQuestion, SapGui, SecondAction, Unsaved,
 };
-pub use folders::{FolderPage, FolderRow, Goal, Holds, Naming};
+pub use folders::{FolderPage, FolderRow, Goal, Holds, Naming, ToDelete};
 pub use index::{ListKind, Narrow, SignInField};
 pub use landscape::SystemRole;
 pub use menu::{MenuCommand, Subject};
@@ -425,7 +425,12 @@ impl MainWindowVm {
         }
         match (was_searching, self.is_searching()) {
             (false, true) => {
-                self.before_search = self.choice.clone();
+                // The page of a folder that is not in the trash was there for
+                // a question, which is over.
+                self.before_search = self
+                    .choice
+                    .clone()
+                    .filter(|choice| choice.in_trash || !self.is_folder(&choice.key));
                 // What was selected ends here, also when the first match is
                 // the same entry again.
                 self.select(None);

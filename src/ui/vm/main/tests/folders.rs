@@ -286,6 +286,13 @@ fn a_live_folder_has_a_page_to_ask_about_it() {
         window.go_to_folder("Nordhafen AG");
         window.vm.pick(&key);
         window.refresh();
+        assert!(window.page().folder().is_none(), "there is a trash");
+        window.change(|document| {
+            document.synced_for_test(|vault| vault.meta.recyclebin_enabled = Some(false));
+        });
+        window.refresh();
+        window.vm.pick(&key);
+        window.refresh();
         let page = window.page().folder().expect("the page of a folder");
         assert!(!page.in_trash);
         assert_eq!(page.what(), "Ordner");
@@ -409,4 +416,52 @@ fn a_deleted_folder_was_the_place() {
         window.vm.undo_step(start),
         Some(Step::Trashed { place: None, .. })
     ));
+}
+
+/// The page of a folder that is not in the trash was there for a question.
+/// A search ends that, and the page does not come back after it.
+#[test]
+fn a_search_leaves_no_page_of_a_live_folder_behind() {
+    let mut window = open(customers());
+    window.change(|document| {
+        document.synced_for_test(|vault| vault.meta.recyclebin_enabled = Some(false));
+    });
+    window.refresh();
+    let key = window.folder_key("Nordhafen AG");
+    window.vm.pick(&key);
+    window.refresh();
+    assert!(window.page().folder().is_some());
+    window.search("nhd");
+    window.search("");
+    assert!(window.page().folder().is_none());
+}
+
+/// What a folder holds goes by the things in it and not by how many there
+/// are, and a folder goes for good only from the trash or without one.
+#[test]
+fn what_goes_for_good_is_what_somebody_was_asked_about() {
+    let mut window = open(customers());
+    let key = window.folder_key("Nordhafen AG");
+    assert!(window.vm.to_delete(&window.state, &key).is_none());
+    let start = Instant::now();
+    window.delete_folder("Nordhafen AG", start);
+    let asked = window.vm.to_delete(&window.state, &key).expect("a folder");
+    assert!(asked.in_trash());
+    let same = window.vm.to_delete(&window.state, &key);
+    assert!(same.as_ref() == Some(&asked));
+    window.change(|document| {
+        document.synced_for_test(|vault| {
+            let id = vault
+                .iter_all_groups()
+                .find(|group| group.name == "Nordhafen AG")
+                .map(|group| group.id());
+            let mut folder = vault
+                .group_mut(id.expect("the folder"))
+                .expect("it is there");
+            folder.add_group().name = "Neu".into();
+        });
+    });
+    window.refresh();
+    let more = window.vm.to_delete(&window.state, &key);
+    assert!(more.is_some() && more != Some(asked));
 }

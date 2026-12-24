@@ -24,7 +24,7 @@ mod update_hint;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use ::keepass::db::{Database, GroupMut, fields};
+use ::keepass::db::{Database, EntryMut, GroupMut, fields};
 use gpui::{
     AnyWindowHandle, AppContext as _, Bounds, Context, Entity, Focusable as _, KeyDownEvent,
     KeyUpEvent, Keystroke, Modifiers, Pixels, Point, ScrollDelta, ScrollWheelEvent, TestAppContext,
@@ -179,6 +179,20 @@ pub(super) fn change_folder(
         .map(|group| group.id())
         .unwrap_or_else(|| panic!("no folder {name}"));
     change(database.group_mut(id).expect("the folder"));
+}
+
+/// What a sync does to the entry with this title.
+pub(super) fn change_entry(
+    database: &mut Database,
+    title: &str,
+    change: impl FnOnce(EntryMut<'_>),
+) {
+    let id = database
+        .iter_all_entries()
+        .find(|entry| entry.get_title() == Some(title))
+        .map(|entry| entry.id())
+        .unwrap_or_else(|| panic!("no entry {title}"));
+    change(database.entry_mut(id).expect("the entry"));
 }
 
 /// Three systems of a customer and what goes with them. Every value is said

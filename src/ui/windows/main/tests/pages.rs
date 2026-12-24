@@ -366,3 +366,25 @@ fn a_failed_save_is_tried_again_from_the_page(cx: &mut TestAppContext) {
     let listens = app.with(cx, |view, window, _| view.list_focus.is_focused(window));
     assert!(listens, "the keyboard went with the button");
 }
+
+/// A vault without an entry has no list that could say it. The foot of the
+/// sidebar does, which that page always has beside it.
+#[gpui::test]
+fn a_failed_save_is_said_in_a_vault_without_an_entry(cx: &mut TestAppContext) {
+    let app = open(
+        cx,
+        vault(|root| {
+            folder(root, "Work", |_| {});
+        }),
+    );
+    assert!(app.view.read_with(cx, |view, _| view.starts()));
+    assert!(app.at(cx, "fp-sync-line").is_none());
+    let work = app.folder_id(cx, "Work");
+    app.state.update(cx, |state, cx| {
+        // The folder of the vault does not exist.
+        state.rename_group(&work, "Club", cx).expect("a name");
+    });
+    cx.run_until_parked();
+    app.click_on(cx, "fp-sync-line");
+    assert_eq!(app.overlay(cx), Overlay::NotSaved);
+}

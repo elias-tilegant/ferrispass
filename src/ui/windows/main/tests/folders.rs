@@ -506,7 +506,7 @@ fn without_a_trash_a_folder_is_asked_about(cx: &mut TestAppContext) {
     assert_eq!(app.place(cx), Place::AllItems);
 }
 
-fn folders_without_a_trash() -> VaultDocument {
+pub(super) fn folders_without_a_trash() -> VaultDocument {
     let mut database = with_folders().database().clone();
     database.meta.recyclebin_enabled = Some(false);
     let snapshot = snapshot_from_database(&database);

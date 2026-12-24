@@ -106,7 +106,9 @@ pub(super) struct TheMenu {
     about: Option<Subject>,
     /// The entry on the page, when it is about that.
     entry: Option<EntryKey>,
-    rows: Vec<Runs>,
+    /// With what they say: the first command of an entry and the last one of
+    /// a folder mean something else when the vault changes.
+    rows: Vec<(Runs, SharedString)>,
 }
 
 /// What a key means that is there for a folder and for an entry.
@@ -197,7 +199,7 @@ impl MainView {
             rows: self
                 .menu_rows(kind)
                 .into_iter()
-                .map(|row| row.runs)
+                .map(|row| (row.runs, row.label))
                 .collect(),
         })
     }
@@ -385,7 +387,7 @@ impl MainView {
         self.shown_menu.is_meant(Some(&menu), at)
             && match menu.entry {
                 Some(_) => self.means_the_entry(at, window, cx),
-                None => kind == MenuKind::Kinds || self.sees_the_vault(cx),
+                None => self.sees_the_vault(cx),
             }
     }
 }

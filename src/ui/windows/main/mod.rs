@@ -68,9 +68,10 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, FocusHandle, Focusable as _,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, Render, ScrollHandle,
-    SharedString, StyleRefinement, Styled as _, Subscription, Task, WeakEntity, Window, div, px,
+    AnyElement, App, AppContext as _, ClickEvent, Context, DispatchPhase, Entity, FocusHandle,
+    Focusable as _, InteractiveElement as _, IntoElement, MouseDownEvent, MouseUpEvent,
+    ParentElement as _, Pixels, Point, Render, ScrollHandle, SharedString, StyleRefinement,
+    Styled as _, Subscription, Task, WeakEntity, Window, canvas, div, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 
@@ -87,6 +88,7 @@ use crate::ui::ds::components::{FirstStar, after_the_caret};
 use crate::ui::ds::typography::u;
 use crate::ui::vm::main::{
     EntryKey, ListVm, MainWindowVm, Narrow, Page, Place, Refreshed, SapGui, Subject, Surroundings,
+    ToDelete,
 };
 use crate::ui::vm::question::Question;
 
@@ -185,7 +187,7 @@ pub struct MainView {
     first_star: Option<(EntryKey, FirstStar)>,
     /// The entry or the folder somebody is asked about before it is deleted
     /// for good.
-    deleting: Option<Question<EntryKey>>,
+    deleting: Option<Question<ToDelete>>,
     /// The field with the name of a folder, while somebody writes it.
     naming: Option<folders::NameField>,
     /// While somebody drags an entry to another place.
@@ -561,9 +563,6 @@ impl MainView {
         let before = std::mem::replace(&mut self.settled, now);
         let moved = before.selected != self.settled.selected;
         if before.page != self.settled.page {
-            let shown = self.settled.page.as_ref();
-            self.deleting
-                .take_if(|question| Some(question.about()) != shown);
             // The menu was about it as well.
             if self.menu_is_open(menu::MenuKind::Entry) || self.has_its_menu(&Subject::Shown) {
                 self.menu_goes(by_hand, window, cx);
@@ -582,21 +581,13 @@ impl MainView {
         // A question belongs to what was on the screen, and that is another
         // list by now.
         if before.list != self.settled.list {
-            self.deleting = None;
+            self.end_the_question(None, cx);
         }
-        // The question whether to delete something live for good is there only
-        // because the trash is switched off. A sync can switch it on.
-        let live = match self.vm.page() {
-            Some(Page::Entry(page)) => !page.in_trash,
-            Some(Page::Folder(page)) => !page.in_trash,
-            _ => false,
-        };
-        if !self.vm.trash_is_off() && live {
-            self.deleting = None;
-        }
+        self.question_goes_by_the_vault(cx);
         // A folder that is not in the trash has a page for that question
         // alone.
-        if live && self.deleting.is_none() && self.vm.page().and_then(Page::folder).is_some() {
+        let folder = self.vm.page().and_then(Page::folder);
+        if self.deleting.is_none() && folder.is_some_and(|folder| !folder.in_trash) {
             self.vm.pick_nothing();
             // With what was brought up to date above.
             self.draw_all(cx);
@@ -632,6 +623,33 @@ impl MainView {
             self.draw_head(cx);
         }
         self.ends_later(cx);
+    }
+
+    /// The question whether to delete something for good is about that as it
+    /// was then. It goes when the page shows something else, when a sync
+    /// brought that back from the trash, or when there is a trash by now. When
+    /// something else is in it, or it is called something else, or is
+    /// somewhere else, it is asked anew, and an answer to the first is none.
+    fn question_goes_by_the_vault(&mut self, cx: &mut Context<Self>) {
+        let Some(asked) = self.deleting.as_ref().map(Question::about) else {
+            return;
+        };
+        let there = self
+            .vm
+            .to_delete(self.state.read(cx), asked.key())
+            .filter(|now| Some(now.key()) == self.shown() && now.in_trash() == asked.in_trash());
+        if there.as_ref() != Some(asked) {
+            self.end_the_question(there, cx);
+        }
+    }
+
+    /// Takes the question whether to delete something for good back, or puts
+    /// another one in its place. The page is drawn anew in any case.
+    fn end_the_question(&mut self, next: Option<ToDelete>, cx: &mut Context<Self>) {
+        if self.deleting.is_some() {
+            self.deleting = next.map(Question::new);
+            self.page_pane.update(cx, |_, cx| cx.notify());
+        }
     }
 
     /// Whether something is open that Escape closes: a menu, a question or
@@ -1009,6 +1027,41 @@ fn pane<V: Render>(pane: &Entity<V>, place: StyleRefinement, window: &Window) ->
     }
 }
 
+/// Hears of every press and release of the mouse, before the menu hears of
+/// the same one and closes. The listeners are the window's, as in quick
+/// access: an element hears nothing under an open menu, and nothing of a
+/// button that is let go outside the window.
+fn hears_the_mouse(view: WeakEntity<MainView>) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |_, _, window, _| {
+            let pressed = view.clone();
+            window.on_mouse_event(move |press: &MouseDownEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture {
+                    let _ = pressed.update(cx, |main, cx| {
+                        main.mouse_is_down = true;
+                        let open = main.menu.map(|menu| menu.kind);
+                        main.presses
+                            .mouse_down(press, cx.background_executor().now(), open);
+                    });
+                }
+            });
+            window.on_mouse_event(move |_: &MouseUpEvent, phase, window, cx| {
+                if phase == DispatchPhase::Capture {
+                    let _ = view.update(cx, |main, cx| {
+                        main.mouse_is_down = false;
+                        if main.naming.is_some() {
+                            // After the click this one ends in.
+                            cx.defer_in(window, MainView::name_is_left);
+                        }
+                    });
+                }
+            });
+        },
+    )
+    .absolute()
+}
+
 impl Render for MainView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.place_buttons(window, cx);
@@ -1050,20 +1103,7 @@ impl Render for MainView {
             .debug_selector(|| "fp-main-window".into())
             .relative()
             .size_full()
-            // Before the menu hears of the same press and closes.
-            .capture_any_mouse_down(cx.listener(|main, press, _, cx| {
-                main.mouse_is_down = true;
-                let open = main.menu.map(|menu| menu.kind);
-                main.presses
-                    .mouse_down(press, cx.background_executor().now(), open);
-            }))
-            .capture_any_mouse_up(cx.listener(|main, _, window, cx| {
-                main.mouse_is_down = false;
-                if main.naming.is_some() {
-                    // After the click this one ends in.
-                    cx.defer_in(window, Self::name_is_left);
-                }
-            }))
+            .child(hears_the_mouse(cx.weak_entity()))
             .child(
                 title::moves_the_window("main-strip", window, cx)
                     .absolute()
