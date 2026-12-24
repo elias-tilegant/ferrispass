@@ -5,6 +5,8 @@
 //! Return runs a row, and Escape or a click elsewhere closes it. While it is
 //! open it has the keyboard, so that VoiceOver is in it.
 
+use std::time::Instant;
+
 use gpui::{
     Anchor, AnyElement, App, BoxShadow, ClickEvent, Context, FocusHandle, InteractiveElement as _,
     IntoElement as _, ParentElement as _, Role, SharedString, StatefulInteractiveElement as _,
@@ -177,10 +179,13 @@ impl MainView {
         }
     }
 
+    /// The row `at` of the menu `kind` was chosen, by a press that began at
+    /// `began`.
     pub(super) fn run_menu_row(
         &mut self,
         kind: MenuKind,
         at: usize,
+        began: Instant,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -188,8 +193,15 @@ impl MainView {
         // not the one that was chosen from.
         let row = |main: &Self| main.menu_rows(kind).get(at).map(|row| row.runs);
         let meant = row(self);
-        self.settle(window, cx);
-        let runs = row(self).filter(|runs| self.menu_is_open(kind) && meant == Some(*runs));
+        let means = match kind {
+            MenuKind::Kinds => {
+                self.catch_up(window, cx);
+                true
+            }
+            MenuKind::Entry => self.means_the_entry(began, window, cx),
+        };
+        let runs =
+            row(self).filter(|runs| means && self.menu_is_open(kind) && meant == Some(*runs));
         self.close_menu(window, cx);
         match runs {
             Some(Runs::Show(kind)) => self.show_kind(kind, window, cx),
@@ -344,11 +356,15 @@ fn list(
                 .on_a11y_action(accesskit::Action::Click, {
                     let this = this.clone();
                     move |_, window, cx| {
-                        let _ = this.update(cx, |main, cx| main.run_menu_row(kind, at, window, cx));
+                        let _ = this.update(cx, |main, cx| {
+                            let now = cx.background_executor().now();
+                            main.run_menu_row(kind, at, now, window, cx);
+                        });
                     }
                 })
-                .on_click(on(&this, move |main, _: &ClickEvent, window, cx| {
-                    main.run_menu_row(kind, at, window, cx);
+                .on_click(on(&this, move |main, click: &ClickEvent, window, cx| {
+                    let began = main.began(click, cx);
+                    main.run_menu_row(kind, at, began.at, window, cx);
                 }))
                 .when_some(row.chosen, |this, chosen| {
                     this.child(div().flex_none().w(u(16.)).children(chosen.then(|| {

@@ -952,7 +952,7 @@ fn a_chosen_kind_never_makes_a_place_or_a_search_look_empty() {
     assert_eq!(window.titles(), ["NHP 100"]);
     assert_eq!(window.entry().title, "NHP 100", "the first match");
     assert!(
-        window.vm.came_by_itself(),
+        !window.vm.is_picked(),
         "the hand meant the one that is gone"
     );
 

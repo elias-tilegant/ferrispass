@@ -17,6 +17,7 @@ use gpui_component::{VirtualListScrollHandle, v_virtual_list};
 
 use super::copy::{Copied, Face};
 use super::menu::{MenuKind, hanging};
+use super::on_screen::Drawn;
 use super::{MainView, on, title};
 use crate::app::actions::{MainToggleSidebar, NewEntry};
 use crate::app::kinds::Sid;
@@ -78,7 +79,10 @@ impl MainView {
                 Some(Box::new(
                     QuietVerb::new("main-undo", tr!("main.undo.verb"))
                         .keys("cmd-z")
-                        .on_click(on(this, |main, _, window, cx| main.undo_delete(window, cx))),
+                        .on_click(on(this, |main, click, window, cx| {
+                            let began = main.began(click, cx);
+                            main.undo_delete(began.at, window, cx);
+                        })),
                 )),
             ),
             Says::WaitsForCode => Voice::News(tr!("quick.footer.waiting_for_code"), None),
@@ -206,6 +210,8 @@ impl MainView {
 pub(super) struct ListPane {
     main: WeakEntity<MainView>,
     thread: Entity<Thread>,
+    /// The entry the last frame offered to take back.
+    pub shown_undo: Drawn<EntryKey>,
     #[cfg(test)]
     pub drawn: usize,
 }
@@ -231,9 +237,15 @@ impl ListPane {
         Self {
             main,
             thread,
+            shown_undo: Drawn::default(),
             #[cfg(test)]
             drawn: 0,
         }
+    }
+
+    /// The vault is gone, and what was offered of it goes as well.
+    pub fn forget(&mut self) {
+        self.shown_undo = Drawn::default();
     }
 }
 
@@ -249,6 +261,11 @@ impl Render for ListPane {
             return around;
         };
         let main = main.read(cx);
+        if !main.covered {
+            let now = cx.background_executor().now();
+            self.shown_undo
+                .shows(main.the_undo(cx), main.noticed.rests.undo, now);
+        }
         let search = SearchCapsule::new("main-search", main.search_name(cx), &main.search)
             .keys("cmd-f")
             .on_clear(

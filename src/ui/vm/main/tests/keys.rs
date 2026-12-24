@@ -25,17 +25,17 @@ fn a_deleted_entry_gives_way_to_its_neighbor() {
     window.vm.was_deleted(&key, now);
     window.delete("Nordhafen AG/NHD 100");
     assert_eq!(window.selected_title().as_deref(), Some("NHQ 100"));
-    assert!(window.vm.is_picked() && !window.vm.came_by_itself());
+    assert!(window.vm.is_picked());
     let action = window.entry().action.clone().expect("an action");
     assert!(action.takes_return());
     assert!(window.vm.reveal(FieldId::Password, RevealBy::Key, now));
 
     window.delete("Nordhafen AG/NHQ 100");
     assert_eq!(window.selected_title().as_deref(), Some("NHP 100"));
-    assert!(!window.vm.is_picked() && window.vm.came_by_itself());
+    assert!(!window.vm.is_picked());
     window.vm.step(1);
     window.refresh();
-    assert!(window.vm.is_picked() && !window.vm.came_by_itself());
+    assert!(window.vm.is_picked());
 }
 
 /// The button has the Return key on it wherever Return acts, in the trash too.
@@ -739,6 +739,7 @@ fn a_press_acts_only_on_the_entry_the_page_shows() {
 fn esc_takes_back_one_thing_at_a_time_in_this_order() {
     let mut state = EscState {
         waiting_for_code: true,
+        opened_since: false,
         popover: true,
         question: true,
         editing: true,
@@ -765,6 +766,26 @@ fn esc_takes_back_one_thing_at_a_time_in_this_order() {
     assert_eq!(esc(state), EscStep::GoToList);
     state.in_list = true;
     assert_eq!(esc(state), EscStep::Nothing);
+}
+
+/// What was opened last goes first. A menu or a question that came after the
+/// wait for a code lies over it.
+#[test]
+fn esc_closes_what_came_after_the_wait_first() {
+    let mut state = EscState {
+        waiting_for_code: true,
+        opened_since: true,
+        popover: true,
+        searching: true,
+        ..EscState::default()
+    };
+    assert_eq!(esc(state), EscStep::ClosePopover);
+    (state.popover, state.question) = (false, true);
+    assert_eq!(esc(state), EscStep::AnswerNo);
+    (state.question, state.opened_since) = (false, false);
+    assert_eq!(esc(state), EscStep::StopWaiting);
+    state.waiting_for_code = false;
+    assert_eq!(esc(state), EscStep::ClearSearch);
 }
 
 // ------------------------------------------------- what ends by itself --

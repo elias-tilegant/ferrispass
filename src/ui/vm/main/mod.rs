@@ -32,7 +32,7 @@
 //! first, or because the one that was selected is gone. Who takes an entry
 //! away here goes on with the one next to it, as in a list of mail. When it
 //! went by itself, by a sync, the view waits a moment before a press means the
-//! one that stands in its place ([`MainWindowVm::came_by_itself`]).
+//! one that stands in its place.
 
 mod clock;
 mod detail;
@@ -507,15 +507,6 @@ impl MainWindowVm {
     }
 
     // ------------------------------------------------------- the keys --
-
-    /// Whether the selected entry stands where another one was that went away
-    /// by itself. Nobody has seen that coming, so a press right after it can
-    /// still mean the other one, and the view lets a moment pass.
-    pub fn came_by_itself(&self) -> bool {
-        self.choice
-            .as_ref()
-            .is_some_and(|choice| choice.how == How::Neighbor)
-    }
 
     /// The main button was pressed, at `now`: when the key or the button of
     /// the mouse went down, which is what the question goes by. The view

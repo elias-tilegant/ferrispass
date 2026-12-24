@@ -6,7 +6,8 @@
 //! entry takes the one that is selected underneath, which nobody sees then.
 //! So such a command is added with [`Commands::copies_from_the_entry`] or
 //! [`Commands::acts_on_the_entry`], and those let nothing through while
-//! something covers the entry. No handler asks for itself.
+//! something covers the entry, be it the lock screen that still fades over the
+//! vault. No handler asks for itself.
 
 use gpui::{Action, Div};
 
@@ -39,7 +40,9 @@ impl Commands<'_, '_> {
 
     fn while_seen<A: Action>(mut self, refusal: &'static str, run: Run<A>) -> Self {
         let listener = self.cx.listener(move |shell, action: &A, window, cx| {
-            if shell.state.read(cx).overlay().is_active() {
+            if shell.lock_screen_fades() {
+                // It is gone in a moment, and nobody has read an entry yet.
+            } else if shell.state.read(cx).overlay().is_active() {
                 window.push_notification(refusal, cx);
             } else {
                 run(shell, action, window, cx);

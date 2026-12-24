@@ -5,12 +5,14 @@ mod commands;
 mod drawing;
 mod first_star;
 mod menus;
+mod one_thing;
 mod pages;
 mod presses;
 mod questions;
 mod quick_access;
 mod secrets;
 mod trash;
+mod unseen;
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -247,6 +249,12 @@ impl App {
             cx.notify();
         });
         cx.run_until_parked();
+    }
+
+    /// The lock screen fades over a vault that was just unlocked, and no
+    /// entry can be used through it.
+    pub fn lock_screen_is_gone(&self, cx: &mut TestAppContext) {
+        self.wait(cx, Duration::from_millis(400));
     }
 
     /// Changes an entry as the editor does, and saves.

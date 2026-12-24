@@ -94,7 +94,7 @@ There is room for one notice, the worst first: a failed save, a password that ha
 
 ## What the keys mean
 
-An entry is selected because somebody picked it, because a search put it first, or because the one that was selected is gone. Who deletes or restores an entry goes on with the one next to it, and the next press means that one, as in a list of mail. When the entry went away by itself, by a sync, nobody has seen that coming: `came_by_itself` tells the view, and a press that began before, or in the first 300 ms after, does nothing. An entry that only moved is still the same entry and stays picked.
+An entry is selected because somebody picked it, because a search put it first, or because the one that was selected is gone. Who deletes or restores an entry goes on with the one next to it, and the next press means that one, as in a list of mail. When the entry went away by itself, by a sync, nobody has seen that coming: the view lets a press do nothing that began before, or in the first 300 ms after. An entry that only moved is still the same entry and stays picked.
 
 The first match of a search behaves like any other entry, also when it is a production system. Return always does something there: it asks, as everywhere, and the next one signs in.
 
