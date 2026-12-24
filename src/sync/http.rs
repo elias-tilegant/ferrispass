@@ -238,13 +238,14 @@ fn shared_client(
     timeout: Duration,
 ) -> Result<&'static reqwest::Client, TransferError> {
     match slot.get_or_init(|| {
-        reqwest::Client::builder()
+        let client = reqwest::Client::builder()
             .connect_timeout(CONNECT_TIMEOUT)
             .read_timeout(TRANSFER_IDLE_TIMEOUT)
             .timeout(timeout)
-            .https_only(true)
-            .build()
-            .map_err(|error| error.to_string())
+            .https_only(true);
+        #[cfg(test)]
+        let client = client.proxy(fake::dead_end());
+        client.build().map_err(|error| error.to_string())
     }) {
         Ok(client) => Ok(client),
         Err(error) => Err(TransferError::Setup(error.clone())),
@@ -328,6 +329,13 @@ pub(crate) mod fake {
         SERVER.set(Some(Box::new(server)));
     }
 
+    /// Where the real clients lead in a test, whatever the address: a port of
+    /// this Mac that nobody listens on. It stops what doesn't pass [`answer`],
+    /// the large transfers.
+    pub fn dead_end() -> reqwest::Proxy {
+        reqwest::Proxy::all("http://127.0.0.1:1").expect("a proxy")
+    }
+
     /// Gives the request back if it is for a server of the test on this Mac.
     pub fn answer(
         request: reqwest::RequestBuilder,
@@ -358,6 +366,36 @@ pub(crate) mod fake {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Not even to this Mac: the clients of the app go nowhere in a test.
+    #[test]
+    fn no_test_reaches_the_network() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = format!("https://{}", listener.local_addr().unwrap());
+        for client in [metadata_client().unwrap(), transfer_client().unwrap()] {
+            let request = client.get(&address);
+            let answer = run_transfer(async move { request.send().await });
+            assert!(answer.unwrap().is_err());
+        }
+        let nobody = listener.accept().unwrap_err();
+        assert_eq!(nobody.kind(), std::io::ErrorKind::WouldBlock);
+    }
+
+    /// The server of a test sees what would have left, and its answer comes
+    /// back as if it came from there.
+    #[test]
+    fn a_test_answers_in_place_of_the_network() {
+        fake::serve(|asked| {
+            assert_eq!(asked.method, "GET");
+            assert_eq!(asked.url, "https://example.com/me");
+            assert_eq!(asked.headers["accept"], "text/plain");
+            (404, "nobody".into())
+        });
+        let request = metadata_client().unwrap().get("https://example.com/me");
+        let answer = send_metadata(request.header("accept", "text/plain")).unwrap();
+        assert_eq!((answer.status, answer.body.as_str()), (404, "nobody"));
+    }
 
     /// Every HTTP path in the app goes through these two clients, and both are
     /// built by `shared_client`. That is the whole point of the migration off
