@@ -81,6 +81,27 @@ fn two_vaults() -> Two {
     }
 }
 
+/// A shared vault with these entries, each with a password that is easy to
+/// guess. `name` is the file: what this Mac keeps about a vault goes by that,
+/// and the tests run at the same time.
+fn one_vault(name: &str, titles: &[&str]) -> (Window, OpenVaultId) {
+    let path = format!("/nonexistent/ferrispass-window-tests/{name}.kdbx");
+    let path = PathBuf::from(path);
+    AppState::share_for_test(&path);
+    let mut state = AppState::default();
+    let vault = state.open_in_front_for_test(
+        &path,
+        database(|root| {
+            for (at, title) in titles.iter().enumerate() {
+                let password = format!("monkey{at}");
+                new(title).login("nora").password(&password).add(root);
+            }
+        }),
+    );
+    state.estimate_for_test(usize::MAX);
+    (Window::of(state), vault)
+}
+
 impl Window {
     fn of(state: AppState) -> Self {
         let mut window = Self {
@@ -98,6 +119,18 @@ impl Window {
 
     /// Saves a good password for an entry of the vault on screen, as the
     /// editor does, and waits for its estimate.
+    fn give_a_password(&mut self, title: &str) {
+        let key = self.key(title);
+        self.vm.password_saved(&key, now());
+        let password = format!("{STRONG}{title}");
+        self.change(|document| {
+            document.change_entry(key.as_str(), |draft| draft.password = password.into())
+        })
+        .expect("changed");
+        self.state.estimate_for_test(usize::MAX);
+        self.refresh();
+    }
+
     fn go_to_security(&mut self) {
         self.vm.go_to_security();
         self.refresh();
@@ -351,6 +384,55 @@ fn the_pages_end_with_their_vaults() {
         format!("{:?}", window.vm.care),
         format!("{:?}", Care::default())
     );
+}
+
+/// Whoever comes to "Security" from another place begins a new visit. What
+/// was done before, on the last one or elsewhere, is not in the list then.
+#[test]
+fn from_another_place_a_visit_begins() {
+    let saved = |window: &Window| {
+        let rows = window.list().rows();
+        rows.filter(|row| row.apart.as_ref().is_some_and(|apart| apart.done))
+            .count()
+    };
+    let mut window = one_vault("visit", &["Shop", "Radio"]).0;
+    window.go_to_security();
+    window.pick_listed("Shop");
+    window.give_a_password("Shop");
+    assert_eq!(saved(&window), 1);
+    // Its own row in the sidebar leads to the overview and ends nothing.
+    window.go_to_security();
+    assert_eq!(saved(&window), 1);
+    window.vm.set_query("rad");
+    window.refresh();
+    window.vm.clear_search();
+    window.refresh();
+    assert_eq!(saved(&window), 1, "neither does a search");
+    window.go_to(Place::AllItems);
+    window.go_to_security();
+    assert_eq!(saved(&window), 0);
+    assert_eq!(window.titles(), ["Radio"]);
+    // The other places change passwords too.
+    window.go_to(Place::AllItems);
+    window.give_a_password("Radio");
+    window.go_to_security();
+    assert_eq!(saved(&window), 0, "that was before this visit");
+    assert_eq!(window.titles(), [""; 0]);
+}
+
+/// "When someone leaves" belongs to the visit: the way back leads to the list
+/// as it was.
+#[test]
+fn the_way_back_from_when_someone_leaves_stays_in_the_visit() {
+    let (mut window, vault) = one_vault("way-back", &["Shop", "Radio"]);
+    window.go_to_security();
+    window.give_a_password("Shop");
+    let before = window.lines();
+    window.vm.go_to_leaving(vault);
+    window.refresh();
+    assert_ne!(window.lines(), before);
+    window.go_to_security();
+    assert_eq!(window.lines(), before);
 }
 
 /// Behind each of the two pages is one vault, or several of them. An entry

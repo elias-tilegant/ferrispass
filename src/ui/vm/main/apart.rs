@@ -336,8 +336,13 @@ impl MainWindowVm {
     }
 
     /// Shows "Security" with its overview, also when an entry of it is
-    /// selected.
+    /// selected. From another place a visit begins: what was done to a
+    /// password before belongs to none. The way back from "When someone
+    /// leaves" stays in the same one.
     pub fn go_to_security(&mut self) {
+        if self.care.shown.is_none() {
+            self.care.security.leave();
+        }
         self.go_apart(Apart::Security);
     }
 
