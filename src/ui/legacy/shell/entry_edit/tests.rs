@@ -1023,17 +1023,23 @@ fn a_question_shows_the_start_of_a_long_value(cx: &mut TestAppContext) {
 
 /// The editor has two text fields for every extra field, and draws all of
 /// them. An entry with a hundred thousand would never open in it, and nothing
-/// else in the window would answer.
+/// else in the window would answer. It reads all tags with every key.
 #[gpui::test]
 fn an_entry_with_too_much_in_it_stays_out_of_the_editor(cx: &mut TestAppContext) {
     let app = bench(cx);
-    for (fields, letters, opens) in [(1_000, 1, true), (1_001, 1, false), (1, 2_000_000, false)] {
+    for (fields, tags, letters, opens) in [
+        (1_000, 1_000, 1, true),
+        (1_001, 1, 1, false),
+        (1, 1_001, 1, false),
+        (1, 1, 2_000_000, false),
+    ] {
         app.state.update(cx, |state, cx| {
             let _ = state.close_overlay(cx);
         });
         assert!(!app.editor_is_open(cx));
         app.fields_elsewhere(cx, |entry| {
             entry.notes = "a".repeat(letters);
+            entry.tags = (0..tags).map(|number| format!("tag{number}")).collect();
             entry.custom_fields = (0..fields)
                 .map(|number| field(&format!("Field {number}"), "", false))
                 .collect();
@@ -1041,7 +1047,7 @@ fn an_entry_with_too_much_in_it_stays_out_of_the_editor(cx: &mut TestAppContext)
         app.in_shell(cx, |shell, window, cx| {
             shell.begin_edit_selected_entry(window, cx);
         });
-        assert_eq!(app.editor_is_open(cx), opens, "{fields} and {letters}");
+        assert_eq!(app.editor_is_open(cx), opens, "{fields}, {tags}, {letters}");
         assert_eq!(
             app.fields(cx).custom_fields.len(),
             fields,

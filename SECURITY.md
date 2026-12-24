@@ -120,7 +120,7 @@ Anybody who can write to the place where a vault is stored can replace the file,
 - A one-time code link with impossible numbers gives no code. An icon that breaks the rules above is not drawn, and the entry shows its letter. Both stay in the file as they are.
 - Passwords are encrypted one after the other over the whole file. All of them are decrypted before anything in the file is left out, so that one part nobody can use does not change the passwords after it.
 - What cannot be read at all gives an error that says the file is damaged, and the file is not changed. The error quotes nothing from inside the file, also not on the command line or in a message about a sync.
-- Of a very long text the search, the kind of an entry and quick access look at the first 10,000 bytes, and a list shows less than that. The whole text is still there and is what a copy takes. An entry with more than 1,000 extra fields or more than 1 MB of text cannot be edited in the window.
+- Of a very long text the search, the kind of an entry and quick access look at the first 10,000 bytes, and a list shows less than that. The whole text is still there and is what a copy takes. All tags of an entry together count as one text there, and of its extra fields the first 1,000 count. An entry with more than 1,000 tags, more than 1,000 extra fields or more than 1 MB of text cannot be edited in the window.
 
 A test in the repository (`src/keepass/damaged_files.rs`) changes vaults at random, seals them again and opens, merges, edits and saves them, and builds quick access and the page "Security" from them. It also checks that every value that was not changed is still the same.
 
