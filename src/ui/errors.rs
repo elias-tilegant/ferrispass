@@ -6,7 +6,7 @@
 //! surfaces, so the mapping lives here rather than at each call site.
 
 use crate::keepass::MutationError;
-use keepass::db::DatabaseOpenError;
+use keepass::{db::DatabaseOpenError, error::LimitError};
 
 /// What went wrong with a vault mutation, phrased for a toast.
 pub fn mutation_message(error: &MutationError) -> String {
@@ -36,16 +36,10 @@ pub fn mutation_message(error: &MutationError) -> String {
 /// read like a corrupt file.
 pub fn open_message(error: &DatabaseOpenError) -> String {
     match error {
-        // A KDBX 4 file tells a wrong password by a checksum. The contents of
-        // the older formats are decrypted first, and what comes out with a
-        // wrong password can fail there already. A user cannot tell those
-        // apart and does not need to: the action is the same.
-        DatabaseOpenError::Key(_) | DatabaseOpenError::Cryptography(_) => {
-            "Wrong master password or key file.".to_string()
-        }
+        DatabaseOpenError::Key(_) => "Wrong master password or key file.".to_string(),
         // All of these come from the header, or after the password was right.
         // Without the reason, which can quote the vault.
-        DatabaseOpenError::Format(_) => {
+        DatabaseOpenError::Format(_) | DatabaseOpenError::Cryptography(_) => {
             "This vault file is damaged. Restore it from a backup or from your cloud provider."
                 .to_string()
         }
@@ -58,6 +52,16 @@ pub fn open_message(error: &DatabaseOpenError) -> String {
         }
         DatabaseOpenError::UnexpectedEof => {
             "This vault file is truncated. Restore it from a backup or from your cloud provider."
+                .to_string()
+        }
+        // A backup of such a vault is no smaller.
+        DatabaseOpenError::Limit(LimitError::TooLarge) => {
+            "There is more in this vault than FerrisPass can open. The file is not damaged."
+                .to_string()
+        }
+        DatabaseOpenError::Limit(LimitError::TooDeep) => {
+            "The groups in this vault are nested deeper than FerrisPass can open. The file is not \
+             damaged."
                 .to_string()
         }
         DatabaseOpenError::Io(io_error) => match io_error.kind() {
@@ -95,6 +99,16 @@ mod tests {
         let error = keepass::Database::parse(file, key).expect_err("no vault");
         assert!(matches!(error, DatabaseOpenError::Format(_)), "{error:?}");
         assert!(open_message(&error).contains("damaged"));
+    }
+
+    /// Restoring a backup would not help, and neither would the password.
+    #[test]
+    fn a_vault_that_is_too_large_is_not_damaged() {
+        for limit in [LimitError::TooLarge, LimitError::TooDeep] {
+            let message = open_message(&DatabaseOpenError::Limit(limit));
+            assert!(message.contains("not damaged"), "{message}");
+            assert!(!message.contains("backup") && !message.contains("password"));
+        }
     }
 
     #[test]
