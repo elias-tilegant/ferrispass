@@ -943,6 +943,16 @@ fn an_own_field_does_not_hide_the_one_that_has_the_name() {
     let values: Vec<&str> = values.map(|it| it.value.as_str()).collect();
     assert_eq!(values, ["other", "sap02"]);
 
+    // And in the form of another kind, where the name has a place.
+    let mut two = editor(&fields);
+    two.set_extra(0, field(KEY_HOST, "other"));
+    two.set_kind(EditKind::Sap);
+    let own: Vec<Option<usize>> = slots(&two, KEY_HOST).iter().map(|it| it.own).collect();
+    assert_eq!(own, [None, Some(0)]);
+    assert_eq!(two.text(extra(KEY_HOST)).as_str(), "sap01");
+    two.set_text(extra(KEY_HOST), "");
+    assert_eq!(two.fields().custom_fields[0].value, "other");
+
     // One that got its name back is the one that has it again.
     fields.custom_fields = vec![field("Bank", "north"), field("Portal", "south")];
     let mut two = editor(&fields);

@@ -176,8 +176,10 @@ impl EditSession {
         let was_server = self.kind == EditKind::Server;
         self.kinds_before.push(self.kind);
         self.kind = kind;
-        // It has another form now, with a place for some of them.
-        self.named_here.clear();
+        // It has another form now, with a place for some of them. Of two rows
+        // of one name, that place stays with the one that had it before.
+        let second = |row: &usize| self.has_the_name_of_another(*row);
+        self.named_here = self.named_here.iter().copied().filter(second).collect();
         // Nobody would see any more what is wrong with it.
         self.month = None;
         if kind == EditKind::Server {
@@ -647,6 +649,12 @@ impl EditSession {
         let mut rows = self.rows_of(key);
         let had_it = |row: &usize| !self.named_here.contains(row);
         rows.find(had_it).or_else(|| self.rows_of(key).next())
+    }
+
+    /// Whether another row had the name before that this one got here.
+    fn has_the_name_of_another(&self, row: usize) -> bool {
+        let name = self.name_of(&self.form.fields.custom_fields[row]);
+        self.rows_of(name).any(|row| !self.is_row_named_here(row))
     }
 
     /// Whether this row got its name in this editor.
