@@ -1042,25 +1042,24 @@ impl World {
     }
 
     /// What a save has replaced can be looked up, unless it was only ever a
-    /// try.
+    /// try: then the entry has never had it without the edits. A full list has
+    /// lost its oldest, so there only the last one has to be found.
     fn it_is_an_earlier_one(&self, editor: &Editor, replaced: &Held) {
         let entry = editor.entry().expect("the entry");
         let now = self.vault.held(entry).expect("the entry");
+        let Some(plain) = self.plain.held(entry) else {
+            return;
+        };
         let password = replaced.password().to_string();
-        let was_there = all_texts(&self.plain.database).contains(&password);
-        let versions = passwords(&self.vault, entry);
-        // One that somebody has typed again can have been the oldest of all,
-        // and a full list has lost that one.
-        let is_full = !self.is_roomy && versions.len() >= 10;
-        let is_a_try = password.starts_with("mine") && (is_full || !was_there);
-        if password.is_empty() || now.password() == password || is_a_try {
+        if password.is_empty() || now.password() == password {
             return;
         }
-        let is_new = editor.editing.in_file().is_none();
-        assert!(
-            is_new || versions.contains(&password),
-            "{password}: {versions:?}"
-        );
+        let versions = passwords(&self.vault, entry);
+        let is_full = !self.is_roomy && versions.len() >= 10;
+        let was_there = passwords(&self.plain, entry).contains(&password) && !is_full;
+        if plain.password() == password || was_there {
+            assert!(versions.contains(&password), "{password}: {versions:?}");
+        }
     }
 
     fn give_up(&mut self, who: usize) {
