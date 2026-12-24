@@ -24,7 +24,7 @@ use super::super::main_window::axis::{Hairline, label, line};
 use super::super::main_window::control::{Press, inside_ring};
 use super::super::main_window::nodes::{announced, spoken};
 use super::super::main_window::{EntryShape, QuietVerb, SelectField, Tool};
-use super::calendar::{Go, go, sheet};
+use super::calendar::{Go, can_be_picked, go, sheet};
 use super::hang::sentence;
 use crate::i18n::calendar::{Week, month, region, week, whole_day};
 use crate::i18n::{Language, current_language};
@@ -218,8 +218,10 @@ impl DayField {
         let Some((_, shown)) = &self.shown else {
             return;
         };
+        let at = shown.day.filter(|day| can_be_picked(*day));
+        let at = at.unwrap_or(shown.today);
         self.open = Some(Open {
-            at: shown.day.unwrap_or(shown.today),
+            at,
             week,
             turned: false,
             texts: None,
@@ -460,6 +462,10 @@ impl DayField {
         let today = day == shown.today;
         let of_month = day.month() == at.month();
         let (width, height) = DAY;
+        if !can_be_picked(day) {
+            // Its place alone, so that the others keep their columns.
+            return div().w(u(width)).h(u(height)).into_any_element();
+        }
         let mut says = says.clone();
         if today {
             says = tr!("calendar.today", day = says);

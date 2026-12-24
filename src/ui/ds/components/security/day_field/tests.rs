@@ -390,6 +390,29 @@ fn the_texts_of_a_month_are_made_once(cx: &mut TestAppContext) {
     assert_eq!(new(), 43);
 }
 
+/// The first and the last month there are leave the places of other years
+/// empty, and a day from there is not where the calendar opens.
+#[gpui::test]
+fn a_day_outside_the_years_cannot_be_picked(cx: &mut TestAppContext) {
+    for (at, beside) in [
+        (date(9999, 12, 31), "fp-day-+10000-01-01"),
+        (date(1000, 1, 1), "fp-day-0999-12-31"),
+    ] {
+        let (days, cx) = days(cx, Some(at), EntryShape::default());
+        click(cx, "fp-day-field");
+        assert_eq!(focused(&days, cx), at.to_string());
+        assert!(cx.debug_bounds(beside).is_none());
+        let there = heard::again(cx);
+        let of_the_month = there.iter().filter(|node| node.name.contains("day "));
+        assert!(of_the_month.count() >= 31);
+        cx.simulate_keystrokes("escape");
+    }
+    let outside = date(9999, 12, 31).succ_opt();
+    let (days, cx) = days(cx, outside, EntryShape::default());
+    click(cx, "fp-day-field");
+    assert_eq!(focused(&days, cx), "2026-12-23");
+}
+
 /// Neither the day nor the words about it get into a log.
 #[test]
 fn a_log_does_not_say_which_day() {
