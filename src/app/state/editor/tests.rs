@@ -3,10 +3,11 @@ use gpui::{Entity, TestAppContext};
 use super::*;
 use crate::app::actions::quit_waits_for_a_save;
 use crate::app::editor::{FormField, Wrong};
+use crate::app::kinds::KEY_NUMBER;
 use crate::app::services::settings::change_in_memory;
 use crate::clipboard::AccessBehavior;
 use crate::clipboard::fake::FakePasteboard;
-use crate::domain::VaultGroup;
+use crate::domain::{CustomField, VaultGroup};
 use crate::keepass::merge::{self, Resolutions};
 use crate::keepass::password_rule::{PasswordRule, RuleKind};
 use crate::keepass::{DecodedDatabase, EntryField, EntryFile, KeePassRepository};
@@ -203,13 +204,140 @@ fn giving_up_saves_what_else_is_waiting(cx: &mut TestAppContext) {
 #[gpui::test]
 fn nothing_is_taken_back_while_a_save_is_on_its_way(cx: &mut TestAppContext) {
     let mut bench = bench(cx);
+    bench.repair(cx);
+    bench.editor.roll_password(rule());
+    let saved = bench.editor.text(EntryField::Password);
     bench.save(cx);
     bench.editor.set_text(EntryField::Password, "second try");
     assert_eq!(bench.save(cx), EditorSave::StillSaving);
-    assert!(!bench.discard(cx));
-    assert_eq!(bench.password(cx), "first try");
     let typed = bench.editor.text(EntryField::Password);
-    assert_eq!(typed.as_str(), "second try", "it stays in the form");
+    assert_eq!(
+        typed.as_str(),
+        "second try",
+        "a refused save changes nothing"
+    );
+
+    bench.editor.roll_password(rule());
+    assert!(!bench.discard(cx));
+    assert_eq!(bench.password(cx), *saved);
+    assert_eq!(bench.editor.text(EntryField::Password), saved);
+    assert_eq!(bench.editor.rolled(), None);
+    assert_eq!(bench.now(cx), EditorState::OnItsWay, "that goes on");
+    cx.run_until_parked();
+    assert_eq!(bench.now(cx), EditorState::InFile);
+    let state = &bench.state;
+    let step = state.read_with(cx, |state, _| state.open_step(&bench.entry));
+    assert!(step.is_some(), "it was made here, and the file has it");
+}
+
+impl Bench {
+    fn vault_has_all(&self, cx: &mut TestAppContext) -> bool {
+        let state = &self.state;
+        state.read_with(cx, |state, _| state.vault_has_all_of(&self.editor))
+    }
+}
+
+/// Whoever closes an editor is asked only if something would be lost. What a
+/// save has brought into the open vault is not, whether the file has it or not.
+#[gpui::test]
+fn closing_loses_nothing_that_the_vault_has(cx: &mut TestAppContext) {
+    let mut bench = bench(cx);
+    assert!(!bench.vault_has_all(cx), "it is not saved yet");
+    bench.save(cx);
+    assert!(bench.vault_has_all(cx));
+    cx.run_until_parked();
+    assert!(matches!(bench.now(cx), EditorState::NotSaved(_)));
+    assert!(bench.vault_has_all(cx), "the save has failed");
+
+    bench.editor.set_text(EntryField::Password, "in the file");
+    assert!(
+        !bench.vault_has_all(cx),
+        "that is taken back in the form only"
+    );
+    bench.editor.set_text(EntryField::Password, "first try");
+    assert!(bench.vault_has_all(cx));
+    let expires = EntryField::Expires;
+    bench.editor.set_text(expires.clone(), "13/99");
+    assert!(!bench.vault_has_all(cx), "no month yet");
+    bench.editor.set_text(expires, "");
+    bench.editor.set_tags(vec!["mail".into()]);
+    assert!(!bench.vault_has_all(cx));
+    bench.editor.set_tags(Vec::new());
+    let file = EntryFile::new("key.txt", Zeroizing::new(b"key".to_vec()));
+    bench.editor.add_file(file.expect("it is small"));
+    assert!(!bench.vault_has_all(cx));
+    bench.editor.remove_file("key.txt");
+    assert!(bench.vault_has_all(cx));
+
+    let entry = bench.entry.clone();
+    bench.state.update(cx, |state, cx| {
+        state.toggle_starred(&entry, cx).expect("the entry");
+    });
+    assert!(bench.vault_has_all(cx), "only changed elsewhere");
+    let state = &bench.state;
+    state.update(cx, |state, _| {
+        let gone = state.document_for_test().delete_entry_permanent(&entry);
+        gone.expect("it goes");
+    });
+    assert!(!bench.vault_has_all(cx), "the entry is gone");
+}
+
+/// A password and another folder are saved and the save fails. Then a sync
+/// brings another password. The folder is still the one from here, so the edit
+/// is as unsaved as before, but the vault does not have all of it.
+#[gpui::test]
+fn closing_loses_what_a_sync_was_put_over(cx: &mut TestAppContext) {
+    let mut bench = bench(cx);
+    let folder = bench.state.update(cx, |state, _| {
+        let document = state.document_for_test();
+        let root = document.database().root().id().to_string();
+        document.create_group(&root, "Work").expect("a folder")
+    });
+    bench.editor.set_folder(&folder);
+    assert!(!bench.vault_has_all(cx));
+    bench.save(cx);
+    cx.run_until_parked();
+    bench.sync_brings(cx, "theirs");
+    assert!(matches!(bench.now(cx), EditorState::NotSaved(_)));
+    assert!(!bench.vault_has_all(cx));
+
+    bench.editor.set_text(EntryField::Password, "theirs");
+    assert!(bench.vault_has_all(cx), "both are there");
+    bench.editor.set_text(EntryField::Password, "in the file");
+    assert!(!bench.vault_has_all(cx), "nobody has saved that one again");
+}
+
+/// A new entry is in no vault before its first save.
+#[gpui::test]
+fn closing_loses_a_new_entry_that_was_never_saved(cx: &mut TestAppContext) {
+    let mut bench = bench(cx);
+    let (first, second) = bench.state.update(cx, |state, _| {
+        let document = state.document_for_test();
+        let root = document.database().root().id().to_string();
+        let folder = document.create_group(&root, "Work").expect("a folder");
+        (root, folder)
+    });
+    let new = |state: &AppState, _: &gpui::App| state.open_new_editor(EditKind::Login, &first);
+    bench.editor = bench.state.read_with(cx, new).expect("an open vault");
+    assert!(bench.vault_has_all(cx), "nothing is in the form");
+    bench.editor.set_text(EntryField::Title, "Bank");
+    bench.editor.add_extra(CustomField {
+        key: KEY_NUMBER.into(),
+        value: "4111 1111 1111 1111".into(),
+        protected: false,
+    });
+    assert!(!bench.vault_has_all(cx));
+    assert!(matches!(bench.save(cx), EditorSave::Done(_)));
+    cx.run_until_parked();
+    assert!(bench.vault_has_all(cx), "the file does not have it");
+
+    // Only the icon tells that this is a card.
+    bench.editor.set_kind(EditKind::Card);
+    assert!(!bench.vault_has_all(cx), "the kind is new");
+    bench.editor.set_kind(EditKind::Login);
+    assert!(bench.vault_has_all(cx));
+    bench.editor.set_folder(&second);
+    assert!(!bench.vault_has_all(cx), "the folder is new");
 }
 
 /// Written, and only macOS's word is missing: the file has it, so there is

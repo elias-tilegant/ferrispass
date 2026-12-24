@@ -17,7 +17,7 @@ use crate::domain::CustomField;
 use crate::keepass::password_rule::PasswordRule;
 use crate::keepass::{
     EditMerge, Editing, EntryDraft, EntryField, EntryFile, FieldQuestion, FieldValue, FieldWrite,
-    is_star, merge_edit,
+    OpenedEntry, is_star, merge_edit,
 };
 
 #[cfg(test)]
@@ -749,6 +749,26 @@ impl EditSession {
     fn merge(&self) -> EditMerge {
         let in_file = self.fields_in_file();
         merge_edit(in_file, &self.to_save(), in_file)
+    }
+
+    /// Whether the entry, as the vault has it `now`, has everything from this
+    /// form: what was typed or taken back since the last save, and what was
+    /// saved before, unless something else has taken its place. What was only
+    /// changed elsewhere does not count.
+    pub(in crate::app) fn is_all_in(&self, now: &OpenedEntry) -> bool {
+        let (fields, kind) = (self.to_save(), self.kind_after_saving());
+        let is_there = |was: Option<&OpenedEntry>| {
+            let (had, folder, had_kind) = match was {
+                Some(was) => (was.fields(), was.group_id(), EditKind::of(was.fields())),
+                None => (&self.blank.fields, &*self.blank.folder, self.blank_kind),
+            };
+            merge_edit(had, &fields, now.fields()).is_all_there()
+                && [folder, now.group_id()].contains(&self.folder())
+                && [had_kind, EditKind::of(now.fields())].contains(&kind)
+        };
+        !self.has_no_month()
+            && is_there(self.editing.in_vault())
+            && is_there(self.editing.in_file())
     }
 
     pub(super) fn files_mut(&mut self) -> &mut Vec<EntryFile> {
