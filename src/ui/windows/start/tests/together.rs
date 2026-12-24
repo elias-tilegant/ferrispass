@@ -683,6 +683,17 @@ fn another_shortcut_is_chosen_in_the_settings(cx: &mut TestAppContext) {
     };
     assert_eq!((key.as_str(), worked), ("K", false));
     keyboard::reset();
+
+    // It is tried with the settings still open, and they are closed then.
+    let has_worked = |cx: &mut TestAppContext| match shown(cx) {
+        Shortcut::Ready { worked, .. } => worked,
+        _ => false,
+    };
+    assert!(!cx.update(|cx| shortcuts::arrived(Which::QuickAccess, cx)));
+    assert!(has_worked(cx));
+    assert!(VisualTestContext::from_window(window, cx).simulate_close());
+    cx.run_until_parked();
+    assert!(has_worked(cx), "the page here still says so");
 }
 
 /// What somebody changes in the settings beside this window holds here too.

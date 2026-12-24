@@ -46,7 +46,7 @@ impl LastPage for FromTheSettings {
             hotkeys::follow_the_settings(cx);
             shortcuts::ask_to_try(Which::QuickAccess, cx);
         } else {
-            shortcuts::page_closed(cx);
+            shortcuts::asks_no_more(cx);
         }
     }
 
