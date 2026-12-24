@@ -4,7 +4,9 @@
 //! A list that opens takes the focus, and one that closes gives it back to
 //! what opened it, or to the field its value went into.
 
-use gpui::{Context, SharedString, Window};
+use std::time::Instant;
+
+use gpui::{App, Context, SharedString, Window};
 use gpui_component::input::InputEvent;
 
 use super::{Editor, Key, MainView, Shown};
@@ -21,6 +23,7 @@ use crate::tr;
 use crate::ui::ds::components::main_window::{
     KindPick, KindsOpen, PlacePick, RuleKind as RuleRow, RulePick,
 };
+use crate::ui::vm::question::QUESTION_RESTS;
 
 /// What `SAP_ROLE` can be, in the order a change goes through the systems.
 pub(super) const ROLES: [(&str, SapRole); 4] = [
@@ -145,6 +148,12 @@ impl Editor {
         (!all.is_empty()).then_some((all, chosen))
     }
 
+    /// Whether a field has a line on the page.
+    pub(super) fn is_shown(&self, field: &FormField) -> bool {
+        let mut slots = self.lines.iter().flatten();
+        slots.any(|shown| shown.slot.field == *field)
+    }
+
     fn find(&self, key: &Key) -> Option<&Shown> {
         self.lines.iter().flatten().find(|shown| match key {
             Key::Field(field) => shown.number.is_none() && shown.slot.field == *field,
@@ -174,6 +183,12 @@ impl Editor {
         self.rolled_last = true;
         self.replaced = None;
     }
+}
+
+/// Whether what moved at `at` is too fresh for a press to mean it.
+fn rests(at: Option<Instant>, cx: &App) -> bool {
+    let now = cx.background_executor().now();
+    at.is_some_and(|at| now < at + QUESTION_RESTS)
 }
 
 impl MainView {
@@ -221,6 +236,12 @@ impl MainView {
                     window.focus(&editor.focus.place, cx);
                 }
                 Open::Rule(_) => window.focus(&editor.focus.rule, cx),
+                // The menu of an own field is no part of its value.
+                Open::Picks(key @ Key::OwnValue(_), _) => {
+                    if let Some(field) = editor.at(&key) {
+                        window.focus(&field.tool, cx);
+                    }
+                }
                 Open::Picks(key, _) => editor.go_to(&key, window, cx),
             }
         }
@@ -294,7 +315,7 @@ impl MainView {
     // ------------------------------------------------------------ places --
 
     /// The folders this entry can go to, as the list has them now.
-    pub(super) fn folders(&self, cx: &gpui::App) -> Option<FolderList> {
+    pub(super) fn folders(&self, cx: &App) -> Option<FolderList> {
         let editor = self.editor.as_ref()?;
         let query = editor.folder_search.read(cx).value();
         let state = self.state.read(cx);
@@ -303,7 +324,7 @@ impl MainView {
 
     /// The ids of the rows: the vault itself while nothing is searched for,
     /// and the folders.
-    fn places(&self, cx: &gpui::App) -> Vec<String> {
+    pub(super) fn places(&self, cx: &App) -> Vec<String> {
         let Some(folders) = self.folders(cx) else {
             return Vec::new();
         };
@@ -317,6 +338,28 @@ impl MainView {
         top.into_iter().chain(folders).collect()
     }
 
+    /// The list has the folders the vault has by now. When a sync put another
+    /// one over the mark, that stays where it was, and a press that was on its
+    /// way is none.
+    pub(super) fn places_follow(&mut self, by_hand: bool, cx: &mut Context<Self>) {
+        let (places, here) = (self.places(cx), self.current_place(cx));
+        let Some(editor) = &mut self.editor else {
+            return;
+        };
+        let before = std::mem::replace(&mut editor.places, places);
+        let Some(Open::Places { at, .. }) = &mut editor.open else {
+            return;
+        };
+        if by_hand {
+            editor.places_moved = None;
+        } else if before != editor.places {
+            editor.places_moved = Some(cx.background_executor().now());
+            let marked = before.get(*at);
+            let marked = marked.and_then(|id| editor.places.iter().position(|it| it == id));
+            *at = marked.unwrap_or(here);
+        }
+    }
+
     pub(super) fn open_places(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(folders) = self.folders(cx) else {
             return;
@@ -324,13 +367,14 @@ impl MainView {
         let at = self.current_place(cx);
         self.say_in_the_search(tr!("main.edit.search_folders"), window, cx);
         self.open_list(Open::Places { at, inside: None }, window, cx);
+        self.places_follow(true, cx);
         if folders.is_tree {
             self.focus_the_search(window, cx);
         }
     }
 
     /// The row of the folder the entry is in.
-    fn current_place(&self, cx: &gpui::App) -> usize {
+    fn current_place(&self, cx: &App) -> usize {
         let places = self.places(cx);
         let editor = self.editor.as_ref();
         editor
@@ -395,10 +439,11 @@ impl MainView {
         {
             *at = first;
         }
+        self.places_follow(true, cx);
         self.draw_page(cx);
     }
 
-    fn typed_folder(&self, cx: &gpui::App) -> String {
+    fn typed_folder(&self, cx: &App) -> String {
         let editor = self.editor.as_ref();
         editor
             .map(|editor| editor.folder_search.read(cx).value().trim().to_string())
@@ -413,12 +458,16 @@ impl MainView {
     ) {
         match pick {
             PlacePick::Place(at) => {
-                let Some(folder) = self.places(cx).get(at).cloned() else {
+                let Some(editor) = &mut self.editor else {
                     return;
                 };
-                if let Some(editor) = &mut self.editor {
-                    editor.session.set_folder(&folder);
+                if rests(editor.places_moved, cx) {
+                    return;
                 }
+                let Some(folder) = editor.places.get(at) else {
+                    return;
+                };
+                editor.session.set_folder(folder);
                 self.close_list(true, window, cx);
                 self.form_changed(window, cx);
             }
@@ -620,6 +669,8 @@ impl MainView {
                     let mut extra = extra.clone();
                     extra.protected = !extra.protected;
                     editor.session.set_extra(row, extra);
+                    // Whoever hides a value wants to see the dots.
+                    editor.shown = editor.shown.take().filter(|shown| *shown != key);
                 }
                 self.form_changed(window, cx);
                 self.close_list(true, window, cx);
@@ -675,7 +726,9 @@ impl MainView {
             return;
         };
         let next = editor.at(key).and_then(|field| editor.after(field.id));
-        let next = next.or_else(|| Some(editor.boxes.last()?.key.clone()));
+        if rests(editor.moved_up, cx) {
+            return;
+        }
         let Some(shown) = editor.find(key) else {
             return;
         };
@@ -686,12 +739,20 @@ impl MainView {
             return;
         }
         editor.session.remove(&slot);
+        editor.shown = editor.shown.take().filter(|shown| shown != key);
         if *key == EntryField::Expires.into() {
             editor.odd_date = None;
         }
         self.form_changed(window, cx);
-        if let Some(next) = next {
-            self.go_to_field(&next, window, cx);
+        self.a_line_went(next, window, cx);
+    }
+
+    /// The lines under one that went stand higher now, so the second half of a
+    /// double click would be on the next one. The cursor goes to `key`.
+    fn a_line_went(&mut self, key: Option<Key>, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(editor) = &mut self.editor {
+            editor.moved_up = Some(cx.background_executor().now());
+            editor.go_to_one_that_is_left(key, window, cx);
         }
     }
 
@@ -724,12 +785,12 @@ impl MainView {
         let Some(editor) = &mut self.editor else {
             return;
         };
-        editor.session.remove(slot);
-        let last = editor.boxes.last().map(|field| field.key.clone());
-        self.form_changed(window, cx);
-        if let Some(last) = last {
-            self.go_to_field(&last, window, cx);
+        if rests(editor.moved_up, cx) {
+            return;
         }
+        editor.session.remove(slot);
+        self.form_changed(window, cx);
+        self.a_line_went(None, window, cx);
     }
 
     /// Takes one change back. The cursor goes to the field it was in.
@@ -742,6 +803,15 @@ impl MainView {
         let Some(editor) = &mut self.editor else {
             return;
         };
+        if rests(editor.moved_up, cx) {
+            return;
+        }
+        // An own field that gets its old name back goes by that one then.
+        let was = match editor.key_of(field) {
+            Some(Key::OwnValue(number)) => Some(Key::OwnName(number)),
+            _ => None,
+        };
+        let is_gone = !editor.is_shown(field);
         editor.session.take_back(field);
         match field {
             FormField::Entry(EntryField::Expires) => editor.odd_date = None,
@@ -766,8 +836,11 @@ impl MainView {
             FormField::Kind => window.focus(&editor.focus.kinds, cx),
             FormField::Entry(EntryField::Folder) => window.focus(&editor.focus.place, cx),
             field => {
-                if let Some(key) = editor.key_of(field) {
-                    editor.go_to(&key, window, cx);
+                let key = editor.key_of(field).or(was);
+                if is_gone {
+                    self.a_line_went(key, window, cx);
+                } else {
+                    editor.go_to_one_that_is_left(key, window, cx);
                 }
             }
         }

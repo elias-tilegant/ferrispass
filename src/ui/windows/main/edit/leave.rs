@@ -6,7 +6,7 @@
 
 use gpui::{App, Context, Window};
 
-use super::{Editor, MainView};
+use super::MainView;
 use crate::app::EditorDiscard;
 
 /// What somebody wants to do once the editor is closed.
@@ -49,7 +49,13 @@ impl MainView {
         })
     }
 
+    /// What lies over the form closes, or nobody could see the question.
     fn ask_first(&mut self, then: Then, window: &mut Window, cx: &mut Context<Self>) {
+        if self.covered {
+            self.state.update(cx, |state, cx| {
+                let _ = state.close_overlay(cx);
+            });
+        }
         self.close_menu(window, cx);
         self.close_list(false, window, cx);
         if let Some(editor) = &mut self.editor {
@@ -66,6 +72,8 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        // What was in front may be gone since the last frame.
+        self.look_at_the_cover(window);
         let Some(editor) = &mut self.editor else {
             return false;
         };
@@ -112,9 +120,7 @@ impl MainView {
                 return;
             }
             Err(error) => {
-                editor.asks = None;
-                editor.refused = Some(editor.why_not(&error));
-                self.draw_page(cx);
+                self.refuse(&error, window, cx);
                 return;
             }
         };
@@ -131,24 +137,22 @@ impl MainView {
 
     /// The gate for what takes the vault from the screen, whether it comes
     /// from this window or from the menu bar. With changes that would be lost
-    /// it waits for the answer, and `then` runs after it. What lies over the
-    /// editor closes, or nobody could see the question.
+    /// it waits for the answer, and `then` runs after it.
     pub(crate) fn holds_back(&mut self, then: fn(&mut App), cx: &mut Context<Self>) -> bool {
-        if !self.has_unsaved_entry() {
+        if !self.has_unsaved_entry(cx) {
             return false;
         }
         let window = self.window;
         cx.spawn(async move |view, cx| {
             let _ = window.update(cx, |_, window, cx| {
                 let _ = view.update(cx, |main, cx| {
-                    if main.covered {
-                        main.state.update(cx, |state, cx| {
-                            let _ = state.close_overlay(cx);
-                        });
-                    }
-                    let after = move |_: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
-                        cx.defer(then);
-                    };
+                    let after =
+                        move |main: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                            // What had the keyboard went with the editor, and a
+                            // command begins where that is.
+                            window.focus(&main.host.focus, cx);
+                            cx.defer(then);
+                        };
                     main.leave_then(after, window, cx);
                 });
             });
@@ -157,9 +161,11 @@ impl MainView {
         true
     }
 
-    /// Whether a lock would throw away something that somebody typed.
-    pub(crate) fn has_unsaved_entry(&self) -> bool {
-        let editor = self.editor.as_ref();
-        editor.is_some_and(Editor::would_lose)
+    /// Whether a lock would throw away something that somebody typed, if only
+    /// half of a letter.
+    pub(crate) fn has_unsaved_entry(&self, cx: &App) -> bool {
+        self.editor.as_ref().is_some_and(|editor| {
+            editor.would_lose() || editor.boxes.iter().any(|field| field.is_typed_in(cx))
+        })
     }
 }

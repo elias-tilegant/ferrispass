@@ -2,6 +2,7 @@
 
 use gpui::EntityInputHandler as _;
 
+use super::super::lists::OwnVerb;
 use super::*;
 use crate::ui::vm::main::SHOWN_BY_BUTTON;
 
@@ -243,4 +244,222 @@ fn a_hidden_key_stays_hidden_when_the_form_changes(cx: &mut TestAppContext) {
     assert_eq!(app.input(cx, code.clone()), "");
     assert!(app.is_masked(cx, code.clone()));
     assert!(app.cursor_is_in(cx, code));
+}
+
+/// A value of several lines shows as a text, which an input of one line could
+/// not hold. Nothing that is typed gets into it unseen.
+#[gpui::test]
+fn several_lines_are_shown_and_not_typed_into(cx: &mut TestAppContext) {
+    let app = open(
+        cx,
+        vault(|root| {
+            new("Mailbox").secret("Spare codes", "one\ntwo").add(root);
+        }),
+    );
+    app.edit_entry(cx, "Mailbox");
+    let codes = app.form(cx, |form| Key::OwnValue(form.own[0].number));
+    let value = |cx: &mut TestAppContext| app.form(cx, |form| form.text(&codes).to_string());
+    app.eye(cx, codes.clone());
+    app.with(cx, |view, window, cx| view.go_to_field(&codes, window, cx));
+    app.typed(cx, "x");
+    assert_eq!(value(cx), "one\ntwo");
+    assert!(app.is_focused(cx, |view| {
+        let editor = view.editor.as_ref().expect("open");
+        editor.at(&codes).expect("the field").text.clone()
+    }));
+    // Under the dots it is a secret like any other.
+    app.eye(cx, codes.clone());
+    app.go(cx, codes.clone());
+    app.typed(cx, "x");
+    assert_eq!(value(cx), "x");
+    app.keys(cx, "cmd-z");
+    assert_eq!(value(cx), "one\ntwo");
+}
+
+/// While the second key of an accent is still to come, the first one is in
+/// the input and nobody is told. Whatever happens in between, it is not lost.
+#[gpui::test]
+fn half_a_letter_is_not_lost(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    app.edit_entry(cx, "Savings");
+    let half = |app: &App, cx: &mut TestAppContext, field: EntryField| {
+        app.go(cx, field.clone());
+        app.compose(cx, field, |state, window, cx| {
+            state.replace_and_mark_text_in_range(None, "\u{b4}", None, window, cx);
+        });
+    };
+    let whole = |app: &App, cx: &mut TestAppContext, field: EntryField| {
+        app.compose(cx, field, |state, window, cx| {
+            state.replace_text_in_range(None, "\u{e9}", window, cx);
+        });
+    };
+    half(&app, cx, PASSWORD);
+    assert!(app.at(cx, "fp-edit-picked").is_none(), "the dots are gone");
+    app.eye(cx, PASSWORD);
+    app.eye(cx, PASSWORD);
+    app.with(cx, |view, window, cx| view.lay_out_form(window, cx));
+    whole(&app, cx, PASSWORD);
+    assert_eq!(app.value(cx, PASSWORD), "\u{e9}");
+
+    half(&app, cx, EntryField::Username);
+    app.with(cx, |view, window, cx| view.lay_out_form(window, cx));
+    whole(&app, cx, EntryField::Username);
+    assert_eq!(app.value(cx, EntryField::Username), "4711\u{e9}");
+}
+
+/// Nor when somebody leaves: that is asked about as every other letter is.
+#[gpui::test]
+fn half_a_letter_is_asked_about(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    type Leaves = fn(&App, &mut TestAppContext);
+    let ways: [(&str, Leaves); 5] = [
+        ("Escape", |app, cx| app.keys(cx, "escape")),
+        ("the lock", |app, cx| app.keys(cx, "cmd-l")),
+        ("closing the window", |app, cx| app.keys(cx, "cmd-w")),
+        ("the other vaults", |app, cx| {
+            app.dispatch(cx, &crate::app::actions::OpenVaultSwitcher);
+        }),
+        ("Quit", |_, cx| {
+            assert!(!cx.update(crate::app::actions::quit_from_anywhere));
+            cx.run_until_parked();
+        }),
+    ];
+    for (name, leaves) in ways {
+        app.edit_entry(cx, "Savings");
+        app.go(cx, PASSWORD);
+        app.compose(cx, PASSWORD, |state, window, cx| {
+            state.replace_and_mark_text_in_range(None, "^", None, window, cx);
+        });
+        leaves(&app, cx);
+        assert!(app.is_open(cx) && app.asks_to_save(cx), "{name}");
+        assert_eq!(app.value(cx, PASSWORD), "^", "{name}");
+        // Nobody goes that way in the end: a test can hide no window.
+        app.answers(cx, "escape");
+        assert!(app.is_editing(cx) && !app.asks_to_save(cx), "{name}");
+        app.leave_the_editor(cx);
+    }
+}
+
+/// The number of a card and a key that is not right yet have no eye. Behind a
+/// dialog or another window they are under dots like everything else.
+#[gpui::test]
+fn what_has_no_eye_is_covered_as_well(cx: &mut TestAppContext) {
+    use crate::app::kinds::{KEY_CVV, KEY_NUMBER};
+    let app = open(
+        cx,
+        vault(|root| {
+            new("Bank card")
+                .secret(KEY_NUMBER, "4111111111111111")
+                .secret(KEY_CVV, "123")
+                .add(root);
+            new("Mailbox").login("nora", "pw-mail").add(root);
+        }),
+    );
+    let number = EntryField::Extra(KEY_NUMBER.into());
+    let shows = |app: &App, cx: &mut TestAppContext, key: &EntryField| {
+        let key = key.clone().into();
+        app.form(cx, |form| form.shows(&key))
+    };
+    app.edit_entry(cx, "Bank card");
+    assert!(shows(&app, cx, &number));
+    app.open_dialog(cx);
+    assert!(!shows(&app, cx, &number));
+    app.close_dialog(cx);
+    assert!(shows(&app, cx, &number));
+    app.go(cx, number.clone());
+    app.typed(cx, "1");
+    assert!(!app.is_masked(cx, number.clone()));
+    app.open_dialog(cx);
+    assert!(app.is_masked(cx, number.clone()));
+    app.close_dialog(cx);
+    assert!(!app.is_masked(cx, number.clone()));
+    assert!(app.cursor_is_in(cx, number.clone()));
+    app.see(cx).deactivate_window();
+    cx.run_until_parked();
+    assert!(app.is_masked(cx, number));
+    app.leave_the_editor(cx);
+
+    app.window
+        .update(cx, |_, window, _| window.activate_window())
+        .expect("the window");
+    cx.run_until_parked();
+    app.edit_entry(cx, "Mailbox");
+    app.with(cx, |view, window, cx| {
+        view.add_field(crate::app::editor::Addition::OneTimeCode, window, cx);
+    });
+    app.typed(cx, "482913");
+    app.go(cx, EntryField::Notes);
+    let code = EntryField::OneTimeCode;
+    assert_eq!(app.input(cx, code.clone()), "482913");
+    assert!(!app.is_masked(cx, code.clone()));
+    app.open_dialog(cx);
+    assert!(app.is_masked(cx, code.clone()));
+    app.close_dialog(cx);
+    assert!(!app.is_masked(cx, code));
+}
+
+/// An eye is open for the field it was opened for, and for no longer than it
+/// stands there.
+#[gpui::test]
+fn an_eye_does_not_outlive_its_field(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    app.edit_entry(cx, "Savings");
+    let pin = app.form(cx, |form| {
+        let own = form.own.iter().find(|own| own.name == "Phone PIN");
+        own.expect("the PIN").number
+    });
+    let shown = |cx: &mut TestAppContext| app.form(cx, |form| form.shown.is_some());
+    let hides = |cx: &mut TestAppContext| {
+        app.with(cx, |view, window, cx| {
+            view.run_own(pin, OwnVerb::Hide, window, cx);
+        });
+    };
+    app.eye(cx, Key::OwnValue(pin));
+    assert!(shown(cx));
+    hides(cx);
+    hides(cx);
+    assert!(!shown(cx), "somebody has just hidden it");
+
+    // The field goes, and another one stands in its row. It may have the
+    // number of the one before.
+    app.eye(cx, Key::OwnValue(pin));
+    app.with(cx, |view, window, cx| {
+        let editor = view.editor.as_mut().expect("open");
+        let row = editor.row(pin).expect("the row");
+        let mut other = editor.session.fields().custom_fields[row].clone();
+        other.key = "Door".into();
+        editor.session.set_extra(row, other);
+        view.lay_out_form(window, cx);
+    });
+    assert!(!shown(cx), "nobody has opened this one");
+
+    app.eye(cx, Key::OwnValue(pin));
+    app.with(cx, |view, window, cx| {
+        view.remove_field(&Key::OwnValue(pin), window, cx);
+    });
+    assert!(!shown(cx));
+}
+
+/// The eye of the value from elsewhere closes by itself, also while somebody
+/// is changing their own.
+#[gpui::test]
+fn the_other_value_is_hidden_after_a_while(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    let key = app.edit_entry(cx, "Mailbox");
+    app.go(cx, PASSWORD);
+    app.typed(cx, "mine");
+    app.edit(cx, &key, |mine| {
+        mine.password = "theirs".to_string().into();
+    });
+    app.keys(cx, "cmd-s");
+    app.wait(cx, QUESTION_RESTS);
+    app.with(cx, |view, window, cx| {
+        view.answer(Answer::SeeOther(PASSWORD), None, window, cx);
+    });
+    app.go(cx, PASSWORD);
+    app.eye(cx, PASSWORD);
+    assert!(app.form(cx, |form| form.other_shown.is_some()));
+    app.wait(cx, SHOWN_BY_BUTTON);
+    assert!(app.form(cx, |form| form.other_shown.is_none()));
+    assert!(app.form(cx, |form| form.shown.is_some()), "at it");
 }

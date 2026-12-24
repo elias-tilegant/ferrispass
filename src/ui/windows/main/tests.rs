@@ -463,6 +463,7 @@ impl App {
             view.answer(edit::Answer::Discard, None, window, cx);
         });
         assert!(!self.is_editing(cx));
+        self.wait(cx, QUESTION_RESTS);
     }
 
     pub fn overlay(&self, cx: &mut TestAppContext) -> Overlay {

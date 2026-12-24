@@ -7,7 +7,7 @@ use gpui::{
 use gpui_component::input::InputState;
 use zeroize::Zeroizing;
 
-use super::boxes::{Body, FieldBox};
+use super::boxes::{Body, FieldBox, has_breaks};
 use super::draw::{Form, does, moves, with};
 use super::lists::{Open, OwnVerb, ROLES, rule_row};
 use super::{Answer, Key, MainView, Shown, dates};
@@ -417,17 +417,17 @@ impl Form<'_> {
         let (Some(name_box), Some(place)) = (editor.at(&name_key), editor.at(&key)) else {
             return row;
         };
-        let own_field = tr!("editor.label.own_field");
         // VoiceOver calls the value what the person called it.
         let label: SharedString = match shown.slot.label.trim() {
-            "" => own_field.clone(),
+            "" => tr!("editor.label.own_field"),
             name => name.to_string().into(),
         };
         let (at_name, at_value) = self.own_marks(shown, &editor.text(&key));
         let Some(state) = name_box.line() else {
             return row;
         };
-        let name = EditField::new(("edit", name_box.id), own_field, state)
+        let name = tr!("main.edit.field_name_empty");
+        let name = EditField::new(("edit", name_box.id), name, state)
             .wrong(editor.judged.contains(&name_key))
             .width(OWN_NAME)
             .marked(at_name, self);
@@ -494,7 +494,7 @@ impl Form<'_> {
             field.on_eye(self.click(move |main, window, cx| main.toggle_eye(&eye, window, cx)))
         };
         let shows = editor.shows(key);
-        if place.has_text() {
+        if place.has_text(self.cx) {
             return field.typed(state, shows, secret_input(state));
         }
         let secret = editor.text(key);
@@ -517,9 +517,12 @@ impl Form<'_> {
         let of_words = is_password
             && (editor.session.rolled()).is_some_and(|rule| rule.kind() == RuleKind::Words);
         // An input of one line would lose the breaks of a text.
-        let one_line = !secret.contains('\n');
+        let one_line = !has_breaks(&secret);
         let field = field.revealed(secret, of_words);
-        if !one_line || rule {
+        if !one_line {
+            return field.focus_handle(place.text.clone());
+        }
+        if rule {
             return field;
         }
         let edits = key.clone();

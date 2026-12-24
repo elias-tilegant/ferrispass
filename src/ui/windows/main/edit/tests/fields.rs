@@ -159,6 +159,13 @@ fn an_address_and_its_port_stay_together(cx: &mut TestAppContext) {
         "attic.example"
     );
     assert_eq!(app.value(cx, EntryField::Url), "ssh://attic.example:22222");
+
+    // A letter is none of it, and the next digit goes where that was typed.
+    app.keys(cx, "cmd-a");
+    app.typed(cx, "22");
+    app.keys(cx, "home right");
+    app.typed(cx, "a5");
+    assert_eq!(app.input(cx, Key::Field(FormField::Port)), "252");
 }
 
 /// What SAP GUI cannot be started with is said once somebody is done with it.
@@ -221,6 +228,7 @@ fn an_own_field_is_named_hidden_and_removed(cx: &mut TestAppContext) {
     app.run_own(cx, "Branch", OwnVerb::Remove);
     assert_eq!(app.own(cx), [("Phone PIN 2".into(), "0000".into(), true)]);
     assert_eq!(app.number_of(cx, "Phone PIN 2"), number);
+    app.wait(cx, QUESTION_RESTS);
     let gone = FormField::from(EntryField::Extra("Branch".into()));
     app.with(cx, |view, window, cx| view.take_back(&gone, window, cx));
     assert_eq!(app.own(cx).len(), 2);
@@ -325,8 +333,10 @@ fn files_are_added_and_removed(cx: &mut TestAppContext) {
     app.with(cx, |view, window, cx| view.remove_file(&slot, window, cx));
     assert!(app.form(cx, |form| form.session.files().is_empty()));
     assert!(app.at(cx, "fp-edit-removed").is_some(), "with a way back");
+    app.wait(cx, QUESTION_RESTS);
     app.with(cx, |view, window, cx| {
         view.take_back(&slot.field, window, cx);
     });
     assert_eq!(app.form(cx, |form| form.session.files().len()), 1);
+    assert!(app.is_in_a_field(cx), "its arrow is gone");
 }

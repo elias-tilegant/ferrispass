@@ -561,11 +561,6 @@ impl Form<'_> {
 
     // -------------------------------------------------- around the lines --
 
-    fn is_shown(&self, field: &FormField) -> bool {
-        let mut slots = self.editor.lines.iter().flatten();
-        slots.any(|shown| shown.slot.field == *field)
-    }
-
     /// The questions about what is not among the lines: the name and the
     /// folder. What was changed here stands right over them.
     fn asked_about_the_head(&self) -> Vec<AnyElement> {
@@ -573,8 +568,8 @@ impl Form<'_> {
         let mut lines: Vec<AnyElement> = Vec::new();
         for (at, question) in editor.questions.iter().enumerate() {
             let field = FormField::from(&question.field);
-            let is_url = question.field == EntryField::Url && self.is_shown(&FormField::Address);
-            if self.is_shown(&field) || is_url || question.removed_here {
+            let is_url = question.field == EntryField::Url && editor.is_shown(&FormField::Address);
+            if editor.is_shown(&field) || is_url || question.removed_here {
                 continue;
             }
             let line = EditLine::new(self.shape, editor.label(&field))
@@ -595,7 +590,7 @@ impl Form<'_> {
                 EntryField::Title.into(),
                 EntryField::Folder.into(),
             ];
-            elsewhere.contains(field) || self.is_shown(field)
+            elsewhere.contains(field) || editor.is_shown(field)
         };
         let mut gone: Vec<FormField> = Vec::new();
         if !session.is_new() {

@@ -33,7 +33,7 @@ impl AppShell {
     pub(crate) fn before_lock(&mut self, cx: &App) -> bool {
         self.note_vault_on_screen(cx);
         let view = self.main_view.as_ref();
-        self.entry_form_is_dirty(cx) || view.is_some_and(|view| view.read(cx).has_unsaved_entry())
+        self.entry_form_is_dirty(cx) || view.is_some_and(|view| view.read(cx).has_unsaved_entry(cx))
     }
 
     /// The lock service has locked and wiped everything. This is what is left:

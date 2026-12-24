@@ -29,6 +29,7 @@ mod lists;
 mod save;
 
 use std::cell::Cell;
+use std::time::Instant;
 
 use gpui::{
     AppContext as _, Context, Entity, FocusHandle, Focusable as _, ScrollHandle, SharedString,
@@ -121,6 +122,8 @@ pub(super) struct Editor {
     /// The secret whose eye is open, and the other version whose is.
     shown: Option<Key>,
     other_shown: Option<EntryField>,
+    /// Another window or a dialog is in front.
+    covered: bool,
     /// A date nobody can read. The form still has the one before it.
     odd_date: Option<Zeroizing<String>>,
     /// The hidden secret somebody has begun to replace, as it was.
@@ -149,6 +152,12 @@ pub(super) struct Editor {
     room: HangRoom,
     scroll: ScrollHandle,
     folder_search: Entity<InputState>,
+    /// The folders in the list that is open, by their ids, and when a sync
+    /// put other ones into it.
+    places: Vec<String>,
+    places_moved: Option<Instant>,
+    /// When a line went last, and the ones under it moved up.
+    moved_up: Option<Instant>,
     focus: Handles,
     /// Whether the page was narrow when the inputs got their gray words.
     narrow: Option<bool>,
@@ -231,6 +240,7 @@ impl Editor {
             judged: Vec::new(),
             shown: None,
             other_shown: None,
+            covered: false,
             odd_date: None,
             replaced: None,
             before_roll: None,
@@ -247,6 +257,9 @@ impl Editor {
             room: HangRoom::default(),
             scroll: ScrollHandle::new(),
             folder_search,
+            places: Vec::new(),
+            places_moved: None,
+            moved_up: None,
             focus: Handles::new(cx),
             narrow: None,
             system_lines: Vec::new(),
@@ -270,7 +283,13 @@ impl Editor {
         let own: Vec<_> = own
             .filter_map(|slot| Some((slot.own?, slot.label.clone())))
             .collect();
+        let shown = self.shown_own_name();
         self.own = follow(std::mem::take(&mut self.own), &own, &mut self.numbers);
+        // The number may stand for another field by now, and nobody has opened
+        // the eye of that one.
+        if shown != self.shown_own_name() {
+            self.shown = None;
+        }
         let number = |slot: &Slot| {
             let own = self.own.iter().find(|own| Some(own.row) == slot.own)?;
             Some(own.number)
@@ -301,6 +320,15 @@ impl Editor {
 
     fn name() -> Key {
         EntryField::Title.into()
+    }
+
+    /// What the own field is called whose eye is open.
+    fn shown_own_name(&self) -> Option<String> {
+        let Some(Key::OwnValue(number)) = &self.shown else {
+            return None;
+        };
+        let own = self.own.iter().find(|own| own.number == *number)?;
+        Some(own.name.clone())
     }
 
     /// Whether the day the entry expires is written as a month, as it stands
@@ -561,6 +589,7 @@ impl MainView {
     /// not.
     pub(super) fn editor_hears(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.look_at_the_save(window, cx);
+        self.places_follow(false, cx);
         self.draw_page(cx);
     }
 
@@ -569,6 +598,7 @@ impl MainView {
         if self.editor.is_none() {
             return;
         }
+        self.look_at_the_cover(window);
         self.hide_in_the_editor(cx);
         self.close_list(false, window, cx);
     }

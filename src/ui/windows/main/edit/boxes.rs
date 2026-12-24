@@ -64,12 +64,17 @@ pub(super) struct FieldBox {
     pub body: Body,
     /// The focus of what opens its list or its menu.
     pub tool: FocusHandle,
+    /// That of a secret of several lines while its eye is open. It is a text
+    /// then, and no input is drawn.
+    pub text: FocusHandle,
     sort: Sort,
     /// It holds a secret, so its input is empty unless somebody is in it.
     pub secret: bool,
     /// The input of a secret has had something in it since somebody went in.
     has_text: bool,
     put: Put,
+    /// Whether the input was empty when it was last heard of.
+    is_empty: bool,
     /// Where the caret was when its field was last brought into view.
     caret: usize,
     /// Where the field was drawn last.
@@ -95,7 +100,12 @@ impl FieldBox {
                 let events = cx.subscribe_in(&state, window, move |main, _, event, window, cx| {
                     main.box_told(id, event, window, cx);
                 });
-                (Body::Line(state), vec![events])
+                // The first half of a letter is in the input, and nothing is
+                // said about it. The dots go for it all the same.
+                let fills = cx.observe(&state, move |main, state, cx| {
+                    main.box_is_empty(id, state.read(cx).value().is_empty(), cx);
+                });
+                (Body::Line(state), vec![events, fills])
             }
             Sort::Area(rows) => {
                 let state = cx.new(|cx| TextareaState::new(window, cx).auto_grow(rows, ROWS_MOST));
@@ -110,17 +120,25 @@ impl FieldBox {
                 });
                 (Body::Area(state), vec![events, moves])
             }
-            Sort::Pick => (Body::Pick(cx.focus_handle()), Vec::new()),
+            Sort::Pick => {
+                let focus = cx.focus_handle();
+                let enters = cx.on_focus(&focus, window, move |main, _, cx| {
+                    main.choice_has_the_focus(id, cx);
+                });
+                (Body::Pick(focus), vec![enters])
+            }
         };
         Self {
             key,
             id,
             body,
             tool: cx.focus_handle(),
+            text: cx.focus_handle(),
             sort,
             secret,
             has_text: false,
             put: Put::default(),
+            is_empty: true,
             caret: 0,
             seen: Rc::default(),
             _events: events,
@@ -135,9 +153,10 @@ impl FieldBox {
         }
     }
 
-    /// Somebody has begun to type another secret.
-    pub fn has_text(&self) -> bool {
-        self.has_text
+    /// Somebody has begun to type another secret, if only the first half of a
+    /// letter.
+    pub fn has_text(&self, cx: &App) -> bool {
+        self.has_text || !self.typed(cx).is_empty()
     }
 
     /// The input of a field of one line.
@@ -178,7 +197,7 @@ impl FieldBox {
     }
 
     /// Whether somebody has typed something that nobody has looked at yet.
-    fn is_typed_in(&self, cx: &App) -> bool {
+    pub fn is_typed_in(&self, cx: &App) -> bool {
         *self.typed(cx) != *self.put.seen
     }
 
@@ -277,9 +296,10 @@ impl Editor {
         is_secret(name) && !self.session.shows_dots(field)
     }
 
-    /// Whether the text of a secret can be seen.
+    /// Whether the text of a secret can be seen. Behind another window none
+    /// can.
     pub(super) fn shows(&self, key: &Key) -> bool {
-        self.shown.as_ref() == Some(key) || self.has_no_eye(key)
+        !self.covered && (self.shown.as_ref() == Some(key) || self.has_no_eye(key))
     }
 
     /// The same for the field as it is now. A key for one-time codes can be
@@ -317,6 +337,10 @@ impl Editor {
         for at in 0..self.boxes.len() {
             let text = self.text(&self.boxes[at].key);
             let field = &mut self.boxes[at];
+            // Somebody is in the middle of a letter.
+            if field.is_typed_in(cx) && field.focus_handle(cx).is_focused(window) {
+                continue;
+            }
             let typed = field.means(cx);
             if *typed == *text {
                 continue;
@@ -581,7 +605,12 @@ impl Editor {
         let Some(field) = self.at_mut(key) else {
             return;
         };
-        if field.secret && shows && !text.is_empty() && !has_breaks(&text) && !field.has_text {
+        if field.secret && shows && !text.is_empty() && !field.has_text(cx) {
+            // An input of one line would lose the breaks.
+            if has_breaks(&text) {
+                window.focus(&field.text, cx);
+                return;
+            }
             field.put(&text, window, cx);
             field.has_text = true;
         }
@@ -609,6 +638,19 @@ impl Editor {
     pub(super) fn go_to_the_last(&mut self, window: &mut Window, cx: &mut Context<MainView>) {
         let last = self.last.clone().filter(|key| self.has(key));
         self.go_to(&last.unwrap_or_else(Self::name), window, cx);
+    }
+
+    /// Puts the cursor into `key`, or into the last field if that one is gone.
+    pub(super) fn go_to_one_that_is_left(
+        &mut self,
+        key: Option<Key>,
+        window: &mut Window,
+        cx: &mut Context<MainView>,
+    ) {
+        let last = self.boxes.last().map(|field| field.key.clone());
+        if let Some(key) = key.filter(|key| self.has(key)).or(last) {
+            self.go_to(&key, window, cx);
+        }
     }
 
     /// The field after the one with the input `id`, for Return.
@@ -656,19 +698,26 @@ impl Editor {
     fn toggle_eye(&mut self, key: &Key, window: &mut Window, cx: &mut Context<MainView>) {
         self.shown = (self.shown.as_ref() != Some(key)).then(|| key.clone());
         let is_in = self.cursor.as_ref() == Some(key);
-        if is_in && self.shown.is_some() {
+        let has_text = self.at(key).is_some_and(|field| field.has_text(cx));
+        if is_in && self.shown.is_some() && !has_text {
             // The input under the dots has to have what shows.
             self.go_to(key, window, cx);
         }
     }
 
-    /// Puts dots over what is typed into a secret, unless its eye is open.
+    /// Puts dots over what is typed into a secret, unless its eye is open. Over
+    /// a key for one-time codes that is not right yet they are only behind
+    /// another window.
     fn mask(&self, window: &mut Window, cx: &mut Context<MainView>) {
-        for field in self.boxes.iter().filter(|field| field.secret) {
+        for field in &self.boxes {
             let Some(state) = field.line() else {
                 continue;
             };
-            let masked = !self.shows(&field.key);
+            let masked = if field.secret {
+                !self.shows(&field.key)
+            } else {
+                self.covered && self.is_secret(&field.key)
+            };
             if state.read(cx).presentation().is_masked() != masked {
                 state.update(cx, |state, cx| state.set_masked(masked, window, cx));
             }
@@ -684,12 +733,12 @@ impl Editor {
     }
 }
 
-fn has_breaks(text: &str) -> bool {
+pub(super) fn has_breaks(text: &str) -> bool {
     text.contains(['\n', '\r'])
 }
 
-/// Puts `now` into an input that has `text`, and the cursor behind as many
-/// letters that stayed as were before it.
+/// Puts `now` into an input that has `text`, and the cursor behind what stayed
+/// of the letters before it.
 fn put_beside_the_cursor(
     state: &Entity<InputState>,
     text: &str,
@@ -699,13 +748,11 @@ fn put_beside_the_cursor(
 ) {
     state.update(cx, |state, cx| {
         let before = text.get(..state.cursor()).unwrap_or(text);
-        let gone = text.len().saturating_sub(now.len());
-        let at = if gone == 0 {
-            before.len()
-        } else {
-            let digits = before.bytes().filter(u8::is_ascii_digit).count();
-            digits.min(now.len())
-        };
+        let at = before.chars().fold(0, |at, typed| {
+            let stayed = now[at..].chars().next();
+            let stayed = stayed.filter(|stayed| stayed.eq_ignore_ascii_case(&typed));
+            at + stayed.map_or(0, char::len_utf8)
+        });
         state.set_value(now.to_string(), window, cx);
         state.set_selected_range(at..at, cx);
     });
@@ -757,6 +804,28 @@ impl MainView {
         self.draw_page(cx);
     }
 
+    /// The word of a field with choices has no cursor, and is scrolled to all
+    /// the same.
+    fn choice_has_the_focus(&mut self, id: usize, cx: &mut Context<Self>) {
+        if let Some(editor) = &mut self.editor
+            && let Some(field) = editor.boxes.iter().find(|field| field.id == id)
+        {
+            editor.last = Some(field.key.clone());
+            editor.bring.set(Some(id));
+            self.draw_page(cx);
+        }
+    }
+
+    fn box_is_empty(&mut self, id: usize, is_empty: bool, cx: &mut Context<Self>) {
+        let editor = self.editor.as_mut();
+        let field = editor.and_then(|editor| editor.boxes.iter_mut().find(|field| field.id == id));
+        if let Some(field) = field
+            && std::mem::replace(&mut field.is_empty, is_empty) != is_empty
+        {
+            self.draw_page(cx);
+        }
+    }
+
     fn caret_is_at(&mut self, id: usize, caret: usize) {
         let Some(editor) = &mut self.editor else {
             return;
@@ -778,6 +847,7 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.look_at_the_cover(window);
         let Some(editor) = &mut self.editor else {
             return;
         };
@@ -787,6 +857,14 @@ impl MainView {
         editor.mask(window, cx);
         let (asked, now) = (editor.asked(), cx.background_executor().now());
         editor.bar_shown.shows(Some(asked), QUESTION_RESTS, now);
+    }
+
+    /// Notes whether something is in front of the form.
+    pub(super) fn look_at_the_cover(&mut self, window: &Window) {
+        let covered = self.covered || !window.is_window_active();
+        if let Some(editor) = &mut self.editor {
+            editor.covered = covered;
+        }
     }
 
     /// Whether the keyboard is in something that a space is typed into.
@@ -853,7 +931,9 @@ impl MainView {
                     return;
                 };
                 if editor.shown.is_some() && editor.shown == editor.cursor {
+                    editor.other_shown = None;
                     main.hide_after_a_while(window, cx);
+                    main.draw_page(cx);
                     return;
                 }
                 main.hide_in_the_editor(cx);

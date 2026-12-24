@@ -1,6 +1,6 @@
 //! Saving, and what the vault and the file have to say about it.
 
-use gpui::{Context, SharedString, Window};
+use gpui::{App, Context, SharedString, Window};
 
 use super::draw::an_example_of_a_day;
 use super::{Editor, Key, MainView};
@@ -17,6 +17,23 @@ pub(super) struct Saving {
     done: EditDone,
     /// It has a new password from the die in the place of another one.
     rolled: bool,
+}
+
+impl Saving {
+    /// This one after `before`, which did not get into the file. The second
+    /// try writes nothing new, and what the first one did is still news.
+    fn after(before: Option<Self>, done: EditDone, rolled: bool) -> Self {
+        match before {
+            Some(before) if !done.wrote() => Self {
+                done: before.done,
+                rolled: rolled || before.rolled,
+            },
+            before => Self {
+                done,
+                rolled: rolled || before.is_some_and(|before| before.rolled),
+            },
+        }
+    }
 }
 
 /// Why the button cannot save.
@@ -139,10 +156,11 @@ impl Editor {
         }
     }
 
-    fn forget_the_questions(&mut self) {
-        self.questions.clear();
-        self.deleted = None;
-        self.other_shown = None;
+    /// Whether somebody goes on with the form after a save.
+    fn goes_on(&self, cx: &App) -> bool {
+        let is_new = |own: &super::Own| own.name.is_empty();
+        self.touched && (!self.changes().is_empty() || self.own.iter().any(is_new))
+            || self.boxes.iter().any(|field| field.is_typed_in(cx))
     }
 }
 
@@ -165,11 +183,12 @@ impl MainView {
             self.draw_page(cx);
             return;
         }
-        for question in std::mem::take(&mut editor.questions) {
-            editor.session.answer(&question, false);
+        let questions = std::mem::take(&mut editor.questions);
+        for question in &questions {
+            editor.session.answer(question, false);
         }
         let bring_back = editor.deleted.take();
-        editor.forget_the_questions();
+        editor.other_shown = None;
         let rolled = editor.session.rolled().is_some()
             && !editor.session.fields_in_file().password.is_empty();
         let saved = self.state.update(cx, |state, cx| {
@@ -179,7 +198,7 @@ impl MainView {
             Ok(EditorSave::Done(done)) => {
                 editor.touched = false;
                 editor.before_roll = None;
-                editor.saving = Some(Saving { done, rolled });
+                editor.saving = Some(Saving::after(editor.saving.take(), done, rolled));
                 self.lay_out_form(window, cx);
                 self.look_at_the_save(window, cx);
             }
@@ -193,13 +212,33 @@ impl MainView {
                 editor.deleted = Some(deleted);
                 self.show_what_is_asked(window, cx);
             }
-            // Looked at above, and nothing ran in between.
-            Ok(EditorSave::Unready(_) | EditorSave::StillSaving) => {}
             Ok(EditorSave::OtherVault) => self.close_editor(window, cx),
+            // Nothing was saved, so what was asked is still open.
+            Ok(EditorSave::Unready(_) | EditorSave::StillSaving) => {
+                (editor.questions, editor.deleted) = (questions, bring_back);
+            }
             Err(error) => {
-                editor.asks = None;
-                editor.refused = Some(editor.why_not(&error));
-                editor.scroll.set_offset(gpui::Point::default());
+                (editor.questions, editor.deleted) = (questions, bring_back);
+                self.refuse(&error, window, cx);
+            }
+        }
+        self.draw_page(cx);
+    }
+
+    /// The vault refused what somebody wanted. The line at the top says why,
+    /// and the verb they pressed may be gone.
+    pub(super) fn refuse(
+        &mut self,
+        error: &MutationError,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(editor) = &mut self.editor {
+            editor.asks = None;
+            editor.refused = Some(editor.why_not(error));
+            editor.scroll.set_offset(gpui::Point::default());
+            if editor.cursor.is_none() {
+                window.focus(&editor.focus.save, cx);
             }
         }
         self.draw_page(cx);
@@ -239,9 +278,7 @@ impl MainView {
         if *field == EntryField::Expires {
             editor.odd_date = None;
         }
-        if editor.questions.is_empty() {
-            editor.forget_the_questions();
-        }
+        editor.other_shown = None;
         window.focus(&editor.focus.save, cx);
         self.form_changed(window, cx);
     }
@@ -262,8 +299,17 @@ impl MainView {
     }
 
     /// Asks where the last save is. The editor closes once it is in the file,
-    /// unless somebody typed on meanwhile.
+    /// unless somebody typed on meanwhile. What lies over the window keeps the
+    /// keyboard, whatever comes of it.
     pub(super) fn look_at_the_save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let above = window.focused(cx).filter(|_| self.covered);
+        self.follow_the_save(window, cx);
+        if let Some(above) = above {
+            window.focus(&above, cx);
+        }
+    }
+
+    fn follow_the_save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(editor) = &mut self.editor else {
             return;
         };
@@ -275,10 +321,11 @@ impl MainView {
             // is for a vault that went without one.
             EditorState::Locked => self.close_editor(window, cx),
             EditorState::InFile => {
-                if let Some(saving) = editor.saving.take()
-                    && !editor.touched
-                {
-                    self.saved(&saving, window, cx);
+                let goes_on = editor.goes_on(cx);
+                match editor.saving.take() {
+                    Some(saving) if goes_on => self.say_what_became_of(&saving.done, cx),
+                    Some(saving) => self.saved(&saving, window, cx),
+                    None => {}
                 }
             }
             EditorState::NotSaved(_) => {
@@ -307,16 +354,11 @@ impl MainView {
                 .show_entry(self.state.read(cx), &Self::surroundings(), id);
         }
         self.settle(window, cx);
-        // The page comes up where the bar was, and a second press on "Save"
-        // is none on what stands there now.
-        let rests = &mut self.noticed.rests;
-        (rests.entry, rests.buttons) = (QUESTION_RESTS, QUESTION_RESTS);
+        self.let_the_page_rest();
         self.search_follows(window, cx);
         self.rows_pane.update(cx, |rows, _| rows.bring_into_view());
         self.draw_all(cx);
-        if let Some(words) = self.what_became_of(&saving.done, cx) {
-            self.say(words, cx);
-        }
+        self.say_what_became_of(&saving.done, cx);
         if let Some(then) = editor.asks.take() {
             then(self, window, cx);
             return;
@@ -330,8 +372,21 @@ impl MainView {
         window.focus(focus, cx);
     }
 
+    /// The page comes up where the bar was, and a second press on a verb of
+    /// that is none on what stands there now.
+    pub(super) fn let_the_page_rest(&mut self) {
+        let rests = &mut self.noticed.rests;
+        (rests.entry, rests.buttons) = (QUESTION_RESTS, QUESTION_RESTS);
+    }
+
+    fn say_what_became_of(&mut self, done: &EditDone, cx: &mut Context<Self>) {
+        if let Some(words) = self.what_became_of(done, cx) {
+            self.say(words, cx);
+        }
+    }
+
     /// What a save did besides saving, for the head of the list.
-    fn what_became_of(&self, done: &EditDone, cx: &gpui::App) -> Option<SharedString> {
+    fn what_became_of(&self, done: &EditDone, cx: &App) -> Option<SharedString> {
         let name = |id: &String| self.folder_name_of(id, cx);
         if let Some(folder) = &done.moved_to
             && done.new_entry.is_some()
@@ -345,5 +400,28 @@ impl MainView {
         }
         let folder = done.found_in.as_ref()?;
         Some(tr!("editor.saved.moved_elsewhere", folder = name(folder)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The try that works at last writes nothing new, and still says what the
+    /// first one did.
+    #[test]
+    fn a_second_try_keeps_the_news_of_the_first() {
+        let moved = |to: &str| EditDone {
+            moved_to: Some(to.into()),
+            brought_back: true,
+            ..EditDone::default()
+        };
+        let first = Saving::after(None, moved("Bank"), true);
+        let again = Saving::after(Some(first), EditDone::default(), false);
+        assert_eq!(again.done, moved("Bank"));
+        assert!(again.rolled);
+        let other = Saving::after(Some(again), moved("Home"), false);
+        assert_eq!(other.done, moved("Home"));
+        assert!(other.rolled, "its password is not in the file before this");
     }
 }

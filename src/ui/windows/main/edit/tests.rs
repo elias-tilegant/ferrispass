@@ -2,6 +2,7 @@
 
 mod answers;
 mod fields;
+mod focus;
 mod kinds;
 mod leaving;
 mod lists;
@@ -108,6 +109,8 @@ impl App {
 
     /// Opens an entry in the editor, by its key.
     fn edit_entry(&self, cx: &mut TestAppContext, title: &str) -> EntryKey {
+        // The page may have come up just now, after another one was closed.
+        self.wait(cx, QUESTION_RESTS);
         let key = self.pick(cx, title);
         self.keys(cx, "cmd-e");
         assert!(self.is_editing(cx), "{title} is edited");

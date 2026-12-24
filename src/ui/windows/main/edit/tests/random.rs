@@ -109,7 +109,7 @@ impl Run {
     fn would_lose(&self, cx: &mut TestAppContext) -> bool {
         self.app
             .view
-            .read_with(cx, |view, _| view.has_unsaved_entry())
+            .read_with(cx, |view, cx| view.has_unsaved_entry(cx))
     }
 
     fn step(&mut self, cx: &mut TestAppContext) -> May {
