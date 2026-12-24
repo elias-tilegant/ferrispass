@@ -130,8 +130,7 @@ fn modal_card(shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {
                 let state = shell.state().read(cx);
                 state
                     .vault_browser()
-                    .and_then(|b| b.snapshot.find_entry(id).cloned())
-                    .and_then(|e| e.group_path.last().map(|name| line(name)))
+                    .and_then(|b| Some(line(b.snapshot.find_entry(id)?.group_path.last()?)))
             })
             .unwrap_or_else(|| "Vault root".to_string())
     } else {
