@@ -1,8 +1,11 @@
 //! "Security" and "When someone leaves" in the window: what the keys and the
 //! buttons do there, and which vault is shown.
 
+use gpui::{KeyboardClickEvent, size};
+
 use super::list::{Says, row_id};
 use super::menu::MenuKind;
+use super::sign_in::Button;
 use super::*;
 use crate::app::registry::CommandId;
 use crate::ui::vm::main::{Apart, ListItem, SidebarItem};
@@ -181,6 +184,19 @@ fn return_signs_in_to_nothing_and_the_button_of_the_step_does(cx: &mut TestAppCo
     app.keys(cx, "escape");
     assert!(!app.asks(cx));
     assert_eq!(app.title(cx).as_deref(), Some("NHP 100"));
+
+    // A key on the large button is a press on it, and not Return in the list.
+    let quality = app.pick(cx, "NHQ 100");
+    app.wait(cx, Duration::from_secs(2));
+    let pressed = ClickEvent::Keyboard(KeyboardClickEvent {
+        bounds: Bounds::new(point(px(0.), px(0.)), size(px(80.), px(30.))),
+        ..KeyboardClickEvent::default()
+    });
+    app.with(cx, |view, window, cx| {
+        assert!(view.began(&pressed, cx).by_key);
+        view.pressed_with(&pressed, &quality, Button::Main, window, cx);
+    });
+    assert_eq!(launches().len(), 2);
 }
 
 /// The vault changed and nothing is drawn yet: the button on the screen is
@@ -505,6 +521,65 @@ fn an_entry_of_another_vault_brings_that_vault(cx: &mut TestAppContext) {
     assert_eq!(app.apart(cx), None);
 }
 
+/// Its row stays under the pointer: the list is the same one.
+#[gpui::test]
+fn an_entry_of_another_vault_leaves_the_list_where_it_is(cx: &mut TestAppContext) {
+    let weak = |first: usize| {
+        vault(|root| {
+            for at in (first..80).step_by(2) {
+                let password = format!("monkey{at}");
+                new(&format!("Entry {at:02}"))
+                    .login("nora", &password)
+                    .add(root);
+            }
+        })
+    };
+    let app = open(cx, weak(0));
+    let entry = app.id(cx, "Entry 40");
+    app.unlock_as_well(cx, "Second", weak(1));
+    app.go_to_security(cx);
+    let list = app.at(cx, "fp-entry-list").expect("the list");
+    let away = app.row_of(cx, &entry).y - list.center().y;
+    app.see(cx).simulate_event(ScrollWheelEvent {
+        position: list.center(),
+        delta: ScrollDelta::Pixels(point(px(0.), -away)),
+        ..ScrollWheelEvent::default()
+    });
+    cx.run_until_parked();
+    let row = app.row_of(cx, &entry);
+    assert!((row.y - list.center().y).abs() < px(1.), "{row:?}");
+    app.click(cx, row);
+    assert_eq!(app.shown(cx).as_ref(), Some(&entry));
+    assert_eq!(app.vault_name(cx), "Work");
+    assert_eq!(app.row_of(cx, &entry), row);
+}
+
+/// The way from "Security" to a place where the entry is as well ends the
+/// question about it, as the way between two places does.
+#[gpui::test]
+fn a_question_does_not_follow_to_another_list(cx: &mut TestAppContext) {
+    let mut database = two_weak_ones().database().clone();
+    database.meta.recyclebin_enabled = Some(false);
+    let snapshot = snapshot_from_database(&database);
+    let app = open(
+        cx,
+        VaultDocument::new(database, snapshot, "pw".to_string(), None),
+    );
+    app.go_to_security(cx);
+    let garden = app.pick(cx, "Garden");
+    app.wait(cx, Duration::from_secs(2));
+    app.keys(cx, "cmd-backspace");
+    assert!(
+        app.view
+            .read_with(cx, |view, _| view.asks_to_delete(&garden))
+    );
+    app.with(cx, |view, window, cx| {
+        view.go_to(Place::AllItems, window, cx);
+    });
+    assert_eq!(app.shown(cx).as_ref(), Some(&garden), "it is in there too");
+    assert!(app.view.read_with(cx, |view, _| view.deleting.is_none()));
+}
+
 #[gpui::test]
 fn nothing_of_the_page_stays_after_a_lock(cx: &mut TestAppContext) {
     let app = open(cx, two_weak_ones());
@@ -560,6 +635,15 @@ fn the_last_day_comes_from_the_calendar(cx: &mut TestAppContext) {
     assert_eq!(app.apart(cx), Some(Apart::Security));
     app.keys(cx, "down");
     assert!(app.shown(cx).is_some(), "the list has the keyboard");
+
+    // Nor is it open behind the lock screen.
+    app.keys(cx, "escape");
+    app.click_on(cx, "fp-list-end");
+    app.click_on(cx, "fp-day-field");
+    assert!(app.at(cx, "fp-calendar").is_some());
+    app.lock(cx);
+    let is_open = |view: &MainView, cx: &gpui::App| view.security.day.read(cx).is_open();
+    assert!(!app.view.read_with(cx, is_open));
 }
 
 /// The page has no folder, also when one was open before it.

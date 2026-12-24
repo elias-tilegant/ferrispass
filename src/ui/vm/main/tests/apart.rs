@@ -290,6 +290,14 @@ fn only_what_changed_is_built() {
     window.refresh();
     assert_eq!(window.entry().title, "Portal");
     assert_eq!(since(&window, before), [0, 0, 1], "the rows are the same");
+
+    // The page beside the list says nothing about the evening.
+    window.vm.go_back();
+    window.refresh();
+    let before = window.vm.builds();
+    window.around.now = at(23, 22, 0);
+    window.refresh();
+    assert_eq!(since(&window, before)[2], 0);
 }
 
 /// A vault that is locked ends the page about it, and the last one takes
