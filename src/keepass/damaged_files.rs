@@ -1,0 +1,809 @@
+//! Files that are damaged, or were changed on purpose, made at random.
+//!
+//! Every file is sealed again after the change, so that it gets past the
+//! checksums to the code that reads it. Whatever is in it, the app may refuse
+//! it, but it must not panic: in the app that is built for users a panic is
+//! the end of the program, and nobody gets at the passwords any more.
+//!
+//! A failure names the seed of the file. `FERRISPASS_RANDOM_SEED` runs this one
+//! again, and `FERRISPASS_RANDOM_CASES` says how many to run from there.
+
+use std::io::Cursor;
+use std::time::{Duration, Instant};
+
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use image::ImageDecoder as _;
+use keepass::{Database, DatabaseKey};
+use rand::{Rng as _, RngCore as _, SeedableRng as _, rngs::StdRng, seq::IndexedRandom as _};
+
+use super::merge::{Resolutions, Side, apply_picks, diff};
+use super::repository::{favicon_image_from_bytes, parse_database_bytes, snapshot_from_database};
+use super::{EntryDraft, KeePassRepository, VaultDocument};
+use crate::autotype::{matcher, sequence, window::ForegroundInfo};
+use seal::{Dictionary, Fields, Kdbx3, Kdbx4, PASSWORD};
+
+mod seal;
+
+fn key() -> DatabaseKey {
+    DatabaseKey::new().with_password(PASSWORD)
+}
+
+/// Run `case` once for every seed, each on a thread of its own. The thread has
+/// the seed for its name, which is what a stack that overflows says last.
+fn for_every_seed(cases: u64, case: fn(&mut StdRng)) {
+    // The threads the app opens a vault on have half a megabyte. Without
+    // optimizations the same calls take about four times as much.
+    const STACK_SIZE: usize = 2 * 1024 * 1024;
+    let number = |name| std::env::var(name).ok()?.parse::<u64>().ok();
+    let first = number("FERRISPASS_RANDOM_SEED").unwrap_or(1);
+    let cases = number("FERRISPASS_RANDOM_CASES").unwrap_or(cases);
+    let next = std::sync::atomic::AtomicU64::new(first);
+    let slowest = std::sync::Mutex::new((Duration::ZERO, 0));
+    let work = || {
+        loop {
+            let seed = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if seed >= first + cases {
+                break;
+            }
+            let start = Instant::now();
+            let thread = std::thread::Builder::new()
+                .name(format!("FERRISPASS_RANDOM_SEED={seed}"))
+                .stack_size(STACK_SIZE)
+                .spawn(move || case(&mut StdRng::seed_from_u64(seed)));
+            let ended_well = thread.expect("a thread").join().is_ok();
+            assert!(ended_well, "FERRISPASS_RANDOM_SEED={seed} panicked");
+            let mut slowest = slowest.lock().expect("no case panicked");
+            *slowest = (*slowest).max((start.elapsed(), seed));
+        }
+    };
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(work);
+        }
+    });
+    let (time, seed) = slowest.into_inner().expect("no case panicked");
+    println!("{cases} files from {first} on, the slowest is {seed} with {time:?}");
+}
+
+/// A vault with something of everything the app reads.
+fn vault() -> Element {
+    let icons: String = icons()
+        .iter()
+        .enumerate()
+        .map(|(number, icon)| {
+            let (id, data) = (id(0x40 + number as u128), STANDARD.encode(icon));
+            format!(
+                "<Icon><UUID>{id}</UUID><Data>{data}</Data><Name>Icon</Name>\
+                 <LastModificationTime>{TIME}</LastModificationTime></Icon>"
+            )
+        })
+        .collect();
+    let times = |day: u8| {
+        let time = STANDARD.encode((63_900_000_000_i64 + 86_400 * i64::from(day)).to_le_bytes());
+        format!(
+            "<Times><CreationTime>{TIME}</CreationTime>\
+             <LastModificationTime>{time}</LastModificationTime>\
+             <LastAccessTime>{TIME}</LastAccessTime><ExpiryTime>{TIME}</ExpiryTime>\
+             <Expires>True</Expires><UsageCount>3</UsageCount>\
+             <LocationChanged>{TIME}</LocationChanged></Times>"
+        )
+    };
+    let string =
+        |key: &str, value: &str| format!("<String><Key>{key}</Key><Value>{value}</Value></String>");
+    let secret = |key: &str, value: &str| {
+        let value = STANDARD.encode(value);
+        format!("<String><Key>{key}</Key><Value Protected=\"True\">{value}</Value></String>")
+    };
+    let entry = |number: u128, title: &str, day: u8, strings: &str, history: &str| {
+        format!(
+            "<Entry><UUID>{}</UUID><IconID>{number}</IconID><CustomIconUUID>{}</CustomIconUUID>\
+             <ForegroundColor>#FF0000</ForegroundColor><BackgroundColor>#00FF00</BackgroundColor>\
+             <OverrideURL>cmd://{title}</OverrideURL><Tags>Work;Favorite,{title}</Tags>{}{}{}{}{}{}\
+             {strings}\
+             <Binary><Key>a.txt</Key><Value Ref=\"0\"/></Binary>\
+             <AutoType><Enabled>True</Enabled>\
+             <DataTransferObfuscation>0</DataTransferObfuscation>\
+             <DefaultSequence>{{USERNAME}}{{TAB}}{{PASSWORD}}{{DELAY 100}}</DefaultSequence>\
+             <Association><Window>*{title}*</Window><KeystrokeSequence/></Association></AutoType>\
+             <CustomData><Item><Key>plugin</Key><Value>1</Value>\
+             <LastModificationTime>{TIME}</LastModificationTime></Item></CustomData>\
+             <PreviousParentGroup>{}</PreviousParentGroup>{history}</Entry>",
+            id(number),
+            id(0x40 + number % 7),
+            times(day),
+            string("Title", title),
+            string("UserName", "somebody"),
+            secret("Password", "correct horse"),
+            string("URL", "https://example.com/login?a=b"),
+            string("Notes", "First line\nSecond line"),
+            id(0x20),
+        )
+    };
+    let group = |number: u128, name: &str, children: &str| {
+        format!(
+            "<Group><UUID>{}</UUID><Name>{name}</Name><Notes>Notes</Notes><IconID>48</IconID>\
+             <CustomIconUUID>{}</CustomIconUUID>{}<IsExpanded>True</IsExpanded>\
+             <DefaultAutoTypeSequence>{{PASSWORD}}{{ENTER}}</DefaultAutoTypeSequence>\
+             <EnableAutoType>null</EnableAutoType><EnableSearching>True</EnableSearching>\
+             <LastTopVisibleEntry>{}</LastTopVisibleEntry>\
+             <PreviousParentGroup>{}</PreviousParentGroup><Tags>One;Two</Tags>{children}</Group>",
+            id(number),
+            id(0x40),
+            times(1),
+            id(1),
+            id(0x20),
+        )
+    };
+    let history = format!(
+        "<History>{}{}{}</History>",
+        entry(1, "Before", 1, "", ""),
+        entry(1, "Later", 2, "", ""),
+        entry(1, "Last", 3, "", "")
+    );
+    let code = "otpauth://totp/Example:somebody?secret=JBSWY3DPEHPK3PXP&amp;period=30&amp;digits=6\
+                &amp;algorithm=SHA1&amp;issuer=Example";
+    let sap = [
+        ("SAP_HOST", "sap.example.com"),
+        ("SAP_INSTANCE", "0"),
+        ("SAP_CLIENT", "100"),
+        ("SAP_LANG", "EN"),
+    ]
+    .map(|(key, value)| string(key, value))
+    .concat();
+    let below = group(
+        0x22,
+        "Below",
+        &entry(3, "SAP", 5, &(sap + &string("otp", code)), ""),
+    );
+    let children = [
+        entry(1, "Mail", 4, "", &history),
+        entry(2, "Code", 4, &secret("otp", "JBSW Y3DP EHPK 3PXP"), ""),
+        group(0x21, "Work", &(entry(4, "Bank", 5, "", &history) + &below)),
+        group(0x20, "Recycle Bin", &entry(5, "Old", 5, "", "")),
+    ];
+    let meta = format!(
+        "<Generator>KeePass</Generator><DatabaseName>Vault</DatabaseName>\
+         <DatabaseNameChanged>{TIME}</DatabaseNameChanged>\
+         <DatabaseDescription>For tests</DatabaseDescription>\
+         <DatabaseDescriptionChanged>{TIME}</DatabaseDescriptionChanged>\
+         <DefaultUserName>somebody</DefaultUserName>\
+         <DefaultUserNameChanged>{TIME}</DefaultUserNameChanged>\
+         <MaintenanceHistoryDays>365</MaintenanceHistoryDays><Color>#112233</Color>\
+         <MasterKeyChanged>{TIME}</MasterKeyChanged><MasterKeyChangeRec>-1</MasterKeyChangeRec>\
+         <MasterKeyChangeForce>-1</MasterKeyChangeForce>\
+         <MemoryProtection><ProtectTitle>False</ProtectTitle><ProtectUserName>False</ProtectUserName>\
+         <ProtectPassword>True</ProtectPassword><ProtectURL>False</ProtectURL>\
+         <ProtectNotes>False</ProtectNotes></MemoryProtection><CustomIcons>{icons}</CustomIcons>\
+         <RecycleBinEnabled>True</RecycleBinEnabled><RecycleBinUUID>{}</RecycleBinUUID>\
+         <RecycleBinChanged>{TIME}</RecycleBinChanged>\
+         <EntryTemplatesGroup>{}</EntryTemplatesGroup>\
+         <EntryTemplatesGroupChanged>{TIME}</EntryTemplatesGroupChanged>\
+         <HistoryMaxItems>10</HistoryMaxItems><HistoryMaxSize>6291456</HistoryMaxSize>\
+         <SettingsChanged>{TIME}</SettingsChanged>\
+         <CustomData><Item><Key>plugin</Key><Value>1</Value></Item></CustomData>",
+        id(0x20),
+        id(0),
+    );
+    let deleted = format!(
+        "<DeletedObjects><DeletedObject><UUID>{}</UUID><DeletionTime>{TIME}</DeletionTime>\
+         </DeletedObject><DeletedObject><UUID>{}</UUID><DeletionTime>{TIME}</DeletionTime>\
+         </DeletedObject></DeletedObjects>",
+        id(6),
+        id(0x23)
+    );
+    Element::read(&format!(
+        "<KeePassFile><Meta>{meta}</Meta><Root>{}{deleted}</Root></KeePassFile>",
+        group(0x10, "Root", &children.concat())
+    ))
+}
+
+const TIME: &str = "gMzi4A4AAAA=";
+
+fn id(number: u128) -> String {
+    STANDARD.encode(number.to_be_bytes())
+}
+
+/// An element of the XML, or a text where the name is empty.
+#[derive(Clone, Default)]
+struct Element {
+    name: String,
+    attributes: String,
+    text: String,
+    children: Vec<Element>,
+}
+
+impl Element {
+    /// Read the XML of [`vault`], which has no comments and the like.
+    fn read(xml: &str) -> Self {
+        let mut open = vec![Element::default()];
+        for part in xml.split('<').skip(1) {
+            let (tag, text) = part.split_once('>').expect("a whole tag");
+            if tag.starts_with('/') {
+                let element = open.pop().expect("an open element");
+                open.last_mut().expect("a parent").children.push(element);
+            } else {
+                let empty = tag.ends_with('/');
+                let tag = tag.trim_end_matches('/');
+                let (name, attributes) = tag.split_once(' ').unwrap_or((tag, ""));
+                let element = Element {
+                    name: name.into(),
+                    attributes: attributes.into(),
+                    ..Element::default()
+                };
+                if empty {
+                    open.last_mut().expect("a parent").children.push(element);
+                } else {
+                    open.push(element);
+                }
+            }
+            if !text.is_empty() {
+                let text = Element {
+                    text: text.into(),
+                    ..Element::default()
+                };
+                open.last_mut().expect("a parent").children.push(text);
+            }
+        }
+        open.remove(0).children.remove(0)
+    }
+
+    fn write(&self, xml: &mut String) {
+        if self.name.is_empty() {
+            xml.push_str(&self.text);
+            return;
+        }
+        let Element {
+            name, attributes, ..
+        } = self;
+        xml.push_str(&format!("<{name} {attributes}>"));
+        self.children.iter().for_each(|child| child.write(xml));
+        xml.push_str(&format!("</{name}>"));
+    }
+
+    fn count(&self) -> usize {
+        1 + self.children.iter().map(Element::count).sum::<usize>()
+    }
+
+    /// The element at this place, counted from the start of the document.
+    fn at(&mut self, mut place: usize) -> Option<&mut Element> {
+        if place == 0 {
+            return Some(self);
+        }
+        place -= 1;
+        for child in &mut self.children {
+            let count = child.count();
+            if place < count {
+                return child.at(place);
+            }
+            place -= count;
+        }
+        None
+    }
+
+    fn any(&mut self, rng: &mut StdRng) -> &mut Element {
+        let place = rng.random_range(0..self.count());
+        self.at(place).expect("a place in the document")
+    }
+
+    /// Change something somewhere.
+    fn change(&mut self, rng: &mut StdRng) {
+        let other = self.any(rng).clone();
+        // Not so often, because it makes the file large.
+        let many = *[2, 2, 2, 2, 20, 120, 1000].choose(rng).expect("a number");
+        let place = self.any(rng);
+        match rng.random_range(0..12) {
+            0 => *place = Element::default(),
+            1 => *place = other,
+            2 => place.children.push(other),
+            3 => place.children.insert(0, other),
+            4 => place.children.clear(),
+            5 => {
+                let at = rng.random_range(0..=place.children.len());
+                place.children.truncate(at);
+            }
+            6 if place.count() * many < 20_000 => {
+                let copies = vec![place.clone(); many];
+                place.children.extend(copies);
+            }
+            7 => {
+                // Still a whole group or entry, but for the ones in it.
+                let mut outside = place.clone();
+                let inside = ["Group", "Entry", "History"];
+                let is_outside = |child: &Element| !inside.contains(&child.name.as_str());
+                outside.children.retain(is_outside);
+                for _ in 0..many {
+                    let inside = std::mem::replace(place, outside.clone());
+                    place.children.push(inside);
+                }
+            }
+            8 => place.name = other.name,
+            9 => {
+                place.attributes = [
+                    "Protected=\"True\"",
+                    "Protected=\"\"",
+                    "Protected=\"1\" Protected=\"2\"",
+                    "Ref=\"1\"",
+                    "Ref=\"18446744073709551615\"",
+                    "Ref=\"-1\"",
+                    "Compressed=\"True\" ID=\"0\"",
+                ]
+                .choose(rng)
+                .expect("an attribute")
+                .to_string();
+            }
+            _ => {
+                let text = odd_text(rng);
+                place.text = text.clone();
+                place.children = vec![Element {
+                    text,
+                    ..Element::default()
+                }];
+            }
+        }
+    }
+}
+
+/// A text no field of a vault expects.
+fn odd_text(rng: &mut StdRng) -> String {
+    let texts = [
+        "",
+        " ",
+        "0",
+        "-1",
+        "1",
+        "null",
+        "True",
+        "1e999",
+        "NaN",
+        "9223372036854775807",
+        "-9223372036854775808",
+        "18446744073709551615",
+        "99999999999999999999999999",
+        "2026-12-24T18:00:00Z",
+        "0000-00-00T00:00:00Z",
+        "9999-12-31T23:59:59Z",
+        "+262142-12-31T23:59:59Z",
+        "-262143-01-01T00:00:00-23:59",
+        "2026-12-24T18:00:00+99:99",
+        "#FF000",
+        "#ÄÖÜ",
+        "İstanbul ẞ ﷽",
+        "e\u{301}\u{202e}\u{feff}👩‍👩‍👧",
+        "&#0;",
+        "&#x10FFFF;",
+        "&unknown;",
+        "&lt;Group&gt;",
+        "<![CDATA[a,b]]>",
+        "<!-- a -->",
+        ",;,;,;,;",
+        "*?*?*?*?*?*?*?*",
+        "{DELAY 99999999999999999999}{TAB 4294967296}{",
+        "{REF:P@I:00000000000000000000000000000000}",
+        "otpauth://totp/a?secret=AAAA&amp;period=0",
+        "otpauth://totp/a?secret=AAAA&amp;period=18446744073709551615&amp;digits=4294967295",
+        "otpauth://totp/a?secret=&amp;digits=0&amp;algorithm=SHA512",
+        "otpauth://hotp/%FF%00?secret=A",
+        "http://[::1",
+        "https://ex ample.com:99999/%",
+        "SAP_HOST",
+        "Title",
+        "otp",
+    ];
+    match rng.random_range(0..8) {
+        // A time or an id, or a few bytes more or less than one.
+        0 | 1 => {
+            let mut bytes = vec![0; rng.random_range(0..20)];
+            rng.fill_bytes(&mut bytes);
+            STANDARD.encode(bytes)
+        }
+        2 => {
+            let seconds = [i64::MIN, -1, 0, 1, 315_537_897_599, i64::MAX];
+            STANDARD.encode(seconds.choose(rng).expect("a time").to_le_bytes())
+        }
+        3 => id(rng.random_range(0..0x50)),
+        4 => {
+            let letter = ["a", "ä", " ", "\n", "9", "/", "👩"].choose(rng);
+            letter.expect("a letter").repeat(rng.random_range(1..3_000))
+        }
+        _ => texts.choose(rng).expect("a text").to_string(),
+    }
+}
+
+/// Change some bytes, take some out or put some in.
+fn change_bytes(bytes: &mut Vec<u8>, rng: &mut StdRng) {
+    let at = rng.random_range(0..=bytes.len());
+    let end = (at + rng.random_range(0..40)).min(bytes.len());
+    match rng.random_range(0..6) {
+        0 => bytes.truncate(at),
+        1 => drop(bytes.drain(at..end)),
+        2 => {
+            let copy = bytes[at..end].to_vec();
+            bytes.splice(at..at, copy);
+        }
+        3 => rng.fill_bytes(&mut bytes[at..end]),
+        4 => bytes[at..end].fill(*[0, 0xff].choose(rng).expect("a byte")),
+        _ => {
+            if let Some(byte) = bytes.get_mut(at) {
+                *byte ^= 1 << rng.random_range(0..8);
+            }
+        }
+    }
+}
+
+/// Now and then, so that most files have one or two changes and still open.
+fn sometimes(rng: &mut StdRng) -> bool {
+    rng.random_range(0..8) == 0
+}
+
+/// Change the fields of a header.
+fn change_fields(fields: &mut Fields, rng: &mut StdRng) {
+    let at = rng.random_range(0..fields.len());
+    match rng.random_range(0..6) {
+        0 => drop(fields.remove(at)),
+        1 => fields.push(fields[at].clone()),
+        2 => fields[at].0 = rng.random(),
+        3 => fields[at].1.clear(),
+        _ => change_bytes(&mut fields[at].1, rng),
+    }
+}
+
+/// Change how the key is derived, but never to something that takes long: the
+/// app asks before that, and some files would take minutes here.
+fn change_key_derivation(parameters: &mut Dictionary, rng: &mut StdRng) {
+    let sizes = |rng: &mut StdRng| {
+        let sizes = [0_u64, 1, 2, 8 * 1024, 64 * 1024, u64::MAX];
+        sizes.choose(rng).expect("a size").to_le_bytes().to_vec()
+    };
+    if rng.random() {
+        *parameters = seal::argon2(&sizes(rng), &sizes(rng), &sizes(rng)[..4]);
+    }
+    let at = rng.random_range(0..parameters.len());
+    match rng.random_range(0..6) {
+        0 => drop(parameters.remove(at)),
+        1 => parameters.push(parameters[at].clone()),
+        2 => parameters[at].0 = rng.random(),
+        3 => parameters[at].2.clear(),
+        4 => drop(parameters[at].2.pop()),
+        _ => {
+            let size = sizes(rng);
+            for (_, name, value) in parameters {
+                if name == "R" {
+                    *value = size.clone();
+                }
+            }
+        }
+    }
+}
+
+/// A file with a few changes anywhere in it.
+fn any_file(rng: &mut StdRng) -> Vec<u8> {
+    let mut tree = vault();
+    for _ in 0..rng.random_range(0..4) {
+        tree.change(rng);
+    }
+    let mut xml = String::new();
+    tree.write(&mut xml);
+    let mut xml = xml.into_bytes();
+    if sometimes(rng) {
+        change_bytes(&mut xml, rng);
+    }
+
+    if rng.random_range(0..4) == 0 {
+        let mut file = Kdbx3::new(xml);
+        if sometimes(rng) {
+            change_fields(&mut file.header, rng);
+        }
+        let mut payload = file.payload();
+        if sometimes(rng) {
+            change_bytes(&mut payload, rng);
+        }
+        return file.seal(&payload);
+    }
+
+    let mut file = Kdbx4::new(xml);
+    if sometimes(rng) {
+        change_fields(&mut file.inner_header, rng);
+    }
+    if sometimes(rng) {
+        change_key_derivation(&mut file.key_derivation, rng);
+    }
+    let mut header = file.header();
+    if sometimes(rng) {
+        change_fields(&mut header, rng);
+    }
+    let mut payload = file.payload();
+    if sometimes(rng) {
+        change_bytes(&mut payload, rng);
+    }
+    let mut sealed = file.seal(&header, &payload);
+    if sometimes(rng) {
+        change_bytes(&mut sealed, rng);
+    }
+    sealed
+}
+
+/// What the app does with a vault, short of showing it.
+fn use_vault(document: &mut VaultDocument, rng: &mut StdRng) {
+    let snapshot = document.snapshot_rc();
+    for query in ["mail", "a", "exmaple com", "ä"] {
+        crate::app::search::ranked_entries(&snapshot, query);
+        crate::app::search::match_groups(&snapshot.root, None, query);
+    }
+    let _ = (snapshot.tags(), snapshot.entries_with_otp());
+    let foreground = ForegroundInfo {
+        pid: 0,
+        app_name: "Mail".into(),
+        window_title: "Mail - example.com".into(),
+        browser: false,
+    };
+    matcher::rank(&snapshot, &foreground);
+    matcher::held_back_in_browser(&snapshot, &foreground);
+    for entry in snapshot.entries_recursive().into_iter().take(50) {
+        let _ = document.totp_for_entry(&entry.id);
+        let _ = document.strength_for_entry(&entry.id);
+        let _ = document.password_for_entry(&entry.id);
+        let _ = crate::launch::primary_launcher_for(entry);
+        for field in &entry.custom_fields {
+            let _ = sequence::parse(&field.value);
+        }
+        if let Some(icon) = &entry.favicon.image {
+            draw(icon.0.bytes());
+        }
+    }
+
+    let entries: Vec<String> = snapshot
+        .entries_recursive()
+        .iter()
+        .map(|entry| entry.id.clone())
+        .collect();
+    let groups: Vec<String> = document
+        .database()
+        .iter_all_groups()
+        .map(|group| group.id().to_string())
+        .collect();
+    let group = groups.choose(rng).expect("the first group");
+    if let Some(entry) = entries.choose(rng) {
+        let _ = match rng.random_range(0..7) {
+            0 => document.toggle_starred(entry).map(drop),
+            5 => document.duplicate_entry(entry, " copy").map(drop),
+            1 => document.move_entry(entry, group),
+            2 => document.delete_entry(entry),
+            3 => document.delete_entry_permanent(entry),
+            4 => document.restore_entry(entry),
+            _ => document.update_entry(entry, &EntryDraft::default()),
+        };
+    }
+    let other = groups.choose(rng).expect("the first group");
+    let _ = match rng.random_range(0..4) {
+        0 => document.move_group(group, other),
+        1 => document.delete_group(group),
+        2 => document.restore_group(group),
+        _ => document.create_group(group, "New").map(drop),
+    };
+}
+
+/// Save a vault if it can be saved. Then it opens again and has lost nothing.
+fn save(database: &Database) {
+    let mut file = Vec::new();
+    if database.save(&mut file, key()).is_ok() {
+        let read = parse_database_bytes(&file, key()).expect("what was saved opens");
+        assert_eq!(read.num_entries(), database.num_entries());
+        assert_eq!(read.num_groups(), database.num_groups());
+    }
+}
+
+fn open_use_merge_and_save(rng: &mut StdRng) {
+    let mut original = String::new();
+    vault().write(&mut original);
+    let original = {
+        let file = Kdbx4::new(original.into_bytes());
+        file.seal(&file.header(), &file.payload())
+    };
+    let original = parse_database_bytes(&original, key()).expect("the unchanged vault opens");
+
+    let Ok(mut document) = KeePassRepository::open_bytes(&any_file(rng), PASSWORD, None) else {
+        return;
+    };
+    save(document.database());
+    for [ours, theirs] in [
+        [&original, document.database()],
+        [document.database(), &original],
+    ] {
+        let report = diff(ours, theirs);
+        let mut picks = Resolutions::default();
+        let mut side = || {
+            if rng.random() {
+                Side::Local
+            } else {
+                Side::Remote
+            }
+        };
+        for conflict in &report.conflicts {
+            picks.entries.insert(conflict.id.clone(), side());
+        }
+        for conflict in &report.group_conflicts {
+            picks.groups.insert(conflict.id.clone(), side());
+        }
+        picks.metadata = Some(side());
+        if let Ok(merged) = apply_picks(ours, theirs, &picks, &report) {
+            snapshot_from_database(&merged);
+            save(&merged);
+        }
+    }
+    use_vault(&mut document, rng);
+    save(document.database());
+}
+
+#[test]
+fn no_vault_ends_the_app() {
+    for_every_seed(400, open_use_merge_and_save);
+}
+
+/// Without the right password the contents are noise. The only bytes a KDBX 3
+/// file has to tell are in its header, where anybody can take them out.
+#[test]
+fn a_kdbx3_file_without_its_password_is_an_error() {
+    let mut xml = String::new();
+    vault().write(&mut xml);
+    let mut file = Kdbx3::new(xml.into_bytes());
+    let payload = file.payload();
+    let open = |file: &Kdbx3, password| {
+        KeePassRepository::open_bytes(&file.seal(&payload), password, None)
+    };
+    assert!(open(&file, PASSWORD).is_ok());
+    assert!(open(&file, "another").is_err());
+
+    for start in [vec![], vec![0; 1], vec![0; 60_000]] {
+        for (kind, value) in &mut file.header {
+            if *kind == 9 {
+                *value = start.clone();
+            }
+        }
+        for password in [PASSWORD, "another", "a third"] {
+            assert!(open(&file, password).is_err());
+        }
+    }
+}
+
+/// An icon in every format the app shows.
+fn icons() -> Vec<Vec<u8>> {
+    let picture = image::RgbaImage::from_fn(16, 16, |x, y| {
+        image::Rgba([x as u8 * 16, y as u8 * 16, 128, 255])
+    });
+    let picture = image::DynamicImage::from(picture);
+    let mut icons: Vec<Vec<u8>> = [
+        image::ImageFormat::Png,
+        image::ImageFormat::Gif,
+        image::ImageFormat::Bmp,
+        image::ImageFormat::Ico,
+        image::ImageFormat::WebP,
+    ]
+    .iter()
+    .map(|format| {
+        let mut icon = Cursor::new(Vec::new());
+        picture.write_to(&mut icon, *format).expect("an icon");
+        icon.into_inner()
+    })
+    .collect();
+    let mut jpeg = Cursor::new(Vec::new());
+    let opaque = picture.to_rgb8();
+    opaque
+        .write_to(&mut jpeg, image::ImageFormat::Jpeg)
+        .expect("an icon");
+    icons.push(jpeg.into_inner());
+    icons.push(png_with_a_palette());
+    icons
+}
+
+/// The parts of a PNG, each with its name.
+type Chunks = Vec<([u8; 4], Vec<u8>)>;
+
+fn png_of(chunks: &Chunks) -> Vec<u8> {
+    let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+    for (name, data) in chunks {
+        let mut checksum = flate2::Crc::new();
+        checksum.update(name);
+        checksum.update(data);
+        png.extend((data.len() as u32).to_be_bytes());
+        png.extend(name);
+        png.extend(data);
+        png.extend(checksum.sum().to_be_bytes());
+    }
+    png
+}
+
+fn chunks_of(png: &[u8]) -> Chunks {
+    let mut chunks = Vec::new();
+    let mut at = 8;
+    while let Some(head) = png.get(at..at + 8) {
+        let (length, name) = head.split_at(4);
+        let length = u32::from_be_bytes(length.try_into().expect("4 bytes")) as usize;
+        let data = png[at + 8..at + 8 + length].to_vec();
+        chunks.push((name.try_into().expect("4 bytes"), data));
+        at += 12 + length;
+    }
+    chunks
+}
+
+fn png_with_a_palette() -> Vec<u8> {
+    let header = [0, 0, 0, 8, 0, 0, 0, 8, 2, 3, 0, 0, 0];
+    let lines = [0, 0b0001_1011, 0b1110_0100].repeat(8);
+    png_of(&vec![
+        (*b"IHDR", header.to_vec()),
+        (*b"PLTE", vec![0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255]),
+        (*b"tRNS", vec![0, 128]),
+        (*b"IDAT", seal::deflate(&lines)),
+        (*b"IEND", vec![]),
+    ])
+}
+
+/// Decode an icon the way GPUI does it before it draws one.
+fn draw(bytes: &[u8]) {
+    let format = image::guess_format(bytes).expect("a format the app has recognized");
+    if format == image::ImageFormat::Gif {
+        use image::AnimationDecoder as _;
+        let gif = image::codecs::gif::GifDecoder::new(Cursor::new(bytes));
+        let mut frames = gif.expect("a GIF").into_frames();
+        assert!(frames.all(|frame| frame.is_ok()), "GPUI never stops here");
+        return;
+    }
+    let reader = image::ImageReader::with_format(Cursor::new(bytes), format);
+    if let Ok(mut decoder) = reader.into_decoder() {
+        let Ok(orientation) = decoder.orientation() else {
+            return;
+        };
+        if let Ok(mut picture) = image::DynamicImage::from_decoder(decoder) {
+            picture.apply_orientation(orientation);
+            drop(picture.into_rgba8());
+        }
+    }
+}
+
+fn show_a_damaged_icon(rng: &mut StdRng) {
+    let mut icon = icons().choose(rng).expect("an icon").clone();
+    for _ in 0..rng.random_range(1..4) {
+        // With the right checksums, or nothing gets past them.
+        if icon.starts_with(b"\x89PNG") && rng.random_range(0..4) != 0 {
+            let mut chunks = chunks_of(&icon);
+            let at = rng.random_range(0..chunks.len());
+            match rng.random_range(0..6) {
+                0 => drop(chunks.remove(at)),
+                1 => chunks.insert(at, chunks[at].clone()),
+                2 => {
+                    let other = rng.random_range(0..chunks.len());
+                    chunks.swap(at, other);
+                }
+                3 => {
+                    let mut lines = vec![0; rng.random_range(0..600)];
+                    rng.fill_bytes(&mut lines);
+                    for chunk in &mut chunks {
+                        if chunk.0 == *b"IDAT" {
+                            chunk.1 = seal::deflate(&lines);
+                        }
+                    }
+                }
+                _ => change_bytes(&mut chunks[at].1, rng),
+            }
+            icon = png_of(&chunks);
+            if chunks.is_empty() {
+                break;
+            }
+        } else {
+            change_bytes(&mut icon, rng);
+            if icon.starts_with(b"\x89PNG") {
+                break;
+            }
+        }
+    }
+    if let Some((image, pixels)) = favicon_image_from_bytes(&icon)
+        // Larger ones are fine too, but slow without optimizations.
+        && pixels < 1024 * 1024
+    {
+        draw(image.0.bytes());
+    }
+}
+
+#[test]
+fn no_icon_ends_the_app() {
+    for_every_seed(2_000, show_a_damaged_icon);
+}

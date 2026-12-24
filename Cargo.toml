@@ -171,6 +171,9 @@ proptest = "1"
 # library build then fails to resolve `gpui_kit`.
 gpui = { package = "gpui-pre", version = "=0.3.8", features = ["test-support"] }
 gpui-component = { version = "=0.7.1", features = ["test-support"] }
+# To make vault files that are damaged but have the right checksums. The keepass
+# dependency has the same version.
+chacha20 = "0.10"
 
 [lints.rust]
 # `deny` (rather than `forbid`) so a single targeted module - currently
