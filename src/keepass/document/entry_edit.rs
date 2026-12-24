@@ -162,6 +162,31 @@ impl OpenedEntry {
         &self.fields
     }
 
+    /// Whether an editor should leave this entry alone. An editor draws its
+    /// text fields all at once and goes over the whole draft with every key,
+    /// and a file can hold a hundred thousand fields or a hundred million
+    /// letters in one entry.
+    pub fn is_too_much_to_edit(&self) -> bool {
+        const MOST_FIELDS: usize = 1_000;
+        const MOST_TEXT: usize = 1_000_000;
+        let EntryDraft {
+            title,
+            username,
+            password,
+            url,
+            notes,
+            tags,
+            otp,
+            custom_fields,
+        } = &self.fields;
+        let texts = [title, username, &**password, url, notes, &**otp];
+        let extra = custom_fields
+            .iter()
+            .flat_map(|field| [&field.key, &field.value]);
+        let text = texts.into_iter().chain(tags).chain(extra);
+        custom_fields.len() > MOST_FIELDS || text.map(String::len).sum::<usize>() > MOST_TEXT
+    }
+
     /// The person has answered `question`, and `took_other` says how. From
     /// here on the other value counts as the one the editor opened with: a
     /// field kept as it was typed differs from it and is written, and a field

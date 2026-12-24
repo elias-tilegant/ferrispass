@@ -2,6 +2,7 @@
 //! notices.
 
 use super::*;
+use crate::tr;
 use crate::ui::vm::lock::Stage;
 
 impl AppShell {
@@ -967,6 +968,10 @@ impl AppShell {
             window.push_notification("Select an entry to edit first.", cx);
             return;
         };
+        if opened.is_too_much_to_edit() {
+            window.push_notification(tr!("editor.too_much"), cx);
+            return;
+        }
 
         let entry_id = opened.entry_id().to_string();
         self.begin_entry_edit(opened, window, cx);
