@@ -104,8 +104,14 @@ struct Middle {
     scroll: ScrollHandle,
     /// What had the keyboard when the page was drawn last.
     keyboard: Option<WeakFocusHandle>,
+    /// How far below the beginning of the page the last ring was. An arrow
+    /// moves it from choice to choice, and the group keeps the keyboard.
+    ring: Option<Pixels>,
     /// And what it said went wrong.
     wrong: Option<SharedString>,
+    /// Something else went wrong since then. That comes first, wherever the
+    /// keyboard goes at the same moment.
+    goes_to_the_end: bool,
 }
 
 impl Middle {
@@ -113,8 +119,31 @@ impl Middle {
     fn note(&mut self, wrong: Option<SharedString>) {
         if wrong.is_some() && wrong != self.wrong {
             self.scroll.scroll_to_bottom();
+            self.goes_to_the_end = true;
         }
         self.wrong = wrong;
+    }
+
+    /// Goes to the `ring` around what has the keyboard, once it is another one
+    /// or somewhere else on the page. Whoever scrolls away from the field they
+    /// type in is not taken back. Says whether the page scrolls.
+    fn follow(
+        &mut self,
+        keyboard: Option<WeakFocusHandle>,
+        ring: Option<Bounds<Pixels>>,
+        room: Bounds<Pixels>,
+        fold: Pixels,
+    ) -> bool {
+        let is_another = self.keyboard != keyboard;
+        self.keyboard = keyboard;
+        let has_news = std::mem::take(&mut self.goes_to_the_end);
+        let Some(ring) = ring else {
+            return false;
+        };
+        let place = ring.top() - room.top() - self.scroll.offset().y;
+        let before = self.ring.replace(place);
+        let has_moved = before.is_none_or(|before| (place - before).abs() > px(1.));
+        (is_another || has_moved) && !has_news && self.show(ring, room, fold)
     }
 
     /// Scrolls until `what` is in `room`, and says whether that is a change.
@@ -136,19 +165,14 @@ impl Middle {
     }
 }
 
-/// Goes where the keyboard goes, once: whoever scrolls away from the field
-/// they type in is not taken back.
+/// Goes where the keyboard goes, see [`Middle::follow`].
 fn follows_the_keyboard(middle: Entity<Middle>) -> impl IntoElement {
     canvas(
         move |room, window, cx| {
             let ring = window.take_autoscroll();
             let keyboard = window.focused(cx).map(|focus| focus.downgrade());
             let fold = u(FOLD).to_pixels(window.rem_size());
-            let scrolls = middle.update(cx, |middle, _| {
-                let is_new = middle.keyboard != keyboard;
-                middle.keyboard = keyboard;
-                is_new && ring.is_some_and(|ring| middle.show(ring, room, fold))
-            });
+            let scrolls = middle.update(cx, |middle, _| middle.follow(keyboard, ring, room, fold));
             if scrolls {
                 window.request_animation_frame();
             }

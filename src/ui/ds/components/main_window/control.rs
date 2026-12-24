@@ -225,6 +225,12 @@ pub(super) fn inner_ring(color: Hsla, radius: Option<f32>) -> Div {
 
 /// The focus ring of a button, outside it with a gap of 1.
 pub(in crate::ui::ds::components) fn outside_ring(color: Hsla, radius: Option<f32>) -> Div {
+    outside_edge(color, radius).child(is_here())
+}
+
+/// The same around something that is wrong and does not have the keyboard. No
+/// page scrolls there for it.
+pub(in crate::ui::ds::components) fn outside_edge(color: Hsla, radius: Option<f32>) -> Div {
     let outset = dimension::FOCUS_GAP + dimension::FOCUS_WIDTH;
     div()
         .debug_selector(|| "fp-focus-ring".into())
@@ -235,7 +241,6 @@ pub(in crate::ui::ds::components) fn outside_ring(color: Hsla, radius: Option<f3
         .bottom(px(-outset))
         .border(px(dimension::FOCUS_WIDTH))
         .border_color(color)
-        .child(is_here())
         .map(|this| match radius {
             Some(radius) => this.rounded(px(radius + outset)),
             None => this.rounded_full(),

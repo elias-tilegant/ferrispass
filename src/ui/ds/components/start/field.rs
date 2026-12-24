@@ -5,13 +5,13 @@
 //! a 1 are two things.
 
 use gpui::{
-    AnyElement, App, Entity, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce,
-    SharedString, Styled as _, Window, div, px,
+    AnyElement, App, Div, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    RenderOnce, SharedString, Styled as _, Window, div, px,
 };
 use gpui_component::FocusableExt as _;
 use gpui_component::input::{Input, InputState};
 
-use super::super::main_window::control::outside_ring;
+use super::super::main_window::control::{outside_edge, outside_ring};
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
@@ -66,14 +66,30 @@ impl LargeField {
     }
 }
 
+/// Around a field: where the keyboard is, and red around what is wrong, also
+/// once the keyboard has gone on.
+pub(super) fn ring(focused: bool, wrong: bool, cx: &App) -> Option<Div> {
+    let colors = cx.ds().colors;
+    let radius = Some(dimension::RADIUS_LG);
+    let color = if wrong {
+        colors.field_border_error.hsla
+    } else {
+        colors.focus_ring.hsla
+    };
+    if focused {
+        Some(outside_ring(color, radius))
+    } else {
+        wrong.then(|| outside_edge(color, radius))
+    }
+}
+
 impl RenderOnce for LargeField {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.ds().colors;
-        let (edge, ring) = if self.error {
-            let edge = colors.field_border_error.hsla;
-            (edge, edge)
+        let edge = if self.error {
+            colors.field_border_error.hsla
         } else {
-            (colors.field_border.hsla, colors.focus_ring.hsla)
+            colors.field_border.hsla
         };
         div()
             .flex_none()
@@ -102,10 +118,7 @@ impl RenderOnce for LargeField {
                     .border_color(edge)
                     .bg(colors.field_bg.hsla)
                     .child(div().flex_1().min_w(px(0.)).child(self.input))
-                    .children(
-                        (self.focused || self.error)
-                            .then(|| outside_ring(ring, Some(dimension::RADIUS_LG))),
-                    ),
+                    .children(ring(self.focused, self.error, cx)),
             )
     }
 }

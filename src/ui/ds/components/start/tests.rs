@@ -24,6 +24,8 @@ use super::*;
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::tokens::TEXT_SIZE_STANDARD;
 
+mod room;
+
 const WORDS: [&str; 5] = ["ofen", "kurve", "anker", "fahne", "tal"];
 
 fn secrets(words: &[&str]) -> Vec<Zeroizing<String>> {
@@ -62,8 +64,8 @@ fn every_node_of_the_start_can_be_heard_by_a_test() {
     probe::rust_files(&folder, &mut files);
     assert!(files.len() > 10, "{files:?}");
     for path in files {
-        let name = path.file_name().expect("a name").to_string_lossy();
-        if name == "tests.rs" {
+        let name = path.strip_prefix(&folder).expect("in it").to_string_lossy();
+        if name.starts_with("tests") {
             continue;
         }
         let file = format!("start/{name}");

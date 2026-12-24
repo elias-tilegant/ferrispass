@@ -28,6 +28,7 @@ use super::super::button::{ClickHandler, PRESSED_OPACITY};
 use super::super::die::{Die, DieFace};
 use super::super::main_window::control::{Press, outside_ring};
 use super::super::main_window::nodes::spoken;
+use super::field::ring;
 use super::page::text;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
@@ -457,11 +458,6 @@ impl RenderOnce for WordSlots {
                     SlotMark::Right => (colors.field_border.hsla, true),
                     SlotMark::None => (colors.field_border.hsla, false),
                 };
-                let ring = if slot.mark == SlotMark::Wrong {
-                    edge
-                } else {
-                    colors.focus_ring.hsla
-                };
                 let shown = SharedString::from(slot.word.as_str().to_owned());
                 let word = div()
                     .absolute()
@@ -521,10 +517,7 @@ impl RenderOnce for WordSlots {
                 }))
                 .child(word)
                 .child(input)
-                .children(
-                    (focused || slot.mark == SlotMark::Wrong)
-                        .then(|| outside_ring(ring, Some(dimension::RADIUS_LG))),
-                );
+                .children(ring(focused, slot.mark == SlotMark::Wrong, cx));
                 div().child(field)
             })
             .collect();
