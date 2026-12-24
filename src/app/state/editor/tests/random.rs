@@ -292,7 +292,8 @@ impl World {
             let password = version.get_password().unwrap_or_default();
             // Those of the other device were in the file there.
             let was_in_file = self.were_in_file.contains(password);
-            assert!(was_in_file || password.starts_with("theirs"), "{password}");
+            let is_theirs = password.starts_with("theirs");
+            assert!(was_in_file || is_theirs, "a version no file ever had");
         }
 
         // The file is the judge, whatever anybody says.
@@ -302,6 +303,15 @@ impl World {
 
         let now = self.bench.now(cx);
         let editor = &self.bench.editor;
+        if matches!(now, EditorState::OnItsWay | EditorState::NotSaved(_)) {
+            let saved = editor.editing.in_vault().expect("it was saved").fields();
+            let password = saved.password.to_string();
+            assert_eq!(
+                password,
+                self.bench.password(cx),
+                "{now:?}, and is not there"
+            );
+        }
         let says = editor.fields_in_file().password.to_string();
         if is_in_file && self.is_current && self.is_as_saved {
             assert_eq!(*editor.text(EntryField::Password), in_file);
@@ -310,15 +320,15 @@ impl World {
             // A sync that is not in the file yet counts as what it will have.
             assert!(
                 says == in_file || says.starts_with("theirs"),
-                "{says}: {in_file}"
+                "it says that the file has something else"
             );
         }
         let typed = editor.text(EntryField::Password).to_string();
         let has_all = self.bench.vault_has_all(cx);
         if typed == self.bench.password(cx) {
-            assert!(has_all, "{typed} is in the vault");
+            assert!(has_all, "what was typed is in the vault");
         } else if has_all {
-            assert!(!editor.has_changes(), "{typed} would be lost");
+            assert!(!editor.has_changes(), "what was typed would be lost");
         }
         if self.is_as_saved {
             assert_eq!(now == EditorState::InFile, !editor.has_changes(), "{now:?}");

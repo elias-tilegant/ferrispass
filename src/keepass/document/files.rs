@@ -22,11 +22,24 @@ mod tests;
 
 /// A file of an entry. A clone shares the contents, and they are wiped when
 /// the last one is dropped.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct EntryFile {
     name: String,
     contents: Arc<Zeroizing<Vec<u8>>>,
+    /// Whether the vault keeps it as unreadable in memory as a password.
+    is_protected: bool,
 }
+
+/// Whether it is protected depends on the program that has added it, and nobody
+/// sees it. So it makes no other file of it for a person, see
+/// [`EntryFile::is_exactly`].
+impl PartialEq for EntryFile {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name && self.contents == other.contents
+    }
+}
+
+impl Eq for EntryFile {}
 
 /// The name is the person's own text, so only the size is printed.
 impl std::fmt::Debug for EntryFile {
@@ -65,6 +78,7 @@ impl EntryFile {
         Ok(Self {
             name: a_name(name),
             contents: Arc::new(contents),
+            is_protected: true,
         })
     }
 
@@ -107,9 +121,20 @@ impl EntryFile {
         Self { name, ..self }
     }
 
-    /// For the vault, which keeps it as unreadable in memory as a password.
+    /// For the vault.
     pub(super) fn value(&self) -> Value<Vec<u8>> {
-        Value::protected(self.contents.to_vec())
+        let contents = self.contents.to_vec();
+        if self.is_protected {
+            Value::protected(contents)
+        } else {
+            Value::unprotected(contents)
+        }
+    }
+
+    /// Whether a vault with the one is the same as with the other. A merge
+    /// takes two for different files if only one is protected.
+    pub(super) fn is_exactly(&self, other: &Self) -> bool {
+        self == other && self.is_protected == other.is_protected
     }
 }
 
@@ -197,6 +222,15 @@ pub(super) fn merge_files(
     writes
 }
 
+/// See [`EntryFile::is_exactly`].
+pub(super) fn are_exactly(files: &[EntryFile], others: &[EntryFile]) -> bool {
+    files.len() == others.len()
+        && files
+            .iter()
+            .zip(others)
+            .all(|(file, other)| file.is_exactly(other))
+}
+
 /// The vault has them in no order.
 pub(super) fn sort(files: &mut [EntryFile]) {
     files.sort_by(|one, other| one.name.cmp(&other.name));
@@ -240,6 +274,7 @@ impl Contents {
             EntryFile {
                 name: name.to_string(),
                 contents: Arc::clone(contents),
+                is_protected: attachment.data.is_protected(),
             }
         });
         let mut files: Vec<EntryFile> = files.collect();

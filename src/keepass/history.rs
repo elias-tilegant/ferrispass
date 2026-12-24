@@ -157,13 +157,21 @@ fn keep_the_newest(entry: &mut EntryMut<'_>, contents: &mut Contents) {
         .map(|key| seen.insert(key))
         .collect();
     only_copy.reverse();
-    let mut places: Vec<usize> = (0..held).collect();
-    places.sort_by_key(|at| only_copy[*at]);
-    let mut kept = places.split_off(held - cap);
-    kept.sort_unstable();
+    let kept = places_with_room(&only_copy, cap);
     let versions = kept.into_iter().filter_map(|at| now.historical(at));
     let versions = versions.map(|version| Entry::clone(&version)).collect();
     entry.history = Some(history_of(versions));
+}
+
+/// The places of the versions that stay when there is room for `cap` of them.
+/// The list says of each, from the oldest to the newest, whether it is the
+/// only copy or the newest one. The others go first.
+pub(crate) fn places_with_room(only_copy: &[bool], cap: usize) -> Vec<usize> {
+    let mut places: Vec<usize> = (0..only_copy.len()).collect();
+    places.sort_by_key(|at| only_copy[*at]);
+    let mut kept = places.split_off(places.len().saturating_sub(cap));
+    kept.sort_unstable();
+    kept
 }
 
 /// What tells one version of an entry from every other: the second it was
@@ -172,6 +180,8 @@ type Key = (NaiveDateTime, [u8; 32]);
 
 /// Stricter than the report about a merge, which leaves out markers and the
 /// former group: a version that differs in one of them is a version.
+/// The entry without an unsaved edit goes by the same parts, see
+/// `Version::is_a_copy_of` there.
 fn key(version: &EntryRef<'_>, contents: &mut Contents) -> Key {
     let plugin_data: BTreeMap<_, _> = version.custom_data.iter().collect();
     let mut hasher = Sha256::new();
