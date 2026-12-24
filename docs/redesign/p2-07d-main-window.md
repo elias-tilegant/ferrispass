@@ -29,7 +29,8 @@ AppShell                 the root of the window: dialogs, the old screens, the l
 | `commands.rs` | The keys and menu items, on the root of the window |
 | `list.rs`, `sidebar.rs`, `entry.rs`, `empty.rs` | One pane each. `empty.rs` has the pages without an entry |
 | `copy.rs`, `sign_in.rs` | Copying and showing a value; the main button and what changes an entry |
-| `menu.rs` | The two menus: the kinds of the list, and what else can be done with an entry |
+| `menu.rs` | The menus: what the list can be narrowed to, what else can be done with an entry, and what can be done with the row under the pointer |
+| `folders.rs`, `drag.rs` | Making, renaming and deleting folders; taking an entry to one with the mouse |
 | `title.rs`, `switch.rs` | The title bar that is not drawn, the smallest size, the switch |
 
 `src/ui/legacy/shell/new_window.rs` puts the view into the old window. `MainView` never asks the shell for anything. What it needs of it, the lock, the editor and another vault, comes in as functions when it is made.
@@ -74,6 +75,52 @@ A search that found nothing is said on the page, so the head of the list is empt
 
 The first time somebody makes a favorite, a starfish wobbles in the place of the star. `first_star_given` in the settings file says that it has been there. A vault that already has favorites sets it without the starfish, because its next star is not somebody's first. With Reduce Motion there is only the star.
 
+### Folders
+
+The plus beside "Folders" and ⇧⌘N make a folder at the top of the vault. One inside another comes from the menu of that folder, or from ⇧⌘N while the keyboard is on its row. A new folder is a row with a field in it, where the folder will stand, and renaming turns the name in the row into the same field. There is no dialog. Return and a click elsewhere keep the name, Escape and an empty field leave everything as it was, and nothing is written before there is a name. While a dialog lies over the window or another app is in front, the field waits.
+
+The head over the folders says "Folders". A folder at the top that holds only other folders, such as "Customers", takes its place with its own name. It is a head without a row then, so its commands are in the menu of the head.
+
+Deleting a folder moves it to the trash with everything in it, and ⌘Z or "Undo" brings it back to where it was. In the trash it is one row, not a list of its entries, with a page that says what is in it and offers to restore it or to delete it for good. Where the trash is switched off, the page asks first and says how many entries would go.
+
+`VaultDocument::create_group` and `AppState::add_folder` are the one way to make a folder. They refuse a parent in the trash, for the command line too.
+
+### The menu with the right mouse button
+
+On an entry, a folder, the trash and a vault. It has the commands that the "…" of the page and the keyboard have, in the same words and with the same keys, because all of them come from the table in `src/app/registry`. `Surface` says where a command is offered. On a Mac without a mouse button ⌃⏎ opens it for the row the keyboard is on.
+
+The menu is about the row under the pointer, which it does not select. "Show password" is left out: the password shows on the page, which may be about another entry.
+
+### Taking an entry to a folder
+
+An entry can be dragged to a folder, to the open vault, which means no folder, and to the trash. Production systems as well, since nothing is signed in to. A place takes the color of a target only if the entry can go there, so its own folder stays as it is. A folded folder unfolds after a moment under the pointer and folds again, and the sidebar scrolls near its edges. ⌘Z takes the move back. The list marks one entry, so one is dragged.
+
+GPUI begins to drag after two points. A press that slips by up to six is still a click.
+
+### Another vault
+
+The plus beside "Vaults" offers the two ways there are: a file on this Mac and SharePoint. Both lead to the screens that existed before.
+
+⌘O opens the vault switcher over the window or the lock screen: a field to search in, the vaults of the sidebar with the same names, and the same two ways. The mark begins on another vault, an unlocked one first, so ⌘O and Return go there and the same keys come back. `src/ui/vm/switcher.rs` decides all of it.
+
+While a lock waits for a save, neither leads anywhere, because no other vault can be opened then.
+
+### What the list can be narrowed to
+
+The menu in the head of the list has the kinds, then the entries with a one-time code, then the tags. Each choice is there only if it tells the entries of the place apart, so somebody without tags and codes sees nothing new. The tag that makes the star is not among them.
+
+### A failed save is said once
+
+One place says it in words: the page of the entry, or the line over the list while no entry is shown, or the foot of the sidebar while that line says something else. The page and the line lead to the sheet with the reason and the way out. The sign beside the vault stays, because it says which vault it is.
+
+### A new version
+
+One line above the foot of the sidebar, only while there is something to do: install a version or restart for it. While it downloads it is a line to read. It takes its room from the places that scroll, so the foot stays where it is.
+
+### Where the keyboard is
+
+A list with the keyboard and no selected row has no frame around itself. If Tab led there, the first row has the ring, and an arrow key selects it.
+
 ### Keys
 
 The view adds a key context, `MainWindow`, beside the one of the app while a vault shows and nothing lies over it. Return and Escape are bound to the unlock screen for the whole app. Inside the new context they mean the entry and the way back. A button that has the focus keeps Return for itself: Return on "Cancel" does not sign in.
@@ -85,11 +132,14 @@ Tab stays in a dialog that lies over the window, whatever has the focus when it 
 | ↑ ↓ Home End | Move in the list, also from the search field |
 | any letter, ⌘F | Search |
 | ⏎ | The main button |
-| Esc | Takes back one thing: the wait for a code, a menu, a question, the search |
+| Esc | Takes back one thing: the wait for a code, a menu, a name, a question, the search |
+| ⌃⏎ | The menu of the row |
 | ⌘C, ⇧⌘C, ⌥⌘C | Copy the user, the password, the one-time code |
 | ⌘Y | Show the password for 6 seconds |
 | ⌘N, ⌘E, ⌘D | New entry, edit, star |
+| ⇧⌘N | New folder |
 | ⌘⌫, ⌘Z | To the trash, and back |
+| ⌘O | Another vault |
 | ⌘R, ⌘L, ⌃⌘S | Sync, lock, sidebar |
 
 ⌘⌫ again takes the entry that is shown next, and ⌘Z brings them back one after another, the last one first. A press on an entry counts only when that entry was there as it began. When a sync took another one away and put it there, a press counts after 300 ms.
@@ -111,20 +161,13 @@ The keys that copy, show, change or type an entry do nothing to one in the trash
 
 ## What it does not do yet
 
-These still have their old shape. The editor with its toasts, the dialog for a folder and the vault switcher lie over the new window. Settings, a sync conflict and connecting a team vault take its place, below a strip as high as a title bar that moves the window. Above the settings the strip has the color of the ground.
+These still have their old shape. The editor with its toasts lies over the new window, and "Move to folder" opens it. Settings, a sync conflict and connecting a team vault take its place, below a strip as high as a title bar that moves the window. Above the settings the strip has the color of the ground.
 
 A window that was saved smaller than 900 x 600, which the old one allows, opens at that size and in its place.
 
-A failed save says what is wrong on the page of an entry. While no entry is shown, the foot of the sidebar has "Not saved" without a reason, and with the sidebar hidden nothing says it.
-
 Not there, and therefore not drawn. The old window has these:
 
-- making, renaming and deleting folders, and bringing back a deleted one
-- adding a vault that was not open before, from a file or from SharePoint; the vault switcher has only those that are known
-- the button for an update; the settings have it
-- a menu with the right mouse button, on an entry and on a folder
-- the tags of an entry, the list of entries with a one-time code, and how strong a password is
-- dragging an entry to a folder; "Move" in the menu opens the editor
+- the tags of an entry on its page, and how strong a password is
 
 And these neither window has:
 
@@ -136,4 +179,9 @@ And these neither window has:
 - which vault belongs to a team: every vault has the ring of one's own
 - making a new vault, importing, and joining a team vault
 
-Before it can replace the old window it also needs the old screens translated, since German is off until then.
+Before it can replace the old window it also needs the old screens translated, since German is off until then. What a person can still see in English with the new window:
+
+- the menu bar of the app (`install_app_menus` in `src/app/actions.rs`)
+- what an action says when it fails (`src/ui/errors.rs`, `src/app/state/`, `src/biometric/`, `src/sync/http.rs`), and why Auto-Type did nothing (`src/ui/legacy/shell/auto_type.rs`)
+- the editor, the settings, a sync conflict, SharePoint, About and What's New (`src/ui/legacy/screens/`)
+- the button in the file dialog of macOS
