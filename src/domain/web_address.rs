@@ -118,7 +118,8 @@ pub(crate) fn as_browsers_read_it(address: &str) -> Cow<'_, str> {
 /// takes the host behind the `@`, a browser and this app the one in front.
 ///
 /// Without a scheme a backslash in front of the first slash makes it something
-/// else, such as the login `CORP\nora` or the share `\\files.example\team`.
+/// else, such as the login `CORP\nora` or the share `\\files.example\team`. So
+/// it ends no host there, also not on the screen.
 pub(crate) fn website(address: &str) -> Option<Url> {
     let address = read(address).ok()?;
     match Url::parse(address) {
@@ -128,12 +129,15 @@ pub(crate) fn website(address: &str) -> Option<Url> {
 }
 
 /// `address` with https in front, for one that has no scheme.
+///
+/// What ends with a colon in front of a slash is a scheme and no host, also
+/// one the crate does not know, as in `my_nas://files.example`. The rest would
+/// be a path at the host `my_nas`, with whatever password is in it.
 fn as_https(address: &str) -> Option<Url> {
-    let host = address
-        .trim_start_matches('/')
-        .split(['/', '?', '#'])
-        .next();
-    if host.is_some_and(|host| host.contains('\\')) {
+    let host = address.trim_start_matches('/');
+    let (host, behind) = host.split_at(host.find(['/', '?', '#']).unwrap_or(host.len()));
+    let is_a_scheme = host.ends_with(':') && behind.starts_with('/');
+    if is_a_scheme || host.contains('\\') {
         return None;
     }
     let url = Url::parse(&format!("https://{address}")).ok();
@@ -173,7 +177,8 @@ fn has_a_host(url: &Url) -> bool {
 }
 
 /// What the old window opens for `address`: a website, and with https in front
-/// also what has something else there, as in `nas.example:5001`.
+/// also a host with its port, as in `nas.example:5001`, which reads like a
+/// scheme.
 pub(crate) fn to_open(address: &str) -> Option<String> {
     let url = website(address).or_else(|| {
         let address = read(address).ok()?;
@@ -330,6 +335,31 @@ pub(crate) mod tests {
         }
     }
 
+    /// 0.9.6 took the name of the scheme for the host and sent it the rest as
+    /// a path, with the password in it. This is refused on purpose, although
+    /// it opened something.
+    #[test]
+    fn another_scheme_is_no_host() {
+        for typed in [
+            "smb://CORP\\nora:geheim@files.example/team",
+            "smb:/CORP\\nora:geheim@files.example/team",
+            "smb://files.example/team",
+            "evil.example://bank.example",
+            "evil.example://bank.example/a\\b",
+            "//evil.example://bank.example",
+            // No scheme has this sign in it, so the crate reads none.
+            "my_nas://CORP\\nora:geheim@files.example/team",
+        ] {
+            assert_eq!(to_open(typed), None, "{typed}");
+            assert_eq!(website(typed), None, "{typed}");
+        }
+        // Behind the first slash it is a part of the path.
+        for typed in ["nas.example:5001/a://b", "nas.example:5001/?to=smb://b"] {
+            let opens = to_open(typed).expect("a website");
+            assert!(opens.starts_with("https://nas.example:5001/"), "{opens}");
+        }
+    }
+
     /// What somebody types, with everything the readers of addresses disagree
     /// about.
     fn typed() -> impl Strategy<Value = String> {
@@ -441,6 +471,19 @@ pub(crate) mod tests {
             if !scheme.is_empty() {
                 prop_assert!(website(&typed).is_some(), "{}", typed);
             }
+        }
+
+        /// Whatever stands behind it: a name with a colon and a slash after it
+        /// is no host.
+        #[test]
+        fn no_other_scheme_opens_as_a_website(
+            scheme in "[a-z][a-z0-9._+-]{0,8}",
+            slashes in "/[/\\\\]{0,2}",
+            rest in "[a-c.:@/\\\\?#0-3]{0,12}",
+        ) {
+            prop_assume!(!["http", "https"].contains(&&*scheme));
+            let typed = format!("{scheme}:{slashes}{rest}");
+            prop_assert_eq!(to_open(&typed), None, "{}", typed);
         }
 
         /// The library reads addresses by the rules of the browsers. Nothing
