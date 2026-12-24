@@ -2,9 +2,11 @@
 //!
 //! What is typed goes straight into the first start, which keeps it in memory
 //! that is wiped. The fields of the Kit would make a second copy of it, with
-//! a history to undo. So the text input of macOS is answered here: letters,
-//! accents that are put together, and dictation come through
-//! [`EntityInputHandler`]. Nothing can be pasted, since this is about
+//! a history to undo. So the text input of macOS is answered here: letters, and
+//! accents that are put together from two keys, come through
+//! [`EntityInputHandler`]. An input method and dictation would too. Whether
+//! macOS lets them, while the keys are kept from other programs, is the same
+//! here and on the lock screen. Nothing can be pasted, since this is about
 //! remembering, and nothing that is there can be read back out.
 
 use std::ops::Range;

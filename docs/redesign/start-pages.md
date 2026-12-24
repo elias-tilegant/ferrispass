@@ -28,12 +28,13 @@ They are in `src/ui/ds/components/start/`, and the design gallery shows every pa
 - The title and the main action are always in the window. What is between them scrolls where it has no room, with a fade at its lower edge. Tab scrolls to where it leads and an arrow to what it chose. What went wrong scrolls into view, before anything else. The list of the vaults scrolls on its own.
 - An own password to copy down stands between the bar and the sheet and is never behind them. Up to 200 characters it is there as a whole, smaller from 81 on. A longer one scrolls, with the same fade. A word that is too long for its field shows its end, where the caret is.
 - A password is in a field only while its page is on the screen. The fields are emptied when the page changes, when the Mac locks and when the window closes. The lock screen of a file begins anew at every lock and for every file, also for the same one again: the field is empty and covered, and nothing is left of earlier tries or of a key file. A repeated password is gone as soon as it was right.
-- The caret, the protection from other programs and Return belong to the field for the password only while that field is on the page. It is not there while a file is on its way, opens, or cannot be opened, nor under another file that is held over the window.
+- Other programs don't see the keys while the caret is in a field for a secret: the password of a file, an own password and its repeat, and the five words. That ends with the page, with a lock, with the window, and while another app is in front. If macOS refuses, the page says so. It is on for a new vault because it is on for the lock screen: what cannot be typed with it could not be typed there either, and somebody would have made up a password that opens nothing.
+- On the lock screen the caret, this protection and Return belong to the field only while it is on the page. It is not there while a file is on its way, opens, or cannot be opened, nor under another file that is held over the window.
 - A file that is held over the window takes the place of the page. Nothing of the page is left for Tab and VoiceOver, and afterwards the caret is where it was.
 - A cost that needs a yes is allowed only after the question was on the screen, in a window in front.
 - The answer of a dialog counts for what it was opened for. If there was a lock in between, another file or another page, it does nothing, also when somebody has come back to the same page since. A key file counts only while the page asks for a password. The print dialog does not come up when the page is another one by then. The PDF is different: it is written wherever somebody chose, also if the window is gone by then, because it holds no secret and would be missing otherwise.
 - The key file that goes with a password is named on the page, whether somebody chose it or it lies beside the vault, and it can be left out. A wrong password does not change it.
-- The five words are typed into fields of our own. The fields of the Kit would keep a second copy of them with a history to undo. Nothing can be pasted into ours, and macOS gets no text back out of them. Accents and input methods work.
+- The five words are typed into fields of our own. The fields of the Kit would keep a second copy of them with a history to undo. Nothing can be pasted into ours, and macOS gets no text back out of them. Accents from two keys work. Whether an input method or dictation does is up to macOS while it keeps the keys from other programs. It is the same on the lock screen, so what works here works there.
 - VoiceOver gets a password only while it is shown and while VoiceOver runs. The words are one text. A new page says its title, and what went wrong with a password is said at once. A word with a tick says that it is right. The arrows take VoiceOver along through the places and the vaults.
 - The browser opens once, after "Sign in with the browser" was pressed.
 - Nothing moves after a key, with Reduce Motion, next to an error, or in a window that is not in front.
@@ -62,8 +63,9 @@ Questions of the main window, such as the one about a file that another program 
 
 - the place of the red, yellow and green buttons beside "Back" at every text size;
 - VoiceOver through a whole new vault, and with the code for Microsoft;
-- dead keys, dictation and an input method in the five fields;
-- other programs do not see the password for an existing file, and keys work everywhere again after it;
+- accents, a German and a US layout, and an input method such as the Japanese one, in the five fields, for an own password and for its repeat, and afterwards the same password on the lock screen of the main window. If something types there and not here, or the other way round, that is a way to be locked out;
+- dictation in the same fields: it may do nothing, but it must not type something wrong;
+- other programs see nothing of what is typed on these pages, and keys work everywhere again after each of them, after ⌘L, and after the window was closed;
 - the shortcut on the last page, pressed in another app;
 - a file dragged onto the window from the Finder, and dragged away again;
 - the dialogs for a folder, a file and the PDF, cancelled and answered;

@@ -240,6 +240,7 @@ impl StartView {
         let page = StartPage::new(tr!("start.own.title"))
             .lead(tr!("start.own.text"))
             .child(self.password_field(&self.own, InputContentType::NewPassword, window, cx))
+            .children(self.others_may_listen())
             .children(hint.map(|hint| below(14., hint)))
             .child(below(
                 14.,
@@ -279,6 +280,7 @@ impl StartView {
             sheet.child(self.slots(&page, cx))
         };
         let sheet = sheet
+            .children(self.others_may_listen())
             .children(hint.map(|hint| below(14., hint)))
             .went_wrong(page.wrong)
             .action(

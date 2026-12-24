@@ -30,6 +30,7 @@ use crate::ui::windows::main::new_main_window;
 mod keys;
 mod outside;
 mod room;
+mod secret_keys;
 mod together;
 mod unlocking;
 
@@ -742,8 +743,7 @@ fn a_refusal_without_an_organization_has_nothing_to_copy(cx: &mut TestAppContext
 /// Presses keys and locks at random. There is one window and it stays, the
 /// page is the one of the first start, something that is on it always has the
 /// keyboard, no secret is in a field of another page or after a lock, and
-/// other programs cannot listen while the caret is in the field for the
-/// password of a file.
+/// other programs cannot listen while the caret is in a field for a secret.
 #[gpui::test]
 fn whatever_is_pressed_the_window_keeps_its_promises(cx: &mut TestAppContext) {
     const KEYS: [&str; 17] = [
@@ -856,8 +856,14 @@ fn whatever_is_pressed_the_window_keeps_its_promises(cx: &mut TestAppContext) {
                 app.focus_is_seen(cx),
                 "nothing has the keyboard, {seed}: {done:?}"
             );
-            let types_a_password = step(Step::Unlock) && app.password_has_the_caret(cx);
-            assert_eq!(holds(cx), types_a_password, "{seed}: {done:?}");
+            let types_a_secret = app.with(cx, |view, window, cx| {
+                let is_in = |field| StartView::is_focused(field, window, cx);
+                (step(Step::Unlock) && is_in(&view.lock.password))
+                    || (step(Step::Own) && is_in(&view.own))
+                    || (step(Step::Confirm) && is_in(&view.again))
+                    || view.slots.focused(window).is_some()
+            });
+            assert_eq!(holds(cx), types_a_secret, "{seed}: {done:?}");
         }
         cx.update(|cx| {
             for window in cx.windows() {

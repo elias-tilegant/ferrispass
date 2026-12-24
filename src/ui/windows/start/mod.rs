@@ -55,12 +55,14 @@ mod existing;
 mod join;
 mod last_page;
 mod make;
+mod secret_keys;
 mod slots;
 #[cfg(test)]
 mod tests;
 mod window;
 
 use existing::Lock;
+use secret_keys::SecretKeys;
 use slots::Slots;
 pub(crate) use window::{
     closed, handle, is_wanted, open, open_the_main_window, with_the_main_window,
@@ -102,6 +104,8 @@ pub struct StartView {
     search: Entity<InputState>,
     vaults: ScrollHandle,
     lock: Lock,
+    /// Other programs don't see what is typed while this is held.
+    keys: SecretKeys,
     /// The button says "Copied" while this runs.
     copied: Option<Task<()>>,
     /// Somebody asked for the browser, and the code for it is on its way.
@@ -153,9 +157,8 @@ impl StartView {
             cx.observe_window_activation(window, |view, window, cx| {
                 if window.is_window_active() {
                     view.lock.back_in_front(cx);
-                } else {
-                    view.window_went(cx);
                 }
+                view.secure_input_follows(window, cx);
                 cx.notify();
             }),
             // What had it is no longer on the page. A file that is held over
@@ -183,6 +186,10 @@ impl StartView {
         for (n, focus) in slots.focus.iter().enumerate() {
             subscriptions.push(cx.on_focus(focus, window, move |view, window, cx| {
                 view.recall(window, cx, |recall| recall.go_to(n));
+                view.secure_input_follows(window, cx);
+            }));
+            subscriptions.push(cx.on_blur(focus, window, |view, window, cx| {
+                view.secure_input_follows(window, cx);
             }));
         }
         let mut view = Self {
@@ -203,6 +210,7 @@ impl StartView {
             search,
             vaults: ScrollHandle::new(),
             lock,
+            keys: SecretKeys::default(),
             copied: None,
             opens_browser: false,
             clock: None,
@@ -279,6 +287,7 @@ impl StartView {
         self.held = None;
         self.slots.forget();
         self.lock.leave();
+        self.keys = SecretKeys::default();
         let fields = [&self.own, &self.again, &self.lock.password];
         for field in fields.map(Clone::clone) {
             empty(&field, window, cx);
@@ -342,13 +351,6 @@ impl StartView {
         field.read(cx).focus_handle(cx).is_focused(window)
     }
 
-    /// Another app came to the front, and may have a password field of its
-    /// own. What is shown to read stays, as on paper.
-    fn window_went(&mut self, cx: &mut Context<Self>) {
-        self.lock.secure = None;
-        cx.notify();
-    }
-
     // -------------------------------------------------------- the keys --
 
     fn field_changed(
@@ -367,9 +369,7 @@ impl StartView {
             InputEvent::PressEnter { .. } if key_repeat::is_a_repeat() => {}
             InputEvent::PressEnter { .. } => self.go_on(window, cx),
             InputEvent::Focus | InputEvent::Blur => {
-                if field == &self.lock.password {
-                    self.secure_input_follows(window, cx);
-                }
+                self.secure_input_follows(window, cx);
                 cx.notify();
             }
         }

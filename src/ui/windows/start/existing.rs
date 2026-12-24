@@ -20,7 +20,6 @@ use crate::app::start::flow::{FirstStart, Step};
 use crate::app::unlock::failure::UnlockFailure;
 use crate::app::unlock::password::{self, KeyFile as KeyFileOf};
 use crate::keepass::limits::KdfCost;
-use crate::platform::secure_input::{self, SecureInputGuard};
 use crate::tr;
 use crate::ui::ds::components::main_window::{Announcement, VerbTone};
 use crate::ui::ds::components::start::{
@@ -37,10 +36,6 @@ use crate::ui::widgets::secret_input::SecretInput;
 /// What the lock screen of the chosen file keeps.
 pub(super) struct Lock {
     pub password: Entity<InputState>,
-    /// Other programs don't see what is typed while this is held.
-    pub secure: Option<SecureInputGuard>,
-    /// macOS does not let us hold it, and the page says so.
-    refused: bool,
     pub wrong_passwords: u32,
     cost: Option<CostOnScreen>,
     /// The cost the page has asked about. No other one is allowed.
@@ -58,8 +53,6 @@ impl Lock {
     pub fn new(password: Entity<InputState>) -> Self {
         Self {
             password,
-            secure: None,
-            refused: false,
             wrong_passwords: 0,
             cost: None,
             asked: None,
@@ -201,7 +194,7 @@ impl StartView {
     /// Whether the field for it can be seen as well. It cannot under another
     /// file that is held over the window. The caret, the protection of what
     /// is typed and Return all depend on this.
-    fn asks_for_password(&self, window: &Window, cx: &App) -> bool {
+    pub(super) fn asks_for_password(&self, window: &Window, cx: &App) -> bool {
         self.held.is_none() && self.wants_a_password(window, cx)
     }
 
@@ -233,21 +226,6 @@ impl StartView {
         let typing = !self.lock.password.read(cx).value().is_empty();
         let now = cx.background_executor().now();
         self.lock.cost = CostOnScreen::next(self.lock.cost.take(), cost, typing, now);
-    }
-
-    /// Other programs don't see the keys while the caret is in the field.
-    pub(super) fn secure_input_follows(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let needed = self.asks_for_password(window, cx)
-            && window.is_window_active()
-            && Self::is_focused(&self.lock.password, window, cx);
-        if !needed {
-            self.lock.secure = None;
-        } else if self.lock.secure.is_none() {
-            let held = secure_input::hold(cx);
-            let unsupported = matches!(held, Err(secure_input::HoldError::Unsupported));
-            self.lock.refused = held.is_err() && !unsupported;
-            self.lock.secure = held.ok();
-        }
     }
 
     pub(super) fn unlock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -445,7 +423,7 @@ impl StartView {
         if field.is_some_and(|field| field.caps_lock) {
             say("start-caps", NoteTone::Attention, tr!("lock.caps_lock"));
         }
-        if self.lock.refused {
+        if self.keys.refused {
             say(
                 "start-secure",
                 NoteTone::Attention,
