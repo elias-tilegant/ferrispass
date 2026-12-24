@@ -26,12 +26,12 @@ use gpui::{
 use super::emergency_sheet;
 use super::join::{JoinService, Joined};
 use super::lock::{self, Locked};
-use crate::app::AppState;
 use crate::app::start::flow::{Contents, Create, FirstStart, Step, Vault, is_keepass};
 use crate::app::start::make::{Made, make};
 use crate::app::start::sheet::EmergencySheet;
 use crate::app::start::{Folders, Place};
 use crate::app::state::Held;
+use crate::app::{AppState, PasswordChange};
 use crate::keepass::create::is_taken;
 use crate::keepass::password_rule::WordLanguage;
 use crate::platform::person;
@@ -393,6 +393,12 @@ impl FirstStartService {
     }
 
     fn state_changed(&mut self, state: Entity<AppState>, cx: &mut Context<Self>) {
+        let change = self
+            .vault_here()
+            .and_then(|vault| state.read(cx).password_change(vault));
+        if self.flow.has_secret_to_copy() && matches!(change, Some(PasswordChange::Done { .. })) {
+            self.act(cx, FirstStart::password_changed);
+        }
         if self.flow.step() != Step::Unlock {
             // A page says whether the vault is locked.
             cx.notify();
@@ -476,6 +482,12 @@ impl FirstStartService {
         {
             self.last_page.open_at_login(on, cx);
         }
+    }
+
+    /// Whether the main window shows another vault than the one at the end.
+    pub fn leaves_another_vault(&self, cx: &App) -> bool {
+        let (shown, _) = self.state.read(cx).vault_on_screen();
+        shown.is_some() && shown.as_deref() != self.vault_here()
     }
 
     /// The file behind the vault at the end. For one in iCloud Drive that was

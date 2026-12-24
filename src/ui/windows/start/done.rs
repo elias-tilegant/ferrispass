@@ -8,8 +8,9 @@ use crate::tr;
 use crate::ui::ds::components::start::{BigKeys, Stage, StartFrame, StartPage, StartRow};
 use crate::ui::ds::components::{FerrisMoment, Switch};
 use crate::ui::ds::icons::FpIcon;
+use crate::ui::vm::settings::Page;
 use crate::ui::vm::start as vm;
-use crate::ui::windows::panel;
+use crate::ui::windows::{panel, settings};
 
 impl StartView {
     pub(super) fn ready(&mut self, window: &Window, cx: &mut Context<Self>) -> StartFrame {
@@ -81,6 +82,17 @@ impl StartView {
             sheet
         };
         let sheet = sheet.action(self.main_action(tr!("start.reach.to_my_vault"), window, cx));
+        let sheet = if shortcut == Shortcut::NotSetUp {
+            // The one that is set there can be tried on this page.
+            sheet.other(self.verb(
+                "start-other-shortcut",
+                tr!("start.reach.other_shortcut"),
+                |_, _, cx| settings::open(Some(settings::Place::App(Page::Quick)), cx),
+                cx,
+            ))
+        } else {
+            sheet
+        };
         StartFrame::new(Stage::High, sheet).scene(big_keys(&shortcut))
     }
 }

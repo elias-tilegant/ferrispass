@@ -324,6 +324,10 @@ start:
     cleared:
       en: FerrisPass forgot the password when it was locked. Write it down from memory.
       de: Beim Sperren hat FerrisPass das Passwort vergessen. Schreib es aus dem Kopf auf.
+    # The same after somebody has changed the master password in the settings.
+    changed:
+      en: The master password has been changed. Write the new one on the sheet.
+      de: Das Master-Passwort wurde geändert. Schreib das neue auf das Blatt.
     show:
       en: Show
       de: Zeigen

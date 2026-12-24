@@ -168,3 +168,10 @@ pub(crate) fn open_the_main_window(cx: &mut App) {
     }
     crate::app::show_main_window(cx);
 }
+
+/// The same, and `then` once it is there: it may still be opening, and that is
+/// over by the next turn.
+pub(crate) fn with_the_main_window(cx: &mut App, then: impl FnOnce(&mut App) + 'static) {
+    open_the_main_window(cx);
+    cx.spawn(async move |cx| cx.update(then)).detach();
+}

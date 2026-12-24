@@ -43,7 +43,7 @@ mod quick;
 mod sidebar;
 mod steps;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod vault;
 
 use std::path::{Path, PathBuf};
@@ -72,8 +72,8 @@ use crate::ui::ds::components::settings::{NoteSign, OptionPage, RowNote};
 use crate::ui::ds::tokens::TEXT_SIZE_STANDARD;
 use crate::ui::ds::typography::u;
 use crate::ui::vm::settings::{self as vm, Choice, Note, Page, Tone, touch_id, vault as vault_vm};
-use crate::ui::windows::input;
 use crate::ui::windows::main::{buttons_at, moves_the_window, new_main_window, titlebar};
+use crate::ui::windows::{input, start};
 
 use steps::{Fields, Step, Wrong};
 
@@ -178,6 +178,13 @@ pub fn open(place: Option<Place>, cx: &mut App) {
 /// What the window is called, which macOS shows in the menu "Window".
 fn title() -> SharedString {
     tr!("action.settings.label")
+}
+
+/// Whether the window is open, on `place`.
+fn shows(place: &Place, cx: &App) -> bool {
+    let open = cx.try_global::<SettingsWindow>();
+    let view = open.and_then(|open| open.view.upgrade());
+    view.is_some_and(|view| view.read(cx).place == *place)
 }
 
 /// ⌘W: closes the window if it is the one in front, and returns whether it
@@ -614,15 +621,17 @@ impl Render for SettingsView {
 
 /// Shows the main window and runs `then`, with nothing in the way there: an
 /// entry that is not saved holds it up, and the main window says so (rule 6).
-/// Not from inside a window, so a moment later.
+/// It opens beside the first start, whose window shows no vault. Not from
+/// inside a window, so a moment later.
 fn show_in_the_main_window(cx: &mut App, then: impl FnOnce(&mut App) + 'static) {
     cx.defer(move |cx| {
-        crate::app::show_main_window(cx);
-        let held_up =
-            crate::app::with_shared_shell(cx, |shell, cx| shell.entry_draft_blocks_close(cx));
-        if held_up != Some(true) {
-            then(cx);
-        }
+        start::with_the_main_window(cx, move |cx| {
+            let held_up =
+                crate::app::with_shared_shell(cx, |shell, cx| shell.entry_draft_blocks_close(cx));
+            if held_up != Some(true) {
+                then(cx);
+            }
+        });
     });
 }
 

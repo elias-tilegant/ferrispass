@@ -220,6 +220,8 @@ pub struct FirstStart {
     shows_secret: bool,
     has_sheet: bool,
     pdf_failed: bool,
+    /// Somebody has given the new vault another master password.
+    has_another_password: bool,
 
     trouble: Option<FileTrouble>,
     chosen: Option<PathBuf>,
@@ -252,6 +254,7 @@ impl FirstStart {
             shows_secret: false,
             has_sheet: false,
             pdf_failed: false,
+            has_another_password: false,
             trouble: None,
             chosen: None,
             shared: false,
@@ -642,6 +645,19 @@ impl FirstStart {
         if self.step == Step::Sheet {
             self.shows_secret = shows;
         }
+    }
+
+    /// The master password was changed in the settings, and the one there is to
+    /// copy down opens the vault no more.
+    pub fn password_changed(&mut self) {
+        if self.step == Step::Sheet {
+            self.wipe();
+            self.has_another_password = true;
+        }
+    }
+
+    pub fn has_another_password(&self) -> bool {
+        self.has_another_password
     }
 
     /// The sheet was printed, or saved as a PDF. The page stays: now the words

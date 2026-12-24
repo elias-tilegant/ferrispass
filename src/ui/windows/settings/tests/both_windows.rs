@@ -207,6 +207,22 @@ fn a_lock_wipes_both_windows(cx: &mut TestAppContext) {
     assert!(!says(cx, "Mailbox") && !app.main_says(cx, "Mailbox"));
 }
 
+/// ⌘Q in the settings while an entry in the main window is not saved. A second
+/// one quits, so somebody has to see why the first did not.
+#[gpui::test]
+fn what_holds_quitting_back_comes_to_the_front(cx: &mut TestAppContext) {
+    let app = both(cx);
+    begin_an_entry(cx, &app.state, app.main);
+    app.open(cx, None);
+    press(cx, "cmd-q");
+    assert!(app.main_is_in_front(cx));
+    let notices = app.main.update(cx, |_, window, cx| {
+        gpui_component::WindowExt::notifications(window, cx).len()
+    });
+    assert_eq!(notices.expect("the main window"), 1);
+    assert!(cx.update(actions::quit_from_anywhere), "told once");
+}
+
 /// The keys are kept from other programs for the field in the window in front
 /// and for no other. The lock screen behind the settings has its caret in a
 /// field too.

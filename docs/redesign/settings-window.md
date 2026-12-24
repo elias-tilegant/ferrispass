@@ -17,7 +17,7 @@ The settings are a window of their own: 800 by 660 points, the pages on the left
 - Theme, text size and the density of the list are drawn as they are chosen, in every window that is open.
 - With large text the window is larger in the same proportion, so there is the same room for the words. It is never larger than the room between the menu bar and the Dock. A page that is higher than the window scrolls.
 - Something moves only after a click on it, in the window in front. A key, another window in front and Reduce Motion end it at once.
-- Unlocking, a sign-in and a new connection happen in the main window. The settings bring it forward. An entry there that is not saved holds that up, and the main window says so.
+- Unlocking, a sign-in and a new connection happen in the main window. The settings bring it forward, or open it beside the window of the first start. An entry there that is not saved holds that up, and the main window says so.
 - Keys, clicks and scrolling here count for the auto-lock like those in the main window.
 - A change that did not reach the disk is said on every page until one did.
 

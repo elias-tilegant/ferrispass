@@ -33,6 +33,10 @@ const SWITCHER_FIELD_CONTEXT: &str = "VaultSwitcher > Input";
 /// The key context of the settings while they are a window of their own.
 pub const SETTINGS_CONTEXT: &str = "Settings";
 
+/// The key context of the window of the first start. It has two of the keys
+/// that the other windows have, and Return and Escape of its own.
+pub const START_CONTEXT: &str = "FirstStart";
+
 /// The key context of the main window in its new shape, while a vault shows
 /// in it and nothing covers it. The window's root has it beside
 /// [`APP_CONTEXT`], so its keys work wherever the focus is.
@@ -276,6 +280,20 @@ pub(crate) fn notify_main_window(
     }
 }
 
+/// Says why nobody can quit or close `window` yet, in the main window, which
+/// comes to the front for it: the settings can lie over it. The window of the
+/// first start has no place for such words, so the main one opens beside it.
+fn say_what_holds_it_back(window: Option<&mut Window>, message: SharedString, cx: &mut App) {
+    let start = start::handle(cx);
+    if let Some(window) = window.filter(|window| Some(window.window_handle()) != start) {
+        window.push_notification(message, cx);
+        return;
+    }
+    cx.defer(move |cx| {
+        start::with_the_main_window(cx, |cx| notify_main_window(None, message, cx));
+    });
+}
+
 /// Open the "New group" modal targeting the database root. Dispatched by
 /// the `+` button next to the "Groups" section heading.
 #[derive(Clone, PartialEq, Default, Debug, gpui::Action)]
@@ -324,7 +342,7 @@ fn block_lifecycle_action_while_saving(window: Option<&mut Window>, cx: &mut App
         },
     };
 
-    notify_main_window(window, message, cx);
+    say_what_holds_it_back(window, message.into(), cx);
     true
 }
 
@@ -348,7 +366,7 @@ fn block_lifecycle_action_over_dirty_editor(window: Option<&mut Window>, cx: &mu
         return false;
     }
     let message = "This entry has unsaved changes. Save it, or repeat this to discard it.";
-    notify_main_window(window, message, cx);
+    say_what_holds_it_back(window, message.into(), cx);
     true
 }
 
@@ -477,36 +495,37 @@ pub(crate) fn close_main_window(cx: &mut App) {
     if crate::ui::windows::settings::close_in_front(cx) {
         return;
     }
-    // They are two while a file from the Finder is open beside the first start.
-    for window in [start::handle(cx), main_window(cx)].into_iter().flatten() {
-        let closed = window.update(cx, |_root, window, cx| {
-            let key = window.is_window_active();
-            if key {
-                request_window_close(window, cx);
-            }
-            key
-        });
-        if closed.unwrap_or(false) {
-            return;
-        }
-    }
-    if crate::ui::windows::panel::is_open(cx) {
+    let closes = |window: &mut Window, cx: &mut App| {
+        request_window_close(window, cx);
+    };
+    if !in_the_key_window(cx, closes) && crate::ui::windows::panel::is_open(cx) {
         cx.defer(crate::ui::windows::panel::close);
     }
 }
 
-/// Cmd+M: minimize the main window while it is the key window. With the quick
-/// access panel in front it does nothing; the panel is not minimized either.
-pub(crate) fn minimize_main_window(cx: &mut App) {
-    if crate::ui::windows::settings::minimize_in_front(cx) {
-        return;
-    }
-    if let Some(main) = main_window(cx) {
-        let _ = main.update(cx, |_root, window, _cx| {
-            if window.is_window_active() {
-                window.minimize_window();
+/// Runs `f` in the main window or in the one of the first start, if one of
+/// them is the key window, and returns whether it was. They are two while the
+/// main window is open beside the first start.
+fn in_the_key_window(cx: &mut App, f: impl Fn(&mut Window, &mut App)) -> bool {
+    let windows = [start::handle(cx), main_window(cx)];
+    windows.into_iter().flatten().any(|window| {
+        let ran = window.update(cx, |_root, window, cx| {
+            let key = window.is_window_active();
+            if key {
+                f(window, cx);
             }
+            key
         });
+        ran.unwrap_or(false)
+    })
+}
+
+/// Cmd+M: minimize the main window or the first start while it is the key
+/// window. With the quick access panel in front it does nothing; the panel is
+/// not minimized either.
+pub(crate) fn minimize_main_window(cx: &mut App) {
+    if !crate::ui::windows::settings::minimize_in_front(cx) {
+        in_the_key_window(cx, |window, _cx| window.minimize_window());
     }
 }
 
@@ -718,7 +737,8 @@ pub fn bind_main_window_keys(cx: &mut App) {
     crate::ui::ds::components::security::bind_keys(cx);
 }
 
-/// The keys of the settings window, and what brings it back to the front from
+/// The keys of the settings window, and what opens it from the one of the
+/// first start, which locks as well, or brings it back to the front from
 /// the menu while it is not the main window that has the keyboard. They come
 /// with the main window in its new shape; the old one shows a dialog.
 pub fn bind_settings_keys(cx: &mut App) {
@@ -726,6 +746,8 @@ pub fn bind_settings_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("cmd-,", OpenSettings, Some(SETTINGS_CONTEXT)),
         KeyBinding::new("cmd-l", LockVault, Some(SETTINGS_CONTEXT)),
+        KeyBinding::new("cmd-,", OpenSettings, Some(START_CONTEXT)),
+        KeyBinding::new("cmd-l", LockVault, Some(START_CONTEXT)),
     ]);
     cx.bind_keys((1..=9).map(|number| {
         let keys = format!("cmd-{number}");

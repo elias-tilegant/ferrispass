@@ -1,0 +1,453 @@
+//! The first start beside the settings and the main window. Whichever of them
+//! there are, and in whichever order they came, there is one lock, one way to
+//! quit and one place for what holds it back.
+
+use gpui_component::WindowExt as _;
+
+use super::*;
+use crate::app::services::hotkeys::Shortcut as Which;
+use crate::app::services::settings::{SettingsStore, keep_in_memory};
+use crate::app::services::shortcuts;
+use crate::app::shortcuts::Combo;
+use crate::app::{Overlay, PasswordChange, with_shared_shell};
+use crate::autotype::hotkey::fake as refuses;
+use crate::keepass::{EntryDraft, VaultDocument};
+use crate::platform::keyboard::{Pressed, fake as keyboard};
+use crate::ui::ds::a11y_prefs::fake::VOICEOVER;
+use crate::ui::ds::components::main_window::heard::{self, Heard};
+use crate::ui::vm::settings::Page;
+use crate::ui::vm::settings::vault::Act;
+use crate::ui::vm::start::sheet_page;
+use crate::ui::windows::settings::{self, tests as options};
+
+const TYPED: &str = "SENTINEL-TYPED";
+const ENTRY: &str = "Mailbox";
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Kind {
+    FirstStart,
+    Settings,
+    Main,
+}
+
+/// The app as it is with the new main window, before there is a window.
+fn with_all_windows(cx: &mut TestAppContext) -> Entity<AppState> {
+    if cx.update(|cx| cx.try_global::<Prepared>().is_none()) {
+        cx.update(keep_in_memory);
+        cx.update(|cx| cx.set_global(window::ComesWithTheApp));
+        let state = prepare(cx);
+        cx.update(actions::bind_main_window_keys);
+        cx.update(actions::bind_settings_keys);
+        return state;
+    }
+    prepare(cx)
+}
+
+fn first_start(cx: &mut TestAppContext, state: Entity<AppState>) -> Start {
+    let settings = Rc::new(Settings::default());
+    cx.update(|cx| window::open_with(state.clone(), settings.clone(), cx));
+    cx.run_until_parked();
+    the_window(cx, state, settings)
+}
+
+fn open_settings(cx: &mut TestAppContext, vault: Option<&Path>) -> AnyWindowHandle {
+    let place = vault.map(|vault| settings::Place::Vault(vault.to_path_buf()));
+    cx.update(|cx| settings::open(place, cx));
+    cx.run_until_parked();
+    options::handle(cx)
+}
+
+/// The main window in its new shape, beside whatever is there.
+fn open_main(cx: &mut TestAppContext) -> AnyWindowHandle {
+    cx.update(open_the_main_window);
+    cx.run_until_parked();
+    let main = cx.update(|cx| actions::main_window(cx)).expect("a window");
+    let shape = main.update(cx, |_, window, cx| {
+        with_shared_shell(cx, |shell, cx| {
+            shell.use_new_main_view(window, cx);
+        })
+    });
+    shape.expect("the window").expect("its shell");
+    cx.run_until_parked();
+    main
+}
+
+fn to_the_front(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    window
+        .update(cx, |_, window, _| window.activate_window())
+        .expect("the window");
+    cx.run_until_parked();
+}
+
+fn is_in_front(cx: &mut TestAppContext, window: AnyWindowHandle) -> bool {
+    window
+        .update(cx, |_, window, _| window.is_window_active())
+        .expect("the window")
+}
+
+fn notices(cx: &mut TestAppContext, window: AnyWindowHandle) -> usize {
+    window
+        .update(cx, |_, window, cx| window.notifications(cx).len())
+        .expect("the window")
+}
+
+fn says(cx: &mut TestAppContext, window: AnyWindowHandle, words: &str) -> bool {
+    let said = heard::in_a_frame(&mut VisualTestContext::from_window(window, cx));
+    let mut texts = said.iter().flat_map(Heard::texts);
+    texts.any(|text| text.contains(words))
+}
+
+fn is_unlocked(cx: &mut TestAppContext, app: &Start) -> bool {
+    app.state.read_with(cx, |state, _| state.has_any_unlocked())
+}
+
+fn close_all(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        for window in cx.windows() {
+            let _ = window.update(cx, |_, window, _| window.remove_window());
+        }
+        first_start::end(cx);
+    });
+    cx.run_until_parked();
+}
+
+/// Nothing somebody typed and nothing out of a vault is left in any window
+/// after a lock, in whichever order they came and whichever of them is in
+/// front.
+#[gpui::test]
+fn a_lock_leaves_nothing_in_any_window(cx: &mut TestAppContext) {
+    // A password on the screen is said only then.
+    VOICEOVER.set(true);
+    let orders = [
+        [Kind::FirstStart, Kind::Settings, Kind::Main],
+        [Kind::FirstStart, Kind::Main, Kind::Settings],
+        [Kind::Settings, Kind::FirstStart, Kind::Main],
+    ];
+    for (n, order) in orders.into_iter().enumerate() {
+        for front in order {
+            let case = format!("{order:?}, {front:?} in front");
+            let name = format!("Dreierlei {n} {front:?}");
+            let state = with_all_windows(cx);
+            if order[0] == Kind::Settings {
+                open_settings(cx, None);
+            }
+            let app = first_start(cx, state);
+            let words = app.up_to_the_words(cx, &name);
+            app.type_text(cx, &words);
+            app.type_text(cx, " ");
+            cx.run_until_parked();
+            app.on(cx, Step::Sheet);
+            app.with(cx, |view, _, cx| {
+                view.act(cx, |flow| flow.show_secret(true))
+            });
+            app.state.update(cx, |state, cx| {
+                let vault = state.document_for_test();
+                let root = vault.snapshot().root.id.clone();
+                let draft = EntryDraft {
+                    title: ENTRY.into(),
+                    ..EntryDraft::default()
+                };
+                vault.create_entry(&root, &draft).expect("an entry");
+                cx.notify();
+            });
+            let mut windows = [app.window; 3];
+            for (at, kind) in order.into_iter().enumerate() {
+                windows[at] = match kind {
+                    Kind::FirstStart => app.window,
+                    Kind::Main => open_main(cx),
+                    Kind::Settings => {
+                        let window = open_settings(cx, Some(&file(&name)));
+                        options::begin_to_change_the_password(cx, TYPED);
+                        window
+                    }
+                };
+            }
+            let window = |kind| windows[order.iter().position(|other| *other == kind).unwrap()];
+            assert_eq!(cx.update(|cx| cx.windows().len()), 3, "{case}");
+            assert!(says(cx, app.window, &words), "{case}");
+            assert!(says(cx, window(Kind::Main), ENTRY), "{case}");
+            assert!(options::holds_something(cx), "{case}");
+
+            to_the_front(cx, window(front));
+            cx.simulate_keystrokes(window(front), "cmd-l");
+            cx.run_until_parked();
+            assert!(!is_unlocked(cx, &app), "{case}");
+            assert!(!app.flow(cx, FirstStart::holds_a_secret), "{case}");
+            assert_eq!(app.secrets(cx), ["", "", ""], "{case}");
+            assert!(!options::holds_something(cx), "{case}");
+            for window in windows {
+                for secret in [&*words, ENTRY, TYPED] {
+                    assert!(!says(cx, window, secret), "{case}: {secret}");
+                }
+            }
+            close_all(cx);
+        }
+    }
+}
+
+/// ⌘, as in every other window.
+#[gpui::test]
+fn the_key_for_the_settings_opens_them(cx: &mut TestAppContext) {
+    let state = with_all_windows(cx);
+    let app = first_start(cx, state);
+    app.keys(cx, "cmd-,");
+    cx.run_until_parked();
+    let settings = options::handle(cx);
+    assert!(is_in_front(cx, settings) && app.is_there(cx));
+}
+
+/// ⌘L where there is no vault yet: the words go, as with every other lock.
+#[gpui::test]
+fn the_key_for_locking_takes_the_words(cx: &mut TestAppContext) {
+    let state = with_all_windows(cx);
+    let app = first_start(cx, state);
+    app.up_to_the_words(cx, "Vor dem Tresor");
+    app.keys(cx, "cmd-l");
+    app.on(cx, Step::Place);
+    assert!(!app.flow(cx, FirstStart::holds_a_secret));
+}
+
+/// Without the main window nothing would lock any more, and the settings are
+/// no reason to leave a vault open.
+#[gpui::test]
+fn closing_the_first_start_locks_beside_the_settings(cx: &mut TestAppContext) {
+    let state = with_all_windows(cx);
+    let app = first_start(cx, state);
+    app.with_a_vault(cx, "Nur Einstellungen");
+    let settings = open_settings(cx, Some(&file("Nur Einstellungen")));
+    options::begin_to_change_the_password(cx, TYPED);
+    app.close(cx);
+    assert_eq!(cx.update(|cx| cx.windows()), [settings]);
+    assert!(!is_unlocked(cx, &app) && !options::holds_something(cx));
+}
+
+/// The first start shows no notices, and a second press quits. Somebody has to
+/// read what is lost then.
+#[gpui::test]
+fn what_holds_quitting_back_is_said_in_the_main_window(cx: &mut TestAppContext) {
+    for key in ["cmd-q", "cmd-w"] {
+        let state = with_all_windows(cx);
+        let app = first_start(cx, state);
+        app.with_a_vault(cx, key);
+        // Somebody takes the file away, so there is nothing to save to.
+        fs::remove_file(file(key)).unwrap();
+        app.state.update(cx, |state, cx| state.save_async(cx));
+        cx.run_until_parked();
+        app.keys(cx, key);
+        cx.run_until_parked();
+        assert!(app.is_there(cx) && is_unlocked(cx, &app), "{key}");
+        let main = cx.update(|cx| actions::main_window(cx)).expect("a window");
+        assert_ne!(main, app.window, "{key}");
+        assert!(is_in_front(cx, main), "{key}");
+        assert_eq!(notices(cx, main), 1, "{key}");
+        assert!(cx.update(actions::quit_from_anywhere), "{key}: told once");
+        close_all(cx);
+    }
+}
+
+/// ⌘M is for the window in front, also beside the main one. The test platform
+/// has not implemented it.
+#[gpui::test]
+#[should_panic(expected = "not implemented")]
+fn minimize_reaches_the_first_start(cx: &mut TestAppContext) {
+    let state = with_all_windows(cx);
+    let app = first_start(cx, state);
+    app.with_a_vault(cx, "Ins Dock");
+    open_main(cx);
+    to_the_front(cx, app.window);
+    app.keys(cx, "cmd-m");
+    cx.run_until_parked();
+}
+
+/// The settings are open before there is a vault.
+#[gpui::test]
+fn a_new_vault_is_everywhere_at_once(cx: &mut TestAppContext) {
+    const NAME: &str = "Sofort überall";
+    let state = with_all_windows(cx);
+    let app = first_start(cx, state);
+    let settings = open_settings(cx, None);
+    assert!(!says(cx, settings, NAME));
+    to_the_front(cx, app.window);
+    app.with_a_vault(cx, NAME);
+    assert!(says(cx, settings, NAME), "in the sidebar");
+    assert_eq!(open_settings(cx, Some(&file(NAME))), settings);
+    options::begin_to_change_the_password(cx, TYPED);
+    app.state.update(cx, |state, cx| {
+        let health = state.vault_health().expect("an open vault");
+        assert_eq!(health.vaults.len(), 1);
+        assert_eq!(health.locked, [""; 0].map(PathBuf::from));
+        // Its owner has just made up the password and types it a few times
+        // before Touch ID is offered.
+        assert!(!state.may_offer_touch_id(&file(NAME)));
+        let root = state.document_for_test().snapshot().root.id.clone();
+        let made = state.create_entry(&root, EntryDraft::default(), cx);
+        assert!(made.is_ok() && state.shows_first_entry_hint());
+    });
+    let main = open_main(cx);
+    assert!(says(cx, main, NAME));
+}
+
+/// The words to copy down are the old ones once the settings have changed the
+/// master password. Somebody would write them on the sheet.
+#[gpui::test]
+fn a_changed_password_is_not_there_to_copy_down(cx: &mut TestAppContext) {
+    let state = with_all_windows(cx);
+    let app = first_start(cx, state);
+    let words = app.up_to_the_words(cx, "Gleich anders");
+    app.type_text(cx, &words);
+    app.type_text(cx, " ");
+    cx.run_until_parked();
+    app.with(cx, |view, _, cx| {
+        view.act(cx, |flow| flow.show_secret(true))
+    });
+    let vault = file("Gleich anders");
+    let new = zeroize::Zeroizing::new("harbour quilt seven lantern".to_string());
+    let judge = |_: &str, _: &[&str]| Ok::<_, ()>(());
+    let begun = app.state.update(cx, |state, cx| {
+        state.change_master_password(&vault, &words, new, &[], judge, cx)
+    });
+    begun.expect("it begins");
+    assert!(
+        app.flow(cx, FirstStart::holds_a_secret),
+        "it is not done yet"
+    );
+    cx.run_until_parked();
+    let change = app
+        .state
+        .read_with(cx, |state, _| state.password_change(&vault));
+    assert!(matches!(change, Some(PasswordChange::Done { .. })));
+    let why = |cx: &mut TestAppContext| {
+        assert!(!app.flow(cx, FirstStart::holds_a_secret));
+        app.flow(cx, |flow| sheet_page(flow).expect("the sheet").cleared)
+    };
+    assert_eq!(why(cx), Some(tr!("start.sheet.changed")));
+    app.keys(cx, "cmd-l");
+    app.on(cx, Step::Sheet);
+    assert_eq!(why(cx), Some(tr!("start.sheet.changed")));
+}
+
+/// What a button in the settings leads to is in the main window, which nobody
+/// has opened yet.
+#[gpui::test]
+fn the_settings_open_the_main_window_beside_the_first_start(cx: &mut TestAppContext) {
+    let state = with_all_windows(cx);
+    let app = first_start(cx, state);
+    app.with_a_vault(cx, "Von dort");
+    let vault = file("Von dort");
+    open_settings(cx, Some(&vault));
+    options::run(cx, Act::SetUpSync, &vault);
+    let main = cx.update(|cx| actions::main_window(cx)).expect("a window");
+    assert!(app.is_there(cx) && main != app.window && is_in_front(cx, main));
+    let overlay = app.state.read_with(cx, |state, _| state.overlay().clone());
+    assert_eq!(overlay, Overlay::Connect);
+}
+
+/// The main window is open already, with an entry that nobody has saved. To
+/// show another vault would lose it without a word. An entry of the new vault
+/// is in nobody's way.
+#[gpui::test]
+fn the_last_page_waits_for_an_entry_that_is_not_saved(cx: &mut TestAppContext) {
+    for of_another in [true, false] {
+        let name = format!("Zum Schluss {of_another}");
+        let state = with_all_windows(cx);
+        let app = first_start(cx, state);
+        app.with_a_vault(cx, &name);
+        app.with(cx, |view, _, cx| view.act(cx, FirstStart::sheet_done));
+        if of_another {
+            app.state.update(cx, |state, cx| {
+                let other = home().join("Aus dem Finder.kdbx");
+                state.request_password(other.clone(), cx);
+                let database = ::keepass::Database::new();
+                let snapshot = crate::keepass::repository::snapshot_from_database(&database);
+                let document = VaultDocument::new(database, snapshot, "another".into(), None);
+                state.open_for_test(other, document);
+                cx.notify();
+            });
+        }
+        let main = open_main(cx);
+        options::begin_an_entry(cx, &app.state, main);
+        to_the_front(cx, app.window);
+        app.keys(cx, "enter");
+        app.on(cx, Step::Reach);
+        let has_the_entry = |cx: &mut TestAppContext| {
+            app.state
+                .read_with(cx, |state, _| *state.overlay() == Overlay::AddEntry)
+        };
+        app.keys(cx, "enter");
+        cx.run_until_parked();
+        assert!(is_in_front(cx, main) && has_the_entry(cx));
+        assert_eq!(app.is_there(cx), of_another);
+        if of_another {
+            // Somebody has read that, and goes on.
+            to_the_front(cx, app.window);
+            app.keys(cx, "enter");
+            cx.run_until_parked();
+            assert!(!has_the_entry(cx));
+        }
+        assert_eq!(cx.update(|cx| cx.windows()), [main]);
+        let shown = app.state.read_with(cx, |state, _| state.vault_on_screen());
+        assert_eq!(shown, (Some(file(&name)), true));
+        close_all(cx);
+    }
+}
+
+/// Another app has the shortcut. The settings have the page for another one,
+/// and what is set there can be tried here at once.
+#[gpui::test]
+fn another_shortcut_is_chosen_in_the_settings(cx: &mut TestAppContext) {
+    refuses::reset();
+    let state = with_all_windows(cx);
+    let usual = cx.update(|cx| {
+        let settings = SettingsStore::handle(cx).read(cx).get();
+        settings.quick_access_hotkey.clone()
+    });
+    refuses::refuse(&usual);
+    let settings = last_page::from_the_settings();
+    cx.update(|cx| window::open_with(state.clone(), settings, cx));
+    cx.run_until_parked();
+    let app = the_window(cx, state, Rc::default());
+    app.with_a_vault(cx, "Anderes Kürzel");
+    app.with(cx, |view, _, cx| view.act(cx, FirstStart::sheet_done));
+    app.keys(cx, "enter");
+    app.on(cx, Step::Reach);
+    let shown = |cx: &mut TestAppContext| {
+        app.view
+            .read_with(cx, |view, cx| view.service.read(cx).shortcut(cx))
+    };
+    assert_eq!(shown(cx), Shortcut::NotSetUp);
+    app.click(cx, "fp-quiet-verb");
+    let window = options::handle(cx);
+    assert!(is_in_front(cx, window));
+    assert_eq!(options::place(cx), settings::Place::App(Page::Quick));
+    options::with(cx, |_, window, cx| {
+        shortcuts::listen(Which::QuickAccess, window, cx);
+    });
+    let combo = Combo::from_setting(&usual.replace('P', "K")).expect("a shortcut");
+    keyboard::press(Pressed {
+        code: combo.code().expect("a key"),
+        held: combo.held(),
+        repeats: false,
+    });
+    cx.simulate_keystrokes(window, "ctrl-alt-cmd-k");
+    cx.run_until_parked();
+    let Shortcut::Ready { key, worked, .. } = shown(cx) else {
+        panic!("another one is set up");
+    };
+    assert_eq!((key.as_str(), worked), ("K", false));
+    keyboard::reset();
+}
+
+/// The lock screen of a file, behind the settings.
+#[gpui::test]
+fn the_keys_are_kept_for_the_first_start_in_front(cx: &mut TestAppContext) {
+    let state = with_all_windows(cx);
+    let app = first_start(cx, state);
+    cx.update(|cx| incoming::open(no_vault("Hinter den Einstellungen"), cx));
+    cx.run_until_parked();
+    app.on(cx, Step::Unlock);
+    assert!(app.password_has_the_caret(cx) && holds(cx));
+    open_settings(cx, None);
+    assert!(!holds(cx));
+    to_the_front(cx, app.window);
+    assert!(holds(cx));
+}

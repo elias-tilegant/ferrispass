@@ -127,12 +127,12 @@ fn is_open(cx: &mut TestAppContext) -> bool {
     cx.update(|cx| cx.has_global::<SettingsWindow>())
 }
 
-fn handle(cx: &mut TestAppContext) -> AnyWindowHandle {
+pub(crate) fn handle(cx: &mut TestAppContext) -> AnyWindowHandle {
     cx.update(|cx| cx.global::<SettingsWindow>().handle)
 }
 
 /// Runs `f` in the view, as a handler of one of its elements does.
-fn with<R>(
+pub(crate) fn with<R>(
     cx: &mut TestAppContext,
     f: impl FnOnce(&mut SettingsView, &mut Window, &mut Context<SettingsView>) -> R,
 ) -> R {
@@ -161,7 +161,7 @@ fn write(cx: &mut TestAppContext, text: &str) {
     cx.run_until_parked();
 }
 
-fn place(cx: &mut TestAppContext) -> Place {
+pub(crate) fn place(cx: &mut TestAppContext) -> Place {
     with(cx, |view, _, _| view.place.clone())
 }
 
@@ -205,6 +205,44 @@ fn says(cx: &mut TestAppContext, words: &str) -> bool {
     let said = said(cx);
     let mut texts = said.iter().flat_map(Heard::texts);
     texts.any(|text| text.contains(words))
+}
+
+// For the tests of the windows beside this one.
+
+pub(crate) fn begin_to_change_the_password(cx: &mut TestAppContext, current: &str) {
+    press_on(cx, &Stop::Act(vault_vm::Act::ChangePassword));
+    write(cx, current);
+}
+
+/// Whether anything is typed or unfolded here, or was read out of a vault.
+pub(crate) fn holds_something(cx: &mut TestAppContext) -> bool {
+    let has_read = with(cx, |view, _, _| {
+        let facts = view.vault.as_ref();
+        facts.is_some_and(|facts| facts.open.is_some())
+    });
+    has_read || !typed(cx).is_empty() || step(cx).is_some()
+}
+
+/// Types the title of a new entry into the editor of the main window.
+pub(crate) fn begin_an_entry(
+    cx: &mut TestAppContext,
+    state: &Entity<AppState>,
+    main: AnyWindowHandle,
+) {
+    state.update(cx, |state, cx| state.open_overlay(Overlay::AddEntry, cx));
+    let typed = main.update(cx, |_, window, cx| {
+        let title = crate::app::with_shared_shell(cx, |shell, cx| {
+            shell.mark_entry_form_pristine(cx);
+            shell.new_entry_title_input().clone()
+        });
+        let title = title.expect("its shell");
+        title.update(cx, |title, cx| title.set_value("Router", window, cx));
+    });
+    typed.expect("the main window");
+}
+
+pub(crate) fn run(cx: &mut TestAppContext, act: vault_vm::Act, vault: &Path) {
+    with(cx, |view, window, cx| view.run(act, vault, window, cx));
 }
 
 /// The sheets a dialog came up for, each on this window.
@@ -635,6 +673,27 @@ fn a_new_password_wants_a_new_sheet(cx: &mut TestAppContext) {
     cx.run_until_parked();
     press_on(cx, &print);
     assert_eq!(printed(cx), ["Emergency sheet Work"]);
+}
+
+/// The dialog comes up a moment later, and the page can be another one by
+/// then.
+#[gpui::test]
+fn no_print_dialog_comes_up_over_another_page(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    app.unlock(cx, "Work");
+    let print_and = |cx: &mut TestAppContext, goes: bool| {
+        app.open(cx, vault("Work"));
+        with(cx, |view, window, cx| {
+            view.run(vault_vm::Act::PrintSheet, &path("Work"), window, cx);
+            if goes {
+                view.go_to(Place::App(Page::General), window, cx);
+            }
+        });
+        printed(cx).len()
+    };
+    assert_eq!(print_and(cx, true), 0);
+    assert_eq!(print_and(cx, false), 1);
+    answer_the_dialog(false);
 }
 
 /// Rule 4: whichever way the field goes, nothing that was typed stays, and

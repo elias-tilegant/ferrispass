@@ -364,7 +364,8 @@ pub struct SheetPage {
     pub slip_way: SharedString,
     /// The row with "Show".
     pub to_copy: Option<SharedString>,
-    /// In place of that row after a lock: why it is gone.
+    /// In place of that row after a lock and once the password is another:
+    /// why it is gone.
     pub cleared: Option<SharedString>,
     /// The sheet is printed or saved, so the main action goes on. Before that
     /// it prints, and going on is called "Later".
@@ -389,7 +390,10 @@ pub fn sheet_page(start: &FirstStart) -> Option<SheetPage> {
             true => tr!("start.sheet.own"),
             false => tr!("start.sheet.words"),
         }),
-        cleared: (!start.has_secret_to_copy()).then(|| tr!("start.sheet.cleared")),
+        cleared: (!start.has_secret_to_copy()).then(|| match start.has_another_password() {
+            true => tr!("start.sheet.changed"),
+            false => tr!("start.sheet.cleared"),
+        }),
         goes_on: start.has_sheet(),
         error: start.pdf_failed().then(|| tr!("start.sheet.pdf_failed")),
     })

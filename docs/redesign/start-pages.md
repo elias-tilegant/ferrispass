@@ -38,6 +38,10 @@ They are in `src/ui/ds/components/start/`, and the design gallery shows every pa
 - The browser opens once, after "Sign in with the browser" was pressed.
 - Nothing moves after a key, with Reduce Motion, next to an error, or in a window that is not in front.
 - When the first start is over, the main window opens first and this one goes after it.
+- ⌘L locks, ⌘, opens the settings, and ⌘M is for the window in front, as everywhere.
+- A second ⌘Q loses changes that could not be saved. This window shows no notices, so the main window opens beside it and says so at the first one.
+- If the master password is changed in the settings while the page with the sheet is up, the one there was to copy down is gone, and the page says why.
+- If the shortcut could not be set up, "Another shortcut…" opens the settings where it is chosen. The new one can be tried here at once.
 
 The password for a file that exists is asked for by the rules of the lock screen and opened by the same code, `src/app/unlock/password.rs`, which the old window uses too. There is no Touch ID on this page, since nothing is stored for a file that was never opened here.
 
@@ -51,7 +55,6 @@ Questions of the main window, such as the one about a file that another program 
 
 - The welcome has three ways and not four. "Move from another app" waits for the import.
 - "Show" on the last page opens Quick Access, which is what a click on the menu bar icon does.
-- The last page has no verb for another shortcut, because there is no page to go to yet.
 - When FerrisPass opens at login and there is no vault, no window comes up.
 
 ## Left to check on a Mac

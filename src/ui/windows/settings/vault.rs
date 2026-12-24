@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use gpui::{App, ClickEvent, Context, Entity, ParentElement as _, Styled as _, Window, div};
 
 use super::steps::Step;
-use super::{Place, Refused, SettingsView, Stop, sorted, with_the_vault_shown};
+use super::{Place, Refused, SettingsView, Stop, shows, sorted, with_the_vault_shown};
 use crate::app::AppState;
 use crate::app::actions::OpenConnect;
 use crate::app::read::VaultStanding;
@@ -276,7 +276,9 @@ impl SettingsView {
             Act::Remove => self.unfold(Step::Remove(vault), window, cx),
             Act::PrintSheet => {
                 let sheet = emergency_sheet::for_vault(path);
-                emergency_sheet::print(&sheet, window.window_handle(), |_| true, cx).detach();
+                let place = self.place.clone();
+                let is_wanted = move |cx: &App| shows(&place, cx);
+                emergency_sheet::print(&sheet, window.window_handle(), is_wanted, cx).detach();
             }
             Act::ShowFile => finder::show(path, cx),
             Act::ShowKeyFile => {

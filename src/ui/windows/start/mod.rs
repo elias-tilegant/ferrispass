@@ -31,12 +31,14 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 
-use crate::app::AppState;
+use crate::app::actions::{LockVault, START_CONTEXT};
 use crate::app::services::first_start::{self, FirstStartService, LastPage};
 use crate::app::services::join::JoinService;
+use crate::app::services::menubar;
 use crate::app::services::shortcuts::ShortcutFields;
 use crate::app::start::flow::{FirstStart, Step};
 use crate::app::start::join::{Join, Page as JoinPage};
+use crate::app::{AppState, with_shared_shell};
 use crate::platform::key_repeat;
 use crate::tr;
 use crate::ui::ds::a11y_prefs;
@@ -58,7 +60,9 @@ mod window;
 
 use existing::Lock;
 use slots::Slots;
-pub(crate) use window::{closed, handle, is_wanted, open, open_the_main_window};
+pub(crate) use window::{
+    closed, handle, is_wanted, open, open_the_main_window, with_the_main_window,
+};
 
 /// How long the button says "Copied".
 const COPIED: Duration = Duration::from_millis(1500);
@@ -512,7 +516,15 @@ impl StartView {
         self.service.update(cx, |service, cx| service.back(cx));
     }
 
+    /// To the vault. The main window can be open already, with an entry of
+    /// another one that is not saved. Then it says so, and this window stays.
     fn finish(&mut self, cx: &mut Context<Self>) {
+        let leaves_an_entry = self.service.read(cx).leaves_another_vault(cx)
+            && with_shared_shell(cx, |shell, cx| shell.entry_draft_blocks_close(cx)) == Some(true);
+        if leaves_an_entry {
+            cx.defer(open_the_main_window);
+            return;
+        }
         self.service.update(cx, |service, cx| service.finish(cx));
     }
 
@@ -715,10 +727,11 @@ impl Render for StartView {
         div()
             .id("start-window")
             .debug_selector(|| "fp-start-window".into())
-            .key_context("FirstStart")
+            .key_context(START_CONTEXT)
             .track_focus(&self.focus)
             .relative()
             .size_full()
+            .on_action(|_: &LockVault, _, cx| cx.defer(menubar::lock_all))
             .capture_key_down(cx.listener(Self::any_key_down))
             .on_key_down(cx.listener(Self::key_down))
             .on_drag_move(cx.listener(

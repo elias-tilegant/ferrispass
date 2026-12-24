@@ -30,6 +30,7 @@ use crate::ui::windows::main::new_main_window;
 mod keys;
 mod outside;
 mod room;
+mod together;
 mod unlocking;
 
 /// The settings, as far as the last page knows them.
