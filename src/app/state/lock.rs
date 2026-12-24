@@ -238,9 +238,12 @@ impl AppState {
     }
 
     /// `true` while a vault is being opened, also with the password Touch ID
-    /// gave. The vault is not `Opening` during that time.
+    /// gave, and beside the main window. The vault is not `Opening` during
+    /// that time.
     pub(crate) fn is_opening(&self) -> bool {
-        matches!(self.vault, VaultStatus::Opening { .. }) || self.biometric_answer_is_in()
+        matches!(self.vault, VaultStatus::Opening { .. })
+            || self.biometric_answer_is_in()
+            || self.held_elsewhere.contains(&Held::Unlock)
     }
 
     /// Whether the deferred-lock screen may offer "Discard changes and

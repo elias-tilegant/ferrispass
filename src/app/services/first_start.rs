@@ -13,8 +13,14 @@
 //!   background. If the window or a lock comes in between, the vault is made
 //!   all the same and stays locked: nobody may find it unlocked, and nobody
 //!   is to lose it.
+//! - One more vault takes the same way beside the main window, see
+//!   [`another`], and there the lock screen of a shared one is not that of the
+//!   app, see [`lock_screen`].
 //! - The shortcut and the login item belong to the settings. [`LastPage`] is
 //!   what the first start needs of them.
+
+mod another;
+mod lock_screen;
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -25,18 +31,21 @@ use gpui::{
 
 use super::emergency_sheet;
 use super::join::{JoinService, Joined};
-use super::lock::{self, Locked};
+use super::lock::{self, LockReason, LockWaits, Locked};
 use crate::app::start::flow::{Contents, Create, FirstStart, Step, Vault, is_keepass};
 use crate::app::start::make::{Made, make};
+use crate::app::start::purpose::Purpose;
 use crate::app::start::sheet::EmergencySheet;
 use crate::app::start::{Folders, Place};
 use crate::app::state::Held;
+use crate::app::time::wall_clock;
 use crate::app::{AppState, PasswordChange, with_shared_shell};
-use crate::keepass::create::is_taken;
+use crate::keepass::create::CreateError;
 use crate::keepass::password_rule::WordLanguage;
 use crate::platform::person;
 use crate::sync::shared_vault::Stop;
 use crate::ui::windows::start::open_the_main_window;
+use lock_screen::Beside;
 
 /// The shortcut for Quick Access, on the page that lets somebody try it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -84,6 +93,10 @@ pub struct FirstStartService {
     /// The vault at the end is on the list, or was. It gets there a moment
     /// after its page is up.
     was_listed: bool,
+    /// The lock screen of a shared vault, if it is not that of the app.
+    beside: Option<Beside>,
+    /// The vault the main window goes to after one more was made or joined.
+    to_show: Option<PathBuf>,
     /// A file that was opened in the Finder while the new vault is made.
     waiting: Option<PathBuf>,
     /// Goes up with every lock and with every vault that comes to the lock
@@ -91,9 +104,11 @@ pub struct FirstStartService {
     round: u64,
     /// The print dialog is open.
     is_printing: bool,
+    /// The main window was closed, and these pages went with it.
+    hides: bool,
     /// The pages of a shared vault, while they are needed.
     join: Option<(Entity<JoinService>, Subscription)>,
-    _subscriptions: [Subscription; 3],
+    _subscriptions: [Subscription; 4],
 }
 
 /// Whether somebody opens FerrisPass for the first time: it knows no vault.
@@ -106,28 +121,32 @@ pub fn running(cx: &App) -> Option<Entity<FirstStartService>> {
     cx.try_global::<Running>().map(|running| running.0.clone())
 }
 
-/// Begins a first start, or goes on with the one that is under way. For the
-/// window that shows it.
+/// Begins the pages for `purpose`, or goes on with those that are under way.
+/// For the window that shows them.
 pub fn begin(
     state: &Entity<AppState>,
+    purpose: Purpose,
     last_page: Rc<dyn LastPage>,
     cx: &mut App,
 ) -> Entity<FirstStartService> {
     if let Some(running) = running(cx) {
         return running;
     }
-    let service =
-        cx.new(|cx| FirstStartService::new(state.clone(), last_page, Folders::here(), cx));
+    let service = cx.new(|cx| FirstStartService::new(state.clone(), purpose, last_page, cx));
+    service.update(cx, FirstStartService::begins);
     cx.set_global(Running(service.clone()));
     service
 }
 
 /// The window is closed, or the main window has taken over. The secrets are
 /// wiped. A vault that was made or opened stays. One that is still on its way
-/// here, or waits for its password, is not waited for any more.
-pub fn end(cx: &mut App) {
-    if let Some(running) = running(cx) {
+/// here, or waits for its password, is not waited for any more. The answer is
+/// the vault the main window goes to, after one more was made or joined.
+pub fn end(cx: &mut App) -> Option<PathBuf> {
+    let running = running(cx);
+    if let Some(running) = &running {
         running.update(cx, |service, cx| {
+            service.closes(cx);
             service.leave_page(cx);
             if service.flow.step() == Step::Unlock {
                 service.back(cx);
@@ -140,6 +159,7 @@ pub fn end(cx: &mut App) {
         });
         cx.remove_global::<Running>();
     }
+    running.and_then(|running| running.read(cx).to_show.clone())
 }
 
 /// Whether the main window has an entry that is not saved, which another vault
@@ -160,26 +180,53 @@ fn word_language() -> WordLanguage {
     }
 }
 
+/// What the name begins with. Whoever makes one more vault gets the name of
+/// the first one only if they do not use it yet.
+fn first_name(purpose: Purpose, state: &AppState, folders: &Folders) -> String {
+    let name = crate::tr!("start.place.first_name").to_string();
+    if purpose.is_another() && another::is_used(&name, state, folders) {
+        return String::new();
+    }
+    name
+}
+
+fn begin_flow(purpose: Purpose, state: &AppState) -> FirstStart {
+    let folders = Folders::here();
+    let name = first_name(purpose, state, &folders);
+    let (language, about) = (word_language(), person::names());
+    match purpose {
+        Purpose::First => FirstStart::new(folders, language, name, about),
+        Purpose::Another(way) => FirstStart::another(way, folders, language, name, about),
+    }
+}
+
 impl FirstStartService {
     fn new(
         state: Entity<AppState>,
+        purpose: Purpose,
         last_page: Rc<dyn LastPage>,
-        folders: Folders,
         cx: &mut Context<Self>,
     ) -> Self {
-        let name = crate::tr!("start.place.first_name").to_string();
+        let flow = begin_flow(purpose, state.read(cx));
         let locks = lock::install(&state, cx);
         Self {
-            flow: FirstStart::new(folders, word_language(), name, person::names()),
+            flow,
             last_page,
             opened: None,
             was_listed: false,
+            beside: None,
+            to_show: None,
             waiting: None,
             round: 0,
             is_printing: false,
+            hides: false,
             join: None,
             _subscriptions: [
-                cx.subscribe(&locks, |service, _, _: &Locked, cx| service.locked(cx)),
+                cx.subscribe(&locks, |service, _, locked: &Locked, cx| {
+                    service.hides = locked.reason == LockReason::WindowClosed;
+                    service.locked(cx);
+                }),
+                cx.subscribe(&locks, |service, _, _: &LockWaits, cx| service.locked(cx)),
                 cx.observe(&state, Self::state_changed),
                 cx.on_app_quit(|service, cx| {
                     service.act(cx, FirstStart::lock);
@@ -215,12 +262,26 @@ impl FirstStartService {
         if !self.flow.is_joining() {
             self.join = None;
         }
-        let has_secret = self.flow.holds_a_secret();
-        self.state.update(cx, |state, cx| {
-            state.set_held(Held::NewPassword, has_secret, cx);
-        });
+        if now != Step::Unlock {
+            self.beside = None;
+        }
+        self.note_held(cx);
         cx.notify();
         answer
+    }
+
+    /// Tells the state what a lock would wipe here, and that a Mac that wakes
+    /// up finds an unlock under way. A lock closes the pages of one more vault,
+    /// so there is something to lock for as long as they are there.
+    fn note_held(&self, cx: &mut Context<Self>) {
+        let is_another = self.flow.purpose().is_another() && self.flow.step() != Step::Over;
+        let has_secret = self.flow.holds_a_secret();
+        let opens = self.beside.as_ref().is_some_and(Beside::is_opening);
+        self.state.update(cx, |state, cx| {
+            state.set_held(Held::Pages, is_another, cx);
+            state.set_held(Held::NewPassword, has_secret, cx);
+            state.set_held(Held::Unlock, opens, cx);
+        });
     }
 
     fn leave_page(&mut self, cx: &mut Context<Self>) {
@@ -238,11 +299,14 @@ impl FirstStartService {
             return true;
         }
         let leaves_lock_screen = self.flow.step() == Step::Unlock;
+        let is_beside = self.beside.is_some();
         let went = self.act(cx, FirstStart::back);
         if went && leaves_lock_screen {
             self.opened = None;
-            self.state
-                .update(cx, |state, cx| state.leave_lock_screen(cx));
+            if !is_beside {
+                self.state
+                    .update(cx, |state, cx| state.leave_lock_screen(cx));
+            }
         }
         went
     }
@@ -256,7 +320,8 @@ impl FirstStartService {
 
     /// On from the page of the place.
     pub fn place_done(&mut self, cx: &mut Context<Self>) {
-        let create = self.act(cx, |flow| flow.place_done(is_taken));
+        let places = self.state.read(cx).places();
+        let create = self.act(cx, |flow| flow.place_done(|file| places.is_free(file)));
         self.make(create, cx);
     }
 
@@ -271,8 +336,18 @@ impl FirstStartService {
             return;
         };
         let chosen = create.path.clone();
+        // The words take their time, and the main window is there meanwhile.
+        let places = self.state.read(cx).places();
+        if let Err(why) = places.is_free(&chosen)
+            // This one the disk says, at the moment the file is written.
+            && why != CreateError::NameTaken
+        {
+            self.act(cx, |flow| flow.made(&chosen, Err(why)));
+            return;
+        }
+        let is_another = self.flow.purpose().is_another();
         let copies = self.flow.folders().on_this_mac();
-        let made = cx.background_spawn(async move { make(create, &copies) });
+        let made = cx.background_spawn(async move { make(create, &copies, &places) });
         let state = self.state.clone();
         // Not kept with the window: a vault that is there has to be known,
         // whoever still looks.
@@ -283,6 +358,7 @@ impl FirstStartService {
                 .update(cx, |service, cx| {
                     service.opened = made.as_ref().ok().map(|made| made.file.clone());
                     let unlocked = service.act(cx, |flow| flow.made(&chosen, answer));
+                    service.opened = made.as_ref().ok().map(|made| made.file.clone());
                     (unlocked, service.waiting.take())
                 })
                 .unwrap_or_default();
@@ -290,13 +366,21 @@ impl FirstStartService {
             let Ok(Made { file, vault }) = made else {
                 return;
             };
-            state.update(cx, |state, cx| {
-                if stays_unlocked {
+            let is_locked_out = state.update(cx, |state, cx| {
+                let mut is_in = true;
+                if stays_unlocked && is_another {
+                    is_in = state.unlock_behind(file.clone(), vault, wall_clock(), cx);
+                    state.remember_new_vault(file, cx);
+                } else if stays_unlocked {
                     state.show_new_vault(file, vault, cx);
                 } else {
                     state.remember_new_vault(file, cx);
                 }
+                !is_in
             });
+            if is_locked_out {
+                let _ = service.update(cx, |service, cx| service.locked(cx));
+            }
             if let Some(file) = waiting {
                 cx.update(|cx| super::incoming::open(file, cx));
             }
@@ -362,7 +446,7 @@ impl FirstStartService {
     /// that every file is for this window, also one that it does not open: it
     /// says so, or goes on with what somebody was doing.
     pub fn take_file(&mut self, file: PathBuf, cx: &mut Context<Self>) -> bool {
-        if !self.flow.is_before_the_vault() {
+        if !self.flow.files_are_for_it() {
             return false;
         }
         if self.flow.is_making() {
@@ -404,12 +488,17 @@ impl FirstStartService {
     pub fn join(&mut self, cx: &mut Context<Self>) -> Option<Entity<JoinService>> {
         self.act(cx, FirstStart::join);
         if self.flow.step() == Step::Join && self.join.is_none() {
-            let state = self.state.clone();
-            let join = cx.new(|cx| JoinService::new(state, cx));
-            let joined = cx.subscribe(&join, |service, _, Joined(copy), cx| {
+            let (state, purpose) = (self.state.clone(), self.flow.purpose());
+            let join = cx.new(|cx| JoinService::new(state, purpose, cx));
+            let joined = cx.subscribe(&join, |service, _, joined: &Joined, cx| {
+                let copy = joined.copy.clone();
                 service.opened = Some(copy.clone());
                 service.round += 1;
-                service.act(cx, |flow| flow.joined(copy));
+                if service.flow.purpose().is_another() {
+                    service.joined_beside(copy, joined.was_here, cx);
+                } else {
+                    service.act(cx, |flow| flow.joined(&copy));
+                }
             });
             self.join = Some((join, joined));
         }
@@ -439,6 +528,14 @@ impl FirstStartService {
             }
             // A page says whether the vault is locked.
             cx.notify();
+            return;
+        }
+        if let Some(beside) = &self.beside {
+            // Somebody has typed its password in the main window.
+            let vault = beside.vault().to_path_buf();
+            if state.read(cx).is_unlocked_path(&vault) {
+                self.goes_on_with(vault, cx);
+            }
             return;
         }
         let Some(file) = &self.opened else {
@@ -477,6 +574,8 @@ impl FirstStartService {
     /// that file.
     fn locked(&mut self, cx: &mut Context<Self>) {
         self.round += 1;
+        // The main window asks for the one that was in it.
+        self.to_show = None;
         self.act(cx, FirstStart::lock);
         if self.flow.step() != Step::Unlock {
             return;
@@ -489,6 +588,11 @@ impl FirstStartService {
             }
             _ => self.not_fetched(cx),
         }
+    }
+
+    /// Whether FerrisPass goes out of sight with these pages.
+    pub fn hides(&self) -> bool {
+        self.hides
     }
 
     // The end.

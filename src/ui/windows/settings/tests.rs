@@ -189,7 +189,7 @@ fn has_focus(cx: &mut TestAppContext, stop: &Stop) -> bool {
 }
 
 /// What is in the password fields.
-fn typed(cx: &mut TestAppContext) -> String {
+pub(crate) fn typed(cx: &mut TestAppContext) -> String {
     with(cx, |view, _, cx| {
         [Field::Current, Field::New, Field::Again]
             .map(|field| view.fields.typed(field, cx).to_string())
@@ -701,12 +701,15 @@ fn a_print_dialog_comes_up_only_where_it_is_wanted(cx: &mut TestAppContext) {
         assert_eq!(with(cx, |view, _, _| view.prints), printed == 1);
         printed
     };
-    let ways: [(&str, Between); 2] = [
+    let ways: [(&str, Between); 3] = [
         ("another page", |view, window, cx| {
             view.go_to(Place::App(Page::General), window, cx);
         }),
         ("a lock", |_, _, cx| {
             cx.defer(|cx| lock::lock_all(lock::LockReason::Idle, cx));
+        }),
+        ("a lock that asks first", |_, _, cx| {
+            cx.defer(lock::lock_waits);
         }),
     ];
     for (what, between) in ways {

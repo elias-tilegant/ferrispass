@@ -108,17 +108,21 @@ struct Bench {
 }
 
 fn bench(cx: &mut TestAppContext) -> Bench {
+    bench_for(Purpose::First, cx)
+}
+
+fn bench_for(purpose: Purpose, cx: &mut TestAppContext) -> Bench {
     fs::create_dir_all(home()).unwrap();
     let state = cx.new(|_| AppState::default());
     let service = cx.update(|cx| {
         share_state_for_test(cx, state.clone());
-        cx.new(|cx| JoinService::new(state.clone(), cx))
+        cx.new(|cx| JoinService::new(state.clone(), purpose, cx))
     });
     let joined = Rc::new(RefCell::new(Vec::new()));
     let log = joined.clone();
     cx.update(|cx| {
-        cx.subscribe(&service, move |_, Joined(copy), _| {
-            log.borrow_mut().push(copy.clone());
+        cx.subscribe(&service, move |_, joined: &Joined, _| {
+            log.borrow_mut().push(joined.copy.clone());
         })
         .detach();
     });
@@ -188,7 +192,7 @@ fn copy_of(name: &str) -> PathBuf {
 }
 
 /// Remembers a vault as a copy of the file `item`.
-fn joined_before(item: &str) -> PathBuf {
+pub(crate) fn joined_before(item: &str) -> PathBuf {
     let copy = home().join(format!("{item}.kdbx"));
     fs::create_dir_all(home()).unwrap();
     fs::write(&copy, "").unwrap();

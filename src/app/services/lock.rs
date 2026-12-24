@@ -93,12 +93,20 @@ pub struct Locked {
     pub lost_draft: bool,
 }
 
+/// Somebody locks everything, and the main window asks about an entry that is
+/// not saved before it does. For the windows beside it: what is typed or to be
+/// read there does not wait for the answer.
+#[derive(Clone, Copy, Debug)]
+pub struct LockWaits;
+
 struct SharedLock(Entity<LockService>);
 
 impl Global for SharedLock {}
 
 pub struct LockService {
     state: Entity<AppState>,
+    /// How often everything was locked.
+    locks: u64,
     /// The vault on screen and whether it was open, when last looked.
     vault_seen: (Option<PathBuf>, bool),
     idle_check: Option<Task<()>>,
@@ -116,6 +124,7 @@ struct SessionWatch {
 }
 
 impl EventEmitter<Locked> for LockService {}
+impl EventEmitter<LockWaits> for LockService {}
 
 /// The app's lock service for `state`. The first call starts it.
 pub fn install(state: &Entity<AppState>, cx: &mut App) -> Entity<LockService> {
@@ -150,11 +159,29 @@ pub fn lock_all(reason: LockReason, cx: &mut App) {
     panel::close_and_forget(cx);
     // Queued before the state's own change, so that is the order in which
     // the views hear of the two. Both wait for the end of this update.
-    service.update(cx, |_, cx| cx.emit(Locked { reason, lost_draft }));
+    service.update(cx, |service, cx| {
+        service.locks += 1;
+        cx.emit(Locked { reason, lost_draft });
+    });
     state.update(cx, |state, cx| {
         let _ = state.lock_vault(cx);
     });
     wipe(cx);
+}
+
+/// Instead of [`lock_all`], while the main window asks. Every way to a lock
+/// that somebody chooses has to come here then.
+pub(crate) fn lock_waits(cx: &mut App) {
+    if let Some(service) = cx.try_global::<SharedLock>().map(|shared| shared.0.clone()) {
+        service.update(cx, |_, cx| cx.emit(LockWaits));
+    }
+}
+
+/// How often everything was locked. Whoever opens something a moment later
+/// finds out by it that a lock came in between.
+pub(crate) fn locks(cx: &App) -> u64 {
+    cx.try_global::<SharedLock>()
+        .map_or(0, |shared| shared.0.read(cx).locks)
 }
 
 /// Clears our copy on the clipboard, if it is still the newest thing there,
@@ -214,6 +241,7 @@ impl LockService {
     fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
         let settings = SettingsStore::handle(cx);
         let mut service = Self {
+            locks: 0,
             vault_seen: state.read(cx).vault_on_screen(),
             idle_check: None,
             #[cfg(target_os = "macos")]

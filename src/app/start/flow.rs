@@ -14,12 +14,17 @@
 //! 4. The name and the place stay when somebody goes back, and so do the
 //!    words as long as they are on the way to the vault.
 //! 5. There is always a way on.
+//! 6. One more vault has the same pages without the welcome and without the
+//!    last two. The main window is before the first one and after the last
+//!    one, and a lock leads there too. A file from outside is for the main
+//!    window.
 
 use std::path::{Path, PathBuf};
 
 use zeroize::Zeroizing;
 
 use super::place::{FileName, Folders, Place, Start};
+use super::purpose::{Purpose, Way};
 use super::recall::Recall;
 use crate::app::kinds::{EntryKind, classify};
 use crate::domain::{VaultGroup, VaultSnapshot};
@@ -203,6 +208,7 @@ pub struct FirstStart {
     language: WordLanguage,
     /// Names of the person, which programs try first.
     about: Vec<String>,
+    purpose: Purpose,
     step: Step,
 
     name: String,
@@ -242,7 +248,8 @@ impl FirstStart {
             folders,
             language,
             about,
-            step: Step::Welcome,
+            purpose: Purpose::First,
+            step: Purpose::First.first_page(),
             name,
             place: Place::ThisMac,
             failure: None,
@@ -264,8 +271,28 @@ impl FirstStart {
         }
     }
 
+    /// The same for one more vault, which begins with the page of `way`.
+    pub fn another(
+        way: Way,
+        folders: Folders,
+        language: WordLanguage,
+        name: String,
+        about: Vec<String>,
+    ) -> Self {
+        let purpose = Purpose::Another(way);
+        Self {
+            purpose,
+            step: purpose.first_page(),
+            ..Self::new(folders, language, name, about)
+        }
+    }
+
     pub fn step(&self) -> Step {
         self.step
+    }
+
+    pub fn purpose(&self) -> Purpose {
+        self.purpose
     }
 
     pub fn folders(&self) -> &Folders {
@@ -325,7 +352,7 @@ impl FirstStart {
             Step::Place => {
                 self.wipe();
                 self.failure = None;
-                Step::Welcome
+                self.purpose.before_the_first_page()
             }
             Step::Words => Step::Place,
             Step::Own => {
@@ -342,7 +369,7 @@ impl FirstStart {
             }
             Step::Elsewhere => Step::Open,
             Step::Join if self.joins_from_elsewhere => Step::Elsewhere,
-            Step::Join => Step::Welcome,
+            Step::Join => self.purpose.before_the_first_page(),
             Step::Unlock => {
                 self.chosen = None;
                 if self.shared { Step::Join } else { Step::Open }
@@ -411,14 +438,17 @@ impl FirstStart {
         self.confirmed
     }
 
-    /// On from the place. `is_taken` says whether there is a file already.
-    pub fn place_done(&mut self, is_taken: impl FnOnce(&Path) -> bool) -> Option<Create> {
+    /// On from the place, if `is_free` lets a vault be made there.
+    pub fn place_done(
+        &mut self,
+        is_free: impl FnOnce(&Path) -> Result<(), CreateError>,
+    ) -> Option<Create> {
         if !self.is_on(Step::Place) {
             return None;
         }
         let file = self.new_file()?;
-        if is_taken(&file) {
-            self.failure = Some(CreateError::NameTaken);
+        if let Err(why) = is_free(&file) {
+            self.failure = Some(why);
             return None;
         }
         self.failure = None;
@@ -605,6 +635,11 @@ impl FirstStart {
             return false;
         };
         self.secrets.recall = Recall::default();
+        if self.step == Step::Over {
+            // A lock led to the main window, which hears of the vault from
+            // whoever made it.
+            return false;
+        }
         match answer {
             Ok(()) => {
                 self.secrets.before = None;
@@ -677,7 +712,7 @@ impl FirstStart {
     pub fn sheet_done(&mut self) {
         if self.step == Step::Sheet {
             self.wipe();
-            self.step = Step::Ready;
+            self.step = self.purpose.after_the_vault();
         }
     }
 
@@ -690,24 +725,29 @@ impl FirstStart {
         }
     }
 
-    /// Whether files from outside are for this window. Once there is a vault,
-    /// they open in the main window.
-    pub fn is_before_the_vault(&self) -> bool {
-        !matches!(
-            self.step,
-            Step::Sheet | Step::Ready | Step::Reach | Step::Over
-        )
+    /// Whether files from outside are for these pages. They open in the main
+    /// window once there is a vault, and always if that was there first.
+    pub fn files_are_for_it(&self) -> bool {
+        self.purpose == Purpose::First
+            && !matches!(
+                self.step,
+                Step::Sheet | Step::Ready | Step::Reach | Step::Over
+            )
     }
 
-    /// Whether a file can be dropped on the window.
+    /// Whether a file can be dropped on the window. In front of the main
+    /// window it always can, and opens there.
     pub fn takes_a_file(&self) -> bool {
-        self.is_before_the_vault() && !self.is_making()
+        match self.purpose {
+            Purpose::First => self.files_are_for_it() && !self.is_making(),
+            Purpose::Another(_) => self.step != Step::Over,
+        }
     }
 
     /// A file was chosen, dropped or opened. True if it goes to the lock
     /// screen, which begins with everything else forgotten.
     pub fn take_file(&mut self, file: &Path) -> bool {
-        if !self.takes_a_file() {
+        if !self.files_are_for_it() || self.is_making() {
             return false;
         }
         if !is_keepass(file) {
@@ -732,7 +772,7 @@ impl FirstStart {
     /// The file on the lock screen is none that opens, and another one is
     /// chosen in its place.
     pub fn cannot_be_opened(&mut self) {
-        if self.step == Step::Unlock {
+        if self.step == Step::Unlock && self.purpose == Purpose::First {
             self.chosen = None;
             self.shared = false;
             self.step = Step::Open;
@@ -792,7 +832,16 @@ impl FirstStart {
                 contents,
                 shared: self.shared,
             });
-            self.step = Step::Ready;
+            self.step = self.purpose.after_the_vault();
+        }
+    }
+
+    /// The main window goes on with the shared vault: it is on its list
+    /// already, or somebody has unlocked it there.
+    pub fn goes_on_in_the_main_window(&mut self) {
+        if self.purpose.is_another() && self.is_joining() {
+            self.chosen = None;
+            self.step = Step::Over;
         }
     }
 
@@ -841,9 +890,14 @@ impl FirstStart {
     }
 
     /// Everything is locked. The secrets go, and with them the pages that
-    /// need them.
+    /// need them. One more vault is over with that: the lock screen of the
+    /// main window comes, and nothing stays open in front of it.
     pub fn lock(&mut self) {
         self.wipe();
+        if self.purpose.is_another() {
+            self.chosen = None;
+            self.step = Step::Over;
+        }
         if let Making::Under { locked } = &mut self.making {
             // The file may be there already, so only the answer can tell
             // where this goes on.

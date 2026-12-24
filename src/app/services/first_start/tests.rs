@@ -21,6 +21,9 @@ use crate::keepass::create::CreateError;
 use crate::sync::icloud::fake_drive;
 use crate::ui::windows::panel::tests::open_app_without_a_window;
 
+mod another;
+mod places;
+
 /// The settings, as far as the last page knows them.
 #[derive(Default)]
 struct Settings {
@@ -72,7 +75,7 @@ fn bench_with(settings: Settings, cx: &mut TestAppContext) -> Bench {
     let settings = Rc::new(settings);
     let service = cx.update(|cx| {
         share_state_for_test(cx, state.clone());
-        begin(&state, settings.clone(), cx)
+        begin(&state, Purpose::First, settings.clone(), cx)
     });
     Bench {
         state,
@@ -145,6 +148,14 @@ impl Bench {
     fn watched(&self, cx: &mut TestAppContext) -> bool {
         self.state
             .read_with(cx, |state, _| state.has_anything_to_lock())
+    }
+}
+
+/// What the pages of a shared vault say at their end.
+fn joined(copy: &Path) -> Joined {
+    Joined {
+        copy: copy.to_path_buf(),
+        was_here: false,
     }
 }
 
@@ -557,7 +568,7 @@ fn a_closed_window_leaves_no_lock_screen_and_no_download(cx: &mut TestAppContext
     assert!(app.state.read_with(cx, |state, _| is_due(state)));
 
     let app = Bench {
-        service: cx.update(|cx| begin(&app.state, app.settings.clone(), cx)),
+        service: cx.update(|cx| begin(&app.state, Purpose::First, app.settings.clone(), cx)),
         ..app
     };
     start_a_download_that_fails(&app, "Zuletzt", cx);
@@ -716,7 +727,7 @@ fn without_a_switch_no_login_item_is_made(cx: &mut TestAppContext) {
 fn the_window_can_be_opened_again_where_it_was(cx: &mut TestAppContext) {
     let app = bench(cx);
     app.up_to_the_button("Wieder", cx);
-    let again = cx.update(|cx| begin(&app.state, app.settings.clone(), cx));
+    let again = cx.update(|cx| begin(&app.state, Purpose::First, app.settings.clone(), cx));
     assert_eq!(again, app.service);
 }
 
@@ -735,7 +746,7 @@ fn the_pages_of_a_shared_vault_live_as_long_as_they_are_needed(cx: &mut TestAppC
     });
     assert!(app.act(cx, FirstStartService::back));
     assert_eq!(app.step(cx), Step::Join);
-    join.update(cx, |_, cx| cx.emit(Joined(copy.clone())));
+    join.update(cx, |_, cx| cx.emit(joined(&copy)));
     cx.run_until_parked();
     assert_eq!(app.step(cx), Step::Unlock);
     assert!(app.act(cx, FirstStartService::back));
@@ -797,7 +808,7 @@ fn a_shared_vault_that_is_gone_after_a_lock_says_so(cx: &mut TestAppContext) {
     let join = app.act(cx, FirstStartService::join).unwrap();
     app.state
         .update(cx, |state, cx| state.request_password(copy.clone(), cx));
-    join.update(cx, |_, cx| cx.emit(Joined(copy.clone())));
+    join.update(cx, |_, cx| cx.emit(joined(&copy)));
     cx.run_until_parked();
     assert_eq!(app.step(cx), Step::Unlock);
     fs::remove_file(copy).unwrap();

@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime};
 use chrono::Local;
 use gpui::{App, Context, ParentElement as _, SharedString, Styled as _, Window, div};
 
-use super::{StartView, below};
+use super::{StartView, below, two_lines};
 use crate::app::start::join::{Ask, Join, Page as JoinPage};
 use crate::sync::shared_vault::Stop;
 use crate::tr;
@@ -199,8 +199,15 @@ impl StartView {
             |view, _, cx| view.join_act(cx, Join::no_link),
             cx,
         );
+        let lead = match self.neighbour(cx) {
+            Some(vault) => two_lines(
+                tr!("start.another.beside", vault = vault),
+                tr!("join.link.text"),
+            ),
+            None => tr!("join.link.text"),
+        };
         let page = StartPage::new(tr!("join.link.title"))
-            .lead(tr!("join.link.text"))
+            .lead(lead)
             .child(
                 LargeField::plain(tr!("join.link.label"), &self.link)
                     .focused(Self::is_focused(&self.link, window, cx)),

@@ -373,10 +373,15 @@ fn block_lifecycle_action_over_dirty_editor(window: Option<&mut Window>, cx: &mu
     true
 }
 
-fn request_quit(cx: &mut App) -> bool {
-    if block_lifecycle_action_while_saving(None, cx)
+/// Whether the main window has a reason to stay open. It comes to the front and
+/// says it.
+fn main_window_holds_back(cx: &mut App) -> bool {
+    block_lifecycle_action_while_saving(None, cx)
         || block_lifecycle_action_over_dirty_editor(None, cx)
-    {
+}
+
+fn request_quit(cx: &mut App) -> bool {
+    if main_window_holds_back(cx) {
         return false;
     }
     quit(cx);
@@ -433,6 +438,11 @@ fn remember_window_geometry(window: &Window, cx: &mut App) {
 /// Native window-close callbacks run while that window is already on GPUI's
 /// update stack, so notify it directly instead of resolving `active_window`.
 pub(crate) fn request_window_close(window: &mut Window, cx: &mut App) -> bool {
+    // Nothing is locked with this one, so no save has to wait for it.
+    if start::is_in_front_of_the_main_one(window, cx) {
+        start::closed(window, cx);
+        return false;
+    }
     if block_lifecycle_action_while_saving(Some(window), cx) {
         return false;
     }
@@ -567,10 +577,7 @@ pub fn init(cx: &mut App) {
     cx.on_action(|_: &InstallTerminalCommand, cx: &mut App| terminal_command::install(cx));
 
     cx.on_action(|_: &RestartToUpdate, cx: &mut App| {
-        if block_lifecycle_action_while_saving(None, cx) {
-            return;
-        }
-        if block_lifecycle_action_over_dirty_editor(None, cx) {
+        if main_window_holds_back(cx) {
             return;
         }
         restart(cx);

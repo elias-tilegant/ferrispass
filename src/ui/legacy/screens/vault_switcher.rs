@@ -1,5 +1,5 @@
 //! The vault switcher (Command+O): a field to search in, every vault
-//! FerrisPass knows, and the two ways to one it does not know.
+//! FerrisPass knows, and the ways to one it does not know.
 //!
 //! It lies over whatever is in the window, also over the lock screen. The
 //! arrow keys move the mark while the keyboard stays in the field, Return
@@ -28,7 +28,7 @@ use crate::ui::ds::components::{SearchLine, box_shadows};
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
-use crate::ui::vm::switcher::{Row, Stop, Switcher};
+use crate::ui::vm::switcher::{Row, Stop, Switcher, WAYS};
 
 const WIDTH: f32 = 440.;
 /// How far the card hangs below the upper edge of the window.
@@ -46,6 +46,7 @@ pub struct VaultSwitcher {
     scroll: ScrollHandle,
     /// Where somebody has put the mark, since the last letter.
     put: Option<Stop>,
+    ways: &'static [Stop],
     _subscriptions: Vec<gpui::Subscription>,
 }
 
@@ -79,8 +80,14 @@ impl VaultSwitcher {
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             put: None,
+            ways: &WAYS[1..],
             _subscriptions,
         }
+    }
+
+    /// The new window can also make a vault.
+    pub fn offer_new_vaults(&mut self) {
+        self.ways = &WAYS;
     }
 
     /// Begins anew, with an empty field that has the keyboard.
@@ -113,7 +120,7 @@ impl VaultSwitcher {
         let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
         let query = self.input.read(cx).value();
         let vaults = self.state.read(cx).known_vaults();
-        Switcher::new(&vaults, &query, home.as_deref())
+        Switcher::new(&vaults, self.ways, &query, home.as_deref())
     }
 
     fn step(&mut self, delta: isize, cx: &mut Context<Self>) {
@@ -204,6 +211,7 @@ impl VaultSwitcher {
     ) -> AnyElement {
         let ink = cx.ds().colors.text_secondary.hsla;
         let id = match stop {
+            Stop::NewVault => "vault-switcher-new",
             Stop::SharePoint => "vault-switcher-sharepoint",
             _ => "vault-switcher-file",
         };
@@ -316,7 +324,8 @@ impl Render for VaultSwitcher {
             .enumerate()
             .map(|(at, row)| self.row(at, row, &marked, cx))
             .collect();
-        let ways = [
+        let ways: Vec<AnyElement> = [
+            (Stop::NewVault, FpIcon::Plus, tr!("action.new_vault.label")),
             (
                 Stop::OpenFile,
                 FpIcon::File,
@@ -328,7 +337,10 @@ impl Render for VaultSwitcher {
                 tr!("action.add_sharepoint.label"),
             ),
         ]
-        .map(|(stop, icon, words)| self.way(stop, icon, words, &marked, cx));
+        .into_iter()
+        .filter(|(stop, ..)| self.ways.contains(stop))
+        .map(|(stop, icon, words)| self.way(stop, icon, words, &marked, cx))
+        .collect();
         let above = if !rows.is_empty() {
             let vaults = div()
                 .id("vault-switcher-vaults")

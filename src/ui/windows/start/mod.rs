@@ -1,5 +1,6 @@
 //! The window that comes up while FerrisPass knows no vault: making one,
-//! opening one that is there, joining one that is shared.
+//! opening one that is there, joining one that is shared. Later it comes up in
+//! front of the main window for one more, made or joined.
 //!
 //! What comes next is decided by [`FirstStart`] and [`Join`], and what
 //! reaches outside is done by [`FirstStartService`]. This draws the page they
@@ -7,7 +8,8 @@
 //! somebody does.
 //!
 //! - Return is the main action of the page and nothing where that is neutral.
-//!   Escape goes one page back. Neither closes the window.
+//!   Escape goes one page back. Neither closes the window of a first start.
+//!   From the first page of one more vault, back is the main window.
 //! - A secret is in a field only while its page is on the screen. The fields
 //!   are emptied when the page changes, at every lock, and for every file that
 //!   comes to the lock screen. The five words never get into a field of the
@@ -39,6 +41,7 @@ use crate::app::services::settings::SettingsStore;
 use crate::app::services::shortcuts::ShortcutFields;
 use crate::app::start::flow::{FirstStart, Step};
 use crate::app::start::join::{Join, Page as JoinPage};
+use crate::app::start::purpose::Purpose;
 use crate::app::{AppState, Held};
 use crate::platform::key_repeat;
 use crate::tr;
@@ -47,6 +50,7 @@ use crate::ui::ds::components::main_window::{EntryShape, MainAction, QuietVerb};
 use crate::ui::ds::components::start::{DropArea, StartFrame};
 use crate::ui::ds::{ActiveTokens as _, DsTokens};
 use crate::ui::vm::panel::display_untrusted;
+use crate::ui::vm::start::name_of_the_vault;
 use crate::ui::widgets::secret_input::SecretInput;
 use crate::ui::windows::{input, main};
 
@@ -65,7 +69,8 @@ use existing::Lock;
 use secret_keys::SecretKeys;
 use slots::Slots;
 pub(crate) use window::{
-    closed, cover, handle, is_wanted, open, open_the_main_window, with_the_main_window,
+    closed, cover, handle, is_in_front_of_the_main_one, is_wanted, open, open_another,
+    open_the_main_window, with_the_main_window,
 };
 
 /// How long the button says "Copied".
@@ -128,11 +133,12 @@ pub struct StartView {
 impl StartView {
     pub fn new(
         state: Entity<AppState>,
+        purpose: Purpose,
         last_page: Rc<dyn LastPage>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let service = first_start::begin(&state, last_page, cx);
+        let service = first_start::begin(&state, purpose, last_page, cx);
         let plain =
             |window: &mut Window, cx: &mut Context<Self>| cx.new(|cx| InputState::new(window, cx));
         let secret = |window: &mut Window, cx: &mut Context<Self>| {
@@ -264,6 +270,11 @@ impl StartView {
         self.follow_joining(window, cx);
         let page = self.page_now(cx);
         if page == Page::Step(Step::Over) {
+            if self.page != page {
+                // The window stands for a moment longer, and keeps nothing.
+                let before = std::mem::replace(&mut self.page, page);
+                self.page_changed(before, window, cx);
+            }
             window::hand_over(window, cx);
             return;
         }
@@ -311,7 +322,11 @@ impl StartView {
             Page::Step(Step::Place) => {
                 let name = self.flow(cx).typed_name().to_owned();
                 self.fill(&self.name.clone(), &name, window, cx);
-                window.focus(&self.places, cx);
+                if name.is_empty() {
+                    self.focus_field(&self.name.clone(), window, cx);
+                } else {
+                    window.focus(&self.places, cx);
+                }
             }
             Page::Step(Step::Own) => {
                 // Whoever comes back to look finds it there, and shown.
@@ -684,7 +699,7 @@ impl StartView {
             Page::Step(Step::Place) => flow.failure().is_some(),
             Page::Step(Step::Open) => flow.file_trouble().is_some(),
             Page::Step(Step::Unlock) => {
-                let prompt = self.state.read(cx).unlock_prompt();
+                let prompt = self.service.read(cx).prompt(cx);
                 prompt.is_some_and(|prompt| prompt.error.is_some())
             }
             Page::Step(_) => false,
@@ -718,6 +733,10 @@ fn file_name(file: &std::path::Path) -> &str {
     file.file_name()
         .and_then(|name| name.to_str())
         .unwrap_or("")
+}
+
+fn two_lines(first: SharedString, second: SharedString) -> SharedString {
+    format!("{first}\n{second}").into()
 }
 
 /// Nothing is left of what was typed, and the next password is covered.
@@ -759,11 +778,13 @@ impl Render for StartView {
             .instead(held)
             .still(self.went_wrong(cx));
         let frame: AnyElement = if self.goes_back(cx) {
+            let label = if self.leads_out(cx) {
+                tr!("common.cancel")
+            } else {
+                tr!("common.back")
+            };
             frame
-                .back(
-                    tr!("common.back"),
-                    cx.listener(|view, _, _, cx| view.back(cx)),
-                )
+                .back(label, cx.listener(|view, _, _, cx| view.back(cx)))
                 .into_any_element()
         } else {
             frame.into_any_element()
@@ -794,6 +815,24 @@ impl Render for StartView {
 }
 
 impl StartView {
+    /// The vault in the main window, for the first page of one more.
+    fn neighbour(&self, cx: &App) -> Option<SharedString> {
+        if !self.flow(cx).purpose().is_another() {
+            return None;
+        }
+        let vault = self.state.read(cx).current_vault_path()?;
+        Some(name_of_the_vault(&vault))
+    }
+
+    /// Whether the way back from this page is the main window.
+    fn leads_out(&self, cx: &App) -> bool {
+        self.flow(cx).purpose().is_another()
+            && matches!(
+                self.page,
+                Page::Step(Step::Place) | Page::Join(JoinPage::Link)
+            )
+    }
+
     /// Whether the page has a way back. The welcome is the first one, and on
     /// the pages of a vault that exists there is nothing to go back to.
     fn goes_back(&self, cx: &App) -> bool {

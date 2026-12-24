@@ -151,6 +151,23 @@ fn a_place_that_does_not_work_has_room(cx: &mut TestAppContext) {
         );
         has_room(&app, cx, "a name that is taken");
 
+        // The longest reason: a connected vault whose file is gone.
+        let name = "Nicht an seinem Platz";
+        fs::remove_file(joined_before(name)).unwrap();
+        app.with(cx, |view, window, cx| {
+            view.act(cx, |flow| {
+                flow.type_name(name);
+                flow.choose_place(Place::Folder(home()));
+            });
+            view.go_on(window, cx);
+        });
+        let why = app.flow(cx, FirstStart::failure);
+        assert_eq!(why, Some(CreateError::FileMissing));
+        has_room(&app, cx, "a place that belongs to another vault");
+        app.with(cx, |view, _, cx| {
+            view.act(cx, |flow| flow.type_name("Schon vergeben"));
+        });
+
         // Whoever pressed the button sees why nothing came of it.
         for (text, width, height) in WINDOWS {
             cx.update(|cx| ds::apply_choice(ThemeChoice::Light, text, None, cx));

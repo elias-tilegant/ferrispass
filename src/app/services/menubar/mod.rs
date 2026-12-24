@@ -140,8 +140,12 @@ fn run(command: CommandId, just_locked: bool, cx: &mut App) {
     let needs_main = match command {
         CommandId::APP_OPEN | CommandId::APP_SETTINGS => true,
         CommandId::APP_LOCK_ALL => {
-            if !just_locked && !an_unsaved_entry_blocks_it(cx) {
-                lock::lock_all(LockReason::Menu, cx);
+            if !just_locked {
+                if an_unsaved_entry_blocks_it(cx) {
+                    lock::lock_waits(cx);
+                } else {
+                    lock::lock_all(LockReason::Menu, cx);
+                }
             }
             crate::app::with_shared_state(cx, |state, _| {
                 state.has_any_unlocked()

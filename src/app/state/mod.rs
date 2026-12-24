@@ -38,10 +38,12 @@ use zeroize::Zeroizing;
 
 use crate::app::services::settings::SettingsStore;
 
+mod beside;
 mod binding;
 mod browse;
 mod changed_file;
 mod connect;
+pub(crate) use beside::Fetching;
 pub(crate) use connect::Fetched;
 mod editor;
 mod failed_saves;

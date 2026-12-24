@@ -17,7 +17,7 @@ use super::*;
 use crate::app::actions;
 use crate::app::services::first_start::Shortcut;
 use crate::app::services::incoming;
-use crate::app::services::join::tests::{LINK, microsoft};
+use crate::app::services::join::tests::{LINK, joined_before, microsoft};
 use crate::app::services::lock::{LockReason, lock_all};
 use crate::app::start::home;
 use crate::app::start::recall::Mark;
@@ -27,7 +27,9 @@ use crate::sync::{http, tokens};
 use crate::ui::ds::components::start::BACK;
 use crate::ui::windows::main::new_main_window;
 
+mod another;
 mod keys;
+mod one_more;
 mod outside;
 mod room;
 mod secret_keys;
@@ -80,7 +82,7 @@ impl gpui::Global for Prepared {}
 fn start(cx: &mut TestAppContext) -> Start {
     let state = prepare(cx);
     let settings = Rc::new(Settings::default());
-    cx.update(|cx| window::open_with(state.clone(), settings.clone(), cx));
+    cx.update(|cx| window::open_with(state.clone(), Purpose::First, settings.clone(), cx));
     cx.run_until_parked();
     the_window(cx, state, settings)
 }
@@ -182,12 +184,20 @@ impl Start {
     /// its own, they share a home folder.
     fn up_to_the_words(&self, cx: &mut TestAppContext, name: &str) -> String {
         self.keys(cx, "1");
+        self.name_it_up_to_the_words(cx, name)
+    }
+
+    fn type_name(&self, cx: &mut TestAppContext, name: &str) {
         self.with(cx, |view, window, cx| {
             view.name
                 .update(cx, |field, cx| field.set_value("", window, cx));
             view.focus_field(&view.name.clone(), window, cx);
         });
         self.type_text(cx, name);
+    }
+
+    fn name_it_up_to_the_words(&self, cx: &mut TestAppContext, name: &str) -> String {
+        self.type_name(cx, name);
         self.keys(cx, "enter");
         self.on(cx, Step::Words);
         let words = self.flow(cx, |flow| flow.words().unwrap().password().to_owned());

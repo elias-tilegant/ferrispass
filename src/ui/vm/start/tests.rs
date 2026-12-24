@@ -21,7 +21,7 @@ fn start() -> FirstStart {
 fn at_the_words() -> FirstStart {
     let mut start = start();
     start.new_vault();
-    start.place_done(|_| false);
+    start.place_done(|_| Ok(()));
     start
 }
 
@@ -42,7 +42,7 @@ fn made(place: Place) -> FirstStart {
     let mut start = start();
     start.new_vault();
     start.choose_place(place);
-    start.place_done(|_| false);
+    start.place_done(|_| Ok(()));
     let words = Zeroizing::new(start.words().unwrap().password().to_owned());
     start.words_done();
     start.recall_mut().unwrap().type_text(&words);
@@ -427,8 +427,10 @@ fn the_keys_are_spelled_out_and_named_only_if_they_are_set_up() {
 
 // ------------------------------------------ every page with every fact --
 
-const FAILURES: [CreateError; 6] = [
+const FAILURES: [CreateError; 8] = [
     CreateError::NameTaken,
+    CreateError::IsOpen,
+    CreateError::FileMissing,
     CreateError::NotAllowed,
     CreateError::NoRoom,
     CreateError::FolderMissing,
@@ -492,7 +494,7 @@ fn the_page_of_the_place_is_right_with_every_fact() {
                     start.type_name(name);
                     start.choose_place(place.clone());
                     if let Some(failure) = failure {
-                        start.place_done(|_| false);
+                        start.place_done(|_| Ok(()));
                         let words = Zeroizing::new(start.words().unwrap().password().to_owned());
                         start.words_done();
                         start.recall_mut().unwrap().type_text(&words);
@@ -500,7 +502,7 @@ fn the_page_of_the_place_is_right_with_every_fact() {
                         start.made(&create.path, Err(failure));
                     }
                     if makes {
-                        start.place_done(|_| false).expect("it is made again");
+                        start.place_done(|_| Ok(())).expect("it is made again");
                     }
                     let page = Page::new((&place, name, failure, makes), || {
                         let page = place_page(&start);

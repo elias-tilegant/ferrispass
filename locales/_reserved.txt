@@ -119,4 +119,3 @@ main.edit.take_this_one              the main window: the editor
 main.edit.user_empty                 the main window: the editor
 main.edit.yours_applies              the main window: the editor
 start.first_entry.got_it             the first start, the first entry of a new vault
-join.link.second_vault               the pages for joining a shared vault

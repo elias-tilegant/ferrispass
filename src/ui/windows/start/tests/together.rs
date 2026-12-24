@@ -28,7 +28,7 @@ use crate::ui::vm::settings::vault::Act;
 use crate::ui::vm::start::sheet_page;
 use crate::ui::windows::settings::{self, tests as options};
 
-const TYPED: &str = "SENTINEL-TYPED";
+pub(super) const TYPED: &str = "SENTINEL-TYPED";
 const ENTRY: &str = "Mailbox";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -39,7 +39,7 @@ enum Kind {
 }
 
 /// The app as it is with the new main window, before there is a window.
-fn with_all_windows(cx: &mut TestAppContext) -> Entity<AppState> {
+pub(super) fn with_all_windows(cx: &mut TestAppContext) -> Entity<AppState> {
     if cx.update(|cx| cx.try_global::<Prepared>().is_none()) {
         cx.update(keep_in_memory);
         cx.update(|cx| cx.set_global(window::ComesWithTheApp));
@@ -51,14 +51,14 @@ fn with_all_windows(cx: &mut TestAppContext) -> Entity<AppState> {
     prepare(cx)
 }
 
-fn first_start(cx: &mut TestAppContext, state: Entity<AppState>) -> Start {
+pub(super) fn first_start(cx: &mut TestAppContext, state: Entity<AppState>) -> Start {
     let settings = Rc::new(Settings::default());
-    cx.update(|cx| window::open_with(state.clone(), settings.clone(), cx));
+    cx.update(|cx| window::open_with(state.clone(), Purpose::First, settings.clone(), cx));
     cx.run_until_parked();
     the_window(cx, state, settings)
 }
 
-fn open_settings(cx: &mut TestAppContext, vault: Option<&Path>) -> AnyWindowHandle {
+pub(super) fn open_settings(cx: &mut TestAppContext, vault: Option<&Path>) -> AnyWindowHandle {
     let place = vault.map(|vault| settings::Place::Vault(vault.to_path_buf()));
     cx.update(|cx| settings::open(place, cx));
     cx.run_until_parked();
@@ -66,7 +66,7 @@ fn open_settings(cx: &mut TestAppContext, vault: Option<&Path>) -> AnyWindowHand
 }
 
 /// The main window in its new shape, beside whatever is there.
-fn open_main(cx: &mut TestAppContext) -> AnyWindowHandle {
+pub(super) fn open_main(cx: &mut TestAppContext) -> AnyWindowHandle {
     cx.update(open_the_main_window);
     cx.run_until_parked();
     let main = cx.update(|cx| actions::main_window(cx)).expect("a window");
@@ -80,20 +80,20 @@ fn open_main(cx: &mut TestAppContext) -> AnyWindowHandle {
     main
 }
 
-fn to_the_front(cx: &mut TestAppContext, window: AnyWindowHandle) {
+pub(super) fn to_the_front(cx: &mut TestAppContext, window: AnyWindowHandle) {
     window
         .update(cx, |_, window, _| window.activate_window())
         .expect("the window");
     cx.run_until_parked();
 }
 
-fn is_in_front(cx: &mut TestAppContext, window: AnyWindowHandle) -> bool {
+pub(super) fn is_in_front(cx: &mut TestAppContext, window: AnyWindowHandle) -> bool {
     window
         .update(cx, |_, window, _| window.is_window_active())
         .expect("the window")
 }
 
-fn notices(cx: &mut TestAppContext, window: AnyWindowHandle) -> usize {
+pub(super) fn notices(cx: &mut TestAppContext, window: AnyWindowHandle) -> usize {
     window
         .update(cx, |_, window, cx| window.notifications(cx).len())
         .expect("the window")
@@ -105,7 +105,7 @@ fn says(cx: &mut TestAppContext, window: AnyWindowHandle, words: &str) -> bool {
     texts.any(|text| text.contains(words))
 }
 
-fn is_unlocked(cx: &mut TestAppContext, app: &Start) -> bool {
+pub(super) fn is_unlocked(cx: &mut TestAppContext, app: &Start) -> bool {
     app.state.read_with(cx, |state, _| state.has_any_unlocked())
 }
 
@@ -531,12 +531,15 @@ fn open_another(cx: &mut TestAppContext, app: &Start) {
     app.state.update(cx, |state, cx| {
         let other = home().join("Aus dem Finder.kdbx");
         state.request_password(other.clone(), cx);
-        let database = ::keepass::Database::new();
-        let snapshot = crate::keepass::repository::snapshot_from_database(&database);
-        let document = VaultDocument::new(database, snapshot, "another".into(), None);
-        state.open_for_test(other, document);
+        state.open_for_test(other, empty_vault());
         cx.notify();
     });
+}
+
+pub(super) fn empty_vault() -> VaultDocument {
+    let database = ::keepass::Database::new();
+    let snapshot = crate::keepass::repository::snapshot_from_database(&database);
+    VaultDocument::new(database, snapshot, "another".into(), None)
 }
 
 /// Up to the page that asks whether the vault behind the link is the right one.
@@ -691,7 +694,7 @@ fn another_shortcut_is_chosen_in_the_settings(cx: &mut TestAppContext) {
     });
     refuses::refuse(&usual);
     let settings = last_page::from_the_settings();
-    cx.update(|cx| window::open_with(state.clone(), settings, cx));
+    cx.update(|cx| window::open_with(state.clone(), Purpose::First, settings, cx));
     cx.run_until_parked();
     let app = the_window(cx, state, Rc::default());
     app.with_a_vault(cx, "Anderes Kürzel");
@@ -745,7 +748,8 @@ fn the_last_pages_keep_up_with_the_settings(cx: &mut TestAppContext) {
     let state = cx.new(|_| AppState::with_biometric(store, BiometricRegistry::new()));
     cx.update(|cx| {
         share_state_for_test(cx, state.clone());
-        window::open_with(state.clone(), last_page::from_the_settings(), cx);
+        let settings = last_page::from_the_settings();
+        window::open_with(state.clone(), Purpose::First, settings, cx);
     });
     cx.run_until_parked();
     let app = the_window(cx, state, Rc::default());

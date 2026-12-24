@@ -61,7 +61,7 @@ use gpui_component::input::Enter;
 use gpui_component::{ActiveTheme as _, Root};
 
 use crate::app::actions::{LockVault, SETTINGS_CONTEXT, SettingsSelect};
-use crate::app::services::lock::{self, Locked};
+use crate::app::services::lock::{self, LockWaits, Locked};
 use crate::app::services::settings::{SettingsEvent, SettingsStore};
 use crate::app::services::{menubar, shortcuts};
 use crate::app::{AppState, RemovalRefused, VaultStatus};
@@ -350,6 +350,11 @@ impl SettingsView {
             // What was typed goes with the vault it was for. A dialog that has
             // not come up yet has to hear of it.
             cx.subscribe(&lock, |view, _, _: &Locked, _| view.prints = false),
+            // The vault stays unlocked for as long as the main window asks.
+            cx.subscribe_in(&lock, window, |view, _, _: &LockWaits, window, cx| {
+                view.prints = false;
+                view.put_passwords_away(window, cx);
+            }),
             cx.subscribe_in(&settings, window, |view, _, event, window, cx| {
                 view.not_saved = matches!(event, SettingsEvent::NotSaved { .. });
                 if let SettingsEvent::Changed { before } = event {
