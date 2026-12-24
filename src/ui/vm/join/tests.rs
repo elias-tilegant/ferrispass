@@ -184,6 +184,19 @@ fn the_text_for_the_it_has_all_it_needs() {
     // The link opens the file, so it does not go into a mail.
     assert!(!text.contains("EaBcD"));
 
+    // The letter has both, each with what it is.
+    let mut join = at_the_code(with_link(
+        "https://brenner.sharepoint.com/:u:/s/Halle/EaBcD",
+    ));
+    join.signed_in(account(false));
+    join.failed(Stop::Blocked);
+    let WayOn::Ask(letter) = german(|| blocked_page(&join)).way else {
+        panic!("two organizations are known");
+    };
+    let text = german(|| letter.to_copy());
+    let both = "\nLiegt in: brenner.sharepoint.com\nOrganisation: nordhafen.sharepoint.com\n";
+    assert!(text.contains(both), "{text}");
+
     // Microsoft says there is an administrator, and nobody knows of what.
     let mut join = Join::new();
     join.no_link();

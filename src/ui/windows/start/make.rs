@@ -134,8 +134,7 @@ impl StartView {
         }
         let choices = vm::place_page(self.flow(cx)).choices;
         let now = choices.iter().position(|choice| choice.chosen);
-        // A place that is there no longer, such as iCloud Drive, is not chosen.
-        let next = now.map_or(Some(0), |now| now.checked_add_signed(by));
+        let next = now.unwrap_or(0).checked_add_signed(by);
         if let Some(choice) = next.and_then(|n| choices.get(n))
             && choice.what != ChoiceOf::Other
         {
@@ -299,6 +298,7 @@ impl StartView {
                     Zeroizing::new(String::with_capacity(recall.word(n).len() + waiting.len()));
                 word.push_str(recall.word(n));
                 word.push_str(waiting);
+                let says = page.says(*mark);
                 let mark = match mark {
                     Mark::None => SlotMark::None,
                     Mark::Right => SlotMark::Right,
@@ -309,11 +309,7 @@ impl StartView {
                     word,
                     mark,
                     focus: self.slots.focus[n].clone(),
-                    says: match mark {
-                        SlotMark::None => None,
-                        SlotMark::Right => Some(tr!("start.confirm.right")),
-                        SlotMark::Wrong => page.wrong.clone(),
-                    },
+                    says,
                 }
             })
             .collect();

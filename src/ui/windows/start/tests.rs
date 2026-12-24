@@ -513,7 +513,7 @@ fn a_closed_window_leaves_nothing(cx: &mut TestAppContext) {
 #[gpui::test]
 fn closing_locks_the_new_vault(cx: &mut TestAppContext) {
     let app = start(cx);
-    app.with_a_vault(cx, "Zugemacht");
+    app.with_a_vault(cx, "Fenster zu");
     app.window
         .update(cx, |_, window, cx| {
             actions::request_window_close(window, cx);
@@ -524,7 +524,7 @@ fn closing_locks_the_new_vault(cx: &mut TestAppContext) {
         matches!(state.vault_status(), VaultStatus::Open { .. })
     });
     assert!(!open);
-    assert!(file("Zugemacht").exists());
+    assert!(file("Fenster zu").exists());
 }
 
 /// A file from the Finder that is not for the first start any more opens the

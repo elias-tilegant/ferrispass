@@ -216,6 +216,14 @@ fn a_wrong_word_is_named() {
         assert_eq!(german(|| confirm_page(&start)).why_not, None);
         assert!(start.check().is_none());
         let page = german(|| confirm_page(&start));
+        for (n, (_, mark)) in page.fields.iter().enumerate() {
+            let says = german(|| page.says(*mark)).expect("a mark");
+            match wrong.contains(&n) {
+                true => assert_eq!(Some(says), page.wrong),
+                false => assert_eq!(says, "Dieses Wort stimmt"),
+            }
+        }
+        assert_eq!(page.says(Mark::None), None);
         assert_eq!(
             page.calm.unwrap(),
             "Schau ruhig noch mal nach. Es ist noch nichts angelegt."
@@ -382,6 +390,9 @@ fn a_yubikey_is_named_only_after_a_wrong_password() {
     let wrong = UnlockFailure::WrongPassword { key_file: false };
     assert!(may_be_a_yubikey(&wrong).is_some());
     assert_eq!(may_be_a_yubikey(&UnlockFailure::FileMissing), None);
+    // The page names the key file, and that comes first.
+    let with_a_key_file = UnlockFailure::WrongPassword { key_file: true };
+    assert_eq!(may_be_a_yubikey(&with_a_key_file), None);
 }
 
 #[test]

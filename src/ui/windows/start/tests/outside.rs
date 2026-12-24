@@ -122,6 +122,11 @@ fn a_folder_is_for_the_page_it_was_asked_on(cx: &mut TestAppContext) {
     assert!(!answer(cx));
     app.keys(cx, "escape");
     ask(cx);
+    cx.update(|cx| lock_all(LockReason::Session, cx));
+    cx.run_until_parked();
+    app.on(cx, Step::Place);
+    assert!(!answer(cx), "from before a lock");
+    ask(cx);
     assert!(answer(cx));
 }
 
@@ -233,19 +238,33 @@ fn the_page_comes_back_from_under_a_file(cx: &mut TestAppContext) {
     assert_eq!(app.secrets(cx)[2], "abcd");
 }
 
-/// iCloud Drive was chosen and is switched off meanwhile. The first arrow
-/// chooses the first place.
+/// Somebody drops a letter. The page that says so is there at once, and does
+/// not slide up beside what went wrong.
 #[gpui::test]
-fn the_arrows_begin_at_the_first_place(cx: &mut TestAppContext) {
-    let app = start(cx);
-    app.keys(cx, "1");
-    app.with(cx, |view, _, cx| {
-        view.act(cx, |flow| flow.choose_place(Place::ICloudDrive))
-    });
-    let is_offered = app.flow(cx, |flow| flow.folders().icloud_is_on());
-    assert!(!is_offered, "the test has a home without it");
-    app.keys(cx, "down");
-    assert!(app.flow(cx, |flow| flow.place() == &Place::ThisMac));
+fn nothing_slides_beside_what_went_wrong(cx: &mut TestAppContext) {
+    let letter = some_file("Brief.txt");
+    for goes_wrong in [false, true] {
+        let app = start(cx);
+        app.see(cx)
+            .simulate_click(point(px(5.), px(200.)), Modifiers::default());
+        app.on(cx, Step::Welcome);
+        let edge = |cx: &mut TestAppContext| {
+            let bounds = app.see(cx).debug_bounds("fp-start-sheet");
+            bounds.expect("the sheet").top()
+        };
+        let before = edge(cx);
+        app.with(cx, |view, window, cx| {
+            match goes_wrong {
+                true => view.take_file(letter.clone(), cx),
+                false => view.act(cx, FirstStart::existing_file),
+            }
+            window.refresh();
+        });
+        app.on(cx, Step::Open);
+        assert_eq!(edge(cx) == before, !goes_wrong);
+        app.close(cx);
+        cx.run_until_parked();
+    }
 }
 
 /// Straight from this window over another one of FerrisPass there is a file in

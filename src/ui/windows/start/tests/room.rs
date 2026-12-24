@@ -136,10 +136,10 @@ fn a_new_vault_has_room(cx: &mut TestAppContext) {
 fn a_place_that_does_not_work_has_room(cx: &mut TestAppContext) {
     in_german(|| {
         let app = start(cx);
-        let words = app.up_to_the_words(cx, "Kein Platz");
+        let words = app.up_to_the_words(cx, "Schon vergeben");
         // Somebody else was faster.
-        fs::create_dir_all(file("Kein Platz").parent().unwrap()).unwrap();
-        fs::write(file("Kein Platz"), "another one").unwrap();
+        fs::create_dir_all(file("Schon vergeben").parent().unwrap()).unwrap();
+        fs::write(file("Schon vergeben"), "another one").unwrap();
         app.type_text(cx, &words);
         app.keys(cx, "enter");
         cx.run_until_parked();

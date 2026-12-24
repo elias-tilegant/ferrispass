@@ -212,9 +212,6 @@ impl StartView {
         let asked = std::mem::replace(&mut self.lock.asks, asks);
         if asks && !asked {
             self.focus_field(&self.lock.password.clone(), window, cx);
-        } else if asked && !asks && self.page == Page::Step(Step::Unlock) {
-            // Escape still goes back.
-            window.focus(&self.focus, cx);
         }
         self.secure_input_follows(window, cx);
         if self.page != Page::Step(Step::Unlock) {

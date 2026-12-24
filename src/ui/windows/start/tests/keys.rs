@@ -64,6 +64,18 @@ fn a_held_return_is_one_return(cx: &mut TestAppContext) {
     assert!(was_wrong(cx));
 }
 
+/// The page stays while the dialog for a file is open. One press opens one.
+#[gpui::test]
+fn a_held_return_asks_for_one_file(cx: &mut TestAppContext) {
+    let app = start(cx);
+    app.keys(cx, "2");
+    app.on(cx, Step::Open);
+    app.hold(cx, "enter");
+    cx.simulate_path_prompt_response(|_| None);
+    cx.run_until_parked();
+    assert!(!cx.did_prompt_for_paths(), "one was asked for already");
+}
+
 /// The key that chose the way does not type into the page behind it.
 #[gpui::test]
 fn a_held_number_types_nothing(cx: &mut TestAppContext) {

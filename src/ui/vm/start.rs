@@ -275,6 +275,17 @@ pub struct ConfirmPage {
     pub why_not: Option<SharedString>,
 }
 
+impl ConfirmPage {
+    /// What VoiceOver says about a field with `mark`.
+    pub fn says(&self, mark: Mark) -> Option<SharedString> {
+        match mark {
+            Mark::None => None,
+            Mark::Right => Some(tr!("start.confirm.right")),
+            Mark::Wrong => self.wrong.clone(),
+        }
+    }
+}
+
 pub fn confirm_page(start: &FirstStart) -> ConfirmPage {
     let recall = start.recall();
     let own = start.takes_own();
