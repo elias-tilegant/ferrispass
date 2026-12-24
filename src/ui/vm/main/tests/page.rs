@@ -1029,6 +1029,40 @@ fn facts_say_what_is_written_down_and_nothing_else() {
     });
 }
 
+/// The star has its own place on the page, so it is not among the tags. Of a
+/// file the name is there and nothing of what is in it.
+#[test]
+fn the_page_names_the_tags_and_files_of_an_entry() {
+    let mut window = page_of(new("Fahrrad").tagged("winter").starred().tagged("Balkon"));
+    let facts = |window: &Window| -> Vec<String> {
+        let facts = window.entry().facts.iter();
+        let facts = facts.map(|fact| format!("{}: {}", fact.label, fact.value));
+        facts.collect()
+    };
+    assert_eq!(facts(&window), ["Tags: Balkon and winter"]);
+    window.change(|document| {
+        document.synced_for_test(|database| {
+            let id = database.iter_all_entries().next().map(|entry| entry.id());
+            let id = id.expect("the only entry");
+            let mut entry = database.entry_mut(id).expect("the entry");
+            for name in ["Rechnung.pdf", "Foto.jpg", "\u{202e}"] {
+                let file = ::keepass::db::Value::protected(b"what is in it".to_vec());
+                entry.add_attachment(name, file);
+            }
+        });
+    });
+    window.refresh();
+    assert_eq!(
+        facts(&window),
+        [
+            "Tags: Balkon and winter",
+            "Files: Foto.jpg, Rechnung.pdf and Untitled file"
+        ]
+    );
+    let window = page_of(new("Fahrrad").starred());
+    assert_eq!(facts(&window), [""; 0], "no empty row");
+}
+
 #[test]
 fn the_line_under_the_title_names_kind_folder_and_vault() {
     in_german(|| {

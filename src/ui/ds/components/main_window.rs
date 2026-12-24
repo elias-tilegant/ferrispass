@@ -36,6 +36,7 @@ mod facts;
 mod field_line;
 mod fold;
 mod in_view;
+mod label;
 mod list_head;
 mod live;
 pub(super) mod main_action;
@@ -47,6 +48,7 @@ mod sheet;
 mod sidebar;
 mod system_line;
 mod tile;
+mod version_rows;
 
 // What the parts of the settings window share with these.
 #[cfg(test)]
@@ -100,3 +102,4 @@ pub use sidebar::{
 };
 pub use system_line::{SystemLine, SystemRole, SystemStop};
 pub use tile::{EntryTile, TileLetter};
+pub use version_rows::{NowRow, VersionRow, VersionRows};

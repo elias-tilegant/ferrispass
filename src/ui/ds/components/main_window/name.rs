@@ -101,17 +101,20 @@ pub(super) fn joins(c: char) -> bool {
     )
 }
 
-/// How many characters somebody sees in `text`. A family of four is one, and
-/// so is a letter with its accent.
-pub(super) fn seen(text: &str) -> usize {
+/// Where each character of `text` starts, as somebody sees them. A family of
+/// four is one, and so is a letter with its accent.
+pub(super) fn starts(text: &str) -> impl Iterator<Item = usize> {
     let mut joined = false;
-    text.chars()
-        .filter(|&c| {
-            let own = !joins(c) && !joined;
-            joined = c == '\u{200D}';
-            own
-        })
-        .count()
+    text.char_indices().filter_map(move |(at, c)| {
+        let own = !joins(c) && !joined;
+        joined = c == '\u{200D}';
+        own.then_some(at)
+    })
+}
+
+/// How many characters somebody sees in `text`.
+pub(super) fn seen(text: &str) -> usize {
+    starts(text).count()
 }
 
 /// The words of `text` in their order, those that follow each other in the
@@ -578,14 +581,7 @@ impl CutValue {
 /// space next to the ellipsis goes as well: "sap-router ... .example" would
 /// read like four dots.
 fn without_the_middle(value: &str, keep: usize) -> SharedString {
-    let mut starts: Vec<usize> = Vec::new();
-    let mut joined = false;
-    for (at, c) in value.char_indices() {
-        if !joins(c) && !joined {
-            starts.push(at);
-        }
-        joined = c == '\u{200D}';
-    }
+    let starts: Vec<usize> = starts(value).collect();
     let keep = keep.min(starts.len());
     let place = |seen: usize| starts.get(seen).copied().unwrap_or(value.len());
     let tail = keep / 2;

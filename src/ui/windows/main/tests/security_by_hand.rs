@@ -110,7 +110,7 @@ impl App {
         self.with(cx, |view, window, cx| view.search_has_focus(window, cx))
     }
 
-    fn list_has_the_keyboard(&self, cx: &mut TestAppContext) -> bool {
+    pub(super) fn list_has_the_keyboard(&self, cx: &mut TestAppContext) -> bool {
         self.with(cx, |view, window, _| view.list_focus.is_focused(window))
     }
 }

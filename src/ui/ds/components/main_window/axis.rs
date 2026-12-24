@@ -6,8 +6,8 @@
 //! none of them sets a label or a value any other way. In a stacked entry the
 //! label stands above its value instead.
 //!
-//! A label may be a word of somebody's own, or a long German one. It is never
-//! cut: [`label`] gives it as many lines as it takes, and the row grows.
+//! A label may be a word of somebody's own, or a long German one. [`label`]
+//! gives it up to three lines, and the row grows with them.
 
 use gpui::{
     AnyElement, App, Div, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -18,8 +18,9 @@ use gpui::{
 use super::EntryShape;
 use super::drop_list::HangRoom;
 use super::fold::{fold, more_below};
+use super::label::{LINES, LabelLines};
 use super::list_head::ZONE;
-use super::name::wrapped;
+use super::name::CutValue;
 use super::nodes::spoken;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::tokens::dimension;
@@ -44,27 +45,34 @@ pub(in crate::ui::ds::components) enum Hairline {
 }
 
 /// How far a label reaches into the margin before its last word goes to the
-/// next line, in points: "Systemnummer" is a little wider than the column of
-/// a narrow entry, and more so once it is changed.
-pub(super) const SPILL: f32 = 4.;
+/// next line, in points: "Vertragsnummer" is a little wider than the column
+/// of a narrow entry, whose margin is 20.
+pub(super) const SPILL: f32 = 8.;
 
-/// What a value is called, in the room `shape` has for it: as many lines as
-/// it takes, set from the axis, or from the left in a stacked entry.
+/// What a value is called, in the room `shape` has for it: up to three lines,
+/// set from the axis, or from the left in a stacked entry. The row around it
+/// says all of it.
 pub(in crate::ui::ds::components) fn label(
     shape: EntryShape,
     words: impl Into<SharedString>,
 ) -> Div {
     let words = words.into();
-    let words = wrapped(words.clone())
+    let lines = if shape.stacked() {
+        let line = u(TextStyle::Callout.line_height());
+        CutValue::in_lines(words.clone(), LINES, line).into_any_element()
+    } else {
+        let lines = LabelLines {
+            words: words.clone(),
+            room: shape.label() + SPILL,
+        };
+        lines.into_any_element()
+    };
+    div()
         .debug_selector(move || format!("fp-label {words}"))
         .min_w(px(0.))
         .max_w_full()
-        .text_style(TextStyle::Callout);
-    if shape.stacked() {
-        words
-    } else {
-        words.text_right()
-    }
+        .text_style(TextStyle::Callout)
+        .child(lines)
 }
 
 /// A label and its value on the axis. `before` is what [`label`] returns, or

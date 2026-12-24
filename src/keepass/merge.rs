@@ -1095,7 +1095,7 @@ pub(crate) const GENERATED_CUSTOM_DATA: [&str; 2] = ["KPXC_RANDOM_SLUG", "_LAST_
 /// its markers along and dropped the other's. So markers take part in no
 /// comparison (see `compared_key`), and a merge keeps them from both copies
 /// (see `carry_markers`).
-fn is_ferrispass_marker(key: &str) -> bool {
+pub(super) fn is_ferrispass_marker(key: &str) -> bool {
     key.starts_with("FerrisPass.")
 }
 
@@ -1145,7 +1145,7 @@ fn compared_key(key: &str) -> bool {
     !GENERATED_CUSTOM_DATA.contains(&key) && !is_ferrispass_marker(key)
 }
 
-fn custom_data_equivalent(
+pub(super) fn custom_data_equivalent(
     local: &HashMap<String, CustomDataItem>,
     remote: &HashMap<String, CustomDataItem>,
 ) -> bool {
@@ -1160,7 +1160,7 @@ fn custom_data_equivalent(
 /// that default, so the two mean the same. Only that exact block matches a
 /// missing one: a sequence, a window, obfuscation or a disabled flag is a
 /// setting somebody made, and it still differs.
-fn autotype_equivalent(local: Option<&AutoType>, remote: Option<&AutoType>) -> bool {
+pub(super) fn autotype_equivalent(local: Option<&AutoType>, remote: Option<&AutoType>) -> bool {
     match (local, remote) {
         (Some(block), None) | (None, Some(block)) => *block == keepassxc_default_autotype(),
         (local, remote) => local == remote,
@@ -1770,7 +1770,7 @@ impl<'a> IconShown<'a> {
     }
 }
 
-fn entry_icons_equivalent(local: &EntryRef<'_>, remote: &EntryRef<'_>) -> bool {
+pub(super) fn entry_icons_equivalent(local: &EntryRef<'_>, remote: &EntryRef<'_>) -> bool {
     let (ours, theirs) = (local.custom_icon(), remote.custom_icon());
     IconShown::of(local.icon(), ours.as_deref(), DEFAULT_ENTRY_ICON)
         == IconShown::of(remote.icon(), theirs.as_deref(), DEFAULT_ENTRY_ICON)

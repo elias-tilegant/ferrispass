@@ -70,6 +70,7 @@ mod sync_question;
 mod touch_id;
 mod updates;
 mod vault_page;
+mod versions;
 
 pub use changed_file::FileConflict;
 pub use editor::{EditorSave, EditorState, PreviousCopy};

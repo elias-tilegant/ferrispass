@@ -12,7 +12,7 @@
 //! text; with references there is no second copy to wipe.
 
 use super::*;
-use crate::keepass::{EntryTimes, EntryVersion};
+use crate::keepass::{EntryTimes, EntryVersions, FileNames, VersionPart, WholeVersion};
 
 /// Which vault something was read from, and in which state. Two equal ids
 /// mean that nothing in the vault changed in between. It says nothing about
@@ -89,6 +89,22 @@ impl<'a> OpenVault<'a> {
     /// The times of every entry, deleted ones included, by id.
     pub fn entry_times(&self) -> HashMap<String, EntryTimes> {
         self.document.entry_times()
+    }
+
+    /// The names of the files of an entry, in the order of the alphabet.
+    pub fn file_names(&self, entry_id: &str) -> FileNames {
+        self.document.file_names(entry_id)
+    }
+
+    /// The first `most` earlier versions of an entry, newest first and
+    /// without any of their values.
+    pub fn versions(&self, entry_id: &str, most: usize) -> Option<EntryVersions> {
+        self.document.versions(entry_id, most)
+    }
+
+    /// One of them, by the number the list gave it.
+    pub fn version(&self, entry_id: &str, number: usize) -> Option<WholeVersion> {
+        self.document.version(entry_id, number)
     }
 
     /// When a value of this entry was last copied or used since the vault
@@ -186,30 +202,23 @@ impl AppState {
             .collect()
     }
 
-    /// The earlier versions of an entry of the open vault, newest first and
-    /// without any of their values, with the state of the vault they were
-    /// read in. [`Self::version_secret`] wants it back.
-    pub fn versions(&self, entry_id: &str) -> Option<(SnapshotId, Vec<EntryVersion>)> {
-        let vault = self.open_vault()?;
-        Some((vault.id, vault.document.versions(entry_id)))
-    }
-
-    /// The password an earlier version had, for a button somebody pressed.
-    /// `seen` is what [`Self::versions`] returned with the list the number is
-    /// from. Once the vault has changed since then the answer is `None`: an
-    /// edit or a sync puts a new version on top, and the same number would
-    /// hand out another password than the one that was pointed at.
+    /// The value an earlier version has in one of its fields, for a button
+    /// somebody pressed. `seen` is the state of the vault the number is from.
+    /// Once the vault has changed since then the answer is `None`: an edit or
+    /// a sync puts a new version on top, and the same number would hand out
+    /// another value than the one that was pointed at.
     pub fn version_secret(
         &self,
         entry_id: &str,
         number: usize,
+        part: VersionPart<&str>,
         seen: SnapshotId,
     ) -> Option<Zeroizing<String>> {
         let vault = self.open_vault()?;
         if vault.id != seen {
             return None;
         }
-        vault.document.version_secret(entry_id, number)
+        vault.document.version_secret(entry_id, number, part)
     }
 }
 
