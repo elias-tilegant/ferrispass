@@ -10,6 +10,8 @@
 //! list of commands (`app::registry`). The menu of a row has nothing that is
 //! only in there.
 
+use std::time::Instant;
+
 use gpui::{
     Anchor, AnyElement, App, BoxShadow, ClickEvent, Context, FocusHandle, InteractiveElement as _,
     IntoElement as _, ParentElement as _, Pixels, Point, Role, SharedString,
@@ -207,7 +209,7 @@ impl MainView {
         cx: &mut Context<Self>,
     ) {
         self.put_away(window, cx);
-        self.settle(window, cx);
+        self.catch_up(window, cx);
         if self.vm.commands_of(&about).is_empty() {
             return;
         }
@@ -343,22 +345,21 @@ impl MainView {
         self.menu_changed(menu.kind, cx);
     }
 
+    /// The row `at` of the menu `kind` was chosen, by a press that began at
+    /// `began`.
     pub(super) fn run_menu_row(
         &mut self,
         kind: MenuKind,
         at: usize,
+        began: Instant,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // A menu that is about another entry by now, or has other rows, is
-        // not the one that was chosen from.
-        let row = |main: &Self| main.menu_rows(kind).get(at).map(|row| row.runs.clone());
-        let meant = row(self);
-        self.settle(window, cx);
-        let runs = row(self).filter(|runs| self.menu_is_open(kind) && meant.as_ref() == Some(runs));
+        let means = self.means_the_menu(kind, began, window, cx);
+        let row = self.menu_rows(kind).into_iter().nth(at);
         let about = self.row_menu.as_ref().map(|menu| menu.about.clone());
         self.close_menu(window, cx);
-        match runs {
+        match row.filter(|_| means).map(|row| row.runs) {
             Some(Runs::Show(to)) => self.narrow(to, window, cx),
             Some(Runs::Command(id)) => {
                 self.run_command(id, &about.unwrap_or(Subject::Shown), window, cx);
@@ -615,11 +616,15 @@ fn list(
                 .on_a11y_action(accesskit::Action::Click, {
                     let this = this.clone();
                     move |_, window, cx| {
-                        let _ = this.update(cx, |main, cx| main.run_menu_row(kind, at, window, cx));
+                        let _ = this.update(cx, |main, cx| {
+                            let now = cx.background_executor().now();
+                            main.run_menu_row(kind, at, now, window, cx);
+                        });
                     }
                 })
-                .on_click(on(&this, move |main, _: &ClickEvent, window, cx| {
-                    main.run_menu_row(kind, at, window, cx);
+                .on_click(on(&this, move |main, click: &ClickEvent, window, cx| {
+                    let began = main.began(click, cx);
+                    main.run_menu_row(kind, at, began.at, window, cx);
                 }))
                 .when_some(row.chosen, |this, chosen| {
                     this.child(div().flex_none().w(u(16.)).children(chosen.then(|| {

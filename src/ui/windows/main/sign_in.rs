@@ -16,7 +16,7 @@ use crate::ui::ds::components::FirstStar;
 use crate::ui::errors;
 use crate::ui::vm::main::{Does, EntryKey, FieldId, Page, Press, PressedBy, Step};
 use crate::ui::vm::panel::{PanelError, web_url};
-use crate::ui::vm::question::Question;
+use crate::ui::vm::question::{QUESTION_RESTS, Question};
 
 /// The two buttons at the top of a page, as they were drawn: with what they
 /// do, or as the answers to the question whether to delete the entry.
@@ -38,14 +38,20 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // The press meant what was shown when it came. A change of the vault
-        // counts although it is not drawn yet, so when it shows another entry
-        // or took a question back, the press meant nothing that is here now.
-        let meant = (self.shown().cloned(), self.vm.asks());
-        self.settle(window, cx);
-        if meant != (self.shown().cloned(), self.vm.asks()) || !self.means_this_page(at) {
+        if !self.means_the_buttons(at, window, cx) {
             return;
         }
+        self.press_main(by, at, window, cx);
+    }
+
+    /// The same once it is clear that the press means what is there.
+    fn press_main(
+        &mut self,
+        by: PressedBy,
+        at: Instant,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match self.vm.press(by, at) {
             Press::Run(key, does) => {
                 self.acted(window, cx);
@@ -122,7 +128,9 @@ impl MainView {
             Does::CopyPassword => self.copy(key, FieldId::Password, window, cx),
             Does::Complete => self.hand_on(&EditEntry, window, cx),
             Does::Restore => {
-                self.restore(key, window, cx);
+                if self.restore(key, window, cx) {
+                    self.leave_the_page(window, cx);
+                }
             }
             Does::DeleteForever => self.ask_to_delete(key, window, cx),
             Does::Cancel => {
@@ -262,7 +270,8 @@ impl MainView {
     /// ⌘⌫. Pressed again it takes the next entry, as in a list of mail, and ⌘Z
     /// brings them back one after another.
     pub(super) fn delete_by_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.means_this_page(cx.background_executor().now()) {
+        let now = cx.background_executor().now();
+        if self.means_the_entry(now, window, cx) {
             self.delete_shown(window, cx);
         }
     }
@@ -345,9 +354,8 @@ impl MainView {
     /// ⌘Z, and the verb in the head of the list: what was done last, and then
     /// what was done before it. When it does not work, the head says so, and
     /// it can be tried again.
-    pub(super) fn take_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let now = cx.background_executor().now();
-        let Some(step) = self.vm.undo_step(now).cloned() else {
+    pub(super) fn take_back(&mut self, at: Instant, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(step) = self.means_the_undo(at, window, cx) else {
             return;
         };
         match step {
@@ -368,6 +376,7 @@ impl MainView {
                     .update(cx, |state, cx| state.move_entry(key.as_str(), &from, cx));
                 match done {
                     Ok(()) => {
+                        let now = cx.background_executor().now();
                         self.vm.was_taken_back(&key, now);
                         self.show_entry(&key, window, cx);
                     }
@@ -436,7 +445,7 @@ impl MainView {
 
     /// Makes a copy of the entry that is shown, and shows the copy.
     pub(super) fn duplicate_shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(key) = self.live_or_say(cx) else {
+        let Some(key) = self.live_or_say(window, cx) else {
             return;
         };
         self.acted(window, cx);
@@ -449,9 +458,9 @@ impl MainView {
         }
     }
 
-    /// `button` of the page of `key` was pressed. When another entry is shown
-    /// by now, or the question whether to delete it came or went, the press
-    /// meant neither of the two buttons that are there.
+    /// `button` of the page of `key` was pressed. When the page is another one
+    /// by now, or its buttons do or say something else, the press meant
+    /// neither of the two that are there.
     ///
     /// Return on a button is a Return like any other, and it counts from when
     /// it went down.
@@ -465,17 +474,18 @@ impl MainView {
     ) {
         let began = self.began(click, cx);
         self.back_to_the_list(click, window, cx);
-        self.settle(window, cx);
         let asked = matches!(button, Button::DeleteForever | Button::KeepIt);
-        if self.shown() != Some(key)
+        if !self.means_the_buttons(began.at, window, cx)
+            || self.shown() != Some(key)
             || self.deleting.is_some() != asked
-            || !self.means_this_page(began.at)
         {
             return;
         }
         match button {
-            Button::Main if began.by_key => self.press(PressedBy::Return, began.at, window, cx),
-            Button::Main => self.press(PressedBy::Click, began.at, window, cx),
+            Button::Main if began.by_key => {
+                self.press_main(PressedBy::Return, began.at, window, cx);
+            }
+            Button::Main => self.press_main(PressedBy::Click, began.at, window, cx),
             Button::DeleteForever => self.delete_forever(key, began.at, window, cx),
             Button::KeepIt => {
                 self.deleting = None;
@@ -494,13 +504,12 @@ impl MainView {
                 }
             }
         }
-    }
-
-    /// Whether a press that began at `at` can mean the entry that is shown. It
-    /// was there by then, and when it took the place of one that went away by
-    /// itself, somebody had a moment to see it.
-    pub(super) fn means_this_page(&self, at: Instant) -> bool {
-        self.presses_from.is_none_or(|from| at >= from)
+        // Other buttons can be under the mouse now, and the second half of a
+        // double click does not mean them: one on "Restore" would put the next
+        // entry back as well.
+        if !began.by_key {
+            self.noticed.rests.buttons = QUESTION_RESTS;
+        }
     }
 
     /// Whether `click` on the page of `key` means the entry that is shown.
@@ -512,7 +521,6 @@ impl MainView {
         cx: &mut Context<Self>,
     ) -> bool {
         let began = self.began(click, cx);
-        self.settle(window, cx);
-        self.shown() == Some(key) && self.means_this_page(began.at)
+        self.means_the_entry(began.at, window, cx) && self.shown() == Some(key)
     }
 }

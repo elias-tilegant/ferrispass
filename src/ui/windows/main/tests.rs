@@ -8,6 +8,7 @@ mod drawing;
 mod first_star;
 mod folders;
 mod menus;
+mod one_thing;
 mod pages;
 mod presses;
 mod questions;
@@ -16,6 +17,7 @@ mod row_menu;
 mod secrets;
 mod switcher;
 mod trash;
+mod unseen;
 mod update_hint;
 
 use std::path::PathBuf;
@@ -52,6 +54,7 @@ pub(super) struct New {
     notes: String,
     code: bool,
     starred: bool,
+    tags: Vec<String>,
     fields: Vec<(String, String, bool)>,
 }
 
@@ -85,6 +88,11 @@ impl New {
 
     pub fn starred(mut self) -> Self {
         self.starred = true;
+        self
+    }
+
+    pub fn tag(mut self, tag: &str) -> Self {
+        self.tags.push(tag.into());
         self
     }
 
@@ -131,6 +139,7 @@ impl New {
                 entry.set_unprotected(key, value);
             }
         }
+        entry.tags.extend(self.tags);
         if self.starred {
             entry.tags.push(FAVORITE_TAG.into());
         }
@@ -253,6 +262,12 @@ impl App {
             cx.notify();
         });
         cx.run_until_parked();
+    }
+
+    /// The lock screen fades over a vault that was just unlocked, and no
+    /// entry can be used through it.
+    pub fn lock_screen_is_gone(&self, cx: &mut TestAppContext) {
+        self.wait(cx, Duration::from_millis(400));
     }
 
     /// Changes an entry as the editor does, and saves.

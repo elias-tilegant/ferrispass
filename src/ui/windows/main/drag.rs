@@ -45,25 +45,27 @@ impl MainView {
         self.has_sidebar() && self.vm.folder_of(key).is_some()
     }
 
-    pub(super) fn begins_to_carry(&mut self, card: &Entity<CarriedCard>, cx: &mut Context<Self>) {
+    pub(super) fn begins_to_carry(
+        &mut self,
+        card: &Entity<CarriedCard>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         self.carrying = Some(Carrying {
             rests_on: None,
             scrolls: None,
-            _until: cx.observe_release(card, |view, _, cx| view.puts_down(cx)),
+            _until: cx.observe_release_in(card, window, |view, _, window, cx| {
+                view.puts_down(window, cx);
+            }),
         });
     }
 
     /// The drag is over, wherever it ended.
-    fn puts_down(&mut self, cx: &mut Context<Self>) {
+    fn puts_down(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.carrying = None;
         if self.vm.fold_back() {
-            self.draw_sidebar_anew(cx);
+            self.settle(window, cx);
         }
-    }
-
-    fn draw_sidebar_anew(&mut self, cx: &mut Context<Self>) {
-        self.vm.refresh(self.state.read(cx), &Self::surroundings());
-        self.draw_sidebar(cx);
     }
 
     /// Something is over the row of a folded folder with these edges.
@@ -92,7 +94,7 @@ impl MainView {
                     // It went on to another row meanwhile.
                     if row.contains(&window.mouse_position()) {
                         view.vm.unfold_for_a_drag(folder);
-                        view.draw_sidebar_anew(cx);
+                        view.settle(window, cx);
                     }
                 });
             }
@@ -135,8 +137,14 @@ impl MainView {
     }
 
     /// Puts the entry where it was let go. ⌘Z takes it back.
-    fn put(&mut self, key: &EntryKey, goal: &Goal, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.vm.goes_to(key, goal) {
+    pub(super) fn put(
+        &mut self,
+        key: &EntryKey,
+        goal: &Goal,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.means_the_places(window, cx) || !self.vm.goes_to(key, goal) {
             return;
         }
         match goal {

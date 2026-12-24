@@ -17,6 +17,7 @@ use gpui_component::input::{InputEvent, InputState};
 
 use super::MainView;
 use super::entry::{answers_for_good, body, pressed};
+use super::sidebar::SidebarPane;
 use super::sign_in::Button;
 use crate::tr;
 use crate::ui::ds::components::after_the_caret;
@@ -34,6 +35,15 @@ pub(super) struct NameField {
     /// The keyboard was in the sidebar before, and goes back there.
     in_the_sidebar: bool,
     _subscriptions: [Subscription; 2],
+}
+
+/// Where somebody put the keyboard in the sidebar, whatever stands there.
+#[derive(Clone, PartialEq, Eq)]
+pub(super) enum KeysAt {
+    /// The button in the head with the customers in it.
+    Head(SharedString),
+    /// The row with this number, or that of the place that is shown.
+    Row(Option<usize>),
 }
 
 impl MainView {
@@ -60,16 +70,32 @@ impl MainView {
     /// in the head with the customers in it. The keys that change an entry
     /// change that folder then.
     pub(super) fn folder_at_the_keys(&self, window: &Window, cx: &App) -> Option<SharedString> {
-        if let Some(folder) = self.sidebar_pane.read(cx).head_at_the_keys(window) {
-            return Some(folder);
+        self.folder_with_the_keys(self.sidebar_pane.read(cx), window)
+    }
+
+    /// The same for the pane itself, while it is drawn.
+    pub(super) fn folder_with_the_keys(
+        &self,
+        pane: &SidebarPane,
+        window: &Window,
+    ) -> Option<SharedString> {
+        match self.keys_in_the_middle(pane, window)? {
+            KeysAt::Head(folder) => Some(folder),
+            KeysAt::Row(_) => {
+                let at = self.cursor_in(Zone::Middle);
+                let row = self.rows_of(Zone::Middle).nth(at)?;
+                row.folder().map(|id| id.to_string().into())
+            }
         }
-        if !self.zone_focus[Zone::Middle as usize].is_focused(window) {
-            return None;
-        }
-        let row = self
-            .rows_of(Zone::Middle)
-            .nth(self.cursor_in(Zone::Middle))?;
-        row.folder().map(|id| id.to_string().into())
+    }
+
+    pub(super) fn keys_in_the_middle(&self, pane: &SidebarPane, window: &Window) -> Option<KeysAt> {
+        let zone = Zone::Middle as usize;
+        let head = pane.head_at_the_keys(window).map(KeysAt::Head);
+        head.or_else(|| {
+            let focused = self.zone_focus[zone].is_focused(window);
+            focused.then(|| KeysAt::Row(self.cursors[zone]))
+        })
     }
 
     /// Puts the keyboard on the row of a folder, if it has one.

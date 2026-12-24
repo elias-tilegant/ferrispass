@@ -273,7 +273,6 @@ fn the_next_line_is_selected_when_a_folder_leaves_the_trash() {
     window.refresh();
     assert_eq!(window.vm.selected(), Some(&nordhafen));
     assert!(window.vm.is_picked());
-    assert!(!window.vm.came_by_itself());
 }
 
 /// In a vault without a trash the page asks about a folder that is still

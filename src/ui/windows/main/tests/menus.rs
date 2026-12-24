@@ -168,3 +168,48 @@ fn a_menu_without_a_row_is_not_drawn(cx: &mut TestAppContext) {
         assert!(menu::hanging(view, MenuKind::Kinds, &this, cx).is_none());
     });
 }
+
+/// A sync puts another row into the open menu, and those below it move. The
+/// press that was on its way does not run the row that is there now.
+#[gpui::test]
+fn a_row_that_moved_is_not_run(cx: &mut TestAppContext) {
+    let app = open(
+        cx,
+        vault(|root| {
+            new("Mailbox").login("nora", "pw").add(root);
+            new("Portal").login("nora", "pw").tag("Alpha").add(root);
+            new("Router").login("nora", "pw").tag("Beta").add(root);
+        }),
+    );
+    app.lock_screen_is_gone(cx);
+    let narrows =
+        |cx: &mut TestAppContext| app.view.read_with(cx, |view, _| view.vm.filter().is_some());
+    let labels = |cx: &mut TestAppContext| {
+        app.view.read_with(cx, |view, _| {
+            let rows = view.menu_rows(MenuKind::Kinds);
+            rows.into_iter().map(|row| row.label).collect::<Vec<_>>()
+        })
+    };
+    let portal = app.id(cx, "Portal");
+    for (waits, runs) in [(0, false), (300, true)] {
+        app.open_menu(cx, MenuKind::Kinds);
+        let before = labels(cx);
+        app.keys(cx, "home down");
+        // It goes, and with it the only entry with its tag. Then it is back.
+        let is_there = app.in_trash(cx, &portal) == Some(false);
+        app.state.update(cx, |state, cx| {
+            let done = if is_there {
+                state.delete_entry(portal.as_str(), cx)
+            } else {
+                state.restore_entry(portal.as_str(), cx)
+            };
+            done.expect("a change");
+        });
+        cx.run_until_parked();
+        assert_ne!(labels(cx), before);
+        app.wait(cx, Duration::from_millis(waits));
+        app.keys(cx, "enter");
+        assert!(!app.menu_is_open(cx), "it closes in any case");
+        assert_eq!(narrows(cx), runs, "after {waits} ms");
+    }
+}

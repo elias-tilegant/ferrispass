@@ -79,6 +79,7 @@ fn a_yes_in_quick_access_counts_in_the_window(cx: &mut TestAppContext) {
     assert!(!drawn, "nor does the page say it");
 
     app.back(cx);
+    app.wait(cx, Duration::from_millis(300));
     app.keys(cx, "enter");
     assert_eq!(launches().len(), 2, "once per system");
 }
@@ -248,6 +249,7 @@ fn after_a_lock_the_window_starts_anew(cx: &mut TestAppContext) {
         (view.vm.query().to_string(), list.head.count)
     });
     assert_eq!((query.as_str(), rows), ("", 5));
+    app.lock_screen_is_gone(cx);
     app.pick(cx, "NHP 100");
     app.keys(cx, "enter");
     assert!(app.asks_about_production(cx), "the lock took the yes");

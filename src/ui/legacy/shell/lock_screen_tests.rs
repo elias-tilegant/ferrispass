@@ -63,10 +63,21 @@ struct Lock {
 }
 
 fn write_vault(path: &std::path::Path) {
-    let database = Database::with_config(DatabaseConfig {
+    write_vault_with(path, &[]);
+}
+
+/// The same with an entry for each of `titles`.
+fn write_vault_with(path: &std::path::Path, titles: &[&str]) {
+    let mut database = Database::with_config(DatabaseConfig {
         kdf_config: KdfConfig::Aes { rounds: 1_000 },
         ..DatabaseConfig::default()
     });
+    for title in titles {
+        let mut root = database.root_mut();
+        let mut entry = root.add_entry();
+        entry.set_unprotected(keepass::db::fields::TITLE, *title);
+        entry.set_protected(keepass::db::fields::PASSWORD, "pw of the entry");
+    }
     let mut file = std::fs::File::create(path).expect("create the vault file");
     database
         .save(&mut file, DatabaseKey::new().with_password("pw"))
@@ -1016,6 +1027,91 @@ fn the_vault_never_waits_for_ferris(cx: &mut TestAppContext) {
     assert!(lock.bounds(cx, "fp-wake-up").is_none());
     lock.next_frame(cx, Duration::from_millis(10));
     assert_eq!(lock.next_frame(cx, Duration::from_millis(10)), 0);
+}
+
+/// Whether something was copied that is cleared later.
+fn a_copy_runs(cx: &mut TestAppContext) -> bool {
+    cx.update(|cx| ClipboardService::handle(cx).read(cx).deadline().is_some())
+}
+
+/// While he wakes up the lock screen still lies over the vault. Nobody can
+/// read an entry through it, so no command uses one.
+#[gpui::test]
+fn no_entry_is_used_through_the_lock_screen(cx: &mut TestAppContext) {
+    if !in_a_home_of_its_own("no_entry_is_used_through_the_lock_screen") {
+        return;
+    }
+    app(cx);
+    let lock = lock(cx, TouchId::Ready, true);
+    write_vault_with(&lock.path, &["Mailbox"]);
+    lock.unlock_with_touch_id(cx);
+    assert!(lock.is_open(cx) && lock.leaving(cx));
+    lock.state.update(cx, |state, cx| {
+        let vault = state.open_vault().expect("the vault");
+        let id = vault.snapshot().live_entries()[0].id.clone();
+        state.select_entry(&id, cx);
+    });
+    cx.run_until_parked();
+    let edits = |cx: &TestAppContext| {
+        cx.read(|cx| matches!(lock.state.read(cx).overlay(), Overlay::EditEntry { .. }))
+    };
+    cx.dispatch_action(lock.handle(), crate::app::actions::CopyPassword);
+    cx.dispatch_action(lock.handle(), crate::app::actions::EditEntry);
+    cx.run_until_parked();
+    assert!(lock.leaving(cx) && !a_copy_runs(cx) && !edits(cx));
+
+    lock.next_frame(cx, Duration::from_millis(320));
+    assert!(!lock.leaving(cx));
+    cx.dispatch_action(lock.handle(), crate::app::actions::CopyPassword);
+    cx.run_until_parked();
+    assert!(a_copy_runs(cx), "nothing lies over the entry");
+    cx.dispatch_action(lock.handle(), crate::app::actions::EditEntry);
+    cx.run_until_parked();
+    assert!(edits(cx));
+}
+
+/// The same with the vault in its new shape. The list has the keyboard from
+/// the first frame on, whichever way the vault was unlocked, and keeps it when
+/// the lock screen is gone.
+#[gpui::test]
+fn the_new_window_takes_keys_at_once_and_uses_no_entry(cx: &mut TestAppContext) {
+    if !in_a_home_of_its_own("the_new_window_takes_keys_at_once_and_uses_no_entry") {
+        return;
+    }
+    app(cx);
+    cx.update(crate::app::actions::bind_main_window_keys);
+    for way in ["touch id", "click", "return"] {
+        let lock = lock(cx, TouchId::Ready, true);
+        write_vault_with(&lock.path, &["Mailbox", "Portal", "Router"]);
+        let view = lock.in_window(cx, |shell, window, cx| shell.use_new_main_view(window, cx));
+        cx.run_until_parked();
+        match way {
+            "touch id" => lock.unlock_with_touch_id(cx),
+            "click" => lock.send(cx, "pw", Input::Pointer),
+            _ => lock.send(cx, "pw", Input::Keyboard),
+        }
+        assert!(lock.is_open(cx), "{way}");
+        assert_eq!(lock.leaving(cx), way != "return", "{way}");
+        let shown = |cx: &TestAppContext| view.read_with(cx, |view, _| view.shown_title());
+        cx.simulate_keystrokes(lock.handle(), "down");
+        assert_eq!(shown(cx).as_deref(), Some("Mailbox"), "{way}");
+
+        cx.simulate_keystrokes(lock.handle(), "cmd-shift-c cmd-y cmd-backspace");
+        let fades = lock.leaving(cx);
+        assert_eq!(a_copy_runs(cx), !fades, "{way}");
+        if !fades {
+            cx.update(crate::app::services::clipboard::clear_owned);
+            continue;
+        }
+        assert_eq!(shown(cx).as_deref(), Some("Mailbox"), "it is still there");
+        lock.next_frame(cx, Duration::from_millis(320));
+        assert!(!lock.leaving(cx));
+        cx.simulate_keystrokes(lock.handle(), "down");
+        assert_eq!(shown(cx).as_deref(), Some("Portal"), "{way}");
+        cx.simulate_keystrokes(lock.handle(), "cmd-shift-c");
+        assert!(a_copy_runs(cx), "{way}");
+        cx.update(crate::app::services::clipboard::clear_owned);
+    }
 }
 
 #[gpui::test]

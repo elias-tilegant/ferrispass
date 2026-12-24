@@ -25,7 +25,8 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<MainView> {
-        let (locks, starts, advises) = (cx.weak_entity(), cx.weak_entity(), cx.weak_entity());
+        let (locks, starts) = (cx.weak_entity(), cx.weak_entity());
+        let (advises, shell) = (cx.weak_entity(), cx.weak_entity());
         let state = self.state.clone();
         let host = Host {
             lock: Rc::new(move |click, window, cx| {
@@ -43,6 +44,10 @@ impl AppShell {
                 let _ = advises.update(cx, |shell, cx| shell.show_save_advice(window, cx));
             }),
             focus: self.focus_handle.clone(),
+            veiled: Rc::new(move |cx| {
+                let shell = shell.upgrade();
+                shell.is_some_and(|shell| shell.read(cx).lock_screen_fades())
+            }),
         };
         let state = self.state.clone();
         let view = cx.new(|cx| MainView::new(state, host, window, cx));

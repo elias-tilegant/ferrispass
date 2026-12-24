@@ -1,6 +1,6 @@
 //! Taking an entry from its row to a place in the sidebar with the mouse.
 
-use super::folders::with_folders;
+use super::folders::{four_folders, with_folders};
 use super::*;
 use crate::ui::vm::main::Zone;
 use gpui::MouseButton;
@@ -25,6 +25,7 @@ impl App {
 
     /// Drags the row of `key` to `to` and lets it go there.
     fn drag(&self, cx: &mut TestAppContext, key: &EntryKey, to: Point<Pixels>) {
+        self.lock_screen_is_gone(cx);
         let row = self.row_of(cx, key);
         self.press(cx, row);
         self.carry(cx, row + point(px(-20.), px(4.)));
@@ -309,4 +310,23 @@ fn nothing_is_carried_without_the_sidebar(cx: &mut TestAppContext) {
     app.carry(cx, row + point(px(-20.), px(4.)));
     assert!(!cx.update(|cx| cx.has_active_drag()));
     app.let_go(cx, row);
+}
+
+/// The rows move under the pointer when a sync takes a folder away. What is
+/// let go right then was meant for the row that was there.
+#[gpui::test]
+fn a_drop_never_goes_to_a_folder_nobody_has_seen(cx: &mut TestAppContext) {
+    let app = open(cx, four_folders());
+    let key = app.id(cx, "Mailbox");
+    let bank = app.place_of(cx, "Bank");
+    let row = app.row_of(cx, &key);
+    for (gone, waits, there) in [("Archive", 299, "the vault"), ("Bank", 300, "Home")] {
+        app.press(cx, row);
+        app.carry(cx, row + point(px(-20.), px(4.)));
+        app.carry(cx, bank);
+        app.the_sync_takes(cx, gone);
+        app.wait(cx, Duration::from_millis(waits));
+        app.let_go(cx, bank);
+        assert_eq!(app.inside(cx, &key).as_deref(), Some(there), "{gone}");
+    }
 }

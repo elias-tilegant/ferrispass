@@ -664,6 +664,13 @@ impl AppShell {
         cx.notify();
     }
 
+    /// Whether the lock screen still fades over the vault that has just
+    /// opened. The vault takes keys and clicks below it, for the search and the
+    /// list, but no command that is about an entry.
+    pub(super) fn lock_screen_fades(&self) -> bool {
+        self.leaving.is_some()
+    }
+
     /// In a low window the end of the content lies below the edge. The key
     /// file field stands there and comes into view with the focus.
     pub(super) fn show_end_of_lock_screen(&mut self, cx: &mut Context<Self>) {

@@ -5,12 +5,16 @@
 //! says whether a vault belongs to a team or to one person, so each has the
 //! mark of an own one.
 
+use std::time::Duration;
+
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Context, ElementId, FocusHandle, InteractiveElement as _,
     IntoElement as _, Pixels, Point, Render, ScrollHandle, SharedString, Styled as _, WeakEntity,
     Window, div, point, prelude::ParentElement as _, px,
 };
 
+use super::folders::KeysAt;
+use super::on_screen::Drawn;
 use super::{MainView, on};
 use crate::app::Overlay;
 use crate::app::actions::{
@@ -38,6 +42,11 @@ pub(super) struct SidebarPane {
     heads: Vec<(SharedString, FocusHandle)>,
     /// Where the row or the head is that the keyboard is on.
     at_the_keys: Measured,
+    /// What the last frame showed: where the keyboard was, the folder there,
+    /// and all rows.
+    keys: Option<KeysAt>,
+    pub shown_folder: Drawn<SharedString>,
+    pub shown_places: Drawn<Vec<SidebarItem>>,
     /// The plus over the vaults: its stop for Tab, and where it is.
     pub new_vault: FocusHandle,
     pub new_vault_at: Measured,
@@ -52,6 +61,9 @@ impl SidebarPane {
             scroll: ScrollHandle::new(),
             heads: Vec::new(),
             at_the_keys: Measured::default(),
+            keys: None,
+            shown_folder: Drawn::default(),
+            shown_places: Drawn::default(),
             new_vault: cx.focus_handle(),
             new_vault_at: Measured::default(),
             #[cfg(test)]
@@ -62,6 +74,9 @@ impl SidebarPane {
     pub fn forget(&mut self) {
         self.scroll.set_offset(point(px(0.), px(0.)));
         self.heads.clear();
+        self.keys = None;
+        self.shown_folder = Drawn::default();
+        self.shown_places = Drawn::default();
     }
 
     #[cfg(test)]
@@ -463,6 +478,19 @@ impl Render for SidebarPane {
             }
         }
         let main = main.read(cx);
+        if !main.covered {
+            let (now, rests) = (cx.background_executor().now(), main.noticed.rests);
+            // With the keyboard where it was, another folder is there because
+            // the rows moved.
+            let keys = main.keys_in_the_middle(self, window);
+            let moved = self.keys != keys;
+            self.keys = keys;
+            let rests_there = if moved { Duration::ZERO } else { rests.places };
+            let folder = main.folder_with_the_keys(self, window);
+            self.shown_folder.shows(folder, rests_there, now);
+            self.shown_places
+                .shows(main.the_places(), rests.places, now);
+        }
         let Some(vm) = main.vm.sidebar() else {
             return around;
         };

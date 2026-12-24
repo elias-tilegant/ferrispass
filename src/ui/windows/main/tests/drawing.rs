@@ -202,6 +202,7 @@ fn nothing_of_one_vault_stays_in_the_next(cx: &mut TestAppContext) {
         .update(cx, |state, cx| state.request_password(path("Work"), cx));
     cx.run_until_parked();
     assert!(app.is_open(cx), "both stay unlocked");
+    app.lock_screen_is_gone(cx);
 
     let first = app.id(cx, "NHQ 100");
     app.state

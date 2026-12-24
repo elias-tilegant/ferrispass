@@ -446,13 +446,7 @@ fn a_deleted_folder_comes_back_or_goes_for_good(cx: &mut TestAppContext) {
 /// beside it. Every "no" takes the page away.
 #[gpui::test]
 fn without_a_trash_a_folder_is_asked_about(cx: &mut TestAppContext) {
-    let mut database = with_folders().database().clone();
-    database.meta.recyclebin_enabled = Some(false);
-    let snapshot = snapshot_from_database(&database);
-    let app = open(
-        cx,
-        VaultDocument::new(database, snapshot, "pw".to_string(), None),
-    );
+    let app = open(cx, folders_without_a_trash());
     let work = app.folder_id(cx, "Work");
     let page_of_a_folder = |app: &App, cx: &mut TestAppContext| {
         app.view.read_with(cx, |view, _| {
@@ -483,4 +477,87 @@ fn without_a_trash_a_folder_is_asked_about(cx: &mut TestAppContext) {
     app.click_on(cx, "fp-main-action");
     assert_eq!(app.folder(cx, "Work"), None);
     assert_eq!(app.place(cx), Place::AllItems);
+}
+
+fn folders_without_a_trash() -> VaultDocument {
+    let mut database = with_folders().database().clone();
+    database.meta.recyclebin_enabled = Some(false);
+    let snapshot = snapshot_from_database(&database);
+    VaultDocument::new(database, snapshot, "pw".to_string(), None)
+}
+
+/// The page says how much goes with a folder. When a sync puts more into it,
+/// the answer that was on its way was not about that.
+#[gpui::test]
+fn the_answer_goes_by_how_much_the_page_says(cx: &mut TestAppContext) {
+    let app = open(cx, folders_without_a_trash());
+    let (mail, work) = (app.id(cx, "Mailbox"), app.folder_id(cx, "Work"));
+    app.keys_to_folder(cx, "Work");
+    app.keys(cx, "cmd-backspace");
+    app.wait(cx, Duration::from_millis(300));
+    app.state.update(cx, |state, cx| {
+        state.move_entry(mail.as_str(), &work, cx).expect("moved");
+    });
+    cx.run_until_parked();
+    app.click_on(cx, "fp-main-action");
+    assert!(app.folder(cx, "Work").is_some());
+    app.wait(cx, Duration::from_millis(300));
+    app.click_on(cx, "fp-main-action");
+    assert_eq!(app.folder(cx, "Work"), None);
+}
+
+/// Four folders, for a sync that takes the first one away.
+pub(super) fn four_folders() -> VaultDocument {
+    vault(|root| {
+        new("Mailbox").login("nora", "pw-mail").add(root);
+        for name in ["Archive", "Bank", "Club", "Home"] {
+            folder(root, name, |_| {});
+        }
+    })
+}
+
+impl App {
+    pub(super) fn the_sync_takes(&self, cx: &mut TestAppContext, folder: &str) {
+        let id = self.folder_id(cx, folder);
+        self.state.update(cx, |state, cx| {
+            state.delete_group_permanent(&id, cx).expect("it goes");
+        });
+        cx.run_until_parked();
+    }
+}
+
+/// A sync takes a folder away, and the rows below it move up under the
+/// keyboard. The key that was on its way does not mean the folder that is
+/// there now.
+#[gpui::test]
+fn a_key_never_means_a_folder_nobody_has_seen(cx: &mut TestAppContext) {
+    let app = open(cx, four_folders());
+    app.keys_to_folder(cx, "Bank");
+    let first = app.folder_id(cx, "Archive");
+    app.with(cx, |view, window, cx| {
+        assert!(view.means_the_folder(window, cx).is_some());
+        // Not even drawn yet.
+        view.state.update(cx, |state, cx| {
+            state.delete_group_permanent(&first, cx).expect("it goes");
+        });
+        assert!(view.means_the_folder(window, cx).is_none());
+    });
+    for keys in ["cmd-backspace", "cmd-e"] {
+        app.keys(cx, keys);
+        assert_eq!(app.at_the_keys(cx).as_deref(), Some("Club"));
+        assert_eq!(app.naming(cx), None, "{keys}");
+        assert_eq!(app.overlay(cx), Overlay::None, "nor the entry");
+        assert_eq!(app.offers(cx), None, "{keys}");
+    }
+    app.wait(cx, Duration::from_millis(300));
+    app.keys(cx, "cmd-backspace");
+    assert_eq!(app.folder(cx, "Club"), None, "now somebody could read it");
+    assert!(app.folder(cx, "Bank").is_some() && app.folder(cx, "Home").is_some());
+
+    // Who goes to a row by hand waits for it, also right after a sync.
+    app.keys_to_folder(cx, "Home");
+    app.the_sync_takes(cx, "Bank");
+    app.keys_to_folder(cx, "Home");
+    app.keys(cx, "cmd-backspace");
+    assert_eq!(app.folder(cx, "Home"), None);
 }

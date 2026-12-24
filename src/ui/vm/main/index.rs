@@ -41,6 +41,7 @@ use crate::app::registry::UrlKind;
 use crate::domain::{FaviconImage, VaultEntry, VaultGroup};
 use crate::keepass::repository::UNTITLED;
 use crate::keepass::{EntryTimes, FAVORITE_TAG};
+use crate::launch::sap::user_field;
 use crate::tr;
 use crate::ui::ds::components::main_window::TileLetter;
 
@@ -182,8 +183,10 @@ pub(super) struct Indexed {
     /// `None` for an entry without a title, see [`Self::title`].
     pub own_title: Option<SharedString>,
     /// Who signs in: for an SAP system `SAP_USER`, where that is written
-    /// down, else the user name of the entry.
+    /// down, else the user name of the entry. `None` too where `SAP_USER` is
+    /// hidden: the user of the entry is not the one who signs in then.
     pub user: Option<SharedString>,
+    pub hides_user: bool,
     /// Where it is, for an entry without a user: something has to stand
     /// under its title.
     pub address: Option<SharedString>,
@@ -425,8 +428,13 @@ impl Index {
         if entry.in_trash || !matches!(entry.kind, ListKind::Sap | ListKind::Server) {
             return None;
         }
+        self.way_into(&self.folders[entry.folder])
+    }
+
+    /// The one remote access that leads to what is in `folder`. It is the
+    /// same for every entry in there.
+    fn way_into(&self, folder: &Folder) -> Option<&Indexed> {
         let above_everybody = |folder: &Folder| folder.depth == 0 || folder.holds_customers;
-        let folder = &self.folders[entry.folder];
         if above_everybody(folder) {
             return None;
         }
@@ -467,12 +475,12 @@ impl Index {
             .iter()
             .enumerate()
             .filter(|(at, folder)| *at == remote.folder || folder.parent == Some(remote.folder))
-            .flat_map(|(_, folder)| &self.entries[folder.own.clone()])
-            .filter(|entry| entry.kind == ListKind::Sap)
-            .filter(|entry| {
-                self.first_step(entry)
+            .filter(|(_, folder)| {
+                self.way_into(folder)
                     .is_some_and(|first| first.key == remote.key)
             })
+            .flat_map(|(_, folder)| &self.entries[folder.own.clone()])
+            .filter(|entry| entry.kind == ListKind::Sap && !entry.in_trash)
             .collect()
     }
 
@@ -564,6 +572,7 @@ impl Indexed {
             kind: list_kind,
             own_title: names::some_name(&entry.title).filter(|_| entry.title != UNTITLED),
             user: names::some_name(&entry.username),
+            hides_user: false,
             address: None,
             sid: None,
             client: None,
@@ -589,12 +598,13 @@ impl Indexed {
         match &kind {
             EntryKind::Sap(sap) => {
                 indexed.role = sap.role.map(SystemRole::from);
+                if let Some(field) = user_field(&whole.custom_fields) {
+                    indexed.hides_user = names::is_secret(field);
+                    indexed.user = names::some_name(&field.value).filter(|_| !indexed.hides_user);
+                }
                 if let EntryKind::Sap(said) = kinds::classify(entry, Some("sap")) {
                     if said.client == sap.client {
                         indexed.client = said.client.as_deref().and_then(names::some_name);
-                    }
-                    if let Some(user) = said.user.as_deref().and_then(names::some_name) {
-                        indexed.user = Some(user);
                     }
                     indexed.line = said.line.as_deref().and_then(names::some_name);
                     indexed.sid = said.sid.filter(|sid| Some(sid) == sap.sid.as_ref());

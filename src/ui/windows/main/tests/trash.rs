@@ -245,7 +245,7 @@ fn a_failed_undo_is_seen_and_can_be_tried_again(cx: &mut TestAppContext) {
                 .delete_entry_permanent(key.as_str(), cx)
                 .expect("the sync removes it");
         });
-        view.take_back(window, cx);
+        view.run(&key, crate::ui::vm::main::Does::Restore, window, cx);
         assert!(view.news.is_some(), "it says what went wrong");
         assert_ne!(view.shown(), Some(&key));
     });
@@ -290,4 +290,22 @@ fn a_held_key_changes_the_entry_once(cx: &mut TestAppContext) {
         entry.is_some_and(|entry| entry.starred)
     });
     assert!(starred, "once, and not four times");
+}
+
+/// Without an entry the page of a new vault takes the place of the list, and
+/// with it goes the offer to take the last one back. ⌘Z still does.
+#[gpui::test]
+fn the_last_entry_comes_back_as_well(cx: &mut TestAppContext) {
+    let app = open(
+        cx,
+        vault(|root| {
+            new("Mailbox").login("nora", "pw").add(root);
+        }),
+    );
+    let key = app.pick(cx, "Mailbox");
+    app.keys(cx, "cmd-backspace");
+    assert!(app.view.read_with(cx, |view, _| view.starts()));
+    app.keys(cx, "cmd-z");
+    assert_eq!(app.in_trash(cx, &key), Some(false));
+    assert_eq!(app.shown(cx).as_ref(), Some(&key));
 }
