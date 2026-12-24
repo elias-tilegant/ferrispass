@@ -65,7 +65,7 @@ The [main window](p2-07d-main-window.md) was made for vaults somebody keeps by h
 
 ## The first start
 
-The [pages of the start window](start-pages.md) open a file as the main window does, with the same limits and the same sentences: `lock_stage` in `src/ui/windows/start/existing.rs` asks `src/ui/vm/lock.rs`. A damaged file is not a wrong password there either, also beside the main window. Of what is in a vault they show only how much it is. Names of files and folders go through `src/ui/vm/start.rs`, which leaves out or replaces one that nobody can see.
+The [pages of the start window](start-pages.md) open a file as the main window does, with the same limits and the same sentences: `lock_stage` in `src/ui/windows/start/existing.rs` asks `src/ui/vm/lock.rs`. A damaged file is not a wrong password there either, also beside the main window. Of what is in a vault they show only how much it is. The name of a vault comes from `vault_name` in `src/ui/vm/panel.rs`, and the sentences about files and folders from `src/ui/vm/start.rs`. Both have other words for a name that nobody can see.
 
 ## Tests
 
