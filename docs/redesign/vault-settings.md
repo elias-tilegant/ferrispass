@@ -51,6 +51,18 @@ Every vault counts as somebody's own. The name and color of a vault, and one tha
 - "Up to date" counts from the start of the app. Before the first sync the row says "Not synced since you unlocked it". If the last one was not today, the row says when it was and has no green sign.
 - `start_sharepoint_reconnect`, `start_favicon_download` and setting up a sync work on the vault in front, so their buttons bring it there first.
 
+## Open: a new password while the vault goes to iCloud Drive for the first time
+
+Read in the code, not reproduced. `publish_active_to_icloud` reads the file, writes the copy and saves the settings of the sync in the background. Until it answers, the vault has no sync. It would take this order:
+
+1. The publication reads the file, which has the old password.
+2. A change of the master password reaches the file. `has_cloud_copy` says no, so `take_key` does not keep the former key.
+3. The publication answers and the vault is synced from then on. The number of the key that came with the bytes is dropped there.
+
+The copy in iCloud Drive then has the old password until the next upload, and the page does not say so. The next sync finds the file ahead and uploads it, which ends this. If another device writes to the copy before that, the merge cannot open it here, and the sync asks about another password.
+
+Next: a test that changes the password between the read and the answer. If it shows this, a vault that is being published counts as one with a copy, and the answer takes the number of the key along, as a sync does.
+
 ## To check on a Mac
 
 1. Change the master password of a vault with Touch ID, lock, and unlock it with the finger.
