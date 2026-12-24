@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use gpui::{App, ClickEvent, Context, Entity, ParentElement as _, Styled as _, Window, div};
 
 use super::steps::Step;
-use super::{Place, Refused, SettingsView, Stop, shows, sorted, with_the_vault_shown};
+use super::{Place, Refused, SettingsView, Stop, sorted, with_the_vault_shown};
 use crate::app::AppState;
 use crate::app::actions::OpenConnect;
 use crate::app::read::VaultStanding;
@@ -275,10 +275,7 @@ impl SettingsView {
             Act::Disconnect => self.unfold(Step::Disconnect(vault), window, cx),
             Act::Remove => self.unfold(Step::Remove(vault), window, cx),
             Act::PrintSheet => {
-                let sheet = emergency_sheet::for_vault(path);
-                let place = self.place.clone();
-                let is_wanted = move |cx: &App| shows(&place, cx);
-                emergency_sheet::print(&sheet, window.window_handle(), is_wanted, cx).detach();
+                self.print_sheet(path, window, cx);
             }
             Act::ShowFile => finder::show(path, cx),
             Act::ShowKeyFile => {
@@ -309,5 +306,23 @@ impl SettingsView {
                 state.update(cx, |state, cx| state.start_favicon_download(cx));
             }),
         }
+    }
+
+    /// Opens the print dialog for the sheet of the vault at `path`, one at a
+    /// time. Nobody wants it any more once the page has gone or a lock came.
+    fn print_sheet(&mut self, path: &Path, window: &Window, cx: &mut Context<Self>) {
+        if self.prints {
+            return;
+        }
+        self.prints = true;
+        let this = cx.weak_entity();
+        let is_wanted = move |cx: &App| this.upgrade().is_some_and(|this| this.read(cx).prints);
+        let sheet = emergency_sheet::for_vault(path);
+        let printed = emergency_sheet::print(&sheet, window.window_handle(), is_wanted, cx);
+        cx.spawn(async move |this, cx| {
+            printed.await;
+            let _ = this.update(cx, |view, _| view.prints = false);
+        })
+        .detach();
     }
 }

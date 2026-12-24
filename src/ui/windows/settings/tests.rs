@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use ::keepass::Database;
 use gpui::{Entity, TestAppContext, VisualTestContext};
+use gpui_component::WindowExt as _;
 
 use super::*;
 use crate::app::actions;
@@ -254,18 +255,6 @@ pub(crate) fn run(cx: &mut TestAppContext, act: vault_vm::Act, vault: &Path) {
     with(cx, |view, window, cx| view.run(act, vault, window, cx));
 }
 
-/// The sheets a dialog came up for, each on this window.
-fn printed(cx: &mut TestAppContext) -> Vec<String> {
-    let here = handle(cx);
-    let printed = PRINTED.take().into_iter();
-    printed
-        .map(|(title, on)| {
-            assert_eq!(on, here);
-            title
-        })
-        .collect()
-}
-
 fn touch_id_of(name: &str) -> Stop {
     Stop::TouchId(path(name))
 }
@@ -293,6 +282,19 @@ fn there_is_one_window(cx: &mut TestAppContext) {
     assert!(!app.main_is_in_front(cx));
     assert_eq!(place(cx), vault("Work"), "nobody asked for another page");
     assert_eq!((cx.windows().len(), handle(cx)), (2, first));
+}
+
+/// The titles of what a print dialog came up for since the last look. Each
+/// has to be on this window.
+fn printed(cx: &mut TestAppContext) -> Vec<String> {
+    let here = handle(cx);
+    let printed = PRINTED.take().into_iter();
+    printed
+        .map(|(title, on)| {
+            assert_eq!(on, here);
+            title
+        })
+        .collect()
 }
 
 /// Rule 2: ⌘W and the red button close it, and it alone. The next ⌘W is about
@@ -681,24 +683,50 @@ fn a_new_password_wants_a_new_sheet(cx: &mut TestAppContext) {
     assert_eq!(printed(cx), ["Emergency sheet Work"]);
 }
 
-/// The dialog comes up a moment later, and the page can be another one by
-/// then.
+/// The dialog comes up a moment later. By then the page can be another one, the
+/// window behind another one or in the Dock, or everything locked.
 #[gpui::test]
-fn no_print_dialog_comes_up_over_another_page(cx: &mut TestAppContext) {
+fn a_print_dialog_comes_up_only_where_it_is_wanted(cx: &mut TestAppContext) {
+    type Between = fn(&mut SettingsView, &mut Window, &mut Context<SettingsView>);
     let app = bench(cx);
     app.unlock(cx, "Work");
-    let print_and = |cx: &mut TestAppContext, goes: bool| {
+    let print_and = |between: Between, cx: &mut TestAppContext| {
+        app.unlock(cx, "Work");
         app.open(cx, vault("Work"));
         with(cx, |view, window, cx| {
             view.run(vault_vm::Act::PrintSheet, &path("Work"), window, cx);
-            if goes {
-                view.go_to(Place::App(Page::General), window, cx);
-            }
+            between(view, window, cx);
         });
-        printed(cx).len()
+        let printed = printed(cx).len();
+        assert_eq!(with(cx, |view, _, _| view.prints), printed == 1);
+        printed
     };
-    assert_eq!(print_and(cx, true), 0);
-    assert_eq!(print_and(cx, false), 1);
+    let ways: [(&str, Between); 2] = [
+        ("another page", |view, window, cx| {
+            view.go_to(Place::App(Page::General), window, cx);
+        }),
+        ("a lock", |_, _, cx| {
+            cx.defer(|cx| lock::lock_all(lock::LockReason::Idle, cx));
+        }),
+    ];
+    for (what, between) in ways {
+        assert_eq!(print_and(between, cx), 0, "{what}");
+    }
+    let front = |_, window: &mut Window, _: &mut App| window.activate_window();
+    app.main.update(cx, front).expect("the main window");
+    cx.run_until_parked();
+    with(cx, |view, window, cx| {
+        view.run(vault_vm::Act::PrintSheet, &path("Work"), window, cx);
+    });
+    assert_eq!(printed(cx).len(), 0, "another window");
+    // Pressed twice, there is one.
+    let twice: Between = |view, window, cx| {
+        view.run(vault_vm::Act::PrintSheet, &path("Work"), window, cx);
+    };
+    assert_eq!(print_and(twice, cx), 1);
+    answer_the_dialog(false);
+    cx.run_until_parked();
+    assert_eq!(print_and(|_, _, _| {}, cx), 1);
     answer_the_dialog(false);
 }
 
@@ -931,15 +959,17 @@ fn a_first_copy_is_of_the_vault_it_was_chosen_for(cx: &mut TestAppContext) {
     assert_eq!(overlay(cx), crate::app::Overlay::None);
     cx.simulate_new_path_selection(|_| Some("/nowhere/Work.kdbx".into()));
     cx.run_until_parked();
-    // There is no file behind these vaults, so nothing comes of it.
-    let tried = |name, cx: &mut TestAppContext| {
+    // There is no file behind these vaults, so nothing comes of it. The dialog
+    // is gone, so the main window says it another way.
+    let notices = |_, window: &mut Window, cx: &mut App| window.notifications(cx).len();
+    assert_eq!(app.main.update(cx, notices).expect("the main window"), 1);
+    for name in ["Home", "Work"] {
         app.state.update(cx, |state, cx| {
             assert!(state.switch_to_unlocked(&path(name), cx));
-            matches!(state.sync_status(), SyncStatus::Failed(_))
-        })
-    };
-    assert!(!tried("Home", cx));
-    assert!(tried("Work", cx));
+            let status = state.sync_status();
+            assert!(matches!(status, SyncStatus::Disconnected), "{status:?}");
+        });
+    }
 }
 
 /// "Unlock …" shows the lock screen of the main window for this vault.
@@ -958,6 +988,42 @@ fn a_locked_vault_is_unlocked_in_the_main_window(cx: &mut TestAppContext) {
             _ => None,
         });
     assert_eq!(asks, Some(path("Work")));
+}
+
+/// The red button of the main window works while that lies behind the settings,
+/// and ⌘Q comes from there. The entry goes at the second try, so the first one
+/// brings its warning to the front.
+#[gpui::test]
+fn a_warning_of_the_main_window_comes_to_the_front(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    app.unlock(cx, "Work");
+    let close = |cx: &mut TestAppContext| {
+        let mut main = VisualTestContext::from_window(app.main, cx);
+        assert!(!main.simulate_close(), "it is never closed, only hidden");
+        cx.run_until_parked();
+    };
+    let quit = |cx: &mut TestAppContext| {
+        let own = handle(cx);
+        cx.dispatch_action(own, actions::Quit);
+        cx.run_until_parked();
+    };
+    let ways: [&dyn Fn(&mut TestAppContext); 2] = [&close, &quit];
+    for go in ways {
+        cx.dispatch_action(app.main, actions::NewEntry);
+        cx.run_until_parked();
+        cx.simulate_input(app.main, "Bank");
+        cx.run_until_parked();
+        app.open(cx, None);
+        assert!(!app.main_is_in_front(cx));
+        go(cx);
+        assert!(app.main_is_in_front(cx));
+        assert!(app.is_unlocked(cx, "Work"));
+        // Escape twice gives the entry up.
+        for _ in 0..2 {
+            cx.simulate_keystrokes(app.main, "escape");
+            cx.run_until_parked();
+        }
+    }
 }
 
 /// Rule 6: an entry that is not saved holds it up once, as it does with every

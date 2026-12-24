@@ -61,6 +61,7 @@ use gpui_component::input::Enter;
 use gpui_component::{ActiveTheme as _, Root};
 
 use crate::app::actions::{LockVault, SETTINGS_CONTEXT, SettingsSelect};
+use crate::app::services::lock::{self, Locked};
 use crate::app::services::settings::{SettingsEvent, SettingsStore};
 use crate::app::services::{menubar, shortcuts};
 use crate::app::{AppState, RemovalRefused, VaultStatus};
@@ -180,13 +181,6 @@ fn title() -> SharedString {
     tr!("action.settings.label")
 }
 
-/// Whether the window is open, on `place`.
-fn shows(place: &Place, cx: &App) -> bool {
-    let open = cx.try_global::<SettingsWindow>();
-    let view = open.and_then(|open| open.view.upgrade());
-    view.is_some_and(|view| view.read(cx).place == *place)
-}
-
 /// ⌘W: closes the window if it is the one in front, and returns whether it
 /// was. Nothing is locked.
 pub(crate) fn close_in_front(cx: &mut App) -> bool {
@@ -275,6 +269,9 @@ pub struct SettingsView {
     refused: Option<Refused>,
     /// The settings did not reach the disk.
     not_saved: bool,
+    /// Somebody wants the emergency sheet on paper, and the dialog is open or
+    /// about to come up.
+    prints: bool,
 
     /// Rule 5. `None` when they have to be read again.
     vault: Option<Rc<vault_vm::Facts>>,
@@ -346,9 +343,13 @@ impl SettingsView {
     ) -> Self {
         let settings = SettingsStore::handle(cx);
         let (fields, typing) = Fields::new(window, cx);
+        let lock = lock::install(&state, cx);
         let mut subscriptions = vm::watch(&state, Self::look_again, window, cx);
         subscriptions.extend(typing);
         subscriptions.extend([
+            // What was typed goes with the vault it was for. A dialog that has
+            // not come up yet has to hear of it.
+            cx.subscribe(&lock, |view, _, _: &Locked, _| view.prints = false),
             cx.subscribe_in(&settings, window, |view, _, event, window, cx| {
                 view.not_saved = matches!(event, SettingsEvent::NotSaved { .. });
                 if let SettingsEvent::Changed { before } = event {
@@ -402,6 +403,7 @@ impl SettingsView {
             errors: 0,
             refused: None,
             not_saved: false,
+            prints: false,
             vault: None,
             touch_id: None,
             to_the_dock: None,
@@ -483,6 +485,7 @@ impl SettingsView {
     fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.write_order(cx);
         self.fold(window, cx);
+        self.prints = false;
         self.refused = None;
         self.away = None;
         match &self.place {

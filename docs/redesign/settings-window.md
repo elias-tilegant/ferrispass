@@ -18,6 +18,7 @@ The settings are a window of their own: 800 by 660 points, the pages on the left
 - With large text the window is larger in the same proportion, so there is the same room for the words. It is never larger than the room between the menu bar and the Dock. A page that is higher than the window scrolls.
 - Something moves only after a click on it, in the window in front. A key, another window in front and Reduce Motion end it at once.
 - Unlocking, a sign-in and a new connection happen in the main window. The settings bring it forward, or open it beside the window of the first start. An entry there that is not saved holds that up, and the main window says so.
+- The red button of the main window works while that lies behind the settings, and ⌘Q works from here. If something holds either of them up, the main window comes forward and says what.
 - Keys, clicks and scrolling here count for the auto-lock like those in the main window.
 - A change that did not reach the disk is said on every page until one did.
 
@@ -57,7 +58,7 @@ The page of a vault has a row that prints its emergency sheet, with the words of
 6. Type a master password while another program watches the keys.
 7. "Show in Finder" for the file of the vault and for the key file.
 8. Reduce Motion: what unfolds is there at once.
-9. Print the emergency sheet of a locked and of an unlocked vault: the dialog comes up on the settings window, also when it is cancelled and opened again, and does nothing when the button is pressed twice.
+9. Print the emergency sheet of a locked and of an unlocked vault: the dialog comes up on the settings window, also when it is cancelled and opened again, and does nothing when the button is pressed twice. Nor does it come up when another app, the main window or a lock comes first, or the settings go to the Dock.
 10. The list in its compact setting, with both text sizes.
 11. Type a master password, show it with the eye, and go to another app: it is covered when you come back. Minimize the window with ⌘M and with the yellow button: the field is gone when it comes back. After ⌘M the picture in the Dock doesn't show the password either. After the yellow button it can, because macOS says so only when the picture is taken.
 12. Hold Return on the right master password for Touch ID: the switch stays on.

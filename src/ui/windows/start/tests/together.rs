@@ -526,6 +526,32 @@ fn without_a_vault_the_first_start_takes_the_place_of_the_main_window(cx: &mut T
     }
 }
 
+/// Somebody unlocks another vault in the main window meanwhile.
+fn open_another(cx: &mut TestAppContext, app: &Start) {
+    app.state.update(cx, |state, cx| {
+        let other = home().join("Aus dem Finder.kdbx");
+        state.request_password(other.clone(), cx);
+        let database = ::keepass::Database::new();
+        let snapshot = crate::keepass::repository::snapshot_from_database(&database);
+        let document = VaultDocument::new(database, snapshot, "another".into(), None);
+        state.open_for_test(other, document);
+        cx.notify();
+    });
+}
+
+/// Up to the page that asks whether the vault behind the link is the right one.
+fn up_to_the_shared_vault(cx: &mut TestAppContext, app: &Start) {
+    app.keys(cx, "3");
+    app.type_text(cx, LINK);
+    app.keys(cx, "enter");
+    app.keys(cx, "enter");
+    for _ in 0..4 {
+        cx.executor().advance_clock(Duration::from_secs(5));
+        cx.run_until_parked();
+    }
+    assert_eq!(app.page(cx), super::Page::Join(JoinPage::Found));
+}
+
 /// The main window is open already, with an entry that nobody has saved. To
 /// show another vault would lose it without a word. An entry of the new vault
 /// is in nobody's way.
@@ -538,15 +564,7 @@ fn the_last_page_waits_for_an_entry_that_is_not_saved(cx: &mut TestAppContext) {
         app.with_a_vault(cx, &name);
         app.with(cx, |view, _, cx| view.act(cx, FirstStart::sheet_done));
         if of_another {
-            app.state.update(cx, |state, cx| {
-                let other = home().join("Aus dem Finder.kdbx");
-                state.request_password(other.clone(), cx);
-                let database = ::keepass::Database::new();
-                let snapshot = crate::keepass::repository::snapshot_from_database(&database);
-                let document = VaultDocument::new(database, snapshot, "another".into(), None);
-                state.open_for_test(other, document);
-                cx.notify();
-            });
+            open_another(cx, &app);
         }
         let main = open_main(cx);
         options::begin_an_entry(cx, &app.state, main);
@@ -591,7 +609,7 @@ fn another_vault_waits_for_an_entry_that_is_not_saved(cx: &mut TestAppContext) {
     ];
     let vaults = ["Mit Eintrag 1", "Mit Eintrag 2", "Mit Eintrag 3"];
     for (n, (what, step, go)) in ways.into_iter().enumerate() {
-        let (_microsoft, _keychain) = (microsoft(vaults[n], 200), tokens::fake::empty());
+        let (microsoft, _keychain) = (microsoft(vaults[n], 200), tokens::fake::empty());
         let file = home().join(format!("Neben dem Eintrag {n}.kdbx"));
         fs::write(&file, b"some vault").unwrap();
         let state = with_all_windows(cx);
@@ -599,25 +617,11 @@ fn another_vault_waits_for_an_entry_that_is_not_saved(cx: &mut TestAppContext) {
         match step {
             Step::Open => app.with(cx, |view, _, cx| view.act(cx, FirstStart::existing_file)),
             Step::Join => {
-                app.keys(cx, "3");
-                app.type_text(cx, LINK);
-                app.keys(cx, "enter");
-                app.keys(cx, "enter");
-                for _ in 0..4 {
-                    cx.executor().advance_clock(Duration::from_secs(5));
-                    cx.run_until_parked();
-                }
-                assert_eq!(app.page(cx), super::Page::Join(JoinPage::Found));
+                up_to_the_shared_vault(cx, &app);
             }
             _ => {}
         }
-        app.state.update(cx, |state, cx| {
-            let database = ::keepass::Database::new();
-            let snapshot = crate::keepass::repository::snapshot_from_database(&database);
-            let document = VaultDocument::new(database, snapshot, "another".into(), None);
-            state.open_for_test(home().join("Schon offen.kdbx"), document);
-            cx.notify();
-        });
+        open_another(cx, &app);
         let main = open_main(cx);
         options::begin_an_entry(cx, &app.state, main);
         let has_the_entry = |cx: &mut TestAppContext| {
@@ -633,10 +637,46 @@ fn another_vault_waits_for_an_entry_that_is_not_saved(cx: &mut TestAppContext) {
             assert_eq!(has_the_entry(cx), !goes_through, "{what}");
             if !goes_through {
                 assert!(is_in_front(cx, main), "{what}: it says so there");
+                assert_eq!(microsoft.asked_for("content"), 0, "{what}");
             }
         }
         close_all(cx);
     }
+}
+
+/// A shared vault is on its way, and somebody begins with an entry in the main
+/// window. It is asked for when the vault comes, which is not fetched twice.
+#[gpui::test]
+fn a_vault_that_arrives_waits_for_an_entry_too(cx: &mut TestAppContext) {
+    let microsoft = microsoft("Unterwegs", 200);
+    let _keychain = tokens::fake::empty();
+    let state = with_all_windows(cx);
+    let app = first_start(cx, state);
+    up_to_the_shared_vault(cx, &app);
+    open_another(cx, &app);
+    let main = open_main(cx);
+    let has_the_entry = |cx: &mut TestAppContext| {
+        app.state
+            .read_with(cx, |state, _| *state.overlay() == Overlay::AddEntry)
+    };
+    to_the_front(cx, app.window);
+    // Nothing is waited for here, so the vault is still on its way.
+    app.window
+        .update(cx, |_, window, cx| {
+            app.view.update(cx, |view, cx| view.go_on(window, cx));
+        })
+        .unwrap();
+    options::begin_an_entry(cx, &app.state, main);
+    cx.run_until_parked();
+    assert!(is_in_front(cx, main) && has_the_entry(cx));
+    assert_eq!(app.page(cx), super::Page::Join(JoinPage::Found));
+
+    assert_eq!(microsoft.asked_for("content"), 1);
+    to_the_front(cx, app.window);
+    app.keys(cx, "enter");
+    app.on(cx, Step::Unlock);
+    assert!(!has_the_entry(cx));
+    assert_eq!(microsoft.asked_for("content"), 0);
 }
 
 /// Another app has the shortcut. The settings have the page for another one,

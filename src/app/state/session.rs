@@ -212,27 +212,13 @@ impl AppState {
     /// Drop any in-flight Connect state when the Connect overlay is left,
     /// regardless of whether we're closing to None or jumping to a
     /// different overlay. The device-code polling loop watches
-    /// `connect_flow` and exits when it observes `None`; the sync status
-    /// reset clears whichever transient `Connecting` / `Failed` pill the
-    /// flow had pushed. Without this the next "Connect SharePoint" click
-    /// would also re-open into whichever sub-step the user left it on
-    /// (e.g. a stale "Failed" message).
+    /// `connect_flow` and exits when it observes `None`. Without this the next
+    /// "Connect SharePoint" click would also re-open into whichever sub-step
+    /// the user left it on (e.g. a stale "Failed" message), and a reconnect
+    /// that was abandoned would leave its target armed: the next plain
+    /// Connect's token would rebind that vault instead of opening the picker.
     pub(super) fn unwind_connect_flow(&mut self) {
-        self.connect_operations.advance();
-        self.connect_flow = None;
-        // A reconnect that's abandoned (Cancel / Esc / overlay switch) must
-        // not leave its target armed - otherwise the next plain Connect's
-        // token would rebind this vault instead of opening the picker.
-        let signs_in = self.reconnect_target.take().map(|it| it.local_path);
-        let connects = self.connecting.as_ref().map(|(vault, _)| vault);
-        end_connecting(&mut self.sync_status, self.sync.is_some());
-        // The vault it was for can be behind another one by now, and nothing
-        // else would ever take "Connecting" from it.
-        if let Some(vault) = signs_in.as_ref().or(connects)
-            && let Some(parked) = self.parked.get_mut(vault)
-        {
-            end_connecting(&mut parked.sync_status, parked.sync.is_some());
-        }
+        self.give_up_connection();
     }
 
     pub fn request_password(&mut self, path: PathBuf, cx: &mut Context<Self>) {
@@ -386,16 +372,5 @@ impl AppState {
     /// also when the active slot is `Empty`/`AwaitingPassword`.
     pub fn has_any_unlocked(&self) -> bool {
         matches!(self.vault, VaultStatus::Open { .. }) || !self.parked.is_empty()
-    }
-}
-
-/// What the connect dialog had pushed onto the status of a vault goes with it.
-fn end_connecting(status: &mut SyncStatus, is_bound: bool) {
-    if matches!(status, SyncStatus::Connecting | SyncStatus::Failed(_)) {
-        *status = if is_bound {
-            SyncStatus::Idle
-        } else {
-            SyncStatus::Disconnected
-        };
     }
 }

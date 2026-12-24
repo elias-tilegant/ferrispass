@@ -15,7 +15,7 @@ use crate::app::services::lock::{LockReason, lock_all};
 use crate::app::start::flow::{FileTrouble, ToCopy};
 use crate::app::start::home;
 use crate::app::start::join::{Join, Page};
-use crate::app::{VaultStatus, share_state_for_test};
+use crate::app::{Overlay, VaultStatus, share_state_for_test};
 use crate::keepass::KeePassRepository;
 use crate::keepass::create::CreateError;
 use crate::sync::icloud::fake_drive;
@@ -82,14 +82,16 @@ fn bench_with(settings: Settings, cx: &mut TestAppContext) -> Bench {
 }
 
 impl Bench {
-    /// The dialog needs a window to be on.
+    /// The dialog needs a window to be on, and that one in front.
     fn print(&self, cx: &mut TestAppContext) {
         let window = match cx.update(|cx| cx.windows()).first() {
             Some(window) => *window,
-            None => cx
-                .add_empty_window()
-                .update(|window, _| window.window_handle()),
+            None => cx.add_empty_window().update(|window, _| {
+                window.activate_window();
+                window.window_handle()
+            }),
         };
+        cx.run_until_parked();
         self.act(cx, |service, cx| service.print_sheet(window, cx));
     }
 
@@ -476,6 +478,19 @@ fn a_new_vault_that_is_not_on_the_list_yet_was_not_removed(cx: &mut TestAppConte
     assert!(app.is_open(cx));
 }
 
+/// Whoever went on wants no print dialog over the next page.
+#[gpui::test]
+fn a_print_dialog_is_for_the_page_with_the_sheet(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    app.up_to_the_button("Schon weiter", cx);
+    app.act(cx, FirstStartService::check);
+    cx.run_until_parked();
+    app.print(cx);
+    app.act(cx, |service, cx| service.act(cx, FirstStart::sheet_done));
+    cx.run_until_parked();
+    assert!(PRINTED.take().is_empty());
+}
+
 /// The main window must not come up over the first pages.
 #[gpui::test]
 fn before_there_is_a_vault_every_file_is_for_this_window(cx: &mut TestAppContext) {
@@ -504,6 +519,7 @@ fn start_a_download_that_fails(app: &Bench, name: &str, cx: &mut TestAppContext)
     app.act(cx, |service, cx| service.take_file(remote.clone(), cx));
     assert_eq!(app.step(cx), Step::Unlock);
     app.state.update(cx, |state, cx| {
+        state.open_overlay(Overlay::Connect, cx);
         state.connect_icloud_existing(remote, copy, cx)
     });
 }

@@ -281,12 +281,14 @@ pub(crate) fn notify_main_window(
     }
 }
 
-/// Says why nobody can quit or close `window` yet, in the main window, which
-/// comes to the front for it: the settings can lie over it. The window of the
-/// first start has no place for such words, so the main one opens beside it.
+/// Says why nobody can quit or close `window` yet, in the main window. That one
+/// comes to the front for it: the settings can lie over it, and whoever tries
+/// again without having read that loses something. The window of the first start
+/// has no place for such words, so the main one opens beside it.
 fn say_what_holds_it_back(window: Option<&mut Window>, message: SharedString, cx: &mut App) {
     let start = start::handle(cx);
     if let Some(window) = window.filter(|window| Some(window.window_handle()) != start) {
+        window.activate_window();
         window.push_notification(message, cx);
         return;
     }

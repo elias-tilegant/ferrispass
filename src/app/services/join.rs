@@ -314,7 +314,15 @@ impl JoinService {
                 service.fetching = None;
                 match fetched {
                     Fetched::Here => service.joined(copy, cx),
-                    Fetched::Dropped => {
+                    // What the main window has said about the entry counts,
+                    // unless somebody has written on since then.
+                    Fetched::Beside if !holds_an_entry(cx) => {
+                        service
+                            .state
+                            .update(cx, |state, cx| state.request_password(copy.clone(), cx));
+                        service.joined(copy, cx);
+                    }
+                    Fetched::Beside | Fetched::Dropped => {
                         service.act(cx, |join| {
                             join.fetch_is_over();
                             None

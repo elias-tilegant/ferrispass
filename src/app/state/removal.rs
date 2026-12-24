@@ -217,15 +217,7 @@ impl AppState {
                 RemovalRefused::UnsavedBehindTheLock
             });
         }
-        let edited = self.is_active_vault(target)
-            && matches!(
-                self.overlay,
-                Overlay::AddEntry
-                    | Overlay::EditEntry { .. }
-                    | Overlay::AddGroup { .. }
-                    | Overlay::RenameGroup { .. }
-            );
-        if edited {
+        if self.is_active_vault(target) && self.has_open_editor() {
             return Some(RemovalRefused::Unsaved);
         }
         let session = self.vault_session_id_for(target)?;
@@ -235,6 +227,18 @@ impl AppState {
             let waits = self.unpersisted_vault_sessions.contains(&session);
             waits.then_some(RemovalRefused::Unsaved)
         }
+    }
+
+    /// Whether somebody edits something in the vault in front. What is typed
+    /// there goes when another vault takes its place.
+    pub(super) fn has_open_editor(&self) -> bool {
+        matches!(
+            self.overlay,
+            Overlay::AddEntry
+                | Overlay::EditEntry { .. }
+                | Overlay::AddGroup { .. }
+                | Overlay::RenameGroup { .. }
+        )
     }
 
     /// Takes one vault out of memory. Another unlocked one comes to the front

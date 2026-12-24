@@ -94,7 +94,7 @@ pub(crate) fn microsoft(item: &'static str, download: u16) -> Rc<Microsoft> {
 
 impl Microsoft {
     /// How often it was asked for something since the last time.
-    fn asked_for(&self, what: &str) -> usize {
+    pub(crate) fn asked_for(&self, what: &str) -> usize {
         let asked = self.asked.take();
         let ends = |address: &&String| address.rsplit('/').next() == Some(what);
         asked.iter().filter(ends).count()

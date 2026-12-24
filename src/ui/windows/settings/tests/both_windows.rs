@@ -185,6 +185,31 @@ fn what_lies_over_a_vault_goes_with_it(cx: &mut TestAppContext) {
     assert!(app.main_says(cx, "Harbor") && app.main_says(cx, "Mailbox"));
 }
 
+/// The dialog stays while a vault gets its first copy, whichever vault the
+/// settings bring to the front. It says which one it is about then.
+#[gpui::test]
+fn the_connect_dialog_names_a_vault_that_is_not_in_front(cx: &mut TestAppContext) {
+    let app = both(cx);
+    app.unlock(cx, "Home");
+    let names_it = |cx: &mut TestAppContext| {
+        let line = app.main(cx).debug_bounds("connects-another-vault");
+        assert_eq!(app.overlay(cx), Overlay::Connect);
+        line.is_some()
+    };
+    app.state.update(cx, |state, cx| {
+        state.open_overlay(Overlay::Connect, cx);
+        state.begin_connect_flow(cx);
+        state.start_icloud_connect(cx);
+        // There is no such place. It ends with the next turn.
+        state.publish_to_icloud(path("Home"), "/nowhere/Home.kdbx".into(), cx);
+    });
+    assert!(!names_it(cx));
+    app.state.update(cx, |state, cx| {
+        assert!(state.switch_to_unlocked(&path("Work"), cx));
+    });
+    assert!(names_it(cx));
+}
+
 /// ⌘L with the settings in front is about everything: what is typed there,
 /// what the main window shows behind them, and every vault.
 #[gpui::test]

@@ -40,8 +40,9 @@ fn file_on_the_sheet(vault: &Path) -> PathBuf {
 /// already. True once it was printed or saved from there. False if somebody
 /// cancelled, and if no dialog came up.
 ///
-/// It comes up a moment later, and only if it `is_wanted` by then: the window
-/// may show something else.
+/// It comes up a moment later, and only if `window` is in front then and it
+/// `is_wanted`: another app can be there by now, the window can be in the Dock
+/// or show something else, and a lock can have come.
 pub fn print(
     sheet: &EmergencySheet,
     window: AnyWindowHandle,
@@ -58,7 +59,10 @@ pub fn print(
         if !cx.update(|cx| is_wanted(cx)) {
             return false;
         }
-        let window = window.update(cx, |_, window, _| system::window_of(window));
+        let window = window.update(cx, |_, window, _| {
+            let is_in_front = window.is_window_active();
+            is_in_front.then(|| system::window_of(window)).flatten()
+        });
         let answer = window
             .ok()
             .flatten()
