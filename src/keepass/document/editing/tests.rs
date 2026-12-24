@@ -1261,17 +1261,22 @@ fn a_new_entry_has_the_icon_of_what_it_is_now() {
         standard_icon: icon,
         ..named("Library", "x")
     };
-    for chosen in ["nothing", "a number", "a picture"] {
+    for (first, chosen) in [
+        (Some(37), "nothing"),
+        (Some(37), "a number"),
+        (Some(37), "a picture"),
+        (None, "a picture"),
+    ] {
         let mut bench = bench();
         let mut editing = Editing::default();
         let folder = bench.folder.clone();
-        bench.try_to_save(&mut editing, &with_icon(Some(37)), &folder);
+        bench.try_to_save(&mut editing, &with_icon(first), &folder);
         let id = editing
             .in_vault()
             .expect("it is there")
             .entry_id()
             .to_string();
-        assert_eq!(icon_of(&bench, &id), Some(37));
+        assert_eq!(icon_of(&bench, &id), first);
         let expected = match chosen {
             "nothing" => Some(12),
             "a number" => {
@@ -1288,13 +1293,11 @@ fn a_new_entry_has_the_icon_of_what_it_is_now() {
                 None
             }
         };
-        let before = bench.doc.generation();
         bench.try_to_save(&mut editing, &with_icon(Some(12)), &folder);
         assert_eq!(icon_of(&bench, &id), expected);
         let shown = bench.doc.snapshot().find_entry(&id).expect("the entry");
         assert_eq!(shown.standard_icon, expected);
         if chosen == "nothing" {
-            assert_ne!(bench.doc.generation(), before, "it has to be written");
             bench.try_to_save(&mut editing, &with_icon(None), &folder);
             assert_eq!(icon_of(&bench, &id), None, "and one that needs none");
         }

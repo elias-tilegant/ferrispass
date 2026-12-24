@@ -1053,6 +1053,7 @@ fn only_an_entry_with_nothing_but_a_text_is_a_note(cx: &mut TestAppContext) {
             entry("I half a system")
                 .notes(TEXT)
                 .field("SAP_CLIENT", "100"),
+            entry("J office VPN").notes(TEXT),
         ],
     );
     let panel = app.open_panel(cx);
@@ -1077,6 +1078,12 @@ fn only_an_entry_with_nothing_but_a_text_is_a_note(cx: &mut TestAppContext) {
         };
         assert_eq!(super::super::parts::glyph(&hit), glyph, "{name}");
     }
+
+    // With a name that says what it is for, it is that.
+    type_into(cx, panel, "office");
+    let hit = vm.read_with(cx, |vm, _| vm.selected().expect("a hit").clone());
+    assert_eq!((hit.title.as_ref(), hit.note), ("J office VPN", false));
+    assert_eq!(super::super::parts::glyph(&hit), FpIcon::TypeRemote);
 }
 
 /// A user name that is an address loses letters before its `@` and keeps the

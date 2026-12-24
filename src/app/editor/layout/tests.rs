@@ -159,6 +159,9 @@ fn changing_the_kind_loses_nothing() {
                 .flatten()
                 .map(|slot| slot.field)
                 .collect();
+            for (place, field) in shown.iter().enumerate() {
+                assert!(!shown[..place].contains(field), "{field:?} twice");
+            }
             let is_shown = |field: &EntryField| {
                 let in_parts = kind == EditKind::Server && *field == EntryField::Url;
                 in_parts || shown.contains(&field.clone().into())

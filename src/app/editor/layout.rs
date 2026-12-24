@@ -393,9 +393,9 @@ impl EditSession {
     }
 
     /// The places of every kind: those of this one, then those of the kinds
-    /// that were shown here before, the last one first, and those of what the
-    /// entry is by itself. The other kinds have only the places nobody else
-    /// has a field for. An address goes by what it is.
+    /// that were shown here before, the last one first, and those of the kind
+    /// its address belongs to. The other kinds have only the places nobody
+    /// else has a field for.
     fn known_places(&self) -> impl Iterator<Item = Place> {
         let is_server = ServerAddress::of(&self.fields().url).program.is_some();
         let by_its_address = if is_server {
@@ -407,7 +407,7 @@ impl EditSession {
         let kinds = [self.kind()].into_iter().chain(before);
         let others = EditKind::ALL.into_iter().flat_map(places);
         kinds
-            .chain([EditKind::of(self.fields()), by_its_address])
+            .chain([by_its_address])
             .flat_map(places)
             .chain(others.filter(|place| !place.is_a_common_word()))
     }

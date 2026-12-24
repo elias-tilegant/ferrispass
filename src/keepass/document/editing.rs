@@ -497,13 +497,14 @@ impl VaultDocument {
                 return outcome;
             }
         };
-        let is_new = before.without.is_none();
-        let has_another_icon = is_new && self.put_icon(&id, last_icon, mine.standard_icon);
-        let was_written = done.wrote() || has_another_icon;
+        let was_written = done.wrote();
         let mut done = EditDone {
             found_in: done.found_in.clone(),
             ..EditDone::default()
         };
+        if before.without.is_none() {
+            self.put_icon(&id, last_icon, mine.standard_icon);
+        }
         // A sync may have made a version of the last try. If nobody wants that
         // try any more, nothing is written, and the version goes all the same.
         if was_written || was_touched {
@@ -801,25 +802,23 @@ impl VaultDocument {
 
     /// Gives an entry the file does not have the icon of what it has become.
     /// `was` is the one the last try gave it. If it has another by now,
-    /// somebody has chosen that one, and it stays. Returns whether anything
-    /// changed.
-    fn put_icon(&mut self, id: &str, was: Option<usize>, icon: Option<usize>) -> bool {
+    /// somebody has chosen that one, and it stays.
+    fn put_icon(&mut self, id: &str, was: Option<usize>, icon: Option<usize>) {
         let Some(id) = self.entry_id(id).filter(|_| was != icon) else {
-            return false;
+            return;
         };
         let Some(mut entry) = self.database.entry_mut(id) else {
-            return false;
+            return;
         };
         let has_a_picture = matches!(entry.icon(), Some(Icon::Custom(_)));
         if has_a_picture || standard_icon(&entry) != was {
-            return false;
+            return;
         }
         match icon {
             Some(number) => entry.set_icon_builtin(number),
             None => entry.set_icon_none(),
         }
         self.refresh_snapshot();
-        true
     }
 
     /// The entry as `held` has it, with the icon it has now: no edit changes
