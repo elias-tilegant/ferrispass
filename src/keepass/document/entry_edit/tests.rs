@@ -319,6 +319,66 @@ fn tags_are_added_and_taken_away_one_by_one() {
     }
 }
 
+/// The same rule as [`merge_tags`], written the short and slow way.
+fn merged_one_by_one(opened: &[String], mine: &[String], current: &[String]) -> Vec<String> {
+    let find = |tags: &[String], tag: &str| -> Option<String> {
+        let mut tags = tags.iter();
+        tags.find(|other| other.to_lowercase() == tag.to_lowercase())
+            .cloned()
+    };
+    let kept = current
+        .iter()
+        .filter_map(|tag| match (find(opened, tag), find(mine, tag)) {
+            (Some(_), None) => None,
+            (Some(was), Some(now)) if was == *tag => Some(now),
+            _ => Some(tag.clone()),
+        });
+    let added = mine
+        .iter()
+        .filter(|tag| find(opened, tag).is_none() && find(current, tag).is_none());
+    kept.chain(added.cloned()).collect()
+}
+
+proptest::proptest! {
+    #[test]
+    fn tags_changed_on_both_sides_are_put_together(
+        opened in proptest::collection::vec("[aAbBcC]", 0..5),
+        mine in proptest::collection::vec("[aAbBcC]", 0..5),
+        current in proptest::collection::vec("[aAbBcC]", 0..5),
+    ) {
+        let merged = merge_tags(&opened, &mine, &current).unwrap_or_else(|| current.clone());
+        let expected = match decide(&opened, &mine, &current) {
+            Side::Current => current,
+            Side::Mine => mine,
+            Side::Ask => merged_one_by_one(&opened, &mine, &current),
+        };
+        proptest::prop_assert_eq!(merged, expected);
+    }
+}
+
+/// A file can have a tag or a field for every few bytes in it.
+#[test]
+fn many_tags_and_fields_are_saved_in_a_moment() {
+    let many = |word: &str| -> Vec<String> {
+        (0..20_000)
+            .map(|number| format!("{word} {number}"))
+            .collect()
+    };
+    let start = std::time::Instant::now();
+    let (opened, mut mine, mut current) = (many("Tag"), many("Tag"), many("Tag"));
+    mine.push("here".into());
+    current.push("there".into());
+    let merged = merge_tags(&opened, &mine, &current).expect("both changed them");
+    assert_eq!(merged.len(), 20_002);
+    let fields: Vec<CustomField> = many("Field")
+        .iter()
+        .map(|name| extra(name, "", false))
+        .collect();
+    check_names(&fields, &[&fields]).expect("every name is there once");
+    let taken = start.elapsed();
+    assert!(taken.as_secs() < 5, "{taken:?}");
+}
+
 fn small_text() -> impl proptest::strategy::Strategy<Value = String> {
     // Few values, so that all three versions meet often.
     proptest::prop_oneof![
