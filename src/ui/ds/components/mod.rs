@@ -88,7 +88,7 @@ pub use chip::{Chip, ChipTone};
 pub use copy_thread::{CopyThread, ThreadState};
 pub use custom_icon::CustomIcon;
 pub use ferris::{BreathPhase, Ferris, LOCK_SCREEN_WIDTH, WakeUp};
-pub use field_card::FieldCard;
+pub use field_card::{FieldCard, without_password};
 pub use fitted_text::{FittedText, GivesWay};
 pub use otp::{OtpRing, OtpSize};
 pub use result_list::{ListSelection, ResultList, ResultsDrawn, move_selection, select_by_number};

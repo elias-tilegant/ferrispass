@@ -716,7 +716,7 @@ fn typing_ranks_the_open_vault(cx: &mut TestAppContext) {
         state
             .ranked_for_panel("nh", 9)
             .into_iter()
-            .map(|(entry, _)| entry.title)
+            .map(|(entry, _)| entry.title.clone())
             .collect()
     });
     assert_eq!(titles, expected, "the order of the search everywhere else");

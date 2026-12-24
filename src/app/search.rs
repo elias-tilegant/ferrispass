@@ -52,7 +52,7 @@
 pub(crate) mod panel;
 pub(crate) mod rank;
 
-use std::{cmp::Ordering, rc::Rc, sync::Arc};
+use std::{rc::Rc, sync::Arc};
 
 use nucleo_matcher::{Config, Matcher, Utf32Str};
 
@@ -136,7 +136,7 @@ pub(crate) fn ranked_entries<'a>(snapshot: &'a VaultSnapshot, query: &str) -> Ve
         .filter_map(|entry| text.score(entry).map(|score| (score, entry)))
         .collect();
 
-    scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| by_title(a.1, b.1)));
+    scored.sort_by_cached_key(|&(score, entry)| (std::cmp::Reverse(score), by_title(entry)));
 
     scored.into_iter().map(|(_, e)| e).collect()
 }
@@ -180,11 +180,16 @@ impl<'a> GroupScores<'a> {
     }
 }
 
-/// What the search looks at of a text: the first thousands of letters. More
-/// than that is no name, and going through a hundred million, which a small
-/// file can hold, would stop the window with every key.
+/// As much of a text as the app looks at to find an entry or to say what it is:
+/// the first thousands of letters. More than that is no name, and going through
+/// a hundred million, which a small file can hold, would stop the window with
+/// every key.
+pub(crate) fn start_of(text: &str) -> &str {
+    &text[..text.floor_char_boundary(10_000)]
+}
+
 fn searched(text: &str) -> String {
-    text[..text.floor_char_boundary(10_000)].to_lowercase()
+    start_of(text).to_lowercase()
 }
 
 /// The words of a query, lowercased, with the matcher that scores entries
@@ -220,12 +225,11 @@ impl<'a> TextQuery<'a> {
     }
 }
 
-/// The order of entries that match equally well: by title ignoring case, then
-/// by id, so the order never depends on where the entries sit in the vault.
-fn by_title(a: &VaultEntry, b: &VaultEntry) -> Ordering {
-    searched(&a.title)
-        .cmp(&searched(&b.title))
-        .then_with(|| a.id.cmp(&b.id))
+/// What entries that match equally well are sorted by: the title ignoring case,
+/// then the id, so the order never depends on where the entries sit in the
+/// vault. For `sort_by_cached_key`, which asks once for each entry.
+fn by_title(entry: &VaultEntry) -> (String, &str) {
+    (searched(&entry.title), &entry.id)
 }
 
 struct Haystacks {

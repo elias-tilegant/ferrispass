@@ -43,6 +43,7 @@ pub use remote::{KEY_REMOTE_CLIENT, RemoteAccess, RemoteProgram};
 pub use sap::{KEY_LINE, KEY_ROLE, KEY_SID, SapRole, SapSystem, Sid, role_from_sid, title_pattern};
 pub use web::WebLogin;
 
+use crate::app::search::start_of;
 use crate::domain::{VaultEntry, VaultSnapshot};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -135,18 +136,26 @@ fn from_marker(entry: &VaultEntry, marker: &str) -> Option<EntryKind> {
     }
 }
 
+/// Whether the kind of an entry can depend on its custom field `key`. A field
+/// that is added to the rules above has to be here as well.
+pub fn reads(key: &str) -> bool {
+    key.starts_with("SAP_") || key == KEY_REMOTE_CLIENT
+}
+
 /// The value of the custom field `key`, trimmed. `None` when the entry has no
-/// such field or the value is only whitespace.
+/// such field or the value is only whitespace. Of a very long one it is the
+/// start.
 ///
 /// Takes the first field with that key, as the SAP launcher does. An entry
 /// read from a vault has each key once: keepass-rs keeps an entry's fields in
 /// a map.
 fn field<'a>(entry: &'a VaultEntry, key: &str) -> Option<&'a str> {
+    debug_assert!(reads(key), "{key} is missing in reads");
     entry
         .custom_fields
         .iter()
         .find(|field| field.key == key)
-        .map(|field| field.value.trim())
+        .map(|field| start_of(field.value.trim()))
         .filter(|value| !value.is_empty())
 }
 

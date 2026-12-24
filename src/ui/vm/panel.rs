@@ -105,6 +105,7 @@ use crate::app::kinds::{self, EntryKind, SapRole, SapSystem, Sid};
 use crate::app::registry::{
     self, AsksFirst, CommandCtx, CommandId, Enablement, SelectedKind, Selection, Surface, UrlKind,
 };
+use crate::app::search::rank::is_named;
 use crate::app::services::copy_clock::CopyShown;
 use crate::app::unlock::locked_panel::{
     ReturnGate, exact_hit_takes_return_at_once, return_accepted, row_was_seen,
@@ -117,8 +118,9 @@ use crate::launch::{
 };
 use crate::ui::ds::components::{
     ActionKey, Actions, BarNotice, BarStatus, GivesWay, ListSelection, ResultsDrawn, RowInView,
-    RowParts, Shortcut, ThreadState, move_selection, select_by_number,
+    RowParts, Shortcut, ThreadState, move_selection, select_by_number, without_password,
 };
+use crate::ui::shown::{joined, line};
 use crate::ui::vm::question::Question;
 use crate::{tp, tr};
 
@@ -203,7 +205,7 @@ impl Hit {
     ///   ([`signs_in_as`]). The bar names them only then, so it never
     ///   names a login other than the one the launch uses.
     fn new(entry: &VaultEntry, twins: usize, exact: bool, vault: &SharedString) -> Self {
-        let shown = shown_fields(entry);
+        let shown = cut(shown_fields(entry));
         let mut kind = kinds::classify(&shown, None);
         let production = kind.is_production() || kinds::classify(entry, None).is_production();
         if production && let EntryKind::Sap(sap) = &mut kind {
@@ -225,11 +227,11 @@ impl Hit {
             title: shown.title.clone().into(),
             user: shown.username.clone().into(),
             about: about(&kind, UrlKind::of(&shown.url), note),
-            address: shown.url.trim().to_string().into(),
+            address: shown_address(&shown.url),
             folder: shown
                 .group_path
                 .iter()
-                .map(|name| name.trim().to_string())
+                .map(|name| line(name.trim()))
                 .collect(),
             host: host(&shown, &kind),
             parts: row_parts(&shown, &kind, note, vault),
@@ -425,7 +427,7 @@ fn host(entry: &VaultEntry, kind: &EntryKind) -> SharedString {
     }
     web_url(&entry.url)
         .and_then(|url| url::Url::parse(&url).ok())
-        .and_then(|url| url.host_str().map(|host| host.to_string().into()))
+        .and_then(|url| url.host_str().map(|host| line(host).into()))
         .unwrap_or_default()
 }
 
@@ -436,7 +438,10 @@ fn host(entry: &VaultEntry, kind: &EntryKind) -> SharedString {
 fn tell_apart(hits: &mut [Hit]) {
     let told: [fn(&Hit) -> SharedString; 3] = [
         |hit| hit.folder.last().cloned().unwrap_or_default().into(),
-        |hit| hit.folder.join(" / ").into(),
+        |hit| {
+            let folders: Vec<&str> = hit.folder.iter().map(String::as_str).collect();
+            joined(&folders, " / ").into()
+        },
         |hit| hit.host.clone(),
     ];
     let names: Vec<SharedString> = hits.iter().map(|hit| hit.parts.accessible_name()).collect();
@@ -1893,6 +1898,24 @@ impl Login<'_> {
     }
 }
 
+/// `shown` with as much of each text as a line has room for ([`line`]): a row
+/// is drawn as a whole in every frame. A copy takes its value from the vault.
+/// The address and the names of the folders stay as they are.
+fn cut(mut shown: VaultEntry) -> VaultEntry {
+    let fields = shown.custom_fields.iter_mut().map(|field| &mut field.value);
+    let texts = [&mut shown.title, &mut shown.username];
+    for text in texts.into_iter().chain(&mut shown.tags).chain(fields) {
+        *text = line(text);
+    }
+    shown
+}
+
+/// An address for the preview. A password in it is taken out before the
+/// address is cut: without the `@` behind it nobody could tell it is one.
+fn shown_address(url: &str) -> SharedString {
+    line(&without_password(url.trim())).into()
+}
+
 /// Whether `query` names `entry` exactly, the way the search puts such an
 /// entry first: its whole title, or the SID and client of the SAP system it
 /// names, read without its notes and its protected fields. Neither case nor
@@ -1910,7 +1933,7 @@ pub fn names_exactly(entry: &VaultEntry, query: &str) -> bool {
     if query.is_empty() {
         return false;
     }
-    if normalize(&entry.title) == query {
+    if is_named(&entry.title, &query) {
         return true;
     }
     if !query.contains(' ') {
@@ -1982,12 +2005,11 @@ pub const NAME_MAX: usize = 60;
 /// turn the writing direction, and cut after [`NAME_MAX`] characters. The
 /// open panel and the locked panel both show names through it.
 pub fn display_untrusted(text: &str) -> SharedString {
-    let mut shown: String = text
+    let mut chars = text
         .chars()
-        .filter(|c| !c.is_control() && !turns_direction(*c))
-        .collect();
-    if shown.chars().count() > NAME_MAX {
-        shown = shown.chars().take(NAME_MAX).collect();
+        .filter(|c| !c.is_control() && !turns_direction(*c));
+    let mut shown: String = chars.by_ref().take(NAME_MAX).collect();
+    if chars.next().is_some() {
         shown.push('\u{2026}');
     }
     shown.into()
@@ -2034,6 +2056,44 @@ pub fn web_url(url: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every row is drawn as a whole in every frame, and a text in a vault can
+    /// have a hundred million letters.
+    #[test]
+    fn a_row_has_the_start_of_a_long_text() {
+        let long = "\u{e4}".repeat(100_000);
+        let entry = VaultEntry {
+            title: long.clone(),
+            username: long.clone(),
+            url: format!("https://example.com/{long}"),
+            tags: vec![long.clone()],
+            group_path: ["Root".into(), long.as_str().into()].into(),
+            ..VaultEntry::default()
+        };
+        let hit = Hit::new(&entry, 0, false, &"Vault".into());
+        let folder = hit.folder.iter().map(String::as_str);
+        let shown = [&hit.title, &hit.user, &hit.address, &hit.about, &hit.host];
+        for text in shown.into_iter().map(|text| text.as_ref()).chain(folder) {
+            assert!(text.len() < 1_100, "{} bytes", text.len());
+        }
+        assert!(hit.address.starts_with("https://example.com/"));
+        assert!(hit.title.starts_with('\u{e4}') && hit.title.ends_with('\u{2026}'));
+    }
+
+    /// The preview leaves out a password in an address, by the `@` behind it.
+    /// Without its end an address would show the start of the password.
+    #[test]
+    fn a_cut_address_shows_no_password() {
+        for length in [1, 500, 5_000] {
+            let password = "secret".repeat(length);
+            let entry = VaultEntry {
+                url: format!("https://ida:{password}@example.com/"),
+                ..VaultEntry::default()
+            };
+            let hit = Hit::new(&entry, 0, false, &"Vault".into());
+            assert!(!hit.address.contains("secret"), "{length}");
+        }
+    }
 
     #[test]
     fn only_http_and_https_addresses_open() {

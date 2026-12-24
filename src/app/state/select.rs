@@ -311,7 +311,7 @@ impl AppState {
     ///
     /// The panel keeps a selection of its own. This reads the open vault and
     /// leaves the main window's search and selection alone.
-    pub fn ranked_for_panel(&self, query: &str, limit: usize) -> Vec<(VaultEntry, usize)> {
+    pub fn ranked_for_panel(&self, query: &str, limit: usize) -> Vec<(&VaultEntry, usize)> {
         let VaultStatus::Open {
             document,
             last_used,
@@ -327,7 +327,7 @@ impl AppState {
         listed
             .into_iter()
             .zip(twins)
-            .map(|(ranked, twins)| (ranked.entry.clone(), twins))
+            .map(|(ranked, twins)| (ranked.entry, twins))
             .collect()
     }
 
