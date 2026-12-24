@@ -34,6 +34,16 @@ fn scroll(cx: &mut VisualTestContext, by: f32) {
     });
 }
 
+/// By key, or there would be no ring.
+fn go_on(cx: &mut VisualTestContext) {
+    cx.simulate_keystrokes("down");
+    cx.update(|window, cx| {
+        window.focus_next(cx);
+        assert!(window.focused(cx).is_some() && window.last_input_was_keyboard());
+    });
+    cx.run_until_parked();
+}
+
 fn part(name: &'static str, height: f32) -> gpui::Div {
     div()
         .debug_selector(move || name.into())
@@ -78,7 +88,7 @@ fn the_page_goes_only_to_what_has_the_keyboard(cx: &mut TestAppContext) {
                 .child(wrong)
         });
         assert!(is_in_view(cx, "button"));
-        cx.simulate_keystrokes("tab");
+        go_on(cx);
         assert!(is_in_view(cx, "button"), "words: {has_words}");
     }
 }
@@ -126,7 +136,8 @@ fn what_went_wrong_comes_before_the_keyboard(cx: &mut TestAppContext) {
     });
     assert!(!is_in_view(cx, "ends"));
     // From the main action back to the top of the page.
-    cx.simulate_keystrokes("tab tab");
+    go_on(cx);
+    go_on(cx);
     wrong.set(Some("No room"));
     cx.update(|window, cx| window.focus_prev(cx));
     assert!(is_in_view(cx, "ends"));
