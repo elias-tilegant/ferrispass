@@ -251,7 +251,7 @@ fn the_keys_stay_inside_of_the_picture(cx: &mut TestAppContext) {
     };
     for width in [374., 460.] {
         let cx = probe::window(cx, move |window, _| {
-            window.set_rem_size(px(13.));
+            window.set_rem_size(px(text_size_points(TextSize::Standard)));
             let picture = Picture::Keys(five());
             div().w(px(width)).child(picture).into_any_element()
         });
