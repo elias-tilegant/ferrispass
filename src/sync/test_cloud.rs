@@ -11,6 +11,7 @@ use super::icloud::{ICloudError, ICloudRead, revision};
 struct Held {
     copy: Vec<u8>,
     online: bool,
+    meanwhile: Option<Box<dyn FnOnce()>>,
 }
 
 thread_local! {
@@ -23,7 +24,11 @@ pub(crate) struct TestCloud(());
 impl TestCloud {
     /// One that has `copy`, and is online.
     pub(crate) fn with(copy: Vec<u8>) -> Self {
-        let before = CLOUD.replace(Some(Held { copy, online: true }));
+        let before = CLOUD.replace(Some(Held {
+            copy,
+            online: true,
+            meanwhile: None,
+        }));
         assert!(before.is_none(), "one cloud for each test");
         Self(())
     }
@@ -39,6 +44,12 @@ impl TestCloud {
 
     pub(crate) fn go_online(&self, online: bool) {
         self.held(|held| held.online = online);
+    }
+
+    /// Runs `meanwhile` while the next one who asks for the copy waits for the
+    /// answer.
+    pub(crate) fn before_it_answers(&self, meanwhile: impl FnOnce() + 'static) {
+        self.held(|held| held.meanwhile = Some(Box::new(meanwhile)));
     }
 
     fn held<T>(&self, with: impl FnOnce(&mut Held) -> T) -> T {
@@ -66,6 +77,10 @@ fn answer(held: &Held) -> Result<ICloudRead, ICloudError> {
 
 /// What [`super::icloud::read`] answers in a test with a cloud.
 pub(super) fn read() -> Option<Result<ICloudRead, ICloudError>> {
+    let meanwhile = CLOUD.with_borrow_mut(|held| held.as_mut()?.meanwhile.take());
+    if let Some(meanwhile) = meanwhile {
+        meanwhile();
+    }
     CLOUD.with_borrow(|held| held.as_ref().map(answer))
 }
 
