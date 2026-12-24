@@ -95,10 +95,14 @@ pub enum TransferError {
 impl TransferError {
     /// Classify a raw reqwest failure. Public so callers that drive reqwest
     /// directly, like the vault download, classify it the same way.
+    ///
+    /// Without the address. Microsoft sends a download or an upload on to one
+    /// that works for whoever has it, and this text ends up on the screen and in
+    /// reports.
     pub fn transport(error: reqwest::Error) -> Self {
         Self::Transport {
             kind: NetworkErrorKind::of(&error),
-            detail: error.to_string(),
+            detail: error.without_url().to_string(),
         }
     }
 
