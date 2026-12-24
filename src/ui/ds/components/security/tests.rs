@@ -31,7 +31,7 @@ fn notice(shape: EntryShape) -> Advice {
         .why("The same password in two places")
         .step(
             AdviceStep::new("one", 1, "Change it in BRQ 200", "Step 1 of 2, Change it")
-                .verb(verb("type", "Type in …"))
+                .verb(verb("type", "Type in…"))
                 .verb(verb("sign-in", "Sign in")),
         )
         .step(
@@ -79,7 +79,7 @@ fn a_notice_says_all_of_its_words(cx: &mut TestAppContext) {
             "Label: This affects everyone in the team.",
             "Label: The same password in two places",
             "Label: Step 1 of 2, Change it",
-            "Button: Type in …",
+            "Button: Type in…",
             "Button: Sign in",
             "Label: Step 2 of 2, Enter it. Save it only once BRQ 200 has accepted it.",
             "Button: Change password",
@@ -153,7 +153,7 @@ fn the_overview_reads_as_sentences(cx: &mut TestAppContext) {
                     "Family is locked",
                     "Its entries are not checked.",
                 )
-                .verb(verb("unlock", "Unlock …")),
+                .verb(verb("unlock", "Unlock…")),
             )
             .child(
                 MarkedRow::new("done", shape, RowMark::Done, "Team password", "Changed.")
@@ -174,7 +174,7 @@ fn the_overview_reads_as_sentences(cx: &mut TestAppContext) {
             "Label: Expired, 2. The date has passed.",
             "Label: Reused, 1. It opens the others too.",
             "Label: Family is locked. Its entries are not checked.",
-            "Button: Unlock …",
+            "Button: Unlock…",
             "Label: Step 2 of 4, done, Team password. Changed.",
             "ProgressIndicator: 42 of 171",
             "Label: Not checked. Stolen ones.",

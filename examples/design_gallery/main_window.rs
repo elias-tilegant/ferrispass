@@ -819,7 +819,7 @@ fn first_with_verbs(id: &'static str, shape: EntryShape) -> FirstStep {
 }
 
 fn type_in() -> QuietVerb {
-    QuietVerb::new("type-in", say("Eintippen …", "Type in …"))
+    QuietVerb::new("type-in", say("Eintippen …", "Type in…"))
         .keys("shift-enter")
         .on_click(|_, _, _| {})
 }
@@ -1252,11 +1252,7 @@ fn place_parts(cx: &App) -> Div {
             "at work",
             foot(
                 "l5",
-                sync(
-                    "s5",
-                    SyncState::Running,
-                    say("Gleicht ab ...", "Syncing..."),
-                ),
+                sync("s5", SyncState::Running, say("Gleicht ab …", "Syncing…")),
             ),
         ),
         (

@@ -133,7 +133,7 @@ save:
   # What happens next, or what to do where trying again cannot help alone.
   # With changed_elsewhere, other_key, cost_question and too_large the same
   # save never works, and there is no "Save again" below them. With
-  # both_changed the button says "Choose...".
+  # both_changed the button says "Choose…".
   next:
     keeps_trying:
       en: FerrisPass keeps trying while it is running.

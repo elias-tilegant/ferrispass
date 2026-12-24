@@ -50,9 +50,9 @@ For a shared vault the choice stays on this Mac, in `security/<hash>.json` next 
 ## What the page may say
 
 - "Nothing to do right now" needs every password of every open vault checked, every vault in its file, nothing hidden and no known vault locked. With something hidden or locked, or after a save that failed, it is "Nothing else to do", and the overview names each vault that was not saved.
-- After a vault is opened, the head says "Still checking …" and the overview gives no number of checked entries. The group "Easy to guess" gets the entries of a vault when all its passwords have been estimated once. An entry that is checked again later does not take the group away.
+- After a vault is opened, the head says "Still checking…" and the overview gives no number of checked entries. The group "Easy to guess" gets the entries of a vault when all its passwords have been estimated once. An entry that is checked again later does not take the group away.
 - "No password used twice" and its neighbors stand only when that is so for hidden entries as well, and only when every vault is in its file.
-- The check mark and "New password saved" stand only when the file has the password and its estimate is there. Before that the row says "saving …" or "checking …". After a save that failed it says "not saved", and the notice says what the status bar says and offers no way on. Once the file has had the password, a later save of something else does not take the mark away.
+- The check mark and "New password saved" stand only when the file has the password and its estimate is there. Before that the row says "saving…" or "checking…". After a save that failed it says "not saved", and the notice says what the status bar says and offers no way on. Once the file has had the password, a later save of something else does not take the mark away.
 - "The old one is under Earlier versions" stands only when the vault keeps them.
 
 The list does not jump during a visit. Rows keep their order, an entry with a new password stays in its place, also among the hidden ones, and leaving the page ends that. An entry whose new password is weak, or whose date has still passed, stays a normal entry of the list: changing a password does not change its date. When only the date is left, its notice has no steps and only asks for that.
@@ -126,7 +126,7 @@ Every rule was taken out once, and each time a test failed. Among them:
 These need a debug build with `FERRISPASS_NEW_WINDOW=1` and copies of vaults.
 
 1. Hide a notice in a vault of your own, save, and open the file in KeePassXC: the entry is excluded from its reports. Exclude another one there: FerrisPass counts it as hidden.
-2. With 2,000 entries, open the page and scroll the list while it still says "Still checking …". Nothing stalls. Lock during it: the lock is as quick as always.
+2. With 2,000 entries, open the page and scroll the list while it still says "Still checking…". Nothing stalls. Lock during it: the lock is as quick as always.
 3. Open two vaults with one password in both. Both entries are in the list, the one from the vault behind with its vault's name.
 4. In a vault from SharePoint, hide a notice and choose a last day. Nothing is uploaded, and another Mac shows neither.
 5. Set the region to Germany and to the United States: the last day reads "30. November 2026" and "November 30, 2026".
