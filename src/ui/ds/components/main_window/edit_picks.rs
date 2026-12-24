@@ -150,13 +150,11 @@ impl Picks {
                 tr!("main.edit.suggestions", field = name),
             ),
         };
-        let tool = Tool::new((id.clone(), "picks"), icon, says).expanded(self.is_open());
-        // The press that closes the list must not open it again.
-        let tool = if self.is_open() {
-            tool
-        } else {
-            tool.on_click(move |_, window, cx| toggles(window, cx))
-        };
+        // While the list is open a press of the mouse closes it and gets no
+        // further. One of VoiceOver comes here.
+        let tool = Tool::new((id.clone(), "picks"), icon, says)
+            .expanded(self.is_open())
+            .on_click(move |_, window, cx| toggles(window, cx));
         match self.opener_focus() {
             Some(focus) => tool.focus_handle(focus),
             None => tool,
@@ -200,6 +198,7 @@ impl Picks {
             speaks: Speaks::Menu,
             focus: self.list_focus,
             hands,
+            room: self.room.clone(),
         };
         let list = list.build(window, cx);
         // The box it hangs in starts inside the edge of the field, unless it

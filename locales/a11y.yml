@@ -17,6 +17,10 @@ a11y:
   wrong:
     en: not right yet
     de: noch nicht richtig
+  # After the name of the one that is taken, such as the folder an entry is in.
+  chosen:
+    en: selected
+    de: ausgewählt
   # The name of the ring next to a one-time code. The seconds are rounded
   # up to a multiple of five, so the name changes at most every five seconds.
   one_time_code_expires:

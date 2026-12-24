@@ -13,12 +13,17 @@ use std::rc::Rc;
 use gpui::{
     App, ElementId, FocusHandle, HighlightStyle, InteractiveElement as _, IntoElement,
     KeyDownEvent, ParentElement as _, Role, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, StyledText, Window, accesskit::Live, div, px,
+    StatefulInteractiveElement as _, Styled as _, StyledText, Window,
+    accesskit::{self, Live},
+    div, px,
 };
 
 use super::super::Switch;
 use super::control::{Press, Tool, outside_ring};
-use super::drop_list::{Act, DropRow, End, Hands, Sign, Speaks, Typed, act, parting, raised, rows};
+use super::drop_list::{
+    Act, CloseHandler, DropRow, End, Hands, Sign, Speaks, Typed, act, only_closes, own_presses,
+    parting, raised, rows,
+};
 use super::nodes::{announced, spoken};
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
@@ -210,8 +215,11 @@ impl RuleList {
             })
             .collect();
         if let Some(handler) = on_pick.clone() {
+            let focus = focus.clone();
             hands.on_pick = Some(Rc::new(move |at, window, cx| {
                 if let Some(kind) = kinds.get(at) {
+                    // The switch may have it, and not every kind has one.
+                    window.focus(&focus, cx);
                     handler(RulePick::Kind(*kind), window, cx);
                 }
             }));
@@ -224,7 +232,8 @@ impl RuleList {
             (cx.focus_handle(), false)
         });
         let (inside, had_focus) = frame.read(cx).clone();
-        let has_focus = inside.contains_focused(window, cx);
+        // The list was not there yet when it got the focus.
+        let has_focus = focus.is_focused(window) || inside.contains_focused(window, cx);
         if has_focus != had_focus {
             frame.update(cx, |frame, _| frame.1 = has_focus);
             if had_focus && window.is_window_active() {
@@ -294,6 +303,7 @@ impl RuleList {
             .text_color(colors.text_secondary.hsla)
             .child(StyledText::new(says.clone()).with_highlights([(0..first, loud)]));
         let verdict = (!says.is_empty()).then(|| announced(verdict, says, Live::Polite));
+        let own_presses = own_presses(&id, window, cx);
         spoken(
             raised(LIST, cx)
                 .id(id)
@@ -302,12 +312,13 @@ impl RuleList {
                 .track_focus(&inside),
         )
         .on_key_down(move |press: &KeyDownEvent, window, cx| {
-            if press.keystroke.key == "escape" {
+            if press.keystroke.key == "escape" && !press.keystroke.modifiers.modified() {
                 cx.stop_propagation();
                 closes.close(window, cx);
             }
         })
-        .on_mouse_down_out(move |_, window, cx| away.close(window, cx))
+        .on_mouse_down_out(move |_, window, cx| only_closes(&away, window, cx))
+        .capture_any_mouse_down(own_presses)
         .child(radios)
         .child(parting(cx))
         .child(length)
@@ -342,14 +353,14 @@ impl Length {
     fn build(self, window: &mut Window, cx: &mut App) -> gpui::Div {
         let colors = cx.ds().colors;
         let (value, least, most) = (self.value, self.least, self.most);
-        let goes = |to: Option<usize>| {
+        let goes = |to: Option<usize>| -> CloseHandler {
             let to = to.filter(|to| (least..=most).contains(to));
             let handler = self.on_pick.clone();
-            move |window: &mut Window, cx: &mut App| {
+            Rc::new(move |window, cx| {
                 if let (Some(to), Some(handler)) = (to, &handler) {
                     handler(RulePick::Length(to), window, cx);
                 }
-            }
+            })
         };
         let (less, more) = (value.checked_sub(1), value.checked_add(1));
         let tool = |part: &'static str, icon, name, to| {
@@ -358,6 +369,7 @@ impl Length {
                 .on_click(move |_, window, cx| go(window, cx))
         };
         let (down, up) = (goes(less), goes(more));
+        let (says_down, says_up) = (down.clone(), up.clone());
         let number = div()
             .debug_selector(|| "fp-rule-length".into())
             .relative()
@@ -378,10 +390,17 @@ impl Length {
                 .cursor_default()
                 .aria_numeric_value(value as f64)
                 .aria_min_numeric_value(least as f64)
-                .aria_max_numeric_value(most.min(u32::MAX as usize) as f64),
+                .aria_max_numeric_value(most.min(u32::MAX as usize) as f64)
+                .on_a11y_action(accesskit::Action::Decrement, move |_, window, cx| {
+                    says_down(window, cx)
+                })
+                .on_a11y_action(accesskit::Action::Increment, move |_, window, cx| {
+                    says_up(window, cx)
+                }),
         )
         .on_key_down(move |press: &KeyDownEvent, window, cx| {
             match press.keystroke.key.as_str() {
+                _ if press.keystroke.modifiers.modified() => return,
                 "up" | "right" => up(window, cx),
                 "down" | "left" => down(window, cx),
                 _ => return,
@@ -527,6 +546,63 @@ mod tests {
         assert_eq!(did.closed, 0);
     }
 
+    /// Whoever leaves the list with Shift-Tab right after it opened closes it,
+    /// as from everywhere else in it.
+    #[gpui::test]
+    fn leaving_the_list_closes_it(cx: &mut TestAppContext) {
+        let list = || RuleList::new(RuleKind::Mixed, 20, 0).symbols(true);
+        let did = Rc::new(RefCell::new(Did::default()));
+        let [focus, before] = cx.update(|cx| [cx.focus_handle(), cx.focus_handle()]);
+        let (kept, handle, first) = (did.clone(), focus.clone(), before.clone());
+        let opens = Rc::new(std::cell::Cell::new(false));
+        let is_open = opens.clone();
+        let cx = probe::window(cx, move |window, cx| {
+            let closes = kept.clone();
+            let hung = Hung {
+                id: "rule".into(),
+                focus: Some(handle.clone()),
+                on_pick: Some(Rc::new(|_, _, _| {})),
+                hands: Hands {
+                    on_close: Some(Rc::new(move |_, _| closes.borrow_mut().closed += 1)),
+                    ..Hands::default()
+                },
+            };
+            // It gets the focus before it is there, as in the window.
+            let list = is_open.get().then(|| list().build(hung, window, cx));
+            let before = div()
+                .id("before")
+                .track_focus(&first.clone().tab_stop(true));
+            div().child(before).children(list).into_any_element()
+        });
+        cx.update(|window, cx| {
+            window.activate_window();
+            opens.set(true);
+            window.focus(&focus, cx);
+        });
+        draw(cx);
+        assert_eq!(did.borrow().closed, 0);
+        cx.update(|window, cx| window.focus(&before, cx));
+        draw(cx);
+        assert_eq!(did.borrow().closed, 1);
+    }
+
+    /// Not every kind has the switch, and whoever was on it is in the list
+    /// all the same once it is gone.
+    #[gpui::test]
+    fn a_press_on_a_kind_keeps_the_keyboard_in_the_list(cx: &mut TestAppContext) {
+        let (_, focus, cx) = window(cx, || RuleList::new(RuleKind::Mixed, 20, 0).symbols(true));
+        cx.update(|window, cx| {
+            for _ in 0..4 {
+                window.focus_next(cx);
+            }
+        });
+        draw(cx);
+        assert!(!cx.update(|window, _| focus.is_focused(window)));
+        let words = cx.debug_bounds("fp-drop-row-2").expect("words");
+        cx.simulate_click(words.center(), Modifiers::default());
+        assert!(cx.update(|window, _| focus.is_focused(window)));
+    }
+
     /// The length has a tool for one less and one more, and takes the arrow
     /// keys. At its ends it does nothing.
     #[gpui::test]
@@ -552,7 +628,7 @@ mod tests {
             draw(cx);
             let ring = cx.debug_bounds("fp-focus-ring").expect("the ring");
             assert!(ring.contains(&number.center()), "{ring:?}");
-            cx.simulate_keystrokes("up down");
+            cx.simulate_keystrokes("up down cmd-up alt-left");
             let goes: Vec<_> = goes.into_iter().map(RulePick::Length).collect();
             assert_eq!(did.borrow().picks, goes, "from {length}");
         }

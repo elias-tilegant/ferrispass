@@ -35,6 +35,7 @@ The window decides nothing a second time. A word that stands in the form and in 
 - **A secret is in an input only while somebody is in that field.** Before that the field shows dots that say nothing about its length. Typing over them replaces the secret, and Command-Z brings it back. Copy and Cut do nothing there, also while its eye is open. Under the open list of the rule stands the password it has just made, and never the one that was there.
 - **Whatever two keys make is a letter like any other.** An accent on a German keyboard waits for the next key. Over a hidden password it replaces it, under a dot from the first key on, and one that waits in vain counts when the cursor leaves or with Command-S.
 - **The form does not move under the hands.** Its lines are laid out anew when the cursor leaves a field or after a press, never while somebody types.
+- **Everything shows in the smallest window.** The bar goes on in a second line before a verb is cut, and a list that is higher than the entry scrolls inside. The page does not scroll under an open list (`tests/room.rs`).
 - **Every key the drawings name works.** Return goes to the next field and never saves. Command-S saves, also from the question. A Save that cannot be goes to the field that is missing or wrong.
 
 A random test does anything of this in any order and compares the vault, the file and the inputs after each step (`tests/random.rs`).

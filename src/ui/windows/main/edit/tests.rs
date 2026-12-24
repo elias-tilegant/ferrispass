@@ -6,6 +6,7 @@ mod kinds;
 mod leaving;
 mod lists;
 mod random;
+mod room;
 mod saving;
 mod secrets;
 mod untouched;

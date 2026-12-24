@@ -294,9 +294,14 @@ impl KindWords {
             for (at, kind) in kinds.iter().enumerate() {
                 digit += 1;
                 let choice = &self.kinds[*kind];
+                let key = if digit < 10 {
+                    End::Digit(digit)
+                } else {
+                    End::Nothing
+                };
                 let row = DropRow::new(Sign::Glyph(choice.icon), choice.words.clone())
                     .chosen(*kind == self.chosen)
-                    .end(End::Digit(digit))
+                    .end(key)
                     .parted(at == 0 && !rows.is_empty());
                 rows.push((row, KindPick::Kind(*kind)));
             }
@@ -356,6 +361,7 @@ impl KindWords {
             speaks: Speaks::Menu,
             focus: self.list_focus.clone(),
             hands,
+            room: self.room.clone(),
         };
         let list = list.build(window, cx);
         Some(hang(list, hangs, BELOW, self.room.as_ref()))
@@ -389,15 +395,19 @@ impl KindWords {
         word
     }
 
+    fn radio_focus(&self, window: &mut Window, cx: &mut App) -> FocusHandle {
+        window
+            .use_keyed_state((self.id.clone(), "focus"), cx, |_, cx| cx.focus_handle())
+            .read(cx)
+            .clone()
+    }
+
     /// The kinds beside each other. They are one stop for Tab, and the arrow
     /// keys go on to the next one.
     fn radios(&self, apart: f32, window: &mut Window, cx: &mut App) -> AnyElement {
         let colors = cx.ds().colors;
         let (words, _) = self.parted();
-        let focus = window
-            .use_keyed_state((self.id.clone(), "focus"), cx, |_, cx| cx.focus_handle())
-            .read(cx)
-            .clone();
+        let focus = self.radio_focus(window, cx);
         let ringed = self.ringed || (focus.is_focused(window) && window.last_input_was_keyboard());
         let of = words.len();
         let at = words.iter().position(|kind| *kind == self.chosen);
@@ -506,6 +516,18 @@ impl RenderOnce for KindWords {
             // The list belongs to "More", the last word.
             all.child(line.children(list))
         } else {
+            // A longer kind is chosen, or the window is narrower: whoever was
+            // on the words is on the one that stands for them.
+            let gone = self.radio_focus(window, cx);
+            if gone.is_focused(window)
+                && let Some(focus) = self.focus.clone()
+            {
+                window.defer(cx, move |window, cx| {
+                    if gone.is_focused(window) {
+                        window.focus(&focus, cx);
+                    }
+                });
+            }
             let mut word = self.opener();
             word.ringed = self.ringed;
             let line = line.min_w(px(0.)).child(word.with_undo(window, cx));
@@ -612,6 +634,56 @@ mod tests {
                 .iter()
                 .all(|(_, pick)| *pick != KindPick::FromMessage)
         );
+    }
+
+    /// Only one digit can be pressed.
+    #[test]
+    fn a_tenth_kind_has_no_digit() {
+        let kinds = (0..11).map(|at| KindChoice::new(FpIcon::TypeNote, format!("Kind {at}")));
+        let words = KindWords::new("kind", EntryShape::of(EntryStep::Narrow), kinds, 11, 0);
+        let ends: Vec<_> = words
+            .rows(true)
+            .into_iter()
+            .map(|(row, _)| row.end)
+            .collect();
+        assert_eq!(ends[8], End::Digit(9));
+        assert_eq!(ends[9..], [End::Nothing, End::Nothing]);
+    }
+
+    /// Whoever is on the words when one takes their place, because a longer
+    /// kind is chosen or the window is narrower, is on that one.
+    #[gpui::test]
+    fn the_keyboard_goes_to_the_word_that_is_left(cx: &mut TestAppContext) {
+        let step = Rc::new(std::cell::Cell::new(EntryStep::Full));
+        let (now, focus) = (step.clone(), cx.update(|cx| cx.focus_handle()));
+        let word = focus.clone();
+        let cx = probe::window(cx, move |_, _| {
+            words(now.get(), 1)
+                .on_pick(|_, _, _| {})
+                .on_open(|_, _, _| {})
+                .focus_handle(word.clone())
+                .into_any_element()
+        });
+        let draw = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+            });
+            cx.run_until_parked();
+        };
+        cx.update(|window, cx| window.focus_next(cx));
+        draw(cx);
+        assert!(!cx.update(|window, _| focus.is_focused(window)));
+        step.set(EntryStep::Narrow);
+        draw(cx);
+        assert!(cx.update(|window, _| focus.is_focused(window)));
+        // Nobody who is elsewhere is taken there.
+        step.set(EntryStep::Full);
+        draw(cx);
+        cx.update(|window, cx| window.blur(cx));
+        step.set(EntryStep::Narrow);
+        draw(cx);
+        assert!(!cx.update(|window, _| focus.is_focused(window)));
     }
 
     /// The words end with the fields below them: they stand closer where that

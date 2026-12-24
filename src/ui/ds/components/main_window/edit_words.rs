@@ -230,12 +230,13 @@ impl RenderOnce for AddLine {
         let words: Vec<AnyElement> = self
             .words
             .into_iter()
-            .enumerate()
-            .map(|(at, (words, handler, id))| {
+            .map(|(words, handler, id)| {
                 // "Add" stands before all of them, and somebody who hears one
                 // word hears it, too.
                 let name = tr!("main.edit.add_one", field = words);
-                let mut word = Word::new((self.id.clone(), at.to_string()), name, words);
+                // Not its place: the next word would have the focus of one
+                // that left the line.
+                let mut word = Word::new((self.id.clone(), words.clone()), name, words);
                 word.press = word.press.handler(Some(handler));
                 word.press.accessibility_id = id;
                 word.height = ADDED;
@@ -413,6 +414,34 @@ mod tests {
         }
         assert!(heights[1] > heights[0], "{heights:?}");
         assert_eq!(*pressed.borrow(), [4, 4]);
+    }
+
+    /// A word that leaves the line takes its focus with it. The one that moves
+    /// up has its own.
+    #[gpui::test]
+    fn the_next_word_does_not_get_the_focus(cx: &mut TestAppContext) {
+        let added = Rc::new(RefCell::new(Vec::new()));
+        let kept = added.clone();
+        let cx = probe::window(cx, move |_, _| {
+            let mut line = AddLine::new("add", EntryShape::default());
+            for word in ["One-time code", "Web address", "File"] {
+                let is_there = kept.borrow().contains(&word);
+                if !is_there {
+                    let kept = kept.clone();
+                    line = line.word(word, move |_, _, _| kept.borrow_mut().push(word));
+                }
+            }
+            line.into_any_element()
+        });
+        cx.update(|window, cx| window.focus_next(cx));
+        for _ in 0..2 {
+            heard::press(cx, "enter");
+            cx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+            });
+        }
+        assert_eq!(*added.borrow(), ["One-time code"]);
     }
 
     /// The surface of a word reaches around it, so its text stands on the axis
