@@ -611,6 +611,10 @@ main:
     title:
       en: Your vault is ready
       de: Dein Tresor ist bereit
+    # The same without Ferris, who does not come beside a save that failed.
+    text:
+      en: It is waiting for your first entry.
+      de: Er wartet auf deinen ersten Eintrag.
     playful:
       text:
         en: Ferris has cleared his things out. Create your first entry.
@@ -628,6 +632,10 @@ main:
     title:
       en: No favorites yet
       de: Noch keine Favoriten
+    # The same without Ferris.
+    text:
+      en: ⌘D gives a star to the entry you are looking at.
+      de: ⌘D gibt dem Eintrag, den du gerade siehst, einen Stern.
     playful:
       text:
         en: "This star belongs to Ferris.\nYou give yours with ⌘D."

@@ -719,6 +719,34 @@ fn a_failed_save_is_said_once() {
     assert_eq!(unsaved.trouble, SaveTrouble::NoRoom);
 }
 
+/// Nor does it stand beside a joke, and the line of the evening keeps for
+/// later.
+#[test]
+fn a_failed_save_leaves_the_plain_words() {
+    in_german(|| {
+        let mut window = open(household());
+        window.around.now = at(22, 22, 0);
+        window.state.fail_save_for_test(SaveTrouble::NoRoom);
+        window.refresh();
+        let hint = |window: &Window| match window.page() {
+            Page::NothingSelected(page) => page.hint.to_string(),
+            page => panic!("{page:?}"),
+        };
+        assert!(!hint(&window).contains("Ferris"), "{}", hint(&window));
+        window.search("no such thing");
+        let Page::NoMatch(page) = window.page() else {
+            panic!("{:?}", window.page());
+        };
+        assert!(!page.ferris && !page.sentence.contains("Ferris"));
+        window.vm.clear_search();
+        let vault = window.state.open_vault().expect("a vault").id().session();
+        let vault = crate::app::OpenVaultId::of(vault).expect("open");
+        window.state.save_for_test(vault);
+        window.refresh();
+        assert!(hint(&window).contains("Ferris"), "{}", hint(&window));
+    });
+}
+
 /// FerrisPass tries again by itself, every few seconds at first. The page and
 /// the foot of the sidebar keep what they say meanwhile, or the main button
 /// would jump with every try.

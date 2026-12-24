@@ -123,7 +123,7 @@ One place says it in words: the page of the entry, or the line over the list whi
 
 On ["Security"](security-page.md) the overview has a row for each vault that was not saved, and the row of the vault that is shown has the button. An entry whose new password did not get into the file says it on its page alone, without the notice of "Security" about the same thing.
 
-Trying again changes nothing on the screen until it has worked, so the lines do not come and go with every attempt.
+Trying again changes nothing on the screen until it has worked, so the lines do not come and go with every attempt. Ferris stays away while a save has failed. The pages he would be on say the same without him.
 
 ### A new version
 

@@ -1306,7 +1306,8 @@ impl MainWindowVm {
             .and_then(|key| index.folder_page(key, list_key.vault.clone()));
         let apart = self.apart().is_some();
         let idle = entry.is_none() && folder.is_none() && !apart;
-        let evening = evening(&around.now).filter(|_| idle);
+        // Nobody makes a joke beside a save that failed.
+        let evening = evening(&around.now).filter(|_| idle && unsaved.is_none());
         // The line about the evening stays for as long as the page that says
         // it does, and does not come back in the same evening.
         let shown = self.page.as_ref().map(|(key, _)| key);
@@ -1339,7 +1340,8 @@ impl MainWindowVm {
                 return Page::Apart;
             }
             if self.is_searching() && count == 0 {
-                return Page::NoMatch(pages::no_match(self.query.trim(), &key.vaults));
+                let quiet = unsaved.is_some();
+                return Page::NoMatch(pages::no_match(self.query.trim(), &key.vaults, quiet));
             }
             pages::empty_place(index, &self.place, count).unwrap_or_else(|| {
                 Page::NothingSelected(pages::nothing_selected(

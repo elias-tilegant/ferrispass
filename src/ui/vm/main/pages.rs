@@ -106,13 +106,15 @@ pub struct NoMatch {
     pub not_searched: Vec<NamedVault>,
     pub locked: Vec<NamedVault>,
     /// Ferris turned everything upside down. Only when he really has: with a
-    /// vault he did not look into, the page is the plain one.
+    /// vault he did not look into, the page is the plain one. It is as well
+    /// beside a save that failed.
     pub ferris: bool,
     /// What was searched, in his words or in plain ones.
     pub sentence: SharedString,
 }
 
-pub(super) fn no_match(query: &str, vaults: &[KnownVault]) -> NoMatch {
+/// `quiet`: without Ferris, whatever he did.
+pub(super) fn no_match(query: &str, vaults: &[KnownVault], quiet: bool) -> NoMatch {
     let of = |standing: VaultStanding| -> Vec<NamedVault> {
         vaults_by_name(vaults)
             .into_iter()
@@ -125,7 +127,7 @@ pub(super) fn no_match(query: &str, vaults: &[KnownVault]) -> NoMatch {
     };
     let not_searched = of(VaultStanding::Unlocked);
     let locked = of(VaultStanding::Locked);
-    let ferris = not_searched.is_empty() && locked.is_empty();
+    let ferris = !quiet && not_searched.is_empty() && locked.is_empty();
     NoMatch {
         query: names::name(query),
         searched: of(VaultStanding::Shown),

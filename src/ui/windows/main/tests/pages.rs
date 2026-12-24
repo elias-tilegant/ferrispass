@@ -2,6 +2,7 @@
 
 use super::super::list::Says;
 use super::*;
+use crate::keepass::SaveTrouble;
 
 /// A household has no word of a customer or a system anywhere, and a vault
 /// without a folder has no zone for them.
@@ -68,6 +69,56 @@ fn ferris_waits_until_the_typing_rests(cx: &mut TestAppContext) {
     assert!(app.at(cx, "fp-ferris").is_none());
     app.wait(cx, Duration::from_millis(150));
     assert!(rested(cx) && app.at(cx, "fp-ferris").is_some());
+}
+
+/// Whoever may have lost something does not want to be cheered up. The pages
+/// he is on say the same without him while a save has failed, and he is back
+/// once one works.
+#[gpui::test]
+fn ferris_stays_away_from_a_failed_save(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    let ferris = |cx: &mut TestAppContext| app.at(cx, "fp-ferris").is_some();
+    let go_to = |cx: &mut TestAppContext, place| {
+        app.with(cx, |view, window, cx| view.go_to(place, window, cx));
+    };
+    assert!(ferris(cx));
+    let portal = app.id(cx, "Ticket portal");
+    // The folder of the vault does not exist.
+    app.state.update(cx, |state, cx| {
+        let starred = state.toggle_starred(portal.as_str(), cx);
+        starred.expect("no star any more");
+    });
+    cx.run_until_parked();
+    assert_eq!(app.shown(cx), None);
+    assert!(!ferris(cx) && app.at(cx, "fp-blank-title").is_some());
+    go_to(cx, Place::Favorites);
+    assert!(app.at(cx, "fp-welcome").is_some() && !ferris(cx));
+    app.keys(cx, "cmd-f z z q");
+    app.wait(cx, Duration::from_millis(400));
+    assert!(app.at(cx, "fp-axis-bare").is_some() && !ferris(cx));
+
+    app.state.update(cx, |state, cx| {
+        state.save_for_test(portal.in_vault().expect("open").vault);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(ferris(cx), "it is in the file now");
+    app.keys(cx, "escape");
+    assert!(ferris(cx));
+}
+
+/// The same in a vault without an entry.
+#[gpui::test]
+fn a_new_vault_that_was_not_saved_has_its_button(cx: &mut TestAppContext) {
+    let app = open(cx, vault(|_| {}));
+    app.state.update(cx, |state, cx| {
+        state.fail_save_for_test(SaveTrouble::NoRoom);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(app.at(cx, "fp-welcome").is_some());
+    assert!(app.at(cx, "fp-main-action").is_some());
+    assert!(app.at(cx, "fp-ferris").is_none());
 }
 
 /// Ferris sits on one line. The first line of text below it has none of its
