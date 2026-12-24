@@ -4,7 +4,7 @@
 use super::*;
 use crate::platform::secure_input::OsStatus;
 use crate::platform::secure_input::fake::Fake;
-use crate::ui::ds::components::heard::{self, Heard};
+use crate::ui::ds::components::main_window::heard::{self, Heard};
 
 const OWN: &str = "regen tuba blechdach sieben";
 

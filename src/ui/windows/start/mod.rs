@@ -65,7 +65,7 @@ use existing::Lock;
 use secret_keys::SecretKeys;
 use slots::Slots;
 pub(crate) use window::{
-    closed, handle, is_wanted, open, open_the_main_window, with_the_main_window,
+    closed, cover, handle, is_wanted, open, open_the_main_window, with_the_main_window,
 };
 
 /// How long the button says "Copied".
@@ -115,6 +115,9 @@ pub struct StartView {
     clock: Option<Task<()>>,
     /// The file that is held over the window.
     held: Option<SharedString>,
+    /// The words are not on the page, because a picture of it goes to the
+    /// Dock. They come back with the window or on another page.
+    covered: bool,
     /// Whether assistive technology runs.
     assistive: bool,
     /// The text size that the window has room for.
@@ -157,7 +160,10 @@ impl StartView {
             cx.observe_window_activation(window, |view, window, cx| {
                 if window.is_window_active() {
                     view.lock.back_in_front(cx);
+                    view.covered = false;
                 }
+                // Not with the next picture, as the focus says it: a window
+                // that is covered gets none.
                 view.secure_input_follows(window, cx);
                 cx.notify();
             }),
@@ -215,6 +221,7 @@ impl StartView {
             opens_browser: false,
             clock: None,
             held: None,
+            covered: false,
             assistive: false,
             fits: cx.ds().text_size,
             _subscriptions: subscriptions,
@@ -285,6 +292,7 @@ impl StartView {
         self.is_new = true;
         self.copied = None;
         self.held = None;
+        self.covered = false;
         self.slots.forget();
         self.lock.leave();
         self.keys = SecretKeys::default();
@@ -345,6 +353,17 @@ impl StartView {
 
     fn focus_field(&self, field: &Entity<InputState>, window: &mut Window, cx: &mut Context<Self>) {
         field.update(cx, |field, cx| field.focus(window, cx));
+    }
+
+    /// Takes every secret off the page. They are all still there: an eye shows
+    /// a password again, and the words, which have none, come back with the
+    /// window or on another page.
+    fn cover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.covered = true;
+        for field in [&self.own, &self.again, &self.lock.password] {
+            field.update(cx, |field, cx| field.set_masked(true, window, cx));
+        }
+        self.act(cx, |flow| flow.show_secret(false));
     }
 
     fn is_focused(field: &Entity<InputState>, window: &Window, cx: &App) -> bool {

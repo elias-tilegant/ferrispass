@@ -196,19 +196,14 @@ pub(crate) fn close_in_front(cx: &mut App) -> bool {
     })
 }
 
-/// ⌘M. The Dock shows the last picture that was drawn, so the window goes
-/// there after the one without the password.
+/// ⌘M. The window goes to the Dock with a picture without the password.
 pub(crate) fn minimize_in_front(cx: &mut App) -> bool {
     in_front(cx, |window, cx| {
         let view = cx.try_global::<SettingsWindow>();
         if let Some(view) = view.map(|open| open.view.clone()) {
             let _ = view.update(cx, |view, cx| view.put_passwords_away(window, cx));
         }
-        // What waits for the next frame runs before that one is drawn, and
-        // what waits for the one after it when it has been.
-        window.on_next_frame(|window, _| {
-            window.on_next_frame(|window, _| minimized::minimize(window));
-        });
+        minimized::minimize_after_the_next_picture(window);
     })
 }
 

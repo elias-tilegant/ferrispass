@@ -8,6 +8,7 @@ use super::services::lock::{self, LockReason};
 use super::services::settings::SettingsStore;
 use super::services::terminal_command;
 use super::state::QuitWaits;
+use crate::platform::minimized;
 use crate::tr;
 use crate::ui::windows::start;
 
@@ -522,11 +523,18 @@ fn in_the_key_window(cx: &mut App, f: impl Fn(&mut Window, &mut App)) -> bool {
 
 /// Cmd+M: minimize the main window or the first start while it is the key
 /// window. With the quick access panel in front it does nothing; the panel is
-/// not minimized either.
+/// not minimized either. No password and no word of one is on the picture that
+/// the Dock shows.
 pub(crate) fn minimize_main_window(cx: &mut App) {
-    if !crate::ui::windows::settings::minimize_in_front(cx) {
-        in_the_key_window(cx, |window, _cx| window.minimize_window());
+    if crate::ui::windows::settings::minimize_in_front(cx) {
+        return;
     }
+    in_the_key_window(cx, |window, cx| {
+        if !start::cover(window, cx) {
+            super::with_shared_shell(cx, |shell, cx| shell.cover_secrets(window, cx));
+        }
+        minimized::minimize_after_the_next_picture(window);
+    });
 }
 
 pub fn init(cx: &mut App) {

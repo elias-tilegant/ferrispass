@@ -89,6 +89,15 @@ pub struct EntryEdit {
 }
 
 impl EntryEdit {
+    /// The other values of secrets have dots again.
+    pub fn cover_other_values(&mut self) {
+        for asked in &mut self.asked {
+            asked.shown = false;
+        }
+    }
+}
+
+impl EntryEdit {
     pub fn asked(&self) -> &[Asked] {
         &self.asked
     }

@@ -177,7 +177,10 @@ impl StartView {
             cx.listener(|view, _, _, cx| view.act(cx, FirstStart::roll)),
         );
         let flow = self.flow(cx);
-        let words = words_of(flow.words().map(|words| words.password()));
+        let mut words = words_of(flow.words().map(|words| words.password()));
+        if self.covered {
+            words.iter_mut().for_each(|word| word.clear());
+        }
         let previous = flow.has_words_before().then(|| {
             self.verb(
                 "start-previous",
@@ -302,8 +305,10 @@ impl StartView {
                 let waiting = self.slots.waiting(n, recall.at());
                 let mut word =
                     Zeroizing::new(String::with_capacity(recall.word(n).len() + waiting.len()));
-                word.push_str(recall.word(n));
-                word.push_str(waiting);
+                if !self.covered {
+                    word.push_str(recall.word(n));
+                    word.push_str(waiting);
+                }
                 let says = page.says(*mark);
                 let mark = match mark {
                     Mark::None => SlotMark::None,

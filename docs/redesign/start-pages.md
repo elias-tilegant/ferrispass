@@ -39,7 +39,7 @@ They are in `src/ui/ds/components/start/`, and the design gallery shows every pa
 - The browser opens once, after "Sign in with the browser" was pressed.
 - Nothing moves after a key, with Reduce Motion, next to an error, or in a window that is not in front.
 - When the first start is over, the main window opens first and this one goes after it.
-- ⌘L locks, ⌘, opens the settings, and ⌘M is for the window in front, as everywhere.
+- ⌘L locks, ⌘, opens the settings, and ⌘M is for the window in front, as everywhere. ⌘M covers the words and every password first, so that the picture in the Dock has none. The words come back with the window, a password with its eye.
 - A second ⌘Q loses changes that could not be saved. This window shows no notices, so the main window opens beside it and says so at the first one.
 - If the master password is changed in the settings while the page with the sheet is up, the one there was to copy down is gone, and the page says why.
 - If the shortcut could not be set up or is switched off, "Another shortcut…" opens the settings where it is chosen. The new one can be tried here at once.
@@ -71,6 +71,7 @@ Questions of the main window, such as the one about a file that another program 
 - the dialogs for a folder, a file and the PDF, cancelled and answered;
 - the print dialog comes down on this window while the main window is open and in front;
 - a file opened in the Finder after the window was closed, and after a login without a window;
+- the picture in the Dock after ⌘M while the words, an own password or a typed word are on the page, and the same in the main window with a shown password: there is none on it. After the yellow button, and after a double click on the upper edge if macOS is set to minimize then, it can be there: macOS tells FerrisPass about those too late;
 - VoiceOver switched on and off with Cmd+F5 while the words are on the page;
 - an external display with another scale;
 - another text size chosen in the settings while this window is open: its size, its place and the three buttons;

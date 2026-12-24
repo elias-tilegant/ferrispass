@@ -18,7 +18,7 @@ use crate::autotype::hotkey::fake as refuses;
 use crate::biometric::{BiometricRegistry, memory::InMemoryBiometricStore};
 use crate::keepass::{EntryDraft, VaultDocument};
 use crate::platform::keyboard::{Pressed, fake as keyboard};
-use crate::platform::on_display;
+use crate::platform::{minimized, on_display};
 use crate::ui::ds::a11y_prefs::fake::VOICEOVER;
 use crate::ui::ds::components::main_window::heard::{self, Heard};
 use crate::ui::ds::tokens::{TEXT_SIZE_LARGE, TEXT_SIZE_STANDARD};
@@ -252,18 +252,84 @@ fn what_holds_quitting_back_is_said_in_the_main_window(cx: &mut TestAppContext) 
     }
 }
 
-/// ⌘M is for the window in front, also beside the main one. The test platform
-/// has not implemented it.
+/// ⌘M is for the window in front, also beside the main one.
 #[gpui::test]
-#[should_panic(expected = "not implemented")]
 fn minimize_reaches_the_first_start(cx: &mut TestAppContext) {
     let state = with_all_windows(cx);
     let app = first_start(cx, state);
     app.with_a_vault(cx, "Ins Dock");
     open_main(cx);
     to_the_front(cx, app.window);
+    minimized::fake::take();
     app.keys(cx, "cmd-m");
     cx.run_until_parked();
+    assert_eq!(minimized::fake::take(), (1, 0));
+}
+
+/// The Dock keeps the last picture of a window. There is no word and no
+/// password on it, and afterwards all of them are still there.
+#[gpui::test]
+fn the_picture_in_the_dock_has_no_password(cx: &mut TestAppContext) {
+    const OWN: &str = "regen tuba blechdach sieben";
+    // What is on the page is said only then.
+    VOICEOVER.set(true);
+    let state = with_all_windows(cx);
+    let app = first_start(cx, state);
+    let to_the_dock = |cx: &mut TestAppContext| {
+        minimized::fake::take();
+        app.keys(cx, "cmd-m");
+        cx.run_until_parked();
+        assert_eq!(minimized::fake::take(), (1, 0), "with a new picture");
+    };
+    let and_back = |cx: &mut TestAppContext| {
+        app.see(cx).deactivate_window();
+        to_the_front(cx, app.window);
+    };
+    let is_covered = |cx: &mut TestAppContext, field: fn(&StartView) -> &Entity<InputState>| {
+        let view = app.view.read_with(cx, |view, _| field(view).clone());
+        view.read_with(cx, |field, _| field.presentation().is_masked())
+    };
+
+    let words = app.up_to_the_words(cx, "Im Dock");
+    let (first, _) = words.split_once(' ').unwrap();
+    app.type_text(cx, first);
+    assert!(says(cx, app.window, first), "a typed word");
+    to_the_dock(cx);
+    assert!(!says(cx, app.window, first));
+    and_back(cx);
+    assert!(says(cx, app.window, first));
+
+    to_the_dock(cx);
+    app.with(cx, |view, _, cx| view.back(cx));
+    assert!(says(cx, app.window, &words), "the words to read");
+    to_the_dock(cx);
+    assert!(!says(cx, app.window, &words) && !says(cx, app.window, first));
+    and_back(cx);
+    assert!(says(cx, app.window, &words));
+
+    app.with(cx, |view, _, cx| view.act(cx, FirstStart::make_up_own));
+    app.type_text(cx, OWN);
+    assert!(!is_covered(cx, |view| &view.own), "it shows from the start");
+    to_the_dock(cx);
+    assert!(is_covered(cx, |view| &view.own));
+    assert_eq!(app.secrets(cx), [OWN, "", ""]);
+    app.keys(cx, "enter");
+    app.type_text(cx, OWN);
+    app.with(cx, |view, window, cx| {
+        (view.again).update(cx, |field, cx| field.set_masked(false, window, cx));
+    });
+    to_the_dock(cx);
+    assert!(is_covered(cx, |view| &view.again));
+
+    app.keys(cx, "enter");
+    cx.run_until_parked();
+    app.on(cx, Step::Sheet);
+    app.with(cx, |view, _, cx| {
+        view.act(cx, |flow| flow.show_secret(true))
+    });
+    assert!(says(cx, app.window, OWN), "to copy it down");
+    to_the_dock(cx);
+    assert!(!says(cx, app.window, OWN));
 }
 
 /// The settings are open before there is a vault.

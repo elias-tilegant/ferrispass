@@ -34,6 +34,7 @@ use crate::clipboard::{AccessBehavior, fake::FakePasteboard};
 use crate::keepass::repository::snapshot_from_database;
 use crate::keepass::{FAVORITE_TAG, VaultDocument};
 use crate::platform::key_repeat;
+use crate::platform::minimized;
 use crate::tr;
 use crate::ui::ds::components::announced::heard;
 use crate::ui::ds::components::fitted_text::tests::drawn_texts;
@@ -1759,8 +1760,9 @@ fn cmd_w_and_escape_close_only_the_panel(cx: &mut TestAppContext) {
     assert!(!panel_is_open(cx));
     assert!(app.vault_is_open(cx));
 
-    // Cmd+M with the panel in front minimizes nothing; minimizing panics on
-    // the test platform. Minimize from the Window menu does nothing either.
+    // Cmd+M with the panel in front minimizes nothing. Minimize from the
+    // Window menu does nothing either.
+    minimized::fake::take();
     let panel = app.open_panel(cx);
     activate(cx, panel);
     keys(cx, panel, "cmd-m");
@@ -1768,6 +1770,7 @@ fn cmd_w_and_escape_close_only_the_panel(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.update(actions::minimize_main_window);
     cx.run_until_parked();
+    assert_eq!(minimized::fake::take(), (0, 0));
     assert!(panel_is_open(cx));
     assert!(app.vault_is_open(cx));
 
@@ -1921,15 +1924,16 @@ fn close_window_and_quit_reach_the_main_window_from_inside_it(cx: &mut TestAppCo
     );
 }
 
-/// Cmd+M pressed in the main window reaches the main window: it asks the
-/// platform to minimize it, which the test platform has not implemented.
+/// Cmd+M pressed in the main window reaches the main window, which goes to the
+/// Dock with a new picture.
 #[gpui::test]
-#[should_panic(expected = "not implemented")]
 fn minimize_reaches_the_main_window_from_inside_it(cx: &mut TestAppContext) {
     let app = open_app(cx, &sample());
     activate(cx, app.main);
+    minimized::fake::take();
     cx.simulate_keystrokes(app.main, "cmd-m");
     cx.run_until_parked();
+    assert_eq!(minimized::fake::take(), (1, 0));
 }
 
 #[test]

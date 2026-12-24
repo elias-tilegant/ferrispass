@@ -160,6 +160,22 @@ pub(crate) fn closed(window: &mut Window, cx: &mut App) -> bool {
     true
 }
 
+/// ⌘M: covers the secrets on the page, for the picture the Dock keeps of the
+/// window. True if `window` was this one.
+pub(crate) fn cover(window: &mut Window, cx: &mut App) -> bool {
+    if handle(cx) != Some(window.window_handle()) {
+        return false;
+    }
+    let view = window
+        .root::<Root>()
+        .flatten()
+        .and_then(|root| root.read(cx).view().clone().downcast::<StartView>().ok());
+    if let Some(view) = view {
+        view.update(cx, |view, cx| view.cover(window, cx));
+    }
+    true
+}
+
 /// Whether the main window is not open.
 fn is_the_only_one(cx: &App) -> bool {
     let main = actions::main_window(cx).filter(|main| cx.windows().contains(main));
