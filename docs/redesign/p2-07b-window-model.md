@@ -80,7 +80,7 @@ A system without `SAP_LINE` joins a named line when the second rule leads to exa
 
 ## The page of an entry
 
-The main action goes by the kind: sign in to an SAP system, open a website, copy the password of everything else. A button that cannot act stays and says why: the names of the fields that are missing, or that SAP GUI is not installed. The button names a client only when the launch file will hold it.
+The main action goes by the kind: sign in to an SAP system, open a website, copy the password of everything else. A button that cannot act stays and says why: the names of the fields that are missing, that SAP GUI is not installed, or the field with an `&`, an `=` or a line break in it, which the launch file cannot carry. No model has the password, so whether the file can carry that turns out at the launch. The button names a client only when the launch file will hold it.
 
 The question before a production system says whose it is: "Nordhafen AG, SAP, NHP, client 100". The vault stands in front of that when the system is in no folder, and when FerrisPass knows more than one vault: somebody can keep one for each customer.
 

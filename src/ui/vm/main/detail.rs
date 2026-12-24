@@ -26,7 +26,9 @@ use crate::domain::{FaviconImage, VaultEntry};
 use crate::i18n::fmt;
 use crate::keepass::{Remedy, SaveTrouble};
 use crate::launch;
-use crate::launch::sap::{KEY_CLIENT, KEY_HOST, KEY_INSTANCE, KEY_USER, normalize_client};
+use crate::launch::sap::{
+    KEY_CLIENT, KEY_HOST, KEY_INSTANCE, KEY_USER, normalize_client, refused_field, user_field,
+};
 use crate::ui::ds::components::main_window::TileLetter;
 use crate::ui::vm::save;
 use crate::{tp, tr};
@@ -65,6 +67,9 @@ pub enum Does {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Lacks {
     Fields(Vec<SignInField>),
+    /// What this field is called. There is a sign in it that the launch file
+    /// cannot carry.
+    Refused(SharedString),
     SapGui,
 }
 
@@ -427,6 +432,10 @@ fn actions(
     };
     let next = match (&lacks, does) {
         (Some(Lacks::Fields(_)), _) => Some(second(Does::Complete)),
+        (Some(Lacks::Refused(_)), _) => Some(SecondAction {
+            does: Does::Complete,
+            label: tr!("main.action.correct"),
+        }),
         (Some(Lacks::SapGui), _) => whole.has_password.then(|| second(Does::CopyPassword)),
         (None, Does::TypeIntoProgram) => whole.has_password.then(|| second(Does::CopyPassword)),
         (None, _) => types_in.then(|| second(Does::TypeIn)),
@@ -457,7 +466,8 @@ fn second(does: Does) -> SecondAction {
 /// Why this system cannot be signed in to. Without SAP GUI nothing else
 /// helps, so that is said first. The fields are read from the whole entry,
 /// as the launch reads them: a protected host is there, and only whether it
-/// is there gets out.
+/// is there and can be used gets out. Whether the password can be used turns
+/// out at the launch, since no model has it.
 fn lacks(whole: &VaultEntry, sap_gui: SapGui) -> Option<Lacks> {
     if sap_gui == SapGui::Missing {
         return Some(Lacks::SapGui);
@@ -478,13 +488,23 @@ fn lacks(whole: &VaultEntry, sap_gui: SapGui) -> Option<Lacks> {
     if !whole.has_password {
         missing.push(SignInField::Password);
     }
-    (!missing.is_empty()).then_some(Lacks::Fields(missing))
+    if !missing.is_empty() {
+        return Some(Lacks::Fields(missing));
+    }
+    refused_field(whole).map(|key| {
+        Lacks::Refused(match key {
+            KEY_USER if user_field(&whole.custom_fields).is_some() => tr!("main.field.sap_user"),
+            KEY_USER => tr!("main.field.user"),
+            _ => label_elsewhere(key),
+        })
+    })
 }
 
 impl Lacks {
     fn reason(&self) -> SharedString {
         match self {
             Self::SapGui => tr!("main.action.no_sap_gui"),
+            Self::Refused(field) => tr!("main.action.refused", field = field),
             Self::Fields(fields) if fields[..] == [SignInField::SystemNumber] => {
                 tr!("msg.sap_missing_sysnr")
             }
