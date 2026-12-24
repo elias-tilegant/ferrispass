@@ -1270,9 +1270,10 @@ fn tab_brings_the_parts_of_a_high_row_into_view(cx: &mut TestAppContext) {
 fn high_row(wrong: Option<usize>, scroll: &ScrollHandle) -> AnyElement {
     let parts = (0..5_usize).map(|number| {
         let wrong = wrong.filter(|wrong| *wrong == number);
+        let words = SharedString::from("Too short");
         let error = wrong.map(|_| {
             let error = div().debug_selector(|| "error".into());
-            error.h(px(40.)).child("Too short")
+            error.h(px(40.)).child(words)
         });
         let button = Button::quiet(("stop", number), CHANGE).on_click(|_, _, _| {});
         let button = div().h(px(120.)).child(button);
