@@ -146,6 +146,7 @@ impl MainView {
             .position(|row| row.chosen == Some(true))
             .unwrap_or(0);
         self.menu = Some(OpenMenu { kind, at });
+        self.opens_over_the_page();
         window.focus(&self.menu_focus, cx);
         self.menu_changed(cx);
     }
