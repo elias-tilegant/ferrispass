@@ -241,6 +241,10 @@ if ! security find-identity -v -p codesigning | grep -q "${SIGNING_IDENTITY}"; t
     exit 1
 fi
 
+# What the app says about this version and the ones before it, for update.json.
+# Asked for here, so that a release without words stops before it is built.
+NEWS="$("${PROJECT_ROOT}/scripts/news-for-update.sh" "${VERSION}")"
+
 echo "▸ ${APP_NAME} ${VERSION}"
 echo "  Info.plist:  ${BUNDLE_VERSION}"
 echo "  bundle id:   ${BUNDLE_ID}"
@@ -439,9 +443,11 @@ jq -n \
     --arg pub_date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     --arg url "${DOWNLOAD_URL}" \
     --argjson size "${BUNDLE_SIZE}" \
+    --argjson news "${NEWS}" \
     '{
         version: $version,
         pub_date: $pub_date,
+        news: $news,
         platforms: {
             "macos-aarch64": {
                 signature: "",

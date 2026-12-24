@@ -27,6 +27,7 @@ use crate::app::settings::{ListDensity, TextSize, ThemeChoice};
 use crate::app::time::wall_clock;
 use crate::app::{APP_VERSION, AppState};
 use crate::i18n::fmt;
+use crate::news::shown_text;
 use crate::platform::login_item::LoginItem;
 use crate::tr;
 use crate::update::{LastLook, Trouble, UpdateStatus};
@@ -268,7 +269,7 @@ fn sentences(all: impl IntoIterator<Item = SharedString>) -> SharedString {
 
 fn updates(status: &UpdateStatus, look: Option<&LastLook>, now: &DateTime<Local>) -> Updates {
     let mut row = Updates {
-        name: tr!("app_settings.updates.installed", version = APP_VERSION),
+        name: tr!("app_settings.updates.installed", version = running()),
         about: Note::plain(SharedString::default()),
         buttons: Vec::new(),
         doing: None,
@@ -284,7 +285,10 @@ fn updates(status: &UpdateStatus, look: Option<&LastLook>, now: &DateTime<Local>
                     match look.newer_than(APP_VERSION) {
                         None => tr!("app_settings.updates.nothing_newer"),
                         Some(version) => {
-                            tr!("app_settings.updates.was_there", version = version)
+                            tr!(
+                                "app_settings.updates.was_there",
+                                version = shown_text(version)
+                            )
                         }
                     },
                 ]),
@@ -306,8 +310,11 @@ fn updates(status: &UpdateStatus, look: Option<&LastLook>, now: &DateTime<Local>
             row.buttons = vec![again()];
         }
         UpdateStatus::Available(info) => {
-            row.name = tr!("app_settings.updates.found", version = info.version);
-            row.about.text = tr!("app_settings.updates.found_about", version = APP_VERSION);
+            row.name = tr!(
+                "app_settings.updates.found",
+                version = shown_text(&info.version)
+            );
+            row.about.text = tr!("app_settings.updates.found_about", version = running());
             if !info.notes.trim().is_empty() {
                 row.buttons.push((
                     UpdateAction::WhatsNew,
@@ -318,7 +325,7 @@ fn updates(status: &UpdateStatus, look: Option<&LastLook>, now: &DateTime<Local>
                 .push((UpdateAction::Install, tr!("app_settings.updates.install")));
         }
         UpdateStatus::Downloading { info, progress } => {
-            row.name = tr!("main.update.loads", version = info.version);
+            row.name = tr!("main.update.loads", version = shown_text(&info.version));
             row.about.text = tr!("app_settings.updates.loading_about");
             row.progress = (*progress > 0.0).then(|| progress.min(1.0));
             // Rounded down: 100 % stands there only when all of it is.
@@ -330,34 +337,44 @@ fn updates(status: &UpdateStatus, look: Option<&LastLook>, now: &DateTime<Local>
             });
         }
         UpdateStatus::ReadyToRestart(info) => {
-            row.name = tr!("app_settings.updates.ready", version = info.version);
+            row.name = tr!(
+                "app_settings.updates.ready",
+                version = shown_text(&info.version)
+            );
             row.about.text = tr!("app_settings.updates.ready_about");
             row.buttons = vec![(UpdateAction::Restart, tr!("app_settings.updates.restart"))];
         }
         UpdateStatus::InstallFailed { info, trouble, .. } => {
-            row.name = tr!("app_settings.updates.failed", version = info.version);
-            let still = || tr!("app_settings.updates.failed_about", version = APP_VERSION);
-            row.about = Note::bad(match trouble {
-                Trouble::NotReached => {
-                    sentences([tr!("app_settings.updates.not_reached"), still()])
-                }
-                Trouble::NotVerified => {
-                    sentences([tr!("app_settings.updates.not_understood"), still()])
-                }
-                Trouble::WrongPlace => {
-                    sentences([tr!("app_settings.updates.wrong_place"), still()])
-                }
-                Trouble::NotReplaced => still(),
-                Trouble::Unresolved { kept } => {
-                    tr!("app_settings.updates.unresolved", path = kept.display())
-                }
-            });
+            row.name = tr!(
+                "app_settings.updates.failed",
+                version = shown_text(&info.version)
+            );
+            row.about = Note::bad(what_went_wrong(trouble));
             if !status.is_unresolved() {
                 row.buttons = vec![again()];
             }
         }
     }
     row
+}
+
+/// Why there is no new version, and which one there still is: except when
+/// nobody knows.
+pub(crate) fn what_went_wrong(trouble: &Trouble) -> SharedString {
+    let still = || tr!("app_settings.updates.failed_about", version = running());
+    match trouble {
+        Trouble::NotReached => sentences([tr!("app_settings.updates.not_reached"), still()]),
+        Trouble::NotVerified => sentences([tr!("app_settings.updates.not_understood"), still()]),
+        Trouble::WrongPlace => sentences([tr!("app_settings.updates.wrong_place"), still()]),
+        Trouble::NotReplaced => still(),
+        Trouble::Unresolved { kept } => {
+            tr!("app_settings.updates.unresolved", path = kept.display())
+        }
+    }
+}
+
+fn running() -> String {
+    shown_text(APP_VERSION)
 }
 
 pub fn choose_theme(theme: ThemeChoice, cx: &mut App) {
@@ -461,7 +478,7 @@ mod tests {
                 // FerrisPass was started again and has not looked since.
                 let look = LastLook::now(Some(&info("99.1.0", "")), APP_VERSION);
                 let there = row(UpdateStatus::Idle, Some(&look));
-                assert!(there.about.text.contains("99.1.0"));
+                assert!(there.about.text.contains("99.1"));
                 assert!(!there.about.text.contains(nothing.as_ref()));
                 assert!(there.name.contains(APP_VERSION));
             });
@@ -502,7 +519,7 @@ mod tests {
     #[test]
     fn a_version_goes_from_here_to_ready() {
         let found = row(UpdateStatus::Available(info("99.1.0", "- Faster")), None);
-        assert_eq!(found.name, "Version 99.1.0 is here");
+        assert_eq!(found.name, "Version 99.1 is here");
         assert_eq!(
             actions(&found),
             [UpdateAction::WhatsNew, UpdateAction::Install]
@@ -541,7 +558,7 @@ mod tests {
                 ] {
                     let row = row(failed(trouble.clone()), None);
                     assert!(row.about.text.contains(APP_VERSION), "{trouble:?}");
-                    assert!(row.name.contains("99.1.0"));
+                    assert!(row.name.contains("99.1 "));
                     assert_eq!(actions(&row), [UpdateAction::Again]);
                 }
                 let kept = PathBuf::from("/Applications/.FerrisPass-old");

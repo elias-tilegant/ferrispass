@@ -7,13 +7,16 @@
 
 use gpui::SharedString;
 
+use crate::news::shown_text;
 use crate::tr;
-use crate::update::UpdateStatus;
+use crate::update::{UpdateInfo, UpdateStatus};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UpdateHint {
     /// There is a version to install.
     Install(SharedString),
+    /// The same, and its signed manifest says that it closes a security hole.
+    Secure(SharedString),
     /// It is being downloaded, which takes no hand.
     Loads(SharedString),
     /// It is in place and runs after a restart.
@@ -24,8 +27,11 @@ pub enum UpdateHint {
 
 impl UpdateHint {
     pub fn of(status: &UpdateStatus) -> Option<Self> {
-        let version = |info: &crate::update::UpdateInfo| info.version.clone().into();
+        let version = |info: &UpdateInfo| shown_text(&info.version).into();
         match status {
+            UpdateStatus::Available(info) if info.closes_a_hole() => {
+                Some(Self::Secure(version(info)))
+            }
             UpdateStatus::Available(info) => Some(Self::Install(version(info))),
             UpdateStatus::Downloading { info, .. } => Some(Self::Loads(version(info))),
             UpdateStatus::ReadyToRestart(info) => Some(Self::Restart(version(info))),
@@ -37,6 +43,7 @@ impl UpdateHint {
     pub fn words(&self) -> SharedString {
         match self {
             Self::Install(version) => tr!("main.update.install", version = version),
+            Self::Secure(version) => tr!("main.update.secure", version = version),
             Self::Loads(version) => tr!("main.update.loads", version = version),
             Self::Restart(version) => tr!("main.update.restart", version = version),
             Self::Failed(version) => tr!("main.update.failed", version = version),
@@ -47,7 +54,7 @@ impl UpdateHint {
     pub fn explains(&self) -> Option<SharedString> {
         match self {
             Self::Restart(_) => Some(tr!("main.update.locks")),
-            Self::Install(_) | Self::Loads(_) | Self::Failed(_) => None,
+            Self::Install(_) | Self::Secure(_) | Self::Loads(_) | Self::Failed(_) => None,
         }
     }
 }

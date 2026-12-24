@@ -40,10 +40,10 @@ mod status;
 pub use info::{Trouble, UpdateError, UpdateInfo};
 pub use last_look::{LastLook, load as load_last_look};
 pub use notes::{PendingWhatsNew, load_for_version as load_whats_new_for_version};
+pub(crate) use notes::{app_support_dir, write_json};
 pub use notes::{
     mark_auto_shown as mark_whats_new_auto_shown, save_pending as save_pending_whats_new,
 };
-pub(crate) use notes::{app_support_dir, write_json};
 pub use status::UpdateStatus;
 
 /// URL of the JSON manifest the updater fetches. The `/latest/download/...`
@@ -120,6 +120,7 @@ pub(crate) mod fake {
             notes: String::new(),
             pub_date: None,
             candidate_id: Some(format!("candidate {version}")),
+            news: Vec::new(),
         }
     }
 

@@ -368,7 +368,7 @@ fn hint_line(update: &UpdateHint) -> HintLine {
         None => line,
     };
     match update {
-        UpdateHint::Install(_) => {
+        UpdateHint::Install(_) | UpdateHint::Secure(_) => {
             line.on_click(|_, window, cx| window.dispatch_action(Box::new(InstallUpdate), cx))
         }
         UpdateHint::Restart(_) => {

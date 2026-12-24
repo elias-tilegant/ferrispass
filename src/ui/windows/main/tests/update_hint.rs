@@ -40,7 +40,14 @@ fn a_new_version_takes_one_line_over_the_foot(cx: &mut TestAppContext) {
         assert_eq!(hint(cx), None);
     }
     let words = becomes(cx, UpdateStatus::Available(info()));
-    assert_eq!(words.as_deref(), Some("Install version 1.1.0"));
+    assert_eq!(words.as_deref(), Some("Install version 1.1"));
+    let hole = serde_json::json!([{"version": "1.1.0", "security": {}}]);
+    let secure = UpdateInfo {
+        news: crate::news::from_manifest(hole),
+        ..info()
+    };
+    let words = becomes(cx, UpdateStatus::Available(secure));
+    assert_eq!(words.as_deref(), Some("Install security update 1.1"));
     let line = hint(cx).expect("the line");
     assert!(line.bottom() < before.y);
     assert_eq!(trash(cx), before, "the foot does not move");
@@ -52,10 +59,10 @@ fn a_new_version_takes_one_line_over_the_foot(cx: &mut TestAppContext) {
             progress: 0.4,
         },
     );
-    assert_eq!(words.as_deref(), Some("Downloading version 1.1.0"));
+    assert_eq!(words.as_deref(), Some("Downloading version 1.1"));
     assert_eq!(hint(cx), Some(line), "it stays where it is");
     let words = becomes(cx, UpdateStatus::ReadyToRestart(info()));
-    assert_eq!(words.as_deref(), Some("Restart for version 1.1.0"));
+    assert_eq!(words.as_deref(), Some("Restart for version 1.1"));
 }
 
 /// What failed after somebody asked for it does not go without a word. Why it
@@ -76,7 +83,7 @@ fn a_version_that_was_not_installed_leads_to_the_settings(cx: &mut TestAppContex
     app.view.read_with(cx, |view, _| {
         let update = &view.vm.sidebar().expect("the sidebar").update;
         let words = update.as_ref().map(|update| update.words().to_string());
-        assert_eq!(words.as_deref(), Some("Version 1.1.0 not installed"));
+        assert_eq!(words.as_deref(), Some("Version 1.1 not installed"));
     });
     let line = app.at(cx, "fp-hint-line").expect("the line");
     app.click(cx, line.center());

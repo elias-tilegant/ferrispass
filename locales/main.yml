@@ -152,6 +152,10 @@ main:
     install:
       en: Install version %{version}
       de: Version %{version} installieren
+    # The signed manifest says that it closes a security hole.
+    secure:
+      en: Install security update %{version}
+      de: Sicherheitsupdate %{version} installieren
     loads:
       en: Downloading version %{version}
       de: Version %{version} wird geladen

@@ -179,6 +179,7 @@ fn every_overlay(app: &Opened, cx: &mut TestAppContext) -> Vec<Overlay> {
                 notes: String::new(),
                 pub_date: None,
                 candidate_id: None,
+                news: Vec::new(),
             },
         },
         Overlay::About,
