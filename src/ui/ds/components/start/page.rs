@@ -43,9 +43,12 @@ const LINE_ABOVE: f32 = 14.;
 /// The foot: the main action, 8 below it a line of verbs, and 16 to the edge.
 const FOOT: f32 = dimension::HEIGHT_CAPSULE + dimension::SPACE_8 + dimension::HEIGHT_CONTROL + 16.;
 
+/// Between the end of what scrolls and the main action.
+const CONTENT_BELOW: f32 = dimension::SPACE_8;
+
 /// The least a list gets that scrolls on its own, with what stands above and
 /// below it: the search, three rows and a sentence.
-const LIST: f32 = 224.;
+const LIST: f32 = 224. + CONTENT_BELOW;
 
 /// A text on a page, which VoiceOver reads as one, without the breaks that
 /// only the eye needs.
@@ -311,7 +314,6 @@ impl RenderOnce for StartPage {
             spoken(
                 text("start-lead", &lead)
                     .debug_selector(|| "fp-start-lead".into())
-                    .mt(u(LEAD_ABOVE))
                     .text_style(TextStyle::Body)
                     .text_color(secondary),
             )
@@ -359,6 +361,8 @@ impl RenderOnce for StartPage {
                     .flex_none()
                     .px(u(SIDE))
                     .when(centered, |head| head.text_center())
+                    // Nothing that scrolls comes closer to the title.
+                    .when(lead.is_some(), |head| head.pb(u(LEAD_ABOVE)))
                     .child(title),
             )
             .child(
@@ -398,7 +402,7 @@ impl RenderOnce for StartPage {
                                     .flex_col()
                                     .map(|content| match self.in_the_middle {
                                         true => content.justify_center(),
-                                        false => content.pt(u(CONTENT_ABOVE)),
+                                        false => content.pt(u(CONTENT_ABOVE)).pb(u(CONTENT_BELOW)),
                                     })
                                     .children(self.content),
                             ),

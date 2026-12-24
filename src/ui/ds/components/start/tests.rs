@@ -22,6 +22,7 @@ use super::frame::Slide;
 use super::page::find;
 use super::*;
 use crate::ui::ds::icons::FpIcon;
+use crate::ui::ds::tokens::TEXT_SIZE_STANDARD;
 
 const WORDS: [&str; 5] = ["ofen", "kurve", "anker", "fahne", "tal"];
 
@@ -664,7 +665,7 @@ fn the_sheet_does_not_slide_beside_an_error(cx: &mut TestAppContext) {
         let stage = Rc::new(Cell::new(Stage::High));
         let shown = stage.clone();
         let cx = probe::window(cx, move |window, _| {
-            window.set_rem_size(px(13.));
+            window.set_rem_size(px(TEXT_SIZE_STANDARD));
             let frame = StartFrame::new(shown.get(), StartPage::new("Title"));
             div()
                 .size_full()
@@ -719,7 +720,7 @@ fn the_name_that_stands_out_is_the_quoted_one() {
 
 /// Three rows that can have the keyboard, in a window with room for one.
 fn too_much(window: &mut Window, _: &mut App) -> AnyElement {
-    window.set_rem_size(px(13.));
+    window.set_rem_size(px(TEXT_SIZE_STANDARD));
     let nothing = |_: &gpui::ClickEvent, _: &mut Window, _: &mut App| {};
     let rows = [("Show", "a"), ("Look", "b"), ("Hide", "c")].map(|(word, id)| {
         div()
@@ -798,7 +799,7 @@ fn what_went_wrong_comes_into_view(cx: &mut TestAppContext) {
     let wrong = Rc::new(Cell::new(None::<&str>));
     let says = wrong.clone();
     let cx = probe::window(cx, move |window, _| {
-        window.set_rem_size(px(13.));
+        window.set_rem_size(px(TEXT_SIZE_STANDARD));
         let part = |name: &'static str, height| {
             div()
                 .debug_selector(move || name.into())
@@ -843,7 +844,7 @@ fn a_list_keeps_the_page_still(cx: &mut TestAppContext) {
     let scroll = ScrollHandle::new();
     let list = scroll.clone();
     let cx = probe::window(cx, move |window, _| {
-        window.set_rem_size(px(13.));
+        window.set_rem_size(px(TEXT_SIZE_STANDARD));
         let rows = (0..12).map(|n| VaultRow {
             name: format!("Vault {n}").into(),
             place: "Documents".into(),
