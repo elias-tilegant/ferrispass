@@ -8,6 +8,7 @@ use super::services::lock::{self, LockReason};
 use super::services::settings::SettingsStore;
 use super::services::terminal_command;
 use super::state::QuitWaits;
+use crate::platform::activation;
 use crate::tr;
 
 pub const APP_CONTEXT: &str = "FerrisPass";
@@ -274,17 +275,19 @@ pub(crate) fn notify_main_window(
 }
 
 /// Says why nobody can quit or close the main window yet, in that window. It
-/// comes to the front for it: the settings can lie over it, and whoever tries
-/// again without having read that loses something.
+/// comes to the front for it: the settings can lie over it, or another app
+/// while somebody presses the red button. Whoever tries again without having
+/// read that loses something.
 fn say_what_holds_it_back(window: Option<&mut Window>, message: SharedString, cx: &mut App) {
     if let Some(window) = window {
         window.activate_window();
+        activation::come_forward(cx);
         window.push_notification(message, cx);
         return;
     }
     if let Some(main) = main_window(cx) {
         let _ = main.update(cx, |_, window, _| window.activate_window());
-        cx.activate(true);
+        activation::come_forward(cx);
     }
     notify_main_window(None, message, cx);
 }
