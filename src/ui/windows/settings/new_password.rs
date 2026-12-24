@@ -9,7 +9,7 @@ use crate::keepass::master_password::judge_master_password;
 use crate::platform::person;
 use crate::tr;
 use crate::ui::ds::components::main_window::QuietVerb;
-use crate::ui::ds::components::settings::{NoteSign, RowNote, RowText, Unfolds};
+use crate::ui::ds::components::settings::{InView, NoteSign, RowNote, RowText, Unfolds};
 use crate::ui::ds::components::{Button, ButtonSize};
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::u;
@@ -37,9 +37,10 @@ impl SettingsView {
         let fields = FIELDS.map(|(id, field)| {
             let label = field.label();
             let drawn = self.password_field(id, field, label.clone(), window, cx);
-            div()
+            let drawn = div()
                 .pt(u(dimension::SPACE_12))
-                .child(drawn.label(label).error(self.wrong_at(Some(field))))
+                .child(drawn.label(label).error(self.wrong_at(Some(field))));
+            InView::new((id, 0usize), &self.scroll, drawn)
         });
         let about_all = self
             .wrong_at(None)
@@ -50,6 +51,13 @@ impl SettingsView {
         let cancel = QuietVerb::new("password-cancel", tr!("common.cancel"))
             .keys("escape")
             .on_click(cx.listener(|view, _, window, cx| view.back(window, cx)));
+        let answers = div()
+            .flex()
+            .items_center()
+            .pt(u(dimension::SPACE_12))
+            .gap(u(dimension::SPACE_4))
+            .child(change)
+            .child(cancel);
         Unfolds::new(
             "password-step",
             div()
@@ -57,15 +65,7 @@ impl SettingsView {
                 .children(self.unguarded())
                 .children(elsewhere)
                 .children(about_all)
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .pt(u(dimension::SPACE_12))
-                        .gap(u(dimension::SPACE_4))
-                        .child(change)
-                        .child(cancel),
-                ),
+                .child(InView::new("password-answers", &self.scroll, answers)),
         )
     }
 

@@ -36,7 +36,8 @@
 //! keys go to the next one, `choices.rs`. A thumb slides and a question
 //! unfolds after a click only, `moving.rs`. The options scroll under the title
 //! of the page, and a row with something unfolded stays in view,
-//! [`OptionRow::stays_in_view`].
+//! [`OptionRow::stays_in_view`]. If it is higher than there is room for, its
+//! parts do, [`InView`].
 
 use gpui::SharedString;
 
@@ -73,7 +74,7 @@ pub use page::{OptionGroup, OptionPage};
 pub use pick::{Pick, PickSentence};
 pub use question::Question;
 pub use recorder::{Recorder, RecorderShows};
-pub use row::{OptionControl, OptionRow, RowSign};
+pub use row::{InView, OptionControl, OptionRow, RowSign};
 pub use rows::ChoiceRows;
 pub use segments::Segments;
 pub use toggle::Toggle;

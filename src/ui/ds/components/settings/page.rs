@@ -8,8 +8,7 @@ use gpui::{
 };
 
 use super::super::main_window::{VaultMark, fold, more_below, spoken, wrapped};
-use super::row::follow;
-use super::{OptionRow, RowNote};
+use super::{InView, OptionRow, RowNote};
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
@@ -73,7 +72,7 @@ impl OptionGroup {
 }
 
 impl RenderOnce for OptionGroup {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.ds().colors;
         // A line of a label is 16 high.
         let level = TO_LINE + (self.line.unwrap_or(18.) - 16.) / 2.;
@@ -98,9 +97,7 @@ impl RenderOnce for OptionGroup {
                 (Part::Other(part), None) => part,
                 (Part::Other(part), Some(page)) => {
                     let id = (self.id.clone(), SharedString::from(at.to_string()));
-                    let (inside, follows) = follow(id.into(), page.clone(), false, window, cx);
-                    let part = div().relative().track_focus(&inside).child(part);
-                    part.child(follows).into_any_element()
+                    InView::new(id, page, part).into_any_element()
                 }
             })
             .collect();

@@ -132,6 +132,40 @@ fn a_press_ends_on_what_it_began_on(cx: &mut TestAppContext) {
     assert_eq!(names.map(|name| key_of(cx, name)), before);
 }
 
+/// On a small display the form for a new password can be higher than the page.
+/// Tab goes to nothing in it that cannot be seen.
+#[gpui::test]
+fn the_form_comes_along_in_a_small_window(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    app.unlock(cx, "Work");
+    app.open(cx, vault("Work"));
+    let small = size_for(TEXT_SIZE_STANDARD, Some(size(px(1024.), px(300.))));
+    see(cx).simulate_resize(small);
+    cx.run_until_parked();
+    press_on(cx, &Stop::Act(vault_vm::Act::ChangePassword));
+    // Three fields, each with the eye in it, and two answers.
+    let there_and_back = [["tab"; 7], ["shift-tab"; 7]].concat();
+    for (at, keys) in there_and_back.into_iter().enumerate() {
+        press(cx, keys);
+        for _ in 0..2 {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_secs(1));
+            with(cx, |_, window, _| window.refresh());
+            cx.run_until_parked();
+        }
+        assert!(matches!(step(cx), Some(Step::NewPassword(_))));
+        let view = with(cx, |view, _, _| view.scroll.bounds());
+        let form = see(cx).debug_bounds("fp-unfolds").expect("the form");
+        assert!(form.size.height > view.size.height, "no room for all of it");
+        let ring = see(cx).debug_bounds("fp-focus-ring");
+        let ring = ring.expect("something in the form has the focus");
+        assert!(
+            ring.top() >= view.top() && ring.bottom() <= view.bottom(),
+            "{at}, {keys}: {ring:?} in {view:?}"
+        );
+    }
+}
+
 /// A finger goes down on the page of one vault. When it comes up, the next
 /// picture has the same button in the same place, on the page of another.
 #[gpui::test]

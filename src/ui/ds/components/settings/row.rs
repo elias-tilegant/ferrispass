@@ -353,11 +353,41 @@ struct Seen {
     height: Pixels,
 }
 
+/// A part of a page that Tab goes to, in a row that can be higher than there is
+/// room for: a field of a form, the buttons under it. The page comes along.
+#[derive(IntoElement)]
+pub struct InView {
+    id: ElementId,
+    page: ScrollHandle,
+    part: AnyElement,
+}
+
+impl InView {
+    pub fn new(id: impl Into<ElementId>, page: &ScrollHandle, part: impl IntoElement) -> Self {
+        Self {
+            id: id.into(),
+            page: page.clone(),
+            part: part.into_any_element(),
+        }
+    }
+}
+
+impl RenderOnce for InView {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let (inside, follows) = follow(self.id, self.page, false, window, cx);
+        div()
+            .relative()
+            .track_focus(&inside)
+            .child(self.part)
+            .child(follows)
+    }
+}
+
 /// Makes `page` scroll to a part of it when the keyboard takes the focus into
 /// it or on in it, and with `grows` whenever it gets another height. The part
 /// tracks the focus handle and holds the element. It does both in one place,
 /// since the two may happen in one frame.
-pub(super) fn follow(
+fn follow(
     id: ElementId,
     page: ScrollHandle,
     grows: bool,
@@ -391,7 +421,9 @@ pub(super) fn follow(
             let points = |points| u(points).to_pixels(window.rem_size());
             let by = to_show(bounds, page.bounds(), points(FADE), points(FOLD));
             if by != px(0.) {
-                let at = page.offset();
+                // Where this frame has it. A part of this one may have scrolled
+                // already, and this one shows more.
+                let at = window.element_offset();
                 page.set_offset(point(at.x, (at.y - by).min(px(0.))));
                 window.request_animation_frame();
             }

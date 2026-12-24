@@ -1223,6 +1223,88 @@ fn tab_brings_its_row_into_view(cx: &mut TestAppContext) {
     assert_eq!(scroll.offset().y, px(-150.));
 }
 
+const CHANGE: &str = "Change";
+
+/// Also in a row that is higher than the page, where the row alone says only
+/// to show it from its top. Both ways, and never past the row.
+#[gpui::test]
+fn tab_brings_the_parts_of_a_high_row_into_view(cx: &mut TestAppContext) {
+    let scroll = ScrollHandle::new();
+    let shown = scroll.clone();
+    let cx = window(cx, move |_, _| {
+        let parts = (0..5_usize).map(|at| {
+            let part = Button::quiet(("stop", at), CHANGE).on_click(|_, _, _| {});
+            InView::new(("part", at), &shown, div().h(px(120.)).child(part))
+        });
+        let row = OptionRow::new("row", "Master password")
+            .under(div().children(parts))
+            .stays_in_view(&shown);
+        let below = Toggle::new("below", false).on_flip(|_, _, _| {});
+        let below = OptionRow::new("below", "Open at login").control(below);
+        let group = OptionGroup::new("group", "Password").row(row).row(below);
+        let page = OptionPage::new("page", "General", &shown).group(group);
+        div().w(px(584.)).h(px(400.)).child(page).into_any_element()
+    });
+    let sees = |way: &str, cx: &mut VisualTestContext| {
+        draw(cx);
+        draw(cx);
+        let view = at(cx, "fp-option-scroll");
+        let ring = at(cx, "fp-focus-ring");
+        assert!(
+            ring.top() >= view.top() && ring.bottom() <= view.bottom(),
+            "{way}: {ring:?} in {view:?}"
+        );
+    };
+    for _ in 0..6 {
+        tab(cx);
+        sees("down", cx);
+    }
+    for _ in 0..5 {
+        cx.simulate_keystrokes("shift-tab");
+        sees("up", cx);
+    }
+}
+
+/// A page that somebody has scrolled comes back for the whole row, and only
+/// that far, although a part of the row wants to be seen as well.
+#[gpui::test]
+fn a_part_and_its_row_scroll_once(cx: &mut TestAppContext) {
+    let scroll = ScrollHandle::new();
+    let shown = scroll.clone();
+    let cx = window(cx, move |_, _| {
+        let mut group = OptionGroup::new("group", "Start");
+        for at in 0..6_usize {
+            group = group.row(OptionRow::new(at, "Open at login"));
+        }
+        let parts = (0..2_usize).map(|at| {
+            let part = Button::quiet(("stop", at), CHANGE).on_click(|_, _, _| {});
+            InView::new(("part", at), &shown, div().h(px(60.)).child(part))
+        });
+        let row = OptionRow::new("row", "Master password")
+            .under(div().children(parts))
+            .stays_in_view(&shown);
+        group = group.part(div().debug_selector(|| "last".into()).child(row));
+        for at in 6..14_usize {
+            group = group.row(OptionRow::new(at, "Open at login"));
+        }
+        let page = OptionPage::new("page", "General", &shown).group(group);
+        div().w(px(584.)).h(px(400.)).child(page).into_any_element()
+    });
+    draw(cx);
+    tab(cx);
+    draw(cx);
+    scroll.set_offset(gpui::point(px(0.), px(0.)));
+    draw(cx);
+    let (view, row) = (at(cx, "fp-option-scroll"), at(cx, "last"));
+    let away = row.bottom() - view.bottom();
+    assert!(away > px(0.), "{row:?} in {view:?}");
+    tab(cx);
+    draw(cx);
+    draw(cx);
+    let by = -scroll.offset().y;
+    assert!(by >= away && by < away + px(60.), "{by:?} for {away:?}");
+}
+
 /// The sizes of the controls, and that they grow with the text.
 #[gpui::test]
 fn the_controls_grow_with_the_text(cx: &mut TestAppContext) {
