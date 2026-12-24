@@ -211,9 +211,12 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.is_covered(cx) {
+            return;
+        }
         self.put_away(window, cx);
         self.catch_up(window, cx);
-        if self.is_covered(cx) || self.vm.commands_of(&about).is_empty() {
+        if self.vm.commands_of(&about).is_empty() {
             return;
         }
         self.row_menu = Some(RowMenu {

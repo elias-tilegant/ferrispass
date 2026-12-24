@@ -279,10 +279,12 @@ fn in_menus<A: Action>(
 
 impl MainView {
     /// Ends what is open for a moment: a menu, and the naming of a folder,
-    /// which keeps what was written.
+    /// which keeps what was written. Under a dialog the name waits.
     pub(super) fn put_away(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_menu(window, cx);
-        self.end_name(true, window, cx);
+        if !self.is_covered(cx) {
+            self.end_name(true, window, cx);
+        }
     }
 
     /// Whether the keyboard is where a letter starts a search: in the list,
@@ -469,12 +471,15 @@ impl MainView {
     /// What a new entry begins with: what was searched for without a match,
     /// and the folder the keyboard is on in the sidebar, or else the one that
     /// is shown. One that has just got its name is that folder too. `None`
-    /// while nobody can have read which one it is.
+    /// under a dialog, and while nobody can have read which one it is.
     pub(super) fn of_a_new_entry(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<(SharedString, Option<String>)> {
+        if !self.is_shown() || self.is_covered(cx) {
+            return None;
+        }
         let writes = self.naming.is_some();
         let keys = self.the_keys_mean(window, cx);
         self.put_away(window, cx);

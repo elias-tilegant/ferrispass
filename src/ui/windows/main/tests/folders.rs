@@ -226,6 +226,38 @@ fn a_name_waits_for_a_dialog_and_for_another_app(cx: &mut TestAppContext) {
     assert!(app.folder(cx, "abc").is_some());
 }
 
+/// A dialog has opened, and the window has not heard of it yet. What opens
+/// something else does nothing, and neither that nor a command writes half a
+/// name.
+#[gpui::test]
+fn no_half_a_name_is_written_behind_a_dialog(cx: &mut TestAppContext) {
+    let app = open(cx, with_folders());
+    app.lock_screen_is_gone(cx);
+    app.keys(cx, "cmd-shift-n a b");
+    let goes_on = |view: &MainView, why: &str| {
+        assert!(view.naming.is_some(), "{why}");
+        assert!(view.menu.is_none(), "{why}");
+    };
+    app.with(cx, |view, window, cx| {
+        view.state
+            .update(cx, |state, cx| state.open_overlay(Overlay::About, cx));
+        assert!(!view.covered, "it has not heard of it");
+        assert!(view.of_a_new_entry(window, cx).is_none());
+        goes_on(view, "a new entry");
+        view.open_row_menu(Subject::NewVault, point(px(9.), px(9.)), None, window, cx);
+        goes_on(view, "a menu");
+        view.begin_folder(None, window, cx);
+        goes_on(view, "another folder");
+        view.put_away(window, cx);
+        goes_on(view, "a command");
+    });
+    assert_eq!(app.folder(cx, "ab"), None);
+    app.close_dialog(cx);
+    assert!(app.name_has_the_keys(cx));
+    app.keys(cx, "c enter");
+    assert!(app.folder(cx, "abc").is_some());
+}
+
 /// ⌘E on the row of a folder is about the folder, with the whole name
 /// selected. Anywhere else it is about the entry.
 #[gpui::test]
