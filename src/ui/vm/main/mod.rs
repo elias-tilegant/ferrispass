@@ -55,7 +55,7 @@ pub use detail::{
     DetailVm, Does, Fact, FieldId, FieldValue, FieldVm, FirstStep, Lacks, LineStop, LineSystem,
     LineVm, MainAction, Notice, ProductionQuestion, SapGui, SecondAction, Unsaved,
 };
-pub use folders::{FolderPage, FolderRow, Holds, Naming};
+pub use folders::{FolderPage, FolderRow, Goal, Holds, Naming};
 pub use index::{ListKind, SignInField};
 pub use landscape::SystemRole;
 pub use menu::{MenuCommand, Subject};
@@ -194,6 +194,8 @@ struct SidebarKey {
     vaults: Vec<KnownVault>,
     sync: SyncState,
     naming: Option<Naming>,
+    /// Folders that are unfolded only while something is carried over them.
+    unfolded_for_a_drag: Vec<SharedString>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -271,6 +273,8 @@ pub struct MainWindowVm {
     leaving: Option<EntryKey>,
     /// The folder that gets a name now.
     naming: Option<Naming>,
+    /// Folders that are unfolded only while something is carried over them.
+    unfolded_for_a_drag: Vec<SharedString>,
     /// What was selected when the search began.
     before_search: Option<Choice>,
 
@@ -305,6 +309,7 @@ impl Default for MainWindowVm {
             follow: Follow::default(),
             leaving: None,
             naming: None,
+            unfolded_for_a_drag: Vec::new(),
             before_search: None,
             vault: None,
             places: HashMap::new(),
@@ -1017,10 +1022,18 @@ impl MainWindowVm {
             && key.vaults == vaults
             && key.sync == sync
             && key.naming == self.naming
+            && key.unfolded_for_a_drag == self.unfolded_for_a_drag
         {
             return false;
         }
-        let sidebar = sidebar::build(index, &self.place, vaults, sync, self.naming.as_ref());
+        let sidebar = sidebar::build(
+            index,
+            &self.place,
+            vaults,
+            sync,
+            self.naming.as_ref(),
+            &self.unfolded_for_a_drag,
+        );
         self.builds.sidebar += 1;
         let key = SidebarKey {
             snapshot: index.id,
@@ -1029,6 +1042,7 @@ impl MainWindowVm {
             vaults: vaults.to_vec(),
             sync,
             naming: self.naming.clone(),
+            unfolded_for_a_drag: self.unfolded_for_a_drag.clone(),
         };
         self.sidebar = Some((key, sidebar));
         true

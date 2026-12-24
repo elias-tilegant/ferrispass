@@ -298,14 +298,25 @@ impl MainView {
         self.acted(window, cx);
         if self.vm.trash_is_off() {
             self.ask_to_delete(&key, window, cx);
-            return;
+        } else {
+            self.to_the_trash(&key, window, cx);
         }
+    }
+
+    /// Puts an entry into the trash, whether it is the one that is shown or
+    /// not.
+    pub(super) fn to_the_trash(
+        &mut self,
+        key: &EntryKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let done = self
             .state
             .update(cx, |state, cx| state.delete_entry(key.as_str(), cx));
         match done {
             Ok(()) => {
-                self.went_to_the_trash(&key, window, cx);
+                self.went_to_the_trash(key, window, cx);
                 self.leave_the_page(window, cx);
             }
             Err(error) => self.failed(&error, cx),
@@ -324,7 +335,7 @@ impl MainView {
         self.can_be_taken_back(window, cx);
     }
 
-    fn can_be_taken_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn can_be_taken_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.typed_since_deleting = false;
         self.settle(window, cx);
         self.rows_pane.update(cx, |rows, _| rows.bring_into_view());

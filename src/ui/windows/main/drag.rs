@@ -1,0 +1,206 @@
+//! Taking an entry to another place with the mouse: from its row in the list
+//! to a folder in the sidebar, to the vault itself, or to the trash.
+//!
+//! It is the short way for whoever sees both. "Move to folder" does the same
+//! from the keyboard and for VoiceOver. A production system goes along like
+//! any other entry: moving one signs in nowhere.
+//!
+//! While something is carried, a folded folder unfolds once the pointer rests
+//! on it, and the places scroll when it comes near their end. Both are over
+//! with the drag. The vault keeps which folders are unfolded, and it is not
+//! told of these.
+
+use std::time::Duration;
+
+use gpui::{
+    App, Bounds, Context, Entity, Pixels, SharedString, Subscription, Task, WeakEntity, Window,
+};
+
+use super::MainView;
+use crate::ui::ds::components::main_window::{Carried, CarriedCard, PlaceRow};
+use crate::ui::vm::main::{EndSign, EntryKey, Goal, SidebarRow};
+
+/// How long the pointer rests on a folded folder before it unfolds.
+const UNFOLDS_AFTER: Duration = Duration::from_millis(600);
+
+/// How near the pointer comes to the end of the places before they scroll, in
+/// pixels, and how often and how far they do then.
+const NEAR_THE_END: f32 = 28.;
+const SCROLLS_EVERY: Duration = Duration::from_millis(16);
+const SCROLLS_BY: f32 = 6.;
+
+/// What goes on while somebody carries an entry.
+pub(super) struct Carrying {
+    /// The folded folder the pointer rests on, until it unfolds.
+    rests_on: Option<(SharedString, Task<()>)>,
+    scrolls: Option<Task<()>>,
+    /// GPUI lets go of the card when the drag is over.
+    _until: Subscription,
+}
+
+impl MainView {
+    /// Whether the row of `key` can be taken somewhere. Without the sidebar
+    /// there is no place to take it to.
+    pub(super) fn can_carry(&self, key: &EntryKey) -> bool {
+        self.has_sidebar() && self.vm.folder_of(key).is_some()
+    }
+
+    pub(super) fn begins_to_carry(&mut self, card: &Entity<CarriedCard>, cx: &mut Context<Self>) {
+        self.carrying = Some(Carrying {
+            rests_on: None,
+            scrolls: None,
+            _until: cx.observe_release(card, |view, _, cx| view.puts_down(cx)),
+        });
+    }
+
+    /// The drag is over, wherever it ended.
+    fn puts_down(&mut self, cx: &mut Context<Self>) {
+        self.carrying = None;
+        if self.vm.fold_back() {
+            self.draw_sidebar_anew(cx);
+        }
+    }
+
+    fn draw_sidebar_anew(&mut self, cx: &mut Context<Self>) {
+        self.vm.refresh(self.state.read(cx), &Self::surroundings());
+        self.draw_sidebar(cx);
+    }
+
+    /// Something is over the row of a folded folder with these edges.
+    fn is_over_a_folder(
+        &mut self,
+        folder: &SharedString,
+        row: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(carrying) = &mut self.carrying else {
+            return;
+        };
+        if matches!(&carrying.rests_on, Some((on, _)) if on == folder) {
+            return;
+        }
+        let folder = folder.clone();
+        let unfolds = cx.spawn_in(window, {
+            let folder = folder.clone();
+            async move |view, cx| {
+                cx.background_executor().timer(UNFOLDS_AFTER).await;
+                let _ = view.update_in(cx, |view, window, cx| {
+                    if let Some(carrying) = &mut view.carrying {
+                        carrying.rests_on = None;
+                    }
+                    // It went on to another row meanwhile.
+                    if row.contains(&window.mouse_position()) {
+                        view.vm.unfold_for_a_drag(folder);
+                        view.draw_sidebar_anew(cx);
+                    }
+                });
+            }
+        });
+        carrying.rests_on = Some((folder, unfolds));
+    }
+
+    /// The pointer moved with something. Near the end of what shows, the
+    /// places scroll, for as long as it stays there.
+    pub(super) fn carries_over_the_places(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let near = self.sidebar_pane.read(cx).scrolls_by(window, NEAR_THE_END);
+        let Some(carrying) = &mut self.carrying else {
+            return;
+        };
+        if near.is_none() || carrying.scrolls.is_some() {
+            return;
+        }
+        carrying.scrolls = Some(cx.spawn_in(window, async move |view, cx| {
+            loop {
+                let goes_on = view.update_in(cx, |view, window, cx| {
+                    let scrolled = view.sidebar_pane.update(cx, |pane, cx| {
+                        let down = pane.scrolls_by(window, NEAR_THE_END)?;
+                        pane.scroll_a_bit(if down { SCROLLS_BY } else { -SCROLLS_BY });
+                        cx.notify();
+                        Some(())
+                    });
+                    if scrolled.is_none()
+                        && let Some(carrying) = &mut view.carrying
+                    {
+                        carrying.scrolls = None;
+                    }
+                    scrolled.is_some()
+                });
+                if !goes_on.unwrap_or(false) {
+                    return;
+                }
+                cx.background_executor().timer(SCROLLS_EVERY).await;
+            }
+        }));
+    }
+
+    /// Puts the entry where it was let go. ⌘Z takes it back.
+    fn put(&mut self, key: &EntryKey, goal: &Goal, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.vm.goes_to(key, goal) {
+            return;
+        }
+        match goal {
+            Goal::Folder(to) => {
+                let Some(from) = self.vm.folder_of(key) else {
+                    return;
+                };
+                self.acted(window, cx);
+                let done = self
+                    .state
+                    .update(cx, |state, cx| state.move_entry(key.as_str(), to, cx));
+                match done {
+                    Ok(()) => {
+                        let now = cx.background_executor().now();
+                        self.vm.was_moved(key, from, to.clone(), now);
+                        self.can_be_taken_back(window, cx);
+                    }
+                    Err(error) => self.failed(&error, cx),
+                }
+            }
+            Goal::Trash => self.to_the_trash(key, window, cx),
+        }
+        self.focus_list(window, cx);
+    }
+}
+
+/// Makes the row of a place take what can go there.
+pub(super) fn takes(
+    drawn: PlaceRow,
+    row: &SidebarRow,
+    main: &MainView,
+    this: &WeakEntity<MainView>,
+) -> PlaceRow {
+    let Some(goal) = main.vm.goal_of(&row.item) else {
+        return drawn;
+    };
+    let folded = match &goal {
+        Goal::Folder(folder) if row.end == Some(EndSign::Folded) => Some(folder.clone()),
+        _ => None,
+    };
+    let (asks, drops, rests) = (this.clone(), this.clone(), this.clone());
+    let can = {
+        let goal = goal.clone();
+        move |carried: &Carried, cx: &App| {
+            asks.upgrade().is_some_and(|main| {
+                let main = main.read(cx);
+                let key = main.vm.key_of(carried.entry());
+                key.is_some_and(|key| main.vm.goes_to(&key, &goal))
+            })
+        }
+    };
+    let drawn = drawn.accepts::<Carried>(can, move |carried, window, cx| {
+        let _ = drops.update(cx, |main, cx| {
+            if let Some(key) = main.vm.key_of(carried.entry()) {
+                main.put(&key, &goal, window, cx);
+            }
+        });
+    });
+    match folded {
+        Some(folder) => drawn.under::<Carried>(move |row, window, cx| {
+            let _ = rests.update(cx, |main, cx| {
+                main.is_over_a_folder(&folder, row, window, cx);
+            });
+        }),
+        None => drawn,
+    }
+}

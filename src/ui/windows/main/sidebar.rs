@@ -6,9 +6,9 @@
 //! mark of an own one.
 
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, Context, ElementId, FocusHandle, IntoElement as _, Pixels,
-    Point, Render, ScrollHandle, SharedString, Styled as _, WeakEntity, Window, div, point,
-    prelude::ParentElement as _, px,
+    AnyElement, App, Bounds, ClickEvent, Context, ElementId, FocusHandle, InteractiveElement as _,
+    IntoElement as _, Pixels, Point, Render, ScrollHandle, SharedString, Styled as _, WeakEntity,
+    Window, div, point, prelude::ParentElement as _, px,
 };
 
 use super::{MainView, on};
@@ -19,7 +19,8 @@ use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::Chest;
 use crate::ui::ds::components::main_window::{
-    Measured, PlaceRow, PlaceZone, Sidebar, SyncLine, SyncState as Mark, Tool, VaultMark, ZoneHead,
+    Carried, Measured, PlaceRow, PlaceZone, Sidebar, SyncLine, SyncState as Mark, Tool, VaultMark,
+    ZoneHead,
 };
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
 use crate::ui::vm::main::{
@@ -57,11 +58,50 @@ impl SidebarPane {
     }
 
     #[cfg(test)]
+    pub fn measured(&self) -> Option<Bounds<Pixels>> {
+        self.at_the_keys.get()
+    }
+
+    #[cfg(test)]
+    pub fn scrolled(&self) -> Pixels {
+        self.scroll.offset().y
+    }
+
+    #[cfg(test)]
+    pub fn scroll_area(&self) -> Bounds<Pixels> {
+        self.scroll.bounds()
+    }
+
+    #[cfg(test)]
     pub fn head_focus(&self, folder: &str) -> Option<FocusHandle> {
         let mut heads = self.heads.iter();
         heads
             .find(|(id, _)| id == folder)
             .map(|(_, focus)| focus.clone())
+    }
+
+    /// Whether the pointer is so `near` one of the ends of the places that they
+    /// scroll, and whether they go down then. They end somewhere.
+    pub fn scrolls_by(&self, window: &Window, near: f32) -> Option<bool> {
+        let (places, at) = (self.scroll.bounds(), window.mouse_position());
+        if !(places.left()..places.right()).contains(&at.x) {
+            return None;
+        }
+        let gone = -self.scroll.offset().y;
+        if at.y < places.top() + px(near) {
+            (gone > px(0.)).then_some(false)
+        } else if at.y > places.bottom() - px(near) {
+            (gone < self.scroll.max_offset().y).then_some(true)
+        } else {
+            None
+        }
+    }
+
+    /// Scrolls the places, down with a positive number.
+    pub fn scroll_a_bit(&self, by: f32) {
+        let gone = -self.scroll.offset().y + px(by);
+        let gone = gone.clamp(px(0.), self.scroll.max_offset().y);
+        self.scroll.set_offset(point(px(0.), -gone));
     }
 
     /// The folder whose name stands in the head the keyboard is in.
@@ -237,6 +277,7 @@ fn place_row(main: &MainView, this: &WeakEntity<MainView>, row: &SidebarRow, cx:
         SidebarItem::NewFolder => drawn.glyph(FpIcon::Plus),
         SidebarItem::Place(_) | SidebarItem::Head(_) | SidebarItem::Draft => drawn,
     };
+    let drawn = super::drag::takes(drawn, row, main, this);
     match (row.end, &row.item) {
         (Some(EndSign::ShutChest), _) => drawn.sign(shut_chest(cx), tr!("main.place.vault_locked")),
         (Some(EndSign::Attention), _) => drawn.attention(tr!("main.place.vault_attention")),
@@ -429,6 +470,10 @@ impl Render for SidebarPane {
             }
             bar = bar.sync(line);
         }
-        around.child(bar)
+        around
+            .child(bar)
+            .on_drag_move::<Carried>(on(&this, |main, _, window, cx| {
+                main.carries_over_the_places(window, cx);
+            }))
     }
 }

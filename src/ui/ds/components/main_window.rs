@@ -18,6 +18,7 @@
 
 mod axis;
 mod blank;
+mod carried;
 mod control;
 mod editor;
 mod entry_head;
@@ -40,6 +41,7 @@ mod tile;
 
 pub use axis::EntryColumn;
 pub use blank::{AxisLine, BlankTitle, Shelf, Welcome};
+pub use carried::{Carried, CarriedCard};
 pub use control::{QuietVerb, Tool, Underlay, VerbSize, VerbTone};
 pub use editor::{
     EditBar, EditField, EditLine, EditNote, EditTitle, HiddenField, MoreFields, SaveButton,

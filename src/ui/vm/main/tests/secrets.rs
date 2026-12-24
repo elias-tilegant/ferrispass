@@ -50,6 +50,7 @@ impl Texts {
             follow: _,
             leaving,
             naming,
+            unfolded_for_a_drag,
             before_search,
             vault,
             places,
@@ -71,6 +72,7 @@ impl Texts {
         }
         leaving.iter().for_each(|key| self.key(key));
         self.naming(naming);
+        unfolded_for_a_drag.iter().for_each(|id| self.say(id));
         for path in vault.iter().chain(places.keys()) {
             self.say(path.to_string_lossy());
         }
@@ -86,10 +88,12 @@ impl Texts {
                 vaults,
                 sync: _,
                 naming,
+                unfolded_for_a_drag,
             } = key;
             self.place(place);
             self.vaults(vaults);
             self.naming(naming);
+            unfolded_for_a_drag.iter().for_each(|id| self.say(id));
             self.sidebar(sidebar);
         }
         if let Some((key, list)) = list {

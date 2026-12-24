@@ -27,6 +27,7 @@
 //! the row under the cursor as the focused one, and the sidebar around it is
 //! a navigation region.
 
+use std::any::Any;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -117,6 +118,9 @@ type Fold = (bool, ClickHandler);
 type OverName = Box<dyn FnOnce(FadingName, SharedString, Hsla) -> FadingName>;
 type OverRow = Box<dyn FnOnce(Stateful<Div>, SharedString, Hsla, Hsla) -> Stateful<Div>>;
 
+/// Adds to a row what runs while something is over it.
+type Under = Box<dyn FnOnce(Stateful<Div>) -> Stateful<Div>>;
+
 /// Makes a row take what is dropped on it. The group is the row's own; the
 /// colors are its surface and its edge while something is over it.
 struct Accept {
@@ -137,6 +141,7 @@ pub struct PlaceRow {
     held: bool,
     dropping: bool,
     accept: Option<Accept>,
+    under: Option<Under>,
     ringed: bool,
     cursor: bool,
     zone: Option<FocusHandle>,
@@ -165,6 +170,7 @@ impl PlaceRow {
             held: false,
             dropping: false,
             accept: None,
+            under: None,
             ringed: false,
             cursor: false,
             zone: None,
@@ -249,6 +255,22 @@ impl PlaceRow {
         self
     }
 
+    /// Runs with the edges of the row for each move of the pointer over it
+    /// with a `T`.
+    pub fn under<T: 'static>(
+        mut self,
+        on_move: impl Fn(Bounds<Pixels>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.under = Some(Box::new(move |row| {
+            row.on_drag_move::<T>(move |moved, window, cx| {
+                if moved.bounds.contains(&moved.event.position) {
+                    on_move(moved.bounds, window, cx);
+                }
+            })
+        }));
+        self
+    }
+
     /// Keeps the look a row has under the pointer, such as while its menu is
     /// open.
     pub fn held(mut self, held: bool) -> Self {
@@ -263,19 +285,31 @@ impl PlaceRow {
     }
 
     /// Takes what is dragged as a `T`: the row shows it while the pointer is
-    /// over it with one, and runs `on_drop` when it is let go.
+    /// over it with one, and runs `on_drop` when it is let go. With one that
+    /// `can` turns down the row looks and does as with nothing.
     pub fn accepts<T: 'static>(
         mut self,
+        can: impl Fn(&T, &App) -> bool + 'static,
         on_drop: impl Fn(&T, &mut Window, &mut App) + 'static,
     ) -> Self {
+        let can = Rc::new(can);
+        let may = move |what: &dyn Any, cx: &App| what.downcast_ref().is_some_and(|it| can(it, cx));
         self.accept = Some(Accept {
             name: Box::new(|name, group, surface| name.dragged_over::<T>(group, surface)),
             row: Box::new(move |row, group, surface, edge| {
                 row.drag_over::<T>(move |style, _, _, _| style.bg(surface))
+                    .can_drop({
+                        let may = may.clone();
+                        move |what, _, cx| may(what, cx)
+                    })
                     .on_drop::<T>(on_drop)
                     .child(
                         inside_ring(transparent_black(), Some(dimension::RADIUS_MD))
                             .debug_selector(|| "fp-place-accept".into())
+                            .can_drop(move |what, _, cx| may(what, cx))
+                            // GPUI looks at the style for a drag only where an
+                            // element asks for the pointer, which this does.
+                            .group_hover(group.clone(), |style| style)
                             .group_drag_over::<T>(group, move |style| style.border_color(edge)),
                     )
             }),
@@ -611,6 +645,10 @@ impl RenderOnce for PlaceRow {
             });
         let row = match accept {
             Some(accept) => accept(row, group, landing, edge),
+            None => row,
+        };
+        let row = match self.under {
+            Some(under) => under(row),
             None => row,
         };
         spoken(row).into_any_element()
@@ -1924,20 +1962,25 @@ mod tests {
         }
     }
 
-    /// While something is over a row it takes, the end of a long name fades
-    /// into what the row looks like then. The current row keeps its surface.
+    /// While something is over a row it takes, the row has an edge, and the
+    /// end of a long name fades into what the row looks like then. The current
+    /// row keeps its surface.
     #[gpui::test]
     fn a_name_fades_into_the_row_something_is_over(cx: &mut TestAppContext) {
         use crate::ui::ds::tokens::LIGHT;
-        for (current, surface) in [
-            (false, LIGHT.ground_hover.hsla),
-            (true, LIGHT.ground_selected.hsla),
+        for (current, surface, edge) in [
+            (false, LIGHT.ground_hover.hsla, LIGHT.ground_text.hsla),
+            (
+                true,
+                LIGHT.ground_selected.hsla,
+                LIGHT.ground_selected_text.hsla,
+            ),
         ] {
             let cx = probe::window(cx, move |_, _| {
                 let name = "Musterhandel Verwaltungsgesellschaft mbH und Co. KG";
                 let row = PlaceRow::new("folder", name)
                     .current(current)
-                    .accepts::<u32>(|_, _, _| {});
+                    .accepts::<u32>(|_, _| true, |_, _, _| {});
                 let entry = div()
                     .id("entry")
                     .debug_selector(|| "entry".into())
@@ -1951,8 +1994,16 @@ mod tests {
             cx.simulate_mouse_down(entry, button, Modifiers::default());
             let near = entry + gpui::point(px(5.), px(5.));
             cx.simulate_mouse_move(near, button, Modifiers::default());
+            let edges = |cx: &mut gpui::VisualTestContext| {
+                let quads = cx.update(|window, _| window.painted_quads());
+                let edges = quads.iter().filter(|quad| quad.border_color == edge);
+                edges.count()
+            };
+            draw(cx);
+            assert_eq!(edges(cx), 0, "nothing is over it yet");
             cx.simulate_mouse_move(row, button, Modifiers::default());
             draw(cx);
+            assert_ne!(edges(cx), 0, "current {current}");
             let painted = cx.update(|window, _| {
                 let quads = window.painted_quads();
                 quads.iter().map(|quad| quad.background).collect::<Vec<_>>()
@@ -1980,7 +2031,7 @@ mod tests {
                 .w(px(224.))
                 .child(
                     PlaceRow::new("folder", "Folder")
-                        .accepts::<u32>(move |entry, _, _| count.set(*entry)),
+                        .accepts::<u32>(|_, _| true, move |entry, _, _| count.set(*entry)),
                 )
                 .child(
                     div()

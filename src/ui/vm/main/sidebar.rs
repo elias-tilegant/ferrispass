@@ -210,6 +210,7 @@ pub(super) fn build(
     vaults: &[KnownVault],
     sync: SyncState,
     naming: Option<&Naming>,
+    carried_over: &[SharedString],
 ) -> SidebarVm {
     let mut rows = Vec::new();
     let place_row = |zone, target: Place, name, count| {
@@ -241,12 +242,13 @@ pub(super) fn build(
 
     // The folder a new one comes into shows what is in it, or nobody would
     // see the row that gets the name.
-    let opened = match naming {
+    let mut opened = match naming {
         Some(Naming::New {
             inside: Some(inside),
         }) => index.way_to(inside),
         _ => Vec::new(),
     };
+    opened.extend(carried_over.iter().flat_map(|id| index.way_to(id)));
     let is_open = |at: usize| index.folders[at].expanded || opened.contains(&at);
     let next_shown = |at: usize| {
         if is_open(at) {

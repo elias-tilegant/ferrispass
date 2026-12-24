@@ -9,8 +9,9 @@
 
 use gpui::SharedString;
 
-use super::EntryKey;
 use super::index::{Folder, Index};
+use super::{EntryKey, MainWindowVm, Place, SidebarItem};
+use crate::app::read::VaultStanding;
 use crate::domain::VaultGroup;
 use crate::ui::ds::components::RowParts;
 use crate::{tp, tr};
@@ -25,6 +26,14 @@ pub enum Naming {
     },
     /// This folder gets another name.
     Folder(SharedString),
+}
+
+/// Where an entry can be taken with the mouse.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Goal {
+    /// A folder by its id, or the vault itself by that of its first one.
+    Folder(SharedString),
+    Trash,
 }
 
 /// What is in a folder, at any depth.
@@ -150,6 +159,55 @@ impl FolderPage {
         } else {
             format!("{} {asks}", tr!("main.action.trash_is_off")).into()
         }
+    }
+}
+
+impl MainWindowVm {
+    /// Where an entry goes that is dropped on this row, if it takes one. The
+    /// row of the shown vault stands for the vault without a folder.
+    pub fn goal_of(&self, item: &SidebarItem) -> Option<Goal> {
+        match item {
+            SidebarItem::Place(Place::Group(id)) => Some(Goal::Folder(id.clone().into())),
+            SidebarItem::Place(Place::Trash) => Some(Goal::Trash),
+            SidebarItem::Vault {
+                standing: VaultStanding::Shown,
+                ..
+            } => self.top_folder().map(Goal::Folder),
+            _ => None,
+        }
+    }
+
+    /// Whether the entry can go there: it is not in the trash and not there
+    /// already.
+    pub fn goes_to(&self, key: &EntryKey, goal: &Goal) -> bool {
+        let Some(index) = &self.index else {
+            return false;
+        };
+        let Some(from) = self.folder_of(key) else {
+            return false;
+        };
+        match goal {
+            Goal::Folder(to) => from != *to && index.folder(to).is_some(),
+            Goal::Trash => !self.trash_is_off(),
+        }
+    }
+
+    /// The key of something in the open vault with this id.
+    pub fn key_of(&self, id: &str) -> Option<EntryKey> {
+        let index = self.index.as_ref()?;
+        let key = index.key(id);
+        index.get(&key).is_some().then_some(key)
+    }
+
+    /// Unfolds a folder for as long as something is carried over it. The
+    /// vault is not told.
+    pub fn unfold_for_a_drag(&mut self, folder: SharedString) {
+        self.unfolded_for_a_drag.push(folder);
+    }
+
+    /// The drag is over. Says whether that folds anything.
+    pub fn fold_back(&mut self) -> bool {
+        !std::mem::take(&mut self.unfolded_for_a_drag).is_empty()
     }
 }
 

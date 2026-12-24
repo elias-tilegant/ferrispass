@@ -2,6 +2,7 @@
 //! view in the place of the old list, driven by keys and by the mouse.
 
 mod commands;
+mod drag;
 mod drawing;
 mod first_star;
 mod folders;

@@ -42,6 +42,7 @@
 
 mod commands;
 mod copy;
+mod drag;
 mod empty;
 mod entry;
 mod folders;
@@ -172,6 +173,8 @@ pub struct MainView {
     deleting: Option<Question<EntryKey>>,
     /// The field with the name of a folder, while somebody writes it.
     naming: Option<folders::NameField>,
+    /// While somebody drags an entry to another place.
+    carrying: Option<drag::Carrying>,
     mouse_is_down: bool,
     /// What could not be done, in the head of the list.
     news: Option<SharedString>,
@@ -303,6 +306,7 @@ impl MainView {
             first_star: None,
             deleting: None,
             naming: None,
+            carrying: None,
             mouse_is_down: false,
             news: None,
             typed_since_deleting: false,
@@ -381,6 +385,11 @@ impl MainView {
     fn forget(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.vm.refresh(self.state.read(cx), &Self::surroundings());
         self.close_menu(window, cx);
+        if self.carrying.take().is_some() {
+            // The card has the name of an entry on it.
+            cx.stop_active_drag(window);
+            self.vm.fold_back();
+        }
         self.presses = Presses::default();
         self.copied = None;
         self.waiting = None;

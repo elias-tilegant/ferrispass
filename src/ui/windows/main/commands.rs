@@ -329,6 +329,9 @@ impl MainView {
 
     /// Escape takes back one thing at a time.
     fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Then {
+        if self.carrying.is_some() && cx.stop_active_drag(window) {
+            return Then::Done;
+        }
         let step = esc(EscState {
             waiting_for_code: self.waits_for_code(),
             popover: self.menu.is_some(),

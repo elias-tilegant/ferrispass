@@ -25,14 +25,15 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Div, ElementId, FocusHandle, HighlightStyle,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, accesskit, div,
-    prelude::FluentBuilder as _, px, relative,
+    AnyElement, App, AppContext as _, ClickEvent, Div, ElementId, Entity, FocusHandle,
+    HighlightStyle, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point,
+    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    accesskit, div, prelude::FluentBuilder as _, px, relative,
 };
 
 use super::super::button::{ClickHandler, voiceover_press};
 use super::super::{AccessibilityId, RowParts};
+use super::carried::{Carried, CarriedCard};
 use super::control::{MenuHandler, inside_ring, opens_menu};
 use super::mark::VaultMark;
 use super::name::{FADE, FadingName, fade_right};
@@ -103,6 +104,10 @@ impl RowName {
     }
 }
 
+/// Runs when somebody begins to carry the row somewhere, with the card that
+/// goes along.
+type CarryHandler = Rc<dyn Fn(&Entity<CarriedCard>, &mut Window, &mut App)>;
+
 /// One entry of the list.
 #[derive(IntoElement)]
 pub struct EntryRow {
@@ -124,6 +129,7 @@ pub struct EntryRow {
     place: Option<(usize, usize)>,
     on_click: Option<ClickHandler>,
     on_menu: Option<MenuHandler>,
+    carries: Option<(SharedString, CarryHandler)>,
     accessibility_id: Option<AccessibilityId>,
 }
 
@@ -153,6 +159,7 @@ impl EntryRow {
             place: None,
             on_click: None,
             on_menu: None,
+            carries: None,
             accessibility_id: None,
         }
     }
@@ -237,6 +244,18 @@ impl EntryRow {
     /// groups do not count.
     pub fn place(mut self, at: usize, of: usize) -> Self {
         self.place = Some((at, of));
+        self
+    }
+
+    /// The row can be dragged to a place that takes a [`Carried`]. `entry` is
+    /// what that place is told, and `begins` runs with the card that goes
+    /// along. A press that only slipped is still a click.
+    pub fn carries(
+        mut self,
+        entry: impl Into<SharedString>,
+        begins: impl Fn(&Entity<CarriedCard>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.carries = Some((entry.into(), Rc::new(begins)));
         self
     }
 
@@ -328,6 +347,7 @@ impl RenderOnce for EntryRow {
                         .child(verb),
                 )
         });
+        let carried_name = self.name.clone();
         let compact = self.compact;
         let share = |part: Div| {
             part.flex()
@@ -473,7 +493,7 @@ impl RenderOnce for EntryRow {
                     )
                 })
         };
-        let tile = self.tile.selected(self.selected);
+        let tile = self.tile.clone().selected(self.selected);
         let row = div()
             .id(self.id)
             .debug_selector(|| "fp-entry-row".into())
@@ -516,6 +536,25 @@ impl RenderOnce for EntryRow {
             .when_some(self.accessibility_id, |this, id| id.apply(this))
             .when(self.selected && self.list_focused, |this| {
                 this.aria_active_descendant()
+            })
+            .when_some(self.carries, |this, (entry, begins)| {
+                let carried = Carried::new(entry.clone(), carried_name, self.tile.clone());
+                let click = self.on_click.clone();
+                this.on_drag(carried, move |carried, grip, window, cx| {
+                    let began = window.mouse_position();
+                    let card = cx.new(|_| CarriedCard::new(carried.clone(), grip, began));
+                    begins(&card, window, cx);
+                    card
+                })
+                .can_drop(move |what, _, _| {
+                    what.downcast_ref::<Carried>()
+                        .is_some_and(|carried| *carried.entry() == *entry)
+                })
+                .on_drop::<Carried>(move |carried, window, cx| {
+                    if let Some(click) = click.as_ref().filter(|_| !carried.is_on_its_way()) {
+                        click(&ClickEvent::default(), window, cx);
+                    }
+                })
             })
             .when_some(self.on_click, |this, handler| {
                 this.on_a11y_action(accesskit::Action::Click, voiceover_press(handler.clone()))

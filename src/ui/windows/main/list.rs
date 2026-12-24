@@ -617,6 +617,14 @@ impl RowsPane {
             Some(ListItem::Folder(row)) => (&row.key, folder_part(row, main.vault_name())),
             None => return div().into_any_element(),
         };
+        let drawn = if main.can_carry(key) {
+            let this = self.main.clone();
+            drawn.carries(key.as_str().to_string(), move |card, _, cx| {
+                let _ = this.update(cx, |main, cx| main.begins_to_carry(card, cx));
+            })
+        } else {
+            drawn
+        };
         let drawn = drawn
             .selected(main.vm.selected() == Some(key))
             .list_focused(main.list_has_focus(window, cx))
