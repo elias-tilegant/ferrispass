@@ -1,0 +1,150 @@
+//! The page about a version where no vault is open: over the lock screen, and
+//! in the old window, which does not have it.
+
+use std::time::Duration;
+
+use gpui::TestAppContext;
+
+use super::*;
+use crate::app::actions::OpenWhatsNew;
+use crate::app::with_shared_shell;
+use crate::app::{SaveStatus, VaultStatus};
+use crate::news::{Found, RUNS};
+use crate::ui::windows::main::tests::{App as Opened, consultant, open, open_locked};
+use crate::update::{UpdateStatus, fake};
+
+/// The app with everything locked, after an update from 0.9 and the first
+/// unlock since.
+fn locked(cx: &mut TestAppContext) -> Opened {
+    RUNS.set(Some((1, 0, 0)));
+    fake::reset();
+    let app = open(cx, consultant());
+    app.state.update(cx, |state, cx| {
+        state.pretend_an_update_from(Found::Nothing { used_before: true });
+        cx.notify();
+    });
+    app.lock(cx);
+    app
+}
+
+fn is_there(app: &Opened, cx: &mut TestAppContext) -> bool {
+    assert_eq!(
+        app.at(cx, "fp-news").is_some(),
+        matches!(app.overlay(cx), Overlay::News(_)),
+        "it is drawn, and nothing else says that it is there"
+    );
+    app.at(cx, "fp-news").is_some()
+}
+
+fn greets(app: &Opened, cx: &mut TestAppContext) -> (bool, bool) {
+    app.state.read_with(cx, |state, _| {
+        (state.is_greeted(), state.greeting().leads_to_the_page())
+    })
+}
+
+fn update_is(app: &Opened, cx: &mut TestAppContext, status: UpdateStatus) {
+    app.state
+        .update(cx, |state, cx| state.pretend_the_update_is(status, cx));
+    cx.run_until_parked();
+}
+
+fn ask_for(app: &Opened, cx: &mut TestAppContext, version: &str) {
+    let about = About::Update(Box::new(fake::info(version)));
+    app.state
+        .update(cx, |state, cx| state.ask_for_news(about, cx));
+    cx.run_until_parked();
+}
+
+fn title_has_the_keys(cx: &mut TestAppContext) -> bool {
+    let main = cx.update(|cx| crate::app::actions::main_window(cx));
+    main.expect("the window")
+        .update(cx, |_, window, cx| {
+            let title = with_shared_shell(cx, |shell, cx| {
+                let (_, pane) = shell.news_alone.as_ref().expect("the page");
+                pane.read(cx).title()
+            });
+            title.expect("the shell").is_focused(window)
+        })
+        .expect("the window")
+}
+
+/// Whoever has read the page over the lock screen has read it.
+#[gpui::test]
+fn read_over_the_lock_screen_is_read(cx: &mut TestAppContext) {
+    let app = locked(cx);
+    app.dispatch(cx, &OpenWhatsNew);
+    assert!(is_there(&app, cx));
+    assert_eq!(greets(&app, cx), (false, true));
+    app.keys(cx, "escape");
+    assert!(!is_there(&app, cx));
+    app.unlock(cx, "Work", consultant());
+    assert_eq!(greets(&app, cx), (false, false));
+}
+
+/// The page about an update takes its place, and it has been read then too.
+#[gpui::test]
+fn another_page_in_its_place_ends_it(cx: &mut TestAppContext) {
+    let app = locked(cx);
+    app.dispatch(cx, &OpenWhatsNew);
+    assert_eq!(greets(&app, cx), (false, true));
+    update_is(&app, cx, UpdateStatus::Available(fake::info("1.0.1")));
+    ask_for(&app, cx, "1.0.1");
+    assert!(is_there(&app, cx));
+    assert_eq!(greets(&app, cx), (false, false));
+}
+
+/// The keyboard is on the page, also after the button it was on is gone. A
+/// Return that is held down since before installs nothing.
+#[gpui::test]
+fn the_keyboard_is_on_the_page(cx: &mut TestAppContext) {
+    let app = locked(cx);
+    update_is(&app, cx, UpdateStatus::Available(fake::info("1.0.1")));
+    app.with(cx, |_, window, cx| window.blur(cx));
+    ask_for(&app, cx, "1.0.1");
+    assert!(title_has_the_keys(cx));
+    app.repeat(cx, "enter", 2);
+    assert_eq!(fake::installed().len(), 0);
+
+    app.keys(cx, "tab");
+    assert!(!title_has_the_keys(cx), "on the button");
+    let info = fake::info("1.0.1");
+    let progress = 0.2;
+    update_is(&app, cx, UpdateStatus::Downloading { info, progress });
+    // The button is gone, and its keys belong to the page.
+    update_is(&app, cx, UpdateStatus::Available(fake::info("1.0.1")));
+    app.down(cx, "enter");
+    assert_eq!(fake::installed().len(), 1);
+}
+
+/// A lock that waits for a save says so, and nothing covers that.
+#[gpui::test]
+fn nothing_covers_a_lock_that_waits(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    app.state.update(cx, |state, cx| state.save_async(cx));
+    app.lock(cx);
+    app.wait(cx, Duration::from_secs(1));
+    app.state.read_with(cx, |state, _| {
+        let status = state.vault_status();
+        assert!(matches!(status, VaultStatus::LockedPendingSave));
+        assert!(matches!(state.save_status(), SaveStatus::Failed(_)));
+    });
+    app.dispatch(cx, &OpenWhatsNew);
+    assert!(!is_there(&app, cx));
+}
+
+/// The window in its old shape has its own dialog, and no place for the page.
+#[gpui::test]
+fn the_old_window_does_not_show_it(cx: &mut TestAppContext) {
+    let app = open_locked(cx);
+    let main = cx.update(|cx| crate::app::actions::main_window(cx));
+    main.expect("the window")
+        .update(cx, |_, _, cx| {
+            with_shared_shell(cx, |shell, _| shell.main_view = None);
+        })
+        .expect("the window");
+    ask_for(&app, cx, "1.0.1");
+    app.state
+        .update(cx, |state, cx| state.ask_for_news(About::Running, cx));
+    cx.run_until_parked();
+    assert_eq!(app.overlay(cx), Overlay::None);
+}

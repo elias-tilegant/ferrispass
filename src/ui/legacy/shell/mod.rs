@@ -809,6 +809,8 @@ mod lock_screen_tests;
 #[cfg(test)]
 mod lock_tests;
 #[cfg(test)]
+mod news_tests;
+#[cfg(test)]
 mod not_saved_tests;
 #[cfg(test)]
 mod outside_tests;

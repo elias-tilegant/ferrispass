@@ -678,8 +678,13 @@ fn the_page_about_the_app_leads_back_to_the_version(cx: &mut TestAppContext) {
     app.wait(cx, A_MOMENT);
     press(cx);
     assert!(!app.asks(cx), "nobody sees what it means");
+    app.with(cx, |view, _, _| assert!(view.the_versions().is_none()));
 
-    app.keys(cx, "escape");
+    app.with(cx, |view, window, cx| {
+        view.close_news(window, cx);
+        let now = cx.background_executor().now();
+        assert!(!view.means_the_versions(now, window, cx), "not drawn yet");
+    });
     assert!(app.at(cx, "fp-news").is_none());
     assert_eq!(app.on_versions(cx), Some(Some(1)), "the same version");
     assert!(app.old_password_on_screen(cx).is_none(), "covered");
