@@ -28,6 +28,7 @@ use super::{
     DecodedDatabase, EditOutcome, EntryDraft, KeePassRepository, SaveAbortHandle, VaultDocument,
 };
 use crate::app::editor::{EditKind, FormField};
+use crate::app::start::flow::Contents;
 use crate::app::{AppState, services::copy_clock::CopyShown};
 use crate::autotype::{matcher, sequence, window::ForegroundInfo};
 use crate::domain::{CustomField, FaviconImage};
@@ -800,6 +801,8 @@ fn show(database: &Database) {
     assert!(left.is_some(), "a page for a shared vault");
 
     let snapshot = state.vault_browser().expect("open").snapshot.clone();
+    let contents = Contents::of(&snapshot);
+    assert!(contents.sap_systems + contents.remote <= contents.entries);
     for entry in snapshot.entries_recursive().into_iter().take(20) {
         show_in_the_editor(&state, &entry.id);
     }

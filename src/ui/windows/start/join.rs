@@ -21,6 +21,7 @@ use crate::ui::ds::components::start::{
 };
 use crate::ui::ds::typography::u;
 use crate::ui::vm::join::{self as vm, CodeIs, LinkSays, WayOn};
+use crate::ui::vm::panel::web_url;
 
 /// How often the page looks at how long the code is still good for.
 const CLOCK: Duration = Duration::from_secs(5);
@@ -79,7 +80,8 @@ impl StartView {
 
     /// The page Microsoft names, in the browser.
     pub(super) fn open_the_sign_in(&self, cx: &App) {
-        let address = (self.joins(cx).and_then(Join::code)).map(|code| code.address.clone());
+        let code = self.joins(cx).and_then(Join::code);
+        let address = code.and_then(|code| web_url(&code.address));
         if let Some(address) = address.filter(|address| address.starts_with("https://")) {
             cx.open_url(&address);
         }

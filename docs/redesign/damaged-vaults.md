@@ -38,6 +38,8 @@ The rules for new code that reads a vault:
 
 An address is read whole or not at all. What follows the last `@` in front of the path is its host, so the start of one can name another host than the one that opens, or be the start of a password.
 
+A host with a joiner or another sign nobody sees in its own name does not open, although a few real ones have that, such as a heart: what looks like one host could be another.
+
 ## What changed on the way into the redesign
 
 - A vault that holds more than FerrisPass could open again was tried again every few minutes, for good. Now the text says what to do. A file another program has written with too much in it, or with folders nested too deep, counted as damaged and has a sentence of its own now.
@@ -57,9 +59,13 @@ The [main window](p2-07d-main-window.md) was made for vaults somebody keeps by h
 - The sidebar and the menus draw the rows in view and leave the room of the others empty, from 100 rows on. The keys, dropping an entry on a folder, writing a name and the rings go to any row, seen or not: those a key or a name is on are drawn too, wherever they are. VoiceOver hears which of how many rows one is.
 - The page shows the first 1,000 extra fields and 500 systems for each role of a line, and says how many there are besides. A field that says what the entry is, such as `SAP_SID`, counts wherever it stands. The menu that narrows a list has the first 5,000 tags and says the same. A search finds the others, as long as the tags before them in the entry are no longer than 10,000 bytes together.
 - A field without a name, or with nothing in it that shows, is called "Untitled field". Selecting its entry used to end the app.
+- An address that is covered has a line that says why.
 - Twenty folders called "Customers" hold customers. The ones after are folders like any other.
 - The lines of a folder, the way into each network and the place of every folder are worked out once for each state of the vault, in time that grows with the vault and not with its square.
-- An address that is covered has a line that says why.
+
+## The first start
+
+The [pages of the start window](start-pages.md) open a file as the main window does, with the same limits and the same sentences: `lock_stage` in `src/ui/windows/start/existing.rs` asks `src/ui/vm/lock.rs`. A damaged file is not a wrong password there either, also beside the main window. Of what is in a vault they show only how much it is. Names of files and folders go through `src/ui/vm/start.rs`, which leaves out or replaces one that nobody can see.
 
 ## Tests
 
