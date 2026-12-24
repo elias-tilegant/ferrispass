@@ -45,6 +45,17 @@ enum Sort {
     Pick,
 }
 
+/// What was put into an input. The input can show it in another way: one of a
+/// single line has no breaks.
+#[derive(Default)]
+struct Put {
+    text: Zeroizing<String>,
+    shown: Zeroizing<String>,
+    /// What stood in the input when it was last looked at. Only what differs
+    /// from this did somebody type.
+    seen: Zeroizing<String>,
+}
+
 /// One field that can have the cursor.
 pub(super) struct FieldBox {
     pub key: Key,
@@ -58,6 +69,7 @@ pub(super) struct FieldBox {
     pub secret: bool,
     /// The input of a secret has had something in it since somebody went in.
     has_text: bool,
+    put: Put,
     /// Where the caret was when its field was last brought into view.
     caret: usize,
     /// Where the field was drawn last.
@@ -108,6 +120,7 @@ impl FieldBox {
             sort,
             secret,
             has_text: false,
+            put: Put::default(),
             caret: 0,
             seen: Rc::default(),
             _events: events,
@@ -135,6 +148,7 @@ impl FieldBox {
         }
     }
 
+    /// What stands in the input now.
     fn typed(&self, cx: &App) -> Zeroizing<String> {
         let text = match &self.body {
             Body::Line(state) => state.read(cx).value(),
@@ -144,16 +158,38 @@ impl FieldBox {
         Zeroizing::new(text.to_string())
     }
 
-    fn put(&self, text: &str, window: &mut Window, cx: &mut App) {
-        let text = text.to_string();
+    fn put(&mut self, text: &str, window: &mut Window, cx: &mut App) {
+        let value = text.to_string();
         match &self.body {
             Body::Line(state) => {
-                state.update(cx, |state, cx| state.set_value(text, window, cx));
+                state.update(cx, |state, cx| state.set_value(value, window, cx));
             }
             Body::Area(state) => {
-                state.update(cx, |state, cx| state.set_value(text, window, cx));
+                state.update(cx, |state, cx| state.set_value(value, window, cx));
             }
             Body::Pick(_) => {}
+        }
+        let shown = self.typed(cx);
+        self.put = Put {
+            text: Zeroizing::new(text.to_string()),
+            seen: shown.clone(),
+            shown,
+        };
+    }
+
+    /// Whether somebody has typed something that nobody has looked at yet.
+    fn is_typed_in(&self, cx: &App) -> bool {
+        *self.typed(cx) != *self.put.seen
+    }
+
+    /// What the input stands for: the text that was put into it as long as it
+    /// shows that, and otherwise what somebody typed.
+    fn means(&self, cx: &App) -> Zeroizing<String> {
+        let typed = self.typed(cx);
+        if *typed == *self.put.shown {
+            self.put.text.clone()
+        } else {
+            typed
         }
     }
 
@@ -189,7 +225,7 @@ impl Editor {
                 let key = Key::OwnValue(number);
                 let secret = self.is_hidden(&key);
                 // A line would lose the breaks.
-                let sort = if !secret && self.text(&key).contains('\n') {
+                let sort = if !secret && has_breaks(&self.text(&key)) {
                     Sort::Area(1)
                 } else {
                     Sort::Line
@@ -281,7 +317,7 @@ impl Editor {
         for at in 0..self.boxes.len() {
             let text = self.text(&self.boxes[at].key);
             let field = &mut self.boxes[at];
-            let typed = field.typed(cx);
+            let typed = field.means(cx);
             if *typed == *text {
                 continue;
             }
@@ -349,14 +385,14 @@ impl Editor {
         let Some(at) = self.boxes.iter().position(|field| field.id == id) else {
             return;
         };
-        let text = self.boxes[at].typed(cx);
+        // What the input made of a value by itself is nobody's change.
+        if !self.boxes[at].is_typed_in(cx) {
+            return;
+        }
+        self.boxes[at].put.seen = self.boxes[at].typed(cx);
+        let text = self.boxes[at].means(cx);
         let key = self.boxes[at].key.clone();
         if self.boxes[at].secret {
-            // Return in an empty input says that it changed, and the hidden
-            // secret is still there.
-            if text.is_empty() && !self.boxes[at].has_text {
-                return;
-            }
             if !self.boxes[at].has_text {
                 self.replaces(&key);
             }
@@ -376,6 +412,7 @@ impl Editor {
             let now = self.text(&key);
             if *now != *text {
                 put_beside_the_cursor(&state, &text, &now, window, cx);
+                self.boxes[at].put.seen = self.boxes[at].typed(cx);
             }
         }
         // An address brings its port along, and a new port takes the old one
@@ -409,10 +446,12 @@ impl Editor {
 
     /// Puts what the form has for `field` into its input, if that is not there
     /// already.
-    fn show_again(&self, field: FormField, window: &mut Window, cx: &mut Context<MainView>) {
+    fn show_again(&mut self, field: FormField, window: &mut Window, cx: &mut Context<MainView>) {
         let key = Key::Field(field);
         let now = self.text(&key);
-        if let Some(field) = self.at(&key).filter(|field| *field.typed(cx) != *now) {
+        if let Some(field) = self.at_mut(&key)
+            && *field.means(cx) != *now
+        {
             field.put(&now, window, cx);
         }
     }
@@ -520,9 +559,10 @@ impl Editor {
         if self.has_month()
             && key == EntryField::Expires.into()
             && !self.is_wrong(&key)
-            && let Some(day) = self.session.valid_until()
+            && let Some(month) = self.session.valid_until().map(month_text)
+            && *self.boxes[at].typed(cx) != *month
         {
-            self.session.set_text(EntryField::Expires, &month_text(day));
+            self.session.set_text(EntryField::Expires, &month);
         }
         // The name of an own field stands before its value, so nobody is told
         // about it before they were there.
@@ -541,7 +581,7 @@ impl Editor {
         let Some(field) = self.at_mut(key) else {
             return;
         };
-        if field.secret && shows && !text.is_empty() && !text.contains('\n') && !field.has_text {
+        if field.secret && shows && !text.is_empty() && !has_breaks(&text) && !field.has_text {
             field.put(&text, window, cx);
             field.has_text = true;
         }
@@ -642,6 +682,10 @@ impl Editor {
         self.other_shown = None;
         self._hides = None;
     }
+}
+
+fn has_breaks(text: &str) -> bool {
+    text.contains(['\n', '\r'])
 }
 
 /// Puts `now` into an input that has `text`, and the cursor behind as many

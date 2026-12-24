@@ -49,6 +49,9 @@ pub(super) struct New {
     notes: String,
     code: bool,
     starred: bool,
+    tags: Vec<String>,
+    /// In UTC, as the file has it.
+    expires: Option<chrono::NaiveDateTime>,
     fields: Vec<(String, String, bool)>,
 }
 
@@ -82,6 +85,16 @@ impl New {
 
     pub fn starred(mut self) -> Self {
         self.starred = true;
+        self
+    }
+
+    pub fn tags(mut self, tags: &[&str]) -> Self {
+        self.tags = tags.iter().map(|tag| tag.to_string()).collect();
+        self
+    }
+
+    pub fn expires(mut self, at: Option<chrono::NaiveDateTime>) -> Self {
+        self.expires = at;
         self
     }
 
@@ -127,6 +140,10 @@ impl New {
             } else {
                 entry.set_unprotected(key, value);
             }
+        }
+        entry.tags = self.tags;
+        if self.expires.is_some() {
+            (entry.times.expires, entry.times.expiry) = (Some(true), self.expires);
         }
         if self.starred {
             entry.tags.push(FAVORITE_TAG.into());

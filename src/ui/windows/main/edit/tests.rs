@@ -8,6 +8,7 @@ mod lists;
 mod random;
 mod saving;
 mod secrets;
+mod untouched;
 
 use std::path::PathBuf;
 
