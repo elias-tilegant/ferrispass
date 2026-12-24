@@ -177,6 +177,8 @@ actions!(
         MainToggleStar,
         /// Begins a new folder in the sidebar, where it gets its name.
         MainNewFolder,
+        /// The menu of the row the keyboard is on.
+        MainRowMenu,
         MainToggleSidebar,
         /// Cmd+C in the search field: the text selected in it, or else the
         /// user of the entry.
@@ -638,6 +640,8 @@ pub fn bind_main_window_keys(cx: &mut App) {
         // Duplicating an entry keeps its place in the menus.
         KeyBinding::new("cmd-d", MainToggleStar, Some(MAIN_CONTEXT)),
         KeyBinding::new("cmd-shift-n", MainNewFolder, Some(MAIN_CONTEXT)),
+        // macOS's own key for the menu of the right mouse button.
+        KeyBinding::new("ctrl-enter", MainRowMenu, Some(MAIN_CONTEXT)),
         KeyBinding::new("cmd-r", SyncNow, Some(MAIN_CONTEXT)),
         KeyBinding::new("ctrl-cmd-s", MainToggleSidebar, Some(MAIN_CONTEXT)),
         KeyBinding::new("cmd-c", MainCopyInField, Some(MAIN_FIELD_CONTEXT)),

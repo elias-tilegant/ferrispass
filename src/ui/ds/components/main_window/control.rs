@@ -28,8 +28,8 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, FocusHandle, Hsla, InteractiveElement as _,
-    IntoElement, MouseButton, ParentElement as _, RenderOnce, Role, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Window, accesskit, div,
+    IntoElement, MouseButton, ParentElement as _, Pixels, Point, RenderOnce, Role, SharedString,
+    Stateful, StatefulInteractiveElement as _, Styled as _, Window, accesskit, div,
     prelude::FluentBuilder as _, px,
 };
 
@@ -200,6 +200,25 @@ pub(super) fn keep_press<E: gpui::InteractiveElement>(
             window.focus(focus, cx);
             window.prevent_default();
         }
+        cx.stop_propagation();
+    })
+}
+
+/// Runs with the place of the pointer when the right mouse button goes down.
+pub(super) type MenuHandler = Rc<dyn Fn(&Point<Pixels>, &mut Window, &mut App)>;
+
+/// Opens a menu where the right mouse button goes down on `row`. The menu gets
+/// the keyboard then, and not the list or the zone the row stands in.
+pub(super) fn opens_menu<E: gpui::InteractiveElement>(
+    row: E,
+    menu: impl Into<Option<MenuHandler>>,
+) -> E {
+    let Some(menu) = menu.into() else {
+        return row;
+    };
+    row.on_mouse_down(MouseButton::Right, move |press, window, cx| {
+        menu(&press.position, window, cx);
+        window.prevent_default();
         cx.stop_propagation();
     })
 }

@@ -27,7 +27,7 @@ use super::{MainView, menu::OpenMenu};
 use crate::app::actions::{
     APP_CONTEXT, CopyCode, CopyPassword, CopyUrl, CopyUsername, CopyUsernameFormerKey, DeleteEntry,
     DuplicateEntry, EditEntry, FocusSearch, MAIN_CONTEXT, MainCopyInField, MainEscape, MainFirst,
-    MainLast, MainMoveDown, MainMoveUp, MainNewFolder, MainPrimary, MainShowPassword,
+    MainLast, MainMoveDown, MainMoveUp, MainNewFolder, MainPrimary, MainRowMenu, MainShowPassword,
     MainToggleSidebar, MainToggleStar, MainUndo, MoveEntryToGroup, NewEntry,
     PerformAutoTypeForSelected,
 };
@@ -38,7 +38,7 @@ use crate::ui::vm::main::{EntryKey, EscState, EscStep, FieldId, Page, Place, Pre
 /// Whether a command is done, or somebody else on the way of the key has to
 /// have it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Then {
+pub(super) enum Then {
     Done,
     GoesOn,
 }
@@ -69,6 +69,9 @@ pub fn commands(root: Div, view: &Entity<MainView>) -> Div {
     });
     let root = in_menus(root, view, |main, _: &MainEscape, window, cx| {
         main.escape(window, cx)
+    });
+    let root = in_menus(root, view, |main, _: &MainRowMenu, window, cx| {
+        main.menu_by_key(window, cx)
     });
 
     let root = on(root, view, |main, _: &FocusSearch, window, cx| {
@@ -182,7 +185,7 @@ pub fn commands(root: Div, view: &Entity<MainView>) -> Div {
         starts.update(cx, |main, cx| main.put_away(window, cx));
         // The shell reads this view on the way, so it is not lent out.
         let main = starts.read(cx);
-        let (title, folder) = main.of_a_new_entry();
+        let (title, folder) = main.of_a_new_entry(window, cx);
         let new_entry = main.host.new_entry.clone();
         new_entry(title, folder, window, cx);
     });
@@ -248,7 +251,7 @@ impl MainView {
 
     /// Whether the arrow keys and Return mean the list, and not a button or a
     /// zone of the sidebar the focus is on.
-    fn keys_mean_the_list(&self, window: &Window, cx: &gpui::App) -> bool {
+    pub(super) fn keys_mean_the_list(&self, window: &Window, cx: &gpui::App) -> bool {
         self.keys_are_free(window)
             || self.search_has_focus(window, cx)
             || window.focused(cx).is_none()
@@ -269,8 +272,7 @@ impl MainView {
 
     fn step_to_end(&mut self, last: bool, window: &mut Window, cx: &mut Context<Self>) -> Then {
         if self.menu.is_some() {
-            let far = if last { isize::MAX } else { isize::MIN };
-            self.move_in_menu(far, cx);
+            self.move_to_end_of_menu(last, cx);
             return Then::Done;
         }
         if !self.keys_mean_the_list(window, cx) {
@@ -303,7 +305,10 @@ impl MainView {
             return Then::Done;
         }
         if let Some(OpenMenu { kind, at }) = self.menu {
-            self.run_menu_row(kind, at, window, cx);
+            match at {
+                Some(at) => self.run_menu_row(kind, at, window, cx),
+                None => self.close_menu(window, cx),
+            }
             return Then::Done;
         }
         if self.name_has_focus(window, cx) {
@@ -394,16 +399,24 @@ impl MainView {
     }
 
     /// What a new entry begins with: what was searched for without a match,
-    /// and the folder that is shown.
-    pub(super) fn of_a_new_entry(&self) -> (SharedString, Option<String>) {
+    /// and the folder the keyboard is on in the sidebar, or else the one that
+    /// is shown.
+    pub(super) fn of_a_new_entry(
+        &self,
+        window: &Window,
+        cx: &gpui::App,
+    ) -> (SharedString, Option<String>) {
         let title = match self.vm.page() {
             Some(Page::NoMatch(page)) => page.query.clone(),
             _ => SharedString::default(),
         };
-        let folder = match self.vm.place() {
-            Place::Group(folder) => Some(folder.clone()),
-            _ => None,
-        };
+        let folder = self
+            .folder_at_the_keys(window, cx)
+            .map(|folder| folder.to_string())
+            .or_else(|| match self.vm.place() {
+                Place::Group(folder) => Some(folder.clone()),
+                _ => None,
+            });
         (title, folder)
     }
 }

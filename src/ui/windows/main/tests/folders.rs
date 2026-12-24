@@ -9,7 +9,7 @@ const MIDDLE: usize = Zone::Middle as usize;
 
 /// Two folders of the first level, and one more in the first of them, which
 /// is folded in.
-fn with_folders() -> VaultDocument {
+pub(super) fn with_folders() -> VaultDocument {
     vault(|root| {
         new("Mailbox").login("nora", "pw-mail").add(root);
         folder(root, "Private", |group| {
@@ -28,7 +28,11 @@ fn with_folders() -> VaultDocument {
 impl App {
     /// The folder with this name that is not in the trash: its id, and the
     /// name of the folder it is in.
-    fn folder(&self, cx: &mut TestAppContext, name: &str) -> Option<(SharedString, String)> {
+    pub(super) fn folder(
+        &self,
+        cx: &mut TestAppContext,
+        name: &str,
+    ) -> Option<(SharedString, String)> {
         self.state.read_with(cx, |state, _| {
             let vault = state.open_vault().expect("an open vault");
             let mut look = vec![&vault.snapshot().root];
@@ -44,12 +48,12 @@ impl App {
         })
     }
 
-    fn folder_id(&self, cx: &mut TestAppContext, name: &str) -> SharedString {
+    pub(super) fn folder_id(&self, cx: &mut TestAppContext, name: &str) -> SharedString {
         let found = self.folder(cx, name);
         found.unwrap_or_else(|| panic!("no folder {name}")).0
     }
 
-    fn go_to_folder(&self, cx: &mut TestAppContext, name: &str) {
+    pub(super) fn go_to_folder(&self, cx: &mut TestAppContext, name: &str) {
         let id = self.folder_id(cx, name);
         self.with(cx, |view, window, cx| {
             view.go_to(Place::Group(id.to_string()), window, cx);
@@ -58,7 +62,7 @@ impl App {
 
     /// Puts the keyboard on the row of a folder, as Tab and the arrow keys
     /// do.
-    fn keys_to_folder(&self, cx: &mut TestAppContext, name: &str) {
+    pub(super) fn keys_to_folder(&self, cx: &mut TestAppContext, name: &str) {
         let id = self.folder_id(cx, name);
         self.keys(cx, "tab");
         self.with(cx, |view, window, cx| {
@@ -73,14 +77,14 @@ impl App {
     }
 
     /// The name of the folder the keyboard is on.
-    fn at_the_keys(&self, cx: &mut TestAppContext) -> Option<String> {
+    pub(super) fn at_the_keys(&self, cx: &mut TestAppContext) -> Option<String> {
         self.with(cx, |view, window, cx| {
             let id = view.folder_at_the_keys(window, cx)?;
             view.vm.folder_name(&id).map(|name| name.to_string())
         })
     }
 
-    fn naming(&self, cx: &mut TestAppContext) -> Option<Naming> {
+    pub(super) fn naming(&self, cx: &mut TestAppContext) -> Option<Naming> {
         self.view.read_with(cx, |view, _| {
             assert_eq!(view.vm.naming().is_some(), view.naming.is_some());
             view.vm.naming().cloned()
@@ -106,7 +110,7 @@ impl App {
         self.view.read_with(cx, |view, _| view.vm.place().clone())
     }
 
-    fn offers(&self, cx: &mut TestAppContext) -> Option<SharedString> {
+    pub(super) fn offers(&self, cx: &mut TestAppContext) -> Option<SharedString> {
         self.view.read_with(cx, |view, cx| match view.says(cx) {
             Some(list::Says::TakesBack(words)) => Some(words),
             _ => None,

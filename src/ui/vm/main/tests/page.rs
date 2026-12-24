@@ -120,7 +120,7 @@ fn typing_is_offered_only_where_ferrispass_can_type() {
         window.refresh();
         assert_eq!(
             labels(window.entry()),
-            said("Website öffnen", None, Some("Eintippen ..."))
+            said("Website öffnen", None, Some("Eintippen …"))
         );
     });
 }
@@ -246,10 +246,7 @@ fn the_trash_offers_the_way_back_and_never_signs_in() {
     window.go_to(Place::Trash);
     window.pick("trash/NHP 100");
     let page = window.entry();
-    assert_eq!(
-        labels(page),
-        said("Restore", None, Some("Delete forever …"))
-    );
+    assert_eq!(labels(page), said("Restore", None, Some("Delete forever…")));
     assert!(page.in_trash);
     assert_eq!(page.folder, None);
     assert_eq!(page.first_step, None);
@@ -1604,7 +1601,7 @@ fn a_title_that_a_protected_field_contradicts_is_not_repeated_as_a_fact() {
         assert!(window.entry().facts.is_empty());
         assert_eq!(
             labels(window.entry()),
-            said("Passwort kopieren", None, Some("Eintippen ...")),
+            said("Passwort kopieren", None, Some("Eintippen …")),
             "nor does a button name another program"
         );
     });

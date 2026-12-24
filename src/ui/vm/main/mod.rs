@@ -39,6 +39,7 @@ mod detail;
 mod folders;
 mod index;
 pub mod landscape;
+mod menu;
 mod names;
 mod pages;
 mod rows;
@@ -57,6 +58,7 @@ pub use detail::{
 pub use folders::{FolderPage, FolderRow, Holds, Naming};
 pub use index::{ListKind, SignInField};
 pub use landscape::SystemRole;
+pub use menu::{MenuCommand, Subject};
 pub use pages::{NamedVault, NoMatch, NothingSelected, Offered, Page, evening};
 pub use rows::{
     Density, EXPIRES_SOON_DAYS, EntryRow, Expiry, KindCount, ListHead, ListItem, ListVm, RowState,

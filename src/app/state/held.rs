@@ -2,7 +2,7 @@
 //! person can bring into the file.
 //!
 //! The lock keeps such a vault in memory until it is saved or given up, and
-//! nobody can see it. "Unlock..." leads from there to the ordinary lock
+//! nobody can see it. "Unlock…" leads from there to the ordinary lock
 //! screen. The key the vault was opened with opens it again, with its changes
 //! and as the same session: a second copy, read from the file, would have to
 //! overwrite the one or the other. Locking again leads back here.

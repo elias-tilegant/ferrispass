@@ -1,26 +1,36 @@
-//! The two menus of the window: which kinds the list shows, and what else
-//! can be done with an entry.
+//! The menus of the window: which kinds the list shows, what else can be
+//! done with an entry, and the menu of a row for the right mouse button.
 //!
-//! A menu hangs under the button that opened it. The arrow keys move in it,
-//! Return runs a row, and Escape or a click elsewhere closes it. While it is
-//! open it has the keyboard, so that VoiceOver is in it.
+//! The first two hang under the button that opened them, the last one at the
+//! pointer, or under its row when ⌃Return opened it. The arrow keys move in a
+//! menu, Return runs a row, and Escape or a click elsewhere closes it. While
+//! it is open it has the keyboard, so that VoiceOver is in it.
+//!
+//! What a menu offers and what each command is called comes from the one
+//! list of commands (`app::registry`). The menu of a row has nothing that is
+//! only in there.
 
 use gpui::{
     Anchor, AnyElement, App, BoxShadow, ClickEvent, Context, FocusHandle, InteractiveElement as _,
-    IntoElement as _, ParentElement as _, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, WeakEntity, Window, accesskit, anchored, deferred, div, point,
-    prelude::FluentBuilder as _, px,
+    IntoElement as _, ParentElement as _, Pixels, Point, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, accesskit, anchored,
+    deferred, div, point, prelude::FluentBuilder as _, px,
 };
 
+use super::commands::Then;
 use super::{MainView, on};
-use crate::app::actions::{DuplicateEntry, MoveEntryToGroup};
+use crate::app::actions::{
+    DuplicateEntry, EditEntry, LockVault, MoveEntryToGroup, PerformAutoTypeForSelected, SyncNow,
+};
+use crate::app::registry::CommandId;
+use crate::platform::key_repeat;
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::Shortcut;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, tabular_figures, u};
-use crate::ui::vm::main::{ListKind, Page};
+use crate::ui::vm::main::{Does, EntryKey, FieldId, ListKind, MenuCommand, PressedBy, Subject};
 
 /// How wide a menu is, in points.
 pub(super) const WIDTH: f32 = 240.;
@@ -32,22 +42,33 @@ pub(super) enum MenuKind {
     Kinds,
     /// What else to do with the entry.
     Entry,
+    /// What can be done with a row of the list or of the sidebar.
+    Row,
 }
 
-/// The open menu, and the row the keys are on.
+/// The open menu, and the row the keys are on, if they are on one: a menu
+/// that opened at the pointer waits for either to move.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct OpenMenu {
     pub kind: MenuKind,
-    pub at: usize,
+    pub at: Option<usize>,
+}
+
+/// The menu of a row, while it is open.
+pub(super) struct RowMenu {
+    pub about: Subject,
+    /// Its upper left corner in the window.
+    hangs: Point<Pixels>,
+    /// Where the keyboard was in the sidebar or the search. It goes back
+    /// there, and to the list from everywhere else.
+    came_from: Option<FocusHandle>,
 }
 
 /// What a row does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Runs {
     Show(Option<ListKind>),
-    Duplicate,
-    Move,
-    ToTrash,
+    Command(CommandId),
 }
 
 pub(super) struct MenuRow {
@@ -57,58 +78,60 @@ pub(super) struct MenuRow {
     keys: Option<&'static str>,
     count: Option<usize>,
     chosen: Option<bool>,
+    /// A line stands before it.
+    apart: bool,
+}
+
+impl From<MenuCommand> for MenuRow {
+    fn from(command: MenuCommand) -> Self {
+        Self {
+            label: command.label,
+            runs: Runs::Command(command.id),
+            keys: command.keys,
+            count: None,
+            chosen: None,
+            apart: command.apart,
+        }
+    }
 }
 
 impl MainView {
     /// The rows of a menu, or none when there is nothing to choose from.
     pub(super) fn menu_rows(&self, kind: MenuKind) -> Vec<MenuRow> {
-        match kind {
+        let commands = match kind {
             MenuKind::Kinds => {
                 let kinds = self.vm.list().map(|list| list.head.kinds.as_slice());
-                kinds
-                    .unwrap_or_default()
-                    .iter()
+                let kinds = kinds.unwrap_or_default().iter();
+                return kinds
                     .map(|kind| MenuRow {
                         label: kind.word.clone(),
                         runs: Runs::Show(kind.kind),
                         keys: None,
                         count: Some(kind.count),
                         chosen: Some(kind.chosen),
+                        apart: false,
                     })
-                    .collect()
+                    .collect();
             }
-            MenuKind::Entry => {
-                let live = self
-                    .vm
-                    .page()
-                    .and_then(Page::entry)
-                    .is_some_and(|page| !page.in_trash);
-                if !live {
-                    return Vec::new();
-                }
-                let row = |label, runs, keys| MenuRow {
-                    label,
-                    runs,
-                    keys,
-                    count: None,
-                    chosen: None,
-                };
-                let goes = if self.vm.trash_is_off() {
-                    tr!("main.action.delete_forever")
-                } else {
-                    tr!("main.menu.to_trash")
-                };
-                vec![
-                    row(tr!("main.menu.duplicate"), Runs::Duplicate, None),
-                    row(tr!("main.menu.move"), Runs::Move, None),
-                    row(goes, Runs::ToTrash, Some("cmd-backspace")),
-                ]
-            }
-        }
+            MenuKind::Entry => self.vm.more_commands(),
+            MenuKind::Row => match &self.row_menu {
+                Some(menu) => self.vm.commands_of(&menu.about),
+                None => Vec::new(),
+            },
+        };
+        commands.into_iter().map(MenuRow::from).collect()
     }
 
     pub(super) fn menu_is_open(&self, kind: MenuKind) -> bool {
         self.menu.is_some_and(|menu| menu.kind == kind)
+    }
+
+    /// Whether the open menu is that of the row for `about`, which stays as
+    /// it is under the pointer meanwhile.
+    pub(super) fn has_its_menu(&self, about: &Subject) -> bool {
+        self.row_menu
+            .as_ref()
+            .is_some_and(|menu| menu.about == *about)
     }
 
     /// The button of a menu was pressed. A press of the mouse outside an open
@@ -136,45 +159,150 @@ impl MainView {
             .iter()
             .position(|row| row.chosen == Some(true))
             .unwrap_or(0);
-        self.menu = Some(OpenMenu { kind, at });
+        self.close_menu(window, cx);
+        self.menu = Some(OpenMenu { kind, at: Some(at) });
         window.focus(&self.menu_focus, cx);
-        self.menu_changed(cx);
+        self.menu_changed(kind, cx);
+    }
+
+    /// The right mouse button went down on the row of an entry or a deleted
+    /// folder. The menu is about what the page shows, so the row is picked
+    /// first, as with a click.
+    pub(super) fn menu_of_entry(
+        &mut self,
+        key: &EntryKey,
+        hangs: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.click_row(key, window, cx);
+        self.open_row_menu(Subject::Shown, hangs, None, window, cx);
+    }
+
+    /// Opens the menu of a row with its upper left corner at `hangs`. The
+    /// keys begin at the row `at`.
+    pub(super) fn open_row_menu(
+        &mut self,
+        about: Subject,
+        hangs: Point<Pixels>,
+        at: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.put_away(window, cx);
+        self.settle(window, cx);
+        if self.vm.commands_of(&about).is_empty() {
+            return;
+        }
+        let stays = self.in_the_sidebar(window)
+            || self
+                .sidebar_pane
+                .read(cx)
+                .head_at_the_keys(window)
+                .is_some()
+            || self.search_has_focus(window, cx);
+        self.row_menu = Some(RowMenu {
+            about,
+            hangs,
+            came_from: window.focused(cx).filter(|_| stays),
+        });
+        self.menu = Some(OpenMenu {
+            kind: MenuKind::Row,
+            at,
+        });
+        window.focus(&self.menu_focus, cx);
+        self.menu_changed(MenuKind::Row, cx);
+        self.draw_sidebar(cx);
+    }
+
+    /// ⌃Return, which is macOS's key for the menu of the right mouse button:
+    /// that of the row the keyboard is on.
+    pub(super) fn menu_by_key(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Then {
+        if key_repeat::is_a_repeat() {
+            return Then::Done;
+        }
+        if self.menu.is_some() {
+            self.close_menu(window, cx);
+            return Then::Done;
+        }
+        let first = Some(0);
+        if let Some((about, row)) = self.row_at_the_keys(window, cx) {
+            let hangs = point(row.left() + px(dimension::SPACE_24), row.bottom());
+            self.open_row_menu(about, hangs, first, window, cx);
+        } else if self.keys_mean_the_list(window, cx) && self.vm.selected().is_some() {
+            if let Some(hangs) = self.rows_pane.read(cx).under(self.vm.selected()) {
+                self.open_row_menu(Subject::Shown, hangs, first, window, cx);
+            }
+        } else {
+            return Then::GoesOn;
+        }
+        Then::Done
     }
 
     /// The one way a menu ends, whatever ends it: the panes that show it are
     /// cached and have to hear of it, and what had the keyboard is gone.
     pub(super) fn close_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.menu.take().is_some() {
-            if self.menu_focus.is_focused(window) {
-                self.take_focus(window, cx);
+        let Some(menu) = self.menu.take() else {
+            return;
+        };
+        let row_menu = self.row_menu.take();
+        if self.menu_focus.is_focused(window) {
+            match row_menu.as_ref().and_then(|menu| menu.came_from.as_ref()) {
+                Some(focus) if self.is_shown() => window.focus(focus, cx),
+                _ => self.take_focus(window, cx),
             }
-            self.menu_changed(cx);
         }
+        if row_menu.is_some() {
+            self.draw_sidebar(cx);
+        }
+        self.menu_changed(menu.kind, cx);
     }
 
-    fn menu_changed(&self, cx: &mut Context<Self>) {
-        self.list_pane.update(cx, |_, cx| cx.notify());
-        self.page_pane.update(cx, |_, cx| cx.notify());
+    /// Draws what the menu hangs in: its pane, or the window.
+    fn menu_changed(&self, kind: MenuKind, cx: &mut Context<Self>) {
+        match kind {
+            MenuKind::Kinds => self.list_pane.update(cx, |_, cx| cx.notify()),
+            MenuKind::Entry => self.page_pane.update(cx, |_, cx| cx.notify()),
+            MenuKind::Row => cx.notify(),
+        }
     }
 
     /// The pointer moved over the row `at`. There is one mark for the keys
     /// and the pointer, and it goes with the one that moved last.
     fn point_in_menu(&mut self, kind: MenuKind, at: usize, cx: &mut Context<Self>) {
-        let there = OpenMenu { kind, at };
+        let there = OpenMenu { kind, at: Some(at) };
         if self.menu_is_open(kind) && self.menu != Some(there) {
             self.menu = Some(there);
-            self.menu_changed(cx);
+            self.menu_changed(kind, cx);
         }
     }
 
-    /// ↑ and ↓ in the open menu. They stop at its ends.
+    /// ↑ and ↓ in the open menu. They stop at its ends. From no row they come
+    /// to the first and the last one.
     pub(super) fn move_in_menu(&mut self, delta: isize, cx: &mut Context<Self>) {
         if let Some(menu) = self.menu {
             let last = self.menu_rows(menu.kind).len().saturating_sub(1);
-            let at = menu.at.saturating_add_signed(delta).min(last);
-            self.menu = Some(OpenMenu { at, ..menu });
-            self.menu_changed(cx);
+            let at = match menu.at {
+                Some(at) => at.saturating_add_signed(delta).min(last),
+                None if delta > 0 => 0,
+                None => last,
+            };
+            self.go_in_menu(menu, at, cx);
         }
+    }
+
+    /// Home and End in the open menu.
+    pub(super) fn move_to_end_of_menu(&mut self, last: bool, cx: &mut Context<Self>) {
+        if let Some(menu) = self.menu {
+            let end = self.menu_rows(menu.kind).len().saturating_sub(1);
+            self.go_in_menu(menu, if last { end } else { 0 }, cx);
+        }
+    }
+
+    fn go_in_menu(&mut self, menu: OpenMenu, at: usize, cx: &mut Context<Self>) {
+        let at = Some(at);
+        self.menu = Some(OpenMenu { at, ..menu });
+        self.menu_changed(menu.kind, cx);
     }
 
     pub(super) fn run_menu_row(
@@ -190,22 +318,93 @@ impl MainView {
         let meant = row(self);
         self.settle(window, cx);
         let runs = row(self).filter(|runs| self.menu_is_open(kind) && meant == Some(*runs));
+        let about = self.row_menu.as_ref().map(|menu| menu.about.clone());
         self.close_menu(window, cx);
         match runs {
             Some(Runs::Show(kind)) => self.show_kind(kind, window, cx),
-            Some(Runs::Duplicate) => self.hand_on(&DuplicateEntry, window, cx),
-            Some(Runs::Move) => self.hand_on(&MoveEntryToGroup, window, cx),
-            // Not by its key: that one waits when nobody has picked the entry,
-            // and this menu is the one of the entry it hangs on.
-            Some(Runs::ToTrash) => self.delete_shown(window, cx),
+            Some(Runs::Command(id)) => {
+                self.run_command(id, &about.unwrap_or(Subject::Shown), window, cx);
+            }
             None => {}
         }
     }
+
+    /// Runs a command of a menu on what the menu is about. It does what the
+    /// key of the command does, except that a key may wait when nobody has
+    /// picked the entry: this menu is the one of the entry it hangs on.
+    fn run_command(
+        &mut self,
+        id: CommandId,
+        about: &Subject,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match about {
+            Subject::Shown => self.run_on_the_shown(id, window, cx),
+            Subject::Folder(folder) => match id {
+                CommandId::APP_NEW_ENTRY => {
+                    self.new_entry_in(
+                        SharedString::default(),
+                        Some(folder.to_string()),
+                        window,
+                        cx,
+                    );
+                }
+                CommandId::FOLDER_NEW => self.begin_folder(Some(folder.clone()), window, cx),
+                CommandId::FOLDER_RENAME => self.begin_rename(folder, window, cx),
+                CommandId::FOLDER_TO_TRASH => self.delete_folder(folder, window, cx),
+                _ => {}
+            },
+            Subject::Vault(path) => match id {
+                CommandId::VAULT_SHOW | CommandId::VAULT_UNLOCK => {
+                    self.open_vault(path.clone(), window, cx);
+                }
+                CommandId::VAULT_SYNC => window.dispatch_action(Box::new(SyncNow), cx),
+                CommandId::APP_LOCK_ALL => window.dispatch_action(Box::new(LockVault), cx),
+                _ => {}
+            },
+        }
+    }
+
+    fn run_on_the_shown(&mut self, id: CommandId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(key) = self.shown().cloned() else {
+            return;
+        };
+        match id {
+            CommandId::ENTRY_PRIMARY => {
+                let now = cx.background_executor().now();
+                self.press(PressedBy::Click, now, window, cx);
+            }
+            CommandId::ENTRY_TYPE => self.hand_on(&PerformAutoTypeForSelected, window, cx),
+            CommandId::ENTRY_COPY_USERNAME => self.copy_by_key(FieldId::User, window, cx),
+            CommandId::ENTRY_COPY_PASSWORD => self.copy_by_key(FieldId::Password, window, cx),
+            CommandId::ENTRY_COPY_CODE => self.copy_by_key(FieldId::Code, window, cx),
+            CommandId::ENTRY_COPY_URL => self.copy_by_key(FieldId::Address, window, cx),
+            CommandId::ENTRY_EDIT => self.hand_on(&EditEntry, window, cx),
+            CommandId::ENTRY_FAVORITE => self.toggle_star(&key, window, cx),
+            CommandId::ENTRY_DUPLICATE => self.hand_on(&DuplicateEntry, window, cx),
+            CommandId::ENTRY_MOVE => self.hand_on(&MoveEntryToGroup, window, cx),
+            CommandId::ENTRY_TO_TRASH => self.delete_shown(window, cx),
+            CommandId::TRASH_RESTORE => self.run(&key, Does::Restore, window, cx),
+            CommandId::TRASH_DELETE_FOREVER => self.run(&key, Does::DeleteForever, window, cx),
+            _ => {}
+        }
+    }
+
+    /// The menu of a row over the whole window, while it is open.
+    pub(super) fn row_menu(&self, this: &WeakEntity<Self>, cx: &App) -> Option<AnyElement> {
+        let menu = self.row_menu.as_ref()?;
+        let drawn = drawn(self, MenuKind::Row, this, cx)?;
+        let hung = anchored()
+            .position(menu.hangs)
+            .snap_to_window_with_margin(px(dimension::SPACE_8))
+            .child(drawn);
+        Some(deferred(hung).with_priority(1).into_any_element())
+    }
 }
 
-/// The menu `kind` while it is open, hung with its right upper corner under
-/// the place this stands in, which has no size. It is drawn over everything.
-pub(super) fn hanging(
+/// The open menu `kind`. A menu whose rows went is no empty box.
+fn drawn(
     main: &MainView,
     kind: MenuKind,
     this: &WeakEntity<MainView>,
@@ -216,12 +415,31 @@ pub(super) fn hanging(
     if rows.is_empty() {
         return None;
     }
-    let menu = list(rows, open, &main.menu_focus, this.clone(), cx);
+    let name = match kind {
+        MenuKind::Kinds => tr!("main.kind.any"),
+        MenuKind::Entry => tr!("main.tools.more"),
+        MenuKind::Row => {
+            let about = main.row_menu.as_ref().map(|menu| &menu.about);
+            let about = about.and_then(|about| main.vm.name_of(about));
+            tr!("main.menu.about", name = about.unwrap_or_default())
+        }
+    };
+    Some(list(name, rows, open, &main.menu_focus, this.clone(), cx))
+}
+
+/// The menu `kind` while it is open, hung with its right upper corner under
+/// the place this stands in, which has no size. It is drawn over everything.
+pub(super) fn hanging(
+    main: &MainView,
+    kind: MenuKind,
+    this: &WeakEntity<MainView>,
+    cx: &App,
+) -> Option<AnyElement> {
     let hung = anchored()
         .anchor(Anchor::TopRight)
         .offset(point(px(0.), px(dimension::SPACE_4)))
         .snap_to_window_with_margin(px(dimension::SPACE_8))
-        .child(menu);
+        .child(drawn(main, kind, this, cx)?);
     Some(
         div()
             .size_0()
@@ -252,6 +470,7 @@ pub(super) fn with_menu(
 }
 
 fn list(
+    name: SharedString,
     rows: Vec<MenuRow>,
     open: OpenMenu,
     focus: &FocusHandle,
@@ -270,10 +489,6 @@ fn list(
             inset: layer.inset,
         })
         .collect();
-    let name = match open.kind {
-        MenuKind::Kinds => tr!("main.kind.any"),
-        MenuKind::Entry => tr!("main.tools.more"),
-    };
     let of = rows.len();
     let kind = open.kind;
     div()
@@ -293,7 +508,16 @@ fn list(
         .on_mouse_down_out(on(&this, move |main, _, window, cx| {
             main.close_menu(window, cx);
         }))
-        .children(rows.into_iter().enumerate().map(|(at, row)| {
+        .children(rows.into_iter().enumerate().flat_map(|(at, row)| {
+            let line = row.apart.then(|| {
+                div()
+                    .flex_none()
+                    .h(px(1.))
+                    .mx(u(dimension::SPACE_8))
+                    .my(u(dimension::SPACE_6))
+                    .bg(colors.border_separator.hsla)
+                    .into_any_element()
+            });
             let label = match row.count {
                 Some(count) => SharedString::from(format!("{}, {count}", row.label)),
                 None => row.label.clone(),
@@ -301,7 +525,7 @@ fn list(
             let keys = row
                 .keys
                 .map(|keys| Shortcut::from_keystroke(keys, row.label.clone()).keys_text());
-            div()
+            let drawn = div()
                 .id(("main-menu-row", at))
                 .debug_selector(move || format!("fp-main-menu-row-{at}"))
                 .role(Role::MenuItem)
@@ -328,7 +552,7 @@ fn list(
                 .relative()
                 // The mark of the list in quick access. Its edge shows with
                 // increased contrast only.
-                .when(at == open.at, |this| {
+                .when(open.at == Some(at), |this| {
                     this.bg(colors.action_selected_bg.hsla).child(
                         div()
                             .absolute()
@@ -371,7 +595,8 @@ fn list(
                         .font_features(tabular_figures())
                         .text_color(colors.text_secondary.hsla)
                         .child(count.to_string())
-                }))
+                }));
+            [line, Some(drawn.into_any_element())].into_iter().flatten()
         }))
         .into_any_element()
 }

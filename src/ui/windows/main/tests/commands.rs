@@ -427,12 +427,12 @@ fn a_new_entry_begins_with_what_was_searched_for(cx: &mut TestAppContext) {
     app.with(cx, |view, window, cx| {
         view.go_to(Place::Group(folder.clone()), window, cx);
         assert_eq!(
-            view.of_a_new_entry(),
+            view.of_a_new_entry(window, cx),
             (SharedString::default(), Some(folder.clone()))
         );
     });
     app.keys(cx, "cmd-f z z q");
-    let begins = app.view.read_with(cx, |view, _| view.of_a_new_entry());
+    let begins = app.with(cx, |view, window, cx| view.of_a_new_entry(window, cx));
     assert_eq!(begins.0.as_ref(), "zzq");
     app.dispatch(cx, &NewEntry);
     assert_eq!(app.overlay(cx), Overlay::AddEntry);

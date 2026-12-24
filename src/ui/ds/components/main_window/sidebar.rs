@@ -16,21 +16,26 @@
 //! where the name does, and the row does nothing else meanwhile. What can be
 //! added to a group has a button at the end of its head.
 //!
-//! A zone is one stop for Tab, and each of those buttons is another. The arrow keys, Home and End move a cursor in
-//! it, Return and Space open the row it stands on, and the left and right
+//! A row and a head can have a menu for the right mouse button. For the key
+//! that opens it a row says where it was drawn ([`PlaceRow::measured`]).
+//!
+//! A zone is one stop for Tab, and each of those buttons is another. The
+//! arrow keys, Home and End move a cursor in it, Return and Space open the row it stands on, and the left and right
 //! arrow fold and unfold. Where the cursor stands is the caller's to keep:
 //! the zone says where it should go, and scrolls so that the row there is in
 //! view and clear of the fade. For VoiceOver a zone is an outline with
 //! the row under the cursor as the focused one, and the sidebar around it is
 //! a navigation region.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Div, ElementId, Entity, FocusHandle, Focusable as _, Hsla,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, RenderOnce,
-    Role, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
-    Window, accesskit, canvas, div, point, prelude::FluentBuilder as _, px, transparent_black,
+    AnyElement, App, Bounds, ClickEvent, Div, ElementId, Entity, FocusHandle, Focusable as _, Hsla,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Point,
+    RenderOnce, Role, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled as _, Window, accesskit, canvas, div, point, prelude::FluentBuilder as _, px,
+    transparent_black,
 };
 
 use gpui_component::FocusableExt as _;
@@ -38,7 +43,9 @@ use gpui_component::input::{Input, InputState};
 
 use super::super::AccessibilityId;
 use super::super::button::{ClickHandler, PRESSED_OPACITY, voiceover_press};
-use super::control::{Press, Tool, Underlay, inside_ring, keep_press, outside_ring};
+use super::control::{
+    MenuHandler, Press, Tool, Underlay, inside_ring, keep_press, opens_menu, outside_ring,
+};
 use super::fold::{FOLD, fold, more_below};
 use super::mark::{MarkOn, VaultMark};
 use super::name::{FadingName, yields};
@@ -91,6 +98,18 @@ enum End {
     Drawn(AnyElement, SharedString),
 }
 
+/// Where something was drawn last, in the window.
+pub type Measured = Rc<Cell<Option<Bounds<Pixels>>>>;
+
+/// Keeps the place of what this is a child of.
+fn measure(at: Measured) -> impl IntoElement {
+    canvas(move |bounds, _, _| at.set(Some(bounds)), |_, (), _, _| {})
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+}
+
 /// Whether the folders in a place show, and what changes that.
 type Fold = (bool, ClickHandler);
 
@@ -123,6 +142,8 @@ pub struct PlaceRow {
     zone: Option<FocusHandle>,
     place: Option<(usize, usize)>,
     on_open: Option<ClickHandler>,
+    on_menu: Option<MenuHandler>,
+    measured: Option<Measured>,
     naming: Option<Entity<InputState>>,
     accessibility_id: Option<AccessibilityId>,
 }
@@ -149,6 +170,8 @@ impl PlaceRow {
             zone: None,
             place: None,
             on_open: None,
+            on_menu: None,
+            measured: None,
             naming: None,
             accessibility_id: None,
         }
@@ -272,6 +295,22 @@ impl PlaceRow {
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_open = Some(Rc::new(handler));
+        self
+    }
+
+    /// Runs with the place of the pointer when the right mouse button goes
+    /// down on the row.
+    pub fn on_menu(
+        mut self,
+        handler: impl Fn(&Point<Pixels>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_menu = Some(Rc::new(handler));
+        self
+    }
+
+    /// Writes into `at` where the row is drawn.
+    pub fn measured(mut self, at: &Measured) -> Self {
+        self.measured = Some(at.clone());
         self
     }
 
@@ -548,6 +587,8 @@ impl RenderOnce for PlaceRow {
                 this.on_a11y_action(accesskit::Action::Click, voiceover_press(open.clone()))
                     .on_click(move |event, window, cx| open(event, window, cx))
             })
+            .map(|this| opens_menu(this, self.on_menu))
+            .children(self.measured.map(measure))
             .child(lead)
             .child(
                 div()
@@ -655,6 +696,8 @@ fn brought_into_view(
 pub struct ZoneHead {
     name: SharedString,
     adds: Option<Tool>,
+    on_menu: Option<MenuHandler>,
+    measured: Option<Measured>,
     naming: Option<(SharedString, Entity<InputState>)>,
 }
 
@@ -663,8 +706,26 @@ impl ZoneHead {
         Self {
             name: name.into(),
             adds: None,
+            on_menu: None,
+            measured: None,
             naming: None,
         }
+    }
+
+    /// Runs with the place of the pointer when the right mouse button goes
+    /// down on the head.
+    pub fn on_menu(
+        mut self,
+        handler: impl Fn(&Point<Pixels>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_menu = Some(Rc::new(handler));
+        self
+    }
+
+    /// Writes into `at` where the head is drawn.
+    pub fn measured(mut self, at: &Measured) -> Self {
+        self.measured = Some(at.clone());
+        self
     }
 
     /// The tool that adds another row to the group stands at the end of the
@@ -793,7 +854,8 @@ fn drawn_head(index: usize, head: ZoneHead, window: &Window, cx: &App) -> Div {
                 )),
         );
     }
-    drawn
+    opens_menu(drawn, head.on_menu)
+        .children(head.measured.map(measure))
         .pl(u(36.))
         .pr(u(if head.adds.is_some() { ADDS_ROOM } else { 10. }))
         .text_style(TextStyle::Caption)

@@ -6,8 +6,8 @@
 //! mark of an own one.
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, ElementId, FocusHandle, IntoElement as _, Render,
-    ScrollHandle, SharedString, Styled as _, WeakEntity, Window, div, point,
+    AnyElement, App, Bounds, ClickEvent, Context, ElementId, FocusHandle, IntoElement as _, Pixels,
+    Point, Render, ScrollHandle, SharedString, Styled as _, WeakEntity, Window, div, point,
     prelude::ParentElement as _, px,
 };
 
@@ -19,10 +19,12 @@ use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::Chest;
 use crate::ui::ds::components::main_window::{
-    PlaceRow, PlaceZone, Sidebar, SyncLine, SyncState as Mark, Tool, VaultMark, ZoneHead,
+    Measured, PlaceRow, PlaceZone, Sidebar, SyncLine, SyncState as Mark, Tool, VaultMark, ZoneHead,
 };
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
-use crate::ui::vm::main::{Adds, EndSign, Place, SidebarItem, SidebarRow, SyncState, Zone};
+use crate::ui::vm::main::{
+    Adds, EndSign, Place, SidebarItem, SidebarRow, Subject, SyncState, Zone,
+};
 use crate::ui::vm::save::InTheBar;
 
 pub(super) struct SidebarPane {
@@ -31,6 +33,8 @@ pub(super) struct SidebarPane {
     /// The stop for Tab of the button in each head with customers under it,
     /// and which folder that is.
     heads: Vec<(SharedString, FocusHandle)>,
+    /// Where the row or the head is that the keyboard is on.
+    at_the_keys: Measured,
     #[cfg(test)]
     pub drawn: usize,
 }
@@ -41,6 +45,7 @@ impl SidebarPane {
             main,
             scroll: ScrollHandle::new(),
             heads: Vec::new(),
+            at_the_keys: Measured::default(),
             #[cfg(test)]
             drawn: 0,
         }
@@ -78,7 +83,38 @@ fn row_id(item: &SidebarItem) -> ElementId {
     (ElementId::from("main-place"), SharedString::from(own)).into()
 }
 
+/// What the menu of a row is about. The places that are always there have
+/// none.
+fn subject(item: &SidebarItem) -> Option<Subject> {
+    match item {
+        SidebarItem::Place(Place::Group(id)) => Some(Subject::Folder(id.clone().into())),
+        SidebarItem::Head(Some(Adds::Folder(Some(id)))) => Some(Subject::Folder(id.clone())),
+        SidebarItem::Vault { path, .. } => Some(Subject::Vault(path.clone())),
+        _ => None,
+    }
+}
+
 impl MainView {
+    /// The row or the head of the sidebar the keyboard is on, if it has a
+    /// menu, and where it is.
+    pub(super) fn row_at_the_keys(
+        &self,
+        window: &Window,
+        cx: &App,
+    ) -> Option<(Subject, Bounds<Pixels>)> {
+        let pane = self.sidebar_pane.read(cx);
+        let about = if let Some(folder) = pane.head_at_the_keys(window) {
+            Subject::Folder(folder)
+        } else {
+            let zones = [Zone::Top, Zone::Middle, Zone::Foot];
+            let zone = zones
+                .into_iter()
+                .find(|zone| self.zone_focus[*zone as usize].is_focused(window))?;
+            subject(&self.rows_of(zone).nth(self.cursor_in(zone))?.item)?
+        };
+        Some((about, pane.at_the_keys.get()?))
+    }
+
     fn open_row(
         &mut self,
         item: &SidebarItem,
@@ -99,12 +135,7 @@ impl MainView {
                 standing: VaultStanding::Shown,
                 ..
             } => self.go_to(Place::AllItems, window, cx),
-            SidebarItem::Vault { path, .. } => {
-                let open = self.host.open_vault.clone();
-                let path = path.clone();
-                // It ends in this view again, once the vault is another one.
-                window.defer(cx, move |window, cx| open(path, window, cx));
-            }
+            SidebarItem::Vault { path, .. } => self.open_vault(path.clone(), window, cx),
         }
         self.draw_sidebar(cx);
         self.back_to_the_list(click, window, cx);
@@ -168,6 +199,16 @@ impl MainView {
     }
 }
 
+/// Opens the menu about `about` at the pointer.
+fn opens_menu(
+    this: &WeakEntity<MainView>,
+    about: Subject,
+) -> impl Fn(&Point<Pixels>, &mut Window, &mut App) + 'static {
+    on(this, move |main, at: &Point<Pixels>, window, cx| {
+        main.open_row_menu(about.clone(), *at, None, window, cx);
+    })
+}
+
 fn place_row(main: &MainView, this: &WeakEntity<MainView>, row: &SidebarRow, cx: &App) -> PlaceRow {
     let id = row_id(&row.item);
     if let Some(field) = main.naming.as_ref().filter(|_| row.naming) {
@@ -182,6 +223,11 @@ fn place_row(main: &MainView, this: &WeakEntity<MainView>, row: &SidebarRow, cx:
             let item = row.item.clone();
             move |main, click, window, cx| main.open_row(&item, click, window, cx)
         }));
+    if let Some(about) = subject(&row.item) {
+        drawn = drawn
+            .held(main.has_its_menu(&about))
+            .on_menu(opens_menu(this, about));
+    }
     drawn = match &row.item {
         SidebarItem::Place(Place::AllItems) => drawn.glyph(FpIcon::AllEntries),
         SidebarItem::Place(Place::Favorites) => drawn.glyph(FpIcon::Star),
@@ -219,9 +265,10 @@ fn zone_head(
     main: &MainView,
     this: &WeakEntity<MainView>,
     row: &SidebarRow,
-    heads: &[(SharedString, FocusHandle)],
+    pane: &SidebarPane,
+    window: &Window,
 ) -> ZoneHead {
-    let head = ZoneHead::new(row.name.clone());
+    let mut head = ZoneHead::new(row.name.clone());
     if let Some(field) = main.naming.as_ref().filter(|_| row.naming) {
         return head.naming(tr!("main.folder.name"), &field.input);
     }
@@ -241,9 +288,15 @@ fn zone_head(
                         main.begin_folder(inside.clone(), window, cx);
                     }
                 }));
-            let focus = heads.iter().find(|(id, _)| Some(id) == inside.as_ref());
-            if let Some((_, focus)) = focus {
+            let mut heads = pane.heads.iter();
+            if let Some((_, focus)) = heads.find(|(id, _)| Some(id) == inside.as_ref()) {
                 plus = plus.focus_handle(focus.clone());
+                if focus.is_focused(window) {
+                    head = head.measured(&pane.at_the_keys);
+                }
+            }
+            if let Some(about) = subject(&row.item) {
+                head = head.on_menu(opens_menu(this, about));
             }
             head.adds(plus)
         }
@@ -257,7 +310,8 @@ fn place_zone(
     this: &WeakEntity<MainView>,
     zone: Zone,
     name: SharedString,
-    heads: &[(SharedString, FocusHandle)],
+    pane: &SidebarPane,
+    window: &Window,
     cx: &App,
 ) -> PlaceZone {
     let id = match zone {
@@ -284,10 +338,20 @@ fn place_zone(
                 let _ = this.update(cx, |main, cx| main.move_cursor(zone, to, cx));
             }
         });
+    let has_keys = main.zone_focus[zone as usize].is_focused(window);
+    let keys_on = has_keys.then(|| main.rows_of(zone).nth(main.cursor_in(zone)));
+    let keys_on = keys_on.flatten().map(|row| &row.item);
     for (head, rows) in groups {
-        let rows = rows.into_iter().map(|row| place_row(main, this, row, cx));
+        let rows = rows.into_iter().map(|row| {
+            let drawn = place_row(main, this, row, cx);
+            if keys_on == Some(&row.item) {
+                drawn.measured(&pane.at_the_keys)
+            } else {
+                drawn
+            }
+        });
         drawn = match head {
-            Some(head) => drawn.group(zone_head(main, this, head, heads), rows),
+            Some(head) => drawn.group(zone_head(main, this, head, pane, window), rows),
             None => drawn.rows(rows),
         };
     }
@@ -295,7 +359,7 @@ fn place_zone(
 }
 
 impl Render for SidebarPane {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
         #[cfg(test)]
         {
             self.drawn += 1;
@@ -320,7 +384,7 @@ impl Render for SidebarPane {
         let Some(vm) = main.vm.sidebar() else {
             return around;
         };
-        let zone = |zone, name| place_zone(main, &this, zone, name, &self.heads, cx);
+        let zone = |zone, name| place_zone(main, &this, zone, name, self, window, cx);
         let colors = cx.ds().colors;
         let chest = Chest::new(("main-lock", 0_u64))
             .inks(colors.ground_text_secondary.hsla, colors.ground_text.hsla);

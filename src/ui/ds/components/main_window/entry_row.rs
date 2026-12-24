@@ -26,14 +26,14 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, FocusHandle, HighlightStyle,
-    InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, accesskit, div,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, RenderOnce, Role,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, accesskit, div,
     prelude::FluentBuilder as _, px, relative,
 };
 
 use super::super::button::{ClickHandler, voiceover_press};
 use super::super::{AccessibilityId, RowParts};
-use super::control::inside_ring;
+use super::control::{MenuHandler, inside_ring, opens_menu};
 use super::mark::VaultMark;
 use super::name::{FADE, FadingName, fade_right};
 use super::nodes::spoken;
@@ -123,6 +123,7 @@ pub struct EntryRow {
     opens: Option<SharedString>,
     place: Option<(usize, usize)>,
     on_click: Option<ClickHandler>,
+    on_menu: Option<MenuHandler>,
     accessibility_id: Option<AccessibilityId>,
 }
 
@@ -151,6 +152,7 @@ impl EntryRow {
             opens: None,
             place: None,
             on_click: None,
+            on_menu: None,
             accessibility_id: None,
         }
     }
@@ -235,6 +237,16 @@ impl EntryRow {
     /// groups do not count.
     pub fn place(mut self, at: usize, of: usize) -> Self {
         self.place = Some((at, of));
+        self
+    }
+
+    /// Runs with the place of the pointer when the right mouse button goes
+    /// down on the row.
+    pub fn on_menu(
+        mut self,
+        handler: impl Fn(&Point<Pixels>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_menu = Some(Rc::new(handler));
         self
     }
 
@@ -509,6 +521,7 @@ impl RenderOnce for EntryRow {
                 this.on_a11y_action(accesskit::Action::Click, voiceover_press(handler.clone()))
                     .on_click(move |event, window, cx| handler(event, window, cx))
             })
+            .map(|this| opens_menu(this, self.on_menu))
             .child(if self.compact { tile.bare() } else { tile })
             .child(div().flex_1().min_w(px(0.)).child(texts))
             .children(opens)

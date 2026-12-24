@@ -241,7 +241,7 @@ fn the_foot_says_how_the_sync_stands_and_a_failed_save_comes_first() {
                 SaveStatus::Saving,
                 SyncStatus::Syncing,
                 SyncState::Running,
-                Some("Gleicht ab ...".into()),
+                Some("Gleicht ab …".into()),
             ),
             (
                 SaveStatus::Idle,

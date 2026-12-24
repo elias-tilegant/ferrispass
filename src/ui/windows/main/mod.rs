@@ -81,7 +81,7 @@ use crate::ui::ds::components::main_window::{
 use crate::ui::ds::components::{FirstStar, after_the_caret};
 use crate::ui::ds::typography::u;
 use crate::ui::vm::main::{
-    EntryKey, ListVm, MainWindowVm, Page, Place, Refreshed, SapGui, Surroundings,
+    EntryKey, ListVm, MainWindowVm, Page, Place, Refreshed, SapGui, Subject, Surroundings,
 };
 use crate::ui::vm::question::{QUESTION_RESTS, Question};
 
@@ -147,6 +147,8 @@ pub struct MainView {
     /// Where the three buttons of macOS were put last.
     buttons: Option<Point<Pixels>>,
     menu: Option<OpenMenu>,
+    /// What the open menu is about, while it is that of a row.
+    row_menu: Option<menu::RowMenu>,
     /// How the last press of a key and the last one of the mouse began, and
     /// which menu was open then.
     presses: Presses<menu::MenuKind>,
@@ -290,6 +292,7 @@ impl MainView {
             sidebar_shown: true,
             buttons: None,
             menu: None,
+            row_menu: None,
             presses: Presses::default(),
             clock,
             copied: None,
@@ -457,11 +460,16 @@ impl MainView {
             self.deleting
                 .take_if(|question| Some(question.about()) != shown);
             // The menu was about it as well.
-            if self.menu_is_open(menu::MenuKind::Entry) {
+            if self.menu_is_open(menu::MenuKind::Entry) || self.has_its_menu(&Subject::Shown) {
                 self.close_menu(window, cx);
             }
             self.stop_waiting(cx);
             self.page_pane.update(cx, |pane, _| pane.begin_again());
+        }
+        // The folder or the vault it was about is gone.
+        if self.menu_is_open(menu::MenuKind::Row) && self.menu_rows(menu::MenuKind::Row).is_empty()
+        {
+            self.close_menu(window, cx);
         }
         // The question whether to delete something live for good is there only
         // because the trash is switched off. A sync can switch it on.
@@ -587,6 +595,26 @@ impl MainView {
     }
 
     // ----------------------------------------------------- what people do --
+
+    /// Shows another vault, or the lock screen of one that is locked. It ends
+    /// in this view again, once the vault is another one.
+    fn open_vault(&self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let open = self.host.open_vault.clone();
+        window.defer(cx, move |window, cx| open(path, window, cx));
+    }
+
+    /// Starts a new entry with this title in this folder. The shell reads
+    /// this view on the way, so that has to be over.
+    fn new_entry_in(
+        &self,
+        title: SharedString,
+        folder: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let new_entry = self.host.new_entry.clone();
+        window.defer(cx, move |window, cx| new_entry(title, folder, window, cx));
+    }
 
     fn go_to(&mut self, place: Place, window: &mut Window, cx: &mut Context<Self>) {
         self.close_menu(window, cx);
@@ -838,5 +866,6 @@ impl Render for MainView {
                     .left_0(),
             )
             .child(ground)
+            .children(self.row_menu(&cx.weak_entity(), cx))
     }
 }

@@ -10,6 +10,7 @@ mod pages;
 mod presses;
 mod questions;
 mod quick_access;
+mod row_menu;
 mod secrets;
 mod trash;
 

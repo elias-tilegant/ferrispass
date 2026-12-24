@@ -9,6 +9,7 @@ mod folders;
 mod keys;
 mod lines;
 mod list;
+mod menu;
 mod page;
 mod secrets;
 mod sidebar;

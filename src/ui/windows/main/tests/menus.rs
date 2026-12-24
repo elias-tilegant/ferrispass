@@ -9,8 +9,14 @@ use crate::autotype::typer::fake::take_typed;
 
 impl App {
     pub(super) fn open_menu(&self, cx: &mut TestAppContext, kind: MenuKind) {
-        self.with(cx, |view, window, cx| {
-            view.toggle_menu(kind, &ClickEvent::default(), window, cx);
+        self.with(cx, |view, window, cx| match kind {
+            MenuKind::Row => {
+                let pointer = point(px(400.), px(200.));
+                view.open_row_menu(Subject::Shown, pointer, None, window, cx);
+            }
+            MenuKind::Kinds | MenuKind::Entry => {
+                view.toggle_menu(kind, &ClickEvent::default(), window, cx);
+            }
         });
         assert!(self.menu_is_open(cx), "the menu {kind:?} opens");
         assert!(self.menu_is_painted(cx), "and is on the screen");
@@ -94,7 +100,7 @@ const WAYS: [Way; 17] = [
 fn nothing_of_a_menu_stays_however_it_ends(cx: &mut TestAppContext) {
     let app = open(cx, consultant());
     let mut wrong = Vec::new();
-    for kind in [MenuKind::Kinds, MenuKind::Entry] {
+    for kind in [MenuKind::Kinds, MenuKind::Entry, MenuKind::Row] {
         for (name, way) in WAYS {
             app.unlock(cx, "Work", consultant());
             app.state.update(cx, |state, cx| {
@@ -131,7 +137,7 @@ fn nothing_of_a_menu_stays_however_it_ends(cx: &mut TestAppContext) {
 fn a_click_on_a_row_ends_a_menu(cx: &mut TestAppContext) {
     let app = open(cx, consultant());
     app.pick(cx, "NHQ 100");
-    for kind in [MenuKind::Kinds, MenuKind::Entry] {
+    for kind in [MenuKind::Kinds, MenuKind::Entry, MenuKind::Row] {
         app.open_menu(cx, kind);
         app.with(cx, |view, window, cx| {
             let row = view.vm.list().and_then(|list| {

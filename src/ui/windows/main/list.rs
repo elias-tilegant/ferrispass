@@ -9,8 +9,8 @@ use std::rc::Rc;
 
 use gpui::{
     App, AppContext as _, Context, ElementId, Entity, IntoElement, KeyDownEvent,
-    ParentElement as _, Pixels, Render, SharedString, Size, Styled as _, WeakEntity, Window, div,
-    point, px, size,
+    ParentElement as _, Pixels, Point, Render, SharedString, Size, Styled as _, WeakEntity, Window,
+    div, point, px, size,
 };
 use gpui_component::input::InputState;
 use gpui_component::{VirtualListScrollHandle, v_virtual_list};
@@ -550,6 +550,17 @@ impl RowsPane {
         (begins + measured.edges[at], begins + measured.edges[at + 1])
     }
 
+    /// Where a menu hangs from the row of `key`: under it, or at the edge of
+    /// the list when the row is not in view.
+    pub fn under(&self, key: Option<&EntryKey>) -> Option<Point<Pixels>> {
+        let measured = self.measured.as_ref()?;
+        let at = measured.items.iter().position(|item| item.key() == key)?;
+        let list = self.scroll.bounds();
+        let bottom = list.top() + self.scroll.offset().y + measured.edges[at + 1];
+        let left = list.left() + px(dimension::SPACE_24);
+        Some(point(left, bottom.clamp(list.top(), list.bottom())))
+    }
+
     /// The upper edge of the row of `key` in the list of the last frame, if
     /// anything of it was in view there.
     fn seen_at(&self, key: &EntryKey) -> Option<Pixels> {
@@ -614,6 +625,12 @@ impl RowsPane {
             .on_click(on(&self.main, {
                 let key = key.clone();
                 move |main, _, window, cx| main.click_row(&key, window, cx)
+            }))
+            .on_menu(on(&self.main, {
+                let key = key.clone();
+                move |main, at: &Point<Pixels>, window, cx| {
+                    main.menu_of_entry(&key, *at, window, cx);
+                }
             }));
         div()
             .w_full()
