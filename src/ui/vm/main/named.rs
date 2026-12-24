@@ -1,0 +1,42 @@
+//! Names in a row: the tags and the files of an entry, and what a version
+//! changes.
+
+use gpui::SharedString;
+
+use super::detail::Fact;
+use super::names;
+use crate::{tp, tr};
+
+/// So many tags and so many files have their name on the page.
+const NAMED: usize = 5;
+
+/// The lines with the tags of an entry and with the names of its files, for
+/// one that has any.
+pub(super) fn tags_and_files(
+    tags: &[SharedString],
+    files: &[String],
+) -> impl Iterator<Item = Fact> {
+    let tags = some(tags, SharedString::clone);
+    let files = some(files, |name| names::name(name));
+    let tags = tags.map(|tags| Fact::text(tr!("versions.part.tags"), tags));
+    let files = files.map(|files| Fact::text(tr!("versions.part.files"), files));
+    tags.into_iter().chain(files)
+}
+
+fn some<T>(all: &[T], name: impl Fn(&T) -> SharedString) -> Option<SharedString> {
+    let shown = all.iter().take(NAMED).map(name).collect();
+    enumerated(shown, all.len().saturating_sub(NAMED))
+}
+
+/// "Password, User and 2 more", or `None` for nothing.
+pub(super) fn enumerated(mut parts: Vec<SharedString>, more: usize) -> Option<SharedString> {
+    let last = match more {
+        0 => parts.pop()?,
+        more => tp!("versions.more", more),
+    };
+    Some(if parts.is_empty() {
+        last
+    } else {
+        tr!("versions.and", parts = parts.join(", "), last = last)
+    })
+}

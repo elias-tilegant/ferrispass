@@ -19,6 +19,7 @@ use gpui::SharedString;
 
 use super::index::{Index, Indexed, ListKind, SignInField, opens_as_website};
 use super::landscape::{self, System, SystemRole};
+use super::named::tags_and_files;
 use super::rows::{Expiry, expiry};
 use super::{EntryKey, names, words};
 use crate::app::kinds::{KEY_REMOTE_CLIENT, Sid};
@@ -342,6 +343,8 @@ pub(super) struct Around {
     pub vault: SharedString,
     /// How long a one-time code of the entry holds, if it has a readable one.
     pub code_period: Option<Duration>,
+    /// The names of its files.
+    pub files: Vec<String>,
 }
 
 pub(super) fn build(
@@ -378,7 +381,7 @@ pub(super) fn build(
         second,
         fields: fields(entry, &shown, whole, around.code_period),
         line: line(index, entry),
-        facts: facts(entry, &shown),
+        facts: facts(entry, &shown, &around.files),
         notes: names::notes(&whole.notes),
         changed: entry.times.changed_at.map(|at| when(&at, &around.now)),
         earlier_versions: (entry.times.earlier_versions > 0)
@@ -882,7 +885,7 @@ fn worded(
 /// left out: the page says neither what it is nor that it is protected here,
 /// since signing in works all the same. One that is hidden although the vault
 /// does not say so has a line among the fields.
-fn facts(entry: &Indexed, shown: &VaultEntry) -> Vec<Fact> {
+fn facts(entry: &Indexed, shown: &VaultEntry, files: &[String]) -> Vec<Fact> {
     let of = |key: &str| raw_field(shown, key).and_then(names::some_name);
     let mut facts = Vec::new();
     match entry.kind {
@@ -917,6 +920,7 @@ fn facts(entry: &Indexed, shown: &VaultEntry) -> Vec<Fact> {
             fmt::date(&at.with_timezone(&Local)).into(),
         ));
     }
+    facts.extend(tags_and_files(&entry.tags, files));
     facts
 }
 

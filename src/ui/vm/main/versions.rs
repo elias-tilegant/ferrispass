@@ -17,22 +17,17 @@ use gpui::SharedString;
 
 use super::detail::{self, DetailVm, Fact, FieldId, label_elsewhere};
 use super::index::{Index, Indexed, ListKind};
-use super::names;
+use super::named::enumerated;
 use super::{EntryKey, MainWindowVm, Page, Reveal, RevealBy, Surroundings};
 use crate::app::read::{OpenVault, SnapshotId};
 use crate::i18n::fmt;
-use crate::keepass::{
-    Costs, Difference, EntryVersions, FAVORITE_TAG, HistorySeen, VersionPart, WholeVersion,
-};
+use crate::keepass::{Costs, Difference, EntryVersions, HistorySeen, VersionPart};
 use crate::ui::vm::question::Question;
 use crate::{tp, tr};
 
 /// How many versions the list has at first, and how many come with each press
 /// on the verb below it. KeePass keeps ten, and a vault can keep them all.
 const AT_ONCE: usize = 100;
-
-/// How many tags or files a line names.
-const NAMED: usize = 5;
 
 /// Which of the two is open, and what it was read from.
 pub(super) struct Versions {
@@ -515,6 +510,7 @@ fn one(
             unsaved: None,
             vault: now.vault.clone(),
             code_period: None,
+            files: version.files,
         },
     );
     // A code of today from the key of then would be taken for one that works.
@@ -526,29 +522,12 @@ fn one(
             Fact::text(tr!("glossary.one_time_code"), tr!("versions.code_is_there")),
         );
     }
-    page.facts.extend(tags_and_files(&version));
     let page = DetailVm {
         what: Some(as_of(version.times.changed_at, around.now)),
         ..only_to_read(page)
     };
     let back = way_back(&version.changes, version.costs, now, entry.kind, versions);
     Some((page, back))
-}
-
-/// The page of the entry has no line for them. Here somebody reads that they
-/// would change, and wants to know which there were.
-fn tags_and_files(version: &WholeVersion) -> impl Iterator<Item = Fact> {
-    let tags = version.entry.tags.iter();
-    let tags = tags.filter(|tag| !tag.eq_ignore_ascii_case(FAVORITE_TAG));
-    let named = |names: Vec<&String>| {
-        let shown = names.iter().take(NAMED);
-        let shown = shown.map(|name| names::name(name)).collect();
-        enumerated(shown, names.len().saturating_sub(NAMED))
-    };
-    let tags = named(tags.collect()).map(|tags| Fact::text(tr!("versions.part.tags"), tags));
-    let files = named(version.files.iter().collect());
-    let files = files.map(|files| Fact::text(tr!("versions.part.files"), files));
-    tags.into_iter().chain(files)
 }
 
 fn way_back(
@@ -601,19 +580,6 @@ fn words(difference: &Difference, kind: ListKind) -> Option<SharedString> {
         }
     }
     enumerated(parts, difference.more)
-}
-
-/// "Password, User and 2 more", or `None` for nothing.
-fn enumerated(mut parts: Vec<SharedString>, more: usize) -> Option<SharedString> {
-    let last = match more {
-        0 => parts.pop()?,
-        more => tp!("versions.more", more),
-    };
-    Some(if parts.is_empty() {
-        last
-    } else {
-        tr!("versions.and", parts = parts.join(", "), last = last)
-    })
 }
 
 fn word(part: &VersionPart, kind: ListKind) -> SharedString {

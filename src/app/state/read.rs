@@ -91,6 +91,11 @@ impl<'a> OpenVault<'a> {
         self.document.entry_times()
     }
 
+    /// The names of the files of an entry, in the order of the alphabet.
+    pub fn file_names(&self, entry_id: &str) -> Vec<String> {
+        self.document.file_names(entry_id)
+    }
+
     /// The first `most` earlier versions of an entry, newest first and
     /// without any of their values.
     pub fn versions(&self, entry_id: &str, most: usize) -> Option<EntryVersions> {

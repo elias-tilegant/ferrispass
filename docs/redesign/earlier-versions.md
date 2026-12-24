@@ -22,7 +22,7 @@ It looks like the page of the entry: its title and icon of then, the same lines 
 - Only the button of a line copies. A click on the value does nothing, and no key copies, edits, deletes or signs in while a version or the list is open.
 - The eye shows a secret for 60 seconds, and a lock, another window in front, another version or the way back cover it.
 - A copy goes the way of every copy and is cleared like one. It says so at its line, and in the head of the list once the version is closed ("Password (earlier) copied"). The password of today never says that it was copied. The entry does not count as used.
-- Its tags and the names of its files stand below, although the page of the entry has no line for them yet. Otherwise "Changes: Files" would not say which.
+- Its tags and the names of its files stand below, as on the page of the entry. Otherwise "Changes: Files" would not say which.
 - A one-time code is not shown from an old key, because nobody could tell it from the one of today. The page says that there is one.
 
 ## Bringing it back

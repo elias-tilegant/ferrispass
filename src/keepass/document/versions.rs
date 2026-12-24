@@ -272,6 +272,13 @@ impl VaultDocument {
         })
     }
 
+    /// The names of the files of an entry, in the order of the alphabet.
+    pub fn file_names(&self, entry_id: &str) -> Vec<String> {
+        let entry = find_entry_id(&self.database, entry_id);
+        let entry = entry.and_then(|id| self.database.entry(id));
+        entry.map(|entry| file_names(&entry)).unwrap_or_default()
+    }
+
     /// One earlier version by its number.
     pub fn version(&self, entry_id: &str, number: usize) -> Option<WholeVersion> {
         let entry = self
@@ -289,9 +296,6 @@ impl VaultDocument {
             &mut CustomIcons::default(),
         );
         read.group_path.clone_from(&today.group_path);
-        let files = version.named_attachments();
-        let mut files: Vec<_> = files.map(|(name, _)| name.to_string()).collect();
-        files.sort_unstable();
         Some(WholeVersion {
             entry: read,
             times: EntryTimes {
@@ -299,7 +303,7 @@ impl VaultDocument {
                 expires_at: expires_at(&version.times),
                 earlier_versions: 0,
             },
-            files,
+            files: file_names(&version),
             changes: Difference::of(&to_bring_back(&version, &entry)),
             costs: costs(&entry, number),
         })
@@ -418,6 +422,13 @@ impl VaultDocument {
         self.refresh_snapshot();
         Ok(BroughtBack::Done)
     }
+}
+
+fn file_names(entry: &EntryRef<'_>) -> Vec<String> {
+    let files = entry.named_attachments();
+    let mut names: Vec<_> = files.map(|(name, _)| name.to_string()).collect();
+    names.sort_unstable();
+    names
 }
 
 fn seen(entry: &EntryRef<'_>) -> HistorySeen {

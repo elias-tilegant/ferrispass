@@ -41,6 +41,7 @@ mod folders;
 mod index;
 pub mod landscape;
 mod menu;
+mod named;
 mod names;
 mod pages;
 mod rows;
@@ -1440,6 +1441,7 @@ impl MainWindowVm {
                 code_period: vault
                     .code_period(entry.key.as_str())
                     .filter(|_| whole.has_otp),
+                files: vault.file_names(entry.key.as_str()),
             },
         );
         if self
