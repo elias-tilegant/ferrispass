@@ -200,17 +200,16 @@ impl JoinService {
     fn sign_in(&mut self, tenant: Option<String>, cx: &mut Context<Self>) {
         let question = self.join.question();
         let is_awaited = move |service: &Self| service.join.question() == question;
-        let at = tenant.clone();
         let came = move |service: &mut Self, step, cx: &mut Context<Self>| {
-            if let Step::SignedIn(token, _) = &step {
-                service.token = Some((token.clone(), at.clone()));
+            if let Step::SignedIn { token, tenant, .. } = &step {
+                service.token = Some((token.clone(), tenant.clone()));
             }
             service.act(cx, |join| match step {
                 Step::Code(code) => {
                     join.code_came(code);
                     None
                 }
-                Step::SignedIn(_, account) => join.signed_in(account),
+                Step::SignedIn { account, .. } => join.signed_in(account),
                 Step::Failed(stop) => {
                     join.failed(stop);
                     None

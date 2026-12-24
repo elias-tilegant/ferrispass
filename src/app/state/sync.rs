@@ -91,6 +91,7 @@ impl AppState {
         self.apply_sync_status_for_session(target, session, SyncStatus::Syncing, cx);
 
         let task_config = config.clone();
+        let sign_ins = self.sign_ins;
         let task = cx.background_spawn(async move {
             let PublishedBytes { bytes, key } = match bytes_source {
                 BytesSource::Published(published) => published,
@@ -188,6 +189,15 @@ impl AppState {
                                 );
                             }
                         }
+                    }
+                    Err(e) if state.was_refused_before(&e, sign_ins) => {
+                        state.sync_now_for_path_inner(
+                            &callback_path,
+                            session,
+                            conflict_interactive,
+                            None,
+                            cx,
+                        );
                     }
                     Err(e) => {
                         // Queued follow-up dropped on purpose: it would hit
@@ -332,6 +342,7 @@ impl AppState {
 
         self.auto_sync_in_flight.insert(target.to_path_buf());
         let task_config = config;
+        let sign_ins = self.sign_ins;
         // The revision a conflict on this vault is waiting to be answered
         // about. The check below already names the remote's, so recognising
         // the same one costs nothing and saves fetching the whole file again
@@ -432,9 +443,10 @@ impl AppState {
                             }
                         }
                     }
-                    Err(crate::sync::service::ServiceError::Auth(
-                        crate::sync::auth::AuthError::InvalidGrant(detail),
-                    )) => {
+                    Err(error) if state.was_refused_before(&error, sign_ins) => {
+                        state.auto_sync_for_path(&callback_path, cx);
+                    }
+                    Err(ServiceError::Auth(AuthError::InvalidGrant(detail))) => {
                         state.apply_sync_status_for_session(
                             &callback_path,
                             session,
@@ -1116,14 +1128,13 @@ impl AppState {
             // them in memory would leave the two disagreeing. Sending them is
             // a different matter, and the relationship they belong to may
             // have ended while the save was running.
-            let still_bound = this
-                .update(cx, |state, _| {
-                    state.sync_session_is_current(&callback_path, session)
-                })
-                .unwrap_or(false);
-            if !still_bound {
+            let sign_ins = this.update(cx, |state, _| {
+                let still_bound = state.sync_session_is_current(&callback_path, session);
+                still_bound.then_some(state.sign_ins)
+            });
+            let Ok(Some(sign_ins)) = sign_ins else {
                 return;
-            }
+            };
 
             // Phase 2: token refresh + upload. If anything in here fails,
             // the in-memory state is already aligned with disk (from phase
@@ -1211,6 +1222,9 @@ impl AppState {
                             );
                         }
                     }
+                }
+                Err(e) if state.was_refused_before(&e, sign_ins) => {
+                    state.sync_now_for_path_inner(&callback_path, session, true, None, cx);
                 }
                 Err(e) => {
                     // A refresh token that died mid-merge must surface as

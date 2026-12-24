@@ -37,6 +37,7 @@ impl AppState {
         self.apply_sync_status_for_session(&path, session, SyncStatus::Restoring, cx);
 
         let read_path = path.clone();
+        let sign_ins = self.sign_ins;
         let task = cx.background_spawn(async move {
             // Waiting out a busy lock belongs here and not on the UI thread:
             // the wait is a second of sleeping, and the caller is a vault
@@ -59,6 +60,13 @@ impl AppState {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |state, cx| match result {
+                // Somebody has signed in again meanwhile. The settings that
+                // were read can be the ones from before.
+                _ if sign_ins != state.sign_ins
+                    && state.sync_session_is_current(&path, session) =>
+                {
+                    state.try_restore_sync_binding(path, cx);
+                }
                 // The config was there when we looked and gone when we read
                 // it: nothing to restore, and nothing to report either.
                 Ok(None) => {
@@ -172,31 +180,44 @@ impl AppState {
         }
     }
 
-    /// Somebody has signed in again for the vault of `config`, which are the
+    /// Somebody has signed in again for the vault of `signed_in`, which are the
     /// settings it has now, and the sign-in is in the keychain. If the vault is
-    /// open it syncs at once, and so does every other one of the same account
-    /// that waits for this. A locked one finds it when it is unlocked.
+    /// open and waits for this it syncs at once, and so does every other one of
+    /// the same account. A locked one finds it when it is unlocked.
+    ///
+    /// Somebody can have disconnected the vault since then, or connected it with
+    /// another file.
     pub(crate) fn signed_in_again(
         &mut self,
-        config: SyncConfig,
+        signed_in: SyncConfig,
         access_token: AccessToken,
         cx: &mut Context<Self>,
     ) {
-        let vault = config.local_path.clone();
-        let account = config.clone();
-        if let Some(session) = self.waits_for_a_sign_in(&vault) {
-            let binding = SyncBinding {
-                config,
-                access_token,
+        use crate::sync::config;
+        self.sign_ins += 1;
+        let vault = signed_in.local_path.clone();
+        // Whatever it does at this moment: the next upload writes the settings
+        // that are in memory, and the sign-in under the address can be gone.
+        self.with_sync_binding_mut_for(&vault, |binding| {
+            let known = &mut binding.config;
+            // The account can have got another address.
+            let with_its_address = SyncConfig {
+                account_email: known.account_email.clone(),
+                ..signed_in.clone()
             };
-            self.rebind_sync_for_session(&vault, session, binding);
-            // Idle, not Synced: no file was looked at yet. The sync that begins
-            // here can wait behind another one, or fail.
-            self.apply_sync_status_for_session(&vault, session, SyncStatus::Idle, cx);
+            if config::same_relationship(known, &with_its_address) {
+                // What a sync has noted since then stays.
+                known.account_id.clone_from(&signed_in.account_id);
+                known.account_email.clone_from(&signed_in.account_email);
+                known.tenant.clone_from(&signed_in.tenant);
+                known.authenticated_at = signed_in.authenticated_at;
+                binding.access_token = access_token;
+            }
+        });
+        if let Some(session) = self.waits_for_a_sign_in(&vault) {
             self.sync_now_for_path_inner(&vault, session, true, None, cx);
         }
-        let others = cx
-            .background_spawn(async move { crate::sync::config::others_of_the_account(&account) });
+        let others = cx.background_spawn(async move { config::others_of_the_account(&signed_in) });
         cx.spawn(async move |this, cx| {
             let others = others.await;
             let _ = this.update(cx, |state, cx| {
@@ -212,13 +233,25 @@ impl AppState {
         .detach();
     }
 
-    /// Not one that somebody disconnects at this moment.
+    /// Also if its last sync has failed: that says nothing about the sign-in. Not
+    /// one that somebody connects or disconnects at this moment.
     fn waits_for_a_sign_in(&self, vault: &Path) -> Option<SyncSession> {
-        let is_waiting = matches!(
-            self.sync_status_for(vault)?,
-            SyncStatus::Reconnect { .. } | SyncStatus::Connecting
-        );
+        let is_waiting = match self.sync_status_for(vault)? {
+            SyncStatus::Reconnect { .. } => true,
+            // Not one that waits for somebody to decide, or for the provider.
+            SyncStatus::Failed(_) => {
+                !self.deferred_conflicts.contains_key(vault) && !self.sync_is_backing_off(vault)
+            }
+            _ => false,
+        };
         self.sync_session_for(vault).filter(|_| is_waiting)
+    }
+
+    /// Whether `error` is about a sign-in that has another one in its place by
+    /// now. `sign_ins` is what the number was when the work began that it comes
+    /// from. That begins once more then, and nobody has to sign in.
+    pub(super) fn was_refused_before(&self, error: &ServiceError, sign_ins: u64) -> bool {
+        matches!(error, ServiceError::Auth(AuthError::InvalidGrant(_))) && sign_ins != self.sign_ins
     }
 
     /// Re-run the sync-binding restore for the active vault after a

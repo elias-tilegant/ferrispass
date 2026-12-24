@@ -367,9 +367,9 @@ impl AppState {
             return;
         }
         let generation = self.connect_operations.advance();
-        // A vault that was joined through a link signs in again where it did
-        // then.
-        let tenant = (self.reconnect_target.as_ref()).and_then(|config| config.tenant.clone());
+        // Somebody who was invited to an organization signs in again there.
+        let tenant = self.reconnect_target.as_ref();
+        let tenant = tenant.and_then(crate::sync::sign_in::where_to_sign_in);
         let task = cx.background_spawn(async move {
             crate::sync::service::request_device_code(tenant.as_deref())
         });
@@ -481,6 +481,10 @@ impl AppState {
                             // config with this fresh token instead of opening
                             // the file picker.
                             if let Some(config) = s.reconnect_target.clone() {
+                                let config = SyncConfig {
+                                    tenant: challenge.tenant.clone(),
+                                    ..config
+                                };
                                 s.finish_reconnect(config, token, cx);
                                 return;
                             }
@@ -985,6 +989,9 @@ impl AppState {
                 state.connect_operations.advance();
                 match result {
                     Ok(Some((config, access_token))) => {
+                        // It said "connecting" for this sign-in, so it waits for it.
+                        let waits = SyncStatus::Reconnect { detail: None };
+                        state.route_sync_status_for_session(&path, session, waits);
                         state.signed_in_again(config, access_token, cx);
                     }
                     Ok(None) => {}

@@ -15,8 +15,14 @@ use crate::sync::shared_vault::{self, Account, Stop};
 /// What comes of a sign-in, in this order. The last two end it.
 pub(super) enum Step {
     Code(Code),
-    /// Who it is comes with it: the page after this names the account.
-    SignedIn(AccessToken, Account),
+    SignedIn {
+        token: AccessToken,
+        /// The page after this names the account.
+        account: Account,
+        /// The organization it is for. Not the one that was asked for if Microsoft
+        /// does not know that.
+        tenant: Option<String>,
+    },
     Failed(Stop),
 }
 
@@ -103,7 +109,11 @@ fn ask(challenge: &DeviceCodeChallenge) -> Answer {
         PollOutcome::SlowDown => Answer::TooOften,
         PollOutcome::Failed(error) => Answer::Ends(Step::Failed((&error).into())),
         PollOutcome::Token(token) => Answer::Ends(match shared_vault::account(&token) {
-            Ok(account) => Step::SignedIn(token, account),
+            Ok(account) => Step::SignedIn {
+                token,
+                account,
+                tenant: challenge.tenant.clone(),
+            },
             Err(stop) => Step::Failed(stop),
         }),
     }
