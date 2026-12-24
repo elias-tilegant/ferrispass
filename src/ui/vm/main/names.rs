@@ -761,19 +761,26 @@ mod tests {
         assert_eq!(address("nas.example\n").as_deref(), Some("nas.example"));
     }
 
-    /// A value of one sign over and over takes as long as any other of its
-    /// length, and not as long as its length times itself.
+    /// Ten times the signs take ten times as long, and not a hundred times: the
+    /// text is gone through once, not once for each sign in it.
     #[test]
     fn many_signs_that_could_name_a_secret_take_no_time() {
-        let start = std::time::Instant::now();
         for sign in ["=", "a=", ":", " =", "/x=y"] {
-            let value = sign.repeat(90_000 / sign.len() / 2) + &" ".repeat(45_000);
-            let address = format!("https://nas.example/?{}", sign.repeat(90_000 / sign.len()));
-            holds_a_secret("Ort", &value);
-            holds_a_secret("Ort", &address);
+            let best_of_five = |length: usize| {
+                let many = sign.repeat(length / sign.len());
+                let value = format!("{}{}", &many[..length / 2], " ".repeat(length / 2));
+                let address = format!("https://nas.example/?{many}");
+                let ask = || {
+                    let start = std::time::Instant::now();
+                    holds_a_secret("Ort", &value);
+                    holds_a_secret("Ort", &address);
+                    start.elapsed()
+                };
+                (0..5).map(|_| ask()).min().expect("five rounds")
+            };
+            let (long, longer) = (best_of_five(9_000), best_of_five(90_000));
+            assert!(longer < 40 * long, "{sign}: {longer:?} after {long:?}");
         }
-        let taken = start.elapsed();
-        assert!(taken < std::time::Duration::from_secs(4), "{taken:?}");
     }
 
     #[test]
