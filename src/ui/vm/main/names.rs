@@ -708,6 +708,28 @@ mod tests {
         assert!(note.len() < 101_000, "{} bytes", note.len());
     }
 
+    /// Somebody copied the address with what stood before it.
+    #[test]
+    fn a_password_behind_a_space_never_shows() {
+        for sign in [
+            " ", "\t", "\n", "\u{a0}", "\u{200b}", "\u{feff}", "\u{7}", "\u{2066}",
+        ] {
+            for front in [sign.to_string(), sign.repeat(12_000)] {
+                for address_of in [
+                    "https://ida:geheim@nas.example/x",
+                    "//ida:geheim@nas.example",
+                ] {
+                    let shown = address(&format!("{front}{address_of}"));
+                    let shown = shown.unwrap_or_default();
+                    assert!(
+                        ["", "nas.example"].contains(&&*shown),
+                        "{sign:?}: {shown:?}"
+                    );
+                }
+            }
+        }
+    }
+
     /// Whether a value is a secret nobody can say of a part of it, so one that
     /// is too long to look at is hidden.
     #[test]
