@@ -124,6 +124,10 @@ impl ServerAddress {
     /// Whoever chooses a program for `https://db02.example` wants to connect
     /// to that host with it.
     pub fn choose(&mut self, program: ServerProgram) {
+        if self.parts().is_for_something_else() {
+            // Nobody sees this one any more.
+            self.port.clear();
+        }
         let without_it = split_scheme(self.address.trim());
         let without_it = without_it.map(|(_, rest)| Zeroizing::new(rest.to_string()));
         if let Some(rest) = without_it {

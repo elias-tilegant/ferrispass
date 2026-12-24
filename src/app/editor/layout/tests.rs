@@ -1,4 +1,4 @@
-use super::super::testing::{editor, field, new_editor, system};
+use super::super::testing::{editor, editor_in, field, new_editor, system};
 use super::*;
 use crate::app::editor::{ServerProgram, Unready};
 use crate::i18n::{Language, shown_in};
@@ -391,7 +391,7 @@ fn the_three_fields_of_a_server_show_what_is_saved() {
         for (field, text) in typed {
             db.set_text(field, text);
         }
-        assert_eq!(db.fields().url, saved, "{file} {typed:?}");
+        assert_eq!(db.to_save().url, saved, "{file} {typed:?}");
         let texts = [Address, ConnectWith, Port].map(|field| db.text(field).to_string());
         assert_eq!(texts, shown, "{file} {typed:?}");
     }
@@ -488,7 +488,7 @@ fn a_login_becomes_a_server_without_a_word_about_the_program() {
     let mut db = editor(&fields);
     db.set_kind(EditKind::Server);
     // The file has to say it, or nobody could tell that it is a server.
-    assert_eq!(db.fields().url, "ssh://db02.example");
+    assert_eq!(db.to_save().url, "ssh://db02.example");
     assert_eq!(db.changes(), [FormField::Kind]);
     db.set_connect_with(ServerProgram::Vnc);
     assert_eq!(db.changes(), [FormField::Kind, FormField::ConnectWith]);
@@ -870,4 +870,177 @@ fn a_network_can_go_by_its_own_name() {
     let mut card = new_editor(EditKind::Card);
     card.set_text(extra(KEY_NUMBER), "4000 0012");
     assert_eq!(card.proposed(&title), None);
+}
+
+fn slots(editor: &EditSession, name: &str) -> Vec<Slot> {
+    let slots = editor.lines().into_iter().flatten();
+    slots.filter(|slot| slot.field == extra(name)).collect()
+}
+
+/// A name that was typed for an own field counts for that row and no longer
+/// than the row is there.
+#[test]
+fn a_field_has_one_place_once_no_row_is_named_after_it() {
+    let secret_place = EntryField::Extra(KEY_PIN.into());
+    let mut card = editor(&EntryDraft {
+        custom_fields: vec![secret(KEY_NUMBER, "4000 0012"), secret(KEY_CVV, "123")],
+        ..login()
+    });
+    let row = card.add_extra(field("", ""));
+    card.set_extra(row, field(KEY_PIN, ""));
+    assert_eq!(slots(&card, KEY_PIN).len(), 2, "while it is named");
+    let other = card.add_extra(field("Bank", "north"));
+    let after = card.add_extra(field(KEY_PIN, ""));
+    card.remove_extra(other);
+    let slots_now = slots(&card, KEY_PIN);
+    assert_eq!(slots_now.len(), 3);
+    assert_eq!(slots_now[2].own, Some(after - 1), "it has moved up");
+    card.remove_extra(after - 1);
+    card.remove_extra(row);
+    card.set_text(&secret_place, "1234");
+    assert_eq!(slots(&card, KEY_PIN).len(), 1);
+    card.take_back(&secret_place.into());
+    assert!(!card.has_changes());
+
+    let mut nhp = editor(&system());
+    let row = nhp.add_extra(field(KEY_HOST, "other.example"));
+    nhp.remove_extra(row);
+    assert_eq!(slots(&nhp, KEY_HOST).len(), 1);
+    nhp.add_extra(field(KEY_HOST, "other.example"));
+    nhp.take_back(&extra(KEY_HOST));
+    assert!(!nhp.has_changes());
+    assert_eq!(slots(&nhp, KEY_HOST).len(), 1);
+
+    // With another kind the field has a place of its own.
+    let mut mail = editor(&login());
+    mail.add_extra(field(KEY_SSID, "Guest"));
+    mail.set_kind(EditKind::Wifi);
+    assert_eq!(slots(&mail, KEY_SSID).len(), 1);
+    assert_eq!(slots(&mail, KEY_SSID)[0].own, None);
+}
+
+/// Somebody gives an own field the name of one that is there and that the
+/// login shows as "Server". That one stays where it is.
+#[test]
+fn an_own_field_does_not_hide_the_one_that_has_the_name() {
+    let mut mail = login();
+    mail.custom_fields = vec![field(KEY_HOST, "sap01")];
+    let mut mail = editor(&mail);
+    let before = labels(&mail);
+    assert!(before.contains(&"-Server".to_string()), "{before:?}");
+    let row = mail.add_extra(field("", ""));
+    mail.set_extra(row, field(KEY_HOST, "other"));
+    let own: Vec<Option<usize>> = slots(&mail, KEY_HOST).iter().map(|it| it.own).collect();
+    assert_eq!(own, [None, Some(row)]);
+    // Also if the row that gets the name stands in front of it.
+    let mut fields = login();
+    fields.custom_fields = vec![field("Host", "other"), field(KEY_HOST, "sap01")];
+    let mut two = editor(&fields);
+    two.set_extra(0, field(KEY_HOST, "other"));
+    assert_eq!(two.text(extra(KEY_HOST)).as_str(), "sap01");
+    two.set_text(extra(KEY_HOST), "sap02");
+    let values = two.fields().custom_fields.iter();
+    let values: Vec<&str> = values.map(|it| it.value.as_str()).collect();
+    assert_eq!(values, ["other", "sap02"]);
+
+    // One that got its name back is the one that has it again.
+    fields.custom_fields = vec![field("Bank", "north"), field("Portal", "south")];
+    let mut two = editor(&fields);
+    two.set_extra(1, field("Gate", "south"));
+    two.take_back(&extra("Gate"));
+    assert!(!two.has_changes());
+    two.set_extra(0, field("Portal", "north"));
+    assert_eq!(two.text(extra("Portal")).as_str(), "south");
+    mail.remove_extra(row);
+    assert_eq!(labels(&mail), before);
+}
+
+/// The address is a host alone, and the entry goes on being a system or remote
+/// access because of its other fields. So nothing is written for it.
+#[test]
+fn an_address_only_changes_where_the_editor_says_so() {
+    let mut remote = login();
+    remote.url = "vpn.example.com".into();
+    remote.custom_fields = vec![field(KEY_REMOTE_CLIENT, "AnyConnect")];
+    let mut nhp = system();
+    nhp.url = "sap01.example.com".into();
+    for fields in [&remote, &nhp] {
+        let mut entry = editor(fields);
+        entry.set_kind(EditKind::Server);
+        assert_eq!(entry.changes(), []);
+        assert_eq!(entry.to_save().url, fields.url);
+        entry.set_connect_with(ServerProgram::Rdp);
+        assert_eq!(entry.changes(), [FormField::ConnectWith]);
+        assert_eq!(entry.to_save().url, format!("rdp://{}", fields.url));
+        entry.take_back(&FormField::ConnectWith);
+        assert_eq!(entry.to_save().url, fields.url);
+    }
+    // Without that field it is the server that the form shows.
+    let mut entry = editor(&remote);
+    entry.set_kind(EditKind::Server);
+    entry.set_text(extra(KEY_REMOTE_CLIENT), "");
+    assert_eq!(entry.to_save().url, "ssh://vpn.example.com");
+    assert_eq!(entry.changes()[0], FormField::Kind);
+
+    // The program that is shown anyway is no choice.
+    let mut db = login();
+    db.url = "db02.example".into();
+    let mut db = editor(&db);
+    db.set_kind(EditKind::Server);
+    db.set_connect_with(ServerProgram::Ssh);
+    assert_eq!(db.changes(), [FormField::Kind]);
+    db.take_back(&FormField::Kind);
+    assert_eq!(db.to_save().url, "db02.example");
+    assert!(!db.has_changes());
+
+    // Nor is it another address without it.
+    let mut loud = server();
+    loud.url = "SSH://db02.example:22".into();
+    let mut loud = editor(&loud);
+    loud.set_kind(EditKind::Login);
+    loud.set_text(EntryField::Url, "db02.example:22");
+    loud.set_kind(EditKind::Server);
+    assert_eq!(loud.changes(), []);
+    assert_eq!(loud.to_save().url, "SSH://db02.example:22");
+}
+
+/// A name is saved without the blanks around it, so everything else goes by
+/// that name as well.
+#[test]
+fn a_name_with_blanks_counts_as_it_will_be_saved() {
+    let mut note = editor(&EntryDraft {
+        title: "Plan".into(),
+        notes: "hello".into(),
+        ..EntryDraft::default()
+    });
+    assert_eq!(note.kind_after_saving(), EditKind::Note);
+    note.add_extra(field(" SAP_CUSTOM ", "x"));
+    assert_eq!(note.kind_after_saving(), EditKind::Login);
+
+    let mut mail = new_editor(EditKind::Login);
+    mail.set_text(EntryField::Title, "Mail");
+    mail.add_extra(field(&format!(" {KEY_HOST}"), "sap01"));
+    mail.add_extra(field(&format!(" {KEY_INSTANCE} "), "bad"));
+    assert_eq!(mail.kind_after_saving(), EditKind::Sap);
+    assert!(matches!(mail.unready(), Some(Unready::Wrong(..))));
+    let mut cabin = new_editor(EditKind::Login);
+    cabin.add_extra(field(&format!("{KEY_SSID} "), "Guest"));
+    assert_eq!(cabin.to_save().standard_icon, Some(12));
+
+    let mut nhp = new_editor(EditKind::Sap);
+    nhp.add_extra(field(&format!(" {KEY_SID}"), "NHP"));
+    let title = nhp.proposed(&EntryField::Title.into());
+    assert_eq!(title.as_deref(), Some("NHP"));
+
+    // One that the file has with them keeps them.
+    let mut database = keepass::Database::new();
+    let mut root = database.root_mut();
+    let mut entry = root.add_entry();
+    entry.set_unprotected("Title", "Mail");
+    entry.set_unprotected(" Portal ", "north");
+    let id = entry.id().to_string();
+    let mut mail = editor_in(database, &id);
+    mail.set_text(EntryField::Notes, "more");
+    assert_eq!(mail.to_save().custom_fields[0].key, " Portal ");
+    assert_eq!(mail.changes(), [EntryField::Notes.into()]);
 }

@@ -79,6 +79,21 @@ fn a_chosen_program_replaces_the_browser() {
     assert_eq!(address.url(None), "rdp://db02.example/x");
 }
 
+/// The port of the server is not in sight while there is a website.
+#[test]
+fn a_port_does_not_come_back_with_another_address() {
+    for (website, url) in [
+        ("https://other.example", "ssh://other.example"),
+        ("https://other.example:8443", "ssh://other.example:8443"),
+    ] {
+        let mut address = ServerAddress::of("rdp://db02.example:3390");
+        address.address = Zeroizing::new(website.into());
+        assert_eq!(address.parts().port, "");
+        address.choose(ServerProgram::Ssh);
+        assert_eq!(address.url(None), url);
+    }
+}
+
 #[test]
 fn debug_does_not_show_the_address() {
     let text = format!("{:?}", ServerAddress::of("ssh://root:geheim@db02"));

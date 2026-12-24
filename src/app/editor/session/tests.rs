@@ -703,3 +703,68 @@ fn a_new_card_or_network_gets_its_icon() {
     };
     assert_eq!(editor(&starred).to_save().standard_icon, Some(5));
 }
+
+/// Nobody can see that the two that show dots are open in the file, nor change
+/// it there. The number can be read, and KeePassDX leaves it open.
+#[test]
+fn what_shows_dots_on_a_card_is_protected_once_it_is_written() {
+    let mut fields = card(None);
+    fields.custom_fields.retain(|it| it.key == "Number");
+    fields.custom_fields.push(extra("CVV", "123"));
+    fields.custom_fields.push(extra("PIN", "4711"));
+    let mut there = editor(&fields);
+    for name in ["CVV", "PIN"] {
+        let now = |editor: &EditSession| {
+            let value = editor.to_save().value(&key(name)).expect("a value");
+            (value.text.to_string(), value.protected)
+        };
+        let was = now(&there);
+        assert!(there.shows_dots(&key(name).into()));
+        there.set_text(key(name), "5678");
+        assert_eq!(now(&there), ("5678".to_string(), true), "{name}");
+        there.set_text(key(name), "");
+        there.set_text(key(name), "5678");
+        assert_eq!(now(&there), ("5678".to_string(), true), "{name} again");
+        there.set_text(key(name), &was.0);
+        assert_eq!(now(&there), was, "as in the file");
+        assert!(!there.has_changes());
+    }
+    // On anything else it is a field somebody gave this name.
+    let mut mail = editor(&in_file());
+    mail.add_extra(extra("PIN", ""));
+    mail.set_text(key("PIN"), "1");
+    assert!(!mail.fields().value(&key("PIN")).expect("a value").protected);
+}
+
+/// Somebody has typed a name that a system has a field for, and taken it back.
+/// The value that is typed there later did not come from another field.
+#[test]
+fn a_name_that_was_given_up_makes_no_field_a_renamed_one() {
+    let line = "SAP_LINE";
+    let mut fields = system();
+    fields.custom_fields.push(extra("Note1", "sap02"));
+    let row_of = |nhp: &EditSession, name: &str| {
+        let mut rows = nhp.fields().custom_fields.iter();
+        rows.position(|it| it.key == name).expect("the field")
+    };
+    let renamed_and_back = |nhp: &mut EditSession| {
+        nhp.set_extra(row_of(nhp, "Note1"), extra(line, "sap02"));
+        assert_eq!(nhp.changes(), [key(line).into()], "one that was renamed");
+        nhp.take_back(&key(line).into());
+    };
+    let added_and_removed = |nhp: &mut EditSession| {
+        let row = nhp.add_extra(extra(line, ""));
+        nhp.remove_extra(row);
+    };
+    let ways: [&dyn Fn(&mut EditSession); 2] = [&renamed_and_back, &added_and_removed];
+    for (way, change) in ways.into_iter().enumerate() {
+        let mut nhp = editor(&fields);
+        change(&mut nhp);
+        assert!(!nhp.has_changes(), "{way}");
+        nhp.remove_extra(row_of(&nhp, "Note1"));
+        nhp.set_text(key(line), "sap02");
+        let changes = nhp.changes();
+        assert!(changes.contains(&key("Note1").into()), "{way}");
+        assert!(changes.contains(&key(line).into()), "{way}");
+    }
+}

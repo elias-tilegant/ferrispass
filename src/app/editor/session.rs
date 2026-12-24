@@ -89,6 +89,8 @@ pub struct EditSession {
     pub(super) kinds_before: Vec<EditKind>,
     /// What was added to the form and can still be empty.
     pub(super) opened: Vec<FormField>,
+    /// The rows of the extra fields that got their name here.
+    named_here: Vec<usize>,
     /// The address in the form as a server has it.
     server: ServerAddress,
     /// The month a card is valid until as somebody typed it, which can be no
@@ -137,6 +139,7 @@ impl EditSession {
             blank_kind: kind,
             kinds_before: Vec::new(),
             opened: Vec::new(),
+            named_here: Vec::new(),
             server: ServerAddress::default(),
             month: None,
             rolled: None,
@@ -173,6 +176,8 @@ impl EditSession {
         let was_server = self.kind == EditKind::Server;
         self.kinds_before.push(self.kind);
         self.kind = kind;
+        // It has another form now, with a place for some of them.
+        self.named_here.clear();
         // Nobody would see any more what is wrong with it.
         self.month = None;
         if kind == EditKind::Server {
@@ -214,17 +219,27 @@ impl EditSession {
     /// the one in the file is that one, however it is spelled there.
     fn write_address(&mut self) {
         let in_file = &self.fields_in_file().url;
-        let was = ServerAddress::of(in_file);
-        let is_server = self.kind == EditKind::Server;
-        let usual = is_server.then(ServerProgram::default);
-        // A host alone has to say how to connect to it once it is a server.
-        let is_host =
-            was.program.is_none() && !was.address.is_empty() && !was.is_for_something_else();
-        self.form.fields.url = if self.server.parts() == was.parts() && !(is_server && is_host) {
+        let changed = self.server.changed_parts(&ServerAddress::of(in_file));
+        self.form.fields.url = if changed.is_empty() {
             in_file.clone()
         } else {
-            self.server.url(usual)
+            self.server.url(None)
         };
+    }
+
+    /// A host alone has to say how to connect to it, or nobody could tell that
+    /// it is a server. It is written only if it makes the entry one: that is
+    /// the change of the kind then. Anything else in the entry goes before it.
+    fn say_how_to_connect(&self, fields: &mut EntryDraft) {
+        if self.kind != EditKind::Server || EditKind::of(fields) == EditKind::Server {
+            return;
+        }
+        let address = ServerAddress::of(&fields.url);
+        let usual = Some(ServerProgram::default());
+        let was = std::mem::replace(&mut fields.url, address.url(usual));
+        if EditKind::of(fields) != EditKind::Server {
+            fields.url = was;
+        }
     }
 
     /// What is in the form.
@@ -325,12 +340,19 @@ impl EditSession {
         } else {
             text.to_string()
         };
-        let value = FieldValue {
-            text: Zeroizing::new(text),
-            protected: self.value(field).or_else(|| before.clone()).map_or_else(
+        let protected = if self.is_always_dots(field) {
+            // Nobody could see that it is open in the file, nor change that.
+            !as_in_file || before.as_ref().is_some_and(|value| value.protected)
+        } else {
+            let now = self.value(field).or_else(|| before.clone());
+            now.map_or_else(
                 || matches!(field, EntryField::Extra(key) if is_secret(key)),
                 |value| value.protected,
-            ),
+            )
+        };
+        let value = FieldValue {
+            text: Zeroizing::new(text),
+            protected,
         };
         let is_extra = matches!(field, EntryField::Extra(_));
         let is_gone = is_extra && value.text.is_empty() && before.as_ref() != Some(&value);
@@ -347,15 +369,25 @@ impl EditSession {
             return self.form.fields.value(field);
         };
         let extra = &self.form.fields.custom_fields[self.row_of(key)?];
-        let key = EntryField::Extra(extra.key.clone());
-        self.form.fields.value(&key)
+        Some(FieldValue {
+            text: Zeroizing::new(extra.value.clone()),
+            protected: extra.protected,
+        })
     }
 
     fn put(&mut self, field: &EntryField, value: Option<FieldValue>) {
         if let EntryField::Extra(key) = field
             && let Some(row) = self.row_of(key)
         {
-            self.form.fields.custom_fields[row].key.clone_from(key);
+            let Some(value) = value else {
+                return self.remove_extra(row);
+            };
+            self.form.fields.custom_fields[row] = CustomField {
+                key: key.clone(),
+                value: value.text.to_string(),
+                protected: value.protected,
+            };
+            return;
         }
         self.form.fields.put(field, value);
     }
@@ -367,6 +399,7 @@ impl EditSession {
             while let Some(row) = self.row_of(key) {
                 let is_last = self.rows_of(key).count() == 1;
                 if is_last && value.is_some() {
+                    self.named_here.retain(|named| *named != row);
                     break;
                 }
                 self.remove_extra(row);
@@ -445,10 +478,11 @@ impl EditSession {
 
     /// Adds an extra field and returns its row in `fields().custom_fields`.
     pub fn add_extra(&mut self, field: CustomField) -> usize {
-        let name = EntryField::Extra(field.key.trim().to_string());
-        self.opened.push(name.into());
-        self.form.fields.custom_fields.push(field);
-        self.form.fields.custom_fields.len() - 1
+        let rows = &mut self.form.fields.custom_fields;
+        rows.push(field);
+        let row = rows.len() - 1;
+        self.named_here.push(row);
+        row
     }
 
     /// Name, value and protection of the extra field in this row.
@@ -456,22 +490,20 @@ impl EditSession {
         let Some(extra) = self.form.fields.custom_fields.get_mut(row) else {
             return;
         };
-        let [was, name] = [&*extra, &field].map(|it| {
-            let name = EntryField::Extra(it.key.trim().to_string());
-            FormField::from(name)
-        });
+        let is_another_name = extra.key.trim() != field.key.trim();
         *extra = field;
-        if was != name {
-            if let Some(at) = self.opened.iter().position(|opened| *opened == was) {
-                self.opened.remove(at);
-            }
-            self.opened.push(name);
+        if is_another_name && !self.named_here.contains(&row) {
+            self.named_here.push(row);
         }
     }
 
     pub fn remove_extra(&mut self, row: usize) {
         if row < self.form.fields.custom_fields.len() {
             self.form.fields.custom_fields.remove(row);
+            self.named_here.retain(|named| *named != row);
+            for named in self.named_here.iter_mut().filter(|named| **named > row) {
+                *named -= 1;
+            }
         }
     }
 
@@ -586,6 +618,7 @@ impl EditSession {
         match (self.row_of(key), old_name) {
             (Some(row), Some((EntryField::Extra(old), _))) => {
                 self.form.fields.custom_fields[row].key = old;
+                self.named_here.retain(|named| *named != row);
             }
             _ => self.put_back(field, was),
         }
@@ -608,8 +641,26 @@ impl EditSession {
             .map(|(row, _)| row)
     }
 
+    /// The row that goes by this name. While somebody gives another one the
+    /// same name, it is the one that had it before.
     fn row_of(&self, key: &str) -> Option<usize> {
-        self.rows_of(key).next()
+        let mut rows = self.rows_of(key);
+        let had_it = |row: &usize| !self.named_here.contains(row);
+        rows.find(had_it).or_else(|| self.rows_of(key).next())
+    }
+
+    /// Whether this row got its name in this editor.
+    pub(super) fn is_row_named_here(&self, row: usize) -> bool {
+        self.named_here.contains(&row)
+    }
+
+    /// Whether the extra field that goes by this name got it in this editor.
+    pub(super) fn is_named_here(&self, field: &EntryField) -> bool {
+        let EntryField::Extra(key) = field else {
+            return false;
+        };
+        let row = self.row_of(key);
+        row.is_some_and(|row| self.is_row_named_here(row))
     }
 
     /// Answers a question a save came back with. Save again after the last
@@ -648,17 +699,28 @@ impl EditSession {
         self.kind = in_vault.map_or(self.blank_kind, |entry| EditKind::of(entry.fields()));
         self.kinds_before.clear();
         self.opened.clear();
+        self.named_here.clear();
         self.month = None;
         self.take_address_apart();
+    }
+
+    /// What is in the form, each extra field under the name it is saved with.
+    pub(super) fn under_their_names(&self) -> EntryDraft {
+        let mut fields = self.form.fields.clone();
+        for extra in &mut fields.custom_fields {
+            extra.key = self.name_of(extra).to_string();
+        }
+        fields
     }
 
     /// What is in the form, with the name that stands there in gray. An entry
     /// that has had no name before is not given one along the way.
     pub(in crate::app) fn to_save(&self) -> EntryDraft {
-        let mut fields = self.form.fields.clone();
+        let mut fields = self.under_their_names();
         if let Some(name) = self.proposed(&EntryField::Title.into()) {
             fields.title = name;
         }
+        self.say_how_to_connect(&mut fields);
         if self.is_new() {
             let icon = self.kind.standard_icon();
             fields.standard_icon = icon.or_else(|| EditKind::of(&fields).standard_icon());
@@ -692,14 +754,13 @@ impl EditSession {
     fn renamed(&self, writes: &[FieldWrite]) -> Vec<(EntryField, EntryField)> {
         let in_file = self.fields_in_file();
         let is_own = |field: &EntryField| !self.is_of_a_kind(field);
-        let is_named_here = |field: &EntryField| self.opened.contains(&field.into());
         let writes = writes
             .iter()
             .filter(|write| matches!(write.field, EntryField::Extra(_)));
         let mut added: Vec<&FieldWrite> = writes
             .clone()
             .filter(|write| in_file.value(&write.field).is_none())
-            .filter(|write| is_own(&write.field) || is_named_here(&write.field))
+            .filter(|write| is_own(&write.field) || self.is_named_here(&write.field))
             .collect();
         let removed = writes.filter(|write| write.value.is_none() && is_own(&write.field));
         removed
