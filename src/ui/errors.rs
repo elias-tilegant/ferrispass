@@ -35,13 +35,19 @@ pub fn mutation_message(error: &MutationError) -> String {
 /// read like a corrupt file.
 pub fn open_message(error: &DatabaseOpenError) -> String {
     match error {
-        // A wrong password fails the HMAC before anything is parsed, so it
-        // surfaces as a key, cryptography or format error depending on where
-        // the mismatch lands. A user cannot tell those apart and does not
-        // need to: the action is the same.
-        DatabaseOpenError::Key(_)
-        | DatabaseOpenError::Cryptography(_)
-        | DatabaseOpenError::Format(_) => "Wrong master password or key file.".to_string(),
+        // A KDBX 4 file tells a wrong password by a checksum. The contents of
+        // the older formats are decrypted first, and what comes out with a
+        // wrong password can fail there already. A user cannot tell those
+        // apart and does not need to: the action is the same.
+        DatabaseOpenError::Key(_) | DatabaseOpenError::Cryptography(_) => {
+            "Wrong master password or key file.".to_string()
+        }
+        // All of these come from the header, or after the password was right.
+        // Without the reason, which can quote the vault.
+        DatabaseOpenError::Format(_) => {
+            "This vault file is damaged. Restore it from a backup or from your cloud provider."
+                .to_string()
+        }
         // Not "cannot open KDBX 3": it can, and does. What it cannot open
         // is the pre-release KeePass 2 format, and a header whose version
         // will not parse at all.
@@ -78,9 +84,18 @@ pub fn open_message(error: &DatabaseOpenError) -> String {
 mod tests {
     use super::*;
 
-    /// The overwhelmingly common failure is a mistyped password, and it
-    /// arrives as whichever low-level error the mismatch happened to trip.
-    /// All of them have to read as "wrong password", not as "corrupt file".
+    /// Typing the password once more is no help here. What exactly is wrong
+    /// stays out, because it can quote the vault.
+    #[test]
+    fn a_damaged_file_is_not_a_wrong_password() {
+        // A header with a field that does not exist.
+        let file = b"\x03\xd9\xa2\x9a\x67\xfb\x4b\xb5\0\0\x04\0\xff\0\0\0\0";
+        let key = keepass::DatabaseKey::new().with_password("test");
+        let error = keepass::Database::parse(file, key).expect_err("no vault");
+        assert!(matches!(error, DatabaseOpenError::Format(_)), "{error:?}");
+        assert!(open_message(&error).contains("damaged"));
+    }
+
     #[test]
     fn a_truncated_file_points_at_a_backup() {
         assert!(
