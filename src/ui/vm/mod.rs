@@ -4,7 +4,9 @@
 //! `AppState`'s functions. It draws nothing, so its rules can be tested without
 //! a window.
 
+pub mod after_leave;
 pub mod lock;
 pub mod panel;
 pub mod question;
 pub mod save;
+pub mod security;

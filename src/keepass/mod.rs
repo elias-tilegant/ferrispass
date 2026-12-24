@@ -8,9 +8,10 @@ mod save_trouble;
 
 pub(crate) use document::{ChangedFile, DecodedDatabase, Unmergeable, key_from_sources};
 pub use document::{
-    Deleted, EditDone, EditMerge, EditOutcome, EntryDraft, EntryField, FAVORITE_TAG, FieldQuestion,
-    FieldValue, FieldWrite, MutationError, OpenedEntry, OtpDisplay, SaveAbortHandle, SaveError,
-    SavePayload, SaveReceipt, StrengthReport, VaultDocument, merge_edit,
+    Deleted, EditDone, EditMerge, EditOutcome, EntryDraft, EntryField, EntryPast, FAVORITE_TAG,
+    FieldQuestion, FieldValue, FieldWrite, HeldEntry, KnownStrength, MutationError, OpenedEntry,
+    OtpDisplay, PasswordStamp, PasswordState, PasswordToEstimate, SaveAbortHandle, SaveError,
+    SavePayload, SaveReceipt, StrengthReport, VaultDocument, is_reference, merge_edit,
 };
 #[cfg(test)]
 pub(crate) use history::archive;
