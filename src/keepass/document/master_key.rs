@@ -22,6 +22,7 @@ pub(crate) struct NewKey {
     key: DatabaseKey,
     /// What the file says about when its key was changed.
     changed: NaiveDateTime,
+    number: KeyNumber,
 }
 
 /// Which key it is since the vault was unlocked, counted from the one it was
@@ -70,19 +71,21 @@ impl VaultDocument {
         NewKey {
             key: self.key_with(password),
             changed: keepass::db::Times::now(),
+            number: KeyNumber(self.key_number.0 + 1),
         }
     }
 
     /// The file has `new` now. The key from before stays until
     /// [`Self::the_cloud_has`] a file with the new one, if there is a cloud
     /// copy: somebody may have changed that copy meanwhile, and it still opens
-    /// with the old key alone.
+    /// with the old key alone. A sync can have been faster and brought it there
+    /// already.
     pub(crate) fn take_key(&mut self, new: NewKey, has_cloud_copy: bool) {
         let before = std::mem::replace(&mut self.database_key, new.key);
-        if has_cloud_copy {
+        if has_cloud_copy && self.cloud_key < new.number {
             self.former_keys.push((self.key_number, before));
         }
-        self.key_number = KeyNumber(self.key_number.0 + 1);
+        self.key_number = new.number;
         self.has_password = true;
         self.database.meta.master_key_changed = Some(new.changed);
         // A merge that was worked out before has the old date in it, and does
@@ -99,8 +102,10 @@ impl VaultDocument {
             .collect()
     }
 
-    /// Which of the vault's keys it has now. What is sent to the cloud takes
-    /// this along, taken no later than its bytes.
+    /// Which of the vault's keys it has now. Not always that of the file: a
+    /// save tells the vault only after it has written. What goes to the cloud
+    /// takes the number along that [`PublishedBytes`] came with.
+    #[cfg(test)]
     pub(crate) fn key_number(&self) -> KeyNumber {
         self.key_number
     }
@@ -110,7 +115,14 @@ impl VaultDocument {
     /// meanwhile. They must not stay: whoever knows an old password could
     /// otherwise still bring changes in.
     pub(crate) fn the_cloud_has(&mut self, sent: KeyNumber) {
+        self.cloud_key = self.cloud_key.max(sent);
         self.former_keys.retain(|(number, _)| *number >= sent);
+    }
+
+    /// Whether the copy in the cloud may still have a key from before the
+    /// vault's own.
+    pub(crate) fn the_cloud_may_have_an_old_key(&self) -> bool {
+        !self.former_keys.is_empty()
     }
 
     /// Whether `revision` is the vault's file as it is now. Not while a save
@@ -124,8 +136,11 @@ impl VaultDocument {
         })
     }
 
+    /// The copy is no longer one of this vault, and nothing is known about the
+    /// next one.
     pub(crate) fn forget_former_keys(&mut self) {
         self.former_keys.clear();
+        self.cloud_key = KeyNumber::default();
     }
 
     #[cfg(test)]
@@ -175,6 +190,7 @@ impl SavePayload {
     pub(crate) fn with_key(mut self, new: &NewKey) -> Self {
         self.database.meta.master_key_changed = Some(new.changed);
         self.database_key = new.key.clone();
+        self.key_number = new.number;
         self.must_open = true;
         self
     }

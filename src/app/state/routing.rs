@@ -655,7 +655,7 @@ impl AppState {
         &self,
         target: &Path,
         session_id: VaultSessionId,
-    ) -> Option<impl FnOnce() -> Result<Arc<Vec<u8>>, crate::keepass::SaveError> + Send + 'static>
+    ) -> Option<impl FnOnce() -> Result<PublishedBytes, crate::keepass::SaveError> + Send + 'static>
     {
         if self.active_vault_session_id == Some(session_id)
             && let VaultStatus::Open { path, document, .. } = &self.vault

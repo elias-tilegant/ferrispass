@@ -317,7 +317,10 @@ impl AppState {
             binding.config.uploaded_local_revision = Some(revision);
             updated = Some(binding.config.clone());
         });
-        self.the_cloud_has(target, session.vault, key);
+        // Not after the relationship has ended: that was another copy.
+        if updated.is_some() {
+            self.the_cloud_has(target, session.vault, key);
+        }
         updated
     }
 
@@ -328,7 +331,7 @@ impl AppState {
     /// written before the field existed reads as ahead, which costs one
     /// upload rather than stranding an edit.
     ///
-    /// `key` is the one that opens what was sent, or one from before it.
+    /// `key` is the one that opens what was sent.
     ///
     /// The disk write is the caller's, so a test can drive the decision
     /// without writing into the user's configuration directory. Both call
@@ -347,7 +350,10 @@ impl AppState {
             binding.config.uploaded_local_revision = Some(uploaded_revision);
             updated = Some(binding.config.clone());
         });
-        self.the_cloud_has(target, session.vault, key);
+        // Not after the relationship has ended: that was another copy.
+        if updated.is_some() {
+            self.the_cloud_has(target, session.vault, key);
+        }
         updated
     }
 

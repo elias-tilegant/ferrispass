@@ -76,20 +76,12 @@ impl AppState {
             self.try_restore_sync_binding(target.to_path_buf(), cx);
             return;
         };
-        let (bytes_source, key) = match published {
-            Some(PublishedBytes { bytes, key }) => (BytesSource::Published(bytes), key),
-            None => {
-                let Some(reader) = self.current_bytes_reader_for_session(target, session.vault)
-                else {
-                    return;
-                };
-                // The key from before the file is read. What is read opens
-                // with that one or with one that came after it.
-                let Some(document) = self.document_for_session(target, session.vault) else {
-                    return;
-                };
-                (BytesSource::Read(Box::new(reader)), document.key_number())
-            }
+        let bytes_source = match published {
+            Some(published) => BytesSource::Published(published),
+            None => match self.current_bytes_reader_for_session(target, session.vault) {
+                Some(reader) => BytesSource::Read(Box::new(reader)),
+                None => return,
+            },
         };
         let local_path = target.to_path_buf();
         self.syncs_in_flight
@@ -99,8 +91,8 @@ impl AppState {
 
         let task_config = config.clone();
         let task = cx.background_spawn(async move {
-            let bytes = match bytes_source {
-                BytesSource::Published(bytes) => bytes,
+            let PublishedBytes { bytes, key } = match bytes_source {
+                BytesSource::Published(published) => published,
                 BytesSource::Read(reader) => reader().map_err(|error| {
                     crate::sync::service::ServiceError::LocalVault(error.to_string())
                 })?,
@@ -108,7 +100,7 @@ impl AppState {
             let token = crate::sync::service::ensure_provider_ready(&task_config, token)?;
             let outcome = crate::sync::service::upload_after_save(&task_config, &token, &bytes)?;
             let uploaded = crate::sync::config::local_revision(&bytes);
-            Ok::<_, crate::sync::service::ServiceError>((outcome, token, uploaded))
+            Ok::<_, crate::sync::service::ServiceError>((outcome, token, uploaded, key))
         });
 
         let callback_path = local_path;
@@ -139,7 +131,7 @@ impl AppState {
                         .as_ref()
                         .is_some_and(|pending| pending.session == session && pending.interactive);
                 match result {
-                    Ok((outcome, fresh_token, uploaded_revision)) => {
+                    Ok((outcome, fresh_token, uploaded_revision, key)) => {
                         state.with_sync_binding_mut_for_session(
                             &callback_path,
                             session,
@@ -888,8 +880,6 @@ impl AppState {
         };
         let payload = document.save_payload_for_database(merged);
         let known_icons = document.known_icons();
-        // The merge is given up if the vault gets another key meanwhile.
-        let key = document.key_number();
 
         // Hold the per-path save slot for the whole of phase 1 so ordinary
         // saves queue behind the merge write instead of racing it on disk.
@@ -940,7 +930,7 @@ impl AppState {
                 Ok(receipt) => (Some(receipt), None),
                 Err(error) => (None, Some((error.trouble(), error.to_string()))),
             };
-            let published_bytes = this
+            let published = this
                 .update(cx, |state, cx| {
                     // Release the per-path save slot taken above; pick up
                     // any ordinary-save request that queued behind the
@@ -1099,12 +1089,16 @@ impl AppState {
                         return None;
                     }
 
-                    (installed && durable).then(|| receipt.bytes())
+                    (installed && durable).then(|| receipt.published())
                 })
                 .ok()
                 .flatten();
 
-            let Some(published_bytes) = published_bytes else {
+            let Some(PublishedBytes {
+                bytes: published_bytes,
+                key,
+            }) = published
+            else {
                 return;
             };
 

@@ -316,6 +316,74 @@ fn an_upload_from_before_the_change_keeps_the_old_password(cx: &mut TestAppConte
     assert_eq!(former_keys(&app, &file, cx), 0);
 }
 
+/// A sync that begins while the change is on its way reads the file from before
+/// it or the one after it. The vault knows which one that was.
+#[gpui::test(iterations = 24)]
+fn a_sync_during_the_change_knows_which_file_it_sent(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let file = app.open("personal.kdbx", cx);
+    let cloud = bind_to(&app, &file, cx);
+    app.start_edit(&file, "before", cx);
+    cx.run_until_parked();
+    app.start(&file, OLD, NEW, cx).expect("it begins");
+    app.state.update(cx, |state, cx| state.sync_now(cx));
+    loop {
+        let more = cx.executor().tick();
+        let sent = app.state.read_with(cx, |state, _| {
+            let binding = state.sync_binding().expect("bound");
+            binding.config.uploaded_local_revision.clone()
+        });
+        let copy = cloud.copy();
+        let is_done = app.result(&file, cx) != Some(PasswordChange::Running);
+        if is_done && sent == Some(local_revision(&copy)) {
+            let key = DatabaseKey::new().with_password(NEW);
+            let is_new = Database::parse(&copy, key).is_ok();
+            assert_eq!(former_keys(&app, &file, cx), usize::from(!is_new));
+        }
+        if !more {
+            break;
+        }
+    }
+    assert_eq!(former_keys(&app, &file, cx), 0);
+}
+
+/// The change is made while a copy that somebody else has changed is being
+/// opened. What comes of that is from before the change, so it is worked out
+/// again: the old key stays until the copy has the new one.
+#[gpui::test(iterations = 24)]
+fn a_change_while_the_copy_is_opened_keeps_the_old_password(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let file = app.open("personal.kdbx", cx);
+    let cloud = bind_to(&app, &file, cx);
+    cloud.put(with_theirs(&cloud.copy(), OLD));
+    app.state.update(cx, |state, cx| state.sync_now(cx));
+    while app
+        .state
+        .read_with(cx, |state, _| state.remote_merges_in_flight.is_empty())
+    {
+        assert!(cx.executor().tick(), "the copy is not opened");
+    }
+    app.start(&file, OLD, NEW, cx).expect("it begins");
+    loop {
+        let more = cx.executor().tick();
+        let is_done = app.result(&file, cx) != Some(PasswordChange::Running);
+        let key = DatabaseKey::new().with_password(OLD);
+        if is_done && Database::parse(&cloud.copy(), key).is_ok() {
+            assert_eq!(
+                former_keys(&app, &file, cx),
+                1,
+                "nothing else opens the copy"
+            );
+        }
+        if !more {
+            break;
+        }
+    }
+    assert_eq!(entries(&file, NEW), 2, "their entry is in");
+    assert_eq!(cloud.copy(), fs::read(&file.path).expect("the file"));
+    assert_eq!(former_keys(&app, &file, cx), 0);
+}
+
 /// Both have changed the same entry in the same second, and theirs is taken
 /// for everything. Nothing of this Mac is in the result, but the copy still
 /// has the old password, so it gets the file all the same.
@@ -412,6 +480,42 @@ fn the_same_change_on_the_other_device_lets_it_sync_again(cx: &mut TestAppContex
     assert!(!wanted_to_send(&app, cx), "both have everything");
     assert_eq!(entries(&file, NEW), 2);
     assert!(app.is_settled(cx));
+}
+
+/// An upload from before the vault was connected anew says nothing about the
+/// copy it has now.
+#[gpui::test]
+fn an_answer_of_a_former_copy_ends_no_key(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let file = app.open("personal.kdbx", cx);
+    drop(bind_to(&app, &file, cx));
+    let before = app.state.read_with(cx, |state, _| {
+        state.sync_session_for(&file.path).expect("unlocked")
+    });
+    app.state
+        .update(cx, |state, cx| state.disconnect_sync_for(&file.path, cx));
+    cx.run_until_parked();
+    let cloud = bind_to(&app, &file, cx);
+    cloud.go_online(false);
+    app.change(&file, cx);
+    assert_eq!(former_keys(&app, &file, cx), 1);
+    app.state.update(cx, |state, _| {
+        let session = state.vault_session_id_for(&file.path).expect("unlocked");
+        let document = state.document_for_session(&file.path, session);
+        let key = document.expect("unlocked").key_number();
+        let etag = || "etag".to_string();
+        assert!(
+            state
+                .record_upload_baseline(&file.path, before, etag(), etag(), key)
+                .is_none()
+        );
+        assert!(
+            state
+                .adopt_fast_forward_baseline(&file.path, before, etag(), b"", key)
+                .is_none()
+        );
+    });
+    assert_eq!(former_keys(&app, &file, cx), 1);
 }
 
 /// Without a copy there is nothing the old password would still be good for.

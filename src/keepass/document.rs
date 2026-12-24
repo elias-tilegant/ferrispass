@@ -79,6 +79,8 @@ pub struct VaultDocument {
     former_keys: Vec<(KeyNumber, DatabaseKey)>,
     /// Which key this one is since the unlock.
     key_number: KeyNumber,
+    /// The newest key the cloud copy is known to have had.
+    cloud_key: KeyNumber,
     /// Whether there is a password in the key, or a key file alone.
     has_password: bool,
     /// Monotonic mutation counter. Every mutator funnels through
@@ -123,22 +125,47 @@ impl DiskRevision {
     }
 }
 
+/// What FerrisPass has written into a vault's file, on its way to the cloud.
+#[derive(Clone)]
+pub struct PublishedBytes {
+    pub bytes: Arc<Vec<u8>>,
+    /// The key that opens them. It comes from under the same lock as they do:
+    /// a save with a new key may end at any time.
+    pub(crate) key: KeyNumber,
+}
+
+/// Not the vault, not even encrypted.
+impl fmt::Debug for PublishedBytes {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("PublishedBytes")
+            .field("encrypted_bytes", &self.bytes.len())
+            .field("key", &self.key)
+            .finish()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct StorageState {
     path: PathBuf,
     revision: DiskRevision,
+    /// The key of the file at that revision.
+    key: KeyNumber,
 }
 
 impl StorageState {
     /// The bytes of the file, as long as nobody else has written it.
-    fn read_unchanged(&self) -> Result<Vec<u8>, SaveError> {
+    fn read_unchanged(&self) -> Result<PublishedBytes, SaveError> {
         let _sidecar_lock = acquire_save_lock(&self.path)?;
         let _target_lock = acquire_target_lock(&self.path)?;
         let bytes = read_bounded_file(&self.path)?;
         if DiskRevision::from_bytes(&bytes) != self.revision {
             return Err(SaveError::ExternalModification(self.path.clone()));
         }
-        Ok(bytes)
+        Ok(PublishedBytes {
+            bytes: Arc::new(bytes),
+            key: self.key,
+        })
     }
 }
 
@@ -189,6 +216,7 @@ impl VaultDocument {
             database_key,
             former_keys: Vec::new(),
             key_number: KeyNumber::default(),
+            cloud_key: KeyNumber::default(),
             has_password: true,
             generation: 0,
             storage: Arc::new(Mutex::new(None)),
@@ -218,11 +246,13 @@ impl VaultDocument {
             database_key,
             former_keys: Vec::new(),
             key_number: KeyNumber::default(),
+            cloud_key: KeyNumber::default(),
             has_password: true,
             generation: 0,
             storage: Arc::new(Mutex::new(Some(StorageState {
                 path: storage_path,
                 revision,
+                key: KeyNumber::default(),
             }))),
         }
     }
@@ -378,6 +408,7 @@ impl VaultDocument {
         SavePayload {
             database: self.database.clone(),
             database_key: self.database_key.clone(),
+            key_number: self.key_number,
             must_open: false,
             storage: Arc::clone(&self.storage),
             expected_storage,
@@ -395,6 +426,7 @@ impl VaultDocument {
         SavePayload {
             database,
             database_key: self.database_key.clone(),
+            key_number: self.key_number,
             must_open: false,
             storage: Arc::clone(&self.storage),
             expected_storage,
@@ -420,7 +452,7 @@ impl VaultDocument {
     /// The storage revision is verified while the same guards used by saves are
     /// held, so a retargeted symlink or externally replaced KDBX can never be
     /// uploaded under this document's cloud binding.
-    pub fn read_current_bytes(&self) -> Result<Arc<Vec<u8>>, SaveError> {
+    pub fn read_current_bytes(&self) -> Result<PublishedBytes, SaveError> {
         self.current_bytes_reader()()
     }
 
@@ -430,12 +462,12 @@ impl VaultDocument {
     /// thread can freeze the app for the full save duration.
     pub fn current_bytes_reader(
         &self,
-    ) -> impl FnOnce() -> Result<Arc<Vec<u8>>, SaveError> + Send + 'static {
+    ) -> impl FnOnce() -> Result<PublishedBytes, SaveError> + Send + 'static {
         let storage = Arc::clone(&self.storage);
         move || {
             let storage = storage.lock().map_err(|_| SaveError::StorageState)?;
             let state = storage.as_ref().ok_or(SaveError::StorageUnbound)?;
-            state.read_unchanged().map(Arc::new)
+            state.read_unchanged()
         }
     }
 
@@ -459,12 +491,12 @@ impl VaultDocument {
                     actual,
                 });
             }
-            let bytes = state.read_unchanged()?;
+            let published = state.read_unchanged()?;
             // Left behind when the name the file was written under could not
             // be removed. The next save would stop at it.
             reject_hardlinked_target(&state.path)?;
             Ok(SaveReceipt {
-                bytes: Arc::new(bytes),
+                published,
                 durability: match sync_parent_directory(&state.path) {
                     Ok(()) => SaveDurability::Durable,
                     Err(error) => SaveDurability::DirectorySyncFailed(error.to_string()),
@@ -1459,6 +1491,7 @@ fn format_code(raw: &str) -> String {
 pub struct SavePayload {
     database: Database,
     database_key: DatabaseKey,
+    key_number: KeyNumber,
     /// Whether the written file is opened once before it takes its place.
     must_open: bool,
     storage: Arc<Mutex<Option<StorageState>>>,
@@ -1469,7 +1502,7 @@ pub struct SavePayload {
 /// instead of re-reading a path that another process may have replaced after
 /// the revision check.
 pub struct SaveReceipt {
-    bytes: Arc<Vec<u8>>,
+    published: PublishedBytes,
     durability: SaveDurability,
 }
 
@@ -1479,8 +1512,8 @@ enum SaveDurability {
 }
 
 impl SaveReceipt {
-    pub fn bytes(&self) -> Arc<Vec<u8>> {
-        Arc::clone(&self.bytes)
+    pub fn published(&self) -> PublishedBytes {
+        self.published.clone()
     }
 
     pub fn durability_error(&self) -> Option<&str> {
@@ -1499,7 +1532,7 @@ impl fmt::Debug for SaveReceipt {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("SaveReceipt")
-            .field("encrypted_bytes", &self.bytes.len())
+            .field("published", &self.published)
             .field("durable", &self.is_durable())
             .finish()
     }
@@ -1691,6 +1724,7 @@ impl SavePayload {
         *storage = Some(StorageState {
             path: write_path.clone(),
             revision: new_revision,
+            key: self.key_number,
         });
         let durability = match (cleanup_error, sync_parent_directory(&write_path)) {
             (None, Ok(())) => SaveDurability::Durable,
@@ -1700,7 +1734,10 @@ impl SavePayload {
             (None, Err(error)) => SaveDurability::DirectorySyncFailed(error.to_string()),
         };
         Ok(SaveReceipt {
-            bytes: Arc::new(published_bytes),
+            published: PublishedBytes {
+                bytes: Arc::new(published_bytes),
+                key: self.key_number,
+            },
             durability,
         })
     }
@@ -2382,7 +2419,10 @@ mod tests {
             .save_to(&path)
             .expect("first save succeeds");
         assert!(receipt.is_durable());
-        assert_eq!(receipt.bytes().as_slice(), fs::read(&path).unwrap());
+        assert_eq!(
+            receipt.published().bytes.as_slice(),
+            fs::read(&path).unwrap()
+        );
 
         // No leftover temp file from a successful save. The stable sidecar
         // lock is intentionally retained for cross-process coordination.
@@ -2463,7 +2503,7 @@ mod tests {
         let reopened =
             crate::keepass::KeePassRepository::open(&path, "vault-pw", None).expect("reopen");
         let expected = reopened.read_current_bytes().expect("bound bytes");
-        assert_eq!(expected.as_slice(), fs::read(&path).unwrap());
+        assert_eq!(expected.bytes.as_slice(), fs::read(&path).unwrap());
 
         fs::write(&path, b"different vault bytes").expect("external replace");
         let error = reopened

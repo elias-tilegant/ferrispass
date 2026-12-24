@@ -14,7 +14,7 @@ use crate::keepass::limits::KdfCost;
 use crate::keepass::merge::{ConflictKind, ConflictReport, Side};
 use crate::keepass::{
     DecodedDatabase, Deleted, EditOutcome, EntryDraft, KeyNumber, MutationError, OpenedEntry,
-    OtpDisplay, SavePayload, StrengthReport, VaultDocument,
+    OtpDisplay, PublishedBytes, SavePayload, StrengthReport, VaultDocument,
 };
 use crate::sync::auth::{AccessToken, DeviceCodeChallenge};
 use crate::sync::config::SyncConfig;
@@ -629,35 +629,11 @@ struct QueuedSync {
     pending: Option<QueuedSyncRequest>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 struct QueuedSyncRequest {
     session: SyncSession,
     interactive: bool,
     bytes: Option<PublishedBytes>,
-}
-
-/// What a save has written, on its way to the cloud.
-#[derive(Clone)]
-struct PublishedBytes {
-    bytes: Arc<Vec<u8>>,
-    /// The key that opens them.
-    key: KeyNumber,
-}
-
-/// Redacted by hand: `bytes` is the published KDBX ciphertext, and a derived
-/// `Debug` would print the whole vault into any log or panic message.
-impl std::fmt::Debug for QueuedSyncRequest {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("QueuedSyncRequest")
-            .field("session", &self.session)
-            .field("interactive", &self.interactive)
-            .field(
-                "bytes",
-                &self.bytes.as_ref().map(|published| published.bytes.len()),
-            )
-            .finish()
-    }
 }
 
 /// How long a deferred lock may wait on nominally in-flight saves before
@@ -671,8 +647,8 @@ const DEFERRED_LOCK_STUCK_AFTER: std::time::Duration = std::time::Duration::from
 /// takes the same locks a save holds across KDF + fsync and must never
 /// run on the UI thread.
 enum BytesSource {
-    Published(Arc<Vec<u8>>),
-    Read(Box<dyn FnOnce() -> Result<Arc<Vec<u8>>, crate::keepass::SaveError> + Send>),
+    Published(PublishedBytes),
+    Read(Box<dyn FnOnce() -> Result<PublishedBytes, crate::keepass::SaveError> + Send>),
 }
 
 impl QueuedSync {

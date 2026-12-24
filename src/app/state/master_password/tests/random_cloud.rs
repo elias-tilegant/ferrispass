@@ -81,6 +81,11 @@ impl Run {
         self.asked.iter().position(opens).expect("one of them fits")
     }
 
+    /// The vault has the password at this place.
+    fn has_password(&self, place: usize, cx: &TestAppContext) -> bool {
+        self.app.session_has(&self.file, &self.asked[place], cx)
+    }
+
     /// Looks at the copy after everything that may have changed it.
     fn look(&mut self, cx: &TestAppContext) {
         let copy = self.cloud.copy();
@@ -108,6 +113,26 @@ impl Run {
                 let opens = crate::keepass::open_with_one_of(copy, keys);
                 assert!(opens.is_ok(), "the vault gave up a key too early");
             }
+        }
+        // And from the moment the vault knows that the copy is its own file, no
+        // key from before that file is left.
+        let known = self.read(cx, |state| {
+            let session = state.vault_session_id_for(&self.file.path)?;
+            let document = state.document_for_session(&self.file.path, session)?;
+            let sent = state
+                .sync_binding()?
+                .config
+                .uploaded_local_revision
+                .clone()?;
+            Some((sent, document.former_key_count()))
+        });
+        let (password, copy) = self.copies.last().expect("the first one");
+        if let Some((sent, former)) = known
+            && !changes
+            && sent == local_revision(copy)
+            && self.has_password(*password, cx)
+        {
+            assert_eq!(former, 0, "the vault kept a key too long");
         }
     }
 
@@ -226,6 +251,12 @@ impl Run {
                 self.app.start_edit(&self.file, &username, cx);
             }
             3 | 4 if unlocked => {
+                // With a sync beside it that reads the file while it is
+                // written. Nothing else may be on its way, or the sync waits.
+                let beside_a_sync = dice.roll(2) == 0;
+                if beside_a_sync {
+                    self.settle(cx);
+                }
                 let current = self.asked.iter();
                 let mut current =
                     current.filter(|password| self.app.session_has(&self.file, password, cx));
@@ -234,6 +265,9 @@ impl Run {
                 match self.app.start(&self.file, &current, &new, cx) {
                     Ok(()) => self.asked.push(new),
                     Err(refused) => assert_eq!(refused, PasswordRefused::Running),
+                }
+                if beside_a_sync {
+                    self.state(cx, |state, cx| state.sync_now_for_path(&path, cx));
                 }
             }
             // Another device, which has the password of the copy.

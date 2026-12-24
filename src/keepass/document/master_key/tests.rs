@@ -201,6 +201,45 @@ fn a_cloud_copy_opens_with_a_former_key_until_it_has_the_new_one() {
     assert_eq!(document.former_key_count(), 0);
 }
 
+/// The number comes with the bytes, from whoever wrote them: the vault itself
+/// hears of its new key later.
+#[test]
+fn the_bytes_of_the_file_say_which_key_opens_them() {
+    let bench = bench(OLD, false);
+    let mut document = bench.open(OLD).expect("it opens");
+    let first = document.key_number();
+    let read = document.read_current_bytes().expect("the file");
+    assert_eq!(read.key, first);
+
+    let new = document.new_key(NEW);
+    let payload = document.save_payload().with_key(&new);
+    let receipt = payload.save_to(&bench.path).expect("it is saved");
+    let read = document.read_current_bytes().expect("the file");
+    assert_eq!(document.key_number(), first, "nobody has told the vault");
+    assert!(read.key > first);
+    assert_eq!(receipt.published().key, read.key);
+    let again = document.confirm_last_save(&bench.path)().expect("it is there");
+    assert_eq!(again.published().key, read.key);
+    let opens = open_with_one_of(&read.bytes, vec![document.key_with(NEW)]);
+    assert!(opens.is_ok());
+
+    // The cloud got it before the vault heard of it. Then no old key is kept.
+    document.the_cloud_has(read.key);
+    document.take_key(new, true);
+    assert_eq!(document.key_number(), read.key);
+    assert_eq!(document.former_key_count(), 0);
+    assert!(!document.the_cloud_may_have_an_old_key());
+    // The next one counts from there, and a new copy knows of none.
+    let next = document.new_key("third");
+    document.take_key(next, true);
+    assert!(document.the_cloud_may_have_an_old_key());
+    document.the_cloud_has(document.key_number());
+    document.forget_former_keys();
+    let next = document.new_key("fourth");
+    document.take_key(next, true);
+    assert_eq!(document.former_key_count(), 1);
+}
+
 /// What is wrong with the file itself is not tried again with every key.
 #[test]
 fn only_a_wrong_key_makes_the_next_one_worth_a_try() {

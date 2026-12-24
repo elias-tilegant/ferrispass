@@ -581,7 +581,7 @@ impl AppState {
         let operation_gate = self.connect_operations.clone();
         let task_local_path = local_path.clone();
         let task = cx.background_spawn(async move {
-            let bytes = reader().map_err(|error| {
+            let PublishedBytes { bytes, .. } = reader().map_err(|error| {
                 crate::sync::service::ServiceError::LocalVault(error.to_string())
             })?;
             let Some(result) = operation_gate.commit_if_current(generation, || {
