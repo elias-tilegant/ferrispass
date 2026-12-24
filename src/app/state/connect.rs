@@ -6,6 +6,17 @@ use gpui::Task;
 use super::*;
 use crate::sync::shared_vault::Stop;
 
+/// How [`AppState::fetch_shared_vault`] ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Fetched {
+    /// The vault is on this Mac, and its lock screen is there.
+    Here,
+    /// A lock came, or somebody went on to something else. No lock screen is
+    /// there for it.
+    Dropped,
+    Failed(Stop),
+}
+
 impl AppState {
     /// Tear down the current sync binding: drop the in-memory token, mark
     /// status as Disconnected, then in the background remove the keychain
@@ -362,7 +373,7 @@ impl AppState {
 
     /// Puts the vault `hit` on this Mac as `local_path`, connected to where it
     /// comes from, and goes to its lock screen. `tenant` is the organization
-    /// the token is for. The answer is what stood in the way.
+    /// the token is for.
     pub(crate) fn fetch_shared_vault(
         &mut self,
         hit: DriveItemHit,
@@ -370,7 +381,7 @@ impl AppState {
         tenant: Option<String>,
         local_path: PathBuf,
         cx: &mut Context<Self>,
-    ) -> Task<Option<Stop>> {
+    ) -> Task<Fetched> {
         let generation = self.connect_operations.advance();
         self.connect_flow = Some(ConnectFlow::Downloading);
         cx.notify();
@@ -391,8 +402,7 @@ impl AppState {
         let final_path = local_path;
         cx.spawn(async move |this, cx| {
             let result = task.await;
-            let stop = (result.as_ref().err()).map(Stop::from);
-            let _ = this.update(cx, |state, cx| {
+            let fetched = this.update(cx, |state, cx| {
                 let is_current = state.connect_operations.is_current(generation)
                     && matches!(state.connect_flow, Some(ConnectFlow::Downloading));
                 match result {
@@ -409,13 +419,17 @@ impl AppState {
                         });
                         state.request_password(final_path, cx);
                         cx.notify();
+                        Fetched::Here
                     }
                     // Publication crossed its commit point just before the
                     // user cancelled or locked. Keep the completed encrypted
                     // vault discoverable, but never restore the stale flow or
                     // retain its access token in AppState.
-                    Ok(Some(_)) => state.push_recent(final_path, cx),
-                    Ok(None) => {}
+                    Ok(Some(_)) => {
+                        state.push_recent(final_path, cx);
+                        Fetched::Dropped
+                    }
+                    Ok(None) => Fetched::Dropped,
                     Err(error) => {
                         // A publication that kept the vault kept it as the
                         // only route to Disconnect. Leaving it out of
@@ -425,14 +439,16 @@ impl AppState {
                         if error.left_a_local_vault() {
                             state.push_recent(final_path, cx);
                         }
-                        if is_current {
-                            state.connect_flow = Some(ConnectFlow::Failed(error.to_string()));
-                            cx.notify();
+                        if !is_current {
+                            return Fetched::Dropped;
                         }
+                        state.connect_flow = Some(ConnectFlow::Failed(error.to_string()));
+                        cx.notify();
+                        Fetched::Failed(Stop::from(&error))
                     }
                 }
             });
-            stop
+            fetched.unwrap_or(Fetched::Dropped)
         })
     }
 
@@ -477,6 +493,7 @@ impl AppState {
         let generation = self.connect_operations.advance();
         self.connect_flow = Some(ConnectFlow::ICloudTransferring {
             message: "Downloading the encrypted vault from iCloud Drive…".into(),
+            publishes: false,
         });
         cx.notify();
         let operation_gate = self.connect_operations.clone();
@@ -554,6 +571,7 @@ impl AppState {
         let generation = self.connect_operations.advance();
         self.connect_flow = Some(ConnectFlow::ICloudTransferring {
             message: "Publishing the encrypted vault to iCloud Drive…".into(),
+            publishes: true,
         });
         cx.notify();
         let operation_gate = self.connect_operations.clone();

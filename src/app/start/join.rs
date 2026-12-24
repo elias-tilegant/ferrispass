@@ -63,6 +63,13 @@ pub struct Code {
     pub valid_until: SystemTime,
 }
 
+impl Code {
+    /// False while Microsoft is asked for a new one.
+    pub fn is_there(&self) -> bool {
+        !self.code.is_empty()
+    }
+}
+
 impl fmt::Debug for Code {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Code")
@@ -80,6 +87,7 @@ pub struct Join {
     link_is_odd: bool,
     without_link: bool,
 
+    /// Without its letters while a new one is on its way.
     code: Option<Code>,
     /// Who is signed in, and at which organization.
     account: Option<(Account, Option<String>)>,
@@ -101,6 +109,15 @@ impl Join {
 
     pub fn page(&self) -> Page {
         self.page.unwrap_or(Page::Link)
+    }
+
+    /// Everything is forgotten. Only the count goes on: an answer to a question
+    /// from before is late, however far somebody has come again by then.
+    pub fn forget(&mut self) {
+        *self = Self {
+            question: self.question + 1,
+            ..Self::default()
+        };
     }
 
     /// The number of the question that is open. An answer counts only while
@@ -218,13 +235,22 @@ impl Join {
 
     // The sign-in.
 
-    /// "Sign in with the browser", and "Get a new code".
+    /// "Sign in with the browser", and "Get a new code". The second one does
+    /// not wait for what Microsoft says about the old code, which counts for
+    /// nothing from here on.
     pub fn sign_in(&mut self) -> Option<Ask> {
-        let again = self.page() == Page::Code && self.trouble.is_some();
-        if self.is_waiting || !(self.page() == Page::SignIn || again) {
+        let can_ask = match self.page() {
+            Page::SignIn => !self.is_waiting,
+            Page::Code => self.code.as_ref().is_some_and(Code::is_there),
+            _ => false,
+        };
+        if !can_ask {
             return None;
         }
         self.account = None;
+        if let Some(code) = &mut self.code {
+            code.code.clear();
+        }
         let tenant = self.tenant();
         self.ask(Ask::Code { tenant })
     }
@@ -344,9 +370,9 @@ impl Join {
         self.ask(Ask::Fetch(Box::new(file)))
     }
 
-    /// The file is on this Mac. The page stays: whoever goes back from the lock
-    /// screen is here again.
-    pub fn fetched(&mut self) {
+    /// The file is on this Mac, or nobody fetches it any more. The page stays:
+    /// whoever goes back from the lock screen is here again.
+    pub fn fetch_is_over(&mut self) {
         self.is_waiting = false;
         self.question += 1;
     }
@@ -390,8 +416,11 @@ impl Join {
             Stop::CodeExpired | Stop::NoVault | Stop::Offline | Stop::Busy | Stop::Other => {
                 self.question += 1;
                 // The code was for this sign-in. With an account there is
-                // nothing left to type into the browser.
-                if self.page() == Page::Code && stop != Stop::CodeExpired {
+                // nothing left to type into the browser. The page only stays
+                // with an old code that a new one can take the place of.
+                let is_old =
+                    stop == Stop::CodeExpired && self.code.as_ref().is_some_and(Code::is_there);
+                if self.page() == Page::Code && !is_old {
                     self.go(if self.account.is_some() {
                         Page::Link
                     } else {

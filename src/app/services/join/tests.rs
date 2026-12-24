@@ -24,6 +24,8 @@ const VAULT: &str = "what is in the vault";
 struct Microsoft {
     /// How often the person was not done in the browser yet.
     still_typing: Cell<u32>,
+    /// It wants to be asked less often, as long as they are not.
+    slow_down: Cell<bool>,
     /// The id of the file behind the link, and its name. The tests share one
     /// home folder, so each one has its own.
     item: &'static str,
@@ -35,6 +37,7 @@ struct Microsoft {
 fn microsoft(item: &'static str, download: u16) -> Rc<Microsoft> {
     let microsoft = Rc::new(Microsoft {
         still_typing: Cell::new(2),
+        slow_down: Cell::new(false),
         item,
         download,
         asked: RefCell::default(),
@@ -53,7 +56,11 @@ fn microsoft(item: &'static str, download: u16) -> Rc<Microsoft> {
             }
             "token" if here.still_typing.get() > 0 => {
                 here.still_typing.set(here.still_typing.get() - 1);
-                (400, r#"{"error": "authorization_pending"}"#.into())
+                let error = match here.slow_down.get() {
+                    true => "slow_down",
+                    false => "authorization_pending",
+                };
+                (400, format!(r#"{{"error": "{error}"}}"#))
             }
             "token" => {
                 assert!(address.contains("/nordhafen.onmicrosoft.com/"));
@@ -61,6 +68,10 @@ fn microsoft(item: &'static str, download: u16) -> Rc<Microsoft> {
                 (200, token.into())
             }
             "me" => (200, r#"{"mail": "n.weiss@nordhafen.example"}"#.into()),
+            "drive" => {
+                let own = "https://nordhafen-my.sharepoint.com/personal/n_weiss_nordhafen_example";
+                (200, format!(r#"{{"webUrl": "{own}/Documents"}}"#))
+            }
             "driveItem" => {
                 let file = format!(
                     r#"{{"id": "{item}", "name": "{item}.kdbx", "file": {{}},
@@ -75,6 +86,15 @@ fn microsoft(item: &'static str, download: u16) -> Rc<Microsoft> {
         }
     });
     microsoft
+}
+
+impl Microsoft {
+    /// How often it was asked for something since the last time.
+    fn asked_for(&self, what: &str) -> usize {
+        let asked = self.asked.take();
+        let ends = |address: &&String| address.rsplit('/').next() == Some(what);
+        asked.iter().filter(ends).count()
+    }
 }
 
 struct Bench {
@@ -114,6 +134,21 @@ impl Bench {
 
     fn page(&self, cx: &mut TestAppContext) -> Page {
         self.service.read_with(cx, |service, _| service.join.page())
+    }
+
+    fn trouble(&self, cx: &mut TestAppContext) -> Option<Stop> {
+        self.service
+            .read_with(cx, |service, _| service.join.trouble())
+    }
+
+    fn is_waiting(&self, cx: &mut TestAppContext) -> bool {
+        self.service
+            .read_with(cx, |service, _| service.join.is_waiting())
+    }
+
+    fn wait(&self, seconds: u64, cx: &mut TestAppContext) {
+        cx.executor().advance_clock(Duration::from_secs(seconds));
+        cx.run_until_parked();
     }
 
     fn has_token(&self, cx: &mut TestAppContext) -> bool {
@@ -334,4 +369,120 @@ fn another_account_drops_the_token(cx: &mut TestAppContext) {
     });
     assert_eq!(app.page(cx), Page::SignIn);
     assert!(!app.has_token(cx));
+}
+
+#[gpui::test]
+fn a_lock_ends_a_sign_in_that_is_under_way(cx: &mut TestAppContext) {
+    let microsoft = microsoft("under way", 500);
+    let app = bench(cx);
+    let is_held = |cx: &mut TestAppContext| {
+        app.state
+            .read_with(cx, |state, _| state.has_anything_to_lock())
+    };
+    // While the code is on its way, and while somebody types it.
+    for has_code in [false, true] {
+        assert!(!is_held(cx));
+        app.paste_and_ask_for_a_code(cx);
+        assert!(is_held(cx));
+        if has_code {
+            cx.run_until_parked();
+            assert_eq!(app.page(cx), Page::Code);
+            assert!(is_held(cx));
+        }
+        cx.update(|cx| lock_all(LockReason::Session, cx));
+        cx.run_until_parked();
+        assert_eq!(app.page(cx), Page::Link);
+        microsoft.still_typing.set(0);
+        app.wait(60, cx);
+        assert_eq!(microsoft.asked_for("token"), 0, "nobody asks on");
+        assert!(!app.has_token(cx));
+    }
+}
+
+/// Going the same way again after a lock leads to the same number of
+/// questions. The ones from before are late all the same.
+#[gpui::test]
+fn what_was_asked_before_a_lock_has_no_answer_after_it(cx: &mut TestAppContext) {
+    let microsoft = microsoft("again", 500);
+    microsoft.still_typing.set(u32::MAX);
+    let app = bench(cx);
+    app.paste_and_ask_for_a_code(cx);
+    cx.run_until_parked();
+    cx.update(|cx| lock_all(LockReason::Session, cx));
+    app.paste_and_ask_for_a_code(cx);
+    cx.run_until_parked();
+    assert_eq!(app.page(cx), Page::Code);
+    assert_eq!(microsoft.asked_for("devicecode"), 2);
+    app.wait(5, cx);
+    assert_eq!(microsoft.asked_for("token"), 1, "only the new sign-in asks");
+
+    // The answer to the first request for a code comes after the lock.
+    cx.update(|cx| lock_all(LockReason::Session, cx));
+    app.paste_and_ask_for_a_code(cx);
+    cx.update(|cx| lock_all(LockReason::Session, cx));
+    app.act(cx, |join| {
+        join.type_link(LINK);
+        join.link_done()
+    });
+    app.act(cx, |join| {
+        join.browser_says_no();
+        None
+    });
+    cx.run_until_parked();
+    assert_eq!(app.page(cx), Page::SignIn, "nobody asked for a code");
+}
+
+#[gpui::test]
+fn a_download_that_something_else_ended_is_no_vault(cx: &mut TestAppContext) {
+    let _keychain = tokens::fake::empty();
+    microsoft("ended", 200);
+    let app = bench(cx);
+    app.up_to_the_facts(cx);
+    app.act(cx, Join::take);
+    // Such as another way to a vault, in the main window.
+    app.state.update(cx, |state, cx| state.stop_fetching(cx));
+    cx.run_until_parked();
+    assert!(app.joined.borrow().is_empty());
+    assert!(!copy_of("ended").exists());
+    assert_eq!((app.page(cx), app.trouble(cx)), (Page::Found, None));
+    assert!(!app.is_waiting(cx), "it can be pressed again");
+
+    app.act(cx, Join::take);
+    cx.run_until_parked();
+    assert_eq!(*app.joined.borrow(), [copy_of("ended")]);
+}
+
+#[gpui::test]
+fn a_code_ends_on_time_however_slowly_microsoft_wants_to_be_asked(cx: &mut TestAppContext) {
+    let microsoft = microsoft("slow", 500);
+    microsoft.still_typing.set(u32::MAX);
+    microsoft.slow_down.set(true);
+    let app = bench(cx);
+    app.paste_and_ask_for_a_code(cx);
+    cx.run_until_parked();
+    // The real clock goes on a little meanwhile, so it ends a bit earlier.
+    for _ in 0..179 {
+        assert_eq!(app.trouble(cx), None);
+        app.wait(5, cx);
+    }
+    app.wait(5, cx);
+    assert_eq!(app.page(cx), Page::Code);
+    assert_eq!(app.trouble(cx), Some(Stop::CodeExpired));
+    // After 5, 15, 30, 50 seconds and so on, and once more at the end.
+    assert_eq!(microsoft.asked_for("token"), 19);
+}
+
+#[gpui::test]
+fn a_new_code_does_not_wait_for_the_old_one(cx: &mut TestAppContext) {
+    let microsoft = microsoft("anew", 500);
+    microsoft.still_typing.set(u32::MAX);
+    let app = bench(cx);
+    app.paste_and_ask_for_a_code(cx);
+    cx.run_until_parked();
+    app.act(cx, Join::sign_in);
+    cx.run_until_parked();
+    assert_eq!((app.page(cx), app.trouble(cx)), (Page::Code, None));
+    assert_eq!(microsoft.asked_for("devicecode"), 2);
+    app.wait(5, cx);
+    assert_eq!(microsoft.asked_for("token"), 1, "only about the new one");
 }
