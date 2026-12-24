@@ -306,7 +306,9 @@ impl Bench {
         self.state.update(cx, |state, _| {
             assert_eq!(state.save_status(), &SaveStatus::Saved);
             assert!(state.saves_in_flight.is_empty());
-            let vault = state.document_for_test().database();
+            let vault = state.document_for_test();
+            assert!(vault.is_in_file(), "the editor would call it unsaved");
+            let vault = vault.database();
             let saved = file.saved();
             assert_eq!(titles(vault), titles(&saved));
             for id in [file.bank, file.mail] {
