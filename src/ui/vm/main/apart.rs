@@ -14,19 +14,24 @@
 //! entry selected. Unlocking a vault from the page comes back to it as well.
 //! Whoever switches the vault for another reason has left the page.
 
+use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
 use chrono::{DateTime, FixedOffset, Local, NaiveDate, Offset as _, Utc};
 use gpui::SharedString;
 
-use super::index::Indexed;
-use super::rows::{self, ApartRow, EndDoes, ListEnd, ListHead, ListItem, ListVm};
+use super::index::{Index, Indexed};
+use super::rows::{self, ApartRow, EndDoes, EntryRow, ListEnd, ListHead, ListItem, ListVm};
 use super::{Choice, EntryKey, Follow, How, MainWindowVm, SapGui, Surroundings};
-use crate::app::read::VaultSession;
-use crate::app::{AppState, EntryInVault, HealthStamp, OpenVaultId};
+use crate::app::read::{SnapshotId, VaultSession};
+use crate::app::{
+    AppState, EntryInVault, FileState, HealthStamp, OpenVaultId, VaultHealth, VaultPasswords,
+};
+use crate::domain::VaultEntry;
 use crate::i18n::{Language, current_language};
 use crate::ui::vm::after_leave::{self, Abilities, AfterLeaveVm};
+use crate::ui::vm::security::names::VaultNames;
 use crate::ui::vm::security::{
     Around, Beside, EndRow, Item, Notice, RowState, SecurityPage, SecurityVm,
 };
@@ -64,18 +69,24 @@ impl EntryKey {
 pub(super) struct Care {
     pub(super) shown: Option<Apart>,
     pub(super) security: SecurityPage,
-    pub(super) leaving: Option<(LeavingKey, Rc<AfterLeaveVm>)>,
-    /// What to do about the selected entry of the page "When someone leaves".
-    pub(super) advice: Option<(EntryKey, Notice)>,
+    pub(super) leaving: Option<Leaving>,
+    pub(super) advised: Advised,
     /// Where to come back to once another vault is shown.
     pub(super) back_to: Option<(Apart, Option<EntryInVault>)>,
 }
 
-/// What the page "When someone leaves" was built from.
-#[derive(Clone, PartialEq)]
+/// The page "When someone leaves", and what it was built from.
+pub(super) struct Leaving {
+    pub(super) key: LeavingKey,
+    /// Not a part of `key`: most of what changes it does not change the page.
+    pub(super) stamp: HealthStamp,
+    pub(super) seen: Option<Seen>,
+    pub(super) page: Rc<AfterLeaveVm>,
+}
+
+#[derive(PartialEq)]
 pub(super) struct LeavingKey {
     vault: OpenVaultId,
-    stamp: HealthStamp,
     language: Language,
     /// A date has its year only when that is another one, and the zone says
     /// on which day a password was changed.
@@ -83,11 +94,56 @@ pub(super) struct LeavingKey {
     zone: FixedOffset,
 }
 
+/// What the page reads of its vault, as long as that is the one on screen: of
+/// the others nobody can say here whether their entries have changed.
+#[derive(PartialEq)]
+pub(super) struct Seen {
+    pub(super) entries: SnapshotId,
+    pub(super) file: Option<FileState>,
+    pub(super) shared: bool,
+    pub(super) last_day: Option<NaiveDate>,
+    pub(super) master_key_changed_at: Option<DateTime<Utc>>,
+    /// Another vault of its name gives it a longer one.
+    pub(super) name: SharedString,
+}
+
+impl Seen {
+    fn of(state: &AppState, vault: OpenVaultId) -> Option<Self> {
+        let shown = state.open_vault()?.id();
+        if OpenVaultId::of(shown.session()) != Some(vault) {
+            return None;
+        }
+        let passwords = state.vault_passwords(vault)?;
+        Some(Self {
+            entries: shown,
+            file: state.file_state(vault),
+            shared: state.is_shared(passwords.path),
+            last_day: passwords.last_day,
+            master_key_changed_at: passwords.master_key_changed_at,
+            name: VaultNames::of(state).name(passwords.path),
+        })
+    }
+}
+
+/// What to do about the selected entry of the page "When someone leaves". An
+/// entry with a new password has nothing, and that is kept as well: nobody
+/// has to look again before something changes.
+#[derive(Default)]
+pub(super) struct Advised {
+    pub(super) about: Option<(EntryKey, SapGui, bool)>,
+    pub(super) notice: Option<Notice>,
+    /// The page was built again since.
+    pub(super) stale: bool,
+}
+
 /// A list of one of the pages, as it was built.
 #[derive(Clone)]
 pub(super) struct Listed {
-    /// The rows show icons and names of entries, which the page has not.
-    stamp: HealthStamp,
+    /// The rows show icons and names of entries, which the page has not. Those
+    /// of the vault on screen are in its index, and with another index the
+    /// window builds the list again by itself. This is there while the list
+    /// has rows of other vaults.
+    others: Option<HealthStamp>,
     from: Source,
 }
 
@@ -99,7 +155,7 @@ enum Source {
 
 impl PartialEq for Listed {
     fn eq(&self, other: &Self) -> bool {
-        self.stamp == other.stamp
+        self.others == other.others
             && match (&self.from, &other.from) {
                 // What stands beside the list changes with every selection.
                 (Source::Security(one), Source::Security(other)) => {
@@ -130,32 +186,49 @@ impl Care {
 
     fn refresh_leaving(&mut self, state: &AppState, around: &Surroundings) -> bool {
         let Some(Apart::Leaving(vault)) = self.shown else {
-            self.advice = None;
+            self.advised = Advised::default();
             return self.leaving.take().is_some();
         };
         let key = LeavingKey {
             vault,
-            stamp: state.health_stamp(),
             language: current_language(),
             today: around.now.date_naive(),
             zone: around.now.offset().fix(),
         };
-        if self
-            .leaving
-            .as_ref()
-            .is_some_and(|(built, _)| *built == key)
-        {
+        let stamp = state.health_stamp();
+        let before = self.leaving.take().filter(|built| built.key == key);
+        if before.as_ref().is_some_and(|built| built.stamp == stamp) {
+            self.leaving = before;
             return false;
         }
-        self.advice = None;
+        // The stamp is for both pages. It is another one after every check of
+        // the passwords, and this page says nothing about those.
+        let seen = Seen::of(state, vault);
+        let same = |built: &Leaving| seen.is_some() && built.seen == seen;
+        if before.as_ref().is_some_and(same) {
+            self.leaving = before.map(|built| Leaving { stamp, ..built });
+            return false;
+        }
+        self.advised.stale = true;
         // Neither step can be done from here yet.
         let page = after_leave::after_leave(state, vault, Abilities::default(), around.now);
-        if page.is_none() {
+        let Some(page) = page else {
             // It was locked, or nobody else reads it any more.
             self.shown = Some(Apart::Security);
-        }
-        self.leaving = page.map(|page| (key, Rc::new(page)));
-        true
+            self.advised = Advised::default();
+            return true;
+        };
+        // The same page stays the same, so that its list does too.
+        let same = before.map(|built| built.page);
+        let same = same.filter(|before| **before == page);
+        let changed = same.is_none();
+        self.leaving = Some(Leaving {
+            key,
+            stamp,
+            seen,
+            page: same.unwrap_or_else(|| Rc::new(page)),
+        });
+        changed
     }
 
     /// Shows what there is to do about the selected entry, or the overview.
@@ -167,22 +240,27 @@ impl Care {
         shown: Option<Apart>,
         chosen: Option<&EntryKey>,
     ) -> bool {
-        let around = what_is_around(around);
         let in_security = chosen.filter(|_| shown == Some(Apart::Security));
         self.security
             .select(in_security.and_then(EntryKey::in_vault));
-        let changed = self.security.refresh(state, &around);
+        let what = what_is_around(around);
+        let changed = self.security.refresh(state, &what);
         let chosen = chosen.filter(|_| matches!(shown, Some(Apart::Leaving(_))));
-        if self.advice.as_ref().map(|(key, _)| key) == chosen {
+        let about = chosen.map(|key| (key.clone(), around.sap_gui, around.typing));
+        if !self.advised.stale && self.advised.about == about {
             return changed;
         }
-        let page = self.leaving.as_ref().map(|(_, page)| page);
-        let before = self.advice.take();
-        self.advice = chosen.zip(page).and_then(|(key, page)| {
-            let notice = page.notice(state, &key.in_vault()?, &around)?;
-            Some((key.clone(), notice))
-        });
-        changed || before.is_some() || self.advice.is_some()
+        let page = self.leaving.as_ref().map(|leaving| &leaving.page);
+        let notice = chosen
+            .zip(page)
+            .and_then(|(key, page)| page.notice(state, &key.in_vault()?, &what));
+        let same = self.advised.notice == notice;
+        self.advised = Advised {
+            about,
+            notice,
+            stale: false,
+        };
+        changed || !same
     }
 
     /// The window shows no vault, or another one. Without one that is open
@@ -190,7 +268,7 @@ impl Care {
     pub fn put_away(&mut self) {
         self.shown = None;
         self.leaving = None;
-        self.advice = None;
+        self.advised = Advised::default();
         if self.back_to.is_none() {
             self.security.leave();
         }
@@ -206,12 +284,22 @@ impl Care {
     }
 
     pub fn listed(&self, state: &AppState, apart: Apart) -> Option<Listed> {
-        let from = match apart {
-            Apart::Security => Source::Security(Rc::clone(self.security.vm()?)),
-            Apart::Leaving(_) => Source::Leaving(Rc::clone(&self.leaving.as_ref()?.1)),
+        let on_screen = state.open_vault().map(|vault| vault.id().session());
+        let on_screen = on_screen.and_then(OpenVaultId::of);
+        let is_elsewhere = |vault: &OpenVaultId| Some(*vault) != on_screen;
+        let (from, others) = match apart {
+            Apart::Security => {
+                let page = self.security.vm()?;
+                let others = page.vaults.iter().any(is_elsewhere);
+                (Source::Security(Rc::clone(page)), others)
+            }
+            Apart::Leaving(vault) => {
+                let page = &self.leaving.as_ref()?.page;
+                (Source::Leaving(Rc::clone(page)), is_elsewhere(&vault))
+            }
         };
         Some(Listed {
-            stamp: state.health_stamp(),
+            others: others.then(|| state.health_stamp()),
             from,
         })
     }
@@ -226,15 +314,18 @@ fn what_is_around(around: &Surroundings) -> Around {
 }
 
 impl Listed {
-    pub fn list(&self, state: &AppState) -> ListVm {
+    /// `index` is the one of the vault on screen.
+    pub fn list(&self, state: &AppState, index: &Index) -> ListVm {
         match &self.from {
-            Source::Security(page) => of_security(state, page),
-            Source::Leaving(page) => of_leaving(state, page),
+            Source::Security(page) => of_security(state, index, page),
+            Source::Leaving(page) => of_leaving(state, index, page),
         }
     }
 }
 
-fn of_security(state: &AppState, page: &SecurityVm) -> ListVm {
+fn of_security(state: &AppState, index: &Index, page: &SecurityVm) -> ListVm {
+    // Looked at once for the whole list, and only when a row needs it.
+    let health: OnceCell<Option<VaultHealth<'_>>> = OnceCell::new();
     let mut items = Vec::with_capacity(page.items.len() + page.ends.len());
     for item in page.items.iter() {
         match item {
@@ -246,13 +337,12 @@ fn of_security(state: &AppState, page: &SecurityVm) -> ListVm {
                     says: Some(row.says.clone()),
                     done: row.state == RowState::Saved,
                 };
-                items.extend(entry(
-                    state,
-                    &row.key,
-                    row.under_the_title(),
-                    row.folder.clone(),
-                    apart,
-                ));
+                let health = || health.get_or_init(|| state.vault_health()).as_ref();
+                let whole = || health().map(|health| health.entry(row.at));
+                let (line, folder) = (row.under_the_title(), row.folder.clone());
+                items.extend(entry(index, &row.key, whole, |entry| {
+                    rows::apart_row(entry, line, folder, apart)
+                }));
             }
         }
     }
@@ -271,7 +361,9 @@ fn of_security(state: &AppState, page: &SecurityVm) -> ListVm {
     list(page.title.clone(), page.count, page.line.clone(), items)
 }
 
-fn of_leaving(state: &AppState, page: &AfterLeaveVm) -> ListVm {
+fn of_leaving(state: &AppState, index: &Index, page: &AfterLeaveVm) -> ListVm {
+    let passwords: OnceCell<Option<VaultPasswords<'_>>> = OnceCell::new();
+    let entries: OnceCell<HashMap<&str, &VaultEntry>> = OnceCell::new();
     let mut items = Vec::new();
     for group in &page.groups {
         items.push(ListItem::Head(group.title.clone()));
@@ -282,13 +374,18 @@ fn of_leaving(state: &AppState, page: &AfterLeaveVm) -> ListVm {
                 says: group.says(row),
                 done: false,
             };
-            items.extend(entry(
-                state,
-                &row.key,
-                row.under_the_title(),
-                row.folder.clone(),
-                apart,
-            ));
+            let entries = || {
+                entries.get_or_init(|| {
+                    let passwords = passwords.get_or_init(|| state.vault_passwords(page.vault));
+                    let all = passwords.iter().flat_map(|all| all.standings(None, &Utc));
+                    all.map(|(entry, _)| (&*entry.id, entry)).collect()
+                })
+            };
+            let whole = || entries().get(&*row.key.id).copied();
+            let (line, folder) = (row.under_the_title(), row.folder.clone());
+            items.extend(entry(index, &row.key, whole, |entry| {
+                rows::apart_row(entry, line, folder, apart)
+            }));
         }
     }
     let number = Some(page.entries).filter(|entries| *entries > 0);
@@ -315,16 +412,24 @@ fn list(
     }
 }
 
-fn entry(
-    state: &AppState,
+/// The entries of the vault on screen are read already. `whole` lends one of
+/// another vault. To look for each of them in its vault would take as many
+/// steps as there are rows times entries.
+fn entry<'a>(
+    index: &Index,
     key: &EntryInVault,
-    second_line: Option<SharedString>,
-    folder: Option<SharedString>,
-    apart: ApartRow,
+    whole: impl FnOnce() -> Option<&'a VaultEntry>,
+    row: impl FnOnce(&Indexed) -> EntryRow,
 ) -> Option<ListItem> {
-    let whole = state.entry_in(key)?;
-    let entry = Indexed::read(key.clone().into(), whole, 0, &HashMap::new());
-    let row = rows::apart_row(&entry, second_line, folder, apart);
+    let key = EntryKey::from(key.clone());
+    let row = match index.get(&key) {
+        Some(entry) => row(entry),
+        None => {
+            let whole = whole()?;
+            debug_assert_eq!(whole.id, *key.id, "a row of another entry");
+            row(&Indexed::read(key, whole, 0, &HashMap::new()))
+        }
+    };
     Some(ListItem::Entry(Box::new(row)))
 }
 
@@ -392,7 +497,7 @@ impl MainWindowVm {
     }
 
     pub fn leaving(&self) -> Option<&Rc<AfterLeaveVm>> {
-        self.care.leaving.as_ref().map(|(_, page)| page)
+        self.care.leaving.as_ref().map(|leaving| &leaving.page)
     }
 
     /// What stands above the fields of the entry on the page.
@@ -406,8 +511,8 @@ impl MainWindowVm {
                 _ => None,
             },
             Apart::Leaving(_) => {
-                let (key, notice) = self.care.advice.as_ref()?;
-                (key == shown).then_some(notice)
+                let (key, ..) = self.care.advised.about.as_ref()?;
+                self.care.advised.notice.as_ref().filter(|_| key == shown)
             }
         }
     }

@@ -15,6 +15,7 @@
 //! the third step says so, since it can never get its check mark there.
 
 use std::cmp::Reverse;
+use std::collections::HashMap;
 
 use chrono::{DateTime, Datelike, Local, NaiveDate, TimeZone, Utc};
 use gpui::SharedString;
@@ -149,6 +150,8 @@ impl AfterLeaveVm {
     /// What to do about an entry of the list, which its page says above the
     /// fields. `None` for one with a new password, and while no day is chosen.
     pub fn notice(&self, state: &AppState, key: &EntryInVault, around: &Around) -> Option<Notice> {
+        #[cfg(test)]
+        LOOKED.set(LOOKED.get() + 1);
         let has = |group: &&Group| group.rows.iter().any(|row| row.key == *key);
         let group = self.groups.iter().find(has)?;
         if group.standing != Some(GroupStanding::ToChange) {
@@ -156,6 +159,17 @@ impl AfterLeaveVm {
         }
         Notice::to_change(state, key, group.title.clone(), around)
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    static LOOKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How often a test has looked through the entries for a notice so far.
+#[cfg(test)]
+pub(crate) fn notices_looked_for() -> usize {
+    LOOKED.get()
 }
 
 /// The page for an open vault. `None` for one that is not open or that nobody
@@ -188,6 +202,14 @@ fn page<Tz: TimeZone>(
         }
     };
     let local_day = |at: DateTime<Utc>| at.with_timezone(&zone).date_naive();
+    // Every text for a day costs a formatter of macOS, and many entries change
+    // on the same day.
+    let mut texts: HashMap<NaiveDate, SharedString> = HashMap::new();
+    let mut changed_on = |at: DateTime<Utc>| {
+        let day = local_day(at);
+        let text = texts.entry(day).or_insert_with(|| in_words(day).into());
+        text.clone()
+    };
 
     let day = passwords.last_day;
     let mut all = Vec::new();
@@ -206,7 +228,7 @@ fn page<Tz: TimeZone>(
             Some(Standing::Old) => old.push(row),
             Some(Standing::Unknown) => unknown.push(row),
             Some(Standing::New(since)) => {
-                let changed = since.map(|at| in_words(local_day(at)).into());
+                let changed = since.map(&mut changed_on);
                 let row = Row {
                     second_line: changed.or(row.second_line),
                     ..row

@@ -140,6 +140,8 @@ pub struct SecurityVm {
     /// The second line of the head.
     pub line: SharedString,
     pub items: Rc<[Item]>,
+    /// The vaults its entries are in.
+    pub vaults: BTreeSet<OpenVaultId>,
     /// What ends the list, in this order.
     pub ends: Vec<EndRow>,
     pub beside: Beside,
@@ -177,6 +179,10 @@ pub struct Row {
     pub names_vault: bool,
     /// Its notice is hidden.
     pub hidden: bool,
+    /// Its number in the [`VaultHealth`](crate::app::VaultHealth) the page was
+    /// built from, for whoever needs the entry itself. The page is built again
+    /// when that changes.
+    pub(in crate::ui::vm) at: usize,
 }
 
 impl Row {

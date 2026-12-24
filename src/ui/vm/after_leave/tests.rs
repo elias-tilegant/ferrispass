@@ -418,3 +418,26 @@ fn a_vault_that_reads_the_same_says_its_folder() {
     state.remember_for_test(vault("another"));
     assert_eq!(show(&state, id).name, "Team Harbor in one-name");
 }
+
+/// On a Mac every text of a day makes a formatter, and an import gives all
+/// entries the same day.
+#[test]
+fn a_day_is_written_once_however_many_entries_have_it() {
+    let written = |entries: usize| {
+        let mut database = Database::new();
+        for at in 0..entries {
+            let password = format!("password {at}");
+            let passwords = [
+                ("2025-03-01T12:00:00Z", "before"),
+                ("2026-12-01T12:00:00Z", &*password),
+            ];
+            put(&mut database, &format!("Entry {at}"), &passwords);
+        }
+        let (state, id) = opened_with(&format!("days-{entries}"), database, day());
+        let before = crate::i18n::fmt::days_written();
+        let vm = show(&state, id);
+        assert_eq!(vm.entries, entries);
+        crate::i18n::fmt::days_written() - before
+    };
+    assert_eq!(written(40), written(1));
+}

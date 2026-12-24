@@ -183,12 +183,14 @@ pub(super) fn build(
     }
     ends.extend(someone_leaves(health, names));
     let items: Rc<[Item]> = items.into();
+    let vaults = visit.order.iter().map(|(_, key)| key.vault).collect();
     let vm = SecurityVm {
         title: tr!("security.title"),
         count: Some(found.shown.len()).filter(|count| *count > 0),
         line: head_line(&looked, &files),
         beside: beside(state, health, around, &looked, &items, visit),
         items,
+        vaults,
         ends,
     };
     (vm, looked)
@@ -525,6 +527,7 @@ fn plain_row(health: &VaultHealth<'_>, names: &Names, at: usize, says: SharedStr
         vault: names.vault(vault.path),
         names_vault: false,
         hidden: false,
+        at,
     }
 }
 

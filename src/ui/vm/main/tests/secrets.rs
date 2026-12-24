@@ -597,12 +597,13 @@ impl Texts {
             shown: _,
             security,
             leaving,
-            advice,
+            advised,
             back_to,
         } = care;
         self.say(format!("{:?}", security.vm()));
-        let leaving = leaving.as_ref().map(|(_, page)| page);
-        self.say(format!("{leaving:?} {advice:?} {back_to:?}"));
+        let leaving = leaving.as_ref().map(|leaving| &leaving.page);
+        let notice = &advised.notice;
+        self.say(format!("{leaving:?} {notice:?} {back_to:?}"));
     }
 
     fn field_id(&mut self, field: &FieldId) {

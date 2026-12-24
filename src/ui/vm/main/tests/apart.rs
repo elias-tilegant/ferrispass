@@ -1,10 +1,13 @@
 //! The pages "Security" and "When someone leaves" as places of the window:
 //! what their list holds, what stands beside it, and which vault is shown.
 
+use std::rc::Rc;
+
 use proptest::prelude::*;
 
 use super::*;
 use crate::app::OpenVaultId;
+use crate::ui::vm::after_leave::notices_looked_for;
 use crate::ui::vm::security::names;
 
 /// Long and not a word.
@@ -514,6 +517,64 @@ fn a_folder_reads_the_same_everywhere() {
         let indexed = index.get(&EntryKey::new(open, &entry.id)).expect("indexed");
         assert_eq!(names::folder(entry), index.folder_name(indexed));
     }
+}
+
+/// The end of a check of the passwords changes the number in the sidebar at
+/// most. "When someone leaves" says nothing about how good a password is, so
+/// neither the page nor its list are built again.
+#[test]
+fn a_check_does_not_build_when_someone_leaves_again() {
+    let (mut window, vault) = one_vault("check", &["Shop", "Radio", "Mail"]);
+    let today = Some(now().date_naive());
+    window.state.keep_last_day(vault, today).expect("kept");
+    window.state.document_for_test().forget_strengths();
+    window.vm.go_to_leaving(vault);
+    window.refresh();
+    let page = Rc::clone(window.vm.leaving().expect("the page"));
+    let before = window.vm.builds().list;
+    window.state.estimate_for_test(usize::MAX);
+    window.refresh();
+    assert!(Rc::ptr_eq(&page, window.vm.leaving().expect("the page")));
+    assert_eq!(window.vm.builds().list, before);
+
+    // What it does say brings another one.
+    window.give_a_password("Shop");
+    assert!(!Rc::ptr_eq(&page, window.vm.leaving().expect("the page")));
+    assert_eq!(window.vm.builds().list, before + 1);
+    window.give_a_password("Radio");
+    window.give_a_password("Mail");
+    let page = Rc::clone(window.vm.leaving().expect("the page"));
+    window.state.fail_vault_save_for_test(vault);
+    window.refresh();
+    assert!(!Rc::ptr_eq(&page, window.vm.leaving().expect("the page")));
+    let page = Rc::clone(window.vm.leaving().expect("the page"));
+    window.state.keep_last_day(vault, None).expect("kept");
+    window.refresh();
+    assert!(!Rc::ptr_eq(&page, window.vm.leaving().expect("the page")));
+}
+
+/// Whether an entry has a notice is looked up once, also when the answer is
+/// that it has none, and again when the answer can be another one.
+#[test]
+fn a_notice_is_looked_for_once() {
+    let (mut window, vault) = one_vault("notice", &["Shop", "Radio"]);
+    window.vm.go_to_leaving(vault);
+    window.refresh();
+    window.pick_listed("Shop");
+    for day in [None, Some(now().date_naive())] {
+        window.state.keep_last_day(vault, day).expect("kept");
+        window.refresh();
+        assert_eq!(window.vm.advice().is_some(), day.is_some());
+        let before = notices_looked_for();
+        for _ in 0..20 {
+            assert!(!window.refresh().any());
+        }
+        assert_eq!(notices_looked_for(), before, "{day:?}");
+    }
+    let before = notices_looked_for();
+    window.around.typing = !window.around.typing;
+    window.refresh();
+    assert_eq!(notices_looked_for(), before + 1, "a verb can come or go");
 }
 
 /// Unlocking another vault from the page comes back to it. When everything
