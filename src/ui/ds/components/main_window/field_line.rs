@@ -116,6 +116,7 @@ pub struct FieldLine {
     ringed: bool,
     focus: Option<FocusHandle>,
     copy: Option<(SharedString, ClickHandler)>,
+    by_its_button: bool,
     clear: Option<(SharedString, ClickHandler)>,
     reveal: Option<(SharedString, ClickHandler)>,
     accessibility_id: Option<AccessibilityId>,
@@ -186,6 +187,7 @@ impl FieldLine {
             ringed: false,
             focus: None,
             copy: None,
+            by_its_button: false,
             clear: None,
             reveal: None,
             accessibility_id: None,
@@ -282,6 +284,14 @@ impl FieldLine {
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.copy = Some((name.into(), Rc::new(handler)));
+        self
+    }
+
+    /// Only the button copies. A press on the value does nothing, and the
+    /// button is the stop for Tab: a value of long ago is not taken by
+    /// accident for the one of today.
+    pub fn by_its_button(mut self) -> Self {
+        self.by_its_button = true;
         self
     }
 
@@ -578,7 +588,8 @@ impl RenderOnce for FieldLine {
             .rounded(px(dimension::RADIUS_MD))
             .when(self.held, |this| this.bg(hover))
             .when(self.flash, |this| this.bg(colors.flash_copy_bg.hsla));
-        let copies = self.copy.is_some();
+        let copies = self.copy.is_some() && !self.by_its_button;
+        let of_the_button = self.focus.clone().filter(|_| self.by_its_button);
         let light = if copies && !self.flash {
             light.group_hover("fp-field-value-area", move |style| style.bg(hover))
         } else {
@@ -679,9 +690,13 @@ impl RenderOnce for FieldLine {
         });
         let copy = self.copy.map(|(name, handler)| {
             let icon = if running { FpIcon::Check } else { FpIcon::Copy };
-            Tool::new("copy", icon, name)
+            let tool = Tool::new("copy", icon, name)
                 .done(running)
-                .on_click(move |event, window, cx| handler(event, window, cx))
+                .on_click(move |event, window, cx| handler(event, window, cx));
+            match of_the_button {
+                Some(focus) => tool.focus_handle(focus),
+                None => tool,
+            }
         });
         let has_tools = reveal.is_some() || copy.is_some();
         // Each of the tools stands 2 after what is before it, and lower than
@@ -732,9 +747,12 @@ impl RenderOnce for FieldLine {
                     .bottom(px(1.))
                     .right(u(end).to_pixels(window.rem_size()) - px(REACH))
             }));
+        // One of several lines keeps away from the hairline below.
+        let label =
+            label(shape, self.label).when(!shape.stacked(), |this| this.pb(u(dimension::SPACE_12)));
         line(
             shape,
-            Some(label(shape, self.label)),
+            Some(label),
             // The label stands level with the value.
             if shape.narrow() { 15. } else { 17. },
             div().child(value),
@@ -1016,6 +1034,40 @@ mod tests {
         click(cx, copy.center());
         click(cx, copy.center() - gpui::point(copy.size.width, px(0.)));
         assert_eq!(*log.borrow(), ["copy", "clear", "copy", "reveal"]);
+    }
+
+    /// A label of one line keeps the height of the line. One of several
+    /// makes it higher and stays clear of the hairline below.
+    #[gpui::test]
+    fn a_long_label_makes_its_line_higher(cx: &mut TestAppContext) {
+        for (words, lines) in [
+            ("User", 1.),
+            ("Number of the insurance", 2.),
+            ("Number of the insurance with bicycles and glass", 3.),
+        ] {
+            for (width, points) in [(601., 13.), (601., 15.), (450., 13.)] {
+                let shape = EntryShape::for_width(px(width), px(points));
+                let cx = probe::window(cx, move |window, _| {
+                    window.set_rem_size(px(points));
+                    let line = FieldLine::text("a", shape, words, "nora");
+                    let line = div().debug_selector(|| "line".into()).child(line);
+                    div().w(px(400.)).child(line).into_any_element()
+                });
+                let at = format!("{words} at {width}, {points}");
+                let line = cx.debug_bounds("line").expect("the line");
+                let label = format!("fp-label {words}").leak();
+                let label = cx.debug_bounds(label).expect("the label");
+                let unit = cx.update(|window, _| u(1.).to_pixels(window.rem_size()));
+                if lines == 1. {
+                    let height = unit * shape.field_line();
+                    assert!((line.size.height - height).abs() < px(1.), "{at}");
+                }
+                // The box of the label has the room below it.
+                let text = unit * (TextStyle::Callout.line_height() * lines);
+                let below = line.bottom() - label.top() - text;
+                assert!(below >= unit * 11., "{at}: {below:?} below it");
+            }
+        }
     }
 
     /// The verb that clears shows only while a copy runs.

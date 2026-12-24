@@ -1677,7 +1677,7 @@ const STANDARD_MESSAGES: [&str; 24] = [
 ];
 
 /// Texts that open alike on purpose.
-const MEANT_ALIKE: [&[&str]; 8] = [
+const MEANT_ALIKE: [&[&str]; 13] = [
     // Quick access and the main window name the same step, each with what its
     // keys can do: the panel's bar has room for the user and offers ⌘1, the
     // window's button and its line do not.
@@ -1695,9 +1695,29 @@ const MEANT_ALIKE: [&[&str]; 8] = [
     &["main.edit.yours_applies", "main.edit.yours_applies_field"],
     // A row that asks for a name next, and the field that asks for it.
     &["main.edit.new_folder_in", "main.folder.new_in"],
+    // What becomes of the entry as it is when an earlier version comes back.
+    &[
+        "versions.keeps_now",
+        "versions.loses_now",
+        "versions.loses_others",
+    ],
+    // The same reason, and each time something else that goes.
+    &["editor.step.lost", "versions.keeps_none"],
+    // Where an entry is, once without a folder and once in the trash.
+    &["editor.discard.folder_gone_no_folder", "versions.in_trash"],
     // A shared vault is joined under one name everywhere, and in a menu an
     // ellipsis follows it.
     &["action.add_sharepoint.label", "join.link.title"],
+    // First what is still so, then why.
+    &[
+        "vault_settings.remove.sign_in_stays",
+        "vault_settings.remove.sync_stays",
+        "vault_settings.remove.unreadable",
+    ],
+    &[
+        "vault_settings.disconnect.sign_in_stays",
+        "vault_settings.disconnect.unreadable",
+    ],
 ];
 
 /// How many words two texts may share at their start before they count as

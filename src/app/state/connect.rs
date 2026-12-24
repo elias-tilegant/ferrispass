@@ -4,6 +4,7 @@
 use gpui::Task;
 
 use super::*;
+use crate::sync::service::StillConnected;
 use crate::sync::shared_vault::Stop;
 
 /// How [`AppState::fetch_shared_vault`] ended.
@@ -40,40 +41,45 @@ pub(super) fn fetch(
     }
 }
 
+/// The notice about a vault that was to be disconnected and is not.
+fn says(why: &StillConnected, vault: &str) -> gpui::SharedString {
+    match why {
+        StillConnected::AsBefore(_) => match why.unreadable() {
+            Some(file) => crate::tr!(
+                "vault_settings.disconnect.unreadable",
+                vault = vault,
+                file = file.display()
+            ),
+            None => crate::tr!("vault_settings.as_before", vault = vault),
+        },
+        StillConnected::SignInStays(_) => {
+            crate::tr!("vault_settings.disconnect.sign_in_stays", vault = vault)
+        }
+        StillConnected::SettingsStay(_) => {
+            crate::tr!("vault_settings.disconnect.data_stays", vault = vault)
+        }
+    }
+}
+
 impl AppState {
     /// Tear down the current sync binding: drop the in-memory token, mark
     /// status as Disconnected, then in the background remove the keychain
     /// entry + sync-config file. UI updates immediately; the reserved cleanup
-    /// runs before any newer Connect publication.
+    /// runs before any newer Connect publication. A notice says how it ended.
     ///
     /// Refused while another vault is being connected, with a notice.
     pub fn disconnect_sync(&mut self, cx: &mut Context<Self>) -> Result<(), AnotherConnects> {
-        let current_path = match &self.vault {
-            VaultStatus::Open { path, .. } => Some(path.clone()),
-            _ => None,
+        // The button is there only for an open vault with a sync.
+        let VaultStatus::Open { path, .. } = &self.vault else {
+            return Ok(());
         };
-        if let Some(path) = &current_path
-            && self.connects_another(path)
-        {
+        let path = path.clone();
+        if self.connects_another(&path) {
             self.leave_pending_notice(crate::tr!("vault_settings.another_connects"));
             cx.notify();
             return Err(AnotherConnects);
         }
-        let deleted = match current_path {
-            Some(path) => self.end_sync_of(&path, cx),
-            None => {
-                let config = self.sync.take().map(|binding| binding.config);
-                let config = config.or_else(|| self.reconnect_target.take());
-                self.end_sync_relationship(None);
-                self.sync_history.clear();
-                self.delete_sync_data(None, config, cx)
-            }
-        };
-        self.say_what_stayed(
-            deleted,
-            |failure| format!("Disconnected, but some data could not be removed: {failure}"),
-            cx,
-        );
+        self.end_sync_and_say(&path, Some("Cloud sync disconnected."), cx);
         Ok(())
     }
 
@@ -87,13 +93,7 @@ impl AppState {
         if self.connects_another(target) {
             return Err(AnotherConnects);
         }
-        let deleted = self.end_sync_of(target, cx);
-        let vault = self.name_in_the_list(target);
-        self.say_what_stayed(
-            deleted,
-            move |_| crate::tr!("vault_settings.disconnect.data_stays", vault = vault).into(),
-            cx,
-        );
+        self.end_sync_and_say(target, None, cx);
         Ok(())
     }
 
@@ -200,21 +200,24 @@ impl AppState {
         }
     }
 
-    fn say_what_stayed(
+    fn end_sync_and_say(
         &mut self,
-        deleted: gpui::Task<Option<String>>,
-        notice: impl FnOnce(String) -> String + 'static,
+        target: &Path,
+        when_done: Option<&'static str>,
         cx: &mut Context<Self>,
     ) {
+        let ended = self.end_sync_of(target, cx);
+        let vault = self.name_in_the_list(target);
         cx.notify();
         cx.spawn(async move |this, cx| {
-            // The local binding is gone either way. A refresh token or config
-            // file that would not go is worth saying out loud: it was
-            // swallowed, and the user had no way to know their token was
-            // still in the keychain.
-            if let Some(failure) = deleted.await {
+            let stays = ended.await;
+            let notice = match stays {
+                Some(why) => Some(says(&why, &vault).into()),
+                None => when_done.map(str::to_owned),
+            };
+            if let Some(notice) = notice {
                 let _ = this.update(cx, |state, cx| {
-                    state.leave_pending_notice(notice(failure));
+                    state.leave_pending_notice(notice);
                     cx.notify();
                 });
             }
@@ -225,7 +228,7 @@ impl AppState {
     /// Ends the sync of the vault at `target` in memory at once and on disk in
     /// the background. A connection that is being written at this moment ends
     /// first, and what it wrote goes too. The answer is what could not be
-    /// deleted, if anything.
+    /// deleted, if anything. An unlocked vault syncs again by then.
     ///
     /// It ends every connection on its way, so [`Self::connects_another`] comes
     /// before it.
@@ -233,21 +236,38 @@ impl AppState {
         &mut self,
         target: &Path,
         cx: &mut Context<Self>,
-    ) -> gpui::Task<Option<String>> {
-        let bound = self.unbind(target);
-        let signs_in = self.reconnect_target.take();
-        let bound = bound.or(signs_in);
+    ) -> gpui::Task<Option<StillConnected>> {
+        self.unbind(target);
+        self.reconnect_target = None;
         self.give_up_connection();
         // The screen of its own new sign-in has nothing to wait for any more.
         if matches!(self.overlay, Overlay::Connect) {
             self.overlay = Overlay::None;
         }
-        self.delete_sync_data(Some(target.to_path_buf()), bound, cx)
+        let deleted = self.delete_sync_data(target.to_path_buf(), cx);
+        let target = target.to_path_buf();
+        cx.spawn(async move |this, cx| {
+            let stays = deleted.await?;
+            let _ = this.update(cx, |state, cx| state.sync_goes_on(&target, cx));
+            Some(stays)
+        })
     }
 
-    /// The vault has no sync any more, as far as memory goes. Returns the
-    /// config it had.
-    pub(super) fn unbind(&mut self, target: &Path) -> Option<SyncConfig> {
+    /// The vault at `target` was to be disconnected and is not. If it is
+    /// unlocked, it finds its sync again as after an unlock, and sends what was
+    /// saved meanwhile.
+    fn sync_goes_on(&mut self, target: &Path, cx: &mut Context<Self>) {
+        if self.connects_for() == Some(target) {
+            return;
+        }
+        if let Some(session) = self.sync_session_for(target) {
+            self.sync_now_for_path_inner(target, session, false, None, cx);
+        }
+    }
+
+    /// The vault has no sync any more, as far as memory goes. Returns whether it
+    /// had one.
+    pub(super) fn unbind(&mut self, target: &Path) -> bool {
         self.forget_sync_relationship(target);
         // The history is tied to the sync. Without it the events are about
         // something that no longer exists.
@@ -255,47 +275,28 @@ impl AppState {
             self.sync_status = SyncStatus::Disconnected;
             self.sync_history.clear();
             self.sync.take()
-        } else {
-            let parked = self.parked.get_mut(target)?;
+        } else if let Some(parked) = self.parked.get_mut(target) {
             parked.sync_status = SyncStatus::Disconnected;
             parked.sync_history.clear();
             parked.sync.take()
+        } else {
+            None
         };
-        binding.map(|binding| binding.config)
+        binding.is_some()
     }
 
-    /// `bound` is the config of a live binding. Without one, it is read here.
     fn delete_sync_data(
         &mut self,
-        target: Option<PathBuf>,
-        bound: Option<SyncConfig>,
+        target: PathBuf,
         cx: &mut Context<Self>,
-    ) -> gpui::Task<Option<String>> {
-        use crate::sync::{config, lock, service};
+    ) -> gpui::Task<Option<StillConnected>> {
+        use crate::sync::{lock, service};
         let cleanup = self.connect_operations.reserve_cleanup();
-        let delete = move || -> Result<(), service::ServiceError> {
-            let config = match (bound, &target) {
-                (Some(config), _) => config,
-                (None, None) => return Ok(()),
-                (None, Some(target)) => {
-                    match lock::retrying(|| config::load(target), config::ConfigError::is_busy) {
-                        Ok(Some(config)) => config,
-                        Ok(None) => return Ok(()),
-                        Err(error) if error.is_busy() => return Err(error.into()),
-                        // Settings that cannot be read name no account. They
-                        // go all the same.
-                        Err(_) => return Ok(config::delete(target)?),
-                    }
-                }
-            };
-            lock::retrying(
-                || service::disconnect(&config),
-                service::ServiceError::is_busy,
-            )
-        };
-        cx.background_spawn(
-            async move { cleanup.run(|| delete().err().map(|error| error.to_string())) },
-        )
+        cx.background_spawn(async move {
+            let ended = cleanup
+                .run(|| lock::retrying(|| service::disconnect(&target), StillConnected::is_busy));
+            ended.err()
+        })
     }
 
     /// User-driven *reconnect* for the active vault whose refresh token
@@ -962,14 +963,14 @@ impl AppState {
 
         let operation_gate = self.connect_operations.clone();
         let task = cx.background_spawn(async move {
-            let config = crate::sync::service::prepare_reconnect_rebind(config, &token)?;
+            let again = crate::sync::service::prepare_reconnect_rebind(config, token)?;
             let Some(persisted) = operation_gate.commit_if_current(generation, || {
-                crate::sync::service::persist_reconnect_rebind(&config, &token)
+                crate::sync::service::persist_reconnect_rebind(&again)
             }) else {
                 return Ok(None);
             };
-            persisted?;
-            Ok::<_, crate::sync::service::ServiceError>(Some((config, token)))
+            let config = persisted?;
+            Ok::<_, crate::sync::service::ServiceError>(Some((config, again.into_access_token())))
         });
 
         cx.spawn(async move |this, cx| {

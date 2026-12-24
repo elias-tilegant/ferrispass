@@ -29,6 +29,7 @@ mod trash;
 pub(crate) mod unsaved;
 mod unseen;
 mod update_hint;
+mod versions;
 
 use std::path::PathBuf;
 use std::time::Duration;

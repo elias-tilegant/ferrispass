@@ -16,6 +16,9 @@ pub struct EscState {
     pub editing: bool,
     /// Something in the editor differs from the entry.
     pub changed: bool,
+    /// The earlier versions of the entry are in the place of its page, and
+    /// the keyboard is not in the search.
+    pub versions: bool,
     pub searching: bool,
     /// The list has the keyboard.
     pub in_list: bool,
@@ -33,6 +36,8 @@ pub enum EscStep {
     LeaveEditor,
     /// Asks "Save first?" rather than leaving.
     AskToSave,
+    /// From a version to the list of them, or from there to the entry.
+    LeaveVersions,
     ClearSearch,
     GoToList,
     Nothing,
@@ -56,6 +61,8 @@ pub fn esc(state: EscState) -> EscStep {
         EscStep::AskToSave
     } else if state.editing {
         EscStep::LeaveEditor
+    } else if state.versions {
+        EscStep::LeaveVersions
     } else if state.searching {
         EscStep::ClearSearch
     } else if !state.in_list {

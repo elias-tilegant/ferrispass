@@ -76,7 +76,7 @@ Names come from people and labels in several languages, so any of them can be to
 
 | Text | Without room | Rule in |
 |---|---|---|
-| A label of the axis | Takes more lines, in its column | `axis::label` |
+| A label of the axis | Takes up to three lines in its column, then an ellipsis with a tooltip. The row says the whole | `axis::label` |
 | A sentence, notes, who can see an entry | Takes more lines | `name::wrapped` |
 | A name in a row | Fades at its end, with a tooltip | `FadingName` |
 | The title | Two lines, then it is cut, with a tooltip | `CutValue::in_lines` |
@@ -232,7 +232,7 @@ Names, hosts and icons are made up. The lock button is the chest, `Chest`, whose
 | The focus is always seen | `a_list_without_a_row_to_stand_on_shows_the_focus`, `an_empty_zone_is_no_stop`, `a_hidden_field_shows_its_focus_and_covers_no_tool`, `the_ring_follows_the_input`, `the_search_keeps_the_focus`, `the_focus_stays_on_a_system_that_was_opened` |
 | A press reaches what is seen under it | `the_head_that_sticks_keeps_its_clicks`, `a_press_that_leaves_the_chevron_opens_nothing`, `all_of_a_field_takes_a_press` |
 | What is cut can be read whole | `a_title_can_be_read_whole`, `a_fact_can_be_read_whole`, `long_words_stay_in_the_button_and_beside_it`, `a_long_kind_keeps_off_the_pick`, `a_legend_leaves_vaults_out_and_crushes_none` |
-| Nothing lies on anything else | `a_long_label_takes_more_lines`, `the_landscape_stands_under_the_label`, `a_notice_keeps_its_sign_beside_the_sentence`, `the_first_step_keeps_its_name`, `the_words_of_a_copy_keep_to_their_room`, `no_column_reaches_into_the_next`, `the_bar_has_room_for_long_words`, `fields_go_on_below_with_their_labels`, `every_word_of_a_row_keeps_its_room`, `a_name_keeps_its_room_at_every_depth` |
+| Nothing lies on anything else | `a_long_label_takes_more_lines`, `the_lines_end_at_one_edge`, `the_landscape_stands_under_the_label`, `a_notice_keeps_its_sign_beside_the_sentence`, `the_first_step_keeps_its_name`, `the_words_of_a_copy_keep_to_their_room`, `no_column_reaches_into_the_next`, `the_bar_has_room_for_long_words`, `fields_go_on_below_with_their_labels`, `every_word_of_a_row_keeps_its_room`, `a_name_keeps_its_room_at_every_depth` |
 | Words give way before they are cut | `the_count_is_never_cut`, `the_question_shows_at_every_width`, `many_kinds_stay_inside_the_head`, `no_line_starts_with_the_dot` |
 | A website icon is never drawn larger than it is | `a_website_icon_fills_its_tile_or_stands_on_it` |
 | A website without an icon shows its letter, and the globe where there is none | `a_website_has_the_letter_of_its_name`, `a_website_without_an_icon_shows_its_letter` |

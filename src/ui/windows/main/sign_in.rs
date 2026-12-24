@@ -231,7 +231,7 @@ impl MainView {
     }
 
     /// The line under the large button.
-    fn tell(&mut self, key: &EntryKey, told: Told, cx: &mut Context<Self>) {
+    pub(super) fn tell(&mut self, key: &EntryKey, told: Told, cx: &mut Context<Self>) {
         self._told_ends = None;
         self.told = Some((key.clone(), told));
         self.page_pane.update(cx, |_, cx| cx.notify());

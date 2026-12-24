@@ -153,7 +153,7 @@ fn stale_session_results_change_nothing() {
     // from it is still on its way, then switches to another vault.
     state.open_for_test(parked.clone(), document());
     let ended_relationship = state.sync_session_for(&parked).expect("parked sync");
-    state.end_sync_relationship(Some(&parked));
+    state.unbind(&parked);
     state.park_active();
     state.open_for_test(active.clone(), document());
     // A healthy status would clear this, so it shows whether one got in.

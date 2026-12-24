@@ -349,7 +349,7 @@ fn a_rolled_password_leaves_a_step_open(cx: &mut TestAppContext) {
     app.view.read_with(cx, |view, _| {
         let (copied, _) = view.copy_elsewhere().expect("the head says so");
         assert_eq!(copied.label, crate::tr!("main.password.previous"));
-        let at_the_line = view.copy_at(&key, &crate::ui::vm::main::FieldId::Password);
+        let at_the_line = view.copy_at(&key, &crate::ui::vm::main::FieldId::Password, None);
         assert!(!at_the_line.1, "the new one was not copied");
     });
     app.wait(cx, QUESTION_RESTS);

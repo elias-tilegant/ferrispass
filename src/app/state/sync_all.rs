@@ -376,8 +376,7 @@ mod tests {
             assert_eq!(state.sync_overview().synced, None);
 
             state.sync_for_test(&path("one"), synced(3).0, cx);
-            state.end_sync_relationship(Some(&path("one")));
-            state.sync_status = SyncStatus::Disconnected;
+            state.unbind(&path("one"));
             assert_eq!(state.sync_overview(), SyncOverview::default());
 
             // A sign-in that could not be restored is one of a vault that

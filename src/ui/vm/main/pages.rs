@@ -7,7 +7,7 @@ use super::folders::FolderPage;
 use super::index::{Index, ListKind};
 use super::rows::{self, EntryRow};
 use super::sidebar::vaults_by_name;
-use super::{DetailVm, EntryKey, Place, names};
+use super::{DetailVm, EntryKey, Place, VersionsPage, names};
 use crate::app::read::{KnownVault, OpenVault, VaultStanding};
 use crate::i18n::fmt;
 use crate::tr;
@@ -26,6 +26,9 @@ const EVENING_TO: u32 = 5;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Page {
     Entry(Box<DetailVm>),
+    /// The earlier versions of the entry, in the place of its page. No key
+    /// means the entry as long as they are there.
+    Versions(Box<VersionsPage>),
     /// A folder in the trash, or one somebody is asked about.
     Folder(Box<FolderPage>),
     NothingSelected(NothingSelected),
@@ -53,6 +56,13 @@ impl Page {
     pub fn folder(&self) -> Option<&FolderPage> {
         match self {
             Self::Folder(folder) => Some(folder),
+            _ => None,
+        }
+    }
+
+    pub fn versions(&self) -> Option<&VersionsPage> {
+        match self {
+            Self::Versions(versions) => Some(versions),
             _ => None,
         }
     }

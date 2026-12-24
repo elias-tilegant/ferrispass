@@ -69,14 +69,14 @@ The [pages of the start window](start-pages.md) open a file as the main window d
 
 ## Tests
 
-`src/keepass/damaged_files.rs` changes vaults at random, seals them again and opens them. Then it merges each with another version, as a sync does and as a save over a file another program has changed does, edits an entry that was changed elsewhere too, builds quick access, the page "Security", the page about somebody who leaves and what the new editor asks about each entry, and saves. A failure names the seed that brings it back:
+`src/keepass/damaged_files.rs` changes vaults at random, seals them again and opens them. Then it merges each with another version, as a sync does and as a save over a file another program has changed does, edits an entry that was changed elsewhere too, brings an earlier version back, builds quick access, the page "Security", the page about somebody who leaves and what the new editor asks about each entry, and saves. A failure names the seed that brings it back:
 
 ```sh
 FERRISPASS_RANDOM_SEED=1 FERRISPASS_RANDOM_CASES=5000 FERRISPASS_RANDOM_THREADS=2 \
   cargo test --lib -- --nocapture no_vault_ends_the_app a_value_nobody_touched
 ```
 
-`no_vault_ends_the_window` in `src/ui/windows/main/tests/damaged.rs` opens such files in the main window. It goes to every place, down the lists, reveals what is hidden, opens the menus, searches, looks at "Security", lets a sync bring another damaged version and locks. Each frame is laid out and painted, so it has fewer files; the same three variables run it for longer.
+`no_vault_ends_the_window` in `src/ui/windows/main/tests/damaged.rs` opens such files in the main window. It goes to every place, down the lists, reveals what is hidden, opens the menus and the earlier versions, searches, looks at "Security", lets a sync bring another damaged version and locks. Each frame is laid out and painted, so it has fewer files; the same three variables run it for longer.
 
 ## What is left
 

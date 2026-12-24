@@ -123,7 +123,7 @@ fn acquire(path: &std::path::Path, wait: Duration) -> Result<File, Unavailable> 
     }
 }
 
-fn path() -> io::Result<std::path::PathBuf> {
+pub(super) fn path() -> io::Result<std::path::PathBuf> {
     let dir = config::app_support_dir()
         .map_err(io::Error::other)?
         .join("sync");

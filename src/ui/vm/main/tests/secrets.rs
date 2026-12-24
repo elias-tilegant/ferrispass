@@ -10,10 +10,12 @@ use std::time::Instant;
 
 use super::super::apart::{Advised, Leaving, Seen};
 use super::super::folders::Deleted;
+use super::super::versions;
 use super::clock::{Reveal, Step, Undo};
 use super::index::{Folder, Index, Indexed};
 use super::*;
 use crate::app::read::KnownVault;
+use crate::keepass::{VersionPart, append_version};
 use crate::ui::ds::components::main_window::TileLetter;
 use crate::ui::vm::security::said;
 
@@ -70,11 +72,15 @@ impl Texts {
             reveal,
             undo,
             question,
+            versions,
             confirmed,
             said_evening: _,
             care,
         } = vm;
         self.care(care);
+        if let Some(versions) = versions {
+            self.versions(versions);
+        }
         self.place(place);
         self.say(query);
         self.narrow(filter);
@@ -122,6 +128,7 @@ impl Texts {
                 typing: _,
                 unsaved: _,
                 question: _,
+                versions: _,
                 several_vaults: _,
                 used: _,
                 vaults,
@@ -136,6 +143,7 @@ impl Texts {
         if let Some(Reveal {
             key,
             field,
+            version: _,
             until: _,
         }) = reveal
         {
@@ -440,9 +448,83 @@ impl Texts {
         self.say(row.accessible_name(&"Tresor".into()));
     }
 
+    fn versions(&mut self, versions: &versions::Versions) {
+        let versions::Versions {
+            key,
+            most: _,
+            open: _,
+            read,
+            changed: _,
+            asks: _,
+        } = versions;
+        self.key(key);
+        let read = read.iter().flat_map(|read| &read.list.list);
+        for part in read.flat_map(|version| &version.changed_after.parts) {
+            if let VersionPart::Field(name) = part {
+                self.say(name);
+            }
+        }
+    }
+
+    fn versions_page(&mut self, page: &VersionsPage) {
+        let VersionsPage {
+            key,
+            page,
+            shows,
+            seen: _,
+        } = page;
+        self.key(key);
+        self.entry(page);
+        match shows {
+            Shows::List(VersionList {
+                now,
+                rows,
+                left_out: _,
+                changed: _,
+            }) => {
+                let NowLine {
+                    day,
+                    time,
+                    what,
+                    says,
+                } = now;
+                self.may_say(time);
+                [day, what, says]
+                    .into_iter()
+                    .for_each(|text| self.say(text));
+                for row in rows {
+                    let VersionLine {
+                        number: _,
+                        day,
+                        time,
+                        what,
+                        says,
+                    } = row;
+                    self.may_say(time);
+                    [day, what, says]
+                        .into_iter()
+                        .for_each(|text| self.say(text));
+                }
+            }
+            Shows::One(OneVersion { number: _, back }) => match back {
+                WayBack::None(why) => self.say(why),
+                WayBack::Offered {
+                    label,
+                    says,
+                    asks: _,
+                } => {
+                    self.say(label);
+                    self.say(says);
+                }
+                WayBack::Asks(question) => self.say(question),
+            },
+        }
+    }
+
     fn page(&mut self, page: &Page) {
         match page {
             Page::Entry(entry) => self.entry(entry),
+            Page::Versions(page) => self.versions_page(page),
             Page::Folder(page) => {
                 let FolderPage {
                     key,
@@ -1034,6 +1116,24 @@ fn texts_with(entry: New) -> Vec<String> {
     window.vm.press(PressedBy::Click, Instant::now());
     window.refresh();
     all.extend(texts(&window.vm));
+    // The same as an earlier version of itself.
+    window.change(|document| {
+        document.synced_for_test(|database| {
+            let id = database.iter_all_entries().next().expect("it").id();
+            append_version(&mut database.entry_mut(id).expect("it"));
+        });
+    });
+    window.vm.answer_no();
+    window.refresh();
+    window.vm.open_versions();
+    window.refresh();
+    all.extend(texts(&window.vm));
+    window.vm.open_version(0);
+    window.refresh();
+    assert!(window.vm.open_version_page().is_some(), "its version");
+    all.extend(texts(&window.vm));
+    window.vm.close_versions();
+    window.refresh();
     let key = window.vm.selected().expect("selected").clone();
     window.state.use_entry_for_test(key.as_str(), super::now());
     window.go_to(Place::Favorites);

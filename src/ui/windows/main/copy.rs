@@ -14,6 +14,7 @@ use gpui::{App, ClickEvent, Context, SharedString, Task, Window};
 use zeroize::Zeroizing;
 
 use super::MainView;
+use super::versions::FromVersion;
 use crate::app::PreviousCopy;
 use crate::app::kinds::{KEY_CVV, KEY_NUMBER, KEY_PIN, KEY_SSID};
 use crate::app::registry::{self, CommandId, SelectedKind};
@@ -35,6 +36,8 @@ pub(super) struct Copied {
     /// the password an entry had before: the head of the list speaks of that
     /// one, or the line of the new password would claim to be copied.
     pub field: Option<FieldId>,
+    /// The earlier version it is from, if it is from one.
+    pub from: Option<FromVersion>,
     /// The name of the field, for the sentence about it.
     pub label: SharedString,
     /// When the service clears it. `None` for a copy the settings keep: a
@@ -68,13 +71,34 @@ pub(super) struct WaitingCode {
 
 impl MainView {
     /// What the copy of `field` of the entry `key` looks like at the field,
-    /// and whether it was made this moment.
-    pub(super) fn copy_at(&self, key: &EntryKey, field: &FieldId) -> (Face, bool) {
+    /// and whether it was made this moment. `from`: of this earlier version.
+    pub(super) fn copy_at(
+        &self,
+        key: &EntryKey,
+        field: &FieldId,
+        from: Option<FromVersion>,
+    ) -> (Face, bool) {
         match &self.copied {
-            Some(copied) if copied.key == *key && copied.field.as_ref() == Some(field) => {
+            Some(copied)
+                if copied.key == *key
+                    && copied.field.as_ref() == Some(field)
+                    && copied.from == from =>
+            {
                 (self.face, copied.flash)
             }
             _ => (Face::Nothing, false),
+        }
+    }
+
+    /// Whether the line it was copied from is on the page and says it.
+    fn is_at_its_field(&self, copied: &Copied) -> bool {
+        match (&copied.field, copied.from) {
+            (None, _) => false,
+            (_, None) => self.vm.copy_shown(&copied.key) == CopyShown::AtTheField,
+            (_, from) => {
+                let key = self.vm.versions().map(|page| &page.key);
+                from == self.version_shown() && key == Some(&copied.key)
+            }
         }
     }
 
@@ -83,11 +107,6 @@ impl MainView {
     pub(super) fn copy_elsewhere(&self) -> Option<(&Copied, Face)> {
         let copied = self.copied.as_ref()?;
         (!self.is_at_its_field(copied)).then_some((copied, self.face))
-    }
-
-    /// Whether the page has the line that `copied` was made from.
-    fn is_at_its_field(&self, copied: &Copied) -> bool {
-        copied.field.is_some() && self.vm.copy_shown(&copied.key) == CopyShown::AtTheField
     }
 
     pub(super) fn waits_for_code(&self) -> bool {
@@ -328,8 +347,8 @@ impl MainView {
             .map(Duration::from_secs)
     }
 
-    /// Hands `value` to the clipboard service. A password, a user, the name of
-    /// a network or a number of a card copied counts as using the entry.
+    /// Copies `value`. A password, a user, the name of a network or a number of
+    /// a card copied counts as using the entry.
     fn write(
         &mut self,
         key: &EntryKey,
@@ -338,13 +357,14 @@ impl MainView {
         clears_after: Option<Duration>,
         cx: &mut Context<Self>,
     ) {
-        let written = ClipboardService::handle(cx).update(cx, |service, cx| {
-            service.write_secret(value, clears_after, cx)
-        });
-        if written.is_err() {
-            self.fail_to_copy(key, None, &field, cx);
-            return;
-        }
+        let copied = Copied {
+            key: key.clone(),
+            field: Some(field.clone()),
+            from: None,
+            label: self.label_of(key, &field),
+            clears_after,
+            flash: true,
+        };
         let is_used = match &field {
             FieldId::Password | FieldId::User => true,
             FieldId::Custom(name) => {
@@ -352,12 +372,56 @@ impl MainView {
             }
             FieldId::Address | FieldId::Code => false,
         };
-        if is_used {
+        if !self.start_copy(value, copied, cx) {
+            self.fail_to_copy(key, None, &field, cx);
+        } else if is_used {
             self.state
                 .update(cx, |state, _| state.mark_entry_used(key.as_str()));
         }
-        let label = self.label_of(key, &field);
-        self.was_copied(key, Some(field), label, clears_after, cx);
+    }
+
+    /// Copies `value` of an earlier version of the entry `key`, which is no
+    /// use of the entry: what that holds now is something else.
+    pub(super) fn write_from_version(
+        &mut self,
+        key: &EntryKey,
+        from: FromVersion,
+        field: FieldId,
+        label: &SharedString,
+        value: Zeroizing<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let copied = Copied {
+            key: key.clone(),
+            field: Some(field),
+            from: Some(from),
+            // For the head of the list, beside the entry of today.
+            label: tr!("versions.from_before", field = label),
+            clears_after: Self::clear_after(cx),
+            flash: true,
+        };
+        if !self.start_copy(value, copied, cx) {
+            self.say(tr!("main.field.copy_failed", field = label), cx);
+        }
+    }
+
+    /// Hands `value` to the clipboard service, which clears it. Returns
+    /// whether it has it.
+    fn start_copy(
+        &mut self,
+        value: Zeroizing<String>,
+        copied: Copied,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let clears_after = copied.clears_after;
+        let written = ClipboardService::handle(cx).update(cx, |service, cx| {
+            service.write_secret(value, clears_after, cx)
+        });
+        if written.is_err() {
+            return false;
+        }
+        self.was_copied(copied, cx);
+        true
     }
 
     /// Copies the password `key` had before the one it has now.
@@ -374,8 +438,15 @@ impl MainView {
         });
         match done {
             PreviousCopy::Copied { clear_after } => {
-                let label = tr!("main.password.previous");
-                self.was_copied(key, None, label, clear_after, cx);
+                let copied = Copied {
+                    key: key.clone(),
+                    field: None,
+                    from: None,
+                    label: tr!("main.password.previous"),
+                    clears_after: clear_after,
+                    flash: true,
+                };
+                self.was_copied(copied, cx);
             }
             PreviousCopy::NothingToCopy => {
                 self.say(PanelError::NothingToCopy(Value::Password).text(), cx);
@@ -387,26 +458,13 @@ impl MainView {
     }
 
     /// The clipboard has it, and the window says so until it is cleared.
-    fn was_copied(
-        &mut self,
-        key: &EntryKey,
-        field: Option<FieldId>,
-        label: SharedString,
-        clears_after: Option<Duration>,
-        cx: &mut Context<Self>,
-    ) {
+    fn was_copied(&mut self, copied: Copied, cx: &mut Context<Self>) {
         self.own_copies += 1;
-        self.face = match clears_after {
+        self.face = match copied.clears_after {
             Some(time) => Face::Running(time.as_secs() + u64::from(time.subsec_nanos() > 0)),
             None => Face::Kept,
         };
-        self.copied = Some(Copied {
-            key: key.clone(),
-            field,
-            label,
-            clears_after,
-            flash: true,
-        });
+        self.copied = Some(copied);
         self.page_pane.update(cx, |_, cx| cx.notify());
         self.draw_head(cx);
         self._flash = Some(cx.spawn(async move |view, cx| {
@@ -551,7 +609,8 @@ impl MainView {
         cx: &App,
     ) -> Option<Zeroizing<String>> {
         let reveal = self.vm.revealed(cx.background_executor().now())?;
-        if reveal.key != *key || reveal.field != *field || !self.is_shown() {
+        let is_it = reveal.key == *key && reveal.field == *field && reveal.version.is_none();
+        if !is_it || !self.is_shown() {
             return None;
         }
         let state = self.state.read(cx);

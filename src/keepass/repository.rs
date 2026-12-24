@@ -324,7 +324,7 @@ fn group_from_ref(
     }
 }
 
-fn entry_from_ref(
+pub(crate) fn entry_from_ref(
     entry: &EntryRef<'_>,
     group_path: &Arc<[Arc<str>]>,
     now: NaiveDateTime,

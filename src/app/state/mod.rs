@@ -70,6 +70,7 @@ mod sync_question;
 mod touch_id;
 mod updates;
 mod vault_page;
+mod versions;
 
 pub use changed_file::FileConflict;
 pub use editor::{EditorDiscard, EditorSave, EditorState, PreviousCopy};
@@ -940,7 +941,7 @@ impl SyncActivity {
 
 /// Live sync binding for an open synced vault. Owns the access token in
 /// memory; the refresh token lives in the keychain (loaded on demand by
-/// `service::refresh_access_token`).
+/// `sync::sign_in`).
 #[derive(Debug)]
 pub struct SyncBinding {
     pub config: SyncConfig,

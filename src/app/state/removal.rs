@@ -11,6 +11,7 @@ use gpui::App;
 
 use super::read::VaultSession;
 use super::*;
+use crate::sync::service::StillConnected;
 
 /// What FerrisPass has stored for a vault besides its place in the list.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -82,28 +83,12 @@ impl AppState {
     /// What [`Self::disconnect_sync_for`] would do with the Microsoft sign-in
     /// of the vault at `target`. It reads files, so not for every frame.
     pub fn sign_in_after_disconnect(&self, target: &Path) -> SignInAfterwards {
-        use crate::sync::config::{self, SyncProvider};
-        let bound = self.snapshot_sync_inputs(target).map(|(config, _)| config);
-        let config = match bound {
-            Some(config) => config,
-            None => match config::load(target) {
-                Ok(Some(config)) => config,
-                Ok(None) => return SignInAfterwards::NotUsed,
-                Err(_) => return SignInAfterwards::Unknown,
-            },
-        };
-        if config.provider != SyncProvider::SharePoint {
-            return SignInAfterwards::NotUsed;
-        }
-        match config::vaults_of_account(&config.account_email) {
-            Ok(mut vaults) => {
-                vaults.retain(|vault| vault != target);
-                if vaults.is_empty() {
-                    SignInAfterwards::Deleted
-                } else {
-                    vaults.sort();
-                    SignInAfterwards::NeededBy(vaults)
-                }
+        match crate::sync::sign_in::still_needed_by(target) {
+            Ok(None) => SignInAfterwards::NotUsed,
+            Ok(Some(vaults)) if vaults.is_empty() => SignInAfterwards::Deleted,
+            Ok(Some(mut vaults)) => {
+                vaults.sort();
+                SignInAfterwards::NeededBy(vaults)
             }
             Err(_) => SignInAfterwards::Unknown,
         }
@@ -142,9 +127,24 @@ impl AppState {
                     &state.vault,
                     VaultStatus::Opening { path } if *path == target
                 );
-                if failure.is_some() {
+                if let Some(why) = failure {
                     let vault = state.name_in_the_list(&target);
-                    let stays = crate::tr!("vault_settings.remove.sync_stays", vault = vault);
+                    let stays = match why {
+                        StillConnected::AsBefore(_) => match why.unreadable() {
+                            Some(file) => crate::tr!(
+                                "vault_settings.remove.unreadable",
+                                vault = vault,
+                                file = file.display()
+                            ),
+                            None => crate::tr!("vault_settings.as_before", vault = vault),
+                        },
+                        StillConnected::SignInStays(_) => {
+                            crate::tr!("vault_settings.remove.sign_in_stays", vault = vault)
+                        }
+                        StillConnected::SettingsStay(_) => {
+                            crate::tr!("vault_settings.remove.sync_stays", vault = vault)
+                        }
+                    };
                     let notice = if used_touch_id {
                         let off = crate::tr!("vault_settings.remove.touch_id_is_off");
                         format!("{stays} {off}")
@@ -178,7 +178,7 @@ impl AppState {
                         || !known_to_have_no_sync_config(crate::sync::config::config_path_for(
                             &target,
                         ));
-                    let was_bound = !is_connected && state.unbind(&target).is_some();
+                    let was_bound = !is_connected && state.unbind(&target);
                     let sync_is_off = !is_connected && (was_synced || was_bound);
                     let touch_id_is_off = used_touch_id && !state.uses_touch_id(&target);
                     if sync_is_off || touch_id_is_off {

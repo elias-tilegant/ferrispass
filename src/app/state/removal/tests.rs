@@ -122,8 +122,7 @@ fn icloud(path: &Path) -> SyncConfig {
     )
 }
 
-/// Only ever read here: deleting the last one of an account would go to the
-/// keychain of this Mac.
+/// Whoever deletes these needs a keychain of the test.
 fn sharepoint(path: &Path, account: &str) -> SyncConfig {
     let mut config = icloud(path);
     config.provider = crate::sync::config::SyncProvider::SharePoint;
@@ -340,8 +339,18 @@ fn sync_settings_that_stay_keep_the_vault(cx: &mut TestAppContext) {
         return;
     }
     let app = bench(&["one", "two/one"], cx);
-    let settings = crate::sync::config::config_path_for(&app.path("one")).unwrap();
-    let in_the_way = || std::fs::create_dir_all(settings.join("in the way")).unwrap();
+    let one = app.path("one");
+    let settings = crate::sync::config::config_path_for(&one).unwrap();
+    // They can be read, and nothing in their folder can be deleted.
+    let folder_is = |is_read_only: bool| {
+        let mode = if is_read_only { 0o500 } else { 0o700 };
+        let mode = std::os::unix::fs::PermissionsExt::from_mode(mode);
+        std::fs::set_permissions(settings.parent().unwrap(), mode).unwrap();
+    };
+    let written_for_good = || {
+        crate::sync::config::save(&icloud(&one)).expect("it is written");
+        folder_is(true);
+    };
     // Known before, and written while it goes. Unlocked again meanwhile or not.
     for (known, touch_id, unlocked) in [
         (true, false, false),
@@ -356,11 +365,13 @@ fn sync_settings_that_stay_keep_the_vault(cx: &mut TestAppContext) {
             });
         }
         if known {
-            in_the_way();
+            written_for_good();
         }
         assert_eq!(app.start("one", cx), Ok(()));
         assert_eq!(app.listed(cx).len(), 2, "they go first");
-        in_the_way();
+        if !known {
+            written_for_good();
+        }
         if unlocked {
             app.open("one", cx);
         }
@@ -373,26 +384,43 @@ fn sync_settings_that_stay_keep_the_vault(cx: &mut TestAppContext) {
         let folder = app.folder.path().file_name().unwrap().to_string_lossy();
         assert!(notice.contains(&*folder), "one of the two: {notice}");
         assert_eq!(notice.contains("Touch ID"), touch_id, "{notice}");
-        std::fs::remove_dir_all(&settings).unwrap();
+        assert!(notice.contains("could not be deleted"), "{notice}");
+        folder_is(false);
+        std::fs::remove_file(&settings).unwrap();
     }
 
     // The same after disconnecting it alone, and then it says it is synced.
-    in_the_way();
-    let one = app.path("one");
-    let ended = app
-        .state
-        .update(cx, |state, cx| state.disconnect_sync_for(&one, cx));
-    assert_eq!(ended, Ok(()));
-    cx.run_until_parked();
-    let notice = app
-        .state
-        .update(cx, |state, _| state.take_pending_notice())
-        .expect("it says so");
+    let take_notice = |cx: &mut TestAppContext| {
+        let notice = app.state.update(cx, |state, _| state.take_pending_notice());
+        notice.expect("it says so")
+    };
+    let disconnect = |cx: &mut TestAppContext| {
+        let ended = (app.state).update(cx, |state, cx| state.disconnect_sync_for(&one, cx));
+        assert_eq!(ended, Ok(()));
+        cx.run_until_parked();
+        assert!(app.stored("one", cx).sync);
+        take_notice(cx)
+    };
+    written_for_good();
+    let notice = disconnect(cx);
     assert!(notice.contains("not fully disconnected"), "{notice}");
-    assert!(app.stored("one", cx).sync);
-    std::fs::remove_dir_all(&settings).unwrap();
+    folder_is(false);
+    std::fs::remove_file(&settings).unwrap();
 
-    // Settings that cannot be read are deleted like any other.
+    // Nobody can read them. Nothing was deleted then, and nobody says so.
+    std::fs::create_dir(&settings).unwrap();
+    let names_it = |notice: &str, begins: &str| {
+        assert!(notice.contains(begins), "{notice}");
+        let file = settings.display().to_string();
+        assert!(notice.contains(&file), "{notice}");
+    };
+    names_it(&disconnect(cx), "is still connected.");
+    assert_eq!(app.remove("one", cx), Ok(()));
+    names_it(&take_notice(cx), "is still in the list.");
+    assert_eq!(app.listed(cx).len(), 2);
+    std::fs::remove_dir(&settings).unwrap();
+
+    // Damaged ones are deleted like any other.
     std::fs::write(&settings, "damaged").unwrap();
     assert_eq!(app.remove("one", cx), Ok(()));
     assert_eq!(app.listed(cx).len(), 1);
@@ -1074,12 +1102,19 @@ fn the_sign_in_stays_for_the_vaults_that_need_it(cx: &mut TestAppContext) {
     assert_eq!(app.sign_in("one", cx), SignInAfterwards::NotUsed);
     assert_eq!(app.sign_in("two", cx), SignInAfterwards::Deleted);
 
-    // The same account, and Microsoft does not care how it is written.
-    save(sharepoint(&app.path("four"), "Me@example.invalid"));
+    save(sharepoint(&app.path("four"), "me@example.invalid"));
     let needed_by = |name: &str| SignInAfterwards::NeededBy(vec![app.path(name)]);
     assert_eq!(app.sign_in("two", cx), needed_by("four"));
     assert_eq!(app.sign_in("four", cx), needed_by("two"));
     assert_eq!(app.sign_in("three", cx), SignInAfterwards::Deleted);
+
+    // Two accounts can have the same address.
+    for (name, id) in [("two", "work"), ("four", "private")] {
+        let mut config = sharepoint(&app.path(name), "me@example.invalid");
+        config.account_id = crate::sync::config::AccountId::new(id);
+        save(config);
+    }
+    assert_eq!(app.sign_in("two", cx), SignInAfterwards::Deleted);
 
     let damaged = crate::sync::config::config_path_for(&app.path("two")).unwrap();
     std::fs::write(damaged, "damaged").unwrap();
@@ -1264,4 +1299,89 @@ fn a_sync_that_comes_back_too_late_leaves_no_settings(cx: &mut TestAppContext) {
         let answered = (name == "kept").then(|| "/nowhere/personal.kdbx".to_owned());
         assert_eq!(place, answered, "{name}");
     }
+}
+
+/// macOS says that the sign-in is deleted, and it is still there. The vault is
+/// as connected as before, on screen too, and whoever tries again gets there.
+#[gpui::test]
+fn a_sign_in_that_stays_keeps_the_vault_connected(cx: &mut TestAppContext) {
+    if !run_in_own_home(
+        module_path!(),
+        "a_sign_in_that_stays_keeps_the_vault_connected",
+    ) {
+        return;
+    }
+    use crate::sync::tokens::fake::{Odd, empty};
+    let keychain = empty();
+    let _microsoft = crate::sync::http::fake::serve(|asked| {
+        let token = r#"{"access_token": "a", "refresh_token": "r", "expires_in": 3600}"#;
+        match asked.url.ends_with("/token") {
+            true => (200, token.into()),
+            false => (404, "{}".into()),
+        }
+    });
+    let vaults = ["in front", "behind", "locked"];
+    let app = bench(&vaults, cx);
+    let account = |name: &str| format!("{}@example.invalid", name.replace(' ', "-"));
+    let notice = |cx: &mut TestAppContext| {
+        let notice = app.state.update(cx, |state, _| state.take_pending_notice());
+        notice.unwrap_or_default()
+    };
+    for name in vaults {
+        app.store_everything(name, cx);
+        crate::sync::config::save(&sharepoint(&app.path(name), &account(name))).expect("written");
+        keychain.put(&account(name), "r");
+        keychain.set_odd(&account(name), Some(Odd::Keeps));
+    }
+    for name in ["behind", "in front"] {
+        app.open(name, cx);
+        app.state.update(cx, |state, cx| {
+            state.try_restore_sync_binding(app.path(name), cx);
+        });
+        cx.run_until_parked();
+    }
+    let disconnect = |name: &str, cx: &mut TestAppContext| {
+        app.state.update(cx, |state, cx| {
+            let path = app.path(name);
+            assert_eq!(state.disconnect_sync_for(&path, cx), Ok(()));
+            assert!(!state.has_sync_binding_for(&path), "until macOS answers");
+        });
+        cx.run_until_parked();
+    };
+    for name in vaults {
+        disconnect(name, cx);
+        let says = notice(cx);
+        assert!(
+            says.contains(&format!("“{name}” is still connected.")),
+            "{says}"
+        );
+        assert!(app.stored(name, cx).sync, "{name}");
+        app.state.read_with(cx, |state, _| {
+            let is_unlocked = name != "locked";
+            assert_eq!(state.has_sync_binding_for(&app.path(name)), is_unlocked);
+        });
+    }
+
+    // Taken off the list, it is still in there.
+    assert_eq!(app.remove("behind", cx), Ok(()));
+    let says = notice(cx);
+    assert!(
+        says.contains("“behind” is still in the list and still connected."),
+        "{says}"
+    );
+    assert!(says.contains("Touch ID is already off"), "{says}");
+    assert_eq!(app.listed(cx).len(), 3);
+    assert!(app.stored("behind", cx).sync);
+
+    for name in vaults {
+        keychain.set_odd(&account(name), None);
+    }
+    assert_eq!(app.remove("behind", cx), Ok(()));
+    assert_eq!(app.listed(cx).len(), 2);
+    for name in ["in front", "locked"] {
+        disconnect(name, cx);
+        assert!(!app.stored(name, cx).sync, "{name}");
+    }
+    assert_eq!(notice(cx), "");
+    assert_eq!(keychain.entries(), []);
 }

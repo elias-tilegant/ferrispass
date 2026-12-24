@@ -33,7 +33,6 @@ glossary.password.team               unlocking a team vault
 glossary.password.saved_team         unlocking a team vault
 glossary.favorite                    entry lists and quick access
 glossary.pinned_for_everyone         entry lists and quick access
-glossary.earlier_versions            entry history
 menubar.notch.hidden                 the menu bar item, when the notch hides it
 menubar.notch.practice               the menu bar item, when the notch hides it
 main.place.personal                  the main window: the kind of a vault
