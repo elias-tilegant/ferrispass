@@ -72,15 +72,13 @@ impl Places {
 
 /// The same for every way to write the path of one file.
 fn spelled(file: &Path) -> String {
-    // A folder can be reached through a link as well.
-    let folder = file
-        .parent()
-        .and_then(|folder| fs::canonicalize(folder).ok());
-    let file = match (folder, file.file_name()) {
-        (Some(folder), Some(name)) => folder.join(name),
-        _ => file.to_path_buf(),
-    };
-    same_letters(&file.to_string_lossy())
+    // A folder can be reached through a link as well. If it is gone, the
+    // nearest one that is there says where it would be.
+    let place = file.ancestors().skip(1).find_map(|folder| {
+        let rest = file.strip_prefix(folder).ok()?;
+        Some(fs::canonicalize(folder).ok()?.join(rest))
+    });
+    same_letters(&place.as_deref().unwrap_or(file).to_string_lossy())
 }
 
 /// The same for two names that macOS takes for one: it does not tell capital
@@ -104,6 +102,9 @@ mod tests {
             ("Ångström", "\u{212b}ngstro\u{308}m"),
             ("ΟΔΟΣ", "οδος"),
             ("Straße", "STRA\u{1e9e}E"),
+            // APFS takes these for one file as well.
+            ("Straße", "Strasse"),
+            ("\u{fb01}n", "fin"),
             ("İzmir", "I\u{307}ZMIR"),
         ] {
             assert!(same(a, b), "{a}");
@@ -111,6 +112,20 @@ mod tests {
         for (a, b) in [("Müller", "Muller"), ("Haus", "Haus 2"), ("É", "È")] {
             assert!(!same(a, b), "{a}");
         }
+    }
+
+    /// The folder is gone together with the file. Both can come back.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_is_gone_is_found_through_a_link_as_well() {
+        let folder = tempfile::tempdir().unwrap();
+        let [real, link] = ["real", "link"].map(|name| folder.path().join(name));
+        fs::create_dir(&real).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let places = Places::beside(&[real.join("Weg/Unten/Haus.kdbx")]);
+        let is_free = |file: &str| places.is_free(&link.join(file));
+        assert_eq!(is_free("Weg/Unten/Haus.kdbx"), Err(CreateError::IsOpen));
+        assert_eq!(is_free("Weg/Haus.kdbx"), Ok(()));
     }
 
     #[test]

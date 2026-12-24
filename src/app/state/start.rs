@@ -130,9 +130,9 @@ impl AppState {
             self.request_password(copy.clone(), cx);
             return copy;
         }
-        let copy = self.places().free_name(copies, &file);
         // The download fails without it, and says so.
         let _ = std::fs::create_dir_all(copies);
+        let copy = self.places().free_name(copies, &file);
         self.overlay = Overlay::Connect;
         self.connect_icloud_existing(file, copy.clone(), cx);
         copy
