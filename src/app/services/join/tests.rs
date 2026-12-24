@@ -2,6 +2,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::fs;
+use std::ops::Deref;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -34,14 +35,14 @@ pub(crate) struct Microsoft {
     asked: RefCell<Vec<String>>,
 }
 
-/// It answers as long as its test keeps this.
-#[must_use = "Microsoft goes with it"]
+/// It answers as long as the test keeps this.
+#[must_use = "the server goes with it"]
 pub(crate) struct Answering {
     microsoft: Rc<Microsoft>,
     _server: fake::Serving,
 }
 
-impl std::ops::Deref for Answering {
+impl Deref for Answering {
     type Target = Microsoft;
 
     fn deref(&self) -> &Microsoft {

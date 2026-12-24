@@ -18,6 +18,10 @@
 
 #![allow(unsafe_code)]
 
+#[cfg(not(test))]
+use objc2::{MainThreadMarker, rc::Retained};
+#[cfg(not(test))]
+use objc2_app_kit::{NSApplication, NSView, NSWindow};
 use objc2_app_kit::{NSFont, NSFontWeightRegular, NSFontWeightSemibold};
 use objc2_core_foundation::{
     CFAttributedString, CFData, CFDictionary, CFMutableData, CFRange, CFRetained, CFString, CFType,
@@ -31,6 +35,9 @@ use objc2_core_text::{
     CTFont, CTFontManagerCreateFontDescriptorFromData, CTLine, CTTypesetter, kCTFontAttributeName,
     kCTForegroundColorAttributeName,
 };
+
+#[cfg(not(test))]
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 use crate::app::start::sheet::{self, Canvas, EmergencySheet, Look, Paper};
 
@@ -267,18 +274,44 @@ pub fn paper() -> Paper {
     Paper::nearest(size.width as f32)
 }
 
-/// Opens the print dialog as a sheet on the window in front and returns at
-/// once. What comes later is whether it was printed, or saved from there.
+/// The window of macOS behind `window`. GPUI only gives away the view it
+/// draws in. That view is looked for in the windows of the app and compared,
+/// so nothing here has to trust a pointer.
+#[cfg(not(test))]
+pub fn window_of(window: &gpui::Window) -> Option<Retained<NSWindow>> {
+    let mtm = MainThreadMarker::new()?;
+    let handle = HasWindowHandle::window_handle(window).ok()?;
+    let RawWindowHandle::AppKit(drawn_in) = handle.as_raw() else {
+        return None;
+    };
+    let drawn_in = drawn_in.ns_view.as_ptr().cast_const();
+    let is_it = |view: &NSView| std::ptr::eq(std::ptr::from_ref(view).cast(), drawn_in);
+    let windows = NSApplication::sharedApplication(mtm).windows();
+    windows.iter().find(|window| {
+        let content = window.contentView();
+        content.is_some_and(|content| {
+            is_it(&content) || content.subviews().iter().any(|view| is_it(&view))
+        })
+    })
+}
+
+/// Opens the print dialog as a sheet on `window` and returns at once. What
+/// comes later is whether it was printed, or saved from there.
 ///
-/// `None` if there is no window or macOS cannot read the PDF, and as long as
-/// another dialog is open: AppKit takes a second one for a mistake in the
-/// program and ends it.
+/// `None` if the window is no longer on the screen or macOS cannot read the
+/// PDF, and as long as another dialog is open: AppKit takes a second one for a
+/// mistake in the program and ends it.
 ///
 /// Must not be called while the app's state is borrowed: the dialog makes
 /// the window tell GPUI that it is no longer in front.
 #[cfg(not(test))]
-pub fn print(pdf: &[u8], paper: Paper, title: &str) -> Option<async_channel::Receiver<bool>> {
-    dialog::open(pdf, paper, title)
+pub fn print(
+    pdf: &[u8],
+    paper: Paper,
+    title: &str,
+    window: Retained<NSWindow>,
+) -> Option<async_channel::Receiver<bool>> {
+    dialog::open(pdf, paper, title, window)
 }
 
 #[cfg(not(test))]
@@ -294,8 +327,7 @@ mod dialog {
         msg_send, sel,
     };
     use objc2_app_kit::{
-        NSApplication, NSImage, NSImageView, NSPrintInfo, NSPrintOperation,
-        NSPrintingPaginationMode, NSWindow,
+        NSImage, NSImageView, NSPrintInfo, NSPrintOperation, NSPrintingPaginationMode, NSWindow,
     };
     use objc2_foundation::{NSCopying as _, NSData, NSSize, NSString};
 
@@ -350,12 +382,16 @@ mod dialog {
         unsafe { msg_send![super(this), init] }
     }
 
-    pub(super) fn open(pdf: &[u8], paper: Paper, title: &str) -> Option<Receiver<bool>> {
+    pub(super) fn open(
+        pdf: &[u8],
+        paper: Paper,
+        title: &str,
+        window: Retained<NSWindow>,
+    ) -> Option<Receiver<bool>> {
         let mtm = MainThreadMarker::new()?;
-        let app = NSApplication::sharedApplication(mtm);
-        let window = app.keyWindow().or_else(|| app.mainWindow())?;
         let is_open = |open: &Open| open.window.isVisible();
-        if OPEN.with_borrow(|open| open.iter().any(is_open))
+        if !window.isVisible()
+            || OPEN.with_borrow(|open| open.iter().any(is_open))
             || window.attachedSheet().is_some()
             || NSPrintOperation::currentOperation(mtm).is_some()
         {

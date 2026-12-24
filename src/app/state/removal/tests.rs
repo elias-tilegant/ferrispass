@@ -801,6 +801,56 @@ fn nothing_ends_while_another_vault_is_being_connected(cx: &mut TestAppContext) 
     assert_eq!(app.listed(cx), ["four"]);
 }
 
+/// Its dialog goes along, whichever page it shows, and does not lie over the
+/// vault that comes to the front.
+#[gpui::test]
+fn a_dialog_goes_with_the_vault_it_is_about(cx: &mut TestAppContext) {
+    if !run_in_own_home(module_path!(), "a_dialog_goes_with_the_vault_it_is_about") {
+        return;
+    }
+    let _keychain = crate::sync::tokens::fake::empty();
+    let publishes = ConnectFlow::ICloudTransferring {
+        message: String::new(),
+        publishes: true,
+    };
+    let steps = [
+        (ConnectFlow::Authorizing, true),
+        (ConnectFlow::Failed("expired".into()), true),
+        (publishes, false),
+    ];
+    for (step, signs_in) in steps {
+        for in_front in [true, false] {
+            let said = format!("{step:?}, in front: {in_front}");
+            let app = bench(&["one", "two"], cx);
+            for name in if in_front {
+                ["two", "one"]
+            } else {
+                ["one", "two"]
+            } {
+                app.open(name, cx);
+            }
+            let one = app.path("one");
+            app.state.update(cx, |state, _| {
+                state.overlay = Overlay::Connect;
+                state.connect_flow = Some(step.clone());
+                if signs_in {
+                    state.reconnect_target = Some(sharepoint(&one, "me@example.invalid"));
+                } else {
+                    let operation = state.connect_operations.advance();
+                    state.connecting = Some((one.clone(), operation));
+                }
+            });
+            assert_eq!(app.remove("one", cx), Ok(()), "{said}");
+            assert_eq!(app.in_front(cx), Some(app.path("two")), "{said}");
+            app.state.read_with(cx, |state, _| {
+                assert_eq!(state.overlay, Overlay::None, "{said}");
+                assert!(state.connect_flow.is_none(), "{said}");
+                assert!(state.connects_for().is_none(), "{said}");
+            });
+        }
+    }
+}
+
 /// A connection that wrote its settings just before the vault went leaves
 /// none behind, also when the vault was locked over it.
 #[gpui::test]

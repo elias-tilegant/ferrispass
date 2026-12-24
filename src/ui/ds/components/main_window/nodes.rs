@@ -160,7 +160,7 @@ pub(crate) mod heard {
         again(probe::window(cx, build))
     }
 
-    /// The same of a window that is there already, as it is now.
+    /// The same of the window `cx` belongs to.
     pub fn again(cx: &mut VisualTestContext) -> Vec<Heard> {
         HEARD.take();
         cx.update(|window, cx| {

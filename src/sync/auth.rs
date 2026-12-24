@@ -613,8 +613,8 @@ mod tests {
     fn asked(
         answer: impl Fn(&str) -> &'static str + 'static,
     ) -> (
-        std::rc::Rc<std::cell::RefCell<Vec<String>>>,
         crate::sync::http::fake::Serving,
+        std::rc::Rc<std::cell::RefCell<Vec<String>>>,
     ) {
         let asked = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let log = asked.clone();
@@ -626,13 +626,13 @@ mod tests {
             log.borrow_mut().push(tenant.to_owned());
             (200, answer(tenant).to_owned())
         });
-        (asked, server)
+        (server, asked)
     }
 
     #[test]
     fn the_sign_in_stays_at_the_organization_of_the_link() {
         let tenant = "contoso.onmicrosoft.com";
-        let (asked, _server) = asked(|_| CODE);
+        let (_server, asked) = asked(|_| CODE);
         let challenge = request_device_code(Some(tenant)).unwrap();
         poll_token(&challenge);
         let _ = refresh("a refresh token", Some(tenant));
@@ -646,7 +646,7 @@ mod tests {
 
     #[test]
     fn an_organization_that_microsoft_does_not_know_by_that_name_is_no_obstacle() {
-        let (asked, _server) = asked(|tenant| match tenant {
+        let (_server, asked) = asked(|tenant| match tenant {
             "common" => CODE,
             _ => {
                 r#"{"error": "invalid_request", "error_description":

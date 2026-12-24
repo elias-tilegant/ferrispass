@@ -1856,9 +1856,14 @@ fn quit_and_notifications_from_the_panel_go_to_the_main_window(cx: &mut TestAppC
         main_before + 1,
         "the notice went to the main window"
     );
-    assert_eq!(notices(cx, panel), 0, "no notice in the panel");
+    let is_in_front = |cx: &mut TestAppContext, window: AnyWindowHandle| {
+        window.update(cx, |_, window, _| window.is_window_active())
+    };
+    assert_eq!(is_in_front(cx, app.main).ok(), Some(true));
+    assert!(!panel_is_open(cx), "it covers the notice");
 
     // Without a main window nothing happens to it, and nothing panics.
+    let panel = app.open_panel(cx);
     cx.update(|cx| cx.remove_global::<actions::MainWindow>());
     cx.update(actions::minimize_main_window);
     cx.update(actions::quit_from_anywhere);

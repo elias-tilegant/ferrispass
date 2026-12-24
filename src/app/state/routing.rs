@@ -158,8 +158,20 @@ impl AppState {
     /// The vault in front goes, and with it what lies over it: a question
     /// about it, or an editor in it. Another window can have asked for another
     /// vault meanwhile, so nothing here had to close first.
+    ///
+    /// The first pages of the connect dialog offer something for the vault in
+    /// front, and over the next one they would mean that one. Later on the
+    /// dialog knows its vault, or brings a new one.
     fn close_what_is_about_the_vault(&mut self) {
+        let offers_to_connect = matches!(
+            self.connect_flow,
+            None | Some(ConnectFlow::PickProvider | ConnectFlow::ICloudActions)
+        );
         let goes_along = match self.overlay {
+            Overlay::Connect if offers_to_connect => {
+                self.unwind_connect_flow();
+                true
+            }
             Overlay::AddEntry
             | Overlay::EditEntry { .. }
             | Overlay::AddGroup { .. }

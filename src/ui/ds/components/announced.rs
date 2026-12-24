@@ -53,7 +53,7 @@ pub(crate) fn heard() -> Vec<(String, Live)> {
 
 /// The same for one frame with what `build` makes.
 #[cfg(test)]
-pub(super) fn heard_in_a_frame(
+pub(super) fn heard_again(
     cx: &mut gpui::TestAppContext,
     build: impl Fn(&mut Window, &mut App) -> gpui::AnyElement + 'static,
 ) -> Vec<(String, Live)> {
