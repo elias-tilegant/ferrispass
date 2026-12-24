@@ -67,6 +67,7 @@ What the pages are for is a value, `Purpose` in `src/app/start/purpose.rs`. It s
 - Two paths are the same if macOS takes them for the same: capital and small letters, "ü" in one or in two characters, and folders that are reached through a link, also if the folder is not there at the moment.
 - The page of the place says why it does not go on. The others take the next free name, with a number after it. This is asked again right before a new vault is made, and it is made only if the place is still free.
 - A vault that is on this Mac already is not fetched again. That is also so if its file is gone while it is unlocked, while it is being unlocked, or while a lock waits for its save. The main window shows it, or asks for its password.
+- If the copy is gone and the vault is locked, it is fetched again. A copy that was in the folder of FerrisPass comes back to its old place, with a new record and nothing of the old one. A copy that was somewhere else keeps its record, because its disk may only be unplugged, and the new one goes into the folder.
 - The name is filled in only if no vault has it yet.
 
 The old window keeps its own screen for a shared vault. Signing in again and connecting a vault that is there also use that screen for now.

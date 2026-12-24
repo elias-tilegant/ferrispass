@@ -150,6 +150,16 @@ impl SyncConfig {
         self.provider.display_name()
     }
 
+    /// Whether both connect the same vault, wherever its copies are.
+    pub fn is_of_the_same_vault(&self, other: &Self) -> bool {
+        match other.provider {
+            SyncProvider::SharePoint => self.is_of_remote_file(&other.drive_id, &other.item_id),
+            SyncProvider::ICloudDrive => {
+                self.is_of_icloud_file(Path::new(&other.remote_url), now_at)
+            }
+        }
+    }
+
     fn is_of_icloud_file(&self, file: &Path, now_at: impl Fn(&str) -> Option<PathBuf>) -> bool {
         // The bookmark knows better than the path it was made for.
         let now = || self.remote_bookmark.as_deref().and_then(now_at);

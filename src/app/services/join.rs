@@ -313,7 +313,7 @@ impl JoinService {
         let copies = Folders::here().on_this_mac();
         // The download fails without it, and says so.
         let _ = std::fs::create_dir_all(&copies);
-        let copy = places.free_name(&copies, Path::new(&file.name));
+        let copy = places.place_to_fetch(&before, &copies, Path::new(&file.name));
         let question = self.join.question();
         let is_another = self.purpose.is_another();
         let (beside, fetched) = self.state.update(cx, |state, cx| {

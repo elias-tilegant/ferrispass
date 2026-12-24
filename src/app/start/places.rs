@@ -64,6 +64,16 @@ impl Places {
         known.iter().find(is_here).cloned()
     }
 
+    /// Where the vault `file` is fetched to, if [`Self::copy_among`] has found
+    /// no copy of it. If one was in `folder`, its place there still belongs to
+    /// the vault. Any other place stays as it is: the disk with the copy may
+    /// only be unplugged.
+    pub fn place_to_fetch(&self, known: &[PathBuf], folder: &Path, file: &Path) -> PathBuf {
+        let is_its_own = |copy: &&PathBuf| copy.parent() == Some(folder) && !is_taken(copy);
+        let own = known.iter().find(is_its_own).cloned();
+        own.unwrap_or_else(|| self.free_name(folder, file))
+    }
+
     /// A free place in `folder`, with the name of `file` or a number after it.
     pub fn free_name(&self, folder: &Path, file: &Path) -> PathBuf {
         let name = file.file_stem().unwrap_or_default().to_string_lossy();
@@ -119,6 +129,32 @@ mod tests {
         for (a, b) in [("Müller", "Muller"), ("Haus", "Haus 2"), ("É", "È")] {
             assert!(!same(a, b), "{a}");
         }
+    }
+
+    #[test]
+    fn only_the_folder_for_copies_gets_a_copy_back() {
+        let folder = tempfile::tempdir().unwrap();
+        let at = |name: &str| folder.path().join(name);
+        let known = [PathBuf::from("/nonexistent/Haus.kdbx"), at("Früher.kdbx")];
+        let places = Places::default();
+        let fetched_to = |known: &[PathBuf]| {
+            assert_eq!(places.copy_among(known), None);
+            places.place_to_fetch(known, folder.path(), Path::new("Haus.kdbx"))
+        };
+        assert_eq!(fetched_to(&known), at("Früher.kdbx"));
+        assert_eq!(fetched_to(&known[..1]), at("Haus.kdbx"));
+        // Something else is there by now, here a link that leads nowhere.
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("/nonexistent/x", at("Früher.kdbx")).unwrap();
+            assert_eq!(fetched_to(&known), at("Haus.kdbx"));
+        }
+        fs::write(at("Haus.kdbx"), "a copy").unwrap();
+        let there = [at("Haus.kdbx")];
+        assert_eq!(
+            places.copy_among(&there).as_deref(),
+            Some(there[0].as_path())
+        );
     }
 
     /// The folder is gone together with the file. Both can come back.
