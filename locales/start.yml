@@ -8,7 +8,7 @@ start:
       en: Welcome to FerrisPass
       de: Willkommen bei FerrisPass
     text:
-      en: "All your passwords in one encrypted file that belongs to you.\nA single one unlocks them all."
+      en: "All your passwords in one encrypted file that belongs to you.\nA single password unlocks them all."
       de: "Alle Passwörter in einer verschlüsselten Datei,\ndie dir gehört. Ein einziges entsperrt sie alle."
     create:
       title:
@@ -47,6 +47,26 @@ start:
     desktop:
       en: Desktop
       de: Schreibtisch
+  # Where a file is, in the middle of a sentence.
+  where:
+    own_folder:
+      en: in the folder “%{folder}” in your home folder
+      de: in deinem Benutzerordner unter „%{folder}“
+    home:
+      en: in your home folder
+      de: in deinem Benutzerordner
+    icloud:
+      en: in iCloud Drive
+      de: in iCloud Drive
+    icloud_folder:
+      en: in the folder “%{folder}” in iCloud Drive
+      de: in iCloud Drive im Ordner „%{folder}“
+    top:
+      en: at the top level of this Mac
+      de: ganz oben auf diesem Mac
+    folder:
+      en: in the folder “%{folder}”
+      de: im Ordner „%{folder}“
   place:
     title:
       en: A place for your vault
@@ -90,20 +110,15 @@ start:
       choose:
         en: Choose
         de: Auswählen
+    # The place is one of "start.where". In iCloud Drive "join.found.copy_kept"
+    # follows.
     where:
-      home:
-        en: The file is called %{file}, in the folder FerrisPass in your home folder.
-        de: Die Datei heißt %{file} und liegt in deinem Benutzerordner unter FerrisPass.
-      icloud:
-        en: The file is called %{file}, in the folder %{folder} in iCloud Drive. An encrypted copy stays on this Mac, so that you can get at everything offline.
-        de: Die Datei heißt %{file} und liegt in iCloud Drive unter %{folder}. Eine verschlüsselte Kopie bleibt auf diesem Mac, damit du auch offline an alles herankommst.
-      folder:
-        en: The file is called %{file}, in the folder %{folder}.
-        de: Die Datei heißt %{file} und liegt im Ordner %{folder}.
-    # Why the button is out, while the field is empty.
+      en: “%{file}” will be %{place}.
+      de: „%{file}“ liegt dann %{place}.
+    # Why the button can't be pressed.
     needs_name:
-      en: It still needs a name
-      de: Er braucht noch einen Namen
+      en: The vault still needs a name
+      de: Der Tresor braucht noch einen Namen
     # Why there is no vault.
     error:
       name_taken:
@@ -119,8 +134,8 @@ start:
         en: This folder is gone. Choose another one.
         de: Diesen Ordner gibt es nicht mehr. Wähl einen anderen.
       not_created:
-        en: The vault could not be created. Nothing was left behind.
-        de: Der Tresor ließ sich nicht anlegen. Es ist nichts zurückgeblieben.
+        en: The vault could not be created. Try again, or choose another place.
+        de: Der Tresor ließ sich nicht anlegen. Versuch es noch einmal oder wähl einen anderen Ort.
   words:
     title:
       en: Your master password
@@ -138,7 +153,7 @@ start:
       en: All lowercase, with a space in between.
       de: Alles klein, mit einem Leerzeichen dazwischen.
     keep:
-      en: I will remember it
+      en: I have memorized it
       de: Hab ich mir gemerkt
     own:
       en: I would rather use my own
@@ -175,10 +190,10 @@ start:
         en: This password is on lists that programs try first.
         de: Dieses Passwort steht auf Listen, die Programme zuerst probieren.
       date:
-        en: A date is quickly tried.
+        en: A date is easy to guess.
         de: Ein Datum ist schnell durchprobiert.
       rows:
-        en: Rows and repeats are quickly tried.
+        en: Sequences and repeats are easy to guess.
         de: Reihen und Wiederholungen sind schnell durchprobiert.
       short:
         en: It is still short.
@@ -189,6 +204,12 @@ start:
     not_yet:
       en: This password is still too easy to guess
       de: Das Passwort ist noch zu leicht zu erraten
+  password:
+    # Before the vault is made, on the page with the words and on the one for an
+    # own password.
+    nobody_resets:
+      en: Nobody can reset it. An emergency sheet for it comes right after.
+      de: "Niemand kann es zurücksetzen.\nGleich danach gibt es ein Notfallblatt dafür."
   confirm:
     title:
       en: Once from memory
@@ -272,11 +293,11 @@ start:
       en: If you forget your master password, nobody can reset it. Print the sheet, write the password on it by hand and keep it with your important papers.
       de: Vergisst du dein Master-Passwort, kann es niemand zurücksetzen. Druck das Blatt aus, schreib das Passwort von Hand hinein und leg es zu deinen wichtigen Papieren.
     text_icloud:
-      en: Nobody can reset your master password. Write it on the sheet by hand, and the password of your Apple Account too. On a new Mac you need both.
-      de: Dein Master-Passwort kann niemand zurücksetzen. Schreib es auf das Blatt, dazu das Passwort deines Apple-Accounts. Auf einem neuen Mac brauchst du beide.
+      en: Nobody can reset your master password. On a new Mac you need it and the password of your Apple Account. Print the sheet, write both on it by hand and keep it with your important papers.
+      de: Dein Master-Passwort kann niemand zurücksetzen. Auf einem neuen Mac brauchst du es und das Passwort deines Apple-Accounts. Druck das Blatt aus, schreib beide von Hand hinein und leg es zu deinen wichtigen Papieren.
     not_printed:
-      en: The password itself is not printed. You find the sheet later in Settings, under “Vaults”.
-      de: Das Passwort wird nicht mitgedruckt. Das Blatt findest du später in den Einstellungen unter „Tresore“.
+      en: The password is neither on the sheet nor in the PDF. You can find the sheet later in Settings, under “Vaults”.
+      de: Das Passwort steht weder auf dem Blatt noch im PDF. Das Blatt findest du später in den Einstellungen unter „Tresore“.
     words:
       en: The five words to copy down
       de: Die fünf Wörter zum Abschreiben
@@ -290,6 +311,10 @@ start:
     only_here:
       en: Only here, not afterwards.
       de: Nur noch hier, danach nicht mehr.
+    # In place of the row with "Show" after a lock.
+    cleared:
+      en: FerrisPass forgot the password when it was locked. Write it down from memory.
+      de: Beim Sperren hat FerrisPass das Passwort vergessen. Schreib es aus dem Kopf auf.
     show:
       en: Show
       de: Zeigen
@@ -341,12 +366,13 @@ start:
       copy_on:
         en: Copy on
         de: Kopie auf
-      printed_on:
-        en: Printed on
-        de: Gedruckt am
+      # Of the sheet, which can also be a PDF.
+      created_on:
+        en: Created on
+        de: Erstellt am
     icloud_folder:
-      en: iCloud Drive, in the folder %{folder}
-      de: iCloud Drive, darin der Ordner %{folder}
+      en: iCloud Drive, in the folder “%{folder}”
+      de: iCloud Drive, darin der Ordner „%{folder}“
     password:
       title:
         en: Master password
@@ -435,16 +461,21 @@ start:
       en: It is not on this Mac
       de: Sie liegt nicht auf diesem Mac
     not_keepass:
-      en: "%{file} is not a KeePass file. It has to end in .kdbx."
-      de: "%{file} ist keine KeePass-Datei. Sie muss auf .kdbx enden."
+      en: “%{file}” is not a KeePass file. It has to end in .kdbx.
+      de: „%{file}“ ist keine KeePass-Datei. Sie muss auf .kdbx enden.
     not_fetched:
       en: The file did not arrive from iCloud Drive. Try again.
       de: Die Datei kam nicht aus iCloud Drive an. Versuch es noch einmal.
+    # From anywhere else.
+    not_reached:
+      en: FerrisPass cannot get at the file. Try again.
+      de: FerrisPass kommt nicht an die Datei heran. Versuch es noch einmal.
+    # The place is one of "start.where".
     in_folder:
-      en: In the folder %{folder}. It stays there.
-      de: Im Ordner %{folder}. Sie bleibt dort.
+      en: It is %{place} and stays there.
+      de: Sie liegt %{place} und bleibt dort.
     in_icloud:
-      en: In iCloud Drive. It stays there, and an encrypted copy is kept on this Mac.
+      en: In iCloud Drive. It stays there, and an encrypted copy will be kept on this Mac.
       de: In iCloud Drive. Sie bleibt dort, und eine verschlüsselte Kopie kommt auf diesen Mac.
     key_file:
       en: Unlock with a key file
@@ -470,8 +501,8 @@ start:
         de: Kopier sie hierher, zum Beispiel mit AirDrop oder einem USB-Stick.
     drive:
       text:
-        en: Both are in the Finder like a folder. Choose the file there.
-        de: Beide stehen im Finder wie ein Ordner. Wähl die Datei dort aus.
+        en: Once they are set up on this Mac, both are in the Finder like a folder. Choose the file there.
+        de: Wenn sie auf diesem Mac eingerichtet sind, stehen beide im Finder wie ein Ordner. Wähl die Datei dort aus.
     sharepoint:
       text:
         en: FerrisPass fetches it there through its link and keeps it up to date.
@@ -488,19 +519,19 @@ start:
       de: Alles da
     vault:
       mac:
-        en: "Your vault %{vault} is on this Mac, encrypted.\nFrom now on it remembers your passwords."
-        de: "Dein Tresor %{vault} liegt verschlüsselt auf diesem Mac.\nAb jetzt merkt er sich deine Passwörter."
+        en: "Your vault “%{vault}” is on this Mac, encrypted.\nFrom now on it remembers your passwords."
+        de: "Dein Tresor „%{vault}“ liegt verschlüsselt auf diesem Mac.\nAb jetzt merkt er sich deine Passwörter."
       icloud:
-        en: "Your vault %{vault} is in iCloud Drive, encrypted,\nwith a copy on this Mac."
-        de: "Dein Tresor %{vault} liegt verschlüsselt in iCloud Drive,\nmit einer Kopie auf diesem Mac."
+        en: "Your vault “%{vault}” is in iCloud Drive, encrypted,\nwith a copy on this Mac."
+        de: "Dein Tresor „%{vault}“ liegt verschlüsselt in iCloud Drive,\nmit einer Kopie auf diesem Mac."
+      # The place is one of "start.where".
       folder:
-        en: Your vault %{vault} is in the folder %{folder}, encrypted.
-        de: Dein Tresor %{vault} liegt verschlüsselt im Ordner %{folder}.
-    # In place of the sentence after the first one, if the vault was locked
-    # before this page came.
+        en: Your vault “%{vault}” is %{place}, encrypted.
+        de: Dein Tresor „%{vault}“ liegt verschlüsselt %{place}.
+    # Below the others, if the vault was locked before this page came.
     locked:
-      en: It is locked right now. Your master password opens it.
-      de: Er ist gerade gesperrt. Dein Master-Passwort öffnet ihn.
+      en: The vault is locked right now. Its master password unlocks it.
+      de: Der Tresor ist gerade gesperrt. Sein Master-Passwort entsperrt ihn.
     touch_id_later:
       en: "After you have unlocked it a few times,\nFerrisPass offers you Touch ID."
       de: "Nach ein paar Mal Entsperren\nbietet dir FerrisPass Touch ID an."
@@ -556,8 +587,8 @@ start:
       en: Do not edit it in another app at the same time.
       de: Bearbeite sie nicht gleichzeitig in einer anderen App.
     read_only:
-      en: You can look at it. To change it, convert it in KeePassXC.
-      de: Ansehen geht. Zum Ändern wandle sie in KeePassXC um.
+      en: You can view the file. To change it, convert it in KeePassXC.
+      de: Du kannst die Datei ansehen. Zum Ändern wandle sie in KeePassXC um.
     to_vault:
       en: Straight to the vault
       de: Direkt zum Tresor
@@ -591,6 +622,10 @@ start:
       text:
         en: A click on the chest does the same.
         de: Ein Klick auf die Truhe tut dasselbe.
+      # Without a shortcut.
+      alone:
+        en: The chest opens the search in every app.
+        de: Die Truhe öffnet die Suche in jeder App.
     login:
       # Its title is "app_settings.login.name".
       text:

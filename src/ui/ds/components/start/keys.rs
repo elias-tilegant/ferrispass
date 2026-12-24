@@ -159,11 +159,10 @@ fn picture(id: &'static str, says: SharedString) -> gpui::Stateful<Div> {
 pub struct CodeKeys {
     name: SharedString,
     code: SharedString,
-    quiet: bool,
 }
 
 impl CodeKeys {
-    /// How many empty keys stand there while the code is on its way.
+    /// How many empty keys stand there while no code is good for anything.
     const EXPECTED: usize = 8;
 
     /// `name` is what VoiceOver says before the letters. They are read one by
@@ -172,14 +171,7 @@ impl CodeKeys {
         Self {
             name: name.into(),
             code: code.into(),
-            quiet: false,
         }
-    }
-
-    /// The code is no longer good for anything.
-    pub fn quiet(mut self, quiet: bool) -> Self {
-        self.quiet = quiet;
-        self
     }
 }
 
@@ -201,7 +193,7 @@ impl RenderOnce for CodeKeys {
         } else {
             format!("{}: {}", self.name, spelled.join(", ")).into()
         };
-        let flat = self.quiet || spelled.is_empty();
+        let flat = spelled.is_empty();
         let (surface, ink) = if flat {
             (colors.ground_hover.hsla, colors.ground_text_secondary.hsla)
         } else {

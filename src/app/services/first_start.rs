@@ -33,6 +33,7 @@ use crate::app::state::Held;
 use crate::keepass::create::is_taken;
 use crate::keepass::password_rule::WordLanguage;
 use crate::platform::person;
+use crate::sync::shared_vault::Stop;
 
 /// The shortcut for Quick Access, on the page that lets somebody try it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -318,7 +319,10 @@ impl FirstStartService {
             return false;
         }
         if self.flow.is_making() {
-            self.waiting = Some(file).filter(|file| is_keepass(file));
+            // Something else must not take the place of a vault that waits.
+            if is_keepass(&file) {
+                self.waiting = Some(file);
+            }
             return true;
         }
         if !self.act(cx, |flow| flow.take_file(&file)) {
@@ -379,7 +383,20 @@ impl FirstStartService {
 
     fn not_fetched(&mut self, cx: &mut Context<Self>) {
         self.opened = None;
-        self.act(cx, FirstStart::not_fetched);
+        let is_shared = self.act(cx, FirstStart::not_fetched);
+        if let Some((join, _)) = self.join.as_ref().filter(|_| is_shared) {
+            let join = join.clone();
+            // After a lock, which the pages of the shared vault hear of as
+            // well: they forget everything first.
+            cx.defer(move |cx| {
+                join.update(cx, |join, cx| {
+                    join.act(cx, |join| {
+                        join.failed(Stop::Other);
+                        None
+                    });
+                });
+            });
+        }
         self.state
             .update(cx, |state, cx| state.leave_lock_screen(cx));
     }

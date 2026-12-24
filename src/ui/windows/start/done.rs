@@ -29,9 +29,9 @@ impl StartView {
         // what is in it. About a new one it is a thought of its own.
         let (lead, second) = match page.second {
             Some(second) if !self.service.read(cx).made_a_vault() => {
-                (format!("{}\n{second}", page.text).into(), None)
+                (format!("{}\n{second}", page.text).into(), page.locked)
             }
-            second => (page.text, second),
+            second => (page.text, second.or(page.locked)),
         };
         let sheet = StartPage::new(page.title)
             .under_ferris()
@@ -61,7 +61,7 @@ impl StartView {
         let sheet = StartPage::new(title).lead(lead).child(StartRow::verb(
             FpIcon::Shell,
             tr!("start.reach.menu_bar.title"),
-            tr!("start.reach.menu_bar.text"),
+            page.menu_bar,
             show,
         ));
         let sheet = if self.service.read(cx).can_open_at_login() {

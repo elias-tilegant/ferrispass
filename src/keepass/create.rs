@@ -45,7 +45,8 @@ const LANES: u32 = 4;
 const EARLIER_VERSIONS: isize = 10;
 const EARLIER_VERSIONS_BYTES: isize = 6 * 1024 * 1024;
 
-/// Why there is no new vault. Nothing is left on the disk then.
+/// Why there is no new vault. What was made on the way is deleted again, as far
+/// as the disk still answers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CreateError {
     /// A file with this name is there.

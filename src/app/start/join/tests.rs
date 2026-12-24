@@ -3,6 +3,7 @@ use std::time::Duration;
 use proptest::prelude::*;
 
 use super::*;
+use crate::i18n::{Language, shown_in};
 
 const LINK: &str = "https://nordhafen.sharepoint.com/:u:/s/Beratung/EaBcD?e=1";
 const OTHER: &str = "https://hafenbau.sharepoint.com/:u:/s/Umbau/EaBcD?e=1";
@@ -60,7 +61,7 @@ fn at_the_list() -> Join {
     join.listed(vec![
         file("Team Beratung", "Beratung/Dokumente"),
         file("Projekt Hafen", "Projekte/Zug%C3%A4nge"),
-        file("Umzug", "Verwaltung/Dokumente"),
+        file("Umzug", "Verwaltung/Shared%20Documents"),
     ]);
     join
 }
@@ -80,6 +81,11 @@ fn with_a_link() {
     assert_eq!(join.page(), Page::Code);
     let look = join.signed_in(account()).unwrap();
     assert!(matches!(look, Ask::Look(link) if Some(&link) == join.link()));
+    // The code has done its work, and nobody waits for the browser any more.
+    assert_eq!((join.page(), join.code()), (Page::Looking, None));
+    assert!(join.is_waiting() && join.sign_in().is_none());
+    join.browser_says_no();
+    assert_eq!(join.page(), Page::Looking);
     join.found(file("Team", "Beratung"));
     assert_eq!(join.page(), Page::Found);
     assert_eq!(join.code(), None);
@@ -94,7 +100,10 @@ fn with_a_link() {
 fn a_link_that_leads_nowhere_is_said_when_it_is_pasted_or_sent() {
     let mut join = Join::new();
     assert_eq!(join.link_done(), None);
+    join.type_link("   ");
+    join.link_done();
     assert!(!join.link_is_odd(), "an empty field is no odd link");
+    join.type_link("");
     for (typed, odd) in [("h", false), ("ht", false), ("https://example.com", true)] {
         join.type_link(typed);
         assert_eq!(join.link_is_odd(), odd, "{typed}");
@@ -139,6 +148,18 @@ fn without_a_link_there_is_a_list_to_search() {
     let taken = join.take();
     assert!(matches!(taken, Some(Ask::Fetch(file)) if file.item_id == "Projekt Hafen"));
 
+    // And by what the line says: the library has two names.
+    let mut join = at_the_list();
+    for (search, language) in [
+        ("shared umzug", Language::German),
+        ("dokumente umzug", Language::German),
+        ("documents umzug", Language::English),
+    ] {
+        join.type_search(search);
+        let found = shown_in::with(language, || names(&join));
+        assert_eq!(found, ["Umzug.kdbx"], "{search}");
+    }
+
     let mut join = at_the_list();
     join.type_search("gibt es nicht");
     assert!(join.choices().is_empty());
@@ -151,8 +172,66 @@ fn an_empty_list_can_be_asked_for_again() {
     join.listed(Vec::new());
     assert_eq!(join.page(), Page::Nothing);
     assert_eq!(join.try_again(), Some(Ask::List));
+    assert_eq!(join.page(), Page::Looking);
     join.listed(vec![file("Team", "Beratung")]);
     assert_eq!(join.page(), Page::Which);
+}
+
+/// Somebody moved it after the list was there.
+#[test]
+fn a_vault_that_is_gone_from_the_list_brings_a_new_list() {
+    let mut join = at_the_list();
+    assert_eq!(join.try_again(), None, "there is nothing wrong with it");
+    join.take().unwrap();
+    join.failed(Stop::NoVault);
+    assert_eq!(
+        (join.page(), join.trouble()),
+        (Page::Which, Some(Stop::NoVault))
+    );
+    assert_eq!(join.try_again(), Some(Ask::List));
+}
+
+/// Without a link, the page for the link is no place to try again.
+#[test]
+fn a_search_that_failed_can_be_tried_again() {
+    let mut join = at_the_list();
+    join.back();
+    for first in [true, false] {
+        let ask = match first {
+            true => join.no_link(),
+            false => join.try_again(),
+        };
+        assert_eq!(ask, Some(Ask::List));
+        join.failed(Stop::Offline);
+        assert_eq!(
+            (join.page(), join.trouble()),
+            (Page::Looking, Some(Stop::Offline))
+        );
+    }
+}
+
+#[test]
+fn a_refusal_says_who_refused_what() {
+    let mut join = at_the_code();
+    join.browser_says_no();
+    assert_eq!(join.refusal(), Some(Refusal::InTheBrowser));
+    join.back();
+    assert_eq!(join.refusal(), None);
+    let mut join = at_the_code();
+    join.failed(Stop::Blocked);
+    assert_eq!(join.refusal(), Some(Refusal::ForTheAdministrator));
+
+    let mut join = at_the_code();
+    join.signed_in(account());
+    join.failed(Stop::NoAccess);
+    assert_eq!(join.refusal(), Some(Refusal::ToOpen));
+    let mut join = at_the_list();
+    join.take();
+    join.failed(Stop::NoAccess);
+    assert_eq!(join.refusal(), Some(Refusal::ToOpen), "one of the list");
+    join.try_again();
+    join.failed(Stop::NoAccess);
+    assert_eq!(join.refusal(), Some(Refusal::ToSearch));
 }
 
 #[test]
@@ -179,7 +258,9 @@ fn every_stop_has_its_page() {
     };
     assert_eq!(after(Stop::NoAccess), (Page::NoAccess, None, false));
     assert_eq!(after(Stop::NoVault), (Page::Link, None, true));
-    assert_eq!(after(Stop::Busy), (Page::Link, Some(Stop::Busy), false));
+    assert_eq!(after(Stop::Busy), (Page::Looking, Some(Stop::Busy), false));
+    let expired = after(Stop::CodeExpired);
+    assert_eq!(expired, (Page::Looking, Some(Stop::Other), false));
 }
 
 #[test]
@@ -378,8 +459,19 @@ proptest! {
                 prop_assert!(join.is_waiting(), "nobody asks for the new code");
             }
             prop_assert_eq!(join.file().is_some(), join.page() == Page::Found);
-            if matches!(join.page(), Page::Found | Page::Which | Page::Nothing | Page::NoAccess) {
+            if matches!(
+                join.page(),
+                Page::Looking | Page::Found | Page::Which | Page::Nothing | Page::NoAccess
+            ) {
                 prop_assert!(join.account().is_some());
+            }
+            if join.page() == Page::Looking {
+                prop_assert!(join.is_waiting() != join.trouble().is_some(), "nothing goes on");
+            }
+            let is_refused = matches!(join.page(), Page::Blocked | Page::NoAccess);
+            prop_assert_eq!(join.refusal().is_some(), is_refused);
+            if join.trouble() == Some(Stop::NoVault) {
+                prop_assert_eq!(join.page(), Page::Which);
             }
             // Three times back is out, from everywhere.
             let mut left = 0;

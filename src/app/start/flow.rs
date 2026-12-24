@@ -95,7 +95,8 @@ pub enum ToCopy<'a> {
 pub enum FileTrouble {
     /// With the name of the file.
     NotKeePass(String),
-    NotFetched,
+    /// It was not there, or did not get here.
+    NotFetched { from_icloud: bool },
 }
 
 /// What is known about a file once it is unlocked.
@@ -224,6 +225,9 @@ pub struct FirstStart {
     chosen: Option<PathBuf>,
     /// The chosen file came out of [`Step::Join`].
     shared: bool,
+    /// [`Step::Join`] was reached over [`Step::Elsewhere`] and leads back
+    /// there.
+    joins_from_elsewhere: bool,
     vault: Option<Vault>,
     open_at_login: bool,
 }
@@ -251,6 +255,7 @@ impl FirstStart {
             trouble: None,
             chosen: None,
             shared: false,
+            joins_from_elsewhere: false,
             vault: None,
             open_at_login: true,
         }
@@ -302,6 +307,7 @@ impl FirstStart {
 
     pub fn join(&mut self) {
         if self.is_on(Step::Welcome) || self.is_on(Step::Elsewhere) {
+            self.joins_from_elsewhere = self.step == Step::Elsewhere;
             self.step = Step::Join;
         }
     }
@@ -332,6 +338,7 @@ impl FirstStart {
                 Step::Welcome
             }
             Step::Elsewhere => Step::Open,
+            Step::Join if self.joins_from_elsewhere => Step::Elsewhere,
             Step::Join => Step::Welcome,
             Step::Unlock => {
                 self.chosen = None;
@@ -725,17 +732,23 @@ impl FirstStart {
         self.trouble.as_ref()
     }
 
-    /// The file is in iCloud Drive and did not get here.
-    pub fn not_fetched(&mut self) {
-        if self.step == Step::Unlock {
-            self.chosen = None;
-            if self.shared {
-                self.step = Step::Join;
-            } else {
-                self.trouble = Some(FileTrouble::NotFetched);
-                self.step = Step::Open;
-            }
+    /// The file on the lock screen is gone, or did not come from iCloud
+    /// Drive. For a shared vault [`super::join::Join`] has to say so, and
+    /// this is true.
+    pub fn not_fetched(&mut self) -> bool {
+        if self.step != Step::Unlock {
+            return false;
         }
+        let chosen = self.chosen.take();
+        if self.shared {
+            self.step = Step::Join;
+            return true;
+        }
+        let from_icloud =
+            chosen.is_some_and(|file| self.folders.way_to(&file).0 == Start::ICloudDrive);
+        self.trouble = Some(FileTrouble::NotFetched { from_icloud });
+        self.step = Step::Open;
+        false
     }
 
     /// The file on the lock screen.

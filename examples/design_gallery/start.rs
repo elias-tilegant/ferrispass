@@ -70,6 +70,7 @@ moments! {
     Sheet => "sheet",
     SheetWords => "sheet-words",
     SheetOwn => "sheet-own",
+    SheetCleared => "sheet-cleared",
     Open => "open",
     Elsewhere => "elsewhere",
     Unlock => "unlock",
@@ -84,11 +85,13 @@ moments! {
     SignIn => "sign-in",
     Code => "code",
     CodeOver => "code-over",
+    Looking => "looking",
     Found => "found",
     FoundOther => "found-other",
     Which => "which",
     Nothing => "nothing",
     Blocked => "blocked",
+    BlockedAlone => "blocked-alone",
     NoAccess => "no-access",
 }
 
@@ -108,6 +111,7 @@ pub const MAKE: &[Moment] = &[
     Moment::Sheet,
     Moment::SheetWords,
     Moment::SheetOwn,
+    Moment::SheetCleared,
     Moment::Open,
     Moment::Elsewhere,
     Moment::Unlock,
@@ -126,11 +130,13 @@ pub const JOIN: &[Moment] = &[
     Moment::SignIn,
     Moment::Code,
     Moment::CodeOver,
+    Moment::Looking,
     Moment::Found,
     Moment::FoundOther,
     Moment::Which,
     Moment::Nothing,
     Moment::Blocked,
+    Moment::BlockedAlone,
     Moment::NoAccess,
 ];
 
@@ -285,12 +291,20 @@ fn slip() -> Slip {
     )
 }
 
-fn sheet_page(to_copy: SharedString, shown: bool) -> StartPage {
+/// `to_copy` is `None` after a lock, when the password is gone.
+fn sheet_page(to_copy: Option<SharedString>, shown: bool) -> StartPage {
     let (icon, does) = if shown {
         (FpIcon::EyeOff, tr!("start.sheet.hide"))
     } else {
         (FpIcon::Eye, tr!("start.sheet.show"))
     };
+    let cleared = to_copy.is_none().then(|| {
+        Hint::known(
+            "start-cleared",
+            FpIcon::ChestShut,
+            tr!("start.sheet.cleared"),
+        )
+    });
     StartPage::new(tr!("start.sheet.title"))
         .lead(tr!("start.sheet.text"))
         .line(Hint::known(
@@ -298,16 +312,17 @@ fn sheet_page(to_copy: SharedString, shown: bool) -> StartPage {
             FpIcon::Security,
             tr!("start.sheet.not_printed"),
         ))
+        .children(cleared)
         .child(div().flex_1())
-        .child(
+        .children(to_copy.map(|to_copy| {
             StartRow::verb(
                 icon,
                 to_copy,
                 tr!("start.sheet.only_here"),
                 verb("start-show", does),
             )
-            .alone(),
-        )
+            .alone()
+        }))
         .action(main_action(tr!("start.sheet.print")))
         .other(verb("start-pdf", tr!("start.sheet.save_pdf")))
         .other(verb("start-later", tr!("common.later")))
@@ -355,7 +370,7 @@ fn unlock(samples: &Samples, wrong: bool, cx: &App) -> StartPage {
         .under_ferris()
         .lead(tr!(
             "start.existing.in_folder",
-            folder = tr!("start.folder.documents")
+            place = tr!("start.where.folder", folder = tr!("start.folder.documents"))
         ))
         .child(capsule)
         .children(notes)
@@ -508,7 +523,11 @@ pub fn window(samples: &Samples, moment: Moment, cx: &App) -> AnyElement {
             } else {
                 Hint::plain(
                     "start-where",
-                    tr!("start.place.where.home", file = "Persönlich.kdbx"),
+                    tr!(
+                        "start.place.where",
+                        file = "Persönlich.kdbx",
+                        place = tr!("start.where.own_folder", folder = "FerrisPass")
+                    ),
                 )
             };
             let page = StartPage::new(tr!("start.place.title"))
@@ -527,9 +546,10 @@ pub fn window(samples: &Samples, moment: Moment, cx: &App) -> AnyElement {
                 .lead(tr!("start.words.text"))
                 .child(tiles)
                 .child(
-                    div()
-                        .pt(u(14.))
-                        .child(Hint::plain("start-how", tr!("start.words.how"))),
+                    div().pt(u(14.)).child(
+                        Hint::plain("start-how", tr!("start.words.how"))
+                            .then(tr!("start.password.nobody_resets")),
+                    ),
                 )
                 .action(main_action(tr!("start.words.keep")))
                 .others(rolled.then(|| verb("start-previous", tr!("start.words.previous"))))
@@ -556,6 +576,10 @@ pub fn window(samples: &Samples, moment: Moment, cx: &App) -> AnyElement {
                     LargeField::new(name.clone(), with_eye(field(input, name), true)).focused(true),
                 )
                 .child(div().pt(u(14.)).child(hint))
+                .child(div().pt(u(14.)).child(Hint::plain(
+                    "start-no-reset",
+                    tr!("start.password.nobody_resets"),
+                )))
                 .action(
                     main_action(tr!("start.go_on")).why_not(weak.then(|| tr!("start.own.not_yet"))),
                 )
@@ -605,20 +629,26 @@ pub fn window(samples: &Samples, moment: Moment, cx: &App) -> AnyElement {
                 .other(verb("start-look", tr!("start.confirm.look_again")));
             StartFrame::new(Stage::Low, page).step(3, tr!("start.step", n = 3))
         }
-        Moment::Sheet => StartFrame::new(Stage::High, sheet_page(tr!("start.sheet.words"), false))
-            .scene(slip())
-            .over_the_scene()
-            .step(4, tr!("start.step", n = 4)),
+        Moment::Sheet | Moment::SheetCleared => {
+            let to_copy = (moment == Moment::Sheet).then(|| tr!("start.sheet.words"));
+            StartFrame::new(Stage::High, sheet_page(to_copy, false))
+                .scene(slip())
+                .over_the_scene()
+                .step(4, tr!("start.step", n = 4))
+        }
         Moment::SheetWords => {
             let how = SideCell::words(tr!("start.sheet.words_how"));
             let tiles = WordTiles::new(tr!("start.words.title"), words(), how).on_the_ground();
-            StartFrame::new(Stage::High, sheet_page(tr!("start.sheet.words"), true))
-                .scene(tiles)
-                .step(4, tr!("start.step", n = 4))
+            StartFrame::new(
+                Stage::High,
+                sheet_page(Some(tr!("start.sheet.words")), true),
+            )
+            .scene(tiles)
+            .step(4, tr!("start.step", n = 4))
         }
         Moment::SheetOwn => {
             let own = Zeroizing::new(OWN.to_string());
-            StartFrame::new(Stage::High, sheet_page(tr!("start.sheet.own"), true))
+            StartFrame::new(Stage::High, sheet_page(Some(tr!("start.sheet.own")), true))
                 .scene(WrittenPassword::new(tr!("glossary.password.master"), own))
                 .step(4, tr!("start.step", n = 4))
         }
@@ -762,19 +792,22 @@ pub fn window(samples: &Samples, moment: Moment, cx: &App) -> AnyElement {
         }
         Moment::Code | Moment::CodeOver => {
             let over = moment == Moment::CodeOver;
-            let line = if over {
-                Hint::attention("start-over", tr!("join.code.expired")).into_any_element()
-            } else {
+            let line = (!over).then(|| {
                 WaitingLine::new(
                     tr!("join.code.waiting"),
                     ferrispass::tp!("join.code.valid", 14),
                 )
-                .into_any_element()
+            });
+            let (title, text) = if over {
+                (tr!("join.code.over.title"), tr!("join.code.over.text"))
+            } else {
+                let page = "microsoft.com/devicelogin";
+                (tr!("join.code.title"), tr!("join.code.text", page = page))
             };
-            let page = StartPage::new(tr!("join.code.title"))
-                .lead(tr!("join.code.text", page = "microsoft.com/devicelogin"))
+            let page = StartPage::new(title)
+                .lead(text)
                 .in_the_middle()
-                .child(line)
+                .children(line)
                 .action(main_action(if over {
                     tr!("join.code.new")
                 } else {
@@ -782,8 +815,18 @@ pub fn window(samples: &Samples, moment: Moment, cx: &App) -> AnyElement {
                 }))
                 .others((!over).then(|| verb("start-again", tr!("join.code.open_again"))))
                 .other(verb("start-no", tr!("join.code.says_no")));
-            StartFrame::new(Stage::High, page)
-                .scene(CodeKeys::new(tr!("join.code.name"), "H7KM2QWP").quiet(over))
+            StartFrame::new(Stage::High, page).scene(CodeKeys::new(
+                tr!("join.code.name"),
+                if over { "" } else { "H7KM2QWP" },
+            ))
+        }
+        Moment::Looking => {
+            let page = StartPage::new(tr!("join.looking.title"))
+                .lead(tr!("join.looking.stopped"))
+                .child(Hint::danger("start-error", tr!("join.trouble.offline")))
+                .action(main_action(tr!("join.looking.again")))
+                .other(verb("start-account", tr!("join.no_access.use_another")));
+            StartFrame::new(Stage::Low, page)
         }
         Moment::Found => StartFrame::new(Stage::Low, found("nordhafen.sharepoint.example", true)),
         Moment::FoundOther => {
@@ -856,8 +899,12 @@ pub fn window(samples: &Samples, moment: Moment, cx: &App) -> AnyElement {
         Moment::Blocked => {
             let letter = Letter::new(
                 tr!("join.blocked.letter.title"),
-                tr!("join.blocked.letter.text", keeper = "SharePoint"),
+                tr!("join.blocked.letter.text"),
                 [
+                    (
+                        tr!("join.found.organization"),
+                        "nordhafen.sharepoint.example".into(),
+                    ),
                     (
                         tr!("join.blocked.letter.app"),
                         "39481acc-7592-42c8-a8ae-3481cb76bb27".into(),
@@ -871,7 +918,10 @@ pub fn window(samples: &Samples, moment: Moment, cx: &App) -> AnyElement {
             let page = StartPage::new(tr!("join.blocked.title"))
                 .lead(format!(
                     "{} {}",
-                    tr!("msg.consent_missing"),
+                    tr!(
+                        "join.blocked.has_to_allow",
+                        organization = "nordhafen.sharepoint.example"
+                    ),
                     tr!("join.blocked.or_code")
                 ))
                 .child(letter)
@@ -882,6 +932,26 @@ pub fn window(samples: &Samples, moment: Moment, cx: &App) -> AnyElement {
                 )
                 .action(main_action(tr!("join.blocked.letter.copy")))
                 .other(verb("start-again", tr!("join.blocked.sign_in_again")));
+            StartFrame::new(Stage::Low, page)
+        }
+        Moment::BlockedAlone => {
+            let facts = StartFacts::new()
+                .fact(
+                    tr!("join.blocked.nobody.code.title"),
+                    tr!("join.blocked.nobody.code.text"),
+                )
+                .fact(
+                    tr!("join.blocked.nobody.account.title"),
+                    tr!("join.blocked.nobody.account.text"),
+                )
+                .fact(
+                    tr!("join.blocked.nobody.managed.title"),
+                    tr!("join.blocked.nobody.managed.text"),
+                );
+            let page = StartPage::new(tr!("join.blocked.nobody.title"))
+                .lead(tr!("join.blocked.nobody.text"))
+                .child(facts)
+                .action(main_action(tr!("join.blocked.sign_in_again")));
             StartFrame::new(Stage::Low, page)
         }
         Moment::NoAccess => {
@@ -907,6 +977,7 @@ pub fn window(samples: &Samples, moment: Moment, cx: &App) -> AnyElement {
             | Moment::Sheet
             | Moment::SheetWords
             | Moment::SheetOwn
+            | Moment::SheetCleared
             | Moment::Ready
             | Moment::ReadyFile
     );

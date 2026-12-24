@@ -7,6 +7,8 @@
 //!   German, although the disk knows only one name.
 //! - No sentence promises what is not so: the login item, the shortcut and
 //!   Touch ID are named only where this Mac has them.
+//! - A name of a file or a folder can say anything. It goes through
+//!   [`display_untrusted`] and stands in quotation marks within a sentence.
 
 use std::path::Path;
 
@@ -19,7 +21,7 @@ use crate::app::start::{Folders, Place, Start};
 use crate::app::unlock::failure::UnlockFailure;
 use crate::keepass::create::CreateError;
 use crate::keepass::master_password::{TooEasy, WORDS};
-use crate::ui::vm::panel::display_untrusted;
+use crate::ui::vm::panel::{display_untrusted, vault_name};
 use crate::{tp, tr};
 
 /// Which of the four dots is lit. `None` on a page without them.
@@ -44,18 +46,28 @@ fn folder_name(start: Start, depth: usize, name: &str) -> SharedString {
     match (start, depth, name) {
         (Start::Home, 0, "Documents") => tr!("start.folder.documents"),
         (Start::Home, 0, "Desktop") => tr!("start.folder.desktop"),
-        _ => name.to_owned().into(),
+        _ => display_untrusted(name),
     }
 }
 
-/// The folder `file` is in, by its own name.
-fn folder_of(file: &Path, folders: &Folders) -> SharedString {
+/// The folder `file` is in, for the middle of a sentence: "in the folder
+/// “Documents”".
+fn where_it_is(file: &Path, folders: &Folders) -> SharedString {
     let (start, names) = folders.way_to(file);
-    match (names.last(), start) {
-        (Some(name), _) => folder_name(start, names.len() - 1, name),
-        (None, Start::Home) => tr!("start.folder.home"),
-        (None, Start::ICloudDrive) => "iCloud Drive".into(),
-        (None, Start::Computer) => "/".into(),
+    let Some(name) = names.last() else {
+        return match start {
+            Start::Home => tr!("start.where.home"),
+            Start::ICloudDrive => tr!("start.where.icloud"),
+            Start::Computer => tr!("start.where.top"),
+        };
+    };
+    let folder = folder_name(start, names.len() - 1, name);
+    match start {
+        Start::ICloudDrive => tr!("start.where.icloud_folder", folder = folder),
+        _ if file.parent() == Some(&folders.on_this_mac()) => {
+            tr!("start.where.own_folder", folder = folder)
+        }
+        _ => tr!("start.where.folder", folder = folder),
     }
 }
 
@@ -70,18 +82,23 @@ pub fn way(file: &Path, folders: &Folders) -> SharedString {
     };
     let names = (names.iter().enumerate()).map(|(depth, name)| folder_name(start, depth, name));
     let all: Vec<SharedString> = first.into_iter().chain(names).collect();
-    all.join(", ").into()
+    match all.is_empty() {
+        true => "/".into(),
+        false => all.join(", ").into(),
+    }
 }
 
 /// The page with the name and the place.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlacePage {
     pub choices: Vec<Choice>,
-    /// Where the file will be. Without a name there is nothing to say.
+    /// Where the file will be. Without a name there is nothing to say, nor for
+    /// a folder that takes no file.
     pub sentence: Option<SharedString>,
     pub error: Option<SharedString>,
     pub button: SharedString,
-    pub can_go_on: bool,
+    /// `None` if the button does something, and while the vault is made.
+    pub why_not: Option<SharedString>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -130,31 +147,37 @@ pub fn place_page(start: &FirstStart) -> PlacePage {
         matches!(start.place(), Place::Folder(_)),
     ));
     let creates = start.is_confirmed();
+    let takes_no_file = matches!(
+        start.failure(),
+        Some(CreateError::FolderMissing | CreateError::NotAllowed)
+    );
+    let needs_a_name = start.file_name().is_none() && !start.is_making();
     PlacePage {
         choices,
-        sentence: start
-            .new_file()
-            .map(|file| new_file_sentence(&file, start.place(), folders)),
+        sentence: (start.new_file())
+            .filter(|_| !takes_no_file)
+            .map(|file| new_file_sentence(&file, folders)),
         error: start.failure().map(failure_sentence),
         button: match (creates, start.is_making()) {
             (_, true) => tr!("start.confirm.creating"),
             (true, false) => tr!("start.confirm.create"),
             (false, false) => tr!("start.go_on"),
         },
-        can_go_on: start.file_name().is_some() && !start.is_making(),
+        why_not: needs_a_name.then(|| tr!("start.place.needs_name")),
     }
 }
 
-fn new_file_sentence(file: &Path, place: &Place, folders: &Folders) -> SharedString {
+fn new_file_sentence(file: &Path, folders: &Folders) -> SharedString {
     let name = file.file_name().unwrap_or_default().to_string_lossy();
-    let folder = folder_of(file, folders);
-    match folders.way_to(file) {
-        _ if place == &Place::ThisMac => tr!("start.place.where.home", file = name),
-        // Also for a folder somebody chose there: it goes the same way.
-        (Start::ICloudDrive, names) if !names.is_empty() => {
-            tr!("start.place.where.icloud", file = name, folder = folder)
-        }
-        _ => tr!("start.place.where.folder", file = name, folder = folder),
+    let sentence = tr!(
+        "start.place.where",
+        file = display_untrusted(&name),
+        place = where_it_is(file, folders)
+    );
+    // Also for a folder somebody chose there: it goes the same way.
+    match folders.way_to(file).0 {
+        Start::ICloudDrive => format!("{sentence} {}", tr!("join.found.copy_kept")).into(),
+        _ => sentence,
     }
 }
 
@@ -198,7 +221,11 @@ pub fn own_page(start: &FirstStart) -> OwnPage {
         },
     };
     OwnPage {
-        why_not: (!matches!(verdict, Verdict::Good(_))).then(|| tr!("start.own.not_yet")),
+        why_not: match verdict {
+            Verdict::Nothing => Some(tr!("start.confirm.nothing_typed")),
+            Verdict::Easy { .. } => Some(tr!("start.own.not_yet")),
+            Verdict::Good(_) => None,
+        },
         verdict,
     }
 }
@@ -226,8 +253,9 @@ pub struct ConfirmPage {
     pub fields: Vec<(SharedString, Mark)>,
     /// What was wrong, next to the error sign.
     pub wrong: Option<SharedString>,
-    /// Below that, or alone.
-    pub calm: SharedString,
+    /// Below that, or alone. It says that nothing is there yet, so it goes
+    /// while the vault is made.
+    pub calm: Option<SharedString>,
     pub button: SharedString,
     /// `None` if the button does something.
     pub why_not: Option<SharedString>,
@@ -273,10 +301,10 @@ pub fn confirm_page(start: &FirstStart) -> ConfirmPage {
         fields: slots
             .map(|n| (tr!("start.confirm.slot", n = n + 1), recall.mark(n)))
             .collect(),
-        calm: if said.is_some() && !own {
-            tr!("start.confirm.wrong.calm")
-        } else {
-            tr!("start.confirm.nothing_yet")
+        calm: match start.is_making() {
+            true => None,
+            false if said.is_some() && !own => Some(tr!("start.confirm.wrong.calm")),
+            false => Some(tr!("start.confirm.nothing_yet")),
         },
         wrong: said,
         button: if start.is_making() {
@@ -309,8 +337,10 @@ pub struct SheetPage {
     pub slip_vault: SharedString,
     pub slip_file: SharedString,
     pub slip_way: SharedString,
-    /// The row with "Show". It is gone after a lock.
+    /// The row with "Show".
     pub to_copy: Option<SharedString>,
+    /// In place of that row after a lock: why it is gone.
+    pub cleared: Option<SharedString>,
     /// The sheet is printed or saved, so the main action goes on. Before that
     /// it prints, and going on is called "Later".
     pub goes_on: bool,
@@ -334,13 +364,10 @@ pub fn sheet_page(start: &FirstStart) -> Option<SheetPage> {
             true => tr!("start.sheet.own"),
             false => tr!("start.sheet.words"),
         }),
+        cleared: (!start.has_secret_to_copy()).then(|| tr!("start.sheet.cleared")),
         goes_on: start.has_sheet(),
         error: start.pdf_failed().then(|| tr!("start.sheet.pdf_failed")),
     })
-}
-
-fn vault_name(file: &Path) -> String {
-    crate::ui::vm::panel::vault_name(file).to_string()
 }
 
 /// The page for choosing a file, below the area to drop it on.
@@ -349,7 +376,8 @@ pub fn file_trouble(start: &FirstStart) -> Option<SharedString> {
         FileTrouble::NotKeePass(file) => {
             tr!("start.existing.not_keepass", file = display_untrusted(file))
         }
-        FileTrouble::NotFetched => tr!("start.existing.not_fetched"),
+        FileTrouble::NotFetched { from_icloud: true } => tr!("start.existing.not_fetched"),
+        FileTrouble::NotFetched { from_icloud: false } => tr!("start.existing.not_reached"),
     })
 }
 
@@ -361,7 +389,7 @@ pub fn stays_there(file: &Path, folders: &Folders, through_a_copy: bool) -> Shar
     } else {
         tr!(
             "start.existing.in_folder",
-            folder = folder_of(file, folders)
+            place = where_it_is(file, folders)
         )
     }
 }
@@ -382,12 +410,15 @@ pub struct ReadyPage {
     /// and how much there is in another one.
     pub strong: SharedString,
     pub second: Option<SharedString>,
+    /// Below them, if a lock has come before this page.
+    pub locked: Option<SharedString>,
 }
 
 /// `has_sensor` says whether the Mac has Touch ID, and `is_locked` whether a
-/// lock has come before this page. Then the page says so.
+/// lock has come before this page.
 pub fn ready_page(start: &FirstStart, has_sensor: bool, is_locked: bool) -> Option<ReadyPage> {
-    let page = match start.vault()? {
+    let locked = is_locked.then(|| tr!("start.ready.locked"));
+    Some(match start.vault()? {
         Vault::New { file } => {
             let folders = start.folders();
             let vault = vault_name(file);
@@ -398,12 +429,13 @@ pub fn ready_page(start: &FirstStart, has_sensor: bool, is_locked: bool) -> Opti
                     (_, Place::Folder(_)) => tr!(
                         "start.ready.vault.folder",
                         vault = vault,
-                        folder = folder_of(file, folders)
+                        place = where_it_is(file, folders)
                     ),
                     _ => tr!("start.ready.vault.mac", vault = vault),
                 },
                 strong: vault.into(),
-                second: has_sensor.then(|| tr!("start.ready.touch_id_later")),
+                second: (has_sensor && !is_locked).then(|| tr!("start.ready.touch_id_later")),
+                locked,
             }
         }
         Vault::Existing {
@@ -420,14 +452,8 @@ pub fn ready_page(start: &FirstStart, has_sensor: bool, is_locked: bool) -> Opti
                 (false, true) => tr!("start.ready.all_see_it"),
                 (false, false) => tr!("start.ready.not_at_once"),
             }),
+            locked,
         },
-    };
-    Some(ReadyPage {
-        second: match is_locked {
-            true => Some(tr!("start.ready.locked")),
-            false => page.second,
-        },
-        ..page
     })
 }
 
@@ -470,6 +496,8 @@ pub struct ReachPage {
     pub said: SharedString,
     /// Below it once it worked.
     pub works_everywhere: Option<SharedString>,
+    /// What the chest in the menu bar does.
+    pub menu_bar: SharedString,
 }
 
 pub fn reach_page(shortcut: &Shortcut) -> ReachPage {
@@ -477,14 +505,17 @@ pub fn reach_page(shortcut: &Shortcut) -> ReachPage {
         Shortcut::NotSetUp => ReachPage {
             said: tr!("start.reach.not_set_up"),
             works_everywhere: None,
+            menu_bar: tr!("start.reach.menu_bar.alone"),
         },
         Shortcut::Ready { worked: true, .. } => ReachPage {
             said: tr!("start.reach.worked"),
             works_everywhere: Some(tr!("start.reach.works_everywhere")),
+            menu_bar: tr!("start.reach.menu_bar.text"),
         },
         Shortcut::Ready { held, key, .. } => ReachPage {
             said: tr!("start.reach.try_it", held = in_a_row(held), key = key),
             works_everywhere: None,
+            menu_bar: tr!("start.reach.menu_bar.text"),
         },
     }
 }
@@ -508,3 +539,5 @@ pub fn first_entry_hint(shortcut: &Shortcut) -> SharedString {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) mod whole;

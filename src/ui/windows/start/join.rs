@@ -8,14 +8,13 @@
 use std::time::{Duration, SystemTime};
 
 use chrono::Local;
-use gpui::{
-    App, ClipboardItem, Context, IntoElement as _, ParentElement as _, Styled as _, Window, div,
-};
+use gpui::{App, ClipboardItem, Context, ParentElement as _, Styled as _, Window, div};
 use gpui_component::FocusableExt as _;
 use gpui_component::input::Input;
 
 use super::{StartView, below};
 use crate::app::start::join::{Ask, Join, Page as JoinPage};
+use crate::sync::shared_vault::Stop;
 use crate::tr;
 use crate::ui::ds::components::main_window::SearchCapsule;
 use crate::ui::ds::components::start::{
@@ -23,7 +22,7 @@ use crate::ui::ds::components::start::{
     VaultRows, WaitingLine,
 };
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
-use crate::ui::vm::join::{self as vm, LinkSays};
+use crate::ui::vm::join::{self as vm, CodeIs, LinkSays, WayOn};
 
 /// How often the page looks at how long the code is still good for.
 const CLOCK: Duration = Duration::from_secs(5);
@@ -57,19 +56,19 @@ impl StartView {
             }
             JoinPage::Code => {
                 let code = (self.joins(cx)).and_then(|join| vm::code_page(join, SystemTime::now()));
-                match code {
-                    Some(code) if !code.has_expired => self.copy(code.code.to_string(), cx),
-                    _ => self.join_act(cx, Join::sign_in),
+                match code.map(|page| page.code) {
+                    Some(CodeIs::Good { letters, .. }) => self.copy(letters.to_string(), cx),
+                    Some(CodeIs::OnItsWay) => {}
+                    Some(CodeIs::Over) | None => self.join_act(cx, Join::sign_in),
                 }
             }
             JoinPage::Found | JoinPage::Which => self.join_act(cx, Join::take),
             JoinPage::Nothing => self.join_act(cx, other_link),
-            JoinPage::Blocked => {
-                if let Some(letter) = self.joins(cx).map(|join| vm::blocked_page(join).to_copy()) {
-                    self.copy(letter, cx);
-                }
-            }
-            JoinPage::NoAccess => self.join_act(cx, Join::try_again),
+            JoinPage::Blocked => match self.joins(cx).map(|join| vm::blocked_page(join).way) {
+                Some(WayOn::Ask(letter)) => self.copy(letter.to_copy(), cx),
+                _ => self.join_act(cx, sign_in_anew),
+            },
+            JoinPage::NoAccess | JoinPage::Looking => self.join_act(cx, Join::try_again),
         }
     }
 
@@ -150,6 +149,7 @@ impl StartView {
             JoinPage::Link => self.link(window, cx),
             JoinPage::SignIn => self.sign_in(window, cx),
             JoinPage::Code => self.code(window, cx),
+            JoinPage::Looking => self.looking(window, cx),
             JoinPage::Found => self.found(window, cx),
             JoinPage::Which => self.which(window, cx),
             JoinPage::Nothing => self.nothing(window, cx),
@@ -247,17 +247,20 @@ impl StartView {
         let Some(code) = code else {
             return self.sign_in(window, cx);
         };
-        let line = if code.has_expired {
-            Hint::attention("start-over", code.valid.clone()).into_any_element()
-        } else {
-            WaitingLine::new(tr!("join.code.waiting"), code.valid.clone()).into_any_element()
+        // Only a code that is good is on the page, with the sentence that
+        // FerrisPass waits for it. Without one there are empty keys.
+        let action = match (&code.code, self.copied.is_some()) {
+            (CodeIs::Good { .. }, true) => self.main_action(tr!("join.code.copied"), window, cx),
+            (CodeIs::Good { .. }, false) => self.main_action(tr!("join.code.copy"), window, cx),
+            (CodeIs::OnItsWay, _) => (self.main_action(tr!("join.waits"), window, cx)).calm(true),
+            (CodeIs::Over, _) => self.main_action(tr!("join.code.new"), window, cx),
         };
-        let label = match (code.has_expired, self.copied.is_some()) {
-            (true, _) => tr!("join.code.new"),
-            (_, true) => tr!("join.code.copied"),
-            _ => tr!("join.code.copy"),
+        let (letters, valid) = match code.code {
+            CodeIs::Good { letters, valid } => (letters, Some(valid)),
+            CodeIs::OnItsWay | CodeIs::Over => Default::default(),
         };
-        let again = (!code.has_expired).then(|| {
+        let line = (valid.clone()).map(|valid| WaitingLine::new(tr!("join.code.waiting"), valid));
+        let again = valid.map(|_| {
             self.verb(
                 "start-again",
                 tr!("join.code.open_again"),
@@ -276,15 +279,31 @@ impl StartView {
             },
             cx,
         );
-        let page = StartPage::new(tr!("join.code.title"))
+        let page = StartPage::new(code.title)
             .lead(code.text)
             .in_the_middle()
-            .child(line)
-            .action(self.main_action(label, window, cx))
+            .children(line)
+            .action(action)
             .others(again)
             .other(no);
-        StartFrame::new(Stage::High, page)
-            .scene(CodeKeys::new(tr!("join.code.name"), code.code).quiet(code.has_expired))
+        StartFrame::new(Stage::High, page).scene(CodeKeys::new(tr!("join.code.name"), letters))
+    }
+
+    /// Between the browser and the vault. If Microsoft does not answer, this
+    /// is the page to ask again.
+    fn looking(&mut self, window: &Window, cx: &mut Context<Self>) -> StartFrame {
+        let Some(looking) = self.joins(cx).map(vm::looking_page) else {
+            return self.link(window, cx);
+        };
+        let page = StartPage::new(tr!("join.looking.title")).lead(looking.text);
+        let page = match looking.trouble {
+            Some(trouble) => page
+                .child(Hint::danger("start-error", trouble))
+                .action(self.main_action(tr!("join.looking.again"), window, cx))
+                .other(self.account_verb(tr!("join.no_access.use_another"), cx)),
+            None => page.action(self.asks(tr!("join.looking.again"), window, cx)),
+        };
+        StartFrame::new(Stage::Low, page)
     }
 
     fn found(&mut self, window: &Window, cx: &mut Context<Self>) -> StartFrame {
@@ -296,8 +315,8 @@ impl StartView {
             .many()
             .fact(tr!("join.found.vault"), found.vault)
             .second(found.file);
-        if !found.place.is_empty() {
-            facts = facts.fact(tr!("join.found.kept_in"), found.place);
+        if let Some(place) = found.place {
+            facts = facts.fact(tr!("join.found.kept_in"), place);
         }
         if let Some(organization) = found.organization {
             facts = facts.fact(tr!("join.found.organization"), organization.address);
@@ -352,22 +371,21 @@ impl StartView {
         let Some(join) = self.joins(cx) else {
             return self.link(window, cx);
         };
-        let account = join.account().map(|account| account.address.clone());
+        let text = vm::list_text(join).unwrap_or_default();
+        // One of the list is gone, so the others may be as well.
+        let is_old = join.trouble() == Some(Stop::NoVault);
         let chosen = join.chosen();
         let rows: Vec<VaultRow> = (vm::rows(join, Local::now()).into_iter())
             .map(|row| VaultRow {
                 name: row.vault,
-                place: row.place,
+                place: row.place.unwrap_or_default(),
                 saved: row.saved,
             })
             .collect();
         let is_empty = rows.is_empty();
         let trouble = self.trouble(cx);
         let page = StartPage::new(tr!("join.which.title"))
-            .lead(tr!(
-                "join.which.text",
-                account = account.unwrap_or_default()
-            ))
+            .lead(text)
             .child(div().flex_none().child(SearchCapsule::new(
                 "start-search",
                 tr!("join.which.search"),
@@ -402,6 +420,7 @@ impl StartView {
         let page = page
             .children(hint.map(|hint| below(12., hint)))
             .action(take)
+            .others(is_old.then(|| self.search_again(cx)))
             .other(self.other_link("join.which.paste_link", cx));
         StartFrame::new(Stage::Low, page)
     }
@@ -414,20 +433,25 @@ impl StartView {
         self.verb(
             "start-account",
             label,
-            |view, _, cx| {
-                view.join_act(cx, |join| {
-                    join.sign_in_anew();
-                    None
-                });
-            },
+            |view, _, cx| view.join_act(cx, sign_in_anew),
+            cx,
+        )
+    }
+
+    fn search_again(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> crate::ui::ds::components::main_window::QuietVerb {
+        self.verb(
+            "start-again",
+            tr!("join.which.none.again"),
+            |view, _, cx| view.join_act(cx, Join::try_again),
             cx,
         )
     }
 
     fn nothing(&mut self, window: &Window, cx: &mut Context<Self>) -> StartFrame {
-        let account = (self.joins(cx).and_then(Join::account))
-            .map(|account| account.address.clone())
-            .unwrap_or_default();
+        let text = (self.joins(cx).and_then(vm::list_text)).unwrap_or_default();
         let facts = StartFacts::new()
             .fact(
                 tr!("join.which.none.link.title"),
@@ -437,22 +461,11 @@ impl StartView {
                 tr!("join.which.none.new.title"),
                 tr!("join.which.none.new.text"),
             );
-        let again = self.verb(
-            "start-again",
-            if self.is_waiting(cx) {
-                tr!("join.waits")
-            } else {
-                tr!("join.which.none.again")
-            },
-            |view, _, cx| view.join_act(cx, Join::try_again),
-            cx,
-        );
         let page = StartPage::new(tr!("join.which.none.title"))
-            .lead(tr!("join.which.none.text", account = account))
+            .lead(text)
             .child(facts)
-            .children(self.trouble(cx).map(|hint| below(14., hint)))
             .action(self.main_action(tr!("join.which.paste_link"), window, cx))
-            .other(again)
+            .other(self.search_again(cx))
             .other(self.account_verb(tr!("join.which.none.account"), cx));
         StartFrame::new(Stage::Low, page)
     }
@@ -461,52 +474,57 @@ impl StartView {
         let Some(blocked) = self.joins(cx).map(vm::blocked_page) else {
             return self.link(window, cx);
         };
-        let letter = Letter::new(
-            tr!("join.blocked.letter.title"),
-            blocked.letter,
-            blocked.facts,
-        );
-        let label = if self.copied.is_some() {
-            tr!("join.code.copied")
-        } else {
-            tr!("join.blocked.letter.copy")
+        let page = StartPage::new(blocked.title).lead(blocked.text);
+        let anew = tr!("join.blocked.sign_in_again");
+        let page = match blocked.way {
+            WayOn::Ask(letter) => {
+                let label = if self.copied.is_some() {
+                    tr!("join.code.copied")
+                } else {
+                    tr!("join.blocked.letter.copy")
+                };
+                let title = tr!("join.blocked.letter.title");
+                page.child(Letter::new(title, letter.text, letter.facts))
+                    .child(below(
+                        14.,
+                        Hint::plain("start-then", tr!("join.blocked.then")),
+                    ))
+                    .action(self.main_action(label, window, cx))
+                    .other(self.account_verb(anew, cx))
+            }
+            WayOn::Try(rows) => {
+                let facts = (rows.into_iter()).fold(StartFacts::new(), |facts, (title, text)| {
+                    facts.fact(title, text)
+                });
+                page.child(facts).action(self.main_action(anew, window, cx))
+            }
         };
-        let page = StartPage::new(tr!("join.blocked.title"))
-            .lead(blocked.text)
-            .child(letter)
-            .child(below(
-                14.,
-                Hint::plain("start-then", tr!("join.blocked.then")),
-            ))
-            .action(self.main_action(label, window, cx))
-            .other(self.account_verb(tr!("join.blocked.sign_in_again"), cx));
         StartFrame::new(Stage::Low, page)
     }
 
     fn no_access(&mut self, window: &Window, cx: &mut Context<Self>) -> StartFrame {
-        let Some(join) = self.joins(cx) else {
+        let Some(refused) = self.joins(cx).and_then(vm::no_access_page) else {
             return self.link(window, cx);
         };
-        let text = vm::no_access_text(join);
-        let account = join.account().map(|account| account.address.clone());
-        let organization = join.link().and_then(|link| link.organization());
-        let mut facts = StartFacts::new();
-        if let Some(account) = account {
-            facts = facts
-                .fact(tr!("join.found.account"), account)
-                .second(tr!("join.no_access.other_account"));
-        }
-        if let Some(organization) = organization {
+        let mut facts = StartFacts::new()
+            .fact(tr!("join.found.account"), refused.account)
+            .second(tr!("join.no_access.other_account"));
+        if let Some(organization) = refused.organization {
             facts = facts.fact(tr!("join.found.organization"), organization);
         }
         let page = StartPage::new(tr!("join.no_access.title"))
-            .lead(text)
+            .lead(refused.text)
             .child(facts)
-            .children(self.trouble(cx).map(|hint| below(14., hint)))
-            .action(self.asks(tr!("join.no_access.again"), window, cx))
+            .action(self.main_action(tr!("join.no_access.again"), window, cx))
             .other(self.account_verb(tr!("join.no_access.use_another"), cx));
         StartFrame::new(Stage::Low, page)
     }
+}
+
+/// Another account, or the same one once more.
+fn sign_in_anew(join: &mut Join) -> Option<Ask> {
+    join.sign_in_anew();
+    None
 }
 
 /// Forgets the link, and is back where one is pasted.

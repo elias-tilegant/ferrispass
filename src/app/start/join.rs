@@ -18,6 +18,7 @@ use std::time::SystemTime;
 use crate::sync::graph::DriveItemHit;
 use crate::sync::link::FileLink;
 use crate::sync::shared_vault::{Account, Stop, place_of};
+use crate::ui::vm::join::in_the_list;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
@@ -27,16 +28,33 @@ pub enum Page {
     SignIn,
     /// The code to type in the browser.
     Code,
+    /// Somebody is signed in, and Microsoft looks for the vault. Also the
+    /// page to try that again.
+    Looking,
     /// "Is this the right one?"
     Found,
     /// The list, for somebody without a link.
     Which,
     /// The list is empty.
     Nothing,
-    /// Only the IT can go on from here.
+    /// Microsoft did not let somebody in. [`Join::refusal`] has more.
     Blocked,
-    /// The account may not open the file.
+    /// The account may not open the file, or not search.
     NoAccess,
+}
+
+/// Who refused what. The page says no more than that.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// The person saw it in the browser. Microsoft tells FerrisPass nothing.
+    InTheBrowser,
+    /// Microsoft says that an administrator has to do something. So there is
+    /// an organization, whether its name is known or not.
+    ForTheAdministrator,
+    /// The account may not search.
+    ToSearch,
+    /// The account may not open the file.
+    ToOpen,
 }
 
 /// What the caller has to find out.
@@ -100,6 +118,7 @@ pub struct Join {
     question: u64,
     is_waiting: bool,
     trouble: Option<Stop>,
+    refusal: Option<Refusal>,
 }
 
 impl Join {
@@ -137,6 +156,11 @@ impl Join {
         self.trouble
     }
 
+    /// Why this is [`Page::Blocked`] or [`Page::NoAccess`].
+    pub fn refusal(&self) -> Option<Refusal> {
+        self.refusal
+    }
+
     pub fn account(&self) -> Option<&Account> {
         self.account.as_ref().map(|(account, _)| account)
     }
@@ -144,6 +168,7 @@ impl Join {
     fn go(&mut self, page: Page) {
         self.page = Some(page);
         self.trouble = None;
+        self.refusal = None;
         self.is_waiting = false;
         self.question += 1;
         if page != Page::Code {
@@ -174,7 +199,7 @@ impl Join {
         let is_pasted = typed.chars().count() > self.typed.chars().count() + 1;
         self.typed = typed.to_owned();
         self.link = FileLink::from_pasted(typed);
-        self.link_is_odd = is_pasted && self.link.is_none();
+        self.link_is_odd = is_pasted && self.link.is_none() && !typed.trim().is_empty();
         self.trouble = None;
         // Whatever is being looked at was the link before.
         self.is_waiting = false;
@@ -183,6 +208,12 @@ impl Join {
 
     pub fn link(&self) -> Option<&FileLink> {
         self.link.as_ref()
+    }
+
+    /// The link that leads to the vault. Whoever goes on without one has
+    /// nothing to do with the one that may still be in the field.
+    pub fn link_in_use(&self) -> Option<&FileLink> {
+        self.link().filter(|_| !self.without_link)
     }
 
     /// The link leads nowhere, and the page says what kind is needed.
@@ -214,7 +245,13 @@ impl Join {
 
     fn sign_in_or_go_on(&mut self) -> Option<Ask> {
         match &self.account {
-            Some((_, at)) if *at == self.tenant() => self.look(),
+            Some((_, at)) if *at == self.tenant() => {
+                // With a link its page is the one to try again.
+                if self.without_link {
+                    self.go(Page::Looking);
+                }
+                self.look()
+            }
             _ => {
                 self.go(Page::SignIn);
                 None
@@ -227,10 +264,7 @@ impl Join {
     }
 
     fn tenant(&self) -> Option<String> {
-        if self.without_link {
-            return None;
-        }
-        self.link.as_ref()?.tenant()
+        self.link_in_use()?.tenant()
     }
 
     // The sign-in.
@@ -267,23 +301,20 @@ impl Join {
     /// The person was in the browser, and Microsoft let them in.
     pub fn signed_in(&mut self, account: Account) -> Option<Ask> {
         self.account = Some((account, self.tenant()));
+        self.go(Page::Looking);
         self.look()
     }
 
     fn look(&mut self) -> Option<Ask> {
-        match &self.link {
-            Some(link) if !self.without_link => {
-                let link = link.clone();
-                self.ask(Ask::Look(link))
-            }
-            _ => self.ask(Ask::List),
-        }
+        let ask = (self.link_in_use().cloned()).map_or(Ask::List, Ask::Look);
+        self.ask(ask)
     }
 
     /// "The browser says no". Microsoft tells FerrisPass nothing about that.
     pub fn browser_says_no(&mut self) {
         if self.page() == Page::Code {
             self.go(Page::Blocked);
+            self.refusal = Some(Refusal::InTheBrowser);
         }
     }
 
@@ -291,7 +322,12 @@ impl Join {
     pub fn sign_in_anew(&mut self) {
         if matches!(
             self.page(),
-            Page::Blocked | Page::NoAccess | Page::Nothing | Page::Which | Page::Found
+            Page::Blocked
+                | Page::NoAccess
+                | Page::Nothing
+                | Page::Which
+                | Page::Found
+                | Page::Looking
         ) {
             self.account = None;
             self.go(Page::SignIn);
@@ -334,14 +370,17 @@ impl Join {
         }
     }
 
-    /// The vaults that fit what is typed.
+    /// The vaults that fit what is typed: by everything a line of the list
+    /// says, and by the names of the folders as they are in SharePoint.
     pub fn choices(&self) -> Vec<&DriveItemHit> {
         let words: Vec<String> = (self.search.to_lowercase().split_whitespace())
             .map(str::to_owned)
             .collect();
         let fits = |file: &&DriveItemHit| {
+            let line = (self.account()).map(|account| in_the_list(file, account));
             let place = place_of(file).names.join(" ");
-            let all = format!("{} {place}", file.name).to_lowercase();
+            let all = format!("{} {place} {}", file.name, line.unwrap_or_default());
+            let all = all.to_lowercase();
             words.iter().all(|word| all.contains(word))
         };
         self.list.iter().filter(fits).collect()
@@ -379,16 +418,25 @@ impl Join {
 
     /// "Search again" and "Try again".
     pub fn try_again(&mut self) -> Option<Ask> {
-        let is_stuck = matches!(self.page(), Page::Nothing | Page::NoAccess);
-        if self.is_waiting || !is_stuck {
+        let can_look = match self.page() {
+            Page::Looking | Page::Nothing | Page::NoAccess => true,
+            // One of the list is gone, so the others may be as well.
+            Page::Which => self.trouble == Some(Stop::NoVault),
+            _ => false,
+        };
+        if self.is_waiting || !can_look {
             return None;
         }
+        self.go(Page::Looking);
         self.look()
     }
 
     /// "Paste link" and "A different one".
     pub fn other_link(&mut self) {
-        if matches!(self.page(), Page::Found | Page::Which | Page::Nothing) {
+        if matches!(
+            self.page(),
+            Page::Found | Page::Which | Page::Nothing | Page::NoAccess
+        ) {
             self.typed.clear();
             self.link = None;
             self.link_is_odd = false;
@@ -399,14 +447,27 @@ impl Join {
     /// The question that was open has no answer.
     pub fn failed(&mut self, stop: Stop) {
         self.is_waiting = false;
-        // Before somebody is signed in, nobody has asked for a file.
-        let stop = match stop {
-            Stop::NoAccess | Stop::NoVault if self.account.is_none() => Stop::Other,
-            stop => stop,
+        let stop = match (stop, self.page()) {
+            // Before somebody is signed in, nobody has asked for a file.
+            (Stop::NoAccess | Stop::NoVault, _) if self.account.is_none() => Stop::Other,
+            // Only a vault of the list can be gone, not the search for it.
+            (Stop::NoVault, page) if self.without_link && page != Page::Which => Stop::Other,
+            (Stop::CodeExpired, page) if !matches!(page, Page::SignIn | Page::Code) => Stop::Other,
+            (stop, _) => stop,
         };
         match stop {
-            Stop::Blocked => self.go(Page::Blocked),
-            Stop::NoAccess => self.go(Page::NoAccess),
+            Stop::Blocked => {
+                self.go(Page::Blocked);
+                self.refusal = Some(Refusal::ForTheAdministrator);
+            }
+            Stop::NoAccess => {
+                let searched = self.without_link && self.page() == Page::Looking;
+                self.go(Page::NoAccess);
+                self.refusal = Some(match searched {
+                    true => Refusal::ToSearch,
+                    false => Refusal::ToOpen,
+                });
+            }
             Stop::NoVault if !self.without_link => {
                 self.go(Page::Link);
                 self.link_is_odd = true;
@@ -415,17 +476,12 @@ impl Join {
             // The page stays, and what it offers can be pressed again.
             Stop::CodeExpired | Stop::NoVault | Stop::Offline | Stop::Busy | Stop::Other => {
                 self.question += 1;
-                // The code was for this sign-in. With an account there is
-                // nothing left to type into the browser. The page only stays
-                // with an old code that a new one can take the place of.
+                // The code was for this sign-in. The page only stays with an
+                // old code that a new one can take the place of.
                 let is_old =
                     stop == Stop::CodeExpired && self.code.as_ref().is_some_and(Code::is_there);
                 if self.page() == Page::Code && !is_old {
-                    self.go(if self.account.is_some() {
-                        Page::Link
-                    } else {
-                        Page::SignIn
-                    });
+                    self.go(Page::SignIn);
                 }
                 self.trouble = Some(stop);
             }
@@ -441,9 +497,12 @@ impl Join {
                 return false;
             }
             Page::Code | Page::Blocked => self.go(Page::SignIn),
-            Page::SignIn | Page::Found | Page::Which | Page::Nothing | Page::NoAccess => {
-                self.go(Page::Link);
-            }
+            Page::SignIn
+            | Page::Looking
+            | Page::Found
+            | Page::Which
+            | Page::Nothing
+            | Page::NoAccess => self.go(Page::Link),
         }
         true
     }

@@ -9,8 +9,9 @@
 //! and null where Apple allows it, and keep no pointer. The last two open the
 //! print dialog. One makes the object that AppKit tells how it ended, whose
 //! class is declared with two unsafe attributes, and the other one hands it
-//! over. The main thread keeps that object for good, so it is there whenever
-//! AppKit calls it, and all it does is pass on whether something was printed.
+//! over. Every dialog has an object of its own. The main thread keeps it until
+//! AppKit has called it, and all it does is pass on whether something was
+//! printed.
 //!
 //! What is drawn comes from `app::start::sheet`, which has no place for a
 //! password. Printing is not compiled into the unit tests.
@@ -282,7 +283,7 @@ pub fn print(pdf: &[u8], paper: Paper, title: &str) -> Option<async_channel::Rec
 
 #[cfg(not(test))]
 mod dialog {
-    use std::cell::{OnceCell, RefCell};
+    use std::cell::RefCell;
     use std::ffi::c_void;
 
     use async_channel::{Receiver, Sender};
@@ -300,9 +301,9 @@ mod dialog {
 
     use super::Paper;
 
-    /// Who waits for the answer, and the window with the dialog.
+    /// A dialog that has not ended yet, as far as AppKit has said.
     struct Open {
-        answer: Sender<bool>,
+        delegate: Retained<Delegate>,
         window: Retained<NSWindow>,
     }
 
@@ -312,7 +313,7 @@ mod dialog {
         #[unsafe(super(NSObject))]
         #[thread_kind = MainThreadOnly]
         #[name = "FerrisPassPrintDelegate"]
-        #[ivars = RefCell<Option<Open>>]
+        #[ivars = Sender<bool>]
         struct Delegate;
 
         impl Delegate {
@@ -320,35 +321,41 @@ mod dialog {
             // selector. The last one is the null from below.
             #[unsafe(method(printOperationDidRun:success:contextInfo:))]
             fn did_run(&self, _: &NSPrintOperation, success: bool, _: *mut c_void) {
-                if let Some(open) = self.ivars().borrow_mut().take() {
-                    // Nobody may be waiting any more.
-                    let _ = open.answer.try_send(success);
+                // Nobody may be waiting any more.
+                let _ = self.ivars().try_send(success);
+                let ended = OPEN.with_borrow_mut(|open| {
+                    let own = |it: &Open| std::ptr::eq(&*it.delegate, self);
+                    let at = open.iter().position(own)?;
+                    Some(open.swap_remove(at))
+                });
+                // Nothing is borrowed here any more: a window that goes away
+                // can call back. This object is in use until the end of the
+                // call, so macOS lets go of it after that.
+                if let Some(ended) = ended {
+                    let _ = Retained::autorelease_ptr(ended.delegate);
                 }
             }
         }
     );
 
     thread_local! {
-        /// AppKit does not keep it alive, so there is one for all dialogs.
-        static DELEGATE: OnceCell<Retained<Delegate>> = const { OnceCell::new() };
+        /// AppKit does not keep the objects alive. One whose dialog went away
+        /// with its window stays here, in case AppKit still calls it.
+        static OPEN: RefCell<Vec<Open>> = const { RefCell::new(Vec::new()) };
     }
 
-    fn delegate(mtm: MainThreadMarker) -> Retained<Delegate> {
-        let new = || {
-            let this = Delegate::alloc(mtm).set_ivars(RefCell::default());
-            // SAFETY: NSObject's init takes the new object and returns it.
-            unsafe { msg_send![super(this), init] }
-        };
-        DELEGATE.with(|one| one.get_or_init(new).clone())
+    fn delegate(answer: Sender<bool>, mtm: MainThreadMarker) -> Retained<Delegate> {
+        let this = Delegate::alloc(mtm).set_ivars(answer);
+        // SAFETY: NSObject's init takes the new object and returns it.
+        unsafe { msg_send![super(this), init] }
     }
 
     pub(super) fn open(pdf: &[u8], paper: Paper, title: &str) -> Option<Receiver<bool>> {
         let mtm = MainThreadMarker::new()?;
         let app = NSApplication::sharedApplication(mtm);
         let window = app.keyWindow().or_else(|| app.mainWindow())?;
-        let delegate = delegate(mtm);
         let is_open = |open: &Open| open.window.isVisible();
-        if delegate.ivars().borrow().as_ref().is_some_and(is_open)
+        if OPEN.with_borrow(|open| open.iter().any(is_open))
             || window.attachedSheet().is_some()
             || NSPrintOperation::currentOperation(mtm).is_some()
         {
@@ -374,12 +381,13 @@ mod dialog {
         operation.setJobTitle(Some(&NSString::from_str(title)));
 
         let (answer, answers) = async_channel::bounded(1);
+        let delegate = delegate(answer, mtm);
         let open = Open {
-            answer,
+            delegate: delegate.clone(),
             window: window.clone(),
         };
-        delegate.ivars().replace(Some(open));
-        // SAFETY: the delegate lives as long as this thread and answers the
+        OPEN.with_borrow_mut(|all| all.push(open));
+        // SAFETY: the delegate is kept until it was called, and answers the
         // selector, see above. AppKit keeps the operation until the dialog
         // is done.
         unsafe {

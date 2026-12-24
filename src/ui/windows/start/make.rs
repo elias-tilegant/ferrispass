@@ -84,8 +84,7 @@ impl StartView {
                 .sentence
                 .map(|sentence| Hint::plain("start-where", sentence)),
         };
-        let why_not =
-            (!page.can_go_on && !self.flow(cx).is_making()).then(|| tr!("start.place.needs_name"));
+        let why_not = page.why_not;
         let page = StartPage::new(tr!("start.place.title"))
             .lead(tr!("start.place.text"))
             .child(TextField::new(
@@ -186,7 +185,11 @@ impl StartView {
         let page = StartPage::new(tr!("start.words.title"))
             .lead(tr!("start.words.text"))
             .child(WordTiles::new(tr!("start.words.title"), words, roll).assistive(self.assistive))
-            .child(below(14., Hint::plain("start-how", tr!("start.words.how"))))
+            .child(below(
+                14.,
+                Hint::plain("start-how", tr!("start.words.how"))
+                    .then(tr!("start.password.nobody_resets")),
+            ))
             .action(self.main_action(tr!("start.words.keep"), window, cx))
             .others(previous)
             .other(own);
@@ -228,6 +231,10 @@ impl StartView {
             .lead(tr!("start.own.text"))
             .child(self.password_field(&self.own, InputContentType::NewPassword, window, cx))
             .children(hint.map(|hint| below(14., hint)))
+            .child(below(
+                14.,
+                Hint::plain("start-no-reset", tr!("start.password.nobody_resets")),
+            ))
             .action(
                 self.main_action(tr!("start.go_on"), window, cx)
                     .why_not(page.why_not),
@@ -239,14 +246,13 @@ impl StartView {
     pub(super) fn confirm(&mut self, window: &Window, cx: &mut Context<Self>) -> StartFrame {
         let page = vm::confirm_page(self.flow(cx));
         let own = self.flow(cx).takes_own();
-        let hint = match page.wrong.clone() {
-            Some(wrong) => Hint::danger("start-wrong", wrong).then(page.calm.clone()),
-            None => Hint::plain("start-calm", page.calm.clone()),
-        };
-        // An own password that was a different one needs no sentence more.
-        let hint = match page.wrong.clone() {
-            Some(wrong) if own => Hint::danger("start-wrong", wrong),
-            _ => hint,
+        let hint = match (page.wrong.clone(), page.calm.clone()) {
+            // An own password that was a different one needs no sentence more.
+            (Some(wrong), Some(calm)) if !own => {
+                Some(Hint::danger("start-wrong", wrong).then(calm))
+            }
+            (Some(wrong), _) => Some(Hint::danger("start-wrong", wrong)),
+            (None, calm) => calm.map(|calm| Hint::plain("start-calm", calm)),
         };
         let sheet = StartPage::new(tr!("start.confirm.title")).lead(page.instruction.clone());
         let sheet = if own {
@@ -262,7 +268,7 @@ impl StartView {
         } else {
             sheet.child(self.slots(&page, cx))
         };
-        let sheet = sheet.child(below(14., hint)).action(
+        let sheet = sheet.children(hint.map(|hint| below(14., hint))).action(
             self.main_action(page.button, window, cx)
                 .why_not(page.why_not),
         );
@@ -368,9 +374,12 @@ impl StartView {
                 cx,
             )
         };
+        let cleared =
+            (page.cleared).map(|why| Hint::known("start-cleared", FpIcon::ChestShut, why));
         let sheet = StartPage::new(tr!("start.sheet.title"))
             .lead(page.text)
             .line(line)
+            .children(cleared)
             .child(div().flex_1())
             .children(row)
             .action(self.main_action(label, window, cx))

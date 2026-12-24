@@ -14,6 +14,7 @@ use chrono::NaiveDate;
 use super::place::{Folders, Start};
 use crate::i18n::{current_language, fmt};
 use crate::tr;
+use crate::ui::vm::panel::as_it_reads;
 
 /// What has to be known for the sheet of one vault.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -65,11 +66,11 @@ impl EmergencySheet {
     }
 
     fn facts(&self) -> Vec<(String, String, Look)> {
-        let name = (self.file.file_name().unwrap_or_default().to_string_lossy()).into_owned();
+        let name = as_it_reads(&self.file.file_name().unwrap_or_default().to_string_lossy());
         let file = tr!("start.paper.fact.file").to_string();
         let mut facts = match &self.kept {
             Kept::ThisMac => {
-                let path = self.file.display().to_string();
+                let path = as_it_reads(&self.file.to_string_lossy());
                 let mac = tr!("start.paper.fact.on_the_mac").to_string();
                 vec![
                     (file, path, Look::Mono),
@@ -80,14 +81,15 @@ impl EmergencySheet {
                 let kept_in = tr!("start.paper.fact.kept_in").to_string();
                 vec![
                     (file, name, Look::Mono),
-                    (kept_in, names.join(", "), Look::Fact),
+                    (kept_in, as_it_reads(&names.join(", ")), Look::Fact),
                 ]
             }
             Kept::ICloudDrive(names) => {
                 let folder = match names.is_empty() {
                     true => "iCloud Drive".to_string(),
                     false => {
-                        tr!("start.paper.icloud_folder", folder = names.join(", ")).to_string()
+                        let folder = as_it_reads(&names.join(", "));
+                        tr!("start.paper.icloud_folder", folder = folder).to_string()
                     }
                 };
                 vec![
@@ -106,7 +108,7 @@ impl EmergencySheet {
             }
         };
         facts.push((
-            tr!("start.paper.fact.printed_on").to_string(),
+            tr!("start.paper.fact.created_on").to_string(),
             fmt::written_date(self.printed, current_language()),
             Look::Fact,
         ));

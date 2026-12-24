@@ -7,8 +7,8 @@ use std::fs;
 use std::path::PathBuf;
 
 use gpui::{
-    AnyWindowHandle, FileDropEvent, KeyDownEvent, Keystroke, Modifiers, TestAppContext,
-    VisualTestContext, point, px,
+    AnyWindowHandle, ClipboardItem, FileDropEvent, KeyDownEvent, Keystroke, Modifiers,
+    TestAppContext, VisualTestContext, point, px,
 };
 use rand::rngs::StdRng;
 use rand::{Rng as _, SeedableRng as _};
@@ -23,6 +23,7 @@ use crate::app::start::home;
 use crate::app::start::recall::Mark;
 use crate::app::{VaultStatus, share_state_for_test};
 use crate::platform::secure_input::{self, fake::FakeApi};
+use crate::sync::{http, tokens};
 use crate::ui::ds::components::start::BACK;
 use crate::ui::windows::main::new_main_window;
 
@@ -597,6 +598,60 @@ fn the_browser_opens_once(cx: &mut TestAppContext) {
     assert!(app.view.read_with(cx, |view, _| view.clock.is_none()));
 }
 
+/// Between the browser and the vault there is a page of its own, and Return
+/// asks once more on it.
+#[gpui::test]
+fn the_search_for_the_vault_can_be_tried_again(cx: &mut TestAppContext) {
+    let microsoft = microsoft("Suche", 200);
+    microsoft.is_busy.set(true);
+    let app = start(cx);
+    app.keys(cx, "3");
+    app.type_text(cx, LINK);
+    app.keys(cx, "enter");
+    app.keys(cx, "enter");
+    for _ in 0..4 {
+        cx.executor().advance_clock(Duration::from_secs(5));
+        cx.run_until_parked();
+    }
+    assert_eq!(app.page(cx), Page::Join(JoinPage::Looking));
+    app.keys(cx, "enter");
+    assert_eq!(app.page(cx), Page::Join(JoinPage::Looking));
+    microsoft.is_busy.set(false);
+    app.keys(cx, "enter");
+    assert_eq!(app.page(cx), Page::Join(JoinPage::Found));
+}
+
+/// Without a link and an account nobody knows of an organization. So the page
+/// has no text for an IT, and Return signs in once more.
+#[gpui::test]
+fn a_refusal_without_an_organization_has_nothing_to_copy(cx: &mut TestAppContext) {
+    http::fake::serve(|request| {
+        if request.url.contains("devicecode") {
+            let code = r#"{"user_code": "KTRW4HPQ", "device_code": "d", "interval": 5,
+                "expires_in": 900, "verification_uri": "https://microsoft.com/devicelogin"}"#;
+            return (200, code.into());
+        }
+        (400, r#"{"error": "authorization_pending"}"#.into())
+    });
+    let app = start(cx);
+    app.keys(cx, "3");
+    app.with(cx, |view, _, cx| view.join_act(cx, Join::no_link));
+    app.keys(cx, "enter");
+    assert_eq!(app.page(cx), Page::Join(JoinPage::Code));
+    app.with(cx, |view, _, cx| {
+        view.join_act(cx, |join| {
+            join.browser_says_no();
+            None
+        });
+    });
+    assert_eq!(app.page(cx), Page::Join(JoinPage::Blocked));
+    cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string("before".into())));
+    app.keys(cx, "enter");
+    assert_eq!(app.page(cx), Page::Join(JoinPage::SignIn));
+    let copied = cx.update(|cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(copied.as_deref(), Some("before"));
+}
+
 // --------------------------------------------------- whatever is pressed --
 
 /// Presses keys and locks at random. There is one window and it stays, the
@@ -637,6 +692,7 @@ fn whatever_is_pressed_the_window_keeps_its_promises(cx: &mut TestAppContext) {
         }
     }
     let _microsoft = microsoft("Zufall", 200);
+    let _keychain = tokens::fake::empty();
     let reached = RefCell::new(Vec::new());
     for seed in 0..12 {
         let mut random = StdRng::seed_from_u64(seed);

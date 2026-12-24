@@ -108,16 +108,16 @@ fn the_sheet_says_where_the_file_is() {
         owned(&[
             ("Datei", ON_THE_MAC),
             ("Auf dem Mac", "MacBook Air von Anna"),
-            ("Gedruckt am", "28. Oktober 2026"),
+            ("Erstellt am", "28. Oktober 2026"),
         ])
     );
     assert_eq!(
         facts(IN_ICLOUD),
         owned(&[
             ("Datei", "Persönlich.kdbx"),
-            ("Liegt in", "iCloud Drive, darin der Ordner FerrisPass"),
+            ("Liegt in", "iCloud Drive, darin der Ordner „FerrisPass“"),
             ("Kopie auf", "MacBook Air von Anna"),
-            ("Gedruckt am", "28. Oktober 2026"),
+            ("Erstellt am", "28. Oktober 2026"),
         ])
     );
     // The stick is not on that Mac for good.
@@ -126,7 +126,7 @@ fn the_sheet_says_where_the_file_is() {
         owned(&[
             ("Datei", "Persönlich.kdbx"),
             ("Liegt in", "STICK, Wichtig"),
-            ("Gedruckt am", "28. Oktober 2026"),
+            ("Erstellt am", "28. Oktober 2026"),
         ])
     );
 }
