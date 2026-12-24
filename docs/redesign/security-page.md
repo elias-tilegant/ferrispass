@@ -74,7 +74,7 @@ The times decide, not the order of the versions, which differs between programs.
 
 In a vault that keeps no earlier versions no entry is new. A changed entry has nothing there that shows what changed, so it is unknown. The step for the entries then has no bar and no check mark, and says why.
 
-While the last changes are not in the file, nothing on this page is done: no check mark, no "All new", neither for the entries nor for the password of the vault. Where one of them would stand, the page says "Still saving…", or "Not saved" and why, in the words of "Security". Whoever has left can still open the file as it is. Entries that are left to change stay as they are, with their count and the bar.
+While the last changes are not in the file, nothing on this page is done: no check mark, no "All new", neither for the entries nor for the password of the vault. Where one of them would stand, the page says "Still saving…", or "Not saved" and why, in the words of "Security". Whoever has left can still open the file as it is. Entries that are left to change stay as they are, with their count and the bar. A save that failed stands under the name of the vault as soon as one password is new.
 
 The page is about one vault. With several shared ones the list of "Security" ends with one row for each, with its name.
 
@@ -135,7 +135,7 @@ Every rule was taken out once, and each time a test failed. Among them:
 | Without earlier versions nothing is new | `how_an_entry_stands_after_somebody_left` |
 | A password known by the last day makes every entry with it old | `a_known_password_does_not_get_new_in_another_entry` |
 | A version without a time makes no entry new | `how_an_entry_stands_after_somebody_left` |
-| Nothing is done on "When someone leaves" before it is in the file | `nothing_is_done_before_it_is_in_the_file` |
+| Nothing is done on "When someone leaves" before it is in the file | `nothing_is_done_before_it_is_in_the_file`, `a_failed_save_hides_nothing_that_is_left` |
 | A password that is taken away or replaced loses its check mark | `a_password_that_was_taken_away_is_not_called_saved`, `a_password_from_elsewhere_ends_the_check_mark` |
 | A password younger than the date is not called expired | `the_overview_does_not_call_a_new_password_expired`, `a_password_younger_than_the_date_did_not_expire` |
 | The last day goes with its row | `the_last_day_goes_with_its_page`, `nothing_is_kept_of_a_locked_vault` |

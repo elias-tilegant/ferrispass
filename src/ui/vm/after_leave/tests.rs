@@ -290,11 +290,45 @@ fn nothing_is_done_before_it_is_in_the_file(cx: &mut TestAppContext) {
     });
 }
 
-/// What is left to do is that, whether or not the file has the rest.
+/// What is left to do is that, whether or not the file has the rest. That the
+/// new passwords are not in it stands under the name of the vault. While they
+/// are being saved the counts stay there, or the line would change twice with
+/// every password.
+#[gpui::test]
+fn a_failed_save_hides_nothing_that_is_left(cx: &mut TestAppContext) {
+    let path = vault("left");
+    let state = cx.new(|_| AppState::default());
+    state.update(cx, |state, cx| {
+        let id = state.open_in_front_for_test(&path, some_entries());
+        let door = state.vault_health().expect("open").key(0);
+        // In a vault of one's own this goes into the file.
+        state.hide_notice(&door, true, cx).expect("hidden");
+        AppState::share_for_test(&path);
+        state.keep_last_day(id, Some(day())).expect("kept");
+        assert_eq!(state.file_state(id), Some(FileState::Writing));
+        let saving = show(state, id);
+        assert_eq!(&*saving.line, "3 old, 1 unknown, 2 new");
+        assert!(saving.steps[2].progress.is_some());
+
+        state.fail_save_for_test(SaveTrouble::NoRoom);
+        let failed = show(state, id);
+        assert_eq!(&*failed.line, "Not saved");
+        shown_in::with(Language::German, || {
+            assert_eq!(&*show(state, id).line, "Nicht gesichert");
+        });
+        let line = saving.line.clone();
+        assert_eq!(AfterLeaveVm { line, ..failed }, saving);
+    });
+}
+
+/// A save that failed is nothing to say here while no password is new.
 #[test]
-fn a_failed_save_hides_nothing_that_is_left() {
-    let (mut state, id) = opened_with("left", some_entries(), day());
+fn a_failed_save_without_a_new_password_leaves_the_counts() {
+    let mut database = Database::new();
+    put(&mut database, "Mail", &[("2025-03-01T12:00:00Z", "a")]);
+    let (mut state, id) = opened_with("none-new", database, day());
     let before = show(&state, id);
+    assert_eq!(&*before.line, "1 old");
     state.fail_vault_save_for_test(id);
     assert_eq!(show(&state, id), before);
 }

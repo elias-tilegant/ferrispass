@@ -275,12 +275,12 @@ fn page<Tz: TimeZone>(
         vault,
         name: VaultNames::of(state).name(passwords.path),
         entries,
-        line: match day {
-            None => tr!("after_leave.count.no_day"),
-            Some(_) => match not_yet {
-                Some(not_yet) if counts.all_new() => not_yet.in_short(),
-                _ => counts.in_words(),
-            },
+        line: match (day, not_yet) {
+            (None, _) => tr!("after_leave.count.no_day"),
+            // The new passwords are not in the file, however few there are.
+            (_, Some(failed @ NotYet::NotSaved(_))) if counts.new > 0 => failed.in_short(),
+            (_, Some(not_yet)) if counts.all_new() => not_yet.in_short(),
+            _ => counts.in_words(),
         },
         back: tr!("after_leave.back"),
         groups: groups
