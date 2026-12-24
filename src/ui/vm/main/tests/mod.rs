@@ -11,6 +11,7 @@ mod keys;
 mod lines;
 mod list;
 mod menu;
+mod much;
 mod page;
 mod secrets;
 mod sidebar;
@@ -337,23 +338,29 @@ impl Window {
             .collect()
     }
 
+    // Who finds nothing here panics where the test asked. What a test looks for
+    // can come out of an entry with a password, so no message has it.
+
     /// The row of an entry, by the path [`Self::key`] takes.
+    #[track_caller]
     fn row(&self, path: &str) -> &EntryRow {
         self.list()
             .row(&self.key(path))
-            .unwrap_or_else(|| panic!("no row {path}"))
+            .expect("the row of this entry")
     }
 
     /// The first row with this title, whatever folder it is in.
+    #[track_caller]
     fn first_row(&self, title: &str) -> &EntryRow {
         self.list()
             .rows()
             .find(|row| row.title == title)
-            .unwrap_or_else(|| panic!("no row {title}"))
+            .expect("a row with this title")
     }
 
     /// The id of an entry by its folder and title, "Brenner GmbH/NHP 100",
     /// or by its title alone when it is in no folder.
+    #[track_caller]
     fn key(&self, path: &str) -> EntryKey {
         let (folder, title) = path.rsplit_once('/').unwrap_or(("", path));
         let index = self.vm.index.as_ref().expect("an index");
@@ -366,9 +373,10 @@ impl Window {
                         || entry.in_trash && folder == "trash")
             })
             .map(|entry| entry.key.clone())
-            .unwrap_or_else(|| panic!("no entry {path}"))
+            .expect("an entry of this path")
     }
 
+    #[track_caller]
     fn folder(&self, name: &str) -> Place {
         let index = self.vm.index.as_ref().expect("an index");
         index
@@ -376,7 +384,7 @@ impl Window {
             .iter()
             .find(|folder| folder.own_name == name)
             .map(|folder| Place::Group(folder.id.to_string()))
-            .unwrap_or_else(|| panic!("no folder {name}"))
+            .expect("a folder of this name")
     }
 
     fn go_to(&mut self, place: Place) {
@@ -384,6 +392,7 @@ impl Window {
         self.refresh();
     }
 
+    #[track_caller]
     fn go_to_folder(&mut self, name: &str) {
         self.go_to(self.folder(name));
     }
@@ -393,6 +402,7 @@ impl Window {
         self.refresh();
     }
 
+    #[track_caller]
     fn pick(&mut self, path: &str) {
         let key = self.key(path);
         self.vm.pick(&key);
@@ -405,6 +415,7 @@ impl Window {
         change(self.state.document_for_test())
     }
 
+    #[track_caller]
     fn delete(&mut self, path: &str) -> EntryKey {
         let key = self.key(path);
         self.change(|document| document.delete_entry(key.as_str()))

@@ -524,6 +524,8 @@ fn one(
     }
     let page = DetailVm {
         what: Some(as_of(version.times.changed_at, around.now)),
+        // The line of its systems is not here, and nothing is missing in it.
+        left_out: detail::left_out(entry.kind, &version.entry, None),
         ..only_to_read(page)
     };
     let back = way_back(&version.changes, version.costs, now, entry.kind, versions);

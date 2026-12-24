@@ -4,6 +4,7 @@ use std::sync::{PoisonError, RwLock};
 
 use keepass::config::KdfConfig;
 use keepass::db::DatabaseOpenError;
+use keepass::error::LimitError;
 use serde::{Deserialize, Serialize};
 
 pub(crate) const MAX_KDBX_BYTES: u64 = 250_000_000;
@@ -13,6 +14,12 @@ pub(crate) const MAX_KDBX_BYTES: u64 = 250_000_000;
 /// in the earlier versions of the entry as well. What a vault already has can
 /// be larger.
 pub(crate) const MAX_NEW_FILE_BYTES: u64 = 10_000_000;
+
+/// The files of an entry can have this much together, each counted once for
+/// each name it has there, when the entry is edited or copied. No vault that
+/// was filled with files one by one comes near it. A small vault can have one
+/// file of a hundred megabytes under a hundred thousand names.
+pub(crate) const MAX_FILES_OF_AN_ENTRY: u64 = 1_000_000_000;
 
 const VERSION_HEADER_LEN: usize = 12;
 const KDB_HEADER_LEN: usize = 124;
@@ -172,8 +179,9 @@ pub fn confirmation_required(error: &DatabaseOpenError) -> Option<KdfCost> {
 }
 
 /// A limit no answer of the user lifts, carried inside the `io::Error` like
-/// [`KdfConfirmationRequired`]. The CLI prints the text; the lock screen
-/// says it in its own words.
+/// [`KdfConfirmationRequired`]. The library has the last two of its own, for
+/// what comes out of the file. The CLI prints the text; the lock screen says it
+/// in its own words.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LimitExceeded {
     /// The file is larger than [`MAX_KDBX_BYTES`].
@@ -189,6 +197,10 @@ pub enum LimitExceeded {
     /// Unlocking takes longer than any vault should, for the older AES
     /// settings.
     AesRounds,
+    /// More comes out of the file than there is room for in memory.
+    Contents,
+    /// Groups stand in each other deeper than a vault can have them.
+    Depth,
 }
 
 impl fmt::Display for LimitExceeded {
@@ -215,6 +227,8 @@ impl fmt::Display for LimitExceeded {
                 f,
                 "AES-KDF round count exceeds the {MAX_AES_ROUNDS}-round limit"
             ),
+            Self::Contents => LimitError::TooLarge.fmt(f),
+            Self::Depth => LimitError::TooDeep.fmt(f),
         }
     }
 }
@@ -229,10 +243,12 @@ impl From<LimitExceeded> for io::Error {
 
 /// The limit `error` is about, if it is about one.
 pub fn limit_exceeded(error: &DatabaseOpenError) -> Option<LimitExceeded> {
-    let DatabaseOpenError::Io(error) = error else {
-        return None;
-    };
-    error.get_ref()?.downcast_ref::<LimitExceeded>().copied()
+    match error {
+        DatabaseOpenError::Io(error) => error.get_ref()?.downcast_ref::<LimitExceeded>().copied(),
+        DatabaseOpenError::Limit(LimitError::TooLarge) => Some(LimitExceeded::Contents),
+        DatabaseOpenError::Limit(LimitError::TooDeep) => Some(LimitExceeded::Depth),
+        _ => None,
+    }
 }
 
 // Process-wide because the check runs deep inside every open and merge path

@@ -9,8 +9,9 @@
 //! The line has its room whether it says something or not, so that nothing
 //! moves when it does. In a narrow entry the second verb stands under the
 //! capsule, and the room is the one for both. The question before a
-//! production system fits into it at every width: its first word stands
-//! where labels do.
+//! production system fits into it: its first word stands where labels do.
+//! Only in the narrowest entry, which large text reaches, can its sentence
+//! take a second line, and what is below moves down by it.
 
 use std::rc::Rc;
 
@@ -26,7 +27,7 @@ use super::super::keycap::{Keycap, keys_text, parse_keys};
 use super::EntryShape;
 use super::axis::{Hairline, line, thirds};
 use super::control::{Press, QuietVerb, outside_ring};
-use super::name::{CutValue, wrapped};
+use super::name::{CutValue, tip, wrapped};
 use super::nodes::{announced, spoken};
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
 use crate::ui::ds::tokens::dimension;
@@ -55,7 +56,8 @@ pub struct StateLine {
     /// What VoiceOver reads, where that is more than the line shows.
     says: Option<SharedString>,
     question: Option<Question>,
-    /// The sentence of a question alone: no sign, and as wide as its words.
+    /// The sentence of a question alone: no sign, and as wide as its words
+    /// where there is room for them.
     bare: bool,
     seen: Option<Seen>,
 }
@@ -195,7 +197,7 @@ impl RenderOnce for StateLine {
             .flex()
             .map(|this| {
                 if bare {
-                    this.flex_none()
+                    this.min_w(px(0.))
                 } else {
                     this.w_full()
                 }
@@ -208,7 +210,8 @@ impl RenderOnce for StateLine {
             .when(signed, |this| this.child(sign(cx)))
             .child(
                 div()
-                    .when(!bare, |this| this.flex_1().min_w(px(0.)))
+                    .min_w(px(0.))
+                    .when(!bare, |this| this.flex_1())
                     .child(self.words),
             )
             .children(self.seen.map(watch));
@@ -224,7 +227,8 @@ impl RenderOnce for StateLine {
 
 /// The question before a production system under a capsule of `shape`: one
 /// line, or two in a narrow entry, where the way out stands at the end of the
-/// second.
+/// second. The sentence is never cut: where it is longer than its line, it
+/// goes on below itself.
 fn question(
     shape: EntryShape,
     mut asks: StateLine,
@@ -247,13 +251,20 @@ fn question(
         .min_w(px(0.))
         .text_color(colors.text_primary.hsla)
         .child(CutValue::at_end(about));
-    let row = || div().flex().w_full().items_center().h(u(LINE));
-    let marked = |row: Div| row.gap(u(dimension::SPACE_4)).child(sign(cx)).child(word);
+    let label = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .h(u(LINE))
+        .gap(u(dimension::SPACE_4))
+        .child(sign(cx))
+        .child(word);
+    let first = div().flex().w_full();
     let (label, first) = if shape.stacked() {
-        (None, marked(row()).child(asks))
+        let first = first.gap(u(dimension::SPACE_4)).child(label).child(asks);
+        (None, first)
     } else {
-        let label = marked(div().flex().flex_none().items_center().h(u(LINE)));
-        (Some(label), row().child(asks))
+        (Some(label), first.child(asks))
     };
     let value = if shape.narrow() {
         div()
@@ -262,7 +273,11 @@ fn question(
             .gap(u(NARROW_ROOM - NARROW_TOP - 2. * LINE))
             .child(first)
             .child(
-                row()
+                div()
+                    .flex()
+                    .w_full()
+                    .items_center()
+                    .h(u(LINE))
                     .gap(u(dimension::SPACE_8))
                     .child(about)
                     .children(no.map(|no| {
@@ -287,6 +302,7 @@ pub struct MainAction {
     shape: EntryShape,
     keys: &'static str,
     calm: bool,
+    why_not: Option<SharedString>,
     alone: bool,
     second: Option<QuietVerb>,
     state: Option<StateLine>,
@@ -304,6 +320,7 @@ impl MainAction {
             shape,
             keys: "enter",
             calm: false,
+            why_not: None,
             alone: false,
             second: None,
             state: None,
@@ -320,6 +337,18 @@ impl MainAction {
     /// has to say why.
     pub fn calm(mut self, calm: bool) -> Self {
         self.calm = calm;
+        self
+    }
+
+    /// It cannot run yet, and `why` is what VoiceOver and the tooltip say
+    /// about that. It is calm then.
+    pub fn why_not(mut self, why: Option<impl Into<SharedString>>) -> Self {
+        if let Some(why) = why {
+            let why = why.into();
+            self.press.description = Some(why.clone());
+            self.why_not = Some(why);
+            self.calm = true;
+        }
         self
     }
 
@@ -432,7 +461,8 @@ impl RenderOnce for MainAction {
         let capsule = spoken(
             capsule
                 .active(|style| style.opacity(PRESSED_OPACITY))
-                .when(!calm, |this| this.aria_keyshortcuts(keys_text(&keys))),
+                .when(!calm, |this| this.aria_keyshortcuts(keys_text(&keys)))
+                .when_some(self.why_not, |this, why| this.tooltip(tip(why))),
         )
         .children(ringed.then(|| outside_ring(colors.focus_ring.hsla, None)));
         if self.alone {

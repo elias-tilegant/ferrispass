@@ -46,12 +46,13 @@
 //! - Rows that would read the same say what tells them apart: the folder
 //!   they are in, or the host they lead to.
 //! - The panel shows an entry without its notes and its protected custom
-//!   fields ([`shown_fields`]): neither reaches a row, the preview or the
-//!   bar. Four answers also read the whole entry, each a yes or no: whether
+//!   fields ([`identifier_view`]): neither reaches a row, the preview or the
+//!   bar. Five answers also read the whole entry, each a yes or no: whether
 //!   it is a production system, which it is when the fields the row shows
 //!   say so or the whole entry does, whether it is a note, whether SAP GUI
-//!   has a host and an instance to sign in to, and whether signing in uses
-//!   the client and the user the row shows. The bar names them only then.
+//!   has a host and an instance to sign in to, whether a protected field
+//!   says who signs in, and whether signing in uses the client and the user
+//!   the row shows. The bar names them only then.
 //! - What Return does follows from what the entry has, in one place
 //!   (`registry::primary_command`): the bar, the action list and Return
 //!   never disagree, and none promises an action that has to fail.
@@ -101,26 +102,31 @@ use std::time::{Duration, Instant};
 use gpui::{Keystroke, SharedString};
 
 use crate::app::confirmed::{Confirmed, SignInTarget};
-use crate::app::kinds::{self, EntryKind, SapRole, SapSystem, Sid};
+use crate::app::kinds::{self, EntryKind, RemoteAccess, RemoteProgram, SapRole, SapSystem};
 use crate::app::read::VaultSession;
 use crate::app::registry::{
     self, AsksFirst, CommandCtx, CommandId, Enablement, SelectedKind, Selection, Surface, UrlKind,
 };
+use crate::app::search::rank::{identifier_view, names_exactly, sid_and_client};
 use crate::app::services::copy_clock::CopyShown;
 use crate::app::unlock::locked_panel::{
     ReturnGate, exact_hit_takes_return_at_once, return_accepted, row_was_seen,
 };
 use crate::app::{AppState, VaultStatus};
-use crate::domain::{Favicon, FaviconImage, VaultEntry, VaultSnapshot};
+use crate::domain::{FaviconImage, VaultEntry, VaultSnapshot, shows_nothing_alone, web_address};
 use crate::launch::{
     self,
-    sap::{KEY_CLIENT, KEY_HOST, KEY_USER, normalize_client},
+    sap::{client_of, user_field, user_of},
 };
 use crate::ui::ds::components::{
     ActionKey, Actions, BarNotice, BarStatus, GivesWay, ListSelection, ResultsDrawn, RowInView,
-    RowParts, Shortcut, ThreadState, move_selection, select_by_number,
+    RowParts, Shortcut, ThreadState, move_selection, select_by_number, without_password,
 };
+use crate::ui::shown::{joined, line};
 use crate::ui::vm::question::Question;
+use crate::ui::vm::readable::{
+    can_be_read, entry_title_in_words, looks_like, readable, readable_up_to,
+};
 use crate::{tp, tr};
 
 /// The most rows the panel lists, one for each of ⌘1 to ⌘9.
@@ -181,9 +187,11 @@ pub struct Hit {
 }
 
 impl Hit {
-    /// The row for `entry`, read from [`shown_fields`]: its notes and its
-    /// protected custom fields reach neither the row nor the bar. Four
-    /// answers also read the whole entry, protected fields included, each a
+    /// The row for `entry`, read from [`identifier_view`]: its notes and its
+    /// protected custom fields reach neither the row nor the bar. Of long
+    /// texts that is a copy of the start, and the row shows still less of
+    /// them: rows are made with every key. A copy takes its value from the
+    /// vault. Five answers also read the whole entry, protected fields included, each a
     /// yes or no that keeps no value of such a field:
     ///
     /// - Whether the entry is a production system: it is when the fields
@@ -201,13 +209,33 @@ impl Hit {
     ///   launch reads protected fields too, so an entry the row shows as an
     ///   SAP system still signs in when it protects these two. A row that
     ///   shows no SAP system does not say that there is one to sign in to.
+    /// - Whether a protected `SAP_USER` says who signs in. The row then names
+    ///   nobody, and not the user name of the entry.
     /// - Whether signing in puts exactly the client and the user the row
     ///   shows into SAP GUI's launch file, which reads protected fields too
     ///   ([`signs_in_as`]). The bar names them only then, so it never
     ///   names a login other than the one the launch uses.
     fn new(entry: &VaultEntry, twins: usize, exact: bool, vault: &SharedString) -> Self {
-        let shown = shown_fields(entry);
+        let mut shown = identifier_view(entry);
         let mut kind = kinds::classify(&shown, None);
+        shorten(&mut kind);
+        if let EntryKind::Sap(sap) = &mut kind {
+            // The launch takes whatever is in that field and goes on to the
+            // user name of the entry only without it, so the row does too.
+            sap.user = match user_field(entry) {
+                Some(field) if field.protected => None,
+                Some(field) => in_a_line(&field.value),
+                None => in_a_line(&entry.username),
+            };
+        }
+        shown.title = in_a_line(&entry.title).unwrap_or_default();
+        shown.username = in_a_line(&entry.username).unwrap_or_default();
+        // It can hold a password. What the row says of it is whether a browser
+        // opens it, and the host that one goes to. So it is all of it or
+        // nothing. The kind comes from its start, as it does for the search
+        // and the main window.
+        let url = web_address::read(&entry.url).unwrap_or_default();
+        shown.url = url.to_string();
         let whole = kinds::classify(entry, None);
         let production = kind.is_production() || whole.is_production();
         if production && let EntryKind::Sap(sap) = &mut kind {
@@ -226,16 +254,17 @@ impl Hit {
         let note = is_note(entry, &kind);
         Self {
             entry_id: entry.id.clone(),
-            title: shown.title.clone().into(),
+            title: entry_title_in_words(&shown.title),
+            has_username: !shown.username.is_empty(),
             user: shown.username.clone().into(),
             about: about(&kind, UrlKind::of(&shown.url), note),
-            address: shown.url.trim().to_string().into(),
+            address: shown_address(&entry.url),
             folder: shown
                 .group_path
                 .iter()
-                .map(|name| name.trim().to_string())
+                .map(|name| in_a_line(name).unwrap_or_default())
                 .collect(),
-            host: host(&shown, &kind),
+            host: host(&shown.url, &kind),
             parts: row_parts(&shown, &kind, note, vault),
             icon: match &kind {
                 EntryKind::Web(_) => shown.favicon.image.clone(),
@@ -244,8 +273,7 @@ impl Hit {
             production,
             role,
             note,
-            url: UrlKind::of(&shown.url),
-            has_username: !shown.username.trim().is_empty(),
+            url: UrlKind::of(&entry.url),
             has_password: shown.has_password,
             has_otp: shown.has_otp,
             sap_connection: matches!(kind, EntryKind::Sap(_))
@@ -329,45 +357,23 @@ impl std::fmt::Debug for Hit {
     }
 }
 
-/// The client and the user a row shows for `sap`, when it shows both.
+/// The client and the user a row shows for `sap`, when it shows both and
+/// nothing is in them that nobody sees.
 fn shown_login(sap: &SapSystem) -> Option<(&str, &str)> {
-    let client = sap
-        .client
-        .as_deref()
-        .map(str::trim)
-        .filter(|c| !c.is_empty())?;
-    let user = sap
-        .user
-        .as_deref()
-        .map(str::trim)
-        .filter(|u| !u.is_empty())?;
-    Some((client, user))
+    let is_seen = |name: &&str| !name.contains(|c| c != ' ' && shows_nothing_alone(c));
+    Some((
+        sap.client.as_deref().filter(is_seen)?,
+        sap.user.as_deref().filter(is_seen)?,
+    ))
 }
 
 /// Whether signing in to `entry` puts exactly `client` and `user` into SAP
-/// GUI's launch file. This is the rule `SapGuiMacLauncher::launch` in
-/// `src/launch/sap.rs` follows, read over every field, the protected ones
-/// too: the client from `SAP_CLIENT`, trimmed, with a number shorter than
-/// three digits padded with zeros as the launch writes it
-/// (`normalize_client`), or none at all; the user from `SAP_USER` unless it
-/// is empty, otherwise the entry's user name as it is. The row's client
-/// comes through the same padding, so `SAP_CLIENT` 1 shows as 001 and
-/// compares as 001. It only compares, so no value of a protected field
+/// GUI's launch file. The launch itself says what it takes, from every field,
+/// the protected ones too. It only compares, so no value of a protected field
 /// leaves it.
 fn signs_in_as(entry: &VaultEntry, client: &str, user: &str) -> bool {
-    let field = |key: &str| {
-        entry
-            .custom_fields
-            .iter()
-            .find(|field| field.key == key)
-            .map(|field| field.value.as_str())
-    };
-    let launched_client =
-        field(KEY_CLIENT).map_or_else(String::new, |value| normalize_client(value.trim()));
-    let launched_user = field(KEY_USER)
-        .filter(|value| !value.is_empty())
-        .unwrap_or(entry.username.as_str());
-    launched_client == client && launched_user == user
+    client_of(entry).is_ok_and(|launched| launched == client)
+        && user_of(entry).is_ok_and(|launched| launched == user)
 }
 
 /// The role as the row shows it, one word at its end.
@@ -395,11 +401,10 @@ fn role_word(role: SapRole) -> SharedString {
 /// of its own. This reads the whole entry, the notes and the protected fields
 /// too, and keeps only the answer.
 fn is_note(entry: &VaultEntry, kind: &EntryKind) -> bool {
-    let is_empty = |text: &str| text.trim().is_empty();
     matches!(kind, EntryKind::Web(_))
-        && !is_empty(&entry.notes)
-        && is_empty(&entry.username)
-        && is_empty(&entry.url)
+        && can_be_read(&entry.notes)
+        && !can_be_read(&entry.username)
+        && !can_be_read(&entry.url)
         && !entry.has_password
         && !entry.has_otp
         && entry.custom_fields.is_empty()
@@ -419,18 +424,15 @@ fn kind_word(kind: &EntryKind, url: UrlKind, note: bool) -> SharedString {
     }
 }
 
-/// Where an entry of `kind` leads: the host of an SAP system or of a website.
-/// Empty for an address that is not one of a website, which may hold anything.
-fn host(entry: &VaultEntry, kind: &EntryKind) -> SharedString {
-    if let EntryKind::Sap(_) = kind {
-        let host = entry.custom_fields.iter().find(|f| f.key == KEY_HOST);
-        return host.map_or_else(SharedString::default, |host| {
-            host.value.trim().to_string().into()
-        });
+/// Where an entry of `kind` with the address `url` leads: the host of an SAP
+/// system or of a website. Empty for an address that is not one of a website,
+/// which may hold anything.
+fn host(url: &str, kind: &EntryKind) -> SharedString {
+    if let EntryKind::Sap(sap) = kind {
+        return sap.host.clone().unwrap_or_default().into();
     }
-    web_url(&entry.url)
-        .and_then(|url| url::Url::parse(&url).ok())
-        .and_then(|url| url.host_str().map(|host| host.to_string().into()))
+    web_address::website(url)
+        .and_then(|url| url.host_str().map(|host| line(host).into()))
         .unwrap_or_default()
 }
 
@@ -441,10 +443,16 @@ fn host(entry: &VaultEntry, kind: &EntryKind) -> SharedString {
 fn tell_apart(hits: &mut [Hit]) {
     let told: [fn(&Hit) -> SharedString; 3] = [
         |hit| hit.folder.last().cloned().unwrap_or_default().into(),
-        |hit| hit.folder.join(" / ").into(),
+        |hit| {
+            let folders: Vec<&str> = hit.folder.iter().map(String::as_str).collect();
+            joined(&folders, " / ").into()
+        },
         |hit| hit.host.clone(),
     ];
-    let names: Vec<SharedString> = hits.iter().map(|hit| hit.parts.accessible_name()).collect();
+    let names = hits
+        .iter()
+        .map(|hit| looks_like(&hit.parts.accessible_name()));
+    let names: Vec<String> = names.collect();
     for (index, name) in names.iter().enumerate() {
         let alike: Vec<usize> = (0..hits.len()).filter(|at| names[*at] == *name).collect();
         // Once for all of them, at the first.
@@ -452,7 +460,10 @@ fn tell_apart(hits: &mut [Hit]) {
             continue;
         }
         let kinds = |tell: &fn(&Hit) -> SharedString| {
-            let mut words: Vec<SharedString> = alike.iter().map(|at| tell(&hits[*at])).collect();
+            let mut words: Vec<_> = alike
+                .iter()
+                .map(|at| looks_like(&tell(&hits[*at])))
+                .collect();
             words.sort();
             words.dedup();
             words.len()
@@ -496,8 +507,6 @@ fn about(kind: &EntryKind, url: UrlKind, note: bool) -> SharedString {
 fn client_words(sap: &SapSystem) -> Option<SharedString> {
     sap.client
         .as_deref()
-        .map(str::trim)
-        .filter(|client| !client.is_empty())
         .map(|client| format!("{} {client}", tr!("glossary.sap_client")).into())
 }
 
@@ -512,8 +521,8 @@ pub fn row_parts(
     vault: &SharedString,
 ) -> RowParts {
     let word = kind_word(kind, UrlKind::of(&entry.url), note);
-    let mut parts = RowParts::new(word, entry.title.clone());
-    let mut user = entry.username.trim().to_string();
+    let mut parts = RowParts::new(word, entry_title_in_words(&entry.title));
+    let mut user = Some(entry.username.as_str());
     if let EntryKind::Sap(sap) = kind {
         if let Some(role) = sap.role {
             parts = parts.role_word(role_word(role));
@@ -521,77 +530,15 @@ pub fn row_parts(
         if let Some(client) = client_words(sap) {
             parts = parts.client(client);
         }
-        if let Some(sap_user) = sap.user.as_deref().map(str::trim).filter(|u| !u.is_empty()) {
-            user = sap_user.to_string();
-        }
+        user = sap.user.as_deref();
     }
-    if !user.is_empty() {
-        parts = parts.user(user);
+    if let Some(user) = user.filter(|user| !user.is_empty()) {
+        parts = parts.user(user.to_string());
     }
     if !vault.trim().is_empty() {
         parts = parts.vault(vault.clone());
     }
     parts
-}
-
-/// What the panel shows of an entry: everything but its notes and its
-/// protected custom fields. A protected `SAP_USER` or `SAP_SID` therefore
-/// counts as not set, as it does for the search, and never reaches a row's
-/// name or the bar. `Hit::new` reads the whole entry for four answers
-/// only, each a yes or no.
-///
-/// Built field by field, so neither is copied, and so a field added to
-/// `VaultEntry` does not compile here until someone decides whether the
-/// panel may read it.
-pub fn shown_fields(entry: &VaultEntry) -> VaultEntry {
-    let VaultEntry {
-        id,
-        title,
-        username,
-        url,
-        notes: _,
-        has_password,
-        password_length,
-        has_otp,
-        updated,
-        tags,
-        starred,
-        favicon,
-        strength,
-        group_path,
-        in_recycle_bin,
-        auto_type_enabled,
-        auto_type_windows,
-        custom_fields,
-    } = entry;
-    VaultEntry {
-        id: id.clone(),
-        title: title.clone(),
-        username: username.clone(),
-        url: url.clone(),
-        notes: String::new(),
-        has_password: *has_password,
-        password_length: *password_length,
-        has_otp: *has_otp,
-        updated: updated.clone(),
-        tags: tags.clone(),
-        starred: *starred,
-        // The icon only. The letter comes from the title and is not shown.
-        favicon: Favicon {
-            image: favicon.image.clone(),
-            ..Favicon::default()
-        },
-        strength: *strength,
-        group_path: group_path.clone(),
-        in_recycle_bin: *in_recycle_bin,
-        auto_type_enabled: *auto_type_enabled,
-        auto_type_windows: auto_type_windows.clone(),
-        custom_fields: custom_fields
-            .iter()
-            .filter(|field| !field.protected)
-            .cloned()
-            .collect(),
-    }
 }
 
 /// What the bar says after a copy or a key, until the selection or the query
@@ -1497,7 +1444,7 @@ impl PanelVm {
             title: hit.title.clone(),
             about: hit.about.clone(),
             vault: self.vault_name.clone().unwrap_or_default(),
-            user: (!hit.user.trim().is_empty()).then(|| hit.user.trim().to_string().into()),
+            user: Some(hit.user.clone()).filter(|user| !user.is_empty()),
             has_password: hit.has_password,
             has_code: hit.has_otp,
             note: hit.note,
@@ -1880,170 +1827,415 @@ impl Login<'_> {
     }
 }
 
-/// Whether `query` names `entry` exactly, the way the search puts such an
-/// entry first: its whole title, or the SID and client of the SAP system it
-/// names, read without its notes and its protected fields. Neither case nor
-/// runs of whitespace count. When the SID and the client come from the
-/// title, the title has to be them and nothing else, or them and one role
-/// word: "NHP 100" and "NHP 100 PRD" name NHP 100, "NHP 100 Nordhafen alt"
-/// does not, unless its fields name it.
-///
-/// The search keeps this rule to itself, in a module the panel cannot reach,
-/// and lists the panel's rows without their tiers.
-/// `names_exactly_as_the_search_does` in `app::search::panel` holds the two
-/// together.
-pub fn names_exactly(entry: &VaultEntry, query: &str) -> bool {
-    let query = normalize(query);
-    if query.is_empty() {
-        return false;
-    }
-    if normalize(&entry.title) == query {
-        return true;
-    }
-    if !query.contains(' ') {
-        return false;
-    }
-    system_named(&shown_fields(entry)).is_some_and(|system| system == query)
+/// `name` as far as a line has room for it ([`line`]): a row is drawn as a
+/// whole in every frame. `None` when it cannot be read.
+fn in_a_line(name: &str) -> Option<String> {
+    readable(name).map(|name| line(&name))
 }
 
-/// "nhp 100" for the SAP system `entry` names, read from its fields, or
-/// from its title when the title names only the system.
-fn system_named(entry: &VaultEntry) -> Option<String> {
-    let identifier = sid_and_client(&kinds::classify(entry, None))?;
-    let Some((sid, client)) = kinds::title_pattern(&entry.title) else {
-        return Some(identifier);
+/// Leaves of the texts of a kind what a row shows of them ([`in_a_line`]).
+fn shorten(kind: &mut EntryKind) {
+    let texts = match kind {
+        EntryKind::Sap(SapSystem {
+            sid: _,
+            client,
+            role: _,
+            line,
+            host,
+            instance,
+            user,
+            lang,
+            source: _,
+        }) => vec![client, line, host, instance, user, lang],
+        EntryKind::Remote(RemoteAccess {
+            program: Some(RemoteProgram::Other(name)),
+            source: _,
+        }) => {
+            *name = in_a_line(name).unwrap_or_default();
+            Vec::new()
+        }
+        EntryKind::Remote(_) | EntryKind::Web(_) => Vec::new(),
     };
-    if identifier == identifier_of(&sid, &client)
-        && names_only_the_system(&entry.title, &sid, &client)
-    {
-        return Some(identifier);
+    for text in texts {
+        *text = text.as_deref().and_then(in_a_line);
     }
-    let fields_only = VaultEntry {
-        title: String::new(),
-        ..entry.clone()
-    };
-    sid_and_client(&kinds::classify(&fields_only, None))
 }
 
-/// Whether `title` is `sid` and `client` and nothing else, or followed by
-/// one role word.
-fn names_only_the_system(title: &str, sid: &Sid, client: &str) -> bool {
-    let mut words = title.split_whitespace();
-    words.next() == Some(sid.as_str())
-        && words.next() == Some(client)
-        && words
-            .next()
-            .is_none_or(|role| SapRole::parse(role).is_some())
-        && words.next().is_none()
-}
-
-fn sid_and_client(kind: &EntryKind) -> Option<String> {
-    let EntryKind::Sap(kinds::SapSystem {
-        sid: Some(sid),
-        client: Some(client),
-        ..
-    }) = kind
-    else {
-        return None;
-    };
-    Some(identifier_of(sid, client))
-}
-
-fn identifier_of(sid: &Sid, client: &str) -> String {
-    normalize(&format!("{} {client}", sid.as_str()))
-}
-
-/// Lowercase words joined by single spaces.
-fn normalize(text: &str) -> String {
-    text.split_whitespace()
-        .map(str::to_lowercase)
-        .collect::<Vec<_>>()
-        .join(" ")
+/// An address for the preview. A password in it is taken out before the
+/// address is cut: without the `@` behind it nobody could tell it is one.
+fn shown_address(url: &str) -> SharedString {
+    line(without_password(url).trim_end()).into()
 }
 
 /// The most characters of a name read from the disk the panel shows.
 pub const NAME_MAX: usize = 60;
 
 /// `text` as the panel may show a name it read from the disk, such as a
-/// vault's file name: without control characters and the characters that
-/// turn the writing direction, and cut after [`NAME_MAX`] characters. The
-/// open panel and the locked panel both show names through it.
+/// vault's file name ([`readable_up_to`]). It is empty when nobody could read
+/// it. The open panel and the locked panel both show names through it.
 pub fn display_untrusted(text: &str) -> SharedString {
-    let mut shown = as_it_reads(text);
-    if shown.chars().count() > NAME_MAX {
-        shown = shown.chars().take(NAME_MAX).collect();
-        shown.push('\u{2026}');
-    }
-    shown.into()
-}
-
-/// The same without the cut, for the paper: a name has to be whole there.
-pub fn as_it_reads(text: &str) -> String {
-    text.chars()
-        .filter(|c| !c.is_control() && !turns_direction(*c))
-        .collect()
-}
-
-/// The marks that turn the writing direction around, so that a name could
-/// read differently from what it is: every character Unicode lists as
-/// `Bidi_Control`, the Arabic letter mark U+061C among them.
-fn turns_direction(c: char) -> bool {
-    matches!(
-        c,
-        '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
-    )
+    readable_up_to(NAME_MAX, text).unwrap_or_default()
 }
 
 /// The vault's name without `.kdbx`, as the windows show it. The name of a file
 /// can have nothing in it that shows, and a row without a name cannot be drawn.
 pub fn vault_name(path: &Path) -> SharedString {
     let name = path.file_stem().unwrap_or_default().to_string_lossy();
-    let name = display_untrusted(&name);
-    if name.trim().is_empty() {
-        return tr!("main.place.unnamed_vault");
-    }
-    name
+    readable_up_to(NAME_MAX, &name).unwrap_or_else(|| tr!("main.place.unnamed_vault"))
 }
 
 /// The address the panel may open for an entry: http and https only, and
 /// an address without a scheme as https, the way the main window opens it.
-/// Anything else, `javascript:` and `file:` among them, is `None`.
+/// Anything else, `javascript:` and `file:` among them, is `None`, and so is an
+/// address that nobody can read whole. It is written as the app has read it,
+/// so the host the row shows is the one that opens ([`web_address::website`]).
 pub fn web_url(url: &str) -> Option<String> {
-    let url = url.trim();
-    match UrlKind::of(url) {
-        UrlKind::Web => {
-            let lower = url.to_ascii_lowercase();
-            if lower.starts_with("http://") || lower.starts_with("https://") {
-                Some(url.to_string())
-            } else {
-                Some(format!("https://{url}"))
-            }
-        }
-        UrlKind::Empty | UrlKind::Other => None,
-    }
+    web_address::website(url).map(String::from)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::CustomField;
+
+    /// Every row is drawn as a whole in every frame, and a text in a vault can
+    /// have a hundred million letters.
+    #[test]
+    fn a_row_has_the_start_of_a_long_text() {
+        let long = "\u{e4}".repeat(100_000);
+        let entry = VaultEntry {
+            title: long.clone(),
+            username: long.clone(),
+            url: format!("https://example.com/{long}"),
+            tags: vec![long.clone()],
+            group_path: ["Root".into(), long.as_str().into()].into(),
+            ..VaultEntry::default()
+        };
+        let hit = Hit::new(&entry, 0, false, &"Vault".into());
+        let folder = hit.folder.iter().map(String::as_str);
+        let shown = [&hit.title, &hit.user, &hit.address, &hit.about, &hit.host];
+        for text in shown.into_iter().map(|text| text.as_ref()).chain(folder) {
+            assert!(text.len() < 1_100, "{} bytes", text.len());
+        }
+        // Behind the start there can be another host.
+        assert_eq!((&*hit.address, &*hit.host), ("\u{2026}", ""));
+        assert!(hit.title.starts_with('\u{e4}') && hit.title.ends_with('\u{2026}'));
+    }
+
+    /// Hundreds of signs nobody sees in front of a name take no room from it,
+    /// and alone they are no name.
+    #[test]
+    fn what_nobody_sees_takes_no_room_in_a_row() {
+        let unseen = "\u{200b}".repeat(500);
+        let name = |name: &str| format!("{unseen}{name}");
+        let field = |key: &str, value: String| CustomField {
+            key: key.into(),
+            value,
+            protected: false,
+        };
+        let entry = VaultEntry {
+            title: name("Finance"),
+            username: name(""),
+            group_path: ["Root".into(), name("Work").into()].into(),
+            custom_fields: vec![
+                field("SAP_SID", "NHP".into()),
+                field("SAP_HOST", name("nhp.example")),
+                field("SAP_USER", name("N.WEISS")),
+            ],
+            ..VaultEntry::default()
+        };
+        let hit = Hit::new(&entry, 0, false, &"Vault".into());
+        assert_eq!((&*hit.title, &*hit.host), ("Finance", "nhp.example"));
+        assert_eq!(hit.folder.last().map(String::as_str), Some("Work"));
+        assert!(hit.parts.accessible_name().contains(", N.WEISS,"));
+        assert!(!hit.has_username && hit.user.is_empty());
+    }
+
+    /// Of a very long name only the start is read. The row says that something
+    /// is left out, or somebody else would sign in than the one it names.
+    #[test]
+    fn a_row_does_not_call_the_start_of_a_user_the_user() {
+        let long = format!("N.WEISS{}ADMIN", "\u{200b}".repeat(20_000));
+        let field = |key: &str, value: &str| CustomField {
+            key: key.into(),
+            value: value.into(),
+            protected: false,
+        };
+        let system = field("SAP_SID", "NHP");
+        let user = field("SAP_USER", &long);
+        for (username, custom_fields) in [
+            ("OTTO".to_string(), vec![system.clone(), user]),
+            (long, vec![system]),
+        ] {
+            let entry = VaultEntry {
+                title: "Finance".into(),
+                username,
+                custom_fields,
+                ..VaultEntry::default()
+            };
+            let hit = Hit::new(&entry, 0, false, &"Vault".into());
+            let name = hit.parts.accessible_name();
+            assert!(name.contains(", N.WEISS\u{2026},"));
+        }
+    }
+
+    /// A text is a note when nothing else is there that somebody could see.
+    #[test]
+    fn what_nobody_sees_neither_makes_a_note_nor_keeps_one_from_being_one() {
+        let is_a_note = |notes: &str, username: &str| {
+            let entry = VaultEntry {
+                title: "Door".into(),
+                notes: notes.into(),
+                username: username.into(),
+                ..VaultEntry::default()
+            };
+            Hit::new(&entry, 0, false, &"Vault".into()).note
+        };
+        assert!(is_a_note("4711", "") && is_a_note("4711", "\u{200b}"));
+        assert!(!is_a_note("4711", "nora") && !is_a_note("\u{200b}\n", ""));
+    }
+
+    /// Every text of a row and of the preview beside it.
+    fn texts(hit: &Hit) -> Vec<String> {
+        let mut texts: Vec<String> = [&hit.title, &hit.user, &hit.about, &hit.address, &hit.host]
+            .map(ToString::to_string)
+            .into();
+        texts.push(hit.parts.accessible_name().to_string());
+        texts.extend(hit.folder.iter().cloned());
+        texts
+    }
+
+    /// The preview leaves out a password in an address, by the `@` behind it.
+    /// Without its end an address would show the start of the password.
+    #[test]
+    fn a_cut_address_shows_no_password() {
+        let spaces = ["", " ", "\t\u{a0}", &" ".repeat(9_990), &" ".repeat(20_000)];
+        for (length, space) in [1, 500, 5_000]
+            .into_iter()
+            .flat_map(|length| spaces.map(|space| (length, space)))
+        {
+            let password = "secret".repeat(length);
+            for url in [
+                format!("//ida:{password}@example.com/"),
+                format!("https://ida:a@{password}.x"),
+                format!("https://ida:{password}@example.com/"),
+                // A `/` in a password typed by hand, and an `@`.
+                format!("https://ida:ge/{password}@example.com/"),
+                format!("https://ida:ge@{password}@example.com/"),
+                format!("https://ida:20/{password}@example.com/"),
+                format!("ida:{password}@example.com"),
+                format!("https://{password}:{password}@example.com"),
+            ] {
+                // In these two it stands where the user or the host does, and
+                // all of it is looked at.
+                let is_whole = space.len() + url.len() <= 10_000;
+                let is_no_password =
+                    is_whole && (url.starts_with("https://secret") || url.ends_with(".x"));
+                let entry = VaultEntry {
+                    url: format!("{space}{url}"),
+                    ..VaultEntry::default()
+                };
+                let hit = Hit::new(&entry, 0, false, &"Vault".into());
+                for text in texts(&hit) {
+                    assert!(is_no_password || !text.contains("secret"), "{text}");
+                }
+            }
+        }
+    }
+
+    proptest::proptest! {
+        /// The bar names a login only when it is the one that is used, and a
+        /// production system is always one the panel asks before.
+        #[test]
+        fn a_row_names_the_system_it_opens(
+            entry in crate::app::confirmed::tests::prepared_entries(),
+        ) {
+            use crate::app::confirmed::tests::{is_production_in_full, launched};
+            let hit = Hit::new(&entry, 0, false, &"Vault".into());
+            let Some(says) = launched(&entry) else {
+                return Ok(());
+            };
+            proptest::prop_assert!(hit.production || !is_production_in_full(&entry));
+            if let Some(login) = login(&hit, false) {
+                let system = format!("{} {}", says("clnt"), says("user"));
+                let named = login.system.split_once(' ').map(|(_, client)| client);
+                let named = format!("{} {}", named.unwrap_or_default(), login.user);
+                proptest::prop_assert_eq!(named, system);
+            }
+        }
+    }
+
+    /// The host a browser goes to. macOS reads what it gets by the rules of
+    /// RFC 3986, and so does this.
+    fn browsed(url: &str) -> Option<String> {
+        let opens = web_url(url)?;
+        let host = web_address::tests::host_by_the_rfc(&opens);
+        let host = host.unwrap_or_else(|| panic!("nothing opens for {opens}"));
+        Some(host.to_string())
+    }
+
+    proptest::proptest! {
+        /// The host on the row and in the preview is the one of the address
+        /// the browser gets, or none. Nothing of a password shows.
+        #[test]
+        fn a_row_names_the_host_that_opens(
+            blanks in proptest::prop_oneof![3 => 0..3_usize, 1 => 9_900..10_010_usize],
+            scheme in proptest::sample::select(vec![
+                "", "https://", "http:///", "//", "\\\\", "HTTPS:\\", "https:\\\\", "smb://", "https:",
+                "https:// /",
+            ]),
+            user in "[a-d.\\\\]{0,8}",
+            password in proptest::collection::vec(
+                proptest::sample::select(vec!["q", "7", "20", "/", "\\", "@", ":", "?", "#", "%", "[", " ", "\t", "\n"]),
+                0..8,
+            ),
+            colon in proptest::sample::select(vec![":", "", ".example", ":443\t"]),
+            filler in proptest::sample::select(vec![("", 0_usize), ("y", 9_990), ("a", 12_000), ("\t", 10_000)]),
+        ) {
+            let password = password.concat();
+            let url = format!(
+                "{}{scheme}{user}{colon}{password}{}@host.example/x",
+                " ".repeat(blanks),
+                filler.0.repeat(filler.1),
+            );
+            let entry = VaultEntry { url: url.clone(), ..VaultEntry::default() };
+            let hit = Hit::new(&entry, 0, false, &"Vault".into());
+            let opens = browsed(&url);
+            let is_right = opens.as_deref().unwrap_or_default() == &*hit.host;
+            proptest::prop_assert!(is_right, "{:?} of {}", hit.host, url);
+            proptest::prop_assert_eq!(hit.url == UrlKind::Web, opens.is_some(), "{}", url);
+            if opens.is_some() && !hit.address.ends_with('\u{2026}') {
+                proptest::prop_assert_eq!(browsed(&hit.address), opens, "{}", url);
+            }
+            // Behind an `@` it is the host, whoever meant it as a password, and
+            // so it is behind `ab://`.
+            let is_a_scheme = scheme.is_empty()
+                && password.starts_with("//")
+                && user.starts_with(char::is_alphabetic)
+                && !user.contains('\\');
+            for text in texts(&hit) {
+                let is_hidden = password.contains('@')
+                    || is_a_scheme
+                    || !colon.starts_with(':')
+                    || !text.contains('q');
+                proptest::prop_assert!(is_hidden, "{} of {}", text, url);
+            }
+        }
+    }
+
+    /// Rows are made with every key, for every entry that is found. Reading
+    /// what no row shows would stop the window. How long a row takes here says
+    /// nothing, only that two hundred times the text takes no longer.
+    #[test]
+    fn a_row_costs_the_same_however_long_the_texts_are() {
+        let best_of_ten = |letters: usize| {
+            let long = "\u{e4} ".repeat(letters);
+            let entry = VaultEntry {
+                title: long.clone(),
+                username: long.clone(),
+                url: format!("https://example.com/{long}"),
+                tags: vec![long.clone(); 2],
+                group_path: [long.as_str().into(), " ".repeat(3 * letters).into()].into(),
+                custom_fields: ["SAP_HOST", "SAP_CLIENT", "Comment"]
+                    .map(|key| CustomField {
+                        key: key.into(),
+                        value: long.clone(),
+                        protected: false,
+                    })
+                    .into(),
+                ..VaultEntry::default()
+            };
+            let row = || {
+                let start = Instant::now();
+                Hit::new(&entry, 0, names_exactly(&entry, "a b"), &"Vault".into());
+                start.elapsed()
+            };
+            (0..10).map(|_| row()).min().expect("ten rounds")
+        };
+        let (long, longer) = (best_of_ten(10_000), best_of_ten(2_000_000));
+        assert!(longer < 4 * long, "{longer:?} instead of {long:?}");
+    }
+
+    /// The search and the row read one start of a text, and the row reads it
+    /// before it is cut to what it shows.
+    #[test]
+    fn a_row_and_the_search_agree_about_the_kind() {
+        let far = "word ".repeat(1_000);
+        let remote = VaultEntry {
+            title: format!("{far}VPN"),
+            ..VaultEntry::default()
+        };
+        let hit = Hit::new(&remote, 0, false, &"Vault".into());
+        assert!(matches!(hit.kind, EntryKind::Remote(_)));
+
+        // Nobody can read this address whole, but where it leads is no website.
+        let desktop = VaultEntry {
+            url: format!("rdp://ts1.example/{}", "a".repeat(10_000)),
+            ..VaultEntry::default()
+        };
+        let hit = Hit::new(&desktop, 0, false, &"Vault".into());
+        assert!(matches!(hit.kind, EntryKind::Remote(_)));
+        assert_eq!((&*hit.host, &*hit.address), ("", "\u{2026}"));
+
+        let field = |key: &str, value: String| CustomField {
+            key: key.into(),
+            value,
+            protected: false,
+        };
+        let system = VaultEntry {
+            username: "u".repeat(5_000),
+            custom_fields: vec![
+                field("SAP_SID", format!("{}NHP", " ".repeat(2_000))),
+                field("SAP_CLIENT", "100".into()),
+            ],
+            ..VaultEntry::default()
+        };
+        let hit = Hit::new(&system, 0, false, &"Vault".into());
+        assert!(hit.production, "NHP is a production system");
+        assert!(!hit.login_as_shown, "the row does not show the whole user");
+        let EntryKind::Sap(sap) = &hit.kind else {
+            panic!("the fields name a system");
+        };
+        assert!(sap.user.as_ref().is_some_and(|user| user.len() < 1_100));
+    }
+
+    #[test]
+    fn of_a_name_without_a_letter_only_the_start_is_looked_at() {
+        assert_eq!(display_untrusted("\n\u{202e}Vault"), "Vault");
+        let blanks = "\n".repeat(20_000);
+        assert_eq!(display_untrusted(&format!("{blanks}Vault")), "\u{2026}");
+        assert_eq!(
+            display_untrusted(&format!("Vault{blanks}")),
+            "Vault\u{2026}"
+        );
+    }
 
     #[test]
     fn a_vault_has_a_name_whatever_its_file_is_called() {
-        for file in ["\u{202e}.kdbx", " \u{7}.kdbx", "  .kdbx", ""] {
+        for file in [
+            "\u{202e}.kdbx",
+            " \u{7}.kdbx",
+            "\u{200b}.kdbx",
+            "  .kdbx",
+            "",
+        ] {
             assert_eq!(vault_name(Path::new(file)), "Untitled vault", "{file:?}");
         }
-        assert_eq!(vault_name(Path::new("/a/ Work.kdbx")), " Work");
+        let unseen = "\u{200b}".repeat(NAME_MAX);
+        for file in ["/a/ Work.kdbx", &format!("/a/{unseen}Work \u{fe0f}.kdbx")] {
+            assert_eq!(vault_name(Path::new(file)), "Work");
+        }
     }
 
     #[test]
     fn only_http_and_https_addresses_open() {
         assert_eq!(
             web_url("https://login.example.com").as_deref(),
-            Some("https://login.example.com")
+            Some("https://login.example.com/")
         );
         assert_eq!(
-            web_url(" HTTP://intranet.example/start ").as_deref(),
-            Some("HTTP://intranet.example/start")
+            web_url(" HTTP://intranet.example/my file ").as_deref(),
+            Some("http://intranet.example/my%20file")
         );
         assert_eq!(
             web_url("mail.example.com/login").as_deref(),
@@ -2059,11 +2251,106 @@ mod tests {
             "vbscript:run",
             "localhost:8080",
             "https://",
+            "https://{host}.example",
             "",
             "   ",
         ] {
             assert_eq!(web_url(refused), None, "{refused:?} would open");
         }
+    }
+
+    /// Behind what a row can look at there may be an `@`, and then the host is
+    /// what follows it. A tab or a line break is nothing to a browser, and on
+    /// the screen it reads as the end of the address.
+    #[test]
+    fn an_address_nobody_can_read_whole_has_no_host_and_does_not_open() {
+        let far = |sign: &str| sign.repeat(10_000);
+        for url in [
+            format!("https://bank.example.{}@evil.example/x", far("a")),
+            format!("https://bank.example:443{}@evil.example/x", far("\t")),
+            format!("https://bank.example:443{}@evil.example/x", far("\n")),
+            format!("https://bank.example/{}", far("a")),
+            format!("{}https://bank.example", far(" ")),
+            "https://bank.example\t@evil.example/x".into(),
+            "https://bank.example\r\n@evil.example/x".into(),
+            "https://bank.example\n.evil.example/x".into(),
+            "bank.example\t.evil.example/x".into(),
+            format!("https://bank.example{}@evil.example", " ".repeat(300)),
+            "https://bank.example\u{2028}@evil.example".into(),
+            "https://\u{202e}elpmaxe.knab@evil.example".into(),
+        ] {
+            let entry = VaultEntry {
+                url: url.clone(),
+                ..VaultEntry::default()
+            };
+            let hit = Hit::new(&entry, 0, false, &"Vault".into());
+            let start: String = url.trim_start().chars().take(40).collect();
+            assert_eq!((&*hit.host, &*hit.address), ("", "\u{2026}"), "{start:?}");
+            assert_eq!(hit.url, UrlKind::Other, "{start:?}");
+            assert_eq!(web_url(&url), None, "{start:?}");
+        }
+        // Around an address they come from copying it.
+        let copied = "\thttps://bank.example/x\r\n";
+        assert_eq!(web_url(copied).as_deref(), Some("https://bank.example/x"));
+        assert_eq!(shown_address(copied), "https://bank.example/x");
+    }
+
+    /// macOS takes what is in front of the `@` for a login, and opens nothing
+    /// for the other two.
+    #[test]
+    fn without_a_scheme_a_backslash_makes_no_website() {
+        for typed in [
+            "bank.example\\@evil.example",
+            "bank.example\\team",
+            "CORP\\nora",
+        ] {
+            let entry = VaultEntry {
+                url: typed.into(),
+                ..VaultEntry::default()
+            };
+            let hit = Hit::new(&entry, 0, false, &"Vault".into());
+            assert_eq!((&*hit.host, hit.url), ("", UrlKind::Other), "{typed}");
+            assert_eq!(web_url(typed), None, "{typed}");
+        }
+        let opens = web_url("//portal.example/team");
+        assert_eq!(opens.as_deref(), Some("https://portal.example/team"));
+    }
+
+    /// Whoever types backslashes means the slashes, and a browser reads them
+    /// so. The panel shows the address like this as well.
+    #[test]
+    fn an_address_with_backslashes_opens_where_a_browser_would_go() {
+        for (typed, shown, opens) in [
+            (
+                "HTTP:\\\\portal.example\\team?path=a\\b",
+                "HTTP://portal.example/team?path=a\\b",
+                "http://portal.example/team?path=a\\b",
+            ),
+            (
+                "https:/portal.example/#a\\b",
+                "https://portal.example/#a\\b",
+                "https://portal.example/#a\\b",
+            ),
+        ] {
+            assert_eq!(web_url(typed).as_deref(), Some(opens), "{typed}");
+            assert_eq!(shown_address(typed), shown);
+        }
+        for typed in [
+            "https:\\\\portal.example",
+            "https:portal.example",
+            "https:////portal.example",
+            "\u{200b}https:\\\\portal.example",
+        ] {
+            let opens = web_url(typed);
+            assert_eq!(opens.as_deref(), Some("https://portal.example/"), "{typed}");
+            assert_eq!(shown_address(typed), "https://portal.example");
+        }
+        // Here the backslash belongs to a login, and a browser opens neither.
+        for typed in ["smb://CORP\\nora@files.example", "\\\\files.example\\team"] {
+            assert_eq!(shown_address(typed), typed);
+        }
+        assert_eq!(web_url("smb://CORP\\nora@files.example"), None);
+        assert_eq!(shown_address("CORP\\nora"), "CORP\\nora");
     }
 
     #[test]

@@ -1,5 +1,5 @@
-//! The moments Ferris has in the main window: four pages that would be empty
-//! without him, each with one thing he does when somebody points at him.
+//! The moments Ferris has in the main window, four pages that would be empty
+//! without him, and in the first start, each with one thing he does.
 //!
 //! | Page | He | What sets him off |
 //! |---|---|---|
@@ -8,6 +8,8 @@
 //! | a search without a result | holds the empty chest upside down over his head | the pointer on him: he shakes it, and a moth flies its loop |
 //! | a new, empty vault | has put his things outside and holds the key | once by himself, then the pointer on him: he waves |
 //! | no favorites | balances a starfish on his head | the pointer on him: it wobbles |
+//! | the welcome | sits on his chest with the key | once by himself, then the pointer on him: he waves |
+//! | a vault was made or opened | laughs, both claws up | once by himself: he hops twice |
 //!
 //! Every moment has a still picture, and that is what stands there almost
 //! all the time. Nothing is drawn while nothing moves: he watches the
@@ -27,7 +29,7 @@ use gpui::{
 };
 
 use super::poses::{self, AHEAD, Holds, Look, Peek, Side, WAVE};
-use super::sprites::{Part, View};
+use super::sprites::{Before, Part, View};
 use crate::ui::ds::motion::{self, Input, Token, ease_out};
 
 /// How long the eyes take to turn, and an eye to open or shut.
@@ -49,6 +51,8 @@ enum Scene {
     UpsideDown,
     MadeRoom,
     StarIsTaken,
+    Welcome,
+    Glad,
 }
 
 impl Scene {
@@ -66,16 +70,19 @@ impl Scene {
             Self::UpsideDown => 108.0,
             Self::MadeRoom => 286.0,
             Self::StarIsTaken => 140.0,
+            Self::Welcome => 180.0,
+            Self::Glad => 220.0,
         }
     }
 
     /// How long he moves once he was set off. Asleep he does not.
     fn takes(self) -> Duration {
         match self {
-            Self::Waiting | Self::MadeRoom => WAVE,
+            Self::Waiting | Self::MadeRoom | Self::Welcome => WAVE,
             Self::Sleeping => Duration::ZERO,
             Self::UpsideDown => poses::SHAKE_OUT,
             Self::StarIsTaken => poses::WOBBLE,
+            Self::Glad => poses::HOPS,
         }
     }
 
@@ -87,6 +94,29 @@ impl Scene {
             Self::UpsideDown => poses::upside_down(at),
             Self::MadeRoom => poses::made_room(at),
             Self::StarIsTaken => poses::star_is_taken(at),
+            Self::Welcome => poses::waiting(Holds::Key, poses::AT_THE_PAGE, at),
+            Self::Glad => poses::glad(at),
+        }
+    }
+
+    /// The first start has him on the ground of its window.
+    fn before(self) -> Before {
+        match self {
+            Self::Welcome | Self::Glad => Before::Ground,
+            _ => Before::Page,
+        }
+    }
+
+    /// What he does by himself, once for each id: when `input` is the last
+    /// one there was, how long after the page is there.
+    fn greets(self, input: Input) -> Option<Duration> {
+        match self {
+            Self::MadeRoom => (input == Input::Pointer).then_some(GREETS_AFTER),
+            // Nobody has done anything yet when the app has just started.
+            Self::Welcome => (input != Input::Keyboard).then_some(GREETS_AFTER),
+            // The click that led here is over.
+            Self::Glad => (input == Input::Pointer).then_some(Duration::ZERO),
+            _ => None,
         }
     }
 }
@@ -154,6 +184,18 @@ impl FerrisMoment {
         Self::new(id, Scene::StarIsTaken)
     }
 
+    /// The welcome of the first start, on the ground of its window. He waves
+    /// by himself once, half a second after the window has come to the front.
+    pub fn welcome(id: impl Into<ElementId>) -> Self {
+        Self::new(id, Scene::Welcome)
+    }
+
+    /// The vault is there. He hops once for each `id`, and only when a click
+    /// led to the page.
+    pub fn glad(id: impl Into<ElementId>) -> Self {
+        Self::new(id, Scene::Glad)
+    }
+
     /// The width in points at text size 13.
     pub fn width(mut self, points: f32) -> Self {
         self.width = points;
@@ -183,7 +225,7 @@ impl FerrisMoment {
     }
 }
 
-/// The new vaults he has waved at since the app started.
+/// The pages on which he has done something by himself since the app started.
 #[derive(Default)]
 struct Greeted(HashSet<ElementId>);
 
@@ -258,6 +300,9 @@ struct Play {
     /// The eye that is open in the evening: since when, and where it looks.
     peek: Option<(Instant, Look)>,
     rests_until: Option<Instant>,
+    /// How long after the window is in front he does something by himself,
+    /// and then when that is.
+    greets: Option<Duration>,
     greets_at: Option<Instant>,
     /// Whether the pointer was on him when it moved last, and whether a
     /// button went down on him.
@@ -275,8 +320,9 @@ impl Play {
             cx.try_global::<Greeted>()
                 .is_some_and(|greeted| greeted.0.contains(id))
         };
-        let greets =
-            scene == Scene::MadeRoom && motion::last_input(cx) == Input::Pointer && !greeted(cx);
+        let greets = scene
+            .greets(motion::last_input(cx))
+            .filter(|_| !greeted(cx));
         Self {
             scene,
             holds,
@@ -284,7 +330,8 @@ impl Play {
             gaze: Gaze::AHEAD,
             peek: None,
             rests_until: None,
-            greets_at: greets.then(|| cx.background_executor().now() + GREETS_AFTER),
+            greets,
+            greets_at: None,
             over: false,
             pressed: false,
             later: None,
@@ -399,11 +446,13 @@ impl Play {
                     cx.notify();
                 }
             }
-            Scene::UpsideDown | Scene::MadeRoom | Scene::StarIsTaken => {
+            Scene::UpsideDown | Scene::MadeRoom | Scene::StarIsTaken | Scene::Welcome => {
                 if over && !was_over {
                     self.set_off(now, cx);
                 }
             }
+            // Once is enough.
+            Scene::Glad => {}
         }
     }
 }
@@ -520,15 +569,20 @@ impl RenderOnce for FerrisMoment {
                 .filter(|open| *open > 0.0)
                 .map(|open| looks_out(look.unwrap_or(poses::PEEKS_AT), open));
             let picture = scene.picture(holds, look.unwrap_or(AHEAD), peek, elapsed);
-            return super::figure(picture, view, self.width);
+            return super::figure(picture, view, scene.before(), self.width);
         }
 
         let play = window.use_keyed_state(id.clone(), cx, |_, cx| Play::new(&id, scene, holds, cx));
         let may_move = may_move(self.covered, window, cx);
+        let in_front = window.is_window_active();
         let now = cx.background_executor().now();
         let (picture, moves) = play.update(cx, |play, cx| {
             if play.scene != scene {
                 *play = Play::new(&id, scene, holds, cx);
+            }
+            // A window that has just opened comes to the front a little later.
+            if in_front && let Some(greets) = play.greets.take() {
+                play.greets_at = Some(now + greets);
             }
             if !may_move {
                 play.settle();
@@ -539,7 +593,7 @@ impl RenderOnce for FerrisMoment {
             window.request_animation_frame();
         }
         let covered = self.covered;
-        super::figure(picture, view, self.width).child(
+        super::figure(picture, view, scene.before(), self.width).child(
             canvas(
                 |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
                 move |_, him, window, _| listen(&play, him, covered, window),
@@ -735,9 +789,17 @@ mod tests {
         FerrisMoment::star_is_taken("him")
     }
 
+    fn welcome() -> FerrisMoment {
+        FerrisMoment::welcome("him")
+    }
+
+    fn glad() -> FerrisMoment {
+        FerrisMoment::glad("him")
+    }
+
     /// Every moment with a motion, how it is set off, and its still picture.
     type SetOff = (fn() -> FerrisMoment, fn(&mut Stage), Scene);
-    const SET_OFF: [SetOff; 4] = [
+    const SET_OFF: [SetOff; 5] = [
         (waiting, |stage| stage.click_him(), Scene::Waiting),
         (upside_down, |stage| stage.point_at_him(), Scene::UpsideDown),
         (made_room, |stage| stage.point_at_him(), Scene::MadeRoom),
@@ -746,6 +808,7 @@ mod tests {
             |stage| stage.point_at_him(),
             Scene::StarIsTaken,
         ),
+        (welcome, |stage| stage.point_at_him(), Scene::Welcome),
     ];
 
     fn still(scene: Scene) -> Vec<Part> {
@@ -1039,6 +1102,44 @@ mod tests {
         assert_ne!(drawings::last(), still(Scene::MadeRoom));
     }
 
+    /// The app has just started, and nobody has pressed anything. He waves
+    /// once the window is in front, and again under the pointer.
+    #[gpui::test]
+    fn he_waves_at_the_welcome(cx: &mut TestAppContext) {
+        let mut first = stage(cx, welcome);
+        first.next_frame(510);
+        first.next_frame(200);
+        assert_ne!(drawings::last(), still(Scene::Welcome), "he waves");
+        first.settle();
+        assert_eq!(drawings::last(), still(Scene::Welcome));
+        assert_eq!(first.drawn_in(3), 0, "once");
+        first.point_at_him();
+        first.next_frame(200);
+        assert_ne!(drawings::last(), still(Scene::Welcome));
+        first.cx.deactivate_window();
+
+        cx.update(|cx| motion::note_input(Input::Keyboard, cx));
+        let mut by_key = stage(cx, || FerrisMoment::welcome("another"));
+        assert_eq!(by_key.drawn_in(2), 0, "after a key he sits still");
+    }
+
+    #[gpui::test]
+    fn he_hops_once_after_a_click(cx: &mut TestAppContext) {
+        cx.update(|cx| motion::note_input(Input::Keyboard, cx));
+        let mut by_key = stage(cx, glad);
+        assert_eq!(by_key.drawn_in(2), 0);
+        by_key.cx.deactivate_window();
+
+        cx.update(|cx| motion::note_input(Input::Pointer, cx));
+        let mut by_click = stage(cx, glad);
+        by_click.next_frame(200);
+        assert_ne!(drawings::last(), still(Scene::Glad));
+        by_click.settle();
+        assert_eq!(drawings::last(), still(Scene::Glad));
+        by_click.point_at_him();
+        assert_eq!(by_click.drawn_in(3), 0, "he is glad already");
+    }
+
     /// What he holds does not change under the eyes of the person.
     #[gpui::test]
     fn what_he_holds_stays_while_the_page_stands(cx: &mut TestAppContext) {
@@ -1063,7 +1164,8 @@ mod tests {
     /// window has no node for him, whatever he does.
     #[gpui::test]
     fn no_moment_has_a_node(cx: &mut TestAppContext) {
-        for moment in [waiting, turned_in, upside_down, made_room, star_is_taken] {
+        let window = [waiting, turned_in, upside_down, made_room, star_is_taken];
+        for moment in window.into_iter().chain([welcome, glad]) {
             let (id, role) = probe::in_frame(cx, move |window, cx| {
                 let figure = RenderOnce::render(moment(), window, cx).into_element();
                 (gpui::Element::id(&figure), probe::node_of(&figure).0)

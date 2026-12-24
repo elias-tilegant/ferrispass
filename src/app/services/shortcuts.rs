@@ -97,6 +97,8 @@ pub struct ShortcutFields {
     listening: Option<Listening>,
     quick_access: Option<Trial>,
     auto_type: Option<Trial>,
+    /// The last page of the first start is there and asks somebody to try one.
+    first_start_asks: bool,
     /// The key taken last, for rule 5.
     taken: Option<KeyCode>,
     _keys: Subscription,
@@ -120,6 +122,7 @@ impl ShortcutFields {
             listening: None,
             quick_access: None,
             auto_type: None,
+            first_start_asks: false,
             taken: None,
             _keys: keys,
         });
@@ -132,6 +135,16 @@ impl ShortcutFields {
             Shortcut::QuickAccess => &mut self.quick_access,
             Shortcut::AutoType => &mut self.auto_type,
         }
+    }
+
+    /// One that worked is an ordinary shortcut from here on; one that nobody
+    /// tried still asks for it next time.
+    fn forget_what_worked(&mut self, cx: &mut Context<Self>) {
+        for field in [Shortcut::QuickAccess, Shortcut::AutoType] {
+            let trial = self.trial(field);
+            *trial = trial.filter(|trial| !trial.worked);
+        }
+        cx.notify();
     }
 
     /// The one way listening ends.
@@ -260,11 +273,12 @@ pub fn remove_quick_access(cx: &mut App) {
 }
 
 /// Asks for the shortcut `field` has to be tried, as if it were new. The first
-/// start does this with the one FerrisPass comes with.
+/// start does this with the one FerrisPass comes with, until [`asks_no_more`].
 pub fn ask_to_try(field: Shortcut, cx: &mut App) {
     let fields = ShortcutFields::handle(cx);
     let combo = shown(field, cx);
     fields.update(cx, |fields, cx| {
+        fields.first_start_asks = true;
         *fields.trial(field) = combo.map(|combo| Trial {
             combo,
             worked: false,
@@ -273,16 +287,23 @@ pub fn ask_to_try(field: Shortcut, cx: &mut App) {
     });
 }
 
-/// The page with the fields is gone. One that worked is an ordinary shortcut
-/// from here on; one that nobody tried still asks for it next time.
+/// The last page of the first start is gone. Nothing listened there, so a
+/// field in the settings goes on.
+pub fn asks_no_more(cx: &mut App) {
+    ShortcutFields::handle(cx).update(cx, |fields, cx| {
+        fields.first_start_asks = false;
+        fields.forget_what_worked(cx);
+    });
+}
+
+/// The page with the fields is gone. The first start can still be there, and
+/// goes on saying that the shortcut worked.
 pub fn page_closed(cx: &mut App) {
     ShortcutFields::handle(cx).update(cx, |fields, cx| {
         fields.stop(cx);
-        for field in [Shortcut::QuickAccess, Shortcut::AutoType] {
-            let trial = fields.trial(field);
-            *trial = trial.filter(|trial| !trial.worked);
+        if !fields.first_start_asks {
+            fields.forget_what_worked(cx);
         }
-        cx.notify();
     });
 }
 

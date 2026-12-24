@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::app::services::{one_time_code, settings::change_in_memory};
+use crate::platform::minimized;
 
 impl App {
     fn password_on_screen(&self, cx: &mut TestAppContext, key: &EntryKey) -> bool {
@@ -38,6 +39,18 @@ fn a_shown_password_hides_by_itself(cx: &mut TestAppContext) {
     app.show_password(cx, &key);
     app.wait(cx, Duration::from_secs(61));
     assert!(!app.password_on_screen(cx, &key), "the eye has its end too");
+}
+
+/// The Dock keeps the last picture of the window.
+#[gpui::test]
+fn a_shown_password_does_not_go_to_the_dock(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    let key = app.pick(cx, "NHQ 100");
+    app.show_password(cx, &key);
+    minimized::fake::take();
+    app.keys(cx, "cmd-m");
+    assert!(!app.password_on_screen(cx, &key));
+    assert_eq!(minimized::fake::take(), (1, 0), "with a new picture");
 }
 
 #[gpui::test]
@@ -204,10 +217,9 @@ fn no_sentence_names_a_secret(cx: &mut TestAppContext) {
         });
     }
     assert!(said.len() > 8, "something was said");
-    for words in &said {
-        for secret in secrets {
-            assert!(!words.contains(secret), "{words}");
-        }
+    for (at, words) in said.iter().enumerate() {
+        let is_in = secrets.iter().position(|secret| words.contains(secret));
+        assert_eq!(is_in, None, "text {at} has the secret of this number");
     }
 }
 
@@ -245,6 +257,7 @@ fn an_error_names_the_field(cx: &mut TestAppContext) {
                 .system("nhq.example", "100")
                 .field("SAP_USER", "OTHER")
                 .field("Contract", "4711")
+                .field("\u{200b}", "4712")
                 .add(root);
         }),
     );
@@ -264,6 +277,10 @@ fn an_error_names_the_field(cx: &mut TestAppContext) {
         (
             FieldId::Custom("Contract".into()),
             tr!("main.field.nothing_to_copy", field = "Contract"),
+        ),
+        (
+            FieldId::Custom("\u{200b}".into()),
+            tr!("main.field.nothing_to_copy", field = "Untitled field"),
         ),
         (FieldId::Address, tr!("quick.error.nothing_to_copy.address")),
         (

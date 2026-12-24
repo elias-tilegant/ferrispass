@@ -47,7 +47,7 @@ fn bench(cx: &mut TestAppContext) -> Bench {
     crate::autotype::typer::fake::take_typed();
     crate::platform::activation::fake::reset();
     minimized::fake::put(None);
-    minimized::fake::take_sent_there();
+    minimized::fake::take();
     on_display::fake::take_looked_at();
     crate::platform::status_item::fake::reset();
     login_item::fake::reset();
@@ -128,12 +128,12 @@ fn is_open(cx: &mut TestAppContext) -> bool {
     cx.update(|cx| cx.has_global::<SettingsWindow>())
 }
 
-fn handle(cx: &mut TestAppContext) -> AnyWindowHandle {
+pub(crate) fn handle(cx: &mut TestAppContext) -> AnyWindowHandle {
     cx.update(|cx| cx.global::<SettingsWindow>().handle)
 }
 
 /// Runs `f` in the view, as a handler of one of its elements does.
-fn with<R>(
+pub(crate) fn with<R>(
     cx: &mut TestAppContext,
     f: impl FnOnce(&mut SettingsView, &mut Window, &mut Context<SettingsView>) -> R,
 ) -> R {
@@ -162,7 +162,7 @@ fn write(cx: &mut TestAppContext, text: &str) {
     cx.run_until_parked();
 }
 
-fn place(cx: &mut TestAppContext) -> Place {
+pub(crate) fn place(cx: &mut TestAppContext) -> Place {
     with(cx, |view, _, _| view.place.clone())
 }
 
@@ -189,7 +189,7 @@ fn has_focus(cx: &mut TestAppContext, stop: &Stop) -> bool {
 }
 
 /// What is in the password fields.
-fn typed(cx: &mut TestAppContext) -> String {
+pub(crate) fn typed(cx: &mut TestAppContext) -> String {
     with(cx, |view, _, cx| {
         [Field::Current, Field::New, Field::Again]
             .map(|field| view.fields.typed(field, cx).to_string())
@@ -206,6 +206,53 @@ fn says(cx: &mut TestAppContext, words: &str) -> bool {
     let said = said(cx);
     let mut texts = said.iter().flat_map(Heard::texts);
     texts.any(|text| text.contains(words))
+}
+
+// For the tests of the windows beside this one.
+
+pub(crate) fn begin_to_change_the_password(cx: &mut TestAppContext, current: &str) {
+    press_on(cx, &Stop::Act(vault_vm::Act::ChangePassword));
+    write(cx, current);
+}
+
+pub(crate) fn make_the_text(cx: &mut TestAppContext, text_size: TextSize) {
+    cx.update(|cx| {
+        change_in_memory(cx, |settings| settings.text_size = text_size);
+        general::redraw(cx);
+    });
+}
+
+/// Whether anything is typed or unfolded here, or was read out of a vault.
+pub(crate) fn holds_something(cx: &mut TestAppContext) -> bool {
+    let has_read = with(cx, |view, _, _| {
+        let facts = view.vault.as_ref();
+        facts.is_some_and(|facts| facts.open.is_some())
+    });
+    has_read || !typed(cx).is_empty() || step(cx).is_some()
+}
+
+/// Types the title of a new entry into the editor of the main window.
+pub(crate) fn begin_an_entry(
+    cx: &mut TestAppContext,
+    state: &Entity<AppState>,
+    main: AnyWindowHandle,
+) {
+    state.update(cx, |state, cx| {
+        state.open_overlay(crate::app::Overlay::AddEntry, cx)
+    });
+    let typed = main.update(cx, |_, window, cx| {
+        let title = crate::app::with_shared_shell(cx, |shell, cx| {
+            shell.mark_entry_form_pristine(cx);
+            shell.new_entry_title_input().clone()
+        });
+        let title = title.expect("its shell");
+        title.update(cx, |title, cx| title.set_value("Router", window, cx));
+    });
+    typed.expect("the main window");
+}
+
+pub(crate) fn run(cx: &mut TestAppContext, act: vault_vm::Act, vault: &Path) {
+    with(cx, |view, window, cx| view.run(act, vault, window, cx));
 }
 
 fn touch_id_of(name: &str) -> Stop {
@@ -303,10 +350,7 @@ fn it_is_as_large_as_its_text(cx: &mut TestAppContext) {
     let bounds = |cx: &mut TestAppContext| see(cx).update(|window, _| window.bounds().size);
     assert_eq!(bounds(cx), size(px(800.), px(660.)));
     assert!(on_display::fake::take_looked_at().is_empty());
-    with(cx, |_, _, cx| {
-        change_in_memory(cx, |settings| settings.text_size = TextSize::Large);
-        general::redraw(cx);
-    });
+    make_the_text(cx, TextSize::Large);
     said(cx);
     cx.run_until_parked();
     assert_eq!(bounds(cx), size_for(TEXT_SIZE_LARGE, None));
@@ -657,12 +701,15 @@ fn a_print_dialog_comes_up_only_where_it_is_wanted(cx: &mut TestAppContext) {
         assert_eq!(with(cx, |view, _, _| view.prints), printed == 1);
         printed
     };
-    let ways: [(&str, Between); 2] = [
+    let ways: [(&str, Between); 3] = [
         ("another page", |view, window, cx| {
             view.go_to(Place::App(Page::General), window, cx);
         }),
         ("a lock", |_, _, cx| {
             cx.defer(|cx| lock::lock_all(lock::LockReason::Idle, cx));
+        }),
+        ("a lock that asks first", |_, _, cx| {
+            cx.defer(lock::lock_waits);
         }),
     ];
     for (what, between) in ways {

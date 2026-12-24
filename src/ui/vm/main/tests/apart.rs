@@ -195,11 +195,11 @@ fn the_list_says_why_and_in_which_vault() {
     ];
     assert_eq!(window.lines(), lines);
     let labels = window.labels();
-    assert!(labels[0].starts_with("NHP 100 / "), "{labels:?}");
-    assert!(!labels[0].contains(" in Beratung"), "{labels:?}");
-    assert!(labels[2].contains(" in Privat"), "{labels:?}");
+    assert!(labels[0].starts_with("NHP 100 / "));
+    assert!(!labels[0].contains(" in Beratung"));
+    assert!(labels[2].contains(" in Privat"));
     // Its second line is the user, so VoiceOver hears the reason besides.
-    assert!(labels[3].contains("Easy to guess"), "{labels:?}");
+    assert!(labels[3].contains("Easy to guess"));
     let nhp = window.first_row("NHP 100");
     assert_eq!(nhp.kind, ListKind::Sap);
     assert!(nhp.production, "with the role it has everywhere");
@@ -300,6 +300,42 @@ fn an_entry_that_is_gone_leads_to_the_overview() {
     assert_eq!(window.vm.selected(), None);
     assert_eq!(window.page(), &Page::Apart);
     assert!(!window.titles().contains(&"Ticketportal"));
+}
+
+/// The page knows an entry of another vault by its place among all entries. A
+/// vault that loses some, or that is closed, moves the ones behind it, and the
+/// places have to be new ones before the list asks for them.
+#[test]
+fn a_vault_that_is_not_shown_can_lose_entries_and_be_closed() {
+    let mut two = two_vaults();
+    two.window.go_to_security();
+    let all = ["NHP 100", "Portal", "Shop", "Ticketportal"];
+    let titles = |window: &Window| {
+        let mut titles: Vec<String> = window.titles().iter().map(ToString::to_string).collect();
+        titles.sort_unstable();
+        titles
+    };
+    assert_eq!(titles(&two.window), all);
+
+    let gone = ["NHP 100", "Ticketportal"].map(|title| two.window.listed(title));
+    two.window.state.show_for_test(two.first);
+    for key in gone {
+        two.window
+            .change(|document| document.delete_entry_permanent(key.as_str()))
+            .expect("deleted");
+    }
+    two.window.state.show_for_test(two.second);
+    two.window.refresh();
+    assert_eq!(titles(&two.window), ["Portal", "Shop"]);
+
+    two.window.state.close_for_test(two.first);
+    two.window.refresh();
+    assert_eq!(two.window.vm.apart(), Some(Apart::Security));
+    assert_eq!(
+        titles(&two.window),
+        [""; 0],
+        "its password is in no other vault"
+    );
 }
 
 #[test]
@@ -460,7 +496,7 @@ fn entries_that_read_the_same_are_told_apart() {
             .map(|row| {
                 let folder = row.folder.as_deref().expect("a folder");
                 let name = row.accessible_name(&"".into());
-                assert!(name.contains(folder), "VoiceOver hears it: {name}");
+                assert!(name.contains(folder), "VoiceOver hears it");
                 row.second_line.clone().expect("a line").to_string()
             })
             .collect();

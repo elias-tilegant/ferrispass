@@ -25,12 +25,9 @@ use super::merge::{Contents, history_version_digest};
 
 /// A history with these versions, given from the oldest to the newest.
 pub(crate) fn history_of(versions: Vec<Entry>) -> History {
-    let mut history = History::default();
-    // `add_entry` puts a version at the front.
-    for version in versions.into_iter().rev() {
-        history.add_entry(version);
-    }
-    history
+    // `add_entry` puts one version in front of all others, which takes minutes
+    // for the longest list a small file can hold.
+    History::from(versions)
 }
 
 /// Take an entry out of the database and leave the record that it was deleted.

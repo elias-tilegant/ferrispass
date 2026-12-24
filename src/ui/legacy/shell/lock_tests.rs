@@ -13,12 +13,12 @@ use crate::keepass::VaultDocument;
 use crate::launch::{LaunchHandle, TempLaunchFile};
 use crate::platform::key_repeat;
 use crate::platform::secure_input::fake::{Fake, FakeApi};
-use crate::sync::http;
 use crate::ui::vm::switcher::Stop;
 use crate::ui::windows::panel::{
     self,
     tests::{entry, open_app_without_a_window, run_in_own_home},
 };
+use crate::ui::windows::start;
 use gpui::TestAppContext;
 use std::cell::RefCell;
 use std::path::Path;
@@ -318,12 +318,20 @@ fn a_late_wake_up_leaves_the_locked_panel_open(cx: &mut TestAppContext) {
         state.request_password(vault("Second"), cx);
     });
     cx.run_until_parked();
+    // Nor is there with a password behind it that was typed before the sleep.
+    app.state.update(cx, |state, cx| {
+        state.set_held(Held::TypedInMain, true, cx);
+    });
+    crate::app::time::wall_clock_for_test::move_forward(Duration::from_secs(3600));
     cx.update(panel::open);
     cx.run_until_parked();
 
     app.session.wake();
     cx.run_until_parked();
     assert!(cx.update(|cx| panel::is_open(cx)), "the panel is gone");
+    app.state.update(cx, |state, cx| {
+        state.set_held(Held::TypedInMain, false, cx);
+    });
     assert!(
         app.state
             .read_with(cx, |state, _| on_the_unlock_screen(state))
@@ -645,10 +653,11 @@ fn return_never_gives_the_changes_up(cx: &mut TestAppContext) {
 /// switcher nor a file. Before it, all of them do.
 #[gpui::test]
 fn a_waiting_lock_opens_no_other_vault(cx: &mut TestAppContext) {
-    // "SharePoint" asks Microsoft for a code at once.
-    let _server = http::fake::serve(|_| (503, String::new()));
     let app = bench(cx);
     let main = app.open_window(cx);
+    shell(main, cx, |shell, window, cx| {
+        shell.use_new_main_view(window, cx);
+    });
     app.unlock(cx);
     let leads_away = |cx: &mut TestAppContext, action: &dyn gpui::Action| {
         let mut window = gpui::VisualTestContext::from_window(main, cx);
@@ -661,12 +670,19 @@ fn a_waiting_lock_opens_no_other_vault(cx: &mut TestAppContext) {
             cx.simulate_path_prompt_response(|_| None);
         }
         cx.run_until_parked();
-        overlay != crate::app::Overlay::None || asks_for_a_file
+        let another = cx.update(|cx| start::handle(cx));
+        if let Some(window) = another {
+            let mut window = gpui::VisualTestContext::from_window(window, cx);
+            window.update(crate::app::actions::request_window_close);
+            cx.run_until_parked();
+        }
+        overlay != crate::app::Overlay::None || asks_for_a_file || another.is_some()
     };
-    // The file comes first: only the shell keeps it away. The state refuses
-    // the other three as well.
-    let ways: [(&dyn gpui::Action, &str); 4] = [
+    // Only the shell keeps the file and the window for one more vault away.
+    // The state refuses the others as well.
+    let ways: [(&dyn gpui::Action, &str); 5] = [
         (&OpenVault, "a file"),
+        (&CreateVault, "a new vault"),
         (&OpenVaultSwitcher, "the switcher"),
         (&OpenAddVault, "adding a vault"),
         (&AddSharePointVault, "SharePoint"),

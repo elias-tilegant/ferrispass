@@ -32,6 +32,7 @@ impl CommandId {
     pub const VAULT_SHOW: CommandId = CommandId("vault.show_vault");
     pub const VAULT_UNLOCK: CommandId = CommandId("vault.unlock");
     pub const VAULT_SYNC: CommandId = CommandId("vault.sync_vault");
+    pub const VAULT_NEW: CommandId = CommandId("vault.new_vault");
     pub const VAULT_OPEN_FILE: CommandId = CommandId("vault.open_vault_file");
     pub const VAULT_ADD_SHAREPOINT: CommandId = CommandId("vault.add_sharepoint");
     pub const APP_NEW_ENTRY: CommandId = CommandId("app.new_entry");
@@ -334,6 +335,16 @@ pub(super) static COMMANDS: &[CommandSpec] = &[
         touches_secret: false,
     },
     // The ways to a vault that is not in the list of vaults.
+    CommandSpec {
+        id: CommandId::VAULT_NEW,
+        label_key: "action.new_vault.label",
+        label: || tr!("action.new_vault.label"),
+        keys: &[],
+        surfaces: &[Surface::AddVaultMenu],
+        target: TargetKind::None,
+        enabled: always,
+        touches_secret: false,
+    },
     CommandSpec {
         id: CommandId::VAULT_OPEN_FILE,
         label_key: "action.open_vault_file.label",

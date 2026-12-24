@@ -21,7 +21,7 @@ fn start() -> FirstStart {
 fn at_the_words() -> FirstStart {
     let mut start = start();
     start.new_vault();
-    start.place_done(|_| false);
+    start.place_done(|_| Ok(()));
     start
 }
 
@@ -42,7 +42,7 @@ fn made(place: Place) -> FirstStart {
     let mut start = start();
     start.new_vault();
     start.choose_place(place);
-    start.place_done(|_| false);
+    start.place_done(|_| Ok(()));
     let words = Zeroizing::new(start.words().unwrap().password().to_owned());
     start.words_done();
     start.recall_mut().unwrap().type_text(&words);
@@ -121,12 +121,77 @@ fn after_a_failure_the_button_makes_the_vault() {
     assert_eq!(german(|| confirm_page(&start)).button, "Wird angelegt …");
     start.made(&create.path, Err(CreateError::NoRoom));
     let page = german(|| place_page(&start));
-    assert_eq!(page.error.unwrap(), "Dort ist nicht genug Platz.");
+    assert!((page.error.unwrap()).starts_with("Dort ist nicht genug Platz. Wähl"));
     assert_eq!(page.button, "Tresor anlegen");
     start.type_name("");
     let page = german(|| place_page(&start));
     assert_eq!(page.why_not.unwrap(), "Der Tresor braucht noch einen Namen");
     assert!(page.sentence.is_none() && page.error.is_none());
+}
+
+/// What did not work comes with what to do about it, and the page does not say
+/// in the same breath that the file will be there.
+#[test]
+fn what_went_wrong_says_what_to_do() {
+    let page = |failure| {
+        let mut start = typed(&[]);
+        let create = start.check().unwrap();
+        start.made(&create.path, Err(failure));
+        let page = german(|| place_page(&start));
+        assert_eq!(page.sentence, None, "{failure:?}");
+        page.error.unwrap().to_string()
+    };
+    assert!(
+        page(CreateError::NameTaken).ends_with("Nimm einen anderen Namen oder einen anderen Ort.")
+    );
+    assert_eq!(
+        page(CreateError::NotAllowed),
+        "FerrisPass darf in deinem Benutzerordner unter „FerrisPass“ keine Datei anlegen. \
+         Wähl einen anderen Ort."
+    );
+    assert!(page(CreateError::NoRoom).contains("Wähl einen anderen Ort"));
+    assert!(page(CreateError::FolderMissing).contains("Wähl"));
+}
+
+/// Nobody can convert a file that belongs to somebody else.
+#[test]
+fn a_shared_vault_that_is_only_shown_is_not_sent_to_another_app() {
+    let mut start = start();
+    start.join();
+    start.joined(Path::new("/Users/anna/FerrisPass/Team.kdbx"));
+    start.unlocked(Contents {
+        entries: 214,
+        folders: 9,
+        sap_systems: 0,
+        remote: 0,
+        read_only: true,
+    });
+    let second = german(|| ready_page(&start, false, false).unwrap())
+        .second
+        .unwrap();
+    assert!(!second.contains("KeePassXC"));
+    assert!(second.contains("die Person, der er gehört"), "{second}");
+}
+
+/// A name can be made of signs that are never shown.
+#[test]
+fn a_name_that_cannot_be_shown_leaves_no_hole() {
+    let folders = Folders::new("/Users/anna".into(), true);
+    let file = Path::new("/Users/anna/\u{202e}/\u{202e}.kdbx");
+    assert_eq!(german(|| vault_name(file)), "Tresor ohne Namen");
+    let said = german(|| new_file_sentence(file, &folders));
+    assert_eq!(said, "„.kdbx“ liegt dann in einem Ordner ohne Namen.");
+    for unseen in ["\u{202e}", "\u{200b}", "\u{3164} ", "\u{200d}\u{fe0f}"] {
+        let folder = Path::new("/Users/anna").join(unseen);
+        let file = folder.join("Haus.kdbx");
+        assert_eq!(german(|| way(&file, &folders)), "Benutzerordner");
+        let said = german(|| new_file_sentence(&file, &folders));
+        assert_eq!(said, "„Haus.kdbx“ liegt dann in einem Ordner ohne Namen.");
+        let mut start = start();
+        start.take_file(&folder);
+        let said = german(|| file_trouble(&start)).unwrap();
+        assert!(said.starts_with("Das ist keine KeePass-Datei"), "{said}");
+    }
 }
 
 #[test]
@@ -157,6 +222,14 @@ fn a_wrong_word_is_named() {
         assert_eq!(german(|| confirm_page(&start)).why_not, None);
         assert!(start.check().is_none());
         let page = german(|| confirm_page(&start));
+        for (n, (_, mark)) in page.fields.iter().enumerate() {
+            let says = german(|| page.says(*mark)).expect("a mark");
+            match wrong.contains(&n) {
+                true => assert_eq!(Some(says), page.wrong),
+                false => assert_eq!(says, "Dieses Wort stimmt"),
+            }
+        }
+        assert_eq!(page.says(Mark::None), None);
         assert_eq!(
             page.calm.unwrap(),
             "Schau ruhig noch mal nach. Es ist noch nichts angelegt."
@@ -231,7 +304,7 @@ fn the_last_sentence_is_true_for_every_place() {
             .text
     };
     assert!(text(Place::ThisMac).contains("„Persönlich“ liegt verschlüsselt auf diesem Mac."));
-    assert!(text(Place::ICloudDrive).contains("in iCloud Drive, mit einer Kopie"));
+    assert!(text(Place::ICloudDrive).contains("in iCloud Drive,\nmit einer Kopie"));
     let stick = Place::Folder(PathBuf::from("/Volumes/STICK"));
     assert_eq!(
         text(stick),
@@ -315,7 +388,7 @@ fn a_shared_vault_says_what_is_in_it_and_who_sees_it() {
     let none = page(0, 0, true);
     assert_eq!(none.text, "214 Einträge in 9 Ordnern.");
     let second = none.second.unwrap();
-    assert!(second.starts_with("Du kannst die Datei ansehen."));
+    assert!(second.starts_with("FerrisPass kann dir diesen Tresor nur zeigen."));
 }
 
 #[test]
@@ -323,6 +396,9 @@ fn a_yubikey_is_named_only_after_a_wrong_password() {
     let wrong = UnlockFailure::WrongPassword { key_file: false };
     assert!(may_be_a_yubikey(&wrong).is_some());
     assert_eq!(may_be_a_yubikey(&UnlockFailure::FileMissing), None);
+    // The page names the key file, and that comes first.
+    let with_a_key_file = UnlockFailure::WrongPassword { key_file: true };
+    assert_eq!(may_be_a_yubikey(&with_a_key_file), None);
 }
 
 #[test]
@@ -334,25 +410,33 @@ fn the_keys_are_spelled_out_and_named_only_if_they_are_set_up() {
         worked,
     };
     assert_eq!(
-        german(|| reach_page(&shortcut(false))).said,
-        "Halt Control, Option und Command, dann tipp P. Probier es gleich aus."
+        german(|| reach_page(&shortcut(false), true)).said,
+        "Halt Control, Option und Command, dann tipp P.\nProbier es gleich aus."
     );
-    let page = german(|| reach_page(&shortcut(true)));
+    let page = german(|| reach_page(&shortcut(true), true));
     assert_eq!(page.said, "Genau so");
     assert!(page.works_everywhere.is_some());
-    assert_eq!(page.menu_bar, "Ein Klick auf die Truhe tut dasselbe.");
+    let does_the_same = "Ein Klick auf die Truhe tut dasselbe.".into();
+    assert_eq!(page.menu_bar, Some(does_the_same));
     // Without a shortcut there is nothing it could do as well.
-    let alone = german(|| reach_page(&Shortcut::NotSetUp));
+    let alone = german(|| reach_page(&Shortcut::NotSetUp, true));
     assert!(alone.said.contains("Truhe"));
-    assert_eq!(alone.menu_bar, "Die Truhe öffnet die Suche in jeder App.");
-    assert!(german(|| first_entry_hint(&shortcut(false))).contains("⌃⌥⌘P"));
-    assert!(!german(|| first_entry_hint(&Shortcut::NotSetUp)).contains('⌘'));
+    let does_it = "Die Truhe öffnet die Suche in jeder App.".into();
+    assert_eq!(alone.menu_bar, Some(does_it));
+    for has_icon in [true, false] {
+        let hint = german(|| first_entry_hint(&shortcut(false), has_icon));
+        assert!(hint.expect("the shortcut").contains("⌃⌥⌘P"));
+        let hint = german(|| first_entry_hint(&Shortcut::NotSetUp, has_icon));
+        assert_eq!(hint.is_some_and(|hint| hint.contains("Truhe")), has_icon);
+    }
 }
 
 // ------------------------------------------ every page with every fact --
 
-const FAILURES: [CreateError; 6] = [
+const FAILURES: [CreateError; 8] = [
     CreateError::NameTaken,
+    CreateError::IsOpen,
+    CreateError::FileMissing,
     CreateError::NotAllowed,
     CreateError::NoRoom,
     CreateError::FolderMissing,
@@ -375,6 +459,7 @@ fn places() -> Vec<Place> {
         folder("/Users/anna/FerrisPass"),
         folder("/Users/anna/Documents"),
         folder(&format!("/Users/anna/{STRANGE}")),
+        folder("/Users/anna/\u{202e}"),
     ]
 }
 
@@ -415,7 +500,7 @@ fn the_page_of_the_place_is_right_with_every_fact() {
                     start.type_name(name);
                     start.choose_place(place.clone());
                     if let Some(failure) = failure {
-                        start.place_done(|_| false);
+                        start.place_done(|_| Ok(()));
                         let words = Zeroizing::new(start.words().unwrap().password().to_owned());
                         start.words_done();
                         start.recall_mut().unwrap().type_text(&words);
@@ -423,7 +508,7 @@ fn the_page_of_the_place_is_right_with_every_fact() {
                         start.made(&create.path, Err(failure));
                     }
                     if makes {
-                        start.place_done(|_| false).expect("it is made again");
+                        start.place_done(|_| Ok(())).expect("it is made again");
                     }
                     let page = Page::new((&place, name, failure, makes), || {
                         let page = place_page(&start);
@@ -437,14 +522,11 @@ fn the_page_of_the_place_is_right_with_every_fact() {
                     });
                     let file = start.new_file();
                     let failure = start.failure();
-                    let takes_none = matches!(
-                        failure,
-                        Some(CreateError::FolderMissing | CreateError::NotAllowed)
-                    );
-                    page.says("will be", file.is_some() && !takes_none);
+                    let will_be = file.is_some() && failure.is_none();
+                    page.says("will be", will_be);
                     page.says("still needs a name", file.is_none());
                     let copied = file.is_some_and(|file| goes_to_icloud(&start, &file));
-                    page.says("An encrypted copy will be kept", copied && !takes_none);
+                    page.says("An encrypted copy will be kept", copied && will_be);
                     page.says(
                         "This folder is gone",
                         failure == Some(CreateError::FolderMissing),
@@ -466,11 +548,11 @@ fn the_page_of_an_own_password_is_right_with_every_verdict() {
         ("qwertzuiop", false),
         ("Regen tuba blechdach sieben", true),
     ];
-    for (password, is_good) in typed {
+    for (at, (password, is_good)) in typed.into_iter().enumerate() {
         let mut start = at_the_words();
         start.make_up_own();
         start.type_own(password);
-        let page = Page::new(password, || {
+        let page = Page::new(at, || {
             let page = own_page(&start);
             let mut texts = Texts::default();
             texts.say([tr!("start.password.nobody_resets")]);
@@ -612,7 +694,8 @@ fn the_page_at_the_end_is_right_with_every_fact() {
             let page = Page::new(about, || texts(&start, has_sensor, is_locked));
             page.says("Touch ID", false);
             page.says("locked right now", is_locked);
-            page.says("You can view the file", read_only);
+            page.says("You can view the file", read_only && !shared);
+            page.says("can only show you", read_only && shared);
             page.says("sees what you change", shared && !read_only);
             page.says("in another app", !shared && !read_only);
             page.says("SAP", shared && contents.sap_systems > 0);
@@ -664,19 +747,27 @@ fn the_last_page_is_right_with_every_shortcut() {
         signs: "⌃P".into(),
         worked,
     };
-    for shortcut in [ready(false), ready(true), Shortcut::NotSetUp] {
-        let page = Page::new(&shortcut, || {
-            let page = reach_page(&shortcut);
+    let shortcuts = [ready(false), ready(true), Shortcut::NotSetUp, Shortcut::Off];
+    for (shortcut, has_icon) in shortcuts.iter().flat_map(|it| [(it, true), (it, false)]) {
+        let page = Page::new((shortcut, has_icon), || {
+            let page = reach_page(shortcut, has_icon);
             let mut texts = Texts::default();
             texts
-                .say([page.said, page.menu_bar])
+                .say([page.said])
+                .say(page.menu_bar)
                 .say(page.works_everywhere);
             texts
         });
-        let is_set_up = shortcut != Shortcut::NotSetUp;
-        page.says("does the same", is_set_up);
-        page.says("could not be set up", !is_set_up);
+        let is_set_up = matches!(shortcut, Shortcut::Ready { .. });
+        let failed = *shortcut == Shortcut::NotSetUp;
+        page.says("does the same", is_set_up && has_icon);
+        page.says("could not be set up", failed && has_icon);
+        page.says("has no shortcut", !is_set_up && !(failed && has_icon));
         page.says("try it", false);
-        page.says("Try it", shortcut == ready(false));
+        page.says("Try it", *shortcut == ready(false));
+        // Nothing speaks of a chest that is not there.
+        if !has_icon {
+            page.says("chest", false);
+        }
     }
 }

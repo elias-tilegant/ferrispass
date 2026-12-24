@@ -2,6 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::domain::{shows_nothing, shows_nothing_alone};
+
 /// The folder FerrisPass makes for its vaults, in the home folder or in
 /// iCloud Drive. Not in Documents: macOS can mirror that one to iCloud, and
 /// asks before a program may look into it.
@@ -60,6 +62,11 @@ impl Folders {
             icloud_is_on,
             home,
         }
+    }
+
+    /// Where a dialog that saves a paper begins.
+    pub fn documents(&self) -> PathBuf {
+        self.home.join("Documents")
     }
 
     pub fn icloud_drive(&self) -> &Path {
@@ -136,7 +143,9 @@ impl FileName {
                 // A slash and a colon mean a folder on the Mac, the others
                 // are taken on Windows and on most sticks.
                 '/' | ':' | '\\' | '*' | '?' | '"' | '<' | '>' | '|' => name.push('-'),
-                _ if character.is_control() || is_invisible(character) => name.push(' '),
+                // Some of them turn the writing direction around, and the name
+                // on the page would not be the one of the file.
+                _ if shows_nothing(character) => name.push(' '),
                 _ => name.push(character),
             }
         }
@@ -149,7 +158,8 @@ impl FileName {
             }
             name = shorter;
         }
-        (!name.is_empty()).then_some(Self(name))
+        let can_be_seen = !name.chars().all(shows_nothing_alone);
+        can_be_seen.then_some(Self(name))
     }
 
     /// The name of the vault.
@@ -187,15 +197,6 @@ fn tidy(name: &str) -> String {
         .trim_start_matches(|c| edge(c) || c == '~')
         .trim_end_matches(edge)
         .to_owned()
-}
-
-/// Characters without a sign of their own. Some turn the reading direction
-/// around, and the name on the page would not be the one of the file.
-fn is_invisible(character: char) -> bool {
-    matches!(
-        character,
-        '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}'
-    )
 }
 
 #[cfg(test)]

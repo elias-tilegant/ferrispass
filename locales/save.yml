@@ -43,9 +43,18 @@ save:
     too_large:
       en: The vault has grown larger than %{limit}.
       de: Der Tresor ist größer als %{limit} geworden.
+    too_much:
+      en: The vault holds more than FerrisPass can load again.
+      de: Der Tresor enthält mehr, als FerrisPass wieder laden kann.
     file_too_large:
       en: The file is now larger than %{limit}.
       de: Die Datei ist jetzt größer als %{limit}.
+    file_too_much:
+      en: The file now has more in it than FerrisPass can hold in memory.
+      de: Die Datei enthält jetzt mehr, als FerrisPass im Arbeitsspeicher halten kann.
+    file_too_deep:
+      en: The folders in the file are now nested deeper than FerrisPass can show.
+      de: Die Ordner in der Datei sind jetzt tiefer verschachtelt, als FerrisPass zeigen kann.
     file_too_costly:
       en: Unlocking the file now takes more than FerrisPass allows.
       de: Die Datei zu entsperren ist jetzt zu aufwendig.
@@ -97,9 +106,18 @@ save:
     too_large:
       en: vault too large
       de: Tresor zu groß
+    too_much:
+      en: vault too full
+      de: Tresor zu voll
     file_too_large:
       en: file too large
       de: Datei zu groß
+    file_too_much:
+      en: file too full
+      de: Datei zu voll
+    file_too_deep:
+      en: folders too deep
+      de: Ordner zu tief
     file_too_costly:
       en: too costly to unlock
       de: Entsperren zu aufwendig
@@ -131,8 +149,8 @@ save:
     en: Your changes are still in FerrisPass, but not in the file.
     de: Deine Änderungen sind noch in FerrisPass, aber nicht in der Datei.
   # What happens next, or what to do where trying again cannot help alone.
-  # With changed_elsewhere, other_key, cost_question and too_large the same
-  # save never works, and there is no "Save again" below them. With
+  # With changed_elsewhere, other_key, cost_question, too_large and too_much
+  # the same save never works, and there is no "Save again" below them. With
   # both_changed the button says "Choose…".
   next:
     keeps_trying:
@@ -165,9 +183,18 @@ save:
     too_large:
       en: Delete entries with large attachments for good.
       de: Lösche Einträge mit großen Anhängen endgültig.
+    too_much:
+      en: Delete entries you don't need for good, those with very long texts first.
+      de: Lösche Einträge endgültig, die du nicht brauchst, zuerst die mit sehr langen Texten.
     file_too_large:
       en: Make it smaller in the program that changed it, then save again.
       de: Verkleinere sie in dem Programm, das sie geändert hat, dann sichere erneut.
+    file_too_much:
+      en: Take something out again in the program that changed it, then save again.
+      de: Nimm in dem Programm, das sie geändert hat, wieder etwas heraus, dann sichere erneut.
+    file_too_deep:
+      en: Move them further up in the program that changed the file, then save again.
+      de: Verschieb sie in dem Programm, das die Datei geändert hat, weiter nach oben, dann sichere erneut.
     file_too_costly:
       en: Lower the encryption settings in the program that changed them, then save again.
       de: Setz die Verschlüsselungseinstellungen in dem Programm herab, das sie geändert hat, dann sichere erneut.
@@ -248,6 +275,22 @@ save:
     settings:
       en: Vault settings
       de: Einstellungen des Tresors
+    # Below the last one, where there are more than the screen has room for.
+    left_out:
+      one:
+        en: "%{count} more is not shown. Your version stays there, unless you take all from the file."
+        de: "%{count} weitere wird nicht gezeigt. Dort bleibt deine Fassung, außer du nimmst alle aus der Datei."
+      other:
+        en: "%{count} more are not shown. Your version stays there, unless you take all from the file."
+        de: "%{count} weitere werden nicht gezeigt. Dort bleibt deine Fassung, außer du nimmst alle aus der Datei."
+    # The same for the rows of one of them.
+    fields_left_out:
+      one:
+        en: "%{count} more field is not shown"
+        de: "%{count} weiteres Feld wird nicht gezeigt"
+      other:
+        en: "%{count} more fields are not shown"
+        de: "%{count} weitere Felder werden nicht gezeigt"
     folder:
       en: Folder
       de: Ordner

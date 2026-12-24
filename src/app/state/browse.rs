@@ -67,8 +67,7 @@ impl AppState {
         self.connect_flow.as_ref()
     }
 
-    /// Reset the Connect overlay to its initial step. Called when the user
-    /// opens Connect from Welcome, and by its Back button.
+    /// Reset the Connect overlay to its initial step, for a new vault.
     pub fn begin_connect_flow(&mut self, cx: &mut Context<Self>) {
         if matches!(self.vault, VaultStatus::LockedPendingSave) {
             return;

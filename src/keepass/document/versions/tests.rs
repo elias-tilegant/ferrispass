@@ -658,14 +658,14 @@ fn the_entry_stays_in_its_folder() {
     let mut document = document(database);
     let then = Held::of(&document, &id, Some(0));
     let version = document.version(&id, 0).expect("the version");
-    let path = version.entry.group_path.last().map(String::as_str);
+    let path = version.entry.group_path.last().map(AsRef::as_ref);
     assert_eq!(path, Some("New"), "where the entry is found today");
     assert_eq!(bring_back(&mut document, &id, 0), BroughtBack::Done);
     let entry = document.database.entry(entry_id(&id)).expect("the entry");
     assert!(entry.parent().id() == folders[1]);
     assert!(same(&document, &id, None, &then));
     let shown = document.snapshot().find_entry(&id).expect("shown");
-    assert_eq!(shown.group_path.last().map(String::as_str), Some("New"));
+    assert_eq!(shown.group_path.last().map(AsRef::as_ref), Some("New"));
 }
 
 #[test]

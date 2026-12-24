@@ -287,15 +287,14 @@ impl VaultDocument {
         let version = nth(&entry, number)?;
         let today = self.snapshot.find_entry(entry_id)?;
         // It has one icon at most, and what is decoded for it stays with it.
-        let mut read = entry_from_ref(
+        let read = entry_from_ref(
             &version,
-            &[],
+            &today.group_path,
             Times::now(),
             today.in_recycle_bin,
             true,
             &mut CustomIcons::default(),
         );
-        read.group_path.clone_from(&today.group_path);
         Some(WholeVersion {
             entry: read,
             times: EntryTimes {

@@ -321,8 +321,8 @@ impl AppState {
         let entry = model.selected_entry?;
 
         match kind {
-            CopyValueKind::Username => non_empty_copy(entry.username).map(Zeroizing::new),
-            CopyValueKind::Url => non_empty_copy(entry.url).map(Zeroizing::new),
+            CopyValueKind::Username => non_empty_copy(&entry.username),
+            CopyValueKind::Url => non_empty_copy(&entry.url),
             CopyValueKind::Password => {
                 let VaultStatus::Open { document, .. } = &self.vault else {
                     return None;
@@ -365,16 +365,16 @@ impl AppState {
         // paths read; this one needs the whole entry rather than the id.
         let selected_entry = selected_entry_id
             .as_deref()
-            .and_then(|id| visible_entries.iter().find(|entry| entry.id == id))
-            .cloned()
-            .or_else(|| visible_entries.first().cloned());
-
-        let selection_label = selection_label_for(selection, &snapshot);
+            .and_then(|id| visible_entries.iter().position(|entry| entry.id == id))
+            .or((!visible_entries.is_empty()).then_some(0))
+            .map(|place| ShownEntry {
+                entries: Rc::clone(visible_entries),
+                place,
+            });
 
         Some(VaultBrowserModel {
             snapshot,
             selection: selection.clone(),
-            selection_label,
             selected_entry_id: selected_entry.as_ref().map(|entry| entry.id.clone()),
             entries: Rc::clone(visible_entries),
             selected_entry,
@@ -393,7 +393,7 @@ impl AppState {
     ///
     /// The panel keeps a selection of its own. This reads the open vault and
     /// leaves the main window's search and selection alone.
-    pub fn ranked_for_panel(&self, query: &str, limit: usize) -> Vec<(VaultEntry, usize)> {
+    pub fn ranked_for_panel(&self, query: &str, limit: usize) -> Vec<(&VaultEntry, usize)> {
         let VaultStatus::Open {
             document,
             last_used,
@@ -409,7 +409,7 @@ impl AppState {
         listed
             .into_iter()
             .zip(twins)
-            .map(|(ranked, twins)| (ranked.entry.clone(), twins))
+            .map(|(ranked, twins)| (ranked.entry, twins))
             .collect()
     }
 

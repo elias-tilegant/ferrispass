@@ -1,23 +1,21 @@
 //! SAP systems: the SID, the client and the role an entry stands for.
 //!
 //! The connection keys the SAP GUI launcher already reads (`SAP_HOST`,
-//! `SAP_INSTANCE`, `SAP_CLIENT`, ...) are reused from there. This module adds
-//! three keys of its own: `SAP_SID`, `SAP_ROLE` and `SAP_LINE`. Recognising an
-//! entry as an SAP system does not make it launchable; the launcher keeps its
-//! own check for a host and an instance.
+//! `SAP_INSTANCE`, `SAP_CLIENT`, ...) are reused from there, and so are
+//! `SAP_SID` and `SAP_ROLE`, which it reads to refuse one it cannot read whole.
+//! This module adds `SAP_LINE`. Recognising an entry as an SAP system does not
+//! make it launchable; the launcher keeps its own check for a host and an
+//! instance.
 
-use crate::domain::VaultEntry;
+use crate::domain::{VaultEntry, start_of};
 use crate::launch::sap::{
     KEY_CLIENT, KEY_HOST, KEY_INSTANCE, KEY_LANG, KEY_USER, normalize_client,
 };
 
 use super::{Source, field, is_word_char};
 
-/// The three-character system ID, e.g. `NHP`.
-pub const KEY_SID: &str = "SAP_SID";
-/// `DEV`, `QAS`, `PRD` or `SBX`, in any case. Overrides the role the last
-/// letter of the SID suggests.
-pub const KEY_ROLE: &str = "SAP_ROLE";
+pub use crate::launch::sap::{KEY_ROLE, KEY_SID};
+
 /// Free text naming the system line the SID belongs to, e.g. `EWM`.
 pub const KEY_LINE: &str = "SAP_LINE";
 
@@ -91,6 +89,7 @@ pub fn role_from_sid(sid: &Sid) -> Option<SapRole> {
 /// ASCII digits that are not followed by a letter, digit or underscore. As a
 /// regular expression: `^([A-Z][A-Z0-9]{2})\s+(\d{3})\b`.
 pub fn title_pattern(title: &str) -> Option<(Sid, String)> {
+    let title = start_of(title);
     let sid_end = title.char_indices().nth(3).map_or(title.len(), |(i, _)| i);
     let sid = Sid::parse(&title[..sid_end])?;
     let rest = &title[sid_end..];
@@ -151,8 +150,8 @@ impl SapSystem {
             .and_then(SapRole::parse)
             .or_else(|| sid.as_ref().and_then(role_from_sid));
         let user = field(entry, KEY_USER)
-            .map(str::to_string)
-            .or_else(|| (!entry.username.trim().is_empty()).then(|| entry.username.clone()));
+            .or_else(|| Some(start_of(&entry.username)).filter(|user| !user.trim().is_empty()))
+            .map(str::to_string);
         Self {
             sid,
             client,

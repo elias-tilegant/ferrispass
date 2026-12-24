@@ -7,7 +7,7 @@ use gpui_component::{Sizable as _, h_flex, input::Input, v_flex};
 use crate::app::Overlay;
 use crate::ui::app_shell::AppShell;
 use crate::ui::palette;
-use crate::ui::widgets::atoms::label;
+use crate::ui::widgets::atoms::{label, line};
 use crate::ui::widgets::interaction::Interaction as _;
 
 pub fn render(shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {
@@ -61,7 +61,7 @@ fn modal_card(shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {
                 let parent_name = browser
                     .as_ref()
                     .and_then(|b| b.snapshot.find_group(parent_group_id))
-                    .map(|g| g.name.clone())
+                    .map(|g| line(&g.name))
                     .unwrap_or_default();
                 ("New subgroup".to_string(), format!("in {parent_name}"))
             }
@@ -71,7 +71,7 @@ fn modal_card(shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {
                 .state()
                 .read(cx)
                 .vault_browser()
-                .and_then(|b| b.snapshot.find_group(group_id).map(|g| g.name.clone()))
+                .and_then(|b| b.snapshot.find_group(group_id).map(|g| line(&g.name)))
                 .unwrap_or_default();
             ("Rename group".to_string(), current)
         }

@@ -8,6 +8,7 @@ use keepass::{
     Database, DatabaseKey,
     db::{DatabaseOpenError, EntryId, EntryRef, GroupId, GroupRef, fields},
 };
+use uuid::Uuid;
 
 /// The title an entry without one gets in the snapshot. A window that words
 /// it in its own language compares with this.
@@ -30,6 +31,7 @@ use std::{
     hash::{Hash, Hasher},
     io::Read,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 pub struct KeePassRepository;
@@ -151,6 +153,17 @@ impl KeePassRepository {
 /// behind another unlock is the cheaper failure.
 static KDF_GATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// Why a file did not open, without anything from inside it: the library's own
+/// words can quote the text it stumbled over.
+pub(crate) fn open_error_text(error: &DatabaseOpenError) -> String {
+    match error {
+        DatabaseOpenError::Format(_) | DatabaseOpenError::Cryptography(_) => {
+            "the vault file is damaged".to_string()
+        }
+        _ => error.to_string(),
+    }
+}
+
 pub(crate) fn parse_database_bytes(
     bytes: &[u8],
     key: DatabaseKey,
@@ -239,28 +252,25 @@ struct Inherited {
 /// `GroupId` (`from_uuid` is `pub(crate)` upstream so we can't construct
 /// directly).
 pub(crate) fn find_group_id(database: &Database, id_string: &str) -> Option<GroupId> {
-    database
-        .iter_all_groups()
-        .find(|g| g.id().to_string() == id_string)
-        .map(|g| g.id())
+    let id = Uuid::parse_str(id_string).ok()?;
+    let mut ids = database.iter_all_groups().map(|group| group.id());
+    ids.find(|known| known.uuid() == id)
 }
 
 pub(crate) fn find_entry_id(database: &Database, id_string: &str) -> Option<EntryId> {
-    database
-        .iter_all_entries()
-        .find(|e| e.id().to_string() == id_string)
-        .map(|e| e.id())
+    let id = EntryId::from_uuid(Uuid::parse_str(id_string).ok()?);
+    database.entry(id).map(|entry| entry.id())
 }
 
 fn group_from_ref(
     group: &GroupRef<'_>,
-    parent_path: &mut Vec<String>,
+    parent_path: &mut Vec<Arc<str>>,
     context: &SnapshotContext<'_>,
     inherited: Inherited,
     icons: &mut CustomIcons,
 ) -> VaultGroup {
     let name = non_empty(&group.name, "Root");
-    parent_path.push(name.clone());
+    parent_path.push(name.as_str().into());
 
     let group_id_str = group.id().to_string();
     // Inherited, not recomputed per group: KeePass deletes a group by moving
@@ -287,9 +297,11 @@ fn group_from_ref(
         .collect::<Vec<_>>();
     groups.sort_by_key(|child| child.name.to_lowercase());
 
+    // Without the first group, which every entry is in.
+    let group_path: Arc<[Arc<str>]> = parent_path[1..].into();
     let mut entries = group
         .entries()
-        .map(|entry| entry_from_ref(&entry, parent_path, context.now, in_bin, auto_type, icons))
+        .map(|entry| entry_from_ref(&entry, &group_path, context.now, in_bin, auto_type, icons))
         .collect::<Vec<_>>();
     entries.sort_by_key(|entry| entry.title.to_lowercase());
 
@@ -314,7 +326,7 @@ fn group_from_ref(
 
 pub(crate) fn entry_from_ref(
     entry: &EntryRef<'_>,
-    group_path: &[String],
+    group_path: &Arc<[Arc<str>]>,
     now: NaiveDateTime,
     in_recycle_bin: bool,
     group_auto_type: bool,
@@ -391,11 +403,7 @@ pub(crate) fn entry_from_ref(
         starred,
         favicon,
         strength,
-        group_path: group_path
-            .iter()
-            .skip(1) // skip the synthetic Root segment
-            .cloned()
-            .collect(),
+        group_path: group_path.clone(),
         in_recycle_bin,
         auto_type_enabled,
         auto_type_windows,

@@ -684,7 +684,8 @@ fn an_answer_that_fails_leaves_another_save_alone(cx: &mut TestAppContext) {
         state.start_key_change(&file.path, other, new, NEW.to_string().into());
         state.start_save(file.path.clone(), other, true, cx);
         let conflict = state.file_conflict.as_mut().expect("a question");
-        conflict.report.conflicts[0].id = "no entry".into();
+        let report = Arc::get_mut(&mut conflict.report).expect("nobody else has it");
+        report.conflicts[0].id = "no entry".into();
         state.apply_file_conflict(cx);
     });
     cx.run_until_parked();

@@ -3,8 +3,8 @@
 //! The flow is uniform across launchers:
 //! 1. UI checks `primary_launcher_for(entry)` to decide whether to
 //!    show the Launch button at all.
-//! 2. On click, the AppShell hands the launcher an entry + password +
-//!    custom-field slice via `LaunchContext`.
+//! 2. On click, the AppShell hands the launcher an entry + password
+//!    via `LaunchContext`.
 //! 3. The launcher writes a small file with the connection details
 //!    into our managed temp directory, then asks the OS to open it
 //!    with the registered handler. The returned `LaunchHandle` owns
@@ -18,7 +18,7 @@
 //! for future backends (Windows `sapshcut.exe` / `.sap` shortcut,
 //! Linux `sapgui` binary, future RDP / SSH launchers, …).
 
-use crate::domain::{CustomField, VaultEntry};
+use crate::domain::VaultEntry;
 
 pub mod sap;
 pub mod sweeper;
@@ -68,9 +68,6 @@ pub struct LaunchContext<'a> {
     /// `None` only when the entry has no password set. Cleartext -
     /// already exposed in the same trust zone as the snapshot.
     pub password: Option<&'a str>,
-    /// Convenience pointer to `entry.custom_fields`. Same allocation,
-    /// just saves the launcher a `&entry.custom_fields[..]`.
-    pub custom_fields: &'a [CustomField],
 }
 
 /// Handle returned from a successful `launch`. Owning the handle
@@ -105,6 +102,12 @@ pub enum LaunchError {
         "the {field} field contains a character this connection file cannot carry (& = or a line break)"
     )]
     UnsupportedCharacter { field: &'static str },
+
+    /// A text of the entry that the launch depends on is longer than what the
+    /// app reads of it to say what the entry is (`domain::looked_at`).
+    /// Nobody could say what this signs in to, so it does not.
+    #[error("the {field} field is too long to sign in with")]
+    TooLong { field: &'static str },
 
     /// I/O during temp-file write or process spawn. Display value is
     /// safe (no body) - only the kind + path; never log the file

@@ -636,7 +636,8 @@ impl PagePane {
                 body(on.shape)
                     .children(before)
                     .children(fields)
-                    .children(on.facts())
+                    .children(on.fact_lines("main-left-out", &shown.page.left_out))
+                    .children(on.fact_lines("main-facts", &shown.page.facts))
                     .children(after)
             }
         };
@@ -657,13 +658,12 @@ impl PagePane {
 
 /// A line of a version by what it stands for. An own field can have any name,
 /// also that of a usual one.
-fn line_id(field: &FieldId) -> ElementId {
-    let name: SharedString = match field {
-        FieldId::User => "user".into(),
-        FieldId::Password => "password".into(),
-        FieldId::Address => "address".into(),
-        FieldId::Code => "code".into(),
-        FieldId::Custom(key) => format!("own {key}").into(),
-    };
-    (ElementId::from("main-old-field"), name).into()
+pub(super) fn line_id(field: &FieldId) -> ElementId {
+    match field {
+        FieldId::User => "main-old-user".into(),
+        FieldId::Password => "main-old-password".into(),
+        FieldId::Address => "main-old-address".into(),
+        FieldId::Code => "main-old-code".into(),
+        FieldId::Custom(key) => ("main-old-field", key.number()).into(),
+    }
 }

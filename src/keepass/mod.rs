@@ -1,4 +1,6 @@
 pub mod create;
+#[cfg(test)]
+pub(crate) mod damaged_files;
 mod document;
 mod history;
 #[cfg(test)]

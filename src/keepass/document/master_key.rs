@@ -192,14 +192,9 @@ pub(crate) fn open_with_one_of(
 }
 
 /// Whether the file did not open because the key does not fit. A damaged file
-/// looks the same.
+/// has other errors in every format: nobody finds a password that opens it.
 pub(crate) fn is_wrong_key(error: &DatabaseOpenError) -> bool {
-    matches!(
-        error,
-        DatabaseOpenError::Key(_)
-            | DatabaseOpenError::Cryptography(_)
-            | DatabaseOpenError::Format(_)
-    )
+    matches!(error, DatabaseOpenError::Key(_))
 }
 
 impl SavePayload {

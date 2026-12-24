@@ -1,6 +1,7 @@
 use gpui::{AnyElement, Hsla, IntoElement as _, ParentElement as _, Styled as _, div, px};
 
 use crate::ui::palette;
+pub use crate::ui::shown::{MOST_ROWS, joined, line, paragraphs};
 
 /// `"1 entry"` / `"4 entries"`. Three call sites open-coded this and two more
 /// printed "1 entries", so the count strings disagreed across the app.
@@ -10,6 +11,20 @@ pub fn plural(count: usize, singular: &str, plural: &str) -> String {
     } else {
         format!("{count} {plural}")
     }
+}
+
+/// The last row of a list that has more than [`MOST_ROWS`].
+pub fn rows_left_out(rows: usize, what: &str) -> Option<AnyElement> {
+    let left_out = rows.checked_sub(MOST_ROWS).filter(|rows| *rows > 0)?;
+    let text = format!("{left_out} more {what} not shown");
+    Some(
+        div()
+            .px_3p5()
+            .text_xs()
+            .text_color(palette::text_faint())
+            .child(text)
+            .into_any_element(),
+    )
 }
 
 /// Small uppercase muted label used above form fields and in section headers.

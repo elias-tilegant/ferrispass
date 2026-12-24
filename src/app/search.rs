@@ -52,13 +52,13 @@
 pub(crate) mod panel;
 pub(crate) mod rank;
 
-use std::cmp::Ordering;
+use std::rc::Rc;
+use std::sync::{Arc, OnceLock};
 
 use nucleo_matcher::{Config, Matcher, Utf32Str};
 
-#[cfg(test)]
-use crate::domain::VaultSnapshot;
-use crate::domain::{VaultEntry, VaultGroup};
+use crate::domain::{VaultEntry, VaultGroup, VaultSnapshot};
+pub(crate) use crate::domain::{start_of, start_of_tags, whole};
 
 const SCORE_EXACT: u32 = 1000;
 const SCORE_PREFIX: u32 = 700;
@@ -136,44 +136,132 @@ pub(crate) fn ranked_entries<'a>(snapshot: &'a VaultSnapshot, query: &str) -> Ve
         .filter_map(|entry| text.score(entry).map(|score| (score, entry)))
         .collect();
 
-    scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| by_title(a.1, b.1)));
+    scored.sort_by_cached_key(|&(score, entry)| (std::cmp::Reverse(score), by_title(entry)));
 
     scored.into_iter().map(|(_, e)| e).collect()
 }
 
-/// The words of a query, lowercased, with the matcher that scores entries
-/// against them.
-struct TextQuery {
-    tokens: Vec<String>,
-    matcher: Matcher,
+/// How well each word matches the names of the groups an entry is in. Each
+/// name is matched independently - like tags - so an entry in
+/// `Customers/Globex/Web` is found by "customers", "globex" *or* "web".
+///
+/// The entries of a group come one after the other, and so do the groups in
+/// it. So what was found for the groups above is kept for the next ones: a
+/// thousand groups below a long name would take a thousand times as long.
+#[derive(Default)]
+struct GroupScores<'a> {
+    /// The groups the last entry was in, each with the best scores of the
+    /// words down to it.
+    path: Vec<(&'a Arc<str>, Vec<u32>)>,
 }
 
-impl TextQuery {
+impl<'a> GroupScores<'a> {
+    fn of(
+        &mut self,
+        path: &'a [Arc<str>],
+        tokens: &[Token],
+        matcher: &mut Matcher,
+    ) -> Option<&[u32]> {
+        let known = self.path.iter().zip(path);
+        let known = known.take_while(|((known, _), name)| Arc::ptr_eq(known, name));
+        let known = known.count();
+        self.path.truncate(known);
+        for name in &path[known..] {
+            let text = searched(name);
+            let above = self.path.last().map(|(_, scores)| scores);
+            let scores = tokens.iter().enumerate().map(|(at, token)| {
+                let score = weighted(token, &text, Field::Group, matcher);
+                score.max(above.map_or(0, |above| above[at]))
+            });
+            let scores = scores.collect();
+            self.path.push((name, scores));
+        }
+        self.path.last().map(|(_, scores)| scores.as_slice())
+    }
+}
+
+fn searched(text: &str) -> String {
+    start_of(text).to_lowercase()
+}
+
+/// A word of a query, lowercased. Every text of the vault is compared with it,
+/// so its letters are taken apart once.
+struct Token {
+    text: String,
+    letters: Vec<char>,
+}
+
+impl Token {
+    fn new(word: &str) -> Self {
+        let text = word.to_lowercase();
+        let letters = text.chars().collect();
+        Self { text, letters }
+    }
+}
+
+/// The words of a query with the matcher that scores entries against them.
+struct TextQuery<'a> {
+    tokens: Vec<Token>,
+    matcher: Matcher,
+    groups: GroupScores<'a>,
+}
+
+impl<'a> TextQuery<'a> {
     /// `None` for a query without any words, which matches nothing.
     fn new(query: &str) -> Option<Self> {
-        let tokens: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+        let tokens: Vec<Token> = query.split_whitespace().map(Token::new).collect();
         if tokens.is_empty() {
             return None;
         }
         Some(Self {
             tokens,
             matcher: Matcher::new(Config::DEFAULT),
+            groups: GroupScores::default(),
         })
     }
 
-    /// How well `entry` matches, or `None` when any word misses it.
-    fn score(&mut self, entry: &VaultEntry) -> Option<u32> {
-        score_entry(&self.tokens, &build_haystacks(entry), &mut self.matcher)
+    /// How well `entry` matches, or `None` when any word misses it. Quickest
+    /// for one entry of a group after the other.
+    #[cfg(test)]
+    fn score(&mut self, entry: &'a VaultEntry) -> Option<u32> {
+        self.score_in(entry, &build_haystacks(entry))
+    }
+
+    /// The same with the texts of the entry, from [`build_haystacks`].
+    fn score_in(&mut self, entry: &'a VaultEntry, texts: &Haystacks) -> Option<u32> {
+        let in_groups = self
+            .groups
+            .of(&entry.group_path, &self.tokens, &mut self.matcher);
+        score_entry(&self.tokens, texts, in_groups, &mut self.matcher)
     }
 }
 
-/// The order of entries that match equally well: by title ignoring case, then
-/// by id, so the order never depends on where the entries sit in the vault.
-fn by_title(a: &VaultEntry, b: &VaultEntry) -> Ordering {
-    a.title
-        .to_lowercase()
-        .cmp(&b.title.to_lowercase())
-        .then_with(|| a.id.cmp(&b.id))
+/// The texts of every live entry as a search compares them. To make them takes
+/// longer than to look through them, so the document keeps them beside its
+/// snapshot, and they go when that does. An address can carry a password, so
+/// they stay there and no window holds them.
+pub struct SearchTexts {
+    entries: Vec<Haystacks>,
+    /// The SAP system each entry names, see [`rank`]. Worked out with the
+    /// first query that can name one, which most cannot.
+    systems: OnceLock<Vec<Option<String>>>,
+}
+
+impl SearchTexts {
+    pub fn of(snapshot: &VaultSnapshot) -> Self {
+        let entries = snapshot.live_entries();
+        Self {
+            entries: entries.into_iter().map(build_haystacks).collect(),
+            systems: OnceLock::new(),
+        }
+    }
+}
+
+/// What entries that match equally well are sorted by: the title ignoring case,
+/// then the id, so the order never depends on where the entries sit in the
+/// vault. For `sort_by_cached_key`, which asks once for each entry.
+fn by_title(entry: &VaultEntry) -> (String, &str) {
+    (searched(&entry.title), &entry.id)
 }
 
 struct Haystacks {
@@ -182,28 +270,16 @@ struct Haystacks {
     url_full: String,
     username: String,
     tags: Vec<String>,
-    /// Lowercased ancestor group names (the entry's `group_path`). Each
-    /// segment is matched independently - like tags - so an entry in
-    /// `Customers/Globex/Web` is found by "customers", "globex" *or* "web".
-    group_segments: Vec<String>,
 }
 
 fn build_haystacks(entry: &VaultEntry) -> Haystacks {
+    let url = searched(&entry.url);
     Haystacks {
-        title: entry.title.to_lowercase(),
-        url_host: extract_host(&entry.url),
-        url_full: entry.url.to_lowercase(),
-        username: entry.username.to_lowercase(),
-        tags: entry
-            .tags
-            .iter()
-            .map(|t| t.to_lowercase())
-            .collect::<Vec<String>>(),
-        group_segments: entry
-            .group_path
-            .iter()
-            .map(|g| g.to_lowercase())
-            .collect::<Vec<String>>(),
+        title: searched(&entry.title),
+        url_host: extract_host(&url),
+        url_full: url,
+        username: searched(&entry.username),
+        tags: start_of_tags(&entry.tags).map(str::to_lowercase).collect(),
     }
 }
 
@@ -226,11 +302,18 @@ fn extract_host(url: &str) -> Option<String> {
         .and_then(|u| u.host_str().map(str::to_lowercase))
 }
 
-/// Every token must score above 0; otherwise the entry drops.
-fn score_entry(tokens: &[String], h: &Haystacks, matcher: &mut Matcher) -> Option<u32> {
+/// Every token must score above 0; otherwise the entry drops. `in_groups` is
+/// what each of them has scored in the names of the groups.
+fn score_entry(
+    tokens: &[Token],
+    h: &Haystacks,
+    in_groups: Option<&[u32]>,
+    matcher: &mut Matcher,
+) -> Option<u32> {
     let mut total: u32 = 0;
-    for token in tokens {
-        let token_score = best_token_score(token, h, matcher);
+    for (at, token) in tokens.iter().enumerate() {
+        let in_groups = in_groups.map_or(0, |scores| scores[at]);
+        let token_score = best_token_score(token, h, matcher).max(in_groups);
         if token_score == 0 {
             return None;
         }
@@ -239,61 +322,41 @@ fn score_entry(tokens: &[String], h: &Haystacks, matcher: &mut Matcher) -> Optio
     if total == 0 { None } else { Some(total) }
 }
 
-fn best_token_score(token: &str, h: &Haystacks, matcher: &mut Matcher) -> u32 {
-    let needle_len = token.chars().count();
+fn best_token_score(token: &Token, h: &Haystacks, matcher: &mut Matcher) -> u32 {
     let mut best: u32 = 0;
 
-    best = best.max(weighted(token, &h.title, Field::Title, matcher, needle_len));
+    best = best.max(weighted(token, &h.title, Field::Title, matcher));
     if let Some(host) = h.url_host.as_deref() {
-        best = best.max(weighted(token, host, Field::UrlHost, matcher, needle_len));
+        best = best.max(weighted(token, host, Field::UrlHost, matcher));
     }
-    best = best.max(weighted(
-        token,
-        &h.url_full,
-        Field::UrlFull,
-        matcher,
-        needle_len,
-    ));
-    best = best.max(weighted(
-        token,
-        &h.username,
-        Field::Username,
-        matcher,
-        needle_len,
-    ));
+    best = best.max(weighted(token, &h.url_full, Field::UrlFull, matcher));
+    best = best.max(weighted(token, &h.username, Field::Username, matcher));
     for tag in &h.tags {
-        best = best.max(weighted(token, tag, Field::Tag, matcher, needle_len));
-    }
-    for segment in &h.group_segments {
-        best = best.max(weighted(token, segment, Field::Group, matcher, needle_len));
+        best = best.max(weighted(token, tag, Field::Tag, matcher));
     }
     best
 }
 
-fn weighted(
-    token: &str,
-    haystack: &str,
-    field: Field,
-    matcher: &mut Matcher,
-    needle_len: usize,
-) -> u32 {
+fn weighted(token: &Token, haystack: &str, field: Field, matcher: &mut Matcher) -> u32 {
     if haystack.is_empty() {
         return 0;
     }
-    let raw = if haystack == token {
+    let Token { text, letters } = token;
+    let needle_len = letters.len();
+    let raw = if haystack == text {
         SCORE_EXACT
-    } else if haystack.starts_with(token) {
+    } else if haystack.starts_with(text) {
         SCORE_PREFIX
     } else if needle_len <= SHORT_TOKEN_LEN {
         return 0;
-    } else if haystack.contains(token) {
+    } else if haystack.contains(text) {
         SCORE_SUBSTRING
     } else if needle_len < APPROX_MIN_NEEDLE || !field.allow_approximate() {
         return 0;
-    } else if let Some(score) = typo_score(token, haystack, needle_len) {
+    } else if let Some(score) = typo_score(letters, haystack) {
         score
     } else {
-        fuzzy_score(token, haystack, matcher, needle_len)
+        fuzzy_score(text, haystack, matcher, needle_len)
     };
     if raw == 0 {
         return 0;
@@ -321,8 +384,8 @@ fn split_terms(s: &str) -> impl Iterator<Item = &str> {
 /// Per-term Damerau-free Levenshtein with a budget. Returns `None` if no
 /// term of the haystack is within the edit budget; otherwise the score
 /// for the closest term.
-fn typo_score(token: &str, haystack: &str, needle_len: usize) -> Option<u32> {
-    let budget = edit_budget(needle_len);
+fn typo_score(token: &[char], haystack: &str) -> Option<u32> {
+    let budget = edit_budget(token.len());
     let mut best: Option<usize> = None;
     for term in split_terms(haystack) {
         if let Some(d) = levenshtein_within(token, term, budget) {
@@ -346,14 +409,13 @@ fn typo_score(token: &str, haystack: &str, needle_len: usize) -> Option<u32> {
 /// Returns `Some(distance)` iff `distance <= max`, else `None`. Used only
 /// for short strings (needles 4..16 chars, terms typically the same), so
 /// the O(n*m) table stays tiny.
-fn levenshtein_within(a: &str, b: &str, max: usize) -> Option<usize> {
-    let av: Vec<char> = a.chars().collect();
-    let bv: Vec<char> = b.chars().collect();
+fn levenshtein_within(av: &[char], b: &str, max: usize) -> Option<usize> {
     let n = av.len();
-    let m = bv.len();
+    let m = b.chars().count();
     if n.abs_diff(m) > max {
         return None;
     }
+    let bv: Vec<char> = b.chars().collect();
     if n == 0 {
         return if m <= max { Some(m) } else { None };
     }
@@ -428,9 +490,30 @@ pub(crate) struct GroupMatch<'a> {
     pub group: &'a VaultGroup,
     /// Nesting below the root, for the indented tree view.
     pub depth: usize,
+    /// The group above this one, unless that is the root.
+    above: Option<Rc<Above<'a>>>,
+}
+
+/// The name of a group and what is above that. All groups in it share this: a
+/// list of the names for each of them can take hundreds of megabytes.
+struct Above<'a> {
+    name: &'a str,
+    above: Option<Rc<Above<'a>>>,
+}
+
+impl<'a> GroupMatch<'a> {
     /// Names of the groups above this one, root excluded. Shown next to a
     /// search hit so two groups with the same name are told apart.
-    pub parents: Vec<&'a str>,
+    pub fn parents(&self) -> Vec<&'a str> {
+        let mut names = Vec::new();
+        let mut above = &self.above;
+        while let Some(group) = above {
+            names.push(group.name);
+            above = &group.above;
+        }
+        names.reverse();
+        names
+    }
 }
 
 /// Groups for the entry editor's picker, best first.
@@ -459,7 +542,7 @@ pub(crate) fn match_groups<'a>(
     fn collect<'a>(
         group: &'a VaultGroup,
         depth: usize,
-        parents: &mut Vec<&'a str>,
+        above: Option<&Rc<Above<'a>>>,
         recycle_bin_id: Option<&str>,
         out: &mut Vec<GroupMatch<'a>>,
     ) {
@@ -469,39 +552,43 @@ pub(crate) fn match_groups<'a>(
         out.push(GroupMatch {
             group,
             depth,
-            parents: parents.clone(),
+            above: above.cloned(),
         });
-        if depth > 0 {
-            parents.push(group.name.as_str());
-        }
+        let below = (depth > 0).then(|| {
+            Rc::new(Above {
+                name: &group.name,
+                above: above.cloned(),
+            })
+        });
         for child in &group.groups {
-            collect(child, depth + 1, parents, recycle_bin_id, out);
-        }
-        if depth > 0 {
-            parents.pop();
+            collect(child, depth + 1, below.as_ref(), recycle_bin_id, out);
         }
     }
 
     let mut rows = Vec::new();
-    collect(root, 0, &mut Vec::new(), recycle_bin_id, &mut rows);
+    collect(root, 0, None, recycle_bin_id, &mut rows);
     let query = query.trim().to_lowercase();
     if query.is_empty() {
         return rows;
     }
     let words: Vec<&str> = query.split_whitespace().collect();
+    // Which words are in the names down to a group, for all groups above the
+    // current one. The whole path of each group would be a lot of text.
+    let mut found: Vec<Vec<bool>> = Vec::new();
     let mut ranked: Vec<(u8, usize, GroupMatch<'a>)> = rows
         .into_iter()
         .enumerate()
         .filter_map(|(order, row)| {
-            let name = row.group.name.to_lowercase();
-            let path = row
-                .parents
-                .iter()
-                .map(|parent| parent.to_lowercase())
-                .chain(std::iter::once(name.clone()))
-                .collect::<Vec<_>>()
-                .join(" / ");
-            if !words.iter().all(|word| path.contains(word)) {
+            let name = searched(&row.group.name);
+            found.truncate(row.depth);
+            let above = found.last().filter(|_| row.above.is_some());
+            let in_path = |(at, word): (usize, &&str)| {
+                name.contains(word) || above.is_some_and(|above| above[at])
+            };
+            let in_path: Vec<bool> = words.iter().enumerate().map(in_path).collect();
+            let all = !in_path.contains(&false);
+            found.push(in_path);
+            if !all {
                 return None;
             }
             let rank = if name.starts_with(&query) {
@@ -774,13 +861,107 @@ mod tests {
         assert_eq!(ids(&result), vec!["a", "b"]);
     }
 
+    /// The names of the groups are looked at once for all that is in them, so
+    /// going from one group to the next must not leave anything behind.
+    #[test]
+    fn groups_next_to_each_other_have_their_own_paths() {
+        let names = ["Customers", "Acme", "Globex", "Web", "Mail"].map(Arc::<str>::from);
+        let [customers, acme, globex, web, mail] = &names;
+        let paths: [&[&Arc<str>]; 7] = [
+            &[customers],
+            &[customers, acme],
+            &[customers, acme, web],
+            &[customers, globex],
+            &[customers, globex, web],
+            &[mail],
+            &[],
+        ];
+        let entries = paths.iter().enumerate().map(|(number, path)| {
+            let mut entry = entry(&number.to_string(), "Login");
+            entry.group_path = path.iter().map(|name| Arc::clone(name)).collect();
+            entry
+        });
+        let snapshot = snapshot(entries.collect());
+        let found = |query: &str| ids(&ranked_entries(&snapshot, query));
+        assert_eq!(found("customers"), ["0", "1", "2", "3", "4"]);
+        assert_eq!(found("acme"), ["1", "2"]);
+        assert_eq!(found("globex web"), ["4"]);
+        assert_eq!(found("web customers"), ["2", "4"]);
+        assert_eq!(found("mail"), ["5"]);
+        assert_eq!(found("acme mail"), Vec::<String>::new());
+    }
+
+    /// A small file can hold texts of a hundred million letters, and groups
+    /// that are deep and have long names. The search goes through all of it
+    /// with every key.
+    #[test]
+    fn long_texts_do_not_stop_the_search() {
+        let long: Arc<str> = "a".repeat(10_000).into();
+        let above: Vec<Arc<str>> = vec![long; 125];
+        let mut entries: Vec<VaultEntry> = (0..2_000)
+            .map(|number| {
+                let mut entry = entry(&number.to_string(), "Login");
+                let own = Arc::from(number.to_string());
+                entry.group_path = above.iter().cloned().chain([own]).collect();
+                entry
+            })
+            .collect();
+        for entry in &mut entries[..20] {
+            entry.url = format!("https://{}", "a".repeat(5_000_000));
+        }
+        let snapshot = snapshot(entries);
+        let start = std::time::Instant::now();
+        assert!(ranked_entries(&snapshot, "github").is_empty());
+        assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
+    }
+
+    /// An entry can have a hundred thousand tags, and each of them is compared
+    /// with each word of a query.
+    #[test]
+    fn many_tags_count_as_one_long_text() {
+        let tags = |count: usize| {
+            let filler = (0..count).map(|number| format!("tag{number:06}"));
+            let mut entry = entry("a", "Login");
+            entry.tags = filler.chain(["github".into()]).collect();
+            entry
+        };
+        assert_eq!(
+            ids(&ranked_entries(&snapshot(vec![tags(900)]), "github")),
+            ["a"]
+        );
+        assert!(ranked_entries(&snapshot(vec![tags(1_000)]), "github").is_empty());
+    }
+
+    /// The start of a tag is a tag nobody has given the entry.
+    #[test]
+    fn a_tag_counts_whole_or_not_at_all() {
+        let long = |letters: usize| "a".repeat(letters);
+        for (tags, looked_at) in [
+            (vec![long(9_994), "production".into()], vec![9_994]),
+            (
+                vec![long(9_994), "produ".into(), "b".into()],
+                vec![9_994, 5],
+            ),
+            (
+                vec![long(9_994), "production".into(), "b".into()],
+                vec![9_994, 1],
+            ),
+            (vec![long(10_000), "b".into()], vec![10_000]),
+            (vec![long(10_001), "b".into()], vec![1]),
+            (vec![String::new(), "b".into(), String::new()], vec![1]),
+        ] {
+            let found: Vec<usize> = start_of_tags(&tags).map(str::len).collect();
+            assert_eq!(found, looked_at);
+        }
+    }
+
     #[test]
     fn group_path_is_searched() {
         // The entry's folder names are matchable: someone who files
         // everything for a client under one group can pull it all up by the
         // group name even when that name appears in no other field.
         let mut e = entry("a", "Random title");
-        e.group_path = vec!["Acme".into(), "Work".into()];
+        e.group_path = ["Acme".into(), "Work".into()].into();
         let s = snapshot(vec![e]);
 
         assert_eq!(ids(&ranked_entries(&s, "acme")), vec!["a"]);
@@ -792,7 +973,7 @@ mod tests {
         // A mid-path ancestor must match, not just the immediate parent -
         // an entry in `Customers/Globex/Web` is "a Globex entry".
         let mut e = entry("a", "Router admin");
-        e.group_path = vec!["Customers".into(), "Globex".into(), "Web".into()];
+        e.group_path = ["Customers".into(), "Globex".into(), "Web".into()].into();
         let s = snapshot(vec![e]);
 
         assert_eq!(ids(&ranked_entries(&s, "globex")), vec!["a"]);
@@ -804,7 +985,7 @@ mod tests {
         // lives in a folder of that name.
         let by_title = entry("a", "globex");
         let mut by_group = entry("b", "Other");
-        by_group.group_path = vec!["globex".into()];
+        by_group.group_path = ["globex".into()].into();
         let s = snapshot(vec![by_title, by_group]);
 
         let result = ranked_entries(&s, "globex");
@@ -816,9 +997,9 @@ mod tests {
         // The all-tokens-must-match rule composes group + title for free:
         // "globex vpn" narrows to the VPN entry inside the Globex group.
         let mut vpn = entry("a", "VPN");
-        vpn.group_path = vec!["Globex".into()];
+        vpn.group_path = ["Globex".into()].into();
         let mut mail = entry("b", "Mail");
-        mail.group_path = vec!["Globex".into()];
+        mail.group_path = ["Globex".into()].into();
         let s = snapshot(vec![vpn, mail]);
 
         assert_eq!(ids(&ranked_entries(&s, "globex vpn")), vec!["a"]);
@@ -906,7 +1087,7 @@ mod tests {
             ["acme-sap", "globex-sap", "sap-basis", "my-sap"]
         );
         assert_eq!(
-            rows[0].parents,
+            rows[0].parents(),
             ["Customers", "Acme"],
             "the path tells the twins apart"
         );
