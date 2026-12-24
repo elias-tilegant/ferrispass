@@ -1,12 +1,17 @@
 //! The settings beside the main window in its new shape: what a key, a lock
 //! and a password field mean while there are two windows.
 
+use std::cell::Cell;
+
 use ::keepass::db::fields;
+use gpui::Modifiers;
 
 use super::*;
-use crate::app::{Overlay, PasswordChange};
+use crate::app::{ConnectFlow, Overlay, PasswordChange};
 use crate::keepass::KeePassRepository;
 use crate::keepass::merge::Side;
+use crate::sync::config::{self, SyncConfig, SyncProvider};
+use crate::sync::http;
 use crate::ui::AppShell;
 
 const OF_THE_ENTRY: &str = "SENTINEL-ENTRY";
@@ -208,6 +213,62 @@ fn the_connect_dialog_names_a_vault_that_is_not_in_front(cx: &mut TestAppContext
         assert!(state.switch_to_unlocked(&path("Work"), cx));
     });
     assert!(names_it(cx));
+}
+
+/// A sign-in that did not work is tried again for the same vault, at the same
+/// place at Microsoft. Only a new vault goes back to the providers.
+#[gpui::test]
+fn a_new_sign_in_is_tried_again_for_its_own_vault(cx: &mut TestAppContext) {
+    let asked = Rc::new(Cell::new(0));
+    let hears = asked.clone();
+    let _server = http::fake::serve(move |request| {
+        let is_its_own = request.url.contains("/nordhafen.onmicrosoft.com/");
+        hears.set(hears.get() + if is_its_own { 1 } else { 100 });
+        (400, r#"{"error": "temporarily_unavailable"}"#.into())
+    });
+    let app = both(cx);
+    let vault = path("Meldet sich neu an");
+    app.unlock(cx, "Meldet sich neu an");
+    let none = String::new();
+    let config = SyncConfig {
+        provider: SyncProvider::SharePoint,
+        tenant: Some("nordhafen.onmicrosoft.com".into()),
+        ..SyncConfig::new_icloud(vault.clone(), vault.clone(), none.clone(), none)
+    };
+    config::save(&config).expect("on record");
+    let failed = |cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        app.state.read_with(cx, |state, _| {
+            assert!(matches!(state.connect_flow(), Some(ConnectFlow::Failed(_))));
+            state.connects_for().map(Path::to_path_buf)
+        })
+    };
+    let press = |cx: &mut TestAppContext| {
+        let mut main = app.main(cx);
+        let button = main.debug_bounds("connect-again").expect("the button");
+        main.simulate_click(button.center(), Modifiers::default());
+        cx.run_until_parked();
+    };
+    app.state
+        .update(cx, |state, cx| state.start_sharepoint_reconnect(cx));
+    config::delete(&vault).expect("off the record");
+    assert_eq!((failed(cx), asked.get()), (Some(vault.clone()), 1));
+    press(cx);
+    assert_eq!((failed(cx), asked.get()), (Some(vault), 2));
+
+    app.state.update(cx, |state, cx| {
+        state.begin_connect_flow(cx);
+        state.start_sharepoint_connect(cx);
+    });
+    assert_eq!((failed(cx), asked.get()), (None, 102));
+    press(cx);
+    app.state.read_with(cx, |state, _| {
+        assert!(matches!(
+            state.connect_flow(),
+            Some(ConnectFlow::PickProvider)
+        ));
+    });
+    assert_eq!(asked.get(), 102);
 }
 
 /// ⌘L with the settings in front is about everything: what is typed there,

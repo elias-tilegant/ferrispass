@@ -339,6 +339,23 @@ impl AppState {
         self.start_sharepoint_connect(cx);
     }
 
+    /// The way on after a failure: another try for the vault that was to be
+    /// signed in again, or the choice of a provider for a new one.
+    pub fn connect_again(&mut self, cx: &mut Context<Self>) {
+        if !self.signs_in_again() {
+            self.begin_connect_flow(cx);
+        } else if !matches!(self.vault, VaultStatus::LockedPendingSave) {
+            self.connect_flow = Some(ConnectFlow::Authorizing);
+            cx.notify();
+            self.start_sharepoint_connect(cx);
+        }
+    }
+
+    /// Whether the sign-in on its way is for a vault that is here already.
+    pub fn signs_in_again(&self) -> bool {
+        self.reconnect_target.is_some()
+    }
+
     /// Step 1 of Connect: request a device code and kick off the polling
     /// loop. UI should observe `connect_flow` transitioning to
     /// `Some(SigningIn { .. })` and switch to the device-code screen.
