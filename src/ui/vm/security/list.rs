@@ -344,10 +344,14 @@ fn row(health: &VaultHealth<'_>, finding: &Finding) -> Row {
         }
     };
     let reason = finding.reason();
-    let says = second_line
-        .clone()
-        .filter(|_| reason != Reason::Guessable)
-        .unwrap_or_else(|| name(reason));
+    // The date alone would not say whether something expired or will.
+    let says = match (reason, &second_line) {
+        (Reason::Expired | Reason::ExpiresSoon, Some(due)) => {
+            format!("{}, {due}", name(reason)).into()
+        }
+        (Reason::Reused, Some(same_as)) => same_as.clone(),
+        _ => name(reason),
+    };
     Row {
         second_line,
         hidden: health.is_hidden(finding.at),

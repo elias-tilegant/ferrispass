@@ -426,6 +426,37 @@ fn the_steps_in_german() {
     });
 }
 
+/// The heading of a group is no row, so VoiceOver does not read it with one.
+/// "Today" alone does not say whether something expired or will.
+#[test]
+fn a_row_says_that_it_is_about_a_date() {
+    let entry = |title, days| Held {
+        expires: Some(days),
+        ..held(title, "")
+    };
+    let entries = [entry("Card", 0), entry("Club", 1), entry("Lease", -5)];
+    let mut state = AppState::default();
+    let mut database = database(&entries);
+    // Two of them on the same day: one this morning, one tonight.
+    let mut root = database.root_mut();
+    let mut later = root.add_entry();
+    later.set_unprotected(fields::TITLE, "Ticket");
+    later.times.expires = Some(true);
+    later.times.expiry = Some((now() + TimeDelta::hours(8)).naive_utc());
+    state.open_in_front_for_test(&vault("says"), database);
+    let page_ = page(&state);
+    let says = |page: &SecurityPage, title| row(page, title).says.to_string();
+    assert_eq!(says(&page_, "Card"), "Expired, today");
+    assert_eq!(says(&page_, "Lease"), "Expired, 5 days ago");
+    assert_eq!(says(&page_, "Ticket"), "Expires soon, today");
+    assert_eq!(says(&page_, "Club"), "Expires soon, tomorrow");
+    german(|| {
+        let page = page(&state);
+        assert_eq!(says(&page, "Card"), "Abgelaufen, seit heute");
+        assert_eq!(says(&page, "Ticket"), "Läuft bald ab, heute");
+    });
+}
+
 /// A button is there only when it can do what it says.
 #[test]
 fn a_step_offers_only_what_works() {
