@@ -19,8 +19,9 @@ use std::rc::Rc;
 
 use gpui::{
     App, Bounds, ClickEvent, Div, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, canvas, div, prelude::FluentBuilder as _, px,
+    ParentElement as _, Pixels, RenderOnce, Role, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, canvas, div, prelude::FluentBuilder as _,
+    px,
 };
 use zeroize::Zeroizing;
 
@@ -28,7 +29,9 @@ use super::super::button::{ClickHandler, PRESSED_OPACITY};
 use super::super::die::{Die, DieFace};
 use super::super::main_window::control::{Press, outside_ring};
 use super::super::main_window::nodes::spoken;
+use super::super::main_window::{fold, more_below};
 use super::field::ring;
+use super::frame::{BAR, Stage, height_of};
 use super::page::text;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
@@ -47,7 +50,11 @@ const NUMBER_ABOVE: f32 = 10.;
 /// How far the words on the ground end above the sheet.
 const WORDS_BELOW: f32 = 18.;
 const PASSWORD: f32 = 80.;
-const PASSWORD_BELOW: f32 = 46.;
+/// The least room between the sheet and an own password.
+const PASSWORD_BELOW: f32 = dimension::SPACE_8;
+/// An own password with more letters is written smaller. So one of 200 is
+/// there as a whole in every window, also in the lowest.
+const LONG: usize = 80;
 
 /// How wide what stands on the ground is: as wide as what is on the sheet.
 const COLUMN: f32 = 380.;
@@ -321,7 +328,9 @@ impl RenderOnce for WordTiles {
     }
 }
 
-/// An own password above the sheet, to be copied by hand.
+/// An own password above the sheet, to be copied by hand. It is in the middle
+/// between the bar and the sheet, and never behind one of them. What has no
+/// room there scrolls.
 #[derive(IntoElement)]
 pub struct WrittenPassword {
     name: SharedString,
@@ -347,23 +356,53 @@ impl WrittenPassword {
 }
 
 impl RenderOnce for WrittenPassword {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.ds().colors;
         let password = SharedString::from(self.password.as_str().to_owned());
-        spoken(
+        let (letters, air) = if self.password.chars().count() > LONG {
+            (TextStyle::Identifier, dimension::SPACE_8)
+        } else {
+            (TextStyle::MonogramMd, dimension::SPACE_12)
+        };
+        let scroll =
+            window.use_keyed_state("start-password-scroll", cx, |_, _| ScrollHandle::default());
+        let scroll = scroll.read(cx).clone();
+        let more = scroll.clone();
+        let written = div()
+            .relative()
+            .w_full()
+            .min_h(px(0.))
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .id("start-password-text")
+                    .w_full()
+                    .min_h(px(0.))
+                    .overflow_y_scroll()
+                    .track_scroll(&scroll)
+                    .child(
+                        div()
+                            .debug_selector(|| "fp-written-text".into())
+                            .flex_none()
+                            .text_style(letters)
+                            .text_color(colors.ground_selected_text.hsla)
+                            .child(password.clone()),
+                    ),
+            )
+            .child(fold(colors.ground_selected.hsla, move || more_below(&more)));
+        let tile = spoken(
             div()
                 .id("start-password")
                 .debug_selector(|| "fp-written-password".into())
                 .role(Role::Label)
                 .aria_label(self.name.clone())
-                .when(self.assistive, |this| this.aria_value(password.clone())),
+                .when(self.assistive, |this| this.aria_value(password)),
         )
-        .flex_none()
-        .w(u(COLUMN))
+        .w_full()
         .min_h(u(PASSWORD))
-        .mb(u(PASSWORD_BELOW))
         .px(u(dimension::SPACE_16))
-        .py(u(dimension::SPACE_12))
+        .py(u(air))
         .rounded(px(dimension::RADIUS_LG))
         .bg(colors.ground_selected.hsla)
         .flex()
@@ -374,17 +413,22 @@ impl RenderOnce for WrittenPassword {
         .text_center()
         .child(
             div()
+                .flex_none()
                 .text_style(TextStyle::Caption)
                 .text_color(colors.ground_selected_glyph.hsla)
                 .child(self.name),
         )
-        .child(
-            div()
-                .w_full()
-                .text_style(TextStyle::MonogramMd)
-                .text_color(colors.ground_selected_text.hsla)
-                .child(password),
-        )
+        .child(written);
+        let room = Stage::High.height_in(height_of(window)) - BAR;
+        div()
+            .flex_none()
+            .w(u(COLUMN))
+            .h(u(room))
+            .pb(u(PASSWORD_BELOW))
+            .flex()
+            .flex_col()
+            .justify_center()
+            .child(tile)
     }
 }
 
@@ -462,22 +506,37 @@ impl RenderOnce for WordSlots {
                 let word = div()
                     .absolute()
                     .left(u(INSET))
+                    .right(u(INSET))
                     .bottom(u(INSET))
                     .h(u(TextStyle::MonogramMd.line_height()))
+                    .overflow_hidden()
+                    // Something too long for the field shows its end, where
+                    // the caret is.
                     .flex()
-                    .items_center()
-                    .text_style(TextStyle::MonogramMd)
-                    .text_color(colors.text_primary.hsla)
-                    .child(shown.clone())
-                    .children(focused.then(|| {
+                    .justify_end()
+                    .child(
                         div()
-                            .debug_selector(|| "fp-slot-caret".into())
+                            .debug_selector(move || format!("fp-slot-text-{n}"))
                             .flex_none()
-                            .ml(px(1.))
-                            .w(px(1.5))
-                            .h(u(TextStyle::MonogramMd.size()))
-                            .bg(colors.text_primary.hsla)
-                    }));
+                            .h_full()
+                            .flex()
+                            .items_center()
+                            .whitespace_nowrap()
+                            .text_style(TextStyle::MonogramMd)
+                            .text_color(colors.text_primary.hsla)
+                            .child(shown.clone())
+                            .children(focused.then(|| {
+                                div()
+                                    .debug_selector(|| "fp-slot-caret".into())
+                                    .flex_none()
+                                    .ml(px(1.))
+                                    .w(px(1.5))
+                                    .h(u(TextStyle::MonogramMd.size()))
+                                    .bg(colors.text_primary.hsla)
+                            })),
+                    )
+                    // Keeps every other word at the beginning.
+                    .child(div().flex_1());
                 let (listens, handle) = (listens.clone(), slot.focus.clone());
                 let input = canvas(
                     |bounds, _, _| bounds,

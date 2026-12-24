@@ -1,9 +1,10 @@
 //! What does not fit: the page goes where the keyboard is and where the news
-//! are.
+//! are, and a long password can be read to the end.
 
 use gpui::{Bounds, Pixels, ScrollDelta, ScrollWheelEvent, point};
 
 use super::*;
+use crate::ui::ds::tokens::TEXT_SIZE_LARGE;
 
 fn bounds(cx: &mut VisualTestContext, what: &'static str) -> Bounds<Pixels> {
     // The frame that scrolls, and the one after it.
@@ -129,4 +130,74 @@ fn what_went_wrong_comes_before_the_keyboard(cx: &mut TestAppContext) {
     wrong.set(Some("No room"));
     cx.update(|window, cx| window.focus_prev(cx));
     assert!(is_in_view(cx, "ends"));
+}
+
+/// Somebody copies it by hand, so all of it can be read, and nothing of it is
+/// behind the way back and the dots.
+#[gpui::test]
+fn a_long_password_stays_below_the_bar(cx: &mut TestAppContext) {
+    let sentence = "Donnerstags radelt Uropa quer durchs Moor und pfeift dabei laut. ";
+    for (width, text_size) in [(460., TEXT_SIZE_STANDARD), (531., TEXT_SIZE_LARGE)] {
+        for letters in [40, 80, 81, 100, 200, 600] {
+            let own: String = sentence.chars().cycle().take(letters).collect();
+            let cx = probe::window(cx, move |window, _| {
+                window.set_rem_size(px(text_size));
+                let own = WrittenPassword::new("Master password", Zeroizing::new(own.clone()));
+                StartFrame::new(Stage::High, StartPage::new("Title").action(go()))
+                    .scene(own)
+                    .step(4, "Step 4 of 4")
+                    .into_any_element()
+            });
+            cx.simulate_resize(size(px(width), px(530.)));
+            let bar = px(44. * text_size / TEXT_SIZE_STANDARD);
+            let own = bounds(cx, "fp-written-password");
+            assert!(own.top() >= bar, "{letters} at {width}: {own:?}");
+            assert!(own.bottom() < bounds(cx, "fp-start-sheet").top());
+            let text = bounds(cx, "fp-written-text");
+            assert!(text.top() > own.top());
+            assert_eq!(
+                text.bottom() < own.bottom(),
+                letters <= 200,
+                "{letters} at {width}"
+            );
+            cx.simulate_event(ScrollWheelEvent {
+                position: own.center(),
+                delta: ScrollDelta::Pixels(point(px(0.), px(-2000.))),
+                ..Default::default()
+            });
+            assert!(bounds(cx, "fp-written-text").bottom() < own.bottom());
+        }
+    }
+}
+
+/// Two words in one field, because somebody forgot the space. They stay in
+/// it, and the end with the caret is what one sees.
+#[gpui::test]
+fn a_long_word_stays_in_its_field(cx: &mut TestAppContext) {
+    let cx = probe::window(cx, |window, cx| {
+        let mut slots = fields(window, cx);
+        slots[2].word = Zeroizing::new("blechdach".repeat(6));
+        let side = SideCell::words("Five words");
+        WordSlots::new(slots, side, |_, _, _, _| {}).into_any_element()
+    });
+    for _ in 0..3 {
+        cx.update(|window, cx| window.focus_next(cx));
+    }
+    let slot = bounds(cx, "fp-slot-2");
+    let caret = bounds(cx, "fp-slot-caret");
+    assert!(caret.left() > slot.center().x && caret.right() < slot.right());
+    // The beginning is cut off inside the edge.
+    let (scale, quads) = cx.update(|window, _| (window.scale_factor(), window.painted_quads()));
+    let (slot, caret) = (slot.scale(scale), caret.scale(scale));
+    let caret = quads.iter().find(|quad| quad.bounds == caret);
+    let seen = caret.expect("a caret").content_mask.bounds;
+    assert!(seen.left() > slot.left() && seen.right() < slot.right());
+
+    // A short one begins where the others do.
+    let first = bounds(cx, "fp-slot-0");
+    let word = bounds(cx, "fp-slot-text-0");
+    assert!(
+        word.left() - first.left() < px(20.),
+        "{word:?} in {first:?}"
+    );
 }

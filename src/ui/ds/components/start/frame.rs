@@ -32,7 +32,7 @@ pub const WINDOW: (f32, f32) = (460., 580.);
 
 /// The first line of the window, in points: the buttons of macOS, the way
 /// back and the dots have the same middle.
-const BAR: f32 = 44.;
+pub(super) const BAR: f32 = 44.;
 
 /// Where the way back begins, in pixels. macOS draws its buttons at the same
 /// size whatever the text is.
@@ -244,6 +244,11 @@ impl StartFrame {
     }
 }
 
+/// How high `window` is, in points.
+pub(super) fn height_of(window: &Window) -> f32 {
+    window.viewport_size().height / u(1.).to_pixels(window.rem_size())
+}
+
 /// One picture for VoiceOver: what is done, where one is, what comes.
 fn dots(now: usize, says: SharedString, cx: &App) -> impl IntoElement {
     let colors = cx.ds().colors;
@@ -329,8 +334,7 @@ fn way_back(
 impl RenderOnce for StartFrame {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.ds().colors;
-        let one_point = u(1.).to_pixels(window.rem_size());
-        let height = window.viewport_size().height / one_point;
+        let height = height_of(window);
         let to = self.stage.height_in(height);
         let slide = window.use_keyed_state("fp-start-slide", cx, |_, _| Slide::resting(to));
         let may_move = !self.still && motion::may_move(window, cx);
