@@ -1154,7 +1154,7 @@ fn return_in_the_open_panel_goes_through_the_gate(cx: &mut TestAppContext) {
     enter(cx, panel);
     assert_eq!(
         cx.opened_url().as_deref(),
-        Some("https://login.salesforce.com"),
+        Some("https://login.salesforce.com/"),
         "one exact match waited"
     );
 
@@ -1342,7 +1342,7 @@ fn a_production_system_the_panel_shows_as_a_web_login_asks_too(cx: &mut TestAppC
     cx.run_until_parked();
     assert_eq!(
         cx.opened_url().as_deref(),
-        Some("https://erp.example.com"),
+        Some("https://erp.example.com/"),
         "Return 300 ms later opens the website"
     );
 }
@@ -2319,7 +2319,7 @@ fn return_promises_only_what_the_entry_has(cx: &mut TestAppContext) {
     }
     assert_eq!(
         cx.opened_url().as_deref(),
-        Some("https://portal.example"),
+        Some("https://portal.example/"),
         "the one website"
     );
 }

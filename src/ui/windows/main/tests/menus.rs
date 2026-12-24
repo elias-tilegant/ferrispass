@@ -273,7 +273,7 @@ fn a_row_with_other_words_is_not_run(cx: &mut TestAppContext) {
     app.keys(cx, "ctrl-enter");
     app.wait(cx, Duration::from_millis(300));
     app.keys(cx, "enter");
-    assert_eq!(cx.opened_url().as_deref(), Some("https://portal.example"));
+    assert_eq!(cx.opened_url().as_deref(), Some("https://portal.example/"));
 
     // The last command of a folder goes by the trash.
     app.keys_to_folder(cx, "Work");

@@ -5,7 +5,7 @@ editor:
   # Instead of the editor, for an entry with very much in it.
   too_much:
     en: There is too much in this entry to edit it here.
-    de: In diesem Eintrag steht zu viel, um ihn hier zu bearbeiten.
+    de: Der Eintrag ist zu voll, um ihn hier zu bearbeiten.
   # Instead of a copy of the entry.
   files_too_large:
     en: The files of this entry are too large together to be copied.
