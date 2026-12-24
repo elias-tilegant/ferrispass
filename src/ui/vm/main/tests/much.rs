@@ -1,0 +1,99 @@
+//! More than anybody has made by hand: the window shows the first of it and
+//! says how much more there is.
+
+use super::page::columns;
+use super::*;
+use crate::app::kinds::MOST_FIELDS;
+
+fn left_out(window: &Window) -> Vec<String> {
+    let facts = window.entry().left_out.iter();
+    facts
+        .map(|fact| format!("{}: {}", fact.label, fact.value))
+        .collect()
+}
+
+#[test]
+fn a_page_shows_the_first_fields_and_says_that_there_are_more() {
+    let with = |count: usize| {
+        let mut entry = new("Router");
+        for at in 0..count {
+            entry = entry.field(&format!("Port {at:04}"), "belegt");
+        }
+        let mut window = open(vault(|root| {
+            entry.add(root);
+        }));
+        window.pick("Router");
+        (window.entry().fields.len(), left_out(&window))
+    };
+    assert_eq!(with(MOST_FIELDS), (MOST_FIELDS, vec![]));
+    let more = vec!["More fields: 3 are not shown here".to_string()];
+    assert_eq!(with(MOST_FIELDS + 3), (MOST_FIELDS, more));
+}
+
+/// Only the whole of a value says that it is no secret, and the whole of all
+/// of them is too much to read.
+#[test]
+fn a_field_after_very_much_text_is_hidden() {
+    let hidden = |before: usize| {
+        let mut entry = new("Router");
+        for at in 0..before {
+            entry = entry.field(&format!("A{at}"), &"Raum 417 ".repeat(10_000));
+        }
+        let mut window = open(vault(|root| {
+            entry.field("Z", "Raum 417").add(root);
+        }));
+        window.pick("Router");
+        let last = window.entry().fields.last().expect("a field").clone();
+        assert_eq!(last.label, "Z");
+        matches!(last.value, FieldValue::Secret)
+    };
+    assert!(!hidden(3));
+    assert!(hidden(12));
+}
+
+#[test]
+fn a_line_shows_the_first_systems_and_the_one_on_the_page() {
+    let mut window = open(vault(|root| {
+        folder(root, "Nordhafen AG", |group| {
+            new("NHQ 100").login("nora").add(group);
+            for at in 0..503 {
+                new(&format!("NHP 100 {at:03}")).login("nora").add(group);
+            }
+        });
+    }));
+    let mut shows = |title: &str| {
+        window.pick(&format!("Nordhafen AG/{title}"));
+        let line = window.entry().line.clone().expect("a line");
+        let production = columns(&line).pop().expect("the production system");
+        let systems: Vec<String> = production.split(", ").map(String::from).collect();
+        let last = systems.last().expect("a system").clone();
+        (systems.len(), last, left_out(&window))
+    };
+    let more = |count: usize| vec![format!("More systems: {count} are not shown here")];
+    let first = (500, "NHP 100 499".to_string(), more(3));
+    assert_eq!(shows("NHP 100 007"), first);
+    let last = (501, "NHP 100 502*".to_string(), more(2));
+    assert_eq!(shows("NHP 100 502"), last);
+}
+
+/// Each group of customers has a head and buttons of its own in the sidebar,
+/// all of which are drawn.
+#[test]
+fn only_the_first_folders_of_that_name_hold_customers() {
+    let window = open(vault(|root| {
+        for at in 0..23 {
+            folder(root, "Kunden", |customers| {
+                folder(customers, &format!("Kunde {at:02}"), |group| {
+                    new("NHP 100").login("nora").add(group);
+                });
+            });
+        }
+    }));
+    let rows = &window.vm.sidebar().expect("a sidebar").rows;
+    let called = |item: fn(&SidebarItem) -> bool| {
+        let rows = rows.iter().filter(|row| item(&row.item));
+        rows.filter(|row| row.name == "Kunden").count()
+    };
+    assert_eq!(called(|item| matches!(item, SidebarItem::Head(_))), 20);
+    assert_eq!(called(|item| matches!(item, SidebarItem::Place(_))), 3);
+}

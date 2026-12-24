@@ -203,10 +203,16 @@ impl Texts {
             entries,
             live: _,
             folders,
+            heads: _,
             deleted,
+            deleted_at,
             by_key,
+            folder_at,
+            ways: _,
             expiries: _,
         } = &**index;
+        deleted_at.keys().for_each(|key| self.key(key));
+        folder_at.keys().for_each(|id| self.say(id));
         for Deleted {
             key,
             own_name,
@@ -258,6 +264,7 @@ impl Texts {
                 has_code: _,
                 times: _,
                 in_lines: _,
+                line_at: _,
                 tags,
             } = entry;
             self.key(key);
@@ -498,6 +505,7 @@ impl Texts {
             second,
             fields,
             line,
+            left_out,
             facts,
             notes,
             changed,
@@ -566,6 +574,7 @@ impl Texts {
                 role: _,
                 word,
                 systems,
+                left_out: _,
             } in stops
             {
                 self.say(word);
@@ -584,7 +593,7 @@ impl Texts {
             label,
             value,
             identifier: _,
-        } in facts
+        } in left_out.iter().chain(facts)
         {
             self.say(label);
             self.say(value);

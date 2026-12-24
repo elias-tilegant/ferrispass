@@ -24,7 +24,7 @@
 //!   Only then does it have two groups. What was in such a folder is among the
 //!   entries, with the name of the folder: one of them can come back alone.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
 use chrono::{DateTime, Local, TimeZone};
@@ -393,10 +393,12 @@ pub(super) fn build(index: &Index, vault: &OpenVault<'_>, asked: &Asked<'_>) -> 
         .filter(|entry| filter.is_none_or(|to| to.takes(entry)))
         .collect();
     let folders = if filter.is_none() { deleted } else { &[] };
+    let mut paths = Paths::of(index);
     let items = if searching || matches!(asked.place, Place::RecentlyUsed | Place::Trash) {
         let entries = shown
             .iter()
-            .map(|entry| ListItem::Entry(Box::new(row(index, entry, Said::Nothing, &asked.now))));
+            .map(|entry| row(&mut paths, entry, Said::Nothing, &asked.now))
+            .map(|row| ListItem::Entry(Box::new(row)));
         let rows = folders
             .iter()
             .map(|folder| ListItem::Folder(Box::new(FolderRow::of(folder))));
@@ -413,7 +415,7 @@ pub(super) fn build(index: &Index, vault: &OpenVault<'_>, asked: &Asked<'_>) -> 
                 .collect()
         }
     } else {
-        grouped(index, &shown, asked)
+        grouped(&mut paths, &shown, asked)
     };
     ListVm {
         head: ListHead {
@@ -498,10 +500,37 @@ enum Said {
     Line,
 }
 
+/// Where the entries of a list are. All rows of a folder share one text, which
+/// is put together once: a list has thousands of rows in a few folders. They
+/// are not kept for the next list, as they are in the language of the window.
+struct Paths<'i> {
+    index: &'i Index,
+    /// By folder, below a depth.
+    known: HashMap<(usize, usize), Option<SharedString>>,
+}
+
+impl<'i> Paths<'i> {
+    fn of(index: &'i Index) -> Self {
+        let known = HashMap::new();
+        Self { index, known }
+    }
+
+    /// What [`Index::folder_below`] says.
+    fn below(&mut self, entry: &Indexed, depth: usize) -> Option<SharedString> {
+        let words = || self.index.folder_below(entry, depth);
+        if entry.in_trash {
+            return words();
+        }
+        let place = (entry.folder, depth);
+        self.known.entry(place).or_insert_with(words).clone()
+    }
+}
+
 /// The rows with the heads of their groups.
-fn grouped(index: &Index, shown: &[&Indexed], asked: &Asked<'_>) -> Rc<[ListItem]> {
+fn grouped(paths: &mut Paths<'_>, shown: &[&Indexed], asked: &Asked<'_>) -> Rc<[ListItem]> {
+    let index = paths.index;
     let top = match asked.place {
-        Place::Group(id) => index.folders.iter().position(|folder| folder.id == *id),
+        Place::Group(id) => index.place_of_folder(id),
         _ => None,
     }
     .unwrap_or(0);
@@ -523,7 +552,7 @@ fn grouped(index: &Index, shown: &[&Indexed], asked: &Asked<'_>) -> Rc<[ListItem
                 }));
             }
             let said = Said::Folder(index.folders[group].depth);
-            let row = row(index, entry, said, &asked.now);
+            let row = row(paths, entry, said, &asked.now);
             items.push(ListItem::Entry(Box::new(row)));
         }
         return items.into();
@@ -538,7 +567,7 @@ fn grouped(index: &Index, shown: &[&Indexed], asked: &Asked<'_>) -> Rc<[ListItem
             last = Some(group);
             heads += 1;
         }
-        let row = row(index, entry, Said::Line, &asked.now);
+        let row = row(paths, entry, Said::Line, &asked.now);
         items.push(ListItem::Entry(Box::new(row)));
     }
     // One kind alone, named by nothing but the kind, is what the place says.
@@ -584,11 +613,11 @@ fn kind_head(entry: &Indexed) -> SharedString {
     }
 }
 
-fn row(index: &Index, entry: &Indexed, said: Said, now: &DateTime<Local>) -> EntryRow {
-    let folder = index.folder_name(entry);
+fn row(paths: &mut Paths<'_>, entry: &Indexed, said: Said, now: &DateTime<Local>) -> EntryRow {
+    let folder = paths.below(entry, 0);
     let folder_unsaid = match said {
         Said::Nothing => folder.clone(),
-        Said::Folder(depth) => index.folder_below(entry, depth),
+        Said::Folder(depth) => paths.below(entry, depth),
         Said::Line => None,
     };
     let what = match entry.kind {
@@ -668,7 +697,7 @@ pub(super) fn apart_row(
 /// A row outside the list, for the entries used last. Nothing above it says
 /// where it is, as under a search.
 pub(super) fn lone_row(index: &Index, entry: &Indexed, now: &DateTime<Local>) -> EntryRow {
-    row(index, entry, Said::Nothing, now)
+    row(&mut Paths::of(index), entry, Said::Nothing, now)
 }
 
 /// The client of an SAP system in words, unless its title has the number.

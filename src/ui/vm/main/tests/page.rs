@@ -471,7 +471,7 @@ fn a_remote_access_shows_the_systems_it_leads_to() {
 
 // ---------------------------------------------------------------- line --
 
-fn columns(line: &LineVm) -> Vec<String> {
+pub(super) fn columns(line: &LineVm) -> Vec<String> {
     line.stops
         .iter()
         .map(|stop| {

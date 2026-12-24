@@ -576,6 +576,20 @@ main:
       other:
         en: "%{count} earlier versions"
         de: "%{count} frühere Versionen"
+    # In a list with more of them than the page has room for.
+    more_fields:
+      en: More fields
+      de: Weitere Felder
+    more_systems:
+      en: More systems
+      de: Weitere Systeme
+    not_shown:
+      one:
+        en: "%{count} is not shown here"
+        de: "%{count} wird hier nicht gezeigt"
+      other:
+        en: "%{count} are not shown here"
+        de: "%{count} werden hier nicht gezeigt"
     earlier_versions_short:
       en: "%{count} earlier"
       de: "%{count} frühere"

@@ -21,7 +21,7 @@ use super::index::{Index, Indexed, ListKind, SignInField, opens_as_website};
 use super::landscape::{self, System, SystemRole};
 use super::rows::{Expiry, expiry};
 use super::{EntryKey, names, words};
-use crate::app::kinds::{KEY_REMOTE_CLIENT, Sid};
+use crate::app::kinds::{KEY_REMOTE_CLIENT, MOST_FIELDS, Sid};
 use crate::domain::{FaviconImage, VaultEntry};
 use crate::i18n::fmt;
 use crate::keepass::SaveTrouble;
@@ -240,6 +240,8 @@ pub struct LineStop {
     pub word: SharedString,
     /// Empty for a gap, which the view words with "missing".
     pub systems: Vec<LineSystem>,
+    /// How many more there are. None in a line somebody has made by hand.
+    pub left_out: usize,
 }
 
 /// The systems that belong together, from development to production.
@@ -309,8 +311,11 @@ pub struct DetailVm {
     pub second: Option<SecondAction>,
     pub fields: Vec<FieldVm>,
     pub line: Option<LineVm>,
+    /// What there is of the two that the page does not show. Empty for what
+    /// somebody has made by hand.
+    pub left_out: Vec<Fact>,
     pub facts: Vec<Fact>,
-    /// Cleaned and whole, with its line breaks.
+    /// Cleaned, with its line breaks.
     pub notes: Option<SharedString>,
     /// When it was last changed, in words.
     pub changed: Option<SharedString>,
@@ -338,6 +343,7 @@ pub(super) fn build(
 ) -> DetailVm {
     let shown = names::shown(whole);
     let (action, second) = actions(entry, whole, around);
+    let line = line(index, entry);
     DetailVm {
         key: entry.key.clone(),
         kind: entry.kind,
@@ -363,8 +369,9 @@ pub(super) fn build(
         action,
         second,
         fields: fields(entry, &shown, whole, around.code_period),
-        line: line(index, entry),
-        facts: facts(entry, &shown),
+        left_out: left_out(whole, line.as_ref()),
+        line,
+        facts: facts(entry, &shown, &whole.url),
         notes: names::notes(&whole.notes),
         changed: entry.times.changed_at.map(|at| when(&at, &around.now)),
         earlier_versions: (entry.times.earlier_versions > 0)
@@ -662,8 +669,17 @@ fn sap_user(entry: &Indexed, whole: &VaultEntry) -> Option<FieldVm> {
     ))
 }
 
+/// How much of the fields somebody added is looked at for a secret, in bytes.
+/// What comes after that is hidden. An entry with so much in it is none that
+/// somebody can edit here either.
+const LOOKED_AT: usize = 1_000_000;
+
+/// How many systems of one role stand in a line.
+const MOST_SYSTEMS: usize = 500;
+
 /// User, password, code and address, each where the entry has one, then the
-/// fields somebody added. A one-time code holds for `period`.
+/// fields somebody added, the first [`MOST_FIELDS`] of them. A one-time code
+/// holds for `period`.
 fn fields(
     entry: &Indexed,
     shown: &VaultEntry,
@@ -694,9 +710,9 @@ fn fields(
     }
     // A remote access has its address among the facts, unless nobody can tell
     // where the login in it ends. Then it is there and hidden, on any page.
-    let address = names::address(&shown.url);
-    if !shown.url.trim().is_empty() && (entry.kind != ListKind::Remote || address.is_none()) {
-        let opens = opens_as_website(shown);
+    let address = names::address(&whole.url);
+    if !whole.url.trim().is_empty() && (entry.kind != ListKind::Remote || address.is_none()) {
+        let opens = opens_as_website(whole);
         fields.push(FieldVm::new(
             FieldId::Address,
             if opens {
@@ -710,8 +726,11 @@ fn fields(
             }),
         ));
     }
-    for field in &whole.custom_fields {
-        if field.value.trim().is_empty() {
+    let mut looked_at = 0;
+    for field in whole.custom_fields.iter().take(MOST_FIELDS) {
+        looked_at += field.key.len() + field.value.len();
+        let is_secret = |field| looked_at > LOOKED_AT || names::is_secret(field);
+        if looked_at <= LOOKED_AT && field.value.trim().is_empty() {
             continue;
         }
         if read_elsewhere(entry.kind, &field.key) {
@@ -719,7 +738,7 @@ fn fields(
             // that is what somebody wanted. Where only this window does, the
             // value stays in reach: a line says it is there, and the eye and
             // a copy work as for a password.
-            if !field.protected && names::is_secret(field) && field.key != KEY_USER {
+            if !field.protected && is_secret(field) && field.key != KEY_USER {
                 fields.push(FieldVm::new(
                     FieldId::Custom(field.key.clone().into()),
                     label_elsewhere(&field.key),
@@ -728,7 +747,7 @@ fn fields(
             }
             continue;
         }
-        let value = if names::is_secret(field) {
+        let value = if is_secret(field) {
             FieldValue::Secret
         } else {
             match names::some_name(&field.value) {
@@ -745,21 +764,40 @@ fn fields(
     fields
 }
 
+/// How many fields and systems the page does not show.
+fn left_out(whole: &VaultEntry, line: Option<&LineVm>) -> Vec<Fact> {
+    let stops = line.into_iter().flat_map(|line| &line.stops);
+    [
+        (
+            tr!("main.facts.more_fields"),
+            whole.custom_fields.len().saturating_sub(MOST_FIELDS),
+        ),
+        (
+            tr!("main.facts.more_systems"),
+            stops.map(|stop| stop.left_out).sum(),
+        ),
+    ]
+    .into_iter()
+    .filter(|(_, count)| *count > 0)
+    .map(|(label, count)| Fact::text(label, tp!("main.facts.not_shown", count)))
+    .collect()
+}
+
 /// The system line of an SAP system, or the systems a remote access leads
 /// to. `None` where nothing belongs together.
 fn line(index: &Index, entry: &Indexed) -> Option<LineVm> {
     match entry.kind {
         ListKind::Sap => {
-            let around = index.systems_around(entry);
-            let systems: Vec<System> = around.iter().map(|entry| entry.system()).collect();
-            let line = landscape::lines(&systems)
-                .into_iter()
-                .find(|line| line.members.iter().any(|at| systems[*at].key == entry.key))?;
+            let members: Vec<&Indexed> = index.line_of(entry).iter().collect();
+            let systems: Vec<System> = members.iter().map(|entry| entry.system()).collect();
+            let line = landscape::Line {
+                name: entry.line.clone(),
+                members: (0..systems.len()).collect(),
+            };
             let stops = landscape::stops(&line, &systems, &index.systems_near(entry));
-            let members: Vec<&Indexed> = line.members.iter().map(|at| around[*at]).collect();
             (!stops.is_empty()).then(|| LineVm {
                 label: tr!("main.line.label"),
-                name: line.name.as_ref().map(|name| names::name(name)),
+                name: line.name,
                 stops: worded(index, stops, &members, Some(&entry.key)),
             })
         }
@@ -836,33 +874,36 @@ fn worded(
     };
     let by_key: HashMap<&EntryKey, &Indexed> =
         members.iter().map(|entry| (&entry.key, *entry)).collect();
-    stops
-        .into_iter()
-        .map(|stop| LineStop {
+    let stop = |stop: landscape::Stop| {
+        let systems = stop.systems.iter().enumerate();
+        let systems: Vec<LineSystem> = systems
+            // The one that is shown is among them, wherever it stands.
+            .filter(|(at, key)| *at < MOST_SYSTEMS || shown == Some(key))
+            .filter_map(|(_, key)| by_key.get(key))
+            .map(|entry| LineSystem {
+                key: entry.key.clone(),
+                name: name(entry),
+                shown: shown == Some(&entry.key),
+            })
+            .collect();
+        LineStop {
             role: stop.role,
             word: match stop.role {
                 Some(role) => words::role(role),
                 None => tr!("main.role.unknown"),
             },
-            systems: stop
-                .systems
-                .iter()
-                .filter_map(|key| by_key.get(key))
-                .map(|entry| LineSystem {
-                    key: entry.key.clone(),
-                    name: name(entry),
-                    shown: shown == Some(&entry.key),
-                })
-                .collect(),
-        })
-        .collect()
+            left_out: stop.systems.len() - systems.len(),
+            systems,
+        }
+    };
+    stops.into_iter().map(stop).collect()
 }
 
 /// What is written down besides the fields. A value in a protected field is
 /// left out: the page says neither what it is nor that it is protected here,
 /// since signing in works all the same. One that is hidden although the vault
 /// does not say so has a line among the fields.
-fn facts(entry: &Indexed, shown: &VaultEntry) -> Vec<Fact> {
+fn facts(entry: &Indexed, shown: &VaultEntry, url: &str) -> Vec<Fact> {
     let of = |key: &str| raw_field(shown, key).and_then(names::some_name);
     let mut facts = Vec::new();
     match entry.kind {
@@ -881,7 +922,7 @@ fn facts(entry: &Indexed, shown: &VaultEntry) -> Vec<Fact> {
             if let Some(program) = &entry.program {
                 facts.push(Fact::text(tr!("main.facts.program"), program.clone()));
             }
-            if let Some(portal) = names::address(&shown.url) {
+            if let Some(portal) = names::address(url) {
                 facts.push(Fact::identifier(tr!("main.facts.portal"), portal));
             }
         }

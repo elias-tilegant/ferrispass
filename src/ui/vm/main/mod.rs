@@ -1075,6 +1075,11 @@ impl MainWindowVm {
     /// A folder that is gone, or is in the trash by now, is no place, and
     /// neither is a tag that no entry has any more.
     fn keep_place(&mut self, index: &Index, vault: &OpenVault<'_>) {
+        // It was there when the list was made that shows this state of it.
+        let shown = self.list.as_ref().map(|(key, _)| key);
+        if shown.is_some_and(|key| key.snapshot == index.id && key.place == self.place) {
+            return;
+        }
         let is_there = match &self.place {
             Place::Group(id) => index.folder(id).is_some(),
             Place::Tag(tag) => !vault.snapshot().entries_with_tag(tag).is_empty(),

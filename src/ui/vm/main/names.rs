@@ -5,14 +5,17 @@
 //! characters and the marks that turn the writing direction. That function
 //! also cuts at 60 characters, which is right for the name of a vault in one
 //! line and wrong for a note. The functions here clean with it and cut where
-//! this window has to, or not at all.
+//! this window has to.
 
 use gpui::SharedString;
 use url::Url;
 
-use crate::app::kinds::{KEY_LINE, KEY_ROLE, KEY_SID};
-use crate::domain::{CustomField, Favicon, VaultEntry};
+use crate::app::kinds::{self, KEY_LINE, KEY_ROLE, KEY_SID};
+use crate::app::search::rank::identifier_view;
+use crate::app::search::{start_of, whole};
+use crate::domain::{CustomField, VaultEntry};
 use crate::launch::sap::{KEY_CLIENT, KEY_EXPERT, KEY_HOST, KEY_INSTANCE, KEY_LANG, KEY_USER};
+use crate::ui::shown::paragraphs;
 use crate::ui::vm::panel::{NAME_MAX, display_untrusted};
 
 /// The most characters of a title, a user or a host this window holds. The
@@ -20,6 +23,12 @@ use crate::ui::vm::panel::{NAME_MAX, display_untrusted};
 /// is no matter of looks: it only keeps a name of a million characters out
 /// of every row.
 const LONGEST: usize = 200;
+
+/// The most of a value or an address this window looks at, in bytes. A longer
+/// one is hidden like a password. The checks below read a value many times,
+/// for every entry and with every change of the vault, and nobody wrote so
+/// much by hand; but only the whole of a value says that it is no secret.
+const LOOKED_AT: usize = 100_000;
 
 /// `text` cleaned and whole.
 pub(super) fn cleaned(text: &str) -> String {
@@ -38,12 +47,14 @@ pub(super) fn cleaned(text: &str) -> String {
     out
 }
 
-/// A name for one place in the window, without spaces around it.
+/// A name for one place in the window, without spaces around it. Of a very
+/// long text it reads only the start.
 pub(super) fn name(text: &str) -> SharedString {
-    let shown = cleaned(text);
+    let shown = cleaned(start_of(text));
     let shown = shown.trim();
     match shown.char_indices().nth(LONGEST) {
-        None => shown.to_string().into(),
+        None if whole(text).is_some() => shown.to_string().into(),
+        None => format!("{shown}\u{2026}").into(),
         Some((end, _)) => format!("{}\u{2026}", shown[..end].trim_end()).into(),
     }
 }
@@ -54,11 +65,12 @@ pub(super) fn some_name(text: &str) -> Option<SharedString> {
     (!shown.is_empty()).then_some(shown)
 }
 
-/// A note, cleaned line by line and never cut. The line breaks stay, a tab
-/// becomes a space, and empty lines at both ends go. `None` for a note that
-/// says nothing.
+/// A note, cleaned line by line. The line breaks stay, a tab becomes a space,
+/// and empty lines at both ends go. `None` for a note that says nothing. Only
+/// one that nobody has written is cut ([`paragraphs`]); the vault keeps the
+/// whole.
 pub(super) fn notes(text: &str) -> Option<SharedString> {
-    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    let text = paragraphs(text).replace("\r\n", "\n").replace('\r', "\n");
     let lines: Vec<String> = text
         .split('\n')
         .map(|line| cleaned(&line.replace('\t', " ")).trim_end().to_string())
@@ -78,6 +90,9 @@ pub(super) fn notes(text: &str) -> Option<SharedString> {
 /// which part of it is the host. The page then says that there is an address
 /// and hides it like a password.
 pub(super) fn address(url: &str) -> Option<SharedString> {
+    if url.len() > LOOKED_AT {
+        return None;
+    }
     let url = url.trim();
     if url.is_empty() || is_a_seed(url) {
         return None;
@@ -173,74 +188,20 @@ fn authority(text: &str) -> (usize, usize) {
 
 // ---------------------------------------------- secrets nobody marked --
 
-/// What a window reads of an entry: everything but its notes and its
-/// protected custom fields. A protected `SAP_USER` or `SAP_SID` therefore
-/// counts as not set, as it does for the search, and never reaches a name.
-///
-/// Built field by field, so neither is copied, and so a field added to
-/// `VaultEntry` does not compile here until someone decides whether the
-/// window may read it.
-fn shown_fields(entry: &VaultEntry) -> VaultEntry {
-    let VaultEntry {
-        id,
-        title,
-        username,
-        url,
-        notes: _,
-        has_password,
-        password_length,
-        has_otp,
-        updated,
-        tags,
-        starred,
-        favicon,
-        strength,
-        group_path,
-        in_recycle_bin,
-        auto_type_enabled,
-        auto_type_windows,
-        custom_fields,
-    } = entry;
+/// What the window reads of an entry to say what it is: the copy the search
+/// makes for that ([`identifier_view`]), without the fields that hold a secret.
+/// An SAP system without a protected password in its host reads the same as one
+/// whose host is protected.
+pub(super) fn shown(entry: &VaultEntry) -> VaultEntry {
+    let holds_none = |field: &&CustomField| !holds_a_secret(&field.key, &field.value);
     VaultEntry {
-        id: id.clone(),
-        title: title.clone(),
-        username: username.clone(),
-        url: url.clone(),
-        notes: String::new(),
-        has_password: *has_password,
-        password_length: *password_length,
-        has_otp: *has_otp,
-        updated: updated.clone(),
-        tags: tags.clone(),
-        starred: *starred,
-        // The icon only. The letter comes from the title and is not shown.
-        favicon: Favicon {
-            image: favicon.image.clone(),
-            ..Favicon::default()
-        },
-        strength: *strength,
-        group_path: group_path.clone(),
-        in_recycle_bin: *in_recycle_bin,
-        auto_type_enabled: *auto_type_enabled,
-        auto_type_windows: auto_type_windows.clone(),
-        custom_fields: custom_fields
-            .iter()
-            .filter(|field| !field.protected)
+        // The whole of a value says whether it holds one, not its start.
+        custom_fields: kinds::unprotected_fields(entry)
+            .filter(holds_none)
             .cloned()
             .collect(),
+        ..identifier_view(entry)
     }
-}
-
-/// What the window shows of an entry: `shown_fields`, and of the fields
-/// somebody added only those that hold no secret. An SAP system without a
-/// protected password in its host reads the same as one whose host is
-/// protected.
-pub(super) fn shown(entry: &VaultEntry) -> VaultEntry {
-    let mut shown = shown_fields(entry);
-    shown
-        .custom_fields
-        .retain(|field| !holds_a_secret(&field.key, &field.value));
-    shown
 }
 
 /// Whether a field somebody added has to stay hidden although the vault does
@@ -251,7 +212,9 @@ pub(super) fn shown(entry: &VaultEntry) -> VaultEntry {
 /// the eye still shows it and a copy still takes it; a password that was
 /// shown cannot be taken back.
 pub(super) fn holds_a_secret(key: &str, value: &str) -> bool {
-    !is_read_for_sap(key) && names_a_secret(key)
+    key.len() > LOOKED_AT
+        || value.len() > LOOKED_AT
+        || !is_read_for_sap(key) && names_a_secret(key)
         || !is_plain(value)
             && (is_a_seed(value)
                 || carries_a_login(value)
@@ -513,8 +476,9 @@ fn carries_a_token(text: &str) -> bool {
             .split(['/', '\\', '?', '#', '&', ';', ',', ':', '='])
             .collect();
         let said = |(at, _): (usize, &str)| {
-            let value = tail[at + 1..].split(['&', ';', '#']).next();
-            value.is_some_and(|value| !value.is_empty()) && is_name(name_before(&tail, at))
+            let value = tail[at + 1..].chars().next();
+            value.is_some_and(|sign| !['&', ';', '#'].contains(&sign))
+                && is_name(name_before(&tail, at))
         };
         parts
             .iter()
@@ -662,10 +626,12 @@ fn is_a_uuid(word: &str) -> bool {
 /// Whether a text names a secret and says it: `password=secret`,
 /// `Password: secret`, `key=...&step=30`, or a private key.
 fn names_its_secret(text: &str) -> bool {
+    // Something is said after every sign but the ones at the end.
+    let said = text.trim_end();
     text.to_lowercase().contains("private key")
-        || text.match_indices(['=', ':']).any(|(at, _)| {
-            !text[at + 1..].trim().is_empty() && names_a_secret(name_before(text, at))
-        })
+        || said
+            .match_indices(['=', ':'])
+            .any(|(at, _)| at + 1 < said.len() && names_a_secret(name_before(text, at)))
 }
 
 /// The name in front of the sign at `at`: "Password" of `Password = secret`.
@@ -727,6 +693,51 @@ mod tests {
         assert!(name(&long).ends_with('\u{2026}'));
         let fits = "ü".repeat(LONGEST);
         assert_eq!(name(&fits), fits, "a long name stays whole");
+    }
+
+    /// A small file can hold a text of a hundred million letters. Every name is
+    /// read again with every change of the vault.
+    #[test]
+    fn of_a_very_long_text_only_the_start_is_read() {
+        let blanks = " ".repeat(20_000);
+        assert_eq!(name(&format!("NHP{blanks}100")), "NHP\u{2026}");
+        assert_eq!(name(&format!("{blanks}NHP")), "\u{2026}");
+        let line = "Wartung sonntags. ";
+        let note = notes(&line.repeat(1_000_000)).expect("a note");
+        assert!(note.starts_with(line) && note.ends_with('\u{2026}'));
+        assert!(note.len() < 101_000, "{} bytes", note.len());
+    }
+
+    /// Whether a value is a secret nobody can say of a part of it, so one that
+    /// is too long to look at is hidden.
+    #[test]
+    fn what_is_too_long_to_look_at_is_hidden() {
+        let words = "Raum 417 ".repeat(20_000);
+        assert!(!holds_a_secret("Ort", &words[..90_000]));
+        assert!(holds_a_secret("Ort", &words));
+        assert!(holds_a_secret(&words, "Raum 417"));
+        assert!(holds_a_secret(KEY_HOST, &words), "a field of a system too");
+        let path = "of/".repeat(40_000);
+        assert_eq!(address(&format!("https://nas.example/{path}")), None);
+        assert_eq!(
+            address(&format!("https://nas.example/{}", &path[..90_000])).as_deref(),
+            Some("nas.example")
+        );
+    }
+
+    /// A value of one sign over and over takes as long as any other of its
+    /// length, and not as long as its length times itself.
+    #[test]
+    fn many_signs_that_could_name_a_secret_take_no_time() {
+        let start = std::time::Instant::now();
+        for sign in ["=", "a=", ":", " =", "/x=y"] {
+            let value = sign.repeat(90_000 / sign.len() / 2) + &" ".repeat(45_000);
+            let address = format!("https://nas.example/?{}", sign.repeat(90_000 / sign.len()));
+            holds_a_secret("Ort", &value);
+            holds_a_secret("Ort", &address);
+        }
+        let taken = start.elapsed();
+        assert!(taken < std::time::Duration::from_secs(4), "{taken:?}");
     }
 
     #[test]
