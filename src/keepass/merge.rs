@@ -1483,7 +1483,7 @@ fn timestamp_winner(local: Option<NaiveDateTime>, remote: Option<NaiveDateTime>)
 
 /// True for a timestamp too far ahead of our clock to be a record of when
 /// something was written.
-fn is_future_dated(at: NaiveDateTime) -> bool {
+pub(super) fn is_future_dated(at: NaiveDateTime) -> bool {
     at > keepass::db::Times::now() + MAX_CLOCK_SKEW
 }
 
