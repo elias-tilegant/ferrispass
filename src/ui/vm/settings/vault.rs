@@ -62,6 +62,8 @@ pub struct Facts {
     pub key_file_is_there: bool,
     /// Also for a locked vault: a change can end behind the lock.
     pub password_change: Option<PasswordChange>,
+    /// It is locked with changes that are not in its file.
+    pub unsaved_behind_the_lock: bool,
     pub stored: StoredForVault,
     /// Touch ID still has the master password from before the last change.
     pub touch_id_is_outdated: bool,
@@ -330,6 +332,7 @@ impl Facts {
                 .is_some_and(|key_file| key_file.exists()),
             open,
             password_change: state.password_change(path),
+            unsaved_behind_the_lock: state.holds_unsaved_changes_of(path),
             touch_id_is_outdated: state.touch_id_is_outdated(path),
             sensor: touch_id::has_sensor(state),
             place,
@@ -485,6 +488,7 @@ impl Facts {
         let has_the_old = self.sync().is_some_and(|sync| sync.old_password);
         let now = Now {
             locked: self.open.is_none(),
+            unsaved_behind_the_lock: self.unsaved_behind_the_lock,
             touch_id: self.stored.touch_id,
             touch_id_is_outdated: self.touch_id_is_outdated,
             sensor: self.sensor,

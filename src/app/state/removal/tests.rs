@@ -1099,3 +1099,44 @@ fn nothing_remembers_where_it_was_made(cx: &mut TestAppContext) {
     assert!(kept.offers_touch_id(&app.path("Work")));
     assert!(!kept.offers_touch_id(&app.path("Home")));
 }
+
+/// The sync comes back after the unlock, and before the provider has answered
+/// somebody disconnects the vault or removes it. The settings it began with
+/// are gone by then. They stay away, or the next unlock would connect the
+/// vault once more.
+#[gpui::test]
+fn a_sync_that_comes_back_too_late_leaves_no_settings(cx: &mut TestAppContext) {
+    if !run_in_own_home(
+        module_path!(),
+        "a_sync_that_comes_back_too_late_leaves_no_settings",
+    ) {
+        return;
+    }
+    use crate::sync::config;
+    let app = bench(&["kept", "disconnected", "removed"], cx);
+    let cloud = crate::sync::test_cloud::TestCloud::with(Vec::new());
+    for name in ["kept", "disconnected", "removed"] {
+        let path = app.path(name);
+        config::save(&icloud(&path)).expect("it is written");
+        app.open(name, cx);
+        let (state, vault, mut others) = (app.state.clone(), path.clone(), cx.clone());
+        cloud.before_it_answers(move || {
+            state.update(&mut others, |state, cx| match name {
+                "disconnected" => state.disconnect_sync_for(&vault, cx).expect("it ends"),
+                "removed" => state.remove_vault(&vault, cx).expect("it goes"),
+                _ => {}
+            });
+            others.run_until_parked();
+            assert_eq!(config::is_on_record(&vault), name == "kept", "{name}");
+        });
+        app.state.update(cx, |state, cx| {
+            state.try_restore_sync_binding(path.clone(), cx);
+        });
+        cx.run_until_parked();
+        let settings = config::load(&path).expect("they can be read");
+        // What the provider said about the copy is written down.
+        let place = settings.map(|settings| settings.remote_url);
+        let answered = (name == "kept").then(|| "/nowhere/personal.kdbx".to_owned());
+        assert_eq!(place, answered, "{name}");
+    }
+}

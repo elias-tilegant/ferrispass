@@ -189,7 +189,7 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         if !self.save_session_is_retained(&target, session_id) {
-            self.end_a_change_nobody_writes(session_id, SaveTrouble::Other);
+            self.end_a_change_nobody_writes(session_id, SaveTrouble::Other, cx);
             return;
         }
         // Somebody is just choosing. If the file has changed once more, a save
@@ -214,7 +214,7 @@ impl AppState {
         // running: quit stayed vetoed, the status never left `Saving`, and the
         // discard escape waits for `Failed`, which would never arrive.
         let Some(payload) = self.what_to_write(&target, session_id, over) else {
-            self.end_a_change_nobody_writes(session_id, SaveTrouble::Other);
+            self.end_a_change_nobody_writes(session_id, SaveTrouble::Other, cx);
             self.save_failed(
                 &target,
                 session_id,
@@ -275,7 +275,7 @@ impl AppState {
                     Err(error) => {
                         let trouble = error.trouble();
                         only_the_key =
-                            has_new_key && state.the_new_key_was_not_saved(session_id, trouble);
+                            has_new_key && state.the_new_key_was_not_saved(session_id, trouble, cx);
                         if !only_the_key {
                             state.save_failed(
                                 &target,
@@ -314,8 +314,6 @@ impl AppState {
                     state.apply_save_status_for_session(&target, session_id, SaveStatus::Saved, cx);
                 } else if only_the_key {
                     state.apply_save_status_for_session(&target, session_id, SaveStatus::Idle, cx);
-                    // Also for a vault nobody looks at.
-                    cx.notify();
                 }
                 let settled = durable || only_the_key;
 
@@ -328,16 +326,16 @@ impl AppState {
                     state.mark_vault_session_persisted(session_id);
                 }
 
+                // More mutations landed while this save ran. Run one trailing
+                // save of the *latest* document state; any cloud push (ours or
+                // the queued requests') rides on that save instead, so the
+                // newest bytes are what reach the server - pushing now would
+                // upload state the trailing save is about to supersede.
+                let push = queued.sync_after || sync_after;
                 if let Some(pending_session) = queued.pending_session {
-                    // More mutations landed while this save ran. Run one
-                    // trailing save of the *latest* document state; any
-                    // cloud push (ours or the queued requests') rides on
-                    // that save instead, so the newest bytes are what
-                    // reach the server - pushing now would upload state
-                    // the trailing save is about to supersede.
-                    let push = queued.sync_after || sync_after;
                     state.start_save(target.clone(), pending_session, push, cx);
-                    state.go_on_with_the_new_key(&target, session_id, push, cx);
+                }
+                if state.go_on_with_the_new_key(&target, push || owed_push, cx) {
                     return;
                 }
 

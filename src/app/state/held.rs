@@ -95,8 +95,9 @@ impl AppState {
         !self.deferred_lock_sessions.is_empty()
     }
 
-    /// Whether the vault at `path` waits here with its changes. Its key is
-    /// known then, and a key file that lies next to it is no part of that.
+    /// Whether the vault at `path` waits here with its changes. It opens with
+    /// the key it had at the lock, whatever its file has by now, and a key
+    /// file that lies next to it is no part of that.
     pub(crate) fn holds_unsaved_changes_of(&self, path: &Path) -> bool {
         self.held_session(path).is_some()
     }
