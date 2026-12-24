@@ -18,6 +18,7 @@ use super::*;
 use crate::app::health::{Due, Reason, due};
 use crate::keepass::EntryDraft;
 use crate::ui::vm::after_leave::{Abilities, after_leave};
+use crate::ui::vm::panel::display_untrusted;
 
 /// The first two are easy to guess. None of them is part of a name.
 const PASSWORDS: [&str; 6] = [
@@ -581,6 +582,24 @@ fn database(entries: &[Invented], now: DateTime<Local>) -> (Database, Vec<String
     database.meta.recyclebin_enabled = Some(true);
     database.meta.recyclebin_uuid = Some(trash.uuid());
     (database, ids)
+}
+
+/// Up to a little more than what is shown of a title, and often about as much.
+fn titles() -> impl Strategy<Value = String> {
+    prop_oneof![
+        "[ -~]{0,58}",
+        "[ -~]{59,62}",
+        "[a-cA-C \u{1}\u{202E}äÄßΣςİK]{0,64}"
+    ]
+}
+
+proptest! {
+    /// The short way for a plain title leads to the same as the long one.
+    #[test]
+    fn titles_are_compared_as_they_are_shown(title in titles()) {
+        let shown = display_untrusted(&title).to_lowercase();
+        prop_assert_eq!(names::reads_as(&title), shown);
+    }
 }
 
 proptest! {

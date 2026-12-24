@@ -5,6 +5,7 @@
 //! folder, as in the sidebar, and two entries with one title get the folder
 //! they are in, as in a search.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -14,7 +15,7 @@ use crate::app::{AppState, OpenVaultId, VaultHealth};
 use crate::domain::VaultEntry;
 use crate::tr;
 use crate::ui::vm::lock::shown_name;
-use crate::ui::vm::panel::display_untrusted;
+use crate::ui::vm::panel::{NAME_MAX, display_untrusted};
 
 /// The vaults FerrisPass knows, to tell one from the others.
 #[derive(Default)]
@@ -62,24 +63,44 @@ pub(in crate::ui::vm) struct Needs {
     pub vault: bool,
 }
 
+/// What titles that read the same have in common. Large and small letters make
+/// no difference to somebody who reads in a hurry. Every title of a vault comes
+/// by here, and most are shown as they are.
+pub(super) fn reads_as(title: &str) -> String {
+    let is_shown_as_it_is =
+        title.len() <= NAME_MAX && title.bytes().all(|byte| matches!(byte, b' '..=b'~'));
+    if is_shown_as_it_is {
+        title.to_ascii_lowercase()
+    } else {
+        display_untrusted(title).to_lowercase()
+    }
+}
+
 /// The entries among `all` whose title another one has as well, by their
-/// number. Large and small letters make no difference to somebody who reads
-/// in a hurry.
+/// number.
 pub(in crate::ui::vm) fn alike<'a>(
     all: impl Iterator<Item = (OpenVaultId, &'a VaultEntry)>,
 ) -> HashMap<usize, Needs> {
-    let mut by_title: HashMap<String, Vec<(usize, OpenVaultId, &VaultEntry)>> = HashMap::new();
-    for (at, (vault, entry)) in all.enumerate() {
-        let title = display_untrusted(&entry.title).to_lowercase();
-        by_title.entry(title).or_default().push((at, vault, entry));
+    let all: Vec<_> = all.collect();
+    // The first one of each title. Only the others need a list.
+    let mut firsts: HashMap<String, usize> = HashMap::with_capacity(all.len());
+    let mut by_first: HashMap<usize, Vec<usize>> = HashMap::new();
+    for (at, (_, entry)) in all.iter().enumerate() {
+        let first = *firsts.entry(reads_as(&entry.title)).or_insert(at);
+        if first != at {
+            by_first
+                .entry(first)
+                .or_insert_with(|| vec![first])
+                .push(at);
+        }
     }
     let mut found = HashMap::new();
-    for same in by_title.into_values().filter(|same| same.len() > 1) {
+    for same in by_first.into_values() {
         // Under each folder the vaults that have one of that name.
         let mut folders: HashMap<Option<SharedString>, HashSet<OpenVaultId>> = HashMap::new();
         let placed: Vec<_> = same
             .iter()
-            .map(|(at, vault, entry)| (*at, *vault, folder(entry)))
+            .map(|at| (*at, all[*at].0, folder(all[*at].1)))
             .collect();
         for (_, vault, folder) in &placed {
             folders.entry(folder.clone()).or_default().insert(*vault);
@@ -100,6 +121,10 @@ pub(in crate::ui::vm) fn alike<'a>(
 pub(super) struct Names {
     vaults: VaultNames,
     alike: HashMap<usize, Needs>,
+    /// What was asked for already. A list has thousands of rows and few vaults
+    /// and folders.
+    said_vaults: RefCell<HashMap<PathBuf, SharedString>>,
+    said_folders: RefCell<HashMap<Vec<String>, Option<SharedString>>>,
 }
 
 impl Names {
@@ -109,11 +134,29 @@ impl Names {
         Self {
             vaults: VaultNames::of(state),
             alike: alike(all),
+            ..Self::default()
         }
     }
 
     pub fn vault(&self, path: &Path) -> SharedString {
-        self.vaults.name(path)
+        let mut said = self.said_vaults.borrow_mut();
+        if let Some(name) = said.get(path) {
+            return name.clone();
+        }
+        let name = self.vaults.name(path);
+        said.insert(path.to_path_buf(), name.clone());
+        name
+    }
+
+    /// [`folder`]
+    pub fn folder(&self, entry: &VaultEntry) -> Option<SharedString> {
+        let mut said = self.said_folders.borrow_mut();
+        if let Some(folder) = said.get(&entry.group_path[..]) {
+            return folder.clone();
+        }
+        let folder = folder(entry);
+        said.insert(entry.group_path.clone(), folder.clone());
+        folder
     }
 
     /// Whether the row of an entry has to say its folder.
@@ -125,9 +168,9 @@ impl Names {
     pub fn entry(&self, health: &VaultHealth<'_>, at: usize) -> SharedString {
         let title = title(health, at);
         let needs = self.alike.get(&at).copied().unwrap_or_default();
-        let folder = folder(health.entry(at)).filter(|_| needs.folder);
+        let folder = needs.folder.then(|| self.folder(health.entry(at)));
         let vault = needs.vault.then(|| self.vault(health.vault_of(at).path));
-        let place: Vec<SharedString> = folder.into_iter().chain(vault).collect();
+        let place: Vec<SharedString> = folder.flatten().into_iter().chain(vault).collect();
         if place.is_empty() {
             return title;
         }

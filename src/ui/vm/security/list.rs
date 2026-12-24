@@ -8,7 +8,7 @@ use std::rc::Rc;
 use chrono::{DateTime, Days, Local, NaiveDate, TimeZone, Utc};
 use gpui::SharedString;
 
-use super::names::{self, Names, title};
+use super::names::{Names, title};
 use super::{
     Around, Beside, EndRow, Item, KnownBy, Place, Row, RowState, Saved, SecurityVm, Visit, notice,
 };
@@ -564,7 +564,7 @@ fn plain_row(health: &VaultHealth<'_>, names: &Names, at: usize, says: SharedStr
         says,
         state: RowState::NeedsCare,
         role,
-        folder: names::folder(entry),
+        folder: names.folder(entry),
         names_folder: names.needs_folder(at),
         vault: names.vault(vault.path),
         names_vault: false,
