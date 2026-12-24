@@ -29,6 +29,7 @@
 //! `flash_copy_bg`, and then the tick stays for a while. The color switches,
 //! nothing fades and nothing moves.
 
+use std::net::Ipv6Addr;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -298,10 +299,11 @@ fn without_password_in(address: &str) -> String {
         // the port or a password, which can have colons and brackets of its
         // own. The colons of an IPv6 address are neither.
         _ => {
-            let name = match host.find(']') {
-                Some(end) if host.starts_with('[') => end,
-                _ => 0,
-            };
+            let name = host
+                .strip_prefix('[')
+                .and_then(|host| host.split_once(']'))
+                .filter(|(name, _)| name.parse::<Ipv6Addr>().is_ok())
+                .map_or(0, |(name, _)| name.len() + 1);
             match host[name..].find(':') {
                 Some(port) => format!("{}{LEFT_OUT}", &address[..start + name + port]),
                 None => unchanged(),
@@ -758,6 +760,19 @@ mod tests {
             (
                 "smb://[::1]\\nora:ge:he/im@files.example",
                 "smb://[::1]\\nora\u{2026}",
+            ),
+            // No address of a computer is between these brackets.
+            (
+                "smb://[CORP\\nora:ge]he:im/x@files.example",
+                "smb://[CORP\\nora@files.example",
+            ),
+            (
+                "smb://[CORP\\nora:ge]he/im@files.example",
+                "smb://[CORP\\nora@files.example",
+            ),
+            (
+                "smb://[CORP@files\\nora:ge]he:im/x@files.example",
+                "smb://[CORP@files\\nora\u{2026}",
             ),
             (
                 "https://CORP\\nora:geheim@proxy.example",
