@@ -133,6 +133,9 @@ pub fn end(cx: &mut App) {
             }
             service.join = None;
             service.act(cx, FirstStart::lock);
+            service.state.update(cx, |state, cx| {
+                state.set_held(Held::Typed, false, cx);
+            });
         });
         cx.remove_global::<Running>();
     }

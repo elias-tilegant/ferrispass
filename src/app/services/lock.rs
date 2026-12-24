@@ -20,11 +20,12 @@
 //!    `a_lock_and_its_wipe_have_one_place` in `tests/architecture.rs` holds
 //!    who may call what.
 //! 4. A view clears what is its own and nothing else.
-//! 5. The idle check runs while a vault is unlocked and one of the two idle
-//!    times is set. The watch on the session runs while there is anything a
-//!    lock takes away, which includes a password typed on the unlock screen
-//!    and an unlock under way: a vault must not open behind a locked screen.
-//!    Both end with the lock and start again with the next vault.
+//! 5. The idle check runs while a vault is unlocked, or a master password is
+//!    on the pages of the first start, and one of the two idle times is set.
+//!    The watch on the session runs while there is anything a lock takes away,
+//!    which includes a password typed on the unlock screen and an unlock under
+//!    way: a vault must not open behind a locked screen. Both end with the lock
+//!    and start again with the next vault.
 
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
@@ -163,7 +164,7 @@ pub(crate) fn wipe(cx: &mut App) {
     launches::delete_all(cx);
 }
 
-/// Locks if an unlocked vault has been idle for longer than the settings
+/// Locks if nobody has used the app or the Mac for longer than the settings
 /// allow, and returns whether it did. The idle check comes here on every
 /// tick, and the menu bar item before a click or a command, since an open
 /// menu can hold up the tick.
@@ -171,7 +172,7 @@ pub(crate) fn lock_if_overdue(cx: &mut App) -> bool {
     let Some(service) = cx.try_global::<SharedLock>().map(|shared| shared.0.clone()) else {
         return false;
     };
-    if !service.read(cx).state.read(cx).has_any_unlocked() || !is_overdue(cx) {
+    if !service.read(cx).state.read(cx).locks_when_idle() || !is_overdue(cx) {
         return false;
     }
     lock_all(LockReason::Idle, cx);
@@ -257,23 +258,23 @@ impl LockService {
         }
     }
 
-    /// Runs the idle check while a vault is unlocked, also a parked one
-    /// behind an unlock screen, and either idle time is set.
+    /// Runs the idle check while there is something it is for, also a parked
+    /// vault behind an unlock screen, and either idle time is set.
     fn sync_idle_check(&mut self, cx: &mut Context<Self>) {
-        let on = self.state.read(cx).has_any_unlocked() && idle_times(cx) != (None, None);
+        let on = self.state.read(cx).locks_when_idle() && idle_times(cx) != (None, None);
         if !on {
             self.idle_check = None;
         } else if self.idle_check.is_none() {
-            // Idle time from before this vault was opened doesn't count.
+            // Idle time from before this vault was opened doesn't count. The
+            // check does not end with a lock but with what it was for: that can
+            // stay a moment longer, and another vault can be open by then.
             activity::reset(SystemTime::now());
             self.idle_check = Some(cx.spawn(async move |_, cx| {
                 loop {
                     cx.background_executor()
                         .timer(Duration::from_secs(IDLE_CHECK_SECS))
                         .await;
-                    if cx.update(lock_if_overdue) {
-                        break;
-                    }
+                    cx.update(lock_if_overdue);
                 }
             }));
         }

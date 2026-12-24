@@ -1,7 +1,9 @@
 //! The service without any window: when its tasks run, and what it wipes when
 //! nobody asked it to lock.
 
+use std::cell::Cell;
 use std::path::Path;
+use std::rc::Rc;
 
 use gpui::TestAppContext;
 use zeroize::Zeroizing;
@@ -11,6 +13,7 @@ use super::*;
 use crate::app::services::clipboard::ClipboardService;
 use crate::app::services::settings::change_in_memory;
 use crate::app::settings;
+use crate::app::state::Held;
 use crate::app::time::wall_clock_for_test;
 use crate::app::{VaultStatus, share_state_for_test};
 use crate::clipboard::{AccessBehavior, fake::FakePasteboard};
@@ -300,6 +303,57 @@ fn the_idle_check_follows_the_settings_while_a_vault_is_open(cx: &mut TestAppCon
     cx.executor().advance_clock(TICK);
     cx.run_until_parked();
     assert!(app.is_empty(cx), "the new time has to count");
+}
+
+/// A master password on a page counts like an unlocked vault, and a sign-in in
+/// the browser does not.
+#[gpui::test]
+fn the_idle_check_is_for_what_is_on_a_page_too(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let service = cx.update(|cx| install(&app.state, cx));
+    let locks = Rc::new(Cell::new(0));
+    let counts = locks.clone();
+    cx.update(|cx| {
+        cx.subscribe(&service, move |_, _: &Locked, _| {
+            counts.set(counts.get() + 1)
+        })
+        .detach();
+    });
+    let hold = |held, on, cx: &mut TestAppContext| {
+        app.state
+            .update(cx, |state, cx| state.set_held(held, on, cx));
+        cx.run_until_parked();
+    };
+    let be_away = |cx: &mut TestAppContext| {
+        activity::reset(SystemTime::now() - LONG_AGO);
+        cx.executor().advance_clock(TICK);
+        cx.run_until_parked();
+    };
+    for (held, counts) in [
+        (Held::SignIn, false),
+        (Held::NewPassword, true),
+        (Held::Typed, true),
+    ] {
+        locks.set(0);
+        hold(held, true, cx);
+        assert_eq!(cx.update(|cx| idle_check_runs(cx)), counts, "{held:?}");
+        cx.executor().advance_clock(TICK);
+        cx.run_until_parked();
+        assert_eq!(locks.get(), 0, "{held:?}: somebody is there");
+        be_away(cx);
+        assert_eq!(locks.get(), usize::from(counts), "{held:?}");
+        hold(held, false, cx);
+        assert!(!cx.update(|cx| idle_check_runs(cx)), "{held:?}");
+    }
+
+    // The page has not let go yet when the next vault is unlocked.
+    hold(Held::Typed, true, cx);
+    be_away(cx);
+    app.unlock("Work", cx);
+    hold(Held::Typed, false, cx);
+    assert!(!app.is_empty(cx));
+    be_away(cx);
+    assert!(app.is_empty(cx), "nothing locked this one");
 }
 
 /// The Mac was locked while the key was still being derived. The vault must

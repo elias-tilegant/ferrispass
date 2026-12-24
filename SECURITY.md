@@ -130,7 +130,7 @@ The crate denies `unsafe_code`. The places below opt in, each for a system API t
 | Password persisted to disk | **never** |
 | Password sent over the network | **never** - the cloud provider only sees ciphertext |
 | Password stored in Keychain | **only if you enable Touch ID for that vault** - see below |
-| Auto-lock timeout | configurable in Settings; default 4 minutes without input in a FerrisPass window, the quick access panel, the global shortcuts or the menu bar item. Input in other apps does not count, unless you choose to lock after the Mac itself has been idle for 5, 15 or 30 minutes instead; then input in any app counts |
+| Auto-lock timeout | configurable in Settings; default 4 minutes without input in a FerrisPass window, the quick access panel, the global shortcuts or the menu bar item. Input in other apps does not count, unless you choose to lock after the Mac itself has been idle for 5, 15 or 30 minutes instead; then input in any app counts. It locks an open vault, and it wipes the words of a new one and a master password that are on the pages of the first start, also when no vault is open |
 | Clipboard auto-clear after copy | for what you copy with FerrisPass's own copy actions: configurable, default 10 seconds; also at quit and at launch (at launch only with "Paste from Other Apps" set to Always Allow). A one-time code goes when it ends at the latest, also with the timer at Never. Text you copy or cut out of an editor field with the standard editing commands is an ordinary copy and is not cleared |
 
 ### Touch ID and the login keychain

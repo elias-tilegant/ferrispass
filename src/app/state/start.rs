@@ -11,6 +11,20 @@ pub(crate) enum Held {
     NewPassword,
     /// The token of the sign-in for a shared vault.
     SignIn,
+    /// A master password that is typed on the lock screen of the first start.
+    Typed,
+}
+
+impl Held {
+    /// Whether it is on the screen or in a field there, where it must not stay
+    /// when nobody uses the Mac. Somebody who signs in to Microsoft is busy in
+    /// the browser, and that takes as long as it takes.
+    pub(super) fn is_in_sight(self) -> bool {
+        match self {
+            Self::NewPassword | Self::Typed => true,
+            Self::SignIn => false,
+        }
+    }
 }
 
 impl AppState {

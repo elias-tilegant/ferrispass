@@ -39,7 +39,7 @@ use crate::app::services::settings::SettingsStore;
 use crate::app::services::shortcuts::ShortcutFields;
 use crate::app::start::flow::{FirstStart, Step};
 use crate::app::start::join::{Join, Page as JoinPage};
-use crate::app::{AppState, with_shared_shell};
+use crate::app::{AppState, Held};
 use crate::platform::key_repeat;
 use crate::tr;
 use crate::ui::ds::a11y_prefs;
@@ -156,6 +156,13 @@ impl StartView {
             cx.observe_in(&state, window, |view, _, window, cx| {
                 view.lock_follows(window, cx);
                 cx.notify();
+            }),
+            // Whatever fills or empties it: the idle lock takes it away.
+            cx.observe(&lock.password, |view, password, cx| {
+                let is_typed = !password.read(cx).value().is_empty();
+                view.state.update(cx, |state, cx| {
+                    state.set_held(Held::Typed, is_typed, cx);
+                });
             }),
             cx.observe_window_activation(window, |view, window, cx| {
                 if window.is_window_active() {

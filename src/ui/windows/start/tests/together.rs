@@ -4,13 +4,14 @@
 
 use std::cell::Cell;
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use gpui_component::WindowExt as _;
 
 use super::*;
 use crate::app::services::hotkeys::Shortcut as Which;
 use crate::app::services::settings::{SettingsStore, change_in_memory, keep_in_memory};
-use crate::app::services::shortcuts;
+use crate::app::services::{activity, lock, shortcuts};
 use crate::app::settings::{AppSettings, TextSize};
 use crate::app::shortcuts::Combo;
 use crate::app::{Overlay, PasswordChange, with_shared_shell};
@@ -358,6 +359,46 @@ fn a_new_vault_is_everywhere_at_once(cx: &mut TestAppContext) {
     });
     let main = open_main(cx);
     assert!(says(cx, main, NAME));
+}
+
+/// Nobody is there any more, and no vault is unlocked. The words and what
+/// somebody typed are gone all the same.
+#[gpui::test]
+fn nothing_stays_on_a_page_when_nobody_is_there(cx: &mut TestAppContext) {
+    let state = with_all_windows(cx);
+    let app = first_start(cx, state);
+    let be_away = |cx: &mut TestAppContext| {
+        activity::reset(SystemTime::now() - Duration::from_secs(600));
+        cx.executor()
+            .advance_clock(Duration::from_secs(lock::IDLE_CHECK_SECS));
+        cx.run_until_parked();
+    };
+    app.up_to_the_words(cx, "Niemand da");
+    assert!(app.flow(cx, FirstStart::holds_a_secret));
+    be_away(cx);
+    assert!(!app.flow(cx, FirstStart::holds_a_secret));
+
+    let file = home().join("Auch niemand.kdbx");
+    fs::write(&file, b"some vault").unwrap();
+    cx.update(|cx| incoming::open(file, cx));
+    cx.run_until_parked();
+    app.on(cx, Step::Unlock);
+    app.type_text(cx, TYPED);
+    assert_eq!(app.secrets(cx)[2], TYPED);
+    be_away(cx);
+    app.on(cx, Step::Unlock);
+    assert_eq!(app.secrets(cx)[2], "");
+
+    // Nothing is left to lock once the window has gone.
+    app.type_text(cx, TYPED);
+    let holds = |cx: &mut TestAppContext| {
+        app.state
+            .read_with(cx, |state, _| state.has_anything_to_lock())
+    };
+    assert!(holds(cx));
+    app.close(cx);
+    cx.run_until_parked();
+    assert!(!holds(cx));
 }
 
 /// The words to copy down are the old ones once the settings have changed the
