@@ -116,6 +116,7 @@ pub struct FieldLine {
     ringed: bool,
     focus: Option<FocusHandle>,
     copy: Option<(SharedString, ClickHandler)>,
+    by_its_button: bool,
     clear: Option<(SharedString, ClickHandler)>,
     reveal: Option<(SharedString, ClickHandler)>,
     accessibility_id: Option<AccessibilityId>,
@@ -186,6 +187,7 @@ impl FieldLine {
             ringed: false,
             focus: None,
             copy: None,
+            by_its_button: false,
             clear: None,
             reveal: None,
             accessibility_id: None,
@@ -282,6 +284,14 @@ impl FieldLine {
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.copy = Some((name.into(), Rc::new(handler)));
+        self
+    }
+
+    /// Only the button copies. A press on the value does nothing, and the
+    /// button is the stop for Tab: a value of long ago is not taken by
+    /// accident for the one of today.
+    pub fn by_its_button(mut self) -> Self {
+        self.by_its_button = true;
         self
     }
 
@@ -578,7 +588,8 @@ impl RenderOnce for FieldLine {
             .rounded(px(dimension::RADIUS_MD))
             .when(self.held, |this| this.bg(hover))
             .when(self.flash, |this| this.bg(colors.flash_copy_bg.hsla));
-        let copies = self.copy.is_some();
+        let copies = self.copy.is_some() && !self.by_its_button;
+        let of_the_button = self.focus.clone().filter(|_| self.by_its_button);
         let light = if copies && !self.flash {
             light.group_hover("fp-field-value-area", move |style| style.bg(hover))
         } else {
@@ -679,9 +690,13 @@ impl RenderOnce for FieldLine {
         });
         let copy = self.copy.map(|(name, handler)| {
             let icon = if running { FpIcon::Check } else { FpIcon::Copy };
-            Tool::new("copy", icon, name)
+            let tool = Tool::new("copy", icon, name)
                 .done(running)
-                .on_click(move |event, window, cx| handler(event, window, cx))
+                .on_click(move |event, window, cx| handler(event, window, cx));
+            match of_the_button {
+                Some(focus) => tool.focus_handle(focus),
+                None => tool,
+            }
         });
         let has_tools = reveal.is_some() || copy.is_some();
         // Each of the tools stands 2 after what is before it, and lower than
