@@ -1,7 +1,7 @@
 //! The folders an entry can be put into, for the list behind the place word.
 
 use crate::app::search::{match_groups, start_of};
-use crate::domain::VaultSnapshot;
+use crate::domain::{VaultGroup, VaultSnapshot};
 
 #[cfg(test)]
 mod tests;
@@ -40,14 +40,35 @@ fn in_a_line(names: &[&str]) -> String {
     let mut line = String::new();
     for (at, name) in names.iter().enumerate() {
         line.push_str(if at == 0 { "" } else { ", " });
-        line.push_str(start_of(name));
-        if line.len() > MOST {
-            line.truncate(line.floor_char_boundary(MOST));
+        // A line that was cut keeps the room of the whole one.
+        let fits = name.floor_char_boundary(MOST.saturating_sub(line.len()));
+        line.push_str(&name[..fits]);
+        if fits < name.len() {
             line.push('\u{2026}');
             break;
         }
     }
     line
+}
+
+/// Whether there are more folders in `top` than are read faster than searched.
+/// This is asked for every letter of a search, so it stops at the first one
+/// too many.
+fn are_many(top: &VaultGroup, trash: Option<&str>) -> bool {
+    let mut left = vec![top];
+    let mut found = 0;
+    while let Some(group) = left.pop() {
+        if trash == Some(&group.id) {
+            continue;
+        }
+        // The first one is the top, which is no folder.
+        found += 1;
+        if found > PLAIN_LIST + 1 {
+            return true;
+        }
+        left.extend(&group.groups);
+    }
+    false
 }
 
 impl FolderList {
@@ -56,21 +77,18 @@ impl FolderList {
     pub(in crate::app) fn of(snapshot: &VaultSnapshot, query: &str) -> Self {
         let root = &snapshot.root;
         let trash = snapshot.recycle_bin_id.as_deref();
-        let folders = |query: &str| {
-            let found = match_groups(root, trash, query).into_iter();
-            let folders = found.filter(|found| found.group.id != root.id);
-            let folder = folders.map(|found| Folder {
-                id: found.group.id.clone(),
-                name: start_of(&found.group.name).to_string(),
-                depth: found.depth.saturating_sub(1),
-                inside: in_a_line(&found.parents()),
-            });
-            folder.collect::<Vec<_>>()
-        };
+        let found = match_groups(root, trash, query).into_iter();
+        let folders = found.filter(|found| found.group.id != root.id);
+        let folder = folders.map(|found| Folder {
+            id: found.group.id.clone(),
+            name: start_of(&found.group.name).to_string(),
+            depth: found.depth.saturating_sub(1),
+            inside: in_a_line(&found.parents()),
+        });
         Self {
             top: root.id.clone(),
-            folders: folders(query),
-            is_tree: folders("").len() > PLAIN_LIST,
+            folders: folder.collect(),
+            is_tree: are_many(root, trash),
         }
     }
 }

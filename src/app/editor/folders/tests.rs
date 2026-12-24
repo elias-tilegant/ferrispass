@@ -65,6 +65,9 @@ fn folders_with_long_names_do_not_fill_the_memory() {
     for folder in &list.folders {
         assert!(folder.name.len() <= 10_000 && folder.inside.len() <= 1_003);
     }
+    // Each line has the room it needs and not that of the name it was cut from.
+    let room = list.folders.iter().map(|folder| folder.inside.capacity());
+    assert!(room.max() <= Some(2_100));
     let deep = list.folders.last().expect("the last one");
     assert_eq!(deep.name, "Deep");
     assert!(deep.inside.starts_with('\u{c4}') && deep.inside.ends_with('\u{2026}'));
