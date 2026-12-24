@@ -145,6 +145,13 @@ fn after_a_new_password_it_goes_on(cx: &mut TestAppContext) {
 #[gpui::test]
 fn return_signs_in_to_nothing_and_the_button_of_the_step_does(cx: &mut TestAppContext) {
     let app = open(cx, consultant());
+    let one_is_copper = |cx: &mut TestAppContext| {
+        app.see(cx).update(|window, cx| {
+            let copper = cx.ds().colors.button_primary_bg.hsla;
+            let quads = window.painted_quads();
+            quads.iter().any(|quad| quad.background == copper.into())
+        })
+    };
     app.go_to_security(cx);
     for title in ["NHQ 100", "NHP 100", "Ticket portal"] {
         app.pick(cx, title);
@@ -162,8 +169,10 @@ fn return_signs_in_to_nothing_and_the_button_of_the_step_does(cx: &mut TestAppCo
 
     app.pick(cx, "NHP 100");
     app.wait(cx, Duration::from_secs(2));
+    assert!(one_is_copper(cx), "the button Return means");
     app.click_on(cx, "fp-quiet-verb");
     assert!(app.asks(cx), "it is a production system");
+    assert!(!one_is_copper(cx), "Return means none of them now");
     app.wait(cx, Duration::from_secs(2));
     app.keys(cx, "enter");
     assert_eq!(launches().len(), 1, "Return is no answer here");
@@ -259,6 +268,7 @@ fn a_notice_is_hidden_from_the_menu(cx: &mut TestAppContext) {
     app.pick(cx, "Garden");
     assert_eq!(offers(cx), [Some(Some(false)); 2]);
     app.open_menu(cx, MenuKind::Entry);
+    let wide = app.at(cx, "fp-main-menu").expect("the menu").size.width;
     app.choose(cx, CommandId::ENTRY_HIDE_NOTICE);
     assert_eq!(app.lines(cx), ["[Easy to guess]", "Mail", "> 1 hidden"]);
     assert_eq!(app.shown(cx), None, "it goes back to the overview");
@@ -268,6 +278,8 @@ fn a_notice_is_hidden_from_the_menu(cx: &mut TestAppContext) {
     app.pick(cx, "Garden");
     assert_eq!(offers(cx), [Some(Some(true)); 2]);
     app.open_menu(cx, MenuKind::Row);
+    let marked = app.at(cx, "fp-main-menu").expect("the menu").size.width;
+    assert_eq!(marked, wide + px(menu::MARKED), "the words keep their room");
     app.choose(cx, CommandId::ENTRY_HIDE_NOTICE);
     assert_eq!(app.lines(cx), ["[Easy to guess]", "Garden", "Mail"]);
 }
@@ -310,8 +322,14 @@ fn a_right_click_opens_no_menu_of_another_entry(cx: &mut TestAppContext) {
         }),
     );
     app.go_to_security(cx);
-    app.pick(cx, "Radio");
+    let radio = app.pick(cx, "Radio");
     let row = app.row_of(cx, &mail);
+    let opens = app.with(cx, |view, window, cx| {
+        view.menu_of_entry(&mail, point(px(20.), px(20.)), window, cx);
+        view.row_menu.is_some()
+    });
+    assert!(!opens, "not for a moment, about the wrong one");
+    app.with(cx, |view, window, cx| view.pick(&radio, window, cx));
     app.right_click(cx, row);
     assert_eq!(app.shown(cx).as_ref(), Some(&mail));
     assert_eq!(app.vault_name(cx), "Work");

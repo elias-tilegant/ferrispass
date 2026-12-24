@@ -31,9 +31,11 @@ impl App {
     pub(super) fn menu_is_painted(&self, cx: &mut TestAppContext) -> bool {
         self.see(cx).update(|window, cx| {
             let surface = cx.ds().colors.bg_elevated.hsla;
-            let wide = menu::WIDTH * window.scale_factor();
+            let scale = window.scale_factor();
+            let widths = [menu::WIDTH, menu::WIDTH + menu::MARKED].map(|wide| wide * scale);
             window.painted_quads().iter().any(|quad| {
-                quad.background == surface.into() && (quad.bounds.size.width.0 - wide).abs() < 1.
+                let wide = quad.bounds.size.width.0;
+                quad.background == surface.into() && widths.iter().any(|w| (wide - w).abs() < 1.)
             })
         })
     }

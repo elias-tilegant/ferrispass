@@ -84,11 +84,11 @@ impl MainView {
 
     /// Whether the head of the list or the page of the entry says that the
     /// last save failed. One place says it, and the foot of the sidebar does
-    /// where neither can.
+    /// where neither can. A vault without an entry has no list beside it.
     pub(super) fn says_what_failed(&self, cx: &App) -> bool {
         self.vm.unsaved().is_some()
             && (self.vm.unsaved_beside_the_page().is_none()
-                || matches!(self.says(cx), Some(Says::NotSaved(_))))
+                || !self.starts() && matches!(self.says(cx), Some(Says::NotSaved(_))))
     }
 
     fn voice(&self, this: &WeakEntity<Self>, cx: &App) -> Option<Voice> {

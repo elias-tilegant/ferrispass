@@ -668,15 +668,11 @@ impl AppState {
         if !self.unpersisted_vault_sessions.contains(&vault.0) {
             return Some(FileState::Written);
         }
-        if self.save_queue_contains_session(vault.0) && !self.save_has_failed_before(vault.0) {
+        let trouble = self.trouble_of(vault.0);
+        if trouble.is_none() && self.save_queue_contains_session(vault.0) {
             return Some(FileState::Writing);
         }
-        let mut unsaved = self.unsaved_vaults().into_iter();
-        let trouble = unsaved
-            .find(|unsaved| unsaved.is_of(vault.0))
-            .map(|unsaved| unsaved.trouble)
-            .unwrap_or_default();
-        Some(FileState::Failed(trouble))
+        Some(FileState::Failed(trouble.unwrap_or_default()))
     }
 
     // ------------------------------------------------- when someone leaves --

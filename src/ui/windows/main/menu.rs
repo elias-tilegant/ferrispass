@@ -38,6 +38,11 @@ use crate::ui::vm::main::{Does, EntryKey, FieldId, MenuCommand, Narrow, PressedB
 /// How wide a menu is, in points.
 pub(super) const WIDTH: f32 = 240.;
 
+/// The room for a check mark in front of the rows, and what it takes with the
+/// gap after it.
+const MARK: f32 = 16.;
+pub(super) const MARKED: f32 = MARK + dimension::SPACE_8;
+
 /// How high a menu grows before it scrolls, in points. Every command of an
 /// entry has room in it, and it has room in the lowest window.
 const HEIGHT: f32 = 460.;
@@ -549,6 +554,12 @@ fn list(
     // One row with a check mark moves all of them in.
     let marks = rows.iter().any(|row| row.chosen == Some(true));
     let kind = open.kind;
+    // The commands are longer than the kinds and keep the room they have.
+    let room = if marks && kind != MenuKind::Kinds {
+        MARKED
+    } else {
+        0.
+    };
     div()
         .id("main-menu")
         .debug_selector(|| "fp-main-menu".into())
@@ -558,7 +569,7 @@ fn list(
         .occlude()
         .flex()
         .flex_col()
-        .w(u(WIDTH))
+        .w(u(WIDTH + room))
         .max_h(u(HEIGHT))
         .overflow_y_scroll()
         .track_scroll(&main.menu_scroll)
@@ -640,7 +651,7 @@ fn list(
                 }))
                 .when(marks, |this| {
                     let chosen = row.chosen == Some(true);
-                    this.child(div().flex_none().w(u(16.)).children(chosen.then(|| {
+                    this.child(div().flex_none().w(u(MARK)).children(chosen.then(|| {
                         glyph(FpIcon::Check, IconSize::Standard16)
                             .text_color(colors.text_primary.hsla)
                     })))

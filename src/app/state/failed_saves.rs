@@ -67,12 +67,6 @@ impl AppState {
     }
 }
 
-impl UnsavedVault {
-    pub(super) fn is_of(&self, session: VaultSessionId) -> bool {
-        self.session == session
-    }
-}
-
 #[cfg(test)]
 impl UnsavedVault {
     /// Whether nothing was tried in between, even if somebody asked for it.
@@ -213,6 +207,13 @@ impl AppState {
     /// The last save of the vault makes up for it.
     pub(super) fn owes_a_push(&self, session_id: VaultSessionId) -> bool {
         self.owed_pushes.contains(&session_id)
+    }
+
+    /// Why the last save of the vault failed, also while another try runs.
+    pub(super) fn trouble_of(&self, session_id: VaultSessionId) -> Option<SaveTrouble> {
+        self.failed_saves
+            .get(&session_id)
+            .map(|failed| failed.trouble)
     }
 
     pub(super) fn save_has_failed_before(&self, session_id: VaultSessionId) -> bool {

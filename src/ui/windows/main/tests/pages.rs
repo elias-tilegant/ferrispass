@@ -119,6 +119,9 @@ fn a_new_vault_that_was_not_saved_has_its_button(cx: &mut TestAppContext) {
     assert!(app.at(cx, "fp-welcome").is_some());
     assert!(app.at(cx, "fp-main-action").is_some());
     assert!(app.at(cx, "fp-ferris").is_none());
+    // Without a list only the foot of the sidebar can say it.
+    app.click_on(cx, "fp-sync-line");
+    assert_eq!(app.overlay(cx), Overlay::NotSaved);
 }
 
 /// Ferris sits on one line. The first line of text below it has none of its

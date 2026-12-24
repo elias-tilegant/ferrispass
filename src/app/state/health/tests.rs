@@ -331,6 +331,31 @@ fn a_vault_that_is_closed_alone_takes_everything_with_it() {
     assert_eq!(state.estimates_kept(), 1);
 }
 
+/// FerrisPass tries again by itself, every few seconds at first. What the page
+/// says about it does not change with every try.
+#[test]
+fn a_vault_stays_unsaved_during_another_try() {
+    let mut state = AppState::default();
+    let path = vault("again");
+    let id = open(&mut state, &path, &[("One", "one")]);
+    let tries = |state: &mut AppState| {
+        let save = QueuedSave::new(id.0);
+        state.saves_in_flight.insert(path.clone(), save);
+    };
+    state.fail_vault_save_for_test(id);
+    tries(&mut state);
+    assert_eq!(state.file_state(id), Some(FileState::Writing));
+    state.saves_in_flight.clear();
+    state.fail_save_for_test(SaveTrouble::NoRoom);
+    let failed = Some(FileState::Failed(SaveTrouble::NoRoom));
+    assert_eq!(state.file_state(id), failed);
+    tries(&mut state);
+    assert_eq!(state.file_state(id), failed);
+    state.saves_in_flight.clear();
+    state.save_for_test(id);
+    assert_eq!(state.file_state(id), Some(FileState::Written));
+}
+
 /// A lock takes the vault away from the window at once, but its document has
 /// to wait for the last save. What the page knew does not wait with it.
 #[test]
