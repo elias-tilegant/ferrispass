@@ -542,3 +542,34 @@ fn a_value_the_file_has_without_a_name_asks_nothing(cx: &mut TestAppContext) {
     app.keys(cx, "backspace escape");
     assert!(!app.is_editing(cx) && !app.asks_to_save(cx));
 }
+
+/// The same value once more in a field added here is not the one in the file.
+/// It is asked about, and a save goes to the name that is missing.
+#[gpui::test]
+fn a_second_value_without_a_name_is_not_lost(cx: &mut TestAppContext) {
+    let odd = vault(|root| {
+        new("Alarm").add(root);
+        new("Odd").field("", "4711").add(root);
+    });
+    let app = open(cx, odd);
+    app.pick(cx, "Alarm");
+    let odd = app.id(cx, "Odd");
+    app.with(cx, |view, window, cx| {
+        let session = view.state.read(cx).open_editor(odd.as_str());
+        view.begin(session.expect("the entry"), window, cx);
+    });
+    app.add(cx, crate::app::editor::Addition::OwnField);
+    let number = app.form(cx, |form| {
+        assert_eq!(form.own.len(), 2);
+        let added = form.own.iter().max_by_key(|own| own.row);
+        added.expect("the field").number
+    });
+    app.go(cx, Key::OwnValue(number));
+    app.typed(cx, "4711");
+    app.keys(cx, "escape");
+    assert!(app.asks_to_save(cx));
+    app.answers(cx, "cmd-s");
+    assert!(app.is_editing(cx));
+    assert!(app.cursor_is_in(cx, Key::OwnName(number)));
+    assert_eq!(app.input(cx, Key::OwnValue(number)), "4711");
+}

@@ -6,6 +6,7 @@ use super::draw::an_example_of_a_day;
 use super::{Editor, Key, MainView};
 use crate::app::editor::{EditKind, Unready};
 use crate::app::{EditorSave, EditorState};
+use crate::domain::CustomField;
 use crate::keepass::{EditDone, EntryField, MutationError, SaveTrouble};
 use crate::tr;
 use crate::ui::errors;
@@ -180,10 +181,12 @@ impl Editor {
         }
     }
 
-    /// Whether somebody goes on with the form after a save.
+    /// Whether somebody goes on with the form after a save. A field they have
+    /// just added has neither name nor value yet.
     fn goes_on(&self, cx: &App) -> bool {
-        let is_new = |own: &super::Own| own.name.is_empty();
-        self.touched && (!self.changes().is_empty() || self.own.iter().any(is_new))
+        let mut own = self.session.fields().custom_fields.iter();
+        let is_new = |own: &CustomField| own.key.trim().is_empty() && own.value.is_empty();
+        self.touched && (self.has_more() || own.any(is_new))
             || self.boxes.iter().any(|field| field.is_typed_in(cx))
     }
 }

@@ -156,6 +156,9 @@ fn an_entry_needs_a_name_and_so_does_each_field() {
     odd.set_text(EntryField::Notes, "new");
     assert_eq!(odd.unready(), None);
     assert_eq!(odd.changes(), [EntryField::Notes.into()]);
+    // The same once more is somebody's own, and would be lost.
+    let row = odd.add_extra(field(" ", "x"));
+    assert_eq!(odd.unready(), Some(Unready::NoFieldName(row)));
 
     let mut existing = editor(&system());
     existing.set_text(&EntryField::Title, "");

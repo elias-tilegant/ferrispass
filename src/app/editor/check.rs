@@ -8,6 +8,7 @@ use chrono::{NaiveDateTime, Utc};
 
 use super::{EditKind, EditSession, FormField};
 use crate::app::kinds::KEY_NETWORK_TYPE;
+use crate::domain::CustomField;
 use crate::keepass::{EntryField, OneTimeKey, check_one_time_key};
 use crate::launch::sap::{
     KEY_CLIENT, KEY_HOST, KEY_INSTANCE, KEY_LANG, KEY_USER, fits_launch_file,
@@ -161,6 +162,19 @@ impl EditSession {
         self.kind() == EditKind::Sap || self.kind_after_saving() == EditKind::Sap
     }
 
+    /// The first extra field with a value and no name that is not from the
+    /// file. The same value can stand there once and here twice.
+    pub fn nameless(&self) -> Option<usize> {
+        let in_file = &self.fields_in_file().custom_fields;
+        let rows = &self.fields().custom_fields;
+        (0..rows.len()).find(|&at| {
+            let row = &rows[at];
+            let same = |rows: &[CustomField]| rows.iter().filter(|other| *other == row).count();
+            let is_unnamed = row.key.trim().is_empty() && !row.value.is_empty();
+            is_unnamed && same(&rows[..=at]) > same(in_file)
+        })
+    }
+
     /// The first thing that has to be put right before this can be saved.
     pub fn unready(&self) -> Option<Unready> {
         let changes = self.changes();
@@ -168,13 +182,7 @@ impl EditSession {
         if no_name && (self.is_new() || changes.contains(&EntryField::Title.into())) {
             return Some(Unready::NoName);
         }
-        let in_file = &self.fields_in_file().custom_fields;
-        let mut rows = self.fields().custom_fields.iter();
-        let unnamed = rows.position(|row| {
-            let is_unnamed = row.key.trim().is_empty() && !row.value.is_empty();
-            is_unnamed && !in_file.contains(row)
-        });
-        if let Some(row) = unnamed {
+        if let Some(row) = self.nameless() {
             return Some(Unready::NoFieldName(row));
         }
         changes.into_iter().find_map(|change| {

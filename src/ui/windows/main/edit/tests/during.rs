@@ -29,9 +29,13 @@ impl MainView {
 
     /// Types at the end of the name, or puts `text` in its place.
     fn types(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.types_into(&Editor::name(), text, window, cx);
+    }
+
+    fn types_into(&mut self, key: &Key, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         let editor = self.editor.as_ref().expect("the form is open");
-        let line = editor.at(&Editor::name()).and_then(|field| field.line());
-        line.expect("the name").clone().update(cx, |state, cx| {
+        let line = editor.at(key).and_then(|field| field.line());
+        line.expect("the field").clone().update(cx, |state, cx| {
             state.replace_text_in_range(None, text, window, cx);
         });
     }
@@ -444,4 +448,44 @@ fn whoever_leaves_after_a_failed_save_is_not_asked(cx: &mut TestAppContext) {
 #[gpui::test]
 fn whoever_leaves_is_asked_when_a_sync_took_a_part(cx: &mut TestAppContext) {
     leaves_after_a_failed_save(true, cx);
+}
+
+/// During a save somebody adds a field with a space for its name and types a
+/// value. No save takes that along, so the one that ends does not close the
+/// form over it, and answers no question.
+fn a_value_without_a_name_outlives_the_save(leaves: bool, cx: &mut TestAppContext) {
+    let saved = Saved::open(cx, family());
+    let app = &saved.app;
+    let mailbox = app.edit_entry(cx, "Mailbox");
+    app.typed(cx, "X");
+    let alarm = app.id(cx, "Alarm");
+    app.with(cx, |view, window, cx| {
+        view.saves(window, cx);
+        view.add_field(Addition::OwnField, window, cx);
+        let own = &view.editor.as_ref().expect("the form is open").own;
+        let number = own.last().expect("the field").number;
+        view.types_into(&Key::OwnName(number), " ", window, cx);
+        view.types_into(&Key::OwnValue(number), "4711", window, cx);
+        view.form_at_hand(window, cx);
+        if leaves {
+            view.goes_to(&alarm, window, cx);
+        }
+    });
+    assert_eq!(saved.titles(), ["Alarm", "MailboxX", "Savings"]);
+    assert!(app.is_editing(cx), "the value is nowhere else");
+    assert_eq!(app.form(cx, |form| form.state), EditorState::InFile);
+    let number = app.form(cx, |form| form.own.last().expect("the field").number);
+    assert_eq!(app.input(cx, Key::OwnValue(number)), "4711");
+    assert_eq!(app.asks_to_save(cx), leaves);
+    assert_eq!(app.shown(cx), Some(mailbox));
+}
+
+#[gpui::test]
+fn a_value_without_a_name_keeps_the_form_open(cx: &mut TestAppContext) {
+    a_value_without_a_name_outlives_the_save(false, cx);
+}
+
+#[gpui::test]
+fn a_value_without_a_name_keeps_the_question_open(cx: &mut TestAppContext) {
+    a_value_without_a_name_outlives_the_save(true, cx);
 }

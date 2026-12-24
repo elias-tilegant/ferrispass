@@ -451,20 +451,18 @@ impl Editor {
     /// The same for who cannot look into the vault. It is also true when
     /// somebody has typed something and deleted it again since the last save.
     fn may_lose(&self) -> bool {
-        let has_more = self.session.is_unsaved() || !self.changes().is_empty();
-        self.touched && (has_more || self.has_loose_ends())
+        self.touched && (self.session.is_unsaved() || self.has_more())
+    }
+
+    /// Whether the form has something that no save has taken along.
+    fn has_more(&self) -> bool {
+        !self.changes().is_empty() || self.has_loose_ends()
     }
 
     /// Whether somebody typed something that is no change for the model yet: a
     /// date nobody can read, or a value in an own field that has no name.
     fn has_loose_ends(&self) -> bool {
-        let in_file = &self.session.fields_in_file().custom_fields;
-        let mut own = self.session.fields().custom_fields.iter();
-        self.odd_date.is_some()
-            || own.any(|field| {
-                let has_no_name = field.key.trim().is_empty() && !field.value.is_empty();
-                has_no_name && !in_file.contains(field)
-            })
+        self.odd_date.is_some() || self.session.nameless().is_some()
     }
 
     /// Whether the vault has what is in the form, and only the file does not.
