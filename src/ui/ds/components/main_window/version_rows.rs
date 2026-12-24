@@ -234,7 +234,12 @@ impl RenderOnce for VersionRows {
                 .child(
                     words_of()
                         .when(!stacked, |this| this.child(time_room(now.time)))
-                        .child(wrapped(now.what).flex_1().min_w(px(0.))),
+                        .child(
+                            wrapped(now.what)
+                                .debug_selector(|| "fp-version-now-what".into())
+                                .flex_1()
+                                .min_w(px(0.)),
+                        ),
                 );
             let row = row
                 .id((self.id.clone(), "now"))
@@ -494,6 +499,8 @@ mod tests {
                 for day in ["fp-label today", "fp-label 10/28/2026", "fp-label no date"] {
                     assert_eq!(at(cx, day).right(), label.right(), "{case}: {day}");
                 }
+                let today = at(cx, "fp-label today");
+                assert!(today.top() < rows[0].bottom(), "{case}: a day stands once");
                 // The box of a label goes on below its text.
                 let day = at(cx, "fp-label 10/28/2026").top();
                 let unit = cx.update(|window, _| u(1.).to_pixels(window.rem_size()));
@@ -505,6 +512,33 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Whichever line has the longest time, the words keep clear of it.
+    #[gpui::test]
+    fn the_longest_time_says_where_the_words_start(cx: &mut TestAppContext) {
+        let mut starts = |time: &'static str| {
+            let focus = cx.update(|cx| cx.focus_handle());
+            let page = ScrollHandle::new();
+            let cx = probe::window(cx, move |_, _| {
+                let mut row = rows(std::slice::from_ref(&focus)).remove(0);
+                row.time = Some(time.into());
+                VersionRows::new(
+                    "versions",
+                    EntryShape::default(),
+                    "Earlier versions",
+                    ["As of".into(), "Changed after that".into()],
+                    &page,
+                )
+                .now(now())
+                .rows([row])
+                .into_any_element()
+            });
+            ["fp-version-now-what", "fp-version-what"].map(|words| at(cx, words).left())
+        };
+        let longest = starts("17:05");
+        assert_eq!(longest[0], longest[1]);
+        assert_eq!(starts("8:05"), longest);
     }
 
     /// With large text in a small window a label stands over its value, and
@@ -602,5 +636,9 @@ mod tests {
             let times = names.iter().filter(|name| **name == says).count();
             assert_eq!(times, 1, "{says}");
         }
+        let rows = said.iter().filter(|node| node.role == Role::ListItem);
+        let places: Vec<_> = rows.map(|row| row.place).collect();
+        let all = [1, 2, 3, 4, 5].map(|at| Some((at, 5)));
+        assert_eq!(places, all, "the entry as it is counts as well");
     }
 }

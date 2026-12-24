@@ -220,6 +220,19 @@ fn it_does_not_wait_behind_another_entry(cx: &mut TestAppContext) {
     assert_eq!(app.on_versions(cx), None);
 
     app.open_a_version(cx, 1);
+    app.pick(cx, "Bookshop");
+    assert_eq!(app.on_versions(cx), None, "its own row leads to the entry");
+
+    app.open_a_version(cx, 1);
+    app.keys(cx, "cmd-f");
+    app.see(cx).simulate_input("Alone");
+    assert!(app.shown(cx).is_some_and(|key| key == app.id(cx, "Alone")));
+    app.keys(cx, "escape");
+    app.keys(cx, "escape");
+    app.pick(cx, "Bookshop");
+    assert_eq!(app.on_versions(cx), None, "nor behind a search");
+
+    app.open_a_version(cx, 1);
     app.lock(cx);
     app.unlock(cx, "Work", with_versions());
     assert_eq!(app.on_versions(cx), None);
@@ -316,6 +329,12 @@ fn an_old_password_covers_itself_again(cx: &mut TestAppContext) {
     assert!(shows(cx).is_none() && !drawn(cx), "covered at first");
     app.eye(cx);
     assert!(shows(cx).as_deref() == Some(PASSWORDS[0]) && drawn(cx));
+    app.view.update(cx, |view, cx| {
+        view.covered = true;
+        let value = view.revealed_in_version(&FieldId::Password, cx);
+        assert!(value.is_none(), "for no frame under the lock screen");
+        view.covered = false;
+    });
     app.wait(cx, Duration::from_secs(59));
     assert!(shows(cx).is_some(), "as long as the one of today");
     app.wait(cx, Duration::from_secs(2));
@@ -355,6 +374,42 @@ fn the_password_of_today_stays_covered_beside_an_old_one(cx: &mut TestAppContext
         let today = view.revealed_value(&key, &FieldId::Password, cx);
         assert!(today.is_none());
     });
+}
+
+/// The button of the page that comes up is under the mouse, and the second
+/// half of a double click does not mean it.
+#[gpui::test]
+fn the_eye_of_a_version_waits_until_it_was_seen(cx: &mut TestAppContext) {
+    let app = open(cx, with_versions());
+    app.open_the_list(cx);
+    app.click_on(cx, "fp-version-1");
+    app.eye(cx);
+    assert!(app.old_password_on_screen(cx).is_none());
+    app.wait(cx, A_MOMENT);
+    app.eye(cx);
+    assert!(app.old_password_on_screen(cx).is_some());
+}
+
+/// Return in the list of "Security" is for the button of the advice, and
+/// that is not there beside a version.
+#[gpui::test]
+fn no_advice_is_followed_from_a_version(cx: &mut TestAppContext) {
+    let app = open(cx, with_versions());
+    app.go_to_security(cx);
+    let key = app.pick(cx, "Bookshop");
+    app.wait(cx, Duration::from_secs(2));
+    app.with(cx, |view, window, cx| {
+        view.open_versions(&ClickEvent::default(), &key, window, cx);
+    });
+    app.wait(cx, Duration::from_secs(2));
+    assert_eq!(app.on_versions(cx), Some(None));
+    app.with(cx, |view, window, cx| view.press_return_apart(window, cx));
+    assert_eq!(app.overlay(cx), Overlay::None);
+    assert_eq!(app.on_versions(cx), Some(None));
+    app.keys(cx, "escape");
+    app.wait(cx, Duration::from_secs(2));
+    app.with(cx, |view, window, cx| view.press_return_apart(window, cx));
+    assert_ne!(app.overlay(cx), Overlay::None, "and there it is again");
 }
 
 // ------------------------------------------------------- a sync meanwhile --

@@ -657,6 +657,9 @@ fn the_entry_stays_in_its_folder() {
         .remove();
     let mut document = document(database);
     let then = Held::of(&document, &id, Some(0));
+    let version = document.version(&id, 0).expect("the version");
+    let path = version.entry.group_path.last().map(String::as_str);
+    assert_eq!(path, Some("New"), "where the entry is found today");
     assert_eq!(bring_back(&mut document, &id, 0), BroughtBack::Done);
     let entry = document.database.entry(entry_id(&id)).expect("the entry");
     assert!(entry.parent().id() == folders[1]);
@@ -823,7 +826,8 @@ fn the_marks_of_ferrispass_stay_as_they_are() {
     assert!(entry.custom_data["Plugin"].value == item("1").value);
 }
 
-/// The password that was still to be changed on a website is gone.
+/// The password that was still to be changed on a website is gone, and what
+/// was known of its strength.
 #[test]
 fn a_step_that_waits_for_the_password_is_over() {
     for (case, change, over) in [
@@ -840,7 +844,11 @@ fn a_step_that_waits_for_the_password_is_over() {
     ] {
         let (mut document, id) = grown(&[change]);
         document.mark_step(&id, true);
+        let held = entry_id(&id);
+        let (stamp, password) = document.password_to_estimate(held).expect("one");
+        document.keep_strength(held, stamp, password.strength());
         assert_eq!(bring_back(&mut document, &id, 0), BroughtBack::Done);
+        assert_eq!(document.strengths_kept() == 0, over, "{case}");
         assert_eq!(document.mark_step(&id, false).is_none(), over, "{case}");
     }
 }

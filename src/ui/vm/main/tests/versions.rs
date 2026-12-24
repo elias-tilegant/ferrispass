@@ -5,6 +5,7 @@ use super::super::versions::{BringsBack, OneVersion, Shows, VersionList, WayBack
 use super::*;
 use crate::custom_icon::tests::png;
 use crate::keepass::append_version;
+use crate::ui::vm::question::QUESTION_RESTS;
 
 /// The bookshop as a household has it for years: with a new password now and
 /// then, and once with everything new.
@@ -394,6 +395,76 @@ fn the_question_names_what_is_lost() {
     window.vm.answer_no();
     window.refresh();
     assert!(matches!(window.version().1.back, WayBack::Offered { .. }));
+}
+
+/// A yes counts once the question was there to be read.
+#[test]
+fn a_question_takes_no_answer_before_it_was_read() {
+    let mut window = open_shop();
+    window.change(|document| {
+        document.synced_for_test(|database| database.meta.history_max_items = Some(0));
+    });
+    window.refresh();
+    window.open_versions();
+    window.open_version(1);
+    let now = Instant::now();
+    assert!(window.vm.press_bring_back(now) == BringsBack::Asked);
+    window.refresh();
+    let read = now + QUESTION_RESTS;
+    assert!(
+        window.vm.press_bring_back(read) == BringsBack::Nothing,
+        "it was not on the screen"
+    );
+    let question = window.vm.version_question().expect("a question");
+    question.question_drawn(now);
+    assert!(window.vm.press_bring_back(now) == BringsBack::Nothing);
+    let answer = window.vm.press_bring_back(read);
+    assert!(matches!(
+        answer,
+        BringsBack::Run {
+            number: 1,
+            lose_now: true,
+            ..
+        }
+    ));
+}
+
+/// Whatever takes the page of a version away covers what it showed.
+#[test]
+fn a_secret_of_a_version_goes_with_its_page() {
+    type Way = fn(&mut Window);
+    let ways = [
+        ("to the list", (|window| window.vm.leave_version()) as Way),
+        ("to the entry", |window| window.vm.close_versions()),
+        ("to another version", |window| window.vm.open_version(0)),
+        ("what is read anew", |window| {
+            window.vm.read_versions_again();
+        }),
+        ("a sync", |window| {
+            window.change(|document| {
+                change_shop(document, |mut entry| {
+                    step(&mut entry, at(23, 9, 0), |entry| {
+                        entry.set_protected("Password", "from another Mac");
+                    });
+                });
+            });
+            window.refresh();
+        }),
+        ("a click on the row of the entry", |window| {
+            window.pick("Buchladen");
+            assert!(window.vm.versions().is_none(), "it leads to the entry");
+        }),
+    ];
+    for (case, goes) in ways {
+        let mut window = open_shop();
+        window.open_versions();
+        window.open_version(1);
+        let now = Instant::now();
+        window.vm.reveal_in_version(FieldId::Password, now);
+        assert!(window.vm.revealed(now).is_some(), "{case}");
+        goes(&mut window);
+        assert!(window.vm.revealed(now).is_none(), "{case}");
+    }
 }
 
 #[test]
