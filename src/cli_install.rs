@@ -1,9 +1,14 @@
 //! Registration of the CLI shipped inside the FerrisPass macOS app bundle.
 
-use std::{env, fs, io, path::PathBuf, process::Command};
+#[cfg(target_os = "macos")]
+use std::process::Command;
+use std::{env, fs, io, path::PathBuf};
 
 use thiserror::Error;
 
+#[cfg(target_os = "windows")]
+const CLI_NAME: &str = "ferrispass-cli.exe";
+#[cfg(not(target_os = "windows"))]
 const CLI_NAME: &str = "ferrispass-cli";
 #[cfg(target_os = "macos")]
 const MACOS_LINK: &str = "/usr/local/bin/ferrispass-cli";

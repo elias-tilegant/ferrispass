@@ -6,7 +6,7 @@
 //! On macOS:   `~/Library/Application Support/ferrispass/sync/<hash>.json`
 //! On Linux:   `$XDG_CONFIG_HOME/ferrispass/sync/<hash>.json` (or
 //!             `~/.config/ferrispass/sync/<hash>.json` if XDG not set)
-//! Windows is unsupported in this MVP - see plan §Risks.
+//! On Windows: `%APPDATA%\ferrispass\sync\<hash>.json`
 //!
 //! What's *not* in this file: the OAuth refresh token. Tokens live in the
 //! macOS Keychain (see `tokens.rs`). The config holds the durable identifiers
@@ -387,24 +387,40 @@ fn sync_dir() -> Result<PathBuf, ConfigError> {
 }
 
 pub(crate) fn app_support_dir() -> Result<PathBuf, ConfigError> {
-    let home =
-        env::var_os("HOME").ok_or_else(|| ConfigError::NoSupportDir("$HOME not set".into()))?;
-    let mut p = PathBuf::from(home);
-    if cfg!(target_os = "macos") {
-        p.push("Library/Application Support");
-    } else if cfg!(target_os = "linux") {
-        // Honour XDG when set; otherwise fall back to the conventional default.
-        if let Some(xdg) = env::var_os("XDG_CONFIG_HOME") {
-            p = PathBuf::from(xdg);
-        } else {
-            p.push(".config");
-        }
+    let mut p = if cfg!(target_os = "windows") {
+        let base = env::var_os("APPDATA")
+            .or_else(|| env::var_os("LOCALAPPDATA"))
+            .or_else(|| {
+                env::var_os("USERPROFILE").map(|profile| {
+                    PathBuf::from(profile)
+                        .join("AppData")
+                        .join("Roaming")
+                        .into_os_string()
+                })
+            })
+            .ok_or_else(|| ConfigError::NoSupportDir("APPDATA not set".into()))?;
+        PathBuf::from(base)
     } else {
-        return Err(ConfigError::NoSupportDir(format!(
-            "unsupported platform: {}",
-            env::consts::OS
-        )));
-    }
+        let home =
+            env::var_os("HOME").ok_or_else(|| ConfigError::NoSupportDir("$HOME not set".into()))?;
+        let mut p = PathBuf::from(home);
+        if cfg!(target_os = "macos") {
+            p.push("Library/Application Support");
+        } else if cfg!(target_os = "linux") {
+            // Honour XDG when set; otherwise fall back to the conventional default.
+            if let Some(xdg) = env::var_os("XDG_CONFIG_HOME") {
+                p = PathBuf::from(xdg);
+            } else {
+                p.push(".config");
+            }
+        } else {
+            return Err(ConfigError::NoSupportDir(format!(
+                "unsupported platform: {}",
+                env::consts::OS
+            )));
+        }
+        p
+    };
     p.push("ferrispass");
     Ok(p)
 }

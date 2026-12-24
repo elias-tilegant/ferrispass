@@ -13,9 +13,9 @@
 //! ignored by the OS.
 
 /// `true` if the host process is trusted to use the macOS Accessibility
-/// APIs. Always `true` on non-macOS targets so the rest of the auto-
-/// type pipeline can stay platform-agnostic in its plumbing without
-/// littering `cfg` everywhere.
+/// APIs. Always `true` on non-macOS targets: Windows needs no permission
+/// prompt to send keystrokes or read a window title, and keeping the answer
+/// true lets the rest of the pipeline stay platform-agnostic.
 pub fn is_trusted() -> bool {
     #[cfg(target_os = "macos")]
     {

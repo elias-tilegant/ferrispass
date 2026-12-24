@@ -28,6 +28,9 @@ const MAX_BUNDLE_BYTES: u64 = 512 * 1024 * 1024;
 /// Ask the GitHub-hosted, signed manifest whether a newer release exists.
 /// Blocking: call from `cx.background_spawn`.
 pub fn check() -> Result<Option<UpdateInfo>, UpdateError> {
+    if cfg!(target_os = "windows") {
+        return Err(UpdateError::UnsupportedPlatform);
+    }
     ensure_signing_configured()?;
 
     let release = fetch_verified_manifest()?;
@@ -54,6 +57,9 @@ pub fn install<F>(expected: &UpdateInfo, on_progress: F) -> Result<UpdateInfo, U
 where
     F: Fn(usize, Option<u64>) + Send + 'static,
 {
+    if cfg!(target_os = "windows") {
+        return Err(UpdateError::UnsupportedPlatform);
+    }
     let release = fetch_verified_manifest()?;
 
     release.validate_expected_candidate(expected)?;

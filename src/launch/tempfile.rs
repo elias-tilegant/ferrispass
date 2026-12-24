@@ -255,6 +255,20 @@ fn instance_tag() -> String {
 }
 
 /// Strip anything that would be questionable in a directory name.
+#[cfg(not(unix))]
+fn sanitize(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect();
+    if cleaned.is_empty() {
+        "anon".into()
+    } else {
+        cleaned
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

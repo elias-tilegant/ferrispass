@@ -29,7 +29,7 @@ pub(crate) const STANDARD_FIELDS: &[&str] = &[
 ];
 use std::{
     collections::{HashMap, hash_map::DefaultHasher},
-    fs::{self, File},
+    fs::File,
     hash::{Hash, Hasher},
     io::{Cursor, Read},
     path::{Path, PathBuf},
@@ -53,7 +53,7 @@ impl KeePassRepository {
         password: &str,
         keyfile: Option<&Path>,
     ) -> Result<VaultDocument, DatabaseOpenError> {
-        let storage_path = fs::canonicalize(path.as_ref())?;
+        let storage_path = crate::platform::canonicalize(path.as_ref())?;
         let bytes = read_database_bytes(&storage_path)?;
         let revision = crate::keepass::document::DiskRevision::from_bytes(&bytes);
         let mut key = DatabaseKey::new();

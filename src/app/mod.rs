@@ -76,7 +76,13 @@ pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub fn run() {
     let application = gpui_platform::application()
-        .with_quit_mode(QuitMode::Explicit)
+        // On Windows closing the window quits, the way every other Windows
+        // app behaves. macOS keeps the process alive for the Dock icon.
+        .with_quit_mode(if cfg!(target_os = "windows") {
+            QuitMode::LastWindowClosed
+        } else {
+            QuitMode::Explicit
+        })
         .with_assets(assets::AppAssets::new());
 
     // Cmd+W locks the vault and closes the window without ending the process,
@@ -98,7 +104,7 @@ pub fn run() {
 
         let app_state = cx.new(|cx| {
             let mut state = AppState::with_resume();
-            if startup_settings.auto_update_check_enabled {
+            if startup_settings.auto_update_check_enabled && !cfg!(target_os = "windows") {
                 state.start_update_check(cx);
             }
             state
@@ -108,6 +114,15 @@ pub fn run() {
         // Held globally so a window closed with Cmd+W can be reopened from
         // the Dock against the same state, rather than restarting the app.
         cx.set_global(SharedAppState(app_state.clone()));
+        // macOS gets lock-screen notifications from its session monitor.
+        // Elsewhere a system sleep locks every open vault here.
+        #[cfg(not(target_os = "macos"))]
+        cx.on_system_sleep(|cx| {
+            crate::app::with_shared_state(cx, |state, cx| {
+                let _ = state.lock_vault(cx);
+            });
+        })
+        .detach();
         open_main_window(cx, app_state, startup_settings.window);
     });
 }
@@ -151,6 +166,11 @@ fn open_main_window(
             window_min_size: Some(size(px(860.), px(560.))),
             titlebar: Some(TitlebarOptions {
                 title: Some(SharedString::from(APP_NAME)),
+                // On Windows GPUI hides the native caption and the shell
+                // draws gpui-component's TitleBar with the drag region and
+                // window controls. macOS keeps the native title bar with the
+                // traffic lights.
+                appears_transparent: cfg!(target_os = "windows"),
                 ..TitlebarOptions::default()
             }),
             ..WindowOptions::default()

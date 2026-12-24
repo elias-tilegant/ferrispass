@@ -60,4 +60,11 @@ pub enum UpdateError {
     /// possible until they do.
     #[error("update signing isn't configured for this build (placeholder public key)")]
     PlaceholderKey,
+
+    /// This build's platform has no signed update bundle in the release
+    /// manifest. Download new versions from the Releases page.
+    #[error(
+        "automatic updates are not available on Windows yet; download new releases from GitHub"
+    )]
+    UnsupportedPlatform,
 }

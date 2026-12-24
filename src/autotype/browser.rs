@@ -29,11 +29,14 @@
 //! What this cannot see is an app that shows web pages in a window of its own
 //! and is not registered for them. SECURITY.md says so.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(target_os = "macos")]
+use std::path::PathBuf;
 
 use crate::autotype::window::FrontApp;
 
 /// What macOS knows about apps and web pages.
+#[cfg(target_os = "macos")]
 trait Registry {
     /// `true` if the app's own `Info.plist` names http or https addresses.
     fn declares_web_pages(&self, app: &Path) -> bool;
@@ -46,10 +49,25 @@ trait Registry {
 
 /// `true` when `app` shows web pages, or when that cannot be ruled out. Asks
 /// macOS, which takes a few milliseconds the first time.
+#[cfg(target_os = "macos")]
 pub(super) fn is_browser(app: &FrontApp) -> bool {
     shows_web_pages(app, &MacOs)
 }
 
+/// Windows has no registry of apps that open web addresses. The process path
+/// gives the executable name, which the same known-browser list covers.
+#[cfg(target_os = "windows")]
+pub(super) fn is_browser(app: &FrontApp) -> bool {
+    is_known_name(&app.name) || is_known_name(bundle_name(&app.path).unwrap_or_default())
+}
+
+/// Other platforms have no browser discovery yet; err on the safe side.
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+pub(super) fn is_browser(app: &FrontApp) -> bool {
+    is_known_name(&app.name) || is_known_name(bundle_name(&app.path).unwrap_or_default())
+}
+
+#[cfg(target_os = "macos")]
 fn shows_web_pages(app: &FrontApp, macos: &impl Registry) -> bool {
     if is_known_name(&app.name)
         || bundle_name(&app.path).is_some_and(is_known_name)
@@ -75,6 +93,7 @@ fn shows_web_pages(app: &FrontApp, macos: &impl Registry) -> bool {
 
 /// `com.google.Chrome.app.code`, `com.google.Chrome.app`, `com.google.Chrome`,
 /// `com.google` and `com`.
+#[cfg(target_os = "macos")]
 fn itself_and_above(id: &str) -> impl Iterator<Item = &str> {
     std::iter::successors(Some(id).filter(|id| !id.is_empty()), |id| {
         id.rsplit_once('.').map(|(above, _)| above)
@@ -93,6 +112,7 @@ fn bundle_name(path: &Path) -> Option<&str> {
     }
 }
 
+#[cfg(target_os = "macos")]
 struct MacOs;
 
 #[cfg(target_os = "macos")]
@@ -153,23 +173,9 @@ fn paths(urls: &objc2_foundation::NSArray<objc2_foundation::NSURL>) -> Vec<PathB
         .collect()
 }
 
-#[cfg(not(target_os = "macos"))]
-impl Registry for MacOs {
-    fn declares_web_pages(&self, _app: &Path) -> bool {
-        false
-    }
-
-    fn for_web_pages(&self) -> Vec<PathBuf> {
-        Vec::new()
-    }
-
-    fn with_identifier(&self, _id: &str) -> Vec<PathBuf> {
-        Vec::new()
-    }
-}
-
 /// Browsers that do not say they are one. The test versions of the first two
 /// have the same beginning.
+#[cfg(target_os = "macos")]
 fn is_known_identifier(id: &str) -> bool {
     let id = id.to_ascii_lowercase();
     [
@@ -226,10 +232,18 @@ fn is_known_name(raw: &str) -> bool {
             | "chatgpt atlas"
             | "helium"
             | "ladybird"
+            // Windows executable names, read from the process path.
+            | "chrome"
+            | "msedge"
+            | "msedgewebview2"
+            | "brave"
+            | "iexplore"
+            | "tor"
+            | "mullvad-browser"
     )
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
 

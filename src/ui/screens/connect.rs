@@ -355,8 +355,8 @@ fn render_signing_in(challenge: &DeviceCodeChallenge, cx: &mut Context<AppShell>
                                 .child("Open in browser")
                                 .hover_press(palette::blue_hover())
                                 .on_click(cx.listener(
-                                    move |_: &mut AppShell, _: &ClickEvent, _, _| {
-                                        AppShell::open_browser(&verification_uri_for_open);
+                                    move |_: &mut AppShell, _: &ClickEvent, _, cx| {
+                                        AppShell::open_browser(&verification_uri_for_open, cx);
                                     },
                                 )),
                         ),

@@ -47,6 +47,19 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 use zeroize::Zeroizing;
 
+/// The platform's user home directory. Windows uses `USERPROFILE`; Unix
+/// uses `HOME`.
+fn home_dir() -> Option<std::ffi::OsString> {
+    #[cfg(target_os = "windows")]
+    {
+        std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        std::env::var_os("HOME")
+    }
+}
+
 struct EditPrefill {
     id: String,
     title: String,
@@ -357,6 +370,19 @@ const AUTO_TYPE_ENTRY_GONE: &str =
 /// The longest window title a notification shows.
 const AUTO_TYPE_TITLE_CHARS: usize = 80;
 
+/// Placeholder for the vault search field, naming the shortcut on this
+/// platform.
+fn search_placeholder() -> &'static str {
+    #[cfg(target_os = "macos")]
+    {
+        "Search vault…  ⌘F"
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        "Search vault…  Ctrl+F"
+    }
+}
+
 impl AppShell {
     pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let password_input = cx.new(|cx| {
@@ -367,7 +393,7 @@ impl AppShell {
         let keyfile_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Optional key file path"));
         let search_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Search vault…  ⌘F"));
+            cx.new(|cx| InputState::new(window, cx).placeholder(search_placeholder()));
         let new_entry_title_input = cx.new(|cx| InputState::new(window, cx).placeholder("Title"));
         let new_entry_username_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Username"));
@@ -1195,7 +1221,7 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         let suggested_name = hit.name.clone();
-        let initial_dir = std::env::var_os("HOME")
+        let initial_dir = home_dir()
             .map(|h| PathBuf::from(h).join("Documents"))
             .unwrap_or_else(|| PathBuf::from("."));
         let picker = cx.prompt_for_new_path(&initial_dir, Some(&suggested_name));
@@ -1246,7 +1272,7 @@ impl AppShell {
             || "vault.kdbx".to_string(),
             |name| name.to_string_lossy().into_owned(),
         );
-        let initial_dir = std::env::var_os("HOME")
+        let initial_dir = home_dir()
             .map(|home| PathBuf::from(home).join("Documents"))
             .unwrap_or_else(|| PathBuf::from("."));
         let picker = cx.prompt_for_new_path(&initial_dir, Some(&suggested_name));
@@ -1268,7 +1294,7 @@ impl AppShell {
             .read(cx)
             .active_vault_file_name()
             .unwrap_or_else(|| "vault.kdbx".into());
-        let initial_dir = std::env::var_os("HOME")
+        let initial_dir = home_dir()
             .map(|home| {
                 let cloud =
                     PathBuf::from(&home).join("Library/Mobile Documents/com~apple~CloudDocs");
@@ -1295,15 +1321,13 @@ impl AppShell {
     /// Open a URL in the user's default browser. Used by the device-code
     /// step's "Open in browser" button - opens https://microsoft.com/devicelogin
     /// (or whatever the server gave us) so the user doesn't have to copy/paste.
-    pub fn open_browser(url: &str) {
-        // macOS only for now (matches the rest of the MVP scope). On other
-        // platforms this is a no-op; the user can copy the URL manually.
+    pub fn open_browser(url: &str, cx: &mut gpui::App) {
         #[cfg(target_os = "macos")]
         {
             let _ = std::process::Command::new("open").arg(url).spawn();
         }
         #[cfg(not(target_os = "macos"))]
-        let _ = url;
+        cx.open_url(url);
     }
 
     /// Snapshot the AddEntry form into an `EntryDraft`. Tags aren't editable
@@ -3873,7 +3897,7 @@ impl AppShell {
         };
         #[cfg(not(target_os = "macos"))]
         let write = {
-            cx.write_to_clipboard(ClipboardItem::new_string(value));
+            cx.write_to_clipboard(ClipboardItem::new_string(value.to_string()));
             self.next_portable_clipboard_write = self.next_portable_clipboard_write.wrapping_add(1);
             PendingClipboardWrite::Portable(self.next_portable_clipboard_write)
         };
@@ -4131,7 +4155,7 @@ impl Render for AppShell {
         let clipboard_pill = self.render_clipboard_pill();
         let modal_overlay = self.render_modal_overlay(cx);
 
-        div()
+        let root = div()
             .key_context(APP_CONTEXT)
             .track_focus(&self.focus_handle)
             // Reset the idle clock on any user input. Setting an
@@ -4188,7 +4212,34 @@ impl Render for AppShell {
             .text_color(cx.theme().foreground)
             .child(body)
             .children(modal_overlay)
-            .children(clipboard_pill)
+            .children(clipboard_pill);
+
+        #[cfg(target_os = "windows")]
+        {
+            // GPUI's Windows backend draws no native title bar, so the
+            // window carries its own with the drag region and the
+            // minimise, maximise and close controls Windows users expect.
+            use gpui::{ParentElement as _, Styled as _, px};
+            gpui::div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .overflow_hidden()
+                .child(
+                    gpui_component::TitleBar::new().child(
+                        gpui::div()
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child("FerrisPass"),
+                    ),
+                )
+                .child(gpui::div().size_full().flex_1().min_h(px(0.)).child(root))
+                .into_any_element()
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            root.into_any_element()
+        }
     }
 }
 
@@ -4284,10 +4335,23 @@ fn in_words(foreground: &autotype::ForegroundInfo) -> (&str, String) {
     }
 }
 
+/// How the in-app Auto-Type shortcut is spelled on this platform.
+fn auto_type_shortcut() -> &'static str {
+    #[cfg(target_os = "macos")]
+    {
+        "⌘⇧T"
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        "Ctrl+Shift+T"
+    }
+}
+
 fn several_matches_message(foreground: &autotype::ForegroundInfo) -> String {
     let (_, window) = in_words(foreground);
     format!(
-        "More than one entry matches {window}. Select the right one in FerrisPass and press ⌘⇧T."
+        "More than one entry matches {window}. Select the right one in FerrisPass and press {shortcut}.",
+        shortcut = auto_type_shortcut()
     )
 }
 
@@ -4309,12 +4373,14 @@ fn no_match_message(foreground: &autotype::ForegroundInfo, held_back: bool) -> S
         };
         format!(
             "{what} {app} opens web pages, and a page chooses its own title. Check the address, \
-             select the entry in FerrisPass and press ⌘⇧T."
+             select the entry in FerrisPass and press {shortcut}.",
+            shortcut = auto_type_shortcut()
         )
     } else if window == app {
         format!(
             "No matching entry for {app}: its window has no title FerrisPass can read. Select \
-             the entry in FerrisPass and press ⌘⇧T."
+             the entry in FerrisPass and press {shortcut}.",
+            shortcut = auto_type_shortcut()
         )
     } else {
         format!(
@@ -4349,7 +4415,7 @@ mod tests {
         let message = no_match_message(&in_front("Citrix Viewer", ""), false);
         assert!(message.contains("Citrix Viewer"));
         assert!(!message.contains("association"));
-        assert!(message.contains("⌘⇧T"));
+        assert!(message.contains(auto_type_shortcut()));
     }
 
     #[test]
@@ -4357,7 +4423,7 @@ mod tests {
         let message = no_match_message(&in_front("Safari", "Sign in to GitHub"), false);
         assert!(message.contains("\"Sign in to GitHub\" in Safari"));
         assert!(message.contains("Check the address"));
-        assert!(message.contains("⌘⇧T"));
+        assert!(message.contains(auto_type_shortcut()));
         // Nothing to add, and no association that was passed over.
         assert!(!message.contains("association"));
     }
@@ -4369,14 +4435,14 @@ mod tests {
             "A window association matches \"Sign in to GitHub\" in Safari, but is not used there."
         ));
         assert!(message.contains("a page chooses its own title"));
-        assert!(message.contains("⌘⇧T"));
+        assert!(message.contains(auto_type_shortcut()));
     }
 
     #[test]
     fn several_matches_ask_for_a_choice_and_not_for_an_association() {
         let message = several_matches_message(&in_front("TextEdit", "GitHub login"));
         assert!(message.starts_with("More than one entry matches \"GitHub login\" in TextEdit."));
-        assert!(message.contains("⌘⇧T"));
+        assert!(message.contains(auto_type_shortcut()));
         assert!(!message.contains("association"));
     }
 

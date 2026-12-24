@@ -24,6 +24,7 @@ pub use platform::{clear_if_unchanged, write_secret_text};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ClipboardChangeCount(isize);
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 impl ClipboardChangeCount {
     pub(crate) const fn from_raw(value: isize) -> Self {
         Self(value)

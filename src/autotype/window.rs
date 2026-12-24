@@ -120,12 +120,37 @@ fn describe_app(app: &objc2_app_kit::NSRunningApplication) -> FrontApp {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "windows")]
+pub fn front_app() -> Option<FrontApp> {
+    let process = front_window::foreground_process()?;
+    Some(FrontApp {
+        pid: process.pid,
+        name: process
+            .path
+            .file_stem()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        id: String::new(),
+        path: process.path,
+    })
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn front_app() -> Option<FrontApp> {
     None
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "windows")]
+pub(super) fn name_of(pid: i32) -> String {
+    front_window::process_path(pid)
+        .and_then(|path| {
+            path.file_stem()
+                .map(|name| name.to_string_lossy().into_owned())
+        })
+        .unwrap_or_default()
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub(super) fn name_of(_pid: i32) -> String {
     String::new()
 }

@@ -1,4 +1,5 @@
 //! SAP GUI launcher backend (macOS).
+
 //!
 //! Composes a `.sapc` file with the connection string + login params,
 //! then asks Launch Services to open it via `open <path>`. SAP GUI
@@ -95,6 +96,7 @@ pub static SAP_GUI_MAC: SapGuiMacLauncher = SapGuiMacLauncher;
 
 pub struct SapGuiMacLauncher;
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 impl Launcher for SapGuiMacLauncher {
     fn supports(&self, entry: &VaultEntry) -> bool {
         // Both HOST and INSTANCE are needed to compose a working
@@ -159,6 +161,7 @@ impl Launcher for SapGuiMacLauncher {
 /// First-match lookup. Custom-field keys are unique per entry on
 /// disk, but the snapshot is just a `Vec` - `find` is O(n) on a
 /// list that's tiny in practice (typical entry has <10 custom fields).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn lookup(fields: &[CustomField], key: &str) -> Option<String> {
     fields
         .iter()
@@ -184,6 +187,7 @@ fn lookup(fields: &[CustomField], key: &str) -> Option<String> {
 ///   value we don't recognise, don't silently reshape it. Worst case
 ///   the launch fails with a clear SAP-side error rather than us
 ///   producing a wrong port behind their back.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn resolve_instance_port(raw: &str) -> String {
     let is_all_digits = !raw.is_empty() && raw.chars().all(|c| c.is_ascii_digit());
     match raw.len() {
@@ -196,6 +200,7 @@ fn resolve_instance_port(raw: &str) -> String {
 /// is not client `001`. Numeric values shorter than three digits get their
 /// leading zeros back (a spreadsheet or a hand-typed field often drops
 /// them); anything else passes through for SAP GUI to judge.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn normalize_client(raw: &str) -> String {
     if !raw.is_empty() && raw.len() < 3 && raw.chars().all(|c| c.is_ascii_digit()) {
         format!("{raw:0>3}")
@@ -208,6 +213,7 @@ fn normalize_client(raw: &str) -> String {
 /// off, anything else (including the field being absent) leaves it
 /// on. The user's reference payload had `expert=true`; we keep that
 /// as the default rather than silently changing behaviour.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn expert_flag(fields: &[CustomField]) -> bool {
     let Some(value) = lookup(fields, KEY_EXPERT) else {
         return true;

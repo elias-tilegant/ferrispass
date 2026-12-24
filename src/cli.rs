@@ -1,8 +1,9 @@
 //! Headless, machine-readable FerrisPass command line interface.
 
+#[cfg(unix)]
+use std::fs::File;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::{
-    fs::File,
     io::Read as _,
     path::{Path, PathBuf},
 };
@@ -539,7 +540,7 @@ fn launch_error(error: crate::launch::LaunchError) -> CliError {
 
 fn sync_status(vault: &Path) -> Result<Value, CliError> {
     let canonical =
-        std::fs::canonicalize(vault).map_err(|e| CliError::new("io", 7, e.to_string()))?;
+        crate::platform::canonicalize(vault).map_err(|e| CliError::new("io", 7, e.to_string()))?;
     let config = crate::sync::config::load(&canonical)
         .map_err(sync_error)?
         .ok_or_else(|| {
@@ -565,7 +566,7 @@ fn execute_sync(
     vault: &Path,
 ) -> Result<Value, CliError> {
     let canonical =
-        std::fs::canonicalize(vault).map_err(|e| CliError::new("io", 7, e.to_string()))?;
+        crate::platform::canonicalize(vault).map_err(|e| CliError::new("io", 7, e.to_string()))?;
     let mut config = crate::sync::lock::retrying(
         || crate::sync::config::load(&canonical),
         crate::sync::config::ConfigError::is_busy,
@@ -932,7 +933,7 @@ fn unlock_password(cli: &Cli) -> Result<Zeroizing<String>, CliError> {
         .as_deref()
         .ok_or_else(|| CliError::new("missing_vault", 2, "--vault is required"))?;
     let canonical =
-        std::fs::canonicalize(vault).map_err(|e| CliError::new("io", 7, e.to_string()))?;
+        crate::platform::canonicalize(vault).map_err(|e| CliError::new("io", 7, e.to_string()))?;
     let registry = crate::biometric::registry::load_or_default();
     let enrollment = registry.get(&canonical).or_else(|| registry.get(vault));
     // Biometry needs a person in front of the machine. Preferring it whenever

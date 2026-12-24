@@ -1,0 +1,59 @@
+name: Windows CI
+
+on:
+  push:
+    branches: [master, main, rebuild]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Windows installer
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build release binaries
+        run: cargo build --locked --release --bin ferrispass --bin ferrispass-cli
+
+      - name: Read version
+        id: version
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+          $bundle = ($version -split '[-+]')[0]
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "bundle=$bundle" >> $env:GITHUB_OUTPUT
+
+      - name: Build NSIS installer
+        shell: pwsh
+        run: |
+          choco install nsis -y --no-progress
+          $version = '${{ steps.version.outputs.version }}'
+          $bundle = '${{ steps.version.outputs.bundle }}'
+          $binDir = Join-Path $env:GITHUB_WORKSPACE 'target\release'
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $out = Join-Path $env:GITHUB_WORKSPACE "dist\FerrisPass-Setup-$version-x64.exe"
+          & "C:\Program Files (x86)\NSIS\makensis.exe" "-DVERSION=$version" "-DVI_VERSION=$bundle" "-DBIN_DIR=$binDir" "-DOUTFILE=$out" "bundle\windows\installer.nsi"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-FileHash $out -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $out -Leaf)" } | Out-File "dist\SHA256SUMS" -Encoding ascii
+          Get-ChildItem dist
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: FerrisPass-Windows-Setup
+          path: |
+            dist/*.exe
+            dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 30

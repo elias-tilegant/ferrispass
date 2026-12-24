@@ -1556,7 +1556,7 @@ impl SavePayload {
         let (write_path, expected_revision) = match self.expected_storage.as_ref() {
             Some(state) => {
                 let current_target =
-                    fs::canonicalize(target_path).map_err(SaveError::ResolveTarget)?;
+                    crate::platform::canonicalize(target_path).map_err(SaveError::ResolveTarget)?;
                 if current_target != state.path {
                     return Err(SaveError::TargetChanged {
                         expected: state.path.clone(),
@@ -2004,6 +2004,8 @@ fn reject_hardlinked_target(path: &Path) -> Result<(), SaveError> {
             return Err(SaveError::HardlinkedTarget(path.to_path_buf()));
         }
     }
+    #[cfg(not(unix))]
+    let _ = path;
     Ok(())
 }
 
@@ -2018,12 +2020,13 @@ fn verify_disk_revision(path: &Path, expected: &DiskRevision) -> Result<(), Save
 
 fn canonical_target_path(target: &Path) -> Result<PathBuf, SaveError> {
     match fs::symlink_metadata(target) {
-        Ok(_) => return fs::canonicalize(target).map_err(SaveError::ResolveTarget),
+        Ok(_) => return crate::platform::canonicalize(target).map_err(SaveError::ResolveTarget),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(SaveError::ResolveTarget(error)),
     }
     let parent = target.parent().unwrap_or_else(|| Path::new("."));
-    let canonical_parent = fs::canonicalize(parent).map_err(SaveError::ResolveTarget)?;
+    let canonical_parent =
+        crate::platform::canonicalize(parent).map_err(SaveError::ResolveTarget)?;
     let file_name = target
         .file_name()
         .ok_or_else(|| SaveError::InvalidTarget(target.to_path_buf()))?;
@@ -2036,6 +2039,8 @@ fn sync_parent_directory(target: &Path) -> Result<(), io::Error> {
         let parent = target.parent().unwrap_or_else(|| Path::new("."));
         fs::File::open(parent).and_then(|dir| dir.sync_all())?;
     }
+    #[cfg(not(unix))]
+    let _ = target;
     Ok(())
 }
 
