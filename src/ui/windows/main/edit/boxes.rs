@@ -380,6 +380,11 @@ impl Editor {
             };
             self.boxes.push(field);
         }
+        // The frame on the screen holds these until the next one is drawn. The
+        // form has what was in them, and hears nothing from them any more.
+        for field in &mut before {
+            field.put("", window, cx);
+        }
         for at in 0..self.boxes.len() {
             let text = self.text(&self.boxes[at].key);
             let field = &mut self.boxes[at];

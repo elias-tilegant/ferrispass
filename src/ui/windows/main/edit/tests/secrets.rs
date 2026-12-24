@@ -573,3 +573,74 @@ fn a_form_that_goes_leaves_nothing_in_its_inputs(cx: &mut TestAppContext) {
         assert_eq!(left(cx), Vec::<SharedString>::new(), "{name}");
     }
 }
+
+/// A field can get another input while the form stays: a key for one-time codes
+/// gets dots once somebody has left it, and so does a field that is hidden.
+/// The old input has the text in the clear and is held by the frame on the
+/// screen. It is emptied, and the form keeps what was typed.
+#[gpui::test]
+fn an_input_that_is_replaced_is_left_empty(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    app.edit_entry(cx, "Savings");
+    let branch = app.form(cx, |form| {
+        let own = form.own.iter().find(|own| own.name == "Branch");
+        own.expect("the branch").number
+    });
+    let line = |cx: &mut TestAppContext, key: Key| {
+        let line = app.form(cx, |form| form.at(&key).and_then(|it| it.line()).cloned());
+        line.expect("a line")
+    };
+    let stands_in = |cx: &mut TestAppContext, line: &Entity<InputState>| {
+        line.read_with(cx, |line, _| line.value().to_string())
+    };
+    let before = line(cx, Key::OwnValue(branch));
+    assert_eq!(stands_in(cx, &before), "Harbor");
+    app.with(cx, |view, window, cx| {
+        view.run_own(branch, OwnVerb::Hide, window, cx);
+    });
+    assert_ne!(line(cx, Key::OwnValue(branch)), before);
+    assert_eq!(stands_in(cx, &before), "");
+    let text = |form: &Editor| form.text(&Key::OwnValue(branch)).to_string();
+    assert_eq!(app.form(cx, text), "Harbor");
+    app.leave_the_editor(cx);
+
+    app.edit_entry(cx, "Mailbox");
+    app.with(cx, |view, window, cx| {
+        view.add_field(crate::app::editor::Addition::OneTimeCode, window, cx);
+    });
+    let code = EntryField::OneTimeCode;
+    app.typed(cx, "JBSWY3DPEHPK3PXP");
+    let before = line(cx, code.clone().into());
+    assert_eq!(stands_in(cx, &before), "JBSWY3DPEHPK3PXP");
+    app.see(cx).deactivate_window();
+    cx.run_until_parked();
+    assert_ne!(line(cx, code.clone().into()), before);
+    assert_eq!(stands_in(cx, &before), "");
+    assert_eq!(app.value(cx, code), "JBSWY3DPEHPK3PXP");
+}
+
+/// The next form can open in the same step, and its inputs have the numbers of
+/// the old ones. Emptying those does not reach it.
+#[gpui::test]
+fn emptying_a_form_does_not_reach_the_next_one(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    app.edit_entry(cx, "Mailbox");
+    app.go(cx, PASSWORD);
+    app.typed(cx, "secret");
+    let numbers = |form: &Editor| form.boxes.iter().map(|it| it.id).collect::<Vec<_>>();
+    let before = app.form(cx, numbers);
+    let savings = app.id(cx, "Savings");
+    app.with(cx, |view, window, cx| {
+        view.close_editor(window, cx);
+        let session = view.state.read(cx).open_editor(savings.as_str());
+        view.begin(session.expect("the entry"), window, cx);
+    });
+    let now = app.form(cx, numbers);
+    assert!(before.iter().any(|number| now.contains(number)));
+    app.form(cx, |form| {
+        assert!(!form.touched && !form.session.has_changes());
+        assert_eq!(*form.session.text(EntryField::Username), *"4711");
+        assert_eq!(*form.session.text(PASSWORD), *"pw-bank");
+    });
+    assert_eq!(app.input(cx, EntryField::Username), "4711");
+}
