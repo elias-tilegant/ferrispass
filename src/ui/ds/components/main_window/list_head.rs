@@ -397,9 +397,10 @@ pub enum Voice {
     /// "Show". VoiceOver reads it out when it comes up and when it changes.
     News(SharedString, Option<Box<QuietVerb>>),
     /// What is wrong, in a few words, and stays so until somebody does
-    /// something: "Not saved: disk full" and "What to do".
+    /// something: "Not saved: disk full" and "What to do". Where that has no
+    /// room it is the second wording, "Not saved".
     Trouble {
-        words: SharedString,
+        words: [SharedString; 2],
         /// What VoiceOver reads out, which has room for all of it.
         says: SharedString,
         verb: Box<QuietVerb>,
@@ -546,7 +547,8 @@ impl RenderOnce for VoiceLine {
                     .into_any_element()
             }
             Voice::News(words, verb) => {
-                read_out(line, self.id, words.clone(), words, verb, surface).into_any_element()
+                let drawn = FadingName::new(words.clone(), surface).fill();
+                read_out(line, self.id, drawn, words, verb).into_any_element()
             }
             Voice::Trouble { words, says, verb } => {
                 let sign = glyph(FpIcon::StatusDanger, IconSize::Chip12)
@@ -554,10 +556,12 @@ impl RenderOnce for VoiceLine {
                     .mr(u(dimension::SPACE_6 - dimension::SPACE_16))
                     .text_color(colors.status_danger_text.hsla);
                 let line = line.text_color(colors.text_primary.hsla).child(sign);
-                read_out(line, self.id, words, says, Some(verb), surface).into_any_element()
+                let drawn = Fitting::new(words, u(TextStyle::Callout.line_height())).saying_less();
+                read_out(line, self.id, drawn, says, Some(verb)).into_any_element()
             }
             Voice::Copied { words, says, clear } => {
-                read_out(line, self.id, words, says, Some(clear), surface).into_any_element()
+                let drawn = FadingName::new(words, surface).fill();
+                read_out(line, self.id, drawn, says, Some(clear)).into_any_element()
             }
         }
     }
@@ -599,17 +603,11 @@ fn legend(marks: &[(VaultMark, SharedString)], whole: SharedString, surface: Hsl
 fn read_out(
     line: Div,
     id: ElementId,
-    words: SharedString,
+    drawn: impl IntoElement,
     says: SharedString,
     verb: Option<Box<QuietVerb>>,
-    surface: Hsla,
 ) -> Div {
-    let sentence = div()
-        .id(id)
-        .flex()
-        .flex_1()
-        .min_w(px(0.))
-        .child(FadingName::new(words, surface).fill());
+    let sentence = div().id(id).flex().flex_1().min_w(px(0.)).child(drawn);
     line.child(announced(sentence, says, Live::Polite))
         .children(verb.map(|verb| {
             div().flex_none().mr(u(-dimension::SPACE_8)).child(

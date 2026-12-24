@@ -21,6 +21,8 @@ use crate::tr;
 pub struct NotSaved {
     /// What happened, in a few words.
     pub in_short: SharedString,
+    /// That it is not saved, for a line without room for what happened.
+    pub shortest: SharedString,
     /// What happened, without a word about the save.
     pub why: SharedString,
     /// What happened.
@@ -46,6 +48,7 @@ pub fn not_saved(trouble: SaveTrouble, locked: bool) -> NotSaved {
         SaveTrouble::Unconfirmed => {
             return NotSaved {
                 in_short: in_short(trouble),
+                shortest: in_short(trouble),
                 why: tr!("save.unconfirmed"),
                 said: tr!("save.unconfirmed"),
                 still_here: None,
@@ -93,6 +96,7 @@ pub fn not_saved(trouble: SaveTrouble, locked: bool) -> NotSaved {
     };
     NotSaved {
         in_short: in_short(trouble),
+        shortest: tr!("main.sync.not_saved"),
         said: tr!("save.not_saved", why = &why),
         why,
         still_here: Some(tr!("save.still_here")),

@@ -116,7 +116,7 @@ impl MainView {
                 let text = save::not_saved(trouble, false);
                 let help = save::InTheBar::of(trouble).label();
                 Voice::Trouble {
-                    words: text.in_short,
+                    words: [text.in_short, text.shortest],
                     says: text.said,
                     verb: Box::new(
                         QuietVerb::new("main-save-help", help)
