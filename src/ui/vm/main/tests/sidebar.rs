@@ -84,6 +84,31 @@ fn a_vault_without_folders_offers_the_first_one() {
     assert_eq!(rows(&window)[2..4], ["Recently used", "[Vaults]"]);
 }
 
+/// After a menu or a name the keyboard goes back to the part of the sidebar it
+/// was in. There is a row for it in each, also in a vault without anything in
+/// it whose trash is switched off.
+#[test]
+fn every_part_of_the_sidebar_has_a_row() {
+    let mut window = open(vault(|_| {}));
+    for trash_is_on in [true, false] {
+        window.change(|document| {
+            document.synced_for_test(|vault| {
+                vault.meta.recyclebin_enabled = Some(trash_is_on);
+            });
+        });
+        window.refresh();
+        assert_eq!(window.vm.trash_is_off(), !trash_is_on);
+        let sidebar = window.vm.sidebar().expect("a sidebar");
+        for zone in [Zone::Top, Zone::Middle, Zone::Foot] {
+            let mut rows = sidebar.rows.iter().filter(|row| row.zone == zone);
+            assert!(
+                rows.any(|row| !matches!(row.item, SidebarItem::Head(_))),
+                "{zone:?}, with the trash: {trash_is_on}"
+            );
+        }
+    }
+}
+
 #[test]
 fn only_an_unfolded_folder_shows_what_is_in_it() {
     let nested = |expanded: bool| {
