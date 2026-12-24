@@ -843,13 +843,14 @@ fn fields(
 /// shows nor opens an address.
 fn left_out(kind: ListKind, whole: &VaultEntry, line: Option<&LineVm>) -> Vec<Fact> {
     let stops = line.into_iter().flat_map(|line| &line.stops);
-    let address = web_address::read(&whole.url).err().map(|why| {
-        let why = match why {
-            Unreadable::TooLong => tr!("main.facts.address_too_long"),
-            Unreadable::Broken => tr!("main.facts.address_broken"),
-        };
-        Fact::text(tr!("main.field.address"), why)
-    });
+    let address = match web_address::read(&whole.url) {
+        Err(Unreadable::TooLong) => Some(tr!("main.facts.address_too_long")),
+        Err(Unreadable::Broken) if web_address::would_be_a_website(&whole.url) => {
+            Some(tr!("main.facts.address_broken"))
+        }
+        _ => None,
+    };
+    let address = address.map(|why| Fact::text(tr!("main.field.address"), why));
     let counted = [
         (
             tr!("main.facts.more_fields"),

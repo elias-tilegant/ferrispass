@@ -247,6 +247,23 @@ fn an_address_nobody_can_read_whole_does_not_open_and_the_page_says_why() {
             assert_eq!(does, Some(Does::OpenWebsite));
         }
     }
+    // Without the space no browser would open them either.
+    for url in [
+        "smb://CORP\\nora weiss@files.example",
+        "mailto:Nora Weiss <nora@bank.example>",
+        "Support: help@bank.example",
+        "https://{bank}.example/\tx",
+    ] {
+        let mut window = open(vault(|root| {
+            new("Bank").login("nora").url(url).add(root);
+        }));
+        window.pick("Bank");
+        assert!(left_out(&window).is_empty(), "{url}");
+        let page = window.entry();
+        let mut fields = page.fields.iter();
+        let address = fields.find(|field| field.id == FieldId::Address);
+        assert!(matches!(address.expect("a line").value, FieldValue::Secret));
+    }
 }
 
 /// Each group of customers has a head and buttons of its own in the sidebar,

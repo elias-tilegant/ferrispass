@@ -148,6 +148,13 @@ pub(crate) fn parsed(address: &str) -> Option<Url> {
     website(address).or_else(|| other().filter(|url| !is_web(url)))
 }
 
+/// Whether `address` would be a website without what nobody sees in it.
+pub(crate) fn would_be_a_website(address: &str) -> bool {
+    let is_seen = |c: &char| !shows_nothing_alone(*c);
+    let seen = |address: &str| address.chars().filter(is_seen).collect::<String>();
+    whole(address).is_some_and(|address| website(&seen(address)).is_some())
+}
+
 /// Whether `host`, with its port when it has one, can be a host somebody opens
 /// something at. A backslash is not a part of any.
 pub(crate) fn is_a_host(host: &str) -> bool {
