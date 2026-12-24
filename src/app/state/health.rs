@@ -342,6 +342,18 @@ impl AppState {
         document.snapshot().find_entry(&key.id)
     }
 
+    /// Every entry of every open vault, for a list that asks for many of them.
+    /// [`Self::entry_in`] goes through the vault for each.
+    pub fn entries_by_key(&self) -> HashMap<(OpenVaultId, &str), &VaultEntry> {
+        let mut entries = HashMap::new();
+        for (vault, _, document) in self.open_documents() {
+            for entry in document.snapshot().root.entries_recursive() {
+                entries.entry((vault, entry.id.as_str())).or_insert(entry);
+            }
+        }
+        entries
+    }
+
     fn open_document(&self, vault: OpenVaultId) -> Option<(&Path, &VaultDocument)> {
         self.open_documents()
             .into_iter()

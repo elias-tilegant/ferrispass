@@ -25,6 +25,7 @@ use super::rows::{self, ApartRow, EndDoes, ListEnd, ListHead, ListItem, ListVm};
 use super::{Choice, EntryKey, Follow, How, MainWindowVm, SapGui, Surroundings};
 use crate::app::read::VaultSession;
 use crate::app::{AppState, EntryInVault, HealthStamp, OpenVaultId};
+use crate::domain::VaultEntry;
 use crate::i18n::{Language, current_language};
 use crate::ui::vm::after_leave::{self, Abilities, AfterLeaveVm};
 use crate::ui::vm::security::{
@@ -235,6 +236,7 @@ impl Listed {
 }
 
 fn of_security(state: &AppState, page: &SecurityVm) -> ListVm {
+    let entries = state.entries_by_key();
     let mut items = Vec::with_capacity(page.items.len() + page.ends.len());
     for item in page.items.iter() {
         match item {
@@ -246,7 +248,7 @@ fn of_security(state: &AppState, page: &SecurityVm) -> ListVm {
                     says: Some(row.says.clone()),
                     done: row.state == RowState::Saved,
                 };
-                items.extend(entry(state, &row.key, row.second_line.clone(), apart));
+                items.extend(entry(&entries, &row.key, row.second_line.clone(), apart));
             }
         }
     }
@@ -266,6 +268,7 @@ fn of_security(state: &AppState, page: &SecurityVm) -> ListVm {
 }
 
 fn of_leaving(state: &AppState, page: &AfterLeaveVm) -> ListVm {
+    let entries = state.entries_by_key();
     let mut items = Vec::new();
     for group in &page.groups {
         items.push(ListItem::Head(group.title.clone()));
@@ -276,7 +279,7 @@ fn of_leaving(state: &AppState, page: &AfterLeaveVm) -> ListVm {
                 says: group.says(row),
                 done: false,
             };
-            items.extend(entry(state, &row.key, row.second_line.clone(), apart));
+            items.extend(entry(&entries, &row.key, row.second_line.clone(), apart));
         }
     }
     let number = Some(page.entries).filter(|entries| *entries > 0);
@@ -304,12 +307,12 @@ fn list(
 }
 
 fn entry(
-    state: &AppState,
+    entries: &HashMap<(OpenVaultId, &str), &VaultEntry>,
     key: &EntryInVault,
     second_line: Option<SharedString>,
     apart: ApartRow,
 ) -> Option<ListItem> {
-    let whole = state.entry_in(key)?;
+    let whole = entries.get(&(key.vault, &*key.id))?;
     let entry = Indexed::read(key.clone().into(), whole, 0, &HashMap::new());
     let row = rows::apart_row(&entry, second_line, apart);
     Some(ListItem::Entry(Box::new(row)))
