@@ -10,8 +10,11 @@ use super::unseen::Dice;
 use super::*;
 use crate::app::OpenVaultId;
 use crate::app::actions::MainEscape;
+use crate::app::settings::{TextSize, ThemeChoice};
+use crate::i18n::{Language, shown_in};
 use crate::ui::ds::components::main_window::heard;
 use crate::ui::ds::components::security::DayPicked;
+use crate::ui::ds::{self, A11yPrefs, Appearance};
 use crate::ui::vm::main::Apart;
 use crate::ui::windows::panel::tests::run_in_own_home;
 
@@ -438,6 +441,41 @@ fn nothing_is_kept_of_a_locked_vault(cx: &mut TestAppContext) {
     app.view.read_with(cx, |view, cx| {
         assert!(view.security.ends.is_none());
         assert!(!view.rows_pane.read(cx).holds_rows());
+    });
+}
+
+// --------------------------------------------------- its row in the sidebar --
+
+/// In the smallest window with large text only the number stands beside
+/// "Sicherheit", and VoiceOver reads the same as ever.
+#[gpui::test]
+fn the_row_in_the_sidebar_keeps_its_name(cx: &mut TestAppContext) {
+    let _mode = ds::tests::lock_mode();
+    shown_in::with(Language::German, || {
+        let app = open(cx, many("Radio"));
+        app.wait(cx, Duration::from_secs(2));
+        let least = size(px(LEAST_SIZE.0), px(LEAST_SIZE.1));
+        for (window, text, has_word) in [
+            (size(px(1180.), px(760.)), TextSize::Standard, true),
+            (least, TextSize::Standard, true),
+            (least, TextSize::Large, false),
+        ] {
+            let look = Appearance {
+                choice: ThemeChoice::Light,
+                prefs: A11yPrefs::default(),
+                text_size: ds::text_size_points(text),
+            };
+            cx.update(|cx| ds::apply(cx, look));
+            app.see(cx).simulate_resize(window);
+            app.with(cx, |view, _, cx| view.draw_all(cx));
+            let what = format!("{text:?} in {window:?}");
+            assert_eq!(app.at(cx, "fp-wording-0").is_some(), has_word, "{what}");
+            let alone = app.at(cx, "fp-wording-last").is_some();
+            assert_eq!(alone, !has_word, "{what}");
+            let said = heard::again(&mut app.see(cx));
+            let says = "Sicherheit, 60 Hinweise";
+            assert!(said.iter().any(|node| node.name == says), "{what}");
+        }
     });
 }
 

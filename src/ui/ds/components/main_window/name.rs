@@ -731,6 +731,8 @@ pub(super) struct Fitting {
     /// Whether every wording but the longest leaves something out, which the
     /// tooltip then has.
     leaves_out: bool,
+    /// Whether a shorter wording stands where the longest would end.
+    at_the_end: bool,
     shown: Option<usize>,
 }
 
@@ -780,6 +782,7 @@ impl Fitting {
             asks: None,
             after: None,
             leaves_out: false,
+            at_the_end: false,
             shown: None,
         }
     }
@@ -801,6 +804,13 @@ impl Fitting {
                 .child(self.whole.text.clone())
                 .into_any_element(),
         );
+        self
+    }
+
+    /// Every wording ends where the room does, for words at the right end of
+    /// a line.
+    pub fn at_the_end(mut self) -> Self {
+        self.at_the_end = true;
         self
     }
 
@@ -882,7 +892,11 @@ impl Element for Fitting {
                 let room = AvailableSpace::Definite(bounds.size.width);
                 words.layout_as_root(size(room, free), window, cx);
             }
-            words.prepaint_at(bounds.origin, window, cx);
+            let mut origin = bounds.origin;
+            if fits && self.at_the_end {
+                origin.x += bounds.size.width - wide;
+            }
+            words.prepaint_at(origin, window, cx);
             if !fits || (self.leaves_out && at > 0) {
                 self.whole.cover(bounds, None, window, cx);
             }

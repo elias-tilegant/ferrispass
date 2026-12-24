@@ -6,6 +6,7 @@
 //!
 //! A place is one row of 28: a glyph or the mark of a vault, or neither, the
 //! name, and on the right one thing at most, a count, a few words, or a sign.
+//! Of words with a number the number stands alone before the name is cut.
 //! The row of the place that is shown is raised, not colored. A name that is
 //! too long fades, and the tooltip has all of it. A folder stands further in
 //! than the one it is in, down to [`DEEPEST`]; deeper ones share a place, and
@@ -49,7 +50,7 @@ use super::control::{
 };
 use super::fold::{FOLD, fold, more_below};
 use super::mark::{MarkOn, VaultMark};
-use super::name::{FadingName, tip, yields};
+use super::name::{FadingName, Fitting, tip, yields};
 use super::nodes::spoken;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
@@ -94,7 +95,8 @@ enum Lead {
 /// What stands at the right end.
 enum End {
     Nothing,
-    Words(SharedString),
+    /// The words, and what stands there alone where they do not fit.
+    Words(SharedString, Option<SharedString>),
     Attention(SharedString),
     Drawn(AnyElement, SharedString),
 }
@@ -212,8 +214,18 @@ impl PlaceRow {
         self.end = if words.is_empty() {
             End::Nothing
         } else {
-            End::Words(words)
+            End::Words(words, None)
         };
+        self
+    }
+
+    /// The number in the words. It stands there alone where the words and the
+    /// whole name do not fit. VoiceOver reads the words all the same, and the
+    /// tooltip has them.
+    pub fn or_count(mut self, count: usize) -> Self {
+        if let End::Words(_, short) = &mut self.end {
+            *short = Some(count.to_string().into());
+        }
         self
     }
 
@@ -356,7 +368,9 @@ impl PlaceRow {
     /// The name with what stands at its end.
     fn spoken_name(&self) -> SharedString {
         match &self.end {
-            End::Words(says) | End::Attention(says) | End::Drawn(_, says) if !says.is_empty() => {
+            End::Words(says, _) | End::Attention(says) | End::Drawn(_, says)
+                if !says.is_empty() =>
+            {
                 format!("{}{SEPARATOR}{says}", self.name).into()
             }
             _ => self.name.clone(),
@@ -465,7 +479,11 @@ impl RenderOnce for PlaceRow {
         // The group carries the row's id, so that the pointer over one row
         // does not change the fade of another.
         let group: SharedString = format!("place {}", self.id).into();
-        let name = FadingName::new(self.name.clone(), surface).fill();
+        // A name asks for all of its room only beside words that can do with
+        // less.
+        let words_give_way = matches!(self.end, End::Words(_, Some(_)));
+        let name = FadingName::new(self.name.clone(), surface);
+        let name = if words_give_way { name } else { name.fill() };
         let name = if self.current {
             name
         } else {
@@ -507,12 +525,26 @@ impl RenderOnce for PlaceRow {
         }
         let end = match self.end {
             End::Nothing => None,
-            End::Words(words) => {
-                let words = FadingName::new(words, surface);
-                let words = if self.current {
-                    words
-                } else {
-                    words.hover(group.clone(), hover)
+            End::Words(words, short) => {
+                let words = match short {
+                    Some(short) => {
+                        let line = u(TextStyle::Caption.line_height());
+                        Fitting::new([words, short], line)
+                            .saying_less()
+                            .asking()
+                            .or_nothing(u(0.))
+                            .at_the_end()
+                            .into_any_element()
+                    }
+                    None => {
+                        let words = FadingName::new(words, surface);
+                        let words = if self.current {
+                            words
+                        } else {
+                            words.hover(group.clone(), hover)
+                        };
+                        words.into_any_element()
+                    }
                 };
                 Some(
                     yields(div())
@@ -628,7 +660,13 @@ impl RenderOnce for PlaceRow {
                 div()
                     .debug_selector(|| "fp-place-name".into())
                     .flex()
-                    .flex_1()
+                    .map(|this| {
+                        if words_give_way {
+                            this.flex_auto()
+                        } else {
+                            this.flex_1()
+                        }
+                    })
                     .min_w(px(NAME_MIN))
                     .child(name),
             )
@@ -1460,6 +1498,7 @@ mod tests {
     use gpui::{AppContext as _, Modifiers, TestAppContext, VisualTestContext};
 
     use super::super::super::probe;
+    use super::super::measure::sidebar_width;
     use super::super::name::fade_right;
     use super::super::nodes::heard;
     use super::*;
@@ -1805,6 +1844,48 @@ mod tests {
                 assert!(starts[..5].is_sorted_by(|a, b| a < b), "{starts:?}");
             }
             assert_eq!(starts[5], starts[6], "from some depth on in one place");
+        }
+    }
+
+    /// "10 Hinweise" stands beside "Sicherheit" while both are whole. With
+    /// large text the word goes before the name is cut, and the number stands
+    /// where it stood, at the end of the row. VoiceOver reads all of it.
+    #[gpui::test]
+    fn a_number_stays_when_its_word_has_no_room(cx: &mut TestAppContext) {
+        const NAME: &str = "Sicherheit";
+        for (points, window, count, says, has_word) in [
+            (13., 900., 10, "10 Hinweise", true),
+            (13., 900., 113, "113 Hinweise", false),
+            (15., 900., 7, "7 Hinweise", false),
+            (15., 900., 10, "10 Hinweise", false),
+            (15., 1600., 10, "10 Hinweise", true),
+            (26., 900., 113, "113 Hinweise", false),
+        ] {
+            let what = format!("{says} at {points} in {window}");
+            let row = move || {
+                let row = PlaceRow::new("security", NAME).current(true);
+                row.glyph(FpIcon::Security).words(says).or_count(count)
+            };
+            // As in the sidebar, without the margins of the zone.
+            let wide = sidebar_width(px(window), px(points)) - px(16.);
+            let shown = probe::window(cx, move |window, _| {
+                window.set_rem_size(px(points));
+                div().w(wide).child(row()).into_any_element()
+            });
+            let whole = shown.debug_bounds("fp-wording-0");
+            assert_eq!(whole.is_some(), has_word, "{what}");
+            if points < 26. {
+                let fade = shown.debug_bounds("fp-name-fade");
+                assert!(fade.is_none(), "{what}");
+                let words = whole.or(shown.debug_bounds("fp-wording-last"));
+                let row = shown.debug_bounds("fp-place").expect("the row");
+                let edge = row.right() - px(10. * points / 13.);
+                let off = words.expect("the number").right() - edge;
+                assert!(off.abs() < px(0.6), "{what}: {off:?}");
+            }
+            let said = heard::of(cx, move |_, _| row().into_any_element());
+            let name = format!("{NAME}{SEPARATOR}{says}");
+            assert!(said.iter().any(|node| node.name == name), "{said:?}");
         }
     }
 

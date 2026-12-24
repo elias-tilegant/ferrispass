@@ -84,7 +84,7 @@ The password of the vault gets a check mark when `MasterKeyChanged` is after tha
 
 ## In the window
 
-The row "Security" stands at the foot of the sidebar, with the number of entries that need care and without one when there is none. The list, the arrow keys, the search and the page of an entry are those of every other place. What is different:
+The row "Security" stands at the foot of the sidebar, with the number of entries that need care and without one when there is none. Where the word after the number has no room beside the name, the number stands alone. The list, the arrow keys, the search and the page of an entry are those of every other place. What is different:
 
 **An entry has a notice.** It stands above the fields, in the place of the main button: what is wrong, what to do in two steps, and one button. "Change password" opens the editor. After a new password is in the file the entry stays in its place with a check mark, and the button leads to the next one.
 
