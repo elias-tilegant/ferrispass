@@ -65,7 +65,9 @@ pub use rows::{
     expiry,
 };
 pub use rules::{CopyShown, EscState, EscStep, esc};
-pub use sidebar::{Adds, EndSign, SidebarItem, SidebarRow, SidebarVm, SyncState, Zone};
+pub use sidebar::{
+    Adds, EndSign, SidebarItem, SidebarRow, SidebarVm, SyncState, Zone, vaults_by_name,
+};
 
 /// A place of the window: everything, the favorites, a folder. The same type
 /// the old window has.

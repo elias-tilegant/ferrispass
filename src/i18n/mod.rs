@@ -177,6 +177,7 @@ const CATALOGUES: &[(&str, &str)] = &[
     ("msg.yml", include_str!("../../locales/msg.yml")),
     ("quick.yml", include_str!("../../locales/quick.yml")),
     ("save.yml", include_str!("../../locales/save.yml")),
+    ("switcher.yml", include_str!("../../locales/switcher.yml")),
 ];
 
 /// The text for `key` in the current language. Use [`tr!`](crate::tr).

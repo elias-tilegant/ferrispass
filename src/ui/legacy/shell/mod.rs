@@ -131,10 +131,6 @@ pub struct AppShell {
     /// and focused whenever the picker opens; Enter files the entry into
     /// the first matching group.
     new_entry_group_filter_input: Entity<InputState>,
-    /// Filter input for the vault-switcher overlay (`Overlay::VaultSwitcher`).
-    /// Cleared on every overlay-open so the picker always starts empty;
-    /// Enter on the input opens whichever recent currently floats to the top.
-    vault_switcher_input: Entity<InputState>,
     /// Isolated overlay view for the vault switcher. Its input changes only
     /// re-render this child view, not the whole vault browser behind it.
     vault_switcher: Entity<crate::ui::screens::vault_switcher::VaultSwitcher>,
@@ -339,8 +335,6 @@ impl AppShell {
             cx.new(|cx| InputState::new(window, cx).placeholder("Filter by name or folder…"));
         let new_entry_group_filter_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search groups…"));
-        let vault_switcher_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Switch vault - type to filter…"));
         let settings = SettingsStore::handle(cx);
         let seq_seed = settings.read(cx).get().auto_type_sequence.clone();
         let auto_type_sequence_input = cx.new(|cx| {
@@ -370,7 +364,6 @@ impl AppShell {
                 crate::ui::screens::vault_switcher::VaultSwitcher::new(
                     shell,
                     state.clone(),
-                    vault_switcher_input.clone(),
                     window,
                     cx,
                 )
@@ -624,7 +617,6 @@ impl AppShell {
             new_group_name_input,
             picker_query_input,
             new_entry_group_filter_input,
-            vault_switcher_input,
             vault_switcher,
             auto_type_sequence_input,
             gen_length_state,
@@ -757,22 +749,6 @@ impl AppShell {
         // through the pending-notice channel the observer drains.
         window.push_notification("Cloud sync disconnected.", cx);
     }
-}
-
-fn matches_path_needle(path: &std::path::Path, needle: &str) -> bool {
-    if needle.is_empty() {
-        return true;
-    }
-    let file_name = path
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or("")
-        .to_lowercase();
-    let parent = path
-        .parent()
-        .map(|p| p.display().to_string().to_lowercase())
-        .unwrap_or_default();
-    file_name.contains(needle) || parent.contains(needle)
 }
 
 fn is_kdbx_path(path: &std::path::Path) -> bool {

@@ -35,12 +35,8 @@ impl AppShell {
             self.state.update(cx, |state, cx| state.close_overlay(cx));
             return;
         }
-        // Always start with an empty filter so previous queries don't carry
-        // over between invocations.
-        self.vault_switcher_input.update(cx, |input, cx| {
-            input.set_value("", window, cx);
-            input.focus(window, cx);
-        });
+        self.vault_switcher
+            .update(cx, |switcher, cx| switcher.begin(window, cx));
         self.state.update(cx, |state, cx| {
             state.open_overlay(Overlay::VaultSwitcher, cx)
         });

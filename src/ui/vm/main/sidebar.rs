@@ -344,7 +344,7 @@ pub(super) fn build(
 
     let mut shown = SharedString::default();
     rows.push(head(tr!("main.place.vaults"), Some(Adds::Vault)));
-    for (vault, name) in named(vaults) {
+    for (vault, name) in vaults_by_name(vaults) {
         if vault.standing == VaultStanding::Shown {
             shown = name.clone();
         }
@@ -381,7 +381,7 @@ pub(super) fn build(
 
 /// The vaults by name, so that switching between them moves no row. They are
 /// called what the lock screen calls them.
-pub(super) fn named(vaults: &[KnownVault]) -> Vec<(&KnownVault, SharedString)> {
+pub fn vaults_by_name(vaults: &[KnownVault]) -> Vec<(&KnownVault, SharedString)> {
     let mut sorted: Vec<&KnownVault> = vaults.iter().collect();
     sorted.sort_by_cached_key(|vault| (vault_name(&vault.path).to_lowercase(), &vault.path));
     let known = || vaults.iter().map(|vault| vault.path.as_path());

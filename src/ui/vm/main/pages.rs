@@ -6,7 +6,7 @@ use gpui::SharedString;
 use super::folders::FolderPage;
 use super::index::{Index, ListKind};
 use super::rows::{self, EntryRow};
-use super::sidebar::named;
+use super::sidebar::vaults_by_name;
 use super::{DetailVm, EntryKey, Place, names};
 use crate::app::read::{KnownVault, OpenVault, VaultStanding};
 use crate::i18n::fmt;
@@ -109,7 +109,7 @@ pub struct NoMatch {
 
 pub(super) fn no_match(query: &str, vaults: &[KnownVault]) -> NoMatch {
     let of = |standing: VaultStanding| -> Vec<NamedVault> {
-        named(vaults)
+        vaults_by_name(vaults)
             .into_iter()
             .filter(|(vault, _)| vault.standing == standing)
             .map(|(vault, name)| NamedVault {

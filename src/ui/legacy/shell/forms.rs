@@ -88,10 +88,6 @@ impl AppShell {
         &self.new_entry_group_filter_input
     }
 
-    pub fn vault_switcher_input(&self) -> &Entity<InputState> {
-        &self.vault_switcher_input
-    }
-
     pub fn auto_type_sequence_input(&self) -> &Entity<InputState> {
         &self.auto_type_sequence_input
     }

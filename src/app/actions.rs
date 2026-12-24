@@ -20,6 +20,11 @@ pub const PANEL_CONTEXT: &str = "Panel";
 /// reach the panel either way. Cmd+W goes here too, see `bind_panel_keys`.
 const PANEL_FIELD_CONTEXT: &str = "Panel > Input";
 
+/// The key context of the vault switcher, which lies over the window. Its
+/// arrows are bound on its field as well, where the Kit has some of its own.
+pub const SWITCHER_CONTEXT: &str = "VaultSwitcher";
+const SWITCHER_FIELD_CONTEXT: &str = "VaultSwitcher > Input";
+
 /// The key context of the main window in its new shape, while a vault shows
 /// in it and nothing covers it. The window's root has it beside
 /// [`APP_CONTEXT`], so its keys work wherever the focus is.
@@ -128,6 +133,10 @@ actions!(
         /// shortcut opens it without an action (`services::hotkeys`).
         OpenQuickAccess,
         /// Up in the quick access panel's list. Stops at the first row.
+        /// ↑, ↓ and Return in the vault switcher.
+        SwitcherUp,
+        SwitcherDown,
+        SwitcherChoose,
         PanelMoveUp,
         /// Down in the quick access panel's list. Stops at the last row.
         PanelMoveDown,
@@ -545,11 +554,24 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("cmd-w", CloseWindow, None),
     ]);
     bind_panel_keys(cx);
+    bind_switcher_keys(cx);
     if crate::ui::windows::main::new_main_window() {
         bind_main_window_keys(cx);
     }
 
     install_app_menus(cx);
+}
+
+/// The vault switcher's keys. The field passes Return on to the card around
+/// it, and Escape to the window, which closes whatever lies over it.
+fn bind_switcher_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("up", SwitcherUp, Some(SWITCHER_CONTEXT)),
+        KeyBinding::new("down", SwitcherDown, Some(SWITCHER_CONTEXT)),
+        KeyBinding::new("up", SwitcherUp, Some(SWITCHER_FIELD_CONTEXT)),
+        KeyBinding::new("down", SwitcherDown, Some(SWITCHER_FIELD_CONTEXT)),
+        KeyBinding::new("enter", SwitcherChoose, Some(SWITCHER_CONTEXT)),
+    ]);
 }
 
 /// The quick access panel's keys. They come after the GPUI Kit's, which

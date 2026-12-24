@@ -10,3 +10,4 @@ pub mod main;
 pub mod panel;
 pub mod question;
 pub mod save;
+pub mod switcher;

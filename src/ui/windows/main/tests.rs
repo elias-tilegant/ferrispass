@@ -14,6 +14,7 @@ mod questions;
 mod quick_access;
 mod row_menu;
 mod secrets;
+mod switcher;
 mod trash;
 
 use std::path::PathBuf;
