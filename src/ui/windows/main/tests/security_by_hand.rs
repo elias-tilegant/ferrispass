@@ -679,6 +679,48 @@ fn each_shared_vault_can_be_reached_there(cx: &mut TestAppContext) {
     }
 }
 
+/// Another vault is shared while the keyboard is on the row of the first and
+/// the list is scrolled away from it. The list stays where it is, and the new
+/// row comes into view as soon as the keyboard is on it.
+#[gpui::test]
+fn a_row_that_comes_later_is_brought_into_view(cx: &mut TestAppContext) {
+    let app = open_locked(cx);
+    AppState::share_for_test(&path("Beech"));
+    app.unlock(cx, "Alder", many("Radio"));
+    app.lock_screen_is_gone(cx);
+    let alder = app.vault_id(cx);
+    app.unlock_as_well(cx, "Beech", many("Entry"));
+    app.go_to_security(cx);
+    let ends = |cx: &mut TestAppContext| {
+        let lines = app.lines(cx);
+        lines.iter().filter(|line| line.starts_with('>')).count()
+    };
+    let ring = |cx: &mut TestAppContext| app.at(cx, "fp-focus-ring-inside").expect("a ring");
+    assert_eq!(ends(cx), 1);
+    app.with(cx, |view, window, cx| view.focus_list(window, cx));
+    app.keys(cx, "tab");
+    let list = app.at(cx, "fp-entry-list").expect("the list");
+    assert!(ring(cx).bottom() <= list.bottom());
+    app.see(cx).simulate_event(ScrollWheelEvent {
+        position: list.center(),
+        delta: ScrollDelta::Pixels(point(px(0.), px(100_000.))),
+        ..ScrollWheelEvent::default()
+    });
+    cx.run_until_parked();
+    assert!(ring(cx).top() > list.bottom());
+
+    AppState::share_for_test(&path("Alder"));
+    app.state.update(cx, |_, cx| cx.notify());
+    app.wait(cx, Duration::from_secs(2));
+    assert_eq!(ends(cx), 2);
+    assert!(ring(cx).top() > list.bottom(), "the list did not move");
+    app.keys(cx, "shift-tab");
+    let row = ring(cx);
+    assert!(row.top() >= list.top() && row.bottom() <= list.bottom());
+    app.tap(cx, "enter");
+    assert_eq!(app.apart(cx), Some(Apart::Leaving(alder)));
+}
+
 /// A row that is half in view is pressed. The list does not scroll away under
 /// the pointer, so the press ends on it.
 #[gpui::test]

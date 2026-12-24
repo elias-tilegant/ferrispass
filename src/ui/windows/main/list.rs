@@ -786,19 +786,14 @@ impl RowsPane {
         .size_0()
     }
 
-    /// Gives each row behind the entries of `items` a place for the keyboard.
-    /// One that was there before keeps its own.
-    fn keep_the_ends(&mut self, items: &[ListItem], window: &mut Window, cx: &mut Context<Self>) {
-        let mut before = std::mem::take(&mut self.ends);
-        for item in items {
-            if let ListItem::End(end) = item {
-                let kept = before.iter().position(|kept| kept.does == end.does);
-                self.ends.push(match kept {
-                    Some(at) => before.swap_remove(at),
-                    None => End::new(end.does, window, cx),
-                });
-            }
-        }
+    /// Hears from now on when the keyboard comes to one of the rows behind the
+    /// entries of `items`.
+    fn hear_the_ends(&mut self, items: &[ListItem], window: &mut Window, cx: &mut Context<Self>) {
+        let ends = items.iter().filter_map(|item| match item {
+            ListItem::End(end) => Some(End::new(end.does, window, cx)),
+            _ => None,
+        });
+        self.ends = ends.collect();
     }
 
     /// The keyboard came to a row behind the entries, which can be far below.
@@ -875,7 +870,7 @@ impl Render for RowsPane {
             self.wanted |= was_at.is_some() && was_at != is_at;
             let items = measured.items.clone();
             self.measured = Some(measured);
-            self.keep_the_ends(&items, window, cx);
+            self.hear_the_ends(&items, window, cx);
         }
         self.follow_selection(selected);
         let Some(measured) = &self.measured else {
