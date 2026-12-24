@@ -7,6 +7,7 @@ use std::hash::{Hash, Hasher};
 use super::detail::MOST_FIELDS;
 use super::page::columns;
 use super::*;
+use crate::launch::sap::{KEY_HOST, KEY_SID};
 use crate::ui::shown::MOST_ROWS;
 
 fn left_out(window: &Window) -> Vec<String> {
@@ -184,6 +185,28 @@ fn an_entry_with_many_tags_has_all_of_them() {
     assert!(words.iter().all(|word| word.len() == "#Tag 00000".len()));
     let (words, left_out) = tags(MOST_ROWS + 3);
     assert_eq!((words.len(), left_out), (MOST_ROWS, 3));
+}
+
+/// Nobody goes through a hundred million blanks to find that they are blank.
+/// There is something in such a field, and the page hides it.
+#[test]
+fn a_field_that_is_too_long_to_look_at_is_not_called_empty() {
+    let shown = |key: &str, blanks: usize| {
+        let mut window = open(vault(|root| {
+            let entry = new("NHQ 100").login("nora").field(KEY_SID, "NHQ");
+            entry.field(key, &" ".repeat(blanks)).add(root);
+        }));
+        window.pick("NHQ 100");
+        let id = FieldId::Custom(key.into());
+        let mut fields = window.entry().fields.iter();
+        fields
+            .find(|field| field.id == id)
+            .map(|field| matches!(field.value, FieldValue::Secret))
+    };
+    for key in [KEY_HOST, "Room"] {
+        assert_eq!(shown(key, 90_000), None, "{key}");
+        assert_eq!(shown(key, 110_000), Some(true), "{key}");
+    }
 }
 
 /// The page says why there is nothing to open, and names no host.

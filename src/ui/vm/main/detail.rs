@@ -25,7 +25,7 @@ use super::rows::{Expiry, expiry};
 use super::{EntryKey, names, words};
 use crate::app::kinds::{KEY_REMOTE_CLIENT, Sid};
 use crate::domain::web_address::{self, Unreadable};
-use crate::domain::{CustomField, FaviconImage, VaultEntry, field, said};
+use crate::domain::{CustomField, FaviconImage, VaultEntry, field, said, whole as looked_at};
 use crate::i18n::fmt;
 use crate::keepass::SaveTrouble;
 use crate::launch::sap::{
@@ -469,7 +469,7 @@ fn actions(
             Some(second(Does::DeleteForever)),
         );
     }
-    let types_in = around.typing && (whole.has_password || !whole.username.trim().is_empty());
+    let types_in = around.typing && (whole.has_password || !names::is_blank(&whole.username));
     let (does, label, lacks) = match entry.kind {
         ListKind::Sap => {
             let lacks = lacks(whole, around.sap_gui);
@@ -716,7 +716,7 @@ fn sap_user(entry: &Indexed, whole: &VaultEntry) -> Option<FieldVm> {
     let field = user_field(whole).filter(|_| entry.kind == ListKind::Sap)?;
     let value = if names::is_secret(field) {
         FieldValue::Secret
-    } else if field.value.trim() == whole.username.trim() {
+    } else if looked_at(&whole.username).is_some_and(|user| user.trim() == field.value.trim()) {
         return None;
     } else {
         FieldValue::Text(names::some_name(&field.value)?)
@@ -807,7 +807,7 @@ fn fields(
             // a copy work as for a password.
             if !field.protected
                 && field.key != KEY_USER
-                && !field.value.trim().is_empty()
+                && !names::is_blank(&field.value)
                 && names::is_secret(field)
             {
                 fields.push(FieldVm::new(
@@ -819,7 +819,7 @@ fn fields(
             continue;
         }
         looked_at += field.key.len() + field.value.len();
-        if looked_at <= LOOKED_AT && field.value.trim().is_empty() {
+        if looked_at <= LOOKED_AT && names::is_blank(&field.value) {
             continue;
         }
         let value = if looked_at > LOOKED_AT || names::is_secret(field) {

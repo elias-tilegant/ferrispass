@@ -789,10 +789,10 @@ pub(super) fn opens_as_website(entry: &VaultEntry) -> bool {
 /// Whether an entry is a note for certain: it has one, and nothing to sign
 /// in with and no field beside it.
 fn is_only_a_note(entry: &VaultEntry) -> bool {
-    !entry.notes.trim().is_empty()
+    !names::is_blank(&entry.notes)
         && !entry.has_password
         && !entry.has_otp
-        && entry.username.trim().is_empty()
-        && entry.url.trim().is_empty()
+        && names::is_blank(&entry.username)
+        && names::is_blank(&entry.url)
         && entry.custom_fields.is_empty()
 }

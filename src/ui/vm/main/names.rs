@@ -223,6 +223,12 @@ pub(super) fn holds_a_secret(key: &str, value: &str) -> bool {
                 || is_a_route_with_a_password(value))
 }
 
+/// Whether nothing is in `text`. A text that is too long to look at has
+/// something in it, if only blanks.
+pub(super) fn is_blank(text: &str) -> bool {
+    text.len() <= LOOKED_AT && text.trim().is_empty()
+}
+
 /// Whether a field somebody added is hidden: because the vault says so, or
 /// because it holds a secret all the same.
 pub(super) fn is_secret(field: &CustomField) -> bool {
@@ -674,7 +680,7 @@ fn is_a_route_with_a_password(text: &str) -> bool {
 
 /// The scheme of an address, `ssh` or `https`, in lower case.
 pub(super) fn scheme(url: &str) -> Option<String> {
-    let (scheme, _) = url.trim().split_once("://")?;
+    let (scheme, _) = start_of(url).trim().split_once("://")?;
     Some(scheme.to_ascii_lowercase())
 }
 
