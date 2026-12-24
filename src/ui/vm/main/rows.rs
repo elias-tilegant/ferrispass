@@ -34,6 +34,7 @@ use super::folders::FolderRow;
 use super::index::{Index, Indexed, ListKind, Narrow};
 use super::landscape::SystemRole;
 use super::{EntryKey, Place, words};
+use crate::app::OpenVaultId;
 use crate::app::kinds::Sid;
 use crate::app::read::OpenVault;
 use crate::domain::FaviconImage;
@@ -215,8 +216,8 @@ pub struct ListEnd {
 pub enum EndDoes {
     /// Puts the hidden notices into the list.
     ShowHidden,
-    /// Leads to "When someone leaves".
-    SomeoneLeaves,
+    /// Leads to "When someone leaves" for this vault.
+    SomeoneLeaves(OpenVaultId),
 }
 
 impl ListItem {
@@ -688,9 +689,11 @@ fn row(paths: &mut Paths<'_>, entry: &Indexed, said: Said, now: &DateTime<Local>
 
 /// A row of a list that goes through all open vaults. What stands under the
 /// title is why the entry is there, and the page beside it says the rest.
+/// VoiceOver always hears the `folder`, as in every list.
 pub(super) fn apart_row(
     entry: &Indexed,
     second_line: Option<SharedString>,
+    folder: Option<SharedString>,
     apart: ApartRow,
 ) -> EntryRow {
     EntryRow {
@@ -706,7 +709,7 @@ pub(super) fn apart_row(
         letter: entry.letter(),
         starred: entry.starred,
         apart: Some(apart),
-        folder: None,
+        folder,
         client: entry.client.clone(),
         user: entry.user.clone(),
     }

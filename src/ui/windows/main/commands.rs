@@ -278,10 +278,11 @@ fn in_menus<A: Action>(
 }
 
 impl MainView {
-    /// Ends what is open for a moment: a menu, and the naming of a folder,
-    /// which keeps what was written. Under a dialog the name waits.
+    /// Ends what is open for a moment: a menu, the calendar, and the naming of
+    /// a folder, which keeps what was written. Under a dialog the name waits.
     pub(super) fn put_away(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_menu(window, cx);
+        self.security.close(window, cx);
         if !self.is_covered(cx) {
             self.end_name(true, window, cx);
         }
@@ -378,8 +379,11 @@ impl MainView {
         Then::Done
     }
 
-    /// Escape takes back one thing at a time.
+    /// Escape takes back one thing at a time. One that is held is one press.
     fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Then {
+        if key_repeat::is_a_repeat() {
+            return Then::Done;
+        }
         if self.carrying.is_some() && cx.stop_active_drag(window) {
             return Then::Done;
         }
@@ -389,7 +393,7 @@ impl MainView {
                 .waiting
                 .as_ref()
                 .is_some_and(|waiting| !waiting.over_another && self.lies_over_the_page()),
-            popover: self.menu.is_some(),
+            popover: self.menu.is_some() || self.security.is_open(cx),
             naming: self.naming.is_some(),
             question: self.vm.asks() || self.deleting.is_some(),
             editing: false,
@@ -399,7 +403,8 @@ impl MainView {
         });
         match step {
             EscStep::StopWaiting => self.stop_waiting(cx),
-            EscStep::ClosePopover => self.close_menu(window, cx),
+            EscStep::ClosePopover if self.menu.is_some() => self.close_menu(window, cx),
+            EscStep::ClosePopover => self.security.close(window, cx),
             EscStep::DropName => self.end_name(false, window, cx),
             EscStep::AnswerNo => {
                 self.deleting = None;

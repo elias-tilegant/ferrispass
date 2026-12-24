@@ -48,6 +48,10 @@ main:
     unnamed_folder:
       en: Untitled folder
       de: Ordner ohne Namen
+    # For a vault whose file name has no sign that can be shown.
+    unnamed_vault:
+      en: Untitled vault
+      de: Tresor ohne Namen
     vaults:
       en: Vaults
       de: Tresore

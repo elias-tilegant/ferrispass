@@ -79,7 +79,7 @@ impl RenderOnce for Announcement {
 }
 
 #[cfg(test)]
-pub(in crate::ui::ds::components) mod heard {
+pub(crate) mod heard {
     use std::cell::RefCell;
     use std::time::Duration;
 

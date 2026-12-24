@@ -54,7 +54,6 @@ impl AppState {
                 return Ok(None);
             };
             let token = crate::sync::service::restore_provider(&mut config)?;
-            let _ = crate::sync::config::save(&config);
             Ok::<_, crate::sync::service::ServiceError>(Some((config, token)))
         });
         cx.spawn(async move |this, cx| {
@@ -91,7 +90,14 @@ impl AppState {
         result: Result<(SyncConfig, AccessToken), crate::sync::service::ServiceError>,
         cx: &mut Context<Self>,
     ) {
+        let restored = result.as_ref().ok().map(|(config, _)| config.clone());
         let outcome = self.apply_sync_binding_restore(path, session, result);
+        if let Some(config) = restored.filter(|_| outcome.bound) {
+            // iCloud Drive may have said where the copy is by now. Written
+            // here and not where the answer came in: somebody may have ended
+            // the sync since then, and its settings are to stay deleted.
+            let _ = crate::sync::config::save(&config);
+        }
         // Also for a parked vault, with which the window has nothing new to
         // show: the menu bar says whether it can be synced and what is wrong.
         cx.notify();

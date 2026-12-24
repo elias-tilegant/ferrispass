@@ -1,6 +1,7 @@
 use gpui::{Entity, TestAppContext};
 
 use super::*;
+use crate::app::confirmed::SignInTarget;
 use crate::app::health::notes::{self, VaultNotes};
 use crate::biometric::memory::InMemoryBiometricStore;
 use crate::ui::windows::panel::tests::run_in_own_home;
@@ -605,6 +606,57 @@ fn removing_an_unlocked_vault_locks_only_that_one(cx: &mut TestAppContext) {
     assert!(app.listed(cx).is_empty());
 }
 
+/// A yes to a production system counts for the vault it was said in, and an
+/// entry that is to be shown is one of the vault in front. Both go with their
+/// vault, wherever it is, and no other vault loses its own.
+#[gpui::test]
+fn what_was_said_goes_with_its_vault(cx: &mut TestAppContext) {
+    if !run_in_own_home(module_path!(), "what_was_said_goes_with_its_vault") {
+        return;
+    }
+    let names = ["one", "two", "three", "four"];
+    let app = bench(&names, cx);
+    let system = SignInTarget::for_test(1);
+    let vaults = names.map(|name| {
+        app.open(name, cx);
+        app.state.read_with(cx, |state, _| {
+            let vault = read::VaultSession(state.active_vault_session_id);
+            state.confirmed().add(vault, system);
+            vault
+        })
+    });
+    let said_in = |cx: &TestAppContext| {
+        let confirmed = app.state.read_with(cx, |state, _| state.confirmed());
+        vaults.map(|vault| confirmed.contains(vault, system))
+    };
+    let ask_to_show = |cx: &mut TestAppContext| {
+        app.state
+            .update(cx, |state, _| state.ask_to_show("an-entry".into()));
+    };
+    let is_asked = |cx: &TestAppContext| {
+        app.state
+            .read_with(cx, |state, _| state.show_request.is_some())
+    };
+    assert_eq!(said_in(cx), [true; 4]);
+
+    // Behind another one, whose entry is still to be shown.
+    ask_to_show(cx);
+    assert_eq!(app.remove("one", cx), Ok(()));
+    assert_eq!(said_in(cx), [false, true, true, true]);
+    assert!(is_asked(cx));
+    // In front, with others behind it.
+    assert_eq!(app.remove("four", cx), Ok(()));
+    assert_eq!(said_in(cx), [false, true, true, false]);
+    assert!(!is_asked(cx));
+    assert_eq!(app.remove("three", cx), Ok(()));
+    assert_eq!(said_in(cx), [false, true, false, false]);
+    // The last one.
+    ask_to_show(cx);
+    assert_eq!(app.remove("two", cx), Ok(()));
+    assert_eq!(said_in(cx), [false; 4]);
+    assert!(!is_asked(cx));
+}
+
 /// The lock screen that asks for the password of a removed vault goes too.
 #[gpui::test]
 fn nobody_asks_for_the_password_of_a_removed_vault(cx: &mut TestAppContext) {
@@ -1073,4 +1125,45 @@ fn the_settings_read_what_there_is(cx: &mut TestAppContext) {
     assert_eq!(rows, expected);
     cx.update(|cx| touch_id::set_mac_password(true, cx));
     assert!(cx.update(|cx| touch_id::Facts::read(&app.state, cx).mac_password));
+}
+
+/// The sync comes back after the unlock, and before the provider has answered
+/// somebody disconnects the vault or removes it. The settings it began with
+/// are gone by then. They stay away, or the next unlock would connect the
+/// vault once more.
+#[gpui::test]
+fn a_sync_that_comes_back_too_late_leaves_no_settings(cx: &mut TestAppContext) {
+    if !run_in_own_home(
+        module_path!(),
+        "a_sync_that_comes_back_too_late_leaves_no_settings",
+    ) {
+        return;
+    }
+    use crate::sync::config;
+    let app = bench(&["kept", "disconnected", "removed"], cx);
+    let cloud = crate::sync::test_cloud::TestCloud::with(Vec::new());
+    for name in ["kept", "disconnected", "removed"] {
+        let path = app.path(name);
+        config::save(&icloud(&path)).expect("it is written");
+        app.open(name, cx);
+        let (state, vault, mut others) = (app.state.clone(), path.clone(), cx.clone());
+        cloud.before_it_answers(move || {
+            state.update(&mut others, |state, cx| match name {
+                "disconnected" => state.disconnect_sync_for(&vault, cx).expect("it ends"),
+                "removed" => state.remove_vault(&vault, cx).expect("it goes"),
+                _ => {}
+            });
+            others.run_until_parked();
+            assert_eq!(config::is_on_record(&vault), name == "kept", "{name}");
+        });
+        app.state.update(cx, |state, cx| {
+            state.try_restore_sync_binding(path.clone(), cx);
+        });
+        cx.run_until_parked();
+        let settings = config::load(&path).expect("they can be read");
+        // What the provider said about the copy is written down.
+        let place = settings.map(|settings| settings.remote_url);
+        let answered = (name == "kept").then(|| "/nowhere/personal.kdbx".to_owned());
+        assert_eq!(place, answered, "{name}");
+    }
 }

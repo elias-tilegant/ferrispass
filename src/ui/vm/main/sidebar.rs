@@ -106,7 +106,7 @@ pub struct SidebarRow {
     /// are not read.
     pub count: Option<usize>,
     /// What stands in the place of the number, where that needs a word: "7
-    /// notices".
+    /// notices". Where there is no room for it the number stands alone.
     pub words: Option<SharedString>,
     /// The place the window shows.
     pub current: bool,
@@ -442,6 +442,7 @@ pub(super) fn build(
     }
 
     let mut security = SidebarRow::new(Zone::Foot, SidebarItem::Security, tr!("security.title"));
+    security.count = care.count;
     security.words = care.count.map(|count| tp!("security.sidebar", count));
     security.current = care.current;
     rows.push(security);

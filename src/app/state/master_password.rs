@@ -241,7 +241,17 @@ impl AppState {
         &mut self,
         session: VaultSessionId,
         trouble: SaveTrouble,
+        cx: &mut Context<Self>,
     ) -> bool {
+        if self.new_key_for(session).is_some() {
+            // The page of the vault says so, also of one nobody looks at.
+            cx.notify();
+        }
+        self.end_key_change(session, trouble)
+    }
+
+    /// The same for a caller that says itself that something is new.
+    pub(super) fn end_key_change(&mut self, session: VaultSessionId, trouble: SaveTrouble) -> bool {
         let Some(change) = self.key_changes.remove(&session) else {
             return false;
         };
@@ -265,8 +275,8 @@ impl AppState {
             Ok(_) if has_new_key => {
                 self.the_file_has_the_new_key(session, written, cx);
             }
-            Ok(_) => self.end_a_change_nobody_writes(session, SaveTrouble::Other),
-            Err(error) => self.end_a_change_nobody_writes(session, error.trouble()),
+            Ok(_) => self.end_a_change_nobody_writes(session, SaveTrouble::Other, cx),
+            Err(error) => self.end_a_change_nobody_writes(session, error.trouble(), cx),
         }
     }
 
@@ -276,26 +286,33 @@ impl AppState {
         &mut self,
         session: VaultSessionId,
         trouble: SaveTrouble,
+        cx: &mut Context<Self>,
     ) {
         if !self.save_queue_contains_session(session) {
-            self.the_new_key_was_not_saved(session, trouble);
+            self.the_new_key_was_not_saved(session, trouble, cx);
         }
     }
 
-    /// Somebody changed the password while a save of the vault ran, and another
-    /// session of the file has asked for a save after that. The change still
-    /// has its turn. Returns whether there is one.
+    /// A save of the file is over. Somebody can have changed the password
+    /// while it ran, and lost the place behind it to whoever asked for a save
+    /// after that: only one waits there. The change still has its turn,
+    /// whichever session has just finished. Returns whether another save of the
+    /// file goes on.
     pub(super) fn go_on_with_the_new_key(
         &mut self,
         target: &Path,
-        session: VaultSessionId,
         sync_after: bool,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.new_key_for(session).is_some() && !self.save_queue_contains_session(session) {
-            self.start_save(target.to_path_buf(), session, sync_after, cx);
+        let changes = self.key_changes.iter();
+        let of_this_file = changes.filter(|(_, change)| change.target == target);
+        let sessions: Vec<_> = of_this_file.map(|(session, _)| *session).collect();
+        for session in sessions {
+            if !self.save_queue_contains_session(session) {
+                self.start_save(target.to_path_buf(), session, sync_after, cx);
+            }
         }
-        self.new_key_for(session).is_some()
+        self.saves_in_flight.contains_key(target)
     }
 
     /// The new password as text goes at a lock, like every other one. If the

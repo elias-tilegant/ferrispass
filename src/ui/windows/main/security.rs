@@ -9,20 +9,20 @@
 //! And an entry can be in a vault the window does not show. That vault is
 //! shown then, and the page comes back in it.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, AppContext as _, ClickEvent, Context, ElementId, Entity, IntoElement as _,
-    ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window,
+    AnyElement, App, AppContext as _, ClickEvent, Context, ElementId, Entity, Focusable as _,
+    IntoElement as _, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window,
 };
 
 use super::entry::On;
 use super::list::tile;
 use super::{MainView, on};
 use crate::app::actions::EditEntry;
-use crate::app::{EntryInVault, HideError};
+use crate::app::{EntryInVault, HideError, OpenVaultId};
 use crate::tr;
 use crate::ui::ds::components::main_window::{
     EntryColumn, EntryShape, MainAction as MainButton, QuietVerb, VerbTone,
@@ -42,8 +42,10 @@ use crate::ui::vm::security::{
 pub(super) struct Kept {
     /// The last day of somebody who leaves.
     pub(super) day: Entity<DayField>,
+    /// The vault the row with that day was about, while it is on the page.
+    asks_about: Option<OpenVaultId>,
     /// Waits for the moment the pages say something else by themselves.
-    ends: Option<Task<()>>,
+    pub(super) ends: Option<Task<()>>,
     _picked: Subscription,
 }
 
@@ -55,14 +57,32 @@ impl Kept {
         });
         Self {
             day,
+            asks_about: None,
             ends: None,
             _picked: picked,
         }
     }
 
-    /// Closes the calendar.
+    /// Whether the calendar is open.
+    pub fn is_open(&self, cx: &App) -> bool {
+        self.day.read(cx).is_open()
+    }
+
+    /// Closes the calendar. If that had the keyboard, its row has it then.
     pub fn close(&self, window: &mut Window, cx: &mut Context<MainView>) {
         self.day.update(cx, |day, cx| day.close(window, cx));
+    }
+
+    /// The row with the last day is gone, by a lock or because somebody went
+    /// on. Nothing of the day stays behind, and the calendar does not come up
+    /// with the row the next time. Returns whether the row had the keyboard.
+    pub fn forget_the_day(&mut self, window: &mut Window, cx: &mut Context<MainView>) -> bool {
+        self.asks_about = None;
+        self.close(window, cx);
+        self.day.update(cx, |day, cx| {
+            day.forget(cx);
+            day.focus_handle(cx).is_focused(window)
+        })
     }
 }
 
@@ -75,9 +95,9 @@ impl MainView {
         self.another_page(window, cx);
     }
 
-    fn open_leaving(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_leaving(&mut self, vault: OpenVaultId, window: &mut Window, cx: &mut Context<Self>) {
         self.close_menu(window, cx);
-        self.vm.go_to_leaving(self.state.read(cx));
+        self.vm.go_to_leaving(vault);
         self.another_page(window, cx);
     }
 
@@ -126,7 +146,7 @@ impl MainView {
     ) {
         match does {
             EndDoes::ShowHidden => self.show_hidden(window, cx),
-            EndDoes::SomeoneLeaves => self.open_leaving(window, cx),
+            EndDoes::SomeoneLeaves(vault) => self.open_leaving(vault, window, cx),
         }
         self.back_to_the_list(click, window, cx);
     }
@@ -169,9 +189,12 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(Apart::Leaving(vault)) = self.vm.apart() else {
+        let Some(vault) = self.asks_for_a_day() else {
             return;
         };
+        if !self.sees_the_vault(cx) {
+            return;
+        }
         let done = self
             .state
             .update(cx, |state, cx| state.set_last_day(vault, day, cx));
@@ -190,21 +213,24 @@ impl MainView {
         }
     }
 
-    /// Whether the row with the last day is on the page.
-    fn asks_for_a_day(&self) -> bool {
-        matches!(self.vm.apart(), Some(Apart::Leaving(_)))
-            && matches!(self.vm.page(), Some(Page::Apart))
+    /// The vault the row with the last day is about, while it is on the page.
+    fn asks_for_a_day(&self) -> Option<OpenVaultId> {
+        match (self.vm.apart(), self.vm.page()) {
+            (Some(Apart::Leaving(vault)), Some(Page::Apart)) => Some(vault),
+            _ => None,
+        }
     }
 
-    /// Closes the calendar once its row is gone, so that it does not come up
-    /// with the row the next time, and waits until an entry expires or a day
-    /// begins. The number in the sidebar goes by that, so it waits wherever
-    /// the window is.
+    /// Forgets the last day once its row is gone, and waits until an entry
+    /// expires or a day begins. The number in the sidebar goes by that, so it
+    /// waits wherever the window is.
     pub(super) fn care_settled(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.security.day.read(cx).is_open() && !self.asks_for_a_day() {
-            self.security.close(window, cx);
+        let (before, now) = (self.security.asks_about, self.asks_for_a_day());
+        let is_gone = before.is_some() && before != now;
+        if is_gone && self.security.forget_the_day(window, cx) {
             self.take_focus(window, cx);
         }
+        self.security.asks_about = now;
         let until = self.vm.good_until();
         self.security.ends = until.map(|until| {
             let wait = until - chrono::Utc::now();
@@ -243,7 +269,12 @@ impl MainView {
     }
 
     /// The large button itself.
-    fn press_advice(&mut self, click: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn press_advice(
+        &mut self,
+        click: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let began = self.began(click, cx);
         let Some(does) = self.means_the_advice(began.at, window, cx) else {
             return;
@@ -251,6 +282,8 @@ impl MainView {
         self.run_advice(does, window, cx);
         if !began.by_key {
             self.noticed.rests.for_the_mouse();
+            // The next entry comes with its vault, which is not there yet.
+            self.noticed.clicked = self.vm.wants_vault().is_some();
         }
     }
 
@@ -366,8 +399,10 @@ impl On<'_> {
             }
             advice = advice.step(drawn);
         }
-        // A question has its answers where the large button is.
-        if self.asks() {
+        // A question has its answers where the large button is. What became
+        // of a press stands under that button too, so without one of its own
+        // the notice has the button of the entry then.
+        if self.asks() || (notice.main.is_none() && self.told().is_some()) {
             return match self.action() {
                 Some(action) => advice.action(action),
                 None => advice,
@@ -466,6 +501,7 @@ fn overview(
         if let Some(verb) = &vault.verb {
             row = row.verb(
                 QuietVerb::new("main-security-save-help", verb.clone())
+                    .description(vault.title.clone())
                     .on_click(on(this, |main, _: &ClickEvent, window, cx| {
                         main.about_the_failed_save(window, cx)
                     })),
@@ -473,9 +509,10 @@ fn overview(
         }
         parts.push(row.into_any_element());
     }
-    for (at, vault) in page.locked.iter().enumerate() {
+    for vault in &page.locked {
         let path = vault.path.clone();
-        let unlock = QuietVerb::new(("main-security-unlock", at), vault.verb.clone())
+        let id = |name| of_the_vault(name, &vault.path);
+        let unlock = QuietVerb::new(id("main-security-unlock"), vault.verb.clone())
             .description(vault.title.clone())
             .on_click(on(this, move |main, _: &ClickEvent, window, cx| {
                 main.vm.unlocks_a_vault();
@@ -483,7 +520,7 @@ fn overview(
             }));
         parts.push(
             MarkedRow::new(
-                ("main-security-locked", at),
+                id("main-security-locked"),
                 shape,
                 RowMark::Sign(FpIcon::ChestShut),
                 vault.title.clone(),
@@ -515,7 +552,7 @@ fn overview(
                     why.clone(),
                 )
                 .verb(
-                    QuietVerb::new(("main-security-show", at), verb.clone())
+                    QuietVerb::new("main-security-show", verb.clone())
                         .description(title.clone())
                         .on_click(on(this, |main, _: &ClickEvent, window, cx| {
                             main.show_hidden(window, cx);
@@ -536,6 +573,13 @@ fn overview(
         .into_any_element(),
     );
     parts
+}
+
+/// The id of something in the row of a vault. It goes with the vault, so that
+/// the keyboard stays on the button when a row above it goes.
+fn of_the_vault(name: &'static str, path: &Path) -> ElementId {
+    let path = path.to_string_lossy().into_owned();
+    ElementId::from((ElementId::from(name), SharedString::from(path)))
 }
 
 fn leaving(main: &MainView, page: &AfterLeaveVm, shape: EntryShape) -> Vec<AnyElement> {

@@ -178,6 +178,9 @@ pub(super) struct Noticed {
     undo: Option<Step>,
     places: Option<ThePlaces>,
     pub rests: Rests,
+    /// A click on a button picked an entry of another vault, which is about to
+    /// be shown.
+    pub clicked: bool,
 }
 
 impl MainView {
@@ -327,7 +330,7 @@ impl MainView {
     /// Whether an entry can be seen: a dialog can lie over the window, also
     /// one that this view has not heard of yet, and the lock screen fades over
     /// the vault that has just opened.
-    fn sees_the_vault(&self, cx: &App) -> bool {
+    pub(super) fn sees_the_vault(&self, cx: &App) -> bool {
         self.session.is_some() && !self.is_covered(cx) && !(self.host.veiled)(cx)
     }
 

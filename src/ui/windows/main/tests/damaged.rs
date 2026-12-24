@@ -95,7 +95,7 @@ impl App {
         }
     }
 
-    fn searches(&self, cx: &mut TestAppContext, rng: &mut StdRng) {
+    fn searches_at_random(&self, cx: &mut TestAppContext, rng: &mut StdRng) {
         for _ in 0..3 {
             self.with(cx, |view, window, cx| view.focus_search(window, cx));
             for _ in 0..rng.random_range(1..5) {
@@ -116,7 +116,7 @@ fn use_the_window(rng: &mut StdRng) {
     let app = open(cx, any_open_vault(rng));
     app.lock_screen_is_gone(cx);
     app.through_all_places(cx, rng);
-    app.searches(cx, rng);
+    app.searches_at_random(cx, rng);
     app.with(cx, |view, window, cx| view.open_security(window, cx));
     app.wait(cx, Duration::from_secs(1));
     app.through_the_list(cx, rng);
@@ -129,7 +129,7 @@ fn use_the_window(rng: &mut StdRng) {
         view.go_to(Place::AllItems, window, cx)
     });
     app.through_the_list(cx, rng);
-    app.searches(cx, rng);
+    app.searches_at_random(cx, rng);
     app.lock(cx);
     assert!(!app.is_open(cx));
     cx.quit();

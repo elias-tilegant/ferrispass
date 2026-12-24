@@ -13,7 +13,7 @@ use crate::ui::vm::main::{Apart, ListItem, SidebarItem};
 /// Long and not a word.
 const STRONG: [&str; 2] = ["kGx7#pQ!v2Lm9Rt", "Wz4%tB8&nH1@yCe"];
 
-fn two_weak_ones() -> VaultDocument {
+pub(super) fn two_weak_ones() -> VaultDocument {
     vault(|root| {
         new("Garden").login("nora", "monkey12").add(root);
         new("Mail")
@@ -24,25 +24,25 @@ fn two_weak_ones() -> VaultDocument {
     })
 }
 
-fn click() -> ClickEvent {
+pub(super) fn click() -> ClickEvent {
     ClickEvent::default()
 }
 
 impl App {
     /// Goes to the page as a press on its row in the sidebar does.
-    fn go_to_security(&self, cx: &mut TestAppContext) {
+    pub(super) fn go_to_security(&self, cx: &mut TestAppContext) {
         self.with(cx, |view, window, cx| {
             view.open_row(&SidebarItem::Security, &click(), window, cx);
         });
         assert_eq!(self.apart(cx), Some(Apart::Security));
     }
 
-    fn apart(&self, cx: &mut TestAppContext) -> Option<Apart> {
+    pub(super) fn apart(&self, cx: &mut TestAppContext) -> Option<Apart> {
         self.view.read_with(cx, |view, _| view.vm.apart())
     }
 
     /// The list: heads in brackets, a check mark as a plus.
-    fn lines(&self, cx: &mut TestAppContext) -> Vec<String> {
+    pub(super) fn lines(&self, cx: &mut TestAppContext) -> Vec<String> {
         self.view.read_with(cx, |view, _| {
             let list = view.vm.list().expect("a list");
             let line = |item: &ListItem| match item {
@@ -58,20 +58,25 @@ impl App {
         })
     }
 
-    fn title(&self, cx: &mut TestAppContext) -> Option<String> {
+    pub(super) fn title(&self, cx: &mut TestAppContext) -> Option<String> {
         self.view.read_with(cx, |view, _| {
             let page = view.vm.page()?.entry()?;
             Some(page.title.to_string())
         })
     }
 
-    fn headline(&self, cx: &mut TestAppContext) -> Option<String> {
+    pub(super) fn headline(&self, cx: &mut TestAppContext) -> Option<String> {
         self.view
             .read_with(cx, |view, _| Some(view.vm.advice()?.headline.to_string()))
     }
 
     /// Another vault is unlocked and shown. The first one stays open.
-    fn unlock_as_well(&self, cx: &mut TestAppContext, name: &str, document: VaultDocument) {
+    pub(super) fn unlock_as_well(
+        &self,
+        cx: &mut TestAppContext,
+        name: &str,
+        document: VaultDocument,
+    ) {
         self.state
             .update(cx, |state, cx| state.request_password(path(name), cx));
         cx.run_until_parked();
@@ -79,7 +84,7 @@ impl App {
         self.lock_screen_is_gone(cx);
     }
 
-    fn vault_name(&self, cx: &mut TestAppContext) -> String {
+    pub(super) fn vault_name(&self, cx: &mut TestAppContext) -> String {
         self.view
             .read_with(cx, |view, _| view.vault_name().to_string())
     }
@@ -606,7 +611,7 @@ fn the_last_day_comes_from_the_calendar(cx: &mut TestAppContext) {
     let lines = app.lines(cx);
     assert_eq!(
         lines.last().map(String::as_str),
-        Some("> When someone leaves the team")
+        Some("> When someone leaves")
     );
     app.click_on(cx, "fp-list-end");
     assert!(matches!(app.apart(cx), Some(Apart::Leaving(_))));

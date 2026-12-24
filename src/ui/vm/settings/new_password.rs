@@ -78,6 +78,8 @@ pub fn refused<R>(
 pub struct Now {
     /// Whether the vault is locked.
     pub locked: bool,
+    /// It is, and changes to it that are not in its file wait there.
+    pub unsaved_behind_the_lock: bool,
     pub touch_id: bool,
     pub touch_id_is_outdated: bool,
     /// Without a sensor Touch ID can only be turned off.
@@ -91,7 +93,7 @@ pub struct Now {
 pub fn outcome(change: PasswordChange, now: &Now) -> SharedString {
     let touch_id = match change {
         PasswordChange::Running => return tr!("vault_settings.new_password.saving"),
-        PasswordChange::Failed(trouble) => return failed(trouble, now.locked),
+        PasswordChange::Failed(trouble) => return failed(trouble, now),
         PasswordChange::Done { touch_id } => touch_id,
     };
     let touch_id = match touch_id {
@@ -117,10 +119,10 @@ pub fn outcome(change: PasswordChange, now: &Now) -> SharedString {
 
 /// Why the new password is not in the file, and what to do where trying again
 /// is not enough.
-fn failed(trouble: SaveTrouble, locked: bool) -> SharedString {
-    let not_saved = not_saved(trouble, locked);
+fn failed(trouble: SaveTrouble, now: &Now) -> SharedString {
+    let not_saved = not_saved(trouble, now.locked);
     let unchanged = tr!("vault_settings.new_password.unchanged");
-    match (trouble, locked) {
+    match (trouble, now.locked) {
         (SaveTrouble::BothChanged, false) => {
             let choose = tr!("vault_settings.new_password.choose");
             say([not_saved.said, unchanged, choose])
@@ -133,6 +135,12 @@ fn failed(trouble: SaveTrouble, locked: bool) -> SharedString {
         (SaveTrouble::OtherKey, false) => {
             let unlock = tr!("vault_settings.new_password.other_key");
             say([not_saved.said, unlock])
+        }
+        // Changes that wait behind the lock come back with the key from
+        // before, and only then can somebody give them up. The lock screen
+        // says it in the same words.
+        (SaveTrouble::OtherKey, true) if now.unsaved_behind_the_lock => {
+            say([not_saved.said, not_saved.next])
         }
         (SaveTrouble::OtherKey, true) => {
             let unlock = tr!("vault_settings.new_password.other_key_locked");
@@ -279,6 +287,16 @@ mod tests {
         assert_eq!(
             failed(SaveTrouble::OtherKey, true),
             format!("{other} Unlock the vault with the password or key file it has now.")
+        );
+        // With that one it would not open.
+        let unsaved = Now {
+            locked: true,
+            unsaved_behind_the_lock: true,
+            ..Now::default()
+        };
+        assert_eq!(
+            outcome(PasswordChange::Failed(SaveTrouble::OtherKey), &unsaved),
+            format!("{other} Unlock the vault to see your changes, or discard them.")
         );
     }
 }

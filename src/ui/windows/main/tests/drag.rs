@@ -24,7 +24,7 @@ impl App {
     }
 
     /// Drags the row of `key` to `to` and lets it go there.
-    fn drag(&self, cx: &mut TestAppContext, key: &EntryKey, to: Point<Pixels>) {
+    pub(super) fn drag(&self, cx: &mut TestAppContext, key: &EntryKey, to: Point<Pixels>) {
         self.lock_screen_is_gone(cx);
         let row = self.row_of(cx, key);
         self.press(cx, row);

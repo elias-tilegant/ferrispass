@@ -57,8 +57,22 @@ pub(super) fn format_day(day: NaiveDate, parts: &str) -> String {
     system_day(day, parts)
 }
 
+/// How many texts for a day a test has asked for so far. On a Mac each of
+/// them makes a formatter, which takes too long for every frame.
+#[cfg(test)]
+pub(crate) fn days_written() -> usize {
+    DAYS_WRITTEN.get()
+}
+
+#[cfg(test)]
+thread_local! {
+    static DAYS_WRITTEN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 #[cfg(any(not(target_os = "macos"), test))]
 pub(super) fn format_day(day: NaiveDate, parts: &str) -> String {
+    #[cfg(test)]
+    DAYS_WRITTEN.set(DAYS_WRITTEN.get() + 1);
     let pattern = match parts {
         "yMMMM" => "%Y-%m",
         "yMMMMEEEEd" => "%A %Y-%m-%d",

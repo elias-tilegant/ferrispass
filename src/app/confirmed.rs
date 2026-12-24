@@ -49,6 +49,12 @@ impl SignInTarget {
         }
         Some(Self(digest.finalize().into()))
     }
+
+    /// Some system, for a test that needs no entry.
+    #[cfg(test)]
+    pub(crate) fn for_test(system: u8) -> Self {
+        Self([system; 32])
+    }
 }
 
 /// The systems somebody said yes to, each with the vault it was said in for
@@ -66,6 +72,11 @@ impl Confirmed {
     /// which every sign-in is.
     pub fn add(&self, vault: VaultSession, target: SignInTarget) {
         self.0.borrow_mut().insert((vault, target));
+    }
+
+    /// One vault goes, and what was said in it. The others stay unlocked.
+    pub(crate) fn forget_vault(&self, vault: VaultSession) {
+        self.0.borrow_mut().retain(|(said_in, _)| *said_in != vault);
     }
 
     /// Every vault locks.

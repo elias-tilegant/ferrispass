@@ -983,13 +983,8 @@ impl AppState {
                                     true,
                                     cx,
                                 );
-                                state.go_on_with_the_new_key(
-                                    &callback_path,
-                                    session.vault,
-                                    true,
-                                    cx,
-                                );
                             }
+                            state.go_on_with_the_new_key(&callback_path, true, cx);
                             return None;
                         }
                         // The user edited this vault while the merged bytes
@@ -1056,7 +1051,8 @@ impl AppState {
                             true,
                             cx,
                         );
-                        state.go_on_with_the_new_key(&callback_path, session.vault, true, cx);
+                    }
+                    if state.go_on_with_the_new_key(&callback_path, true, cx) {
                         return None;
                     }
 

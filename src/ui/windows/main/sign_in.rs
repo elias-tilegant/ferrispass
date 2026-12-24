@@ -41,6 +41,10 @@ impl MainView {
         if !self.means_the_buttons(at, window, cx) {
             return;
         }
+        if self.deleting.is_some() {
+            // One question at a time, and this one has its own buttons.
+            return self.show_question(cx);
+        }
         self.press_main(by, at, window, cx);
     }
 
@@ -72,13 +76,9 @@ impl MainView {
         self.draw_rows(cx);
     }
 
-    /// Brings the question on the page into view. It stands at the top, under
-    /// the large button.
+    /// Brings the question on the page into view, with both answers.
     pub(super) fn show_question(&self, cx: &mut Context<Self>) {
-        self.page_pane.update(cx, |page, cx| {
-            page.begin_again();
-            cx.notify();
-        });
+        self.page_pane.update(cx, |page, cx| page.show_question(cx));
     }
 
     /// A frame has the question in it, and `seen` says whether it is on the

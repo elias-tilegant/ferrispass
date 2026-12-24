@@ -158,7 +158,7 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         if !self.is_the_writer(&merge) {
-            self.end_a_change_nobody_writes(merge.vault, SaveTrouble::Other);
+            self.end_a_change_nobody_writes(merge.vault, SaveTrouble::Other, cx);
             return;
         }
         let file = match file {
@@ -207,8 +207,6 @@ impl AppState {
         }
         let target = merge.target.clone();
         let vault = merge.vault;
-        // A new master password waits for the answer.
-        self.count_as_failed(merge, SaveTrouble::BothChanged, message.into(), cx);
         self.file_conflict = Some(Box::new(FileConflict {
             target,
             vault,
@@ -218,6 +216,8 @@ impl AppState {
             base_generation,
         }));
         self.overlay = Overlay::FileConflict;
+        // A new master password waits for the answer.
+        self.count_as_failed(merge, SaveTrouble::BothChanged, message.into(), cx);
     }
 
     fn merge_is_blocked(
@@ -239,7 +239,7 @@ impl AppState {
         message: String,
         cx: &mut Context<Self>,
     ) {
-        if self.the_new_key_was_not_saved(merge.vault, trouble) {
+        if self.the_new_key_was_not_saved(merge.vault, trouble, cx) {
             let queued = self.give_back_the_slot(&merge);
             return self.go_on_without_the_key(&merge, queued, cx);
         }
@@ -262,7 +262,7 @@ impl AppState {
     /// Nobody has the vault any more. Its slot goes to whoever waits for it.
     fn the_vault_is_gone(&mut self, merge: &FileMerge, cx: &mut Context<Self>) {
         let queued = self.give_back_the_slot(merge);
-        self.end_a_change_nobody_writes(merge.vault, SaveTrouble::Other);
+        self.end_a_change_nobody_writes(merge.vault, SaveTrouble::Other, cx);
         self.go_on_after(merge, queued, cx);
     }
 
@@ -274,7 +274,6 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         self.nothing_else_is_unsaved(&merge.target, merge.vault);
-        cx.notify();
         if !self.go_on_after(merge, queued, cx) {
             self.finish_deferred_lock_if_ready();
         }
@@ -317,30 +316,30 @@ impl AppState {
 
     /// The question about a changed file goes, and nobody has answered it. A
     /// new master password that waited for the answer has failed with that.
+    /// The caller has something new to say anyway.
     pub(super) fn drop_file_conflict(&mut self) {
         if let Some(conflict) = self.file_conflict.take()
-            && self.the_new_key_was_not_saved(conflict.vault, SaveTrouble::BothChanged)
+            && self.end_key_change(conflict.vault, SaveTrouble::BothChanged)
         {
             self.nothing_else_is_unsaved(&conflict.target, conflict.vault);
         }
     }
 
-    /// Another session of the same file had asked for a save meanwhile. What
-    /// this one asked for was part of the merge.
+    /// Another session of the same file can have asked for a save meanwhile.
+    /// What this one asked for was part of the merge, but for a new master
+    /// password. Returns whether another save goes on.
     fn go_on_after(
         &mut self,
         merge: &FileMerge,
         queued: Option<QueuedSave>,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(queued) = queued else {
-            return false;
-        };
-        let Some(other) = queued.pending_session.filter(|it| *it != merge.vault) else {
-            return false;
-        };
-        self.start_save(merge.target.clone(), other, queued.sync_after, cx);
-        true
+        if let Some(queued) = queued
+            && let Some(other) = queued.pending_session.filter(|it| *it != merge.vault)
+        {
+            self.start_save(merge.target.clone(), other, queued.sync_after, cx);
+        }
+        self.go_on_with_the_new_key(&merge.target, merge.sync_after, cx)
     }
 
     /// For a merge nobody had to decide anything about. The vault takes it
@@ -421,7 +420,7 @@ impl AppState {
                     let base = self.the_file_has_the_new_key(merge.vault, base, cx);
                     save.base_generation = base.unwrap_or(save.base_generation);
                 }
-                Err(error) if self.the_new_key_was_not_saved(merge.vault, error.trouble()) => {
+                Err(error) if self.the_new_key_was_not_saved(merge.vault, error.trouble(), cx) => {
                     return self.go_on_without_the_key(&merge, queued, cx);
                 }
                 Err(_) => {}
@@ -441,8 +440,8 @@ impl AppState {
                 {
                     let push = queued.sync_after || push;
                     self.start_save(merge.target.clone(), session, push, cx);
-                    self.go_on_with_the_new_key(&merge.target, merge.vault, push, cx);
                 }
+                self.go_on_with_the_new_key(&merge.target, push, cx);
             }
             MergeSaved::Overtaken => {
                 // A new slot: nobody can stop a save that is through.
@@ -473,11 +472,9 @@ impl AppState {
                     self.merged_files.push(merge.target.clone());
                     cx.notify();
                 }
-                let another_goes_on = self.go_on_after(&merge, queued, cx);
                 let push = push || owed_push;
-                if self.go_on_with_the_new_key(&merge.target, merge.vault, push, cx)
-                    || another_goes_on
-                {
+                merge.sync_after = push;
+                if self.go_on_after(&merge, queued, cx) {
                     return;
                 }
                 if self.finish_deferred_lock_if_ready() {
