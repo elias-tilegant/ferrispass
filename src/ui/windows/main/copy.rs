@@ -60,6 +60,9 @@ pub(super) enum Face {
 /// about to end.
 pub(super) struct WaitingCode {
     pub waiting: Waiting,
+    /// A menu or a question was open already when it began, and still is. Any
+    /// other one came later, and Escape closes that first.
+    pub over_another: bool,
     _task: Task<()>,
 }
 
@@ -117,7 +120,8 @@ impl MainView {
     }
 
     /// The clipboard service has a new copy. When it is not this view's, what
-    /// the page says about an earlier one is over.
+    /// the page says about an earlier one is over, and so is the wait for a
+    /// code.
     pub(super) fn something_was_copied(&mut self, cx: &mut Context<Self>) {
         if self.own_copies > 0 {
             self.own_copies -= 1;
@@ -125,6 +129,7 @@ impl MainView {
         }
         self.copied = None;
         self._flash = None;
+        self.stop_waiting(cx);
         self.page_pane.update(cx, |_, cx| cx.notify());
         self.list_pane.update(cx, |_, cx| cx.notify());
     }
@@ -157,7 +162,7 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(key) = self.live_or_say(cx) else {
+        let Some(key) = self.live_or_say(window, cx) else {
             return;
         };
         let field = self.meant_by_keys(field);
@@ -282,6 +287,7 @@ impl MainView {
         });
         self.waiting = Some(WaitingCode {
             waiting,
+            over_another: self.lies_over_the_page(),
             _task: task,
         });
         self.page_pane.update(cx, |_, cx| cx.notify());
@@ -526,7 +532,7 @@ impl MainView {
 
     /// ⌘Y: a look at the password, or at the PIN of a card.
     pub(super) fn show_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.live_or_say(cx).is_none() {
+        if self.live_or_say(window, cx).is_none() {
             return;
         }
         let now = cx.background_executor().now();

@@ -133,8 +133,9 @@ impl Run {
                 self.app.with(cx, |view, window, cx| {
                     let key = EntryKey::new(view.session.expect("a vault").session(), &id);
                     view.pick(&key, window, cx);
-                    view.edit_shown(window, cx);
                 });
+                self.app
+                    .with(cx, |view, window, cx| view.edit_shown(window, cx));
             }
             assert!(self.app.is_editing(cx), "{:?}", self.done);
             return May::Nothing;

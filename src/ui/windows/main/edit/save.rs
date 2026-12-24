@@ -320,7 +320,8 @@ impl MainView {
         self.settle(window, cx);
         // The page comes up where the bar was, and a second press on "Save"
         // is none on what stands there now.
-        self.presses_from = Some(cx.background_executor().now() + QUESTION_RESTS);
+        let rests = &mut self.noticed.rests;
+        (rests.entry, rests.buttons) = (QUESTION_RESTS, QUESTION_RESTS);
         self.search_follows(window, cx);
         self.rows_pane.update(cx, |rows, _| rows.bring_into_view());
         self.draw_all(cx);

@@ -413,7 +413,7 @@ impl MainView {
         if self.is_editing() {
             return;
         }
-        let Some(key) = self.live_or_say(cx) else {
+        let Some(key) = self.live_or_say(window, cx) else {
             return;
         };
         let Some(session) = self.state.read(cx).open_editor(key.as_str()) else {

@@ -183,14 +183,12 @@ impl Logon {
         let client = lookup(fields, KEY_CLIENT)
             .map(|v| normalize_client(v.trim()))
             .unwrap_or_default();
-        let user = lookup(fields, KEY_USER)
-            .filter(|v| !v.is_empty())
-            .unwrap_or_else(|| username.to_string());
+        let user = user_field(fields).map_or(username, |field| &field.value);
         Ok(Self {
             host,
             port,
             client,
-            user,
+            user: user.to_string(),
         })
     }
 
@@ -198,6 +196,16 @@ impl Logon {
     pub fn of(entry: &VaultEntry) -> Option<Self> {
         Self::read(&entry.username, &entry.custom_fields).ok()
     }
+}
+
+/// The field a launch takes its user from in place of the entry's user name:
+/// `SAP_USER`, as soon as anything is in it. The main window reads it here
+/// too, so it names nobody else as the one who signs in.
+pub(crate) fn user_field(fields: &[CustomField]) -> Option<&CustomField> {
+    fields
+        .iter()
+        .find(|field| field.key == KEY_USER)
+        .filter(|field| !field.value.is_empty())
 }
 
 /// First-match lookup. Custom-field keys are unique per entry on

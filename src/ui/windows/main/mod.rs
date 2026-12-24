@@ -42,7 +42,10 @@
 //!    on its way does nothing ([`MainView::settle`]).
 //! 8. While an entry is edited, whatever leads away from it goes through
 //!    [`MainView::leave_then`], which asks before anything typed is lost
-//!    (`edit.rs`).
+//!    (`edit/`).
+//! 9. A press means what was on the screen when it began. Whatever uses or
+//!    changes an entry goes through one way in, which compares the two
+//!    (`on_screen.rs`).
 
 mod commands;
 mod copy;
@@ -51,6 +54,7 @@ mod empty;
 mod entry;
 mod list;
 mod menu;
+mod on_screen;
 mod sidebar;
 mod sign_in;
 mod switch;
@@ -64,7 +68,7 @@ pub use title::{LEAST_SIZE, STRIP, moves_the_window, titlebar};
 
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, ClickEvent, Context, Entity, FocusHandle,
@@ -86,15 +90,17 @@ use crate::ui::ds::components::main_window::{
 use crate::ui::ds::components::{FirstStar, after_the_caret};
 use crate::ui::ds::typography::u;
 use crate::ui::vm::main::{
-    DetailVm, EntryKey, ListVm, MainWindowVm, Page, Place, Refreshed, SapGui, Surroundings,
+    DetailVm, EntryKey, ListKind, ListVm, MainWindowVm, Page, Place, Refreshed, SapGui,
+    Surroundings,
 };
-use crate::ui::vm::question::{QUESTION_RESTS, Question};
+use crate::ui::vm::question::Question;
 
 use super::press::{Began, Presses};
 use copy::{Copied, Face, WaitingCode};
 use edit::Editor;
 use list::{ListPane, RowsPane};
 use menu::OpenMenu;
+use on_screen::Noticed;
 use sidebar::SidebarPane;
 
 /// How long somebody has to pause while typing before the result of the
@@ -125,6 +131,9 @@ pub struct Host {
     pub choose_files: ChooseFiles,
     /// The focus of the window itself, which it has when nothing in it does.
     pub focus: FocusHandle,
+    /// Whether the lock screen still fades over the vault. Nobody can read an
+    /// entry through it, so none is used or changed.
+    pub veiled: Rc<dyn Fn(&App) -> bool>,
 }
 
 /// The vault as the main window shows it.
@@ -188,8 +197,8 @@ pub struct MainView {
     /// The entry that was shown and the one that was selected when the view
     /// was last brought up to date. The model moves on its own in between.
     settled: Settled,
-    /// From when on a press means the entry that is shown.
-    presses_from: Option<Instant>,
+    /// What a press would act on then, and how long it has to stand there.
+    noticed: Noticed,
     /// The vault that is shown, from its unlocking on. `None` while none is
     /// open.
     session: Option<SnapshotId>,
@@ -212,10 +221,12 @@ pub struct MainView {
 }
 
 /// What was shown when the view was last brought up to date.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Default)]
 struct Settled {
     page: Option<EntryKey>,
     selected: Option<EntryKey>,
+    /// Which list it was in: the place, the kind and the search.
+    list: Option<(Place, Option<ListKind>, String)>,
 }
 
 /// What the line under the main button says.
@@ -316,7 +327,7 @@ impl MainView {
             news: None,
             typed_since_deleting: false,
             settled: Settled::default(),
-            presses_from: None,
+            noticed: Noticed::default(),
             session: None,
             covered: false,
             rested: true,
@@ -375,7 +386,8 @@ impl MainView {
                     .show_entry(self.state.read(cx), &Self::surroundings(), id);
             }
         }
-        self.settle(window, cx);
+        // What somebody asked to see is no surprise.
+        self.bring_up_to_date(asked.is_some(), window, cx);
         self.search_follows(window, cx);
         if asked.is_some() {
             self.rows_pane.update(cx, |rows, _| rows.bring_into_view());
@@ -393,28 +405,68 @@ impl MainView {
     /// The vault is locked, or another one is shown. Nothing of it stays
     /// here, neither what was typed nor what was shown.
     fn forget(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.editor = None;
         self.vm.refresh(self.state.read(cx), &Self::surroundings());
         self.close_menu(window, cx);
-        self.presses = Presses::default();
-        self.copied = None;
-        self.waiting = None;
-        self.told = None;
-        self.deleting = None;
-        self.news = None;
-        self.typed_since_deleting = false;
-        self.cursors = [None; 3];
-        self.settled = Settled::default();
-        self.rested = true;
-        self._flash = None;
-        self._ends = None;
-        self._told_ends = None;
-        self._rest = None;
-        self.search
-            .update(cx, |search, cx| search.set_value("", window, cx));
-        self.sidebar_pane.update(cx, |sidebar, _| sidebar.forget());
-        self.rows_pane.update(cx, |rows, _| rows.forget());
-        self.page_pane.update(cx, |page, _| page.forget());
+        // Every field has its name here, so that a new one does not compile
+        // until somebody says whether it is about the vault.
+        let Self {
+            state: _,
+            host: _,
+            vm: _,
+            search,
+            window: _,
+            editor,
+            editors: _,
+            list_focus: _,
+            zone_focus: _,
+            start_focus: _,
+            menu_focus: _,
+            edit_focus: _,
+            step_focus: _,
+            action_focus: _,
+            cursors,
+            sidebar_shown: _,
+            buttons: _,
+            menu,
+            presses,
+            clock: _,
+            copied,
+            face,
+            own_copies,
+            waiting,
+            told,
+            first_star,
+            deleting,
+            news,
+            typed_since_deleting,
+            settled,
+            noticed,
+            session: _,
+            covered: _,
+            rested,
+            assistive: _,
+            sidebar_pane,
+            list_pane,
+            rows_pane,
+            page_pane,
+            _flash: flash,
+            _ends: ends,
+            _told_ends: told_ends,
+            _rest: rest,
+            _subscriptions: _,
+        } = self;
+        *editor = None;
+        (*cursors, *menu, *presses) = Default::default();
+        (*copied, *face, *own_copies, *waiting) = Default::default();
+        (*told, *first_star, *deleting, *news) = Default::default();
+        *typed_since_deleting = false;
+        (*settled, *noticed, *rested) = (Settled::default(), Noticed::default(), true);
+        (*flash, *ends, *told_ends, *rest) = Default::default();
+        search.update(cx, |search, cx| search.set_value("", window, cx));
+        sidebar_pane.update(cx, |sidebar, _| sidebar.forget());
+        list_pane.update(cx, |list, _| list.forget());
+        rows_pane.update(cx, |rows, _| rows.forget());
+        page_pane.update(cx, |page, _| page.forget());
         self.draw_all(cx);
     }
 
@@ -423,7 +475,7 @@ impl MainView {
         if window.is_window_active() {
             self.assistive = voiceover_running();
             // The day may be another one by now, and the evening.
-            self.settle(window, cx);
+            self.catch_up(window, cx);
         } else {
             self.vm.hide_secret();
             self.cover_the_editor(window, cx);
@@ -450,27 +502,37 @@ impl MainView {
 
     // ------------------------------------------------------- bringing up --
 
+    /// Brings the view up to date after somebody did something in it.
+    fn settle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.bring_up_to_date(true, window, cx);
+    }
+
+    /// The same after something changed by itself, or may have.
+    fn catch_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.bring_up_to_date(false, window, cx);
+    }
+
     /// Brings the model up to date and draws the panes that changed. Every
-    /// way something changes ends here.
+    /// way something changes ends here. `by_hand`: what somebody did in the
+    /// view led to it.
     ///
     /// What was shown before is what this function saw the last time, not
     /// what the model says at its start: the model has often moved by then.
     /// A question that was about another entry goes here.
-    fn settle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn bring_up_to_date(&mut self, by_hand: bool, window: &mut Window, cx: &mut Context<Self>) {
         let refreshed = self.vm.refresh(self.state.read(cx), &Self::surroundings());
         let now = Settled {
             page: self.shown().cloned(),
             selected: self.vm.selected().cloned(),
+            list: Some((
+                self.vm.place().clone(),
+                self.vm.filter(),
+                self.vm.query().trim().to_string(),
+            )),
         };
         let before = std::mem::replace(&mut self.settled, now);
         let moved = before.selected != self.settled.selected;
         if before.page != self.settled.page {
-            let rests = if self.vm.came_by_itself() {
-                QUESTION_RESTS
-            } else {
-                Duration::ZERO
-            };
-            self.presses_from = Some(cx.background_executor().now() + rests);
             self.deleting = None;
             // The menu was about it as well.
             if self.menu_is_open(menu::MenuKind::Entry) {
@@ -479,12 +541,24 @@ impl MainView {
             self.stop_waiting(cx);
             self.page_pane.update(cx, |pane, _| pane.begin_again());
         }
+        // A question belongs to what was on the screen, and that is another
+        // list by now.
+        if before.list != self.settled.list {
+            self.deleting = None;
+        }
         // The question whether to delete a live entry for good is there only
         // because the trash is switched off. A sync can switch it on.
         let live = |page: &DetailVm| !page.in_trash;
         if !self.vm.trash_is_off() && self.vm.page().and_then(Page::entry).is_some_and(live) {
             self.deleting = None;
         }
+        let is_open = self.lies_over_the_page();
+        if let Some(waiting) = &mut self.waiting
+            && !is_open
+        {
+            waiting.over_another = false;
+        }
+        self.notice(by_hand, cx);
         let Refreshed {
             sidebar,
             list,
@@ -504,6 +578,12 @@ impl MainView {
             self.list_pane.update(cx, |_, cx| cx.notify());
         }
         self.ends_later(cx);
+    }
+
+    /// Whether a menu, a list or a question is open.
+    fn lies_over_the_page(&self) -> bool {
+        let of_the_editor = self.list_is_open() || self.asks_to_save();
+        of_the_editor || self.menu.is_some() || self.deleting.is_some() || self.vm.asks()
     }
 
     /// The same, after somebody did something. What an earlier press led to
@@ -574,6 +654,13 @@ impl MainView {
     /// The entry the page shows, which is what a command means.
     fn shown(&self) -> Option<&EntryKey> {
         self.vm.page().and_then(Page::entry).map(|page| &page.key)
+    }
+
+    /// What it is called.
+    #[cfg(test)]
+    pub(crate) fn shown_title(&self) -> Option<SharedString> {
+        let page = self.vm.page().and_then(Page::entry)?;
+        Some(page.title.clone())
     }
 
     /// The page of a vault without an entry, which has no list beside it.

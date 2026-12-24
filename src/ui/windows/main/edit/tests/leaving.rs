@@ -168,6 +168,7 @@ fn whoever_leaves_is_asked_and_gets_there(cx: &mut TestAppContext) {
     for (name, way, there) in ways {
         app.close_dialog(cx);
         app.unlock(cx, "Other", family());
+        app.lock_screen_is_gone(cx);
         assert!(
             app.is_open(cx) && app.overlay(cx) == Overlay::None,
             "{name}"

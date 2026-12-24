@@ -245,7 +245,7 @@ fn a_failed_undo_is_seen_and_can_be_tried_again(cx: &mut TestAppContext) {
                 .delete_entry_permanent(key.as_str(), cx)
                 .expect("the sync removes it");
         });
-        view.undo_delete(window, cx);
+        view.run(&key, crate::ui::vm::main::Does::Restore, window, cx);
         assert!(view.news.is_some(), "it says what went wrong");
         assert_ne!(view.shown(), Some(&key));
     });
