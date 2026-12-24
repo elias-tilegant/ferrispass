@@ -12,6 +12,7 @@
 //! text; with references there is no second copy to wipe.
 
 use super::*;
+use crate::app::editor::EditSession;
 use crate::keepass::{EntryTimes, EntryVersion};
 
 /// Which vault something was read from, and in which state. Two equal ids
@@ -42,6 +43,13 @@ impl SnapshotId {
 /// is meant only together with this. The default is no vault at all.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct VaultSession(pub(super) Option<VaultSessionId>);
+
+impl VaultSession {
+    /// The one that `editor` was opened on.
+    pub fn of(editor: &EditSession) -> Self {
+        Self(Some(editor.vault()))
+    }
+}
 
 /// The vault that is open, to read from.
 #[derive(Clone, Copy)]

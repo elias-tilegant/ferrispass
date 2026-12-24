@@ -116,7 +116,7 @@ impl App {
 fn whoever_leaves_is_asked_and_gets_there(cx: &mut TestAppContext) {
     type Way = fn(&App, &mut TestAppContext);
     type There = fn(&App, &mut TestAppContext) -> bool;
-    let ways: [(&str, Way, There); 13] = [
+    let ways: [(&str, Way, There); 14] = [
         (
             "a file from the Finder",
             |app, cx| {
@@ -135,6 +135,15 @@ fn whoever_leaves_is_asked_and_gets_there(cx: &mut TestAppContext) {
                 app.shell(cx, |shell, window, cx| {
                     let vault = Stop::Vault(OTHER_VAULT.into());
                     shell.choose_vault(vault, window, cx);
+                });
+            },
+            |app, cx| asks_to_unlock(app, cx),
+        ),
+        (
+            "a locked vault on Security",
+            |app, cx| {
+                app.with(cx, |view, window, cx| {
+                    view.unlock_a_vault(OTHER_VAULT.into(), window, cx);
                 });
             },
             |app, cx| asks_to_unlock(app, cx),

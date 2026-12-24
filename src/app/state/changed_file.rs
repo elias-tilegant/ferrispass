@@ -186,7 +186,7 @@ impl AppState {
             &report,
             in_front && somebody_sees_it,
             merge.sync_after,
-            self.overlay.is_active() || self.has_an_unsaved_form(cx),
+            self.overlay.is_active() || self.has_an_unsaved_form_of(merge.vault, cx),
         );
         if plan == RemoteMergePlan::AutoMerge {
             let merged = apply_picks(

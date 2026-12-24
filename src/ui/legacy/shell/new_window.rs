@@ -80,12 +80,9 @@ impl AppShell {
         let view = cx.new(|cx| MainView::new(state, host, window, cx));
         self.main_view = Some(view.clone());
         let form = view.downgrade();
-        let is_unsaved = move |cx: &App| {
-            let form = form.upgrade();
-            form.is_some_and(|form| form.read(cx).has_unsaved_entry(cx))
-        };
+        let unsaved = move |cx: &App| form.upgrade()?.read(cx).unsaved_entry(cx);
         self.state.update(cx, |state, _| {
-            state.ask_for_an_unsaved_form(is_unsaved);
+            state.ask_for_an_unsaved_form(unsaved);
         });
         cx.notify();
         view

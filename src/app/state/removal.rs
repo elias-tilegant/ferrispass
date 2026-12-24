@@ -9,6 +9,7 @@
 
 use gpui::App;
 
+use super::read::VaultSession;
 use super::*;
 
 /// What FerrisPass has stored for a vault besides its place in the list.
@@ -22,8 +23,10 @@ pub struct StoredForVault {
     pub hidden_notices: bool,
 }
 
-/// Whether a form has something in it that nobody has saved.
-pub(super) struct UnsavedForm(Rc<dyn Fn(&App) -> bool>);
+type AsksTheForm = dyn Fn(&App) -> Option<VaultSession>;
+
+/// Which vault the form is of that has something in it nobody has saved.
+pub(super) struct UnsavedForm(Rc<AsksTheForm>);
 
 impl std::fmt::Debug for UnsavedForm {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -217,15 +220,20 @@ impl AppState {
     }
 
     /// Sets who knows whether the editor of the new main window has something
-    /// to lose. It is asked while this state is being changed, so it must not
-    /// read it.
-    pub fn ask_for_an_unsaved_form(&mut self, asks: impl Fn(&App) -> bool + 'static) {
+    /// to lose, and of which vault. It is asked while this state is being
+    /// changed, so it must not read it.
+    pub fn ask_for_an_unsaved_form(
+        &mut self,
+        asks: impl Fn(&App) -> Option<VaultSession> + 'static,
+    ) {
         self.unsaved_form = Some(UnsavedForm(Rc::new(asks)));
     }
 
-    /// Whether that editor has something in it that is not saved yet.
-    pub(super) fn has_an_unsaved_form(&self, cx: &App) -> bool {
-        self.unsaved_form.as_ref().is_some_and(|asks| (asks.0)(cx))
+    /// Whether that editor has something of `vault` in it that is not saved
+    /// yet. What somebody types into another vault does not hold up this one.
+    pub(super) fn has_an_unsaved_form_of(&self, vault: VaultSessionId, cx: &App) -> bool {
+        let form = self.unsaved_form.as_ref().and_then(|asks| (asks.0)(cx));
+        form == Some(VaultSession(Some(vault)))
     }
 
     /// What closing the vault would lose, if anything: a form that is open on
@@ -248,11 +256,13 @@ impl AppState {
                     | Overlay::AddGroup { .. }
                     | Overlay::RenameGroup { .. }
             );
-        if edited || self.is_active_vault(target) && self.has_an_unsaved_form(cx) {
+        if edited {
             return Some(RemovalRefused::Unsaved);
         }
         let session = self.vault_session_id_for(target)?;
-        if self.save_queue_contains_session(session) {
+        if self.has_an_unsaved_form_of(session, cx) {
+            Some(RemovalRefused::Unsaved)
+        } else if self.save_queue_contains_session(session) {
             Some(RemovalRefused::StillSaving)
         } else {
             let waits = self.unpersisted_vault_sessions.contains(&session);

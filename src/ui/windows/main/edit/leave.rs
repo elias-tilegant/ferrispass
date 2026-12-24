@@ -8,6 +8,7 @@ use gpui::{App, Context, Window};
 
 use super::MainView;
 use crate::app::EditorDiscard;
+use crate::app::read::VaultSession;
 
 /// What somebody wants to do once the editor is closed.
 pub(super) type Then = Box<dyn FnOnce(&mut MainView, &mut Window, &mut Context<MainView>)>;
@@ -191,8 +192,13 @@ impl MainView {
     /// half of a letter. The state asks this while it is changed, so nothing
     /// here may read it.
     pub(crate) fn has_unsaved_entry(&self, cx: &App) -> bool {
-        self.editor.as_ref().is_some_and(|editor| {
-            editor.may_lose() || editor.boxes.iter().any(|field| field.is_typed_in(cx))
-        })
+        self.unsaved_entry(cx).is_some()
+    }
+
+    /// The vault that somebody typed it into.
+    pub(crate) fn unsaved_entry(&self, cx: &App) -> Option<VaultSession> {
+        let editor = self.editor.as_ref()?;
+        let typed = editor.may_lose() || editor.boxes.iter().any(|field| field.is_typed_in(cx));
+        typed.then(|| VaultSession::of(&editor.session))
     }
 }

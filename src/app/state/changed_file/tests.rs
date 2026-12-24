@@ -14,6 +14,7 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::app::actions::MainWindow;
+use crate::app::read::VaultSession;
 use crate::app::services::lock::fake_session_lock::FakeSessionLock;
 use crate::app::services::lock::{LockReason, lock_all};
 use crate::app::services::save_retry::FIRST_PAUSE;
@@ -702,12 +703,18 @@ fn a_question_does_not_come_up_over_other_work(cx: &mut TestAppContext) {
     }
 
     // The form of the new window lies in the window and is no overlay.
-    for is_typed_in in [true, false] {
-        app.state.update(cx, |state, _| {
-            state.ask_for_an_unsaved_form(move |_| is_typed_in);
+    // One of another vault is not in the way.
+    let vault = app.state.read_with(cx, |state, _| {
+        state.open_vault().expect("a vault").id().session()
+    });
+    let another = VaultSession(Some(VaultSessionId::next()));
+    for (form, waits) in [(Some(vault), true), (Some(another), false), (None, false)] {
+        app.state.update(cx, |state, cx| {
+            let _ = state.close_overlay(cx);
+            state.ask_for_an_unsaved_form(move |_| form);
         });
         app.save(cx);
-        assert_eq!(app.asks(cx), !is_typed_in);
+        assert_eq!(app.asks(cx), !waits);
     }
     app.state.update(cx, |state, cx| {
         let _ = state.close_overlay(cx);

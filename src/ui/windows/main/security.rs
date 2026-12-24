@@ -113,6 +113,21 @@ impl MainView {
         true
     }
 
+    /// The page leads to the lock screen of a vault that is locked, and is there
+    /// again once that is open.
+    pub(super) fn unlock_a_vault(
+        &mut self,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let opens = |main: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            main.vm.unlocks_a_vault();
+            main.open_vault_at(path, window, cx);
+        };
+        self.leave_then(opens, window, cx);
+    }
+
     /// Shows the vault of the entry that was picked, when that is another one
     /// than the window shows. The page is there again then, with the entry.
     pub(super) fn show_its_vault(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -510,8 +525,7 @@ fn overview(
         let unlock = QuietVerb::new(("main-security-unlock", at), vault.verb.clone())
             .description(vault.title.clone())
             .on_click(on(this, move |main, _: &ClickEvent, window, cx| {
-                main.vm.unlocks_a_vault();
-                main.open_vault_at(path.clone(), window, cx);
+                main.unlock_a_vault(path.clone(), window, cx);
             }));
         parts.push(
             MarkedRow::new(
