@@ -40,6 +40,7 @@ pub(super) fn page(
     let children = match main.vm.page()? {
         Page::Entry(_) => return None,
         Page::Folder(page) => return Some(super::folders::page(main, this, page, shape, scroll)),
+        Page::Apart => return super::security::page(main, this, shape, scroll),
         Page::NewVault => return Some(new_vault(main, shape, covered)),
         Page::NoFavorites => return Some(no_favorites(this, shape, covered)),
         Page::NothingSelected(page) => nothing_selected(main, this, page, shape, covered),
@@ -198,8 +199,7 @@ fn no_match(
                         QuietVerb::new((id, SharedString::from(at.to_string())), word)
                             .description(vault.name.clone())
                             .on_click(on(this, move |main, _: &ClickEvent, window, cx| {
-                                let (open, path) = (main.host.open_vault.clone(), path.clone());
-                                window.defer(cx, move |window, cx| open(path, window, cx));
+                                main.open_vault(path.clone(), window, cx);
                             }))
                     });
                     line.text(vault.name.clone(), verb)

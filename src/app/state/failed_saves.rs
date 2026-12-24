@@ -67,6 +67,12 @@ impl AppState {
     }
 }
 
+impl UnsavedVault {
+    pub(super) fn is_of(&self, session: VaultSessionId) -> bool {
+        self.session == session
+    }
+}
+
 #[cfg(test)]
 impl UnsavedVault {
     /// Whether nothing was tried in between, even if somebody asked for it.

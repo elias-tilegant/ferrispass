@@ -22,6 +22,7 @@ impl CommandId {
     pub const ENTRY_TYPE: CommandId = CommandId("entry.type_elsewhere");
     pub const ENTRY_DUPLICATE: CommandId = CommandId("entry.duplicate");
     pub const ENTRY_MOVE: CommandId = CommandId("entry.move_entry");
+    pub const ENTRY_HIDE_NOTICE: CommandId = CommandId("entry.hide_notice");
     pub const ENTRY_TO_TRASH: CommandId = CommandId("entry.to_trash");
     pub const TRASH_RESTORE: CommandId = CommandId("trash.restore");
     pub const TRASH_DELETE_FOREVER: CommandId = CommandId("trash.delete_forever");
@@ -195,6 +196,17 @@ pub(super) static COMMANDS: &[CommandSpec] = &[
         id: CommandId::ENTRY_MOVE,
         label_key: "action.move_entry.label",
         label: || tr!("action.move_entry.label"),
+        keys: &[],
+        surfaces: &[Surface::MoreMenu, Surface::EntryMenu],
+        target: TargetKind::Entry,
+        enabled: any_entry,
+        touches_secret: false,
+    },
+    // On "Security" only, where the window knows whether there is a notice.
+    CommandSpec {
+        id: CommandId::ENTRY_HIDE_NOTICE,
+        label_key: "action.hide_notice.label",
+        label: || tr!("action.hide_notice.label"),
         keys: &[],
         surfaces: &[Surface::MoreMenu, Surface::EntryMenu],
         target: TargetKind::Entry,

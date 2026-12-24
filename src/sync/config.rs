@@ -17,6 +17,7 @@ use std::env;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -242,7 +243,17 @@ pub fn save(config: &SyncConfig) -> Result<(), ConfigError> {
 /// See [`load_unlocked`].
 pub fn save_unlocked(config: &SyncConfig) -> Result<(), ConfigError> {
     let dir = ensure_dir()?;
-    save_in(&dir, config)
+    let saved = save_in(&dir, config);
+    WRITES.fetch_add(1, Ordering::Relaxed);
+    saved
+}
+
+/// How often this process has written or deleted settings. Whoever keeps an
+/// answer it read from them asks again when the number is another one.
+static WRITES: AtomicU64 = AtomicU64::new(0);
+
+pub fn writes() -> u64 {
+    WRITES.load(Ordering::Relaxed)
 }
 
 /// Remove the sync config for a vault path (used by Disconnect). No-op when
@@ -256,7 +267,9 @@ pub fn delete(local_path: &Path) -> Result<(), ConfigError> {
 /// See [`load_unlocked`]. Used to take a config back inside the same hold
 /// that wrote it, so the removal cannot fail for lock reasons.
 pub(super) fn delete_unlocked(local_path: &Path) -> Result<(), ConfigError> {
-    delete_in(&sync_dir()?, local_path)
+    let deleted = delete_in(&sync_dir()?, local_path);
+    WRITES.fetch_add(1, Ordering::Relaxed);
+    deleted
 }
 
 /// Whether another vault still relies on the account-level refresh token.

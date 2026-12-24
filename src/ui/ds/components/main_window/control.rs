@@ -90,7 +90,7 @@ impl Underlay {
 /// How a control is pressed and what VoiceOver knows about it. It makes a
 /// button out of a box: Tab reaches it, a click, Space, Return and VoiceOver's
 /// press run the handler.
-pub(super) struct Press {
+pub(in crate::ui::ds::components) struct Press {
     pub id: ElementId,
     pub role: Role,
     pub name: SharedString,
@@ -224,7 +224,7 @@ pub(super) fn opens_menu<E: gpui::InteractiveElement>(
 }
 
 /// The focus ring of a row or a field, inside its edge.
-pub(super) fn inside_ring(color: Hsla, radius: Option<f32>) -> Div {
+pub(in crate::ui::ds::components) fn inside_ring(color: Hsla, radius: Option<f32>) -> Div {
     inner_ring(color, radius).top_0().left_0().size_full()
 }
 
@@ -242,7 +242,7 @@ pub(super) fn inner_ring(color: Hsla, radius: Option<f32>) -> Div {
 }
 
 /// The focus ring of a button, outside it with a gap of 1.
-pub(super) fn outside_ring(color: Hsla, radius: Option<f32>) -> Div {
+pub(in crate::ui::ds::components) fn outside_ring(color: Hsla, radius: Option<f32>) -> Div {
     let outset = dimension::FOCUS_GAP + dimension::FOCUS_WIDTH;
     div()
         .debug_selector(|| "fp-focus-ring".into())
@@ -505,7 +505,7 @@ impl QuietVerb {
     /// The verb as it stands in an entry of `shape`: with the short words
     /// where the entry is narrow, and in a field with its glyph alone. Every
     /// part of the entry sets it for the verbs it is given.
-    pub(super) fn in_shape(mut self, shape: EntryShape) -> Self {
+    pub(in crate::ui::ds::components) fn in_shape(mut self, shape: EntryShape) -> Self {
         self.narrow = shape.narrow();
         self.wordless = shape.narrow() && self.size == VerbSize::Field && self.icon.is_some();
         self
@@ -542,6 +542,12 @@ impl QuietVerb {
     /// A chevron to the right: the verb goes to another place.
     pub fn leads_on(mut self) -> Self {
         self.chevron = Some(FpIcon::ChevronRight);
+        self
+    }
+
+    /// An arrow out of a box: the verb opens another app, such as the browser.
+    pub fn leaves(mut self) -> Self {
+        self.chevron = Some(FpIcon::OpenExternal);
         self
     }
 
@@ -651,12 +657,18 @@ impl QuietVerb {
             .children((!self.wordless).then(|| CutValue::at_end(label).or(fewer)))
             // The chevron stands 2 closer than a word would, on both sides.
             // Its box is that much smaller: a negative margin would be left
-            // out of the width the verb asks for.
+            // out of the width the verb asks for. The arrow out of a box is
+            // wider than a chevron and ends with its own.
             .children(self.chevron.map(|icon| {
+                let width = if icon == FpIcon::OpenExternal {
+                    10.
+                } else {
+                    dimension::SPACE_8
+                };
                 div()
                     .flex_none()
                     .relative()
-                    .w(u(dimension::SPACE_8))
+                    .w(u(width))
                     .h(u(dimension::SPACE_12))
                     .child(
                         drawn(icon, IconSize::Chip12)

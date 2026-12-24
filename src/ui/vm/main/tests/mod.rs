@@ -4,6 +4,7 @@
 //! have an NHP 100, and a household's, which has never heard of SAP. What
 //! holds for one has to read well in the other.
 
+mod apart;
 mod builds;
 mod folders;
 mod keys;
@@ -330,6 +331,7 @@ impl Window {
                 ListItem::Head(name) => format!("[{name}]"),
                 ListItem::Entry(row) => row.title.to_string(),
                 ListItem::Folder(row) => format!("{}/", row.name),
+                ListItem::End(end) => format!("> {}", end.words),
             })
             .collect()
     }

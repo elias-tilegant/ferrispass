@@ -393,6 +393,9 @@ pub enum Voice {
     Legend(Vec<(VaultMark, SharedString)>),
     /// A sentence, such as "In all open vaults".
     Words(SharedString),
+    /// A sentence with a way from here: "115 old, 42 new" and "Back". It is
+    /// not news, so VoiceOver does not read it out by itself.
+    Leads(SharedString, Box<QuietVerb>),
     /// What happened, with what to do about it: "3 new since 9:10" and
     /// "Show". VoiceOver reads it out when it comes up and when it changes.
     News(SharedString, Option<Box<QuietVerb>>),
@@ -556,6 +559,19 @@ impl RenderOnce for VoiceLine {
                     .child(FadingName::new(words, surface).fill())
                     .into_any_element()
             }
+            Voice::Leads(words, verb) => {
+                let sentence = div()
+                    .id(self.id)
+                    .role(Role::Label)
+                    .aria_value(words.clone())
+                    .flex()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .child(FadingName::new(words, surface).fill());
+                line.child(spoken(sentence))
+                    .child(at_the_end(verb))
+                    .into_any_element()
+            }
             Voice::News(words, verb) => {
                 let drawn = FadingName::new(words.clone(), surface).fill();
                 read_out(line, self.id, drawn, words, verb).into_any_element()
@@ -619,13 +635,16 @@ fn read_out(
 ) -> Div {
     let sentence = div().id(id).flex().flex_1().min_w(px(0.)).child(drawn);
     line.child(announced(sentence, says, Live::Polite))
-        .children(verb.map(|verb| {
-            div().flex_none().mr(u(-dimension::SPACE_8)).child(
-                verb.size(VerbSize::Head)
-                    .tone(VerbTone::Primary)
-                    .on(Underlay::List),
-            )
-        }))
+        .children(verb.map(at_the_end))
+}
+
+/// The verb of the second line. Its word ends where the line does.
+fn at_the_end(verb: Box<QuietVerb>) -> Div {
+    div().flex_none().mr(u(-dimension::SPACE_8)).child(
+        verb.size(VerbSize::Head)
+            .tone(VerbTone::Primary)
+            .on(Underlay::List),
+    )
 }
 
 /// Which of the kinds a head has room for, as places in their row. `widths`
@@ -1035,6 +1054,13 @@ mod tests {
                     "words",
                     Voice::Words("In all open vaults".into()),
                 ))
+                .child(VoiceLine::new(
+                    "leads",
+                    Voice::Leads(
+                        "13 old, 3 new".into(),
+                        Box::new(QuietVerb::new("back", "Back")),
+                    ),
+                ))
                 .child(ListHead::new("head", "").count(12))
                 .child(ListHead::new("none", ""))
                 .into_any_element()
@@ -1042,10 +1068,17 @@ mod tests {
         let values: Vec<_> = said.iter().map(|node| node.value.as_str()).collect();
         assert_eq!(
             values,
-            ["Personal 1, Team Hafen 8", "In all open vaults", ""]
+            [
+                "Personal 1, Team Hafen 8",
+                "In all open vaults",
+                "13 old, 3 new",
+                "",
+                ""
+            ]
         );
-        assert!(said[..2].iter().all(|node| node.role == Role::Label));
-        assert_eq!(said[2].name, "12");
+        assert!(said[..3].iter().all(|node| node.role == Role::Label));
+        let last = [&said[3], &said[4]].map(|node| node.name.as_str());
+        assert_eq!(last, ["Back", "12"]);
         assert_eq!(heard::read_out(&said), []);
     }
 

@@ -212,6 +212,7 @@ fn every_command_has_its_keys() {
         ("entry.type_elsewhere", &["cmd-shift-t"]),
         ("entry.duplicate", &[]),
         ("entry.move_entry", &[]),
+        ("entry.hide_notice", &[]),
         ("trash.restore", &["enter"]),
         ("trash.delete_forever", &[]),
         ("folder.new_folder", &["cmd-shift-n"]),

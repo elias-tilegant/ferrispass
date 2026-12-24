@@ -39,6 +39,7 @@ use zeroize::Zeroizing;
 use crate::pages::{SECRET, caption};
 
 pub mod hard_cases;
+pub mod security;
 
 /// `de` while the gallery shows German, `en` otherwise.
 fn say(de: &'static str, en: &'static str) -> SharedString {
@@ -67,6 +68,7 @@ pub struct Samples {
     focus: [FocusHandle; 5],
     scroll: [ScrollHandle; 3],
     icons: [Option<FaviconImage>; Site::ALL.len()],
+    days: security::Days,
 }
 
 impl Samples {
@@ -111,6 +113,7 @@ impl Samples {
             focus: std::array::from_fn(|_| cx.focus_handle()),
             scroll: std::array::from_fn(|_| ScrollHandle::new()),
             icons: Site::ALL.map(|site| custom_icon::decode(&site_icon(site))),
+            days: security::Days::new(cx),
         }
     }
 
@@ -797,23 +800,22 @@ fn first_step(id: &'static str, shape: EntryShape) -> FirstStep {
     .on_open(|_, _, _| {})
 }
 
+fn type_there() -> QuietVerb {
+    QuietVerb::new("type-there", say("Dort eintippen", "Type in there")).on_click(|_, _, _| {})
+}
+
 fn first_with_verbs(id: &'static str, shape: EntryShape) -> FirstStep {
-    first_step(id, shape)
-        .verb(
-            QuietVerb::new("type-there", say("Dort eintippen", "Type in there"))
-                .on_click(|_, _, _| {}),
+    first_step(id, shape).verb(type_there()).copy(
+        Tool::new(
+            "copy-first",
+            FpIcon::Copy,
+            say(
+                "Passwort von Nordhafen GP kopieren",
+                "Copy password of Nordhafen GP",
+            ),
         )
-        .copy(
-            Tool::new(
-                "copy-first",
-                FpIcon::Copy,
-                say(
-                    "Passwort von Nordhafen GP kopieren",
-                    "Copy password of Nordhafen GP",
-                ),
-            )
-            .on_click(|_, _, _| {}),
-        )
+        .on_click(|_, _, _| {}),
+    )
 }
 
 fn type_in() -> QuietVerb {

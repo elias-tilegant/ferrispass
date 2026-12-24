@@ -526,7 +526,16 @@ impl Lacks {
 /// that would be signed in to and whose it is, the yes and the no. Two
 /// customers can both run an NHP with a client 100. The folders say whose it
 /// is, and the vault does where there are none or when there are several.
-pub(super) fn ask(page: &mut DetailVm, entry: &Indexed, whole: &VaultEntry, several_vaults: bool) {
+///
+/// `by_return` says that Return in the list answers it. The question names the
+/// key only then.
+pub(super) fn ask(
+    page: &mut DetailVm,
+    entry: &Indexed,
+    whole: &VaultEntry,
+    several_vaults: bool,
+    by_return: bool,
+) {
     let system = sign_in_target(entry, whole);
     let client = entry
         .client
@@ -548,7 +557,11 @@ pub(super) fn ask(page: &mut DetailVm, entry: &Indexed, whole: &VaultEntry, seve
             system = whose(&system)
         ),
     };
-    let sentence = tr!("quick.question.sign_in", keys = "\u{23ce}");
+    let sentence = if by_return {
+        tr!("quick.question.sign_in", keys = "\u{23ce}")
+    } else {
+        tr!("quick.question.click")
+    };
     let (word, asks) = match sentence.split_once(": ") {
         Some((word, asks)) => (format!("{word}:").into(), asks.to_string().into()),
         None => (SharedString::default(), sentence),

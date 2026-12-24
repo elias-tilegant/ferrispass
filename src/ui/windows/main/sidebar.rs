@@ -178,7 +178,7 @@ impl MainView {
         Some((about, pane.at_the_keys.get()?))
     }
 
-    fn open_row(
+    pub(super) fn open_row(
         &mut self,
         item: &SidebarItem,
         click: &ClickEvent,
@@ -194,6 +194,7 @@ impl MainView {
                 return;
             }
             SidebarItem::Place(place) => self.go_to(place.clone(), window, cx),
+            SidebarItem::Security => self.open_security(window, cx),
             SidebarItem::Vault {
                 standing: VaultStanding::Shown,
                 ..
@@ -296,10 +297,14 @@ fn place_row(main: &MainView, this: &WeakEntity<MainView>, row: &SidebarRow, cx:
         SidebarItem::Place(Place::Favorites) => drawn.glyph(FpIcon::Star),
         SidebarItem::Place(Place::RecentlyUsed) => drawn.glyph(FpIcon::Clock),
         SidebarItem::Place(Place::Trash) => drawn.glyph(FpIcon::Trash),
+        SidebarItem::Security => drawn.glyph(FpIcon::Security),
         SidebarItem::Vault { .. } => drawn.vault(VaultMark::own()),
         SidebarItem::NewFolder => drawn.glyph(FpIcon::Plus),
         SidebarItem::Place(_) | SidebarItem::Head(_) | SidebarItem::Draft => drawn,
     };
+    if let Some(words) = &row.words {
+        drawn = drawn.words(words.clone());
+    }
     let drawn = super::drag::takes(drawn, row, main, this);
     match (row.end, &row.item) {
         (Some(EndSign::ShutChest), _) => drawn.sign(shut_chest(cx), tr!("main.place.vault_locked")),

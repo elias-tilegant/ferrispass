@@ -21,7 +21,7 @@ impl Window {
     }
 
     /// Deletes a folder as the view does.
-    fn delete_folder(&mut self, name: &str, now: Instant) -> EntryKey {
+    pub(super) fn delete_folder(&mut self, name: &str, now: Instant) -> EntryKey {
         let key = self.folder_key(name);
         self.change(|document| document.delete_group(key.as_str()))
             .expect("deleted");
@@ -35,10 +35,11 @@ impl Window {
         self.refresh();
     }
 
-    /// The part of the sidebar that scrolls.
+    /// The part of the sidebar that scrolls, between three places above it
+    /// and "Security" and the trash below.
     fn middle(&self) -> Vec<String> {
         let rows = rows(self);
-        rows[3..rows.len() - 1].to_vec()
+        rows[3..rows.len() - 2].to_vec()
     }
 }
 

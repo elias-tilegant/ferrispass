@@ -12,7 +12,7 @@ use crate::app::actions::{DuplicateEntry, EditEntry, MoveEntryToGroup};
 use crate::domain::VaultGroup;
 use crate::ui::vm::main::{Goal, PressedBy, Zone};
 
-const ROUNDS: usize = 190;
+const ROUNDS: usize = 200;
 
 /// Numbers that look random and are the same in every run.
 struct Dice(u64);
@@ -131,9 +131,11 @@ enum Presses {
     FolderInMenu,
     /// The entry is let go on that folder.
     Drop,
+    /// Return on "Security", which changes the password.
+    Advice,
 }
 
-const PRESSES: [Presses; 19] = [
+const PRESSES: [Presses; 20] = [
     Presses::Key("enter"),
     Presses::Key("cmd-c"),
     Presses::Key("cmd-shift-c"),
@@ -153,6 +155,7 @@ const PRESSES: [Presses; 19] = [
     Presses::FolderToTrash,
     Presses::FolderInMenu,
     Presses::Drop,
+    Presses::Advice,
 ];
 
 /// What happens to the vault by itself.
@@ -360,7 +363,9 @@ impl Presses {
             Self::Duplicate => app.dispatch(cx, &DuplicateEntry),
             Self::Move => app.dispatch(cx, &MoveEntryToGroup),
             Self::Undo => app.dispatch(cx, &input::Undo),
-            Self::ToTrash => app.keys(cx, "enter"),
+            // Another vault begins with a place, where Return signs in.
+            Self::Advice if app.view.read_with(cx, |view, _| view.vm.apart()).is_none() => {}
+            Self::ToTrash | Self::Advice => app.keys(cx, "enter"),
             // With another vault the menu and the keyboard are elsewhere.
             Self::FolderInMenu if app.menu_is_open(cx) => app.keys(cx, "enter"),
             Self::FolderToTrash if app.at_the_keys(cx).is_some() => {
@@ -431,6 +436,7 @@ impl Presses {
                     view.put(key, &Goal::Folder(folder.clone()), window, cx);
                 }
             }
+            Self::Advice => view.press_return_apart(window, cx),
             Self::Key(_) | Self::Edit | Self::Move => {}
         }
     }
@@ -528,7 +534,11 @@ fn is_still_there(before: &Reads, press: Presses, happens: Happens, by_then: [&D
         let says = |of| entry(of, key).map(|(in_trash, starred, _)| (in_trash, starred));
         says(was).is_some() && says(start) == says(was)
     };
-    let same_place = |key: &EntryKey| same(key) && entry(start, key) == entry(was, key);
+    // ⌘Z names the entry, and says nothing about its star.
+    let same_place = |key: &EntryKey| {
+        let is_in = |of| entry(of, key).map(|(in_trash, _, folder)| (in_trash, folder));
+        is_in(was).is_some() && is_in(start) == is_in(was)
+    };
     match press.goes_by() {
         Part::Undo => before.takes_back.as_ref().is_some_and(same_place),
         Part::Menu => true,
@@ -599,6 +609,12 @@ fn a_press_never_acts_on_what_nobody_has_seen(cx: &mut TestAppContext) {
                 key
             }
             _ => app.pick(cx, title(deletes)),
+        };
+        let shown = if press == Presses::Advice {
+            app.with(cx, |view, window, cx| view.open_security(window, cx));
+            app.pick(cx, title(deletes))
+        } else {
+            shown
         };
         if in_the_trash || press.goes_by() == Part::Buttons && dice.below(2) == 0 {
             // The question about a production system, or whether to delete.

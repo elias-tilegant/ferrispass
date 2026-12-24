@@ -70,7 +70,9 @@ impl Texts {
             question,
             confirmed,
             said_evening: _,
+            care,
         } = vm;
+        self.care(care);
         self.place(place);
         self.say(query);
         self.narrow(filter);
@@ -97,6 +99,7 @@ impl Texts {
                 naming,
                 unfolded_for_a_drag,
                 update,
+                care: _,
             } = key;
             self.may_say(&update.as_ref().map(UpdateHint::words));
             self.place(place);
@@ -295,16 +298,19 @@ impl Texts {
                 name,
                 indent: _,
                 count: _,
+                words,
                 current: _,
                 end: _,
                 takes_entries: _,
                 naming: _,
             } = row;
+            self.may_say(words);
             match item {
                 SidebarItem::Head(Some(Adds::Folder(Some(id)))) => self.say(id),
                 SidebarItem::Head(None | Some(Adds::Folder(None) | Adds::Vault))
                 | SidebarItem::NewFolder
-                | SidebarItem::Draft => {}
+                | SidebarItem::Draft
+                | SidebarItem::Security => {}
                 SidebarItem::Place(place) => self.place(place),
                 SidebarItem::Vault { path, standing: _ } => self.say(path.to_string_lossy()),
             }
@@ -324,6 +330,8 @@ impl Texts {
             used: _,
             day: _,
             expired: _,
+            // The page it came from, which `care` reads.
+            apart: _,
         } = key;
         self.say(vault);
         self.place(place);
@@ -336,6 +344,7 @@ impl Texts {
         let ListHead {
             name,
             count: _,
+            number: _,
             searching: _,
             scope,
             kinds,
@@ -366,6 +375,15 @@ impl Texts {
                     self.key(key);
                     self.say(name);
                 }
+                ListItem::End(ListEnd {
+                    does: _,
+                    words,
+                    verb,
+                    first: _,
+                }) => {
+                    self.say(words);
+                    self.may_say(verb);
+                }
             }
         }
     }
@@ -383,10 +401,21 @@ impl Texts {
             icon: _,
             letter,
             starred: _,
+            apart,
             folder,
             client,
             user,
         } = row;
+        if let Some(ApartRow {
+            vault,
+            names_vault: _,
+            says,
+            done: _,
+        }) = apart
+        {
+            self.say(vault);
+            self.may_say(says);
+        }
         self.letter(letter);
         self.key(key);
         self.say(title);
@@ -428,7 +457,7 @@ impl Texts {
                     rows.iter().for_each(|row| self.row(row));
                 }
             }
-            Page::NewVault | Page::NoFavorites => {}
+            Page::NewVault | Page::NoFavorites | Page::Apart => {}
             Page::EmptyPlace(sentence) => self.say(sentence),
             Page::NoMatch(NoMatch {
                 query,
@@ -560,6 +589,21 @@ impl Texts {
             self.say(label);
             self.say(value);
         }
+    }
+
+    /// The pages "Security" and "When someone leaves". What they print has all
+    /// they say.
+    fn care(&mut self, care: &Care) {
+        let Care {
+            shown: _,
+            security,
+            leaving,
+            advice,
+            back_to,
+        } = care;
+        self.say(format!("{:?}", security.vm()));
+        let leaving = leaving.as_ref().map(|(_, page)| page);
+        self.say(format!("{leaving:?} {advice:?} {back_to:?}"));
     }
 
     fn field_id(&mut self, field: &FieldId) {

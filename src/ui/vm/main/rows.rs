@@ -102,10 +102,25 @@ pub struct EntryRow {
     /// What stands on that tile when it has none.
     pub letter: Option<TileLetter>,
     pub starred: bool,
+    /// Only in the list of a page that is no place (`apart.rs`).
+    pub apart: Option<ApartRow>,
     // For the name VoiceOver reads.
     pub(super) folder: Option<SharedString>,
     pub(super) client: Option<SharedString>,
     pub(super) user: Option<SharedString>,
+}
+
+/// What a row says in a list that goes through all open vaults.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ApartRow {
+    /// The vault the entry is in, which need not be the one that is shown.
+    pub vault: SharedString,
+    /// The row shows it. Most entries of the list are in another one.
+    pub names_vault: bool,
+    /// Why the entry is in the list, for VoiceOver.
+    pub says: Option<SharedString>,
+    /// What there was to do is done.
+    pub done: bool,
 }
 
 impl EntryRow {
@@ -141,13 +156,23 @@ impl EntryRow {
         if let Some(user) = &self.user {
             parts = parts.user(user.clone());
         }
-        parts.vault(vault.clone())
+        let own = self.apart.as_ref().map(|apart| &apart.vault);
+        parts.vault(own.unwrap_or(vault).clone())
     }
 
-    /// The same as one sentence, with the state at its end.
+    /// What VoiceOver reads after the name: the state, or why the entry is in
+    /// the list.
+    pub fn says(&self) -> Option<SharedString> {
+        match &self.apart {
+            Some(apart) => apart.says.clone(),
+            None => self.state_word(),
+        }
+    }
+
+    /// The same as one sentence, with [`Self::says`] at its end.
     pub fn accessible_name(&self, vault: &SharedString) -> SharedString {
         let name = self.parts(vault).accessible_name();
-        match self.state_word() {
+        match self.says() {
             Some(state) => format!("{name}, {state}").into(),
             None => name,
         }
@@ -170,6 +195,27 @@ pub enum ListItem {
     Entry(Box<EntryRow>),
     /// A deleted folder, in the trash.
     Folder(Box<FolderRow>),
+    /// Stands behind the entries. No key selects it; it is a button.
+    End(ListEnd),
+}
+
+/// A row that ends the list of a page that is no place.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ListEnd {
+    pub does: EndDoes,
+    pub words: SharedString,
+    /// What a press does, where the row does not lead to a page.
+    pub verb: Option<SharedString>,
+    /// A line sets it apart from the entries above.
+    pub first: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EndDoes {
+    /// Puts the hidden notices into the list.
+    ShowHidden,
+    /// Leads to "When someone leaves".
+    SomeoneLeaves,
 }
 
 impl ListItem {
@@ -178,6 +224,7 @@ impl ListItem {
     /// list is the same `Rc`.
     pub fn height(&self, density: Density) -> f32 {
         match (self, density) {
+            (Self::End(end), _) => 36. + if end.first { 17. } else { 0. },
             (Self::Head(_), Density::Comfortable) => 34.,
             (Self::Entry(_) | Self::Folder(_), Density::Comfortable) => 46.,
             (_, Density::Compact) => 28.,
@@ -187,16 +234,17 @@ impl ListItem {
     pub fn entry(&self) -> Option<&EntryRow> {
         match self {
             Self::Entry(row) => Some(row),
-            Self::Head(_) | Self::Folder(_) => None,
+            Self::Head(_) | Self::Folder(_) | Self::End(_) => None,
         }
     }
 
-    /// What a click on the line selects. `None` for a head.
+    /// What a click on the line selects. `None` for a head, and for a row
+    /// behind the entries.
     pub fn key(&self) -> Option<&EntryKey> {
         match self {
             Self::Entry(row) => Some(&row.key),
             Self::Folder(row) => Some(&row.key),
-            Self::Head(_) => None,
+            Self::Head(_) | Self::End(_) => None,
         }
     }
 }
@@ -221,9 +269,13 @@ pub struct ListHead {
     pub name: SharedString,
     /// How many entries the list shows, in the trash with the folders.
     pub count: usize,
+    /// The number beside the name. On "Security" it is how many need care,
+    /// and there is none when none does.
+    pub number: Option<usize>,
     pub searching: bool,
     /// Where a search went, for the line under the kinds. The vaults this
-    /// window can search are one: the one it shows.
+    /// window can search are one: the one it shows. On a page that is no
+    /// place, what there is to say about its list.
     pub scope: Option<SharedString>,
     /// The kinds to choose from, all of them first. Empty outside a search
     /// when nothing tells the entries of the place apart.
@@ -356,6 +408,7 @@ pub(super) fn build(index: &Index, vault: &OpenVault<'_>, asked: &Asked<'_>) -> 
         head: ListHead {
             name: place_name(index, asked.place, asked.vault),
             count: folders.len() + shown.len(),
+            number: Some(folders.len() + shown.len()),
             searching,
             scope: searching.then(|| tr!("main.search.scope", vault = asked.vault)),
             kinds,
@@ -568,7 +621,34 @@ fn row(index: &Index, entry: &Indexed, said: Said, now: &DateTime<Local>) -> Ent
         icon: entry.icon.clone(),
         letter: entry.letter(),
         starred: entry.starred,
+        apart: None,
         folder,
+        client: entry.client.clone(),
+        user: entry.user.clone(),
+    }
+}
+
+/// A row of a list that goes through all open vaults. What stands under the
+/// title is why the entry is there, and the page beside it says the rest.
+pub(super) fn apart_row(
+    entry: &Indexed,
+    second_line: Option<SharedString>,
+    apart: ApartRow,
+) -> EntryRow {
+    EntryRow {
+        key: entry.key.clone(),
+        kind: entry.kind,
+        title: entry.title(),
+        second_line,
+        role: entry.role,
+        production: entry.production,
+        state: None,
+        sid: entry.sid.clone(),
+        icon: entry.icon.clone(),
+        letter: entry.letter(),
+        starred: entry.starred,
+        apart: Some(apart),
+        folder: None,
         client: entry.client.clone(),
         user: entry.user.clone(),
     }
@@ -644,6 +724,7 @@ impl std::fmt::Debug for ListItem {
             Self::Head(_) => formatter.write_str("Head"),
             Self::Entry(row) => row.fmt(formatter),
             Self::Folder(row) => row.fmt(formatter),
+            Self::End(end) => write!(formatter, "End({:?})", end.does),
         }
     }
 }

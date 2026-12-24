@@ -34,6 +34,7 @@
 //! went by itself, by a sync, the view waits a moment before a press means the
 //! one that stands in its place.
 
+mod apart;
 mod clock;
 mod detail;
 mod folders;
@@ -51,6 +52,7 @@ mod words;
 #[cfg(test)]
 mod tests;
 
+pub use apart::Apart;
 pub use clock::{Reveal, RevealBy, SHOWN_BY_BUTTON, SHOWN_BY_KEY, Step, UNDO, Undo};
 pub use detail::{
     DetailVm, Does, Fact, FieldId, FieldValue, FieldVm, FirstStep, Lacks, LineStop, LineSystem,
@@ -62,8 +64,8 @@ pub use landscape::SystemRole;
 pub use menu::{MenuCommand, Subject};
 pub use pages::{NamedVault, NoMatch, NothingSelected, Offered, Page, evening};
 pub use rows::{
-    Density, EXPIRES_SOON_DAYS, EntryRow, Expiry, KindCount, ListHead, ListItem, ListVm, RowState,
-    expiry,
+    ApartRow, Density, EXPIRES_SOON_DAYS, EndDoes, EntryRow, Expiry, KindCount, ListEnd, ListHead,
+    ListItem, ListVm, RowState, expiry,
 };
 pub use rules::{CopyShown, EscState, EscStep, esc};
 pub use sidebar::{
@@ -90,7 +92,9 @@ use crate::i18n::{Language, current_language};
 use crate::tr;
 use crate::ui::ds::components::{ListSelection, move_selection};
 use crate::ui::vm::question::Question;
+use apart::{Care, Listed};
 use index::{Index, Indexed};
+use sidebar::CareRow;
 
 /// Which entry something is about: its id, and the vault it is in for as long
 /// as that is unlocked. A copy of a vault has the same ids, so a key that is
@@ -201,6 +205,7 @@ struct SidebarKey {
     /// Folders that are unfolded only while something is carried over them.
     unfolded_for_a_drag: Vec<SharedString>,
     update: Option<UpdateHint>,
+    care: CareRow,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -219,6 +224,8 @@ struct ListKey {
     /// The state words go by the day and by what has expired.
     day: NaiveDate,
     expired: usize,
+    /// The list of a page that is no place, instead of all of this.
+    apart: Option<Listed>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -304,6 +311,8 @@ pub struct MainWindowVm {
     confirmed: Confirmed,
     /// The last evening the page has said that it is late.
     said_evening: Option<NaiveDate>,
+    /// "Security" and "When someone leaves".
+    care: Care,
 }
 
 impl Default for MainWindowVm {
@@ -330,6 +339,7 @@ impl Default for MainWindowVm {
             question: None,
             confirmed: Confirmed::default(),
             said_evening: None,
+            care: Care::default(),
         }
     }
 }
@@ -392,11 +402,16 @@ impl MainWindowVm {
     /// is shown already stays as it is, but the entries used last are put in
     /// order again.
     pub fn go_to(&mut self, place: Place) {
+        let was_apart = self.care.shown.is_some();
+        if was_apart {
+            self.leave_apart();
+        }
         if place == Place::RecentlyUsed
             && let Some((shown, _)) = &mut self.list
         {
             shown.used = None;
-        } else if self.place == place && !self.is_searching() && self.filter.is_none() {
+        } else if self.place == place && !self.is_searching() && self.filter.is_none() && !was_apart
+        {
             return;
         }
         // It was about what the screen showed, which is another list now.
@@ -460,13 +475,16 @@ impl MainWindowVm {
     }
 
     /// A click on a row, on a system of the line or on the first step. An
-    /// entry the vault does not have changes nothing. The key of a folder
+    /// entry the vault does not have changes nothing, and one of another vault
+    /// waits until that is shown ([`Self::wants_vault`]). The key of a folder
     /// shows its page.
     pub fn pick(&mut self, key: &EntryKey) {
         let index = self.index.as_ref();
         let Some(in_trash) = index.and_then(|index| index.is_in_trash(key)) else {
+            self.pick_elsewhere(key);
             return;
         };
+        self.switches_the_vault();
         self.select(Some(Choice {
             key: key.clone(),
             how: How::Picked,
@@ -568,7 +586,7 @@ impl MainWindowVm {
 
     /// Whether the window shows the folder `id` or one in it.
     pub fn shows_folder(&self, id: &str) -> bool {
-        let Place::Group(shown) = &self.place else {
+        let (Place::Group(shown), None) = (&self.place, self.apart()) else {
             return false;
         };
         self.index.as_ref().is_some_and(|index| {
@@ -617,7 +635,13 @@ impl MainWindowVm {
     /// [`Self::question_drawn`] says: without that call no press signs in to
     /// a production system. The model cannot tell a second press from a key
     /// that is held down, so the view keeps the repeats of one away.
+    ///
+    /// On "Security" and "When someone leaves" Return changes passwords, so
+    /// it signs in to nothing there, whatever the entry is.
     pub fn press(&mut self, by: PressedBy, now: Instant) -> Press {
+        if by == PressedBy::Return && self.apart().is_some() {
+            return Press::Nothing;
+        }
         if let Some(folder) = self.page().and_then(Page::folder) {
             // Of a folder that is still there the page asks, and the answer
             // is no press of the main action.
@@ -898,9 +922,14 @@ impl MainWindowVm {
         self.page.as_ref().and_then(|(key, _)| key.unsaved)
     }
 
-    /// The same while the page does not say it, because it shows no entry.
+    /// The same while the page does not say it: that of an entry does, and the
+    /// overview of "Security" has a row for it.
     pub fn unsaved_beside_the_page(&self) -> Option<Unsaved> {
-        let on_the_page = self.page().and_then(Page::entry).is_some();
+        let on_the_page = match self.page() {
+            Some(Page::Entry(_)) => true,
+            Some(Page::Apart) => self.overview_says_unsaved(),
+            _ => false,
+        };
         self.unsaved().filter(|_| !on_the_page)
     }
 
@@ -940,7 +969,9 @@ impl MainWindowVm {
     /// new. Without a change it compares and builds nothing.
     pub fn refresh(&mut self, state: &AppState, around: &Surroundings) -> Refreshed {
         let Some(vault) = state.open_vault() else {
-            return self.close();
+            let had = self.close();
+            self.care.without_a_vault(state, around);
+            return had;
         };
         let index = self.index(&vault);
         self.confirmed = state.confirmed();
@@ -954,13 +985,18 @@ impl MainWindowVm {
         let sync = SyncState::of(unsaved.is_some(), state.sync_status());
         let language = current_language();
         let update = UpdateHint::of(state.update_status());
+        let care_changed = self.care.refresh(state, around);
         let sidebar = self.refresh_sidebar(&index, language, &vaults, sync, update);
         let name = self.sidebar().map(|sidebar| sidebar.vault.clone());
         let name = name.unwrap_or_default();
+        let list = self.refresh_list(state, &index, &vault, name, language, around);
+        // Only now it is sure which entry is selected.
+        let beside_changed = self.choose_apart(state, around) || care_changed;
+        let page = self.refresh_page(&index, &vault, vaults, unsaved, around);
         Refreshed {
             sidebar,
-            list: self.refresh_list(&index, &vault, name, language, around),
-            page: self.refresh_page(&index, &vault, vaults, unsaved, around),
+            list,
+            page: page || (beside_changed && self.apart().is_some()),
         }
     }
 
@@ -974,10 +1010,12 @@ impl MainWindowVm {
             page: self.page.is_some(),
         };
         self.remember_place();
+        self.care.put_away();
         *self = Self {
             places: std::mem::take(&mut self.places),
             builds: self.builds,
             said_evening: self.said_evening,
+            care: std::mem::take(&mut self.care),
             ..Self::default()
         };
         had
@@ -1008,6 +1046,7 @@ impl MainWindowVm {
             let path = vault.path().to_path_buf();
             self.place = self.places.get(&path).cloned().unwrap_or(Place::AllItems);
             self.vault = Some(path);
+            self.come_back(vault.id().session());
         }
         let index = Rc::new(Index::build(vault));
         self.builds.index += 1;
@@ -1036,12 +1075,17 @@ impl MainWindowVm {
         sync: SyncState,
         update: Option<UpdateHint>,
     ) -> bool {
+        let care = CareRow {
+            count: self.care.count(),
+            current: self.care.shown.is_some(),
+        };
         if let Some((key, _)) = &self.sidebar
             && key.snapshot == index.id
             && key.language == language
             && key.place == self.place
             && key.vaults == vaults
             && key.sync == sync
+            && key.care == care
             && key.update == update
             && key.naming == self.naming
             && key.unfolded_for_a_drag == self.unfolded_for_a_drag
@@ -1051,6 +1095,7 @@ impl MainWindowVm {
         let mut sidebar = sidebar::build(
             index,
             &self.place,
+            care,
             vaults,
             sync,
             self.naming.as_ref(),
@@ -1064,6 +1109,7 @@ impl MainWindowVm {
             place: self.place.clone(),
             vaults: vaults.to_vec(),
             sync,
+            care,
             naming: self.naming.clone(),
             unfolded_for_a_drag: self.unfolded_for_a_drag.clone(),
             update,
@@ -1074,6 +1120,7 @@ impl MainWindowVm {
 
     fn refresh_list(
         &mut self,
+        state: &AppState,
         index: &Index,
         vault: &OpenVault<'_>,
         name: SharedString,
@@ -1082,9 +1129,11 @@ impl MainWindowVm {
     ) -> bool {
         let day = around.now.date_naive();
         let expired = index.expired_by(around.now.with_timezone(&Utc));
+        let apart = self.apart();
+        let apart = apart.and_then(|apart| self.care.listed(state, apart));
         let shown = self.list.as_ref().map(|(key, _)| key);
         let used = match &self.place {
-            Place::RecentlyUsed if self.is_searching() => None,
+            Place::RecentlyUsed if self.is_searching() || apart.is_some() => None,
             Place::RecentlyUsed => shown
                 .filter(|key| key.place == self.place && key.query.is_empty())
                 .filter(|_| self.choice.is_some())
@@ -1102,23 +1151,32 @@ impl MainWindowVm {
             && key.used == used
             && key.day == day
             && key.expired == expired
+            && key.apart == apart
         {
             // A search that was changed and changed back.
             self.settle(index, None);
             return false;
         }
-        let list = rows::build(
-            index,
-            vault,
-            &rows::Asked {
-                place: &self.place,
-                vault: &name,
-                query: &self.query,
-                filter: self.filter.as_ref(),
-                now: around.now,
-            },
-        );
-        self.builds.list += 1;
+        let asked = rows::Asked {
+            place: &self.place,
+            vault: &name,
+            query: &self.query,
+            filter: self.filter.as_ref(),
+            now: around.now,
+        };
+        let list = match &apart {
+            Some(apart) => apart.list(state),
+            None => rows::build(index, vault, &asked),
+        };
+        // Those lists are built again with every change of a vault, and most
+        // changes are not about them.
+        let same = self.list.as_ref().map(|(_, shown)| shown);
+        let same = same.filter(|shown| apart.is_some() && **shown == list);
+        let (list, is_new) = match same {
+            Some(shown) => (shown.clone(), false),
+            None => (list, true),
+        };
+        self.builds.list += usize::from(is_new);
         let key = ListKey {
             snapshot: index.id,
             language,
@@ -1129,10 +1187,11 @@ impl MainWindowVm {
             used,
             day,
             expired,
+            apart,
         };
         let before = self.list.replace((key, list));
         self.settle(index, before.as_ref().map(|(_, list)| list));
-        true
+        is_new
     }
 
     /// Finds the selection its place in the list that is shown now. `before`
@@ -1146,6 +1205,15 @@ impl MainWindowVm {
         let lives = |choice: &Choice| index.is_in_trash(&choice.key) == Some(choice.in_trash);
         let choice = self.choice.clone();
         let next = match follow {
+            // On a page that is no place an entry that left the list has no
+            // neighbor to go on with. The overview says what comes next.
+            _ if self.apart().is_some() => {
+                let listed = |choice: &Choice| lives(choice) && list.row(&choice.key).is_some();
+                let before = self.before_search.take().filter(listed);
+                choice
+                    .filter(|choice| choice.how == How::Picked && listed(choice))
+                    .or(before)
+            }
             Follow::Settle => match choice {
                 Some(choice) if !lives(&choice) => before
                     .and_then(|before| neighbor(before, list, &choice.key))
@@ -1236,7 +1304,8 @@ impl MainWindowVm {
         let folder = chosen
             .filter(|_| entry.is_none())
             .and_then(|key| index.folder_page(key, list_key.vault.clone()));
-        let idle = entry.is_none() && folder.is_none();
+        let apart = self.apart().is_some();
+        let idle = entry.is_none() && folder.is_none() && !apart;
         let evening = evening(&around.now).filter(|_| idle);
         // The line about the evening stays for as long as the page that says
         // it does, and does not come back in the same evening.
@@ -1266,6 +1335,9 @@ impl MainWindowVm {
             None => folder.map(|folder| Page::Folder(Box::new(folder))),
         };
         let page = page.unwrap_or_else(|| {
+            if apart {
+                return Page::Apart;
+            }
             if self.is_searching() && count == 0 {
                 return Page::NoMatch(pages::no_match(self.query.trim(), &key.vaults));
             }
@@ -1315,7 +1387,8 @@ impl MainWindowVm {
             .as_ref()
             .is_some_and(|question| question.about().key == entry.key)
         {
-            detail::ask(&mut page, entry, whole, key.several_vaults);
+            let by_return = self.apart().is_none();
+            detail::ask(&mut page, entry, whole, key.several_vaults, by_return);
         }
         Some(Page::Entry(Box::new(page)))
     }
@@ -1353,6 +1426,7 @@ impl std::fmt::Debug for MainWindowVm {
             .field("undo", &self.undo)
             .field("naming", &self.naming)
             .field("asks", &self.asks())
+            .field("care", &self.care)
             .field("builds", &self.builds)
             .finish()
     }

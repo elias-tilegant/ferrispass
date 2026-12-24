@@ -41,6 +41,8 @@ pub struct MenuCommand {
     pub label: SharedString,
     /// The key that does the same.
     pub keys: Option<&'static str>,
+    /// Whether it is on, for one that a check mark stands before then.
+    pub chosen: Option<bool>,
     /// A line stands before it: what comes now is of another kind.
     pub apart: bool,
 }
@@ -57,6 +59,7 @@ fn part(id: CommandId) -> u8 {
         | CommandId::ENTRY_FAVORITE
         | CommandId::ENTRY_DUPLICATE
         | CommandId::ENTRY_MOVE
+        | CommandId::ENTRY_HIDE_NOTICE
         | CommandId::FOLDER_RENAME
         | CommandId::APP_LOCK_ALL => 2,
         CommandId::ENTRY_TO_TRASH
@@ -198,17 +201,25 @@ impl MainWindowVm {
         };
         let mut rows: Vec<(u8, MenuCommand)> = for_surface(surface, &ctx)
             .filter_map(|(spec, _)| {
-                let named = if spec.id == CommandId::ENTRY_PRIMARY {
-                    main_action(page?)?
-                } else {
-                    spec
-                };
+                let mut named = spec;
+                let mut keys = spec.keys.first().copied();
+                let mut chosen = None;
+                match spec.id {
+                    CommandId::ENTRY_PRIMARY => {
+                        named = main_action(page?)?;
+                        // Return does something else on "Security".
+                        keys = keys.filter(|_| self.apart().is_none());
+                    }
+                    CommandId::ENTRY_HIDE_NOTICE => chosen = Some(self.notice_is_hidden()?),
+                    _ => {}
+                }
                 Some((
                     part(spec.id),
                     MenuCommand {
                         id: spec.id,
                         label: label_for(named, wording),
-                        keys: spec.keys.first().copied(),
+                        keys,
+                        chosen,
                         apart: false,
                     },
                 ))

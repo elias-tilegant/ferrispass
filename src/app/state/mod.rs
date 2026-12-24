@@ -39,6 +39,7 @@ mod browse;
 mod changed_file;
 mod connect;
 mod failed_saves;
+mod health;
 mod held;
 mod lock;
 mod merge_save;
@@ -56,6 +57,10 @@ mod updates;
 
 pub use changed_file::FileConflict;
 pub(crate) use failed_saves::UnsavedVault;
+pub use health::{
+    EntryInVault, FileState, HealthStamp, HideError, OpenVaultId, VaultHealth, VaultPasswords,
+    VaultToCheck,
+};
 pub use sync_all::{SyncNeeds, SyncOverview, SyncTrouble};
 
 /// Process-wide ids prevent an async callback from ever confusing a newly
@@ -498,6 +503,8 @@ pub struct AppState {
     /// vault, so without this a throttled client hammered Graph on every
     /// tick and kept extending the throttle window it was reacting to.
     sync_backoff: HashMap<PathBuf, SyncBackoff>,
+    /// What the page "Security" remembers while vaults are open.
+    health: health::Health,
     /// Lets a test look into `lock_vault_now` at the moment the active
     /// document is dropped, to see what had already been revoked by then.
     #[cfg(test)]
@@ -778,6 +785,7 @@ impl Default for AppState {
             syncs_in_flight: HashMap::new(),
             pushes_awaiting_restore: HashMap::new(),
             sync_backoff: HashMap::new(),
+            health: health::Health::default(),
             #[cfg(test)]
             wipe_witness: None,
         }

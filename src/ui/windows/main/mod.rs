@@ -6,7 +6,8 @@
 //!     SidebarPane          the places and the vaults
 //!     ListPane             search, copy thread, head of the list
 //!     RowsPane             the rows under it, a virtual list
-//!     PagePane             the entry, or what stands there without one
+//!     PagePane             the entry, or what stands there without one,
+//!                          "Security" for example (`security.rs`)
 //! ```
 //!
 //! What is shown is worked out in `ui::vm::main`, what it looks like in
@@ -52,6 +53,7 @@ mod folders;
 mod list;
 mod menu;
 mod on_screen;
+mod security;
 mod sidebar;
 mod sign_in;
 mod switch;
@@ -86,7 +88,8 @@ use crate::ui::ds::components::main_window::{
 use crate::ui::ds::components::{FirstStar, after_the_caret};
 use crate::ui::ds::typography::u;
 use crate::ui::vm::main::{
-    EntryKey, ListVm, MainWindowVm, Narrow, Page, Place, Refreshed, SapGui, Subject, Surroundings,
+    Apart, EntryKey, ListVm, MainWindowVm, Narrow, Page, Place, Refreshed, SapGui, Subject,
+    Surroundings,
 };
 use crate::ui::vm::question::Question;
 
@@ -215,6 +218,7 @@ pub struct MainView {
     list_pane: Entity<ListPane>,
     rows_pane: Entity<RowsPane>,
     page_pane: Entity<entry::PagePane>,
+    security: security::Kept,
 
     _flash: Option<Task<()>>,
     _ends: Option<Task<()>>,
@@ -228,9 +232,9 @@ pub struct MainView {
 struct Settled {
     page: Option<EntryKey>,
     selected: Option<EntryKey>,
-    /// Which list it was in: the place, what it is narrowed to and the
-    /// search.
-    list: Option<(Place, Option<Narrow>, String)>,
+    /// Which list it was in: the page or the place, what it is narrowed to and
+    /// the search.
+    list: Option<(Option<Apart>, Place, Option<Narrow>, String)>,
 }
 
 /// What the line under the main button says.
@@ -263,6 +267,7 @@ impl MainView {
         let list_pane = cx.new(|cx| ListPane::new(this.clone(), &clock, &search, cx));
         let sidebar_pane = cx.new(|cx| SidebarPane::new(this.clone(), cx));
         let page_pane = cx.new(|_| entry::PagePane::new(this));
+        let security = security::Kept::new(window, cx);
         let list_focus = cx.focus_handle();
         let menu_focus = cx.focus_handle();
         let searching = search.read(cx).focus_handle(cx);
@@ -353,6 +358,7 @@ impl MainView {
             list_pane,
             rows_pane,
             page_pane,
+            security,
             _flash: None,
             _ends: None,
             _told_ends: None,
@@ -377,6 +383,7 @@ impl MainView {
         let was_covered = std::mem::replace(&mut self.covered, covered);
         let was = std::mem::replace(&mut self.session, session);
         let same = matches!((was, session), (Some(was), Some(is)) if was.same_session(is));
+        let picked = !same && self.vm.wants_vault().is_some();
         if was.is_some() && !same {
             // Locked, or another unlocked vault took its place at once.
             self.forget(window, cx);
@@ -384,6 +391,8 @@ impl MainView {
         if session.is_none() {
             return;
         }
+        // The sidebar says how many entries need care, wherever the window is.
+        self.state.update(cx, |state, cx| state.check_passwords(cx));
         if covered && !was_covered {
             // A dialog shows its own things, and what is under it is not
             // looked after: no secret, no menu, no copy that waits.
@@ -395,7 +404,7 @@ impl MainView {
                 .show_entry(self.state.read(cx), &Self::surroundings(), id);
         }
         // What somebody asked to see is no surprise.
-        self.bring_up_to_date(asked.is_some(), window, cx);
+        self.bring_up_to_date(asked.is_some() || picked, window, cx);
         self.search_follows(window, cx);
         if asked.is_some() {
             self.rows_pane.update(cx, |rows, _| rows.bring_into_view());
@@ -424,12 +433,13 @@ impl MainView {
             cx.stop_active_drag(window);
             self.vm.fold_back();
         }
+        self.security.close(window, cx);
         // Every field has its name here, so that a new one does not compile
         // until somebody says whether it is about the vault.
         let Self {
             state: _,
             host: _,
-            vm: _,
+            vm,
             search,
             list_focus: _,
             zone_focus: _,
@@ -464,6 +474,7 @@ impl MainView {
             covered: _,
             rested,
             assistive: _,
+            security: _,
             sidebar_pane,
             list_pane,
             rows_pane,
@@ -484,7 +495,11 @@ impl MainView {
         search.update(cx, |search, cx| search.set_value("", window, cx));
         sidebar_pane.update(cx, |sidebar, _| sidebar.forget());
         list_pane.update(cx, |list, _| list.forget());
-        rows_pane.update(cx, |rows, _| rows.forget());
+        // An entry of the list was picked that is in the vault that shows now:
+        // the list is the same, and so is what is in view of it.
+        if vm.apart().is_none() {
+            rows_pane.update(cx, |rows, _| rows.forget());
+        }
         page_pane.update(cx, |page, _| page.forget());
         self.draw_all(cx);
     }
@@ -543,6 +558,7 @@ impl MainView {
             page: self.shown().cloned(),
             selected: self.vm.selected().cloned(),
             list: Some((
+                self.vm.apart(),
                 self.vm.place().clone(),
                 self.vm.filter().cloned(),
                 self.vm.query().trim().to_string(),
@@ -619,6 +635,7 @@ impl MainView {
             self.draw_head(cx);
         }
         self.ends_later(cx);
+        self.care_settled(window, cx);
     }
 
     /// Whether something is open that Escape closes: a menu, a question or
@@ -734,9 +751,17 @@ impl MainView {
 
     // ----------------------------------------------------- what people do --
 
-    /// Shows another vault, or the lock screen of one that is locked. It ends
-    /// in this view again, once the vault is another one.
-    fn open_vault(&self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+    /// Shows another vault for its own sake, or the lock screen of one that is
+    /// locked. Whoever does that is done with "Security".
+    fn open_vault(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.vm.switches_the_vault();
+        self.open_vault_at(path, window, cx);
+    }
+
+    /// The same without a word on what comes after it: "Security" is there
+    /// again when it led to the other vault. It ends in this view again, once
+    /// the vault is another one.
+    fn open_vault_at(&self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let open = self.host.open_vault.clone();
         window.defer(cx, move |window, cx| open(path, window, cx));
     }
@@ -766,6 +791,7 @@ impl MainView {
     fn pick(&mut self, key: &EntryKey, window: &mut Window, cx: &mut Context<Self>) {
         self.vm.pick(key);
         self.acted(window, cx);
+        self.show_its_vault(window, cx);
     }
 
     /// Shows an entry of a link: in the list when it is in there, or else

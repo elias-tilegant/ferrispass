@@ -73,6 +73,12 @@ action:
     label:
       en: Move to folder…
       de: In Ordner verschieben …
+  # The notice of an entry on "Security". A check mark stands before it while
+  # it is hidden.
+  hide_notice:
+    label:
+      en: Hide notice
+      de: Hinweis ausblenden
   to_trash:
     label:
       en: Move to trash

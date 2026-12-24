@@ -5,7 +5,8 @@
 //! the next frame, and a key or a click that was on its way was meant for the
 //! frame before. So there is one way in for whatever uses or changes an entry
 //! ([`MainView::means_the_entry`]), one for the two buttons of its page
-//! ([`MainView::means_the_buttons`]), and one for ⌘Z
+//! ([`MainView::means_the_buttons`]), one for the large button of the page
+//! "Security" ([`MainView::means_the_advice`]), and one for ⌘Z
 //! ([`MainView::means_the_undo`]). The sidebar and the menus have theirs: for
 //! the folder the keyboard is on ([`MainView::means_the_folder`]), for the row
 //! something is let go over ([`MainView::means_the_places`]) and for the row
@@ -29,6 +30,7 @@ use super::MainView;
 use super::menu::{MenuKind, Runs};
 use crate::ui::vm::main::{Does, EntryKey, Page, SidebarItem, Step, Subject};
 use crate::ui::vm::question::QUESTION_RESTS;
+use crate::ui::vm::security::MainAction;
 
 /// What the last frame showed, and from when on a press means it.
 pub(super) struct Drawn<T> {
@@ -100,14 +102,31 @@ pub(super) struct TheMenu {
     rows: Vec<Runs>,
 }
 
+/// What the large button of "Security" and "When someone leaves" does, and
+/// Return in their list.
+#[derive(Clone, PartialEq)]
+pub(super) struct TheAdvice {
+    /// The entry that is shown. The overview has none.
+    entry: Option<TheEntry>,
+    does: MainAction,
+}
+
 /// How long the next frame has to stand on the screen before a press means
 /// what is new in it.
 #[derive(Clone, Copy, Default)]
 pub(super) struct Rests {
     pub entry: Duration,
     pub buttons: Duration,
+    pub advice: Duration,
     pub undo: Duration,
     pub places: Duration,
+}
+
+impl Rests {
+    /// A button was clicked, and others can be under the mouse now.
+    pub fn for_the_mouse(&mut self) {
+        (self.buttons, self.advice) = (QUESTION_RESTS, QUESTION_RESTS);
+    }
 }
 
 /// What there was when the view was last brought up to date.
@@ -115,6 +134,7 @@ pub(super) struct Rests {
 pub(super) struct Noticed {
     entry: Option<TheEntry>,
     buttons: Option<TheButtons>,
+    advice: Option<TheAdvice>,
     undo: Option<Step>,
     places: Option<Vec<SidebarItem>>,
     pub rests: Rests,
@@ -149,6 +169,17 @@ impl MainView {
             delete: self.asks_to_delete(&entry.key),
             holds: page.folder().map(|folder| folder.holds.words()),
             entry,
+        })
+    }
+
+    /// A question has its answers where that button is.
+    pub(super) fn the_advice(&self) -> Option<TheAdvice> {
+        if self.vm.asks() || self.deleting.is_some() {
+            return None;
+        }
+        Some(TheAdvice {
+            entry: self.the_entry(),
+            does: self.advised()?,
         })
     }
 
@@ -218,6 +249,7 @@ impl MainView {
     pub(super) fn notice(&mut self, by_hand: bool, cx: &mut Context<Self>) {
         let (entry, buttons, undo) = (self.the_entry(), self.the_buttons(), self.the_undo(cx));
         let places = self.the_places();
+        let advice = self.the_advice();
         let before = &mut self.noticed;
         let rests = |at_once| {
             if at_once {
@@ -235,6 +267,10 @@ impl MainView {
             before.rests.buttons = rests(by_hand);
             page = true;
         }
+        if before.advice != advice {
+            before.rests.advice = rests(by_hand);
+            page = true;
+        }
         if before.undo != undo {
             before.rests.undo = rests(by_hand);
             self.list_pane.update(cx, |_, cx| cx.notify());
@@ -244,6 +280,7 @@ impl MainView {
         }
         (before.entry, before.buttons) = (entry, buttons);
         (before.undo, before.places) = (undo, places);
+        before.advice = advice;
         if page {
             self.page_pane.update(cx, |_, cx| cx.notify());
         }
@@ -281,6 +318,20 @@ impl MainView {
         self.catch_up(window, cx);
         let drawn = &self.page_pane.read(cx).shown_buttons;
         self.sees_the_vault(cx) && drawn.is_meant(self.the_buttons().as_ref(), at)
+    }
+
+    /// The way in for the large button of "Security" and "When someone leaves",
+    /// and for Return in their list. Says what the button does.
+    pub(super) fn means_the_advice(
+        &mut self,
+        at: Instant,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<MainAction> {
+        self.catch_up(window, cx);
+        let advice = self.the_advice()?;
+        let drawn = &self.page_pane.read(cx).shown_advice;
+        (self.sees_the_vault(cx) && drawn.is_meant(Some(&advice), at)).then_some(advice.does)
     }
 
     /// The way in for ⌘Z, and for the verb in the head of the list.

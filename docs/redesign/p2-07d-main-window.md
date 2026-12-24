@@ -28,6 +28,7 @@ AppShell                 the root of the window: dialogs, the old screens, the l
 | `mod.rs` | `MainView`: what others change (`state_changed`), what is brought up to date (`settle`), what is forgotten with a vault (`forget`), and the focus |
 | `commands.rs` | The keys and menu items, on the root of the window |
 | `list.rs`, `sidebar.rs`, `entry.rs`, `empty.rs` | One pane each. `empty.rs` has the pages without an entry |
+| `security.rs` | The pages ["Security" and "When someone leaves"](security-page.md), and the notice of an entry on them |
 | `copy.rs`, `sign_in.rs` | Copying and showing a value; the main button and what changes an entry |
 | `menu.rs` | The menus: what the list can be narrowed to, what else can be done with an entry, and what can be done with the row under the pointer |
 | `folders.rs`, `drag.rs` | Making, renaming and deleting folders; taking an entry to one with the mouse |
@@ -54,7 +55,7 @@ Under a dialog the commands are the old window's again, and its selection is on 
 
 ### A press means what was on the screen
 
-Every key, menu item and button about an entry has one of three ways in, in `on_screen.rs`: by the entry, by the two large buttons, or by "Take back". A folder on the page counts as an entry. The sidebar and the menus have ways of their own: the keys that change a folder go by the folder the keyboard is on, an entry that is dropped goes by the rows of the sidebar, and a row of a menu by the rows it had. The page and the head of the list note with each frame what they showed: which entry of which vault, whether it was in the trash, what the buttons said and did, and whether a question was open. The way in brings the model up to date once and compares. When it is not the same any more, the press does nothing.
+Every key, menu item and button about an entry has one of four ways in, in `on_screen.rs`: by the entry, by the two large buttons, by the one button of "Security", or by "Take back". A folder on the page counts as an entry. The sidebar and the menus have ways of their own: the keys that change a folder go by the folder the keyboard is on, an entry that is dropped goes by the rows of the sidebar, and a row of a menu by the rows it had. The page and the head of the list note with each frame what they showed: which entry of which vault, whether it was in the trash, what the buttons said and did, and whether a question was open. The way in brings the model up to date once and compares. When it is not the same any more, the press does nothing.
 
 What somebody chose by hand takes a press at once. What came there by itself, by a sync or under a dialog, takes one after 300 ms. So do the buttons that come up under the mouse after a click on one: a double click on "Restore" puts one entry back and not the next one too. `a_press_never_acts_on_what_nobody_has_seen` lets any change of the vault happen between two frames and then presses anything.
 
@@ -120,6 +121,10 @@ The menu in the head of the list has the kinds, then the entries with a one-time
 
 One place says it in words: the page of the entry, or the line over the list while no entry is shown, or the foot of the sidebar while that line says something else. The page and the line lead to the sheet with the reason and the way out. The sign beside the vault stays, because it says which vault it is.
 
+On ["Security"](security-page.md) the overview has a row for each vault that was not saved, and the row of the vault that is shown has the button. An entry whose new password did not get into the file says it on its page alone, without the notice of "Security" about the same thing.
+
+Trying again changes nothing on the screen until it has worked, so the lines do not come and go with every attempt.
+
 ### A new version
 
 One line above the foot of the sidebar, only while there is something to do: install a version or restart for it. While it downloads it is a line to read. It takes its room from the places that scroll, so the foot stays where it is.
@@ -138,8 +143,8 @@ Tab stays in a dialog that lies over the window, whatever has the focus when it 
 |---|---|
 | ↑ ↓ Home End | Move in the list, also from the search field |
 | any letter, ⌘F | Search |
-| ⏎ | The main button |
-| Esc | Takes back one thing, the one opened last first: the wait for a code, a menu, a name, a question, then the search |
+| ⏎ | The main button. On "Security" that is the one of the notice, and never "Sign in" |
+| Esc | Takes back one thing, the one opened last first: the wait for a code, a menu, a name, a question, then the search, or a step on "Security" |
 | ⌃⏎ | The menu of the row |
 | ⌘C, ⇧⌘C, ⌥⌘C | Copy the user, the password, the one-time code |
 | ⌘Y | Show the password for 6 seconds |
@@ -180,7 +185,6 @@ Not there, and therefore not drawn. The old window has these:
 And these neither window has:
 
 - typing user and password into another program from a button, "Type in" and "Type there"; ⇧⌘T and the menu bar do it
-- the security page and its row in the sidebar
 - the list of earlier versions; the page says how many there are
 - what a sync brought: "New" and "Changed" at a row, "3 new" in the head
 - a search through all unlocked vaults at once

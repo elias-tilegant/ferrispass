@@ -668,6 +668,7 @@ pub fn bind_main_window_keys(cx: &mut App) {
         KeyBinding::new("ctrl-cmd-s", MainToggleSidebar, Some(MAIN_CONTEXT)),
         KeyBinding::new("cmd-c", MainCopyInField, Some(MAIN_FIELD_CONTEXT)),
     ]);
+    crate::ui::ds::components::security::bind_keys(cx);
 }
 
 /// Register the application-level menu bar. On macOS this populates the

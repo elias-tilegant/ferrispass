@@ -16,7 +16,7 @@ use crate::ui::ds::components::FirstStar;
 use crate::ui::errors;
 use crate::ui::vm::main::{Does, EntryKey, FieldId, Page, Press, PressedBy, Step};
 use crate::ui::vm::panel::{PanelError, web_url};
-use crate::ui::vm::question::{QUESTION_RESTS, Question};
+use crate::ui::vm::question::Question;
 
 /// The two buttons at the top of a page, as they were drawn: with what they
 /// do, or as the answers to the question whether to delete the entry.
@@ -484,7 +484,9 @@ impl MainView {
             return;
         }
         match button {
-            Button::Main if began.by_key => {
+            // The keyboard is on the button itself, which is not Return in the
+            // list: on "Security" only the latter signs in to nothing.
+            Button::Main if began.by_key && self.vm.apart().is_none() => {
                 self.press_main(PressedBy::Return, began.at, window, cx);
             }
             Button::Main => self.press_main(PressedBy::Click, began.at, window, cx),
@@ -510,7 +512,7 @@ impl MainView {
         // double click does not mean them: one on "Restore" would put the next
         // entry back as well.
         if !began.by_key {
-            self.noticed.rests.buttons = QUESTION_RESTS;
+            self.noticed.rests.for_the_mouse();
         }
     }
 

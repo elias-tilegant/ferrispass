@@ -16,10 +16,10 @@
 //! as in `SecretField`. `docs/redesign/p2-07a-window-parts.md` says what each
 //! part is for.
 
-mod axis;
+pub(super) mod axis;
 mod blank;
 mod carried;
-mod control;
+pub(super) mod control;
 mod editor;
 mod entry_head;
 mod entry_list;
@@ -29,11 +29,11 @@ mod field_line;
 mod fold;
 mod list_head;
 mod live;
-mod main_action;
+pub(super) mod main_action;
 mod mark;
 mod measure;
-mod name;
-mod nodes;
+pub(super) mod name;
+pub(super) mod nodes;
 mod sheet;
 mod sidebar;
 mod system_line;

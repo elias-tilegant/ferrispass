@@ -495,16 +495,16 @@ impl RenderOnce for FirstStep {
             div()
                 .flex()
                 .items_center()
-                .justify_between()
                 .gap(u(dimension::SPACE_4))
-                .child(way)
+                // What is left over belongs to the name. As a margin before
+                // the verb it was counted twice and pushed it past the edge.
+                .child(div().flex().flex_1().min_w(px(0.)).child(way))
                 .children(then.map(|then| {
                     div()
                         .flex()
                         .flex_none()
                         .max_w(relative(share))
                         .items_center()
-                        .ml_auto()
                         .mr(u(over))
                         .child(then)
                 }))
@@ -925,6 +925,42 @@ mod tests {
                 cx.debug_bounds("fp-tool").expect("a button").right()
             });
             assert_eq!(edges, [edges[0]; 3], "at {width}");
+        }
+    }
+
+    /// The word of the verb ends where the column does at every narrow width,
+    /// or before the button that copies.
+    #[gpui::test]
+    fn the_verb_of_a_narrow_first_step_keeps_to_the_edge(cx: &mut TestAppContext) {
+        for width in [361., 401., 441., 481., 519.] {
+            for copies in [false, true] {
+                let shape = EntryShape::for_width(px(width), px(13.));
+                assert!(shape.narrow() && !shape.stacked(), "{width}");
+                let cx = probe::window(cx, move |_, _| {
+                    let verb = QuietVerb::new("type", "Type in").on_click(|_, _, _| {});
+                    let mut step =
+                        FirstStep::new("first", shape, "First", "Nordhafen GP", "Open").verb(verb);
+                    if copies {
+                        step = step.copy(Tool::new("copy", FpIcon::Copy, "Copy"));
+                    }
+                    div()
+                        .debug_selector(|| "whole".into())
+                        .w(px(width - 2. * shape.margin()))
+                        .child(step)
+                        .into_any_element()
+                });
+                let at = format!("{width}, copies: {copies}");
+                let unit = cx.update(|window, _| u(1.).to_pixels(window.rem_size()));
+                let whole = cx.debug_bounds("whole").expect("the step");
+                let way = cx.debug_bounds("fp-first-step").expect("the name");
+                let verb = cx.debug_bounds("fp-quiet-verb").expect("the verb");
+                assert!(way.right() <= verb.left(), "{at}: {way:?} {verb:?}");
+                let ends = match cx.debug_bounds("fp-tool").filter(|_| copies) {
+                    Some(tool) => verb.right() + unit * dimension::SPACE_4 - tool.left(),
+                    None => verb.right() - unit * dimension::SPACE_8 - whole.right(),
+                };
+                assert!(ends.abs() < px(1.), "{at}: {ends:?} {whole:?} {verb:?}");
+            }
         }
     }
 

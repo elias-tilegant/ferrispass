@@ -2,8 +2,6 @@
 //!
 //! A flat list of rows, folded folders left out, so the view draws what is
 //! there and works nothing out. Only what can be opened has a row.
-//! "Security" has a place in the design and no source in the data, so it has
-//! none here.
 //!
 //! A folder gets its name where it stands: one that is there already in its
 //! own row, a new one in a row at the head of those it comes among, which is
@@ -27,9 +25,9 @@ use super::update_hint::UpdateHint;
 use crate::app::SyncStatus;
 use crate::app::read::{KnownVault, VaultStanding};
 use crate::i18n::fmt;
-use crate::tr;
 use crate::ui::vm::lock::shown_name;
 use crate::ui::vm::panel::vault_name;
+use crate::{tp, tr};
 
 /// Which part of the sidebar a row is in. Only the middle one scrolls.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,6 +49,8 @@ pub enum SidebarItem {
     Draft,
     /// Shows this place.
     Place(Place),
+    /// Shows what needs care in all open vaults.
+    Security,
     /// A vault. The one that is shown opens all its entries, an unlocked one
     /// is switched to, a locked one asks to be unlocked.
     Vault {
@@ -91,6 +91,9 @@ pub struct SidebarRow {
     /// used last, whose number moves with every copy, and for vaults that
     /// are not read.
     pub count: Option<usize>,
+    /// What stands in the place of the number, where that needs a word: "7
+    /// notices".
+    pub words: Option<SharedString>,
     /// The place the window shows.
     pub current: bool,
     pub end: Option<EndSign>,
@@ -108,6 +111,7 @@ impl SidebarRow {
             name,
             indent: 0,
             count: None,
+            words: None,
             current: false,
             end: None,
             takes_entries: false,
@@ -207,9 +211,20 @@ pub struct SidebarVm {
     pub update: Option<UpdateHint>,
 }
 
+/// What the row "Security" says.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct CareRow {
+    /// How many entries need care. While none does, or nobody knows yet, the
+    /// row says nothing of it.
+    pub count: Option<usize>,
+    /// It is what the window shows, and no place is.
+    pub current: bool,
+}
+
 pub(super) fn build(
     index: &Index,
     place: &Place,
+    care: CareRow,
     vaults: &[KnownVault],
     sync: SyncState,
     naming: Option<&Naming>,
@@ -218,7 +233,7 @@ pub(super) fn build(
     let mut rows = Vec::new();
     let place_row = |zone, target: Place, name, count| {
         let mut row = SidebarRow::new(zone, SidebarItem::Place(target.clone()), name);
-        row.current = *place == target;
+        row.current = *place == target && !care.current;
         row.count = count;
         row
     };
@@ -367,6 +382,10 @@ pub(super) fn build(
         rows.push(row);
     }
 
+    let mut security = SidebarRow::new(Zone::Foot, SidebarItem::Security, tr!("security.title"));
+    security.words = care.count.map(|count| tp!("security.sidebar", count));
+    security.current = care.current;
+    rows.push(security);
     let trash = index.entries.len() - index.live + index.deleted.len();
     rows.push(place_row(
         Zone::Foot,
@@ -404,6 +423,7 @@ impl std::fmt::Debug for SidebarItem {
             Self::Draft => formatter.write_str("Draft"),
             Self::Place(Place::Tag(_)) => formatter.write_str("Place(Tag)"),
             Self::Place(place) => write!(formatter, "Place({place:?})"),
+            Self::Security => formatter.write_str("Security"),
             Self::Vault { standing, .. } => write!(formatter, "Vault({standing:?})"),
         }
     }

@@ -84,7 +84,7 @@ pub(super) struct MenuRow {
     /// The keys that do the same.
     keys: Option<&'static str>,
     count: Option<usize>,
-    chosen: Option<bool>,
+    pub chosen: Option<bool>,
     /// A line stands before it.
     apart: bool,
 }
@@ -96,7 +96,7 @@ impl From<MenuCommand> for MenuRow {
             runs: Runs::Command(command.id),
             keys: command.keys,
             count: None,
-            chosen: None,
+            chosen: command.chosen,
             apart: command.apart,
         }
     }
@@ -187,7 +187,8 @@ impl MainView {
 
     /// The right mouse button went down on the row of an entry or a deleted
     /// folder. The menu is about what the page shows, so the row is picked
-    /// first, as with a click.
+    /// first, as with a click. An entry of another vault is not on the page
+    /// before that vault is, so there the button does what a click does.
     pub(super) fn menu_of_entry(
         &mut self,
         key: &EntryKey,
@@ -196,7 +197,9 @@ impl MainView {
         cx: &mut Context<Self>,
     ) {
         self.click_row(key, window, cx);
-        self.open_row_menu(Subject::Shown, hangs, None, window, cx);
+        if self.shown() == Some(key) {
+            self.open_row_menu(Subject::Shown, hangs, None, window, cx);
+        }
     }
 
     /// Opens the menu of a row with its upper left corner at `hangs`. The
@@ -432,6 +435,11 @@ impl MainView {
             CommandId::ENTRY_FAVORITE => self.toggle_star(&key, window, cx),
             CommandId::ENTRY_DUPLICATE => self.hand_on(&DuplicateEntry, window, cx),
             CommandId::ENTRY_MOVE => self.hand_on(&MoveEntryToGroup, window, cx),
+            CommandId::ENTRY_HIDE_NOTICE => {
+                if let Some(hidden) = self.vm.notice_is_hidden() {
+                    self.hide_shown_notice(!hidden, window, cx);
+                }
+            }
             CommandId::ENTRY_TO_TRASH => self.delete_shown(window, cx),
             CommandId::TRASH_RESTORE => self.run(&key, Does::Restore, window, cx),
             CommandId::TRASH_DELETE_FOREVER => self.run(&key, Does::DeleteForever, window, cx),
@@ -538,6 +546,8 @@ fn list(
         })
         .collect();
     let of = rows.len();
+    // One row with a check mark moves all of them in.
+    let marks = rows.iter().any(|row| row.chosen == Some(true));
     let kind = open.kind;
     div()
         .id("main-menu")
@@ -628,7 +638,8 @@ fn list(
                     let began = main.began(click, cx);
                     main.run_menu_row(kind, at, began.at, window, cx);
                 }))
-                .when_some(row.chosen, |this, chosen| {
+                .when(marks, |this| {
+                    let chosen = row.chosen == Some(true);
                     this.child(div().flex_none().w(u(16.)).children(chosen.then(|| {
                         glyph(FpIcon::Check, IconSize::Standard16)
                             .text_color(colors.text_primary.hsla)

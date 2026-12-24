@@ -119,6 +119,7 @@ pub struct EntryRow {
     marked: Vec<Range<usize>>,
     role: Option<(SharedString, bool)>,
     word: Option<RowWord>,
+    done: bool,
     selected: bool,
     list_focused: bool,
     list: Option<FocusHandle>,
@@ -149,6 +150,7 @@ impl EntryRow {
             marked: Vec::new(),
             role: None,
             word: None,
+            done: false,
             selected: false,
             list_focused: true,
             list: None,
@@ -186,6 +188,13 @@ impl EntryRow {
 
     pub fn word(mut self, word: RowWord) -> Self {
         self.word = Some(word).filter(|word| !word.text().is_empty());
+        self
+    }
+
+    /// What there was to do about the entry is done: a check mark ends the
+    /// first line. It has no name of its own, the row says it in words.
+    pub fn done(mut self, done: bool) -> Self {
+        self.done = done;
         self
     }
 
@@ -400,6 +409,12 @@ impl RenderOnce for EntryRow {
                 .children(before)
                 .child(fading(text))
         });
+        let done = self.done.then(|| {
+            glyph(FpIcon::Check, IconSize::Chip12)
+                .debug_selector(|| "fp-entry-done".into())
+                .flex_none()
+                .text_color(colors.status_ok_text.hsla)
+        });
         let line = || {
             div()
                 .flex()
@@ -481,7 +496,8 @@ impl RenderOnce for EntryRow {
                     line()
                         .text_style(title)
                         .child(fading(self.name.clone()).fill())
-                        .children(role),
+                        .children(role)
+                        .children(done),
                 )
                 .when(has_second, |this| {
                     this.child(
@@ -615,6 +631,29 @@ mod tests {
         )
         .second("N.WEISS")
         .role("Production", true)
+    }
+
+    /// A check mark ends the first line, behind the role, and leaves the
+    /// second one to what the row says.
+    #[gpui::test]
+    fn a_check_mark_ends_the_first_line(cx: &mut TestAppContext) {
+        let cx = probe::window(cx, |_, _| {
+            let name = RowName::new(RowParts::new("", "BRQ 200"));
+            let row = EntryRow::new("row", EntryTile::new(FpIcon::Key), "BRQ 200", name)
+                .second("new password, 10:42")
+                .role("Quality", false)
+                .done(true);
+            div().w(px(300.)).child(row).into_any_element()
+        });
+        let of = |cx: &mut gpui::VisualTestContext, name| cx.debug_bounds(name).expect(name);
+        let (row, role, done) = (
+            of(cx, "fp-entry-row"),
+            of(cx, "fp-entry-role"),
+            of(cx, "fp-entry-done"),
+        );
+        assert_eq!(done.right(), row.right() - px(8.));
+        assert!(role.right() <= done.left(), "{role:?} {done:?}");
+        assert!(done.center().y < row.center().y, "{done:?} {row:?}");
     }
 
     /// A row says kind, name, role, customer, client, user, vault and what is

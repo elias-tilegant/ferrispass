@@ -1,0 +1,374 @@
+_version: 2
+# The page "Security" of the main window: which entries need care, why, and
+# what to do about one of them.
+security:
+  title:
+    en: Security
+    de: Sicherheit
+  # At the end of its row in the sidebar.
+  sidebar:
+    one:
+      en: "%{count} notice"
+      de: "%{count} Hinweis"
+    other:
+      en: "%{count} notices"
+      de: "%{count} Hinweise"
+  # Under the title of the list.
+  head:
+    urgent_first:
+      en: Most urgent first
+      de: Das Dringende zuerst
+    checking:
+      en: Still checking …
+      de: Prüft noch …
+    # The last changes are on their way into the file, about half a second.
+    saving:
+      en: Still saving …
+      de: Sichert noch …
+    not_saved:
+      en: Not saved
+      de: Nicht gesichert
+    no_notices:
+      en: No notices
+      de: Keine Hinweise
+  # The four reasons. The name is the heading of its group in the list and
+  # stands with its number and the sentence on the page beside it.
+  reason:
+    expired:
+      name:
+        en: Expired
+        de: Abgelaufen
+      why:
+        en: The date in the entry has passed.
+        de: Das Datum im Eintrag ist vorbei.
+    expires_soon:
+      name:
+        en: Expires soon
+        de: Läuft bald ab
+      why:
+        en: Within the next %{days} days.
+        de: In den nächsten %{days} Tagen.
+    reused:
+      name:
+        en: Reused
+        de: Mehrfach benutzt
+      why:
+        en: If one gets out, it opens the others too.
+        de: Wird eins davon bekannt, passt es auch anderswo.
+    guessable:
+      name:
+        en: Easy to guess
+        de: Leicht zu erraten
+      why:
+        en: A program would find it quickly.
+        de: Ein Programm fände es schnell heraus.
+  # The second line of an entry in the list says its reason.
+  row:
+    expired:
+      today:
+        en: today
+        de: seit heute
+      yesterday:
+        en: yesterday
+        de: seit gestern
+      days:
+        en: "%{count} days ago"
+        de: seit %{count} Tagen
+    expires:
+      today:
+        en: today
+        de: heute
+      tomorrow:
+        en: tomorrow
+        de: morgen
+      days:
+        en: in %{count} days
+        de: in %{count} Tagen
+    # The other logins with the same password, by their titles.
+    same_as:
+      single:
+        en: same as %{first}
+        de: wie %{first}
+      # "rest" is the second title or "others", such as "3 others".
+      several:
+        en: same as %{first} and %{rest}
+        de: wie %{first} und %{rest}
+      others:
+        one:
+          en: "%{count} other"
+          de: "%{count} weiterer"
+        other:
+          en: "%{count} others"
+          de: "%{count} weitere"
+    saved:
+      en: new password, %{time}
+      de: neues Passwort, %{time}
+    # It has a new password that is not in the file yet, or not checked yet.
+    saving:
+      en: saving …
+      de: wird gesichert …
+    checking:
+      en: checking …
+      de: wird geprüft …
+    not_saved:
+      en: not saved
+      de: nicht gesichert
+  # Above the fields of an entry that needs care, and as the reason of the
+  # first one on the overview.
+  notice:
+    # The other days are "main.notice.expired_since" and its neighbors.
+    expired:
+      today:
+        en: Password expired today
+        de: Passwort seit heute abgelaufen
+      yesterday:
+        en: Password expired yesterday
+        de: Passwort seit gestern abgelaufen
+    expires:
+      tomorrow:
+        en: Password expires tomorrow
+        de: Passwort läuft morgen ab
+    # An entry without a password, a passport for example.
+    no_password:
+      expired:
+        today:
+          en: Expired today
+          de: Seit heute abgelaufen
+        yesterday:
+          en: Expired yesterday
+          de: Seit gestern abgelaufen
+        days:
+          en: Expired %{count} days ago
+          de: Seit %{count} Tagen abgelaufen
+      expires:
+        today:
+          en: Expires today
+          de: Läuft heute ab
+        tomorrow:
+          en: Expires tomorrow
+          de: Läuft morgen ab
+        days:
+          en: Expires in %{count} days
+          de: Läuft in %{count} Tagen ab
+      enter:
+        en: Enter here what is valid now.
+        de: Trag hier ein, was jetzt gilt.
+    reused:
+      # The number is a word up to twelve, from "number" below.
+      places:
+        en: The same password in %{places} places
+        de: Dasselbe Passwort an %{places} Stellen
+      single:
+        en: Also for %{first}.
+        de: Auch bei %{first}.
+      # "rest" is the second title or "others", such as "3 others".
+      several:
+        en: Also for %{first} and %{rest}.
+        de: Auch bei %{first} und %{rest}.
+      others:
+        one:
+          en: "%{count} other"
+          de: "%{count} weiteren"
+        other:
+          en: "%{count} others"
+          de: "%{count} weiteren"
+    # Behind the reason, in a vault other people read as well.
+    shared:
+      en: This affects everyone in %{vault}. Change it only if that is your job.
+      de: Betrifft alle in %{vault}. Ändere es nur, wenn du dafür zuständig bist.
+  number:
+    two:
+      en: two
+      de: zwei
+    three:
+      en: three
+      de: drei
+    four:
+      en: four
+      de: vier
+    five:
+      en: five
+      de: fünf
+    six:
+      en: six
+      de: sechs
+    seven:
+      en: seven
+      de: sieben
+    eight:
+      en: eight
+      de: acht
+    nine:
+      en: nine
+      de: neun
+    ten:
+      en: ten
+      de: zehn
+    eleven:
+      en: eleven
+      de: elf
+    twelve:
+      en: twelve
+      de: zwölf
+  # What to do, in the order in which nothing is lost.
+  step:
+    website:
+      title:
+        en: Change it on the website
+        de: Auf der Website ändern
+      open:
+        en: Open website
+        de: Website öffnen
+    # An SAP system by its SID and client, or by the title of its entry.
+    system:
+      title:
+        en: Change it in %{system}
+        de: In %{system} ändern
+      type_in:
+        en: Type in …
+        de: Eintippen …
+      sign_in:
+        en: Sign in
+        de: Anmelden
+    # An entry that does not say where.
+    elsewhere:
+      title:
+        en: Change it where you sign in with it
+        de: Dort ändern, wo du dich damit anmeldest
+    enter:
+      title:
+        en: Enter the new one here
+        de: Das neue hier eintragen
+      # "place" is the system or "the website" below.
+      accepted_by:
+        en: Save it only once %{place} has accepted it.
+        de: Sichere es erst, wenn %{place} es angenommen hat.
+      the_website:
+        en: the website
+        de: die Website
+      elsewhere:
+        en: Save only after it has been accepted there.
+        de: Erst sichern, wenn es dort angenommen wurde.
+    # What VoiceOver reads for a step.
+    spoken:
+      en: Step %{number} of %{steps}, %{title}
+      de: Schritt %{number} von %{steps}, %{title}
+  change:
+    password:
+      en: Change password
+      de: Passwort wechseln
+    details:
+      en: Enter the new details
+      de: Neue Angaben eintragen
+  # An entry with a new password that needs nothing more.
+  saved:
+    # Until the password is in the file of the vault, about half a second.
+    saving:
+      en: Saving the new password …
+      de: Neues Passwort wird gesichert …
+    # In the file, and its estimate is still running.
+    checking:
+      en: Checking the new password …
+      de: Neues Passwort wird geprüft …
+    title:
+      en: New password saved
+      de: Neues Passwort gesichert
+    old_one:
+      en: "If something goes wrong: the old one is under Earlier versions."
+      de: "Falls etwas nicht klappt: Das bisherige steht unter Frühere Versionen."
+    next:
+      en: Continue with %{entry}
+      de: Weiter mit %{entry}
+  hidden:
+    # The settings of this Mac or the entry could not be changed.
+    not_kept:
+      en: This could not be changed. The notice stays as it was.
+      de: Das ließ sich nicht ändern. Der Hinweis bleibt, wie er war.
+    count:
+      one:
+        en: "%{count} hidden"
+        de: "%{count} ausgeblendet"
+      other:
+        en: "%{count} hidden"
+        de: "%{count} ausgeblendet"
+    # Beside the name of a reason.
+    notices:
+      one:
+        en: One notice is hidden.
+        de: Ein Hinweis ist ausgeblendet.
+      other:
+        en: "%{count} notices are hidden."
+        de: "%{count} Hinweise sind ausgeblendet."
+    show:
+      en: Show
+      de: Zeigen
+  overview:
+    title:
+      en: Things to take care of
+      de: Darum solltest du dich kümmern
+    count:
+      one:
+        en: "%{found} of %{count} entry, checked on this Mac only."
+        de: "%{found} von %{count} Eintrag, geprüft nur auf diesem Mac."
+      other:
+        en: "%{found} of %{count} entries, checked on this Mac only."
+        de: "%{found} von %{count} Einträgen, geprüft nur auf diesem Mac."
+    first:
+      en: First
+      de: Zuerst
+    start:
+      en: Start here
+      de: Damit anfangen
+  # What FerrisPass did not look at.
+  unchecked:
+    title:
+      en: Not checked
+      de: Nicht geprüft
+    stolen:
+      en: Whether passwords were stolen from a website. FerrisPass would have to look on the internet for that.
+      de: Ob Passwörter bei einer Website gestohlen wurden. Dafür müsste FerrisPass im Internet nachsehen.
+    locked:
+      en: "%{vault} is locked"
+      de: "%{vault} ist gesperrt"
+    locked_why:
+      en: The entries in it have not been checked.
+      de: Die Einträge darin sind nicht geprüft.
+    unlock:
+      en: Unlock …
+      de: Entsperren …
+  calm:
+    nothing:
+      en: Nothing to do right now
+      de: Gerade nichts zu tun
+    # Something is hidden, or a vault is locked.
+    nothing_else:
+      en: Nothing else to do
+      de: Sonst nichts zu tun
+    count:
+      one:
+        en: "%{count} entry checked, on this Mac only."
+        de: "%{count} Eintrag geprüft, nur auf diesem Mac."
+      other:
+        en: "%{count} entries checked, on this Mac only."
+        de: "%{count} Einträge geprüft, nur auf diesem Mac."
+    expired:
+      title:
+        en: Nothing expired
+        de: Nichts abgelaufen
+      why:
+        en: Nothing expires within the next %{days} days either.
+        de: Auch in den nächsten %{days} Tagen läuft nichts ab.
+    reused:
+      title:
+        en: No password used twice
+        de: Kein Passwort doppelt
+      why:
+        en: Every login has its own.
+        de: Jeder Zugang hat sein eigenes.
+    guessable:
+      title:
+        en: None easy to guess
+        de: Keins leicht zu erraten
+      why:
+        en: Estimated from length, words and patterns.
+        de: Geschätzt nach Länge, Wörtern und Mustern.

@@ -1,0 +1,396 @@
+//! The page "When someone leaves": which passwords of a shared vault that
+//! person still knows, and what to do in which order.
+//!
+//! It is there only for a vault other people read as well
+//! ([`AppState::shared_vaults`]), and it opens from the last row of the list
+//! on the page "Security". Only the last day is kept, on this Mac.
+//!
+//! The first and the last step cannot be checked, so they never get a check
+//! mark. The password of the vault gets one when the file says that it was
+//! changed after that day, and the passwords of the entries when every single
+//! one is new. An entry the vault knows too little about is not new. In a
+//! vault that keeps no earlier versions that is every one that changed, and
+//! the third step says so, since it can never get its check mark there.
+
+use std::cmp::Reverse;
+
+use chrono::{DateTime, Datelike, Local, NaiveDate, TimeZone, Utc};
+use gpui::SharedString;
+
+use super::panel::{display_untrusted, vault_name};
+use super::security::{Around, Notice};
+use crate::app::health::leaving::Standing;
+use crate::app::kinds::{EntryKind, SapRole, classify};
+use crate::app::{AppState, EntryInVault, OpenVaultId};
+use crate::domain::VaultEntry;
+use crate::i18n::{self, fmt};
+use crate::{tp, tr};
+
+/// What the app can do about the steps today. A button it cannot keep its
+/// word with is not there.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Abilities {
+    /// Opens the file in SharePoint, in the browser.
+    pub open_in_sharepoint: bool,
+    /// Changes the password of the vault.
+    pub change_team_password: bool,
+}
+
+/// The page in words.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AfterLeaveVm {
+    pub vault: OpenVaultId,
+    /// The vault's name, above the list.
+    pub name: SharedString,
+    /// How many entries have a password of their own.
+    pub entries: usize,
+    /// How many of them are old, unknown and new.
+    pub line: SharedString,
+    pub back: SharedString,
+    pub groups: Vec<Group>,
+    pub title: SharedString,
+    pub why: SharedString,
+    pub day: Day,
+    pub steps: [Step; 4],
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Group {
+    pub title: SharedString,
+    pub rows: Vec<Row>,
+    /// How the passwords of its entries stand, once there is a day.
+    standing: Option<GroupStanding>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GroupStanding {
+    /// That person knows it, or nobody can tell.
+    ToChange,
+    New,
+}
+
+impl Group {
+    /// What VoiceOver reads at the end of a row: how its password stands, and
+    /// since when. The user is a part of its name already.
+    pub fn says(&self, row: &Row) -> Option<SharedString> {
+        let since = row.second_line.as_ref();
+        Some(match (self.standing?, since) {
+            (GroupStanding::New, Some(since)) => format!("{}, {since}", self.title).into(),
+            _ => self.title.clone(),
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Row {
+    pub key: EntryInVault,
+    pub title: SharedString,
+    /// The user, or the day of the change for a new password.
+    pub second_line: Option<SharedString>,
+    pub role: Option<SapRole>,
+}
+
+/// The field with the last day.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Day {
+    pub label: SharedString,
+    pub chosen: Option<NaiveDate>,
+    /// The day in words, or what to do in the empty field.
+    pub text: SharedString,
+    pub kept: SharedString,
+    /// In the calendar, while a day is chosen.
+    pub remove: Option<SharedString>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Step {
+    /// The number, or a check mark once FerrisPass can see that it is done.
+    pub number: usize,
+    pub done: bool,
+    pub title: SharedString,
+    pub why: SharedString,
+    pub verb: Option<(SharedString, StepAction)>,
+    pub progress: Option<Progress>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StepAction {
+    OpenInSharePoint,
+    ChangeTeamPassword,
+}
+
+/// The bar under the third step.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Progress {
+    pub new: usize,
+    pub all: usize,
+    /// What VoiceOver reads.
+    pub spoken: SharedString,
+}
+
+impl AfterLeaveVm {
+    /// What to do about an entry of the list, which its page says above the
+    /// fields. `None` for one with a new password, and while no day is chosen.
+    pub fn notice(&self, state: &AppState, key: &EntryInVault, around: &Around) -> Option<Notice> {
+        let has = |group: &&Group| group.rows.iter().any(|row| row.key == *key);
+        let group = self.groups.iter().find(has)?;
+        if group.standing != Some(GroupStanding::ToChange) {
+            return None;
+        }
+        Notice::to_change(state, key, group.title.clone(), around)
+    }
+}
+
+/// The page for an open vault. `None` for one that is not open or that nobody
+/// else reads.
+pub fn after_leave(
+    state: &AppState,
+    vault: OpenVaultId,
+    abilities: Abilities,
+    now: DateTime<Local>,
+) -> Option<AfterLeaveVm> {
+    page(state, vault, abilities, &now)
+}
+
+fn page<Tz: TimeZone>(
+    state: &AppState,
+    vault: OpenVaultId,
+    abilities: Abilities,
+    now: &DateTime<Tz>,
+) -> Option<AfterLeaveVm> {
+    let passwords = state.vault_passwords(vault)?;
+    if !state.is_shared(passwords.path) {
+        return None;
+    }
+    let zone = now.timezone();
+    let in_words = |day: NaiveDate| {
+        if day.year() == now.year() {
+            fmt::day(day)
+        } else {
+            fmt::day_and_year(day)
+        }
+    };
+    let local_day = |at: DateTime<Utc>| at.with_timezone(&zone).date_naive();
+
+    let day = passwords.last_day;
+    let mut all = Vec::new();
+    let mut old = Vec::new();
+    let mut unknown = Vec::new();
+    let mut new = Vec::new();
+    for (entry, standing) in passwords.standings(day, &zone) {
+        let row = row(vault, entry);
+        match standing {
+            None => all.push(row),
+            Some(Standing::Old) => old.push(row),
+            Some(Standing::Unknown) => unknown.push(row),
+            Some(Standing::New(since)) => {
+                let changed = since.map(|at| in_words(local_day(at)).into());
+                let row = Row {
+                    second_line: changed.or(row.second_line),
+                    ..row
+                };
+                new.push((Reverse(since), row));
+            }
+        }
+    }
+    // The last change first. The rest as somebody would go about it:
+    // production, then by title.
+    let by_title = |row: &Row| row.title.to_lowercase();
+    new.sort_by_cached_key(|(since, row)| (*since, by_title(row)));
+    let new: Vec<Row> = new.into_iter().map(|(_, row)| row).collect();
+    for rows in [&mut all, &mut old, &mut unknown] {
+        rows.sort_by_cached_key(|row| (row.role != Some(SapRole::Prd), by_title(row)));
+    }
+
+    let counts = Counts {
+        old: old.len(),
+        unknown: unknown.len(),
+        new: new.len(),
+    };
+    let entries = all.len() + counts.all();
+    let since = day.map(in_words);
+    let to_change = Some(GroupStanding::ToChange);
+    let mut groups = vec![
+        (tr!("after_leave.group.all"), None, all),
+        (tr!("after_leave.group.old"), to_change, old),
+        (tr!("after_leave.group.unknown"), to_change, unknown),
+    ];
+    if let Some(since) = &since {
+        let title = tr!("after_leave.group.new", day = since);
+        groups.push((title, Some(GroupStanding::New), new));
+    }
+    groups.retain(|(_, _, rows)| !rows.is_empty());
+
+    let changed = passwords.master_key_changed_at;
+    let changed = changed.filter(|_| {
+        // The day itself does not count: that person may have been there.
+        day.is_some_and(|day| passwords.master_key_is_new(day, &zone))
+    });
+    Some(AfterLeaveVm {
+        vault,
+        name: vault_name(passwords.path),
+        entries,
+        line: match day {
+            None => tr!("after_leave.count.no_day"),
+            Some(_) => counts.in_words(),
+        },
+        back: tr!("after_leave.back"),
+        groups: groups
+            .into_iter()
+            .map(|(title, standing, rows)| Group {
+                title,
+                rows,
+                standing,
+            })
+            .collect(),
+        title: tr!("after_leave.title"),
+        why: tr!("after_leave.why"),
+        day: Day {
+            label: tr!("after_leave.day.title"),
+            chosen: day,
+            text: match day {
+                Some(day) => fmt::day_and_year(day).into(),
+                None => tr!("after_leave.day.choose"),
+            },
+            kept: tr!("after_leave.day.kept"),
+            remove: day.map(|_| tr!("after_leave.day.remove")),
+        },
+        steps: [
+            Step {
+                verb: abilities.open_in_sharepoint.then(|| {
+                    let word = tr!("after_leave.step.access.open");
+                    (word, StepAction::OpenInSharePoint)
+                }),
+                ..step(
+                    1,
+                    tr!("after_leave.step.access.title"),
+                    tr!("after_leave.step.access.why"),
+                )
+            },
+            team_password(
+                changed.map(|at| in_words(local_day(at))),
+                abilities.change_team_password,
+            ),
+            entries_step(&counts, since.as_deref(), passwords.keeps_versions),
+            step(
+                4,
+                tr!("after_leave.step.versions.title"),
+                tr!("after_leave.step.versions.why"),
+            ),
+        ],
+    })
+}
+
+struct Counts {
+    old: usize,
+    unknown: usize,
+    new: usize,
+}
+
+impl Counts {
+    fn all(&self) -> usize {
+        self.old + self.unknown + self.new
+    }
+
+    /// There are some, and every one is new.
+    fn all_new(&self) -> bool {
+        self.new > 0 && self.new == self.all()
+    }
+
+    fn in_words(&self) -> SharedString {
+        if self.all() == 0 {
+            return tr!("after_leave.count.none");
+        }
+        if self.all_new() {
+            return tr!("after_leave.count.all_new");
+        }
+        let number = |count: usize| fmt::integer(count as u64, i18n::current_language());
+        let some = |count: usize| (count > 0).then(|| number(count));
+        let parts = [
+            some(self.old).map(|number| tr!("after_leave.count.old", number = number)),
+            some(self.unknown).map(|number| tr!("after_leave.count.unknown", number = number)),
+            some(self.new).map(|number| tr!("after_leave.count.new", number = number)),
+        ];
+        let parts: Vec<SharedString> = parts.into_iter().flatten().collect();
+        parts.join(", ").into()
+    }
+}
+
+fn step(number: usize, title: SharedString, why: SharedString) -> Step {
+    Step {
+        number,
+        done: false,
+        title,
+        why,
+        verb: None,
+        progress: None,
+    }
+}
+
+/// `changed` is the day on which the password of the vault was changed, when
+/// that was after the last day.
+fn team_password(changed: Option<String>, can_change: bool) -> Step {
+    let done = changed.is_some();
+    let why = match changed {
+        Some(day) => tr!("after_leave.step.team_password.done", day = day),
+        None => tr!("after_leave.step.team_password.why"),
+    };
+    Step {
+        done,
+        verb: (can_change && !done).then(|| {
+            let word = tr!("after_leave.step.team_password.change");
+            (word, StepAction::ChangeTeamPassword)
+        }),
+        ..step(2, tr!("after_leave.step.team_password.title"), why)
+    }
+}
+
+/// `since` is the last day in words, `None` while none is chosen.
+fn entries_step(counts: &Counts, since: Option<&str>, keeps_versions: bool) -> Step {
+    let (new, all) = (counts.new, counts.all());
+    // How many are new says something only where there are some and the vault
+    // can show it.
+    let is_counted = since.is_some() && all > 0 && keeps_versions;
+    let why = match since {
+        None => tr!("after_leave.step.entries.choose_first"),
+        Some(_) if all == 0 => tr!("after_leave.step.entries.none"),
+        Some(_) if !keeps_versions => {
+            let group = tr!("after_leave.group.unknown");
+            tr!("after_leave.step.entries.no_versions", group = group)
+        }
+        Some(since) if counts.all_new() => {
+            tp!("after_leave.step.entries.done", all, day = since)
+        }
+        Some(_) => tp!("after_leave.step.entries.progress", new, all = all),
+    };
+    let progress = (is_counted && !counts.all_new()).then(|| Progress {
+        new,
+        all,
+        spoken: tr!("after_leave.step.entries.bar", new = new, all = all),
+    });
+    Step {
+        done: is_counted && counts.all_new(),
+        progress,
+        ..step(3, tr!("after_leave.step.entries.title"), why)
+    }
+}
+
+fn row(vault: OpenVaultId, entry: &VaultEntry) -> Row {
+    let role = match classify(entry, None) {
+        EntryKind::Sap(sap) => sap.role,
+        EntryKind::Remote(_) | EntryKind::Web(_) => None,
+    };
+    let user = entry.username.trim();
+    Row {
+        key: EntryInVault {
+            vault,
+            id: entry.id.clone().into(),
+        },
+        title: display_untrusted(&entry.title),
+        second_line: (!user.is_empty()).then(|| display_untrusted(user)),
+        role,
+    }
+}
+
+#[cfg(test)]
+mod tests;

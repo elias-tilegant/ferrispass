@@ -15,6 +15,7 @@ mod questions;
 mod quick_access;
 mod row_menu;
 mod secrets;
+mod security;
 mod switcher;
 mod trash;
 mod unseen;
