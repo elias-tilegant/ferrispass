@@ -6,7 +6,7 @@ const SWITCHER: Overlay = Overlay::VaultSwitcher;
 
 impl App {
     /// The window with "Work" in it, and "Home" unlocked beside it.
-    fn with_two_vaults(cx: &mut TestAppContext) -> Self {
+    pub(super) fn with_two_vaults(cx: &mut TestAppContext) -> Self {
         let app = open_locked(cx);
         app.unlock(cx, "Home", consultant());
         app.state.update(cx, |state, _| state.park_for_test());
@@ -14,7 +14,7 @@ impl App {
         app
     }
 
-    fn vault_shown(&self, cx: &mut TestAppContext) -> Option<PathBuf> {
+    pub(super) fn vault_shown(&self, cx: &mut TestAppContext) -> Option<PathBuf> {
         self.state.read_with(cx, |state, _| {
             state.open_vault().map(|vault| vault.path().to_path_buf())
         })

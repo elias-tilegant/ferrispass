@@ -288,6 +288,32 @@ fn the_sidebar_comes_for_a_new_folder(cx: &mut TestAppContext) {
     assert!(app.list_has_the_keys(cx));
 }
 
+/// A name never goes into another vault than the one it was written for. The
+/// switcher drops it, and a click on the other vault keeps it first.
+#[gpui::test]
+fn a_name_goes_into_its_own_vault(cx: &mut TestAppContext) {
+    let app = App::with_two_vaults(cx);
+    let home = Some(path("Home"));
+    let work = app.vault_shown(cx);
+    app.keys(cx, "cmd-shift-n o n e cmd-o enter");
+    assert_eq!(app.vault_shown(cx), home);
+    assert_eq!(app.naming(cx), None);
+    assert_eq!(app.folder(cx, "one"), None);
+    app.keys(cx, "cmd-o enter");
+    assert_eq!(app.vault_shown(cx), work);
+    assert_eq!(app.folder(cx, "one"), None);
+
+    app.keys(cx, "cmd-shift-n t w o");
+    let row = app.place_row(cx, Zone::Middle, "Home");
+    app.click(cx, row);
+    assert_eq!(app.vault_shown(cx), home);
+    assert_eq!(app.naming(cx), None);
+    assert_eq!(app.folder(cx, "two"), None);
+    app.keys(cx, "cmd-o enter");
+    assert_eq!(app.vault_shown(cx), work);
+    assert!(app.folder(cx, "two").is_some());
+}
+
 /// The first folder of a vault has a row that begins it, and the button in
 /// the head of the folders begins every other.
 #[gpui::test]

@@ -639,27 +639,39 @@ fn return_never_gives_the_changes_up(cx: &mut TestAppContext) {
 }
 
 /// While a lock waits for a save, nothing leads to another vault: neither the
-/// switcher nor a file.
+/// switcher nor a file. Before it, all of them do.
 #[gpui::test]
 fn a_waiting_lock_opens_no_other_vault(cx: &mut TestAppContext) {
     let app = bench(cx);
     let main = app.open_window(cx);
     app.unlock(cx);
-    lock_over_a_save_that_fails(&app, cx);
-    for (action, says) in [
-        (
-            Box::new(OpenVaultSwitcher) as Box<dyn gpui::Action>,
-            "the switcher",
-        ),
-        (Box::new(OpenVault), "a file"),
-        (Box::new(OpenAddVault), "adding a vault"),
-        (Box::new(AddSharePointVault), "SharePoint"),
-    ] {
+    let leads_away = |cx: &mut TestAppContext, action: &dyn gpui::Action| {
         let mut window = gpui::VisualTestContext::from_window(main, cx);
-        window.update(|window, cx| window.dispatch_action(action, cx));
+        window.update(|window, cx| window.dispatch_action(action.boxed_clone(), cx));
         cx.run_until_parked();
         let overlay = app.state.read_with(cx, |state, _| state.overlay().clone());
-        assert_eq!(overlay, crate::app::Overlay::None, "{says}");
-        assert!(!cx.did_prompt_for_paths(), "{says}");
+        app.state.update(cx, |state, cx| state.close_overlay(cx));
+        let asks_for_a_file = cx.did_prompt_for_paths();
+        if asks_for_a_file {
+            cx.simulate_path_prompt_response(|_| None);
+        }
+        cx.run_until_parked();
+        overlay != crate::app::Overlay::None || asks_for_a_file
+    };
+    // The file comes first: only the shell keeps it away. The state refuses
+    // the other three as well.
+    let ways: [(&dyn gpui::Action, &str); 4] = [
+        (&OpenVault, "a file"),
+        (&OpenVaultSwitcher, "the switcher"),
+        (&OpenAddVault, "adding a vault"),
+        (&AddSharePointVault, "SharePoint"),
+    ];
+    for (action, says) in ways {
+        assert!(leads_away(cx, action), "{says}");
+    }
+
+    lock_over_a_save_that_fails(&app, cx);
+    for (action, says) in ways {
+        assert!(!leads_away(cx, action), "{says}");
     }
 }

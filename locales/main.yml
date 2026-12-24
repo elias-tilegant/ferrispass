@@ -149,7 +149,7 @@ main:
       de: Version %{version} wird geladen
     restart:
       en: Restart for version %{version}
-      de: Für Version %{version} neu starten
+      de: Neustart für Version %{version}
     # What the restart brings with it.
     locks:
       en: This locks your vaults.
