@@ -968,7 +968,13 @@ impl VaultDocument {
         {
             return Ok(());
         }
-        let changed_at = next_change_time(group.times.location_changed);
+        // Both are written below, so it has to come after both.
+        let changed_at = next_change_time(
+            group
+                .times
+                .last_modification
+                .max(group.times.location_changed),
+        );
         let mut group = self
             .database
             .group_mut(group_id)
@@ -1064,7 +1070,13 @@ impl VaultDocument {
                         .is_some_and(|rb| group_is_within(&self.database, *candidate, rb))
             })
             .unwrap_or(root_id);
-        let changed_at = next_change_time(group.times.location_changed);
+        // Both are written below, so it has to come after both.
+        let changed_at = next_change_time(
+            group
+                .times
+                .last_modification
+                .max(group.times.location_changed),
+        );
         let mut group = self
             .database
             .group_mut(group_id)
@@ -1086,7 +1098,8 @@ impl VaultDocument {
         if let Some(id) = self.database.recycle_bin().map(|group| group.id()) {
             if self.database.meta.recyclebin_enabled != Some(true) {
                 self.database.meta.recyclebin_enabled = Some(true);
-                self.database.meta.recyclebin_changed = Some(clock::now());
+                self.database.meta.recyclebin_changed =
+                    Some(next_change_time(self.database.meta.recyclebin_changed));
             }
             return id;
         }
@@ -1096,7 +1109,8 @@ impl VaultDocument {
         let id = bin.id();
         self.database.meta.recyclebin_enabled = Some(true);
         self.database.meta.recyclebin_uuid = Some(id.uuid());
-        self.database.meta.recyclebin_changed = Some(clock::now());
+        self.database.meta.recyclebin_changed =
+            Some(next_change_time(self.database.meta.recyclebin_changed));
         id
     }
 
@@ -1335,22 +1349,27 @@ pub(crate) fn group_is_within(
     false
 }
 
+/// How far ahead a version may be dated for a change to go one second past it.
+/// As far as the merge believes a time, and a minute more: the change itself
+/// can land just beyond that limit, and the next one must not fall back.
+const MAX_FOLLOWED_LEAD: chrono::TimeDelta =
+    chrono::TimeDelta::seconds(super::merge::MAX_CLOCK_SKEW.num_seconds() + 60);
+
 /// The time a change made now gets: later than the version it replaces.
 ///
 /// Two versions with the same time are ones no merge can put in order, and
 /// KDBX only knows whole seconds, so a second change within one second is
 /// dated a second later. The version may also come from a Mac whose clock is
 /// ahead. A change dated earlier than what it replaces loses to it at the next
-/// sync, without a question. So it goes one second past every time the merge
-/// believes, up to `merge::MAX_CLOCK_SKEW` ahead.
+/// sync, without a question.
 ///
-/// A later time than that is a claim about the future and not taken over:
-/// the merge asks about it, and an entry carrying it would win everywhere
-/// until that day has come.
+/// A time beyond `MAX_FOLLOWED_LEAD` is a claim about the future and not taken
+/// over: the merge asks about it, and an entry carrying it would win
+/// everywhere until that day has come.
 fn next_change_time(previous: Option<chrono::NaiveDateTime>) -> chrono::NaiveDateTime {
     let now = clock::now();
     match previous {
-        Some(previous) if now <= previous && !super::merge::is_future_dated(previous) => {
+        Some(previous) if now <= previous && previous <= now + MAX_FOLLOWED_LEAD => {
             previous + chrono::TimeDelta::seconds(1)
         }
         _ => now,
@@ -3041,7 +3060,7 @@ mod tests {
     }
 
     #[test]
-    fn a_new_password_outranks_the_one_it_replaces_whatever_the_other_clock_says() {
+    fn a_new_password_outranks_the_one_it_replaces_when_the_other_clock_is_ahead() {
         for ahead in [0, 3, 10, 60, 300, 590] {
             let (id, here, there) = after_a_change_from_a_fast_clock(ahead, |here, id| {
                 here.change_entry(id, |draft| {
@@ -3065,16 +3084,115 @@ mod tests {
     }
 
     #[test]
-    fn a_deletion_outranks_the_version_it_deletes_whatever_the_other_clock_says() {
+    fn a_deletion_outranks_the_version_it_deletes_when_the_other_clock_is_ahead() {
         for ahead in [0, 3, 10, 60, 300, 590] {
             let (id, here, there) = after_a_change_from_a_fast_clock(ahead, |here, id| {
                 here.delete_entry_permanent(id).expect("delete here");
             });
 
-            assert!(
-                synced(&here.database, &there).entry(id).is_none(),
+            for merged in [
+                synced(&here.database, &there),
+                synced(&there, &here.database),
+            ] {
+                assert!(
+                    merged.entry(id).is_none(),
+                    "the other clock is {ahead} seconds ahead"
+                );
+            }
+        }
+    }
+
+    /// A folder has a time for its place and one for the rest, and a move
+    /// writes both. It must not set the second one back, or the next change
+    /// here is dated before the one from the other Mac.
+    #[test]
+    fn a_folder_moved_and_renamed_stays_so_when_the_other_clock_is_ahead() {
+        for ahead in [0, 3, 10, 60, 300, 590] {
+            for out_of_the_bin in [false, true] {
+                let mut here = VaultDocument::new(
+                    Database::new(),
+                    VaultSnapshot::new(VaultGroup::default()),
+                    "pw".into(),
+                    None,
+                );
+                let root_id = here.database.root().id().to_string();
+                let folder = here.create_group(&root_id, "Work").expect("folder");
+                let target = here.create_group(&root_id, "Archive").expect("target");
+                if out_of_the_bin {
+                    here.delete_group(&folder).expect("into the bin");
+                }
+                let id = find_group_id(&here.database, &folder).expect("id");
+                let earlier = keepass::db::Times::now() - chrono::TimeDelta::hours(1);
+                let times = &mut here.database.group_mut(id).unwrap().times;
+                times.last_modification = Some(earlier);
+                times.location_changed = Some(earlier);
+
+                let mut there = here.database.clone();
+                let mut renamed = there.group_mut(id).unwrap();
+                renamed.name = "Office".to_string();
+                renamed.times.last_modification =
+                    Some(keepass::db::Times::now() + chrono::TimeDelta::seconds(ahead));
+                let merged = synced(&here.database, &there);
+                here.replace_database(DecodedDatabase::new(merged, here.known_icons()));
+
+                let expected = if out_of_the_bin {
+                    here.restore_group(&folder).expect("restore here");
+                    here.database.root().id()
+                } else {
+                    here.move_group(&folder, &target).expect("move here");
+                    find_group_id(&here.database, &target).expect("target id")
+                };
+                here.rename_group(&folder, "Home").expect("rename here");
+
+                for merged in [
+                    synced(&here.database, &there),
+                    synced(&there, &here.database),
+                ] {
+                    let folder = merged.group(id).expect("folder");
+                    assert_eq!(
+                        folder.parent().expect("parent").id(),
+                        expected,
+                        "the other clock is {ahead} seconds ahead, out of the bin: {out_of_the_bin}"
+                    );
+                    assert_eq!(
+                        folder.name, "Home",
+                        "the other clock is {ahead} seconds ahead"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_bin_turned_on_again_stays_on_when_the_other_clock_is_ahead() {
+        for ahead in [0, 3, 10, 60, 300, 590] {
+            let (_, here, there) = after_a_change_from_a_fast_clock(0, |here, id| {
+                here.database.meta.recyclebin_enabled = Some(false);
+                here.database.meta.recyclebin_changed =
+                    Some(keepass::db::Times::now() + chrono::TimeDelta::seconds(ahead));
+                let off = here.database.meta.recyclebin_changed;
+                here.delete_entry(id).expect("into the bin");
+                assert!(here.database.meta.recyclebin_changed > off);
+            });
+            assert_eq!(here.database.meta.recyclebin_enabled, Some(true));
+            assert_eq!(
+                synced(&here.database, &there).meta.recyclebin_enabled,
+                Some(true),
                 "the other clock is {ahead} seconds ahead"
             );
+        }
+    }
+
+    /// Right at the limit the first change goes past what the merge believes.
+    /// The next one must not fall back behind both.
+    #[test]
+    fn changes_in_a_row_stay_in_order_at_the_limit() {
+        let limit = keepass::db::Times::now() + merge::MAX_CLOCK_SKEW;
+        let mut last = limit;
+        for _ in 0..20 {
+            let next = next_change_time(Some(last));
+            assert!(next > last, "{next} comes after {last}");
+            last = next;
         }
     }
 
@@ -3082,11 +3200,16 @@ mod tests {
     /// or it would win everywhere until that day has come.
     #[test]
     fn a_change_does_not_take_over_a_time_nobody_believes() {
-        let now = keepass::db::Times::now();
-        let next = next_change_time(Some(now + chrono::TimeDelta::days(365)));
+        for ahead in [
+            merge::MAX_CLOCK_SKEW + chrono::TimeDelta::minutes(2),
+            chrono::TimeDelta::days(365),
+        ] {
+            let now = keepass::db::Times::now();
+            let next = next_change_time(Some(now + ahead));
 
-        assert!(next >= now);
-        assert!(next <= keepass::db::Times::now());
+            assert!(next >= now);
+            assert!(next <= keepass::db::Times::now());
+        }
     }
 
     #[test]
