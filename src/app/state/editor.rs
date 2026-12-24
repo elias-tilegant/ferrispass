@@ -55,12 +55,18 @@ pub enum EditorState {
 }
 
 impl AppState {
-    /// Opens an entry of the vault on screen for the editor.
+    /// Opens an entry of the vault on screen for the editor. `None` also for
+    /// one with too much in it (`OpenedEntry::is_too_much_to_edit`): the editor
+    /// goes over all of it with every key.
     pub fn open_editor(&self, entry_id: &str) -> Option<EditSession> {
         let VaultStatus::Open { document, .. } = &self.vault else {
             return None;
         };
         let editing = document.edit_entry(entry_id)?;
+        let opened = editing.in_vault()?;
+        if opened.is_too_much_to_edit() {
+            return None;
+        }
         let session = self.active_vault_session_id?;
         Some(EditSession::open(session, editing))
     }

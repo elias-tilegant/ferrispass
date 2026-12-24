@@ -1,6 +1,6 @@
 //! The folders an entry can be put into, for the list behind the place word.
 
-use crate::app::search::match_groups;
+use crate::app::search::{match_groups, start_of};
 use crate::domain::VaultSnapshot;
 
 #[cfg(test)]
@@ -29,8 +29,25 @@ pub struct Folder {
     pub depth: usize,
     /// The folders it is in, the outermost first, as in "North, Portals".
     /// Behind a result it tells two folders of the same name apart. Empty for
-    /// one at the top.
+    /// one at the top. More than fits into a line is left out.
     pub inside: String,
+}
+
+/// The names of folders, one behind the other. Every folder of a vault has such
+/// a line, and folders with long names can be in each other a hundred deep.
+fn in_a_line(names: &[&str]) -> String {
+    const MOST: usize = 1_000;
+    let mut line = String::new();
+    for (at, name) in names.iter().enumerate() {
+        line.push_str(if at == 0 { "" } else { ", " });
+        line.push_str(start_of(name));
+        if line.len() > MOST {
+            line.truncate(line.floor_char_boundary(MOST));
+            line.push('\u{2026}');
+            break;
+        }
+    }
+    line
 }
 
 impl FolderList {
@@ -44,9 +61,9 @@ impl FolderList {
             let folders = found.filter(|found| found.group.id != root.id);
             let folder = folders.map(|found| Folder {
                 id: found.group.id.clone(),
-                name: found.group.name.clone(),
+                name: start_of(&found.group.name).to_string(),
                 depth: found.depth.saturating_sub(1),
-                inside: found.parents().join(", "),
+                inside: in_a_line(&found.parents()),
             });
             folder.collect::<Vec<_>>()
         };

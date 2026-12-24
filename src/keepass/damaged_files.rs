@@ -27,6 +27,7 @@ use super::repository::{parse_database_bytes, snapshot_from_database};
 use super::{
     DecodedDatabase, EditOutcome, EntryDraft, KeePassRepository, SaveAbortHandle, VaultDocument,
 };
+use crate::app::editor::{EditKind, FormField};
 use crate::app::{AppState, services::copy_clock::CopyShown};
 use crate::autotype::{matcher, sequence, window::ForegroundInfo};
 use crate::domain::{CustomField, FaviconImage};
@@ -797,6 +798,41 @@ fn show(database: &Database) {
     }
     let left = after_leave(&state, vault, Abilities::default(), around.now);
     assert!(left.is_some(), "a page for a shared vault");
+
+    let snapshot = state.vault_browser().expect("open").snapshot.clone();
+    for entry in snapshot.entries_recursive().into_iter().take(20) {
+        show_in_the_editor(&state, &entry.id);
+    }
+}
+
+/// What the editor asks about an entry before anybody has typed a letter.
+fn show_in_the_editor(state: &AppState, entry: &str) {
+    let Some(mut editor) = state.open_editor(entry) else {
+        return;
+    };
+    assert!(editor.changes().is_empty(), "nobody changed anything");
+    for kind in EditKind::ALL {
+        editor.set_kind(kind);
+        for slot in editor.lines().iter().flatten() {
+            editor.text(slot.field.clone());
+            editor.proposed(&slot.field);
+            if let FormField::Entry(field) = &slot.field {
+                editor.wrong(field);
+                editor.remark(field);
+            }
+        }
+        editor.additions();
+        editor.changes();
+        editor.sign_in_line();
+        editor.unready();
+        editor.valid_until();
+    }
+    for query in ["", "a"] {
+        let folders = state.folders_for_editor(&editor, query);
+        for folder in folders.expect("the vault is open").folders {
+            assert!(folder.inside.len() < 1_100, "a line of many bytes");
+        }
+    }
 }
 
 /// All that can be read in a vault, sorted: the library does not keep the order

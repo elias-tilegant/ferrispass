@@ -61,7 +61,7 @@ The [main window](p2-07d-main-window.md) was made for vaults somebody keeps by h
 
 ## Tests
 
-`src/keepass/damaged_files.rs` changes vaults at random, seals them again and opens them. Then it merges each with another version, as a sync does and as a save over a file another program has changed does, edits an entry that was changed elsewhere too, builds quick access, the page "Security" and the page about somebody who leaves, and saves. A failure names the seed that brings it back:
+`src/keepass/damaged_files.rs` changes vaults at random, seals them again and opens them. Then it merges each with another version, as a sync does and as a save over a file another program has changed does, edits an entry that was changed elsewhere too, builds quick access, the page "Security", the page about somebody who leaves and what the new editor asks about each entry, and saves. A failure names the seed that brings it back:
 
 ```sh
 FERRISPASS_RANDOM_SEED=1 FERRISPASS_RANDOM_CASES=5000 FERRISPASS_RANDOM_THREADS=2 \

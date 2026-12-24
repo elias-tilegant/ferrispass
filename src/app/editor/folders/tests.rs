@@ -49,6 +49,27 @@ fn every_folder_is_there_except_the_trash() {
     assert_eq!(list.folders[2].id, "test");
 }
 
+/// Each of them has a line with the names of all it is in. Written out, those
+/// of a hundred folders in each other are fifty times what the vault has.
+#[test]
+fn folders_with_long_names_do_not_fill_the_memory() {
+    let mut tree = folder("Deep", vec![]);
+    for number in 0..100 {
+        let mut above = folder(&number.to_string(), vec![tree]);
+        above.name = "\u{c4}".repeat(20_000);
+        tree = above;
+    }
+    let snapshot = vault(vec![tree]);
+    let list = FolderList::of(&snapshot, "");
+    assert_eq!(list.folders.len(), 101);
+    for folder in &list.folders {
+        assert!(folder.name.len() <= 10_000 && folder.inside.len() <= 1_003);
+    }
+    let deep = list.folders.last().expect("the last one");
+    assert_eq!(deep.name, "Deep");
+    assert!(deep.inside.starts_with('\u{c4}') && deep.inside.ends_with('\u{2026}'));
+}
+
 #[test]
 fn a_result_says_what_it_is_in() {
     let test = || vec![folder("Test systems", vec![])];
