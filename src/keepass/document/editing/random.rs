@@ -21,7 +21,7 @@ use zeroize::Zeroizing;
 use super::unsaved::versions;
 use super::*;
 use crate::domain::{CustomField, VaultGroup, VaultSnapshot};
-use crate::keepass::document::clock::{self, stopped::Clock};
+use crate::keepass::document::clock::stopped::Clock;
 use crate::keepass::document::{DecodedDatabase, EntryField, EntryFile, find_group_id};
 use crate::keepass::merge::{self, Resolutions, Side};
 
@@ -137,13 +137,9 @@ struct World {
     /// Whether no version is ever dropped because there are too many.
     is_roomy: bool,
     clock: Clock,
-    /// Whether more happens than seconds go by. Then changes are given the
-    /// same time, or an earlier one than the change before.
+    /// Whether more happens than seconds go by, so that changes are dated
+    /// ahead of the clock.
     is_fast: bool,
-    /// Whether the last version in the list is the oldest one by its time too,
-    /// so that a full list gives that one up. A merge dates the side that has
-    /// lost far back.
-    is_in_order: bool,
     editors: [Option<Editor>; 2],
     /// The entry everything happens to.
     entry: Option<String>,
@@ -174,9 +170,7 @@ struct World {
     /// the vault can be missing. The others are the ones there have to be. A
     /// full list has older ones in its place, so that is left out.
     some_are_missing: bool,
-    /// More changes in a row than seconds have gone by make versions of one
-    /// time. If two say the same as well, either can be the one. A merge can
-    /// leave a version twice.
+    /// A merge can leave a version twice. Then either can be the one.
     has_twins: bool,
     /// The entries that had as many versions as there is room for.
     were_full: BTreeSet<String>,
@@ -335,7 +329,6 @@ pub(super) fn are_among<T: PartialEq>(some: &[T], all: &[T]) -> bool {
 }
 
 /// Whether two versions of an entry say the same and are of the same second.
-/// That takes more changes in a row than seconds have gone by.
 fn have_twins(versions: &[(Written, Times)]) -> bool {
     let mut all = versions.iter().enumerate();
     all.any(|(at, (written, times))| {
@@ -383,7 +376,6 @@ impl World {
             is_roomy,
             clock,
             is_fast,
-            is_in_order: !is_fast && !syncs,
             values: 0,
             typed: Vec::new(),
             never_saved: Vec::new(),
@@ -402,14 +394,21 @@ impl World {
         }
     }
 
+    /// Whether the last version in the list is the oldest one by its time too,
+    /// so that a full list gives that one up. A merge dates the side that has
+    /// lost far back.
+    fn is_in_order(&self) -> bool {
+        !self.syncs
+    }
+
     /// Between two steps, and if it is fast, sometimes in the middle of one.
     fn time_goes_by(&mut self, is_between_steps: bool) {
         if self.is_fast {
             let seconds = i64::from(self.dice.one_in(8));
             self.clock.goes_on(seconds);
         } else if is_between_steps {
-            // As much as a change can be ahead of the clock. More, and a merge
-            // would not believe the times at the end of a run.
+            // Not more, or a merge would not believe the times at the end of a
+            // run.
             self.clock.goes_on(5);
         }
     }
@@ -613,8 +612,6 @@ impl World {
             .times
             .last_modification
             .max(ours.times.last_modification);
-        self.clock.goes_on(5);
-        let latest = latest.max(Some(clock::now()));
         let later = latest.map(|time| time + chrono::TimeDelta::seconds(1));
         theirs.times.last_modification = later;
         self.versions_can_lack = true;
@@ -1020,7 +1017,7 @@ impl World {
                 assert!(is_right, "versions of files");
                 return;
             }
-            if !self.is_roomy && !self.is_in_order {
+            if !self.is_roomy && !self.is_in_order() {
                 assert!(self.has_twins || are_among(now, &expected), "its versions");
                 return;
             }
@@ -1096,7 +1093,7 @@ impl World {
         let versions = passwords(&self.vault, entry);
         let is_full = !self.is_roomy && versions.len() >= 10;
         let was_there = passwords(&self.plain, entry).contains(&password) && !is_full;
-        let is_last = plain.password() == password && (!is_full || self.is_in_order);
+        let is_last = plain.password() == password && (!is_full || self.is_in_order());
         if is_last || was_there {
             assert!(versions.contains(&password), "{password}: {versions:?}");
         }
@@ -1231,9 +1228,6 @@ impl World {
         self.remote = document(database.clone());
         self.plain = without_limit(document(database));
         for (change, entry) in &self.since {
-            if !self.is_fast {
-                self.clock.goes_on(1);
-            }
             change(&mut self.plain, entry);
         }
         self.is_synced = false;
@@ -1321,7 +1315,7 @@ impl World {
                 have_twins(&versions)
             });
         }
-        assert!(!self.is_in_order || !self.has_twins, "two of one second");
+        assert!(!self.is_in_order() || !self.has_twins, "two of one second");
         let was_full = &self.were_full;
         for entry in self.vault.database.iter_all_entries() {
             let id = entry.id().to_string();
@@ -1358,7 +1352,7 @@ impl World {
             let is_full = !self.is_roomy && was_full.contains(&id);
             let (now, plain) = (earlier(without), earlier(plain));
             let is_short = is_full
-                && if self.is_in_order {
+                && if self.is_in_order() {
                     plain.starts_with(&now)
                 } else {
                     are_among(&now, &plain)
