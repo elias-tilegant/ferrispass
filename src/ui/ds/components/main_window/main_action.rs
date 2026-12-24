@@ -16,7 +16,7 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
+    ParentElement as _, Pixels, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
     Styled as _, Window, accesskit::Live, canvas, div, prelude::FluentBuilder as _, px,
 };
 
@@ -66,8 +66,9 @@ struct Question {
     about: SharedString,
 }
 
-/// Hears with every frame whether the line can be read in it.
-type Seen = Box<dyn Fn(bool, &mut Window, &mut App)>;
+/// Hears with every frame whether the line can be read in it, and how far below
+/// the edge of the page it ends.
+type Seen = Box<dyn Fn(bool, Pixels, &mut Window, &mut App)>;
 
 /// Why the line is there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -136,9 +137,10 @@ impl StateLine {
     }
 
     /// Runs `seen` with every frame that has the line in it, and says whether
-    /// the line is on the screen as a whole. A page that is scrolled past it
-    /// still has it.
-    pub fn on_seen(mut self, seen: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
+    /// the line is on the screen as a whole, and how far below the lower edge
+    /// it ends, less than nothing where it ends above it. A page that is
+    /// scrolled past it still has it.
+    pub fn on_seen(mut self, seen: impl Fn(bool, Pixels, &mut Window, &mut App) + 'static) -> Self {
         self.seen = Some(Box::new(seen));
         self
     }
@@ -153,14 +155,14 @@ fn sign(cx: &App) -> impl IntoElement + use<> {
 }
 
 /// Tells `seen` with every frame whether what it lies over is on the screen
-/// as a whole.
+/// as a whole, and how far below the edge it ends.
 fn watch(seen: Seen) -> impl IntoElement {
     canvas(
         |_, _, _| {},
         move |line, (), window, cx| {
             let shown = window.content_mask().bounds;
             let whole = line.top() >= shown.top() && line.bottom() <= shown.bottom();
-            seen(whole, window, cx);
+            seen(whole, line.bottom() - shown.bottom(), window, cx);
         },
     )
     .absolute()

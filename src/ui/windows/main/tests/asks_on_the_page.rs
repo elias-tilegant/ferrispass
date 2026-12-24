@@ -3,6 +3,7 @@
 //! the screen all the same, with both answers.
 
 use chrono::{TimeDelta, Utc};
+use gpui::size;
 
 use super::folders::folders_without_a_trash;
 use super::menu::MenuKind;
@@ -10,8 +11,13 @@ use super::security::click;
 use super::*;
 use crate::app::OpenVaultId;
 use crate::app::registry::CommandId;
-use crate::ui::ds::components::main_window::heard;
-use crate::ui::vm::main::{Apart, EndDoes, SidebarItem};
+use crate::app::settings::{TextSize, ThemeChoice};
+use crate::i18n::{Language, shown_in};
+use crate::keepass::SaveTrouble;
+use crate::ui::ds::components::main_window::{FOLD, heard};
+use crate::ui::ds::typography::u;
+use crate::ui::ds::{self, A11yPrefs, Appearance};
+use crate::ui::vm::main::{Apart, EndDoes, PressedBy, SidebarItem};
 
 /// Where the entry is looked at.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -116,6 +122,16 @@ impl App {
         assert_eq!(self.shown(cx).as_ref(), Some(&key));
         self.wait(cx, Duration::from_secs(2));
         key
+    }
+
+    /// Whether yes and no are on the page, over the fade at its lower edge.
+    fn has_both_answers_in_view(&self, cx: &mut TestAppContext) -> bool {
+        let page = self.at(cx, "fp-entry-column").expect("the page");
+        let fade = self.with(cx, |_, window, _| u(FOLD).to_pixels(window.rem_size()));
+        ["fp-main-action", "fp-quiet-verb"].iter().all(|answer| {
+            let answer = self.at(cx, answer).expect("an answer");
+            answer.top() >= page.top() && answer.bottom() <= page.bottom() - fade
+        })
     }
 
     fn it_is_saved(&self, cx: &mut TestAppContext, key: &EntryKey) {
@@ -268,5 +284,79 @@ fn a_folder_is_asked_about_from_security_too(cx: &mut TestAppContext) {
         app.keys(cx, "escape");
         assert!(app.view.read_with(cx, |view, _| view.deleting.is_none()));
         assert!(app.folder(cx, "Work").is_some());
+    }
+}
+
+/// The reason of a failed save stands over the question, and it can be long.
+/// In the smallest window the page goes down to the question then, with both
+/// answers.
+#[gpui::test]
+fn a_question_under_a_long_reason_comes_into_view(cx: &mut TestAppContext) {
+    let _mode = ds::tests::lock_mode();
+    let app = open_locked(cx);
+    let window = size(px(LEAST_SIZE.0), px(LEAST_SIZE.1));
+    app.see(cx).simulate_resize(window);
+    for (text, language) in [
+        (TextSize::Large, Language::German),
+        (TextSize::Large, Language::English),
+        (TextSize::Standard, Language::German),
+    ] {
+        let look = Appearance {
+            choice: ThemeChoice::Light,
+            prefs: A11yPrefs::default(),
+            text_size: ds::text_size_points(text),
+        };
+        cx.update(|cx| ds::apply(cx, look));
+        shown_in::with(language, || {
+            for (from, asks) in [
+                (From::AllItems, Asks::ToSignIn),
+                (From::AllItems, Asks::ToDelete),
+                (From::Security, Asks::ToSignIn),
+                (From::Security, Asks::ToDelete),
+            ] {
+                let says = format!("{from:?}, {asks:?}, {text:?}, {language:?}");
+                app.unlock(cx, "Work", a_vault(true, File::HasIt));
+                app.lock_screen_is_gone(cx);
+                let key = app.look_at_it(cx, from, File::LacksAField);
+                app.state.update(cx, |state, cx| {
+                    state.pretend_the_reason_is(SaveTrouble::OtherKey, cx);
+                    cx.notify();
+                });
+                cx.run_until_parked();
+                let signed_in = launches().len();
+                match asks {
+                    Asks::ToDelete => app.keys(cx, "cmd-backspace"),
+                    // As the menu of the entry does.
+                    Asks::ToSignIn => app.with(cx, |view, window, cx| {
+                        let now = cx.background_executor().now();
+                        view.press(PressedBy::Click, now, window, cx);
+                    }),
+                }
+                assert_eq!(app.asks(cx), asks == Asks::ToSignIn, "{says}");
+                assert!(app.has_both_answers_in_view(cx), "{says}");
+                app.wait(cx, Duration::from_secs(2));
+                match asks {
+                    Asks::ToSignIn => {
+                        app.click_on(cx, "fp-main-action");
+                        assert_eq!(launches().len(), signed_in + 1, "{says}");
+                    }
+                    Asks::ToDelete => {
+                        // Whoever scrolls back up stays there, until it is
+                        // asked again.
+                        app.scroll_page(cx, -2000.);
+                        if text == TextSize::Large {
+                            assert!(!app.has_both_answers_in_view(cx), "{says}");
+                        }
+                        app.keys(cx, "cmd-backspace");
+                        assert!(app.has_both_answers_in_view(cx), "again: {says}");
+                        app.wait(cx, Duration::from_secs(2));
+                        app.click_on(cx, "fp-main-action");
+                        assert_eq!(app.in_trash(cx, &key), None, "{says}");
+                    }
+                }
+                app.it_is_saved(cx, &key);
+                app.lock(cx);
+            }
+        });
     }
 }
