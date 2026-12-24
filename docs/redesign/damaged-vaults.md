@@ -27,7 +27,8 @@ The rules for new code that reads a vault:
 | an address on the screen | `without_password` in `src/ui/ds/components/field_card.rs` |
 | an address the browser opens | `web_url` in `src/ui/vm/panel.rs`. It is written as `website` in `src/domain/web_address.rs` has read it, never as somebody typed it: macOS reads some addresses in another way and would open another host than the one on the screen |
 | what kind of address it is, and its host | `website` in `src/domain/web_address.rs`, and `read` there for any other address. Both refuse an address that is too long, that has something invisible in it, or that has a space in a login. The host would come from one part of it and the browser would go by another, or nobody would see it, so such an address has no host on the screen and is not opened |
-| the files of an entry | `VaultDocument::held_files`, which copies a file once however many names it has, and `are_too_large` beside it before anything is copied once for each name |
+| a sign nobody sees | `shows_nothing` in `src/domain/unseen.rs` for the ends of a text, and `shows_nothing_alone` beside it for the question whether anything in it can be seen. The first leaves the sign that makes a heart red |
+| the files of an entry | `VaultDocument::held_files`, which copies a file once however many names it has, and `are_too_large` beside it before anything is copied once for each name. |
 | a secret that shows | `line_of_a_secret` in `src/ui/shown.rs`, which leaves no copy behind |
 | sorting by title | `sort_by_cached_key` with `search::by_title` |
 | an icon from a vault | `src/custom_icon.rs`, which draws every icon again as a small picture |
@@ -46,7 +47,7 @@ An address is read whole or not at all. What follows the last `@` in front of th
 - The page "Security" copied the title of an entry once for each entry with the same password.
 - The editor of the old window opens an entry with up to 1,000 tags, 1,000 extra fields, 1,000 files and 1 MB of text. With more it says so and stays closed, and nothing else about the entry changes. `OpenedEntry::is_too_much_to_edit` decides that for any editor. Its questions show the start of the other value.
 - A vault can have one file under a hundred thousand names. An editor copied it once for each of them, and so does "Duplicate". Now an editor has it once, and an entry whose files have more than 1 GB together, counted once for each name, is neither edited nor copied.
-- The browser got an address without `https://` as somebody had typed it. macOS reads `bank.example\@evil.example` as another host than the one the window showed. Now the browser gets what the window has read, and a text like this one is no website.
+- The browser got an address without `https://` as somebody had typed it. macOS reads `bank.example\@evil.example` as another host than the one the window showed. Now the browser gets what the window has read, and a text like this one is no website. The tests in `web_address.rs` ask two things of every rule for addresses: whether one leads somewhere else, and whether one that opened before still opens.
 - The list of deleted groups shows the first 5,000, and a revealed secret in the new look shows its start.
 
 ## The main window

@@ -223,7 +223,10 @@ fn an_address_nobody_can_read_whole_does_not_open_and_the_page_says_why() {
         ("https://bank.example\n.evil.example/x", Some(broken)),
         ("https://bank.example   @evil.example/x", Some(broken)),
         ("https://bank.example/\u{202e}x", Some(broken)),
+        ("bank.example\u{3164}@evil.example/x", Some(broken)),
         ("https://bank.example/my file", None),
+        ("https://bank.example/\u{2764}\u{fe0f}", None),
+        ("bank.example/?user=CORP\\nora", None),
     ] {
         let mut window = open(vault(|root| {
             new("Bank").login("nora").url(url).add(root);

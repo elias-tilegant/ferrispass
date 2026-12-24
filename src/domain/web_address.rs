@@ -16,7 +16,7 @@ use std::borrow::Cow;
 
 use url::{ParseError, Url};
 
-use super::whole;
+use super::{shows_nothing, shows_nothing_alone, whole};
 
 /// Why nobody can say for certain where an address leads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,8 +25,9 @@ pub(crate) enum Unreadable {
     /// something else the host.
     TooLong,
     /// There is something in it that nobody sees: a tab, a line break, a mark
-    /// that turns the writing direction, or a space in a login. On the screen
-    /// what is in front of it can look like the end, or like the host.
+    /// that turns the writing direction, a letter that is a gap, or a space in
+    /// a login. On the screen what is in front of it can look like the end, or
+    /// like the host.
     Broken,
 }
 
@@ -34,35 +35,24 @@ pub(crate) enum Unreadable {
 /// address that this refuses is not opened, and its host is not shown.
 pub(crate) fn read(address: &str) -> Result<&str, Unreadable> {
     let address = whole(address).ok_or(Unreadable::TooLong)?;
-    let address = address.trim_matches(is_unseen);
-    let is_broken = |c: char| c != ' ' && is_unseen(c);
-    if address.contains(is_broken) || has_a_space_in_its_login(address) {
+    let address = address.trim_matches(shows_nothing);
+    if hides_something(address) {
         return Err(Unreadable::Broken);
     }
     Ok(address)
 }
 
-/// White space, control characters and the marks that take no room. A browser
-/// opens an address with some of them in it as if they were not there, and
-/// nobody sees why it should read differently here.
-pub(crate) fn is_unseen(c: char) -> bool {
-    c.is_whitespace()
-        || c.is_control()
-        || matches!(
-            c,
-            '\u{ad}'
-                | '\u{61c}'
-                | '\u{200b}'..='\u{200f}'
-                | '\u{202a}'..='\u{202e}'
-                | '\u{2060}'..='\u{206f}'
-                | '\u{feff}'
-        )
-}
-
-/// Whether there is a space in a login in front of the host of `address`. In
-/// one line the end is cut, so `https://bank.example` with three hundred
-/// spaces and `@evil.example` behind it would show the wrong one of the two.
-fn has_a_space_in_its_login(address: &str) -> bool {
+/// Whether there is something in `address` that nobody sees.
+///
+/// In front of the host and in it nothing of the kind has a place, and no space
+/// in a login. In one line the end is cut, so `https://bank.example` with three
+/// hundred spaces and `@evil.example` behind it would show the wrong one of
+/// the two.
+///
+/// Behind the host Persian words and emoji have signs that join two others or
+/// choose how one looks. The browser gets them written as `%`, and whatever
+/// they do there, the host stays the same.
+fn hides_something(address: &str) -> bool {
     let address = &*as_browsers_read_it(address);
     let is_scheme = |text: &str| !text.contains([' ', '@', '/', '?', '#']);
     let rest = match (parts(address), address.split_once("://")) {
@@ -70,10 +60,13 @@ fn has_a_space_in_its_login(address: &str) -> bool {
         (None, Some((scheme, rest))) if is_scheme(scheme) => rest,
         _ => address,
     };
-    let rest = rest.trim_start_matches(['/', '\\']);
-    let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    host.rsplit_once('@')
-        .is_some_and(|(login, _)| login.contains(' '))
+    let host = rest.trim_start_matches(['/', '\\']);
+    let end = host.find(['/', '?', '#']).unwrap_or(host.len());
+    let (front, behind) = address.split_at(address.len() - host.len() + end);
+    let login = host[..end].rsplit_once('@').map_or("", |(login, _)| login);
+    login.contains(' ')
+        || front.contains(|c| c != ' ' && shows_nothing_alone(c))
+        || behind.contains(|c| c != ' ' && shows_nothing(c))
 }
 
 /// The scheme of an http or https address with its colon, and what is behind
@@ -124,25 +117,31 @@ pub(crate) fn as_browsers_read_it(address: &str) -> Cow<'_, str> {
 /// by other rules than a browser: of `https://bank.example\@evil.example` it
 /// takes the host behind the `@`, a browser and this app the one in front.
 ///
-/// Without a scheme a backslash makes it something else, such as the login
-/// `CORP\nora` or the share `\\files.example\team`.
+/// Without a scheme a backslash in front of the first slash makes it something
+/// else, such as the login `CORP\nora` or the share `\\files.example\team`.
 pub(crate) fn website(address: &str) -> Option<Url> {
     let address = read(address).ok()?;
     match Url::parse(address) {
         Err(ParseError::RelativeUrlWithoutBase) => as_https(address),
-        parsed => parsed
-            .ok()
-            .filter(|url| matches!(url.scheme(), "http" | "https") && has_a_host(url)),
+        parsed => parsed.ok().filter(|url| is_web(url) && has_a_host(url)),
     }
 }
 
 /// `address` with https in front, for one that has no scheme.
 fn as_https(address: &str) -> Option<Url> {
-    if address.contains('\\') {
+    let host = address
+        .trim_start_matches('/')
+        .split(['/', '?', '#'])
+        .next();
+    if host.is_some_and(|host| host.contains('\\')) {
         return None;
     }
     let url = Url::parse(&format!("https://{address}")).ok();
     url.filter(has_a_host)
+}
+
+fn is_web(url: &Url) -> bool {
+    matches!(url.scheme(), "http" | "https")
 }
 
 /// The crate takes a few signs for a part of a host for which macOS opens
@@ -203,6 +202,113 @@ pub(crate) mod tests {
         }
     }
 
+    /// Addresses people have in their vaults. Each of them opened in 0.9.6.
+    #[test]
+    fn what_people_have_in_their_vaults_opens() {
+        for (typed, opens) in [
+            ("portal.example", "https://portal.example/"),
+            (" portal.example/start\r\n", "https://portal.example/start"),
+            (
+                "portal.example/login?user=CORP\\nora",
+                "https://portal.example/login?user=CORP\\nora",
+            ),
+            ("portal.example/#a\\b", "https://portal.example/#a\\b"),
+            ("portal.example/a\\b", "https://portal.example/a/b"),
+            ("nora@portal.example/x", "https://nora@portal.example/x"),
+            ("portal.example/my file", "https://portal.example/my%20file"),
+            (
+                "portal.example/?next=https://other.example/@nora",
+                "https://portal.example/?next=https://other.example/@nora",
+            ),
+            ("192.168.1.3:8006/#v1", "https://192.168.1.3:8006/#v1"),
+            ("[::1]:8443", "https://[::1]:8443/"),
+            ("localhost:3000", "https://localhost:3000/"),
+            ("http://nas:5000/", "http://nas:5000/"),
+            ("my_nas.example/x", "https://my_nas.example/x"),
+            (
+                "portal.example/?q={a}&b=\"c\"",
+                "https://portal.example/?q={a}&b=%22c%22",
+            ),
+            ("portal.example/100%", "https://portal.example/100%"),
+            // "I want" in Persian, a family, a heart and the flag of England.
+            (
+                "https://fa.wiki.example/\u{645}\u{6cc}\u{200c}\u{62e}\u{648}\u{627}\u{647}\u{645}",
+                "https://fa.wiki.example/%D9%85%DB%8C%E2%80%8C%D8%AE%D9%88%D8%A7%D9%87%D9%85",
+            ),
+            (
+                "portal.example/\u{1f468}\u{200d}\u{1f467}",
+                "https://portal.example/%F0%9F%91%A8%E2%80%8D%F0%9F%91%A7",
+            ),
+            (
+                "portal.example/\u{2764}\u{fe0f}",
+                "https://portal.example/%E2%9D%A4%EF%B8%8F",
+            ),
+            (
+                "portal.example/?\u{1f3f4}\u{e0067}\u{e007f}",
+                "https://portal.example/?%F0%9F%8F%B4%F3%A0%81%A7%F3%A0%81%BF",
+            ),
+        ] {
+            assert_eq!(to_open(typed).as_deref(), Some(opens), "{typed}");
+        }
+    }
+
+    /// Behind the host what joins two signs deceives nobody, in front of it
+    /// it does. What shows nothing at all has no place in an address.
+    #[test]
+    fn an_address_with_a_gap_nobody_sees_does_not_open() {
+        for blank in ['\u{3164}', '\u{ffa0}', '\u{115f}', '\u{1160}', '\u{2800}']
+            .into_iter()
+            .chain([
+                '\u{180e}',
+                '\u{34f}',
+                '\u{e0001}',
+                '\u{200b}',
+                '\u{202e}',
+                '\t',
+            ])
+        {
+            for typed in [
+                format!("https://bank.example{blank}@evil.example"),
+                format!("bank.example{blank}@evil.example"),
+                format!("https://bank.example/a{blank}b"),
+                format!("bank.example?a{blank}b"),
+            ] {
+                assert_eq!(read(&typed), Err(Unreadable::Broken), "{typed:?}");
+                assert_eq!(to_open(&typed), None, "{typed:?}");
+            }
+            let around = format!("{blank}https://bank.example/x{blank}");
+            assert_eq!(read(&around), Ok("https://bank.example/x"), "{around:?}");
+        }
+        for joins in ['\u{200c}', '\u{200d}', '\u{fe0f}', '\u{fe0e}', '\u{e0067}'] {
+            for typed in [
+                format!("https://bank.example{joins}@evil.example"),
+                format!("https://bank{joins}.example/x"),
+                format!("bank.example{joins}/x"),
+                format!("https:/{joins}/bank.example"),
+            ] {
+                assert_eq!(read(&typed), Err(Unreadable::Broken), "{typed:?}");
+            }
+            let behind = format!("https://bank.example\\{joins}@evil.example");
+            let opens = website(&behind).expect("a website");
+            assert_eq!(opens.host_str(), Some("bank.example"));
+        }
+    }
+
+    /// Slashes in front of either make no website of it.
+    #[test]
+    fn a_login_or_a_share_does_not_open() {
+        for typed in [
+            "CORP\\nora",
+            "CORP\\nora@files.example/team",
+            "\\\\files.example\\team/x",
+            "//files.example\\team/x",
+            "/\\files.example/team",
+            "bank.example\\@evil.example/x",
+        ] {
+            assert_eq!(to_open(typed), None, "{typed}");
+        }
+    }
+
     /// What somebody types, with everything the readers of addresses disagree
     /// about.
     fn typed() -> impl Strategy<Value = String> {
@@ -245,6 +351,13 @@ pub(crate) mod tests {
             "\u{202e}",
             "\u{2028}",
             "\t",
+            "\u{3164}",
+            "\u{2800}",
+            "\u{200c}",
+            "\u{200d}",
+            "\u{fe0f}",
+            "/?user=CORP\\nora",
+            "#\\",
         ]);
         (start, proptest::collection::vec(piece, 0..7))
             .prop_map(|(start, pieces)| format!("{start}{}", pieces.concat()))
@@ -276,9 +389,36 @@ pub(crate) mod tests {
             };
             let authority = opens.split(['/', '?', '#']).nth(2).unwrap_or_default();
             let login = authority.rsplit_once('@').map_or("", |(login, _)| login);
-            prop_assert!(!login.contains("%20"), "{} of {}", opens, typed);
-            for unseen in ["%09", "%C2%A0", "%E2%80%AE", "%E2%80%A8"] {
+            for unseen in ["%20", "%E2%80%8C", "%E2%80%8D", "%EF%B8%8F"] {
+                prop_assert!(!login.contains(unseen), "{} of {}", opens, typed);
+            }
+            let nowhere = ["%09", "%C2%A0", "%E2%80%AE", "%E2%80%A8", "%E3%85%A4", "%E2%A0%80"];
+            for unseen in nowhere {
                 prop_assert!(!opens.contains(unseen), "{} of {}", opens, typed);
+            }
+        }
+
+        /// The other question: no rule may keep somebody from a website that
+        /// opened before there were any. In 0.9.6 every one of these did.
+        /// What follows the host is what people have there.
+        #[test]
+        fn an_address_that_opened_before_still_opens(
+            scheme in select(vec!["", "http://", "https://"]),
+            login in select(vec!["", "nora@", "nora:x@", "nora%40corp@", "n\u{f6}ra@"]),
+            host in select(vec![
+                "portal.example", "192.168.1.3", "[::1]", "localhost", "my_nas.example",
+                "b\u{fc}cher.example",
+            ]),
+            port in select(vec!["", ":8443"]),
+            behind in "([/?#][a-z0-9/?#@:\\\\\"'{}<>|^`%&=;,!*()\\[\\] \u{e4}\u{645}\u{2764}\u{1f600}\u{200c}\u{200d}\u{fe0f}\u{e0067}]{0,12})?",
+        ) {
+            let typed = format!("{scheme}{login}{host}{port}{behind}");
+            let opens = to_open(&typed).and_then(|opens| Url::parse(&opens).ok());
+            let host = Url::parse(&format!("https://{host}")).expect("a host");
+            let opens = opens.as_ref().and_then(Url::host_str);
+            prop_assert_eq!(opens, host.host_str(), "{}", typed);
+            if !scheme.is_empty() {
+                prop_assert!(website(&typed).is_some(), "{}", typed);
             }
         }
 

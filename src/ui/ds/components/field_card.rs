@@ -47,7 +47,8 @@ use super::keycap::{keys_text, parse_keys};
 use super::otp::{MASKED_CODE, announced_seconds, ring_canvas, seconds_color, seconds_text};
 use super::secret_field::{MASK, copy_glyph};
 use super::{AccessibilityId, CopyState, OtpSize};
-use crate::domain::web_address::{as_browsers_read_it, is_unseen, read, with_two_slashes};
+use crate::domain::shows_nothing;
+use crate::domain::web_address::{as_browsers_read_it, read, with_two_slashes};
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::tokens::{ColorSet, dimension};
@@ -237,7 +238,7 @@ fn host_and_rest(address: &str) -> (&str, &str) {
 const LEFT_OUT: &str = "\u{2026}";
 
 /// `address` without a password in front of its host, and without what stands
-/// in front of it all and shows nothing ([`is_unseen`]). An address of a
+/// in front of it all and shows nothing ([`shows_nothing`]). An address of a
 /// website has the slashes a browser reads in it ([`as_browsers_read_it`]). The
 /// rest stays as the entry has it.
 ///
@@ -315,7 +316,7 @@ fn without_password_in(address: &str) -> String {
 
 /// How much of `text` the slashes in front of a host take.
 fn slashes(text: &str) -> usize {
-    let host = text.trim_start_matches(|c| matches!(c, '/' | '\\') || is_unseen(c));
+    let host = text.trim_start_matches(|c| matches!(c, '/' | '\\') || shows_nothing(c));
     text.len() - host.len()
 }
 
