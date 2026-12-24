@@ -318,6 +318,53 @@ fn whoever_unlocks_it_again_meanwhile_keeps_it(cx: &mut TestAppContext) {
     assert_eq!(take_notice(cx), None);
 }
 
+/// Whoever is even faster and connects it anew keeps that as well, and Touch ID
+/// too. There is nothing to say then.
+#[gpui::test]
+fn what_is_turned_on_again_meanwhile_stays_on(cx: &mut TestAppContext) {
+    if !run_in_own_home(module_path!(), "what_is_turned_on_again_meanwhile_stays_on") {
+        return;
+    }
+    let app = bench(&["one"], cx);
+    let one = app.path("one");
+    for is_written in [true, false] {
+        app.store_everything("one", cx);
+        assert_eq!(app.start("one", cx), Ok(()));
+        app.open("one", cx);
+        app.state.update(cx, |state, cx| {
+            state
+                .turn_on_touch_id(&one, PASSWORD, cx)
+                .expect("the password fits");
+            if is_written {
+                state.sync = Some(SyncBinding {
+                    config: icloud(&one),
+                    access_token: AccessToken::provider_placeholder(),
+                });
+                state.sync_status = SyncStatus::Idle;
+            } else {
+                let operation = state.connect_operations.advance();
+                state.connecting = Some((one.clone(), operation));
+            }
+        });
+        // The deletion has run, and the state has not heard of it yet.
+        let is_gone = || known_to_have_no_sync_config(crate::sync::config::config_path_for(&one));
+        while !is_gone() {
+            assert!(cx.executor().tick(), "nothing was deleted");
+        }
+        if is_written {
+            crate::sync::config::save(&icloud(&one)).expect("it is written");
+        }
+        cx.run_until_parked();
+        app.state.update(cx, |state, _| {
+            assert_eq!(state.take_pending_notice(), None);
+            assert_eq!(state.has_sync_binding_for(&one), is_written);
+            assert!(state.is_being_connected(&one) != is_written);
+            assert!(state.stored_for(&one).touch_id);
+            state.connecting = None;
+        });
+    }
+}
+
 /// The button of the window from before asks the same question.
 #[gpui::test]
 fn the_vault_in_front_is_no_exception(cx: &mut TestAppContext) {

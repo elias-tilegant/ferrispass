@@ -212,10 +212,7 @@ impl AppState {
             password,
             ..
         } = change;
-        // One that opened with none of the vault's keys does not need the one
-        // from before either.
-        let is_foreign = self.sync_question(&target) == Some(SyncQuestion::OtherPassword);
-        let has_cloud_copy = self.has_cloud_copy(&target) && !is_foreign;
+        let has_cloud_copy = self.has_cloud_copy(&target);
         let mut written = written;
         if let Some(document) = self.retained_document_mut(&target, session) {
             let is_what_was_written = written == Some(document.generation());
@@ -309,8 +306,22 @@ impl AppState {
         }
     }
 
+    /// A sync has looked at the cloud copy, and one of the vault's keys opened
+    /// it or none did.
+    pub(super) fn note_copy_opened(
+        &mut self,
+        target: &Path,
+        session: VaultSessionId,
+        opened: bool,
+    ) {
+        if let Some(document) = self.document_mut_for_session(target, session) {
+            document.note_copy_opened(opened);
+        }
+    }
+
     /// Whether there is, or may be, a copy of the vault in a cloud. One that is
-    /// on its way there counts.
+    /// on its way there counts. A first one that failed is none, and then there
+    /// are no settings of a sync either.
     pub(super) fn has_cloud_copy(&self, target: &Path) -> bool {
         let status = if self.is_active_vault(target) {
             Some(&self.sync_status)
@@ -320,6 +331,7 @@ impl AppState {
         self.has_sync_binding_for(target)
             || self.is_being_connected(target)
             || status.is_some_and(|status| !matches!(status, SyncStatus::Disconnected))
+                && !known_to_have_no_sync_config(crate::sync::config::config_path_for(target))
     }
 
     /// The document of exactly this session, also behind the lock.

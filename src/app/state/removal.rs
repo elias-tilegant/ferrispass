@@ -137,18 +137,25 @@ impl AppState {
                 } else {
                     // Unlocked again meanwhile, it stays: somebody wants it.
                     // The unlock can have read the settings of the sync just
-                    // before they went.
-                    state.unbind(&target);
-                    if was_synced || used_touch_id {
+                    // before they went. If there are some again, or are about
+                    // to be, somebody has connected it anew.
+                    let is_connected = state.is_being_connected(&target)
+                        || !known_to_have_no_sync_config(crate::sync::config::config_path_for(
+                            &target,
+                        ));
+                    let was_bound = !is_connected && state.unbind(&target).is_some();
+                    let sync_is_off = !is_connected && (was_synced || was_bound);
+                    let touch_id_is_off = used_touch_id && !state.uses_touch_id(&target);
+                    if sync_is_off || touch_id_is_off {
                         let vault = state.name_in_the_list(&target);
                         let mut says = vec![crate::tr!(
                             "vault_settings.remove.unlocked_again",
                             vault = vault
                         )];
-                        if was_synced {
+                        if sync_is_off {
                             says.push(crate::tr!("vault_settings.remove.sync_is_off"));
                         }
-                        if used_touch_id {
+                        if touch_id_is_off {
                             says.push(crate::tr!("vault_settings.remove.touch_id_is_off"));
                         }
                         state.leave_pending_notice(says.join(" "));

@@ -81,6 +81,8 @@ pub struct VaultDocument {
     key_number: KeyNumber,
     /// The newest key the cloud copy is known to have had.
     cloud_key: KeyNumber,
+    /// At the last look none of the keys opened the cloud copy.
+    copy_has_its_own_key: bool,
     /// Whether there is a password in the key, or a key file alone.
     has_password: bool,
     /// Monotonic mutation counter. Every mutator funnels through
@@ -217,6 +219,7 @@ impl VaultDocument {
             former_keys: Vec::new(),
             key_number: KeyNumber::default(),
             cloud_key: KeyNumber::default(),
+            copy_has_its_own_key: false,
             has_password: true,
             generation: 0,
             storage: Arc::new(Mutex::new(None)),
@@ -247,6 +250,7 @@ impl VaultDocument {
             former_keys: Vec::new(),
             key_number: KeyNumber::default(),
             cloud_key: KeyNumber::default(),
+            copy_has_its_own_key: false,
             has_password: true,
             generation: 0,
             storage: Arc::new(Mutex::new(Some(StorageState {

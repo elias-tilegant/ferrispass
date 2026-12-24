@@ -54,6 +54,8 @@ pub enum Unavailable {
 /// caller here is a write, and not writing is recoverable, while writing over
 /// somebody else's decision is not.
 pub fn held<T>(wait: Duration, f: impl FnOnce() -> T) -> Result<T, Unavailable> {
+    // The tests of a process share one folder, and with it this lock.
+    let wait = if cfg!(test) { BATCH } else { wait };
     with_file(&path().map_err(Unavailable::Broken)?, wait, f)
 }
 

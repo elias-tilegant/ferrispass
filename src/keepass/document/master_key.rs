@@ -116,13 +116,21 @@ impl VaultDocument {
     /// otherwise still bring changes in.
     pub(crate) fn the_cloud_has(&mut self, sent: KeyNumber) {
         self.cloud_key = self.cloud_key.max(sent);
+        self.copy_has_its_own_key = false;
         self.former_keys.retain(|(number, _)| *number >= sent);
+    }
+
+    /// Whether one of the keys opened the cloud copy. If none did, the old
+    /// ones stay all the same: somebody may have put an older file there, and
+    /// the one from before can come back.
+    pub(crate) fn note_copy_opened(&mut self, opened: bool) {
+        self.copy_has_its_own_key = !opened;
     }
 
     /// Whether the copy in the cloud may still have a key from before the
     /// vault's own.
     pub(crate) fn the_cloud_may_have_an_old_key(&self) -> bool {
-        !self.former_keys.is_empty()
+        !self.former_keys.is_empty() && !self.copy_has_its_own_key
     }
 
     /// Whether `revision` is the vault's file as it is now. Not while a save
@@ -141,6 +149,7 @@ impl VaultDocument {
     pub(crate) fn forget_former_keys(&mut self) {
         self.former_keys.clear();
         self.cloud_key = KeyNumber::default();
+        self.copy_has_its_own_key = false;
     }
 
     #[cfg(test)]
