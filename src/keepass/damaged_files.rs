@@ -740,13 +740,7 @@ fn png_with_a_palette() -> Vec<u8> {
 /// Decode an icon the way GPUI does it before it draws one.
 fn draw(bytes: &[u8]) {
     let format = image::guess_format(bytes).expect("a format the app has recognized");
-    if format == image::ImageFormat::Gif {
-        use image::AnimationDecoder as _;
-        let gif = image::codecs::gif::GifDecoder::new(Cursor::new(bytes));
-        let mut frames = gif.expect("a GIF").into_frames();
-        assert!(frames.all(|frame| frame.is_ok()), "GPUI never stops here");
-        return;
-    }
+    assert!(format != image::ImageFormat::Gif, "GPUI may never stop");
     let reader = image::ImageReader::with_format(Cursor::new(bytes), format);
     if let Ok(mut decoder) = reader.into_decoder() {
         let Ok(orientation) = decoder.orientation() else {
@@ -795,10 +789,8 @@ fn show_a_damaged_icon(rng: &mut StdRng) {
             }
         }
     }
-    if let Some((image, pixels)) = favicon_image_from_bytes(&icon)
-        // Larger ones are fine too, but slow without optimizations.
-        && pixels < 1024 * 1024
-    {
+    // Larger ones are fine too, but slow without optimizations.
+    if let Some(image) = favicon_image_from_bytes(&icon, &mut (1024 * 1024)) {
         draw(image.0.bytes());
     }
 }

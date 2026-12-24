@@ -4,7 +4,10 @@ use crate::{
 };
 use chrono::{NaiveDateTime, Utc};
 use gpui::{Image, ImageFormat};
-use image::{AnimationDecoder as _, codecs::gif::GifDecoder};
+use image::codecs::{
+    png::{CompressionType, FilterType, PngEncoder},
+    webp::WebPDecoder,
+};
 use keepass::{
     Database, DatabaseKey,
     db::{
@@ -432,117 +435,102 @@ impl Default for Icons {
 impl Icons {
     fn image(&mut self, icon: &CustomIconRef<'_>) -> Option<FaviconImage> {
         let pixels = &mut self.pixels;
-        let made = self.made.entry(icon.id()).or_insert_with(|| {
-            let (image, takes) = favicon_image_from_bytes(&icon.data)?;
-            *pixels = pixels.checked_sub(takes)?;
-            Some(image)
-        });
-        made.clone()
+        let made = self.made.entry(icon.id());
+        made.or_insert_with(|| favicon_image_from_bytes(&icon.data, pixels))
+            .clone()
     }
 }
 
-/// Sniff a custom-icon blob's format from its leading magic bytes and decode
-/// it eagerly into a renderable `gpui::Image`. KeePass stores the bytes
+/// Sniff a custom-icon blob's format from its leading magic bytes and wrap it
+/// into a renderable `gpui::Image`. KeePass stores the bytes
 /// verbatim - clients put PNG, JPEG, ICO, etc. in there with no metadata -
 /// so we sniff once at DB-load time and cache the `Arc<Image>`; later
 /// renders just bump the refcount. Returns `None` when the buffer is empty,
 /// the format can't be identified, the image is no icon by its size or the
 /// decoder would panic on it (the renderer falls back to the synthesized
-/// letter favicon). With the image comes how many pixels it takes to draw it.
-pub(super) fn favicon_image_from_bytes(bytes: &[u8]) -> Option<(FaviconImage, u64)> {
+/// letter favicon).
+///
+/// The pixels of the image come off `pixels`, which is how many all icons
+/// together may still have. If there are not enough left, it is not made.
+pub(super) fn favicon_image_from_bytes(bytes: &[u8], pixels: &mut u64) -> Option<FaviconImage> {
+    // A few kilobytes can hold an image that takes gigabytes, and the graphics
+    // card ends the program over one with more than 16384 on a side.
+    const LONGEST_SIDE: u32 = 4096;
     let format = if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
-        ImageFormat::Png
+        image::ImageFormat::Png
     } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
-        ImageFormat::Jpeg
+        image::ImageFormat::Jpeg
     } else if bytes.starts_with(b"GIF8") {
-        ImageFormat::Gif
+        image::ImageFormat::Gif
     } else if bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP" {
-        ImageFormat::Webp
+        image::ImageFormat::WebP
     } else if bytes.starts_with(b"BM") {
-        ImageFormat::Bmp
+        image::ImageFormat::Bmp
     } else if bytes.starts_with(&[0x00, 0x00, 0x01, 0x00]) {
-        ImageFormat::Ico
+        image::ImageFormat::Ico
     } else {
         return None;
     };
     // An ICO can hold a PNG.
-    if matches!(format, ImageFormat::Png | ImageFormat::Ico) && has_broken_palette(bytes) {
+    if matches!(format, image::ImageFormat::Png | image::ImageFormat::Ico)
+        && has_broken_palette(bytes)
+    {
         return None;
     }
-    let pixels = pixels_of(format, bytes)?;
-    let image = Image::from_bytes(format, bytes.to_vec());
-    Some((FaviconImage(Arc::new(image)), pixels))
-}
-
-/// How many pixels an image has, or `None` for one that is far too large for
-/// an icon. A few kilobytes can hold an image that takes gigabytes, and the
-/// graphics card ends the program over one with more than 16384 on a side.
-fn pixels_of(format: ImageFormat, bytes: &[u8]) -> Option<u64> {
-    const LONGEST_SIDE: u32 = 4096;
-    let format = match format {
-        ImageFormat::Png => image::ImageFormat::Png,
-        ImageFormat::Jpeg => image::ImageFormat::Jpeg,
-        ImageFormat::Gif => image::ImageFormat::Gif,
-        ImageFormat::Webp => image::ImageFormat::WebP,
-        ImageFormat::Bmp => image::ImageFormat::Bmp,
-        ImageFormat::Ico => image::ImageFormat::Ico,
-        _ => return None,
-    };
     let (width, height) = image::ImageReader::with_format(Cursor::new(bytes), format)
         .into_dimensions()
         .ok()?;
-    if width.max(height) > LONGEST_SIDE {
+    if width.min(height) == 0 || width.max(height) > LONGEST_SIDE {
         return None;
     }
-    let pixels = u64::from(width) * u64::from(height);
-    match format {
-        image::ImageFormat::Gif => pixels_of_gif(pixels, bytes),
-        _ => Some(pixels),
-    }
-}
+    let takes = u64::from(width) * u64::from(height);
+    // Also when nothing comes of it: finding that out takes as long.
+    *pixels = pixels.checked_sub(takes)?;
 
-/// How many pixels all frames of a GIF have together. GPUI makes each of them
-/// at the full size and keeps them all. At one that is broken it never stops:
-/// it asks for the next and gets the same one again.
-fn pixels_of_gif(frame: u64, bytes: &[u8]) -> Option<u64> {
-    // 256 frames of 128 by 128.
-    const MOST_PIXELS: u64 = 4 * 1024 * 1024;
-    let pixels = frame.checked_mul(gif_frames(bytes))?;
-    let small = pixels <= MOST_PIXELS;
-    let mut frames = GifDecoder::new(Cursor::new(bytes)).ok()?.into_frames();
-    (small && frames.all(|frame| frame.is_ok())).then_some(pixels)
-}
-
-/// How many frames a GIF has, by its blocks alone.
-fn gif_frames(bytes: &[u8]) -> u64 {
-    fn palette(flags: u8) -> usize {
-        if flags & 0x80 == 0 {
-            0
-        } else {
-            3 << ((flags & 7) + 1)
-        }
-    }
-    let mut frames = 0;
-    let mut at = 13 + bytes.get(10).map_or(0, |flags| palette(*flags));
-    loop {
-        at += match bytes.get(at) {
-            // An extension, and what kind.
-            Some(0x21) => 2,
-            // A frame: its place, its own palette and the size of its codes.
-            Some(0x2c) => {
-                frames += 1;
-                11 + bytes.get(at + 9).map_or(0, |flags| palette(*flags))
-            }
-            _ => return frames,
-        };
-        // Blocks with their length in front, to the one that has none.
-        while let Some(length) = bytes.get(at) {
-            at += 1 + usize::from(*length);
-            if *length == 0 {
-                break;
+    let still = |format| Some(Image::from_bytes(format, bytes.to_vec()));
+    let first_frame = || {
+        let png = first_frame(format, bytes, takes)?;
+        Some(Image::from_bytes(ImageFormat::Png, png))
+    };
+    let image = match format {
+        image::ImageFormat::Png => still(ImageFormat::Png),
+        image::ImageFormat::Jpeg => still(ImageFormat::Jpeg),
+        image::ImageFormat::Bmp => still(ImageFormat::Bmp),
+        image::ImageFormat::Ico => still(ImageFormat::Ico),
+        image::ImageFormat::WebP => {
+            if WebPDecoder::new(Cursor::new(bytes)).ok()?.has_animation() {
+                first_frame()
+            } else {
+                still(ImageFormat::Webp)
             }
         }
+        _ => first_frame(),
+    };
+    Some(FaviconImage(Arc::new(image?)))
+}
+
+/// The first frame of a picture that can have more of them, as a PNG.
+///
+/// GPUI makes all frames at the full size and keeps them, and at one that is
+/// broken it never stops: it asks for the next and gets the same one again.
+fn first_frame(format: image::ImageFormat, bytes: &[u8], pixels: u64) -> Option<Vec<u8>> {
+    // Other icons are decoded when they are drawn, this one right here.
+    const MOST_PIXELS: u64 = 1024 * 1024;
+    if pixels > MOST_PIXELS {
+        return None;
     }
+    // One for the picture and one for the frame, which can say that it is
+    // larger than the picture.
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(2 * 4 * pixels);
+    let mut reader = image::ImageReader::with_format(Cursor::new(bytes), format);
+    reader.limits(limits);
+    let picture = reader.decode().ok()?;
+    let mut png = Vec::new();
+    let encoder =
+        PngEncoder::new_with_quality(&mut png, CompressionType::Fast, FilterType::Adaptive);
+    picture.write_with_encoder(encoder).ok()?;
+    Some(png)
 }
 
 /// Whether a PNG in `bytes` has a palette that is not a list of whole colors
@@ -663,19 +651,13 @@ mod tests {
     fn an_icon_with_a_broken_palette_is_never_decoded() {
         for length in [1, 2, 4, 5, 7, 254] {
             let png = png_with_palette(length);
-            assert!(favicon_image_from_bytes(&png).is_none(), "{length}");
-            assert!(
-                favicon_image_from_bytes(&ico_with(&png)).is_none(),
-                "{length} in an ICO"
-            );
+            assert!(!is_drawn(&png), "{length}");
+            assert!(!is_drawn(&ico_with(&png)), "{length} in an ICO");
         }
         for length in [3, 6, 255] {
             let png = png_with_palette(length);
-            assert!(favicon_image_from_bytes(&png).is_some(), "{length}");
-            assert!(
-                favicon_image_from_bytes(&ico_with(&png)).is_some(),
-                "{length} in an ICO"
-            );
+            assert!(is_drawn(&png), "{length}");
+            assert!(is_drawn(&ico_with(&png)), "{length} in an ICO");
         }
     }
 
@@ -700,26 +682,119 @@ mod tests {
         bmp
     }
 
+    /// A WebP of this many pixels a side. Each frame is one of them.
+    fn webp(side: u32, frames: usize) -> Vec<u8> {
+        fn chunk(name: &[u8; 4], contents: &[u8]) -> Vec<u8> {
+            let length = u32::try_from(contents.len()).expect("short");
+            let mut chunk = [name, &length.to_le_bytes()[..], contents].concat();
+            chunk.resize(chunk.len().next_multiple_of(2), 0);
+            chunk
+        }
+        let mut picture = Vec::new();
+        image::codecs::webp::WebPEncoder::new_lossless(&mut picture)
+            .encode(&[255; 4], 1, 1, image::ExtendedColorType::Rgba8)
+            .expect("one pixel");
+        // Without the header of the file.
+        let picture = &picture[12..];
+        let side = (side.wrapping_sub(1)).to_le_bytes();
+        let mut contents = b"WEBP".to_vec();
+        contents.extend(chunk(
+            b"VP8X",
+            &[&[0x12, 0, 0, 0][..], &side[..3], &side[..3]].concat(),
+        ));
+        contents.extend(chunk(b"ANIM", &[0; 6]));
+        for _ in 0..frames {
+            // Where, how large and how long.
+            let mut frame = vec![0; 12];
+            frame.extend([10, 0, 0, 2]);
+            frame.extend(picture);
+            contents.extend(chunk(b"ANMF", &frame));
+        }
+        chunk(b"RIFF", &contents)
+    }
+
+    const ENOUGH: u64 = 128 * 1024 * 1024;
+
+    fn is_drawn(icon: &[u8]) -> bool {
+        favicon_image_from_bytes(icon, &mut ENOUGH.clone()).is_some()
+    }
+
+    /// The icon as GPUI gets it, and how many pixels of all are gone for it.
+    fn made(bytes: &[u8]) -> Option<(image::RgbaImage, u64)> {
+        let mut pixels = ENOUGH;
+        let made = favicon_image_from_bytes(bytes, &mut pixels)?;
+        assert_eq!(made.0.format(), ImageFormat::Png);
+        let drawn = image::load_from_memory(made.0.bytes()).expect("a picture");
+        Some((drawn.into_rgba8(), ENOUGH - pixels))
+    }
+
     /// The graphics card ends the app over an image with too many pixels on a
     /// side, and a few bytes can say that there are gigabytes of them.
     #[test]
     fn an_image_that_is_too_large_for_an_icon_is_never_decoded() {
-        let pixels = |bytes: &[u8]| favicon_image_from_bytes(bytes).map(|(_, pixels)| pixels);
-        assert_eq!(pixels(&bmp(4096, 4096)), Some(4096 * 4096));
-        assert_eq!(pixels(&bmp(4097, 1)), None);
-        assert_eq!(pixels(&bmp(1, 4097)), None);
-
-        assert_eq!(pixels(&gif(1024, 4)), Some(4 * 1024 * 1024));
-        assert_eq!(pixels(&gif(1024, 5)), None);
+        assert!(is_drawn(&bmp(4096, 4096)));
+        assert!(!is_drawn(&bmp(4097, 1)));
+        assert!(!is_drawn(&bmp(1, 4097)));
+        assert!(!is_drawn(&bmp(0, 1)));
+        assert!(!is_drawn(&bmp(1, 0)));
     }
 
-    /// GPUI asks for the next frame after a broken one, and gets the same one
-    /// again without an end.
+    /// GPUI makes every frame of a picture at the full size and keeps them
+    /// all, and at a GIF frame that is broken it never stops. An icon stands
+    /// still, so it only gets the first.
     #[test]
-    fn a_gif_with_a_broken_frame_is_never_decoded() {
-        let whole = gif(16, 3);
-        assert!(favicon_image_from_bytes(&whole).is_some());
-        assert!(favicon_image_from_bytes(&whole[..whole.len() - 5]).is_none());
+    fn an_icon_that_moves_shows_its_first_frame() {
+        for frames in [1, 2, 1_000] {
+            for icon in [gif(64, frames), webp(64, frames)] {
+                let (picture, takes) = made(&icon).expect("an icon");
+                assert_eq!(picture.dimensions(), (64, 64));
+                // One pixel is there, and nothing next to it.
+                let [there, not_there] = [0, 1].map(|x| picture.get_pixel(x, 0).0[3]);
+                assert_eq!((there, not_there), (255, 0));
+                assert_eq!(takes, 64 * 64);
+            }
+        }
+        // What is wrong after the first does not matter any more.
+        for icon in [gif(16, 3), webp(16, 3)] {
+            let (whole, _) = made(&icon).expect("an icon");
+            for left_out in [1, 5, 9] {
+                if let Some((cut, _)) = made(&icon[..icon.len() - left_out]) {
+                    assert_eq!(cut, whole);
+                }
+            }
+        }
+        assert!(made(&gif(16, 3)[..63]).is_some(), "the first is whole");
+    }
+
+    #[test]
+    fn an_icon_that_moves_and_has_no_first_frame_is_none() {
+        for icon in [
+            gif(16, 0),
+            gif(0, 0),
+            gif(0, 1),
+            webp(16, 0),
+            gif(4096, 1),
+            webp(4096, 1),
+            // A first frame that is broken, or is not there to its end.
+            gif(16, 1)[..30].to_vec(),
+            webp(16, 1)[..70].to_vec(),
+        ] {
+            assert!(!is_drawn(&icon));
+        }
+        // A frame of 65535 by 65535 in a picture of 16 by 16.
+        let mut icon = gif(16, 1);
+        icon[24..28].fill(0xff);
+        assert!(!is_drawn(&icon));
+    }
+
+    /// A thousand of them would take minutes, and nothing would be shown.
+    #[test]
+    fn a_broken_icon_counts_as_much_as_a_whole_one() {
+        let mut pixels = 5 * 64 * 64 / 2;
+        let broken = &gif(64, 1)[..30];
+        assert!(favicon_image_from_bytes(broken, &mut pixels).is_none());
+        assert!(favicon_image_from_bytes(&gif(64, 1), &mut pixels).is_some());
+        assert!(favicon_image_from_bytes(&gif(64, 1), &mut pixels).is_none());
     }
 
     #[test]
