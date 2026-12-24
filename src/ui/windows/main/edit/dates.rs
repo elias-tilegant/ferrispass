@@ -21,6 +21,15 @@ const MONTHS: [&[&str]; 12] = [
     &["dec", "dez"],
 ];
 
+/// Whether nothing but a slash stands between two parts and around them.
+fn is_slashed(text: &str) -> bool {
+    let signs: String = text
+        .chars()
+        .filter(|sign| !sign.is_alphanumeric())
+        .collect();
+    signs.trim() == "/"
+}
+
 /// The day `text` means, or none. `language` decides what 3/4/2027 is.
 pub(super) fn day(text: &str, language: Language) -> Option<NaiveDate> {
     let text = text.trim().to_lowercase();
@@ -53,8 +62,14 @@ pub(super) fn day(text: &str, language: Language) -> Option<NaiveDate> {
             };
             date(year(three)?, number(month)?, number(day)?)
         }
+        // Without a day there has to be a sign that it is a month and a year.
+        // "12.6." is a day of no year, and so is "June 12".
         [month, of] => {
-            let month = named(month).or_else(|| number(month))?;
+            let month = match named(month) {
+                Some(month) => (of.len() == 4).then_some(month)?,
+                None if is_slashed(&text) => number(month)?,
+                None => return None,
+            };
             let first = date(year(of)?, month, 1)?;
             first
                 .checked_add_months(Months::new(1))?
@@ -100,7 +115,9 @@ pub(super) fn days_until(day: NaiveDate, today: NaiveDate) -> Option<usize> {
 
 fn number(text: &str) -> Option<u32> {
     // "31st" is typed as well.
-    let digits = text.trim_end_matches(|sign: char| sign.is_ascii_alphabetic());
+    let ending = ["st", "nd", "rd", "th"];
+    let digits = ending.iter().find_map(|ending| text.strip_suffix(ending));
+    let digits = digits.unwrap_or(text);
     digits.parse().ok().filter(|_| digits.len() <= 2)
 }
 
@@ -173,6 +190,20 @@ mod tests {
             "1.1.1",
             "1.2.3.4",
             "99999999999/27",
+            // Two numbers with a dot are a day and a month without a year.
+            "12.06.",
+            "12.06",
+            "05.03",
+            "5-3",
+            "03 27",
+            "3//27",
+            "3/27/",
+            // "June 12" is a day as well, and nobody says of which year.
+            "June 12",
+            "12. Juni",
+            "31 März",
+            "12foo.03.2027",
+            "12x/2027",
         ] {
             assert_eq!(day(text, Language::German), None, "{text}");
             assert_eq!(day(text, Language::English), None, "{text}");
