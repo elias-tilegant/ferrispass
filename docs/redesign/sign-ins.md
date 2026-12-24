@@ -34,6 +34,8 @@ One new sign-in is enough for all vaults of an account. The one it was started f
 
 A vault whose settings have no id is left out, because another account can have the same address. It asks for a sign-in of its own.
 
+It needs only the settings of the sync and nothing from inside the vault. So it also works for a vault that is behind another one or locked, and a lock does not end it: whoever is in the browser while the Mac locks does not have to begin again. The page then says that it is done. It ends when its window is closed, when the code has run out after a quarter of an hour, and when FerrisPass quits. Once somebody has signed in, closing the window comes too late, and the sign-in is stored and used. The steps are in `src/app/connect/again.rs`, and `src/app/services/sign_in_again.rs` asks Microsoft. The window for it comes later, and until then the old one signs in again.
+
 A sync can have asked with the old sign-in just before the new one is there. So before it says that a sign-in has run out, it looks into the keychain once more.
 
 ## What goes, and when
