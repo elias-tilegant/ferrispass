@@ -65,6 +65,7 @@ pub struct EntryTitle {
     what: Option<(SharedString, bool)>,
     place: Option<SharedString>,
     who: Option<(VaultMark, SharedString)>,
+    small: bool,
 }
 
 impl EntryTitle {
@@ -82,7 +83,16 @@ impl EntryTitle {
             what: None,
             place: None,
             who: None,
+            small: false,
         }
+    }
+
+    /// With the tile of a row, a smaller title and nothing about who can see
+    /// the entry, for a page whose answers have to show with what they are
+    /// about.
+    pub fn small(mut self, small: bool) -> Self {
+        self.small = small;
+        self
     }
 
     /// What the entry is: "Login". Without it where the kind is not
@@ -128,7 +138,8 @@ impl RenderOnce for EntryTitle {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.ds().colors;
         let shape = self.shape;
-        let long = is_long(&self.title);
+        let small = self.small;
+        let long = is_long(&self.title) || small;
         let title = some(self.title).map(|title| {
             let (style, top) = if long {
                 // The first line stands level with the top of the tile.
@@ -170,8 +181,12 @@ impl RenderOnce for EntryTitle {
                     .flex()
                     .flex_wrap(),
             )
-            .when(long, |this| this.pt(u(dimension::SPACE_4)))
-            .text_style(TextStyle::Body)
+            .when(long && !small, |this| this.pt(u(dimension::SPACE_4)))
+            .text_style(if small {
+                TextStyle::Callout
+            } else {
+                TextStyle::Body
+            })
             .text_color(colors.text_secondary.hsla)
             .children(self.what.map(|(word, production)| {
                 div()
@@ -199,7 +214,7 @@ impl RenderOnce for EntryTitle {
                     .min_w(px(0.))
             }))
         });
-        let who = self.who.map(|(mark, words)| {
+        let who = self.who.filter(|_| !small).map(|(mark, words)| {
             spoken(
                 div()
                     .id((self.id, "who"))
@@ -221,7 +236,11 @@ impl RenderOnce for EntryTitle {
             .children(title)
             .children(what)
             .children(who);
-        let tile = self.tile.large(shape);
+        let tile = if small {
+            self.tile
+        } else {
+            self.tile.large(shape)
+        };
         if shape.stacked() {
             return div().flex().w_full().gap(u(14.)).child(tile).child(texts);
         }
@@ -764,6 +783,45 @@ mod tests {
             assert_eq!(texts, Vec::from_iter(says));
             let cx = probe::window(cx, move |_, _| title());
             assert_eq!(cx.debug_bounds("fp-entry-dot").is_some(), dot, "{says:?}");
+        }
+    }
+
+    /// The small head has the tile of a row and half the height, and says
+    /// nothing about who can see the entry. Its title stands level with the
+    /// top of the tile and on the axis like the large one.
+    #[gpui::test]
+    fn the_small_head_takes_half_the_room(cx: &mut TestAppContext) {
+        for (width, text) in [(628., 13.), (360., 13.), (628., 15.)] {
+            let mut heads = Vec::new();
+            for small in [false, true] {
+                let cx = probe::window(cx, move |window, _| {
+                    window.set_rem_size(px(text));
+                    let shape = EntryShape::for_width(px(width), px(text));
+                    let tile = EntryTile::new(FpIcon::TypeWeb);
+                    let title = EntryTitle::new("title", shape, tile, "Bookshop")
+                        .what("Web login")
+                        .place("Household")
+                        .who(VaultMark::own(), "Personal, only for you")
+                        .small(small);
+                    div()
+                        .debug_selector(|| "head".into())
+                        .w(px(width - 2. * shape.margin()))
+                        .child(title)
+                        .into_any_element()
+                });
+                assert_eq!(cx.debug_bounds("fp-entry-who").is_some(), !small);
+                let mut at = |name| cx.debug_bounds(name).expect("it is drawn");
+                let head = at("head");
+                heads.push((head, at("fp-entry-title"), at("fp-entry-tile")));
+            }
+            let [(large, title, tile), (small, small_title, small_tile)] = heads[..] else {
+                panic!("two heads");
+            };
+            let points = |points: f32| px(points * text / 13.);
+            assert!((small_tile.size.height - points(32.)).abs() < px(0.6));
+            assert!(small.size.height * 1.5 < large.size.height, "{width}");
+            assert_eq!(small_title.left(), title.left(), "{width} at {text}");
+            assert_eq!(small_tile.right(), tile.right(), "{width} at {text}");
         }
     }
 

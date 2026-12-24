@@ -95,6 +95,8 @@ pub enum TextStyle {
     Caption,
     /// A secret, in groups of four.
     Secret,
+    /// The same where two of them are compared.
+    SecretLg,
     /// A generated password.
     Generator,
     /// A host, a client or a number, beside text in [`TextStyle::Body`].
@@ -117,7 +119,7 @@ pub enum TextStyle {
 
 impl TextStyle {
     /// Every style, from the largest UI style down, then the mono ones.
-    pub const ALL: [TextStyle; 20] = [
+    pub const ALL: [TextStyle; 21] = [
         Self::Display,
         Self::Title1,
         Self::Search,
@@ -129,6 +131,7 @@ impl TextStyle {
         Self::Callout,
         Self::Caption,
         Self::Secret,
+        Self::SecretLg,
         Self::Generator,
         Self::Identifier,
         Self::MonogramLg,
@@ -155,6 +158,7 @@ impl TextStyle {
             Self::Callout => (12.0, 16.0, REGULAR, Ui),
             Self::Caption => (11.0, 14.0, MEDIUM, Ui),
             Self::Secret => (15.0, 20.0, REGULAR, Mono),
+            Self::SecretLg => (17.0, 24.0, REGULAR, Mono),
             Self::Generator => (20.0, 26.0, REGULAR, Mono),
             Self::Identifier => (13.0, 18.0, REGULAR, Mono),
             Self::MonogramLg => (19.0, 24.0, MONO_MEDIUM, Mono),
@@ -289,6 +293,7 @@ mod tests {
             TextStyle::Callout => "callout",
             TextStyle::Caption => "caption",
             TextStyle::Secret => "secret",
+            TextStyle::SecretLg => "secret.lg",
             TextStyle::Generator => "generator",
             TextStyle::Identifier => "identifier",
             TextStyle::MonogramLg => "monogram.lg",
@@ -487,6 +492,7 @@ mod tests {
         cx.update(|cx| assert_eq!(mono_family(cx), MONO_FALLBACK));
         for style in [
             TextStyle::Secret,
+            TextStyle::SecretLg,
             TextStyle::Generator,
             TextStyle::Monogram,
             TextStyle::Code,

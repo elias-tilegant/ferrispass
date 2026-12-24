@@ -1,0 +1,408 @@
+//! What stands around two sides that differ: what differs and why somebody is
+//! asked, the name of a field over its two sides, what helps where somebody
+//! is not sure, and the name of what holds either way.
+
+use gpui::{
+    App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, Role,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px, relative,
+};
+
+use super::EntryShape;
+use super::axis::{Hairline, label, line};
+use super::control::{QuietVerb, VerbTone};
+use super::name::wrapped;
+use super::nodes::spoken;
+use crate::ui::ds::ActiveTokens as _;
+use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
+use crate::ui::ds::tokens::dimension;
+use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
+
+/// As wide as a space of a sentence, in points.
+const SPACE: f32 = 3.5;
+
+/// Sentences that each keep together where they fit a line.
+fn sentences(all: Vec<SharedString>) -> gpui::Div {
+    div()
+        .flex()
+        .flex_wrap()
+        .min_w(px(0.))
+        .gap_x(u(SPACE))
+        .children(
+            all.into_iter()
+                .map(|words| wrapped(words).min_w(px(0.)).max_w_full()),
+        )
+}
+
+/// What differs, as a heading, and in one or two sentences why somebody has
+/// to say which one stays.
+#[derive(IntoElement)]
+pub struct WhyAsked {
+    id: ElementId,
+    shape: EntryShape,
+    what: SharedString,
+    why: Vec<SharedString>,
+}
+
+impl WhyAsked {
+    pub fn new(
+        id: impl Into<ElementId>,
+        shape: EntryShape,
+        what: impl Into<SharedString>,
+        why: impl IntoIterator<Item = SharedString>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            shape,
+            what: what.into(),
+            why: why.into_iter().collect(),
+        }
+    }
+}
+
+impl RenderOnce for WhyAsked {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = cx.ds().colors;
+        let shape = self.shape;
+        let stacked = shape.stacked();
+        let sign = || {
+            div().flex_none().child(
+                glyph(FpIcon::StatusDecision, IconSize::Standard16)
+                    .debug_selector(|| "fp-asked-sign".into())
+                    .text_color(colors.text_secondary.hsla),
+            )
+        };
+        let what = spoken(
+            div()
+                .id((self.id.clone(), "what"))
+                .debug_selector(|| "fp-asked-what".into())
+                .role(Role::Heading)
+                .aria_level(2)
+                .aria_label(self.what.clone()),
+        )
+        .text_style(TextStyle::Headline)
+        .child(wrapped(self.what));
+        let why = (!self.why.is_empty()).then(|| {
+            spoken(
+                div()
+                    .id((self.id, "why"))
+                    .debug_selector(|| "fp-asked-why".into())
+                    .role(Role::Label)
+                    .aria_value(self.why.join(" ")),
+            )
+            .pt(u(dimension::SPACE_2))
+            .text_style(TextStyle::Callout)
+            .text_color(colors.text_secondary.hsla)
+            .child(sentences(self.why))
+        });
+        let says = div().flex_1().min_w(px(0.)).child(what).children(why);
+        // Without a column for labels the sign stands before the words.
+        let value = if stacked {
+            div()
+                .flex()
+                .gap(u(dimension::SPACE_12))
+                .child(sign())
+                .child(says)
+        } else {
+            says
+        };
+        line(shape, (!stacked).then(sign), 0., value, Hairline::None, cx)
+    }
+}
+
+/// The name of a field over its two sides, on the axis, with a hairline
+/// below. A page about one field has none: its heading says what it is.
+#[derive(IntoElement)]
+pub struct FieldName {
+    id: ElementId,
+    shape: EntryShape,
+    words: SharedString,
+}
+
+impl FieldName {
+    pub fn new(
+        id: impl Into<ElementId>,
+        shape: EntryShape,
+        words: impl Into<SharedString>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            shape,
+            words: words.into(),
+        }
+    }
+}
+
+impl RenderOnce for FieldName {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = cx.ds().colors;
+        let (above, below) = if self.shape.stacked() {
+            (dimension::SPACE_12, dimension::SPACE_4)
+        } else {
+            (dimension::SPACE_16, dimension::SPACE_8)
+        };
+        let name = spoken(
+            div()
+                .id(self.id)
+                .debug_selector(|| "fp-field-name".into())
+                .role(Role::Heading)
+                .aria_level(3)
+                .aria_label(self.words.clone()),
+        )
+        .pt(u(above))
+        .pb(u(below))
+        .border_b_1()
+        .border_color(colors.entry_line.hsla)
+        .text_style(TextStyle::Headline)
+        .child(wrapped(self.words));
+        line(self.shape, None, 0., div().child(name), Hairline::None, cx)
+    }
+}
+
+/// What helps somebody who is not sure: a word where labels stand, what to
+/// do in one or two sentences, and the verb that begins it.
+#[derive(IntoElement)]
+pub struct Doubt {
+    id: ElementId,
+    shape: EntryShape,
+    word: SharedString,
+    helps: Vec<SharedString>,
+    verb: Option<QuietVerb>,
+}
+
+impl Doubt {
+    pub fn new(
+        id: impl Into<ElementId>,
+        shape: EntryShape,
+        word: impl Into<SharedString>,
+        helps: impl IntoIterator<Item = SharedString>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            shape,
+            word: word.into(),
+            helps: helps.into_iter().collect(),
+            verb: None,
+        }
+    }
+
+    /// At the end of the line, or below the sentences without room.
+    pub fn verb(mut self, verb: QuietVerb) -> Self {
+        self.verb = Some(verb.tone(VerbTone::Primary));
+        self
+    }
+}
+
+impl RenderOnce for Doubt {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = cx.ds().colors;
+        let shape = self.shape;
+        let narrow = shape.narrow();
+        let says = format!("{} {}", self.word, self.helps.join(" "));
+        let text = spoken(
+            div()
+                .id(self.id)
+                .debug_selector(|| "fp-doubt".into())
+                .role(Role::Label)
+                .aria_value(says),
+        )
+        .map(|this| {
+            if narrow {
+                this.min_w(px(0.)).max_w_full()
+            } else {
+                // A long verb gets no more than the other half.
+                this.flex_1().min_w(relative(0.5))
+            }
+        })
+        .text_color(colors.text_secondary.hsla)
+        .child(sentences(self.helps));
+        // The verb is higher than a line of text and does not make the row
+        // higher. Its word ends where the column does.
+        let verb = self.verb.map(|verb| {
+            let hangs = u(-(dimension::HEIGHT_CONTROL - TextStyle::Callout.line_height()) / 2.);
+            let side = u(-QuietVerb::PADDING);
+            div()
+                .flex()
+                .min_w(px(0.))
+                .max_w_full()
+                .map(|this| {
+                    if narrow {
+                        this.ml(side).mb(hangs)
+                    } else {
+                        this.mr(side).my(hangs)
+                    }
+                })
+                .child(verb.in_shape(shape))
+        });
+        let room = if narrow {
+            dimension::SPACE_12
+        } else {
+            dimension::SPACE_16
+        };
+        let value = div()
+            .flex()
+            .items_start()
+            .justify_between()
+            .gap_x(u(dimension::SPACE_16))
+            .when(narrow, |this| this.flex_wrap())
+            .when(!shape.stacked(), |this| this.pt(u(room)))
+            .pb(u(room))
+            .text_style(TextStyle::Callout)
+            .child(text)
+            .children(verb);
+        // The hairline takes one of the height over the value.
+        let label = label(shape, self.word);
+        line(shape, Some(label), room + 1., value, Hairline::Above, cx)
+    }
+}
+
+/// The name over what holds whichever side is taken, with a hairline over it.
+#[derive(IntoElement)]
+pub struct EitherWay {
+    id: ElementId,
+    shape: EntryShape,
+    words: SharedString,
+}
+
+impl EitherWay {
+    pub fn new(
+        id: impl Into<ElementId>,
+        shape: EntryShape,
+        words: impl Into<SharedString>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            shape,
+            words: words.into(),
+        }
+    }
+}
+
+impl RenderOnce for EitherWay {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = cx.ds().colors;
+        let name = spoken(
+            div()
+                .id(self.id)
+                .debug_selector(|| "fp-either-way".into())
+                .role(Role::Heading)
+                .aria_level(2)
+                .aria_label(self.words.clone()),
+        )
+        .pt(u(dimension::SPACE_12))
+        .pb(u(dimension::SPACE_4))
+        .text_style(TextStyle::Caption)
+        .text_color(colors.text_secondary.hsla)
+        .child(wrapped(self.words));
+        line(self.shape, None, 0., div().child(name), Hairline::Above, cx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::TestAppContext;
+
+    use super::super::super::probe;
+    use super::super::EntryStep;
+    use super::super::nodes::heard;
+    use super::*;
+
+    const WHY: [&str; 2] = [
+        "Changed on this Mac today at 10:42, in iCloud Drive today at 9:15.",
+        "The later one need not be the right one.",
+    ];
+
+    fn parts(shape: EntryShape) -> gpui::Div {
+        div()
+            .debug_selector(|| "column".into())
+            .child(WhyAsked::new(
+                "why",
+                shape,
+                "Two different passwords",
+                WHY.map(SharedString::from),
+            ))
+            .child(FieldName::new("name", shape, "Password"))
+            .child(
+                Doubt::new(
+                    "doubt",
+                    shape,
+                    "Not sure?",
+                    ["Copy one and sign in with it.".into()],
+                )
+                .verb(QuietVerb::new("open", "Open website").leads_out()),
+            )
+            .child(EitherWay::new("either", shape, "The same either way"))
+    }
+
+    /// Every word starts on the axis, and what stands before it ends at the
+    /// labels, in every shape and at both text sizes.
+    #[gpui::test]
+    fn everything_hangs_on_the_axis(cx: &mut TestAppContext) {
+        for (width, text) in [(628., 13.), (628., 15.), (360., 13.), (360., 15.)] {
+            let shape = EntryShape::for_width(px(width), px(text));
+            let cx = probe::window(cx, move |window, _| {
+                window.set_rem_size(px(text));
+                let column = parts(shape).w(px(width - 2. * shape.margin()));
+                column.into_any_element()
+            });
+            let mut bounds = |name| cx.debug_bounds(name).expect("it is drawn");
+            let column = bounds("column");
+            let axis = bounds("fp-field-name").left();
+            assert_eq!(bounds("fp-either-way").left(), axis, "{width} at {text}");
+            assert_eq!(bounds("fp-doubt").left(), axis, "{width} at {text}");
+            let what = bounds("fp-asked-what");
+            assert_eq!(bounds("fp-asked-why").left(), what.left());
+            let sign = bounds("fp-asked-sign");
+            assert!(sign.right() < what.left());
+            assert!((sign.center().y - what.center().y).abs() < px(1.));
+            if shape.stacked() {
+                assert_eq!(axis, column.left());
+                assert_eq!(sign.left(), column.left());
+            } else {
+                assert_eq!(what.left(), axis, "{width} at {text}");
+                let label = bounds("fp-label Not sure?");
+                assert_eq!(label.right(), sign.right(), "{width} at {text}");
+            }
+            // The word of the verb ends or begins at the edge, not its box.
+            let verb = bounds("fp-quiet-verb");
+            let over = u(QuietVerb::PADDING).to_pixels(px(text));
+            if shape.narrow() {
+                assert!((verb.left() + over - axis).abs() < px(0.6));
+                assert!(verb.top() >= bounds("fp-doubt").bottom() - px(8.));
+            } else {
+                assert!((verb.right() - over - column.right()).abs() < px(0.6));
+            }
+        }
+    }
+
+    /// The headings are found one below the other, and each sentence is read
+    /// whole.
+    #[gpui::test]
+    fn the_parts_say_all_of_it(cx: &mut TestAppContext) {
+        let said = heard::of(cx, |_, _| {
+            parts(EntryShape::of(EntryStep::Full)).into_any_element()
+        });
+        let headings: Vec<_> = said
+            .iter()
+            .filter(|node| node.role == Role::Heading)
+            .map(|node| (node.name.as_str(), node.level))
+            .collect();
+        assert_eq!(
+            headings,
+            [
+                ("Two different passwords", Some(2)),
+                ("Password", Some(3)),
+                ("The same either way", Some(2)),
+            ]
+        );
+        let texts: Vec<_> = said
+            .iter()
+            .filter(|node| node.role == Role::Label)
+            .map(|node| node.value.as_str())
+            .collect();
+        assert_eq!(
+            texts,
+            [&*WHY.join(" "), "Not sure? Copy one and sign in with it."]
+        );
+    }
+}

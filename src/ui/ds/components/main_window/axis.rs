@@ -18,6 +18,7 @@ use gpui::{
 use super::EntryShape;
 use super::drop_list::HangRoom;
 use super::fold::{fold, more_below};
+use super::held::Edge;
 use super::label::{LINES, LabelLines};
 use super::list_head::ZONE;
 use super::name::CutValue;
@@ -184,6 +185,7 @@ pub struct EntryColumn {
     verbs: Vec<AnyElement>,
     scroll: Option<ScrollHandle>,
     lists: Option<HangRoom>,
+    edge: Option<Edge>,
     children: Vec<AnyElement>,
 }
 
@@ -201,6 +203,7 @@ impl EntryColumn {
             verbs: Vec::new(),
             scroll: None,
             lists: None,
+            edge: None,
             children: Vec::new(),
         }
     }
@@ -231,6 +234,13 @@ impl EntryColumn {
     /// below the entry brings it up under itself.
     pub fn lists(mut self, room: &HangRoom) -> Self {
         self.lists = Some(room.clone());
+        self
+    }
+
+    /// A [`HeldBlock`](super::HeldBlock) stands in the column. While it is at
+    /// the lower edge, the page fades over the block and not over the edge.
+    pub fn edge(mut self, edge: &Edge) -> Self {
+        self.edge = Some(edge.clone());
         self
     }
 
@@ -273,6 +283,7 @@ impl RenderOnce for EntryColumn {
                     .mr(u(-dimension::SPACE_6))
                     .children(self.verbs),
             });
+        let edge = self.edge;
         let more = self.lists.as_ref().map(|room| room.begin(&scroll));
         let last = self.lists.map(|room| {
             canvas(move |_, window, _| room.end(window), |_, _, _, _| {})
@@ -316,7 +327,9 @@ impl RenderOnce for EntryColumn {
                 .min_h(px(0.))
                 .when(edits, |this| this.mt(u(-dimension::SPACE_8)))
                 .child(body)
-                .child(fold(colors.bg_entry.hsla, move || more_below(&scroll))),
+                .child(fold(colors.bg_entry.hsla, move || {
+                    more_below(&scroll) && !edge.as_ref().is_some_and(Edge::holds)
+                })),
         )
     }
 }

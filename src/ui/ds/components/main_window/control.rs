@@ -504,6 +504,7 @@ pub struct QuietVerb {
     narrow: bool,
     wordless: bool,
     busy: bool,
+    edged: bool,
     ringed: bool,
     rings_for_any_focus: bool,
 }
@@ -529,6 +530,7 @@ impl QuietVerb {
             narrow: false,
             wordless: false,
             busy: false,
+            edged: false,
             ringed: false,
             rings_for_any_focus: false,
         }
@@ -615,6 +617,19 @@ impl QuietVerb {
     /// An arrow out of a box: the verb opens another program.
     pub fn leads_out(mut self) -> Self {
         self.chevron = Some(FpIcon::OpenExternal);
+        self
+    }
+
+    /// A chevron downwards: the verb goes to what stands further below.
+    pub(super) fn leads_down(mut self) -> Self {
+        self.chevron = Some(FpIcon::ChevronDown);
+        self
+    }
+
+    /// Draws an edge around the verb, for the one way out of a page that asks
+    /// something. It takes no room.
+    pub fn edged(mut self) -> Self {
+        self.edged = true;
         self
     }
 
@@ -767,6 +782,15 @@ impl QuietVerb {
                 .when_some(keys, |this, keys| this.aria_keyshortcuts(keys))
                 .when_some(self.expanded, |this, open| this.aria_expanded(open)),
         )
+        .children(self.edged.then(|| {
+            div()
+                .debug_selector(|| "fp-verb-edge".into())
+                .absolute()
+                .inset_0()
+                .rounded(px(radius))
+                .border_1()
+                .border_color(colors.border_control.hsla)
+        }))
         .children((ringed || shows_ring).then(|| outside_ring(focus, Some(radius))))
     }
 }

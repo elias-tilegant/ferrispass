@@ -16,6 +16,8 @@
 //! as in `SecretField`. `docs/redesign/p2-07a-window-parts.md` says what each
 //! part is for.
 
+mod answers;
+mod asked;
 pub(super) mod axis;
 mod blank;
 mod carried;
@@ -35,8 +37,10 @@ mod entry_row;
 mod facts;
 mod field_line;
 mod fold;
+mod held;
 mod in_view;
 mod label;
+mod list_foot;
 mod list_head;
 mod live;
 pub(super) mod main_action;
@@ -61,6 +65,8 @@ pub(super) use {
     nodes::{announced, spoken},
 };
 
+pub use answers::{Answer, Answers};
+pub use asked::{Doubt, EitherWay, FieldName, WhyAsked};
 pub use axis::EntryColumn;
 pub use blank::{AxisLine, BlankTitle, Shelf, Welcome};
 pub use carried::{Carried, CarriedCard};
@@ -82,7 +88,9 @@ pub use entry_row::{ENTRY_ROW, ENTRY_ROW_GAP, EntryRow, RowName, RowWord};
 pub use facts::{Fact, Facts, NoteText};
 pub use field_line::FieldLine;
 pub use fold::{FOLD, fold, more_below};
+pub use held::{Edge, HeldBlock, MoreBelow};
 pub use in_view::{DRAWN_WHOLE, brought_into_view, rows_to_draw};
+pub use list_foot::ListFoot;
 pub use list_head::{
     GROUP_HEAD, GROUP_HEAD_STICKS, GroupHead, KindWord, ListHead, ListZone, SearchCapsule, Voice,
     VoiceLine, WindowThread,
