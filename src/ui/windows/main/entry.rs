@@ -39,6 +39,7 @@ use crate::ui::vm::main::{
     DetailVm, Does, EntryKey, FieldId, FieldValue, FieldVm, LineVm, ListKind, Notice, Page,
     ProductionQuestion, SystemRole,
 };
+use crate::ui::vm::security::Tone;
 use crate::{tp, tr};
 
 /// How long the line of a one-time code goes on drawing itself. The code has
@@ -795,6 +796,13 @@ impl PagePane {
             top = top.notice(on.notice(notice));
         }
         let said_above = not_saved && advice.is_some_and(|it| it.is_about_the_file());
+        // The line about what is still to do says already that the new password
+        // is saved. Until that is done only the way on is left of the notice.
+        let says_it = on.step.is_some() && !not_saved;
+        let only_goes_on = advice.filter(|it| says_it && it.tone == Tone::Done);
+        if let Some(action) = only_goes_on.and_then(|notice| on.advice_action(notice)) {
+            top = top.action(action);
+        }
         // The answers to a question stand in the notice below, and so does
         // what became of a press. Without that one they are up here.
         let speaks = on.asks() || on.told().is_some();
@@ -825,7 +833,7 @@ impl PagePane {
         .verbs(on.verbs(window, cx))
         .scroll(&self.scroll)
         .child(top);
-        if let Some(advice) = advice.filter(|_| !said_above) {
+        if let Some(advice) = advice.filter(|_| !said_above && only_goes_on.is_none()) {
             column = column.child(on.advice(advice));
         }
         Some(column.child(body).into_any_element())

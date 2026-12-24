@@ -446,25 +446,30 @@ impl On<'_> {
             }
             advice = advice.step(drawn);
         }
+        match self.advice_action(notice) {
+            Some(action) => advice.action(action),
+            None => advice,
+        }
+    }
+
+    /// The large button of the notice.
+    pub(super) fn advice_action(&self, notice: &Notice) -> Option<MainButton> {
         // A question has its answers where the large button is. What became
         // of a press stands under that button too, so without one of its own
         // the notice has the button of the entry then.
         if self.asks() || (notice.main.is_none() && self.told().is_some()) {
-            return match self.action() {
-                Some(action) => advice.action(action),
-                None => advice,
-            };
+            return self.action();
         }
-        let Some(main) = &notice.main else {
-            return advice;
-        };
-        let button = MainButton::new("main-advice-action", shape, main.word.clone()).on_click(on(
-            this,
-            |main, click: &ClickEvent, window, cx| {
+        let main = notice.main.as_ref()?;
+        let mut button = MainButton::new("main-advice-action", self.shape, main.word.clone())
+            .on_click(on(self.this, |main, click: &ClickEvent, window, cx| {
                 main.press_advice(click, window, cx);
-            },
-        ));
-        advice.action(match self.told() {
+            }));
+        if matches!(main.action, MainAction::GoOn(_)) {
+            // The list has the mark on it, so half a name says no more.
+            button = button.short(tr!("security.saved.next_short"));
+        }
+        Some(match self.told() {
             Some(line) => button.state(line),
             None => button,
         })

@@ -1,6 +1,8 @@
 //! Saving, and what can stand in its way.
 
-use gpui::VisualTestContext;
+use std::time::Duration;
+
+use gpui::{VisualTestContext, px, size};
 
 use super::*;
 use crate::app::EditorState;
@@ -364,6 +366,66 @@ fn a_rolled_password_leaves_a_step_open(cx: &mut TestAppContext) {
     app.tap(cx, "enter");
     assert_eq!(step(cx), None);
     assert!(app.list_has_focus(cx));
+}
+
+/// On the page Security the notice of a new password begins as the step does.
+/// So only the way on is left of it, until the step is done.
+#[gpui::test]
+fn on_the_page_security_a_new_password_is_said_once(cx: &mut TestAppContext) {
+    let saved = Saved::open(cx, family());
+    let app = &saved.app;
+    app.go_to_security(cx);
+    let key = app.pick(cx, "Mailbox");
+    app.wait(cx, QUESTION_RESTS);
+    app.keys(cx, "enter");
+    assert!(app.is_editing(cx));
+    app.with(cx, |view, window, cx| view.roll(window, cx));
+    app.keys(cx, "cmd-s");
+    app.wait(cx, Duration::from_secs(2));
+    assert_eq!(app.shown(cx), Some(key.clone()));
+    let drawn = |cx: &mut TestAppContext| {
+        ["fp-notice", "fp-advice", "fp-main-action"].map(|part| app.at(cx, part).is_some())
+    };
+    assert_eq!(app.headline(cx).as_deref(), Some("New password saved"));
+    assert_eq!(drawn(cx), [true, false, true]);
+    app.state
+        .update(cx, |state, cx| state.finish_step(key.as_str(), cx));
+    cx.run_until_parked();
+    assert_eq!(drawn(cx), [false, true, true]);
+    app.keys(cx, "enter");
+    assert_ne!(app.shown(cx), Some(key), "Return goes on");
+}
+
+/// In a small window the button to the next entry says "Continue", and not half
+/// a name.
+#[gpui::test]
+fn the_button_to_the_next_entry_is_not_cut(cx: &mut TestAppContext) {
+    const LONG: &str = "Homeowners of 12 to 18 Harbor Street, administration";
+    let saved = Saved::open(
+        cx,
+        vault(|root| {
+            for title in ["Mailbox", LONG] {
+                new(title)
+                    .login("nora@example.org", "1234")
+                    .url("https://mail.example.org")
+                    .add(root);
+            }
+        }),
+    );
+    let app = &saved.app;
+    app.see(cx).simulate_resize(size(px(900.), px(600.)));
+    app.go_to_security(cx);
+    app.pick(cx, "Mailbox");
+    app.wait(cx, QUESTION_RESTS);
+    app.keys(cx, "enter");
+    app.with(cx, |view, window, cx| view.roll(window, cx));
+    app.keys(cx, "cmd-s");
+    app.wait(cx, Duration::from_secs(2));
+    assert!(app.at(cx, "fp-action-words-0").is_none());
+    assert!(app.at(cx, "fp-action-words-1").is_some());
+    let said = heard::again(&mut app.see(cx));
+    let name = format!("Continue with {LONG}");
+    assert!(said.iter().any(|node| node.name == name));
 }
 
 /// That a change is not in the file comes before what the last save left to

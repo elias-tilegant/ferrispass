@@ -35,7 +35,7 @@ pub(super) fn click() -> ClickEvent {
 
 impl App {
     /// Goes to the page as a press on its row in the sidebar does.
-    pub(super) fn go_to_security(&self, cx: &mut TestAppContext) {
+    pub(in crate::ui::windows::main) fn go_to_security(&self, cx: &mut TestAppContext) {
         self.with(cx, |view, window, cx| {
             view.open_row(&SidebarItem::Security, &click(), window, cx);
         });
@@ -70,7 +70,7 @@ impl App {
         })
     }
 
-    pub(super) fn headline(&self, cx: &mut TestAppContext) -> Option<String> {
+    pub(in crate::ui::windows::main) fn headline(&self, cx: &mut TestAppContext) -> Option<String> {
         self.view
             .read_with(cx, |view, _| Some(view.vm.advice()?.headline.to_string()))
     }

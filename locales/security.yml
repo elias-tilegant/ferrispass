@@ -292,6 +292,10 @@ security:
     next:
       en: Continue with %{entry}
       de: Weiter mit %{entry}
+    # The same where the name has no room.
+    next_short:
+      en: Continue
+      de: Weiter
   hidden:
     # The settings of this Mac or the entry could not be changed.
     not_kept:
