@@ -60,6 +60,32 @@ fn encrypt(data: &[u8]) -> Vec<u8> {
     data
 }
 
+const STREAM_KEY: [u8; 32] = [4; 32];
+
+/// The number of the cipher for single values that leaves them as they are.
+const PLAIN: u32 = 0;
+/// The number of [`ValueCipher`].
+const VALUES_IN_CHACHA20: u32 = 3;
+
+/// What a file encrypts single values with, one after the other in the order
+/// of the document. Whoever leaves out one of them gets none of the next ones
+/// right.
+pub(super) struct ValueCipher(ChaCha20);
+
+impl ValueCipher {
+    pub fn new() -> Self {
+        let key = sha512(&[&STREAM_KEY]);
+        let cipher = ChaCha20::new_from_slices(&key[..32], &key[32..44]);
+        ValueCipher(cipher.expect("a key of 32 bytes"))
+    }
+
+    pub fn encrypt(&mut self, value: &[u8]) -> Vec<u8> {
+        let mut value = value.to_vec();
+        self.0.apply_keystream(&mut value);
+        value
+    }
+}
+
 fn gzip(data: &[u8]) -> Vec<u8> {
     let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
     encoder.write_all(data).expect("written to memory");
@@ -116,13 +142,19 @@ impl Kdbx4 {
             ],
             inner_header: vec![
                 // Protected values stand in the XML as they are.
-                (1, 0_u32.to_le_bytes().to_vec()),
-                (2, vec![4; 32]),
+                (1, PLAIN.to_le_bytes().to_vec()),
+                (2, STREAM_KEY.to_vec()),
                 (3, b"\x01attachment".to_vec()),
                 (0, vec![]),
             ],
             xml,
         }
+    }
+
+    /// The protected values in the XML went through a [`ValueCipher`].
+    pub fn with_encrypted_values(mut self) -> Self {
+        self.inner_header[0].1 = VALUES_IN_CHACHA20.to_le_bytes().to_vec();
+        self
     }
 
     pub fn header(&self) -> Fields {
@@ -180,13 +212,19 @@ impl Kdbx3 {
                 (5, KDF_SEED.to_vec()),
                 (6, 0_u64.to_le_bytes().to_vec()),
                 (7, OUTER_IV.to_vec()),
-                (8, vec![4; 32]),
+                (8, STREAM_KEY.to_vec()),
                 (9, STREAM_START.to_vec()),
-                (10, 0_u32.to_le_bytes().to_vec()),
+                (10, PLAIN.to_le_bytes().to_vec()),
                 (0, b"\r\n\r\n".to_vec()),
             ],
             xml,
         }
+    }
+
+    /// The protected values in the XML went through a [`ValueCipher`].
+    pub fn with_encrypted_values(mut self) -> Self {
+        self.header[8].1 = VALUES_IN_CHACHA20.to_le_bytes().to_vec();
+        self
     }
 
     pub fn payload(&self) -> Vec<u8> {

@@ -6,13 +6,17 @@
 //! the end of the program, and nobody gets at the passwords any more.
 //!
 //! A failure names the seed of the file. `FERRISPASS_RANDOM_SEED` runs this one
-//! again, and `FERRISPASS_RANDOM_CASES` says how many to run from there.
+//! again, and `FERRISPASS_RANDOM_CASES` says how many to run from there. A long
+//! run says how far it is with `--nocapture`, and `FERRISPASS_RANDOM_THREADS`
+//! leaves some of the processor to others.
 
+use std::collections::HashMap;
 use std::io::Cursor;
 use std::time::{Duration, Instant};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use image::ImageDecoder as _;
+use keepass::db::{CustomDataItem, Entry, GroupRef};
 use keepass::{Database, DatabaseKey};
 use rand::{Rng as _, RngCore as _, SeedableRng as _, rngs::StdRng, seq::IndexedRandom as _};
 
@@ -37,6 +41,9 @@ fn for_every_seed(cases: u64, case: fn(&mut StdRng)) {
     let number = |name| std::env::var(name).ok()?.parse::<u64>().ok();
     let first = number("FERRISPASS_RANDOM_SEED").unwrap_or(1);
     let cases = number("FERRISPASS_RANDOM_CASES").unwrap_or(cases);
+    let threads = number("FERRISPASS_RANDOM_THREADS").unwrap_or(4);
+    let test = std::thread::current();
+    let test = test.name().unwrap_or_default();
     let next = std::sync::atomic::AtomicU64::new(first);
     let slowest = std::sync::Mutex::new((Duration::ZERO, 0));
     let work = || {
@@ -45,19 +52,27 @@ fn for_every_seed(cases: u64, case: fn(&mut StdRng)) {
             if seed >= first + cases {
                 break;
             }
+            let done = seed - first;
+            if done > 0 && done.is_multiple_of(5_000) {
+                println!("{test}: {done} of {cases} files");
+            }
             let start = Instant::now();
             let thread = std::thread::Builder::new()
                 .name(format!("FERRISPASS_RANDOM_SEED={seed}"))
                 .stack_size(STACK_SIZE)
                 .spawn(move || case(&mut StdRng::seed_from_u64(seed)));
             let ended_well = thread.expect("a thread").join().is_ok();
-            assert!(ended_well, "FERRISPASS_RANDOM_SEED={seed} panicked");
+            if !ended_well {
+                // The other threads need not go on.
+                next.store(first + cases, std::sync::atomic::Ordering::Relaxed);
+                panic!("FERRISPASS_RANDOM_SEED={seed} panicked");
+            }
             let mut slowest = slowest.lock().expect("no case panicked");
             *slowest = (*slowest).max((start.elapsed(), seed));
         }
     };
     std::thread::scope(|scope| {
-        for _ in 0..4 {
+        for _ in 0..threads {
             scope.spawn(work);
         }
     });
@@ -258,6 +273,59 @@ impl Element {
         xml.push_str(&format!("<{name} {attributes}>"));
         self.children.iter().for_each(|child| child.write(xml));
         xml.push_str(&format!("</{name}>"));
+    }
+
+    /// The first element with this name.
+    fn first(&mut self, name: &str) -> &mut Element {
+        let place = (0..self.count())
+            .find(|place| self.at(*place).is_some_and(|element| element.name == name));
+        self.at(place.expect("one is there")).expect("this one")
+    }
+
+    /// Encrypt the protected values, in the order of the document. What is not
+    /// Base64 stays as it is, and is an error either way. Blanks and comments
+    /// in it do not count.
+    fn encrypt(&mut self, cipher: &mut seal::ValueCipher) {
+        if self.name.is_empty() {
+            return;
+        }
+        let only_text = self.children.iter().all(|child| child.name.is_empty());
+        if only_text && self.attributes == "Protected=\"True\"" {
+            let text: String = self.children.iter().map(|child| &*child.text).collect();
+            let text = text.replace("<!-- a -->", "");
+            let text: String = text.split_ascii_whitespace().collect();
+            if let Ok(value) = STANDARD.decode(text) {
+                self.children = vec![Element {
+                    text: STANDARD.encode(cipher.encrypt(&value)),
+                    ..Element::default()
+                }];
+            }
+        }
+        for child in &mut self.children {
+            child.encrypt(cipher);
+        }
+    }
+
+    /// Seal this as the XML of a file, with its protected values encrypted or
+    /// as they are.
+    fn seal(mut self, is_kdbx3: bool, is_encrypted: bool) -> Vec<u8> {
+        if is_encrypted {
+            self.encrypt(&mut seal::ValueCipher::new());
+        }
+        let mut xml = String::new();
+        self.write(&mut xml);
+        if is_kdbx3 {
+            let mut file = Kdbx3::new(xml.into_bytes());
+            if is_encrypted {
+                file = file.with_encrypted_values();
+            }
+            return file.seal(&file.payload());
+        }
+        let mut file = Kdbx4::new(xml.into_bytes());
+        if is_encrypted {
+            file = file.with_encrypted_values();
+        }
+        file.seal(&file.header(), &file.payload())
     }
 
     fn count(&self) -> usize {
@@ -582,6 +650,57 @@ fn use_vault(document: &mut VaultDocument, rng: &mut StdRng) {
     };
 }
 
+/// All that can be read in a vault, sorted: the library does not keep the order
+/// of the entries in a group.
+fn texts(database: &Database) -> String {
+    texts_of_data(&database.meta.custom_data) + &texts_of_group(&database.root())
+}
+
+fn sorted(texts: impl Iterator<Item = String>) -> String {
+    let mut texts: Vec<String> = texts.collect();
+    texts.sort();
+    texts.concat()
+}
+
+fn texts_of_group(group: &GroupRef<'_>) -> String {
+    let entries = group.entries().map(|entry| texts_of_entry(&entry));
+    let groups = group.groups().map(|group| texts_of_group(&group));
+    let own = format!("Group {} with {:?}\n", group.name, group.notes);
+    own + &texts_of_data(&group.custom_data) + &sorted(entries) + &sorted(groups)
+}
+
+fn texts_of_entry(entry: &Entry) -> String {
+    let fields = entry.fields.iter();
+    // One that is empty is the same as none.
+    let fields = fields.filter(|(_, value)| !value.get().trim().is_empty());
+    let fields = fields.map(|(key, value)| {
+        let value = (value.get(), value.is_protected());
+        format!("{key} = {value:?}\n")
+    });
+    let history = entry.history.iter();
+    let history = history.flat_map(|history| history.get_entries().iter().map(texts_of_entry));
+    let own = format!("Entry with {:?}\n", entry.tags);
+    own + &sorted(fields) + &texts_of_data(&entry.custom_data) + &history.collect::<String>()
+}
+
+fn texts_of_data(data: &HashMap<String, CustomDataItem>) -> String {
+    sorted(
+        data.iter()
+            .map(|(key, item)| format!("{key} = {:?}\n", item.value)),
+    )
+}
+
+fn assert_same(one: &Database, other: &Database) {
+    let [one, other] = [one, other].map(texts);
+    // Only the first difference: there can be a lot of text.
+    let difference = one
+        .lines()
+        .zip(other.lines())
+        .find(|(one, other)| one != other);
+    assert_eq!(difference, None);
+    assert_eq!(one.len(), other.len());
+}
+
 /// Save a vault if it can be saved. Then it opens again and has lost nothing.
 fn save(database: &Database) {
     let mut file = Vec::new();
@@ -589,6 +708,7 @@ fn save(database: &Database) {
         let read = parse_database_bytes(&file, key()).expect("what was saved opens");
         assert_eq!(read.num_entries(), database.num_entries());
         assert_eq!(read.num_groups(), database.num_groups());
+        assert_same(&read, database);
     }
 }
 
@@ -632,6 +752,68 @@ fn open_use_merge_and_save(rng: &mut StdRng) {
     }
     use_vault(&mut document, rng);
     save(document.database());
+}
+
+/// Protected values are encrypted one after the other over the whole document,
+/// and some of what is in a file is left out when it is read. That must not
+/// show in any other value: it would be a wrong password, and saved as one.
+///
+/// So every vault is read twice, with those values encrypted and with them as
+/// they are.
+fn read_every_value(rng: &mut StdRng) {
+    let mut tree = vault();
+    for _ in 0..rng.random_range(0..4) {
+        tree.change(rng);
+    }
+    let is_kdbx3 = rng.random_range(0..4) == 0;
+    let _ = check_every_value(tree, is_kdbx3);
+}
+
+/// Whether the vault opens. If it does, every value is the right one, also
+/// after saving.
+fn check_every_value(vault: Element, is_kdbx3: bool) -> bool {
+    let [plain, encrypted] = [false, true].map(|is_encrypted| {
+        let file = vault.clone().seal(is_kdbx3, is_encrypted);
+        KeePassRepository::open_bytes(&file, PASSWORD, None)
+    });
+    assert_eq!(plain.is_ok(), encrypted.is_ok());
+    let (Ok(plain), Ok(encrypted)) = (plain, encrypted) else {
+        return false;
+    };
+    assert_same(encrypted.database(), plain.database());
+    save(encrypted.database());
+    true
+}
+
+#[test]
+fn a_value_nobody_touched_stays_as_it_is() {
+    for_every_seed(400, read_every_value);
+}
+
+/// What real programs have written: earlier versions with a history of their
+/// own, an entry that is there twice, and a file that is not there.
+#[test]
+fn what_is_left_out_changes_nothing_else() {
+    let mut vault = vault();
+    let history = vault.first("History").clone();
+    for version in &mut vault.first("History").children {
+        version.children.push(history.clone());
+    }
+    let mut entry = vault.first("Entry").clone();
+    entry.first("Binary").first("Value").attributes = "Ref=\"99\"".into();
+    let root = vault.first("Group");
+    let before_the_others = root.children.iter().position(|child| child.name == "Entry");
+    root.children
+        .insert(before_the_others.expect("an entry"), entry);
+
+    // A protected text can have blanks in it, like the line breaks of Base64.
+    let description = vault.first("DatabaseDescription");
+    assert_eq!(description.children[0].text, "For tests");
+    description.attributes = "Protected=\"True\"".into();
+
+    for is_kdbx3 in [false, true] {
+        assert!(check_every_value(vault.clone(), is_kdbx3));
+    }
 }
 
 #[test]
