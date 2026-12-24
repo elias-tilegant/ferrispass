@@ -69,7 +69,7 @@ impl Passage {
 /// Its height is known once it is laid out, so the first frame of it is empty
 /// and the ones after that open it.
 #[derive(IntoElement)]
-pub(super) struct Unfolds<E: IntoElement + 'static> {
+pub struct Unfolds<E: IntoElement + 'static> {
     id: ElementId,
     inner: E,
 }

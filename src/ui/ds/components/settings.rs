@@ -16,11 +16,15 @@
 //! | [`Toggle`] | on or off |
 //! | [`Segments`] | two or three short words that all stand there |
 //! | [`Pick`], [`PickSentence`] | one of several from a list, and a sentence made of such words |
+//! | [`ChoiceRows`] | choices that are too long for that, one under the other |
 //! | [`LookPicker`] | the look, as three small windows |
 //! | [`ColorDots`] | the color of a vault |
 //! | [`Recorder`], [`KeyCaps`] | a shortcut, and the field that listens for a new one |
 //! | [`Question`] | what is asked before something ends, in the row it is about |
+//! | [`AskField`] | a field a row asks something in, with its button |
 //! | [`RowNote`] | what became of it, or what is wrong, under a row |
+//! | [`RowText`] | a sentence that belongs to several rows |
+//! | [`Unfolds`] | what comes up in a row after a click |
 //!
 //! The parts take values, words and handlers. They change no setting and ask
 //! no service. Quiet verbs, tools, the sidebar and the ground come from
@@ -29,8 +33,11 @@
 //!
 //! What is chosen in a group of choices is one stop for Tab, and the arrow
 //! keys go to the next one, `choices.rs`. A thumb slides and a question
-//! unfolds after a click only, `moving.rs`.
+//! unfolds after a click only, `moving.rs`. The options scroll under the title
+//! of the page, and a row with something unfolded stays in view,
+//! [`OptionRow::stays_in_view`].
 
+mod ask;
 mod choices;
 mod dots;
 mod keys;
@@ -42,20 +49,24 @@ mod pick;
 mod question;
 mod recorder;
 mod row;
+mod rows;
 mod segments;
 mod toggle;
 
 #[cfg(test)]
 mod tests;
 
+pub use ask::AskField;
 pub use dots::ColorDots;
 pub use keys::KeyCaps;
 pub use looks::LookPicker;
-pub use note::{NoteSign, RowNote};
+pub use moving::Unfolds;
+pub use note::{NoteSign, RowNote, RowText};
 pub use page::{OptionGroup, OptionPage};
 pub use pick::{Pick, PickSentence};
 pub use question::Question;
 pub use recorder::{Recorder, RecorderShows};
 pub use row::{OptionControl, OptionRow, RowSign};
+pub use rows::ChoiceRows;
 pub use segments::Segments;
 pub use toggle::Toggle;

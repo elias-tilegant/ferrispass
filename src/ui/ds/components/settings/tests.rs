@@ -7,13 +7,13 @@ use std::time::Duration;
 
 use gpui::accesskit::{Live, Toggled};
 use gpui::{
-    AnyElement, App, Bounds, FocusHandle, IntoElement as _, Modifiers, ParentElement as _, Pixels,
-    Role, ScrollHandle, SharedString, Styled as _, TestAppContext, VisualTestContext, Window, div,
-    px,
+    AnyElement, App, Bounds, FocusHandle, InteractiveElement as _, IntoElement as _, Modifiers,
+    ParentElement as _, Pixels, Role, ScrollHandle, SharedString, Styled as _, TestAppContext,
+    VisualTestContext, Window, div, px,
 };
 
 use super::super::main_window::{QuietVerb, heard};
-use super::super::probe;
+use super::super::{Button, probe};
 use super::*;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::motion::{self, Input};
@@ -158,6 +158,10 @@ fn choices_are_radio_buttons(cx: &mut TestAppContext) {
                 LookPicker::new("look", "Appearance", words(["System", "Light", "Dark"]), 2)
                     .on_choose(|_, _, _| {}),
             )
+            .child(
+                ChoiceRows::new("order", "Order", words(["Usual", "Own"]), 0)
+                    .on_choose(|_, _, _| {}),
+            )
             .into_any_element()
     });
     let groups: Vec<_> = said
@@ -171,6 +175,7 @@ fn choices_are_radio_buttons(cx: &mut TestAppContext) {
             ("Text size", "For all windows."),
             ("Color of the vault", ""),
             ("Appearance", ""),
+            ("Order", ""),
         ]
     );
     let choices: Vec<_> = said
@@ -189,6 +194,8 @@ fn choices_are_radio_buttons(cx: &mut TestAppContext) {
             ("System", no, Some((1, 3))),
             ("Light", no, Some((2, 3))),
             ("Dark", yes, Some((3, 3))),
+            ("Usual", yes, Some((1, 2))),
+            ("Own", no, Some((2, 2))),
         ]
     );
 }
@@ -389,7 +396,6 @@ fn a_switch_asks_for_the_other_value(cx: &mut TestAppContext) {
     let after = cx.update(|cx| cx.focus_handle());
     let (holds, log) = (on.clone(), asked.clone());
     let cx = window(cx, move |_, _| {
-        use gpui::InteractiveElement as _;
         let log = log.clone();
         let toggle = Toggle::new("login", holds.get()).name("Open at login");
         div()
@@ -429,7 +435,7 @@ fn a_switch_that_is_off_for_good_is_no_stop(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_arrows_choose_in_every_group(cx: &mut TestAppContext) {
     type Build = fn(usize, &App, Rc<dyn Fn(usize)>) -> AnyElement;
-    let groups: [(&str, &str, Build); 3] = [
+    let groups: [(&str, &str, Build); 4] = [
         ("segments", "fp-segment-0", |at, _, takes| {
             OptionRow::new("a", "Text size")
                 .control(
@@ -443,6 +449,11 @@ fn the_arrows_choose_in_every_group(cx: &mut TestAppContext) {
             let dots = words(["Teal", "Plum", "Moss"]).map(|name| (name, teal));
             OptionRow::new("a", "Color")
                 .control(ColorDots::new("dots", dots, at).on_choose(move |to, _, _| takes(to)))
+                .into_any_element()
+        }),
+        ("rows", "fp-choice-0", |at, _, takes| {
+            ChoiceRows::new("order", "Order", words(["Usual", "Name only", "Own"]), at)
+                .on_choose(move |to, _, _| takes(to))
                 .into_any_element()
         }),
         ("looks", "fp-look-0", |at, _, takes| {
@@ -707,6 +718,144 @@ fn everything_stands_on_the_axis(cx: &mut TestAppContext) {
         // And so does the word of the group.
         let off = at(cx, "fp-option-word").center().y - name.center().y;
         assert!(off.abs() <= px(0.5), "{what}: the word: {off:?}");
+    }
+}
+
+/// A field a row asks something in is as high as its button, with 9 between
+/// them, and its error stands under it. A sentence of its own is a text.
+#[gpui::test]
+fn a_row_asks_in_a_field(cx: &mut TestAppContext) {
+    let build = |wrong: bool, focused: bool| {
+        let input = div().h(px(18.)).w_full();
+        let turns_on = SharedString::from("Turn on");
+        let field = AskField::new("asks", input)
+            .label("Current password")
+            .focused(focused)
+            .error(wrong.then(|| "This password does not fit.".into()))
+            .action(Button::primary("does", turns_on).boxed());
+        div()
+            .p(px(20.))
+            .w(px(424.))
+            .child(field)
+            .child(RowText::new("text", "It is stored in the keychain."))
+            .into_any_element()
+    };
+    let mut before = None;
+    for (wrong, focused) in [(false, false), (true, false), (false, true)] {
+        let cx = window(cx, move |_, _| build(wrong, focused));
+        let (field, button) = (at(cx, "fp-ask-field"), at(cx, "fp-button-edge"));
+        assert_eq!((field.left(), field.size.height), (px(20.), px(32.)));
+        assert_eq!(button.size.height, px(32.));
+        assert_eq!(button.left() - field.right(), px(9.));
+        assert_eq!(button.right(), px(404.));
+        assert_eq!(cx.debug_bounds("fp-focus-ring").is_some(), focused);
+        let note = cx.debug_bounds("fp-row-note");
+        assert_eq!(note.map(|note| note.top()), wrong.then(|| field.bottom()));
+        assert_eq!(*before.get_or_insert(field), field);
+    }
+    let said = heard::of(cx, move |_, _| build(true, false));
+    assert_eq!(
+        heard::read_out(&said),
+        [("This password does not fit.", Live::Assertive)]
+    );
+    let is_a_text = |node: &&heard::Heard| node.role == Role::Label;
+    let texts: Vec<_> = said
+        .iter()
+        .filter(is_a_text)
+        .map(|node| &*node.value)
+        .collect();
+    assert!(
+        texts.contains(&"It is stored in the keychain."),
+        "{texts:?}"
+    );
+}
+
+/// `rows` rows, the last one with `more` under it, on a page 400 high.
+fn long_page(rows: usize, more: Option<Pixels>, scroll: &ScrollHandle) -> AnyElement {
+    let mut group = OptionGroup::new("group", "Start");
+    for at in 1..rows {
+        group = group.row(OptionRow::new(at, "Open at login"));
+    }
+    let last = div().debug_selector(|| "last".into()).child(match more {
+        None => OptionRow::new("last", "Stop showing this vault"),
+        Some(height) => OptionRow::new("last", "Stop showing this vault")
+            .under(Unfolds::new("more", div().h(height)))
+            .stays_in_view(scroll),
+    });
+    div()
+        .w(px(584.))
+        .h(px(400.))
+        .child(OptionPage::new("page", "General", scroll).group(group.part(last)))
+        .into_any_element()
+}
+
+/// A page that fits does not scroll. In a longer one the options go away
+/// under the title, which stays.
+#[gpui::test]
+fn the_title_stays_while_the_options_scroll(cx: &mut TestAppContext) {
+    for (rows, scrolls) in [(3, false), (14, true)] {
+        let scroll = ScrollHandle::new();
+        let shown = scroll.clone();
+        let cx = window(cx, move |_, _| long_page(rows, None, &shown));
+        draw(cx);
+        assert_eq!(scroll.max_offset().y > px(0.), scrolls, "{rows} rows");
+        let (title, group) = (at(cx, "fp-option-title"), at(cx, "fp-options"));
+        scroll.set_offset(gpui::point(px(0.), px(-50.)));
+        draw(cx);
+        assert_eq!(at(cx, "fp-option-title"), title);
+        let went = group.top() - at(cx, "fp-options").top();
+        assert_eq!(went, if scrolls { px(50.) } else { px(0.) });
+        // The group takes its hairline away, and another one takes its place.
+        let top = at(cx, "fp-option-scroll").top();
+        let line = cx.update(|window, _| {
+            let scale = window.scale_factor();
+            window.painted_quads().into_iter().any(|quad| {
+                let bounds = quad.bounds;
+                bounds.origin.y == top.scale(scale) && bounds.size.height == px(1.).scale(scale)
+            })
+        });
+        assert!(line, "{rows} rows: nothing stands under the title");
+    }
+}
+
+/// What unfolds in a row shows whole, and never at the cost of the row it is
+/// about. After that the page can be scrolled away from it.
+#[gpui::test]
+fn a_row_with_something_unfolded_stays_in_view(cx: &mut TestAppContext) {
+    for (input, more) in [
+        (Input::Pointer, px(120.)),
+        (Input::Keyboard, px(120.)),
+        // More than there is room for.
+        (Input::Pointer, px(600.)),
+        (Input::Keyboard, px(600.)),
+    ] {
+        let scroll = ScrollHandle::new();
+        let open = Held::new(Cell::new(false));
+        let (shown, unfolds) = (scroll.clone(), open.clone());
+        let cx = window(cx, move |_, _| {
+            long_page(8, unfolds.get().then_some(more), &shown)
+        });
+        cx.update(|_, cx| motion::note_input(input, cx));
+        draw(cx);
+        assert_eq!(scroll.offset().y, px(0.));
+        open.set(true);
+        for _ in 0..12 {
+            draw(cx);
+            let (view, row) = (at(cx, "fp-option-scroll"), at(cx, "last"));
+            assert!(row.top() >= view.top(), "{input:?}, {more:?}: {row:?}");
+            cx.executor().advance_clock(Duration::from_millis(40));
+        }
+        let (view, row) = (at(cx, "fp-option-scroll"), at(cx, "last"));
+        assert!(row.size.height > more, "all of it is unfolded");
+        if more < px(200.) {
+            assert!(row.bottom() <= view.bottom(), "{row:?} in {view:?}");
+        } else {
+            assert_eq!(row.top(), view.top(), "the row first");
+        }
+        scroll.set_offset(gpui::point(px(0.), px(0.)));
+        draw(cx);
+        draw(cx);
+        assert_eq!(scroll.offset().y, px(0.), "nobody is held there");
     }
 }
 

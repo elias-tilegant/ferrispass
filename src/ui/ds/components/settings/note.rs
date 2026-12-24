@@ -1,11 +1,11 @@
 //! What became of an option, or what is wrong with it, under its row.
 
 use gpui::{
-    App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce,
-    SharedString, Styled as _, Window, accesskit::Live, div, px,
+    App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, Role,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, accesskit::Live, div, px,
 };
 
-use super::super::main_window::{announced, wrapped};
+use super::super::main_window::{announced, spoken, wrapped};
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
 use crate::ui::ds::tokens::dimension;
@@ -48,6 +48,38 @@ impl RowNote {
     pub fn then(mut self, words: impl Into<SharedString>) -> Self {
         self.then = Some(words.into());
         self
+    }
+}
+
+/// A sentence that belongs to several rows, or a second one under a row. It
+/// is a text of its own for VoiceOver.
+#[derive(IntoElement)]
+pub struct RowText {
+    id: ElementId,
+    words: SharedString,
+}
+
+impl RowText {
+    pub fn new(id: impl Into<ElementId>, words: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            words: words.into(),
+        }
+    }
+}
+
+impl RenderOnce for RowText {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let text = div()
+            .id(self.id)
+            .debug_selector(|| "fp-row-text".into())
+            .role(Role::Label)
+            .aria_value(self.words.clone());
+        spoken(text)
+            .w_full()
+            .text_style(TextStyle::Callout)
+            .text_color(cx.ds().colors.text_secondary.hsla)
+            .child(wrapped(self.words))
     }
 }
 

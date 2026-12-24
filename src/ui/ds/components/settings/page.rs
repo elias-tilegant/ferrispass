@@ -1,13 +1,13 @@
 //! A page of settings: its title, then groups of options on one axis.
 
 use gpui::{
-    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
+    AnyElement, App, ElementId, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
     RenderOnce, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, div, px,
+    Window, canvas, div, fill, px,
 };
 
 use super::super::main_window::{VaultMark, fold, more_below, spoken, wrapped};
-use super::OptionRow;
+use super::{OptionRow, RowNote};
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
@@ -100,12 +100,14 @@ impl RenderOnce for OptionGroup {
     }
 }
 
-/// A page on the sheet, as wide as the sheet. It scrolls when it is longer.
+/// A page on the sheet, as wide as the sheet. When it is longer, the options
+/// scroll under the title.
 #[derive(IntoElement)]
 pub struct OptionPage {
     id: ElementId,
     title: SharedString,
     under: Option<(Option<VaultMark>, SharedString)>,
+    note: Option<RowNote>,
     groups: Vec<OptionGroup>,
     scroll: ScrollHandle,
 }
@@ -121,6 +123,7 @@ impl OptionPage {
             id: id.into(),
             title: title.into(),
             under: None,
+            note: None,
             groups: Vec::new(),
             scroll: scroll.clone(),
         }
@@ -132,10 +135,35 @@ impl OptionPage {
         self
     }
 
+    /// Something about all options, under the title.
+    pub fn note(mut self, note: Option<RowNote>) -> Self {
+        self.note = note;
+        self
+    }
+
     pub fn group(mut self, group: OptionGroup) -> Self {
         self.groups.push(group);
         self
     }
+}
+
+/// The hairline of the first group, which stays under the title while the
+/// options go on above it.
+fn edge_above(line: Hsla, scroll: ScrollHandle) -> impl IntoElement {
+    canvas(
+        move |_, _, _| scroll.offset().y < px(0.),
+        move |bounds, more, window, _| {
+            if more {
+                window.paint_quad(fill(bounds, line));
+            }
+        },
+    )
+    .absolute()
+    .top_0()
+    .left(px(RIM))
+    .right(px(RIM))
+    .ml(u(LABEL + GAP))
+    .h(px(1.))
 }
 
 impl RenderOnce for OptionPage {
@@ -165,34 +193,43 @@ impl RenderOnce for OptionPage {
                 .children(mark)
                 .child(words)
         });
-        let head = div()
-            .pl(u(LABEL + GAP))
-            .pb(u(18.))
-            .child(title)
-            .children(under);
-        let scroll = self.scroll.clone();
-        div()
-            .relative()
+        let head = div().flex_none().pt(u(26.)).pb(u(18.)).px(px(RIM)).child(
+            div()
+                .pl(u(LABEL + GAP))
+                .child(title)
+                .children(under)
+                .children(self.note),
+        );
+        let (above, below) = (self.scroll.clone(), self.scroll.clone());
+        let options = div()
+            .id(self.id)
+            .debug_selector(|| "fp-option-scroll".into())
             .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
             .child(
                 div()
-                    .id(self.id)
-                    .size_full()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .w_full()
-                            .pt(u(26.))
-                            .pb(u(dimension::SPACE_24))
-                            .px(px(RIM))
-                            .text_color(colors.text_primary.hsla)
-                            .child(head)
-                            .children(self.groups),
-                    ),
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .pb(u(dimension::SPACE_24))
+                    .px(px(RIM))
+                    .children(self.groups),
+            );
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .text_color(colors.text_primary.hsla)
+            .child(head)
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h(px(0.))
+                    .child(options)
+                    .child(edge_above(colors.entry_line.hsla, above))
+                    .child(fold(colors.bg_entry.hsla, move || more_below(&below))),
             )
-            .child(fold(colors.bg_entry.hsla, move || more_below(&scroll)))
     }
 }

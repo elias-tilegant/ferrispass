@@ -6,12 +6,12 @@
 //! that have names of their own, the words are a text.
 
 use gpui::{
-    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, Bounds, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
+    Pixels, RenderOnce, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, canvas, div, point, prelude::FluentBuilder as _, px,
 };
 
-use super::super::main_window::{QuietVerb, VaultMark, VerbTone, spoken, wrapped};
+use super::super::main_window::{FOLD, QuietVerb, VaultMark, VerbTone, spoken, wrapped};
 use super::PickSentence;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
@@ -72,6 +72,7 @@ pub struct OptionRow {
     wide: bool,
     close: bool,
     under: Vec<AnyElement>,
+    in_view: Option<ScrollHandle>,
 }
 
 impl OptionRow {
@@ -91,6 +92,7 @@ impl OptionRow {
             wide: true,
             close: false,
             under: Vec::new(),
+            in_view: None,
         }
     }
 
@@ -174,6 +176,14 @@ impl OptionRow {
         self
     }
 
+    /// Whenever the row gets another height, the page scrolls so far that all
+    /// of it shows, or its first line and as much as there is room for. For a
+    /// row that has something unfolded; after that anybody can scroll away.
+    pub fn stays_in_view(mut self, scroll: &ScrollHandle) -> Self {
+        self.in_view = Some(scroll.clone());
+        self
+    }
+
     /// The height of its first line, in points. The word of the group stands
     /// level with it.
     pub(super) fn line(&self) -> f32 {
@@ -214,8 +224,9 @@ impl RowSign {
 }
 
 impl RenderOnce for OptionRow {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.ds().colors;
+        let row = self.id.clone();
         let says = self.says();
         // A control reads out the words, and so do the picks in a sentence.
         let speaks = !matches!(self.end, End::Control(_)) && self.sentence.is_none();
@@ -281,8 +292,34 @@ impl RenderOnce for OptionRow {
                     .child(words),
             ),
         };
+        let follows = self.in_view.map(|scroll| {
+            let height = window.use_keyed_state((row, "height"), cx, |_, _| px(0.));
+            canvas(
+                move |bounds, window, cx| {
+                    let now = bounds.size.height;
+                    if height.read(cx) == &now {
+                        return;
+                    }
+                    height.update(cx, |height, _| *height = now);
+                    let by = to_show(
+                        bounds,
+                        scroll.bounds(),
+                        u(FOLD).to_pixels(window.rem_size()),
+                    );
+                    if by != px(0.) {
+                        let at = scroll.offset();
+                        scroll.set_offset(point(at.x, at.y - by));
+                        window.request_animation_frame();
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0()
+        });
         div()
             .debug_selector(|| "fp-option".into())
+            .relative()
             .flex()
             .flex_col()
             .w_full()
@@ -299,5 +336,18 @@ impl RenderOnce for OptionRow {
             )
             .children(below)
             .children(self.under)
+            .children(follows)
+    }
+}
+
+/// How far the page has to go down for `row` to show in `view`, whose lowest
+/// `fade` fades out. A row that is higher than the view shows from its top.
+fn to_show(row: Bounds<Pixels>, view: Bounds<Pixels>, fade: Pixels) -> Pixels {
+    let above = row.top() - view.top();
+    let below = row.bottom() - (view.bottom() - fade);
+    if below > px(0.) {
+        below.min(above)
+    } else {
+        above.min(px(0.))
     }
 }
