@@ -411,6 +411,13 @@ impl VaultDocument {
         self.unsaved.retain(|_, edit| edit.generation > generation);
     }
 
+    /// Whether the entry has an edit that no file has, even if something else
+    /// has taken it back. While a save is running nobody knows what the file
+    /// will have of it, so nobody may save over it until that is over.
+    pub(crate) fn has_unsaved_edit(&self, entry_id: &str) -> bool {
+        self.unsaved.contains_key(entry_id)
+    }
+
     /// The number of the next state, which there has never been.
     pub(super) fn next_generation(&self) -> u64 {
         self.last_generation.wrapping_add(1)

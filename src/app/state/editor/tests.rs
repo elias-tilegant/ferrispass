@@ -230,6 +230,37 @@ fn nothing_is_taken_back_while_a_save_is_on_its_way(cx: &mut TestAppContext) {
     assert!(step.is_some(), "it was made here, and the file has it");
 }
 
+/// Another editor of the same entry was opened before that save. What it would
+/// save on top has to wait just as well. It can give up what is only in its
+/// own form, and that changes nothing about the save.
+#[gpui::test]
+fn another_editor_waits_for_the_save_too(cx: &mut TestAppContext) {
+    let mut bench = bench(cx);
+    bench.repair(cx);
+    let state = bench.state.clone();
+    let mut other = state.read_with(cx, |state, _| {
+        let other = state.open_editor(&bench.entry);
+        other.expect("the entry")
+    });
+    bench.save(cx);
+    other.set_text(EntryField::Password, "other");
+    let saved = state.update(cx, |state, cx| state.save_editor(&mut other, None, cx));
+    assert!(matches!(saved, Ok(EditorSave::StillSaving)));
+    let given_up = state.update(cx, |state, cx| state.discard_editor(&mut other, cx));
+    assert!(matches!(given_up, Ok(EditorDiscard::Done)));
+    assert_eq!(other.text(EntryField::Password).as_str(), "first try");
+    assert_eq!(bench.password(cx), "first try");
+    cx.run_until_parked();
+
+    let file = KeePassRepository::open_with_password(bench.there(), "pw").expect("it opens");
+    let in_file = file.password_for_entry(&bench.entry).expect("a password");
+    assert_eq!(in_file.as_str(), "first try");
+    assert_eq!(bench.password(cx), "first try");
+    let other_state = state.read_with(cx, |state, _| state.editor_state(&mut other));
+    assert_eq!(other_state, EditorState::InFile);
+    assert!(!other.has_changes());
+}
+
 impl Bench {
     fn vault_has_all(&self, cx: &mut TestAppContext) -> bool {
         let state = &self.state;

@@ -1,7 +1,9 @@
 //! A file can be written, or not, or written without macOS saying that it is
 //! there for good. So this saves, asks again and gives up in any order while
-//! that changes. After each step the window has to warn exactly as long as
-//! something is missing, and the file has to hold what the editor says.
+//! that changes, with two editors that hold the same entry, and with a save
+//! that is still running when the next thing happens. Once it is over the
+//! window has to warn exactly as long as something is missing, and the file has
+//! to hold what the editor says.
 
 use std::collections::BTreeSet;
 
@@ -36,6 +38,8 @@ enum Disk {
 struct World {
     dice: Dice,
     bench: Bench,
+    /// Another editor of the same entry.
+    other: Option<EditSession>,
     disk: Disk,
     /// The file has a state that macOS has not confirmed.
     waits: bool,
@@ -69,6 +73,7 @@ impl World {
         let mut world = Self {
             dice: Dice(run),
             bench,
+            other: None,
             disk: Disk::Works,
             waits: false,
             asked_in_vain: false,
@@ -82,7 +87,12 @@ impl World {
     }
 
     fn step(&mut self, number: usize, cx: &mut TestAppContext) {
-        let step = self.dice.below(12);
+        let step = self.dice.below(15);
+        if step >= 9 {
+            // The file is another one afterwards, and a real sync waits for a
+            // save that is running.
+            self.the_save_ends(cx);
+        }
         let what = match step {
             0..=2 => "types and saves",
             3 => "saves again",
@@ -91,7 +101,8 @@ impl World {
             7 => "asks for a save",
             8 => "a star",
             9 => "a sync",
-            _ => "the disk",
+            10 | 11 => "the disk",
+            _ => "the other editor",
         };
         self.done.push(what.to_string());
         match step {
@@ -105,9 +116,10 @@ impl World {
                 self.type_and_save(Some(in_file), cx);
             }
             5 | 6 => {
-                assert!(self.bench.discard(cx), "no save is on its way");
+                let is_done = self.bench.discard(cx);
+                assert!(is_done || self.is_running(cx), "no save is on its way");
                 self.is_as_saved = true;
-                self.is_current = true;
+                self.is_current |= is_done;
             }
             7 => {
                 let state = &self.bench.state;
@@ -129,7 +141,7 @@ impl World {
                     .state
                     .update(cx, |state, cx| state.save_async(cx));
             }
-            _ => {
+            10 | 11 => {
                 let disks = [Disk::Works, Disk::Fails, Disk::IsSilent];
                 self.disk = disks[self.dice.below(3)];
                 let there = match self.disk {
@@ -139,9 +151,68 @@ impl World {
                 self.bench.point_to(cx, there);
                 self.done.push(format!("{:?}", self.disk));
             }
+            _ => self.use_the_other_one(number, cx),
         }
-        self.the_save_ends(cx);
-        self.nothing_is_missing_without_a_word(cx);
+        if self.is_running(cx) && self.disk != Disk::Fails {
+            // The next save can start before anybody looks at the file.
+            self.were_in_file.insert(self.bench.password(cx));
+        }
+        if self.dice.below(3) > 0 {
+            self.the_save_ends(cx);
+            self.nothing_is_missing_without_a_word(cx);
+        }
+    }
+
+    fn is_running(&self, cx: &mut TestAppContext) -> bool {
+        let state = &self.bench.state;
+        state.read_with(cx, |state, _| !state.saves_in_flight.is_empty())
+    }
+
+    /// The other editor was opened some time ago and may have seen nothing of
+    /// what has happened since.
+    fn use_the_other_one(&mut self, number: usize, cx: &mut TestAppContext) {
+        let Some(mut other) = self.other.take() else {
+            let state = &self.bench.state;
+            self.other = state.read_with(cx, |state, _| state.open_editor(&self.bench.entry));
+            return;
+        };
+        let state = self.bench.state.clone();
+        if self.dice.below(4) == 0 {
+            let discarded = state.update(cx, |state, cx| state.discard_editor(&mut other, cx));
+            self.is_current &= discarded.expect("it works") == EditorDiscard::StillSaving;
+            return;
+        }
+        let in_file = other.fields_in_file().password.to_string();
+        let password = match self.dice.below(3) {
+            0 => in_file.clone(),
+            _ => format!("other {number}"),
+        };
+        other.set_text(EntryField::Password, &password);
+        for _ in 0..5 {
+            let saved = state.update(cx, |state, cx| state.save_editor(&mut other, None, cx));
+            match saved.expect("no field is wrong") {
+                EditorSave::Ask(questions) => {
+                    let take_other = self.dice.below(3) == 0;
+                    for question in &questions {
+                        other.answer(question, take_other);
+                    }
+                    // Whoever has read the question can change his mind.
+                    if self.dice.below(3) == 0 {
+                        other.set_text(EntryField::Password, &in_file);
+                    }
+                }
+                EditorSave::StillSaving => {
+                    assert!(self.is_running(cx), "no save is on its way");
+                    break;
+                }
+                saved => {
+                    assert!(matches!(saved, EditorSave::Done(_)), "{saved:?}");
+                    self.is_current = false;
+                    break;
+                }
+            }
+        }
+        self.other = Some(other);
     }
 
     fn type_and_save(&mut self, password: Option<String>, cx: &mut TestAppContext) {
@@ -157,6 +228,11 @@ impl World {
                     }
                     self.is_as_saved = false;
                 }
+                EditorSave::StillSaving => {
+                    assert!(self.is_running(cx), "no save is on its way");
+                    self.is_as_saved = false;
+                    return;
+                }
                 saved => {
                     assert!(matches!(saved, EditorSave::Done(_)), "{saved:?}");
                     self.is_as_saved = true;
@@ -170,8 +246,7 @@ impl World {
 
     /// Lets whatever was started come to its end.
     fn the_save_ends(&mut self, cx: &mut TestAppContext) {
-        let state = &self.bench.state;
-        let is_running = state.read_with(cx, |state, _| !state.saves_in_flight.is_empty());
+        let is_running = self.is_running(cx);
         let folder = self.bench.folder.path().to_path_buf();
         let mode = |mode: u32| {
             use std::os::unix::fs::PermissionsExt as _;
@@ -220,6 +295,11 @@ impl World {
             assert!(was_in_file || password.starts_with("theirs"), "{password}");
         }
 
+        // The file is the judge, whatever anybody says.
+        if is_in_file {
+            assert_eq!(self.bench.password(cx), in_file, "it is not in the file");
+        }
+
         let now = self.bench.now(cx);
         let editor = &self.bench.editor;
         let says = editor.fields_in_file().password.to_string();
@@ -232,6 +312,13 @@ impl World {
                 says == in_file || says.starts_with("theirs"),
                 "{says}: {in_file}"
             );
+        }
+        let typed = editor.text(EntryField::Password).to_string();
+        let has_all = self.bench.vault_has_all(cx);
+        if typed == self.bench.password(cx) {
+            assert!(has_all, "{typed} is in the vault");
+        } else if has_all {
+            assert!(!editor.has_changes(), "{typed} would be lost");
         }
         if self.is_as_saved {
             assert_eq!(now == EditorState::InFile, !editor.has_changes(), "{now:?}");
