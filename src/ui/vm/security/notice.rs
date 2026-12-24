@@ -211,13 +211,14 @@ fn in_a_few_words(health: &VaultHealth<'_>, finding: &Finding, reason: Reason) -
 }
 
 fn password_due(due: Due) -> SharedString {
+    let many = |days: u64| usize::try_from(days).unwrap_or(usize::MAX);
     match due {
         Due::Since(0) => tr!("security.notice.expired.today"),
         Due::Since(1) => tr!("security.notice.expired.yesterday"),
-        Due::Since(days) => tr!("security.notice.expired.days", count = days),
-        Due::In(0) => tr!("security.notice.expires.today"),
+        Due::Since(days) => tp!("main.notice.expired_since", many(days)),
+        Due::In(0) => tr!("main.notice.expires_today"),
         Due::In(1) => tr!("security.notice.expires.tomorrow"),
-        Due::In(days) => tr!("security.notice.expires.days", count = days),
+        Due::In(days) => tp!("main.notice.expires_in", many(days)),
     }
 }
 

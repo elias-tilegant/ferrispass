@@ -108,6 +108,7 @@ security:
   # Above the fields of an entry that needs care, and as the reason of the
   # first one on the overview.
   notice:
+    # The other days are "main.notice.expired_since" and its neighbors.
     expired:
       today:
         en: Password expired today
@@ -115,19 +116,10 @@ security:
       yesterday:
         en: Password expired yesterday
         de: Passwort seit gestern abgelaufen
-      days:
-        en: Password expired %{count} days ago
-        de: Passwort seit %{count} Tagen abgelaufen
     expires:
-      today:
-        en: Password expires today
-        de: Passwort läuft heute ab
       tomorrow:
         en: Password expires tomorrow
         de: Passwort läuft morgen ab
-      days:
-        en: Password expires in %{count} days
-        de: Passwort läuft in %{count} Tagen ab
     # An entry without a password, a passport for example.
     no_password:
       expired:
