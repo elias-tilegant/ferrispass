@@ -826,6 +826,31 @@ fn the_marks_of_ferrispass_stay_as_they_are() {
     assert!(entry.custom_data["Plugin"].value == item("1").value);
 }
 
+/// Merges up to 0.9.5 could leave a version in the list twice. The second
+/// copies go first, and nobody is asked about them.
+#[test]
+fn a_second_copy_is_no_loss() {
+    let (mut document, id) = grown(&[|entry| put(entry, 1), |entry| put(entry, 2)]);
+    edit(&mut document, &id, |entry| {
+        let earlier = entry.history.take().expect("two versions");
+        let twice = |version: &Entry| [version.clone(), version.clone()];
+        let all = earlier.get_entries().iter().flat_map(twice).collect();
+        entry.history = Some(history::history_of(all));
+    });
+    // Each of the two once, and what the entry holds now.
+    document.database.meta.history_max_items = Some(3);
+    document.refresh_snapshot();
+    let held = |document: &VaultDocument| -> BTreeSet<[u8; 32]> {
+        let entry = document.database.entry(entry_id(&id)).expect("the entry");
+        history::digests(&entry).into_iter().collect()
+    };
+    let before = held(&document);
+    let version = document.version(&id, 0).expect("the version");
+    assert_eq!(version.costs, Costs::default());
+    assert_eq!(bring_back(&mut document, &id, 0), BroughtBack::Done);
+    assert!(held(&document).is_superset(&before));
+}
+
 /// The password that was still to be changed on a website is gone, and what
 /// was known of its strength.
 #[test]

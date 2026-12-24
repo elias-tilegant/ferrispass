@@ -212,7 +212,7 @@ impl MainView {
 
     /// A question has its answers where that button is.
     pub(super) fn the_advice(&self) -> Option<TheAdvice> {
-        if self.vm.asks() || self.deleting.is_some() || self.vm.versions().is_some() {
+        if self.vm.asks() || self.deleting.is_some() {
             return None;
         }
         Some(TheAdvice {
