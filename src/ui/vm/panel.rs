@@ -1880,7 +1880,7 @@ fn shorten(kind: &mut EntryKind) {
 /// An address for the preview. A password in it is taken out before the
 /// address is cut: without the `@` behind it nobody could tell it is one.
 fn shown_address(url: &str) -> SharedString {
-    line(&without_password(whole(url).map_or(url, str::trim))).into()
+    line(without_password(url).trim_end()).into()
 }
 
 /// The most characters of a name read from the disk the panel shows.
@@ -1969,13 +1969,29 @@ mod tests {
         assert!(hit.title.starts_with('\u{e4}') && hit.title.ends_with('\u{2026}'));
     }
 
+    /// Every text of a row and of the preview beside it.
+    fn texts(hit: &Hit) -> Vec<String> {
+        let mut texts: Vec<String> = [&hit.title, &hit.user, &hit.about, &hit.address, &hit.host]
+            .map(ToString::to_string)
+            .into();
+        texts.push(hit.parts.accessible_name().to_string());
+        texts.extend(hit.folder.iter().cloned());
+        texts
+    }
+
     /// The preview leaves out a password in an address, by the `@` behind it.
     /// Without its end an address would show the start of the password.
     #[test]
     fn a_cut_address_shows_no_password() {
-        for length in [1, 500, 5_000] {
+        let spaces = ["", " ", "\t\u{a0}", &" ".repeat(9_990), &" ".repeat(20_000)];
+        for (length, space) in [1, 500, 5_000]
+            .into_iter()
+            .flat_map(|length| spaces.map(|space| (length, space)))
+        {
             let password = "secret".repeat(length);
             for url in [
+                format!("//ida:{password}@example.com/"),
+                format!("https://ida:a@{password}.x"),
                 format!("https://ida:{password}@example.com/"),
                 // A `/` in a password typed by hand, and an `@`.
                 format!("https://ida:ge/{password}@example.com/"),
@@ -1984,15 +2000,19 @@ mod tests {
                 format!("ida:{password}@example.com"),
                 format!("https://{password}:{password}@example.com"),
             ] {
+                // In these two it stands where the user or the host does, and
+                // all of it is looked at.
+                let is_whole = space.len() + url.len() <= 10_000;
+                let is_no_password =
+                    is_whole && (url.starts_with("https://secret") || url.ends_with(".x"));
                 let entry = VaultEntry {
-                    url,
+                    url: format!("{space}{url}"),
                     ..VaultEntry::default()
                 };
                 let hit = Hit::new(&entry, 0, false, &"Vault".into());
-                let (address, host) = (&hit.address, &hit.host);
-                let user_is_shown = entry.url.starts_with("https://secret") && length < 5_000;
-                assert!(user_is_shown || !address.contains("secret"), "{address}");
-                assert!(!host.contains("secret"), "{host}");
+                for text in texts(&hit) {
+                    assert!(is_no_password || !text.contains("secret"), "{text}");
+                }
             }
         }
     }

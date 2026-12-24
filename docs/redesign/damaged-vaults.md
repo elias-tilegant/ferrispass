@@ -17,7 +17,8 @@ The rules for new code that reads a vault:
 | a list that is drawn as a whole | `MOST_ROWS` in the same file and `rows_left_out` in `src/ui/widgets/atoms.rs`; better a list that draws only the rows in view |
 | finding an entry or its kind in a text | `search::start_of`, for the tags `search::start_of_tags`, and for the extra fields `kinds::unprotected_fields` |
 | saying that a text is exactly another one | `search::whole`: a text that was cut is never the same as anything |
-| the start of an address | `start_of_address` in `src/ui/ds/components/field_card.rs`, which shows no part of a password |
+| an address on the screen | `without_password` in `src/ui/ds/components/field_card.rs` |
+| what kind of address it is, and its host | `start_of_address` in the same file. It is not for the screen: with the end of the host in it, it has the password too |
 | a secret that shows | `line_of_a_secret` in `src/ui/shown.rs`, which leaves no copy behind |
 | sorting by title | `sort_by_cached_key` with `search::by_title` |
 | an icon from a vault | `src/custom_icon.rs`, which draws every icon again as a small picture |
