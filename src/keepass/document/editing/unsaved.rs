@@ -21,7 +21,7 @@ use chrono::NaiveDateTime;
 use keepass::db::{Entry, GroupId, Icon, Times, Value, fields};
 
 use crate::keepass::document::entry_edit::{Extra, OpenedEntry, draft_of, merge_tags};
-use crate::keepass::document::files::{FileWrites, are_exactly};
+use crate::keepass::document::files::{FileWrites, are_exactly, by_name};
 use crate::keepass::document::{
     EntryDraft, EntryFile, OpenSince, VaultDocument, history_cap, is_star,
 };
@@ -173,17 +173,20 @@ fn take_out_of_field(
 /// The same for the files, as what has to be done to those of `now`. They count
 /// by their names, as extra fields do: there is one under each, whatever is in
 /// it. So nothing gets another name here, as a file does that an editor adds.
-fn take_out_of_files(before: &[EntryFile], after: &[EntryFile], now: &[EntryFile]) -> FileWrites {
-    let named = |files: &[EntryFile], name: &str| -> Option<EntryFile> {
-        files.iter().find(|file| file.name() == name).cloned()
-    };
-    let is_as_after = |file: &&EntryFile| named(now, file.name()) == named(after, file.name());
-    let was_there = |file: &&EntryFile| named(before, file.name()).is_some();
-    let added = after.iter().filter(is_as_after).filter(|it| !was_there(it));
-    let changed = before.iter().filter(is_as_after);
+pub(super) fn take_out_of_files(
+    before: &[EntryFile],
+    after: &[EntryFile],
+    now: &[EntryFile],
+) -> FileWrites {
+    let [was, then, is] = [before, after, now].map(by_name);
+    let is_as_after = |file: &&EntryFile| is.get(file.name()) == then.get(file.name());
+    let is_new = |file: &&EntryFile| !was.contains_key(file.name());
+    let has_gone = |file: &&EntryFile| then.get(file.name()) != Some(file);
+    let added = after.iter().filter(is_as_after).filter(is_new);
+    let changed = before.iter().filter(is_as_after).filter(has_gone);
     FileWrites {
         removed: added.map(|file| file.name().to_string()).collect(),
-        added: changed.filter(|it| !after.contains(it)).cloned().collect(),
+        added: changed.cloned().collect(),
     }
 }
 

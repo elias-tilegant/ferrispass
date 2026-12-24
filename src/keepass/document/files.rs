@@ -18,7 +18,7 @@ use super::editing::Unsaved;
 use crate::keepass::limits::{MAX_FILES_OF_AN_ENTRY, MAX_NEW_FILE_BYTES};
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 /// A file of an entry. A clone shares the contents, and they are wiped when
 /// the last one is dropped.
@@ -202,10 +202,11 @@ impl FileWrites {
 }
 
 /// The files of one version of an entry by their names, which are all
-/// different.
-type ByName<'a> = HashMap<&'a str, &'a EntryFile>;
+/// different. An entry can have a hundred thousand, so nobody looks for one in
+/// the list.
+pub(super) type ByName<'a> = HashMap<&'a str, &'a EntryFile>;
 
-fn by_name(files: &[EntryFile]) -> ByName<'_> {
+pub(super) fn by_name(files: &[EntryFile]) -> ByName<'_> {
     files.iter().map(|file| (file.name(), file)).collect()
 }
 

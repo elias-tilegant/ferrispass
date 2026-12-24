@@ -130,7 +130,10 @@ fn a_second_file_with_a_name_gets_another_one() {
 
 /// A vault with an entry that has one file under many names. Other programs
 /// write a file only once, whoever has it.
-fn one_file_under(names: usize, size: usize) -> (VaultDocument, String) {
+pub(in crate::keepass::document) fn one_file_under(
+    names: usize,
+    size: usize,
+) -> (VaultDocument, String) {
     let mut database = keepass::Database::new();
     let entry = database.root_mut().add_entry().id();
     for name in 0..names {

@@ -33,7 +33,7 @@ use std::collections::HashMap;
 use keepass::db::{Entry, EntryId, EntryMut, EntryRef, GroupId, History, Icon};
 
 use super::entry_edit::{FieldQuestion, OpenedEntry};
-use super::files::{Contents, are_exactly};
+use super::files::{ByName, Contents, are_exactly, by_name};
 use super::live::Since;
 use super::{
     Deleted, EditDone, EditOutcome, EntryDraft, EntryFile, MutationError, OpenSince, VaultDocument,
@@ -554,11 +554,15 @@ impl VaultDocument {
         let Some(mut entry) = self.database.entry_mut(id) else {
             return;
         };
-        let is_in = |all: &[EntryFile], file: &EntryFile| all.iter().any(|it| it.is_exactly(file));
-        for file in now.iter().filter(|file| !is_in(files, file)) {
+        let is_in = |all: &ByName, file: &EntryFile| {
+            let other = all.get(file.name());
+            other.is_some_and(|other| other.is_exactly(file))
+        };
+        let (wanted, held) = (by_name(files), by_name(&now));
+        for file in now.iter().filter(|file| !is_in(&wanted, file)) {
             entry.remove_attachment_by_name(file.name());
         }
-        for file in files.iter().filter(|file| !is_in(&now, file)) {
+        for file in files.iter().filter(|file| !is_in(&held, file)) {
             entry.add_attachment(file.name(), file.value());
         }
     }

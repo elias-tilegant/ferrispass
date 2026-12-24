@@ -5,6 +5,7 @@ use zeroize::Zeroizing;
 use super::*;
 use crate::domain::{VaultGroup, VaultSnapshot};
 use crate::keepass::KeePassRepository;
+use crate::keepass::document::files::tests::one_file_under;
 use crate::keepass::document::{DecodedDatabase, EntryField, EntryFile, FAVORITE_TAG};
 use crate::keepass::merge::{self, Resolutions};
 
@@ -499,6 +500,28 @@ fn an_editing_prints_no_value() {
     for (number, secret) in secrets.into_iter().enumerate() {
         assert!(!printed.contains(secret), "number {number}");
     }
+}
+
+/// The vault can have one file under a hundred thousand names, and an entry
+/// with an unsaved edit is put together again with every change of it. Ten
+/// times the names take ten times as long and not a hundred times.
+#[test]
+fn an_edit_looks_for_no_file_in_the_whole_list() {
+    let time_for = |names: usize| {
+        let (mut doc, entry) = one_file_under(names, 10);
+        let id = doc.entry_id(&entry).expect("the entry");
+        let files = doc.held_files(id);
+        let rounds = (0..5).map(|_| {
+            let start = std::time::Instant::now();
+            doc.put_files(id, &files);
+            let writes = unsaved::take_out_of_files(&files, &files, &files);
+            assert!(writes.is_empty());
+            start.elapsed()
+        });
+        rounds.min().expect("five rounds")
+    };
+    let (many, more) = (time_for(1_000), time_for(10_000));
+    assert!(more < 40 * many, "{more:?} after {many:?}");
 }
 
 fn file(name: &str, contents: &str) -> EntryFile {
