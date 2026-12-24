@@ -5,8 +5,9 @@ use chrono::{Datelike, NaiveDate};
 #[cfg(test)]
 mod tests;
 
-/// The month of this day.
-pub(super) fn month_text(day: NaiveDate) -> String {
+/// The month of this day, for every place that shows until when a card is
+/// valid.
+pub fn month_text(day: NaiveDate) -> String {
     let (month, year) = (day.month(), day.year());
     if (2000..2100).contains(&year) {
         format!("{month:02}/{:02}", year % 100)

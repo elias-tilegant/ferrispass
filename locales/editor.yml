@@ -146,7 +146,8 @@ editor:
       de: PIN
     holder:
       en: Name on card
-      de: Name auf der Karte
+      # In two lines "Karte" would stand alone.
+      de: "Name auf der\u00a0Karte"
   # Under a field that was changed, and in the line above all fields.
   check:
     system_number:

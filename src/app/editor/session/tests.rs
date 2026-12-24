@@ -351,8 +351,17 @@ fn a_session_prints_no_value() {
     let bench = bench();
     let mut editor = bench.editor();
     editor.set_text(key("Portal"), "south");
+    editor.set_text(EntryField::Expires, "31/97");
     let printed = format!("{editor:?} {:?}", editor.changes());
-    for secret in ["in the file", "alice", "Portal", "south", "JBSW", "mail"] {
+    for secret in [
+        "in the file",
+        "alice",
+        "Portal",
+        "south",
+        "JBSW",
+        "mail",
+        "31/97",
+    ] {
         assert!(!printed.contains(secret), "{secret}: {printed}");
     }
 }
@@ -599,6 +608,7 @@ fn half_a_month_changes_no_date() {
     let expires = FormField::from(EntryField::Expires);
     let in_file = Some(end_of_day(march(14), &Local));
     let mut card = editor(&card(in_file));
+    card.set_text(&expires, "11/28");
     card.set_text(&expires, "11/2");
     assert_eq!(card.text(&expires).as_str(), "11/2");
     assert_eq!(card.fields().expires, in_file);
