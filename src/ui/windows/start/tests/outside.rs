@@ -41,6 +41,22 @@ fn a_file_brings_the_window_with_it(cx: &mut TestAppContext) {
     }
 }
 
+/// Somebody lets FerrisPass open at login before there is a vault. Nobody has
+/// asked for a window then, and the first one is for the Dock.
+#[gpui::test]
+fn a_login_without_a_vault_shows_no_window(cx: &mut TestAppContext) {
+    let state = prepare(cx);
+    cx.update(|cx| {
+        cx.set_global(window::ComesWithTheApp);
+        crate::app::open_main_window_at_login_for_test(cx, state.clone());
+    });
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| cx.windows().len()), 0);
+    cx.update(crate::app::show_main_window);
+    cx.run_until_parked();
+    the_window(cx, state, Rc::default()).on(cx, Step::Welcome);
+}
+
 /// Two clicks in the Dock before the window is there.
 #[gpui::test]
 fn there_is_one_window(cx: &mut TestAppContext) {

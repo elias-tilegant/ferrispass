@@ -274,6 +274,13 @@ pub(crate) fn open_main_window_for_test(cx: &mut App, state: Entity<AppState>) {
     open_main_window(cx, state, None, true);
 }
 
+/// The same after a login that opened FerrisPass.
+#[cfg(test)]
+pub(crate) fn open_main_window_at_login_for_test(cx: &mut App, state: Entity<AppState>) {
+    share_state(&state, cx);
+    open_main_window(cx, state, None, false);
+}
+
 /// The same without the window.
 #[cfg(test)]
 pub(crate) fn share_state_for_test(cx: &mut App, state: Entity<AppState>) {
