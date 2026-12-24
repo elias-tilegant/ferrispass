@@ -242,6 +242,7 @@ impl AppState {
             }
         }
         self.parked_order.retain(|path| path != target);
+        self.merged_files.retain(|path| path != target);
         if self.parked.remove(target).is_some() {
             self.rotate_auto_type_context();
         }

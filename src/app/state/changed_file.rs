@@ -469,7 +469,7 @@ impl AppState {
                 // Nobody hears about a vault that is locked, also not whoever
                 // has another one in front.
                 if brings_something && self.vault_session_is_current(&merge.target, merge.vault) {
-                    self.merged_files.push(file_name(&merge.target));
+                    self.merged_files.push(merge.target.clone());
                     cx.notify();
                 }
                 let another_goes_on = self.go_on_after(&merge, queued, cx);
@@ -567,7 +567,7 @@ impl AppState {
         }
         let mut vaults = std::mem::take(&mut self.merged_files);
         vaults.dedup();
-        vaults
+        vaults.iter().map(|vault| file_name(vault)).collect()
     }
 }
 

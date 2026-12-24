@@ -472,6 +472,25 @@ fn a_vault_that_is_just_being_unlocked_stays(cx: &mut TestAppContext) {
     );
 }
 
+/// What another program had written into a vault is told once somebody looks.
+/// Not about a vault that is off the list by then.
+#[gpui::test]
+fn no_word_about_a_merge_outlives_the_vault(cx: &mut TestAppContext) {
+    if !run_in_own_home(module_path!(), "no_word_about_a_merge_outlives_the_vault") {
+        return;
+    }
+    let app = bench(&["one", "two"], cx);
+    app.open("one", cx);
+    app.open("two", cx);
+    app.state.update(cx, |state, _| {
+        state.merged_files = vec![app.path("one"), app.path("two")];
+    });
+    assert_eq!(app.remove("one", cx), Ok(()));
+    app.state.update(cx, |state, _| {
+        assert_eq!(state.take_merged_files(), ["two.kdbx"]);
+    });
+}
+
 /// Whoever is even faster and connects it anew keeps that as well, and Touch ID
 /// too. There is nothing to say then.
 #[gpui::test]

@@ -398,9 +398,9 @@ pub struct AppState {
     /// [`Overlay::FileConflict`] shows it. It holds what was read from the
     /// file, so it goes with the overlay and with every lock.
     file_conflict: Option<Box<FileConflict>>,
-    /// The file names of vaults that were merged with their file, until the
-    /// window has said so.
-    merged_files: Vec<String>,
+    /// The vaults that were merged with their file, until the window has said
+    /// so.
+    merged_files: Vec<PathBuf>,
     /// New master passwords on their way into the file.
     key_changes: HashMap<VaultSessionId, master_password::KeyChange>,
     /// How the last change of a master password went, by path. Nothing in it
