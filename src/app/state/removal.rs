@@ -134,6 +134,7 @@ impl AppState {
                     state.leave_pending_notice(notice);
                 } else if state.vault_session_id_for(&target).is_none() {
                     state.remove_recent(&target, cx);
+                    state.forget_made_here(&target, cx);
                 } else {
                     // Unlocked again meanwhile, it stays: somebody wants it.
                     // The unlock can have read the settings of the sync just

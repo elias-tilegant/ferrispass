@@ -54,6 +54,15 @@ impl MadeHere {
         });
     }
 
+    /// Nothing is remembered of `vault` any more. True if that is to be written
+    /// down.
+    #[must_use]
+    pub fn forget(&mut self, vault: &Path) -> bool {
+        let before = self.vaults.len();
+        self.vaults.retain(|record| record.path != vault);
+        self.vaults.len() < before
+    }
+
     /// The master password of `vault` was typed, and it was right. True if
     /// that is to be written down.
     #[must_use]

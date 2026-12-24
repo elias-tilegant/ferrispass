@@ -42,6 +42,13 @@ impl AppState {
         cx.notify();
     }
 
+    /// The vault at `path` was removed, and its path goes from that file too.
+    pub(super) fn forget_made_here(&mut self, path: &Path, cx: &mut Context<Self>) {
+        if self.made_here.forget(path) {
+            self.save_made_here(cx);
+        }
+    }
+
     /// Somebody typed the master password of `vault`, and it was right.
     pub(super) fn count_typed_unlock(&mut self, vault: &Path, cx: &mut Context<Self>) {
         if self.made_here.typed(vault) {
