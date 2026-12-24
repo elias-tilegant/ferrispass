@@ -261,8 +261,10 @@ impl Editor {
     /// The inputs the page needs now, those that were there with what they
     /// have. Then each shows what the form has.
     pub(super) fn renew_boxes(&mut self, window: &mut Window, cx: &mut Context<MainView>) {
+        // What a field was like decides whether it is hidden.
+        let wanted = self.wanted();
         let mut before = std::mem::take(&mut self.boxes);
-        for (key, sort, secret) in self.wanted() {
+        for (key, sort, secret) in wanted {
             let known = before
                 .iter()
                 .position(|field| field.key == key && field.sort == sort && field.secret == secret);

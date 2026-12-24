@@ -230,3 +230,17 @@ fn a_key_for_codes_is_hidden_once_it_is_one(cx: &mut TestAppContext) {
     assert_eq!(app.input(cx, code.clone()), "");
     assert!(app.is_masked(cx, code));
 }
+
+/// A key that is hidden stays hidden, and keeps the cursor, when the form is
+/// laid out anew around it.
+#[gpui::test]
+fn a_hidden_key_stays_hidden_when_the_form_changes(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    app.edit_entry(cx, "Savings");
+    let code = EntryField::OneTimeCode;
+    app.go(cx, code.clone());
+    app.with(cx, |view, window, cx| view.lay_out_form(window, cx));
+    assert_eq!(app.input(cx, code.clone()), "");
+    assert!(app.is_masked(cx, code.clone()));
+    assert!(app.cursor_is_in(cx, code));
+}
