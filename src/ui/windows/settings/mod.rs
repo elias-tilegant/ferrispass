@@ -64,7 +64,7 @@ use crate::app::actions::{LockVault, SETTINGS_CONTEXT, SettingsSelect};
 use crate::app::services::settings::{SettingsEvent, SettingsStore};
 use crate::app::services::{menubar, shortcuts};
 use crate::app::{AppState, RemovalRefused, VaultStatus};
-use crate::platform::minimized;
+use crate::platform::{minimized, on_display};
 use crate::tr;
 use crate::ui::AppShell;
 use crate::ui::ds::ActiveTokens as _;
@@ -510,7 +510,7 @@ impl SettingsView {
     }
 
     /// The window takes the size of a new text size, and the buttons of macOS
-    /// the place they have in it.
+    /// the place they have in it. It stays on its display.
     fn fit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text_size = cx.ds().text_size;
         if std::mem::replace(&mut self.fits, text_size) == text_size {
@@ -519,6 +519,10 @@ impl SettingsView {
         window.defer(cx, move |window, cx| {
             window.resize(size_for(text_size, room(window.display(cx))));
             window.set_traffic_light_position(buttons_at(true, text_size));
+            // GPUI hands the size to macOS a moment later, in the order in
+            // which such things were asked for.
+            cx.spawn(async |_| on_display::keep_on_display(&title()))
+                .detach();
         });
     }
 

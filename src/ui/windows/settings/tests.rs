@@ -46,6 +46,7 @@ fn bench(cx: &mut TestAppContext) -> Bench {
     crate::platform::activation::fake::reset();
     minimized::fake::put(None);
     minimized::fake::take_sent_there();
+    on_display::fake::take_looked_at();
     crate::platform::status_item::fake::reset();
     login_item::fake::reset();
     crate::app::services::system_state::fake::reset();
@@ -286,6 +287,7 @@ fn it_is_as_large_as_its_text(cx: &mut TestAppContext) {
     app.open(cx, None);
     let bounds = |cx: &mut TestAppContext| see(cx).update(|window, _| window.bounds().size);
     assert_eq!(bounds(cx), size(px(800.), px(660.)));
+    assert!(on_display::fake::take_looked_at().is_empty());
     with(cx, |_, _, cx| {
         change_in_memory(cx, |settings| settings.text_size = TextSize::Large);
         general::redraw(cx);
@@ -294,6 +296,7 @@ fn it_is_as_large_as_its_text(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(bounds(cx), size_for(TEXT_SIZE_LARGE, None));
     assert_eq!(bounds(cx), size(px(924.), px(762.)));
+    assert_eq!(on_display::fake::take_looked_at(), [title().to_string()]);
 }
 
 /// Nobody can make it smaller, so on a small display it takes what is there.

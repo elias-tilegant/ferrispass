@@ -22,23 +22,34 @@ pub fn is_minimized(title: &str) -> bool {
 }
 
 #[cfg(all(target_os = "macos", not(test)))]
+pub(super) use system::windows_called;
+
+#[cfg(all(target_os = "macos", not(test)))]
 mod system {
     use gpui::Window;
     use objc2::MainThreadMarker;
-    use objc2_app_kit::NSApplication;
+    use objc2::rc::Retained;
+    use objc2_app_kit::{NSApplication, NSWindow};
+
+    /// The windows of the app with this title. None away from the main thread.
+    pub(in crate::platform) fn windows_called(title: &str) -> Vec<Retained<NSWindow>> {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return Vec::new();
+        };
+        let windows = NSApplication::sharedApplication(mtm).windows();
+        let called = windows.iter();
+        called
+            .filter(|window| window.title().to_string() == title)
+            .collect()
+    }
 
     pub(super) fn minimize(window: &mut Window) {
         window.minimize_window();
     }
 
     pub(super) fn is_minimized(title: &str) -> bool {
-        MainThreadMarker::new().is_some_and(|mtm| {
-            let windows = NSApplication::sharedApplication(mtm).windows();
-            let mut called = windows
-                .iter()
-                .filter(|window| window.title().to_string() == title);
-            called.any(|window| window.isMiniaturized())
-        })
+        let called = windows_called(title);
+        called.iter().any(|window| window.isMiniaturized())
     }
 }
 

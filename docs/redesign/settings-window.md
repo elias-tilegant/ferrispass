@@ -52,7 +52,7 @@ The page of a vault has a row that prints its emergency sheet, with the words of
 
 1. ⌘, from the main window, from quick access and from the menu bar, also while FerrisPass is hidden.
 2. The red button and ⌘W close the settings and leave the vault open. The next ⌘W locks.
-3. Change the text size: the window grows, and its three buttons stay in their place.
+3. Change the text size: the window grows, and its three buttons stay in their place. Do it with the window at the lower edge of the display and at the right one: afterwards all of it is there, beside the Dock.
 4. The window on a small and on a second display.
 5. VoiceOver through each page: the title, the names and values of the switches and picks, what unfolds, and an error at its field.
 6. Type a master password while another program watches the keys.
