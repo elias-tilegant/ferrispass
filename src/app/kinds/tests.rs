@@ -1003,6 +1003,28 @@ fn a_long_value_is_cut_before_its_blanks_are() {
     );
 }
 
+/// Of two fields with one name the first counts, for whoever leaves out the
+/// protected ones too. No vault that was read has two.
+#[test]
+fn behind_a_protected_field_no_other_of_its_name_counts() {
+    let mut both = entry("Nordhafen", &[]);
+    for (value, protected) in [("NHP", true), ("NHQ", false)] {
+        both.custom_fields.push(CustomField {
+            key: KEY_SID.into(),
+            value: value.into(),
+            protected,
+        });
+    }
+    assert_eq!(field(&both, KEY_SID), Some("NHP"));
+    assert_eq!(unprotected_fields(&both).count(), 0);
+    both.custom_fields.reverse();
+    assert_eq!(field(&both, KEY_SID), Some("NHQ"));
+    let shown: Vec<&str> = unprotected_fields(&both)
+        .map(|field| field.value.as_str())
+        .collect();
+    assert_eq!(shown, ["NHQ"]);
+}
+
 /// The kind is read with every key, of every entry.
 #[test]
 fn of_many_fields_and_tags_only_the_first_are_read() {

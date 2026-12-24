@@ -855,6 +855,39 @@ fn a_title_that_goes_on_out_of_sight_is_not_named_exactly() {
     }
 }
 
+/// The same with the fields of a system: a row shows "100" for a client that
+/// goes on out of sight. A title that is the query still names it.
+#[test]
+fn a_field_that_goes_on_out_of_sight_names_no_system() {
+    let blanks = " ".repeat(10_000);
+    for (cut, end, exact) in [
+        ("SAP_CLIENT", String::new(), true),
+        ("SAP_CLIENT", "   ".into(), true),
+        ("SAP_CLIENT", format!("{blanks}old"), false),
+        ("SAP_SID", format!("{blanks}old"), false),
+        ("SAP_HOST", format!("{blanks}old"), true),
+    ] {
+        for title in ["", "Nordhafen", "NHP 100", "NHP 100 old"] {
+            let fields = [
+                ("SAP_SID", "NHP"),
+                ("SAP_CLIENT", "100"),
+                ("SAP_HOST", "nhp"),
+            ];
+            let mut entry = with_fields(
+                entry("a", title),
+                &fields.map(|(key, value)| (key, value, false)),
+            );
+            for field in &mut entry.custom_fields {
+                if field.key == cut {
+                    field.value.push_str(&end);
+                }
+            }
+            let exact = exact || title == "NHP 100";
+            assert_eq!(names_exactly(&entry, "nhp 100"), exact, "{title}, {cut}");
+        }
+    }
+}
+
 /// Sorting compares each entry with many others, and a title can be long.
 #[test]
 fn a_title_is_made_ready_for_sorting_once() {

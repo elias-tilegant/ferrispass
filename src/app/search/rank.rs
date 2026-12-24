@@ -56,8 +56,9 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, Local};
 
-use crate::app::kinds::{self, EntryKind, SapRole, SapSystem, Sid};
+use crate::app::kinds::{self, EntryKind, KEY_SID, SapRole, SapSystem, Sid};
 use crate::domain::{CustomField, VaultEntry, VaultSnapshot};
+use crate::launch::sap::KEY_CLIENT;
 
 use super::{TextQuery, by_title, start_of, start_of_tags, whole};
 
@@ -283,9 +284,18 @@ fn exact_identifier(
 /// client, and either both come from the custom fields, or the title is the
 /// same SID and client and nothing else, or followed by one role word. A
 /// title that goes on after the client, like "NHP 100 Nordhafen alt", names
-/// no system, although the kinds read it as NHP 100. `None` otherwise.
+/// no system, although the kinds read it as NHP 100. Neither does a field that
+/// is too long to look at whole. `None` otherwise.
 fn system_identifier(entry: &VaultEntry, kind_of: fn(&VaultEntry) -> EntryKind) -> Option<String> {
     let identifier = sid_and_client(&kind_of(entry))?;
+    // The kinds read the start of a field that is too long to look at. What is
+    // cut can go on with anything, so it names no system exactly.
+    let is_cut = |field: &CustomField| {
+        [KEY_SID, KEY_CLIENT].contains(&field.key.as_str()) && whole(&field.value).is_none()
+    };
+    if kinds::unprotected_fields(entry).any(is_cut) {
+        return None;
+    }
     let Some((sid, client)) = kinds::title_pattern(&entry.title) else {
         // The kinds take a SID or a client from the title only when it
         // starts with both. This one does not, so both came from the fields.
