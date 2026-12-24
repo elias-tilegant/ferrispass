@@ -665,6 +665,47 @@ fn a_file_comes_back_although_another_entry_went() {
     }
 }
 
+/// An earlier version can be out of the vault and only in the entry without
+/// its edit. Its files go with the next entry that is removed for good, and it
+/// does not come back without them.
+#[test]
+fn no_version_comes_back_without_its_files() {
+    for with_its_folder in [false, true] {
+        let mut bench = bench();
+        bench.doc.database.meta.history_max_items = Some(1);
+        bench.doc.refresh_snapshot();
+        let mut editing = bench.doc.edit_entry(&bench.entry).expect("the entry");
+        for files in [&[file("Contract.pdf", "one")][..], &[]] {
+            bench.save_files(&mut editing, files);
+            bench.settle(&mut editing);
+        }
+        let before = random::looks(&bench.doc, &bench.entry);
+        assert_eq!(before.len(), 2, "one version, with the contract");
+        let folder = bench.folder.clone();
+        let plans = bench.doc.create_group(&folder, "Plans").expect("a folder");
+        let mut other = named("Other", "x");
+        other.files = vec![file("Plan.pdf", "three")];
+        let other = bench.doc.create_entry(&plans, &other).expect("an entry");
+        bench.settle(&mut editing);
+
+        bench.save(&mut editing, "not in the file");
+        if with_its_folder {
+            bench.doc.delete_group(&plans).expect("in the trash");
+            bench.doc.delete_group_permanent(&plans).expect("removed");
+        } else {
+            bench.doc.delete_entry_permanent(&other).expect("removed");
+        }
+        bench.doc.discard_editing(&mut editing).expect("given up");
+        let after = random::looks(&bench.doc, &bench.entry);
+        assert!(
+            random::are_among(&after, &before),
+            "folder: {with_its_folder}"
+        );
+        bench.through_the_file();
+        assert_eq!(bench.passwords().0, "in the file");
+    }
+}
+
 /// What was changed elsewhere stays, and counts as in the file.
 #[test]
 fn files_from_elsewhere_stay_next_to_those_from_here() {
