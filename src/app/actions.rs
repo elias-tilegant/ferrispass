@@ -238,10 +238,12 @@ pub(crate) fn main_window(cx: &App) -> Option<AnyWindowHandle> {
 }
 
 /// Whether anybody can see the main window. Closing it only hides it, and a
-/// vault can be unlocked from the quick access panel then. Not from inside an
-/// update of that window, where the answer is no.
+/// vault can be unlocked from the quick access panel then. The window of the
+/// first start stands in for it and shows none of its questions. Not from
+/// inside an update of the main window, where the answer is no.
 pub(crate) fn main_window_is_visible(cx: &mut App) -> bool {
-    main_window(cx).is_some_and(|main| {
+    let main = main_window(cx).filter(|main| start::handle(cx) != Some(*main));
+    main.is_some_and(|main| {
         main.update(cx, |_root, window, _cx| window.is_visible())
             .unwrap_or(false)
     })
