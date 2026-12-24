@@ -377,6 +377,10 @@ vault_settings:
     both:
       en: Touch ID and sync for this vault are deleted.
       de: Touch ID und Abgleich für diesen Tresor werden gelöscht.
+    # On the page Security. They are hidden here and not in the vault.
+    hidden_notices:
+      en: FerrisPass also forgets which security notices you have hidden on this Mac.
+      de: FerrisPass vergisst dabei auch, welche Sicherheitshinweise du auf diesem Mac ausgeblendet hast.
     unsaved:
       en: Something in it is not saved yet. Save it first.
       de: Darin ist noch etwas nicht gesichert. Sichere es zuerst.

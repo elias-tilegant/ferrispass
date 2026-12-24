@@ -548,7 +548,11 @@ fn disconnecting_says_what_stays_and_what_becomes_of_the_sign_in() {
 fn removing_names_what_goes_and_what_stays() {
     let asks = |touch_id, sync| {
         let facts = Facts {
-            stored: StoredForVault { touch_id, sync },
+            stored: StoredForVault {
+                touch_id,
+                sync,
+                hidden_notices: false,
+            },
             ..private()
         };
         facts.remove().says
@@ -567,6 +571,15 @@ fn removing_names_what_goes_and_what_stays() {
         asks(true, true),
         format!("{stays} Touch ID and sync for this vault are deleted.")
     );
+    let hides = Facts {
+        stored: StoredForVault {
+            hidden_notices: true,
+            ..StoredForVault::default()
+        },
+        ..private()
+    };
+    let forgets = "FerrisPass also forgets which security notices you have hidden on this Mac.";
+    assert_eq!(hides.remove().says, format!("{stays} {forgets}"));
 
     // A synced one, locked: the copy stays, and the sign-in goes along.
     let mut facts = synced(SyncProvider::SharePoint, SyncStage::UpToDate);
@@ -866,6 +879,7 @@ fn every_vault(mut look: impl FnMut(&Facts)) {
                                     stored: StoredForVault {
                                         touch_id,
                                         sync: is_synced,
+                                        hidden_notices: pick(number, &BOTH),
                                     },
                                     touch_id_is_outdated,
                                     sensor: pick(number, &BOTH),

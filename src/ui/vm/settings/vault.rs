@@ -711,7 +711,9 @@ impl Facts {
             (false, true) => Some(tr!("vault_settings.remove.sync")),
             (false, false) => None,
         };
-        let says = [self.stays(), goes, self.sign_in_afterwards()];
+        let hidden = self.stored.hidden_notices;
+        let hidden = hidden.then(|| tr!("vault_settings.remove.hidden_notices"));
+        let says = [self.stays(), goes, hidden, self.sign_in_afterwards()];
         Question {
             says: say_if_any(says.into_iter().flatten())
                 .unwrap_or_else(|| tr!("vault_settings.remove.only_the_list")),

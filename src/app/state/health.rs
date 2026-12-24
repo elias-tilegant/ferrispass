@@ -388,6 +388,13 @@ impl AppState {
         Ok(())
     }
 
+    /// Whether a notice about the vault is hidden on this Mac and not in the
+    /// vault. No, if nobody can read it.
+    pub(super) fn hides_notices_of(&self, path: &Path) -> bool {
+        self.notes_about(path)
+            .is_ok_and(|notes| notes.hidden.values().any(|hidden| *hidden))
+    }
+
     /// For a vault that is taken off the list.
     pub(super) fn forget_notes_about(&self, path: &Path) -> Result<(), NotesError> {
         self.keep_notes_about(path, VaultNotes::default())

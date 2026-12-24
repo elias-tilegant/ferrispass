@@ -133,10 +133,13 @@ fn sharepoint(path: &Path, account: &str) -> SyncConfig {
 const NOTHING: StoredForVault = StoredForVault {
     touch_id: false,
     sync: false,
+    hidden_notices: false,
 };
+/// But for the notices, which a private vault keeps in its file.
 const EVERYTHING: StoredForVault = StoredForVault {
     touch_id: true,
     sync: true,
+    hidden_notices: false,
 };
 
 #[gpui::test]
@@ -213,6 +216,31 @@ fn the_notes_about_the_vault_go_with_it(cx: &mut TestAppContext) {
     app.open("one", cx);
     assert_eq!(last_day(&app, "one", cx), None);
     assert_eq!(last_day(&app, "two", cx), day);
+}
+
+/// The question before it names the notices that are hidden here, for a locked
+/// vault as well, and only if there are any: a day that was noted is none, and
+/// neither is a notice that shows here although the vault hides it.
+#[gpui::test]
+fn hidden_notices_are_known_before_the_vault_goes(cx: &mut TestAppContext) {
+    if !run_in_own_home(
+        module_path!(),
+        "hidden_notices_are_known_before_the_vault_goes",
+    ) {
+        return;
+    }
+    let app = bench(&["one", "two", "three"], cx);
+    notes::save(&app.path("one"), &some_notes()).expect("kept");
+    let shows = VaultNotes {
+        hidden: [("an-id".to_owned(), false)].into(),
+        ..some_notes()
+    };
+    notes::save(&app.path("two"), &shows).expect("kept");
+    let hides = |name, cx: &TestAppContext| app.stored(name, cx).hidden_notices;
+    let all = ["one", "two", "three"];
+    assert_eq!(all.map(|name| hides(name, cx)), [true, false, false]);
+    assert_eq!(app.remove("one", cx), Ok(()));
+    assert!(!hides("one", cx));
 }
 
 /// Notes that cannot be deleted keep the vault in the list, where somebody can
@@ -916,7 +944,7 @@ fn disconnecting_a_vault_leaves_the_others_alone(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let only_touch_id = StoredForVault {
         touch_id: true,
-        sync: false,
+        ..NOTHING
     };
     assert_eq!(app.stored("one", cx), only_touch_id);
     assert_eq!(app.stored("three", cx), only_touch_id);

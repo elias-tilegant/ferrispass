@@ -16,6 +16,8 @@ pub struct StoredForVault {
     pub touch_id: bool,
     /// The settings of its sync.
     pub sync: bool,
+    /// Which notices of the page Security are hidden on this Mac.
+    pub hidden_notices: bool,
 }
 
 /// Why a vault was not removed. Nothing has changed then.
@@ -59,6 +61,7 @@ impl AppState {
         StoredForVault {
             touch_id: self.uses_touch_id(target),
             sync: self.has_sync_binding_for(target) || crate::sync::config::is_on_record(target),
+            hidden_notices: self.hides_notices_of(target),
         }
     }
 
