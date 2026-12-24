@@ -11,12 +11,12 @@ use std::path::PathBuf;
 use gpui::{App, AppContext as _, Context, Entity, Task};
 use zeroize::Zeroizing;
 
-use super::failure::Refusal;
+use super::failure::{Refusal, UnlockFailure};
 use super::held::{self, Unlocked};
 use crate::app::AppState;
 use crate::app::services::settings::SettingsStore;
-use crate::keepass::KeePassRepository;
 use crate::keepass::limits::{KdfCost, confirm_kdf_cost};
+use crate::keepass::{KeePassRepository, VaultDocument};
 
 /// The key file that goes with the password.
 pub enum KeyFile {
@@ -74,6 +74,18 @@ pub fn open(
 }
 
 impl Opened {
+    /// The vault, for a lock screen that is not the one of the state. It has
+    /// no changes that wait behind a lock.
+    pub(crate) fn document(self) -> Result<VaultDocument, Refusal> {
+        match self.result? {
+            Unlocked::File(document) => Ok(*document),
+            Unlocked::Held => Err(Refusal {
+                failure: UnlockFailure::SavedMeanwhile,
+                cost: None,
+            }),
+        }
+    }
+
     /// Shows the vault, or why it stays locked. Nothing happens if this is no
     /// longer the current attempt. The number covers going to another vault
     /// and back, which the path alone cannot tell.

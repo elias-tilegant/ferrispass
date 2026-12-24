@@ -19,9 +19,6 @@ join:
     text:
       en: Paste the link you were given. A link to the file in SharePoint or OneDrive works as well.
       de: Füg den Link ein, den du bekommen hast. Ein Link zur Datei in SharePoint oder OneDrive passt auch.
-    second_vault:
-      en: It becomes a second vault next to “%{vault}”.
-      de: Er wird ein zweiter Tresor neben „%{vault}“.
     # What is behind it, only Microsoft knows.
     points_to:
       en: This link leads to %{keeper}.

@@ -47,12 +47,34 @@ Closing the last window locks. An entry in the main window that is not saved yet
 
 Questions of the main window, such as the one about a file that another program changed, do not open while this is the only window. If the last change of a vault could not be saved before a lock, the last page leads to the main window, which says so and helps.
 
+## One more vault
+
+"New vault…" and "Join a shared vault…" stand in the plus over the vaults and in the switcher (⌘O) of the new main window. Both open this window in front of the main one, on the page with the name and the place, or on the page for the link. The pages, their order and what they wipe are the same. There is no welcome and there are no pages about the shortcut and the login, so the dots count what is left.
+
+What the pages are for is a value, `Purpose` in `src/app/start/purpose.rs`. It says where they begin, what is before the first page and what comes after the vault. Signing in again for a vault that is there would be a third one, with that vault in it.
+
+- Nothing changes in the main window until the last page is done: not the vault, not what is open over it, not what somebody has typed. The new vault is unlocked behind the one in front and stands on the list behind it. A shared vault has its lock screen here, and the one of the main window is not touched.
+- Then the main window goes to the new vault, and the other one stays unlocked. If somebody is in the middle of something there, it stays: an entry that is not saved, a folder that gets a name, a question about two versions or about a save that failed. A notice says that the vault is ready and that ⌘O leads to it.
+- The page with the emergency sheet is the last one. Ferris is glad in the empty vault, by the rules he has there.
+- The way back on the first page is called "Cancel". It closes the window, and so do Escape and ⌘W. The main window has the keyboard then. Closing it on the page with the sheet leads to the new vault, because there is one by then.
+- A lock wipes and closes it, on every page and for every reason, also when the lock comes by itself. It does not bring FerrisPass in front of another app. If the vault was just being made, it is on the list, locked.
+- ⌘L locks everything from here as well, and ⌘, opens the settings in the main window. This window stays.
+- A second request brings the same window to the front. It changes to the other way only if nobody has typed or chosen anything.
+- Quitting and the restart for an update ask the main window. If that has an entry that is not saved, it comes forward and says so.
+- A file belongs to the main window, wherever it is dropped, and what was typed here stays.
+- A vault keeps its name and place while it is unlocked, also if its file is gone: its next save would write over the new one. This is asked again right before the new vault is made.
+- A shared vault that is on this Mac already is not fetched again. The main window shows it, or asks for its password.
+- The name is filled in only if no vault has it yet.
+
+The old window keeps its own screen for a shared vault. Signing in again and connecting a vault that is there also use that screen for now.
+
 ## Different from the design
 
 - The welcome has three ways and not four. "Move from another app" waits for the import.
 - "Show" on the last page opens Quick Access, which is what a click on the menu bar icon does.
 - The last page has no verb for another shortcut, because there is no page to go to yet.
 - When FerrisPass opens at login and there is no vault, no window comes up.
+- The first page of one more vault says "a vault of its own next to …" and not "a second vault", because it may be the third.
 
 ## Left to check on a Mac
 
@@ -67,4 +89,7 @@ Questions of the main window, such as the one about a file that another program 
 - a file opened in the Finder after the window was closed, and after a login without a window;
 - VoiceOver switched on and off with Cmd+F5 while the words are on the page;
 - an external display with another scale;
-- a small display, such as 1024 by 640, with the Dock at the bottom and the larger text.
+- a small display, such as 1024 by 640, with the Dock at the bottom and the larger text;
+- one more vault: the window in front of a main window that is on a second display, that fills the screen, and that is near the edge;
+- after one more vault the keyboard is in the main window, and after a lock by itself another app keeps it;
+- a file from the Finder dropped on either window right after something was typed there.

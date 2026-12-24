@@ -2,6 +2,7 @@
 //! notices.
 
 use super::*;
+use crate::app::start::purpose::Way;
 use crate::platform::key_repeat;
 use crate::ui::vm::lock::Stage;
 
@@ -351,6 +352,10 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.has_the_new_window() {
+            self.add_a_vault(Way::Join, cx);
+            return;
+        }
         // Every overlay replaces the entry editor, so a draft in it has to
         // be settled first.
         if self.stays_with_this_vault(cx) {
@@ -536,7 +541,11 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        window.push_notification("Create-vault flow is coming soon.", cx);
+        if self.has_the_new_window() {
+            self.add_a_vault(Way::New, cx);
+        } else {
+            window.push_notification("Create-vault flow is coming soon.", cx);
+        }
     }
 
     pub(super) fn on_action_toggle_theme(

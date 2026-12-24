@@ -83,4 +83,3 @@ main.edit.save_first                 the main window: the editor
 main.edit.system_number_wrong        the main window: the editor
 start.reach.other_shortcut           the first start, its last page
 start.first_entry.got_it             the first start, the first entry of a new vault
-join.link.second_vault               the pages for joining a shared vault

@@ -36,10 +36,12 @@ use std::sync::{
 use std::time::{Duration, SystemTime};
 use zeroize::Zeroizing;
 
+mod beside;
 mod binding;
 mod browse;
 mod changed_file;
 mod connect;
+pub(crate) use beside::Fetching;
 pub(crate) use connect::Fetched;
 mod editor;
 mod failed_saves;

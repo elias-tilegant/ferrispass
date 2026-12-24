@@ -61,6 +61,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
+mod added_vault;
 mod auto_type;
 mod commands;
 pub mod entry_edit;

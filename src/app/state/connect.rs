@@ -17,6 +17,26 @@ pub(crate) enum Fetched {
     Failed(Stop),
 }
 
+/// Brings the file here and connects it, in the background. `None` if nobody
+/// waits for it any more by the time it is here: then nothing is written.
+pub(super) fn fetch(
+    gate: &ConnectOperationGate,
+    generation: u64,
+    hit: &DriveItemHit,
+    token: AccessToken,
+    tenant: Option<String>,
+    path: &Path,
+) -> Result<Option<crate::sync::service::ConnectResult>, crate::sync::service::ServiceError> {
+    let result = crate::sync::service::prepare_connect_picked(hit, token, tenant, path)?;
+    let persisted = gate.commit_if_current(generation, || {
+        crate::sync::service::persist_connect_picked(&result)
+    });
+    match persisted {
+        Some(persisted) => persisted.map(|()| Some(result)),
+        None => Ok(None),
+    }
+}
+
 impl AppState {
     /// Tear down the current sync binding: drop the in-memory token, mark
     /// status as Disconnected, then in the background remove the keychain
@@ -389,15 +409,14 @@ impl AppState {
         let operation_gate = self.connect_operations.clone();
         let path_for_task = local_path.clone();
         let task = cx.background_spawn(async move {
-            let result =
-                crate::sync::service::prepare_connect_picked(&hit, token, tenant, &path_for_task)?;
-            let Some(persisted) = operation_gate.commit_if_current(generation, || {
-                crate::sync::service::persist_connect_picked(&result)
-            }) else {
-                return Ok(None);
-            };
-            persisted?;
-            Ok::<_, crate::sync::service::ServiceError>(Some(result))
+            fetch(
+                &operation_gate,
+                generation,
+                &hit,
+                token,
+                tenant,
+                &path_for_task,
+            )
         });
         let final_path = local_path;
         cx.spawn(async move |this, cx| {

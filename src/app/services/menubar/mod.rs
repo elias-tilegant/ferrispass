@@ -123,6 +123,11 @@ pub(crate) fn lock_all(cx: &mut App) {
     run(CommandId::APP_LOCK_ALL, false, cx);
 }
 
+/// The settings, in the main window. Not from inside a window's update.
+pub(crate) fn show_settings(cx: &mut App) {
+    run(CommandId::APP_SETTINGS, false, cx);
+}
+
 /// `just_locked`: the overdue lock came first, so Lock everything has nothing
 /// left to lock. If that lock waits for a save, the main window still says so.
 fn run(command: CommandId, just_locked: bool, cx: &mut App) {

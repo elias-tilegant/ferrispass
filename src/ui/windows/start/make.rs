@@ -7,7 +7,7 @@ use gpui::{
 use gpui_component::input::InputContentType;
 use zeroize::Zeroizing;
 
-use super::{StartView, below};
+use super::{StartView, below, two_lines};
 use crate::app::services::first_start::FirstStartService;
 use crate::app::start::Place;
 use crate::app::start::flow::{FirstStart, ToCopy};
@@ -86,8 +86,15 @@ impl StartView {
                 .map(|sentence| Hint::plain("start-where", sentence)),
         };
         let (wrong, why_not) = (page.error, page.why_not);
+        let lead = match self.neighbour(cx) {
+            Some(vault) => two_lines(
+                tr!("start.another.beside", vault = vault),
+                tr!("start.another.place"),
+            ),
+            None => tr!("start.place.text"),
+        };
         let page = StartPage::new(tr!("start.place.title"))
-            .lead(tr!("start.place.text"))
+            .lead(lead)
             .child(TextField::new(
                 "start-name",
                 &self.name,
@@ -381,7 +388,7 @@ impl StartView {
             self.verb(
                 "start-later",
                 tr!("common.later"),
-                |view, _, cx| view.act(cx, FirstStart::sheet_done),
+                |view, _, cx| view.sheet_done(cx),
                 cx,
             )
         };
@@ -425,10 +432,14 @@ impl StartView {
     /// Prints, and goes on once there is a sheet.
     pub(super) fn sheet_action(&mut self, window: &Window, cx: &mut Context<Self>) {
         if self.flow(cx).has_sheet() {
-            self.act(cx, FirstStart::sheet_done);
+            self.sheet_done(cx);
         } else {
             self.print(window, cx);
         }
+    }
+
+    pub(super) fn sheet_done(&self, cx: &mut Context<Self>) {
+        self.service.update(cx, FirstStartService::sheet_done);
     }
 
     fn print(&self, window: &Window, cx: &mut Context<Self>) {

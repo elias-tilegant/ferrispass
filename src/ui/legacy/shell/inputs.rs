@@ -148,6 +148,7 @@ impl AppShell {
         self.state.update(cx, |state, cx| state.close_overlay(cx));
         match stop {
             Stop::Vault(path) => self.open_recent(path, window, cx),
+            Stop::NewVault => window.dispatch_action(Box::new(CreateVault), cx),
             Stop::OpenFile => self.prompt_for_vault_path(window, cx),
             Stop::SharePoint => window.dispatch_action(Box::new(AddSharePointVault), cx),
         }

@@ -128,6 +128,10 @@ start:
       name_taken:
         en: There already is a file with this name. Choose another name or another place.
         de: Dort liegt schon eine Datei mit diesem Namen. Nimm einen anderen Namen oder einen anderen Ort.
+      # Its file is gone, and the open vault still belongs there.
+      is_open:
+        en: An unlocked vault already has this name there. Choose another name or another place.
+        de: So heißt dort schon ein Tresor, der gerade entsperrt ist. Nimm einen anderen Namen oder einen anderen Ort.
       # The place is one of "start.where".
       not_allowed:
         en: FerrisPass is not allowed to create a file %{place}. Choose another place.
@@ -651,6 +655,18 @@ start:
     to_my_vault:
       en: Go to my vault
       de: Zu meinem Tresor
+  # The first page of one more vault, made or joined, with others there.
+  another:
+    beside:
+      en: It becomes a vault of its own next to “%{vault}”.
+      de: Er wird ein eigener Tresor neben „%{vault}“.
+    place:
+      en: You decide where it is kept.
+      de: Du entscheidest, wo er liegt.
+    # The main window stays with what somebody is doing there.
+    waits:
+      en: “%{vault}” is ready. Press ⌘O to go to it.
+      de: „%{vault}“ ist fertig. Mit ⌘O wechselst du dorthin.
   # The one hint, next to the first entry of a new vault.
   first_entry:
     saved:

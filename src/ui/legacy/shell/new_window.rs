@@ -52,6 +52,8 @@ impl AppShell {
         let state = self.state.clone();
         let view = cx.new(|cx| MainView::new(state, host, window, cx));
         self.main_view = Some(view.clone());
+        self.vault_switcher
+            .update(cx, |switcher, _| switcher.offer_new_vaults());
         cx.notify();
         view
     }

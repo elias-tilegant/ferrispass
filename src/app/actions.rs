@@ -35,6 +35,9 @@ const SWITCHER_FIELD_CONTEXT: &str = "VaultSwitcher > Input";
 /// [`APP_CONTEXT`], so its keys work wherever the focus is.
 pub const MAIN_CONTEXT: &str = "MainWindow";
 
+/// The key context of the start window while it is in front of the main one.
+pub const BESIDE_CONTEXT: &str = "AnotherVault";
+
 /// Its search field. A single-line Kit input binds Home, End and Cmd+C
 /// itself, so the window binds them one level further in, as the panel does.
 const MAIN_FIELD_CONTEXT: &str = "MainWindow > Input";
@@ -342,10 +345,19 @@ fn block_lifecycle_action_over_dirty_editor(window: Option<&mut Window>, cx: &mu
     true
 }
 
+/// Whether the main window has a reason to stay open, and says it. The window
+/// of one more vault may be in front of it: then it comes forward with that.
+fn main_window_holds_back(cx: &mut App) -> bool {
+    let holds_back = block_lifecycle_action_while_saving(None, cx)
+        || block_lifecycle_action_over_dirty_editor(None, cx);
+    if holds_back {
+        start::show_the_main_window(cx);
+    }
+    holds_back
+}
+
 fn request_quit(cx: &mut App) -> bool {
-    if block_lifecycle_action_while_saving(None, cx)
-        || block_lifecycle_action_over_dirty_editor(None, cx)
-    {
+    if main_window_holds_back(cx) {
         return false;
     }
     quit(cx);
@@ -402,6 +414,11 @@ fn remember_window_geometry(window: &Window, cx: &mut App) {
 /// Native window-close callbacks run while that window is already on GPUI's
 /// update stack, so notify it directly instead of resolving `active_window`.
 pub(crate) fn request_window_close(window: &mut Window, cx: &mut App) -> bool {
+    // Nothing is locked with this one, so no save has to wait for it.
+    if start::is_in_front_of_the_main_one(window, cx) {
+        start::closed(window, cx);
+        return false;
+    }
     if block_lifecycle_action_while_saving(Some(window), cx) {
         return false;
     }
@@ -522,10 +539,7 @@ pub fn init(cx: &mut App) {
     cx.on_action(|_: &InstallTerminalCommand, cx: &mut App| terminal_command::install(cx));
 
     cx.on_action(|_: &RestartToUpdate, cx: &mut App| {
-        if block_lifecycle_action_while_saving(None, cx) {
-            return;
-        }
-        if block_lifecycle_action_over_dirty_editor(None, cx) {
+        if main_window_holds_back(cx) {
             return;
         }
         restart(cx);
@@ -540,6 +554,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("enter", SubmitPassword, Some(APP_CONTEXT)),
         KeyBinding::new("escape", CancelUnlock, Some(APP_CONTEXT)),
         KeyBinding::new("cmd-l", LockVault, Some(APP_CONTEXT)),
+        KeyBinding::new("cmd-l", LockVault, Some(BESIDE_CONTEXT)),
         KeyBinding::new("cmd-f", FocusSearch, Some(APP_CONTEXT)),
         // The copy keys, the same as in the quick access panel. The standard
         // copy gesture takes the harmless value of the selected entry, its
@@ -553,6 +568,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("cmd-shift-u", CopyUsernameFormerKey, Some(APP_CONTEXT)),
         KeyBinding::new("cmd-shift-l", CopyUrl, Some(APP_CONTEXT)),
         KeyBinding::new("cmd-,", OpenSettings, Some(APP_CONTEXT)),
+        KeyBinding::new("cmd-,", OpenSettings, Some(BESIDE_CONTEXT)),
         // Power-shortcut: jump straight to the Sync tab. Same overlay,
         // pre-selected tab.
         KeyBinding::new("cmd-shift-,", OpenSyncSettings, Some(APP_CONTEXT)),

@@ -435,14 +435,17 @@ impl FirstStart {
         self.confirmed
     }
 
-    /// On from the place. `is_taken` says whether there is a file already.
-    pub fn place_done(&mut self, is_taken: impl FnOnce(&Path) -> bool) -> Option<Create> {
+    /// On from the place, if `is_free` lets a vault be made there.
+    pub fn place_done(
+        &mut self,
+        is_free: impl FnOnce(&Path) -> Result<(), CreateError>,
+    ) -> Option<Create> {
         if !self.is_on(Step::Place) {
             return None;
         }
         let file = self.new_file()?;
-        if is_taken(&file) {
-            self.failure = Some(CreateError::NameTaken);
+        if let Err(why) = is_free(&file) {
+            self.failure = Some(why);
             return None;
         }
         self.failure = None;
@@ -753,7 +756,7 @@ impl FirstStart {
     /// The file on the lock screen is none that opens, and another one is
     /// chosen in its place.
     pub fn cannot_be_opened(&mut self) {
-        if self.step == Step::Unlock {
+        if self.step == Step::Unlock && self.purpose == Purpose::First {
             self.chosen = None;
             self.shared = false;
             self.step = Step::Open;

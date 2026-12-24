@@ -1853,6 +1853,8 @@ const LOCK_CALL_SITES: &[(&str, &str, &str)] = &[
     // Closing the window of the first start in the same ways, when it is the
     // only one.
     ("src/ui/windows/start/window.rs", "closed", "lock_all"),
+    // Cmd+L there, while it is in front of the main window.
+    ("src/ui/windows/start/mod.rs", "lock_everything", "lock_all"),
     // The main window: Cmd+L, the lock button, and Escape on the unlock
     // screen with no vault to go back to.
     (

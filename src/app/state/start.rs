@@ -3,6 +3,7 @@
 //! Touch ID.
 
 use super::*;
+use crate::app::time::wall_clock;
 
 /// A secret that is not in the state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -11,6 +12,10 @@ pub(crate) enum Held {
     NewPassword,
     /// The token of the sign-in for a shared vault.
     SignIn,
+    /// The master password of one that waits for it beside the main window.
+    Password,
+    /// The key that is being made from that password.
+    Unlock,
 }
 
 impl AppState {
@@ -34,9 +39,7 @@ impl AppState {
 
     /// The vault at `path` was just made on this Mac, and it is locked.
     pub(crate) fn remember_new_vault(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        if self.current_vault_path().as_ref() != Some(&path) {
-            self.push_recent(path.clone(), cx);
-        }
+        self.list_behind(path.clone(), cx);
         self.made_here.add(path);
         self.save_made_here(cx);
         cx.notify();
@@ -180,6 +183,9 @@ impl AppState {
         if self.held_elsewhere.contains(&what) != held {
             if held {
                 self.held_elsewhere.push(what);
+                if what == Held::Unlock {
+                    self.unlock_started_at = Some(wall_clock());
+                }
             } else {
                 self.held_elsewhere.retain(|other| *other != what);
             }

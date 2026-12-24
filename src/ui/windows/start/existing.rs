@@ -3,7 +3,8 @@
 //!
 //! The lock screen follows the rules of the one in the main window,
 //! `ui::vm::lock`, and unlocks through the same module, `app::unlock`. It has
-//! no Touch ID: nothing is stored for a file that was never opened here.
+//! no Touch ID: nothing is stored for a file that was never opened here. Which
+//! vault it is about, and what is wrong with it, the service says.
 
 use std::path::{Path, PathBuf};
 
@@ -15,10 +16,9 @@ use gpui_component::input::{InputContentType, InputState};
 use zeroize::Zeroizing;
 
 use super::{Page, StartView, below, empty, file_name};
-use crate::app::VaultStatus;
+use crate::app::services::first_start::FirstStartService;
 use crate::app::start::flow::{FirstStart, Step};
 use crate::app::unlock::failure::UnlockFailure;
-use crate::app::unlock::password::{self, KeyFile as KeyFileOf};
 use crate::keepass::limits::KdfCost;
 use crate::platform::secure_input::{self, SecureInputGuard};
 use crate::tr;
@@ -194,7 +194,7 @@ impl StartView {
     /// is on its way or opens, nor for one that is no vault.
     fn wants_a_password(&self, window: &Window, cx: &App) -> bool {
         self.page == Page::Step(Step::Unlock)
-            && self.is_here(cx)
+            && self.service.read(cx).is_here(cx)
             && matches!(self.lock_stage(window, cx), Stage::Ask(_))
     }
 
@@ -203,11 +203,6 @@ impl StartView {
     /// is typed and Return all depend on this.
     fn asks_for_password(&self, window: &Window, cx: &App) -> bool {
         self.held.is_none() && self.wants_a_password(window, cx)
-    }
-
-    /// Whether the file is on this Mac.
-    fn is_here(&self, cx: &App) -> bool {
-        self.state.read(cx).current_vault_path().is_some()
     }
 
     /// Keeps the lock screen in step with the vault it is about: the header
@@ -222,14 +217,15 @@ impl StartView {
         if self.page != Page::Step(Step::Unlock) {
             return;
         }
-        let Some(vault) = self.state.read(cx).pending_unlock_path() else {
+        let Some(prompt) = self.service.read(cx).prompt(cx) else {
             return;
         };
-        if self.lock.checked.as_ref() != Some(&vault) {
-            self.lock.checked = Some(vault.clone());
-            password::check_cost(&self.state, vault, cx);
+        if self.lock.checked.as_ref() != Some(&prompt.path) {
+            self.lock.checked = Some(prompt.path);
+            self.service.update(cx, FirstStartService::check_cost);
         }
-        let cost = self.state.read(cx).kdf_confirmation_for_pending();
+        let prompt = self.service.read(cx).prompt(cx);
+        let cost = prompt.and_then(|prompt| prompt.kdf_confirmation);
         let typing = !self.lock.password.read(cx).value().is_empty();
         let now = cx.background_executor().now();
         self.lock.cost = CostOnScreen::next(self.lock.cost.take(), cost, typing, now);
@@ -254,21 +250,21 @@ impl StartView {
         if !self.asks_for_password(window, cx) {
             return;
         }
-        let Some(path) = self.state.read(cx).pending_unlock_path() else {
+        let Some(prompt) = self.service.read(cx).prompt(cx) else {
             return;
         };
         let key_file = self.key_file(cx);
         let password = Zeroizing::new(self.lock.password.read(cx).value().to_string());
         if password.is_empty() && key_file.is_none() {
-            self.state.update(cx, |state, cx| {
-                state.set_unlock_error(UnlockFailure::NothingEntered, cx);
+            self.service.update(cx, |service, cx| {
+                service.say(Some(UnlockFailure::NothingEntered), cx);
             });
             self.focus_field(&self.lock.password.clone(), window, cx);
             return;
         }
         // The password stays in the field, and the question on the page. One
         // that came up since the page was drawn has not been read by anybody.
-        let cost = self.state.read(cx).kdf_confirmation_for_pending();
+        let cost = prompt.kdf_confirmation;
         if cost.is_some() && cost != self.lock.asked {
             return;
         }
@@ -282,21 +278,13 @@ impl StartView {
         if !read {
             return;
         }
-        password::allow_pending_cost(&self.state, cx);
         empty(&self.lock.password.clone(), window, cx);
-        let attempt = self.state.update(cx, |state, cx| {
-            state.begin_open(path.clone(), cx);
-            state.open_attempt()
+        let opening = self.service.update(cx, |service, cx| {
+            service.allow_cost(cx);
+            service.unlock(password, key_file, cx)
         });
-        // The one the page names, and no other.
-        let opening = password::open(&self.state, path, password, KeyFileOf::Chosen(key_file), cx);
-        let state = self.state.downgrade();
         cx.spawn(async move |view, cx| {
-            let opened = opening.await;
-            let answer = state
-                .update(cx, |state, cx| opened.show_in(state, attempt, cx))
-                .unwrap_or_default();
-            if answer.wrong_password {
+            if opening.await {
                 let _ = view.update(cx, |view, cx| {
                     view.lock.wrong_passwords += 1;
                     cx.notify();
@@ -330,8 +318,7 @@ impl StartView {
             return;
         }
         self.lock.key_file = Some(file);
-        self.state
-            .update(cx, |state, cx| state.clear_unlock_error(cx));
+        self.service.update(cx, |service, cx| service.say(None, cx));
         // The password comes next, and the button that was pressed is gone.
         self.focus_field(&self.lock.password.clone(), window, cx);
         cx.notify();
@@ -339,16 +326,16 @@ impl StartView {
 
     /// The key file that goes with the password. The page names it.
     pub(super) fn key_file(&self, cx: &App) -> Option<PathBuf> {
-        let beside_the_vault = || self.state.read(cx).pending_unlock_keyfile();
+        let beside_the_vault = || self.service.read(cx).prompt(cx)?.keyfile;
         self.lock.key_file.clone().unwrap_or_else(beside_the_vault)
     }
 
     fn lock_stage(&self, window: &Window, cx: &App) -> Stage {
-        let state = self.state.read(cx);
-        let prompt = state.unlock_prompt();
+        let service = self.service.read(cx);
+        let prompt = service.prompt(cx);
         let focused = Self::is_focused(&self.lock.password, window, cx);
         Facts {
-            progress: if matches!(state.vault_status(), VaultStatus::Opening { .. }) {
+            progress: if service.is_opening(cx) {
                 Progress::Opening
             } else {
                 Progress::Idle
@@ -392,18 +379,27 @@ impl StartView {
             )
         };
         let page = StartPage::new(title).under_ferris().lead(lead);
-        self.lock.asked = self.state.read(cx).kdf_confirmation_for_pending();
-        let page = if self.is_here(cx) {
+        let is_another = flow.purpose().is_another();
+        let service = self.service.read(cx);
+        let prompt = service.prompt(cx);
+        let is_here = service.is_here(cx);
+        self.lock.asked = prompt.and_then(|prompt| prompt.kdf_confirmation);
+        let page = if is_here {
             match self.lock_stage(window, cx) {
                 Stage::Opening | Stage::Confirm(_) => page.child(waits(tr!("lock.opening"))),
-                Stage::Unusable { why, .. } => page
-                    .child(note("start-error", NoteTone::Error, why, cx))
-                    .child(centered(self.verb(
-                        "start-other-file",
-                        tr!("start.existing.choose"),
-                        |view, window, cx| view.choose_instead(window, cx),
-                        cx,
-                    ))),
+                Stage::Unusable { why, .. } => {
+                    // Beside the main window a file is for that one.
+                    let another_file = (!is_another).then(|| {
+                        centered(self.verb(
+                            "start-other-file",
+                            tr!("start.existing.choose"),
+                            |view, window, cx| view.choose_instead(window, cx),
+                            cx,
+                        ))
+                    });
+                    page.child(note("start-error", NoteTone::Error, why, cx))
+                        .children(another_file)
+                }
                 Stage::Ask(ask) => self.password_way(page, &ask, window, cx),
             }
         } else {
@@ -432,8 +428,7 @@ impl StartView {
             .focused(Self::is_focused(&self.lock.password, window, cx))
             .error(field.is_some_and(|field| field.wrong))
             .action(send);
-        let state = self.state.read(cx);
-        let prompt = state.unlock_prompt();
+        let prompt = self.service.read(cx).prompt(cx);
         let yubikey = prompt
             .as_ref()
             .and_then(|prompt| vm::may_be_a_yubikey(prompt.error.as_ref()?));

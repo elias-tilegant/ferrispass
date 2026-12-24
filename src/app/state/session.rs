@@ -128,13 +128,7 @@ impl AppState {
             return false;
         }
 
-        let snapshot = recents::RecentVaults {
-            entries: self.recents.clone(),
-        };
-        cx.background_spawn(async move {
-            let _ = recents::save(&snapshot);
-        })
-        .detach();
+        self.save_recents(cx);
         cx.notify();
         true
     }

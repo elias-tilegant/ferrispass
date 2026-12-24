@@ -25,7 +25,7 @@ fn begin(purpose: Purpose) -> FirstStart {
     }
 }
 
-const FREE: fn(&Path) -> bool = |_| false;
+const FREE: fn(&Path) -> Result<(), CreateError> = |_| Ok(());
 
 fn at_the_words() -> FirstStart {
     let mut start = start();
@@ -187,7 +187,10 @@ fn a_name_that_is_taken_stops_before_the_words() {
     start.new_vault();
     assert!(
         start
-            .place_done(|file| file.ends_with("Persönlich.kdbx"))
+            .place_done(|file| {
+                assert!(file.ends_with("Persönlich.kdbx"));
+                Err(CreateError::NameTaken)
+            })
             .is_none()
     );
     assert_eq!(start.step(), Step::Place);
@@ -509,7 +512,10 @@ fn act(start: &mut FirstStart, world: &mut World, action: Do) {
         }
         Do::TypeName(name) => return start.type_name(name),
         Do::Choose(place) => return start.choose_place(place),
-        Do::PlaceDone { taken } => start.place_done(|_| taken),
+        Do::PlaceDone { taken } => start.place_done(|_| match taken {
+            true => Err(CreateError::NameTaken),
+            false => Ok(()),
+        }),
         Do::Roll => return start.roll(),
         Do::WordsBefore => return start.words_before(),
         Do::WordsDone => return start.words_done(),

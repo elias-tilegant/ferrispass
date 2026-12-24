@@ -73,7 +73,7 @@ mod tests {
 
     fn up_to_the_vault() -> (FirstStart, Create) {
         let mut start = another(Way::New);
-        assert!(start.place_done(|_| false).is_none());
+        assert!(start.place_done(|_| Ok(())).is_none());
         let words = start.words().unwrap().password().to_owned();
         start.words_done();
         start.recall_mut().unwrap().type_text(&words);
@@ -103,7 +103,7 @@ mod tests {
         }
         // The words were shown, and are gone.
         let mut start = another(Way::New);
-        start.place_done(|_| false);
+        start.place_done(|_| Ok(()));
         assert!(start.back() && start.holds_a_secret());
         assert!(start.back() && !start.holds_a_secret());
         assert_eq!(start.step(), Step::Over);

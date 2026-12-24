@@ -6,7 +6,9 @@
 //!   itself.
 //! - The token opens files, so it goes with a lock and with the pages. So does
 //!   a sign-in that somebody is still in the browser for.
-//! - The end is the lock screen of the copy on this Mac, and [`Joined`].
+//! - The end is [`Joined`]. In a first start the lock screen of the copy on
+//!   this Mac is there by then. For one more vault the main window does not
+//!   hear of any of this, and what is under way there goes on.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -18,32 +20,41 @@ use crate::app::AppState;
 use crate::app::start::Folders;
 use crate::app::start::join::{Ask, Code, Join};
 use crate::app::start::make::free_name;
-use crate::app::state::{Fetched, Held};
+use crate::app::start::purpose::Purpose;
+use crate::app::state::{Fetched, Fetching, Held};
 use crate::sync::auth::{self, AccessToken, DeviceCodeChallenge, PollOutcome};
 use crate::sync::config::copy_of_remote_file;
 use crate::sync::graph::DriveItemHit;
 use crate::sync::shared_vault::{self, Stop};
 
-/// The vault is on this Mac, at this path, and asks for its master password.
-pub struct Joined(pub PathBuf);
+/// The vault is on this Mac and asks for its master password.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Joined {
+    pub copy: PathBuf,
+    /// It was joined before, and only had to be found.
+    pub was_here: bool,
+}
 
 pub struct JoinService {
     join: Join,
+    purpose: Purpose,
     state: Entity<AppState>,
     /// Of the account that is signed in, and the organization it is for.
     token: Option<(AccessToken, Option<String>)>,
-    /// The question behind the file that is on its way.
-    fetching: Option<u64>,
+    /// The question behind the file that is on its way, and that way if it is
+    /// beside the main window.
+    fetching: Option<(u64, Option<Fetching>)>,
     _subscriptions: [Subscription; 2],
 }
 
 impl EventEmitter<Joined> for JoinService {}
 
 impl JoinService {
-    pub fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
+    pub fn new(state: Entity<AppState>, purpose: Purpose, cx: &mut Context<Self>) -> Self {
         let locks = lock::install(&state, cx);
         Self {
             join: Join::new(),
+            purpose,
             token: None,
             fetching: None,
             _subscriptions: [
@@ -55,11 +66,8 @@ impl JoinService {
                 }),
                 // The pages are closed.
                 cx.on_release(|service, cx| {
-                    let is_fetching = service.fetching.is_some();
+                    service.stop_fetching(cx);
                     service.state.update(cx, |state, cx| {
-                        if is_fetching {
-                            state.stop_fetching(cx);
-                        }
                         state.set_held(Held::SignIn, false, cx);
                     });
                 }),
@@ -84,9 +92,9 @@ impl JoinService {
             self.token = None;
         }
         // Nobody waits for the file any more.
-        if (self.fetching).is_some_and(|question| question != self.join.question()) {
-            self.fetching = None;
-            self.state.update(cx, |state, cx| state.stop_fetching(cx));
+        let question = self.join.question();
+        if (self.fetching.as_ref()).is_some_and(|(fetching, _)| *fetching != question) {
+            self.stop_fetching(cx);
         }
         let asks = ask.is_some();
         if let Some(ask) = ask {
@@ -98,6 +106,14 @@ impl JoinService {
         });
         cx.notify();
         asks
+    }
+
+    fn stop_fetching(&mut self, cx: &mut App) {
+        if let Some((_, beside)) = self.fetching.take()
+            && beside.is_none()
+        {
+            self.state.update(cx, |state, cx| state.stop_fetching(cx));
+        }
     }
 
     /// One page back. False where that leads out of here.
@@ -282,9 +298,11 @@ impl JoinService {
     fn fetch(&mut self, file: DriveItemHit, cx: &mut Context<Self>) {
         // Joined before. A second copy would only be one more to look after.
         if let Some(copy) = copy_of_remote_file(&file.drive_id, &file.item_id) {
-            self.state
-                .update(cx, |state, cx| state.request_password(copy.clone(), cx));
-            self.joined(copy, cx);
+            if !self.purpose.is_another() {
+                self.state
+                    .update(cx, |state, cx| state.request_password(copy.clone(), cx));
+            }
+            self.joined(copy, true, cx);
             return;
         }
         let Some((token, tenant)) = self.token.clone() else {
@@ -296,19 +314,27 @@ impl JoinService {
         let _ = std::fs::create_dir_all(&copies);
         let copy = free_name(&copies, Path::new(&file.name));
         let question = self.join.question();
-        self.fetching = Some(question);
-        let fetched = self.state.update(cx, |state, cx| {
-            state.fetch_shared_vault(file, token, tenant, copy.clone(), cx)
+        let is_another = self.purpose.is_another();
+        let (beside, fetched) = self.state.update(cx, |state, cx| {
+            let copy = copy.clone();
+            if is_another {
+                let (fetching, fetched) = state.fetch_beside(file, token, tenant, copy, cx);
+                (Some(fetching), fetched)
+            } else {
+                let fetched = state.fetch_shared_vault(file, token, tenant, copy, cx);
+                (None, fetched)
+            }
         });
+        self.fetching = Some((question, beside));
         cx.spawn(async move |service, cx| {
             let fetched = fetched.await;
             let _ = service.update(cx, |service, cx| {
-                if service.fetching != Some(question) {
+                if (service.fetching.as_ref()).is_none_or(|(asked, _)| *asked != question) {
                     return;
                 }
                 service.fetching = None;
                 match fetched {
-                    Fetched::Here => service.joined(copy, cx),
+                    Fetched::Here => service.joined(copy, false, cx),
                     Fetched::Dropped => {
                         service.act(cx, |join| {
                             join.fetch_is_over();
@@ -316,9 +342,11 @@ impl JoinService {
                         });
                     }
                     Fetched::Failed(stop) => {
-                        service
-                            .state
-                            .update(cx, |state, cx| state.stop_fetching(cx));
+                        if !is_another {
+                            service
+                                .state
+                                .update(cx, |state, cx| state.stop_fetching(cx));
+                        }
                         service.act(cx, |join| {
                             join.failed(stop);
                             None
@@ -330,9 +358,9 @@ impl JoinService {
         .detach();
     }
 
-    fn joined(&mut self, copy: PathBuf, cx: &mut Context<Self>) {
+    fn joined(&mut self, copy: PathBuf, was_here: bool, cx: &mut Context<Self>) {
         self.join.fetch_is_over();
-        cx.emit(Joined(copy));
+        cx.emit(Joined { copy, was_here });
         cx.notify();
     }
 }

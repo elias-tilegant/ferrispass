@@ -157,8 +157,12 @@ action:
     label:
       en: Close
       de: Schließen
-  # The two ways to a vault FerrisPass does not know yet. The second has the
-  # name it has in the first start, `join.link.title`.
+  # The ways to a vault FerrisPass does not know yet. The last one has the name
+  # it has in the first start, `join.link.title`.
+  new_vault:
+    label:
+      en: New vault…
+      de: Neuer Tresor …
   open_vault_file:
     label:
       en: Open vault file…
