@@ -319,7 +319,7 @@ impl MainView {
             clears_after,
             flash: true,
         };
-        if !self.hand_to_the_clipboard(value, copied, cx) {
+        if !self.start_copy(value, copied, cx) {
             self.fail_to_copy(key, None, &field, cx);
         } else if matches!(field, FieldId::Password | FieldId::User) {
             self.state
@@ -347,14 +347,14 @@ impl MainView {
             clears_after: Self::clear_after(cx),
             flash: true,
         };
-        if !self.hand_to_the_clipboard(value, copied, cx) {
+        if !self.start_copy(value, copied, cx) {
             self.say(tr!("main.field.copy_failed", field = label), cx);
         }
     }
 
     /// Hands `value` to the clipboard service, which clears it. Returns
     /// whether it has it.
-    fn hand_to_the_clipboard(
+    fn start_copy(
         &mut self,
         value: Zeroizing<String>,
         copied: Copied,
