@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use chrono::{NaiveDate, TimeDelta, TimeZone};
 use gpui::{AppContext as _, TestAppContext};
 use keepass::Database;
-use keepass::db::fields;
+use keepass::db::{EntryMut, GroupMut, fields};
 
 use super::*;
 use crate::app::EntryInVault;
@@ -60,25 +60,46 @@ fn database(entries: &[Held]) -> Database {
     let mut database = Database::new();
     let mut root = database.root_mut();
     for held in entries {
-        let mut entry = root.add_entry();
-        entry.set_unprotected(fields::TITLE, held.title);
-        entry.set_unprotected(fields::USERNAME, held.user);
-        entry.set_unprotected(fields::URL, held.url);
-        if !held.password.is_empty() {
-            entry.set_protected(fields::PASSWORD, held.password);
-        }
-        if let Some(days) = held.expires {
-            let at = now() + TimeDelta::days(days);
-            entry.times.expires = Some(true);
-            entry.times.expiry = Some(at.naive_utc());
-        }
-        entry.quality_check = held.hidden.then_some(false);
-        // Older than any date below, unless a test changes the entry.
-        let long_ago = Some((now() - TimeDelta::days(900)).naive_utc());
-        entry.times.creation = long_ago;
-        entry.times.last_modification = long_ago;
+        fill(&mut root.add_entry(), held);
     }
     database
+}
+
+/// Each entry with the folders it is in, from the top. None are the vault
+/// itself.
+fn in_folders(entries: &[(&[&str], Held)]) -> Database {
+    fn put(group: &mut GroupMut<'_>, folders: &[&str], held: &Held) {
+        let [name, below @ ..] = folders else {
+            return fill(&mut group.add_entry(), held);
+        };
+        let mut folder = group.add_group();
+        folder.name = name.to_string();
+        put(&mut folder, below, held);
+    }
+    let mut database = Database::new();
+    for (folders, held) in entries {
+        put(&mut database.root_mut(), folders, held);
+    }
+    database
+}
+
+fn fill(entry: &mut EntryMut<'_>, held: &Held) {
+    entry.set_unprotected(fields::TITLE, held.title);
+    entry.set_unprotected(fields::USERNAME, held.user);
+    entry.set_unprotected(fields::URL, held.url);
+    if !held.password.is_empty() {
+        entry.set_protected(fields::PASSWORD, held.password);
+    }
+    if let Some(days) = held.expires {
+        let at = now() + TimeDelta::days(days);
+        entry.times.expires = Some(true);
+        entry.times.expiry = Some(at.naive_utc());
+    }
+    entry.quality_check = held.hidden.then_some(false);
+    // Older than any date below, unless a test changes the entry.
+    let long_ago = Some((now() - TimeDelta::days(900)).naive_utc());
+    entry.times.creation = long_ago;
+    entry.times.last_modification = long_ago;
 }
 
 fn vault(name: &str) -> PathBuf {
@@ -122,7 +143,7 @@ fn list(page: &SecurityPage) -> Vec<String> {
     lines.extend(vm.items.iter().map(|item| match item {
         Item::Group(name) => format!("[{name}]"),
         Item::Entry(row) => {
-            let second = row.second_line.as_deref().unwrap_or("-");
+            let second = row.under_the_title().unwrap_or("-".into());
             let role = row.role.map(|role| format!(" ({role:?})"));
             let vault = row.names_vault.then(|| format!(" in {}", row.vault));
             let saved = match row.state {
@@ -140,7 +161,7 @@ fn list(page: &SecurityPage) -> Vec<String> {
     }));
     lines.extend(vm.ends.iter().map(|end| match end {
         EndRow::Hidden { text, verb } => format!("{text} > {verb}"),
-        EndRow::SomeoneLeaves(text) => format!("{text} >"),
+        EndRow::SomeoneLeaves { text, .. } => format!("{text} >"),
     }));
     lines
 }
@@ -1512,4 +1533,149 @@ fn hiding_the_selected_notice_leads_back_to_the_overview() {
     page.refresh(&state, &around());
     assert!(matches!(vm(&page).beside, Beside::Overview(_)));
     assert_eq!(vm(&page).count, Some(1));
+}
+
+/// Somebody can be in one team and not in the other, so each shared vault has
+/// its own page. They stand in the order of their names, whichever is shown.
+#[test]
+fn each_shared_vault_has_a_row_when_somebody_leaves() {
+    let path = |name: &str| vault(&format!("leaves/{name}"));
+    for name in ["Werft", "Hafen", "hafen", "Allein"] {
+        if name != "Allein" {
+            AppState::share_for_test(&path(name));
+        }
+    }
+    let mut state = opened(&path("Werft"), &[held("Shop", "monkey12")]);
+    let ends = |state: &AppState| {
+        let page = page(state);
+        let ends = vm(&page).ends.iter().map(|end| match end {
+            EndRow::SomeoneLeaves { vault, text } => (*vault, text.to_string()),
+            EndRow::Hidden { .. } => panic!("nothing is hidden"),
+        });
+        ends.collect::<Vec<_>>()
+    };
+    let one = ends(&state);
+    assert_eq!(one.len(), 1);
+    assert_eq!(one[0].1, "When someone leaves the team");
+    let werft = one[0].0;
+
+    let alone = state.open_in_front_for_test(&path("Allein"), database(&[]));
+    assert_eq!(ends(&state), one, "nobody else reads that one");
+    let hafen = state.open_in_front_for_test(&path("Hafen"), database(&[]));
+    let two = [
+        (hafen, "When someone leaves: Hafen".to_string()),
+        (werft, "When someone leaves: Werft".to_string()),
+    ];
+    assert_eq!(ends(&state), two);
+    state.show_for_test(werft);
+    assert_eq!(ends(&state), two, "the shown vault changes no order");
+    state.show_for_test(alone);
+    german(|| {
+        let german: Vec<_> = ends(&state).into_iter().map(|(_, text)| text).collect();
+        assert_eq!(
+            german,
+            ["Wenn jemand geht: Hafen", "Wenn jemand geht: Werft"]
+        );
+    });
+}
+
+/// Two customers have an entry of the same name, and so has another vault.
+/// Every sentence says which one it means. A title that is there once stays as
+/// it is.
+#[test]
+fn entries_that_read_the_same_say_where_they_are() {
+    let portal = |password| held("Portal", password);
+    let mut state = AppState::default();
+    let mut open = |name: &str, entries: &[(&[&str], Held)]| {
+        let path = vault(&format!("alike/{name}"));
+        state.open_in_front_for_test(&path, in_folders(entries))
+    };
+    open(
+        "Beratung",
+        &[
+            (&["Kunden", "Nordhafen AG", "SAP"], portal("monkey12")),
+            (&["Kunden", "Brenner", "SAP"], portal(STRONG[0])),
+            (&[], held("Shop", STRONG[0])),
+            (&["Privat"], held("Radio", STRONG[1])),
+        ],
+    );
+    open(
+        "Eigenes",
+        &[
+            (&["Privat"], held("Radio", STRONG[1])),
+            (&[], held("Mail", "qwertz99")),
+        ],
+    );
+    state.estimate_for_test(usize::MAX);
+    let mut page = page(&state);
+    assert_eq!(
+        list(&page)[1..],
+        [
+            "[Reused]",
+            "Portal / Brenner, SAP · same as Shop",
+            "Shop / same as Portal in Brenner, SAP",
+            "[Easy to guess]",
+            "Mail / me in Eigenes",
+            "Portal / Nordhafen AG, SAP · me",
+        ]
+    );
+    let folder = row(&page, "Mail").folder.as_deref();
+    assert_eq!(folder, None, "it is in none");
+    assert_eq!(
+        overview(&page)[2],
+        "First: Portal in Brenner, SAP / The same password in two places > Start here"
+    );
+
+    // The one to go on with is the second Portal, and it says so as well.
+    select(&mut page, &state, "Mail");
+    let mail = row(&page, "Mail").key.clone();
+    write(&mut state, &mail, STRONG[2]);
+    page.password_saved(&mail, now());
+    state.estimate_for_test(usize::MAX);
+    page.refresh(&state, &around());
+    let lines = beside_entry(&page);
+    assert_eq!(
+        lines.last().expect("a verb"),
+        ">> Continue with Portal in Nordhafen AG, SAP"
+    );
+}
+
+/// The same entry in the same folder of two vaults: a copy of a file. The
+/// vault tells them apart, and two of one name say their folder on the disk.
+#[test]
+fn vaults_that_read_the_same_say_where_they_are() {
+    let mut state = AppState::default();
+    for (folder, user) in [("Hafen", "nora"), ("Werft", "ida")] {
+        let shop = Held {
+            user,
+            ..held("Shop", STRONG[0])
+        };
+        let path = vault(&format!("same-name/{folder}/Team"));
+        AppState::share_for_test(&path);
+        state.open_in_front_for_test(&path, in_folders(&[(&["Web"], shop)]));
+    }
+    state.remember_for_test(vault("same-name/Alt/Team"));
+    state.estimate_for_test(usize::MAX);
+    let page = page(&state);
+    let lines = list(&page);
+    let (rows, ends) = lines[2..].split_at(2);
+    let mut rows = rows.to_vec();
+    rows.sort_unstable();
+    assert_eq!(
+        rows,
+        [
+            "Shop / same as Shop in Team in Hafen in Team in Werft",
+            "Shop / same as Shop in Team in Werft",
+        ]
+    );
+    assert_eq!(
+        ends,
+        [
+            "When someone leaves: Team in Hafen >",
+            "When someone leaves: Team in Werft >",
+        ]
+    );
+    let overview = overview(&page);
+    let locked = overview.iter().filter(|line| line.contains("Alt"));
+    assert_eq!(locked.count(), 1, "{overview:?}");
 }

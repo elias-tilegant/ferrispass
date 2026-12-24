@@ -5,6 +5,7 @@ use proptest::prelude::*;
 
 use super::*;
 use crate::app::OpenVaultId;
+use crate::ui::vm::security::names;
 
 /// Long and not a word.
 const STRONG: &str = "kGx7#pQ!v2Lm9Rt";
@@ -73,24 +74,30 @@ fn two_vaults() -> Two {
         }),
     );
     state.estimate_for_test(usize::MAX);
-    let mut window = Window {
-        state,
-        vm: MainWindowVm::default(),
-        around: Surroundings {
-            now: now(),
-            sap_gui: SapGui::Installed,
-            typing: false,
-        },
-    };
-    window.refresh();
     Two {
-        window,
+        window: Window::of(state),
         first,
         second,
     }
 }
 
 impl Window {
+    fn of(state: AppState) -> Self {
+        let mut window = Self {
+            state,
+            vm: MainWindowVm::default(),
+            around: Surroundings {
+                now: now(),
+                sap_gui: SapGui::Installed,
+                typing: false,
+            },
+        };
+        window.refresh();
+        window
+    }
+
+    /// Saves a good password for an entry of the vault on screen, as the
+    /// editor does, and waits for its estimate.
     fn go_to_security(&mut self) {
         self.vm.go_to_security();
         self.refresh();
@@ -321,16 +328,7 @@ fn the_pages_end_with_their_vaults() {
         }),
     );
     state.estimate_for_test(usize::MAX);
-    let mut window = Window {
-        state,
-        vm: MainWindowVm::default(),
-        around: Surroundings {
-            now: now(),
-            sap_gui: SapGui::Installed,
-            typing: false,
-        },
-    };
-    window.refresh();
+    let mut window = Window::of(state);
     window.go_to_security();
     let ends = window.lines();
     assert_eq!(
@@ -338,7 +336,7 @@ fn the_pages_end_with_their_vaults() {
         ["> When someone leaves the team"],
         "nothing else to do"
     );
-    window.vm.go_to_leaving(&window.state);
+    window.vm.go_to_leaving(shared);
     window.refresh();
     assert_eq!(window.vm.apart(), Some(Apart::Leaving(shared)));
     assert_eq!(window.titles(), ["Shop"]);
@@ -353,6 +351,87 @@ fn the_pages_end_with_their_vaults() {
         format!("{:?}", window.vm.care),
         format!("{:?}", Care::default())
     );
+}
+
+/// Behind each of the two pages is one vault, or several of them. An entry
+/// that reads like another one says its folder, as in a search.
+#[test]
+fn entries_that_read_the_same_are_told_apart() {
+    let path = PathBuf::from("/nonexistent/ferrispass-window-tests/Gleich.kdbx");
+    AppState::share_for_test(&path);
+    let mut state = AppState::default();
+    let vault = state.open_in_front_for_test(
+        &path,
+        database(|root| {
+            for (customer, password) in [("Nordhafen", "monkey12"), ("Brenner", "qwertz99")] {
+                folder(root, customer, |group| {
+                    new("Portal").login("nora").password(password).add(group);
+                });
+            }
+        }),
+    );
+    state.estimate_for_test(usize::MAX);
+    let mut window = Window::of(state);
+    let both = ["Brenner · nora", "Nordhafen · nora"];
+    let under = |window: &Window| {
+        let rows = window.list().rows();
+        let mut lines: Vec<_> = rows
+            .map(|row| {
+                let folder = row.folder.as_deref().expect("a folder");
+                let name = row.accessible_name(&"".into());
+                assert!(name.contains(folder), "VoiceOver hears it: {name}");
+                row.second_line.clone().expect("a line").to_string()
+            })
+            .collect();
+        lines.sort_unstable();
+        lines
+    };
+    window.go_to_security();
+    assert_eq!(under(&window), both);
+    window.vm.go_to_leaving(vault);
+    window.refresh();
+    assert_eq!(under(&window), both);
+}
+
+/// The pages take the folders from the entry, since only the vault on screen
+/// has an index. Both say the same of any entry.
+#[test]
+fn a_folder_reads_the_same_everywhere() {
+    let mut state = AppState::default();
+    state.open_in_front_for_test(
+        &PathBuf::from(VAULT),
+        database(|root| {
+            let put = |group: &mut GroupMut<'_>| {
+                new("Shop").password("monkey12").add(group);
+            };
+            put(root);
+            folder(root, " Kunden ", |customers| {
+                put(customers);
+                folder(customers, "Nordhafen", |nordhafen| {
+                    put(nordhafen);
+                    folder(nordhafen, "SAP", put);
+                });
+            });
+            folder(root, "Privat", |own| {
+                put(own);
+                folder(own, "Customers", |customers| {
+                    folder(customers, "Brenner", put);
+                });
+                folder(own, "  ", put);
+            });
+        }),
+    );
+    let window = Window::of(state);
+    let index = window.vm.index.as_ref().expect("an index");
+    let open = window.state.open_vault().expect("open").id().session();
+    let health = window.state.vault_health().expect("open");
+    let entries = health.findings(&now()).entries;
+    assert_eq!(entries, 7);
+    for at in 0..entries {
+        let entry = health.entry(at);
+        let indexed = index.get(&EntryKey::new(open, &entry.id)).expect("indexed");
+        assert_eq!(names::folder(entry), index.folder_name(indexed));
+    }
 }
 
 /// Unlocking another vault from the page comes back to it. When everything

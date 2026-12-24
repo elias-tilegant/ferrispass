@@ -246,14 +246,20 @@ fn of_security(state: &AppState, page: &SecurityVm) -> ListVm {
                     says: Some(row.says.clone()),
                     done: row.state == RowState::Saved,
                 };
-                items.extend(entry(state, &row.key, row.second_line.clone(), apart));
+                items.extend(entry(
+                    state,
+                    &row.key,
+                    row.under_the_title(),
+                    row.folder.clone(),
+                    apart,
+                ));
             }
         }
     }
     for (at, end) in page.ends.iter().enumerate() {
         let (does, words, verb) = match end {
             EndRow::Hidden { text, verb } => (EndDoes::ShowHidden, text, Some(verb.clone())),
-            EndRow::SomeoneLeaves(text) => (EndDoes::SomeoneLeaves, text, None),
+            EndRow::SomeoneLeaves { vault, text } => (EndDoes::SomeoneLeaves(*vault), text, None),
         };
         items.push(ListItem::End(ListEnd {
             does,
@@ -276,7 +282,13 @@ fn of_leaving(state: &AppState, page: &AfterLeaveVm) -> ListVm {
                 says: group.says(row),
                 done: false,
             };
-            items.extend(entry(state, &row.key, row.second_line.clone(), apart));
+            items.extend(entry(
+                state,
+                &row.key,
+                row.under_the_title(),
+                row.folder.clone(),
+                apart,
+            ));
         }
     }
     let number = Some(page.entries).filter(|entries| *entries > 0);
@@ -307,11 +319,12 @@ fn entry(
     state: &AppState,
     key: &EntryInVault,
     second_line: Option<SharedString>,
+    folder: Option<SharedString>,
     apart: ApartRow,
 ) -> Option<ListItem> {
     let whole = state.entry_in(key)?;
     let entry = Indexed::read(key.clone().into(), whole, 0, &HashMap::new());
-    let row = rows::apart_row(&entry, second_line, apart);
+    let row = rows::apart_row(&entry, second_line, folder, apart);
     Some(ListItem::Entry(Box::new(row)))
 }
 
@@ -328,12 +341,9 @@ impl MainWindowVm {
         self.go_apart(Apart::Security);
     }
 
-    /// Shows "When someone leaves" for an open vault other people read: the
-    /// one that is shown, if it is one.
-    pub fn go_to_leaving(&mut self, state: &AppState) {
-        if let Some((vault, _)) = state.shared_vaults().first() {
-            self.go_apart(Apart::Leaving(*vault));
-        }
+    /// Shows "When someone leaves" for an open vault other people read.
+    pub fn go_to_leaving(&mut self, vault: OpenVaultId) {
+        self.go_apart(Apart::Leaving(vault));
     }
 
     fn go_apart(&mut self, apart: Apart) {

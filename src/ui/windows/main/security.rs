@@ -22,7 +22,7 @@ use super::entry::On;
 use super::list::tile;
 use super::{MainView, on};
 use crate::app::actions::EditEntry;
-use crate::app::{EntryInVault, HideError};
+use crate::app::{EntryInVault, HideError, OpenVaultId};
 use crate::tr;
 use crate::ui::ds::components::main_window::{
     EntryColumn, EntryShape, MainAction as MainButton, QuietVerb, VerbTone,
@@ -75,9 +75,9 @@ impl MainView {
         self.another_page(window, cx);
     }
 
-    fn open_leaving(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_leaving(&mut self, vault: OpenVaultId, window: &mut Window, cx: &mut Context<Self>) {
         self.close_menu(window, cx);
-        self.vm.go_to_leaving(self.state.read(cx));
+        self.vm.go_to_leaving(vault);
         self.another_page(window, cx);
     }
 
@@ -126,7 +126,7 @@ impl MainView {
     ) {
         match does {
             EndDoes::ShowHidden => self.show_hidden(window, cx),
-            EndDoes::SomeoneLeaves => self.open_leaving(window, cx),
+            EndDoes::SomeoneLeaves(vault) => self.open_leaving(vault, window, cx),
         }
         self.back_to_the_list(click, window, cx);
     }

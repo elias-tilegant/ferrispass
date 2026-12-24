@@ -5,6 +5,11 @@ security:
   title:
     en: Security
     de: Sicherheit
+  # An entry whose title another one has as well. "place" is its folder or its
+  # vault, or both.
+  entry_in:
+    en: "%{entry} in %{place}"
+    de: "%{entry} in %{place}"
   # At the end of its row in the sidebar.
   sidebar:
     one:

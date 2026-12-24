@@ -25,6 +25,7 @@
 //! page ends both.
 
 mod list;
+pub(in crate::ui::vm) mod names;
 mod notice;
 
 #[cfg(test)]
@@ -164,6 +165,10 @@ pub struct Row {
     pub says: SharedString,
     pub state: RowState,
     pub role: Option<SapRole>,
+    /// The folders it is in, for VoiceOver.
+    pub folder: Option<SharedString>,
+    /// Another entry has the same title, so the row shows the folder too.
+    pub names_folder: bool,
     /// The name of its vault.
     pub vault: SharedString,
     /// It is not in the vault most of the list is in, so the row says where.
@@ -172,6 +177,15 @@ pub struct Row {
     pub names_vault: bool,
     /// Its notice is hidden.
     pub hidden: bool,
+}
+
+impl Row {
+    /// What stands under the title: the folder where the title alone does not
+    /// say which entry it is, and the second line.
+    pub fn under_the_title(&self) -> Option<SharedString> {
+        let folder = self.folder.as_ref().filter(|_| self.names_folder);
+        names::under_the_title(folder, self.second_line.as_ref())
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -193,8 +207,11 @@ pub enum EndRow {
         text: SharedString,
         verb: SharedString,
     },
-    /// Leads to the page [`after_leave`](super::after_leave).
-    SomeoneLeaves(SharedString),
+    /// Leads to the page [`after_leave`](super::after_leave) about this vault.
+    SomeoneLeaves {
+        vault: OpenVaultId,
+        text: SharedString,
+    },
 }
 
 /// What stands beside the list.

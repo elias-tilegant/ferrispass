@@ -19,8 +19,9 @@ use std::cmp::Reverse;
 use chrono::{DateTime, Datelike, Local, NaiveDate, TimeZone, Utc};
 use gpui::SharedString;
 
-use super::panel::{display_untrusted, vault_name};
+use super::panel::display_untrusted;
 use super::save::not_saved;
+use super::security::names::{self, VaultNames};
 use super::security::{Around, Notice};
 use crate::app::health::leaving::Standing;
 use crate::app::kinds::{EntryKind, SapRole, classify};
@@ -92,6 +93,18 @@ pub struct Row {
     /// The user, or the day of the change for a new password.
     pub second_line: Option<SharedString>,
     pub role: Option<SapRole>,
+    /// The folders it is in, for VoiceOver.
+    pub folder: Option<SharedString>,
+    /// Another entry has the same title, so the row shows the folder too.
+    pub names_folder: bool,
+}
+
+impl Row {
+    /// What stands under the title, as on the page "Security".
+    pub fn under_the_title(&self) -> Option<SharedString> {
+        let folder = self.folder.as_ref().filter(|_| self.names_folder);
+        names::under_the_title(folder, self.second_line.as_ref())
+    }
 }
 
 /// The field with the last day.
@@ -181,8 +194,13 @@ fn page<Tz: TimeZone>(
     let mut old = Vec::new();
     let mut unknown = Vec::new();
     let mut new = Vec::new();
-    for (entry, standing) in passwords.standings(day, &zone) {
-        let row = row(vault, entry);
+    let standings = passwords.standings(day, &zone);
+    let alike = names::alike(standings.iter().map(|(entry, _)| (vault, *entry)));
+    for (at, (entry, standing)) in standings.into_iter().enumerate() {
+        let row = Row {
+            names_folder: alike.get(&at).is_some_and(|needs| needs.folder),
+            ..row(vault, entry)
+        };
         match standing {
             None => all.push(row),
             Some(Standing::Old) => old.push(row),
@@ -233,7 +251,7 @@ fn page<Tz: TimeZone>(
     let not_yet = NotYet::of(state, vault);
     Some(AfterLeaveVm {
         vault,
-        name: vault_name(passwords.path),
+        name: VaultNames::of(state).name(passwords.path),
         entries,
         line: match day {
             None => tr!("after_leave.count.no_day"),
@@ -440,6 +458,8 @@ fn row(vault: OpenVaultId, entry: &VaultEntry) -> Row {
         title: display_untrusted(&entry.title),
         second_line: (!user.is_empty()).then(|| display_untrusted(user)),
         role,
+        folder: names::folder(entry),
+        names_folder: false,
     }
 }
 

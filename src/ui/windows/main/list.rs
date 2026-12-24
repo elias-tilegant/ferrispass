@@ -713,10 +713,10 @@ impl RowsPane {
     /// A row behind the entries.
     fn end(&self, end: &EndVm) -> gpui::AnyElement {
         let does = end.does;
-        let id = match does {
-            EndDoes::ShowHidden => "main-end-hidden",
-            EndDoes::SomeoneLeaves => "main-end-leaves",
-        };
+        let id = SharedString::from(match does {
+            EndDoes::ShowHidden => "main-end-hidden".to_string(),
+            EndDoes::SomeoneLeaves(vault) => format!("main-end-leaves-{vault:?}"),
+        });
         let row = ListEnd::new(id, end.words.clone())
             .ruled(end.first)
             .on_click(on(&self.main, move |main, click, window, cx| {

@@ -92,7 +92,7 @@ fn list(vm: &AfterLeaveVm) -> Vec<String> {
     for group in &vm.groups {
         lines.push(format!("[{}]", group.title));
         lines.extend(group.rows.iter().map(|row| {
-            let second = row.second_line.as_deref().unwrap_or("-");
+            let second = row.under_the_title().unwrap_or("-".into());
             format!("{} / {second}", row.title)
         }));
     }
@@ -369,4 +369,52 @@ fn only_for_a_vault_other_people_read() {
         after_leave(&state, id, Abilities::default(), Local::now()),
         None
     );
+}
+
+/// Two entries of one name, each in the folder of its customer.
+#[test]
+fn entries_that_read_the_same_say_their_folder() {
+    let mut database = Database::new();
+    for (folder, title) in [
+        ("Nordhafen", "Portal"),
+        ("Brenner", "portal"),
+        ("Brenner", "Mail"),
+    ] {
+        let mut root = database.root_mut();
+        let mut group = root.add_group();
+        group.name = folder.into();
+        let mut entry = group.add_entry();
+        entry.set_unprotected(fields::TITLE, title);
+        entry.set_unprotected(fields::USERNAME, "me");
+        entry.set_protected(fields::PASSWORD, title);
+        entry.times.last_modification = Some(at("2025-03-01T12:00:00Z").naive_utc());
+    }
+    let (state, id) = opened_with("alike", database, day());
+    let vm = show(&state, id);
+    let mut rows = list(&vm)[2..].to_vec();
+    rows.sort_unstable();
+    assert_eq!(
+        rows,
+        [
+            "Mail / me",
+            "Portal / Nordhafen · me",
+            "portal / Brenner · me"
+        ]
+    );
+    let rows = &vm.groups[0].rows;
+    let mail = rows.iter().find(|row| row.title == "Mail").expect("a row");
+    assert_eq!(
+        mail.folder.as_deref(),
+        Some("Brenner"),
+        "VoiceOver hears it"
+    );
+}
+
+/// The page is about one of two vaults with the same name.
+#[test]
+fn a_vault_that_reads_the_same_says_its_folder() {
+    let (mut state, id) = opened("one-name", some_entries());
+    assert_eq!(show(&state, id).name, "Team Harbor");
+    state.remember_for_test(vault("another"));
+    assert_eq!(show(&state, id).name, "Team Harbor in one-name");
 }

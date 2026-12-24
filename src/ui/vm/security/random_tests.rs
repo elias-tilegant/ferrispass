@@ -411,7 +411,7 @@ impl Visitor {
         let mut texts = vec![vm.line.clone()];
         texts.extend(vm.ends.iter().filter_map(|end| match end {
             EndRow::Hidden { text, .. } => Some(text.clone()),
-            EndRow::SomeoneLeaves(_) => None,
+            EndRow::SomeoneLeaves { .. } => None,
         }));
         texts.extend(vm.items.iter().filter_map(|item| match item {
             Item::Group(text) => Some(text.clone()),

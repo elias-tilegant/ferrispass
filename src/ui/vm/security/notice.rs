@@ -5,11 +5,12 @@
 use gpui::SharedString;
 
 use super::Around;
-use super::list::{Progress, name, title, why};
+use super::list::{Progress, name, why};
+use super::names::{Names, title};
 use crate::app::health::{Due, Finding, Reason, Shared};
 use crate::app::kinds::{EntryKind, SapSystem, classify};
 use crate::app::{AppState, EntryInVault, VaultHealth};
-use crate::ui::vm::panel::{vault_name, web_url};
+use crate::ui::vm::panel::web_url;
 use crate::ui::vm::save::not_saved;
 use crate::{tp, tr};
 
@@ -100,6 +101,7 @@ pub(super) fn is_only_a_date(health: &VaultHealth<'_>, finding: &Finding) -> boo
 /// password that expired.
 pub(super) fn of(
     health: &VaultHealth<'_>,
+    names: &Names,
     finding: &Finding,
     around: &Around,
     is_younger: bool,
@@ -109,7 +111,7 @@ pub(super) fn of(
     let reason = finding.reason();
     let dated = matches!(reason, Reason::Expired | Reason::ExpiresSoon);
     let shared = vault.shared.then(|| {
-        let vault = vault_name(vault.path);
+        let vault = names.vault(vault.path);
         tr!("security.notice.shared", vault = vault)
     });
     let tone = if dated { Tone::Date } else { Tone::Attention };
@@ -146,7 +148,7 @@ pub(super) fn of(
         Reason::Reused => finding
             .shared
             .as_ref()
-            .and_then(|shared| also_for(health, shared)),
+            .and_then(|shared| also_for(health, names, shared)),
         Reason::Guessable => Some(why(reason)),
     };
     let why = Some(sentences([reason_why, shared])).filter(|why| !why.is_empty());
@@ -309,8 +311,8 @@ fn number(number: usize) -> SharedString {
     }
 }
 
-fn also_for(health: &VaultHealth<'_>, shared: &Shared) -> Option<SharedString> {
-    let mut with = shared.with.iter().map(|at| title(health, *at));
+fn also_for(health: &VaultHealth<'_>, names: &Names, shared: &Shared) -> Option<SharedString> {
+    let mut with = shared.with.iter().map(|at| names.entry(health, *at));
     let first = with.next()?;
     Some(match with.next() {
         None => tr!("security.notice.reused.single", first = first),
