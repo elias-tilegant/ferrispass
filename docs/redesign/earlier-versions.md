@@ -14,6 +14,7 @@ Below it the versions, newest first: when each was made, and what was different 
 - The names of own fields are named, values never. `EntryVersions` holds none, and its `Debug` prints no name either.
 - A version without a time says "no date" and keeps its place. The order is that of the file, as everywhere ([architecture.md](../architecture.md#order-of-the-earlier-versions)). A time in the future is shown as it is.
 - A hundred rows at first, and a hundred more with each press on "Show more". Values are read when somebody opens a version.
+- The list is read once for each state of the vault, and of a long name of a field it holds the start. The limits of the [page of an entry](damaged-vaults.md#the-main-window) are those of a version too. Both random tests there read the versions of every vault they open, and bring some back.
 
 ## One version
 

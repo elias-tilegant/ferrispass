@@ -1045,7 +1045,7 @@ fn the_page_names_the_tags_and_files_of_an_entry() {
             let id = database.iter_all_entries().next().map(|entry| entry.id());
             let id = id.expect("the only entry");
             let mut entry = database.entry_mut(id).expect("the entry");
-            for name in ["Rechnung.pdf", "Foto.jpg"] {
+            for name in ["Rechnung.pdf", "Foto.jpg", "\u{202e}"] {
                 let file = ::keepass::db::Value::protected(b"what is in it".to_vec());
                 entry.add_attachment(name, file);
             }
@@ -1056,7 +1056,7 @@ fn the_page_names_the_tags_and_files_of_an_entry() {
         facts(&window),
         [
             "Tags: Balkon and winter",
-            "Files: Foto.jpg and Rechnung.pdf"
+            "Files: Foto.jpg, Rechnung.pdf and Untitled file"
         ]
     );
     let window = page_of(new("Fahrrad").starred());

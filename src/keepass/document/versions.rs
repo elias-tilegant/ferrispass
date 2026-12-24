@@ -23,7 +23,7 @@ use super::{
     next_change_time,
 };
 use crate::custom_icon::CustomIcons;
-use crate::domain::VaultEntry;
+use crate::domain::{VaultEntry, start_of, whole};
 use crate::keepass::history;
 use crate::keepass::merge::{
     autotype_equivalent, custom_data_equivalent, entry_icons_equivalent, is_ferrispass_marker,
@@ -129,7 +129,7 @@ impl<'a> VersionPart<&'a str> {
 
     fn owned(self) -> VersionPart {
         match self {
-            Self::Field(key) => VersionPart::Field(key.to_string()),
+            Self::Field(key) => VersionPart::Field(some_of(key)),
             Self::Password => VersionPart::Password,
             Self::User => VersionPart::User,
             Self::Address => VersionPart::Address,
@@ -423,9 +423,19 @@ impl VaultDocument {
     }
 }
 
+/// A name for a list or a page. It can have millions of letters, and a list
+/// holds many. What was cut stays longer than what a window reads of a name, so
+/// it says there that the name goes on.
+fn some_of(name: &str) -> String {
+    match whole(name) {
+        Some(name) => name.to_string(),
+        None => format!("{}\u{2026}", start_of(name)),
+    }
+}
+
 fn file_names(entry: &EntryRef<'_>) -> Vec<String> {
     let files = entry.named_attachments();
-    let mut names: Vec<_> = files.map(|(name, _)| name.to_string()).collect();
+    let mut names: Vec<_> = files.map(|(name, _)| some_of(name)).collect();
     names.sort_unstable();
     names
 }

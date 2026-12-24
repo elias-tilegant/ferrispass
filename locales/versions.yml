@@ -91,6 +91,10 @@ versions:
     rest:
       en: Other settings
       de: Sonstiges
+  # A file with a name nobody can read.
+  unnamed_file:
+    en: Untitled file
+    de: Datei ohne Namen
   # The day is "today", "yesterday" or a date.
   as_of:
     en: "As of %{day}, %{time}"

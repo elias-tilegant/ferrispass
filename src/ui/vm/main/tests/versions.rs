@@ -530,6 +530,28 @@ fn a_list_that_is_open_is_built_once() {
     assert_eq!(one.number, 0, "the entry is the same");
 }
 
+/// A name that goes on after a long gap is not called by its start alone.
+#[test]
+fn a_name_with_something_after_a_gap_says_so() {
+    let mut window = open_shop();
+    let gap = |name: &str| format!("{name}{}.exe", "\u{200b}".repeat(20_000));
+    window.change(|document| {
+        change_shop(document, |mut entry| {
+            entry.add_attachment(gap("Rechnung"), ::keepass::db::Value::protected(vec![1]));
+            step(&mut entry, at(23, 9, 0), |entry| {
+                entry.set_unprotected(gap("Raum"), "417");
+            });
+        });
+    });
+    window.refresh();
+    window.open_versions();
+    assert_eq!(window.versions().rows[0].what, "Raum\u{2026}");
+    window.open_version(0);
+    let (page, _) = window.version();
+    let files = page.facts.last().expect("the files");
+    assert_eq!(files.value, "Rechnung\u{2026}");
+}
+
 /// Texts of any length, and characters nobody sees.
 #[test]
 fn a_long_name_of_a_field_is_cut_like_everywhere() {

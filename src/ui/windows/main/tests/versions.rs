@@ -2,8 +2,11 @@
 //! there is taken for the entry of today, and that a version comes back only
 //! when somebody has read which one it is.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
+use gpui::ElementId;
+
+use super::super::versions::line_id;
 use super::unseen::Dice;
 use super::*;
 use crate::app::actions::{DuplicateEntry, EditEntry, MainPrimary, MoveEntryToGroup};
@@ -670,6 +673,35 @@ fn nothing_comes_back_in_the_trash(cx: &mut TestAppContext) {
         view.bring_back(&ClickEvent::default(), window, cx);
     });
     assert!(app.password_of_today(cx, &key).as_deref() == Some(PASSWORDS[3]));
+}
+
+// ------------------------------------------------------ its many fields --
+
+/// Two lines with one id would share what a press on them does.
+#[test]
+fn each_line_of_a_version_has_an_id_of_its_own() {
+    let own = ["main-old-user", "user", "Room", ""];
+    let own = own.map(|name| FieldId::Custom(name.into()));
+    let usual = [FieldId::User, FieldId::Password, FieldId::Address];
+    let ids: HashSet<ElementId> = own.iter().chain(&usual).map(line_id).collect();
+    assert_eq!(ids.len(), own.len() + usual.len());
+}
+
+/// The first thousand fields, and a line that says that there are more.
+#[gpui::test]
+fn a_version_says_that_it_shows_not_all(cx: &mut TestAppContext) {
+    let app = open(cx, with_versions());
+    app.the_sync_does(cx, |database| {
+        change_entry(database, "Bookshop", |mut entry| {
+            for at in 0..1_001 {
+                entry.set_unprotected(format!("Port {at:04}"), "taken");
+            }
+            append_version(&mut entry);
+            entry.fields.retain(|key, _| !key.starts_with("Port"));
+        });
+    });
+    app.open_a_version(cx, 0);
+    assert!(app.at(cx, "fp-fact").is_some());
 }
 
 // ---------------------------------------------------------- a long list --

@@ -826,6 +826,28 @@ fn the_marks_of_ferrispass_stay_as_they_are() {
     assert!(entry.custom_data["Plugin"].value == item("1").value);
 }
 
+/// A list of a hundred versions holds up to three names for each, and a small
+/// file can have names of a hundred million letters.
+#[test]
+fn a_name_that_goes_on_and_on_is_cut() {
+    let endless = "ä".repeat(500_000);
+    let (document, id) = grown(&[|entry| {
+        entry.set_unprotected("ä".repeat(500_000), "1");
+        entry.add_attachment("ä".repeat(500_000), Value::protected(vec![1]));
+        history::append(entry);
+    }]);
+    let list = listed(&document, &id).list;
+    let named = list.iter().flat_map(|version| &version.changed_after.parts);
+    let lengths = named.filter_map(|part| match part {
+        VersionPart::Field(name) => Some(name.len()),
+        _ => None,
+    });
+    let files = document.version(&id, 0).expect("the version").files;
+    let lengths: Vec<usize> = lengths.chain(files.iter().map(String::len)).collect();
+    assert!(lengths.len() >= 2, "a field and a file");
+    assert!(lengths.iter().all(|length| *length < endless.len() / 10));
+}
+
 /// Merges up to 0.9.5 could leave a version in the list twice. The second
 /// copies go first, and nobody is asked about them.
 #[test]

@@ -17,7 +17,9 @@ pub(super) fn tags_and_files(
     files: &[String],
 ) -> impl Iterator<Item = Fact> {
     let tags = some(tags, SharedString::clone);
-    let files = some(files, |name| names::name(name));
+    let files = some(files, |name| {
+        names::some_name(name).unwrap_or_else(|| tr!("versions.unnamed_file"))
+    });
     let tags = tags.map(|tags| Fact::text(tr!("versions.part.tags"), tags));
     let files = files.map(|files| Fact::text(tr!("versions.part.files"), files));
     tags.into_iter().chain(files)
