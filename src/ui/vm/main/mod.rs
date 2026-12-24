@@ -57,8 +57,7 @@ pub use index::{ListKind, SignInField};
 pub use landscape::SystemRole;
 pub use pages::{NamedVault, NoMatch, NothingSelected, Offered, Page, evening};
 pub use rows::{
-    Density, EXPIRES_SOON_DAYS, EntryRow, Expiry, KindCount, ListHead, ListItem, ListVm, RowState,
-    expiry,
+    EXPIRES_SOON_DAYS, EntryRow, Expiry, KindCount, ListHead, ListItem, ListVm, RowState, expiry,
 };
 pub use rules::{CopyShown, EscState, EscStep, esc};
 pub use sidebar::{EndSign, SidebarItem, SidebarRow, SidebarVm, SyncState, Zone};

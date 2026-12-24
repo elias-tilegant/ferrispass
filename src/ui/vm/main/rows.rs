@@ -31,6 +31,7 @@ use super::landscape::SystemRole;
 use super::{EntryKey, Place, words};
 use crate::app::kinds::Sid;
 use crate::app::read::OpenVault;
+use crate::app::settings::ListDensity;
 use crate::domain::FaviconImage;
 use crate::keepass::EntryTimes;
 use crate::tr;
@@ -149,14 +150,6 @@ impl EntryRow {
     }
 }
 
-/// How tall the rows of the list are.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Density {
-    #[default]
-    Comfortable,
-    Compact,
-}
-
 /// A line of the list.
 #[derive(Clone, PartialEq)]
 pub enum ListItem {
@@ -169,11 +162,11 @@ impl ListItem {
     /// The height of the line in points at text size 13, the gap under a row
     /// included. The view keeps the heights of a list for as long as the
     /// list is the same `Rc`.
-    pub fn height(&self, density: Density) -> f32 {
+    pub fn height(&self, density: ListDensity) -> f32 {
         match (self, density) {
-            (Self::Head(_), Density::Comfortable) => 34.,
-            (Self::Entry(_), Density::Comfortable) => 46.,
-            (_, Density::Compact) => 28.,
+            (Self::Head(_), ListDensity::TwoLines) => 34.,
+            (Self::Entry(_), ListDensity::TwoLines) => 46.,
+            (_, ListDensity::Compact) => 28.,
         }
     }
 

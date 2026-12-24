@@ -3,6 +3,8 @@
 use std::rc::Rc;
 
 use super::*;
+use crate::app::services::settings::change_in_memory;
+use crate::app::settings::ListDensity;
 use crate::ui::ds::motion::TIMER_OTP_HZ;
 
 /// How often each part of the window was drawn. `rows` counts rows, the
@@ -53,6 +55,22 @@ fn large(count: usize) -> VaultDocument {
                 .add(root);
         }
     })
+}
+
+/// The choice in the settings holds in the list at once.
+#[gpui::test]
+fn the_rows_are_as_high_as_the_settings_say(cx: &mut TestAppContext) {
+    let app = open(cx, large(40));
+    let height = |cx: &mut TestAppContext| {
+        let row = app.see(cx).debug_bounds("fp-entry-row");
+        row.expect("a row").size.height
+    };
+    assert_eq!(height(cx), px(44.));
+    for (density, points) in [(ListDensity::Compact, 28.), (ListDensity::TwoLines, 44.)] {
+        cx.update(|cx| change_in_memory(cx, |settings| settings.list_density = density));
+        cx.run_until_parked();
+        assert_eq!(height(cx), px(points), "{density:?}");
+    }
 }
 
 /// The countdown of a copy, the ring of a code and the pointer draw no row

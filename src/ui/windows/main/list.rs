@@ -21,6 +21,8 @@ use super::{MainView, on, title};
 use crate::app::actions::{MainToggleSidebar, NewEntry};
 use crate::app::kinds::Sid;
 use crate::app::services::copy_clock::CopyClock;
+use crate::app::services::settings::SettingsStore;
+use crate::app::settings::ListDensity;
 use crate::domain::FaviconImage;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::main_window::{
@@ -31,7 +33,7 @@ use crate::ui::ds::components::main_window::{
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::tokens::{TEXT_SIZE_STANDARD, dimension};
 use crate::ui::ds::typography::u;
-use crate::ui::vm::main::{Density, EntryKey, EntryRow as RowVm, ListItem, ListKind};
+use crate::ui::vm::main::{EntryKey, EntryRow as RowVm, ListItem, ListKind};
 use crate::{tp, tr};
 
 /// What the second line of the head says, at most one thing at a time.
@@ -340,11 +342,12 @@ impl Render for Thread {
 
 // ------------------------------------------------------------------ the rows --
 
-/// Where every item of a list stands, worked out once for a list and a size
-/// of the text.
+/// Where every item of a list stands, worked out once for a list, a size of
+/// the text and a height of the rows.
 struct Measured {
     items: Rc<[ListItem]>,
     text_size: f32,
+    density: ListDensity,
     /// The upper edge of each item, and the lower one of the last.
     edges: Vec<Pixels>,
     sizes: Rc<Vec<Size<Pixels>>>,
@@ -354,14 +357,14 @@ struct Measured {
 }
 
 impl Measured {
-    fn of(items: &Rc<[ListItem]>, text_size: f32) -> Self {
+    fn of(items: &Rc<[ListItem]>, text_size: f32, density: ListDensity) -> Self {
         let unit = text_size / TEXT_SIZE_STANDARD;
         let mut edges = Vec::with_capacity(items.len() + 1);
         let mut sizes = Vec::with_capacity(items.len());
         let mut places = Vec::with_capacity(items.len());
         let (mut end, mut entries) = (px(0.), 0);
         for item in items.iter() {
-            let height = px(item.height(Density::Comfortable) * unit);
+            let height = px(item.height(density) * unit);
             edges.push(end);
             sizes.push(size(px(0.), height));
             places.push(entries);
@@ -372,6 +375,7 @@ impl Measured {
         Self {
             items: items.clone(),
             text_size,
+            density,
             edges,
             sizes: Rc::new(sizes),
             places,
@@ -384,7 +388,11 @@ impl Measured {
     /// the group itself is there until its name has come to the same place.
     fn head_at(&self, top: Pixels) -> Option<(&SharedString, Pixels)> {
         let unit = px(self.text_size / TEXT_SIZE_STANDARD);
-        let top = top - unit * GROUP_HEAD_STICKS;
+        let sticks = match self.density {
+            ListDensity::TwoLines => GROUP_HEAD_STICKS.0,
+            ListDensity::Compact => GROUP_HEAD_STICKS.1,
+        };
+        let top = top - unit * sticks;
         let last = self.items.len().checked_sub(1)?;
         let at = self
             .edges
@@ -468,7 +476,10 @@ pub(super) struct RowsPane {
 }
 
 impl RowsPane {
-    pub fn new(main: WeakEntity<MainView>) -> Self {
+    pub fn new(main: WeakEntity<MainView>, cx: &mut Context<Self>) -> Self {
+        // How high a row is stands there.
+        let settings = SettingsStore::handle(cx);
+        cx.observe(&settings, |_, _, cx| cx.notify()).detach();
         Self {
             main,
             scroll: VirtualListScrollHandle::new(),
@@ -566,15 +577,19 @@ impl RowsPane {
         let (Some(measured), Some(main)) = (&self.measured, self.main.upgrade()) else {
             return div().into_any_element();
         };
+        let compact = measured.density == ListDensity::Compact;
         let row = match measured.items.get(at) {
             Some(ListItem::Head(name)) => {
-                return GroupHead::new(name.clone()).into_any_element();
+                return GroupHead::new(name.clone())
+                    .compact(compact)
+                    .into_any_element();
             }
             Some(ListItem::Entry(row)) => row,
             None => return div().into_any_element(),
         };
         let main = main.read(cx);
         let drawn = row_part(row_id("main-row", row), row, main.vault_name())
+            .compact(compact)
             .selected(main.vm.selected() == Some(&row.key))
             .list_focused(main.list_has_focus(window, cx))
             .in_list(&main.list_focus)
@@ -585,7 +600,7 @@ impl RowsPane {
             }));
         div()
             .w_full()
-            .pb(u(ENTRY_ROW_GAP))
+            .pb(u(if compact { 0. } else { ENTRY_ROW_GAP }))
             .child(drawn)
             .into_any_element()
     }
@@ -597,15 +612,17 @@ impl Render for RowsPane {
         let Some(main) = self.main.upgrade() else {
             return around;
         };
+        let density = SettingsStore::handle(cx).read(cx).get().list_density;
         let main = main.read(cx);
         let Some(list) = main.vm.list() else {
             return around;
         };
         let text_size = cx.ds().text_size;
         let known = self.measured.as_ref().is_some_and(|measured| {
-            Rc::ptr_eq(&measured.items, &list.items) && measured.text_size == text_size
+            Rc::ptr_eq(&measured.items, &list.items)
+                && (measured.text_size, measured.density) == (text_size, density)
         });
-        let measured = (!known).then(|| Measured::of(&list.items, text_size));
+        let measured = (!known).then(|| Measured::of(&list.items, text_size, density));
         let selected = main.vm.selected().and_then(|key| list.position(key));
         let focus = main.list_focus.clone();
         let empty = list.rows().next().is_none();
@@ -705,6 +722,7 @@ pub(super) fn tile(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::settings::ListDensity::{Compact, TwoLines};
 
     fn items(count: usize) -> Rc<[ListItem]> {
         (0..count)
@@ -716,7 +734,7 @@ mod tests {
     /// none until the name of the first head has come to its place.
     #[test]
     fn the_head_of_the_group_under_the_edge_sticks() {
-        let measured = Measured::of(&items(3), 13.);
+        let measured = Measured::of(&items(3), 13., TwoLines);
         let name = |top: f32| {
             let (name, _) = measured.head_at(px(top))?;
             Some(name.to_string())
@@ -727,7 +745,7 @@ mod tests {
         assert_eq!(name(39.).as_deref(), Some("Group 0"));
         assert_eq!(name(40.).as_deref(), Some("Group 1"));
         assert_eq!(name(500.).as_deref(), Some("Group 2"));
-        assert_eq!(Measured::of(&items(0), 13.).head_at(px(5.)), None);
+        assert_eq!(Measured::of(&items(0), 13., TwoLines).head_at(px(5.)), None);
     }
 
     /// Two names never stand over each other: the next head pushes the one
@@ -736,7 +754,7 @@ mod tests {
     fn the_next_head_pushes_the_one_that_sticks_out() {
         for text_size in [13., 16.] {
             let unit = text_size / 13.;
-            let measured = Measured::of(&items(3), text_size);
+            let measured = Measured::of(&items(3), text_size, TwoLines);
             let pushed = |top: f32| {
                 let (_, pushed) = measured.head_at(px(top * unit)).expect("a head");
                 f32::from(pushed) / unit
@@ -754,11 +772,29 @@ mod tests {
         }
     }
 
+    /// Over compact rows the name stands higher in its head, so the two change
+    /// places earlier.
+    #[test]
+    fn a_compact_head_sticks_where_its_name_stands() {
+        let measured = Measured::of(&items(3), 13., Compact);
+        assert_eq!(measured.head_at(px(1.9)), None);
+        for top in 2..30 {
+            let top = top as f32;
+            let (name, pushed) = measured.head_at(px(top)).expect("a head");
+            assert_eq!(name, "Group 0");
+            let name_of_the_next = 28. - top + 8.;
+            let lower_edge = 34. - f32::from(pushed);
+            assert!((lower_edge - (name_of_the_next - 6.)).abs() < 0.01, "{top}");
+        }
+        let (name, _) = measured.head_at(px(30.)).expect("a head");
+        assert_eq!(name, "Group 1");
+    }
+
     /// A row the keys come to is clear of the fade below and of the head
     /// above, and a row in view moves nothing.
     #[test]
     fn a_row_comes_into_view_clear_of_the_edges() {
-        let measured = Measured::of(&items(20), 13.);
+        let measured = Measured::of(&items(20), 13., TwoLines);
         let view = px(200.);
         assert_eq!(measured.scroll_to(1, px(0.), view), px(0.), "in view");
         let down = measured.scroll_to(8, px(0.), view);
