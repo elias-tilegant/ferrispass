@@ -22,7 +22,7 @@ use gpui::{
     Anchor, AnyElement, App, BoxShadow, ClickEvent, Context, ElementId, Entity, EventEmitter,
     FocusHandle, Focusable, FontWeight, InteractiveElement as _, IntoElement, KeyBinding,
     MouseButton, ParentElement as _, Render, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window,
     accesskit::{self, Live},
     actions, anchored, deferred, div, point,
     prelude::FluentBuilder as _,
@@ -114,6 +114,8 @@ struct Open {
     /// to be read out.
     turned: bool,
     texts: Option<Texts>,
+    /// Hears when one of the parts loses the keyboard.
+    _leaves: Vec<Subscription>,
 }
 
 /// What the calendar says of the month it shows.
@@ -230,11 +232,19 @@ impl DayField {
         };
         let at = shown.day.filter(|day| can_be_picked(*day));
         let at = at.unwrap_or(shown.today);
+        let parts = &self.parts;
+        let parts = [&parts.days, &parts.remove, &parts.before, &parts.after];
+        let leaves = parts.map(|part| {
+            cx.on_focus_out(part, window, |this, _, window, cx| {
+                this.a_part_was_left(window, cx);
+            })
+        });
         self.open = Some(Open {
             at,
             week,
             turned: false,
             texts: None,
+            _leaves: leaves.into(),
         });
         window.focus(&self.parts.days, cx);
         cx.notify();
@@ -246,10 +256,28 @@ impl DayField {
         if self.open.take().is_none() {
             return;
         }
-        if self.in_turn().iter().any(|part| part.is_focused(window)) {
+        if self.has_the_keyboard(window) {
             window.focus(&self.field, cx);
         }
         cx.notify();
+    }
+
+    fn has_the_keyboard(&self, window: &Window) -> bool {
+        self.in_turn().iter().any(|part| part.is_focused(window))
+    }
+
+    /// One of the parts has lost the keyboard, to another one as a rule. The
+    /// window can be in the background too, and then nothing else has it.
+    fn a_part_was_left(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.has_the_keyboard(window) {
+            return;
+        }
+        if self.is_open() && self.parts.remove.is_focused(window) {
+            // The day went away, and with it the verb.
+            window.focus(&self.parts.days, cx);
+        } else {
+            self.close(window, cx);
+        }
     }
 
     fn pick(&mut self, day: Option<NaiveDate>, window: &mut Window, cx: &mut Context<Self>) {

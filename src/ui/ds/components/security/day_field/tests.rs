@@ -25,9 +25,13 @@ actions!(around_a_calendar, [Around]);
 
 struct Days {
     field: Entity<DayField>,
+    /// The day the window hands to the field.
+    day: Rc<Cell<Option<NaiveDate>>>,
     picked: Rc<RefCell<Vec<Option<NaiveDate>>>>,
     /// How often a key went to the window around the calendar.
     around: Rc<Cell<usize>>,
+    /// Something else in the window that can have the keyboard.
+    elsewhere: FocusHandle,
 }
 
 /// A window with one day row, which has a key binding of its own for every
@@ -48,6 +52,8 @@ fn days(
     let field = cx.new(DayField::new);
     let picked = Rc::new(RefCell::new(Vec::new()));
     let around = Rc::new(Cell::new(0));
+    let day = Rc::new(Cell::new(day));
+    let elsewhere = cx.update(|cx| cx.focus_handle());
     cx.update(|cx: &mut App| {
         let picked = picked.clone();
         cx.subscribe(&field, move |_, event: &DayPicked, _| {
@@ -57,8 +63,10 @@ fn days(
     });
     let days = Days {
         field: field.clone(),
+        day: day.clone(),
         picked,
         around: around.clone(),
+        elsewhere: elsewhere.clone(),
     };
     let cx = probe::window(cx, move |_, _| {
         let around = around.clone();
@@ -75,13 +83,14 @@ fn days(
                 &field,
                 DayShown {
                     label: "Last day".into(),
-                    day,
+                    day: day.get(),
                     today: date(2026, 12, 23),
                     text: "Choose the day".into(),
                     note: "Only the day is kept.".into(),
                     remove: "Remove the day".into(),
                 },
             ))
+            .child(div().track_focus(&elsewhere).size_4())
             .into_any_element()
     });
     cx.update(|window, _| window.activate_window());
@@ -106,6 +115,7 @@ fn focused(days: &Days, cx: &mut VisualTestContext) -> String {
         let field = days.field.read(cx);
         let parts = &field.parts;
         let names = [
+            (&days.elsewhere, "elsewhere"),
             (&field.field, "field"),
             (&parts.remove, "remove"),
             (&parts.before, "before"),
@@ -390,6 +400,60 @@ fn a_day_without_the_mark_never_has_the_keyboard(cx: &mut TestAppContext) {
         .iter()
         .filter(|node| node.name.contains("day 2") && node.pressable);
     assert_eq!(pressable.count(), 42);
+}
+
+/// A shortcut of the window or VoiceOver takes the keyboard elsewhere. The
+/// calendar does not stay behind, where no Escape would close it, and does not
+/// take the keyboard back.
+#[gpui::test]
+fn the_calendar_closes_when_the_keyboard_leaves_it(cx: &mut TestAppContext) {
+    let (days, cx) = days(cx, Some(date(2026, 11, 30)), EntryShape::default());
+    for tabs in 0..4 {
+        click(cx, "fp-day-field");
+        for _ in 0..tabs {
+            cx.simulate_keystrokes("tab");
+            settle(cx);
+            assert!(days.is_open(cx), "from part to part it stays");
+        }
+        let elsewhere = days.elsewhere.clone();
+        cx.update(|window, cx| window.focus(&elsewhere, cx));
+        settle(cx);
+        assert!(!days.is_open(cx), "{tabs}");
+        assert_eq!(focused(&days, cx), "elsewhere");
+        assert_eq!(days.picked(), []);
+    }
+}
+
+/// The app goes to the background and comes back. Nothing in it has taken the
+/// keyboard meanwhile.
+#[gpui::test]
+fn the_calendar_stays_while_the_window_is_in_the_background(cx: &mut TestAppContext) {
+    let (days, cx) = days(cx, Some(date(2026, 11, 30)), EntryShape::default());
+    click(cx, "fp-day-field");
+    settle(cx);
+    cx.deactivate_window();
+    settle(cx);
+    assert!(days.is_open(cx));
+    cx.update(|window, _| window.activate_window());
+    settle(cx);
+    assert!(days.is_open(cx));
+    assert_eq!(focused(&days, cx), "2026-11-30");
+}
+
+/// The day goes away while the focus is on the verb that would remove it. The
+/// verb is gone, and the keys of the calendar work on.
+#[gpui::test]
+fn the_focus_does_not_stay_on_a_verb_that_is_gone(cx: &mut TestAppContext) {
+    let (days, cx) = days(cx, Some(date(2026, 11, 30)), EntryShape::default());
+    click(cx, "fp-day-field");
+    cx.simulate_keystrokes("tab");
+    settle(cx);
+    assert_eq!(focused(&days, cx), "remove");
+    days.day.set(None);
+    settle(cx);
+    assert_eq!(focused(&days, cx), "2026-11-30");
+    cx.simulate_keystrokes("right enter");
+    assert_eq!(days.picked(), [Some(date(2026, 12, 1))]);
 }
 
 /// On a Mac every text of a day makes a formatter. The month keeps its 43
