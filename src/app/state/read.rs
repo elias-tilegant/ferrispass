@@ -83,7 +83,7 @@ impl<'a> OpenVault<'a> {
     where
         'a: 'b,
     {
-        entries_of(self.snapshot(), place, query, self.last_used)
+        entries_of(self.document, place, query, self.last_used)
     }
 
     /// The times of every entry, deleted ones included, by id.
@@ -218,18 +218,20 @@ impl AppState {
 /// `lists_what_the_old_window_lists` holds the two to the same entries in the
 /// same order for as long as both exist.
 fn entries_of<'a>(
-    snapshot: &'a VaultSnapshot,
+    document: &'a VaultDocument,
     place: &LibrarySelection,
     query: &'a str,
     last_used: &'a HashMap<String, DateTime<Local>>,
 ) -> Vec<&'a VaultEntry> {
     let query = query.trim();
+    let snapshot = document.snapshot();
     if !query.is_empty() {
         use crate::app::search::rank::{RankInput, rank};
-        return rank(RankInput::new(snapshot, query, last_used))
-            .into_iter()
-            .map(|ranked| ranked.entry)
-            .collect();
+        let input = RankInput {
+            texts: Some(document.search_texts()),
+            ..RankInput::new(snapshot, query, last_used)
+        };
+        return rank(input).into_iter().map(|ranked| ranked.entry).collect();
     }
     match place {
         LibrarySelection::Group(id) => snapshot

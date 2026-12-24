@@ -1,3 +1,4 @@
+use crate::app::search::SearchTexts;
 use crate::custom_icon::CustomIcons;
 use crate::domain::{CustomField, VaultSnapshot};
 use crate::keepass::history::{self, archive};
@@ -16,7 +17,7 @@ use std::{
     io::{self, Read as _, Write as _},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use thiserror::Error;
@@ -92,6 +93,9 @@ impl DecodedDatabase {
 pub struct VaultDocument {
     database: Database,
     snapshot: Arc<VaultSnapshot>,
+    /// What a search in the snapshot looks through, once there was one. It is
+    /// gone with the snapshot, and with the document.
+    search_texts: OnceLock<SearchTexts>,
     /// The custom icons the snapshot shows, decoded. They stay from one
     /// snapshot to the next and go away with the document.
     icons: CustomIcons,
@@ -282,6 +286,7 @@ impl VaultDocument {
         Self {
             database,
             snapshot: Arc::new(snapshot),
+            search_texts: OnceLock::new(),
             icons: CustomIcons::default(),
             keyfile_path,
             database_key,
@@ -314,6 +319,7 @@ impl VaultDocument {
         Self {
             database,
             snapshot: Arc::new(snapshot),
+            search_texts: OnceLock::new(),
             icons: CustomIcons::default(),
             keyfile_path,
             database_key,
@@ -349,6 +355,12 @@ impl VaultDocument {
 
     pub fn snapshot(&self) -> &VaultSnapshot {
         &self.snapshot
+    }
+
+    /// The texts a search in [`Self::snapshot`] looks through.
+    pub fn search_texts(&self) -> &SearchTexts {
+        self.search_texts
+            .get_or_init(|| SearchTexts::of(&self.snapshot))
     }
 
     /// Optional keyfile path - same reason as `password()`. `None` for
@@ -1273,6 +1285,7 @@ impl VaultDocument {
         self.database.prune_unused_custom_icons();
         self.generation = self.generation.wrapping_add(1);
         self.snapshot = Arc::new(snapshot_with_icons(&self.database, &mut self.icons));
+        self.search_texts = OnceLock::new();
     }
 }
 

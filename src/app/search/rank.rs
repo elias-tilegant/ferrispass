@@ -59,7 +59,7 @@ use chrono::{DateTime, Local};
 use crate::app::kinds::{self, EntryKind, SapRole, SapSystem, Sid};
 use crate::domain::{CustomField, VaultEntry, VaultSnapshot};
 
-use super::{TextQuery, by_title, start_of, start_of_tags, whole};
+use super::{SearchTexts, TextQuery, searched, start_of, start_of_tags, whole};
 
 /// What [`rank`] needs to order the results of one query.
 #[derive(Clone, Copy)]
@@ -68,13 +68,12 @@ pub struct RankInput<'a, 'q> {
     pub query: &'q str,
     /// When each entry was last used in this session, by entry id.
     pub last_used: &'q HashMap<String, DateTime<Local>>,
-    /// Works out the kind an exact identifier is read from.
-    pub kind_of: fn(&VaultEntry) -> EntryKind,
+    /// The texts of `snapshot`, where the caller has kept them.
+    pub texts: Option<&'q SearchTexts>,
 }
 
 impl<'a, 'q> RankInput<'a, 'q> {
-    /// The input the app ranks with, reading kinds through
-    /// [`kind_without_protected_fields`].
+    /// The input of a caller that has kept no texts.
     pub fn new(
         snapshot: &'a VaultSnapshot,
         query: &'q str,
@@ -84,7 +83,7 @@ impl<'a, 'q> RankInput<'a, 'q> {
             snapshot,
             query,
             last_used,
-            kind_of: kind_without_protected_fields,
+            texts: None,
         }
     }
 }
@@ -115,10 +114,26 @@ pub fn rank<'a>(input: RankInput<'a, '_>) -> Vec<Ranked<'a>> {
     };
     let query = normalize(input.query);
 
-    let mut ranked: Vec<Ranked<'_>> = Vec::new();
-    for entry in input.snapshot.live_entries() {
-        let score = text.score(entry);
-        let tier = if exact_identifier(entry, input.kind_of, &query) {
+    let made;
+    let texts = match input.texts {
+        Some(kept) => kept,
+        None => {
+            made = SearchTexts::of(input.snapshot);
+            &made
+        }
+    };
+    let entries = input.snapshot.live_entries();
+    debug_assert_eq!(texts.entries.len(), entries.len());
+    let systems = can_name_a_system(&query).then(|| {
+        let systems = || entries.iter().copied().map(system_identifier).collect();
+        texts.systems.get_or_init(systems)
+    });
+
+    let mut ranked: Vec<(Ranked<'_>, &str)> = Vec::new();
+    for (at, (entry, texts)) in entries.iter().copied().zip(&texts.entries).enumerate() {
+        let score = text.score_in(entry, texts);
+        let system = systems.and_then(|systems| systems[at].as_ref());
+        let tier = if is_named(entry, &texts.title, &query) || system == Some(&query) {
             Tier::ExactIdentifier
         } else if score.is_none() {
             continue;
@@ -129,15 +144,16 @@ pub fn rank<'a>(input: RankInput<'a, '_>) -> Vec<Ranked<'a>> {
         } else {
             Tier::Text
         };
-        ranked.push(Ranked {
+        let found = Ranked {
             entry,
             tier,
             score: score.unwrap_or(0),
-        });
+        };
+        ranked.push((found, &texts.title));
     }
 
     let last_used = input.last_used;
-    ranked.sort_by_cached_key(|ranked| {
+    ranked.sort_by_cached_key(|(ranked, title)| {
         let Ranked { entry, tier, score } = *ranked;
         (
             tier,
@@ -146,10 +162,11 @@ pub fn rank<'a>(input: RankInput<'a, '_>) -> Vec<Ranked<'a>> {
             // recent use first and entries never used last.
             Reverse(last_used.get(&entry.id)),
             (tier == Tier::Text).then_some(Reverse(score)),
-            by_title(entry),
+            // As in `by_title`.
+            (*title, &entry.id),
         )
     });
-    ranked
+    ranked.into_iter().map(|(ranked, _)| ranked).collect()
 }
 
 /// How many results stand for the same thing as the first row, the first row
@@ -162,12 +179,8 @@ pub fn tie_count(ranked: &[Ranked<'_>]) -> usize {
     let Some(first) = ranked.first() else {
         return 0;
     };
-    let identity = |entry: &VaultEntry| {
-        (
-            normalize(start_of(&entry.title)),
-            system_identifier(entry, kind_without_protected_fields),
-        )
-    };
+    let identity =
+        |entry: &VaultEntry| (normalize(start_of(&entry.title)), system_identifier(entry));
     let (title, system) = identity(first.entry);
     ranked
         .iter()
@@ -256,36 +269,29 @@ pub(crate) fn identifier_view(entry: &VaultEntry) -> VaultEntry {
 /// is named exactly at once.
 pub(crate) fn names_exactly(entry: &VaultEntry, query: &str) -> bool {
     let query = normalize(query);
-    !query.is_empty() && exact_identifier(entry, kind_without_protected_fields, &query)
+    let is_the_system = || {
+        can_name_a_system(&query) && system_identifier(entry).is_some_and(|system| system == query)
+    };
+    !query.is_empty() && (is_named(entry, &searched(&entry.title), &query) || is_the_system())
 }
 
-/// Whether `query`, already passed through [`normalize`], names `entry`
-/// exactly: its whole title, or the SID and client of the SAP system it
-/// names (see [`system_identifier`]).
-fn exact_identifier(
-    entry: &VaultEntry,
-    kind_of: fn(&VaultEntry) -> EntryKind,
-    query: &str,
-) -> bool {
-    if is_named(&entry.title, query) {
-        return true;
-    }
-    // A SID and a client are at least two words. A one-word query can never
-    // name a system, so the kind need not be worked out for it.
-    if !query.contains(' ') {
-        return false;
-    }
-    system_identifier(entry, kind_of).is_some_and(|system| system == query)
+/// Whether `query`, already passed through [`normalize`], can be what
+/// [`system_identifier`] gives. A SID and a client are at least two words. A
+/// one-word query can never name a system, so the kind need not be worked out
+/// for it.
+fn can_name_a_system(query: &str) -> bool {
+    query.contains(' ')
 }
 
 /// "nhp 100" when `entry` names the SAP system NHP 100, in the form
-/// [`normalize`] gives. The kind `kind_of` works out has to have a SID and a
-/// client, and either both come from the custom fields, or the title is the
-/// same SID and client and nothing else, or followed by one role word. A
-/// title that goes on after the client, like "NHP 100 Nordhafen alt", names
-/// no system, although the kinds read it as NHP 100. `None` otherwise.
-fn system_identifier(entry: &VaultEntry, kind_of: fn(&VaultEntry) -> EntryKind) -> Option<String> {
-    let identifier = sid_and_client(&kind_of(entry))?;
+/// [`normalize`] gives. The kind has to have a SID and a client, read without
+/// the protected fields ([`kind_without_protected_fields`]), and either both
+/// come from the custom fields, or the title is the same SID and client and
+/// nothing else, or followed by one role word. A title that goes on after the
+/// client, like "NHP 100 Nordhafen alt", names no system, although the kinds
+/// read it as NHP 100. `None` otherwise.
+fn system_identifier(entry: &VaultEntry) -> Option<String> {
+    let identifier = sid_and_client(&kind_without_protected_fields(entry))?;
     let Some((sid, client)) = kinds::title_pattern(&entry.title) else {
         // The kinds take a SID or a client from the title only when it
         // starts with both. This one does not, so both came from the fields.
@@ -304,7 +310,7 @@ fn system_identifier(entry: &VaultEntry, kind_of: fn(&VaultEntry) -> EntryKind) 
         title: String::new(),
         ..identifier_view(entry)
     };
-    sid_and_client(&kind_of(&fields_only))
+    sid_and_client(&kind_without_protected_fields(&fields_only))
 }
 
 /// Whether `title` is `sid` and `client` and nothing else, or followed by
@@ -343,15 +349,13 @@ fn identifier_of(sid: &Sid, client: &str) -> String {
     normalize(&format!("{} {client}", sid.as_str()))
 }
 
-/// Whether [`normalize`] makes `query` out of `title`. It stops at the first
-/// word that differs: every entry is asked with every key. A title that is too
-/// long to look at the whole of it has no name: behind ten thousand blanks it
-/// can say that it is something else.
-fn is_named(title: &str, query: &str) -> bool {
-    whole(title).is_some_and(|title| {
-        let words = title.split_whitespace().map(str::to_lowercase);
-        words.eq(query.split(' '))
-    })
+/// Whether [`normalize`] makes `query` out of the title of `entry`, which is
+/// `title` as [`searched`] gives it. It stops at the first word that differs:
+/// every entry is asked with every key. A title that is too long to look at
+/// the whole of it has no name: behind ten thousand blanks it can say that it
+/// is something else.
+fn is_named(entry: &VaultEntry, title: &str, query: &str) -> bool {
+    whole(&entry.title).is_some() && title.split_whitespace().eq(query.split(' '))
 }
 
 /// Lowercase words joined by single spaces, so neither case nor runs of

@@ -52,13 +52,12 @@
 pub(crate) mod panel;
 pub(crate) mod rank;
 
-use std::{rc::Rc, sync::Arc};
+use std::rc::Rc;
+use std::sync::{Arc, OnceLock};
 
 use nucleo_matcher::{Config, Matcher, Utf32Str};
 
-#[cfg(test)]
-use crate::domain::VaultSnapshot;
-use crate::domain::{VaultEntry, VaultGroup};
+use crate::domain::{VaultEntry, VaultGroup, VaultSnapshot};
 
 const SCORE_EXACT: u32 = 1000;
 const SCORE_PREFIX: u32 = 700;
@@ -159,7 +158,7 @@ impl<'a> GroupScores<'a> {
     fn of(
         &mut self,
         path: &'a [Arc<str>],
-        tokens: &[String],
+        tokens: &[Token],
         matcher: &mut Matcher,
     ) -> Option<&[u32]> {
         let known = self.path.iter().zip(path);
@@ -170,7 +169,7 @@ impl<'a> GroupScores<'a> {
             let text = searched(name);
             let above = self.path.last().map(|(_, scores)| scores);
             let scores = tokens.iter().enumerate().map(|(at, token)| {
-                let score = weighted(token, &text, Field::Group, matcher, token.chars().count());
+                let score = weighted(token, &text, Field::Group, matcher);
                 score.max(above.map_or(0, |above| above[at]))
             });
             let scores = scores.collect();
@@ -211,10 +210,24 @@ fn searched(text: &str) -> String {
     start_of(text).to_lowercase()
 }
 
-/// The words of a query, lowercased, with the matcher that scores entries
-/// against them.
+/// A word of a query, lowercased. Every text of the vault is compared with it,
+/// so its letters are taken apart once.
+struct Token {
+    text: String,
+    letters: Vec<char>,
+}
+
+impl Token {
+    fn new(word: &str) -> Self {
+        let text = word.to_lowercase();
+        let letters = text.chars().collect();
+        Self { text, letters }
+    }
+}
+
+/// The words of a query with the matcher that scores entries against them.
 struct TextQuery<'a> {
-    tokens: Vec<String>,
+    tokens: Vec<Token>,
     matcher: Matcher,
     groups: GroupScores<'a>,
 }
@@ -222,7 +235,7 @@ struct TextQuery<'a> {
 impl<'a> TextQuery<'a> {
     /// `None` for a query without any words, which matches nothing.
     fn new(query: &str) -> Option<Self> {
-        let tokens: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+        let tokens: Vec<Token> = query.split_whitespace().map(Token::new).collect();
         if tokens.is_empty() {
             return None;
         }
@@ -235,12 +248,38 @@ impl<'a> TextQuery<'a> {
 
     /// How well `entry` matches, or `None` when any word misses it. Quickest
     /// for one entry of a group after the other.
+    #[cfg(test)]
     fn score(&mut self, entry: &'a VaultEntry) -> Option<u32> {
+        self.score_in(entry, &build_haystacks(entry))
+    }
+
+    /// The same with the texts of the entry, from [`build_haystacks`].
+    fn score_in(&mut self, entry: &'a VaultEntry, texts: &Haystacks) -> Option<u32> {
         let in_groups = self
             .groups
             .of(&entry.group_path, &self.tokens, &mut self.matcher);
-        let haystacks = build_haystacks(entry);
-        score_entry(&self.tokens, &haystacks, in_groups, &mut self.matcher)
+        score_entry(&self.tokens, texts, in_groups, &mut self.matcher)
+    }
+}
+
+/// The texts of every live entry as a search compares them. To make them takes
+/// longer than to look through them, so the document keeps them beside its
+/// snapshot, and they go when that does. An address can carry a password, so
+/// they stay there and no window holds them.
+pub struct SearchTexts {
+    entries: Vec<Haystacks>,
+    /// The SAP system each entry names, see [`rank`]. Worked out with the
+    /// first query that can name one, which most cannot.
+    systems: OnceLock<Vec<Option<String>>>,
+}
+
+impl SearchTexts {
+    pub fn of(snapshot: &VaultSnapshot) -> Self {
+        let entries = snapshot.live_entries();
+        Self {
+            entries: entries.into_iter().map(build_haystacks).collect(),
+            systems: OnceLock::new(),
+        }
     }
 }
 
@@ -292,7 +331,7 @@ fn extract_host(url: &str) -> Option<String> {
 /// Every token must score above 0; otherwise the entry drops. `in_groups` is
 /// what each of them has scored in the names of the groups.
 fn score_entry(
-    tokens: &[String],
+    tokens: &[Token],
     h: &Haystacks,
     in_groups: Option<&[u32]>,
     matcher: &mut Matcher,
@@ -309,58 +348,41 @@ fn score_entry(
     if total == 0 { None } else { Some(total) }
 }
 
-fn best_token_score(token: &str, h: &Haystacks, matcher: &mut Matcher) -> u32 {
-    let needle_len = token.chars().count();
+fn best_token_score(token: &Token, h: &Haystacks, matcher: &mut Matcher) -> u32 {
     let mut best: u32 = 0;
 
-    best = best.max(weighted(token, &h.title, Field::Title, matcher, needle_len));
+    best = best.max(weighted(token, &h.title, Field::Title, matcher));
     if let Some(host) = h.url_host.as_deref() {
-        best = best.max(weighted(token, host, Field::UrlHost, matcher, needle_len));
+        best = best.max(weighted(token, host, Field::UrlHost, matcher));
     }
-    best = best.max(weighted(
-        token,
-        &h.url_full,
-        Field::UrlFull,
-        matcher,
-        needle_len,
-    ));
-    best = best.max(weighted(
-        token,
-        &h.username,
-        Field::Username,
-        matcher,
-        needle_len,
-    ));
+    best = best.max(weighted(token, &h.url_full, Field::UrlFull, matcher));
+    best = best.max(weighted(token, &h.username, Field::Username, matcher));
     for tag in &h.tags {
-        best = best.max(weighted(token, tag, Field::Tag, matcher, needle_len));
+        best = best.max(weighted(token, tag, Field::Tag, matcher));
     }
     best
 }
 
-fn weighted(
-    token: &str,
-    haystack: &str,
-    field: Field,
-    matcher: &mut Matcher,
-    needle_len: usize,
-) -> u32 {
+fn weighted(token: &Token, haystack: &str, field: Field, matcher: &mut Matcher) -> u32 {
     if haystack.is_empty() {
         return 0;
     }
-    let raw = if haystack == token {
+    let Token { text, letters } = token;
+    let needle_len = letters.len();
+    let raw = if haystack == text {
         SCORE_EXACT
-    } else if haystack.starts_with(token) {
+    } else if haystack.starts_with(text) {
         SCORE_PREFIX
     } else if needle_len <= SHORT_TOKEN_LEN {
         return 0;
-    } else if haystack.contains(token) {
+    } else if haystack.contains(text) {
         SCORE_SUBSTRING
     } else if needle_len < APPROX_MIN_NEEDLE || !field.allow_approximate() {
         return 0;
-    } else if let Some(score) = typo_score(token, haystack, needle_len) {
+    } else if let Some(score) = typo_score(letters, haystack) {
         score
     } else {
-        fuzzy_score(token, haystack, matcher, needle_len)
+        fuzzy_score(text, haystack, matcher, needle_len)
     };
     if raw == 0 {
         return 0;
@@ -388,8 +410,8 @@ fn split_terms(s: &str) -> impl Iterator<Item = &str> {
 /// Per-term Damerau-free Levenshtein with a budget. Returns `None` if no
 /// term of the haystack is within the edit budget; otherwise the score
 /// for the closest term.
-fn typo_score(token: &str, haystack: &str, needle_len: usize) -> Option<u32> {
-    let budget = edit_budget(needle_len);
+fn typo_score(token: &[char], haystack: &str) -> Option<u32> {
+    let budget = edit_budget(token.len());
     let mut best: Option<usize> = None;
     for term in split_terms(haystack) {
         if let Some(d) = levenshtein_within(token, term, budget) {
@@ -413,14 +435,13 @@ fn typo_score(token: &str, haystack: &str, needle_len: usize) -> Option<u32> {
 /// Returns `Some(distance)` iff `distance <= max`, else `None`. Used only
 /// for short strings (needles 4..16 chars, terms typically the same), so
 /// the O(n*m) table stays tiny.
-fn levenshtein_within(a: &str, b: &str, max: usize) -> Option<usize> {
-    let av: Vec<char> = a.chars().collect();
-    let bv: Vec<char> = b.chars().collect();
+fn levenshtein_within(av: &[char], b: &str, max: usize) -> Option<usize> {
     let n = av.len();
-    let m = bv.len();
+    let m = b.chars().count();
     if n.abs_diff(m) > max {
         return None;
     }
+    let bv: Vec<char> = b.chars().collect();
     if n == 0 {
         return if m <= max { Some(m) } else { None };
     }
