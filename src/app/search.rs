@@ -58,6 +58,7 @@ use std::sync::{Arc, OnceLock};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
 
 use crate::domain::{VaultEntry, VaultGroup, VaultSnapshot};
+pub(crate) use crate::domain::{start_of, start_of_tags, whole};
 
 const SCORE_EXACT: u32 = 1000;
 const SCORE_PREFIX: u32 = 700;
@@ -177,33 +178,6 @@ impl<'a> GroupScores<'a> {
         }
         self.path.last().map(|(_, scores)| scores.as_slice())
     }
-}
-
-/// As much of a text as the app looks at to find an entry or to say what it is:
-/// the first thousands of letters. More than that is no name, and going through
-/// a hundred million, which a small file can hold, would stop the window with
-/// every key.
-pub(crate) fn start_of(text: &str) -> &str {
-    &text[..text.floor_char_boundary(START)]
-}
-
-const START: usize = 10_000;
-
-/// The text, if [`start_of`] cuts nothing off. What was cut can go on with
-/// anything, so it is not the same as another text.
-pub(crate) fn whole(text: &str) -> Option<&str> {
-    (text.len() <= START).then_some(text)
-}
-
-/// [`start_of`] for the tags of an entry, which count as one text: all of them
-/// together are no longer than that.
-pub(crate) fn start_of_tags(tags: &[String]) -> impl Iterator<Item = &str> {
-    let mut room = START;
-    tags.iter().map_while(move |tag| {
-        let start = (room > 0).then(|| &tag[..tag.floor_char_boundary(room)]);
-        room = room.saturating_sub(tag.len() + 1);
-        start
-    })
 }
 
 fn searched(text: &str) -> String {

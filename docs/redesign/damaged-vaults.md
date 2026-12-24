@@ -17,12 +17,13 @@ The rules for new code that reads a vault:
 | notes that can be scrolled | `paragraphs` in the same file |
 | a list that can be long in an honest vault: entries, folders, tags | one that draws only the rows in view: `v_virtual_list`, or `rows_to_draw` in `src/ui/ds/components/main_window/in_view.rs` where the rows stand between other things. `places_to_draw` beside it does that for the sidebar |
 | a list that is drawn as a whole | `MOST_ROWS` in `src/ui/shown.rs` and a line that says how many are left out, such as `rows_left_out` in `src/ui/widgets/atoms.rs` |
-| finding an entry or its kind in a text | `search::start_of`, for the tags `search::start_of_tags`, and for the extra fields `kinds::unprotected_fields` |
+| finding an entry or its kind in a text | `start_of` in `src/domain/looked_at.rs`, and `start_of_tags` for the tags |
+| the value of an extra field with a certain name | `field` and `said` in the same file. The kinds, the question before a production system and the launch all use them. A sign-in that read more than the question would go where nobody was asked about, so `Logon::read` refuses a value that goes on |
 | a search with every key | `VaultDocument::search_texts`, which the document keeps until something in it changes |
 | many entries by their ids | `AppState::entries_by_key`; `entry_in` goes through the vault for each |
 | what the main window shows of an entry | the functions in `src/ui/vm/main/names.rs`. A value or an address of more than 100,000 bytes is hidden there like a password, because only the whole of it says that it is no secret |
 | the name of a field, a folder, a tag or an entry | `names::some_name` and a word for when it gives nothing, such as "Untitled field". Lines, places, chips and buttons in `src/ui/ds/components` panic without a name, also in the release build |
-| saying that a text is exactly another one | `search::whole`: a text or a field that was cut is never the same as anything |
+| saying that a text is exactly another one | `whole` in `src/domain/looked_at.rs`: a text or a field that was cut is never the same as anything |
 | an address on the screen | `without_password` in `src/ui/ds/components/field_card.rs` |
 | what kind of address it is, and its host | `start_of_address` in the same file. It is not for the screen: with the end of the host in it, it has the password too |
 | a secret that shows | `line_of_a_secret` in `src/ui/shown.rs`, which leaves no copy behind |
@@ -49,7 +50,7 @@ An address is cut before a password in it is taken out, because it can be long. 
 The [main window](p2-07d-main-window.md) was made for vaults somebody keeps by hand. What it does now with more:
 
 - The sidebar and the menus draw the rows in view and leave the room of the others empty, from 100 rows on. The keys, dropping an entry on a folder, writing a name and the rings go to any row, seen or not: those a key or a name is on are drawn too, wherever they are. VoiceOver hears which of how many rows one is.
-- The page shows the first 1,000 extra fields and 500 systems for each role of a line, and says how many there are besides. The menu that narrows a list has the first 5,000 tags and says the same; a search finds the others.
+- The page shows the first 1,000 extra fields and 500 systems for each role of a line, and says how many there are besides. A field that says what the entry is, such as `SAP_SID`, counts wherever it stands. The menu that narrows a list has the first 5,000 tags and says the same; a search finds the others.
 - A field without a name, or with nothing in it that shows, is called "Untitled field". Selecting its entry used to end the app.
 - Twenty folders called "Customers" hold customers. The ones after are folders like any other.
 - The lines of a folder, the way into each network and the place of every folder are worked out once for each state of the vault, in time that grows with the vault and not with its square.

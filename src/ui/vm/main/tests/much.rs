@@ -1,9 +1,9 @@
 //! More than anybody has made by hand: the window shows the first of it and
 //! says how much more there is.
 
+use super::detail::MOST_FIELDS;
 use super::page::columns;
 use super::*;
-use crate::app::kinds::MOST_FIELDS;
 use crate::ui::shown::MOST_ROWS;
 
 fn left_out(window: &Window) -> Vec<String> {
@@ -29,6 +29,32 @@ fn a_page_shows_the_first_fields_and_says_that_there_are_more() {
     assert_eq!(with(MOST_FIELDS), (MOST_FIELDS, vec![]));
     let more = vec!["More fields: 3 are not shown here".to_string()];
     assert_eq!(with(MOST_FIELDS + 3), (MOST_FIELDS, more));
+}
+
+/// A field that says what a system is counts wherever it stands. The page
+/// shows it then, and does not count it as left out.
+#[test]
+fn a_system_is_one_behind_a_thousand_other_fields() {
+    // Hidden by the window, so it has a line to show it with.
+    let token = "https://b.example/start?token=geheim";
+    let system = |others: usize| {
+        let system = new("Finance").login("N.WEISS").field("SAP_SID", "NHP");
+        let system = system.server("nhp.example").field("SAP_LANG", token);
+        let others = (0..others).map(|at| format!("A{at:04}"));
+        let entry = others.fold(system, |entry, name| entry.field(&name, "belegt"));
+        let mut window = open(vault(|root| {
+            entry.add(root);
+        }));
+        window.pick("Finance");
+        window
+    };
+    let (small, large) = (system(0), system(MOST_FIELDS + 3));
+    let (small, large_page) = (small.entry(), large.entry());
+    assert!(small.production && large_page.production);
+    assert!(small.facts == large_page.facts);
+    assert!(small.fields.last() == large_page.fields.last());
+    assert_eq!(large_page.fields.len(), small.fields.len() + MOST_FIELDS);
+    assert_eq!(left_out(&large), ["More fields: 3 are not shown here"]);
 }
 
 /// Only the whole of a value says that it is no secret, and the whole of all
@@ -77,7 +103,6 @@ fn a_line_shows_the_first_systems_and_the_one_on_the_page() {
     assert_eq!(shows("NHP 100 502"), last);
 }
 
-/// A chosen tag that is no choice any more could not be taken back.
 #[test]
 fn the_chosen_tag_is_among_the_choices() {
     let mut window = open(vault(|root| {

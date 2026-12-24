@@ -198,8 +198,7 @@ pub fn tie_count(ranked: &[Ranked<'_>]) -> usize {
 /// entry holds a protected value: type guesses and watch which entry turns
 /// up as an exact match.
 pub fn kind_without_protected_fields(entry: &VaultEntry) -> EntryKind {
-    let mut fields = entry.custom_fields.iter().take(kinds::MOST_FIELDS);
-    if !fields.any(|field| field.protected) {
+    if !kinds::reads_a_protected_field(entry) {
         return kinds::classify(entry, None);
     }
     kinds::classify(&identifier_view(entry), None)

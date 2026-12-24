@@ -116,7 +116,7 @@ use crate::app::{AppState, VaultStatus};
 use crate::domain::{FaviconImage, VaultEntry, VaultSnapshot};
 use crate::launch::{
     self,
-    sap::{KEY_CLIENT, KEY_USER, normalize_client},
+    sap::{client_of, user_of},
 };
 use crate::ui::ds::components::{
     ActionKey, Actions, BarNotice, BarStatus, GivesWay, ListSelection, ResultsDrawn, RowInView,
@@ -358,32 +358,12 @@ fn shown_login(sap: &SapSystem) -> Option<(&str, &str)> {
 }
 
 /// Whether signing in to `entry` puts exactly `client` and `user` into SAP
-/// GUI's launch file. This is the rule `SapGuiMacLauncher::launch` in
-/// `src/launch/sap.rs` follows, read over every field, the protected ones
-/// too: the client from `SAP_CLIENT`, trimmed, with a number shorter than
-/// three digits padded with zeros as the launch writes it
-/// (`normalize_client`), or none at all; the user from `SAP_USER` unless it
-/// is empty, otherwise the entry's user name as it is. The row's client
-/// comes through the same padding, so `SAP_CLIENT` 1 shows as 001 and
-/// compares as 001. It only compares, so no value of a protected field
+/// GUI's launch file. The launch itself says what it takes, from every field,
+/// the protected ones too. It only compares, so no value of a protected field
 /// leaves it.
 fn signs_in_as(entry: &VaultEntry, client: &str, user: &str) -> bool {
-    let field = |key: &str| {
-        entry
-            .custom_fields
-            .iter()
-            .find(|field| field.key == key)
-            .map(|field| field.value.as_str())
-    };
-    // A row never shows the whole of a longer one.
-    let Some(launched_client) = whole(field(KEY_CLIENT).unwrap_or_default()) else {
-        return false;
-    };
-    let launched_client = normalize_client(launched_client.trim());
-    let launched_user = field(KEY_USER)
-        .filter(|value| !value.is_empty())
-        .unwrap_or(entry.username.as_str());
-    launched_client == client && launched_user == user
+    client_of(entry).is_ok_and(|launched| launched == client)
+        && user_of(entry).is_ok_and(|launched| launched == user)
 }
 
 /// The role as the row shows it, one word at its end.
@@ -2002,6 +1982,28 @@ mod tests {
                 for text in texts(&hit) {
                     assert!(is_no_password || !text.contains("secret"), "{text}");
                 }
+            }
+        }
+    }
+
+    proptest::proptest! {
+        /// The bar names a login only when it is the one that is used, and a
+        /// production system is always one the panel asks before.
+        #[test]
+        fn a_row_names_the_system_it_opens(
+            entry in crate::app::confirmed::tests::prepared_entries(),
+        ) {
+            use crate::app::confirmed::tests::{is_production_in_full, launched};
+            let hit = Hit::new(&entry, 0, false, &"Vault".into());
+            let Some(says) = launched(&entry) else {
+                return Ok(());
+            };
+            proptest::prop_assert!(hit.production || !is_production_in_full(&entry));
+            if let Some(login) = login(&hit, false) {
+                let system = format!("{} {}", says("clnt"), says("user"));
+                let named = login.system.split_once(' ').map(|(_, client)| client);
+                let named = format!("{} {}", named.unwrap_or_default(), login.user);
+                proptest::prop_assert_eq!(named, system);
             }
         }
     }

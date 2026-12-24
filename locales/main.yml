@@ -481,6 +481,11 @@ main:
     refused:
       en: "“%{field}” has a sign in it that SAP GUI does not take: &, = or a line break."
       de: "In „%{field}“ steht ein Zeichen, das SAP GUI nicht annimmt: &, = oder ein Zeilenumbruch."
+    # The same field, with thousands of letters in it. FerrisPass does not read
+    # all of them before a sign-in, and does not guess.
+    too_long:
+      en: "“%{field}” is too long to sign in with."
+      de: "„%{field}“ ist zu lang, um sich damit anzumelden."
     no_sap_gui:
       en: SAP GUI is not installed on this Mac.
       de: SAP GUI ist auf diesem Mac nicht installiert.

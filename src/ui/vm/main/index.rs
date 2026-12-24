@@ -668,7 +668,7 @@ impl Indexed {
         match &kind {
             EntryKind::Sap(sap) => {
                 indexed.role = sap.role.map(SystemRole::from);
-                if let Some(field) = user_field(&whole.custom_fields) {
+                if let Some(field) = user_field(whole) {
                     indexed.hides_user = names::is_secret(field);
                     indexed.user = names::some_name(&field.value).filter(|_| !indexed.hides_user);
                 }

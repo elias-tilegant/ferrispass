@@ -173,7 +173,6 @@ impl AppShell {
         let ctx = LaunchContext {
             entry: &entry,
             password: password.as_deref().map(String::as_str),
-            custom_fields: &entry.custom_fields,
         };
         match launch::launch(launcher, ctx) {
             Ok(handle) => {
@@ -199,6 +198,15 @@ impl AppShell {
                     format!(
                         "The {field} value contains & = or a line break, which this connection \
                          file cannot carry. Change it in the entry and try again."
+                    ),
+                    cx,
+                );
+            }
+            Err(LaunchError::TooLong { field }) => {
+                window.push_notification(
+                    format!(
+                        "The {field} value is too long to sign in with. Change it in the entry \
+                         and try again."
                     ),
                     cx,
                 );

@@ -1025,12 +1025,14 @@ fn behind_a_protected_field_no_other_of_its_name_counts() {
     assert_eq!(shown, ["NHQ"]);
 }
 
-/// The kind is read with every key, of every entry.
+/// The kind is read with every key, of every entry. Of many tags the first ones
+/// count. A field counts wherever it is, since a launch would find it as well,
+/// and a hundred thousand others do not make that slow.
 #[test]
-fn of_many_fields_and_tags_only_the_first_are_read() {
+fn of_many_tags_the_first_are_read_and_of_many_fields_the_right_ones() {
     for (others, is_read) in [(900, true), (100_000, false)] {
         let many: Vec<String> = (0..others)
-            .map(|number| format!("SAP_{number:04}"))
+            .map(|number| format!("SAP_{number:06}"))
             .collect();
         let mut by_field = entry("Nordhafen", &[]);
         by_field.custom_fields = many
@@ -1043,11 +1045,12 @@ fn of_many_fields_and_tags_only_the_first_are_read() {
                 protected: false,
             })
             .collect();
-        assert_eq!(
-            matches!(classify(&by_field, None), EntryKind::Sap(_)),
-            is_read
-        );
-        assert_eq!(unprotected_fields(&by_field).count(), usize::from(is_read));
+        let start = std::time::Instant::now();
+        for _ in 0..2_000 {
+            assert!(classify(&by_field, None).is_production());
+        }
+        assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
+        assert_eq!(unprotected_fields(&by_field).count(), 1);
 
         let mut by_tag = entry("Nordhafen", &[]);
         by_tag.tags = many;

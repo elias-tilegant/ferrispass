@@ -841,7 +841,6 @@ fn execute_launch(command: &LaunchCommand, document: &VaultDocument) -> Result<V
     let context = crate::launch::LaunchContext {
         entry: &entry,
         password: password.as_deref().map(String::as_str),
-        custom_fields: &entry.custom_fields,
     };
     if !INTERRUPT_CLEANUP_ARMED.load(Ordering::Acquire) {
         // Not fatal: the launch still works and the file is still unlinked on
@@ -930,6 +929,11 @@ fn launch_error(error: crate::launch::LaunchError) -> CliError {
             "invalid_launch_profile",
             6,
             format!("the {field} field contains a character this connection file cannot carry"),
+        ),
+        crate::launch::LaunchError::TooLong { field } => CliError::new(
+            "invalid_launch_profile",
+            6,
+            format!("the {field} field is too long to sign in with"),
         ),
         crate::launch::LaunchError::Io(error) => CliError::new(
             "launch_failed",

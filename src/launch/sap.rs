@@ -51,13 +51,22 @@
 //! with `UnsupportedCharacter` instead of writing a body that means
 //! something else.
 //!
+//! ## What is read
+//!
+//! The row of an entry, the question before a production system and the launch
+//! read its fields with the same functions ([`crate::domain::field`] and
+//! [`crate::domain::said`]), which look at the start of a value. A value that
+//! goes on behind that is not guessed at: `Logon::read` refuses it with
+//! `TooLong`. The fields that only say whether it is a production system count
+//! too, since nobody would be asked.
+//!
 //! ## Process-list defence
 //!
 //! We pass **only** the file path to `open`, never the password as
 //! an argument. The password reaches SAP GUI through the file (mode
 //! 0600 in our 0700 tempdir).
 
-use crate::domain::{CustomField, VaultEntry};
+use crate::domain::{CustomField, VaultEntry, field, said, whole};
 
 use super::{LaunchContext, LaunchError, LaunchHandle, Launcher, TempLaunchFile};
 
@@ -73,6 +82,14 @@ pub const KEY_CLIENT: &str = "SAP_CLIENT";
 /// turn off `expert=true` in the .sapc body. Default is on, matching
 /// the behaviour the user requested in the example payload.
 pub const KEY_EXPERT: &str = "SAP_EXPERT";
+
+/// The three-character system ID, e.g. `NHP`. Like the role it is not in the
+/// launch file. Both say whether this is a production system, which somebody
+/// is asked about before the launch.
+pub const KEY_SID: &str = "SAP_SID";
+/// `DEV`, `QAS`, `PRD` or `SBX`, in any case. Overrides the role the last
+/// letter of the SID suggests.
+pub const KEY_ROLE: &str = "SAP_ROLE";
 
 /// Keys that the "Add SAP connection" quick-add button materialises
 /// in the editor, in display order. The Username override is
@@ -98,19 +115,16 @@ impl Launcher for SapGuiMacLauncher {
         // Both HOST and INSTANCE are needed to compose a working
         // conn string. Either alone is meaningless - surface the
         // launcher only when both are present and non-empty.
-        let host = lookup(&entry.custom_fields, KEY_HOST)
-            .filter(|v| !v.trim().is_empty())
-            .is_some();
-        let instance = lookup(&entry.custom_fields, KEY_INSTANCE)
-            .filter(|v| !v.trim().is_empty())
-            .is_some();
-        host && instance
+        [KEY_HOST, KEY_INSTANCE].iter().all(|key| {
+            let field = field(&entry.custom_fields, key);
+            field.is_some_and(|field| said(&field.value).is_some())
+        })
     }
 
     fn launch(&self, ctx: LaunchContext<'_>) -> Result<LaunchHandle, LaunchError> {
-        let logon = Logon::read(&ctx.entry.username, ctx.custom_fields)?;
+        let logon = Logon::read(ctx.entry)?;
         let password = ctx.password.ok_or(LaunchError::NoPassword)?;
-        let body = launch_file(&logon, ctx.custom_fields, password)?;
+        let body = logon.launch_file(password)?;
         let temp_file = TempLaunchFile::create("sapc", body.as_bytes())?;
 
         // We don't `.wait()` - `open` returns as soon as Launch Services
@@ -127,41 +141,12 @@ impl Launcher for SapGuiMacLauncher {
     }
 }
 
-/// What the launch file of an entry says.
-fn launch_file(
-    logon: &Logon,
-    fields: &[CustomField],
-    password: &str,
-) -> Result<String, LaunchError> {
-    let Logon {
-        host,
-        port,
-        client,
-        user,
-    } = logon;
-    let lang = lookup(fields, KEY_LANG)
-        .map(|v| v.trim().to_string())
-        .unwrap_or_default();
-    render_sapc_body(
-        host,
-        port,
-        user,
-        &lang,
-        client,
-        password,
-        expert_flag(fields),
-    )
-}
-
-/// The key of the field that keeps `launch` from writing the file, since the
-/// file cannot carry a sign in it. It writes the same file, without the
-/// password: whoever asks before a sign-in does not have that.
-pub(crate) fn refused_field(entry: &VaultEntry) -> Option<&'static str> {
-    let logon = Logon::of(entry)?;
-    match launch_file(&logon, &entry.custom_fields, "") {
-        Err(LaunchError::UnsupportedCharacter { field }) => Some(field),
-        _ => None,
-    }
+/// Why `launch` would not write the file, whatever the password is. It writes
+/// the same file, without the password: whoever asks before a sign-in does not
+/// have that.
+pub(crate) fn refusal(entry: &VaultEntry) -> Option<LaunchError> {
+    let file = Logon::read(entry).and_then(|logon| logon.launch_file(""));
+    file.err()
 }
 
 /// Absolute path and a scrubbed environment: this hands a file holding a
@@ -185,9 +170,9 @@ fn open(_: &std::path::Path) -> std::io::Result<()> {
     Err(std::io::Error::other("a unit test starts no other program"))
 }
 
-/// Where a launch goes and as whom, read as the launch file gets it. The
-/// question before a production system reads it here too, so what somebody
-/// says yes to is what the launch does.
+/// What the launch file of an entry says besides the password. The question
+/// before a production system reads it here too, so what somebody says yes to
+/// is what the launch does.
 pub(crate) struct Logon {
     pub host: String,
     /// The dispatcher's port, see [`resolve_instance_port`].
@@ -195,54 +180,79 @@ pub(crate) struct Logon {
     /// Empty when the entry names none.
     pub client: String,
     pub user: String,
+    lang: String,
+    expert: bool,
 }
 
 impl Logon {
-    fn read(username: &str, fields: &[CustomField]) -> Result<Self, LaunchError> {
-        let host = lookup(fields, KEY_HOST)
-            .map(|v| v.trim().to_string())
-            .filter(|v| !v.is_empty())
-            .ok_or(LaunchError::MissingField(KEY_HOST))?;
-        let port = lookup(fields, KEY_INSTANCE)
-            .map(|v| resolve_instance_port(v.trim()))
-            .filter(|v| !v.is_empty())
-            .ok_or(LaunchError::MissingField(KEY_INSTANCE))?;
-        let client = lookup(fields, KEY_CLIENT)
-            .map(|v| normalize_client(v.trim()))
-            .unwrap_or_default();
-        let user = user_field(fields).map_or(username, |field| &field.value);
+    pub fn read(entry: &VaultEntry) -> Result<Self, LaunchError> {
+        // These say whether somebody is asked first.
+        uncut(&entry.title, "title")?;
+        for key in [KEY_SID, KEY_ROLE] {
+            value(entry, key)?;
+        }
+        let host = value(entry, KEY_HOST)?;
+        let instance = value(entry, KEY_INSTANCE)?;
         Ok(Self {
-            host,
-            port,
-            client,
-            user: user.to_string(),
+            client: client_of(entry)?,
+            user: user_of(entry)?.to_string(),
+            lang: value(entry, KEY_LANG)?.unwrap_or_default().to_string(),
+            expert: value(entry, KEY_EXPERT)?.is_none_or(leaves_expert_on),
+            host: host.ok_or(LaunchError::MissingField(KEY_HOST))?.to_string(),
+            port: instance
+                .map(resolve_instance_port)
+                .ok_or(LaunchError::MissingField(KEY_INSTANCE))?,
         })
     }
 
-    /// `None` when the entry lacks the host or the instance.
-    pub fn of(entry: &VaultEntry) -> Option<Self> {
-        Self::read(&entry.username, &entry.custom_fields).ok()
+    pub fn launch_file(&self, password: &str) -> Result<String, LaunchError> {
+        let Self {
+            host,
+            port,
+            client,
+            user,
+            lang,
+            expert,
+        } = self;
+        render_sapc_body(host, port, user, lang, client, password, *expert)
     }
 }
 
-/// The field a launch takes its user from in place of the entry's user name:
-/// `SAP_USER`, as soon as anything is in it. The main window reads it here
-/// too, so it names nobody else as the one who signs in.
-pub(crate) fn user_field(fields: &[CustomField]) -> Option<&CustomField> {
-    fields
-        .iter()
-        .find(|field| field.key == KEY_USER)
-        .filter(|field| !field.value.is_empty())
+/// The client a launch signs in to, or nothing: SAP GUI asks for one then, or
+/// takes its own.
+pub(crate) fn client_of(entry: &VaultEntry) -> Result<String, LaunchError> {
+    let client = value(entry, KEY_CLIENT)?;
+    Ok(client.map(normalize_client).unwrap_or_default())
 }
 
-/// First-match lookup. Custom-field keys are unique per entry on
-/// disk, but the snapshot is just a `Vec` - `find` is O(n) on a
-/// list that's tiny in practice (typical entry has <10 custom fields).
-fn lookup(fields: &[CustomField], key: &str) -> Option<String> {
-    fields
-        .iter()
-        .find(|f| f.key == key)
-        .map(|f| f.value.clone())
+/// Who a launch signs in as: `SAP_USER`, or the entry's user name when that
+/// field says nothing.
+pub(crate) fn user_of(entry: &VaultEntry) -> Result<&str, LaunchError> {
+    match value(entry, KEY_USER)? {
+        Some(user) => Ok(user),
+        None => uncut(&entry.username, KEY_USER),
+    }
+}
+
+/// The field [`user_of`] reads, unless it goes on to the entry's user name. The
+/// main window looks here too, so it names nobody else as the one who signs in.
+pub(crate) fn user_field(entry: &VaultEntry) -> Option<&CustomField> {
+    let field = field(&entry.custom_fields, KEY_USER)?;
+    let says_nothing = whole(&field.value).is_some_and(|value| said(value).is_none());
+    (!says_nothing).then_some(field)
+}
+
+/// What the field `key` says, `None` when it says nothing.
+fn value<'a>(entry: &'a VaultEntry, key: &'static str) -> Result<Option<&'a str>, LaunchError> {
+    match field(&entry.custom_fields, key) {
+        Some(field) => uncut(&field.value, key).map(said),
+        None => Ok(None),
+    }
+}
+
+/// `text`, if the row and the question before a launch read all of it as well.
+fn uncut<'a>(text: &'a str, field: &'static str) -> Result<&'a str, LaunchError> {
+    whole(text).ok_or(LaunchError::TooLong { field })
 }
 
 /// Translate a `SAP_INSTANCE` field value to the dispatcher port that
@@ -289,12 +299,9 @@ pub(crate) fn normalize_client(raw: &str) -> String {
 /// off, anything else (including the field being absent) leaves it
 /// on. The user's reference payload had `expert=true`; we keep that
 /// as the default rather than silently changing behaviour.
-fn expert_flag(fields: &[CustomField]) -> bool {
-    let Some(value) = lookup(fields, KEY_EXPERT) else {
-        return true;
-    };
+fn leaves_expert_on(value: &str) -> bool {
     !matches!(
-        value.trim().to_ascii_lowercase().as_str(),
+        value.to_ascii_lowercase().as_str(),
         "false" | "0" | "no" | "off"
     )
 }
@@ -364,6 +371,17 @@ mod tests {
             value: value.into(),
             protected: false,
         }
+    }
+
+    /// The launch file of an entry with this field.
+    fn signs_in_with(field: CustomField) -> String {
+        let entry = VaultEntry {
+            username: "primary-name".into(),
+            custom_fields: vec![cf(KEY_HOST, "h"), cf(KEY_INSTANCE, "00"), field],
+            ..VaultEntry::default()
+        };
+        let logon = Logon::read(&entry).expect("a system");
+        logon.launch_file("p").expect("a file")
     }
 
     /// The body must be **literal** - SAP GUI doesn't URL-decode, so
@@ -470,15 +488,16 @@ mod tests {
     /// Explicit opt-out via `SAP_EXPERT=false` removes the param.
     #[test]
     fn expert_can_be_disabled_via_field() {
-        assert!(expert_flag(&[]));
-        assert!(!expert_flag(&[cf(KEY_EXPERT, "false")]));
-        assert!(!expert_flag(&[cf(KEY_EXPERT, "0")]));
-        assert!(!expert_flag(&[cf(KEY_EXPERT, "No")]));
-        assert!(expert_flag(&[cf(KEY_EXPERT, "yes")]));
+        assert!(!leaves_expert_on("false"));
+        assert!(!leaves_expert_on("0"));
+        assert!(!leaves_expert_on("No"));
+        assert!(leaves_expert_on("yes"));
         // Junk value falls through to default-on rather than silently
         // disabling - better to surface "looks fine to me" than to
         // turn off a flag the user had a reason to set.
-        assert!(expert_flag(&[cf(KEY_EXPERT, "maybe")]));
+        assert!(leaves_expert_on("maybe"));
+        assert!(signs_in_with(cf(KEY_LANG, "DE")).ends_with("&expert=true"));
+        assert!(!signs_in_with(cf(KEY_EXPERT, " off ")).contains("expert"));
     }
 
     /// Detection: both SAP_HOST AND SAP_INSTANCE must be present
@@ -560,31 +579,86 @@ mod tests {
                 ..VaultEntry::default()
             }
         };
+        let named = |refusal: &LaunchError| match refusal {
+            LaunchError::UnsupportedCharacter { field } => Some((*field, "a sign")),
+            LaunchError::TooLong { field } => Some((*field, "too long")),
+            other => panic!("{other:?}"),
+        };
         let launched = |entry: &VaultEntry| {
             let refused = SAP_GUI_MAC.launch(LaunchContext {
                 entry,
                 password: Some("pw"),
-                custom_fields: &entry.custom_fields,
             });
             match refused.map(|_| ()) {
-                Err(LaunchError::UnsupportedCharacter { field }) => Some(field),
+                Err(error @ LaunchError::UnsupportedCharacter { .. }) => named(&error),
+                Err(error @ LaunchError::TooLong { .. }) => named(&error),
                 // No test gets any further, see `open`.
                 Err(LaunchError::Io(_)) => None,
                 other => panic!("{other:?}"),
             }
         };
+        // Whatever reads the start of a value finds nothing in this one.
+        let far = format!("{}x", " ".repeat(10_000));
         for (entry, field) in [
             (whole("N.WEISS", "", ""), None),
             (whole("N.WEISS", KEY_EXPERT, "a=b"), None),
-            (whole("N&W", "", ""), Some(KEY_USER)),
+            (whole("N&W", "", ""), Some((KEY_USER, "a sign"))),
             (whole("N&W", KEY_USER, "N.WEISS"), None),
-            (whole("N.WEISS", KEY_USER, "N\nW"), Some(KEY_USER)),
-            (whole("N.WEISS", KEY_HOST, "host=nhp"), Some(KEY_HOST)),
-            (whole("N.WEISS", KEY_INSTANCE, "0&0"), Some(KEY_INSTANCE)),
-            (whole("N.WEISS", KEY_LANG, "D\rE"), Some(KEY_LANG)),
-            (whole("N.WEISS", KEY_CLIENT, "1=0"), Some(KEY_CLIENT)),
+            (
+                whole("N.WEISS", KEY_USER, "N\nW"),
+                Some((KEY_USER, "a sign")),
+            ),
+            (
+                whole("N.WEISS", KEY_HOST, "host=nhp"),
+                Some((KEY_HOST, "a sign")),
+            ),
+            (
+                whole("N.WEISS", KEY_INSTANCE, "0&0"),
+                Some((KEY_INSTANCE, "a sign")),
+            ),
+            (
+                whole("N.WEISS", KEY_LANG, "D\rE"),
+                Some((KEY_LANG, "a sign")),
+            ),
+            (
+                whole("N.WEISS", KEY_CLIENT, "1=0"),
+                Some((KEY_CLIENT, "a sign")),
+            ),
+            (
+                whole("N.WEISS", KEY_HOST, &far),
+                Some((KEY_HOST, "too long")),
+            ),
+            (
+                whole("N.WEISS", KEY_INSTANCE, &far),
+                Some((KEY_INSTANCE, "too long")),
+            ),
+            (
+                whole("N.WEISS", KEY_CLIENT, &far),
+                Some((KEY_CLIENT, "too long")),
+            ),
+            (
+                whole("N.WEISS", KEY_USER, &far),
+                Some((KEY_USER, "too long")),
+            ),
+            (
+                whole("N.WEISS", KEY_LANG, &far),
+                Some((KEY_LANG, "too long")),
+            ),
+            (
+                whole("N.WEISS", KEY_EXPERT, &far),
+                Some((KEY_EXPERT, "too long")),
+            ),
+            (whole("N.WEISS", KEY_SID, &far), Some((KEY_SID, "too long"))),
+            (
+                whole("N.WEISS", KEY_ROLE, &far),
+                Some((KEY_ROLE, "too long")),
+            ),
+            // Of the two users only the one who signs in counts.
+            (whole(&far, "", ""), Some((KEY_USER, "too long"))),
+            (whole(&far, KEY_USER, "N.WEISS"), None),
+            (whole("N.WEISS", "SAP_LINE", &far), None),
         ] {
-            assert_eq!(refused_field(&entry), field);
+            assert_eq!(refusal(&entry).as_ref().and_then(named), field);
             assert_eq!(launched(&entry), field);
         }
     }
@@ -604,21 +678,17 @@ mod tests {
     /// Username, this is power-user territory only.
     #[test]
     fn user_override_via_sap_user_custom_field() {
-        let user = lookup(&[cf(KEY_USER, "service-acct")], KEY_USER)
-            .filter(|v| !v.is_empty())
-            .unwrap_or_else(|| "primary-name".into());
-        let body = render_sapc_body("h", "00", &user, "", "", "p", false).expect("body");
-        assert!(body.contains("&user=service-acct"));
+        let body = signs_in_with(cf(KEY_USER, " service-acct "));
+        assert!(body.contains("&user=service-acct&"));
     }
 
     /// And without `SAP_USER`, the standard Username feeds through.
     #[test]
     fn user_falls_back_to_standard_username() {
-        let user = lookup(&[], KEY_USER)
-            .filter(|v| !v.is_empty())
-            .unwrap_or_else(|| "primary-name".into());
-        let body = render_sapc_body("h", "00", &user, "", "", "p", false).expect("body");
-        assert!(body.contains("&user=primary-name"));
+        for nothing in ["", "  "] {
+            let body = signs_in_with(cf(KEY_USER, nothing));
+            assert!(body.contains("&user=primary-name&"));
+        }
     }
 
     /// 2-digit system numbers prefix to `32xx`. This is the whole

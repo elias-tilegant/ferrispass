@@ -209,6 +209,43 @@ fn a_system_whose_field_no_launch_takes_names_it() {
     assert_eq!(labels(window.entry()), said_first);
 }
 
+/// The kind of an entry is read from the start of its fields. What goes on
+/// behind that signs in to nothing, and the page says which field it is, also
+/// where it looks as if the field was empty.
+#[test]
+fn a_system_with_a_field_that_goes_on_out_of_sight_names_it() {
+    let far = |value: &str| format!("{}{value}", " ".repeat(10_000));
+    let system = || new("NHQ 100").login("N.WEISS").server("nhq.example");
+    let too_long = |field: &str| format!("“{field}” is too long to sign in with.");
+    for (entry, field) in [
+        (
+            new("NHQ 100").login(&far("N.WEISS")).server("nhq.example"),
+            "User",
+        ),
+        (system().field("SAP_USER", &far("NWEISS")), "SAP user"),
+        (system().secret("SAP_USER", &far("NWEISS")), "SAP user"),
+        (
+            new("NHQ 100").login("N.WEISS").server(&far("nhq.example")),
+            "Server",
+        ),
+        (system().secret("SAP_CLIENT", &far("200")), "SAP client"),
+        (system().field("SAP_SID", &far("NHP")), "SAP_SID"),
+        (system().field("SAP_ROLE", &far("PRD")), "SAP_ROLE"),
+    ] {
+        let window = page_of(entry);
+        assert_eq!(
+            labels(window.entry()),
+            said("Sign in to NHQ", Some(&too_long(field)), Some("Correct it"))
+        );
+        let action = window.entry().action.as_ref().expect("an action");
+        assert!(!action.takes_return());
+    }
+    let title = format!("NHQ 100 {}", "x".repeat(10_000));
+    let window = page_of(new(&title).login("N.WEISS").server("nhq.example"));
+    let action = window.entry().action.as_ref().expect("an action");
+    assert_eq!(action.reason, Some(too_long("Title").into()));
+}
+
 /// A host in a protected field is there. The page says neither that it is
 /// missing nor what it is.
 #[test]
@@ -1167,9 +1204,12 @@ fn only_who_signs_in_is_named() {
         (sap().secret("SAP_USER", "PROD_ADMIN"), hidden, None),
         (sap().secret("SAP_USER", "alice"), hidden, None),
         (sap().field("SAP_USER", TOKEN), hidden, None),
-        // The launch takes a field that is not empty, and there is nobody
-        // in this one.
-        (sap().field("SAP_USER", "  "), "NHP 100", None),
+        // There is nobody in this one, so the launch takes the other.
+        (
+            sap().field("SAP_USER", "  "),
+            "NHP 100 as alice",
+            Some("alice"),
+        ),
         (
             sap().user("").secret("SAP_USER", "PROD_ADMIN"),
             hidden,

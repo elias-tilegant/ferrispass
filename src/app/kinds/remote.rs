@@ -1,8 +1,7 @@
 //! Remote access: the VPN or remote desktop client someone signs in to before
 //! they can reach anything else.
 
-use crate::app::search::{start_of, start_of_tags};
-use crate::domain::VaultEntry;
+use crate::domain::{VaultEntry, start_of, start_of_tags};
 
 use super::{Source, field, is_word_char};
 

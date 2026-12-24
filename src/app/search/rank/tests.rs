@@ -833,6 +833,19 @@ fn a_kind_is_read_without_the_fields_that_say_nothing_about_it() {
     assert_eq!(read, ["SAP_SID", "REMOTE_CLIENT"]);
 }
 
+/// A search never tells who holds a protected value, wherever it stands.
+#[test]
+fn a_protected_field_behind_many_others_names_no_system() {
+    let others: Vec<String> = (0..1_000).map(|at| format!("A{at:04}")).collect();
+    for (protected, exact) in [(false, true), (true, false)] {
+        let others = others.iter().map(|key| (key.as_str(), "x", false));
+        let system = [("SAP_CLIENT", "100", false), ("SAP_SID", "NHP", protected)];
+        let fields: Vec<_> = others.chain(system).collect();
+        let entry = with_fields(entry("a", "Finance"), &fields);
+        assert_eq!(names_exactly(&entry, "nhp 100"), exact);
+    }
+}
+
 /// Return starts what is named exactly at once. In a vault of several people
 /// somebody else has written the title, and a row shows only its start.
 #[test]

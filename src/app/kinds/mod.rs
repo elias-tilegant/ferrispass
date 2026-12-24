@@ -43,8 +43,7 @@ pub use remote::{KEY_REMOTE_CLIENT, RemoteAccess, RemoteProgram};
 pub use sap::{KEY_LINE, KEY_ROLE, KEY_SID, SapRole, SapSystem, Sid, role_from_sid, title_pattern};
 pub use web::WebLogin;
 
-use crate::app::search::start_of;
-use crate::domain::{CustomField, VaultEntry, VaultSnapshot};
+use crate::domain::{self, CustomField, VaultEntry, VaultSnapshot, said};
 use crate::launch::sap::{KEY_CLIENT, KEY_HOST, KEY_INSTANCE, KEY_LANG, KEY_USER};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -151,35 +150,33 @@ const KEYS: [&str; 9] = [
     KEY_REMOTE_CLIENT,
 ];
 
-/// More custom fields than somebody gives an entry. The ones behind them say
-/// nothing about its kind: it is read with every key of a search, and a file
-/// can hold an entry with a hundred thousand.
-pub(crate) const MOST_FIELDS: usize = 1_000;
-
-/// The custom field `key` of `entry`, the first one as the SAP launcher takes
-/// it. An entry read from a vault has each key once: keepass-rs keeps an
-/// entry's fields in a map.
+/// The custom field `key` of `entry`, as the SAP launcher takes it.
 fn first_field<'a>(entry: &'a VaultEntry, key: &str) -> Option<&'a CustomField> {
-    let mut fields = entry.custom_fields.iter().take(MOST_FIELDS);
-    fields.find(|field| field.key == key)
+    domain::field(&entry.custom_fields, key)
+}
+
+/// The custom fields the kind of `entry` is read from.
+fn fields(entry: &VaultEntry) -> impl Iterator<Item = &CustomField> {
+    KEYS.iter().filter_map(|key| first_field(entry, key))
+}
+
+/// Whether the vault protects one of the custom fields the kind is read from.
+pub(crate) fn reads_a_protected_field(entry: &VaultEntry) -> bool {
+    fields(entry).any(|field| field.protected)
 }
 
 /// The custom fields the kind of `entry` is read from when the protected ones
 /// count as not set. Behind a protected one no other with its key counts.
 pub(crate) fn unprotected_fields(entry: &VaultEntry) -> impl Iterator<Item = &CustomField> {
-    KEYS.iter()
-        .filter_map(|key| first_field(entry, key))
-        .filter(|field| !field.protected)
+    fields(entry).filter(|field| !field.protected)
 }
 
 /// The value of the custom field `key`, trimmed. `None` when the entry has no
 /// such field or the value is only whitespace. Of a very long one it is the
-/// start.
+/// start, and SAP GUI is not started with such a one.
 fn field<'a>(entry: &'a VaultEntry, key: &str) -> Option<&'a str> {
     debug_assert!(KEYS.contains(&key), "{key} is missing in KEYS");
-    first_field(entry, key)
-        .map(|field| start_of(&field.value).trim())
-        .filter(|value| !value.is_empty())
+    first_field(entry, key).and_then(|field| said(&field.value))
 }
 
 /// Letters, digits and the underscore: what `\w` matches in a regular

@@ -1,24 +1,21 @@
 //! SAP systems: the SID, the client and the role an entry stands for.
 //!
 //! The connection keys the SAP GUI launcher already reads (`SAP_HOST`,
-//! `SAP_INSTANCE`, `SAP_CLIENT`, ...) are reused from there. This module adds
-//! three keys of its own: `SAP_SID`, `SAP_ROLE` and `SAP_LINE`. Recognising an
-//! entry as an SAP system does not make it launchable; the launcher keeps its
-//! own check for a host and an instance.
+//! `SAP_INSTANCE`, `SAP_CLIENT`, ...) are reused from there, and so are
+//! `SAP_SID` and `SAP_ROLE`, which it reads to refuse one it cannot read whole.
+//! This module adds `SAP_LINE`. Recognising an entry as an SAP system does not
+//! make it launchable; the launcher keeps its own check for a host and an
+//! instance.
 
-use crate::app::search::start_of;
-use crate::domain::VaultEntry;
+use crate::domain::{VaultEntry, start_of};
 use crate::launch::sap::{
     KEY_CLIENT, KEY_HOST, KEY_INSTANCE, KEY_LANG, KEY_USER, normalize_client,
 };
 
 use super::{Source, field, is_word_char};
 
-/// The three-character system ID, e.g. `NHP`.
-pub const KEY_SID: &str = "SAP_SID";
-/// `DEV`, `QAS`, `PRD` or `SBX`, in any case. Overrides the role the last
-/// letter of the SID suggests.
-pub const KEY_ROLE: &str = "SAP_ROLE";
+pub use crate::launch::sap::{KEY_ROLE, KEY_SID};
+
 /// Free text naming the system line the SID belongs to, e.g. `EWM`.
 pub const KEY_LINE: &str = "SAP_LINE";
 
