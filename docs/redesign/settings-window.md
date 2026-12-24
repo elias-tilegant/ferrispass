@@ -41,7 +41,7 @@ The fields for a master password belong to the window, so there is one place whe
 
 A wrong password stays in its field, selected, so the next key begins anew. The new master password is judged as in the first start. One that is easy to guess is refused, with the reason and with what helps.
 
-FerrisPass doesn't know whether there is an emergency sheet with the old password. So after a change the row says that such a sheet no longer unlocks the vault, and has a button that prints a new one. The password is written on it by hand, as in the first start.
+The page of a vault has a row that prints its emergency sheet, with the words of the first start. The password is written on the sheet by hand, so this works for a locked vault too. A vault that opens with its key file alone has no such row, and for one that needs both the row says that the sheet doesn't mention the key file. FerrisPass doesn't know whether there is a sheet with the old password. So after a change the row above it says that such a sheet no longer unlocks the vault.
 
 ## Not in it yet
 
@@ -58,7 +58,7 @@ FerrisPass doesn't know whether there is an emergency sheet with the old passwor
 6. Type a master password while another program watches the keys.
 7. "Show in Finder" for the file of the vault and for the key file.
 8. Reduce Motion: what unfolds is there at once.
-9. Change a master password and print the emergency sheet from its row: the dialog comes up on the settings window, also when it is cancelled and opened again, and does nothing when the button is pressed twice.
+9. Print the emergency sheet of a locked and of an unlocked vault: the dialog comes up on the settings window, also when it is cancelled and opened again, and does nothing when the button is pressed twice.
 10. The list in its compact setting, with both text sizes.
 11. Type a master password, show it with the eye, and go to another app: it is covered when you come back. Minimize the window with ⌘M and with the yellow button: the field is gone when it comes back.
 12. Hold Return on the right master password for Touch ID: the switch stays on.

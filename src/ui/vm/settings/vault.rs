@@ -5,8 +5,8 @@
 //! page, and [`Facts::disconnect`], [`Facts::remove`] and [`Facts::cost`] what
 //! a row asks when it unfolds. The rules:
 //!
-//! - A locked vault has a way to unlock it, its file and the end, and nothing
-//!   that only the unlocked one can know.
+//! - A locked vault has a way to unlock it, its emergency sheet, its file and
+//!   the end, and nothing that only the unlocked one can know.
 //! - A sentence stands only where it is true, and only as long. What stays,
 //!   what is deleted, what goes out right away and what is on this Mac only
 //!   each follow from the facts of this moment, in one place for the whole
@@ -28,6 +28,7 @@ use gpui::{App, Entity, SharedString};
 
 use super::new_password::{self, Now};
 use super::{Note, Tone, change, say, say_if_any, touch_id};
+use crate::app::services::emergency_sheet;
 use crate::app::services::settings::SettingsStore;
 use crate::app::{
     AppState, FaviconDownloadStatus, PasswordChange, SignInAfterwards, StoredForVault, SyncFailure,
@@ -53,6 +54,8 @@ pub struct Facts {
     pub file_is_there: bool,
     /// The file itself is in iCloud Drive.
     pub in_icloud: bool,
+    /// Its emergency sheet sends people to iCloud Drive.
+    pub sheet_is_for_icloud: bool,
     /// `None` while the vault is locked.
     pub open: Option<UnlockedVault>,
     /// The key file is where it was when the vault was unlocked.
@@ -95,6 +98,7 @@ pub struct Page {
     pub state: SharedString,
     pub unlock: Option<Row>,
     pub password: Option<Row>,
+    pub sheet: Option<Row>,
     pub key_file: Option<Row>,
     pub sync: Option<Row>,
     pub often: Option<Often>,
@@ -109,6 +113,7 @@ impl Page {
         let rows = [
             self.unlock.as_ref(),
             self.password.as_ref(),
+            self.sheet.as_ref(),
             self.key_file.as_ref(),
             self.sync.as_ref(),
             Some(&self.file),
@@ -122,7 +127,7 @@ impl Page {
 /// The groups of the page, each with its name in the column on the left.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
-    /// Password and key file.
+    /// Password, emergency sheet and key file.
     Password,
     /// The sync and how often.
     Sync,
@@ -174,7 +179,8 @@ pub enum Act {
     Unlock,
     /// Unfolds the step that ends in `AppState::change_master_password`.
     ChangePassword,
-    /// `emergency_sheet::print`, right after a change of the password.
+    /// `emergency_sheet::print`. No password is on it, so the vault may be
+    /// locked.
     PrintSheet,
     ShowKeyFile,
     ShowFile,
@@ -317,6 +323,7 @@ impl Facts {
             folder: folder_of(path),
             file_is_there: path.exists(),
             in_icloud: crate::sync::icloud::is_icloud_item(path),
+            sheet_is_for_icloud: emergency_sheet::is_for_icloud(path),
             key_file_is_there: open
                 .as_ref()
                 .and_then(|open| open.key_file.as_ref())
@@ -361,6 +368,7 @@ impl Facts {
             password: open
                 .filter(|open| open.has_password)
                 .map(|_| self.password()),
+            sheet: self.sheet(),
             key_file: open.and_then(|open| {
                 let path = open.key_file.as_deref()?;
                 Some(self.key_file(path, open.has_password))
@@ -440,7 +448,6 @@ impl Facts {
         };
         let acts: &[Act] = match self.password_change {
             Some(PasswordChange::Running) => &[],
-            Some(PasswordChange::Done { .. }) => &[Act::ChangePassword, Act::PrintSheet],
             _ => &[Act::ChangePassword],
         };
         Row::new(tr!("glossary.password.master"), acts)
@@ -450,6 +457,27 @@ impl Facts {
                     .chain(touch_id),
             )
             .result(result)
+    }
+
+    /// The sheet that the first start has promised to be here. It tells where
+    /// the vault is and has room for the master password, so there is none for
+    /// a vault that is not there or has no password.
+    fn sheet(&self) -> Option<Row> {
+        let is_there = match self.place {
+            Some(SyncProvider::ICloudDrive) => self.copy().is_some(),
+            _ => self.file_is_there,
+        };
+        let open = self.open.as_ref();
+        let has_password = open.is_none_or(|open| open.has_password);
+        let needs_a_key_file = open.is_some_and(|open| open.key_file.is_some());
+        let why = if self.sheet_is_for_icloud {
+            tr!("start.sheet.text_icloud")
+        } else {
+            tr!("start.sheet.text")
+        };
+        let key_file = needs_a_key_file.then(|| tr!("vault_settings.sheet.key_file"));
+        let row = Row::new(tr!("start.paper.title"), &[Act::PrintSheet]);
+        (is_there && has_password).then(|| row.about([why].into_iter().chain(key_file)))
     }
 
     /// How the last change of the master password went.

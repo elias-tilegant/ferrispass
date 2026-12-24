@@ -67,9 +67,10 @@ impl SettingsView {
             drawn = page.group(rows.into_iter().fold(group, OptionGroup::row));
         };
         let mut row = |id, row: &Row| self.vault_row(id, row, &facts, window, cx);
-        let of = |rows: [Option<OptionRow>; 2]| rows.into_iter().flatten().collect::<Vec<_>>();
+        let of = |rows: Vec<Option<OptionRow>>| rows.into_iter().flatten().collect::<Vec<_>>();
         let locked = page.unlock.map(|it| row("vault-locked", &it));
         let password = page.password.map(|it| row("vault-password", &it));
+        let sheet = page.sheet.map(|it| row("vault-sheet", &it));
         let key_file = page.key_file.map(|it| row("vault-key-file", &it));
         let sync = page.sync.map(|it| row("vault-sync", &it));
         let file = row("vault-file", &page.file);
@@ -77,15 +78,15 @@ impl SettingsView {
         let end = row("vault-end", &page.end);
         let set_often = self.elsewhere(cx, |seconds, _, cx| vault::set_often(seconds, cx));
         let often = page.often.map(|often| often_row(often, set_often));
-        group("vault-group", Section::Vault.label(), of([locked, None]));
+        group("vault-group", Section::Vault.label(), of(vec![locked]));
         group(
             "password-group",
             Section::Password.label(),
-            of([password, key_file]),
+            of(vec![password, sheet, key_file]),
         );
-        group("sync-group", Section::Sync.label(), of([sync, often]));
+        group("sync-group", Section::Sync.label(), of(vec![sync, often]));
         group("file-group", Section::File.label(), vec![file]);
-        group("icons-group", Section::Icons.label(), of([icons, None]));
+        group("icons-group", Section::Icons.label(), of(vec![icons]));
         // It speaks for itself.
         group("end-group", Default::default(), vec![end]);
         drawn

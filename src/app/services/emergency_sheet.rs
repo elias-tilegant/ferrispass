@@ -8,20 +8,32 @@ use std::path::{Path, PathBuf};
 
 use gpui::{App, AppContext as _, Task};
 
-use crate::app::start::Folders;
 use crate::app::start::sheet::EmergencySheet;
+use crate::app::start::{Folders, Start};
 use crate::sync::config::{self, SyncProvider};
 
-/// The sheet for the vault at `vault`, printed today. One that is opened
-/// through a copy on this Mac is found in iCloud Drive, and the sheet says so.
+/// The sheet for the vault at `vault`, printed today. It takes nothing out of
+/// the vault, which may be locked.
 pub fn for_vault(vault: &Path) -> EmergencySheet {
-    let file = config::load(vault)
+    let file = file_on_the_sheet(vault);
+    let today = chrono::Local::now().date_naive();
+    EmergencySheet::new(&file, &Folders::here(), system::name_of_this_mac(), today)
+}
+
+/// Whether that sheet has a place for the Apple Account too.
+pub fn is_for_icloud(vault: &Path) -> bool {
+    let file = file_on_the_sheet(vault);
+    Folders::here().way_to(&file).0 == Start::ICloudDrive
+}
+
+/// A vault that is opened through a copy on this Mac is found in iCloud
+/// Drive, and the sheet says so.
+fn file_on_the_sheet(vault: &Path) -> PathBuf {
+    config::load(vault)
         .ok()
         .flatten()
         .filter(|config| config.provider == SyncProvider::ICloudDrive)
-        .map_or_else(|| vault.to_path_buf(), |config| config.remote_url.into());
-    let today = chrono::Local::now().date_naive();
-    EmergencySheet::new(&file, &Folders::here(), system::name_of_this_mac(), today)
+        .map_or_else(|| vault.to_path_buf(), |config| config.remote_url.into())
 }
 
 /// Opens the print dialog for `sheet` on the window in front, unless there is

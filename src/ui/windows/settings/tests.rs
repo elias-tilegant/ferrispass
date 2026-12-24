@@ -561,8 +561,9 @@ fn a_new_master_password_is_checked_in_its_row(cx: &mut TestAppContext) {
     assert!(says(cx, &said_so.text), "{said_so:?}");
 }
 
-/// The new master password is not on the sheet somebody may have. Right after
-/// the change a new one is a click away, and it is for this vault.
+/// The emergency sheet is where the first start says it is, for this vault and
+/// for a locked one as well. The new master password is not on the sheet
+/// somebody may have, and that is said over it.
 #[gpui::test]
 fn a_new_password_wants_a_new_sheet(cx: &mut TestAppContext) {
     const NEW: &str = "harbour quilt seven lantern";
@@ -585,7 +586,8 @@ fn a_new_password_wants_a_new_sheet(cx: &mut TestAppContext) {
     });
     app.open(cx, Place::Vault(file));
     let is_there = |cx: &mut TestAppContext| with(cx, |view, _, cx| view.is_there(&print, cx));
-    assert!(!is_there(cx), "nothing has changed yet");
+    let old = tr!("vault_settings.new_password.old_sheet");
+    assert!(is_there(cx) && !says(cx, &old), "nothing has changed yet");
     press_on(cx, &Stop::Act(vault_vm::Act::ChangePassword));
     with(cx, |view, window, cx| {
         for (field, text) in [
@@ -598,17 +600,24 @@ fn a_new_password_wants_a_new_sheet(cx: &mut TestAppContext) {
         }
         view.send(window, cx);
     });
-    assert!(says(cx, &tr!("vault_settings.new_password.old_sheet")));
+    assert!(says(cx, &old));
     assert!(PRINTED.take().is_empty(), "nobody has asked for one");
     press_on(cx, &print);
     assert_eq!(PRINTED.take(), ["Emergency sheet Work"]);
     answer_the_dialog(true);
     cx.run_until_parked();
-    // It has been said once the page is left.
+    // It has been said once the page is left. The sheet stays, also when the
+    // vault is locked.
     let page = place(cx);
     app.open(cx, Place::App(Page::Locking));
     app.open(cx, page);
-    assert!(!is_there(cx));
+    assert!(is_there(cx) && !says(cx, &old));
+    app.state.update(cx, |state, cx| {
+        let _ = state.lock_vault(cx);
+    });
+    cx.run_until_parked();
+    press_on(cx, &print);
+    assert_eq!(PRINTED.take(), ["Emergency sheet Work"]);
 }
 
 /// Rule 4: whichever way the field goes, nothing that was typed stays, and

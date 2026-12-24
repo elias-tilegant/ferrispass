@@ -47,6 +47,7 @@ fn private() -> Facts {
         folder: "Documents".into(),
         file_is_there: true,
         in_icloud: false,
+        sheet_is_for_icloud: false,
         open: Some(open()),
         key_file_is_there: false,
         password_change: None,
@@ -127,14 +128,22 @@ fn about(row: &Row) -> &str {
 }
 
 #[test]
-fn a_locked_vault_has_a_way_to_unlock_it_its_file_and_the_end() {
+fn a_locked_vault_has_a_way_to_unlock_it_its_sheet_its_file_and_the_end() {
     let mut facts = synced(SyncProvider::SharePoint, SyncStage::UpToDate);
     facts.open = None;
     facts.stored.touch_id = true;
     let page = facts.page();
     assert_eq!(page.state, "Locked");
     let acts: Vec<&[Act]> = rows(&page).iter().map(|row| &*row.acts).collect();
-    assert_eq!(acts, [&[Act::Unlock][..], &[Act::ShowFile], &[Act::Remove]]);
+    assert_eq!(
+        acts,
+        [
+            &[Act::Unlock][..],
+            &[Act::PrintSheet],
+            &[Act::ShowFile],
+            &[Act::Remove]
+        ]
+    );
     assert!(page.often.is_none());
     assert_eq!(facts.disconnect(), None);
     assert_eq!(facts.cost(), None);
@@ -185,6 +194,13 @@ fn a_private_vault_reads_like_the_design() {
                 &[Act::ChangePassword][..]
             ),
             (
+                "Notfallblatt",
+                "Vergisst du dein Master-Passwort, kann es niemand zurücksetzen. Druck das \
+                 Blatt aus, schreib das Passwort von Hand hinein und leg es zu deinen \
+                 wichtigen Papieren.",
+                &[Act::PrintSheet]
+            ),
+            (
                 "FerrisPass gleicht diesen Tresor nicht ab",
                 "Mit einem Abgleich hast du ihn auch auf deinen anderen Macs.",
                 &[Act::SetUpSync]
@@ -229,6 +245,40 @@ fn touch_id_is_promised_only_to_a_vault_that_uses_it() {
     // A vault that opens with its key file alone has no password to change.
     facts.open.as_mut().unwrap().has_password = false;
     assert_eq!(facts.page().password, None);
+}
+
+/// The first start sends people here for it. It needs nothing out of the vault,
+/// and there is none that would lead to nothing.
+#[test]
+fn the_emergency_sheet_is_there_for_a_locked_vault_too() {
+    let mut facts = private();
+    let said = |facts: &Facts| facts.page().sheet.map(|row| about(&row).to_owned());
+    let why = said(&facts).expect("a row");
+    assert!(
+        why.ends_with("keep it with your important papers."),
+        "{why}"
+    );
+    facts.open = None;
+    assert_eq!(said(&facts), Some(why.clone()));
+
+    // In iCloud Drive the Apple Account is on it as well.
+    facts.sheet_is_for_icloud = true;
+    let with_apple = said(&facts).expect("a row");
+    assert!(with_apple.contains("Apple Account"), "{with_apple}");
+    facts.sheet_is_for_icloud = false;
+
+    facts.open = private().open;
+    facts.open.as_mut().unwrap().key_file = Some("/keys/personal.keyx".into());
+    let key_file = "The sheet says nothing about the key file.";
+    assert_eq!(said(&facts), Some(format!("{why} {key_file}")));
+    facts.open.as_mut().unwrap().has_password = false;
+    assert_eq!(said(&facts), None, "there is no password to write on it");
+
+    let mut gone = private();
+    gone.file_is_there = false;
+    assert_eq!(said(&gone), None, "it would lead to nothing");
+    gone.place = Some(SyncProvider::ICloudDrive);
+    assert!(said(&gone).is_some(), "it leads to the one in the cloud");
 }
 
 #[test]
@@ -845,6 +895,7 @@ fn every_vault(mut look: impl FnMut(&Facts)) {
                                 look(&Facts {
                                     file_is_there,
                                     in_icloud: pick(number, &BOTH),
+                                    sheet_is_for_icloud: pick(number, &BOTH),
                                     open,
                                     key_file_is_there: key_file == Some(true),
                                     password_change,
@@ -904,10 +955,7 @@ fn leads_somewhere(act: Act, facts: &Facts) -> bool {
             open.is_some_and(|open| open.has_password)
                 && facts.password_change != Some(PasswordChange::Running)
         }
-        Act::PrintSheet => {
-            open.is_some_and(|open| open.has_password)
-                && matches!(facts.password_change, Some(PasswordChange::Done { .. }))
-        }
+        Act::PrintSheet => open.is_none_or(|open| open.has_password),
         Act::ShowKeyFile => facts.key_file_is_there,
         Act::ShowFile => facts.file_is_there,
         Act::SetUpSync => sync.is_none() && facts.file_is_there && !facts.in_icloud,
@@ -1009,7 +1057,26 @@ fn check(facts: &Facts) {
         !has("Touch ID works") || (on && !outdated),
         "Touch ID works",
     );
+    // The emergency sheet says where the vault is and has room for its
+    // password.
+    let may_have_a_password = open.is_none_or(|open| open.has_password);
+    let is_where_it_says = match facts.place {
+        Some(SyncProvider::ICloudDrive) => copy,
+        _ => file,
+    };
+    let sheet = may_have_a_password && is_where_it_says;
+    same(has("Print the sheet"), sheet, "why there is a sheet");
+    same(
+        has("Apple Account"),
+        sheet && facts.sheet_is_for_icloud,
+        "the sheet has room for the Apple Account",
+    );
     let with_a_key_file = open.is_some_and(|open| open.key_file.is_some());
+    same(
+        has("nothing about the key file"),
+        sheet && with_a_key_file,
+        "the sheet alone is not enough",
+    );
     same(
         has("not even with the password"),
         has_password && facts.key_file_is_there && with_a_key_file,
@@ -1064,8 +1131,8 @@ fn check(facts: &Facts) {
     }
     same(
         acts.contains(&Act::PrintSheet),
-        is_done && has_password,
-        "a new sheet is a click away",
+        sheet,
+        "a sheet is a click away",
     );
     same(
         acts.contains(&Act::Disconnect),
