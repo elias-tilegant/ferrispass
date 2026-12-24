@@ -486,10 +486,14 @@ fn check(two: &Two) -> Result<(), TestCaseError> {
     let apart = vm.apart();
     prop_assert!(apart.is_none() || !vm.is_searching());
 
-    // What is selected is in the vault that is shown, and in the list.
+    // What is selected is in the vault that is shown, and in the list. Only a
+    // match that was picked stays once the search is over, also in a place
+    // that does not have it.
     if let Some(key) = vm.selected() {
         prop_assert_eq!(key.vault, shown);
-        prop_assert!(window.list().row(key).is_some(), "it is in the list");
+        let is_listed = window.list().row(key).is_some();
+        let stays = apart.is_none() && vm.is_picked();
+        prop_assert!(is_listed || stays, "it is in the list");
     }
     match (apart, vm.page().expect("a page")) {
         (Some(_), Page::Entry(page)) => {
