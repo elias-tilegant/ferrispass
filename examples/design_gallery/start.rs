@@ -15,16 +15,16 @@ use ferrispass::ui::ds::components::start::{
     WaitingLine, Way, Ways, WordSlots, WordTiles, WrittenPassword,
 };
 use ferrispass::ui::ds::components::{
-    Button, CapsuleField, Ferris, FerrisMoment, IconButton, NoteTone, Switch, TextField, field_note,
+    Button, CapsuleField, Ferris, FerrisMoment, NoteTone, Switch, TextField, field_note,
 };
 use ferrispass::ui::ds::icons::FpIcon;
-use ferrispass::ui::ds::typography::{TextStyled as _, u};
+use ferrispass::ui::ds::typography::u;
+use ferrispass::ui::widgets::secret_input::SecretInput;
 use gpui::{
     AnyElement, App, AppContext as _, Div, Entity, FocusHandle, InteractiveElement as _,
     IntoElement, ParentElement as _, ScrollHandle, SharedString, Styled as _, Window, div, px,
 };
-use gpui_component::FocusableExt as _;
-use gpui_component::input::{Input, InputState};
+use gpui_component::input::InputState;
 use zeroize::Zeroizing;
 
 use crate::pages::caption;
@@ -164,17 +164,19 @@ impl Samples {
                     .masked(masked)
             })
         };
-        let [name, own, weak, link, odd, empty, search] = [
+        let [name, link, odd, search] = [
             "Persönlich",
-            OWN,
-            "Sommer2026",
             "nordhafen.sharepoint.example/:u:/s/EaQ7",
             "www.nordhafen.example/team",
             "",
-            "",
         ]
         .map(|text| input(text, false));
-        let typed = input(OWN, true);
+        let [own, weak, typed, empty] =
+            [OWN, "Sommer2026", OWN, ""].map(|password| input(password, true));
+        for shown in [&own, &weak] {
+            SecretInput::made_masked(shown, cx);
+            shown.update(cx, |shown, cx| shown.set_masked(false, window, cx));
+        }
         Self {
             name,
             own,
@@ -239,29 +241,13 @@ fn words() -> impl Iterator<Item = Zeroizing<String>> {
     WORDS.iter().map(|word| Zeroizing::new(word.to_string()))
 }
 
-fn field(input: &Entity<InputState>, name: SharedString) -> Input {
-    Input::new(input)
-        .aria_label(name)
-        .appearance(false)
-        .focus_ring(false)
-        .px_0()
-        .text_style(LargeField::TEXT)
-}
-
-fn eye(shown: bool) -> IconButton {
-    let icon = if shown { FpIcon::EyeOff } else { FpIcon::Eye };
-    IconButton::new("reveal", icon, tr!("a11y.reveal_password"))
-        .toggled(shown)
-        .on_click(|_, _, _| {})
-}
-
-fn with_eye(input: Input, shown: bool) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap(u(8.))
-        .child(div().flex_1().min_w(px(0.)).child(input))
-        .child(eye(shown))
+/// The eye in it shows what the field shows.
+fn password(input: &Entity<InputState>) -> LargeField {
+    let name = tr!("glossary.password.master");
+    let field = SecretInput::new(input, true, None)
+        .name(name.clone())
+        .framed_elsewhere_in(LargeField::TEXT);
+    LargeField::new(name, field).focused(true)
 }
 
 fn slots(samples: &Samples, words: [&str; 5], marks: [SlotMark; 5]) -> WordSlots {
@@ -334,14 +320,9 @@ fn unlock(samples: &Samples, wrong: bool, cx: &App) -> StartPage {
     } else {
         &samples.typed
     };
-    let name = tr!("glossary.password.master");
-    let input = Input::new(input)
-        .aria_label(name)
-        .appearance(false)
-        .focus_ring(false)
-        .px_0()
-        .text_style(ferrispass::ui::ds::typography::TextStyle::Body)
-        .suffix(eye(false));
+    let input = SecretInput::new(input, true, None)
+        .name(tr!("glossary.password.master"))
+        .framed_elsewhere();
     let capsule = CapsuleField::new(input)
         .focused(true)
         .error(wrong)
@@ -559,7 +540,6 @@ pub fn window(samples: &Samples, moment: Moment, cx: &App) -> AnyElement {
         Moment::Own | Moment::Weak => {
             let weak = moment == Moment::Weak;
             let input = if weak { &samples.weak } else { &samples.own };
-            let name = tr!("glossary.password.master");
             let hint = if weak {
                 Hint::attention_to(
                     "start-verdict",
@@ -572,9 +552,7 @@ pub fn window(samples: &Samples, moment: Moment, cx: &App) -> AnyElement {
             };
             let page = StartPage::new(tr!("start.own.title"))
                 .lead(tr!("start.own.text"))
-                .child(
-                    LargeField::new(name.clone(), with_eye(field(input, name), true)).focused(true),
-                )
+                .child(password(input))
                 .child(div().pt(u(14.)).child(hint))
                 .child(div().pt(u(14.)).child(Hint::plain(
                     "start-no-reset",
@@ -613,13 +591,9 @@ pub fn window(samples: &Samples, moment: Moment, cx: &App) -> AnyElement {
             StartFrame::new(Stage::Low, page).step(3, tr!("start.step", n = 3))
         }
         Moment::ConfirmOwn => {
-            let name = tr!("glossary.password.master");
             let page = StartPage::new(tr!("start.confirm.title"))
                 .lead(tr!("start.confirm.own"))
-                .child(
-                    LargeField::new(name.clone(), with_eye(field(&samples.typed, name), false))
-                        .focused(true),
-                )
+                .child(password(&samples.typed))
                 .child(
                     div()
                         .pt(u(14.))
@@ -754,14 +728,7 @@ pub fn window(samples: &Samples, moment: Moment, cx: &App) -> AnyElement {
             };
             let page = StartPage::new(tr!("join.link.title"))
                 .lead(tr!("join.link.text"))
-                .child(
-                    LargeField::new(
-                        tr!("join.link.label"),
-                        field(input, tr!("join.link.label"))
-                            .text_style(ferrispass::ui::ds::typography::TextStyle::Identifier),
-                    )
-                    .focused(true),
-                )
+                .child(LargeField::plain(tr!("join.link.label"), input).focused(true))
                 .child(div().pt(u(14.)).child(hint))
                 .action(
                     main_action(tr!("start.go_on"))

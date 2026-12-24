@@ -9,8 +9,6 @@ use std::time::{Duration, SystemTime};
 
 use chrono::Local;
 use gpui::{App, Context, ParentElement as _, Styled as _, Window, div};
-use gpui_component::FocusableExt as _;
-use gpui_component::input::Input;
 
 use super::{StartView, below};
 use crate::app::start::join::{Ask, Join, Page as JoinPage};
@@ -21,7 +19,7 @@ use crate::ui::ds::components::start::{
     CodeKeys, Hint, LargeField, Letter, Stage, StartFacts, StartFrame, StartPage, VaultRow,
     VaultRows, WaitingLine,
 };
-use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
+use crate::ui::ds::typography::u;
 use crate::ui::vm::join::{self as vm, CodeIs, LinkSays, WayOn};
 
 /// How often the page looks at how long the code is still good for.
@@ -195,12 +193,6 @@ impl StartView {
                 LinkSays::Trouble(what) => Hint::danger("start-says", what),
             })
         });
-        let field = Input::new(&self.link)
-            .aria_label(tr!("join.link.label"))
-            .appearance(false)
-            .focus_ring(false)
-            .px_0()
-            .text_style(TextStyle::Identifier);
         let none = self.verb(
             "start-no-link",
             tr!("join.link.none"),
@@ -210,7 +202,7 @@ impl StartView {
         let page = StartPage::new(tr!("join.link.title"))
             .lead(tr!("join.link.text"))
             .child(
-                LargeField::new(tr!("join.link.label"), field)
+                LargeField::plain(tr!("join.link.label"), &self.link)
                     .focused(Self::is_focused(&self.link, window, cx)),
             )
             .children(hint.map(|hint| below(14., hint)))

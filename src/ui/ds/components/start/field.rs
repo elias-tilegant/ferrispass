@@ -5,9 +5,11 @@
 //! a 1 are two things.
 
 use gpui::{
-    AnyElement, App, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce,
+    AnyElement, App, Entity, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce,
     SharedString, Styled as _, Window, div, px,
 };
+use gpui_component::FocusableExt as _;
+use gpui_component::input::{Input, InputState};
 
 use super::super::main_window::control::outside_ring;
 use crate::ui::ds::ActiveTokens as _;
@@ -37,6 +39,18 @@ impl LargeField {
             focused: false,
             error: false,
         }
+    }
+
+    /// With an input of its own, for something that is no secret: a link.
+    pub fn plain(label: impl Into<SharedString>, state: &Entity<InputState>) -> Self {
+        let label = label.into();
+        let input = Input::new(state)
+            .aria_label(label.clone())
+            .appearance(false)
+            .focus_ring(false)
+            .px_0()
+            .text_style(TextStyle::Identifier);
+        Self::new(label, input)
     }
 
     /// The ring shows whenever the field has the focus: the page opens to be
