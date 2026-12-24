@@ -149,6 +149,17 @@ impl KeePassRepository {
 /// behind another unlock is the cheaper failure.
 static KDF_GATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// Why a file did not open, without anything from inside it: the library's own
+/// words can quote the text it stumbled over.
+pub(crate) fn open_error_text(error: &DatabaseOpenError) -> String {
+    match error {
+        DatabaseOpenError::Format(_) | DatabaseOpenError::Cryptography(_) => {
+            "the vault file is damaged".to_string()
+        }
+        _ => error.to_string(),
+    }
+}
+
 pub(crate) fn parse_database_bytes(
     bytes: &[u8],
     key: DatabaseKey,

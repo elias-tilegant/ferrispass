@@ -119,7 +119,7 @@ Anybody who can write to the place where a vault is stored can replace the file,
 - A time that is cut off or outside the years 1 to 9999 becomes the nearest one that KeePass can hold, and is saved like that with the next change. An entry or group with an id that is there twice gets a new one.
 - A one-time code link with impossible numbers gives no code. An icon that breaks the rules above is not drawn, and the entry shows its letter. Both stay in the file as they are.
 - Passwords are encrypted one after the other over the whole file. All of them are decrypted before anything in the file is left out, so that one part nobody can use does not change the passwords after it.
-- What cannot be read at all gives an error that says the file is damaged, and the file is not changed.
+- What cannot be read at all gives an error that says the file is damaged, and the file is not changed. The error quotes nothing from inside the file, also not on the command line or in a message about a sync.
 
 A test in the repository (`src/keepass/damaged_files.rs`) changes vaults at random, seals them again and opens, merges and saves them. It also checks that every value that was not changed is still the same.
 

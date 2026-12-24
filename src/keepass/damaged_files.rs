@@ -23,7 +23,8 @@ use super::repository::{parse_database_bytes, snapshot_from_database};
 use super::{EntryDraft, KeePassRepository, VaultDocument};
 use crate::autotype::{matcher, sequence, window::ForegroundInfo};
 use crate::domain::FaviconImage;
-use seal::{Dictionary, Fields, Kdbx3, Kdbx4, PASSWORD};
+pub(crate) use seal::PASSWORD;
+use seal::{Dictionary, Fields, Kdbx3, Kdbx4};
 
 mod seal;
 
@@ -209,6 +210,13 @@ fn vault() -> Element {
         "<KeePassFile><Meta>{meta}</Meta><Root>{}{deleted}</Root></KeePassFile>",
         group(0x10, "Root", &children.concat())
     ))
+}
+
+/// A vault in which a color is `text` instead, which is no color.
+pub(crate) fn file_with_an_unreadable_color(text: &str) -> Vec<u8> {
+    let mut vault = vault();
+    vault.first("BackgroundColor").children[0].text = text.into();
+    vault.seal(false, false)
 }
 
 const TIME: &str = "gMzi4A4AAAA=";

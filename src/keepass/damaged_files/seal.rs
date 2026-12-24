@@ -8,7 +8,7 @@ use chacha20::ChaCha20;
 use chacha20::cipher::{KeyIvInit as _, StreamCipher as _};
 use sha2::{Digest as _, Sha256, Sha512};
 
-pub(super) const PASSWORD: &str = "test";
+pub(crate) const PASSWORD: &str = "test";
 
 /// The fields of a header: what each is, and its bytes.
 pub(super) type Fields = Vec<(u8, Vec<u8>)>;

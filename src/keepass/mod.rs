@@ -1,5 +1,5 @@
 #[cfg(test)]
-mod damaged_files;
+pub(crate) mod damaged_files;
 mod document;
 mod history;
 pub mod limits;

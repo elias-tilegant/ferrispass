@@ -673,12 +673,12 @@ impl AppState {
                 cx.notify();
             }
             Err(error) => {
-                // Only credential/crypto failures mean "wrong password".
-                // The resource limits in `keepass::limits` surface as
-                // `Io(InvalidData)` with a user-readable message (vault too
-                // large, Argon2 memory over the cap, malformed header) -
-                // blaming the master password for those sends the user
-                // chasing a credential problem that does not exist.
+                // Only a key that does not fit means "wrong password". The
+                // limits have a readable message (vault too large, Argon2
+                // memory over the cap, malformed header), and a file that is
+                // damaged is just that - blaming the master password for those
+                // sends the user chasing a credential problem that does not
+                // exist.
                 let message = match &error {
                     _ if let Some(cost) = crate::keepass::limits::confirmation_required(&error) => {
                         self.remote_kdf_confirmations
@@ -687,14 +687,15 @@ impl AppState {
                          Review it in Settings → Sync."
                             .to_string()
                     }
-                    keepass::db::DatabaseOpenError::Io(io_error)
-                        if io_error.kind() == std::io::ErrorKind::InvalidData =>
-                    {
-                        format!("Cannot read the remote vault: {io_error}")
+                    keepass::db::DatabaseOpenError::Key(_) => {
+                        "Remote file uses a different master password - \
+                         cannot merge automatically."
+                            .to_string()
                     }
-                    _ => "Remote file uses a different master password - \
-                          cannot merge automatically."
-                        .to_string(),
+                    _ => {
+                        let error = crate::keepass::repository::open_error_text(&error);
+                        format!("Cannot read the remote vault: {error}")
+                    }
                 };
                 self.apply_sync_status_for_session(
                     target,
