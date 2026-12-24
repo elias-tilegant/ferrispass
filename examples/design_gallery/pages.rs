@@ -104,6 +104,7 @@ pub enum Page {
     MainWindowNoFolders,
     MainWindowEditor,
     MainWindowHardCases,
+    Security,
     Glyphs,
     StatusShapes,
     KitGlyphs,
@@ -137,6 +138,7 @@ impl Page {
         Page::MainWindowNoFolders,
         Page::MainWindowEditor,
         Page::MainWindowHardCases,
+        Page::Security,
         Page::Glyphs,
         Page::StatusShapes,
         Page::KitGlyphs,
@@ -170,6 +172,7 @@ impl Page {
             Page::MainWindowNoFolders => "Main window, no folders",
             Page::MainWindowEditor => "Main window, the editor",
             Page::MainWindowHardCases => "Main window, long names",
+            Page::Security => "Security",
             Page::Glyphs => "glyphs",
             Page::StatusShapes => "status shapes",
             Page::KitGlyphs => "Kit glyphs",
@@ -204,6 +207,7 @@ impl Page {
             | Page::MainWindowNoFolders
             | Page::MainWindowEditor
             | Page::MainWindowHardCases => &["main_window"],
+            Page::Security => &["security"],
             Page::Glyphs | Page::StatusShapes | Page::KitGlyphs => &[],
         }
     }
@@ -252,6 +256,7 @@ impl Page {
             Page::MainWindowNoFolders => "gallery-main-window-no-folders",
             Page::MainWindowEditor => "gallery-main-window-editor",
             Page::MainWindowHardCases => "gallery-main-window-hard-cases",
+            Page::Security => "gallery-security",
             Page::Glyphs => "gallery-glyphs",
             Page::StatusShapes => "gallery-status-shapes",
             Page::KitGlyphs => "gallery-kit-glyphs",
@@ -390,6 +395,7 @@ pub fn page(page: Page, samples: &Samples, cx: &App) -> AnyElement {
             cx,
         ),
         Page::MainWindowHardCases => main_window::hard_cases::page(&samples.window, cx),
+        Page::Security => main_window::security::page(&samples.window, cx),
         Page::Glyphs => glyphs(cx),
         Page::StatusShapes => status_shapes(cx),
         Page::KitGlyphs => kit_glyph_page(samples, cx),
