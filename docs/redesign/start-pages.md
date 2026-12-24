@@ -45,6 +45,8 @@ A file from the Finder goes to this window until there is a vault, and it opens 
 
 Closing the last window locks. An entry in the main window that is not saved yet does not hold this one back.
 
+Questions of the main window, such as the one about a file that another program changed, do not open while this is the only window. If the last change of a vault could not be saved before a lock, the last page leads to the main window, which says so and helps.
+
 ## Different from the design
 
 - The welcome has three ways and not four. "Move from another app" waits for the import.

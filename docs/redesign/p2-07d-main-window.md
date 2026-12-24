@@ -109,7 +109,7 @@ GPUI begins to drag after two points. A press that slips by up to six is still a
 
 ### Another vault
 
-The plus beside "Vaults" offers the two ways there are: a file on this Mac and SharePoint. Both lead to the screens that existed before.
+The plus beside "Vaults" offers the two ways there are: a file on this Mac and a shared vault, under the name the first start has for it. Both lead to the screens that existed before.
 
 ⌘O opens the vault switcher over the window or the lock screen: a field to search in, the vaults of the sidebar with the same names, and the same two ways. The mark begins on another vault, an unlocked one first, so ⌘O and Return go there and the same keys come back. `src/ui/vm/switcher.rs` decides all of it.
 
