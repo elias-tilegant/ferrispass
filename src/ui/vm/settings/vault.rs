@@ -423,6 +423,7 @@ impl Facts {
     fn password_result(&self) -> Option<SharedString> {
         let has_the_old = self.sync().is_some_and(|sync| sync.old_password);
         let now = Now {
+            locked: self.open.is_none(),
             touch_id: self.stored.touch_id,
             touch_id_is_outdated: self.touch_id_is_outdated,
             sensor: self.sensor,

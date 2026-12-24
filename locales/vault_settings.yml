@@ -117,6 +117,22 @@ vault_settings:
     unchanged:
       en: The password has not changed.
       de: Es bleibt beim bisherigen Passwort.
+    # What to do next where trying again at the same place does not help. The
+    # same thing was changed here and in the file, and nobody was asked or
+    # nobody has answered.
+    choose:
+      en: Bring the vault to the front in the main window and try again. FerrisPass may ask there which version stays.
+      de: Hol den Tresor im Hauptfenster nach vorn und versuch es noch einmal. Vielleicht fragt FerrisPass dort, welche Fassung bleibt.
+    choose_locked:
+      en: Try again once the vault is unlocked.
+      de: Versuch es noch einmal, wenn der Tresor entsperrt ist.
+    # The file has another password or key file by now.
+    other_key:
+      en: Lock the vault, then unlock it with the password or key file it has now.
+      de: Sperr den Tresor, dann entsperre ihn mit dem Passwort oder der Schlüsseldatei, die er jetzt hat.
+    other_key_locked:
+      en: Unlock the vault with the password or key file it has now.
+      de: Entsperre den Tresor mit dem Passwort oder der Schlüsseldatei, die er jetzt hat.
   sync:
     up_to_date:
       en: Up to date

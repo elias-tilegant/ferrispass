@@ -9,6 +9,7 @@ use gpui::SharedString;
 
 use super::{say, touch_id};
 use crate::app::{PasswordChange, PasswordRefused, TouchIdAfterwards};
+use crate::keepass::SaveTrouble;
 use crate::tr;
 use crate::ui::vm::save::not_saved;
 
@@ -75,6 +76,8 @@ pub fn refused<R>(
 /// What is true by now of what a change can have left behind.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Now {
+    /// Whether the vault is locked.
+    pub locked: bool,
     pub touch_id: bool,
     pub touch_id_is_outdated: bool,
     /// Without a sensor Touch ID can only be turned off.
@@ -88,12 +91,7 @@ pub struct Now {
 pub fn outcome(change: PasswordChange, now: &Now) -> SharedString {
     let touch_id = match change {
         PasswordChange::Running => return tr!("vault_settings.new_password.saving"),
-        PasswordChange::Failed(trouble) => {
-            return say([
-                not_saved(trouble, false).said,
-                tr!("vault_settings.new_password.unchanged"),
-            ]);
-        }
+        PasswordChange::Failed(trouble) => return failed(trouble, now.locked),
         PasswordChange::Done { touch_id } => touch_id,
     };
     let touch_id = match touch_id {
@@ -117,6 +115,34 @@ pub fn outcome(change: PasswordChange, now: &Now) -> SharedString {
     say([done, copy, touch_id].into_iter().flatten())
 }
 
+/// Why the new password is not in the file, and what to do where trying again
+/// is not enough.
+fn failed(trouble: SaveTrouble, locked: bool) -> SharedString {
+    let not_saved = not_saved(trouble, locked);
+    let unchanged = tr!("vault_settings.new_password.unchanged");
+    match (trouble, locked) {
+        (SaveTrouble::BothChanged, false) => {
+            let choose = tr!("vault_settings.new_password.choose");
+            say([not_saved.said, unchanged, choose])
+        }
+        (SaveTrouble::BothChanged, true) => {
+            let choose = tr!("vault_settings.new_password.choose_locked");
+            say([not_saved.said, unchanged, choose])
+        }
+        // The file has another password, only not this one.
+        (SaveTrouble::OtherKey, false) => {
+            let unlock = tr!("vault_settings.new_password.other_key");
+            say([not_saved.said, unlock])
+        }
+        (SaveTrouble::OtherKey, true) => {
+            let unlock = tr!("vault_settings.new_password.other_key_locked");
+            say([not_saved.said, unlock])
+        }
+        (SaveTrouble::CostQuestion, _) => say([not_saved.said, unchanged, not_saved.next]),
+        _ => say([not_saved.said, unchanged]),
+    }
+}
+
 /// Whether [`outcome`] says that already, so that the row above need not.
 pub(super) fn says_that_touch_id_has_the_old(change: Option<PasswordChange>) -> bool {
     let touch_id = TouchIdAfterwards::KeepsTheOld;
@@ -126,7 +152,6 @@ pub(super) fn says_that_touch_id_has_the_old(change: Option<PasswordChange>) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::keepass::SaveTrouble;
 
     #[test]
     fn every_error_stands_at_its_field() {
@@ -216,6 +241,44 @@ mod tests {
         assert_eq!(
             failed,
             "Not saved. The disk is full. The password has not changed."
+        );
+    }
+
+    /// Where trying again is not enough, a change that failed says what to do,
+    /// in the unlocked vault and behind the lock. A password that somebody has
+    /// changed elsewhere is not said to be what it was.
+    #[test]
+    fn a_failed_change_says_what_to_do_next() {
+        let failed = |trouble, locked| {
+            let now = Now {
+                locked,
+                ..Now::default()
+            };
+            String::from(outcome(PasswordChange::Failed(trouble), &now))
+        };
+        let both = "Not saved. The same thing was changed here and in the file. \
+                    The password has not changed.";
+        assert_eq!(
+            failed(SaveTrouble::BothChanged, false),
+            format!(
+                "{both} Bring the vault to the front in the main window and try again. \
+                 FerrisPass may ask there which version stays."
+            )
+        );
+        assert_eq!(
+            failed(SaveTrouble::BothChanged, true),
+            format!("{both} Try again once the vault is unlocked.")
+        );
+        let other = "Not saved. The file's password or key file was changed elsewhere.";
+        assert_eq!(
+            failed(SaveTrouble::OtherKey, false),
+            format!(
+                "{other} Lock the vault, then unlock it with the password or key file it has now."
+            )
+        );
+        assert_eq!(
+            failed(SaveTrouble::OtherKey, true),
+            format!("{other} Unlock the vault with the password or key file it has now.")
         );
     }
 }
