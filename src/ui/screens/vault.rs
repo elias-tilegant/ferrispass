@@ -20,7 +20,9 @@ use crate::domain::{FaviconImage, VaultEntry, VaultGroup, VaultSnapshot};
 use crate::ui::app_shell::AppShell;
 use crate::ui::icons::AppIcon;
 use crate::ui::palette;
-use crate::ui::widgets::atoms::{ChipTone, chip, dot, label, plural, section_heading};
+use crate::ui::widgets::atoms::{
+    ChipTone, MOST_ROWS, chip, dot, label, line, paragraphs, plural, rows_left_out, section_heading,
+};
 use crate::ui::widgets::brand::brand;
 use crate::ui::widgets::entry_chrome::favicon;
 use crate::ui::widgets::interaction::{Interaction as _, Labelled as _, darken};
@@ -487,7 +489,7 @@ fn groups_section(
         ),
     );
 
-    for (depth, group) in flat.iter() {
+    for (depth, group) in flat.iter().take(MOST_ROWS) {
         let depth = *depth;
         // Derived from the group's identity, not from its position in the
         // flattened list: expanding a folder inserts rows and used to
@@ -577,7 +579,7 @@ fn groups_section(
                     gpui::SharedString::from(format!("group-{}", group.id)),
                     AppIcon::Note,
                     group.icon.as_ref(),
-                    group.name.clone().into(),
+                    line(&group.name).into(),
                     Some(count),
                     is_selected,
                     color,
@@ -608,7 +610,7 @@ fn groups_section(
                 }),
         );
     }
-    col
+    col.children(rows_left_out(flat.len(), "groups"))
 }
 
 fn tags_section(
@@ -641,7 +643,7 @@ fn tags_section(
 
     // The vault's own tags, not a fixed demo pair. Colour comes from the
     // name, so a tag keeps its colour as others come and go.
-    for tag in tags {
+    for tag in tags.iter().take(MOST_ROWS) {
         column = column.child(nav_row(
             NavRow {
                 // Keyed by the lowercase spelling, not the label: the label
@@ -649,7 +651,7 @@ fn tags_section(
                 // its selection, when a differently-cased spelling appears.
                 id: format!("tag-{}", tag.key).into(),
                 icon: AppIcon::Dot,
-                label: tag.label.clone().into(),
+                label: line(&tag.label).into(),
                 count: Some(tag.entry_count),
                 selected: selected_tag.eq_ignore_ascii_case(&tag.key),
                 icon_color: stable_accent(&tag.key),
@@ -659,7 +661,7 @@ fn tags_section(
             cx,
         ));
     }
-    column
+    column.children(rows_left_out(tags.len(), "tags"))
 }
 
 /// A colour derived from a name rather than from a position, so a tag or
@@ -1219,7 +1221,7 @@ fn vault_split(
     let group_name = if browser.showing_search_results {
         "Search results".to_string()
     } else {
-        browser.selection_label.clone()
+        line(&browser.selection_label)
     };
     let pending_group_delete = shell.pending_group_delete().and_then(|id| {
         browser
@@ -1227,7 +1229,7 @@ fn vault_split(
             .find_group(id)
             .map(|group| DeletedGroupRow {
                 id: group.id.clone(),
-                name: group.name.clone(),
+                name: line(&group.name),
                 entry_count: group.entry_count(),
             })
     });
@@ -1240,7 +1242,7 @@ fn vault_split(
             .iter()
             .map(|group| DeletedGroupRow {
                 id: group.id.clone(),
-                name: group.name.clone(),
+                name: line(&group.name),
                 entry_count: group.entry_count(),
             })
             .collect()
@@ -1442,7 +1444,7 @@ fn entry_list(
                                     return div().into_any_element();
                                 };
                                 let is_selected = selected_id.as_deref() == Some(entry.id.as_str());
-                                entry_row(entry.clone(), is_selected, state_entity.clone(), cx)
+                                entry_row(entry, is_selected, state_entity.clone(), cx)
                                     .into_any_element()
                             }
                             None => div().into_any_element(),
@@ -1690,18 +1692,17 @@ fn list_section_heading(label: &'static str, count: usize) -> impl gpui::IntoEle
 }
 
 fn entry_row(
-    entry: VaultEntry,
+    entry: &VaultEntry,
     selected: bool,
     state_entity: gpui::Entity<AppState>,
     cx: &mut Context<AppShell>,
 ) -> impl gpui::IntoElement {
     let entry_id = entry.id.clone();
-    let title = entry.title.clone();
-    let username = entry.username.clone();
-    let url = entry.url.clone();
+    let title = line(&entry.title);
+    let username = line(&entry.username);
+    let url = line(&entry.url);
     let updated = entry.updated.clone().unwrap_or_default();
     let starred = entry.starred;
-    let tags = entry.tags.clone();
     let fav = entry.favicon.clone();
     let in_recycle_bin = entry.in_recycle_bin;
     let entry_id_for_menu = entry_id.clone();
@@ -1820,8 +1821,8 @@ fn entry_row(
                 .gap_1()
                 .child({
                     let mut row = h_flex().gap_1();
-                    for tag in tags.iter().take(2) {
-                        row = row.child(chip(tag.clone(), stable_chip_tone(tag)));
+                    for tag in entry.tags.iter().take(2) {
+                        row = row.child(chip(line(tag), stable_chip_tone(tag)));
                     }
                     row
                 })
@@ -1930,21 +1931,20 @@ fn entry_detail_body(
 
 /// Identity: icon, title, group, timestamp, tags, favourite toggle.
 fn entry_detail_header(entry: &VaultEntry, cx: &mut Context<AppShell>) -> impl gpui::IntoElement {
-    let title = entry.title.clone();
+    let title = line(&entry.title);
     let group = entry
         .group_path
         .last()
-        .cloned()
-        .unwrap_or_else(|| "Vault root".into());
+        .map_or_else(|| "Vault root".to_string(), |name| line(name));
     let updated = entry.updated.clone();
     let starred = entry.starred;
     let entry_id_for_star = entry.id.clone();
     let fav = entry.favicon.clone();
-    let tags = entry.tags.clone();
+    let has_tags = !entry.tags.is_empty();
 
     let mut chips_row = h_flex().gap_1().flex_wrap();
-    for tag in tags.iter().take(4) {
-        chips_row = chips_row.child(chip(tag.clone(), stable_chip_tone(tag)));
+    for tag in entry.tags.iter().take(4) {
+        chips_row = chips_row.child(chip(line(tag), stable_chip_tone(tag)));
     }
 
     div()
@@ -1985,7 +1985,7 @@ fn entry_detail_header(entry: &VaultEntry, cx: &mut Context<AppShell>) -> impl g
                                     None => format!("in {group}"),
                                 }),
                         )
-                        .when(!tags.is_empty(), |this| this.child(chips_row)),
+                        .when(has_tags, |this| this.child(chips_row)),
                 )
                 .child(
                     div()
@@ -2032,9 +2032,8 @@ fn entry_detail_fields(
     state_entity: gpui::Entity<AppState>,
     cx: &mut Context<AppShell>,
 ) -> impl gpui::IntoElement {
-    let username = entry.username.clone();
     let url = entry.url.clone();
-    let notes = entry.notes.clone();
+    let notes = paragraphs(&entry.notes);
     let has_password = entry.has_password;
     let has_otp = entry.has_otp;
     // Prefer the real zxcvbn report; fall back to the synthesized snapshot
@@ -2043,7 +2042,6 @@ fn entry_detail_fields(
         Some(report) => (report.strength, report.length, Some(report.bits)),
         None => (entry.strength, entry.password_length, None),
     };
-    let username_for_row = username.clone();
     let url_for_row = url.clone();
     let entry_id_for_password = entry.id.clone();
     let entry_id_for_reveal = entry.id.clone();
@@ -2059,9 +2057,9 @@ fn entry_detail_fields(
         .child(clickable_field_row(
             "detail-row-username",
             "Username",
-            value_or_dash(&username_for_row),
+            value_or_dash(&entry.username),
             true,
-            !username.is_empty(),
+            !entry.username.is_empty(),
             cx.listener(move |shell: &mut AppShell, _: &ClickEvent, window, cx| {
                 shell.copy_selected_value(crate::app::CopyValueKind::Username, window, cx);
             }),
@@ -2398,14 +2396,14 @@ fn entry_detail_footer(
 /// whole section behind `.when(!entry.custom_fields.is_empty(), …)`).
 fn custom_fields_section(entry: &VaultEntry, cx: &mut Context<AppShell>) -> impl gpui::IntoElement {
     let mut col = v_flex().gap_1().child(label("Additional fields"));
-    for cf in &entry.custom_fields {
-        let key_label: SharedString = cf.key.clone().into();
+    for cf in entry.custom_fields.iter().take(MOST_ROWS) {
+        let key_label: SharedString = line(&cf.key).into();
         let display: SharedString = if cf.protected {
             "••••".into()
         } else if cf.value.is_empty() {
             "-".into()
         } else {
-            cf.value.clone().into()
+            line(&cf.value).into()
         };
         let entry_id = entry.id.clone();
         let field_key = cf.key.clone();
@@ -2455,7 +2453,7 @@ fn custom_fields_section(entry: &VaultEntry, cx: &mut Context<AppShell>) -> impl
         }
         col = col.child(row);
     }
-    col
+    col.children(rows_left_out(entry.custom_fields.len(), "fields"))
 }
 
 /// Click-to-act detail row used for username (copy) and URL (open in
@@ -2555,7 +2553,7 @@ where
     // no zeroizing string type, so the wrapper ends here; the point of it was
     // the long-lived copy on the way in, not this one.
     let display = revealed_value
-        .map(|value| value.to_string())
+        .map(|value| line(&value))
         .unwrap_or_else(|| "••••••••••••••••".to_string());
 
     let value_box = div()
@@ -2653,7 +2651,7 @@ fn value_or_dash(value: &str) -> String {
     if value.is_empty() {
         "-".to_string()
     } else {
-        value.to_string()
+        line(value)
     }
 }
 

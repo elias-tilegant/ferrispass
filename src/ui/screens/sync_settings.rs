@@ -25,7 +25,7 @@ use crate::keepass::limits::KdfCost;
 use crate::ui::app_shell::AppShell;
 use crate::ui::icons::AppIcon;
 use crate::ui::palette;
-use crate::ui::widgets::atoms::{ChipTone, chip, plural};
+use crate::ui::widgets::atoms::{ChipTone, chip, line, plural};
 use crate::ui::widgets::interaction::Interaction as _;
 
 /// Render the Sync tab body - content only, no chrome. The unified
@@ -368,7 +368,7 @@ fn history_row(
     let title: SharedString = if entry.entry_title.trim().is_empty() {
         "(Untitled)".into()
     } else {
-        entry.entry_title.clone().into()
+        line(&entry.entry_title).into()
     };
     let elapsed: SharedString = relative_time_label(entry.at, now).into();
     // GPUI tracks hover state only on *stateful* (id'd) interactive

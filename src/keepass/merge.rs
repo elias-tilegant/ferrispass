@@ -38,9 +38,7 @@ use zeroize::Zeroizing;
 
 use crate::domain::CustomField;
 use crate::keepass::history;
-use crate::keepass::repository::{
-    STANDARD_FIELDS, collect_custom_fields, find_entry_id, find_group_id,
-};
+use crate::keepass::repository::{STANDARD_FIELDS, collect_custom_fields, find_group_id};
 
 /// Value snapshot of an entry at the moment of diffing - owned, no borrows
 /// of the source `Database`. Safe to keep around in UI state for as long as
@@ -1683,22 +1681,17 @@ fn warning_is_harmless(warning: &MergeWarning, local: &Database, remote: &Databa
     }
     match warning {
         MergeWarning::MissingEntryTimestamp { entry, .. } => {
-            entries_equivalent_for_timestamp_warning(local, remote, &entry.to_string())
+            match (local.entry(*entry), remote.entry(*entry)) {
+                (Some(local), Some(remote)) => entry_content_eq(&local, &remote),
+                _ => false,
+            }
         }
         MergeWarning::MissingGroupTimestamp { group, .. } => {
-            groups_equivalent_for_timestamp_warning(local, remote, &group.to_string())
+            match (local.group(*group), remote.group(*group)) {
+                (Some(local), Some(remote)) => group_content_eq(&local, &remote),
+                _ => false,
+            }
         }
-        _ => false,
-    }
-}
-
-fn entries_equivalent_for_timestamp_warning(local: &Database, remote: &Database, id: &str) -> bool {
-    let (Some(local_id), Some(remote_id)) = (find_entry_id(local, id), find_entry_id(remote, id))
-    else {
-        return false;
-    };
-    match (local.entry(local_id), remote.entry(remote_id)) {
-        (Some(local_entry), Some(remote_entry)) => entry_content_eq(&local_entry, &remote_entry),
         _ => false,
     }
 }
@@ -1828,17 +1821,6 @@ fn attachment_fingerprint(entry: &EntryRef<'_>) -> Vec<AttachmentFingerprint> {
         .collect();
     attachments.sort_by(|left, right| left.name.cmp(&right.name));
     attachments
-}
-
-fn groups_equivalent_for_timestamp_warning(local: &Database, remote: &Database, id: &str) -> bool {
-    let (Some(local_id), Some(remote_id)) = (find_group_id(local, id), find_group_id(remote, id))
-    else {
-        return false;
-    };
-    match (local.group(local_id), remote.group(remote_id)) {
-        (Some(local_group), Some(remote_group)) => group_content_eq(&local_group, &remote_group),
-        _ => false,
-    }
 }
 
 fn group_content_eq(local: &GroupRef<'_>, remote: &GroupRef<'_>) -> bool {

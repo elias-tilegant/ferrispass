@@ -1,5 +1,6 @@
 #[cfg(target_os = "macos")]
 use crate::clipboard::{ClipboardChangeCount, clear_if_unchanged, write_secret_text};
+use crate::ui::widgets::line;
 use crate::{
     app::{
         AppSettings, AppState, CopyValueKind, Overlay,
@@ -1402,7 +1403,7 @@ impl AppShell {
                         browser
                             .snapshot
                             .find_group(group_id)
-                            .map(|group| group.name.clone())
+                            .map(|group| line(&group.name))
                     })
                 });
                 let message: Option<SharedString> = match (editing_id.is_some(), moved_to) {
@@ -2177,7 +2178,7 @@ impl AppShell {
         match outcome {
             Outcome::Cancelled => {}
             Outcome::Typed { entry_title } => {
-                window.push_notification(format!("Auto-typed {entry_title}."), cx);
+                window.push_notification(format!("Auto-typed {}.", line(&entry_title)), cx);
             }
             Outcome::NotTrusted => {
                 window.push_notification(
@@ -2214,7 +2215,10 @@ impl AppShell {
             }
             Outcome::AutoTypeDisabled { entry_title } => {
                 window.push_notification(
-                    format!("Auto-Type is disabled for \"{entry_title}\" (KeePass entry setting)."),
+                    format!(
+                        "Auto-Type is disabled for \"{}\" (KeePass entry setting).",
+                        line(&entry_title)
+                    ),
                     cx,
                 );
             }

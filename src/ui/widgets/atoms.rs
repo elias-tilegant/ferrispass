@@ -12,6 +12,44 @@ pub fn plural(count: usize, singular: &str, plural: &str) -> String {
     }
 }
 
+/// What the screen shows of a text from a vault that stands in one line.
+///
+/// A text is laid out to its end, also where only the start of it has room,
+/// and a small file can hold one with a hundred million letters. That would
+/// stop the window whenever the entry comes into view.
+pub fn line(text: &str) -> String {
+    excerpt(text, 1_000)
+}
+
+/// The same for a text that can be scrolled.
+pub fn paragraphs(text: &str) -> String {
+    excerpt(text, 100_000)
+}
+
+fn excerpt(text: &str, longest: usize) -> String {
+    if text.len() <= longest {
+        return text.to_string();
+    }
+    format!("{}…", &text[..text.floor_char_boundary(longest)])
+}
+
+/// How many rows a list shows that puts all of them into the window.
+pub const MOST_ROWS: usize = 5_000;
+
+/// The last row of a list that has more than [`MOST_ROWS`].
+pub fn rows_left_out(rows: usize, what: &str) -> Option<AnyElement> {
+    let left_out = rows.checked_sub(MOST_ROWS).filter(|rows| *rows > 0)?;
+    let text = format!("{left_out} more {what} not shown");
+    Some(
+        div()
+            .px_3p5()
+            .text_xs()
+            .text_color(palette::text_faint())
+            .child(text)
+            .into_any_element(),
+    )
+}
+
 /// Small uppercase muted label used above form fields and in section headers.
 pub fn label(text: impl Into<String>) -> AnyElement {
     div()
@@ -90,4 +128,18 @@ pub fn dot(color: Hsla, size: f32) -> AnyElement {
         .rounded_full()
         .bg(color)
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_text_is_cut_between_two_letters() {
+        assert_eq!(line("Mail"), "Mail");
+        let long = line(&"ä".repeat(1_000_000));
+        assert_eq!(long, format!("{}…", "ä".repeat(500)));
+        assert_eq!(line(&format!("a{long}")).chars().count(), 501);
+        assert_eq!(paragraphs(&long), long);
+    }
 }

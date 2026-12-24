@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct VaultSnapshot {
     pub root: VaultGroup,
@@ -90,7 +92,10 @@ pub struct VaultEntry {
     pub starred: bool,
     pub favicon: Favicon,
     pub strength: Strength,
-    pub group_path: Vec<String>,
+    /// The names of the groups the entry is in, from the outermost to its own.
+    /// All entries of a group share one list, and the lists share the names: a
+    /// copy for each entry would make gigabytes out of one long name.
+    pub group_path: Arc<[Arc<str>]>,
     /// `true` when this entry sits inside the Recycle Bin group. Lets the UI
     /// swap the action footer (Restore + Delete forever) without having to
     /// re-walk the group tree per render.
@@ -185,7 +190,7 @@ pub struct Favicon {
 /// cache - keyed off the inner `Image::id` (hash of bytes) - can dedupe
 /// across re-renders without us rebuilding the wrapper each frame.
 #[derive(Clone, Debug)]
-pub struct FaviconImage(pub std::sync::Arc<gpui::Image>);
+pub struct FaviconImage(pub Arc<gpui::Image>);
 
 impl PartialEq for FaviconImage {
     fn eq(&self, other: &Self) -> bool {
@@ -531,7 +536,7 @@ impl VaultEntry {
             starred: false,
             favicon: Favicon::default(),
             strength: Strength::default(),
-            group_path: Vec::new(),
+            group_path: Arc::default(),
             in_recycle_bin: false,
             auto_type_enabled: true,
             auto_type_windows: Vec::new(),

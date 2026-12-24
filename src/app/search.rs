@@ -42,6 +42,8 @@
 //! match, the entry drops out. False matches feel worse than empty results
 //! when the user can just edit the query.
 
+use std::sync::Arc;
+
 use nucleo_matcher::{Config, Matcher, Utf32Str};
 
 use crate::domain::{VaultEntry, VaultGroup, VaultSnapshot};
@@ -115,8 +117,15 @@ pub(crate) fn ranked_entries<'a>(snapshot: &'a VaultSnapshot, query: &str) -> Ve
     // prevents; the Trash view is the one place that shows them.
     let entries = snapshot.live_entries();
     let mut scored: Vec<(u32, &VaultEntry)> = Vec::new();
+    // The entries of a group come one after the other and share its path.
+    let mut path = &Arc::default();
+    let mut group_segments: Arc<[String]> = Arc::default();
     for entry in &entries {
-        let haystacks = build_haystacks(entry);
+        if !Arc::ptr_eq(path, &entry.group_path) {
+            path = &entry.group_path;
+            group_segments = path.iter().map(|name| searched(name)).collect();
+        }
+        let haystacks = build_haystacks(entry, &group_segments);
         if let Some(score) = score_entry(&tokens, &haystacks, &mut matcher) {
             scored.push((score, *entry));
         }
@@ -131,6 +140,13 @@ pub(crate) fn ranked_entries<'a>(snapshot: &'a VaultSnapshot, query: &str) -> Ve
     scored.into_iter().map(|(_, e)| e).collect()
 }
 
+/// What the search looks at of a text: the first thousands of letters. More
+/// than that is no name, and going through a hundred million, which a small
+/// file can hold, would stop the window with every key.
+fn searched(text: &str) -> String {
+    text[..text.floor_char_boundary(10_000)].to_lowercase()
+}
+
 struct Haystacks {
     title: String,
     url_host: Option<String>,
@@ -140,25 +156,21 @@ struct Haystacks {
     /// Lowercased ancestor group names (the entry's `group_path`). Each
     /// segment is matched independently - like tags - so an entry in
     /// `Customers/Globex/Web` is found by "customers", "globex" *or* "web".
-    group_segments: Vec<String>,
+    group_segments: Arc<[String]>,
 }
 
-fn build_haystacks(entry: &VaultEntry) -> Haystacks {
+fn build_haystacks(entry: &VaultEntry, group_segments: &Arc<[String]>) -> Haystacks {
     Haystacks {
-        title: entry.title.to_lowercase(),
+        title: searched(&entry.title),
         url_host: extract_host(&entry.url),
-        url_full: entry.url.to_lowercase(),
-        username: entry.username.to_lowercase(),
+        url_full: searched(&entry.url),
+        username: searched(&entry.username),
         tags: entry
             .tags
             .iter()
-            .map(|t| t.to_lowercase())
+            .map(|t| searched(t))
             .collect::<Vec<String>>(),
-        group_segments: entry
-            .group_path
-            .iter()
-            .map(|g| g.to_lowercase())
-            .collect::<Vec<String>>(),
+        group_segments: group_segments.clone(),
     }
 }
 
@@ -219,7 +231,7 @@ fn best_token_score(token: &str, h: &Haystacks, matcher: &mut Matcher) -> u32 {
     for tag in &h.tags {
         best = best.max(weighted(token, tag, Field::Tag, matcher, needle_len));
     }
-    for segment in &h.group_segments {
+    for segment in h.group_segments.iter() {
         best = best.max(weighted(token, segment, Field::Group, matcher, needle_len));
     }
     best
@@ -444,19 +456,23 @@ pub(crate) fn match_groups<'a>(
         return rows;
     }
     let words: Vec<&str> = query.split_whitespace().collect();
+    // Which words are in the names down to a group, for all groups above the
+    // current one. The whole path of each group would be a lot of text.
+    let mut found: Vec<Vec<bool>> = Vec::new();
     let mut ranked: Vec<(u8, usize, GroupMatch<'a>)> = rows
         .into_iter()
         .enumerate()
         .filter_map(|(order, row)| {
-            let name = row.group.name.to_lowercase();
-            let path = row
-                .parents
-                .iter()
-                .map(|parent| parent.to_lowercase())
-                .chain(std::iter::once(name.clone()))
-                .collect::<Vec<_>>()
-                .join(" / ");
-            if !words.iter().all(|word| path.contains(word)) {
+            let name = searched(&row.group.name);
+            found.truncate(row.depth);
+            let above = found.last().filter(|_| !row.parents.is_empty());
+            let in_path = |(at, word): (usize, &&str)| {
+                name.contains(word) || above.is_some_and(|above| above[at])
+            };
+            let in_path: Vec<bool> = words.iter().enumerate().map(in_path).collect();
+            let all = !in_path.contains(&false);
+            found.push(in_path);
+            if !all {
                 return None;
             }
             let rank = if name.starts_with(&query) {
@@ -735,7 +751,7 @@ mod tests {
         // everything for a client under one group can pull it all up by the
         // group name even when that name appears in no other field.
         let mut e = entry("a", "Random title");
-        e.group_path = vec!["Acme".into(), "Work".into()];
+        e.group_path = ["Acme".into(), "Work".into()].into();
         let s = snapshot(vec![e]);
 
         assert_eq!(ids(&ranked_entries(&s, "acme")), vec!["a"]);
@@ -747,7 +763,7 @@ mod tests {
         // A mid-path ancestor must match, not just the immediate parent -
         // an entry in `Customers/Globex/Web` is "a Globex entry".
         let mut e = entry("a", "Router admin");
-        e.group_path = vec!["Customers".into(), "Globex".into(), "Web".into()];
+        e.group_path = ["Customers".into(), "Globex".into(), "Web".into()].into();
         let s = snapshot(vec![e]);
 
         assert_eq!(ids(&ranked_entries(&s, "globex")), vec!["a"]);
@@ -759,7 +775,7 @@ mod tests {
         // lives in a folder of that name.
         let by_title = entry("a", "globex");
         let mut by_group = entry("b", "Other");
-        by_group.group_path = vec!["globex".into()];
+        by_group.group_path = ["globex".into()].into();
         let s = snapshot(vec![by_title, by_group]);
 
         let result = ranked_entries(&s, "globex");
@@ -771,9 +787,9 @@ mod tests {
         // The all-tokens-must-match rule composes group + title for free:
         // "globex vpn" narrows to the VPN entry inside the Globex group.
         let mut vpn = entry("a", "VPN");
-        vpn.group_path = vec!["Globex".into()];
+        vpn.group_path = ["Globex".into()].into();
         let mut mail = entry("b", "Mail");
-        mail.group_path = vec!["Globex".into()];
+        mail.group_path = ["Globex".into()].into();
         let s = snapshot(vec![vpn, mail]);
 
         assert_eq!(ids(&ranked_entries(&s, "globex vpn")), vec!["a"]);

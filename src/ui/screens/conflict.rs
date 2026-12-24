@@ -23,7 +23,7 @@ use crate::keepass::merge::{
 use crate::ui::app_shell::AppShell;
 use crate::ui::icons::AppIcon;
 use crate::ui::palette;
-use crate::ui::widgets::atoms::{ChipTone, chip, plural};
+use crate::ui::widgets::atoms::{ChipTone, chip, line, paragraphs, plural};
 use crate::ui::widgets::interaction::Interaction as _;
 
 pub fn render(shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {
@@ -423,7 +423,7 @@ fn group_conflict_block(
                 .text_xs()
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(palette::text_muted())
-                .child(format!("Group · {subtitle}")),
+                .child(format!("Group · {}", line(&subtitle))),
         )
         .child(
             h_flex()
@@ -663,7 +663,7 @@ fn column(
                                 .text_xs()
                                 .font_weight(gpui::FontWeight::BOLD)
                                 .text_color(palette::text_faint())
-                                .child(SharedString::from(f.label.clone())),
+                                .child(line(&f.label)),
                         )
                         .when_some(chip_el, |this, c| this.child(c)),
                 )
@@ -676,7 +676,7 @@ fn column(
                         } else {
                             "JetBrains Mono"
                         })
-                        .child(value.to_owned()),
+                        .child(paragraphs(value)),
                 ),
         );
     }

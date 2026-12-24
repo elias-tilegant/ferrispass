@@ -33,6 +33,8 @@ use std::{
     sync::Arc,
 };
 
+use uuid::Uuid;
+
 pub struct KeePassRepository;
 
 impl KeePassRepository {
@@ -216,27 +218,24 @@ struct Inherited {
 /// `GroupId` (`from_uuid` is `pub(crate)` upstream so we can't construct
 /// directly).
 pub(crate) fn find_group_id(database: &Database, id_string: &str) -> Option<GroupId> {
-    database
-        .iter_all_groups()
-        .find(|g| g.id().to_string() == id_string)
-        .map(|g| g.id())
+    let id = Uuid::parse_str(id_string).ok()?;
+    let mut ids = database.iter_all_groups().map(|group| group.id());
+    ids.find(|known| known.uuid() == id)
 }
 
 pub(crate) fn find_entry_id(database: &Database, id_string: &str) -> Option<EntryId> {
-    database
-        .iter_all_entries()
-        .find(|e| e.id().to_string() == id_string)
-        .map(|e| e.id())
+    let id = EntryId::from_uuid(Uuid::parse_str(id_string).ok()?);
+    database.entry(id).map(|entry| entry.id())
 }
 
 fn group_from_ref(
     group: &GroupRef<'_>,
-    parent_path: &mut Vec<String>,
+    parent_path: &mut Vec<Arc<str>>,
     context: &mut SnapshotContext<'_>,
     inherited: Inherited,
 ) -> VaultGroup {
     let name = non_empty(&group.name, "Root");
-    parent_path.push(name.clone());
+    parent_path.push(name.as_str().into());
 
     let group_id_str = group.id().to_string();
     // Inherited, not recomputed per group: KeePass deletes a group by moving
@@ -263,9 +262,11 @@ fn group_from_ref(
         .collect::<Vec<_>>();
     groups.sort_by_key(|child| child.name.to_lowercase());
 
+    // Without the first group, which every entry is in.
+    let group_path: Arc<[Arc<str>]> = parent_path[1..].into();
     let mut entries = group
         .entries()
-        .map(|entry| entry_from_ref(&entry, parent_path, context, in_bin, auto_type))
+        .map(|entry| entry_from_ref(&entry, &group_path, context, in_bin, auto_type))
         .collect::<Vec<_>>();
     entries.sort_by_key(|entry| entry.title.to_lowercase());
 
@@ -292,7 +293,7 @@ fn group_from_ref(
 
 fn entry_from_ref(
     entry: &EntryRef<'_>,
-    group_path: &[String],
+    group_path: &Arc<[Arc<str>]>,
     context: &mut SnapshotContext<'_>,
     in_recycle_bin: bool,
     group_auto_type: bool,
@@ -369,11 +370,7 @@ fn entry_from_ref(
         starred,
         favicon,
         strength,
-        group_path: group_path
-            .iter()
-            .skip(1) // skip the synthetic Root segment
-            .cloned()
-            .collect(),
+        group_path: group_path.clone(),
         in_recycle_bin,
         auto_type_enabled,
         auto_type_windows,
