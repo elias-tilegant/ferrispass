@@ -59,6 +59,7 @@ impl MainView {
             }
             Press::Asked => {
                 self.told = None;
+                self.opens_over_the_page();
                 self.acted(window, cx);
                 self.show_question(cx);
             }
@@ -283,6 +284,7 @@ impl MainView {
             self.told = None;
             self.vm.answer_no();
             self.deleting = Some(Question::new(key.clone()));
+            self.opens_over_the_page();
             self.settle(window, cx);
         }
         self.show_question(cx);
