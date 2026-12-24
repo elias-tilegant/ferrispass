@@ -23,6 +23,7 @@ use zeroize::Zeroizing;
 
 mod changed_file;
 mod entry_edit;
+mod folders;
 
 pub(crate) use changed_file::{ChangedFile, Unmergeable};
 pub use entry_edit::{
@@ -967,8 +968,9 @@ impl VaultDocument {
 
     /// Create a new group under `parent_id_str` and return its stringified id.
     /// Trims the name and rejects empty values up front so we don't end up
-    /// with anonymous rows in the sidebar. Caller is expected to schedule a
-    /// background save afterwards.
+    /// with anonymous rows in the sidebar. A parent in the trash is refused:
+    /// a sync can have put it there since somebody chose it. Caller is
+    /// expected to schedule a background save afterwards.
     pub fn create_group(
         &mut self,
         parent_id_str: &str,
@@ -978,8 +980,7 @@ impl VaultDocument {
         if name.is_empty() {
             return Err(MutationError::GroupNameEmpty);
         }
-        let parent_id =
-            find_group_id(&self.database, parent_id_str).ok_or(MutationError::GroupNotFound)?;
+        let parent_id = self.folder_outside_trash(parent_id_str)?;
         let mut parent = self
             .database
             .group_mut(parent_id)

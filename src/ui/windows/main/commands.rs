@@ -27,8 +27,9 @@ use super::{MainView, menu::OpenMenu};
 use crate::app::actions::{
     APP_CONTEXT, CopyCode, CopyPassword, CopyUrl, CopyUsername, CopyUsernameFormerKey, DeleteEntry,
     DuplicateEntry, EditEntry, FocusSearch, MAIN_CONTEXT, MainCopyInField, MainEscape, MainFirst,
-    MainLast, MainMoveDown, MainMoveUp, MainPrimary, MainShowPassword, MainToggleSidebar,
-    MainToggleStar, MainUndo, MoveEntryToGroup, NewEntry, PerformAutoTypeForSelected,
+    MainLast, MainMoveDown, MainMoveUp, MainNewFolder, MainPrimary, MainShowPassword,
+    MainToggleSidebar, MainToggleStar, MainUndo, MoveEntryToGroup, NewEntry,
+    PerformAutoTypeForSelected,
 };
 use crate::platform::key_repeat;
 use crate::tr;
@@ -99,7 +100,12 @@ pub fn commands(root: Div, view: &Entity<MainView>) -> Div {
         main.copy_by_key(FieldId::Address, window, cx);
         Then::Done
     });
-    let root = on(root, view, |main, _: &MainCopyInField, window, cx| {
+    let root = in_menus(root, view, |main, _: &MainCopyInField, window, cx| {
+        // In the name of a folder the key is the field's alone.
+        if key_repeat::is_a_repeat() || main.name_has_focus(window, cx) {
+            return Then::GoesOn;
+        }
+        main.close_menu(window, cx);
         // Text selected in the search field is what Cmd+C copies there.
         let selected = main
             .search
@@ -122,24 +128,31 @@ pub fn commands(root: Div, view: &Entity<MainView>) -> Div {
         Then::Done
     });
     let root = on(root, view, |main, _: &DeleteEntry, window, cx| {
-        main.delete_by_key(window, cx);
+        match main.folder_at_the_keys(window, cx) {
+            Some(folder) => main.delete_folder(&folder, window, cx),
+            None => main.delete_by_key(window, cx),
+        }
+        Then::Done
+    });
+    let root = on(root, view, |main, _: &MainNewFolder, window, cx| {
+        main.begin_folder_here(window, cx);
         Then::Done
     });
     let root = on(root, view, |main, _: &MainUndo, window, cx| {
-        main.undo_delete(window, cx);
+        main.take_back(window, cx);
         Then::Done
     });
     // "Undo" of the menu bar, and ⌘Z in the search field, are about what was
-    // typed there. An entry that went to the trash after that comes first.
+    // typed there. What went to the trash after that comes first.
     let undoes = view.clone();
     let root = root.capture_action(move |_: &input::Undo, window, cx| {
         let taken = undoes.update(cx, |main, cx| {
-            let entry_first = main.undo_means_the_entry(window, cx);
-            if entry_first {
-                main.close_menu(window, cx);
-                main.undo_delete(window, cx);
+            let not_the_typing = main.undo_means_a_change(window, cx);
+            if not_the_typing {
+                main.put_away(window, cx);
+                main.take_back(window, cx);
             }
-            entry_first
+            not_the_typing
         });
         if taken {
             cx.stop_propagation();
@@ -151,7 +164,13 @@ pub fn commands(root: Div, view: &Entity<MainView>) -> Div {
     });
 
     // The editor and the typing into another window are the old code's.
-    let root = on(root, view, |main, _: &EditEntry, _, cx| main.hand_over(cx));
+    let root = on(root, view, |main, _: &EditEntry, window, cx| {
+        let Some(folder) = main.folder_at_the_keys(window, cx) else {
+            return main.hand_over(cx);
+        };
+        main.begin_rename(&folder, window, cx);
+        Then::Done
+    });
     let root = on(root, view, |main, _: &MoveEntryToGroup, _, cx| {
         main.hand_over(cx)
     });
@@ -160,7 +179,7 @@ pub fn commands(root: Div, view: &Entity<MainView>) -> Div {
     });
     let starts = view.clone();
     let root = root.on_action(move |_: &NewEntry, window, cx| {
-        starts.update(cx, |main, cx| main.close_menu(window, cx));
+        starts.update(cx, |main, cx| main.put_away(window, cx));
         // The shell reads this view on the way, so it is not lent out.
         let main = starts.read(cx);
         let (title, folder) = main.of_a_new_entry();
@@ -180,9 +199,10 @@ pub fn commands(root: Div, view: &Entity<MainView>) -> Div {
 }
 
 /// A command of the window. It is about the window and not about a menu that
-/// is open when it comes, by its key or from the menu bar, so it closes that
-/// first. It runs once for each time its key goes down: a star that is held
-/// would go on and off, and save the vault each time.
+/// is open when it comes, or the name of a folder that is being written, by
+/// its key or from the menu bar, so it puts that away first. It runs once for
+/// each time its key goes down: a star that is held would go on and off, and
+/// save the vault each time.
 fn on<A: Action>(
     root: Div,
     view: &Entity<MainView>,
@@ -192,7 +212,7 @@ fn on<A: Action>(
         if key_repeat::is_a_repeat() {
             return Then::Done;
         }
-        main.close_menu(window, cx);
+        main.put_away(window, cx);
         run(main, action, window, cx)
     })
 }
@@ -213,6 +233,13 @@ fn in_menus<A: Action>(
 }
 
 impl MainView {
+    /// Ends what is open for a moment: a menu, and the naming of a folder,
+    /// which keeps what was written.
+    pub(super) fn put_away(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_menu(window, cx);
+        self.end_name(true, window, cx);
+    }
+
     /// Whether the keyboard is where a letter starts a search: in the list,
     /// or nowhere but in the window itself.
     fn keys_are_free(&self, window: &Window) -> bool {
@@ -279,6 +306,10 @@ impl MainView {
             self.run_menu_row(kind, at, window, cx);
             return Then::Done;
         }
+        if self.name_has_focus(window, cx) {
+            self.end_name(true, window, cx);
+            return Then::Done;
+        }
         if !self.keys_mean_the_list(window, cx) {
             return Then::GoesOn;
         }
@@ -296,6 +327,7 @@ impl MainView {
         let step = esc(EscState {
             waiting_for_code: self.waits_for_code(),
             popover: self.menu.is_some(),
+            naming: self.naming.is_some(),
             question: self.vm.asks() || self.deleting.is_some(),
             editing: false,
             changed: false,
@@ -305,6 +337,7 @@ impl MainView {
         match step {
             EscStep::StopWaiting => self.stop_waiting(cx),
             EscStep::ClosePopover => self.close_menu(window, cx),
+            EscStep::DropName => self.end_name(false, window, cx),
             EscStep::AnswerNo => {
                 self.deleting = None;
                 self.vm.answer_no();
@@ -328,19 +361,22 @@ impl MainView {
         if !self.means_this_page(cx.background_executor().now()) {
             return None;
         }
-        let page = self.vm.page().and_then(Page::entry)?;
-        if page.in_trash {
-            self.say(tr!("main.action.restore_first"), cx);
-            return None;
-        }
-        Some(page.key.clone())
+        let says = match self.vm.page()? {
+            Page::Entry(page) if !page.in_trash => return Some(page.key.clone()),
+            Page::Entry(_) => tr!("main.action.restore_first"),
+            Page::Folder(page) if page.in_trash => tr!("main.folder.restore_first"),
+            _ => return None,
+        };
+        self.say(says, cx);
+        None
     }
 
-    /// Whether ⌘Z takes back an entry that went to the trash, and not what
-    /// was typed into the search since.
-    fn undo_means_the_entry(&self, window: &Window, cx: &gpui::App) -> bool {
+    /// Whether ⌘Z takes back what went to the trash or to another folder, and
+    /// not what was typed into the search since, or into a name.
+    fn undo_means_a_change(&self, window: &Window, cx: &gpui::App) -> bool {
         let now = cx.background_executor().now();
-        let typing = self.typed_since_deleting && self.search_has_focus(window, cx);
+        let typing = self.name_has_focus(window, cx)
+            || self.typed_since_deleting && self.search_has_focus(window, cx);
         self.vm.undoable(now).is_some() && !typing
     }
 

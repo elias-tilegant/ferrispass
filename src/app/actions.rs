@@ -175,6 +175,8 @@ actions!(
         /// Take an entry back out of the trash, right after it went there.
         MainUndo,
         MainToggleStar,
+        /// Begins a new folder in the sidebar, where it gets its name.
+        MainNewFolder,
         MainToggleSidebar,
         /// Cmd+C in the search field: the text selected in it, or else the
         /// user of the entry.
@@ -635,6 +637,7 @@ pub fn bind_main_window_keys(cx: &mut App) {
         KeyBinding::new("cmd-z", MainUndo, Some(MAIN_CONTEXT)),
         // Duplicating an entry keeps its place in the menus.
         KeyBinding::new("cmd-d", MainToggleStar, Some(MAIN_CONTEXT)),
+        KeyBinding::new("cmd-shift-n", MainNewFolder, Some(MAIN_CONTEXT)),
         KeyBinding::new("cmd-r", SyncNow, Some(MAIN_CONTEXT)),
         KeyBinding::new("ctrl-cmd-s", MainToggleSidebar, Some(MAIN_CONTEXT)),
         KeyBinding::new("cmd-c", MainCopyInField, Some(MAIN_FIELD_CONTEXT)),
@@ -648,6 +651,14 @@ pub fn bind_main_window_keys(cx: &mut App) {
 /// and the same action dispatches still work - the items are simply not
 /// rendered in a system menu bar.
 fn install_app_menus(cx: &mut App) {
+    // What only the new window can do has no item without it.
+    let in_the_new_window = crate::ui::windows::main::new_main_window();
+    let new_folder = in_the_new_window.then(|| MenuItem::action("New Folder", MainNewFolder));
+    let move_entry = if in_the_new_window {
+        "Move Entry to Folder…"
+    } else {
+        "Move Entry to Group…"
+    };
     cx.set_menus([
         Menu::new("FerrisPass").items([
             MenuItem::action("About FerrisPass", OpenAbout),
@@ -670,32 +681,38 @@ fn install_app_menus(cx: &mut App) {
         // The standard editing commands work in every text field through
         // gpui-component's own bindings, but without menu items macOS shows
         // no shortcuts for them and VoiceOver cannot reach them at all.
-        Menu::new("Edit").items([
-            MenuItem::os_action("Undo", gpui_component::input::Undo, gpui::OsAction::Undo),
-            MenuItem::os_action("Redo", gpui_component::input::Redo, gpui::OsAction::Redo),
-            MenuItem::separator(),
-            MenuItem::os_action("Cut", gpui_component::input::Cut, gpui::OsAction::Cut),
-            MenuItem::os_action("Copy", gpui_component::input::Copy, gpui::OsAction::Copy),
-            MenuItem::os_action("Paste", gpui_component::input::Paste, gpui::OsAction::Paste),
-            MenuItem::os_action(
-                "Select All",
-                gpui_component::input::SelectAll,
-                gpui::OsAction::SelectAll,
-            ),
-            MenuItem::separator(),
-            MenuItem::action("New Entry", NewEntry),
-            MenuItem::action("Edit Entry", EditEntry),
-            MenuItem::action("Duplicate Entry", DuplicateEntry),
-            MenuItem::action("Move Entry to Group…", MoveEntryToGroup),
-            MenuItem::action("Delete Entry", DeleteEntry),
-            MenuItem::separator(),
-            MenuItem::action("Copy Username", CopyUsername),
-            MenuItem::action("Copy Password", CopyPassword),
-            MenuItem::action("Copy One-Time Code", CopyCode),
-            MenuItem::action("Copy URL", CopyUrl),
-            MenuItem::separator(),
-            MenuItem::action("Auto-Type Selected Entry", PerformAutoTypeForSelected),
-        ]),
+        Menu::new("Edit").items(
+            [
+                MenuItem::os_action("Undo", gpui_component::input::Undo, gpui::OsAction::Undo),
+                MenuItem::os_action("Redo", gpui_component::input::Redo, gpui::OsAction::Redo),
+                MenuItem::separator(),
+                MenuItem::os_action("Cut", gpui_component::input::Cut, gpui::OsAction::Cut),
+                MenuItem::os_action("Copy", gpui_component::input::Copy, gpui::OsAction::Copy),
+                MenuItem::os_action("Paste", gpui_component::input::Paste, gpui::OsAction::Paste),
+                MenuItem::os_action(
+                    "Select All",
+                    gpui_component::input::SelectAll,
+                    gpui::OsAction::SelectAll,
+                ),
+                MenuItem::separator(),
+                MenuItem::action("New Entry", NewEntry),
+            ]
+            .into_iter()
+            .chain(new_folder)
+            .chain([
+                MenuItem::action("Edit Entry", EditEntry),
+                MenuItem::action("Duplicate Entry", DuplicateEntry),
+                MenuItem::action(move_entry, MoveEntryToGroup),
+                MenuItem::action("Delete Entry", DeleteEntry),
+                MenuItem::separator(),
+                MenuItem::action("Copy Username", CopyUsername),
+                MenuItem::action("Copy Password", CopyPassword),
+                MenuItem::action("Copy One-Time Code", CopyCode),
+                MenuItem::action("Copy URL", CopyUrl),
+                MenuItem::separator(),
+                MenuItem::action("Auto-Type Selected Entry", PerformAutoTypeForSelected),
+            ]),
+        ),
         Menu::new("View").items([
             MenuItem::action("Find in Vault", FocusSearch),
             MenuItem::action("Toggle Theme", ToggleTheme),

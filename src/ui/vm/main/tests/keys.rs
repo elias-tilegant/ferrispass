@@ -649,6 +649,7 @@ fn esc_takes_back_one_thing_at_a_time_in_this_order() {
     let mut state = EscState {
         waiting_for_code: true,
         popover: true,
+        naming: true,
         question: true,
         editing: true,
         changed: true,
@@ -659,6 +660,8 @@ fn esc_takes_back_one_thing_at_a_time_in_this_order() {
     state.waiting_for_code = false;
     assert_eq!(esc(state), EscStep::ClosePopover);
     state.popover = false;
+    assert_eq!(esc(state), EscStep::DropName);
+    state.naming = false;
     assert_eq!(esc(state), EscStep::AnswerNo);
     state.question = false;
     assert_eq!(

@@ -5,6 +5,7 @@
 //! holds for one has to read well in the other.
 
 mod builds;
+mod folders;
 mod keys;
 mod lines;
 mod list;
@@ -313,7 +314,8 @@ impl Window {
         self.list().rows().map(|row| row.title.as_ref()).collect()
     }
 
-    /// The list as it reads: heads in brackets, titles without.
+    /// The list as it reads: heads in brackets, titles without, and deleted
+    /// folders with a stroke behind the name.
     fn lines(&self) -> Vec<String> {
         self.list()
             .items
@@ -321,6 +323,7 @@ impl Window {
             .map(|item| match item {
                 ListItem::Head(name) => format!("[{name}]"),
                 ListItem::Entry(row) => row.title.to_string(),
+                ListItem::Folder(row) => format!("{}/", row.name),
             })
             .collect()
     }

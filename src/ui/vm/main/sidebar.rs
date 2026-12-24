@@ -5,10 +5,15 @@
 //! "Security" has a place in the design and no source in the data, so it has
 //! none here.
 //!
+//! A folder gets its name where it stands: one that is there already in its
+//! own row, a new one in a row at the head of those it comes among, which is
+//! gone again if it gets none.
+//!
 //! The folders of the first level stand under "Folders". Only when somebody
 //! called one of them "Customers" do the folders in it stand under a head of
 //! their own, in front of the others. The head says what that folder is
-//! called, in the person's word and not in the language of the app.
+//! called, in the person's word and not in the language of the app, and it is
+//! where that folder gets another name.
 
 use std::rc::Rc;
 
@@ -16,6 +21,7 @@ use chrono::{DateTime, Local};
 use gpui::SharedString;
 
 use super::Place;
+use super::folders::Naming;
 use super::index::Index;
 use crate::app::SyncStatus;
 use crate::app::read::{KnownVault, VaultStanding};
@@ -35,8 +41,13 @@ pub enum Zone {
 /// What a row stands for, and with that what a click on it does.
 #[derive(Clone, PartialEq, Eq)]
 pub enum SidebarItem {
-    /// A head over the rows below it. A click does nothing.
-    Head,
+    /// A head over the rows below it. A click does nothing. What can be added
+    /// under it has a button at its end.
+    Head(Option<Adds>),
+    /// Begins a new folder, in a vault without one.
+    NewFolder,
+    /// The folder somebody is about to make.
+    Draft,
     /// Shows this place.
     Place(Place),
     /// A vault. The one that is shown opens all its entries, an unlocked one
@@ -45,6 +56,15 @@ pub enum SidebarItem {
         path: std::path::PathBuf,
         standing: VaultStanding,
     },
+}
+
+/// What the button at the end of a head adds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Adds {
+    /// A folder in this one, or in the vault itself.
+    Folder(Option<SharedString>),
+    /// Another vault.
+    Vault,
 }
 
 /// The sign at the right end of a row.
@@ -75,6 +95,8 @@ pub struct SidebarRow {
     pub end: Option<EndSign>,
     /// An entry can be dropped here to move it.
     pub takes_entries: bool,
+    /// Somebody writes the name of this folder.
+    pub naming: bool,
 }
 
 impl SidebarRow {
@@ -88,6 +110,16 @@ impl SidebarRow {
             current: false,
             end: None,
             takes_entries: false,
+            naming: false,
+        }
+    }
+
+    /// The folder the row stands for, or the head with the customers in it.
+    pub fn folder(&self) -> Option<&str> {
+        match &self.item {
+            SidebarItem::Place(Place::Group(id)) => Some(id),
+            SidebarItem::Head(Some(Adds::Folder(Some(id)))) => Some(id),
+            _ => None,
         }
     }
 
@@ -177,6 +209,7 @@ pub(super) fn build(
     place: &Place,
     vaults: &[KnownVault],
     sync: SyncState,
+    naming: Option<&Naming>,
 ) -> SidebarVm {
     let mut rows = Vec::new();
     let place_row = |zone, target: Place, name, count| {
@@ -206,6 +239,32 @@ pub(super) fn build(
         None,
     ));
 
+    // The folder a new one comes into shows what is in it, or nobody would
+    // see the row that gets the name.
+    let opened = match naming {
+        Some(Naming::New {
+            inside: Some(inside),
+        }) => index.way_to(inside),
+        _ => Vec::new(),
+    };
+    let is_open = |at: usize| index.folders[at].expanded || opened.contains(&at);
+    let next_shown = |at: usize| {
+        if is_open(at) {
+            at + 1
+        } else {
+            index.folders[at].end
+        }
+    };
+    let drafts_in = |id: Option<&SharedString>| matches!(naming, Some(Naming::New { inside }) if inside.as_ref() == id);
+    let draft = |indent: usize| {
+        let name = tr!("main.folder.new");
+        let mut row = SidebarRow::new(Zone::Middle, SidebarItem::Draft, name);
+        row.indent = indent;
+        row.naming = true;
+        row
+    };
+    let is_named =
+        |at: usize| matches!(naming, Some(Naming::Folder(id)) if *id == index.folders[at].id);
     let folder_row = |at: usize, top: usize| {
         let folder = &index.folders[at];
         let mut row = place_row(
@@ -216,46 +275,73 @@ pub(super) fn build(
         );
         row.indent = folder.depth - top;
         row.takes_entries = true;
-        row.end = (folder.end > at + 1).then_some(if folder.expanded {
+        row.naming = is_named(at);
+        row.end = (folder.end > at + 1).then_some(if is_open(at) {
             EndSign::Unfolded
         } else {
             EndSign::Folded
         });
         row
     };
-    let head = |name| SidebarRow::new(Zone::Middle, SidebarItem::Head, name);
+    // The row of a folder, and under it the one that comes into it.
+    let with_draft = |rows: &mut Vec<SidebarRow>, at: usize, top: usize| {
+        let row = folder_row(at, top);
+        let below = row.indent + 1;
+        rows.push(row);
+        if drafts_in(Some(&index.folders[at].id)) {
+            rows.push(draft(below));
+        }
+    };
+    let head = |name, adds| SidebarRow::new(Zone::Middle, SidebarItem::Head(adds), name);
     let mut customers = Vec::new();
     let mut folders = Vec::new();
+    folders.extend(drafts_in(None).then(|| draft(0)));
     let mut at = 1;
     while let Some(folder) = index.folders.get(at) {
         if folder.holds_customers {
-            customers.push(head(folder.name()));
+            let adds = Adds::Folder(Some(folder.id.clone()));
+            let mut called = head(folder.name(), Some(adds));
+            called.naming = is_named(at);
+            customers.push(called);
+            customers.extend(drafts_in(Some(&folder.id)).then(|| draft(0)));
             // Entries beside the customers, which no customer's row shows.
             if !folder.own.is_empty() {
                 let mut all = folder_row(at, folder.depth);
                 all.name = tr!("main.place.all_customers");
                 all.end = None;
+                all.naming = false;
                 customers.push(all);
             }
             let mut below = at + 1;
             while below < folder.end {
-                customers.push(folder_row(below, folder.depth + 1));
-                below = next_shown(index, below);
+                with_draft(&mut customers, below, folder.depth + 1);
+                below = next_shown(below);
             }
             at = folder.end;
         } else {
-            folders.push(folder_row(at, 1));
-            at = next_shown(index, at);
+            with_draft(&mut folders, at, 1);
+            at = next_shown(at);
         }
+    }
+    // A vault without folders offers the first one, once there is an entry to
+    // put into it.
+    if customers.is_empty() && folders.is_empty() && !live.is_empty() {
+        folders.push(SidebarRow::new(
+            Zone::Middle,
+            SidebarItem::NewFolder,
+            tr!("main.folder.new"),
+        ));
     }
     rows.append(&mut customers);
     if !folders.is_empty() {
-        rows.push(head(tr!("main.place.folders")));
+        let offers = folders[0].item == SidebarItem::NewFolder;
+        let adds = (!offers).then_some(Adds::Folder(None));
+        rows.push(head(tr!("main.place.folders"), adds));
         rows.append(&mut folders);
     }
 
     let mut shown = SharedString::default();
-    rows.push(head(tr!("main.place.vaults")));
+    rows.push(head(tr!("main.place.vaults"), None));
     for (vault, name) in named(vaults) {
         if vault.standing == VaultStanding::Shown {
             shown = name.clone();
@@ -276,7 +362,7 @@ pub(super) fn build(
         rows.push(row);
     }
 
-    let trash = index.entries.len() - index.live;
+    let trash = index.entries.len() - index.live + index.deleted.len();
     rows.push(place_row(
         Zone::Foot,
         Place::Trash,
@@ -289,13 +375,6 @@ pub(super) fn build(
         sync,
         sync_text: sync.text(),
     }
-}
-
-/// The folder after the one at `at`. A folded one keeps everything below it
-/// to itself.
-fn next_shown(index: &Index, at: usize) -> usize {
-    let folder = &index.folders[at];
-    if folder.expanded { at + 1 } else { folder.end }
 }
 
 /// The vaults by name, so that switching between them moves no row. They are
@@ -313,7 +392,10 @@ pub(super) fn named(vaults: &[KnownVault]) -> Vec<(&KnownVault, SharedString)> {
 impl std::fmt::Debug for SidebarItem {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Head => formatter.write_str("Head"),
+            Self::Head(None) => formatter.write_str("Head"),
+            Self::Head(Some(adds)) => write!(formatter, "Head({adds:?})"),
+            Self::NewFolder => formatter.write_str("NewFolder"),
+            Self::Draft => formatter.write_str("Draft"),
             Self::Place(Place::Tag(_)) => formatter.write_str("Place(Tag)"),
             Self::Place(place) => write!(formatter, "Place({place:?})"),
             Self::Vault { standing, .. } => write!(formatter, "Vault({standing:?})"),
@@ -331,6 +413,7 @@ impl std::fmt::Debug for SidebarRow {
             .field("count", &self.count)
             .field("current", &self.current)
             .field("end", &self.end)
+            .field("naming", &self.naming)
             .finish()
     }
 }

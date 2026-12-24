@@ -136,7 +136,7 @@ fn a_click_on_a_row_ends_a_menu(cx: &mut TestAppContext) {
         app.with(cx, |view, window, cx| {
             let row = view.vm.list().and_then(|list| {
                 let selected = view.vm.selected()?;
-                list.rows().find(|row| row.key == *selected).cloned()
+                list.keys().find(|key| *key == selected).cloned()
             });
             view.click_row(&row.expect("the row"), window, cx);
         });

@@ -6,8 +6,9 @@
 //! mark of an own one.
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, IntoElement as _, Render, ScrollHandle, SharedString,
-    Styled as _, WeakEntity, Window, div, point, prelude::ParentElement as _, px,
+    AnyElement, App, ClickEvent, Context, ElementId, FocusHandle, IntoElement as _, Render,
+    ScrollHandle, SharedString, Styled as _, WeakEntity, Window, div, point,
+    prelude::ParentElement as _, px,
 };
 
 use super::{MainView, on};
@@ -18,14 +19,17 @@ use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::Chest;
 use crate::ui::ds::components::main_window::{
-    PlaceRow, PlaceZone, Sidebar, SyncLine, SyncState as Mark, Tool, VaultMark,
+    PlaceRow, PlaceZone, Sidebar, SyncLine, SyncState as Mark, Tool, VaultMark, ZoneHead,
 };
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
-use crate::ui::vm::main::{EndSign, Place, SidebarItem, SidebarRow, SidebarVm, SyncState, Zone};
+use crate::ui::vm::main::{Adds, EndSign, Place, SidebarItem, SidebarRow, SyncState, Zone};
 
 pub(super) struct SidebarPane {
     main: WeakEntity<MainView>,
     scroll: ScrollHandle,
+    /// The stop for Tab of the button in each head with customers under it,
+    /// and which folder that is.
+    heads: Vec<(SharedString, FocusHandle)>,
     #[cfg(test)]
     pub drawn: usize,
 }
@@ -35,6 +39,7 @@ impl SidebarPane {
         Self {
             main,
             scroll: ScrollHandle::new(),
+            heads: Vec::new(),
             #[cfg(test)]
             drawn: 0,
         }
@@ -42,11 +47,35 @@ impl SidebarPane {
 
     pub fn forget(&mut self) {
         self.scroll.set_offset(point(px(0.), px(0.)));
+        self.heads.clear();
+    }
+
+    #[cfg(test)]
+    pub fn head_focus(&self, folder: &str) -> Option<FocusHandle> {
+        let mut heads = self.heads.iter();
+        heads
+            .find(|(id, _)| id == folder)
+            .map(|(_, focus)| focus.clone())
+    }
+
+    /// The folder whose name stands in the head the keyboard is in.
+    pub fn head_at_the_keys(&self, window: &Window) -> Option<SharedString> {
+        let focused = |(_, focus): &&(SharedString, FocusHandle)| focus.is_focused(window);
+        self.heads.iter().find(focused).map(|(id, _)| id.clone())
     }
 }
 
-/// A row of the sidebar with its number among all rows, which its id is.
-type Numbered<'a> = (usize, &'a SidebarRow);
+/// The id of a row. It goes with what the row stands for: rows come and go
+/// between the press of a button and its end, and the click means the one it
+/// began on.
+fn row_id(item: &SidebarItem) -> ElementId {
+    let own = match item {
+        SidebarItem::Place(Place::Group(id)) => id.clone(),
+        SidebarItem::Vault { path, .. } => path.to_string_lossy().into_owned(),
+        other => format!("{other:?}"),
+    };
+    (ElementId::from("main-place"), SharedString::from(own)).into()
+}
 
 impl MainView {
     fn open_row(
@@ -58,7 +87,12 @@ impl MainView {
     ) {
         self.cursors = [None; 3];
         match item {
-            SidebarItem::Head => return,
+            SidebarItem::Head(_) | SidebarItem::Draft => return,
+            // The keyboard goes to its name.
+            SidebarItem::NewFolder => {
+                self.begin_folder(None, window, cx);
+                return;
+            }
             SidebarItem::Place(place) => self.go_to(place.clone(), window, cx),
             SidebarItem::Vault {
                 standing: VaultStanding::Shown,
@@ -71,7 +105,7 @@ impl MainView {
                 window.defer(cx, move |window, cx| open(path, window, cx));
             }
         }
-        self.sidebar_pane.update(cx, |_, cx| cx.notify());
+        self.draw_sidebar(cx);
         self.back_to_the_list(click, window, cx);
     }
 
@@ -95,7 +129,7 @@ impl MainView {
 
     fn move_cursor(&mut self, zone: Zone, to: usize, cx: &mut Context<Self>) {
         self.cursors[zone as usize] = Some(to);
-        self.sidebar_pane.update(cx, |_, cx| cx.notify());
+        self.draw_sidebar(cx);
     }
 
     /// What a press on the line of the sync does. `None` while there is
@@ -118,8 +152,14 @@ impl MainView {
     }
 }
 
-fn place_row(this: &WeakEntity<MainView>, (at, row): Numbered<'_>, cx: &App) -> PlaceRow {
-    let mut drawn = PlaceRow::new(("main-place", at), row.name.clone())
+fn place_row(main: &MainView, this: &WeakEntity<MainView>, row: &SidebarRow, cx: &App) -> PlaceRow {
+    let id = row_id(&row.item);
+    if let Some(field) = main.naming.as_ref().filter(|_| row.naming) {
+        return PlaceRow::new(id, tr!("main.folder.name"))
+            .depth(row.indent)
+            .naming(&field.input);
+    }
+    let mut drawn = PlaceRow::new(id, row.name.clone())
         .depth(row.indent)
         .current(row.current)
         .on_open(on(this, {
@@ -132,7 +172,8 @@ fn place_row(this: &WeakEntity<MainView>, (at, row): Numbered<'_>, cx: &App) -> 
         SidebarItem::Place(Place::RecentlyUsed) => drawn.glyph(FpIcon::Clock),
         SidebarItem::Place(Place::Trash) => drawn.glyph(FpIcon::Trash),
         SidebarItem::Vault { .. } => drawn.vault(VaultMark::own()),
-        SidebarItem::Place(_) | SidebarItem::Head => drawn,
+        SidebarItem::NewFolder => drawn.glyph(FpIcon::Plus),
+        SidebarItem::Place(_) | SidebarItem::Head(_) | SidebarItem::Draft => drawn,
     };
     match (row.end, &row.item) {
         (Some(EndSign::ShutChest), _) => drawn.sign(shut_chest(cx), tr!("main.place.vault_locked")),
@@ -157,13 +198,50 @@ fn shut_chest(cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+/// The head of a group, with the button that adds to it.
+fn zone_head(
+    main: &MainView,
+    this: &WeakEntity<MainView>,
+    row: &SidebarRow,
+    heads: &[(SharedString, FocusHandle)],
+) -> ZoneHead {
+    let head = ZoneHead::new(row.name.clone());
+    if let Some(field) = main.naming.as_ref().filter(|_| row.naming) {
+        return head.naming(tr!("main.folder.name"), &field.input);
+    }
+    match &row.item {
+        SidebarItem::Head(Some(Adds::Folder(inside))) => {
+            let words = match inside {
+                Some(_) => tr!("main.folder.new_in", folder = row.name),
+                None => tr!("main.folder.new"),
+            };
+            let own = inside.clone().unwrap_or_default();
+            let id = ElementId::from((ElementId::from("main-new-folder"), own));
+            let mut plus = Tool::new(id, FpIcon::Plus, words)
+                .keys("cmd-shift-n")
+                .on_click(on(this, {
+                    let inside = inside.clone();
+                    move |main, _: &ClickEvent, window, cx| {
+                        main.begin_folder(inside.clone(), window, cx);
+                    }
+                }));
+            let focus = heads.iter().find(|(id, _)| Some(id) == inside.as_ref());
+            if let Some((_, focus)) = focus {
+                plus = plus.focus_handle(focus.clone());
+            }
+            head.adds(plus)
+        }
+        _ => head,
+    }
+}
+
 /// The zone `zone` with its rows. The rows under a head are a group.
 fn place_zone(
     main: &MainView,
     this: &WeakEntity<MainView>,
-    vm: &SidebarVm,
     zone: Zone,
     name: SharedString,
+    heads: &[(SharedString, FocusHandle)],
     cx: &App,
 ) -> PlaceZone {
     let id = match zone {
@@ -171,29 +249,19 @@ fn place_zone(
         Zone::Middle => "main-places-middle",
         Zone::Foot => "main-places-foot",
     };
-    let mut groups: Vec<(Option<SharedString>, Vec<Numbered<'_>>)> = Vec::new();
-    for (at, row) in vm
-        .rows
-        .iter()
-        .enumerate()
-        .filter(|(_, row)| row.zone == zone)
-    {
-        if row.item == SidebarItem::Head {
-            groups.push((Some(row.name.clone()), Vec::new()));
+    let mut groups: Vec<(Option<&SidebarRow>, Vec<&SidebarRow>)> = Vec::new();
+    let rows = main.vm.sidebar().map(|sidebar| sidebar.rows.iter());
+    for row in rows.into_iter().flatten().filter(|row| row.zone == zone) {
+        if matches!(row.item, SidebarItem::Head(_)) {
+            groups.push((Some(row), Vec::new()));
         } else if let Some((_, rows)) = groups.last_mut() {
-            rows.push((at, row));
+            rows.push(row);
         } else {
-            groups.push((None, vec![(at, row)]));
+            groups.push((None, vec![row]));
         }
     }
-    let rows = || groups.iter().flat_map(|(_, rows)| rows);
-    let current = rows().position(|(_, row)| row.current);
-    let last = rows().count().saturating_sub(1);
-    // A sync can take rows away below the one the keys are on.
-    let cursor = main.cursors[zone as usize].or(current).unwrap_or(0);
-    let cursor = cursor.min(last);
     let mut drawn = PlaceZone::new(id, name, main.zone_focus[zone as usize].clone())
-        .cursor(cursor)
+        .cursor(main.cursor_in(zone))
         .on_move({
             let this = this.clone();
             move |to, _, cx| {
@@ -201,9 +269,9 @@ fn place_zone(
             }
         });
     for (head, rows) in groups {
-        let rows = rows.into_iter().map(|row| place_row(this, row, cx));
+        let rows = rows.into_iter().map(|row| place_row(main, this, row, cx));
         drawn = match head {
-            Some(head) => drawn.group(head, rows),
+            Some(head) => drawn.group(zone_head(main, this, head, heads), rows),
             None => drawn.rows(rows),
         };
     }
@@ -221,11 +289,22 @@ impl Render for SidebarPane {
         let Some(main) = this.upgrade() else {
             return around;
         };
+        let customers = |row: &SidebarRow| match &row.item {
+            SidebarItem::Head(Some(Adds::Folder(Some(id)))) => Some(id.clone()),
+            _ => None,
+        };
+        let rows = main.read(cx).vm.sidebar().map(|vm| vm.rows.iter());
+        let ids: Vec<_> = rows.into_iter().flatten().filter_map(customers).collect();
+        for id in ids {
+            if !self.heads.iter().any(|(own, _)| *own == id) {
+                self.heads.push((id, cx.focus_handle()));
+            }
+        }
         let main = main.read(cx);
         let Some(vm) = main.vm.sidebar() else {
             return around;
         };
-        let zone = |zone, name| place_zone(main, &this, vm, zone, name, cx);
+        let zone = |zone, name| place_zone(main, &this, zone, name, &self.heads, cx);
         let colors = cx.ds().colors;
         let chest = Chest::new(("main-lock", 0_u64))
             .inks(colors.ground_text_secondary.hsla, colors.ground_text.hsla);

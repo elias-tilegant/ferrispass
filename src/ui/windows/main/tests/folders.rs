@@ -1,0 +1,473 @@
+//! Folders in the sidebar: a name where the folder stands, the trash, and the
+//! way back.
+
+use super::*;
+use crate::app::actions::{DeleteEntry, EditEntry};
+use crate::ui::vm::main::{Naming, Zone};
+
+const MIDDLE: usize = Zone::Middle as usize;
+
+/// Two folders of the first level, and one more in the first of them, which
+/// is folded in.
+fn with_folders() -> VaultDocument {
+    vault(|root| {
+        new("Mailbox").login("nora", "pw-mail").add(root);
+        folder(root, "Private", |group| {
+            group.is_expanded = false;
+            new("Bank").login("nora", "pw-bank").add(group);
+            folder(group, "Family", |group| {
+                new("Portal").login("nora", "pw-portal").add(group);
+            });
+        });
+        folder(root, "Work", |group| {
+            new("Wiki").login("nora", "pw-wiki").add(group);
+        });
+    })
+}
+
+impl App {
+    /// The folder with this name that is not in the trash: its id, and the
+    /// name of the folder it is in.
+    fn folder(&self, cx: &mut TestAppContext, name: &str) -> Option<(SharedString, String)> {
+        self.state.read_with(cx, |state, _| {
+            let vault = state.open_vault().expect("an open vault");
+            let mut look = vec![&vault.snapshot().root];
+            while let Some(group) = look.pop() {
+                for child in group.groups.iter().filter(|child| !child.in_recycle_bin) {
+                    if child.name == name {
+                        return Some((child.id.clone().into(), group.name.clone()));
+                    }
+                    look.push(child);
+                }
+            }
+            None
+        })
+    }
+
+    fn folder_id(&self, cx: &mut TestAppContext, name: &str) -> SharedString {
+        let found = self.folder(cx, name);
+        found.unwrap_or_else(|| panic!("no folder {name}")).0
+    }
+
+    fn go_to_folder(&self, cx: &mut TestAppContext, name: &str) {
+        let id = self.folder_id(cx, name);
+        self.with(cx, |view, window, cx| {
+            view.go_to(Place::Group(id.to_string()), window, cx);
+        });
+    }
+
+    /// Puts the keyboard on the row of a folder, as Tab and the arrow keys
+    /// do.
+    fn keys_to_folder(&self, cx: &mut TestAppContext, name: &str) {
+        let id = self.folder_id(cx, name);
+        self.keys(cx, "tab");
+        self.with(cx, |view, window, cx| {
+            let at = view
+                .rows_of(Zone::Middle)
+                .position(|row| row.folder() == Some(&id));
+            view.cursors[MIDDLE] = Some(at.expect("the row"));
+            window.focus(&view.zone_focus[MIDDLE].clone(), cx);
+            view.draw_all(cx);
+        });
+        assert_eq!(self.at_the_keys(cx).as_deref(), Some(name));
+    }
+
+    /// The name of the folder the keyboard is on.
+    fn at_the_keys(&self, cx: &mut TestAppContext) -> Option<String> {
+        self.with(cx, |view, window, cx| {
+            let id = view.folder_at_the_keys(window, cx)?;
+            view.vm.folder_name(&id).map(|name| name.to_string())
+        })
+    }
+
+    fn naming(&self, cx: &mut TestAppContext) -> Option<Naming> {
+        self.view.read_with(cx, |view, _| {
+            assert_eq!(view.vm.naming().is_some(), view.naming.is_some());
+            view.vm.naming().cloned()
+        })
+    }
+
+    fn written(&self, cx: &mut TestAppContext) -> String {
+        self.view.read_with(cx, |view, cx| {
+            let field = view.naming.as_ref().expect("a field");
+            field.input.read(cx).value().to_string()
+        })
+    }
+
+    fn name_has_the_keys(&self, cx: &mut TestAppContext) -> bool {
+        self.with(cx, |view, window, cx| view.name_has_focus(window, cx))
+    }
+
+    fn list_has_the_keys(&self, cx: &mut TestAppContext) -> bool {
+        self.with(cx, |view, window, _| view.list_focus.is_focused(window))
+    }
+
+    fn place(&self, cx: &mut TestAppContext) -> Place {
+        self.view.read_with(cx, |view, _| view.vm.place().clone())
+    }
+
+    fn offers(&self, cx: &mut TestAppContext) -> Option<SharedString> {
+        self.view.read_with(cx, |view, cx| match view.says(cx) {
+            Some(list::Says::TakesBack(words)) => Some(words),
+            _ => None,
+        })
+    }
+}
+
+// --------------------------------------------------------------- the names --
+
+/// ⇧⌘N, a name, and Return: the folder is in the one that is shown, which
+/// stays unfolded. Nothing is made before there is a name. The keys are on
+/// the new row, and another Return opens it.
+#[gpui::test]
+fn a_new_folder_comes_into_the_one_that_is_shown(cx: &mut TestAppContext) {
+    let app = open(cx, with_folders());
+    app.go_to_folder(cx, "Private");
+    app.keys(cx, "cmd-shift-n");
+    assert!(app.name_has_the_keys(cx));
+    assert!(app.at(cx, "fp-place-field").is_some(), "in the sidebar");
+    app.keys(cx, "c l u b");
+    assert_eq!(app.written(cx), "club");
+    assert_eq!(app.folder(cx, "club"), None, "not before Return");
+    let private = app.folder_id(cx, "Private");
+    assert_eq!(
+        app.view
+            .read_with(cx, |view, _| view.vm.folded_on_the_way(&private)),
+        std::slice::from_ref(&private),
+        "nothing is unfolded for a folder nobody has made"
+    );
+
+    app.keys(cx, "enter");
+    let (club, inside) = app.folder(cx, "club").expect("the folder");
+    assert_eq!(inside, "Private");
+    assert_eq!(app.naming(cx), None);
+    assert!(
+        app.view
+            .read_with(cx, |view, _| view.vm.folded_on_the_way(&private).is_empty())
+    );
+    assert_eq!(app.place(cx), Place::Group(private.to_string()));
+    assert_eq!(app.at_the_keys(cx).as_deref(), Some("club"));
+    app.tap(cx, "enter");
+    assert_eq!(app.place(cx), Place::Group(club.to_string()));
+}
+
+/// Escape, and a row without a name, make nothing. The keyboard goes back to
+/// the list it came from.
+#[gpui::test]
+fn a_folder_without_a_name_is_not_made(cx: &mut TestAppContext) {
+    let app = open(cx, with_folders());
+    let id = app.with(cx, |view, _, _| view.session);
+    for keys in ["x escape", "enter", "space space enter", "tab"] {
+        app.with(cx, |view, window, cx| view.take_focus(window, cx));
+        app.keys(cx, "cmd-shift-n");
+        assert!(app.naming(cx).is_some());
+        app.keys(cx, keys);
+        assert_eq!(app.naming(cx), None, "{keys}");
+        if keys != "tab" {
+            assert!(app.list_has_the_keys(cx), "{keys}");
+        }
+        let now = app.with(cx, |view, _, _| view.session);
+        assert_eq!(now, id, "the vault is as it was after {keys}");
+    }
+}
+
+/// A click on something else keeps the name, as in the Finder. The click does
+/// what it was pressed on, although the rows move once the folder is there.
+#[gpui::test]
+fn a_click_keeps_the_name_and_means_what_it_was_on(cx: &mut TestAppContext) {
+    let app = open(cx, with_folders());
+    app.keys(cx, "cmd-shift-n z z z");
+    // The last row that carries the selector: the vault, below the folders.
+    let vault = app.at(cx, "fp-place").expect("a row").center();
+    let row = app.at(cx, "fp-place-naming").expect("the new row");
+    let below = point(row.center().x, row.center().y + row.size.height);
+    assert_ne!(vault, below);
+    app.click(cx, below);
+    let (_, inside) = app.folder(cx, "zzz").expect("it is kept");
+    assert_eq!(inside, "Root");
+    let private = app.folder_id(cx, "Private");
+    assert_eq!(app.place(cx), Place::Group(private.to_string()));
+    assert!(app.list_has_the_keys(cx));
+}
+
+/// A dialog and another app only come in between. Nothing is written
+/// meanwhile, and the keyboard is in the field again after it.
+#[gpui::test]
+fn a_name_waits_for_a_dialog_and_for_another_app(cx: &mut TestAppContext) {
+    let app = open(cx, with_folders());
+    app.keys(cx, "cmd-shift-n a b");
+    app.open_dialog(cx);
+    assert!(app.naming(cx).is_some());
+    assert_eq!(app.folder(cx, "ab"), None);
+    app.close_dialog(cx);
+    assert!(app.name_has_the_keys(cx), "after the dialog");
+
+    app.see(cx).deactivate_window();
+    cx.run_until_parked();
+    assert_eq!(app.folder(cx, "ab"), None);
+    app.with(cx, |_, window, _| window.activate_window());
+    app.keys(cx, "c enter");
+    assert!(app.folder(cx, "abc").is_some());
+}
+
+/// ⌘E on the row of a folder is about the folder, with the whole name
+/// selected. Anywhere else it is about the entry.
+#[gpui::test]
+fn the_key_to_edit_renames_the_folder_it_is_on(cx: &mut TestAppContext) {
+    let app = open(cx, with_folders());
+    app.keys_to_folder(cx, "Work");
+    let work = app.folder_id(cx, "Work");
+    app.keys(cx, "cmd-e");
+    assert_eq!(app.overlay(cx), Overlay::None, "no editor");
+    assert_eq!(app.naming(cx), Some(Naming::Folder(work.clone())));
+    assert_eq!(app.written(cx), "Work");
+    app.keys(cx, "j o b enter");
+    assert_eq!(app.folder(cx, "Work"), None);
+    assert_eq!(app.folder_id(cx, "job"), work);
+    assert_eq!(app.at_the_keys(cx).as_deref(), Some("job"));
+
+    // Escape and an empty name leave it alone.
+    for keys in ["cmd-e x escape", "cmd-e backspace enter"] {
+        app.keys(cx, keys);
+        assert_eq!(app.naming(cx), None);
+        assert_eq!(app.folder_id(cx, "job"), work, "{keys}");
+        assert_eq!(app.at_the_keys(cx).as_deref(), Some("job"), "{keys}");
+    }
+
+    app.pick(cx, "Mailbox");
+    app.with(cx, |view, window, cx| view.take_focus(window, cx));
+    app.dispatch(cx, &EditEntry);
+    assert_eq!(app.naming(cx), None);
+    assert_ne!(app.overlay(cx), Overlay::None, "the editor");
+}
+
+/// What is written in the field is the field's: ⌘Z takes a letter back and
+/// not the entry that went to the trash before, and ⌘C copies no user.
+#[gpui::test]
+fn the_keys_of_a_text_field_mean_the_name(cx: &mut TestAppContext) {
+    let app = open(cx, with_folders());
+    let mail = app.pick(cx, "Mailbox");
+    app.keys(cx, "cmd-backspace cmd-shift-n a cmd-z");
+    assert_eq!(app.in_trash(cx, &mail), Some(true));
+    assert_eq!(app.written(cx), "");
+    app.keys(cx, "cmd-c");
+    assert_eq!(app.copied(), None);
+    app.keys(cx, "a up down home end");
+    assert!(app.name_has_the_keys(cx));
+    app.keys(cx, "cmd-backspace");
+    assert_eq!(app.written(cx), "", "to the beginning of the line");
+    assert!(app.naming(cx).is_some());
+}
+
+/// The sidebar is where a folder gets its name, so it comes when it is
+/// hidden. A lock drops the name.
+#[gpui::test]
+fn the_sidebar_comes_for_a_new_folder(cx: &mut TestAppContext) {
+    let app = open(cx, with_folders());
+    app.keys(cx, "ctrl-cmd-s cmd-shift-n s e c r e t");
+    assert!(app.view.read_with(cx, |view, _| view.has_sidebar()));
+    assert!(app.name_has_the_keys(cx));
+    app.lock(cx);
+    assert_eq!(app.naming(cx), None);
+    app.unlock(cx, "Work", with_folders());
+    assert_eq!(app.folder(cx, "secret"), None);
+    assert!(app.list_has_the_keys(cx));
+}
+
+/// The first folder of a vault has a row that begins it, and the button in
+/// the head of the folders begins every other.
+#[gpui::test]
+fn the_mouse_begins_a_folder_in_the_sidebar(cx: &mut TestAppContext) {
+    let app = open(
+        cx,
+        vault(|root| {
+            new("Mailbox").login("nora", "pw").add(root);
+        }),
+    );
+    let first = app.at(cx, "fp-place-head").expect("the last head");
+    // The row for the first folder is above the head of the vaults.
+    app.click(cx, point(first.center().x, first.top() - px(8.)));
+    assert_eq!(app.naming(cx), Some(Naming::New { inside: None }));
+    let list_is_on =
+        |cx: &mut TestAppContext| app.with(cx, |view, window, cx| view.list_has_focus(window, cx));
+    assert!(!list_is_on(cx), "the keys are in the name, not in the list");
+    app.keys(cx, "o n e enter");
+    assert!(app.folder(cx, "one").is_some());
+    assert!(app.at(cx, "fp-place-adds").is_some(), "the button");
+    app.click_on(cx, "fp-place-adds");
+    app.keys(cx, "t w o enter");
+    assert!(app.folder(cx, "two").is_some());
+}
+
+/// A folder called "Customers" is a head and has no row. The button in that
+/// head stands for it: the same keys rename it and delete it.
+#[gpui::test]
+fn the_folder_with_the_customers_can_be_renamed_and_deleted(cx: &mut TestAppContext) {
+    let app = open(
+        cx,
+        vault(|root| {
+            folder(root, "Customers", |group| {
+                folder(group, "Nordhafen", |group| {
+                    new("Portal").login("nora", "pw").add(group);
+                });
+            });
+        }),
+    );
+    let customers = app.folder_id(cx, "Customers");
+    let to_the_head = |app: &App, cx: &mut TestAppContext| {
+        app.with(cx, |view, window, cx| {
+            let focus = view.sidebar_pane.read(cx).head_focus(&customers);
+            window.focus(&focus.expect("the button"), cx);
+        });
+    };
+    to_the_head(&app, cx);
+    app.keys(cx, "cmd-e");
+    assert_eq!(app.naming(cx), Some(Naming::Folder(customers.clone())));
+    assert_eq!(app.written(cx), "Customers");
+    assert!(app.at(cx, "fp-place-field").is_some(), "in the head");
+    app.keys(cx, "escape");
+    to_the_head(&app, cx);
+    app.keys(cx, "cmd-backspace");
+    assert_eq!(app.folder(cx, "Customers"), None);
+    app.keys(cx, "cmd-z");
+    assert_eq!(app.folder_id(cx, "Customers"), customers);
+}
+
+// --------------------------------------------------------------- the trash --
+
+/// ⌘⌫ on the row of a folder takes the folder and not the entry beside it.
+/// The head of the list offers the way back, and the keys stay where they
+/// are.
+#[gpui::test]
+fn the_key_to_delete_takes_the_folder_it_is_on(cx: &mut TestAppContext) {
+    let app = open(cx, with_folders());
+    let mail = app.pick(cx, "Mailbox");
+    let (bank, portal) = (app.id(cx, "Bank"), app.id(cx, "Portal"));
+    app.keys_to_folder(cx, "Private");
+    app.hold(cx, "cmd-backspace", 3);
+    assert_eq!(app.folder(cx, "Private"), None);
+    assert!(app.folder(cx, "Work").is_some(), "a held key takes one");
+    assert_eq!(app.in_trash(cx, &mail), Some(false));
+    for key in [&bank, &portal] {
+        assert_eq!(app.in_trash(cx, key), Some(true));
+    }
+    assert_eq!(app.offers(cx).as_deref(), Some("In the trash: Private"));
+    assert_eq!(app.shown(cx).as_ref(), Some(&mail));
+    assert_eq!(app.at_the_keys(cx).as_deref(), Some("Work"));
+
+    app.keys(cx, "cmd-z");
+    let (_, inside) = app.folder(cx, "Private").expect("it is back");
+    assert_eq!(inside, "Root");
+    for key in [&bank, &portal] {
+        assert_eq!(app.in_trash(cx, key), Some(false));
+    }
+    assert_eq!(app.offers(cx), None);
+    assert_eq!(app.place(cx), Place::AllItems, "nobody was in it");
+}
+
+/// Somebody was in the folder that goes. ⌘Z leads back into it.
+#[gpui::test]
+fn undo_leads_back_into_the_folder(cx: &mut TestAppContext) {
+    let app = open(cx, with_folders());
+    app.go_to_folder(cx, "Work");
+    let work = app.place(cx);
+    app.keys_to_folder(cx, "Work");
+    app.dispatch(cx, &DeleteEntry);
+    assert_eq!(app.place(cx), Place::AllItems);
+    app.keys(cx, "cmd-z");
+    assert_eq!(app.place(cx), work);
+}
+
+/// The page of a deleted folder brings it back with Return, and deletes it
+/// for good only after a question. The keys that mean an entry say why they
+/// do nothing.
+#[gpui::test]
+fn a_deleted_folder_comes_back_or_goes_for_good(cx: &mut TestAppContext) {
+    let app = open(cx, with_folders());
+    let show = |app: &App, cx: &mut TestAppContext| {
+        app.keys_to_folder(cx, "Private");
+        app.keys(cx, "cmd-backspace");
+        app.with(cx, |view, window, cx| {
+            view.go_to(Place::Trash, window, cx);
+            view.take_focus(window, cx);
+        });
+        app.keys(cx, "home");
+        let is_folder = app.view.read_with(cx, |view, _| {
+            view.vm.page().and_then(Page::folder).is_some()
+        });
+        assert!(is_folder, "the folder is the first line");
+        app.shown(cx).expect("a page")
+    };
+    show(&app, cx);
+    app.keys(cx, "cmd-e");
+    let news = app.view.read_with(cx, |view, _| view.news.clone());
+    assert_eq!(news, Some(tr!("main.folder.restore_first")));
+    app.keys(cx, "cmd-backspace");
+    app.tap(cx, "enter");
+    assert!(app.folder(cx, "Private").is_some(), "Return restores");
+
+    let key = show(&app, cx);
+    let asks = |app: &App, cx: &mut TestAppContext| {
+        app.view.read_with(cx, |view, _| view.asks_to_delete(&key))
+    };
+    app.click_on(cx, "fp-quiet-verb");
+    assert!(asks(&app, cx));
+    app.keys(cx, "enter");
+    assert!(asks(&app, cx), "Return in the list is no answer");
+    app.keys(cx, "escape");
+    assert!(!asks(&app, cx));
+    assert_eq!(app.shown(cx).as_ref(), Some(&key), "the page stays");
+
+    app.click_on(cx, "fp-quiet-verb");
+    app.wait(cx, Duration::from_secs(1));
+    app.click_on(cx, "fp-main-action");
+    let gone = app.state.read_with(cx, |state, _| {
+        let vault = state.open_vault().expect("a vault");
+        vault.snapshot().find_group(key.as_str()).is_none()
+    });
+    assert!(gone, "for good");
+    assert_eq!(app.offers(cx), None, "nothing brings it back");
+}
+
+/// A vault without a trash asks on the page, with the list of what would go
+/// beside it. Every "no" takes the page away.
+#[gpui::test]
+fn without_a_trash_a_folder_is_asked_about(cx: &mut TestAppContext) {
+    let mut database = with_folders().database().clone();
+    database.meta.recyclebin_enabled = Some(false);
+    let snapshot = snapshot_from_database(&database);
+    let app = open(
+        cx,
+        VaultDocument::new(database, snapshot, "pw".to_string(), None),
+    );
+    let work = app.folder_id(cx, "Work");
+    let page_of_a_folder = |app: &App, cx: &mut TestAppContext| {
+        app.view.read_with(cx, |view, _| {
+            view.vm.page().and_then(Page::folder).is_some()
+        })
+    };
+    for no in ["escape", "the button", "another place"] {
+        app.keys_to_folder(cx, "Work");
+        app.keys(cx, "cmd-backspace");
+        assert!(page_of_a_folder(&app, cx), "{no}");
+        assert_eq!(app.place(cx), Place::Group(work.to_string()));
+        match no {
+            "escape" => app.keys(cx, "escape"),
+            "the button" => app.click_on(cx, "fp-quiet-verb"),
+            _ => app.with(cx, |view, window, cx| {
+                view.go_to(Place::AllItems, window, cx);
+            }),
+        }
+        assert!(!page_of_a_folder(&app, cx), "{no}");
+        assert!(app.view.read_with(cx, |view, _| view.deleting.is_none()));
+        assert!(app.folder(cx, "Work").is_some(), "{no}");
+    }
+    app.keys_to_folder(cx, "Work");
+    app.keys(cx, "cmd-backspace");
+    app.click_on(cx, "fp-main-action");
+    assert!(app.folder(cx, "Work").is_some(), "nobody has read it");
+    app.wait(cx, Duration::from_millis(300));
+    app.click_on(cx, "fp-main-action");
+    assert_eq!(app.folder(cx, "Work"), None);
+    assert_eq!(app.place(cx), Place::AllItems);
+}

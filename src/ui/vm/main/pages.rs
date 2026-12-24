@@ -3,10 +3,11 @@
 use chrono::{DateTime, Days, Duration, Local, NaiveDate, TimeZone, Timelike as _};
 use gpui::SharedString;
 
+use super::folders::FolderPage;
 use super::index::{Index, ListKind};
 use super::rows::{self, EntryRow};
 use super::sidebar::named;
-use super::{DetailVm, Place, names};
+use super::{DetailVm, EntryKey, Place, names};
 use crate::app::read::{KnownVault, OpenVault, VaultStanding};
 use crate::i18n::fmt;
 use crate::tr;
@@ -25,6 +26,8 @@ const EVENING_TO: u32 = 5;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Page {
     Entry(Box<DetailVm>),
+    /// A folder in the trash, or one somebody is asked about.
+    Folder(Box<FolderPage>),
     NothingSelected(NothingSelected),
     /// The vault has no entry at all.
     NewVault,
@@ -38,6 +41,22 @@ impl Page {
     pub fn entry(&self) -> Option<&DetailVm> {
         match self {
             Self::Entry(entry) => Some(entry),
+            _ => None,
+        }
+    }
+
+    pub fn folder(&self) -> Option<&FolderPage> {
+        match self {
+            Self::Folder(folder) => Some(folder),
+            _ => None,
+        }
+    }
+
+    /// What the page is about, an entry or a folder.
+    pub fn key(&self) -> Option<&EntryKey> {
+        match self {
+            Self::Entry(entry) => Some(&entry.key),
+            Self::Folder(folder) => Some(&folder.key),
             _ => None,
         }
     }

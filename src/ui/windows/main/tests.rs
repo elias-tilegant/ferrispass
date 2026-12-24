@@ -4,6 +4,7 @@
 mod commands;
 mod drawing;
 mod first_star;
+mod folders;
 mod menus;
 mod pages;
 mod presses;

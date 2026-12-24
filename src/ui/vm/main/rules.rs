@@ -7,6 +7,8 @@ pub struct EscState {
     pub waiting_for_code: bool,
     /// A menu, a list or a page over the window.
     pub popover: bool,
+    /// A folder gets its name.
+    pub naming: bool,
     /// "Save first?", or the question before a production system.
     pub question: bool,
     pub editing: bool,
@@ -22,6 +24,8 @@ pub struct EscState {
 pub enum EscStep {
     StopWaiting,
     ClosePopover,
+    /// The folder keeps the name it has, or is not made.
+    DropName,
     /// Takes the harmless answer: go on editing, or do not sign in.
     AnswerNo,
     LeaveEditor,
@@ -40,6 +44,8 @@ pub fn esc(state: EscState) -> EscStep {
         EscStep::StopWaiting
     } else if state.popover {
         EscStep::ClosePopover
+    } else if state.naming {
+        EscStep::DropName
     } else if state.question {
         EscStep::AnswerNo
     } else if state.editing && state.changed {

@@ -248,7 +248,7 @@ fn the_trash_offers_the_way_back_and_never_signs_in() {
     let page = window.entry();
     assert_eq!(
         labels(page),
-        said("Restore", None, Some("Delete forever ..."))
+        said("Restore", None, Some("Delete forever …"))
     );
     assert!(page.in_trash);
     assert_eq!(page.folder, None);
@@ -1777,10 +1777,11 @@ fn a_vault_has_the_same_name_wherever_it_is_said() {
             system("NHP 100").add(root);
         }));
         window.refresh();
-        assert_eq!(
-            window.vm.sidebar().expect("a sidebar").rows[4].name,
-            "Beratung"
-        );
+        let rows = &window.vm.sidebar().expect("a sidebar").rows;
+        let row = rows
+            .iter()
+            .find(|row| matches!(row.item, SidebarItem::Vault { .. }));
+        assert_eq!(row.expect("the vault").name, "Beratung");
         window.vm.pick_first();
         window.refresh();
         assert_eq!(window.entry().vault, "Beratung");

@@ -3,8 +3,8 @@
 use super::*;
 
 /// The rows as they read: heads in brackets, folders set in, counts and
-/// signs behind the names.
-fn rows(window: &Window) -> Vec<String> {
+/// signs behind the names, and three dots behind one that is written now.
+pub(super) fn rows(window: &Window) -> Vec<String> {
     window
         .vm
         .sidebar()
@@ -12,7 +12,7 @@ fn rows(window: &Window) -> Vec<String> {
         .rows
         .iter()
         .map(|row| {
-            if row.item == SidebarItem::Head {
+            if let SidebarItem::Head(_) = row.item {
                 return format!("[{}]", row.name);
             }
             let mut said = format!("{}{}", "  ".repeat(row.indent), row.name);
@@ -24,6 +24,9 @@ fn rows(window: &Window) -> Vec<String> {
             }
             if row.current {
                 said += " *";
+            }
+            if row.naming {
+                said += " ...";
             }
             said
         })
@@ -63,7 +66,7 @@ fn folders_stand_in_the_middle_between_the_places_and_the_vaults() {
 }
 
 #[test]
-fn a_vault_without_folders_has_no_head_for_them() {
+fn a_vault_without_folders_offers_the_first_one() {
     let window = open(vault(|root| {
         new("Mail").login("nora").add(root);
     }));
@@ -73,11 +76,16 @@ fn a_vault_without_folders_has_no_head_for_them() {
             "All entries 1 *",
             "Favorites 0",
             "Recently used",
+            "[Folders]",
+            "New folder",
             "[Vaults]",
             "Beratung",
             "Trash 0",
         ]
     );
+    // With nothing to put into one there is no talk of folders yet.
+    let window = open(vault(|_| {}));
+    assert_eq!(rows(&window)[2..4], ["Recently used", "[Vaults]"]);
 }
 
 #[test]

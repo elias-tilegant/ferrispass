@@ -74,6 +74,57 @@ main:
     folder_closed:
       en: folded in
       de: eingeklappt
+  folder:
+    word:
+      en: Folder
+      de: Ordner
+    new:
+      en: New folder
+      de: Neuer Ordner
+    new_in:
+      en: New folder in %{folder}
+      de: Neuer Ordner in %{folder}
+    # A key does nothing while a deleted folder is shown.
+    restore_first:
+      en: This folder is in the trash. Restore it first.
+      de: Dieser Ordner liegt im Papierkorb. Erst wiederherstellen.
+    # On the page of a deleted folder: "In it: 12 entries, 3 folders".
+    holds:
+      en: In it
+      de: Darin
+    # The field in the row of a folder, for VoiceOver.
+    name:
+      en: Name of the folder
+      de: Name des Ordners
+    # What is in a folder, in it or in the ones below: "12 entries, 3 folders".
+    entries:
+      one:
+        en: "%{count} entry"
+        de: "%{count} Eintrag"
+      other:
+        en: "%{count} entries"
+        de: "%{count} Einträge"
+    folders:
+      one:
+        en: "%{count} folder"
+        de: "%{count} Ordner"
+      other:
+        en: "%{count} folders"
+        de: "%{count} Ordner"
+    empty:
+      en: Empty
+      de: Leer
+    # A folder in the trash.
+    deleted:
+      en: Deleted folder
+      de: Gelöschter Ordner
+    delete_forever:
+      en: Delete the folder “%{folder}” forever?
+      de: Den Ordner „%{folder}“ endgültig löschen?
+    # The page says under it what that is.
+    delete_with_all:
+      en: Delete the folder “%{folder}” and everything in it forever?
+      de: Den Ordner „%{folder}“ mit allem darin endgültig löschen?
   sidebar:
     show:
       en: Show sidebar
@@ -367,8 +418,8 @@ main:
       en: Restore
       de: Wiederherstellen
     delete_forever:
-      en: Delete forever ...
-      de: Endgültig löschen ...
+      en: Delete forever …
+      de: Endgültig löschen …
     # The answer to the question what deleting forever means.
     delete_forever_confirmed:
       en: Yes, delete forever
@@ -487,9 +538,14 @@ main:
       en: "%{count} earlier"
       de: "%{count} frühere"
   undo:
+    # An entry or a folder.
     in_trash:
       en: "In the trash: %{entry}"
       de: "Im Papierkorb: %{entry}"
+    # The entry went to this folder.
+    moved:
+      en: "Now in %{folder}: %{entry}"
+      de: "Jetzt in %{folder}: %{entry}"
     verb:
       en: Undo
       de: Widerrufen

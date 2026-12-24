@@ -12,7 +12,11 @@
 //! VoiceOver reads how deep each is. With a large text the steps get smaller,
 //! so that the name keeps [`NAME_MIN`].
 //!
-//! A zone is one stop for Tab. The arrow keys, Home and End move a cursor in
+//! A folder gets its name in its row, [`PlaceRow::naming`]: a field stands
+//! where the name does, and the row does nothing else meanwhile. What can be
+//! added to a group has a button at the end of its head.
+//!
+//! A zone is one stop for Tab, and each of those buttons is another. The arrow keys, Home and End move a cursor in
 //! it, Return and Space open the row it stands on, and the left and right
 //! arrow fold and unfold. Where the cursor stands is the caller's to keep:
 //! the zone says where it should go, and scrolls so that the row there is in
@@ -23,11 +27,14 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Div, ElementId, FocusHandle, Hsla, InteractiveElement as _,
-    IntoElement, KeyDownEvent, ParentElement as _, Pixels, RenderOnce, Role, ScrollHandle,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, accesskit,
-    canvas, div, point, prelude::FluentBuilder as _, px, transparent_black,
+    AnyElement, App, ClickEvent, Div, ElementId, Entity, FocusHandle, Focusable as _, Hsla,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, RenderOnce,
+    Role, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
+    Window, accesskit, canvas, div, point, prelude::FluentBuilder as _, px, transparent_black,
 };
+
+use gpui_component::FocusableExt as _;
+use gpui_component::input::{Input, InputState};
 
 use super::super::AccessibilityId;
 use super::super::button::{ClickHandler, PRESSED_OPACITY, voiceover_press};
@@ -58,6 +65,12 @@ const NAME_MIN: f32 = 40.;
 
 /// The room over and under the head of a group, in points.
 const HEAD_ROOM: (f32, f32) = (dimension::SPACE_20, dimension::SPACE_6);
+
+/// How far the button of a head stands from the edge, and what the head
+/// leaves for it, in points. The middle of its glyph is over the middle of the
+/// signs at the end of the rows, 12 wide and 10 from the edge.
+const ADDS_EDGE: f32 = 10. + 6. - dimension::HEIGHT_CONTROL_SM / 2.;
+const ADDS_ROOM: f32 = ADDS_EDGE + dimension::HEIGHT_CONTROL_SM + dimension::SPACE_4;
 
 /// Between the parts of a name VoiceOver reads.
 const SEPARATOR: &str = ", ";
@@ -110,6 +123,7 @@ pub struct PlaceRow {
     zone: Option<FocusHandle>,
     place: Option<(usize, usize)>,
     on_open: Option<ClickHandler>,
+    naming: Option<Entity<InputState>>,
     accessibility_id: Option<AccessibilityId>,
 }
 
@@ -135,8 +149,17 @@ impl PlaceRow {
             zone: None,
             place: None,
             on_open: None,
+            naming: None,
             accessibility_id: None,
         }
+    }
+
+    /// Somebody writes the name of the place into `field`, which stands where
+    /// the name does. The name the row was made with is what VoiceOver reads
+    /// for the field.
+    pub fn naming(mut self, field: &Entity<InputState>) -> Self {
+        self.naming = Some(field.clone());
+        self
     }
 
     pub fn glyph(mut self, icon: FpIcon) -> Self {
@@ -268,8 +291,77 @@ impl PlaceRow {
     }
 }
 
+/// How far the box of a name reaches past it to both sides, in points.
+const NAME_BOX: f32 = dimension::SPACE_6;
+
+/// The field a name is written in, as wide as it gets. The text stands where
+/// the name did, with a box around it.
+fn name_box(
+    id: ElementId,
+    name: SharedString,
+    field: &Entity<InputState>,
+    style: TextStyle,
+    window: &Window,
+    cx: &App,
+) -> Div {
+    let colors = cx.ds().colors;
+    let focus = field.focus_handle(cx);
+    let input = Input::new(field)
+        .id(id)
+        .aria_label(name)
+        .appearance(false)
+        .focus_ring(false)
+        .px_0()
+        .text_style(style)
+        .text_color(colors.text_primary.hsla);
+    keep_press(div(), focus.clone())
+        .debug_selector(|| "fp-place-field".into())
+        .cursor_text()
+        .relative()
+        .flex()
+        .flex_1()
+        .min_w(px(NAME_MIN))
+        .items_center()
+        .h(u(ROW - 2.))
+        .px(u(NAME_BOX))
+        .rounded(px(dimension::RADIUS_SM))
+        .bg(colors.bg_entry.hsla)
+        .child(div().flex_1().min_w(px(0.)).child(input))
+        .children(
+            focus
+                .is_focused(window)
+                .then(|| inside_ring(colors.focus_ring.hsla, Some(dimension::RADIUS_SM))),
+        )
+}
+
+/// The row while its name is written. What is at its end waits.
+fn naming_row(
+    id: ElementId,
+    name: SharedString,
+    lead: Div,
+    field: &Entity<InputState>,
+    window: &Window,
+    cx: &App,
+) -> AnyElement {
+    let own = ElementId::from((id.clone(), "name"));
+    div()
+        .id(id)
+        .debug_selector(|| "fp-place-naming".into())
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(u(10. - NAME_BOX))
+        .w_full()
+        .h(u(ROW))
+        .pl(u(10.))
+        .pr(u(10. - NAME_BOX))
+        .child(lead)
+        .child(name_box(own, name, field, TextStyle::Body, window, cx))
+        .into_any_element()
+}
+
 impl RenderOnce for PlaceRow {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.ds().colors;
         let spoken_name = self.spoken_name();
         let hover = colors.ground_hover.hsla;
@@ -337,6 +429,9 @@ impl RenderOnce for PlaceRow {
             .w(u(DEPTH * self.depth.min(DEEPEST) as f32 + glyph_width))
             .min_w(u(glyph_width))
             .child(lead);
+        if let Some(field) = &self.naming {
+            return naming_row(self.id, self.name, lead, field, window, cx);
+        }
         let end = match self.end {
             End::Nothing => None,
             End::Words(words) => {
@@ -477,7 +572,7 @@ impl RenderOnce for PlaceRow {
             Some(accept) => accept(row, group, landing, edge),
             None => row,
         };
-        spoken(row)
+        spoken(row).into_any_element()
     }
 }
 
@@ -555,13 +650,51 @@ fn brought_into_view(
         .max(px(0.))
 }
 
+/// What stands over a group of rows: its name, and what adds to it. A word
+/// alone is a head as well.
+pub struct ZoneHead {
+    name: SharedString,
+    adds: Option<Tool>,
+    naming: Option<(SharedString, Entity<InputState>)>,
+}
+
+impl ZoneHead {
+    pub fn new(name: impl Into<SharedString>) -> Self {
+        Self {
+            name: name.into(),
+            adds: None,
+            naming: None,
+        }
+    }
+
+    /// The tool that adds another row to the group stands at the end of the
+    /// head. It is a stop for Tab of its own.
+    pub fn adds(mut self, tool: Tool) -> Self {
+        self.adds = Some(tool);
+        self
+    }
+
+    /// Somebody writes the name of the group into `field`, which VoiceOver
+    /// calls `says`.
+    pub fn naming(mut self, says: impl Into<SharedString>, field: &Entity<InputState>) -> Self {
+        self.naming = Some((says.into(), field.clone()));
+        self
+    }
+}
+
+impl<T: Into<SharedString>> From<T> for ZoneHead {
+    fn from(name: T) -> Self {
+        Self::new(name)
+    }
+}
+
 /// A zone of the sidebar: its rows, in groups with a head or without one.
 #[derive(IntoElement)]
 pub struct PlaceZone {
     id: ElementId,
     name: SharedString,
     focus: FocusHandle,
-    groups: Vec<(Option<SharedString>, Vec<PlaceRow>)>,
+    groups: Vec<(Option<ZoneHead>, Vec<PlaceRow>)>,
     cursor: usize,
     scroll: Option<ScrollHandle>,
     on_move: Option<MoveHandler>,
@@ -598,11 +731,12 @@ impl PlaceZone {
     /// and without a word in it the rows stand as in [`Self::rows`].
     pub fn group(
         mut self,
-        head: impl Into<SharedString>,
+        head: impl Into<ZoneHead>,
         rows: impl IntoIterator<Item = PlaceRow>,
     ) -> Self {
         let rows: Vec<PlaceRow> = rows.into_iter().collect();
-        let head = Some(head.into()).filter(|head: &SharedString| !head.trim().is_empty());
+        let head: ZoneHead = head.into();
+        let head = (!head.name.trim().is_empty()).then_some(head);
         if !rows.is_empty() {
             self.groups.push((head, rows));
         }
@@ -629,6 +763,54 @@ impl PlaceZone {
     }
 }
 
+fn drawn_head(index: usize, head: ZoneHead, window: &Window, cx: &App) -> Div {
+    let colors = cx.ds().colors;
+    let line = TextStyle::Caption.line_height();
+    let middle = HEAD_ROOM.0 + line / 2.;
+    let drawn = div()
+        .debug_selector(|| "fp-place-head".into())
+        .relative()
+        .flex()
+        .pt(u(HEAD_ROOM.0))
+        .pb(u(HEAD_ROOM.1));
+    if let Some((says, field)) = &head.naming {
+        // As high as without the field, which reaches past the line.
+        let id = ElementId::from(("fp-place-head-name", index));
+        return drawn.child(div().h(u(line))).child(
+            div()
+                .absolute()
+                .flex()
+                .left(u(36. - NAME_BOX))
+                .right(u(10. - NAME_BOX))
+                .top(u(middle - (ROW - 2.) / 2.))
+                .child(name_box(
+                    id,
+                    says.clone(),
+                    field,
+                    TextStyle::Caption,
+                    window,
+                    cx,
+                )),
+        );
+    }
+    drawn
+        .pl(u(36.))
+        .pr(u(if head.adds.is_some() { ADDS_ROOM } else { 10. }))
+        .text_style(TextStyle::Caption)
+        .text_color(colors.ground_text_secondary.hsla)
+        .child(FadingName::new(head.name, colors.ground_bg.hsla).fill())
+        // On the line of the name, its glyph over the signs at the end of
+        // the rows.
+        .children(head.adds.map(|tool| {
+            div()
+                .debug_selector(|| "fp-place-adds".into())
+                .absolute()
+                .right(u(ADDS_EDGE))
+                .top(u(middle - dimension::HEIGHT_CONTROL_SM / 2.))
+                .child(tool.in_field().on(Underlay::Ground))
+        }))
+}
+
 impl RenderOnce for PlaceZone {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.ds().colors;
@@ -641,6 +823,13 @@ impl RenderOnce for PlaceZone {
             .iter()
             .map(|(head, rows)| (head.is_some(), rows.len()))
             .collect();
+        // The keyboard is in the row that gets a name, if there is one.
+        let named = self
+            .groups
+            .iter()
+            .flat_map(|(_, rows)| rows)
+            .position(|row| row.naming.is_some());
+        let follows = named.or(ringed.then_some(cursor));
         let follow = self.scroll.clone().map(|scroll| {
             // Once for each row the keys come to, so that somebody who
             // scrolls away from it can, and again in a zone of another
@@ -650,20 +839,20 @@ impl RenderOnce for PlaceZone {
             canvas(
                 move |bounds, window, cx| {
                     let height = bounds.size.height;
-                    let now = ringed.then_some((cursor, height));
+                    let now = follows.map(|row| (row, height));
                     if *shown.read(cx) == now {
                         return;
                     }
                     shown.update(cx, |shown, _| *shown = now);
-                    if now.is_none() {
+                    let Some((to, _)) = now else {
                         return;
-                    }
+                    };
                     // As layout does it: each height on its own on whole
                     // pixels, which adds up over many rows.
                     let whole = |points| window.pixel_snap(u(points).to_pixels(window.rem_size()));
                     let line = TextStyle::Caption.line_height();
                     let head = whole(HEAD_ROOM.0) + whole(line) + whole(HEAD_ROOM.1);
-                    let row = span(groups, cursor, whole(ROW), head);
+                    let row = span(groups, to, whole(ROW), head);
                     let offset = scroll.offset();
                     let to = brought_into_view(-offset.y, height, row, whole(FOLD));
                     scroll.set_offset(point(offset.x, -to));
@@ -701,21 +890,10 @@ impl RenderOnce for PlaceZone {
                             // Not by its name: two may have the same.
                             .id(("fp-place-group", index))
                             .role(Role::Group)
-                            .aria_label(head.clone())
+                            .aria_label(head.name.clone())
                             .flex()
                             .flex_col()
-                            .child(
-                                div()
-                                    .debug_selector(|| "fp-place-head".into())
-                                    .flex()
-                                    .pt(u(HEAD_ROOM.0))
-                                    .pb(u(HEAD_ROOM.1))
-                                    .pl(u(36.))
-                                    .pr(u(10.))
-                                    .text_style(TextStyle::Caption)
-                                    .text_color(colors.ground_text_secondary.hsla)
-                                    .child(FadingName::new(head, colors.ground_bg.hsla).fill()),
-                            )
+                            .child(drawn_head(index, head, window, cx))
                             .children(group),
                     )
                     .into_any_element(),
@@ -725,6 +903,7 @@ impl RenderOnce for PlaceZone {
         }
         let on_move = self.on_move;
         let scrolls = self.scroll.clone();
+        let own_focus = self.focus.clone();
         let zone = spoken(
             div()
                 .id(self.id)
@@ -734,7 +913,9 @@ impl RenderOnce for PlaceZone {
                 .track_focus(&self.focus.tab_stop(count > 0))
                 .on_key_down(move |event: &KeyDownEvent, window, cx| {
                     let stroke = &event.keystroke;
-                    if stroke.modifiers.modified() {
+                    // A name that is written in one of the rows, and the
+                    // button of a head, have their keys to themselves.
+                    if stroke.modifiers.modified() || !own_focus.is_focused(window) {
                         return;
                     }
                     let click = ClickEvent::default();

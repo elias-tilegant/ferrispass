@@ -19,7 +19,7 @@ impl App {
     /// Whether the head of the list offers to take an entry back.
     fn offers_undo(&self, cx: &mut TestAppContext) -> bool {
         self.view.read_with(cx, |view, cx| {
-            matches!(view.says(cx), Some(list::Says::InTrash(_)))
+            matches!(view.says(cx), Some(list::Says::TakesBack(_)))
         })
     }
 
@@ -245,7 +245,7 @@ fn a_failed_undo_is_seen_and_can_be_tried_again(cx: &mut TestAppContext) {
                 .delete_entry_permanent(key.as_str(), cx)
                 .expect("the sync removes it");
         });
-        view.undo_delete(window, cx);
+        view.take_back(window, cx);
         assert!(view.news.is_some(), "it says what went wrong");
         assert_ne!(view.shown(), Some(&key));
     });

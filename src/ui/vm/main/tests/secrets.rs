@@ -8,7 +8,8 @@
 use std::rc::Rc;
 use std::time::Instant;
 
-use super::clock::{Reveal, Undo};
+use super::super::folders::Deleted;
+use super::clock::{Reveal, Step, Undo};
 use super::index::{Folder, Index, Indexed};
 use super::*;
 use crate::app::read::KnownVault;
@@ -48,6 +49,7 @@ impl Texts {
             choice,
             follow: _,
             leaving,
+            naming,
             before_search,
             vault,
             places,
@@ -68,6 +70,7 @@ impl Texts {
             self.choice(choice);
         }
         leaving.iter().for_each(|key| self.key(key));
+        self.naming(naming);
         for path in vault.iter().chain(places.keys()) {
             self.say(path.to_string_lossy());
         }
@@ -82,9 +85,11 @@ impl Texts {
                 place,
                 vaults,
                 sync: _,
+                naming,
             } = key;
             self.place(place);
             self.vaults(vaults);
+            self.naming(naming);
             self.sidebar(sidebar);
         }
         if let Some((key, list)) = list {
@@ -119,8 +124,20 @@ impl Texts {
             self.key(key);
             self.field_id(field);
         }
-        if let Some(Undo { keys, until: _ }) = undo {
-            keys.iter().for_each(|key| self.key(key));
+        if let Some(Undo { steps, until: _ }) = undo {
+            for step in steps {
+                match step {
+                    Step::Trashed { key, place } => {
+                        self.key(key);
+                        place.iter().for_each(|place| self.place(place));
+                    }
+                    Step::Moved { key, from, to } => {
+                        self.key(key);
+                        self.say(from);
+                        self.say(to);
+                    }
+                }
+            }
         }
         if let Some(Asked { key, vault: _ }) = question.as_ref().map(Question::about) {
             self.key(key);
@@ -137,6 +154,13 @@ impl Texts {
             | Place::RecentlyUsed
             | Place::Trash
             | Place::TotpEnabled => {}
+        }
+    }
+
+    fn naming(&mut self, naming: &Option<Naming>) {
+        match naming {
+            None | Some(Naming::New { inside: None }) => {}
+            Some(Naming::New { inside: Some(id) } | Naming::Folder(id)) => self.say(id),
         }
     }
 
@@ -162,9 +186,19 @@ impl Texts {
             entries,
             live: _,
             folders,
+            deleted,
             by_key,
             expiries: _,
         } = &**index;
+        for Deleted {
+            key,
+            own_name,
+            holds: _,
+        } in deleted
+        {
+            self.key(key);
+            self.say(own_name);
+        }
         by_key.keys().for_each(|key| self.key(key));
         for Folder {
             id,
@@ -201,6 +235,7 @@ impl Texts {
                 icon: _,
                 starred: _,
                 in_trash: _,
+                deleted_with: _,
                 has_password: _,
                 has_code: _,
                 times: _,
@@ -245,9 +280,13 @@ impl Texts {
                 current: _,
                 end: _,
                 takes_entries: _,
+                naming: _,
             } = row;
             match item {
-                SidebarItem::Head => {}
+                SidebarItem::Head(Some(Adds::Folder(Some(id)))) => self.say(id),
+                SidebarItem::Head(None | Some(Adds::Folder(None) | Adds::Vault))
+                | SidebarItem::NewFolder
+                | SidebarItem::Draft => {}
                 SidebarItem::Place(place) => self.place(place),
                 SidebarItem::Vault { path, standing: _ } => self.say(path.to_string_lossy()),
             }
@@ -297,6 +336,15 @@ impl Texts {
             match item {
                 ListItem::Head(name) => self.say(name),
                 ListItem::Entry(row) => self.row(row),
+                ListItem::Folder(row) => {
+                    let FolderRow {
+                        key,
+                        name,
+                        holds: _,
+                    } = &**row;
+                    self.key(key);
+                    self.say(name);
+                }
             }
         }
     }
@@ -333,6 +381,19 @@ impl Texts {
     fn page(&mut self, page: &Page) {
         match page {
             Page::Entry(entry) => self.entry(entry),
+            Page::Folder(page) => {
+                let FolderPage {
+                    key,
+                    name,
+                    holds: _,
+                    in_trash: _,
+                    vault,
+                } = &**page;
+                self.key(key);
+                for text in [name, vault, &page.what(), &page.question()] {
+                    self.say(text);
+                }
+            }
             Page::NothingSelected(NothingSelected {
                 fresh: _,
                 offers,

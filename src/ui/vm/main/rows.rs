@@ -20,12 +20,16 @@
 //! - A search, the recently used entries and the trash have no groups. Their
 //!   order is their own: how well an entry matches, when it was used, and
 //!   where it lay.
+//! - Folders that were deleted are lines of the trash too, before the entries.
+//!   Only then does it have two groups. What was in such a folder is among the
+//!   entries, with the name of the folder: one of them can come back alone.
 
 use std::rc::Rc;
 
 use chrono::{DateTime, Local, TimeZone};
 use gpui::SharedString;
 
+use super::folders::FolderRow;
 use super::index::{Index, Indexed, ListKind};
 use super::landscape::SystemRole;
 use super::{EntryKey, Place, words};
@@ -163,6 +167,8 @@ pub enum ListItem {
     /// The head of a group. No key and no click selects it.
     Head(SharedString),
     Entry(Box<EntryRow>),
+    /// A deleted folder, in the trash.
+    Folder(Box<FolderRow>),
 }
 
 impl ListItem {
@@ -172,7 +178,7 @@ impl ListItem {
     pub fn height(&self, density: Density) -> f32 {
         match (self, density) {
             (Self::Head(_), Density::Comfortable) => 34.,
-            (Self::Entry(_), Density::Comfortable) => 46.,
+            (Self::Entry(_) | Self::Folder(_), Density::Comfortable) => 46.,
             (_, Density::Compact) => 28.,
         }
     }
@@ -180,6 +186,15 @@ impl ListItem {
     pub fn entry(&self) -> Option<&EntryRow> {
         match self {
             Self::Entry(row) => Some(row),
+            Self::Head(_) | Self::Folder(_) => None,
+        }
+    }
+
+    /// What a click on the line selects. `None` for a head.
+    pub fn key(&self) -> Option<&EntryKey> {
+        match self {
+            Self::Entry(row) => Some(&row.key),
+            Self::Folder(row) => Some(&row.key),
             Self::Head(_) => None,
         }
     }
@@ -203,7 +218,7 @@ pub struct ListHead {
     /// is: every customer can have a folder "SAP". While a search is shown the
     /// kinds stand in its stead.
     pub name: SharedString,
-    /// How many entries the list shows.
+    /// How many entries the list shows, in the trash with the folders.
     pub count: usize,
     pub searching: bool,
     /// Where a search went, for the line under the kinds. The vaults this
@@ -236,15 +251,18 @@ impl ListVm {
         self.items.iter().filter_map(ListItem::entry)
     }
 
+    /// What can be selected, in the order it is shown.
+    pub fn keys(&self) -> impl DoubleEndedIterator<Item = &EntryKey> {
+        self.items.iter().filter_map(ListItem::key)
+    }
+
     pub fn row(&self, key: &EntryKey) -> Option<&EntryRow> {
         self.rows().find(|row| row.key == *key)
     }
 
-    /// Where the row of an entry stands among all lines, to scroll to it.
+    /// Where the row of `key` stands among all lines, to scroll to it.
     pub fn position(&self, key: &EntryKey) -> Option<usize> {
-        self.items
-            .iter()
-            .position(|item| item.entry().is_some_and(|row| row.key == *key))
+        self.items.iter().position(|item| item.key() == Some(key))
     }
 }
 
@@ -300,18 +318,36 @@ pub(super) fn build(index: &Index, vault: &OpenVault<'_>, asked: &Asked<'_>) -> 
         .into_iter()
         .filter(|entry| filter.is_none_or(|kind| entry.kind == kind))
         .collect();
+    let folders: &[_] = match asked.place {
+        Place::Trash if !searching && filter.is_none() => &index.deleted,
+        _ => &[],
+    };
     let items = if searching || matches!(asked.place, Place::RecentlyUsed | Place::Trash) {
-        shown
+        let entries = shown
             .iter()
-            .map(|entry| ListItem::Entry(Box::new(row(index, entry, Said::Nothing, &asked.now))))
-            .collect()
+            .map(|entry| ListItem::Entry(Box::new(row(index, entry, Said::Nothing, &asked.now))));
+        let rows = folders
+            .iter()
+            .map(|folder| ListItem::Folder(Box::new(FolderRow::of(folder))));
+        if folders.is_empty() {
+            entries.collect()
+        } else if shown.is_empty() {
+            rows.collect()
+        } else {
+            let head = |name| std::iter::once(ListItem::Head(name));
+            head(tr!("main.place.folders"))
+                .chain(rows)
+                .chain(head(tr!("main.region.entries")))
+                .chain(entries)
+                .collect()
+        }
     } else {
         grouped(index, &shown, asked)
     };
     ListVm {
         head: ListHead {
             name: place_name(index, asked.place, asked.vault),
-            count: shown.len(),
+            count: folders.len() + shown.len(),
             searching,
             scope: searching.then(|| tr!("main.search.scope", vault = asked.vault)),
             kinds,
@@ -573,6 +609,7 @@ impl std::fmt::Debug for ListItem {
         match self {
             Self::Head(_) => formatter.write_str("Head"),
             Self::Entry(row) => row.fmt(formatter),
+            Self::Folder(row) => row.fmt(formatter),
         }
     }
 }

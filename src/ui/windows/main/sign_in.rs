@@ -1,5 +1,5 @@
 //! What the large button does, the quiet one next to it, and the commands
-//! that change an entry.
+//! that change an entry or put a folder into the trash and back.
 
 use std::time::{Duration, Instant};
 
@@ -14,7 +14,7 @@ use crate::launch::{self, LaunchError};
 use crate::tr;
 use crate::ui::ds::components::FirstStar;
 use crate::ui::errors;
-use crate::ui::vm::main::{Does, EntryKey, FieldId, Page, Press, PressedBy};
+use crate::ui::vm::main::{Does, EntryKey, FieldId, Page, Press, PressedBy, Step};
 use crate::ui::vm::panel::{PanelError, web_url};
 use crate::ui::vm::question::Question;
 
@@ -67,7 +67,7 @@ impl MainView {
 
     /// Brings the question on the page into view. It stands at the top, under
     /// the large button.
-    fn show_question(&self, cx: &mut Context<Self>) {
+    pub(super) fn show_question(&self, cx: &mut Context<Self>) {
         self.page_pane.update(cx, |page, cx| {
             page.begin_again();
             cx.notify();
@@ -91,7 +91,7 @@ impl MainView {
         }
     }
 
-    /// Whether the page of `key` asks if the entry is to be deleted for good.
+    /// Whether the page of `key` asks if that is to be deleted for good.
     pub(super) fn asks_to_delete(&self, key: &EntryKey) -> bool {
         self.deleting
             .as_ref()
@@ -231,7 +231,7 @@ impl MainView {
 
     // --------------------------------------------------- changing entries --
 
-    fn failed(&mut self, error: &MutationError, cx: &mut Context<Self>) {
+    pub(super) fn failed(&mut self, error: &MutationError, cx: &mut Context<Self>) {
         self.say(errors::mutation_message(error), cx);
     }
 
@@ -305,36 +305,78 @@ impl MainView {
             .update(cx, |state, cx| state.delete_entry(key.as_str(), cx));
         match done {
             Ok(()) => {
-                let now = cx.background_executor().now();
-                self.vm.was_deleted(&key, now);
-                self.typed_since_deleting = false;
-                self.settle(window, cx);
+                self.went_to_the_trash(&key, window, cx);
                 self.leave_the_page(window, cx);
-                self.rows_pane.update(cx, |rows, _| rows.bring_into_view());
-                self.list_pane.update(cx, |_, cx| cx.notify());
             }
             Err(error) => self.failed(&error, cx),
         }
     }
 
-    /// ⌘Z, and the verb in the head of the list: the entry that went to the
-    /// trash last, and then the one before it. When it does not work, the head
-    /// says so, and it can be tried again.
-    pub(super) fn undo_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// An entry or a folder has just gone to the trash. The head of the list
+    /// offers the way back.
+    pub(super) fn went_to_the_trash(
+        &mut self,
+        key: &EntryKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.vm.was_deleted(key, cx.background_executor().now());
+        self.can_be_taken_back(window, cx);
+    }
+
+    fn can_be_taken_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.typed_since_deleting = false;
+        self.settle(window, cx);
+        self.rows_pane.update(cx, |rows, _| rows.bring_into_view());
+        self.list_pane.update(cx, |_, cx| cx.notify());
+    }
+
+    /// ⌘Z, and the verb in the head of the list: what was done last, and then
+    /// what was done before it. When it does not work, the head says so, and
+    /// it can be tried again.
+    pub(super) fn take_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
-        let Some(key) = self.vm.undoable(now).cloned() else {
+        let Some(step) = self.vm.undo_step(now).cloned() else {
             return;
         };
-        if self.restore(&key, window, cx) {
-            self.show_entry(&key, window, cx);
+        match step {
+            Step::Trashed { key, place } => {
+                let is_folder = self.vm.is_folder(&key);
+                if !self.restore(&key, window, cx) {
+                    return;
+                }
+                if !is_folder {
+                    self.show_entry(&key, window, cx);
+                } else if let Some(place) = place {
+                    self.go_to(place, window, cx);
+                }
+            }
+            Step::Moved { key, from, .. } => {
+                let done = self
+                    .state
+                    .update(cx, |state, cx| state.move_entry(key.as_str(), &from, cx));
+                match done {
+                    Ok(()) => {
+                        self.vm.was_taken_back(&key, now);
+                        self.show_entry(&key, window, cx);
+                    }
+                    Err(error) => self.failed(&error, cx),
+                }
+            }
         }
     }
 
-    /// Takes an entry out of the trash. Returns whether it is out.
+    /// Takes an entry or a folder out of the trash. Returns whether it is
+    /// out.
     fn restore(&mut self, key: &EntryKey, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let done = self
-            .state
-            .update(cx, |state, cx| state.restore_entry(key.as_str(), cx));
+        let is_folder = self.vm.is_folder(key);
+        let done = self.state.update(cx, |state, cx| {
+            if is_folder {
+                state.restore_group(key.as_str(), cx)
+            } else {
+                state.restore_entry(key.as_str(), cx)
+            }
+        });
         match &done {
             Ok(()) => {
                 let now = cx.background_executor().now();
@@ -346,8 +388,8 @@ impl MainView {
         done.is_ok()
     }
 
-    /// The answer to the question whether to delete the entry `key` for good,
-    /// which is shown. Like the answer about a production system it counts
+    /// The answer to the question whether to delete `key` for good, which is
+    /// shown. Like the answer about a production system it counts
     /// once the question has been on the screen for a moment.
     fn delete_forever(
         &mut self,
@@ -365,8 +407,13 @@ impl MainView {
             return;
         }
         self.deleting = None;
+        let is_folder = self.vm.is_folder(key);
         let done = self.state.update(cx, |state, cx| {
-            state.delete_entry_permanent(key.as_str(), cx)
+            if is_folder {
+                state.delete_group_permanent(key.as_str(), cx)
+            } else {
+                state.delete_entry_permanent(key.as_str(), cx)
+            }
         });
         match done {
             Ok(()) => self.vm.takes_away(key),
@@ -421,11 +468,15 @@ impl MainView {
             Button::DeleteForever => self.delete_forever(key, began.at, window, cx),
             Button::KeepIt => {
                 self.deleting = None;
+                self.settle(window, cx);
                 self.leave_the_page(window, cx);
             }
             Button::Second => {
-                let page = self.vm.page().and_then(Page::entry);
-                let does = page.and_then(|page| Some(page.second.as_ref()?.does));
+                let does = match self.vm.page() {
+                    Some(Page::Entry(page)) => page.second.as_ref().map(|second| second.does),
+                    Some(Page::Folder(_)) => Some(Does::DeleteForever),
+                    _ => None,
+                };
                 if let Some(does) = does {
                     self.acted(window, cx);
                     self.run(key, does, window, cx);

@@ -44,6 +44,7 @@ mod commands;
 mod copy;
 mod empty;
 mod entry;
+mod folders;
 mod list;
 mod menu;
 mod sidebar;
@@ -80,7 +81,7 @@ use crate::ui::ds::components::main_window::{
 use crate::ui::ds::components::{FirstStar, after_the_caret};
 use crate::ui::ds::typography::u;
 use crate::ui::vm::main::{
-    DetailVm, EntryKey, ListVm, MainWindowVm, Page, Place, Refreshed, SapGui, Surroundings,
+    EntryKey, ListVm, MainWindowVm, Page, Place, Refreshed, SapGui, Surroundings,
 };
 use crate::ui::vm::question::{QUESTION_RESTS, Question};
 
@@ -159,8 +160,12 @@ pub struct MainView {
     /// The very first favorite of all, while a starfish wobbles in the place
     /// of its star.
     first_star: Option<(EntryKey, FirstStar)>,
-    /// The entry somebody is asked about before it is deleted for good.
+    /// The entry or the folder somebody is asked about before it is deleted
+    /// for good.
     deleting: Option<Question<EntryKey>>,
+    /// The field with the name of a folder, while somebody writes it.
+    naming: Option<folders::NameField>,
+    mouse_is_down: bool,
     /// What could not be done, in the head of the list.
     news: Option<SharedString>,
     /// Something was typed into the search since an entry went to the trash,
@@ -289,6 +294,8 @@ impl MainView {
             told: None,
             first_star: None,
             deleting: None,
+            naming: None,
+            mouse_is_down: false,
             news: None,
             typed_since_deleting: false,
             settled: Settled::default(),
@@ -353,7 +360,11 @@ impl MainView {
             self.draw_all(cx);
         }
         if !covered && (!same || was_covered) {
-            self.take_focus(window, cx);
+            match &self.naming {
+                // It waited for the dialog to close.
+                Some(field) => field.input.update(cx, |input, cx| input.focus(window, cx)),
+                None => self.take_focus(window, cx),
+            }
         }
     }
 
@@ -367,6 +378,7 @@ impl MainView {
         self.waiting = None;
         self.told = None;
         self.deleting = None;
+        self.naming = None;
         self.news = None;
         self.typed_since_deleting = false;
         self.cursors = [None; 3];
@@ -436,7 +448,9 @@ impl MainView {
                 Duration::ZERO
             };
             self.presses_from = Some(cx.background_executor().now() + rests);
-            self.deleting = None;
+            let shown = self.settled.page.as_ref();
+            self.deleting
+                .take_if(|question| Some(question.about()) != shown);
             // The menu was about it as well.
             if self.menu_is_open(menu::MenuKind::Entry) {
                 self.close_menu(window, cx);
@@ -444,11 +458,27 @@ impl MainView {
             self.stop_waiting(cx);
             self.page_pane.update(cx, |pane, _| pane.begin_again());
         }
-        // The question whether to delete a live entry for good is there only
+        // The question whether to delete something live for good is there only
         // because the trash is switched off. A sync can switch it on.
-        let live = |page: &DetailVm| !page.in_trash;
-        if !self.vm.trash_is_off() && self.vm.page().and_then(Page::entry).is_some_and(live) {
+        let live = match self.vm.page() {
+            Some(Page::Entry(page)) => !page.in_trash,
+            Some(Page::Folder(page)) => !page.in_trash,
+            _ => false,
+        };
+        if !self.vm.trash_is_off() && live {
             self.deleting = None;
+        }
+        // A folder that is not in the trash has a page for that question
+        // alone.
+        if live && self.deleting.is_none() && self.vm.page().and_then(Page::folder).is_some() {
+            self.vm.pick_nothing();
+            // With what was brought up to date above.
+            self.draw_all(cx);
+            return self.settle(window, cx);
+        }
+        // The folder that was to get a name is gone.
+        if self.vm.naming().is_none() && self.naming.is_some() {
+            self.end_name(false, window, cx);
         }
         let Refreshed {
             sidebar,
@@ -456,7 +486,7 @@ impl MainView {
             page,
         } = refreshed;
         if sidebar {
-            self.sidebar_pane.update(cx, |_, cx| cx.notify());
+            self.draw_sidebar(cx);
         }
         if list || moved {
             self.draw_rows(cx);
@@ -481,11 +511,15 @@ impl MainView {
     }
 
     fn draw_all(&self, cx: &mut Context<Self>) {
-        self.sidebar_pane.update(cx, |_, cx| cx.notify());
+        self.draw_sidebar(cx);
         self.list_pane.update(cx, |_, cx| cx.notify());
         self.draw_rows(cx);
         self.page_pane.update(cx, |_, cx| cx.notify());
         cx.notify();
+    }
+
+    fn draw_sidebar(&self, cx: &mut Context<Self>) {
+        self.sidebar_pane.update(cx, |_, cx| cx.notify());
     }
 
     fn draw_rows(&self, cx: &mut Context<Self>) {
@@ -536,9 +570,10 @@ impl MainView {
             .unwrap_or_default()
     }
 
-    /// The entry the page shows, which is what a command means.
+    /// The entry the page shows, which is what a command means, or the
+    /// folder.
     fn shown(&self) -> Option<&EntryKey> {
-        self.vm.page().and_then(Page::entry).map(|page| &page.key)
+        self.vm.page().and_then(Page::key)
     }
 
     /// The page of a vault without an entry, which has no list beside it.
@@ -689,12 +724,13 @@ impl MainView {
     }
 
     /// Whether the selected row is in the color of the list. It is neutral
-    /// while the keyboard is somewhere else: in the search, in the entry or
-    /// in another window. A button that was clicked has the focus as well,
+    /// while the keyboard is somewhere else: in the search, in the name of a
+    /// folder, in the entry or in another window. A button that was clicked has the focus as well,
     /// but nobody is on the way with the keyboard there.
     fn list_has_focus(&self, window: &Window, cx: &App) -> bool {
         window.is_window_active()
             && !self.search_has_focus(window, cx)
+            && !self.name_has_focus(window, cx)
             && (self.list_focus.is_focused(window) || !window.last_input_was_keyboard())
     }
 
@@ -778,9 +814,17 @@ impl Render for MainView {
             .size_full()
             // Before the menu hears of the same press and closes.
             .capture_any_mouse_down(cx.listener(|main, press, _, cx| {
+                main.mouse_is_down = true;
                 let open = main.menu.map(|menu| menu.kind);
                 main.presses
                     .mouse_down(press, cx.background_executor().now(), open);
+            }))
+            .capture_any_mouse_up(cx.listener(|main, _, window, cx| {
+                main.mouse_is_down = false;
+                if main.naming.is_some() {
+                    // After the click this one ends in.
+                    cx.defer_in(window, Self::name_is_left);
+                }
             }))
             .child(
                 title::moves_the_window("main-strip", window, cx)

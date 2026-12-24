@@ -31,15 +31,15 @@ use crate::ui::ds::components::main_window::{
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::tokens::{TEXT_SIZE_STANDARD, dimension};
 use crate::ui::ds::typography::u;
-use crate::ui::vm::main::{Density, EntryKey, EntryRow as RowVm, ListItem, ListKind};
+use crate::ui::vm::main::{Density, EntryKey, EntryRow as RowVm, FolderRow, ListItem, ListKind};
 use crate::{tp, tr};
 
 /// What the second line of the head says, at most one thing at a time.
 pub(super) enum Says<'a> {
     /// What could not be done.
     News(&'a SharedString),
-    /// An entry went to the trash and can still be taken back.
-    InTrash(SharedString),
+    /// An entry or a folder went somewhere, and ⌘Z still takes it back.
+    TakesBack(SharedString),
     /// A copy waits for the next one-time code.
     WaitsForCode,
     /// A copy of an entry that is not shown any more.
@@ -54,8 +54,8 @@ impl MainView {
         if let Some(news) = &self.news {
             return Some(Says::News(news));
         }
-        if let Some(entry) = self.vm.undoable_title(cx.background_executor().now()) {
-            return Some(Says::InTrash(entry));
+        if let Some(words) = self.vm.undo_words(cx.background_executor().now()) {
+            return Some(Says::TakesBack(words));
         }
         if self.waits_for_code() {
             return Some(Says::WaitsForCode);
@@ -73,12 +73,12 @@ impl MainView {
     fn voice(&self, this: &WeakEntity<Self>, cx: &App) -> Option<Voice> {
         Some(match self.says(cx)? {
             Says::News(words) => Voice::News(words.clone(), None),
-            Says::InTrash(entry) => Voice::News(
-                tr!("main.undo.in_trash", entry = entry),
+            Says::TakesBack(words) => Voice::News(
+                words,
                 Some(Box::new(
                     QuietVerb::new("main-undo", tr!("main.undo.verb"))
                         .keys("cmd-z")
-                        .on_click(on(this, |main, _, window, cx| main.undo_delete(window, cx))),
+                        .on_click(on(this, |main, _, window, cx| main.take_back(window, cx))),
                 )),
             ),
             Says::WaitsForCode => Voice::News(tr!("quick.footer.waiting_for_code"), None),
@@ -161,9 +161,14 @@ impl MainView {
     }
 
     /// A click on a row picks its entry and gives the list the keyboard.
-    pub(super) fn click_row(&mut self, row: &RowVm, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn click_row(
+        &mut self,
+        key: &EntryKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.close_menu(window, cx);
-        self.pick(&row.key, window, cx);
+        self.pick(key, window, cx);
         self.focus_list(window, cx);
         self.draw_rows(cx);
     }
@@ -348,9 +353,9 @@ struct Measured {
     /// The upper edge of each item, and the lower one of the last.
     edges: Vec<Pixels>,
     sizes: Rc<Vec<Size<Pixels>>>,
-    /// The place of each item among the entries.
+    /// The place of each item among those that can be selected.
     places: Vec<usize>,
-    entries: usize,
+    count: usize,
 }
 
 impl Measured {
@@ -359,14 +364,14 @@ impl Measured {
         let mut edges = Vec::with_capacity(items.len() + 1);
         let mut sizes = Vec::with_capacity(items.len());
         let mut places = Vec::with_capacity(items.len());
-        let (mut end, mut entries) = (px(0.), 0);
+        let (mut end, mut count) = (px(0.), 0);
         for item in items.iter() {
             let height = px(item.height(Density::Comfortable) * unit);
             edges.push(end);
             sizes.push(size(px(0.), height));
-            places.push(entries);
+            places.push(count);
             end += height;
-            entries += usize::from(item.entry().is_some());
+            count += usize::from(item.key().is_some());
         }
         edges.push(end);
         Self {
@@ -375,7 +380,7 @@ impl Measured {
             edges,
             sizes: Rc::new(sizes),
             places,
-            entries,
+            count,
         }
     }
 
@@ -393,7 +398,7 @@ impl Measured {
             .min(last);
         let name = self.items[..=at].iter().rev().find_map(|item| match item {
             ListItem::Head(name) => Some(name),
-            ListItem::Entry(_) => None,
+            ListItem::Entry(_) | ListItem::Folder(_) => None,
         })?;
         let end = top + unit * GROUP_HEAD.0;
         let pushed = (at + 1..=last)
@@ -434,7 +439,9 @@ impl Measured {
             let least = lower - view;
             (0..at)
                 .map(|first| match self.items[first] {
-                    ListItem::Entry(_) if headed => self.edges[first] - px(HIDES * unit),
+                    ListItem::Entry(_) | ListItem::Folder(_) if headed => {
+                        self.edges[first] - px(HIDES * unit)
+                    }
                     _ => self.edges[first],
                 })
                 .find(|edge| *edge >= least)
@@ -516,7 +523,7 @@ impl RowsPane {
         let at = measured
             .items
             .iter()
-            .position(|item| item.entry().is_some_and(|row| Some(&row.key) == key))
+            .position(|item| key.is_some() && item.key() == key)
             .expect("the row");
         let begins = self.scroll.bounds().top() + self.scroll.offset().y;
         (begins + measured.edges[at], begins + measured.edges[at + 1])
@@ -526,7 +533,7 @@ impl RowsPane {
     /// anything of it was in view there.
     fn seen_at(&self, key: &EntryKey) -> Option<Pixels> {
         let measured = self.measured.as_ref()?;
-        let row = |item: &ListItem| item.entry().is_some_and(|row| row.key == *key);
+        let row = |item: &ListItem| item.key() == Some(key);
         let at = measured.items.iter().position(row)?;
         let (top, view) = (-self.scroll.offset().y, self.scroll.bounds().size.height);
         measured.shows(at, top, view).then_some(measured.edges[at])
@@ -566,22 +573,26 @@ impl RowsPane {
         let (Some(measured), Some(main)) = (&self.measured, self.main.upgrade()) else {
             return div().into_any_element();
         };
-        let row = match measured.items.get(at) {
+        let main = main.read(cx);
+        let (key, drawn) = match measured.items.get(at) {
             Some(ListItem::Head(name)) => {
                 return GroupHead::new(name.clone()).into_any_element();
             }
-            Some(ListItem::Entry(row)) => row,
+            Some(ListItem::Entry(row)) => {
+                let id = row_id("main-row", &row.key);
+                (&row.key, row_part(id, row, main.vault_name()))
+            }
+            Some(ListItem::Folder(row)) => (&row.key, folder_part(row, main.vault_name())),
             None => return div().into_any_element(),
         };
-        let main = main.read(cx);
-        let drawn = row_part(row_id("main-row", row), row, main.vault_name())
-            .selected(main.vm.selected() == Some(&row.key))
+        let drawn = drawn
+            .selected(main.vm.selected() == Some(key))
             .list_focused(main.list_has_focus(window, cx))
             .in_list(&main.list_focus)
-            .place(measured.places[at], measured.entries)
+            .place(measured.places[at], measured.count)
             .on_click(on(&self.main, {
-                let row = row.clone();
-                move |main, _, window, cx| main.click_row(&row, window, cx)
+                let key = key.clone();
+                move |main, _, window, cx| main.click_row(&key, window, cx)
             }));
         div()
             .w_full()
@@ -608,7 +619,7 @@ impl Render for RowsPane {
         let measured = (!known).then(|| Measured::of(&list.items, text_size));
         let selected = main.vm.selected().and_then(|key| list.position(key));
         let focus = main.list_focus.clone();
-        let empty = list.rows().next().is_none();
+        let empty = list.keys().next().is_none();
         if let Some(measured) = measured {
             let was_at = main.vm.selected().and_then(|key| self.seen_at(key));
             let is_at = selected.map(|at| measured.edges[at]);
@@ -646,11 +657,19 @@ impl Render for RowsPane {
 
 /// The id of the row of an entry. It goes with the entry, so that a list that
 /// changed does not take the pointer or the focus of one row for another's.
-pub(super) fn row_id(name: &'static str, row: &RowVm) -> ElementId {
+pub(super) fn row_id(name: &'static str, key: &EntryKey) -> ElementId {
     ElementId::from((
         ElementId::from(name),
-        SharedString::from(row.key.as_str().to_string()),
+        SharedString::from(key.as_str().to_string()),
     ))
+}
+
+/// The row of a deleted folder, which says what is in it.
+fn folder_part(row: &FolderRow, vault: SharedString) -> EntryRow {
+    let (id, tile) = (row_id("main-row", &row.key), EntryTile::new(FpIcon::Folder));
+    let holds = row.holds.words();
+    let name = RowName::new(row.parts(&vault)).state(holds.clone());
+    EntryRow::new(id, tile, row.name.clone(), name).second(holds)
 }
 
 /// A row as the parts draw it, with what the model says of the entry.

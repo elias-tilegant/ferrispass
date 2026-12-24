@@ -36,6 +36,7 @@
 
 mod clock;
 mod detail;
+mod folders;
 mod index;
 pub mod landscape;
 mod names;
@@ -48,11 +49,12 @@ mod words;
 #[cfg(test)]
 mod tests;
 
-pub use clock::{Reveal, RevealBy, SHOWN_BY_BUTTON, SHOWN_BY_KEY, UNDO, Undo};
+pub use clock::{Reveal, RevealBy, SHOWN_BY_BUTTON, SHOWN_BY_KEY, Step, UNDO, Undo};
 pub use detail::{
     DetailVm, Does, Fact, FieldId, FieldValue, FieldVm, FirstStep, Lacks, LineStop, LineSystem,
     LineVm, MainAction, Notice, ProductionQuestion, SapGui, SecondAction, Unsaved,
 };
+pub use folders::{FolderPage, FolderRow, Holds, Naming};
 pub use index::{ListKind, SignInField};
 pub use landscape::SystemRole;
 pub use pages::{NamedVault, NoMatch, NothingSelected, Offered, Page, evening};
@@ -61,7 +63,7 @@ pub use rows::{
     expiry,
 };
 pub use rules::{CopyShown, EscState, EscStep, esc};
-pub use sidebar::{EndSign, SidebarItem, SidebarRow, SidebarVm, SyncState, Zone};
+pub use sidebar::{Adds, EndSign, SidebarItem, SidebarRow, SidebarVm, SyncState, Zone};
 
 /// A place of the window: everything, the favorites, a folder. The same type
 /// the old window has.
@@ -79,6 +81,7 @@ use crate::app::confirmed::{Confirmed, SignInTarget};
 use crate::app::read::{KnownVault, OpenVault, SnapshotId, VaultSession};
 use crate::app::{AppState, SaveStatus};
 use crate::i18n::{Language, current_language};
+use crate::tr;
 use crate::ui::ds::components::{ListSelection, move_selection};
 use crate::ui::vm::question::Question;
 use index::{Index, Indexed};
@@ -86,7 +89,8 @@ use index::{Index, Indexed};
 /// Which entry something is about: its id, and the vault it is in for as long
 /// as that is unlocked. A copy of a vault has the same ids, so a key that is
 /// left over from another vault, or from before a lock, equals none of this
-/// one.
+/// one. A folder in the trash is a line of the list like an entry, and has a
+/// key as well (`folders.rs`).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct EntryKey {
     vault: VaultSession,
@@ -187,6 +191,7 @@ struct SidebarKey {
     place: Place,
     vaults: Vec<KnownVault>,
     sync: SyncState,
+    naming: Option<Naming>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -262,6 +267,8 @@ pub struct MainWindowVm {
     follow: Follow,
     /// The entry somebody has just taken out of the list here.
     leaving: Option<EntryKey>,
+    /// The folder that gets a name now.
+    naming: Option<Naming>,
     /// What was selected when the search began.
     before_search: Option<Choice>,
 
@@ -295,6 +302,7 @@ impl Default for MainWindowVm {
             choice: None,
             follow: Follow::default(),
             leaving: None,
+            naming: None,
             before_search: None,
             vault: None,
             places: HashMap::new(),
@@ -435,9 +443,11 @@ impl MainWindowVm {
     }
 
     /// A click on a row, on a system of the line or on the first step. An
-    /// entry the vault does not have changes nothing.
+    /// entry the vault does not have changes nothing. The key of a folder
+    /// shows its page.
     pub fn pick(&mut self, key: &EntryKey) {
-        let Some(in_trash) = self.indexed(key).map(|entry| entry.in_trash) else {
+        let index = self.index.as_ref();
+        let Some(in_trash) = index.and_then(|index| index.is_in_trash(key)) else {
             return;
         };
         self.select(Some(Choice {
@@ -455,7 +465,7 @@ impl MainWindowVm {
         };
         let at = self
             .selected()
-            .and_then(|key| list.rows().position(|row| row.key == *key));
+            .and_then(|key| list.keys().position(|listed| listed == key));
         let moved = move_selection(ListSelection::new(at, list.head.count), delta);
         self.pick_row(moved.index());
     }
@@ -472,10 +482,84 @@ impl MainWindowVm {
     }
 
     fn pick_row(&mut self, at: Option<usize>) {
-        let key = at.and_then(|at| Some(self.list()?.rows().nth(at)?.key.clone()));
+        let key = at.and_then(|at| self.list()?.keys().nth(at).cloned());
         if let Some(key) = key {
             self.pick(&key);
         }
+    }
+
+    /// Selects nothing: the page of a folder that was to be deleted goes.
+    pub fn pick_nothing(&mut self) {
+        self.select(None);
+    }
+
+    // ----------------------------------------------------- the folders --
+
+    /// Begins to give a folder its name, or ends it. The view has the field
+    /// and what is written in it. A folder that is not there is not named.
+    pub fn name_folder(&mut self, naming: Option<Naming>) {
+        self.naming = naming.filter(|naming| {
+            let id = match naming {
+                Naming::New { inside: None } => return self.index.is_some(),
+                Naming::New { inside: Some(id) } | Naming::Folder(id) => id,
+            };
+            self.index
+                .as_ref()
+                .is_some_and(|index| index.folder(id).is_some())
+        });
+    }
+
+    /// The folder that gets a name now.
+    pub fn naming(&self) -> Option<&Naming> {
+        self.naming.as_ref()
+    }
+
+    /// The key of the live folder `id`, for its page and for the trash.
+    pub fn folder_key(&self, id: &str) -> Option<EntryKey> {
+        let index = self.index.as_ref()?;
+        index
+            .folder(id)
+            .filter(|folder| folder.depth > 0)
+            .map(|folder| index.key(&folder.id))
+    }
+
+    /// The name of the live folder `id` as the vault has it, to change it.
+    pub fn folder_name(&self, id: &str) -> Option<SharedString> {
+        let folder = self.index.as_ref()?.folder(id)?;
+        Some(folder.own_name.clone())
+    }
+
+    /// The top of the vault, for a folder that comes into no other.
+    pub fn top_folder(&self) -> Option<SharedString> {
+        let top = self.index.as_ref()?.folders.first()?;
+        Some(top.id.clone())
+    }
+
+    /// Whether `key` is that of a folder, live or in the trash.
+    pub fn is_folder(&self, key: &EntryKey) -> bool {
+        self.index
+            .as_ref()
+            .is_some_and(|index| index.get(key).is_none() && index.is_in_trash(key).is_some())
+    }
+
+    /// The folders that have to be unfolded for a new one in the folder `id`
+    /// to be seen, from the outside in.
+    pub fn folded_on_the_way(&self, id: &str) -> Vec<SharedString> {
+        let index = self.index.as_ref();
+        index.map_or_else(Vec::new, |index| index.folded_on_the_way(id))
+    }
+
+    /// Whether the window shows the folder `id` or one in it.
+    pub fn shows_folder(&self, id: &str) -> bool {
+        let Place::Group(shown) = &self.place else {
+            return false;
+        };
+        self.index.as_ref().is_some_and(|index| {
+            index
+                .way_to(shown)
+                .into_iter()
+                .any(|at| index.folders[at].id == id)
+        })
     }
 
     /// Shows an entry somebody asked for elsewhere, "Show in FerrisPass" in
@@ -526,6 +610,15 @@ impl MainWindowVm {
     /// a production system. The model cannot tell a second press from a key
     /// that is held down, so the view keeps the repeats of one away.
     pub fn press(&mut self, by: PressedBy, now: Instant) -> Press {
+        if let Some(folder) = self.page().and_then(Page::folder) {
+            // Of a folder that is still there the page asks, and the answer
+            // is no press of the main action.
+            return if folder.in_trash && self.selected() == Some(&folder.key) {
+                Press::Run(folder.key.clone(), Does::Restore)
+            } else {
+                Press::Nothing
+            };
+        }
         let Some(page) = self.page().and_then(Page::entry) else {
             return Press::Nothing;
         };
@@ -675,49 +768,112 @@ impl MainWindowVm {
         self.leaving = Some(key.clone());
     }
 
-    /// An entry was put into the trash at `now`. Those that went there right
-    /// before it can still be taken back after it.
+    /// An entry or a folder was put into the trash at `now`. Those that went
+    /// there right before it can still be taken back after it.
     pub fn was_deleted(&mut self, key: &EntryKey, now: Instant) {
         self.takes_away(key);
-        let mut keys = match self.undo.take() {
-            Some(undo) if now < undo.until => undo.keys,
+        let place = self.shows_folder(key.as_str()).then(|| self.place.clone());
+        let key = key.clone();
+        self.did(Step::Trashed { key, place }, now);
+    }
+
+    /// An entry was put into the folder `to` at `now`, from the folder `from`,
+    /// both by their ids.
+    pub fn was_moved(
+        &mut self,
+        key: &EntryKey,
+        from: SharedString,
+        to: SharedString,
+        now: Instant,
+    ) {
+        self.takes_away(key);
+        let key = key.clone();
+        self.did(Step::Moved { key, from, to }, now);
+    }
+
+    fn did(&mut self, step: Step, now: Instant) {
+        let mut steps = match self.undo.take() {
+            Some(undo) if now < undo.until => undo.steps,
             _ => Vec::new(),
         };
-        keys.retain(|other| other != key);
-        keys.push(key.clone());
+        // The way back of an entry that was moved twice in a row is two steps.
+        // One that is in the trash again has only the last way out of it.
+        if matches!(step, Step::Trashed { .. }) {
+            steps.retain(|other| !matches!(other, Step::Trashed { key, .. } if key == step.key()));
+        }
+        steps.push(step);
         self.undo = Some(Undo {
-            keys,
+            steps,
             until: now + UNDO,
         });
     }
 
-    /// An entry came back out of the trash at `now`. There is as much time
-    /// again for the one that went there before it.
+    /// `step` was taken back at `now`, or what it is about came out of the
+    /// trash in another way. There is as much time again for the one before.
     pub fn was_taken_back(&mut self, key: &EntryKey, now: Instant) {
         self.takes_away(key);
         if let Some(undo) = &mut self.undo {
-            undo.keys.retain(|other| other != key);
+            if let Some(at) = undo.steps.iter().rposition(|step| step.key() == key) {
+                undo.steps.remove(at);
+            }
             undo.until = undo.until.max(now + UNDO);
         }
-        self.undo.take_if(|undo| undo.keys.is_empty());
+        self.undo.take_if(|undo| undo.steps.is_empty());
     }
 
-    /// The entry ⌘Z takes back at `now`: of those that went to the trash in a
-    /// row, the last one that is still there. The offer is over when the time
-    /// is.
-    pub fn undoable(&self, now: Instant) -> Option<&EntryKey> {
+    /// What ⌘Z takes back at `now`: of what was done in a row, the last one
+    /// that still stands. The offer is over when the time is.
+    pub fn undo_step(&self, now: Instant) -> Option<&Step> {
         let undo = self.undo.as_ref().filter(|undo| now < undo.until)?;
+        let index = self.index.as_ref()?;
         // Somebody can have put one back already, here or by a sync.
-        undo.keys
-            .iter()
-            .rev()
-            .find(|key| self.indexed(key).is_some_and(|entry| entry.in_trash))
+        undo.steps.iter().rev().find(|step| match step {
+            Step::Trashed { key, .. } => index.is_in_trash(key) == Some(true),
+            Step::Moved { key, from, to } => {
+                let there = index.get(key).filter(|entry| !entry.in_trash);
+                there.is_some_and(|entry| index.folders[entry.folder].id == *to)
+                    && index.folder(from).is_some()
+            }
+        })
     }
 
-    /// The name of the entry ⌘Z takes back.
-    pub fn undoable_title(&self, now: Instant) -> Option<SharedString> {
-        let entry = self.indexed(self.undoable(now)?)?;
-        Some(entry.title())
+    /// The entry or the folder ⌘Z takes back.
+    pub fn undoable(&self, now: Instant) -> Option<&EntryKey> {
+        self.undo_step(now).map(Step::key)
+    }
+
+    /// What the head of the list says as long as ⌘Z takes something back.
+    pub fn undo_words(&self, now: Instant) -> Option<SharedString> {
+        let index = self.index.as_ref()?;
+        Some(match self.undo_step(now)? {
+            Step::Trashed { key, .. } => {
+                let name = match index.get(key) {
+                    Some(entry) => entry.title(),
+                    None => index.folder_page(key, SharedString::default())?.name,
+                };
+                tr!("main.undo.in_trash", entry = name)
+            }
+            Step::Moved { key, to, .. } => {
+                let folder = index.folder(to)?;
+                let name = if folder.depth == 0 {
+                    tr!("main.group.loose")
+                } else {
+                    folder.name()
+                };
+                tr!(
+                    "main.undo.moved",
+                    folder = name,
+                    entry = index.get(key)?.title()
+                )
+            }
+        })
+    }
+
+    /// The folder a live entry is in, by its id.
+    pub fn folder_of(&self, key: &EntryKey) -> Option<SharedString> {
+        let index = self.index.as_ref()?;
+        let entry = index.get(key).filter(|entry| !entry.in_trash)?;
+        Some(index.folders[entry.folder].id.clone())
     }
 
     /// Whether an entry that is not in the trash is a favorite.
@@ -761,6 +917,7 @@ impl MainWindowVm {
         let index = self.index(&vault);
         self.confirmed = state.confirmed();
         self.keep_place(&index);
+        self.name_folder(self.naming.clone());
         let vaults = state.known_vaults();
         let unsaved = state.save_trouble().map(|trouble| Unsaved {
             trouble,
@@ -846,10 +1003,11 @@ impl MainWindowVm {
             && key.place == self.place
             && key.vaults == vaults
             && key.sync == sync
+            && key.naming == self.naming
         {
             return false;
         }
-        let sidebar = sidebar::build(index, &self.place, vaults, sync);
+        let sidebar = sidebar::build(index, &self.place, vaults, sync, self.naming.as_ref());
         self.builds.sidebar += 1;
         let key = SidebarKey {
             snapshot: index.id,
@@ -857,6 +1015,7 @@ impl MainWindowVm {
             place: self.place.clone(),
             vaults: vaults.to_vec(),
             sync,
+            naming: self.naming.clone(),
         };
         self.sidebar = Some((key, sidebar));
         true
@@ -933,11 +1092,7 @@ impl MainWindowVm {
         let Some(list) = self.list.as_ref().map(|(_, list)| list) else {
             return;
         };
-        let lives = |choice: &Choice| {
-            index
-                .get(&choice.key)
-                .is_some_and(|entry| entry.in_trash == choice.in_trash)
-        };
+        let lives = |choice: &Choice| index.is_in_trash(&choice.key) == Some(choice.in_trash);
         let choice = self.choice.clone();
         let next = match follow {
             Follow::Settle => match choice {
@@ -950,7 +1105,7 @@ impl MainWindowVm {
                         Some(first.key.clone())
                     })
                     .and_then(|key| {
-                        let in_trash = index.get(&key)?.in_trash;
+                        let in_trash = index.is_in_trash(&key)?;
                         let by_hand = leaving.as_ref() == Some(&choice.key);
                         Some(Choice {
                             key,
@@ -960,7 +1115,7 @@ impl MainWindowVm {
                     }),
                 choice => choice,
             },
-            Follow::IfListed => choice.filter(|choice| list.row(&choice.key).is_some()),
+            Follow::IfListed => choice.filter(|choice| list.position(&choice.key).is_some()),
             Follow::FirstMatch => list.rows().next().map(|row| Choice {
                 key: row.key.clone(),
                 how: How::Suggested,
@@ -1025,11 +1180,12 @@ impl MainWindowVm {
         if over {
             self.question = None;
         }
-        let entry = self
-            .choice
-            .as_ref()
-            .and_then(|choice| index.get(&choice.key));
-        let idle = entry.is_none();
+        let chosen = self.choice.as_ref().map(|choice| &choice.key);
+        let entry = chosen.and_then(|key| index.get(key));
+        let folder = chosen
+            .filter(|_| entry.is_none())
+            .and_then(|key| index.folder_page(key, list_key.vault.clone()));
+        let idle = entry.is_none() && folder.is_none();
         let evening = evening(&around.now).filter(|_| idle);
         // The line about the evening stays for as long as the page that says
         // it does, and does not come back in the same evening.
@@ -1056,7 +1212,7 @@ impl MainWindowVm {
         }
         let page = match entry {
             Some(entry) => self.entry_page(index, vault, entry, around, &key),
-            None => None,
+            None => folder.map(|folder| Page::Folder(Box::new(folder))),
         };
         let page = page.unwrap_or_else(|| {
             if self.is_searching() && count == 0 {
@@ -1121,13 +1277,13 @@ impl MainWindowVm {
 /// The entry next to `gone` in the list it was in, among those the new list
 /// still has: the one that moved up into its row, else the one above it.
 fn neighbor(before: &ListVm, now: &ListVm, gone: &EntryKey) -> Option<EntryKey> {
-    let rows: Vec<&EntryRow> = before.rows().collect();
-    let at = rows.iter().position(|row| row.key == *gone)?;
-    let listed: HashSet<&EntryKey> = now.rows().map(|row| &row.key).collect();
+    let rows: Vec<&EntryKey> = before.keys().collect();
+    let at = rows.iter().position(|key| *key == gone)?;
+    let listed: HashSet<&EntryKey> = now.keys().collect();
     rows[at + 1..]
         .iter()
         .chain(rows[..at].iter().rev())
-        .map(|row| &row.key)
+        .copied()
         .find(|key| listed.contains(key))
         .cloned()
 }
@@ -1144,6 +1300,7 @@ impl std::fmt::Debug for MainWindowVm {
             .field("page", &self.page())
             .field("reveal", &self.reveal)
             .field("undo", &self.undo)
+            .field("naming", &self.naming)
             .field("asks", &self.asks())
             .field("builds", &self.builds)
             .finish()

@@ -31,6 +31,7 @@ use std::ops::Range;
 use chrono::{DateTime, Utc};
 use gpui::SharedString;
 
+use super::folders::{Deleted, shown_name};
 use super::landscape::{self, System, SystemRole};
 use super::{EntryKey, names};
 use crate::app::confirmed::SignInTarget;
@@ -169,6 +170,8 @@ pub(super) struct Indexed {
     pub icon: Option<FaviconImage>,
     pub starred: bool,
     pub in_trash: bool,
+    /// The deleted folder it is in, in [`Index::deleted`].
+    pub deleted_with: Option<usize>,
     pub has_password: bool,
     pub has_code: bool,
     pub times: EntryTimes,
@@ -202,11 +205,7 @@ impl Folder {
     /// The name, or the words for a folder without one that can be read. They
     /// are not kept here: the index stays when the language changes.
     pub fn name(&self) -> SharedString {
-        if self.own_name.is_empty() {
-            tr!("main.place.unnamed_folder")
-        } else {
-            self.own_name.clone()
-        }
+        shown_name(&self.own_name)
     }
 }
 
@@ -220,6 +219,8 @@ pub(super) struct Index {
     /// Where the trash starts.
     pub live: usize,
     pub folders: Vec<Folder>,
+    /// The folders somebody deleted, in the order of the vault.
+    pub deleted: Vec<Deleted>,
     pub(super) by_key: HashMap<EntryKey, usize>,
     /// When entries expire, sorted, to see that one has since.
     pub(super) expiries: Vec<DateTime<Utc>>,
@@ -234,17 +235,30 @@ impl Index {
             entries: Vec::new(),
             live: 0,
             folders: Vec::new(),
+            deleted: Vec::new(),
             by_key: HashMap::new(),
             expiries: Vec::new(),
         };
         let snapshot = vault.snapshot();
         index.walk(&snapshot.root, None, 0, &times);
         index.live = index.entries.len();
+        let mut deleted_with = HashMap::new();
+        for group in snapshot.trashed_groups() {
+            let at = index.deleted.len();
+            let folder = Deleted::of(index.key(&group.id), group);
+            index.deleted.push(folder);
+            for entry in group.entries_recursive() {
+                deleted_with.insert(entry.id.as_str(), at);
+            }
+        }
         for entry in snapshot.trashed_entries() {
             // Where a deleted entry was is not where it is. It belongs to no
-            // folder of the window, so it says the vault.
+            // folder of the window, so it says the vault. One that went with
+            // its folder is still in that one.
             let key = index.key(&entry.id);
-            index.entries.push(Indexed::read(key, entry, 0, &times));
+            let mut read = Indexed::read(key, entry, 0, &times);
+            read.deleted_with = deleted_with.get(entry.id.as_str()).copied();
+            index.entries.push(read);
         }
         index.by_key = index
             .entries
@@ -340,7 +354,7 @@ impl Index {
     /// something above the entry names already.
     pub fn folder_below(&self, entry: &Indexed, depth: usize) -> Option<SharedString> {
         if entry.in_trash {
-            return None;
+            return entry.deleted_with.map(|at| self.deleted[at].name());
         }
         self.path_below(&self.folders[entry.folder], depth)
     }
@@ -529,6 +543,7 @@ impl Indexed {
             icon: None,
             starred: entry.starred,
             in_trash: entry.in_recycle_bin,
+            deleted_with: None,
             has_password: entry.has_password,
             has_code: entry.has_otp,
             times: times.get(&entry.id).copied().unwrap_or_default(),

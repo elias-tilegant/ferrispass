@@ -510,7 +510,7 @@ fn the_keys_in_the_sidebar_stay_on_a_row(cx: &mut TestAppContext) {
         let sidebar = view.vm.sidebar().expect("the places");
         let rows = sidebar.rows.iter();
         rows.filter(|row| row.zone == crate::ui::vm::main::Zone::Middle)
-            .filter(|row| row.item != crate::ui::vm::main::SidebarItem::Head)
+            .filter(|row| !matches!(row.item, crate::ui::vm::main::SidebarItem::Head(_)))
             .count()
     });
     assert_eq!(at, Some(rows - 2), "of {rows} rows");

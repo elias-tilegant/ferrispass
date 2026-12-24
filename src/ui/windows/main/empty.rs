@@ -24,7 +24,8 @@ use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::u;
 use crate::ui::vm::main::{ListKind, NamedVault, NoMatch, NothingSelected, Page, Place};
 
-/// The page the model asks for, or nothing for the page of an entry.
+/// The page the model asks for, that of a folder among them, or nothing for
+/// the page of an entry.
 pub(super) fn page(
     view: &Entity<MainView>,
     scroll: &ScrollHandle,
@@ -38,6 +39,7 @@ pub(super) fn page(
     let covered = main.covered || main.menu.is_some();
     let children = match main.vm.page()? {
         Page::Entry(_) => return None,
+        Page::Folder(page) => return Some(super::folders::page(main, this, page, shape, scroll)),
         Page::NewVault => return Some(new_vault(main, shape, covered)),
         Page::NoFavorites => return Some(no_favorites(this, shape, covered)),
         Page::NothingSelected(page) => nothing_selected(main, this, page, shape, covered),
@@ -139,7 +141,7 @@ fn nothing_selected(
         }
         for row in &offer.rows {
             let key = row.key.clone();
-            let drawn = row_part(row_id("main-recent", row), row, vault.clone())
+            let drawn = row_part(row_id("main-recent", &row.key), row, vault.clone())
                 .opens(tr!("main.tools.open"))
                 .on_click(on(this, move |main, _: &ClickEvent, window, cx| {
                     main.show_entry(&key, window, cx);

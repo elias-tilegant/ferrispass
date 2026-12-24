@@ -7,7 +7,7 @@
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, ElementId, Entity, FocusHandle, IntoElement,
+    AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, IntoElement,
     ParentElement as _, Render, ScrollHandle, SharedString, Styled as _, WeakEntity, Window, div,
     point, px,
 };
@@ -29,8 +29,8 @@ use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::u;
 use crate::ui::vm::main::{
-    DetailVm, EntryKey, FieldId, FieldValue, FieldVm, LineVm, ListKind, MainAction as EntryAction,
-    Notice, Page, ProductionQuestion, SystemRole,
+    DetailVm, EntryKey, FieldId, FieldValue, FieldVm, LineVm, ListKind, Notice, Page,
+    ProductionQuestion, SystemRole,
 };
 use crate::{tp, tr};
 
@@ -257,79 +257,47 @@ impl On<'_> {
     /// The large button, what stands beside it, and the line under it.
     fn action(&self) -> Option<MainAction> {
         let page = self.page;
-        let action = page.action.as_ref();
-        let asks = self.main.asks_to_delete(&page.key);
-        // A note has no button but this one.
-        let label = if asks {
-            tr!("main.action.delete_forever_confirmed")
-        } else {
-            action?.label.clone()
-        };
-        let pressed = |button: Button| {
-            on(self.this, {
-                let key = page.key.clone();
-                move |main, click: &ClickEvent, window, cx| {
-                    main.pressed_with(click, &key, button, window, cx);
-                }
-            })
-        };
-        let (main_button, second_button) = if asks {
-            (Button::DeleteForever, Button::KeepIt)
-        } else {
-            (Button::Main, Button::Second)
-        };
-        // Return in the list never deletes for good, so that answer is calm.
-        let mut drawn = MainAction::new("main-action", self.shape, label)
-            .calm(asks || !action.is_some_and(EntryAction::takes_return))
-            .on_click(pressed(main_button));
-        let second = if asks {
-            Some(tr!("common.cancel"))
-        } else {
-            page.second.as_ref().map(|second| second.label.clone())
-        };
-        if let Some(label) = second {
-            drawn =
-                drawn.second(QuietVerb::new("main-second", label).on_click(pressed(second_button)));
-        }
-        let told = match &self.main.told {
-            Some((key, told)) if *key == page.key => Some(told),
-            _ => None,
-        };
-        let hears = |question: StateLine| {
-            let main = self.this.clone();
-            question.on_seen(move |seen, _, cx| {
-                let now = cx.background_executor().now();
-                let _ = main.update(cx, |main, _| main.question_is_seen(seen, now));
-            })
-        };
-        let state = if asks {
+        let pressed = |button| pressed(self.this, &page.key, button);
+        if self.main.asks_to_delete(&page.key) {
             let question = tr!("msg.delete_permanently", entry = page.title);
             let question = if page.in_trash {
                 question
             } else {
                 format!("{} {question}", tr!("main.action.trash_is_off")).into()
             };
-            Some(hears(StateLine::asks("main-asks", question)))
-        } else if let Some(question) = &page.question {
+            return Some(answers_for_good(self.this, self.shape, question, pressed));
+        }
+        // A note has no button.
+        let action = page.action.as_ref()?;
+        let mut drawn = MainAction::new("main-action", self.shape, action.label.clone())
+            .calm(!action.takes_return())
+            .on_click(pressed(Button::Main));
+        if let Some(second) = &page.second {
+            drawn = drawn.second(
+                QuietVerb::new("main-second", second.label.clone())
+                    .on_click(pressed(Button::Second)),
+            );
+        }
+        let told = match &self.main.told {
+            Some((key, told)) if *key == page.key => Some(told),
+            _ => None,
+        };
+        let state = if let Some(question) = &page.question {
             let ProductionQuestion {
                 word,
                 asks,
                 about,
                 says,
             } = question.clone();
-            Some(hears(StateLine::confirms(
-                "main-asks",
-                word,
-                asks,
-                about,
-                says,
-            )))
+            let asks = StateLine::confirms("main-asks", word, asks, about, says);
+            Some(heard(self.this, asks))
         } else {
             match told {
                 Some(Told::HandedOver(words)) => Some(StateLine::told("main-told", words.clone())),
                 Some(Told::Failed(words)) => Some(StateLine::asks("main-failed", words.clone())),
                 None => action
-                    .and_then(|action| action.reason.clone())
+                    .reason
+                    .clone()
                     .map(|reason| StateLine::needs("main-needs", reason)),
             }
         };
@@ -519,6 +487,57 @@ impl On<'_> {
     }
 }
 
+/// A press on `button` of the page of `key`.
+pub(super) fn pressed(
+    this: &WeakEntity<MainView>,
+    key: &EntryKey,
+    button: Button,
+) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    let key = key.clone();
+    on(this, move |main, click: &ClickEvent, window, cx| {
+        main.pressed_with(click, &key, button, window, cx);
+    })
+}
+
+/// What stands under the title and the button of a page.
+pub(super) fn body(shape: EntryShape) -> Div {
+    div().pt(u(if shape.narrow() {
+        dimension::SPACE_8
+    } else {
+        dimension::SPACE_12
+    }))
+}
+
+/// A question that says when it is on the screen. No answer counts before
+/// that.
+fn heard(this: &WeakEntity<MainView>, question: StateLine) -> StateLine {
+    let main = this.clone();
+    question.on_seen(move |seen, _, cx| {
+        let now = cx.background_executor().now();
+        let _ = main.update(cx, |main, _| main.question_is_seen(seen, now));
+    })
+}
+
+/// The answers to the question whether to delete something for good, in the
+/// place of the buttons of its page. Return in the list never does, so that
+/// answer is calm.
+pub(super) fn answers_for_good<F: Fn(&ClickEvent, &mut Window, &mut App) + 'static>(
+    this: &WeakEntity<MainView>,
+    shape: EntryShape,
+    question: SharedString,
+    pressed: impl Fn(Button) -> F,
+) -> MainAction {
+    MainAction::new(
+        "main-action",
+        shape,
+        tr!("main.action.delete_forever_confirmed"),
+    )
+    .calm(true)
+    .on_click(pressed(Button::DeleteForever))
+    .second(QuietVerb::new("main-second", tr!("common.cancel")).on_click(pressed(Button::KeepIt)))
+    .state(heard(this, StateLine::asks("main-asks", question)))
+}
+
 /// The place of the one-time code among the fields of a page.
 fn code_at(page: &DetailVm) -> Option<usize> {
     let code = |field: &FieldVm| field.id == FieldId::Code;
@@ -637,12 +656,7 @@ impl PagePane {
         let secure = page.kind == ListKind::Note;
         let notes = on.notes();
         let (before, after) = if secure { (notes, None) } else { (None, notes) };
-        let body = div()
-            .pt(u(if on.shape.narrow() {
-                dimension::SPACE_8
-            } else {
-                dimension::SPACE_12
-            }))
+        let body = body(on.shape)
             .children(before)
             .children(fields)
             .children(page.line.as_ref().map(|line| on.system_line(line)))
