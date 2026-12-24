@@ -667,6 +667,21 @@ fn return_answers_no_question(cx: &mut TestAppContext) {
 
 // Where things stand.
 
+/// The bar under a row is as wide as the row, and as full as it is told.
+#[gpui::test]
+fn a_meter_shows_how_much_is_done(cx: &mut TestAppContext) {
+    for (done, width) in [(0.42, px(84.)), (0., px(0.)), (1.5, px(200.))] {
+        let cx = window(cx, move |_, _| {
+            let meter = Meter::new(done);
+            div().w(px(200.)).child(meter).into_any_element()
+        });
+        let bar = at(cx, "fp-meter");
+        assert_eq!((bar.top(), bar.size.height), (px(12.), px(4.)));
+        assert_eq!(bar.size.width, px(200.));
+        assert_eq!(at(cx, "fp-meter-done").size.width, width, "{done}");
+    }
+}
+
 /// The numbers of the design: the word of a group ends 20 before the axis,
 /// everything of a row starts on the axis, and what operates it ends where the
 /// column ends.

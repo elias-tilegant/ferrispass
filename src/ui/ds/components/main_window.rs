@@ -48,7 +48,7 @@ mod tile;
 
 // What the parts of the settings window share with these.
 #[cfg(test)]
-pub(super) use nodes::heard;
+pub(crate) use nodes::heard;
 pub(super) use {
     control::{Press, inside_ring, keep_press, outside_ring},
     drop_list::{DropList, DropRow, Hands, Sign, Speaks, Typed, cover},

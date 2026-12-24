@@ -79,7 +79,7 @@ impl RenderOnce for Announcement {
 }
 
 #[cfg(test)]
-pub(in crate::ui::ds::components) mod heard {
+pub(crate) mod heard {
     use std::cell::RefCell;
     use std::time::Duration;
 
@@ -157,7 +157,11 @@ pub(in crate::ui::ds::components) mod heard {
         cx: &mut TestAppContext,
         build: impl Fn(&mut Window, &mut App) -> AnyElement + 'static,
     ) -> Vec<Heard> {
-        let cx = probe::window(cx, build);
+        in_a_frame(probe::window(cx, build))
+    }
+
+    /// The same of the window `cx` belongs to.
+    pub fn in_a_frame(cx: &mut VisualTestContext) -> Vec<Heard> {
         HEARD.take();
         cx.update(|window, cx| {
             window.refresh();

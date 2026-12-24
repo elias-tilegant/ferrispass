@@ -5,20 +5,21 @@
 //! A key with a name, such as the space bar, has a wider cap.
 
 use gpui::{
-    App, Div, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, SharedString,
-    Styled as _, Window, div, px,
+    App, Div, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce,
+    Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
+use super::super::main_window::spoken;
 use crate::ui::ds::ActiveTokens as _;
-use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{MEDIUM, TextStyle, TextStyled as _, u};
 
-/// Keys beside each other. They write no node: the field around them says
-/// them in words.
+/// Keys beside each other. The field around them says them in words, so they
+/// write no node, unless they stand by themselves ([`KeyCaps::spoken`]).
 #[derive(IntoElement)]
 pub struct KeyCaps {
     keys: Vec<SharedString>,
     small: bool,
+    spoken: Option<ElementId>,
 }
 
 impl KeyCaps {
@@ -27,12 +28,19 @@ impl KeyCaps {
         Self {
             keys: keys.into_iter().map(Into::into).collect(),
             small: false,
+            spoken: None,
         }
     }
 
     /// Lower and quieter, for steps that are typed one after the other.
     pub fn small(mut self) -> Self {
         self.small = true;
+        self
+    }
+
+    /// VoiceOver reads the keys as one text, in the order they stand in.
+    pub fn as_one_text(mut self, id: impl Into<ElementId>) -> Self {
+        self.spoken = Some(id.into());
         self
     }
 
@@ -52,11 +60,8 @@ impl KeyCaps {
             .justify_center()
             .h(u(height))
             .min_w(u(height))
-            .px(u(if has_a_name && !self.small {
-                dimension::SPACE_8
-            } else {
-                5.
-            }))
+            // With the border inside of it, as the design counts.
+            .px(u(if has_a_name && !self.small { 7. } else { 4. }))
             .rounded(px(5.))
             .border_1()
             .border_color(colors.keycap_border.hsla)
@@ -74,11 +79,19 @@ impl KeyCaps {
 
 impl RenderOnce for KeyCaps {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        div()
+        let caps = div()
             .debug_selector(|| "fp-caps".into())
             .flex()
             .flex_wrap()
             .gap(u(3.))
-            .children(self.keys.iter().map(|key| self.cap(key, cx)))
+            .children(self.keys.iter().map(|key| self.cap(key, cx)));
+        match self.spoken {
+            Some(id) => {
+                let text = div().id(id).role(Role::Label);
+                let text = text.aria_value(self.keys.join(" "));
+                spoken(text).child(caps).into_any_element()
+            }
+            None => caps.into_any_element(),
+        }
     }
 }

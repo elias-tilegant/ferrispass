@@ -284,8 +284,16 @@ impl RenderOnce for OptionRow {
             End::Nothing => None,
             End::Control(control) => Some(end.child(control)),
             // A verb has a surface under the pointer, and its word ends on
-            // the edge.
-            End::Verbs(verbs) => Some(end.mr(u(-dimension::SPACE_8)).children(verbs)),
+            // the edge. That of the next one covers a little of it, and the
+            // words stay together.
+            End::Verbs(verbs) => {
+                let last = verbs.len().saturating_sub(1);
+                let verbs = verbs.into_iter().enumerate().map(|(at, verb)| {
+                    let over = (last - at) as f32 * dimension::SPACE_8;
+                    div().relative().left(u(over)).child(verb)
+                });
+                Some(end.mr(u(-dimension::SPACE_8)).children(verbs))
+            }
             End::Words(words) => Some(
                 end.text_style(TextStyle::Body)
                     .text_color(colors.text_secondary.hsla)

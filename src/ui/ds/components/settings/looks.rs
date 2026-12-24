@@ -99,7 +99,7 @@ fn left(colors: &'static ColorSet, corner: bool) -> [Div; 2] {
         .flex_col()
         .flex_none()
         .w(u(36.))
-        .pt(u(10.))
+        .pt(u(15.))
         .pl(u(6.))
         .pr(u(5.))
         .gap(u(5.))

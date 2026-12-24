@@ -24,6 +24,7 @@
 //! | [`AskField`] | a field a row asks something in, with its button |
 //! | [`RowNote`] | what became of it, or what is wrong, under a row |
 //! | [`RowText`] | a sentence that belongs to several rows |
+//! | [`Meter`] | how much of something is done |
 //! | [`Unfolds`] | what comes up in a row after a click |
 //!
 //! The parts take values, words and handlers. They change no setting and ask
@@ -42,6 +43,7 @@ mod choices;
 mod dots;
 mod keys;
 mod looks;
+mod meter;
 mod moving;
 mod note;
 mod page;
@@ -60,6 +62,7 @@ pub use ask::AskField;
 pub use dots::ColorDots;
 pub use keys::KeyCaps;
 pub use looks::LookPicker;
+pub use meter::Meter;
 pub use moving::Unfolds;
 pub use note::{NoteSign, RowNote, RowText};
 pub use page::{OptionGroup, OptionPage};
