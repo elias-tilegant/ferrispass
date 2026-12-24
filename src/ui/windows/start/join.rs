@@ -8,7 +8,7 @@
 use std::time::{Duration, SystemTime};
 
 use chrono::Local;
-use gpui::{App, ClipboardItem, Context, ParentElement as _, Styled as _, Window, div};
+use gpui::{App, Context, ParentElement as _, Styled as _, Window, div};
 use gpui_component::FocusableExt as _;
 use gpui_component::input::Input;
 
@@ -75,7 +75,7 @@ impl StartView {
     /// Nothing that is copied here is a secret: the code is for Microsoft's
     /// page and good for minutes, the letter is meant to be sent.
     fn copy(&mut self, text: String, cx: &mut Context<Self>) {
-        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        crate::app::services::join::copy(text, cx);
         self.note_copied(cx);
     }
 

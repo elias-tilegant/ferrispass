@@ -214,8 +214,8 @@ impl RenderOnce for Letter {
                     div()
                         .flex_1()
                         .min_w(px(0.))
-                        .text_style(TextStyle::Identifier)
-                        .text_size(u(TextStyle::Caption.size()))
+                        .text_style(TextStyle::Monogram)
+                        .font_weight(TextStyle::Identifier.weight())
                         .line_height(u(TextStyle::Callout.line_height()))
                         .child(fact),
                 )

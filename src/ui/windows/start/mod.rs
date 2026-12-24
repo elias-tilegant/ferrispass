@@ -554,7 +554,7 @@ impl StartView {
                 Step::Place => self.place(window, cx),
                 Step::Words => self.words(window, cx),
                 Step::Own => self.own(window, cx),
-                Step::Confirm => self.confirm(window, cx),
+                Step::Confirm => self.repeat(window, cx),
                 Step::Sheet => self.sheet(window, cx),
                 Step::Open => self.open(window, cx),
                 Step::Elsewhere => self.elsewhere(window, cx),

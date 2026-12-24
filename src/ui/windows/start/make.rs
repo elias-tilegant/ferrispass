@@ -243,7 +243,7 @@ impl StartView {
         self.dotted(StartFrame::new(Stage::Low, page), cx)
     }
 
-    pub(super) fn confirm(&mut self, window: &Window, cx: &mut Context<Self>) -> StartFrame {
+    pub(super) fn repeat(&mut self, window: &Window, cx: &mut Context<Self>) -> StartFrame {
         let page = vm::confirm_page(self.flow(cx));
         let own = self.flow(cx).takes_own();
         let hint = match (page.wrong.clone(), page.calm.clone()) {

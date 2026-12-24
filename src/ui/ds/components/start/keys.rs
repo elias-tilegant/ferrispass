@@ -203,7 +203,7 @@ impl RenderOnce for CodeKeys {
             )
         };
         let middle = letters.len() / 2;
-        let halves = letters.len() % 2 == 0;
+        let halves = letters.len().is_multiple_of(2);
         let keys = (letters.into_iter().enumerate()).map(|(n, letter)| {
             div()
                 .flex_none()

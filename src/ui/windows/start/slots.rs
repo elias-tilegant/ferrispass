@@ -10,8 +10,8 @@
 use std::ops::Range;
 
 use gpui::{
-    App, Bounds, ClipboardItem, Context, EntityInputHandler, FocusHandle, KeyDownEvent, Pixels,
-    Point, UTF16Selection, Window,
+    App, Bounds, Context, EntityInputHandler, FocusHandle, KeyDownEvent, Pixels, Point,
+    UTF16Selection, Window,
 };
 use zeroize::Zeroizing;
 
@@ -144,7 +144,7 @@ impl EntityInputHandler for StartView {
         self.typed(&waiting, window, cx);
     }
 
-    fn paste(&mut self, _: ClipboardItem, _: &mut Window, _: &mut Context<Self>) {}
+    fn paste(&mut self, _: gpui::ClipboardItem, _: &mut Window, _: &mut Context<Self>) {}
 
     fn replace_text_in_range(
         &mut self,

@@ -433,7 +433,7 @@ pub fn ready_page(start: &FirstStart, has_sensor: bool, is_locked: bool) -> Opti
                     ),
                     _ => tr!("start.ready.vault.mac", vault = vault),
                 },
-                strong: vault.into(),
+                strong: vault,
                 second: (has_sensor && !is_locked).then(|| tr!("start.ready.touch_id_later")),
                 locked,
             }
