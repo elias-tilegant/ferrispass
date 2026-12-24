@@ -6,7 +6,7 @@ use crate::keepass::repository::{
 };
 use keepass::{
     Database, DatabaseKey,
-    db::{EntryMut, GroupId, fields},
+    db::{EntryMut, GroupId, GroupRef, MAX_GROUP_DEPTH, fields},
 };
 use sha2::{Digest as _, Sha256};
 use std::{
@@ -829,6 +829,9 @@ impl VaultDocument {
         }
         let parent_id =
             find_group_id(&self.database, parent_id_str).ok_or(MutationError::GroupNotFound)?;
+        if depth_of(&self.database, parent_id) >= MAX_GROUP_DEPTH {
+            return Err(MutationError::GroupTooDeep);
+        }
         let mut parent = self
             .database
             .group_mut(parent_id)
@@ -906,6 +909,7 @@ impl VaultDocument {
         {
             return Ok(());
         }
+        check_depth(&group, target_id)?;
         let changed_at = next_change_time(group.times.location_changed);
         let mut group = self
             .database
@@ -957,6 +961,7 @@ impl VaultDocument {
         if group_is_within(&self.database, previous_parent, recycle_bin_id) {
             return Ok(());
         }
+        check_depth(&group, recycle_bin_id)?;
         let changed_at = next_change_time(
             group
                 .times
@@ -1002,6 +1007,7 @@ impl VaultDocument {
                         .is_some_and(|rb| group_is_within(&self.database, *candidate, rb))
             })
             .unwrap_or(root_id);
+        check_depth(&group, target_id)?;
         let changed_at = next_change_time(group.times.location_changed);
         let mut group = self
             .database
@@ -1259,6 +1265,28 @@ pub(crate) fn group_is_within(
     false
 }
 
+/// How many groups are above this one. KeePass does not open a vault with more
+/// than [`MAX_GROUP_DEPTH`] above any, and the fork does not save one.
+fn depth_of(database: &Database, group: GroupId) -> usize {
+    let above = |id: &GroupId| Some(database.group(*id)?.parent()?.id());
+    std::iter::successors(above(&group), above).count()
+}
+
+/// Whether a group can go into another one with all that is in it.
+fn check_depth(group: &GroupRef<'_>, target: GroupId) -> Result<(), MutationError> {
+    fn levels(group: &GroupRef<'_>) -> usize {
+        1 + group
+            .groups()
+            .map(|group| levels(&group))
+            .max()
+            .unwrap_or(0)
+    }
+    if depth_of(group.database(), target) + levels(group) > MAX_GROUP_DEPTH {
+        return Err(MutationError::GroupTooDeep);
+    }
+    Ok(())
+}
+
 /// KDBX timestamps have one-second precision. Advancing past an existing
 /// timestamp avoids creating two divergent revisions that native merge cannot
 /// order when a user performs multiple mutations during the same second.
@@ -1315,6 +1343,8 @@ pub enum MutationError {
     EntryInRecycleBin,
     #[error("the group is in the Recycle Bin")]
     GroupInRecycleBin,
+    #[error("groups cannot be nested more than {MAX_GROUP_DEPTH} deep")]
+    GroupTooDeep,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2128,6 +2158,42 @@ mod tests {
         ));
         assert!(matches!(broken, SaveError::Encode(_)));
     }
+
+    /// The library does not save what KeePass would not open, so nothing in
+    /// the app may make groups deeper than that.
+    #[test]
+    fn groups_go_no_deeper_than_can_be_saved() {
+        let snapshot = VaultSnapshot::new(VaultGroup::default());
+        let mut doc = VaultDocument::new(Database::new(), snapshot, "vault-pw".to_string(), None);
+        let save = |doc: &VaultDocument| {
+            let key = DatabaseKey::new().with_password("vault-pw");
+            doc.database.save(&mut Vec::new(), key)
+        };
+
+        let root = doc.database.root().id().to_string();
+        let mut groups = vec![root.clone()];
+        let too_deep = loop {
+            match doc.create_group(groups.last().expect("the root"), "Group") {
+                Ok(group) => groups.push(group),
+                Err(error) => break error,
+            }
+        };
+        assert!(matches!(too_deep, MutationError::GroupTooDeep));
+        assert_eq!(groups.len() - 1, MAX_GROUP_DEPTH);
+        save(&doc).expect("the deepest that is allowed");
+
+        let outer = doc.create_group(&root, "Outer").expect("a group");
+        doc.create_group(&outer, "Inner").expect("a group");
+        let deepest = groups.len() - 1;
+        let moved = doc.move_group(&outer, &groups[deepest - 1]);
+        assert!(matches!(moved, Err(MutationError::GroupTooDeep)));
+        doc.move_group(&outer, &groups[deepest - 2]).expect("fits");
+        // The Recycle Bin would be one more above all of them.
+        let deleted = doc.delete_group(&groups[1]);
+        assert!(matches!(deleted, Err(MutationError::GroupTooDeep)));
+        save(&doc).expect("nothing went too deep");
+    }
+
     #[test]
     fn history_is_trimmed_to_keepass_default_on_repeated_edits() {
         let mut db = Database::new();

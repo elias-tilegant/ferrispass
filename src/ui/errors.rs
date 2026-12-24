@@ -24,6 +24,7 @@ pub fn mutation_message(error: &MutationError) -> String {
         MutationError::WouldCreateCycle => "A group cannot be moved inside itself.".into(),
         MutationError::EntryInRecycleBin => "That entry is in the Trash. Restore it first.".into(),
         MutationError::GroupInRecycleBin => "That group is in the Trash. Pick another one.".into(),
+        MutationError::GroupTooDeep => "Groups cannot be nested that deep.".into(),
     }
 }
 
@@ -155,6 +156,7 @@ mod tests {
             MutationError::WouldCreateCycle,
             MutationError::EntryInRecycleBin,
             MutationError::GroupInRecycleBin,
+            MutationError::GroupTooDeep,
         ] {
             let message = mutation_message(&error);
             assert!(message.ends_with('.'), "{error:?} is not a sentence");
