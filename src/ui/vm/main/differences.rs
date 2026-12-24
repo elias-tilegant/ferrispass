@@ -1,0 +1,777 @@
+//! What two copies of a vault do not agree about, one thing at a time: the
+//! line of it in the list, and the page that asks which side stays.
+//!
+//! Everything here follows from one [`Question`] of the model and from what
+//! was answered so far. It says nothing the model does not know: no device, no
+//! person, and no time that is missing. A secret never comes here, only that
+//! there is one.
+
+mod values;
+
+use chrono::{DateTime, Days, Local, NaiveDateTime};
+use gpui::SharedString;
+
+use super::named::enumerated;
+use super::names;
+use crate::i18n::{current_language, fmt};
+use crate::keepass::merge::Side;
+use crate::keepass::merge::question::{
+    Both, Deletion, Difference, Kind, Question, Reason, Setting, Shown, Thing, What, Which, Why,
+};
+use crate::sync::config::SyncProvider;
+use crate::{tp, tr};
+
+pub use values::Value;
+
+/// So many fields are named in one heading. Of more the first three.
+const NAMED: usize = 4;
+
+/// So many differences of one thing have a row. Nobody compares more by hand,
+/// and a damaged file can have a hundred thousand.
+const MOST_ROWS: usize = 200;
+
+/// From so many entries on, those with another password or another secret
+/// come first.
+const SECRETS_FIRST: usize = 100;
+
+/// Where the other copy is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Other {
+    /// The file of the vault, which another program has changed.
+    File,
+    Cloud(SyncProvider),
+}
+
+/// What somebody wanted to do with the entry, which goes on after the answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum After {
+    Edit,
+    ChangePassword,
+}
+
+/// What a page says besides what the question holds.
+#[derive(Clone, Debug)]
+pub struct Around {
+    pub other: Other,
+    pub now: DateTime<Local>,
+    pub answer: Option<Side>,
+    /// The side that is another one now than when somebody answered.
+    pub again: Both<bool>,
+    pub after: Option<After>,
+    /// How many questions have no answer yet, and how many there are.
+    pub open: usize,
+    pub all: usize,
+    /// The name of a vault others see too.
+    pub shared: Option<SharedString>,
+}
+
+/// One line of the list.
+#[derive(Clone, PartialEq, Eq)]
+pub struct DifferenceLine {
+    pub thing: Thing,
+    pub name: SharedString,
+    /// What differs: "Password and 3 more".
+    pub what: SharedString,
+    /// "from this Mac", once it is answered.
+    pub from: Option<SharedString>,
+    /// The whole line, for VoiceOver.
+    pub says: SharedString,
+}
+
+/// The page about one thing.
+#[derive(Clone, PartialEq)]
+pub struct DifferencePage {
+    pub thing: Thing,
+    pub name: SharedString,
+    pub what: SharedString,
+    /// Why somebody is asked, sentence by sentence.
+    pub why: Vec<SharedString>,
+    pub fields: Vec<TwoSides>,
+    /// How many differences have no row.
+    pub left_out: usize,
+    /// What there is only one value of: of something deleted all that would
+    /// go, and otherwise what holds with either answer and helps to try one.
+    pub once: Vec<OnceVm>,
+    /// Whether `once` holds with either answer, so that it stands under a head
+    /// that says so.
+    pub is_either_way: bool,
+    pub question: SharedString,
+    pub answers: [AnswerVm; 2],
+    /// What becomes of the side nobody takes, and then when it is saved.
+    pub fate: Vec<SharedString>,
+    /// Something can be gone after an answer. It has a sign, and the answers
+    /// wait until all of the page was on the screen. Until then this sentence
+    /// stands before the others.
+    pub look_first: Option<SharedString>,
+}
+
+/// One field with both of its values.
+#[derive(Clone, PartialEq, Eq)]
+pub struct TwoSides {
+    pub what: What,
+    pub name: SharedString,
+    pub sides: [SideVm; 2],
+}
+
+/// One field with one value.
+#[derive(Clone, PartialEq, Eq)]
+pub struct OnceVm {
+    pub what: What,
+    pub name: SharedString,
+    pub value: Value,
+}
+
+/// The value of one side.
+#[derive(Clone, PartialEq, Eq)]
+pub struct SideVm {
+    pub side: Side,
+    pub label: SharedString,
+    pub value: Value,
+    pub show: SharedString,
+    pub hide: SharedString,
+    pub copy: SharedString,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct AnswerVm {
+    pub side: Side,
+    pub label: SharedString,
+    /// What VoiceOver reads for it.
+    pub says: SharedString,
+    pub chosen: bool,
+}
+
+const SIDES: [Side; 2] = [Side::Local, Side::Remote];
+
+fn opposite(side: Side) -> Side {
+    match side {
+        Side::Local => Side::Remote,
+        Side::Remote => Side::Local,
+    }
+}
+
+/// The name of a side, over its value.
+fn side(other: Other, side: Side) -> SharedString {
+    match (other, side) {
+        (Other::Cloud(_), Side::Local) => tr!("differences.side.mac"),
+        (Other::Cloud(place), Side::Remote) => place.display_name().into(),
+        (Other::File, Side::Local) => tr!("differences.side.app"),
+        (Other::File, Side::Remote) => tr!("differences.side.file"),
+    }
+}
+
+/// "from this Mac".
+fn from(other: Other, side: Side) -> SharedString {
+    match (other, side) {
+        (Other::Cloud(_), Side::Local) => tr!("differences.from.mac"),
+        (Other::Cloud(place), Side::Remote) => {
+            tr!("differences.from.cloud", place = place.display_name())
+        }
+        (Other::File, Side::Local) => tr!("differences.from.app"),
+        (Other::File, Side::Remote) => tr!("differences.from.file"),
+    }
+}
+
+/// "on this Mac", in the middle of a sentence.
+fn on(other: Other, side: Side) -> SharedString {
+    match (other, side) {
+        (Other::Cloud(_), Side::Local) => tr!("differences.on.mac"),
+        (Other::Cloud(place), Side::Remote) => {
+            tr!("differences.on.cloud", place = place.display_name())
+        }
+        (Other::File, Side::Local) => tr!("differences.on.app"),
+        (Other::File, Side::Remote) => tr!("differences.on.file"),
+    }
+}
+
+/// "On this Mac", at the start of one.
+fn on_first(other: Other, side: Side) -> SharedString {
+    match (other, side) {
+        (Other::Cloud(_), Side::Local) => tr!("differences.on_first.mac"),
+        (Other::Cloud(place), Side::Remote) => {
+            tr!("differences.on_first.cloud", place = place.display_name())
+        }
+        (Other::File, Side::Local) => tr!("differences.on_first.app"),
+        (Other::File, Side::Remote) => tr!("differences.on_first.file"),
+    }
+}
+
+/// "today at 10:42". The model has the time of the world, the page that of
+/// this Mac.
+fn when(at: NaiveDateTime, now: DateTime<Local>) -> SharedString {
+    let at = at.and_utc().with_timezone(&now.timezone());
+    let time = fmt::time(&at);
+    let (day, today) = (at.date_naive(), now.date_naive());
+    if day == today {
+        tr!("differences.when.today", time = time)
+    } else if Some(day) == today.checked_sub_days(Days::new(1)) {
+        tr!("differences.when.yesterday", time = time)
+    } else {
+        tr!("differences.when.day", date = fmt::date(&at), time = time)
+    }
+}
+
+/// The line under the head of the list.
+pub fn between(other: Other) -> SharedString {
+    match other {
+        Other::Cloud(place) => tr!("differences.between.cloud", place = place.display_name()),
+        Other::File => tr!("differences.between.file"),
+    }
+}
+
+/// How far somebody is, where there is more than one question.
+pub fn answered(open: usize, all: usize) -> SharedString {
+    match all.saturating_sub(open) {
+        0 => tr!("differences.answered.none"),
+        _ if open == 0 => tr!("differences.answered.all"),
+        answered => tr!("differences.answered.some", answered = answered, all = all),
+    }
+}
+
+/// The sentence under the list.
+pub fn waits(other: Other, vault: &SharedString) -> SharedString {
+    match other {
+        Other::Cloud(_) => tr!("differences.waits.cloud", vault = vault),
+        Other::File => tr!("differences.waits.file"),
+    }
+}
+
+/// The questions in the order of the list, by their place in `questions`: as
+/// they come, by name, with folders and settings after the entries. With many
+/// entries those with a secret come first, and the second number says how
+/// many they are.
+pub fn order(questions: &[Question]) -> (Vec<usize>, Option<usize>) {
+    let is_entry = |question: &&Question| matches!(question.thing, Thing::Entry(_));
+    let mut order: Vec<usize> = (0..questions.len()).collect();
+    if questions.iter().filter(is_entry).count() < SECRETS_FIRST {
+        return (order, None);
+    }
+    let has_none = |at: &usize| questions[*at].kind() != Kind::Secret;
+    order.sort_by_key(has_none);
+    let secrets = order.iter().filter(|at| !has_none(at)).count();
+    (order, Some(secrets).filter(|secrets| *secrets > 0))
+}
+
+pub fn line(question: &Question, answer: Option<Side>, other: Other) -> DifferenceLine {
+    let name = name_of(question);
+    let what = in_short(question, other);
+    let from = answer.map(|side| from(other, side));
+    DifferenceLine {
+        thing: question.thing.clone(),
+        says: match &from {
+            None => tr!("differences.row.open", name = name, what = what),
+            Some(from) => {
+                tr!(
+                    "differences.row.answered",
+                    name = name,
+                    what = what,
+                    from = from
+                )
+            }
+        },
+        name,
+        what,
+        from,
+    }
+}
+
+/// The title of an entry, the name of a folder, or what a setting is called.
+fn name_of(question: &Question) -> SharedString {
+    let named = || names::some_name(&question.name);
+    match &question.thing {
+        Thing::Entry(_) => named().unwrap_or_else(|| tr!("main.entry.untitled")),
+        Thing::Folder(_) => {
+            named().unwrap_or_else(|| tr!("save.two_versions.value.unnamed_folder"))
+        }
+        Thing::Setting(setting) => match setting {
+            Setting::Name => tr!("save.two_versions.field.vault_name"),
+            Setting::Description => tr!("save.two_versions.field.description"),
+            Setting::DefaultUser => tr!("save.two_versions.field.default_username"),
+            Setting::Trash => tr!("differences.field.trash"),
+            Setting::Templates => tr!("save.two_versions.field.templates"),
+            Setting::Rest => match &question.differences[..] {
+                [one] => values::name(&one.what, &question.thing),
+                _ => tr!("save.two_versions.settings"),
+            },
+            Setting::IconName(_) => tr!("save.two_versions.field.icon_name"),
+            Setting::OtherProgram(key) => match names::some_name(key) {
+                Some(key) => tr!("differences.field.other_program", key = key),
+                None => tr!("differences.field.other_programs"),
+            },
+        },
+    }
+}
+
+fn in_short(question: &Question, other: Other) -> SharedString {
+    if let Some(Deletion { on: side, .. }) = question.deleted {
+        return tr!("differences.row.deleted", on = on(other, side));
+    }
+    if matches!(question.thing, Thing::Setting(_)) {
+        return tr!("save.two_versions.settings");
+    }
+    let count = question.differences.len();
+    names_of(question, if count > 2 { 1 } else { 2 })
+}
+
+/// The first of what differs by their names, and how many more there are.
+fn names_of(question: &Question, first: usize) -> SharedString {
+    let mut parts: Vec<SharedString> = Vec::new();
+    for difference in question.differences.iter().take(first) {
+        let name = values::name(&difference.what, &question.thing);
+        // An own field can be called like a usual one.
+        if !parts.contains(&name) {
+            parts.push(name);
+        }
+    }
+    let more = question.differences.len() - parts.len();
+    enumerated(parts, more).unwrap_or_default()
+}
+
+/// Whether only the place of something is asked about.
+fn is_only_place(question: &Question) -> bool {
+    question.deleted.is_none()
+        && matches!(&question.differences[..], [one] if one.what == What::Folder)
+}
+
+pub fn page(question: &Question, around: &Around) -> DifferencePage {
+    let other = around.other;
+    let fields = question.differences.iter().take(MOST_ROWS);
+    let fields: Vec<TwoSides> = fields
+        .map(|difference| two_sides(difference, question, around))
+        .collect();
+    let (mut fate, lost) = fate(question, around);
+    fate.push(saved(around));
+    DifferencePage {
+        thing: question.thing.clone(),
+        name: name_of(question),
+        what: heading(question, other),
+        why: why(question, around),
+        left_out: question.differences.len() - fields.len(),
+        fields,
+        once: once(question, around.now),
+        is_either_way: question.deleted.is_none(),
+        question: asks(question),
+        answers: answers(question, around),
+        fate,
+        look_first: lost.then(|| tr!("differences.fate.look_first")),
+    }
+}
+
+fn two_sides(difference: &Difference, question: &Question, around: &Around) -> TwoSides {
+    let name = values::name(&difference.what, &question.thing);
+    let values = values::both(difference, around.other, around.now);
+    let sides = SIDES.map(|at| {
+        let from = from(around.other, at);
+        SideVm {
+            side: at,
+            label: side(around.other, at),
+            value: values.on(at).clone(),
+            show: tr!("differences.show", field = name, from = from),
+            hide: tr!("differences.hide", field = name, from = from),
+            copy: tr!("differences.copy", field = name, from = from),
+        }
+    });
+    TwoSides {
+        what: difference.what.clone(),
+        name,
+        sides,
+    }
+}
+
+/// What somebody needs to try a password: the user and the website, where
+/// both answers leave them as they are. Of a deleted entry all it holds, apart
+/// from its title and its folder, which the head of the page has.
+fn once(question: &Question, now: DateTime<Local>) -> Vec<OnceVm> {
+    if !matches!(question.thing, Thing::Entry(_)) {
+        return Vec::new();
+    }
+    let is_deleted = question.deleted.is_some();
+    let is_meant = |what: &What| match what {
+        What::User | What::Website => true,
+        What::Name | What::Folder => false,
+        _ => is_deleted,
+    };
+    let settled = question.settled.iter();
+    settled
+        .filter(|(what, shown)| is_meant(what) && *shown != Shown::NotSet)
+        .take(MOST_ROWS)
+        .map(|(what, shown)| OnceVm {
+            what: what.clone(),
+            name: values::name(what, &question.thing),
+            value: values::value(what, shown, now),
+        })
+        .collect()
+}
+
+fn heading(question: &Question, other: Other) -> SharedString {
+    if let Some(deletion) = &question.deleted {
+        let on = on(other, Side::Remote);
+        return match deletion.on {
+            Side::Remote => tr!("differences.what.deleted_there", on = on),
+            Side::Local => tr!("differences.what.deleted_here", on = on),
+        };
+    }
+    match &question.differences[..] {
+        [one] => match one.what {
+            What::Folder => tr!("differences.what.folders"),
+            What::Password => tr!("differences.what.passwords"),
+            What::Name => tr!("differences.what.names"),
+            What::EarlierVersions => tr!("differences.what.numbers"),
+            _ => tr!(
+                "differences.what.field",
+                field = values::name(&one.what, &question.thing)
+            ),
+        },
+        all => {
+            let first = if all.len() > NAMED { NAMED - 1 } else { NAMED };
+            tr!(
+                "differences.what.several",
+                fields = names_of(question, first)
+            )
+        }
+    }
+}
+
+/// Why somebody is asked: what comes first, what is known about the time, and
+/// how much one answer decides.
+fn why(question: &Question, around: &Around) -> Vec<SharedString> {
+    let mut says = Vec::new();
+    says.extend(around.after.map(|after| match after {
+        After::Edit => tr!("differences.why.edit_first"),
+        After::ChangePassword => tr!("differences.why.password_first"),
+    }));
+    let changed = SIDES.into_iter().find(|side| *around.again.on(*side));
+    says.extend(changed.map(|side| {
+        let on_first = on_first(around.other, side);
+        tr!("differences.why.again", on_first = on_first)
+    }));
+    if let Some(deletion) = &question.deleted {
+        says.push(deleted(deletion, around));
+        if matches!(question.thing, Thing::Folder(_)) && deletion.entries > 0 {
+            says.push(tp!("differences.why.folder_holds", deletion.entries));
+        }
+        return says;
+    }
+    if let Some(why) = question.content.or(question.place) {
+        says.extend(times(question, why, around));
+    }
+    says.extend(about_these(question));
+    match question.differences.len() {
+        0 | 1 => {}
+        2 => says.push(tr!("differences.why.for_both")),
+        count => says.push(tr!(
+            "differences.why.for_all",
+            count = fmt::integer(count as u64, current_language())
+        )),
+    }
+    says
+}
+
+fn deleted(deletion: &Deletion, around: &Around) -> SharedString {
+    let has_it = opposite(deletion.on);
+    let gone = deletion.at.map(|at| when(at, around.now));
+    let changed = deletion.changed.map(|at| when(at, around.now));
+    match (changed, gone) {
+        (Some(changed), Some(gone)) => tr!(
+            "differences.why.changed_and_deleted",
+            on_first = on_first(around.other, has_it),
+            when = changed,
+            on = on(around.other, deletion.on),
+            when_there = gone
+        ),
+        (None, Some(gone)) => tr!(
+            "differences.why.deleted",
+            on_first = on_first(around.other, deletion.on),
+            when = gone
+        ),
+        (_, None) => tr!("differences.why.cannot_tell_folder"),
+    }
+}
+
+/// What is known about the time, and what follows from it.
+fn times(question: &Question, why: Why, around: &Around) -> Vec<SharedString> {
+    let Around { other, now, .. } = *around;
+    let cannot_tell = if is_only_place(question) {
+        tr!("differences.why.cannot_tell_folder")
+    } else if matches!(&question.differences[..], [one] if one.what == What::Password) {
+        tr!("differences.why.cannot_tell_password")
+    } else {
+        tr!("differences.why.cannot_tell")
+    };
+    let no_time = |which: Which| match side_of(which) {
+        Some(side) => tr!("differences.why.no_time", on_first = on_first(other, side)),
+        None => tr!("differences.why.no_times"),
+    };
+    let first = match (why.reason, why.times.here, why.times.there) {
+        (Reason::Future(which), here, there) => {
+            let at = side_of(which).and_then(|side| {
+                let at = if side == Side::Local { here } else { there };
+                Some((side, at?))
+            });
+            match at {
+                Some((side, at)) => tr!(
+                    "differences.why.future",
+                    on_first = on_first(other, side),
+                    date = fmt::date(&at.and_utc().with_timezone(&now.timezone()))
+                ),
+                None => tr!("differences.why.both_future"),
+            }
+        }
+        (Reason::NoTime(which), _, _) => no_time(which),
+        (_, None, None) => no_time(Which::BothSides),
+        (_, None, Some(_)) => no_time(Which::Here),
+        (_, Some(_), None) => no_time(Which::There),
+        (_, Some(here), Some(there)) if here == there => {
+            tr!("differences.why.same_time", when = when(here, now))
+        }
+        (_, Some(here), Some(there)) => {
+            let says = tr!(
+                "differences.why.two_times",
+                on_first = on_first(other, Side::Local),
+                when = when(here, now),
+                on = on(other, Side::Remote),
+                when_there = when(there, now)
+            );
+            return vec![says, tr!("differences.why.later")];
+        }
+    };
+    vec![first, cannot_tell]
+}
+
+/// The one side that is meant, or `None` for both.
+fn side_of(which: Which) -> Option<Side> {
+    match which {
+        Which::Here => Some(Side::Local),
+        Which::There => Some(Side::Remote),
+        Which::BothSides => None,
+    }
+}
+
+/// What a value is about where its name does not say it, and what a folder
+/// passes on to its entries.
+fn about_these(question: &Question) -> Vec<SharedString> {
+    let has = |what: What| question.differences.iter().any(|one| one.what == what);
+    let mut says = Vec::new();
+    if let [one] = &question.differences[..] {
+        match (&one.what, &one.values.here, &one.values.there) {
+            (
+                What::Attachments,
+                Shown::Attachments { count: here, .. },
+                Shown::Attachments { count: there, .. },
+            ) if here == there => says.push(tr!("differences.why.same_count")),
+            (What::EarlierVersions, _, _) => says.push(tr!("differences.why.versions_kept")),
+            _ => {}
+        }
+    }
+    if !matches!(question.thing, Thing::Folder(_)) {
+        return says;
+    }
+    if has(What::Folder) {
+        says.push(tr!("differences.why.folder_moves"));
+    }
+    if has(What::Searchable) {
+        says.push(tr!("differences.why.folder_search"));
+    }
+    if has(What::TypingOn) || has(What::TypingSequence) {
+        says.push(tr!("differences.why.folder_typing"));
+    }
+    let looks = |one: &Difference| matches!(one.what, What::Name | What::Notes | What::Icon);
+    if question.differences.iter().all(looks) {
+        says.push(tr!("differences.why.folder_only"));
+    }
+    says
+}
+
+fn asks(question: &Question) -> SharedString {
+    let is_folder = matches!(question.thing, Thing::Folder(_));
+    if question.deleted.is_some() {
+        return if is_folder {
+            tr!("differences.question.folder_stays")
+        } else {
+            tr!("differences.question.entry_stays")
+        };
+    }
+    match &question.differences[..] {
+        [one] => match one.what {
+            What::Folder if is_folder => tr!("differences.question.folder_place"),
+            What::Folder => tr!("differences.question.entry_place"),
+            What::Password => tr!("differences.question.password"),
+            What::Name => tr!("differences.question.name"),
+            What::Attachments => tr!("differences.question.attachments"),
+            What::EarlierVersions => tr!("differences.question.number"),
+            _ => tr!("differences.question.anything"),
+        },
+        _ if matches!(question.thing, Thing::Setting(_)) => {
+            tr!("differences.question.settings")
+        }
+        _ => tr!("differences.question.several"),
+    }
+}
+
+/// The two answers: this side first, and of something deleted the one that
+/// keeps it.
+fn answers(question: &Question, around: &Around) -> [AnswerVm; 2] {
+    let answer = |side: Side, label: SharedString, says: SharedString| AnswerVm {
+        side,
+        label,
+        says,
+        chosen: around.answer == Some(side),
+    };
+    if let Some(deletion) = &question.deleted {
+        let keep = if matches!(question.thing, Thing::Folder(_)) {
+            tr!("differences.answer.keep_folder")
+        } else {
+            tr!("differences.answer.keep_entry")
+        };
+        let goes = if deletion.to_trash {
+            tr!("differences.answer.to_trash")
+        } else {
+            tr!("differences.answer.delete")
+        };
+        return [
+            answer(opposite(deletion.on), keep.clone(), keep),
+            answer(deletion.on, goes.clone(), goes),
+        ];
+    }
+    let other = around.other;
+    SIDES.map(|side| {
+        if is_only_place(question) {
+            let label = tr!("differences.answer.as_on", on = on(other, side));
+            let says = tr!("differences.answer.says_folder", from = from(other, side));
+            return answer(side, label, says);
+        }
+        let label = match (other, side) {
+            (Other::Cloud(_), Side::Local) => tr!("differences.answer.mac"),
+            (Other::Cloud(place), Side::Remote) => {
+                tr!("differences.answer.cloud", place = place.display_name())
+            }
+            (Other::File, Side::Local) => tr!("differences.answer.app"),
+            (Other::File, Side::Remote) => tr!("differences.answer.file"),
+        };
+        let from = from(other, side);
+        let says = match &question.differences[..] {
+            [one] if one.what == What::Password => {
+                tr!("differences.answer.says_password", from = from)
+            }
+            _ => tr!("differences.answer.says_details", from = from),
+        };
+        answer(side, label, says)
+    })
+}
+
+/// What becomes of the side nobody takes, and whether something is gone then.
+fn fate(question: &Question, around: &Around) -> (Vec<SharedString>, bool) {
+    if let Some(deletion) = &question.deleted {
+        return if deletion.to_trash {
+            (vec![tr!("differences.fate.from_the_trash")], false)
+        } else {
+            (vec![tr!("differences.fate.no_trash")], true)
+        };
+    }
+    if is_only_place(question) {
+        return (vec![tr!("differences.fate.can_move")], false);
+    }
+    let is_one = question.differences.len() == 1;
+    let gone = || {
+        if is_one {
+            tr!("differences.fate.gone")
+        } else {
+            tr!("differences.fate.all_gone")
+        }
+    };
+    match &question.thing {
+        Thing::Entry(_) => {
+            let (mut says, lost) = fate_of_an_entry(question, around, is_one, gone);
+            if question.place.is_some() {
+                says.push(tr!("differences.fate.folder_goes"));
+            }
+            (says, lost)
+        }
+        Thing::Folder(_) => (vec![gone(), tr!("msg.folder_no_history")], true),
+        Thing::Setting(_) => {
+            let mut says = vec![gone(), tr!("differences.fate.no_versions_of_settings")];
+            says.extend(oldest_go(question));
+            (says, true)
+        }
+    }
+}
+
+fn fate_of_an_entry(
+    question: &Question,
+    around: &Around,
+    is_one: bool,
+    gone: impl Fn() -> SharedString,
+) -> (Vec<SharedString>, bool) {
+    let too_few = || tr!("differences.fate.too_few_versions");
+    let stays = |side: Side| *question.other_stays.on(side);
+    if let Some(taken) = around.answer {
+        let left = opposite(taken);
+        let from = from(around.other, left);
+        return match (stays(left), is_one) {
+            (true, true) => (vec![tr!("differences.fate.stays_from", from = from)], false),
+            (true, false) => (vec![tr!("differences.fate.stay_from", from = from)], false),
+            (false, _) => (vec![gone(), too_few()], true),
+        };
+    }
+    match SIDES.map(stays) {
+        [true, true] if is_one => (vec![tr!("differences.fate.stays")], false),
+        [true, true] => (vec![tr!("differences.fate.stay")], false),
+        [false, false] => (vec![gone(), too_few()], true),
+        [here, _] => {
+            let goes = if here { Side::Remote } else { Side::Local };
+            let from = from(around.other, goes);
+            let says = tr!("differences.fate.gone_from", from = from);
+            (vec![says, too_few()], true)
+        }
+    }
+}
+
+/// Two numbers of earlier versions to keep: with the smaller one some go.
+fn oldest_go(question: &Question) -> Option<SharedString> {
+    let mut all = question.differences.iter();
+    let one = all.find(|one| one.what == What::EarlierVersions)?;
+    let number = |shown: &Shown| match shown {
+        Shown::Number(number) => Some(*number),
+        _ => None,
+    };
+    let two = [number(&one.values.here), number(&one.values.there)];
+    let fewer = two.into_iter().flatten().min()?;
+    let count = fmt::integer(fewer, current_language());
+    Some(tr!("differences.fate.oldest_go", count = count))
+}
+
+/// When an answer goes into the file.
+fn saved(around: &Around) -> SharedString {
+    if around.answer.is_some() || around.open > 1 {
+        return tr!("differences.saved.after_the_last");
+    }
+    let count = || fmt::integer(around.all as u64, current_language());
+    match (&around.shared, around.all > 1) {
+        (None, false) => tr!("differences.saved.at_once"),
+        (Some(vault), false) => tr!("differences.saved.at_once_for", vault = vault),
+        (None, true) => tr!("differences.saved.all", count = count()),
+        (Some(vault), true) => tr!("differences.saved.all_for", count = count(), vault = vault),
+    }
+}
+
+/// Numbers and kinds only: the words are out of a vault.
+impl std::fmt::Debug for DifferencePage {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("DifferencePage")
+            .field("fields", &self.fields.len())
+            .field("left_out", &self.left_out)
+            .field("once", &self.once.len())
+            .field("loses", &self.look_first.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for DifferenceLine {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("DifferenceLine")
+            .field("answered", &self.from.is_some())
+            .finish_non_exhaustive()
+    }
+}

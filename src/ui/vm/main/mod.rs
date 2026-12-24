@@ -37,6 +37,7 @@
 mod apart;
 mod clock;
 mod detail;
+pub mod differences;
 mod folders;
 mod index;
 pub mod landscape;

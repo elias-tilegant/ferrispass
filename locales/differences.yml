@@ -1,0 +1,434 @@
+_version: 2
+# The place "Differences": what two copies of a vault do not agree about, and
+# which of the two stays. The names of fields and of values are those of
+# save.yml and main.yml.
+#
+# %{from} is one of `from`, %{on} one of `on` and %{on_first} one of
+# `on_first`. %{when} is one of `when`.
+differences:
+  name:
+    en: Differences
+    de: Unterschiede
+  open:
+    one:
+      en: "%{count} open"
+      de: "%{count} offen"
+    other:
+      en: "%{count} open"
+      de: "%{count} offen"
+  # The line under the head of the list.
+  between:
+    cloud:
+      en: Between this Mac and %{place}
+      de: Zwischen diesem Mac und %{place}
+    file:
+      en: Between FerrisPass and the file
+      de: Zwischen FerrisPass und der Datei
+  answered:
+    none:
+      en: All open
+      de: Alle offen
+    some:
+      en: "%{answered} of %{all} answered"
+      de: "%{answered} von %{all} beantwortet"
+    all:
+      en: All answered
+      de: Alle beantwortet
+  # Under the list.
+  waits:
+    cloud:
+      en: Until you decide, %{vault} does not sync.
+      de: Bis du entscheidest, gleicht %{vault} nicht ab.
+    file:
+      en: Until you decide, your changes are not in the file.
+      de: Bis du entscheidest, stehen deine Änderungen nicht in der Datei.
+  # The two sides, over their values. The one in a cloud has the name of the
+  # place.
+  side:
+    mac:
+      en: This Mac
+      de: Dieser Mac
+    app:
+      en: In FerrisPass
+      de: In FerrisPass
+    file:
+      en: In the file
+      de: In der Datei
+  from:
+    mac:
+      en: from this Mac
+      de: von diesem Mac
+    cloud:
+      en: from %{place}
+      de: aus %{place}
+    app:
+      en: from FerrisPass
+      de: aus FerrisPass
+    file:
+      en: from the file
+      de: aus der Datei
+  "on":
+    mac:
+      en: on this Mac
+      de: auf diesem Mac
+    cloud:
+      en: in %{place}
+      de: in %{place}
+    app:
+      en: in FerrisPass
+      de: in FerrisPass
+    file:
+      en: in the file
+      de: in der Datei
+  on_first:
+    mac:
+      en: On this Mac
+      de: Auf diesem Mac
+    cloud:
+      en: In %{place}
+      de: In %{place}
+    app:
+      en: In FerrisPass
+      de: In FerrisPass
+    file:
+      en: In the file
+      de: In der Datei
+  # In the middle of a sentence.
+  when:
+    today:
+      en: today at %{time}
+      de: heute um %{time}
+    yesterday:
+      en: yesterday at %{time}
+      de: gestern um %{time}
+    day:
+      en: on %{date} at %{time}
+      de: am %{date} um %{time}
+  # A row of the list, after the name of what differs.
+  row:
+    deleted:
+      en: Deleted %{on}
+      de: Gelöscht %{on}
+    # For VoiceOver: "Bookshop, Password, open".
+    open:
+      en: "%{name}, %{what}, open"
+      de: "%{name}, %{what}, offen"
+    answered:
+      en: "%{name}, %{what}, %{from}, not saved yet"
+      de: "%{name}, %{what}, %{from}, noch nicht gesichert"
+  # What differs, as a heading.
+  what:
+    passwords:
+      en: Two different passwords
+      de: Zwei verschiedene Passwörter
+    names:
+      en: Two different names
+      de: Zwei verschiedene Namen
+    numbers:
+      en: Two different numbers
+      de: Zwei verschiedene Zahlen
+    folders:
+      en: Put in two different folders
+      de: In zwei verschiedene Ordner gelegt
+    # Any other field by its name, which can be a word somebody has made up.
+    field:
+      en: "Different: %{field}"
+      de: "Verschieden: %{field}"
+    several:
+      en: "%{fields} are different"
+      de: "%{fields} sind verschieden"
+    deleted_there:
+      en: Changed here, deleted %{on}
+      de: Hier geändert, %{on} gelöscht
+    deleted_here:
+      en: Deleted here, changed %{on}
+      de: Hier gelöscht, %{on} geändert
+  # Under it, why somebody is asked.
+  why:
+    edit_first:
+      en: Decide this first. Editing opens right after.
+      de: Entscheide das zuerst. Danach öffnet sich das Bearbeiten.
+    password_first:
+      en: Decide this first. The page for the new password opens right after.
+      de: Entscheide das zuerst. Danach öffnet sich die Seite für das neue Passwort.
+    # The answer was about something that is another one by now.
+    again:
+      en: "%{on_first} it has changed once more. Your answer was for what was there before."
+      de: "%{on_first} hat es sich noch einmal geändert. Deine Antwort galt für das davor."
+    same_time:
+      en: It was changed on both sides %{when}.
+      de: Auf beiden Seiten %{when} geändert.
+    two_times:
+      en: "%{on_first} it was changed %{when}, %{on} %{when_there}."
+      de: "%{on_first} %{when} geändert, %{on} %{when_there}."
+    no_time:
+      en: "%{on_first} the last change has no time."
+      de: "%{on_first} hat die letzte Änderung keine Zeit."
+    no_times:
+      en: On both sides the last change has no time.
+      de: Auf beiden Seiten hat die letzte Änderung keine Zeit.
+    future:
+      en: "%{on_first} the last change is dated %{date}."
+      de: "%{on_first} ist die letzte Änderung auf den %{date} datiert."
+    both_future:
+      en: On both sides the last change is dated in the future.
+      de: Auf beiden Seiten ist die letzte Änderung in die Zukunft datiert.
+    cannot_tell_password:
+      en: FerrisPass can't tell which one is newer.
+      de: Welches neuer ist, weiß FerrisPass nicht.
+    cannot_tell:
+      en: FerrisPass can't tell which is newer.
+      de: Was neuer ist, weiß FerrisPass nicht.
+    cannot_tell_folder:
+      en: FerrisPass can't tell which came last.
+      de: Was zuletzt war, weiß FerrisPass nicht.
+    later:
+      en: The later one need not be the right one.
+      de: Das spätere muss nicht das richtige sein.
+    deleted:
+      en: "%{on_first} it was deleted for good %{when}."
+      de: "%{on_first} %{when} endgültig gelöscht."
+    changed_and_deleted:
+      en: "%{on_first} it was changed %{when}, %{on} it was deleted for good %{when_there}."
+      de: "%{on_first} %{when} geändert, %{on} %{when_there} endgültig gelöscht."
+    same_count:
+      en: Both sides have the same number, but not the same files.
+      de: Auf beiden Seiten gleich viele, aber nicht dieselben.
+    versions_kept:
+      en: This is how many the vault keeps of each entry.
+      de: So viele hebt der Tresor von jedem Eintrag auf.
+    # How much one answer decides.
+    for_both:
+      en: Your answer applies to both.
+      de: Deine Antwort gilt für beides.
+    for_all:
+      en: Your answer applies to all %{count} together.
+      de: Deine Antwort gilt für alle %{count} zusammen.
+    # A folder, and what is in it.
+    folder_only:
+      en: The entries in the folder are not affected.
+      de: Die Einträge im Ordner betrifft das nicht.
+    folder_search:
+      en: The search also applies to the entries in the folder.
+      de: Die Suche gilt auch für die Einträge im Ordner.
+    folder_typing:
+      en: Typing in also applies to the entries in the folder.
+      de: Das Eintippen gilt auch für die Einträge im Ordner.
+    folder_moves:
+      en: The entries in the folder move with it.
+      de: Die Einträge im Ordner ziehen mit um.
+    folder_holds:
+      one:
+        en: There is %{count} entry in it.
+        de: Darin liegt %{count} Eintrag.
+      other:
+        en: There are %{count} entries in it.
+        de: Darin liegen %{count} Einträge.
+  value:
+    not_set:
+      en: not set
+      de: nicht festgelegt
+    there:
+      en: there
+      de: vorhanden
+    not_there:
+      en: not there
+      de: nicht vorhanden
+    # After a value that reads the same on both sides, or that nobody can read.
+    reads_the_same:
+      en: "%{value} (not the same as %{on})"
+      de: "%{value} (anders als %{on})"
+    versions_each:
+      en: "%{count} per entry"
+      de: "%{count} je Eintrag"
+    file:
+      en: "%{name} (%{size})"
+      de: "%{name} (%{size})"
+    # The one-time key itself is never shown.
+    set_up:
+      en: set up
+      de: eingerichtet
+  # Fields that have no name anywhere else.
+  field:
+    one_time_key:
+      en: One-time code
+      de: Einmalcode
+    two_ways:
+      en: Typing in two ways
+      de: Eintippen auf zwei Wegen
+    windows:
+      en: Windows to type into
+      de: Fenster zum Eintippen
+    trash:
+      en: Trash
+      de: Papierkorb
+    trash_folder:
+      en: Folder of the Trash
+      de: Ordner des Papierkorbs
+    # Which of an entry's fields stand behind dots.
+    hidden_fields:
+      en: Hidden fields
+      de: Verdeckte Felder
+    other_programs:
+      en: Data of other programs
+      de: Daten anderer Programme
+    # One value that another program keeps in the vault, under its own name.
+    other_program:
+      en: "Data of another program: %{key}"
+      de: "Daten eines anderen Programms: %{key}"
+  # The buttons of one side, for VoiceOver and the tooltip.
+  show:
+    en: Show %{field} %{from}
+    de: "%{field} %{from} zeigen"
+  hide:
+    en: Hide %{field} %{from}
+    de: "%{field} %{from} verbergen"
+  copy:
+    en: Copy %{field} %{from}
+    de: "%{field} %{from} kopieren"
+  differs_from:
+    en: different from character %{at} on
+    de: verschieden ab Zeichen %{at}
+  either_way:
+    en: The same either way
+    de: Gilt in beiden Fällen
+  # The question over the two answers.
+  question:
+    password:
+      en: Which password should stay?
+      de: Welches Passwort soll bleiben?
+    name:
+      en: Which name should stay?
+      de: Welcher Name soll bleiben?
+    attachments:
+      en: Which attachments should stay?
+      de: Welche Anhänge sollen bleiben?
+    number:
+      en: Which number should apply?
+      de: Welche Zahl soll gelten?
+    settings:
+      en: Which settings should stay?
+      de: Welche Einstellungen sollen bleiben?
+    anything:
+      en: What should stay?
+      de: Was soll bleiben?
+    several:
+      en: Which details should stay?
+      de: Welche Angaben sollen bleiben?
+    entry_place:
+      en: Where should the entry be?
+      de: Wo soll der Eintrag liegen?
+    folder_place:
+      en: Where should the folder be?
+      de: Wo soll der Ordner liegen?
+    entry_stays:
+      en: Should the entry stay?
+      de: Soll der Eintrag bleiben?
+    folder_stays:
+      en: Should the folder stay?
+      de: Soll der Ordner bleiben?
+  answer:
+    mac:
+      en: From this Mac
+      de: Von diesem Mac
+    cloud:
+      en: From %{place}
+      de: Aus %{place}
+    app:
+      en: From FerrisPass
+      de: Aus FerrisPass
+    file:
+      en: From the file
+      de: Aus der Datei
+    # Where something is.
+    as_on:
+      en: As %{on}
+      de: Wie %{on}
+    keep_entry:
+      en: Keep the entry
+      de: Eintrag behalten
+    keep_folder:
+      en: Keep the folder
+      de: Ordner behalten
+    to_trash:
+      en: Move it to the Trash
+      de: In den Papierkorb legen
+    delete:
+      en: Delete it for good
+      de: Endgültig löschen
+    # What VoiceOver reads for an answer.
+    says_password:
+      en: Keep the password %{from}
+      de: Passwort %{from} behalten
+    says_folder:
+      en: Keep the folder %{from}
+      de: Ordner %{from} behalten
+    says_details:
+      en: Keep the details %{from}
+      de: Angaben %{from} behalten
+  # Under the answers: what becomes of the side nobody takes.
+  fate:
+    stays:
+      en: The other one stays under Earlier versions.
+      de: Das andere bleibt unter Frühere Versionen.
+    stay:
+      en: The others stay under Earlier versions.
+      de: Die anderen bleiben unter Frühere Versionen.
+    stays_from:
+      en: The one %{from} stays under Earlier versions.
+      de: Das %{from} bleibt unter Frühere Versionen.
+    stay_from:
+      en: Those %{from} stay under Earlier versions.
+      de: Die %{from} bleiben unter Frühere Versionen.
+    gone:
+      en: The other one is gone then.
+      de: Das andere ist dann weg.
+    all_gone:
+      en: The others are gone then.
+      de: Die anderen sind dann weg.
+    # One side stays among the earlier versions, and this one would not.
+    gone_from:
+      en: What comes %{from} is gone if you don't take it.
+      de: Was %{from} kommt, ist weg, wenn du es nicht nimmst.
+    too_few_versions:
+      en: This vault does not keep enough earlier versions.
+      de: Dieser Tresor hebt nicht genug frühere Versionen auf.
+    folder_goes:
+      en: The other folder is not kept.
+      de: Der andere Ordner wird nicht aufgehoben.
+    no_versions_of_settings:
+      en: Settings have no earlier versions.
+      de: Für Einstellungen gibt es keine frühere Version.
+    oldest_go:
+      en: With %{count}, FerrisPass deletes the oldest where there are more.
+      de: Mit %{count} löscht FerrisPass die ältesten, wo es mehr sind.
+    can_move:
+      en: You can move it at any time.
+      de: Verschieben kannst du ihn jederzeit.
+    from_the_trash:
+      en: You can bring it back from the Trash.
+      de: Aus dem Papierkorb kannst du ihn zurückholen.
+    no_trash:
+      en: This vault has no Trash, so it is gone then.
+      de: Dieser Tresor hat keinen Papierkorb, deshalb ist er dann weg.
+    # Before the others, as long as a part of the page was not on the screen.
+    look_first:
+      en: Look at all of it first.
+      de: Sieh dir erst alles an.
+  # After it: when it is saved.
+  saved:
+    at_once:
+      en: Your click saves it.
+      de: Mit dem Klick wird gesichert.
+    at_once_for:
+      en: Your click saves it, for everyone in %{vault}.
+      de: Mit dem Klick wird gesichert, für alle in %{vault}.
+    after_the_last:
+      en: It is saved after the last answer.
+      de: Gesichert wird nach der letzten Antwort.
+    all:
+      en: With this answer FerrisPass saves all %{count}.
+      de: Mit dieser Antwort sichert FerrisPass alle %{count}.
+    all_for:
+      en: With this answer FerrisPass saves all %{count}, for everyone in %{vault}.
+      de: Mit dieser Antwort sichert FerrisPass alle %{count}, für alle in %{vault}.

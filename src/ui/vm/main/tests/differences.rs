@@ -1,0 +1,1183 @@
+//! What the place with differences says about a question, sentence by
+//! sentence. The questions come out of the comparison of two copies, so a
+//! sentence here is one somebody can get to read.
+
+use ::keepass::db::{EntryId, EntryMut, GroupId, Value as Kept};
+use chrono::NaiveDateTime;
+use proptest::prelude::*;
+use uuid::Uuid;
+
+use super::super::differences::{
+    After, Around, DifferencePage, Other, SideVm, Value, answered, between, line, order, page,
+    waits,
+};
+use super::*;
+use crate::i18n::fmt;
+use crate::keepass::append_version;
+use crate::keepass::merge::question::{
+    Both, Difference, Known, Question, Reason, Thing, What, Which, Why,
+};
+use crate::keepass::merge::{Side, compare};
+use crate::sync::config::SyncProvider;
+
+const ICLOUD: Other = Other::Cloud(SyncProvider::ICloudDrive);
+
+/// Everything secret in these vaults has this in it.
+const SECRET: &str = "s3cret";
+
+fn utc(at: DateTime<Local>) -> NaiveDateTime {
+    at.to_utc().naive_utc()
+}
+
+/// Two copies of one vault, and what is known about them.
+struct Copies {
+    here: Database,
+    there: Database,
+    known: Known,
+    shop: EntryId,
+}
+
+/// What is no secret is settled by its time, so only one time for both sides
+/// makes it a question.
+fn at_once() -> [DateTime<Local>; 2] {
+    [at(23, 9, 15); 2]
+}
+
+/// The same on both sides at noon of the 20th: a trash, two folders and the
+/// bookshop in one of them.
+fn copies() -> Copies {
+    let noon = Some(utc(at(20, 12, 0)));
+    let mut vault = Database::new();
+    let meta = &mut vault.meta;
+    for time in [
+        &mut meta.recyclebin_changed,
+        &mut meta.settings_changed,
+        &mut meta.database_name_changed,
+        &mut meta.database_description_changed,
+        &mut meta.default_username_changed,
+        &mut meta.entry_templates_group_changed,
+    ] {
+        *time = noon;
+    }
+    let mut root = vault.root_mut();
+    let mut ids = ["Papierkorb", "Haushalt", "Urlaub"].map(|name| {
+        let mut folder = root.add_group();
+        folder.name = name.into();
+        folder.times.last_modification = noon;
+        folder.times.location_changed = noon;
+        folder.id()
+    });
+    let [trash, home, _] = &mut ids;
+    vault.meta.recyclebin_enabled = Some(true);
+    vault.meta.recyclebin_uuid = Some(trash.uuid());
+    let mut home = vault.group_mut(*home).expect("the folder");
+    let mut entry = home.add_entry();
+    entry.set_unprotected(fields::TITLE, "Buchladen");
+    entry.set_unprotected(fields::USERNAME, "nora");
+    entry.set_unprotected(fields::URL, "https://buch.example/konto");
+    entry.set_protected(fields::PASSWORD, format!("{SECRET}-old"));
+    entry.times.creation = noon;
+    entry.times.last_modification = noon;
+    entry.times.location_changed = noon;
+    let shop = entry.id();
+    Copies {
+        here: vault.clone(),
+        there: vault,
+        known: Known::new(noon, []),
+        shop,
+    }
+}
+
+impl Copies {
+    fn change(
+        &mut self,
+        [here, there]: [DateTime<Local>; 2],
+        change: impl Fn(&mut EntryMut<'_>, &str),
+    ) {
+        for (vault, at, side) in [
+            (&mut self.here, here, "here"),
+            (&mut self.there, there, "there"),
+        ] {
+            let mut entry = vault.entry_mut(self.shop).expect("the entry");
+            append_version(&mut entry);
+            change(&mut entry, side);
+            entry.times.last_modification = Some(utc(at));
+        }
+    }
+
+    fn passwords(&mut self, at: [DateTime<Local>; 2]) {
+        self.change(at, |entry, side| {
+            entry.set_protected(fields::PASSWORD, format!("{SECRET}-{side}"));
+        });
+    }
+
+    fn put_into(&mut self, names: [&str; 2], at: DateTime<Local>) {
+        for (vault, name) in [(&mut self.here, names[0]), (&mut self.there, names[1])] {
+            let to = folder_named(vault, name);
+            let mut entry = vault.entry_mut(self.shop).expect("the entry");
+            entry.move_to(to).expect("the folder");
+            entry.times.location_changed = Some(utc(at));
+        }
+    }
+
+    fn questions(&self) -> Vec<Question> {
+        compare(&self.here, &self.there, &self.known)
+            .questions()
+            .to_vec()
+    }
+
+    #[track_caller]
+    fn asked(&self) -> Question {
+        let mut questions = self.questions();
+        assert_eq!(questions.len(), 1, "one question");
+        questions.remove(0)
+    }
+}
+
+fn folder_named(vault: &Database, name: &str) -> GroupId {
+    let mut folders = vault.iter_all_groups();
+    let folder = folders.find(|folder| folder.name == name);
+    folder.expect("the folder").id()
+}
+
+fn add_folder(vault: &mut Database, above: GroupId, name: &str) -> GroupId {
+    let mut above = vault.group_mut(above).expect("the folder");
+    let mut folder = above.add_group();
+    folder.name = name.into();
+    folder.id()
+}
+
+/// Between this Mac and iCloud Drive, with nothing answered.
+fn around() -> Around {
+    Around {
+        other: ICLOUD,
+        now: now(),
+        answer: None,
+        again: Both {
+            here: false,
+            there: false,
+        },
+        after: None,
+        open: 1,
+        all: 1,
+        shared: None,
+    }
+}
+
+fn all(says: &[SharedString]) -> String {
+    says.join(" ")
+}
+
+/// Both values of a row, with dots in place of a secret.
+fn row(page: &DifferencePage, at: usize) -> [String; 2] {
+    page.fields[at]
+        .sides
+        .each_ref()
+        .map(|side| read(&side.value))
+}
+
+fn read(value: &Value) -> String {
+    match value {
+        Value::Words(words) | Value::Lines(words) => words.to_string(),
+        Value::Secret => "•••".into(),
+    }
+}
+
+const TODAY: [(u32, u32, u32); 2] = [(23, 10, 12), (23, 9, 15)];
+
+fn today() -> [DateTime<Local>; 2] {
+    TODAY.map(|(day, hour, minute)| at(day, hour, minute))
+}
+
+#[test]
+fn two_passwords_are_the_usual_case() {
+    let mut copies = copies();
+    copies.passwords(today());
+    let question = copies.asked();
+    let [here, there] = today().map(|at| fmt::time(&at));
+
+    let asks = page(&question, &around());
+    assert_eq!(asks.name, "Buchladen");
+    assert_eq!(asks.what, "Two different passwords");
+    assert_eq!(
+        all(&asks.why),
+        format!(
+            "On this Mac it was changed today at {here}, in iCloud Drive today at {there}. \
+             The later one need not be the right one."
+        )
+    );
+    assert_eq!(asks.fields.len(), 1);
+    assert_eq!(asks.fields[0].name, "Password");
+    let [mac, cloud] = &asks.fields[0].sides;
+    assert_eq!([&mac.label, &cloud.label], ["This Mac", "iCloud Drive"]);
+    assert!(mac.value == Value::Secret && cloud.value == Value::Secret);
+    assert_eq!(mac.show, "Show Password from this Mac");
+    assert_eq!(cloud.copy, "Copy Password from iCloud Drive");
+    // To try one of them somebody needs these two.
+    assert!(asks.is_either_way);
+    let once: Vec<_> = asks.once.iter().map(|one| read(&one.value)).collect();
+    assert_eq!(once, ["nora", "buch.example"]);
+    assert_eq!(asks.question, "Which password should stay?");
+    let labels = asks.answers.each_ref().map(|answer| answer.label.clone());
+    assert_eq!(labels, ["From this Mac", "From iCloud Drive"]);
+    assert_eq!(asks.answers[1].says, "Keep the password from iCloud Drive");
+    assert_eq!(
+        all(&asks.fate),
+        "The other one stays under Earlier versions. Your click saves it."
+    );
+    assert_eq!(asks.look_first, None);
+
+    in_german(|| {
+        let [here, there] = today().map(|at| fmt::time(&at));
+        let asks = page(&question, &around());
+        assert_eq!(asks.what, "Zwei verschiedene Passwörter");
+        assert_eq!(
+            all(&asks.why),
+            format!(
+                "Auf diesem Mac heute um {here} geändert, in iCloud Drive heute um {there}. \
+                 Das spätere muss nicht das richtige sein."
+            )
+        );
+        assert_eq!(
+            asks.fields[0].sides[0].show,
+            "Passwort von diesem Mac zeigen"
+        );
+        assert_eq!(asks.question, "Welches Passwort soll bleiben?");
+        assert_eq!(asks.answers[1].label, "Aus iCloud Drive");
+        assert_eq!(
+            all(&asks.fate),
+            "Das andere bleibt unter Frühere Versionen. Mit dem Klick wird gesichert."
+        );
+    });
+}
+
+/// Next to a file nothing is said of a Mac or of iCloud Drive.
+#[test]
+fn a_file_is_called_a_file() {
+    let mut copies = copies();
+    copies.passwords(today());
+    let question = copies.asked();
+    let file = Around {
+        other: Other::File,
+        ..around()
+    };
+    let asks = page(&question, &file);
+    let labels = asks.fields[0].sides.each_ref().map(|side| &side.label);
+    assert_eq!(labels, ["In FerrisPass", "In the file"]);
+    assert!(asks.why[0].starts_with("In FerrisPass it was changed today"));
+    assert_eq!(asks.answers[0].label, "From FerrisPass");
+    assert_eq!(asks.answers[1].says, "Keep the password from the file");
+    assert_eq!(between(Other::File), "Between FerrisPass and the file");
+    assert_eq!(between(ICLOUD), "Between this Mac and iCloud Drive");
+    let vault = SharedString::from("Privat");
+    assert_eq!(
+        waits(ICLOUD, &vault),
+        "Until you decide, Privat does not sync."
+    );
+    assert_eq!(
+        waits(Other::File, &vault),
+        "Until you decide, your changes are not in the file."
+    );
+}
+
+fn because(reason: Reason, here: Option<DateTime<Local>>, there: Option<DateTime<Local>>) -> Why {
+    Why {
+        reason,
+        times: Both {
+            here: here.map(utc),
+            there: there.map(utc),
+        },
+    }
+}
+
+/// No sentence names a time nobody knows, or a side that is not meant.
+#[test]
+fn the_reason_says_what_is_known_about_the_time() {
+    let mut copies = copies();
+    copies.passwords(today());
+    let mut question = copies.asked();
+    let early = fmt::time(&at(23, 9, 15));
+    let far = Local.with_ymd_and_hms(2031, 3, 3, 8, 0, 0).single();
+    let far_day = fmt::date(&far.expect("a time"));
+    let some = Some(at(23, 9, 15));
+    let two = format!(
+        "On this Mac it was changed yesterday at {early}, in iCloud Drive today at {early}. \
+         The later one need not be the right one."
+    );
+    let none =
+        "On both sides the last change has no time. FerrisPass can't tell which one is newer.";
+    for (number, why, says) in [
+        (
+            1,
+            because(Reason::SameTime, some, some),
+            format!(
+                "It was changed on both sides today at {early}. \
+                 FerrisPass can't tell which one is newer."
+            ),
+        ),
+        (
+            2,
+            because(Reason::NoTime(Which::There), some, None),
+            "In iCloud Drive the last change has no time. \
+             FerrisPass can't tell which one is newer."
+                .into(),
+        ),
+        (
+            3,
+            because(Reason::NoTime(Which::Here), None, some),
+            "On this Mac the last change has no time. \
+             FerrisPass can't tell which one is newer."
+                .into(),
+        ),
+        (
+            4,
+            because(Reason::NoTime(Which::BothSides), None, None),
+            none.into(),
+        ),
+        (
+            5,
+            because(Reason::Future(Which::Here), far, some),
+            format!(
+                "On this Mac the last change is dated {far_day}. \
+                 FerrisPass can't tell which one is newer."
+            ),
+        ),
+        (
+            6,
+            because(Reason::Future(Which::There), some, far),
+            format!(
+                "In iCloud Drive the last change is dated {far_day}. \
+                 FerrisPass can't tell which one is newer."
+            ),
+        ),
+        (
+            7,
+            because(Reason::Future(Which::BothSides), far, far),
+            "On both sides the last change is dated in the future. \
+             FerrisPass can't tell which one is newer."
+                .into(),
+        ),
+        (
+            8,
+            because(Reason::BothChanged, Some(at(22, 9, 15)), some),
+            two.clone(),
+        ),
+        // Somebody was asked before, and by now there are two times.
+        (
+            9,
+            because(Reason::StillOpen, Some(at(22, 9, 15)), some),
+            two,
+        ),
+        (10, because(Reason::StillOpen, None, None), none.into()),
+    ] {
+        question.content = Some(why);
+        assert_eq!(all(&page(&question, &around()).why), says, "case {number}");
+    }
+    // Before yesterday it is a date.
+    question.content = Some(because(Reason::BothChanged, Some(at(20, 9, 15)), some));
+    let day = fmt::date(&at(20, 9, 15));
+    let why = page(&question, &around()).why;
+    assert!(why[0].contains(&format!("changed on {day} at {early},")));
+}
+
+/// An answer to something that is another one by now does not count any more,
+/// and the page says so before anything else but the way it goes on.
+#[test]
+fn a_new_change_and_the_way_on_come_first() {
+    let mut copies = copies();
+    copies.passwords(today());
+    let question = copies.asked();
+    let mut around = around();
+    around.again.there = true;
+    let says =
+        "In iCloud Drive it has changed once more. Your answer was for what was there before.";
+    assert_eq!(page(&question, &around).why[0], says);
+    around.after = Some(After::Edit);
+    let why = page(&question, &around).why;
+    assert_eq!(why[0], "Decide this first. Editing opens right after.");
+    assert_eq!(why[1], says);
+    around.after = Some(After::ChangePassword);
+    let first = "Decide this first. The page for the new password opens right after.";
+    assert_eq!(page(&question, &around).why[0], first);
+}
+
+/// Everything an entry can have, another one on each side.
+fn everything(entry: &mut EntryMut<'_>, side: &str) {
+    entry.set_unprotected(fields::TITLE, format!("Buchladen {side}"));
+    entry.set_unprotected(fields::USERNAME, format!("nora {side}"));
+    entry.set_unprotected(fields::URL, format!("https://{side}.example/{SECRET}"));
+    entry.set_unprotected(fields::NOTES, format!("Erste Zeile\nZweite {side}"));
+    entry.set_protected(fields::PASSWORD, format!("{SECRET}-{side}"));
+    entry.set_protected(
+        fields::OTP,
+        format!("otpauth://totp/x?secret=JBSWY3DP{}", side.len()),
+    );
+    entry.set_protected("PIN", format!("{SECRET} {side}"));
+    entry.set_unprotected("Kundennummer", format!("47 {side}"));
+    entry.set_unprotected("API Token", format!("{SECRET}{side}"));
+    entry.add_attachment(
+        "Rechnung.pdf",
+        Kept::unprotected(vec![1; 1_500 * side.len()]),
+    );
+    entry.override_url = Some(format!("https://{side}.example/{SECRET}"));
+    entry.foreground_color = Some(::keepass::db::Color {
+        r: side.len() as u8,
+        g: 0,
+        b: 255,
+    });
+    let expires = at(24, 12, side.len() as u32);
+    entry.times.expires = Some(true);
+    entry.times.expiry = Some(utc(expires));
+}
+
+fn all_different() -> Question {
+    let mut copies = copies();
+    copies.change(at_once(), everything);
+    copies.asked()
+}
+
+/// The names of up to four fields, and of more the first three.
+#[test]
+fn the_heading_names_what_differs() {
+    let whole = all_different();
+    let mut question = whole.clone();
+    let with = |what: &[What]| -> Vec<Difference> {
+        let of = |what: &What| {
+            let mut all = whole.differences.iter();
+            all.find(|one| one.what == *what)
+                .expect("it differs")
+                .clone()
+        };
+        what.iter().map(of).collect()
+    };
+    let for_all = "Your answer applies to all";
+    for (what, heading, asks, applies, short) in [
+        (
+            &[What::Notes][..],
+            "Different: Notes",
+            "What should stay?",
+            None,
+            "Notes",
+        ),
+        (
+            &[What::Name],
+            "Two different names",
+            "Which name should stay?",
+            None,
+            "Title",
+        ),
+        (
+            &[What::User, What::Notes],
+            "User and Notes are different",
+            "Which details should stay?",
+            Some("Your answer applies to both.".to_string()),
+            "User and Notes",
+        ),
+        (
+            &[What::Password, What::Name, What::User, What::Notes],
+            "Password, Title, User and Notes are different",
+            "Which details should stay?",
+            Some(format!("{for_all} 4 together.")),
+            "Password and 3 more",
+        ),
+        (
+            &[
+                What::Password,
+                What::Name,
+                What::User,
+                What::Notes,
+                What::Own("PIN".into()),
+            ],
+            "Password, Title, User and 2 more are different",
+            "Which details should stay?",
+            Some(format!("{for_all} 5 together.")),
+            "Password and 4 more",
+        ),
+    ] {
+        question.differences = with(what);
+        let count = what.len();
+        let page = page(&question, &around());
+        assert_eq!(page.what, heading, "{count}");
+        assert_eq!(page.question, asks, "{count}");
+        let last = page.why.last().map(|last| last.to_string());
+        match applies {
+            Some(applies) => assert_eq!(last, Some(applies), "{count}"),
+            None => assert!(
+                !last.is_some_and(|last| last.contains("applies")),
+                "{count}"
+            ),
+        }
+        assert_eq!(line(&question, None, ICLOUD).what, short, "{count}");
+    }
+}
+
+/// An own field can be called like a usual one. It still counts.
+#[test]
+fn a_name_that_comes_twice_is_said_once() {
+    let mut copies = copies();
+    copies.change(at_once(), |entry, side| {
+        entry.set_unprotected(fields::NOTES, side);
+        entry.set_unprotected("notes", side);
+        entry.set_unprotected("Notes ", side);
+    });
+    let mut question = copies.asked();
+    for difference in &mut question.differences {
+        if difference.what != What::Notes {
+            difference.what = What::Own("Notes".into());
+        }
+    }
+    let heading = page(&question, &around()).what;
+    assert_eq!(heading, "Notes and 2 more are different");
+}
+
+/// The line of an answered question says which side it was.
+#[test]
+fn a_line_says_what_differs_and_what_was_answered() {
+    let mut copies = copies();
+    copies.passwords(today());
+    let question = copies.asked();
+    let open = line(&question, None, ICLOUD);
+    assert_eq!([&open.name, &open.what], ["Buchladen", "Password"]);
+    assert_eq!(open.from, None);
+    assert_eq!(open.says, "Buchladen, Password, open");
+    let done = line(&question, Some(Side::Remote), ICLOUD);
+    assert_eq!(done.from.as_deref(), Some("from iCloud Drive"));
+    assert_eq!(
+        done.says,
+        "Buchladen, Password, from iCloud Drive, not saved yet"
+    );
+    assert_eq!(answered(3, 3), "All open");
+    assert_eq!(answered(2, 3), "1 of 3 answered");
+    assert_eq!(answered(0, 3), "All answered");
+}
+
+/// Only the folder is asked about: the answers name places, nothing is lost,
+/// and no sentence says more about the rest of the entry than is known.
+#[test]
+fn an_entry_in_two_folders_asks_where_it_belongs() {
+    let mut copies = copies();
+    let root = copies.there.root().id();
+    let old = add_folder(&mut copies.there, root, "Alt");
+    add_folder(&mut copies.there, old, "Reisen");
+    copies.put_into(["Urlaub", "Reisen"], at(23, 9, 15));
+    let question = copies.asked();
+    let asks = page(&question, &around());
+    assert_eq!(asks.what, "Put in two different folders");
+    assert_eq!(row(&asks, 0), ["Urlaub", "Alt / Reisen"]);
+    assert_eq!(
+        asks.why.last().map(|last| last.to_string()).as_deref(),
+        Some("FerrisPass can't tell which came last.")
+    );
+    assert_eq!(asks.question, "Where should the entry be?");
+    let labels = asks.answers.each_ref().map(|answer| answer.label.clone());
+    assert_eq!(labels, ["As on this Mac", "As in iCloud Drive"]);
+    assert_eq!(
+        all(&asks.fate),
+        "You can move it at any time. Your click saves it."
+    );
+    assert_eq!(asks.look_first, None);
+    assert_eq!(line(&question, None, ICLOUD).what, "Folder");
+}
+
+/// With the folder something else is asked, and the other folder is written
+/// down nowhere.
+#[test]
+fn a_folder_beside_a_password_is_not_kept() {
+    let mut copies = copies();
+    copies.passwords(today());
+    let root = copies.there.root().id();
+    add_folder(&mut copies.there, root, "Bestellungen");
+    copies.put_into(["Urlaub", "Bestellungen"], at(23, 9, 15));
+    let question = copies.asked();
+    let asks = page(&question, &around());
+    assert_eq!(asks.what, "Folder and Password are different");
+    assert_eq!(
+        asks.why.last().map(|last| last.to_string()).as_deref(),
+        Some("Your answer applies to both.")
+    );
+    assert_eq!(
+        all(&asks.fate[..2]),
+        "The others stay under Earlier versions. The other folder is not kept."
+    );
+}
+
+/// Which version is gone depends on the side somebody takes. As long as
+/// nobody has answered, the page speaks of both, or names the one.
+#[test]
+fn what_becomes_of_the_other_side_is_said_for_each_side() {
+    let mut copies = copies();
+    copies.passwords(today());
+    let mut question = copies.asked();
+    let few = "This vault does not keep enough earlier versions.";
+    for (number, stays, answer, says, looks_first) in [
+        (
+            1,
+            [true, true],
+            None,
+            "The other one stays under Earlier versions.".to_string(),
+            false,
+        ),
+        (
+            2,
+            [false, false],
+            None,
+            format!("The other one is gone then. {few}"),
+            true,
+        ),
+        (
+            3,
+            [true, false],
+            None,
+            format!("What comes from iCloud Drive is gone if you don't take it. {few}"),
+            true,
+        ),
+        (
+            4,
+            [false, true],
+            None,
+            format!("What comes from this Mac is gone if you don't take it. {few}"),
+            true,
+        ),
+        (
+            5,
+            [true, false],
+            Some(Side::Remote),
+            "The one from this Mac stays under Earlier versions.".to_string(),
+            false,
+        ),
+        (
+            6,
+            [true, false],
+            Some(Side::Local),
+            format!("The other one is gone then. {few}"),
+            true,
+        ),
+    ] {
+        question.other_stays = Both {
+            here: stays[0],
+            there: stays[1],
+        };
+        let mut around = around();
+        around.answer = answer;
+        let page = page(&question, &around);
+        let (_, fate) = page.fate.split_last().expect("when it is saved");
+        assert_eq!(all(fate), says, "case {number}");
+        assert_eq!(page.look_first.is_some(), looks_first, "case {number}");
+        let chosen = page.answers.each_ref().map(|answer| answer.chosen);
+        let expected = [Side::Local, Side::Remote].map(|side| answer == Some(side));
+        assert_eq!(chosen, expected, "case {number}");
+    }
+}
+
+/// When the click saves, and for whom.
+#[test]
+fn the_page_says_when_it_is_saved() {
+    let mut copies = copies();
+    copies.passwords(today());
+    let question = copies.asked();
+    let team = Some(SharedString::from("Haushalt"));
+    for (open, all, answer, shared, says) in [
+        (1, 1, None, None, "Your click saves it."),
+        (
+            1,
+            1,
+            None,
+            team.clone(),
+            "Your click saves it, for everyone in Haushalt.",
+        ),
+        (2, 3, None, None, "It is saved after the last answer."),
+        (
+            1,
+            3,
+            Some(Side::Local),
+            None,
+            "It is saved after the last answer.",
+        ),
+        (1, 3, None, None, "With this answer FerrisPass saves all 3."),
+        (
+            1,
+            3,
+            None,
+            team,
+            "With this answer FerrisPass saves all 3, for everyone in Haushalt.",
+        ),
+    ] {
+        let around = Around {
+            open,
+            all,
+            answer,
+            shared,
+            ..around()
+        };
+        let page = page(&question, &around);
+        assert_eq!(page.fate.last().map(|last| &**last), Some(says));
+    }
+}
+
+/// Deleted for good on one side: the page shows what would go, and the first
+/// answer keeps it, on whichever side it is.
+#[test]
+fn a_deleted_entry_shows_what_it_holds() {
+    for deleted_there in [true, false] {
+        let mut copies = copies();
+        let [changed, _] = today();
+        copies.passwords([changed, changed]);
+        let shop = copies.shop;
+        let vault = if deleted_there {
+            &mut copies.there
+        } else {
+            &mut copies.here
+        };
+        vault.entry_mut(shop).expect("the entry").remove();
+        vault
+            .deleted_objects
+            .insert(shop.uuid(), Some(utc(at(23, 10, 20))));
+        let mut question = copies.asked();
+        let mut deletion = question.deleted.expect("it is about a deletion");
+        let [then, after] = [changed, at(23, 10, 20)].map(|at| fmt::time(&at));
+        let asks = page(&question, &around());
+        let (heading, why, short, keeps) = if deleted_there {
+            (
+                "Changed here, deleted in iCloud Drive",
+                format!(
+                    "On this Mac it was changed today at {then}, \
+                     in iCloud Drive it was deleted for good today at {after}."
+                ),
+                "Deleted in iCloud Drive",
+                Side::Local,
+            )
+        } else {
+            (
+                "Deleted here, changed in iCloud Drive",
+                format!(
+                    "In iCloud Drive it was changed today at {then}, \
+                     on this Mac it was deleted for good today at {after}."
+                ),
+                "Deleted on this Mac",
+                Side::Remote,
+            )
+        };
+        assert_eq!(asks.what, heading);
+        assert_eq!(all(&asks.why), why);
+        assert_eq!(line(&question, None, ICLOUD).what, short);
+        assert!(asks.fields.is_empty() && !asks.is_either_way);
+        let holds = asks.once.iter();
+        let holds: Vec<_> = holds
+            .map(|one| format!("{}: {}", one.name, read(&one.value)))
+            .collect();
+        assert_eq!(
+            holds,
+            ["Password: •••", "User: nora", "Website: buch.example"]
+        );
+        assert_eq!(asks.question, "Should the entry stay?");
+        let labels = asks.answers.each_ref().map(|answer| answer.label.clone());
+        assert_eq!(labels, ["Keep the entry", "Move it to the Trash"]);
+        assert_eq!(asks.answers[0].side, keeps);
+        assert_ne!(asks.answers[1].side, keeps);
+        assert_eq!(
+            all(&asks.fate),
+            "You can bring it back from the Trash. Your click saves it."
+        );
+        assert_eq!(asks.look_first, None);
+
+        // A vault without a trash.
+        deletion.to_trash = false;
+        question.deleted = Some(deletion);
+        let asks = page(&question, &around());
+        assert_eq!(asks.answers[1].label, "Delete it for good");
+        assert_eq!(asks.fate[0], "This vault has no Trash, so it is gone then.");
+        assert!(asks.look_first.is_some());
+
+        // Not every program writes down when it was.
+        deletion.at = None;
+        question.deleted = Some(deletion);
+        assert_eq!(
+            all(&page(&question, &around()).why),
+            "FerrisPass can't tell which came last."
+        );
+        // The entries of a folder are counted, and it is called a folder.
+        question.thing = Thing::Folder(shop.uuid());
+        deletion.entries = 3;
+        question.deleted = Some(deletion);
+        let asks = page(&question, &around());
+        assert_eq!(asks.why[1], "There are 3 entries in it.");
+        assert_eq!(asks.answers[0].label, "Keep the folder");
+        assert_eq!(asks.question, "Should the folder stay?");
+        assert!(asks.once.is_empty());
+    }
+}
+
+/// A folder passes some of its settings on to what is in it, and has no
+/// earlier versions.
+#[test]
+fn a_folder_says_whom_it_touches() {
+    type Change = fn(&mut GroupMut<'_>, &str);
+    let name: Change = |folder, side| folder.name = format!("Haus {side}");
+    let search: Change = |folder, side| folder.enable_searching = Some(side == "here");
+    for (number, change, field, says) in [
+        (
+            1,
+            name,
+            "Name",
+            "The entries in the folder are not affected.",
+        ),
+        (
+            2,
+            search,
+            "Found by the search",
+            "The search also applies to the entries in the folder.",
+        ),
+    ] {
+        let mut copies = copies();
+        for (vault, side) in [(&mut copies.here, "here"), (&mut copies.there, "there")] {
+            let home = folder_named(vault, "Haushalt");
+            let mut home = vault.group_mut(home).expect("the folder");
+            change(&mut home, side);
+            home.times.last_modification = Some(utc(at(23, 9, 15)));
+        }
+        let question = copies.asked();
+        let asks = page(&question, &around());
+        assert_eq!(asks.fields[0].name, field, "{number}");
+        assert_eq!(asks.why.last().map(|last| &**last), Some(says), "{number}");
+        assert_eq!(
+            all(&asks.fate[..2]),
+            "The other one is gone then. Folders have no earlier versions."
+        );
+        assert!(asks.look_first.is_some(), "{number}");
+    }
+}
+
+#[test]
+fn a_setting_is_called_by_its_name() {
+    let mut copies = copies();
+    copies.here.meta.history_max_items = Some(10);
+    copies.there.meta.history_max_items = Some(2_000);
+    let question = copies.asked();
+    assert_eq!(
+        line(&question, None, ICLOUD).says,
+        "Earlier versions per entry, Vault settings, open"
+    );
+    let asks = page(&question, &around());
+    assert_eq!(asks.what, "Two different numbers");
+    assert_eq!(row(&asks, 0), ["10 per entry", "2,000 per entry"]);
+    assert_eq!(asks.question, "Which number should apply?");
+    assert_eq!(
+        asks.why.last().map(|last| &**last),
+        Some("This is how many the vault keeps of each entry.")
+    );
+    assert_eq!(
+        all(&asks.fate[..3]),
+        "The other one is gone then. Settings have no earlier versions. \
+         With 10, FerrisPass deletes the oldest where there are more."
+    );
+    copies.here.meta.maintenance_history_days = Some(1);
+    copies.there.meta.maintenance_history_days = Some(30);
+    let question = copies.asked();
+    let asks = page(&question, &around());
+    assert_eq!(asks.name, "Vault settings");
+    assert_eq!(row(&asks, 1), ["1 day", "30 days"]);
+    assert_eq!(asks.question, "Which settings should stay?");
+}
+
+/// What each side holds in the words of the page, and never a secret or a
+/// part of one, whoever has hidden it.
+#[test]
+fn the_values_are_said_without_a_secret() {
+    let question = all_different();
+    let asks = page(&question, &around());
+    let rows: Vec<String> = asks
+        .fields
+        .iter()
+        .enumerate()
+        .map(|(at, field)| {
+            let [here, there] = row(&asks, at);
+            format!("{}: {here} | {there}", field.name)
+        })
+        .collect();
+    let [here, there] = [4, 5].map(|minute| fmt::date_time(&at(24, 12, minute)));
+    assert_eq!(
+        rows,
+        [
+            "Password: ••• | •••".to_string(),
+            "One-time code: set up | set up (not the same as on this Mac)".into(),
+            "PIN: ••• | •••".into(),
+            "Title: Buchladen here | Buchladen there".into(),
+            "User: nora here | nora there".into(),
+            "Website: here.example | there.example".into(),
+            "Notes: Erste Zeile\nZweite here | Erste Zeile\nZweite there".into(),
+            format!("Expiry date: {here} | {there}"),
+            "API Token: ••• | •••".into(),
+            "Kundennummer: 47 here | 47 there".into(),
+            "Attachments: Rechnung.pdf (6 KB) | Rechnung.pdf (8 KB)".into(),
+            "Text color: #0400FF | #0500FF".into(),
+            "Address to open instead: here.example | there.example".into(),
+        ]
+    );
+    assert!(!format!("{asks:?}").contains(SECRET));
+    assert!(!format!("{:?}", line(&question, None, ICLOUD)).contains("Buchladen"));
+}
+
+/// Two addresses with one host, two notes that differ in a blank, a password
+/// that is set on one side only: the rows say that they differ.
+#[test]
+fn what_reads_the_same_is_said_to_differ() {
+    let mut copies = copies();
+    copies.change(at_once(), |entry, side| {
+        entry.set_unprotected(fields::URL, format!("https://buch.example/{side}"));
+        entry.set_unprotected(fields::NOTES, format!("Abholen{}", " ".repeat(side.len())));
+    });
+    let asks = page(&copies.asked(), &around());
+    assert_eq!(
+        row(&asks, 0),
+        ["buch.example", "buch.example (not the same as on this Mac)"]
+    );
+    assert_eq!(
+        row(&asks, 1),
+        ["Abholen", "Abholen (not the same as on this Mac)"]
+    );
+
+    let mut copies = self::copies();
+    copies.change(today(), |entry, side| {
+        if side == "here" {
+            entry.set_protected(fields::PASSWORD, "");
+        } else {
+            entry.set_protected(fields::PASSWORD, SECRET);
+        }
+    });
+    let asks = page(&copies.asked(), &around());
+    assert_eq!(row(&asks, 0), ["not set", "•••"]);
+}
+
+/// Every kind of difference has a name of its own, in both languages, so two
+/// rows of one page are never called the same.
+#[test]
+fn every_difference_has_a_name_of_its_own() {
+    let mut question = all_different();
+    let one = question.differences[0].clone();
+    let every = [
+        What::Folder,
+        What::Password,
+        What::OneTimeKey,
+        What::Passkey,
+        What::Name,
+        What::User,
+        What::Website,
+        What::Notes,
+        What::Expires,
+        What::Tags,
+        What::Attachments,
+        What::Icon,
+        What::TypingOn,
+        What::TypingSequence,
+        What::TypingWindows,
+        What::TypingInTwoWays,
+        What::TextColor,
+        What::BackgroundColor,
+        What::OtherUrl,
+        What::PasswordQuality,
+        What::Searchable,
+        What::OtherPrograms,
+        What::Description,
+        What::DefaultUser,
+        What::TrashOn,
+        What::TrashFolder,
+        What::TemplatesFolder,
+        What::EarlierVersions,
+        What::EarlierVersionsSize,
+        What::EarlierVersionsDays,
+        What::Color,
+        What::HiddenFields,
+        What::KeyReminderDays,
+        What::KeyForcedDays,
+    ];
+    let with = |what: &What| Difference {
+        what: what.clone(),
+        ..one.clone()
+    };
+    question.differences = every.iter().map(with).collect();
+    let check = || {
+        let page = page(&question, &around());
+        let names: std::collections::HashSet<_> =
+            page.fields.iter().map(|field| field.name.clone()).collect();
+        assert_eq!(names.len(), every.len());
+    };
+    check();
+    in_german(check);
+}
+
+/// With many entries the ones with a secret come first, each group in the
+/// order it had.
+#[test]
+fn secrets_come_first_when_there_are_many() {
+    let mut secret = copies();
+    secret.passwords(today());
+    let mut other = copies();
+    other.change(at_once(), |entry, side| {
+        entry.set_unprotected(fields::NOTES, side)
+    });
+    let [secret, other] = [secret.asked(), other.asked()];
+    let few: Vec<Question> = (0..99)
+        .map(|at| if at % 10 == 9 { &secret } else { &other }.clone())
+        .collect();
+    assert_eq!(order(&few), ((0..99).collect(), None));
+    let mut many = few;
+    many.push(secret.clone());
+    let (at, secrets) = order(&many);
+    assert_eq!(secrets, Some(10));
+    let first: Vec<usize> = (0..10).map(|ten| ten * 10 + 9).collect();
+    assert_eq!(at[..10], first);
+    assert!(at[10..].is_sorted());
+    // Folders and settings are not what makes a list long.
+    let vault = Uuid::from_u128(1);
+    for question in &mut many[..50] {
+        question.thing = Thing::Folder(vault);
+    }
+    assert_eq!(order(&many).1, None);
+    // Without a secret there is no first group.
+    assert_eq!(order(&vec![other; 200]).1, None);
+}
+
+/// A damaged file can have any number of fields. The page counts them, shows
+/// a part, and is there at once.
+#[test]
+fn a_page_does_not_grow_without_end() {
+    let mut question = all_different();
+    let one = question.differences.last().expect("one").clone();
+    question.differences = (0..100_000)
+        .map(|at| Difference {
+            what: What::Own(format!("Feld {at}")),
+            ..one.clone()
+        })
+        .collect();
+    let started = std::time::Instant::now();
+    let asks = page(&question, &around());
+    assert_eq!(asks.fields.len(), 200);
+    assert_eq!(asks.left_out, 99_800);
+    assert!(
+        asks.why
+            .last()
+            .expect("it")
+            .contains("all 100,000 together")
+    );
+    assert!(started.elapsed().as_secs() < 2);
+}
+
+/// All the page says, for VoiceOver too.
+fn everything_said(page: &DifferencePage) -> Vec<SharedString> {
+    let side = |side: &SideVm| {
+        let value = read(&side.value).into();
+        let [label, show] = [&side.label, &side.show].map(Clone::clone);
+        [label, value, show, side.hide.clone(), side.copy.clone()]
+    };
+    let mut says = vec![page.name.clone(), page.what.clone(), page.question.clone()];
+    says.extend(page.why.iter().chain(&page.fate).cloned());
+    says.extend(page.look_first.clone());
+    for field in &page.fields {
+        says.push(field.name.clone());
+        says.extend(field.sides.iter().flat_map(side));
+    }
+    for one in &page.once {
+        says.extend([one.name.clone(), read(&one.value).into()]);
+    }
+    for answer in &page.answers {
+        says.extend([answer.label.clone(), answer.says.clone()]);
+    }
+    says
+}
+
+/// Any part of the fields can differ, for any reason, with any answer.
+/// Whatever comes together: no secret is on the page, no two values of a row
+/// read the same, every sentence is whole, and what an answer loses is said.
+#[test]
+fn any_question_is_asked_in_whole_sentences() {
+    let whole = all_different();
+    let count = whole.differences.len();
+    let reasons = [
+        Reason::SameTime,
+        Reason::NoTime(Which::Here),
+        Reason::NoTime(Which::BothSides),
+        Reason::Future(Which::There),
+        Reason::Future(Which::BothSides),
+        Reason::BothChanged,
+        Reason::StillOpen,
+    ];
+    let some_time = || prop_oneof![Just(None), (0..2_000_000i64).prop_map(Some)];
+    let some_side = || {
+        prop_oneof![
+            Just(None),
+            Just(Some(Side::Local)),
+            Just(Some(Side::Remote))
+        ]
+    };
+    let case = (
+        (1..1u32 << count, 0..reasons.len(), some_time(), some_time()),
+        (any::<[bool; 2]>(), some_side(), any::<[bool; 2]>()),
+        (1..4usize, 0..3usize, any::<bool>(), any::<bool>()),
+    );
+    let strategy = (case, any::<bool>());
+    let mut runner = proptest::test_runner::TestRunner::default();
+    let ran = runner.run(&strategy, |((what, whose, rest), german)| {
+        let (mask, reason, here, there) = what;
+        let (stays, answer, again) = whose;
+        let (open, more, is_file, is_shared) = rest;
+        let mut question = whole.clone();
+        let mut number = 0;
+        question.differences.retain(|_| {
+            number += 1;
+            mask & (1 << (number - 1)) != 0
+        });
+        let time = |minutes: Option<i64>| minutes.map(|it| now() - Duration::minutes(it));
+        question.content = Some(because(reasons[reason], time(here), time(there)));
+        question.other_stays = Both {
+            here: stays[0],
+            there: stays[1],
+        };
+        let around = Around {
+            other: if is_file { Other::File } else { ICLOUD },
+            answer,
+            again: Both {
+                here: again[0],
+                there: again[1],
+            },
+            open,
+            all: open + more,
+            shared: is_shared.then(|| "Haushalt".into()),
+            ..around()
+        };
+        let page = if german {
+            in_german(|| page(&question, &around))
+        } else {
+            page(&question, &around)
+        };
+        for says in everything_said(&page) {
+            prop_assert!(!says.trim().is_empty());
+            prop_assert!(!says.contains(SECRET) && !says.contains("JBSW"));
+            let is_whole = !says.contains("%{") && !says.contains("  ");
+            prop_assert!(is_whole);
+        }
+        for sentence in page.why.iter().chain(&page.fate) {
+            prop_assert!(sentence.ends_with('.'));
+        }
+        prop_assert_eq!(page.fields.len(), question.differences.len());
+        for field in &page.fields {
+            let [here, there] = &field.sides;
+            let are_covered = here.value == Value::Secret && there.value == Value::Secret;
+            prop_assert!(are_covered || here.value != there.value);
+        }
+        prop_assert_eq!(
+            page.answers.each_ref().map(|it| it.side),
+            [Side::Local, Side::Remote]
+        );
+        // Gone is only what is not taken.
+        let is_lost = match answer {
+            Some(Side::Local) => !stays[1],
+            Some(Side::Remote) => !stays[0],
+            None => !(stays[0] && stays[1]),
+        };
+        prop_assert_eq!(page.look_first.is_some(), is_lost);
+        Ok(())
+    });
+    if let Err(why) = ran {
+        panic!("{why}");
+    }
+}

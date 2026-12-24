@@ -36,8 +36,8 @@ msg:
     en: Your change to '%{entry}' from %{time} was replaced by a newer one. It is under Earlier versions.
     de: Deine Änderung von %{time} an '%{entry}' wurde durch eine neuere ersetzt. Sie liegt unter Frühere Versionen.
   folder_no_history:
-    en: Folders have no earlier versions. The other version is gone afterwards.
-    de: Für Ordner gibt es keine frühere Version. Die andere Fassung ist danach weg.
+    en: Folders have no earlier versions.
+    de: Für Ordner gibt es keine frühere Version.
   team_password_changed:
     en: The file in SharePoint no longer unlocks with the saved team password. Last saved by %{person}, %{time}. Usually the team password was changed. If you didn't get the new one from this person, ask.
     de: Die Datei in SharePoint lässt sich mit dem gemerkten Team-Passwort nicht mehr entsperren. Zuletzt gespeichert von %{person}, %{time}. Meist wurde das Team-Passwort geändert. Hast du das neue nicht von dieser Person, frag nach.

@@ -14,7 +14,10 @@ msg.consent_missing                  sync status and team onboarding
 msg.no_access_write                  sync status
 msg.concurrent_change                sync decisions
 msg.own_version_replaced             sync status
-msg.folder_no_history                sync decisions
+differences.name                     the place in the sidebar, and the head of its list
+differences.open                     the place in the sidebar
+differences.differs_from             the page about one difference
+differences.either_way               the page about one difference
 msg.team_password_changed            unlocking a team vault
 msg.protection_raised                unlocking
 msg.protection_lowered               unlocking

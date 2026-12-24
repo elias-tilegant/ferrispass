@@ -1746,7 +1746,13 @@ const SAME_OPENING: usize = 4;
 
 /// One message in several forms, of which a page shows the one that fits. To
 /// the rule they are one text, as the two forms of a plural are.
-const FORMS: [&str; 2] = ["start.ready.vault", "start.where"];
+const FORMS: [&str; 5] = [
+    "differences.fate",
+    "differences.saved",
+    "differences.why",
+    "start.ready.vault",
+    "start.where",
+];
 
 /// The editor and the samples of its parts in the gallery say the same until
 /// the editor is drawn. Then the samples have its words, and theirs go.

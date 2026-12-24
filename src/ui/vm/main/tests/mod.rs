@@ -6,6 +6,7 @@
 
 mod apart;
 mod builds;
+mod differences;
 mod folders;
 mod keys;
 mod lines;
