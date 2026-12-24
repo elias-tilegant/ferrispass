@@ -10,6 +10,7 @@ use std::{
 };
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use keepass::db::DatabaseOpenError;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
@@ -18,7 +19,10 @@ use zeroize::Zeroizing;
 use crate::{
     biometric::{BiometricRegistry, BiometricStore, RetrieveOptions},
     domain::{CustomField, VaultEntry, VaultGroup},
-    keepass::{DecodedDatabase, EntryDraft, KeePassRepository, VaultDocument},
+    keepass::{
+        DecodedDatabase, EntryDraft, KeePassRepository, VaultDocument,
+        repository::{open_error_text, parse_database_bytes},
+    },
 };
 
 const SCHEMA: &str = "ferrispass-cli/v1";
@@ -480,7 +484,12 @@ fn open_vault(
     // says so for both.
     let password = unlock_password(cli, reason, store, registry)?;
     KeePassRepository::open(vault, password, cli.key_file.as_deref())
-        .map_err(|e| CliError::new("unlock_failed", 3, e.to_string()))
+        .map_err(|e| does_not_open("unlock_failed", &e))
+}
+
+/// Why a vault does not open, without anything from inside it.
+fn does_not_open(code: &'static str, error: &DatabaseOpenError) -> CliError {
+    CliError::new(code, 3, open_error_text(error))
 }
 
 /// `run`: starts the program with the released fields on their descriptors,
@@ -991,9 +1000,8 @@ fn execute_sync(
     // Through the key the open vault already holds, not the password: that
     // is what the GUI does, and it is what lets the password itself be wiped
     // as soon as the vault is open rather than kept for the whole command.
-    let remote =
-        crate::keepass::repository::parse_database_bytes(&remote_bytes, document.database_key())
-            .map_err(|e| CliError::new("remote_unlock_failed", 3, e.to_string()))?;
+    let remote = parse_database_bytes(&remote_bytes, document.database_key())
+        .map_err(|e| does_not_open("remote_unlock_failed", &e))?;
     let report = crate::keepass::merge::diff(document.database(), &remote);
     let conflicts: Vec<Value> = report
         .conflicts
@@ -1814,6 +1822,19 @@ fn print_human(data: &Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The output goes into logs. The library can quote the text it stumbled
+    /// over.
+    #[test]
+    fn a_damaged_vault_is_said_without_its_contents() {
+        use crate::keepass::damaged_files::{PASSWORD, file_with_an_unreadable_color};
+        let file = file_with_an_unreadable_color("a word from inside");
+        let key = keepass::DatabaseKey::new().with_password(PASSWORD);
+        let error = parse_database_bytes(&file, key).expect_err("a damaged file");
+        assert!(error.to_string().contains("a word from inside"));
+        let said = does_not_open("unlock_failed", &error).message;
+        assert_eq!(said, "the vault file is damaged");
+    }
 
     #[test]
     fn launch_sap_requires_an_explicit_entry_id() {

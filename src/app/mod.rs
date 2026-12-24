@@ -5,7 +5,7 @@ pub mod health;
 pub mod kinds;
 mod recents;
 pub mod registry;
-mod search;
+pub(crate) mod search;
 pub mod services;
 pub mod settings;
 pub mod shortcuts;
@@ -22,10 +22,10 @@ pub use state::{
     AnotherConnects, AppState, BiometricAttempt, BiometricLaunch, ConflictState, ConnectFlow,
     CopyValueKind, EntryInVault, FaviconDownloadStatus, FileState, HealthStamp, HideError,
     LibrarySelection, OpenVaultId, Overlay, PasswordChange, PasswordRefused, RemovalRefused,
-    SaveStatus, SignInAfterwards, StoredForVault, SyncActivity, SyncBinding, SyncFailure,
-    SyncNeeds, SyncOverview, SyncQuestion, SyncStage, SyncStatus, SyncTone, SyncTrouble,
-    TouchIdAfterwards, TouchIdRefused, UnlockPrompt, UnlockedVault, VaultBrowserModel, VaultHealth,
-    VaultIcons, VaultPasswords, VaultStatus, VaultSummary, VaultSync, VaultToCheck,
+    SaveStatus, ShownEntry, SignInAfterwards, StoredForVault, SyncActivity, SyncBinding,
+    SyncFailure, SyncNeeds, SyncOverview, SyncQuestion, SyncStage, SyncStatus, SyncTone,
+    SyncTrouble, TouchIdAfterwards, TouchIdRefused, UnlockPrompt, UnlockedVault, VaultBrowserModel,
+    VaultHealth, VaultIcons, VaultPasswords, VaultStatus, VaultSummary, VaultSync, VaultToCheck,
 };
 pub use sync_history::{SyncChangeKind, SyncHistoryEntry};
 

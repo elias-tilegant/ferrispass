@@ -249,7 +249,7 @@ const LEFT_OUT: &str = "\u{2026}";
 /// forgive. A backslash ends the host for a browser, but not in an address
 /// such as `smb://CORP\nora:geheim@files.example`, and someone who types a
 /// domain in front of the user name means the same in any address.
-fn without_password(address: &str) -> String {
+pub fn without_password(address: &str) -> String {
     let scheme = scheme_length(address);
     let start = scheme + slashes(&address[scheme..]);
     let rest = &address[start..];

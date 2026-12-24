@@ -1,6 +1,7 @@
 //! The Auto-Type actions and the typing run behind them.
 
 use super::*;
+use crate::ui::widgets::line;
 
 /// Shown when the app in front has no window to type into.
 const AUTO_TYPE_NO_WINDOW: &str =
@@ -221,7 +222,7 @@ impl AppShell {
         match outcome {
             Outcome::Cancelled => {}
             Outcome::Typed { entry_title } => {
-                window.push_notification(format!("Auto-typed {entry_title}."), cx);
+                window.push_notification(format!("Auto-typed {}.", line(&entry_title)), cx);
             }
             Outcome::NotTrusted => {
                 window.push_notification(
@@ -258,7 +259,10 @@ impl AppShell {
             }
             Outcome::AutoTypeDisabled { entry_title } => {
                 window.push_notification(
-                    format!("Auto-Type is disabled for \"{entry_title}\" (KeePass entry setting)."),
+                    format!(
+                        "Auto-Type is disabled for \"{}\" (KeePass entry setting).",
+                        line(&entry_title)
+                    ),
                     cx,
                 );
             }

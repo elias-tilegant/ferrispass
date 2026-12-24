@@ -665,7 +665,7 @@ impl AppState {
                     local_db,
                     remote_db,
                     remote_etag,
-                    report,
+                    report: Arc::new(report),
                     picks,
                     base_generation,
                     session,
@@ -690,22 +690,12 @@ impl AppState {
                 self.apply_sync_status_for_session(target, session, question, cx);
             }
             Err(error) => {
-                // Only credential/crypto failures mean "wrong password".
-                // The resource limits in `keepass::limits` surface as
-                // `Io(InvalidData)` with a user-readable message (vault too
-                // large, Argon2 memory over the cap, malformed header) -
-                // blaming the master password for those sends the user
-                // chasing a credential problem that does not exist.
-                let message = match &error {
-                    keepass::db::DatabaseOpenError::Io(io_error)
-                        if io_error.kind() == std::io::ErrorKind::InvalidData =>
-                    {
-                        format!("Cannot read the remote vault: {io_error}")
-                    }
-                    _ => "Remote file uses a different master password - \
-                          cannot merge automatically."
-                        .to_string(),
-                };
+                // The question above is asked for a key that does not fit and
+                // for nothing else. A file that is damaged or has too much in
+                // it is just that: blaming the master password would send
+                // people looking for a password that does not exist.
+                let error = crate::keepass::repository::open_error_text(&error);
+                let message = format!("Cannot read the remote vault: {error}");
                 self.apply_sync_status_for_session(
                     target,
                     session,

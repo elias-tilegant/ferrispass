@@ -955,3 +955,27 @@ proptest::proptest! {
         }
     }
 }
+
+/// What stands behind the first thousands of letters says nothing about an
+/// entry, and is not looked at: the kind is read with every key and in every
+/// frame.
+#[test]
+fn of_a_long_text_only_the_start_is_read() {
+    let kind = |entry: &VaultEntry| classify(entry, None);
+    for (blanks, is_read) in [(1_000, true), (20_000, false)] {
+        let blanks = " ".repeat(blanks);
+        let title = entry(&format!("NHP{blanks}100"), &[]);
+        assert_eq!(matches!(kind(&title), EntryKind::Sap(_)), is_read);
+        let word = entry(&format!("Nordhafen{blanks}VPN"), &[]);
+        assert_eq!(matches!(kind(&word), EntryKind::Remote(_)), is_read);
+    }
+    let program = "x".repeat(20_000);
+    let EntryKind::Remote(remote) = kind(&entry("Nordhafen", &[("REMOTE_CLIENT", &program)]))
+    else {
+        panic!("a field names the program");
+    };
+    let Some(RemoteProgram::Other(program)) = remote.program else {
+        panic!("a program of its own name");
+    };
+    assert_eq!(program.len(), 10_000);
+}

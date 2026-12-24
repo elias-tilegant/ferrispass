@@ -42,6 +42,7 @@ use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::tokens::{ColorSet, dimension};
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
+use crate::ui::shown::line;
 
 /// What a hidden secret shows, whatever its length: twelve dots.
 pub(super) const MASK: &str = "••••••••••••";
@@ -105,9 +106,11 @@ impl SecretField {
         }
     }
 
-    /// The secret. Without one the field shows the dots, revealed or not.
+    /// The secret. Without one the field shows the dots, revealed or not. Of a
+    /// very long one it shows the start: the whole of it is drawn in every
+    /// frame.
     pub fn value(mut self, value: Zeroizing<String>) -> Self {
-        self.value = Some(value);
+        self.value = Some(Zeroizing::new(line(&value)));
         self
     }
 
@@ -484,6 +487,12 @@ mod tests {
             .expect("the value")
             .size
             .width
+    }
+
+    #[test]
+    fn of_a_very_long_secret_the_start_is_drawn() {
+        let field = field(&"x7!".repeat(1_000_000), true, false);
+        assert!(field.value.expect("a secret").len() < 1_100);
     }
 
     /// Hidden, a secret shows twelve dots, so a short one and a long one

@@ -164,7 +164,8 @@ impl Texts {
 
     fn place(&mut self, place: &Place) {
         match place {
-            Place::Group(text) | Place::Tag(text) => self.say(text),
+            Place::Group(id) => self.say(id),
+            Place::Tag(tag) => self.say(tag),
             Place::AllItems
             | Place::Favorites
             | Place::RecentlyUsed

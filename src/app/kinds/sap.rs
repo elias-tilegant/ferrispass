@@ -6,6 +6,7 @@
 //! entry as an SAP system does not make it launchable; the launcher keeps its
 //! own check for a host and an instance.
 
+use crate::app::search::start_of;
 use crate::domain::VaultEntry;
 use crate::launch::sap::{
     KEY_CLIENT, KEY_HOST, KEY_INSTANCE, KEY_LANG, KEY_USER, normalize_client,
@@ -91,6 +92,7 @@ pub fn role_from_sid(sid: &Sid) -> Option<SapRole> {
 /// ASCII digits that are not followed by a letter, digit or underscore. As a
 /// regular expression: `^([A-Z][A-Z0-9]{2})\s+(\d{3})\b`.
 pub fn title_pattern(title: &str) -> Option<(Sid, String)> {
+    let title = start_of(title);
     let sid_end = title.char_indices().nth(3).map_or(title.len(), |(i, _)| i);
     let sid = Sid::parse(&title[..sid_end])?;
     let rest = &title[sid_end..];
@@ -151,8 +153,8 @@ impl SapSystem {
             .and_then(SapRole::parse)
             .or_else(|| sid.as_ref().and_then(role_from_sid));
         let user = field(entry, KEY_USER)
-            .map(str::to_string)
-            .or_else(|| (!entry.username.trim().is_empty()).then(|| entry.username.clone()));
+            .or_else(|| Some(start_of(&entry.username)).filter(|user| !user.trim().is_empty()))
+            .map(str::to_string);
         Self {
             sid,
             client,

@@ -6,7 +6,7 @@ use super::*;
 use crate::app::VaultStatus;
 use crate::domain::{CustomField, VaultGroup, VaultSnapshot};
 use crate::keepass::{DecodedDatabase, VaultDocument};
-use crate::ui::screens::entry_question::value_on_screen;
+use crate::ui::screens::entry_question::{question_text, value_on_screen};
 use gpui::TestAppContext;
 use gpui_component::Root;
 
@@ -995,4 +995,57 @@ fn the_folder_in_the_editor_is_the_one_it_opened_with(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert_eq!(shown(&app, cx), Some(app.personal.clone()), "it is gone");
+}
+
+/// The value of the other side is drawn in every frame.
+#[gpui::test]
+fn a_question_shows_the_start_of_a_long_value(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    app.typed(cx, EntryField::Notes, "typed here");
+    app.fields_elsewhere(cx, |entry| entry.notes = "from elsewhere ".repeat(100_000));
+    app.save(cx);
+    let shown = app.shell.read_with(cx, |shell, _| {
+        let asked = shell.entry_edit().asked();
+        asked.iter().map(value_on_screen).collect::<Vec<_>>()
+    });
+    assert!(shown[0].starts_with("from elsewhere"));
+    assert!(shown[0].len() < 1_100, "{} bytes", shown[0].len());
+
+    let question = question_text(&FieldQuestion {
+        field: EntryField::Extra("a long name ".repeat(100_000)),
+        theirs: None,
+        removed_here: false,
+        secret: false,
+    });
+    assert!(question.contains("a long name"));
+    assert!(question.len() < 1_200, "{} bytes", question.len());
+}
+
+/// The editor has two text fields for every extra field, and draws all of
+/// them. An entry with a hundred thousand would never open in it, and nothing
+/// else in the window would answer.
+#[gpui::test]
+fn an_entry_with_too_much_in_it_stays_out_of_the_editor(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    for (fields, letters, opens) in [(1_000, 1, true), (1_001, 1, false), (1, 2_000_000, false)] {
+        app.state.update(cx, |state, cx| {
+            let _ = state.close_overlay(cx);
+        });
+        assert!(!app.editor_is_open(cx));
+        app.fields_elsewhere(cx, |entry| {
+            entry.notes = "a".repeat(letters);
+            entry.custom_fields = (0..fields)
+                .map(|number| field(&format!("Field {number}"), "", false))
+                .collect();
+        });
+        app.in_shell(cx, |shell, window, cx| {
+            shell.begin_edit_selected_entry(window, cx);
+        });
+        assert_eq!(app.editor_is_open(cx), opens, "{fields} and {letters}");
+        assert_eq!(
+            app.fields(cx).custom_fields.len(),
+            fields,
+            "nothing is lost"
+        );
+    }
 }

@@ -42,8 +42,17 @@ pub enum SaveTrouble {
     CostQuestion,
     /// The vault has grown larger than FerrisPass opens.
     TooLarge,
+    /// There is more in the vault than FerrisPass can hold in memory. The file
+    /// need not be large for that: long texts pack well.
+    TooMuch,
     /// Another program made the file larger than FerrisPass reads.
     FileTooLarge,
+    /// Another program put more into the file than FerrisPass can hold in
+    /// memory.
+    FileTooMuch,
+    /// Another program put groups deeper into each other than a vault can have
+    /// them.
+    FileTooDeep,
     /// Unlocking the file takes more memory or time than FerrisPass ever
     /// gives, whoever allows it.
     FileTooCostly,
@@ -91,10 +100,14 @@ impl SaveTrouble {
             | Self::SecondName
             | Self::OldFormat
             | Self::FileTooLarge
+            | Self::FileTooMuch
+            | Self::FileTooDeep
             | Self::FileTooCostly => Remedy::AHand,
-            Self::ChangedElsewhere | Self::TooLarge | Self::OtherKey | Self::CostQuestion => {
-                Remedy::NoSave
-            }
+            Self::ChangedElsewhere
+            | Self::TooLarge
+            | Self::TooMuch
+            | Self::OtherKey
+            | Self::CostQuestion => Remedy::NoSave,
             Self::BothChanged => Remedy::AChoice,
         }
     }
@@ -136,6 +149,7 @@ impl SaveError {
             Self::ExternalModification(_) => SaveTrouble::JustChanged,
             Self::HardlinkedTarget(_) => SaveTrouble::SecondName,
             Self::TooLarge => SaveTrouble::TooLarge,
+            Self::TooMuch => SaveTrouble::TooMuch,
             Self::UnwritableFormat => SaveTrouble::OldFormat,
             Self::InvalidTarget(_) => SaveTrouble::Missing,
             Self::Aborted

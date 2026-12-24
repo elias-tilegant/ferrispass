@@ -18,7 +18,7 @@ use crate::ui::app_shell::AppShell;
 use crate::ui::ds::components::CustomIcon;
 use crate::ui::icons::AppIcon;
 use crate::ui::palette;
-use crate::ui::widgets::atoms::label;
+use crate::ui::widgets::atoms::{MOST_ROWS, joined, label, line, rows_left_out};
 use crate::ui::widgets::interaction::Interaction as _;
 use crate::ui::widgets::secret_input::SecretInput;
 
@@ -131,7 +131,7 @@ fn modal_card(shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {
                 state
                     .vault_browser()
                     .and_then(|b| b.snapshot.find_entry(id).cloned())
-                    .and_then(|e| e.group_path.last().cloned())
+                    .and_then(|e| e.group_path.last().map(|name| line(name)))
             })
             .unwrap_or_else(|| "Vault root".to_string())
     } else {
@@ -141,7 +141,7 @@ fn modal_card(shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {
                 let state = shell.state().read(cx);
                 state
                     .vault_browser()
-                    .and_then(|b| b.snapshot.find_group(id).map(|g| g.name.clone()))
+                    .and_then(|b| b.snapshot.find_group(id).map(|g| line(&g.name)))
             })
             .unwrap_or_else(|| "Vault root".to_string())
     };
@@ -743,7 +743,7 @@ fn group_picker_panel(
                 .child("No group matches."),
         );
     }
-    for (idx, row) in rows.iter().enumerate() {
+    for (idx, row) in rows.iter().enumerate().take(MOST_ROWS) {
         let group = row.group;
         // While searching the list is flat: indentation would suggest a
         // nesting the filtered rows no longer have. The path says it instead.
@@ -753,9 +753,9 @@ fn group_picker_panel(
         // Enter takes the first hit; mark it so the key has a visible target.
         let is_enter_target = searching && idx == 0;
         let row_id: SharedString = format!("add-entry-group-row-{idx}").into();
-        let name: SharedString = group.name.clone().into();
+        let name: SharedString = line(&group.name).into();
         let path: Option<SharedString> =
-            (searching && !row.parents.is_empty()).then(|| row.parents.join(" / ").into());
+            (searching && row.depth > 1).then(|| joined(&row.parents(), " / ").into());
         col = col.child(
             h_flex()
                 .id(row_id)
@@ -828,7 +828,7 @@ fn group_picker_panel(
                 .overflow_y_scroll()
                 .px_3()
                 .py_2()
-                .child(col),
+                .child(col.children(rows_left_out(rows.len(), "groups"))),
         )
         .into_any_element()
 }

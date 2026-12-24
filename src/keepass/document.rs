@@ -7,7 +7,7 @@ use crate::keepass::save_trouble::SaveTrouble;
 use chrono::{DateTime, Utc};
 use keepass::{
     Database, DatabaseKey,
-    db::{EntryMut, GroupId, Times, fields},
+    db::{EntryMut, GroupId, GroupRef, MAX_GROUP_DEPTH, Times, fields},
 };
 use sha2::{Digest as _, Sha256};
 use std::{
@@ -1039,6 +1039,9 @@ impl VaultDocument {
             return Err(MutationError::GroupNameEmpty);
         }
         let parent_id = self.folder_outside_trash(parent_id_str)?;
+        if depth_of(&self.database, parent_id) >= MAX_GROUP_DEPTH {
+            return Err(MutationError::GroupTooDeep);
+        }
         let mut parent = self
             .database
             .group_mut(parent_id)
@@ -1116,6 +1119,7 @@ impl VaultDocument {
         {
             return Ok(());
         }
+        check_depth(&group, target_id)?;
         let changed_at = next_change_time(group.times.location_changed);
         let mut group = self
             .database
@@ -1158,14 +1162,19 @@ impl VaultDocument {
         {
             return Err(MutationError::CannotDeleteRecycleBin);
         }
-        let recycle_bin_id = self.ensure_recycle_bin();
+        let recycle_bin_id = self.database.recycle_bin().map(|bin| bin.id());
         let group = self
             .database
             .group(group_id)
             .ok_or(MutationError::GroupNotFound)?;
         let previous_parent = group.parent().ok_or(MutationError::CannotDeleteRoot)?.id();
-        if group_is_within(&self.database, previous_parent, recycle_bin_id) {
+        if recycle_bin_id.is_some_and(|bin| group_is_within(&self.database, previous_parent, bin)) {
             return Ok(());
+        }
+        // One that is still to be made stands at the top.
+        let depth_of_the_bin = recycle_bin_id.map_or(1, |bin| depth_of(&self.database, bin));
+        if depth_of_the_bin + levels(&group) > MAX_GROUP_DEPTH {
+            return Err(MutationError::GroupTooDeepForRecycleBin);
         }
         let changed_at = next_change_time(
             group
@@ -1173,6 +1182,7 @@ impl VaultDocument {
                 .last_modification
                 .max(group.times.location_changed),
         );
+        let recycle_bin_id = self.ensure_recycle_bin();
         let mut group = self
             .database
             .group_mut(group_id)
@@ -1190,7 +1200,8 @@ impl VaultDocument {
     }
 
     /// Restore a group from the Recycle Bin to its previous parent, falling
-    /// back to the root if that parent no longer exists or is also trashed.
+    /// back to the root if that parent no longer exists, is also trashed or
+    /// was moved so far down that the group does not fit into it any more.
     pub fn restore_group(&mut self, group_id_str: &str) -> Result<(), MutationError> {
         let group_id =
             find_group_id(&self.database, group_id_str).ok_or(MutationError::GroupNotFound)?;
@@ -1210,6 +1221,7 @@ impl VaultDocument {
                 self.database.group(*candidate).is_some()
                     && !recycle_bin_id
                         .is_some_and(|rb| group_is_within(&self.database, *candidate, rb))
+                    && check_depth(&group, *candidate).is_ok()
             })
             .unwrap_or(root_id);
         let changed_at = next_change_time(group.times.location_changed);
@@ -1465,6 +1477,27 @@ pub(crate) fn group_is_within(
     false
 }
 
+/// How many groups are above this one. KeePass does not open a vault with more
+/// than [`MAX_GROUP_DEPTH`] above any, and the fork does not save one.
+pub(super) fn depth_of(database: &Database, group: GroupId) -> usize {
+    let above = |id: &GroupId| Some(database.group(*id)?.parent()?.id());
+    std::iter::successors(above(&group), above).count()
+}
+
+/// How many groups there are from this one down to the deepest in it.
+fn levels(group: &GroupRef<'_>) -> usize {
+    let deepest = group.groups().map(|group| levels(&group)).max();
+    1 + deepest.unwrap_or(0)
+}
+
+/// Whether a group can go into another one with all that is in it.
+fn check_depth(group: &GroupRef<'_>, target: GroupId) -> Result<(), MutationError> {
+    if depth_of(group.database(), target) + levels(group) > MAX_GROUP_DEPTH {
+        return Err(MutationError::GroupTooDeep);
+    }
+    Ok(())
+}
+
 /// KDBX timestamps have one-second precision. Advancing past an existing
 /// timestamp avoids creating two divergent revisions that native merge cannot
 /// order when a user performs multiple mutations during the same second.
@@ -1529,6 +1562,10 @@ pub enum MutationError {
     BuiltInFieldName(&'static str),
     #[error("two custom fields have the same name")]
     FieldNameTwice,
+    #[error("groups cannot be nested more than {MAX_GROUP_DEPTH} deep")]
+    GroupTooDeep,
+    #[error("the group has too many levels to go into the recycle bin")]
+    GroupTooDeepForRecycleBin,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2312,6 +2349,9 @@ pub enum SaveError {
     #[error("the vault has grown larger than FerrisPass opens")]
     TooLarge,
 
+    #[error("there is more in the vault than FerrisPass opens")]
+    TooMuch,
+
     #[error("vault storage state is unavailable")]
     StorageState,
 
@@ -2348,6 +2388,10 @@ fn encode_error(error: keepass::error::DatabaseSaveError) -> SaveError {
         // The library writes straight into the temp file, so a full disk
         // comes back through it.
         keepass::error::DatabaseSaveError::Io(source) => SaveError::WriteTemp(source),
+        // Measured before anything is written, by the limits for opening.
+        keepass::error::DatabaseSaveError::Limit(keepass::error::LimitError::TooLarge) => {
+            SaveError::TooMuch
+        }
         other => SaveError::Encode(other.to_string()),
     }
 }
@@ -2410,6 +2454,80 @@ mod tests {
         ));
         assert_eq!(broken.trouble(), crate::keepass::SaveTrouble::NoRoom);
     }
+
+    /// The library measures what it saves by the limits for opening. Another
+    /// try would find the same vault.
+    #[test]
+    fn a_vault_with_too_much_in_it_is_not_tried_again() {
+        let error = encode_error(keepass::error::DatabaseSaveError::Limit(
+            keepass::error::LimitError::TooLarge,
+        ));
+        assert!(!error.trouble().remedy().saving_again_helps());
+    }
+
+    /// The library does not save what KeePass would not open, so nothing in
+    /// the app may make groups deeper than that.
+    #[test]
+    fn groups_go_no_deeper_than_can_be_saved() {
+        let snapshot = VaultSnapshot::new(VaultGroup::default());
+        let mut doc = VaultDocument::new(Database::new(), snapshot, "vault-pw".to_string(), None);
+        let save = |doc: &VaultDocument| {
+            let key = DatabaseKey::new().with_password("vault-pw");
+            doc.database.save(&mut Vec::new(), key)
+        };
+
+        let root = doc.database.root().id().to_string();
+        let mut groups = vec![root.clone()];
+        let too_deep = loop {
+            match doc.create_group(groups.last().expect("the root"), "Group") {
+                Ok(group) => groups.push(group),
+                Err(error) => break error,
+            }
+        };
+        assert!(matches!(too_deep, MutationError::GroupTooDeep));
+        assert_eq!(groups.len() - 1, MAX_GROUP_DEPTH);
+        save(&doc).expect("the deepest that is allowed");
+
+        let outer = doc.create_group(&root, "Outer").expect("a group");
+        doc.create_group(&outer, "Inner").expect("a group");
+        let deepest = groups.len() - 1;
+        let moved = doc.move_group(&outer, &groups[deepest - 1]);
+        assert!(matches!(moved, Err(MutationError::GroupTooDeep)));
+        doc.move_group(&outer, &groups[deepest - 2]).expect("fits");
+        // The Recycle Bin would be one more above all of them. It is not even
+        // made for that.
+        let deleted = doc.delete_group(&groups[1]);
+        assert!(matches!(
+            deleted,
+            Err(MutationError::GroupTooDeepForRecycleBin)
+        ));
+        assert!(doc.database.recycle_bin().is_none());
+        save(&doc).expect("nothing went too deep");
+    }
+
+    /// While a group is in the Trash, the one it came from can be moved
+    /// further down. Then there is no way back to there, but out of the Trash.
+    #[test]
+    fn a_group_that_no_longer_fits_comes_back_at_the_top() {
+        let snapshot = VaultSnapshot::new(VaultGroup::default());
+        let mut doc = VaultDocument::new(Database::new(), snapshot, "vault-pw".to_string(), None);
+        let root = doc.database.root().id().to_string();
+        let mut deepest = root.clone();
+        for _ in 0..MAX_GROUP_DEPTH - 1 {
+            deepest = doc.create_group(&deepest, "Group").expect("a group");
+        }
+        let home = doc.create_group(&root, "Home").expect("a group");
+        let deleted = doc.create_group(&home, "Deleted").expect("a group");
+        doc.delete_group(&deleted).expect("goes to the Trash");
+        doc.move_group(&home, &deepest).expect("the last that fits");
+
+        doc.restore_group(&deleted).expect("comes back");
+        let id = find_group_id(&doc.database, &deleted).expect("the group");
+        let restored = doc.database.group(id).expect("the group");
+        let parent = restored.parent().expect("a group above");
+        assert_eq!(parent.id().to_string(), root);
+    }
+
     #[test]
     fn history_is_trimmed_to_keepass_default_on_repeated_edits() {
         let mut db = Database::new();

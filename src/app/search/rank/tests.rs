@@ -1,6 +1,7 @@
 use chrono::Duration;
 
 use super::*;
+use crate::app::search::panel::rank_for_panel;
 use crate::app::search::ranked_entries;
 use crate::domain::{CustomField, VaultGroup};
 
@@ -42,7 +43,7 @@ fn group(name: &str, entries: Vec<VaultEntry>) -> VaultGroup {
         entries: entries
             .into_iter()
             .map(|entry| VaultEntry {
-                group_path: vec!["Root".to_string(), name.to_string()],
+                group_path: ["Root".into(), name.into()].into(),
                 ..entry
             })
             .collect(),
@@ -58,7 +59,7 @@ fn snapshot(groups: Vec<VaultGroup>, entries: Vec<VaultEntry>) -> VaultSnapshot 
         entries: entries
             .into_iter()
             .map(|entry| VaultEntry {
-                group_path: vec!["Root".to_string()],
+                group_path: ["Root".into()].into(),
                 ..entry
             })
             .collect(),
@@ -766,7 +767,7 @@ fn the_identifier_copy_leaves_out_notes_and_protected_values() {
             url: "https://nhp.example".to_string(),
             tags: vec!["vpn".to_string()],
             starred: true,
-            group_path: vec!["Root".to_string(), "Nordhafen".to_string()],
+            group_path: ["Root".into(), "Nordhafen".into()].into(),
             ..entry("nordhafen", "Nordhafen")
         },
         &[
@@ -797,4 +798,54 @@ fn the_identifier_copy_leaves_out_notes_and_protected_values() {
         full,
         "the copy lost something other than the notes and the protected fields"
     );
+}
+
+/// A small file can hold a hundred million letters, and the search goes over
+/// every entry with every key.
+#[test]
+fn a_long_title_does_not_slow_every_key() {
+    let entries = (0..20).map(|number| {
+        let title = format!("Mail {number} {}", "\u{c4}b ".repeat(500_000));
+        entry(&number.to_string(), &title)
+    });
+    let snapshot = snapshot(Vec::new(), entries.collect());
+    let none = HashMap::new();
+    let start = std::time::Instant::now();
+    for query in ["m", "ma", "mai", "mail", "mail 1", "nhp 100"].repeat(4) {
+        rank(RankInput::new(&snapshot, query, &none));
+    }
+    let taken = start.elapsed();
+    assert!(taken.as_secs() < 5, "{taken:?}");
+}
+
+/// A copy that the kind is read from is made with every key, and an entry can
+/// have a hundred thousand fields.
+#[test]
+fn a_kind_is_read_without_the_fields_that_say_nothing_about_it() {
+    let fields = [
+        ("SAP_SID", "NHP", false),
+        ("SAP_USER", "secret", true),
+        ("Comment", "of no use", false),
+        ("REMOTE_CLIENT", "TeamViewer", false),
+    ];
+    let view = identifier_view(&with_fields(entry("a", "NHP"), &fields));
+    let read: Vec<&str> = view.custom_fields.iter().map(|it| &*it.key).collect();
+    assert_eq!(read, ["SAP_SID", "REMOTE_CLIENT"]);
+}
+
+/// Sorting compares each entry with many others, and a title can be long.
+#[test]
+fn a_title_is_made_ready_for_sorting_once() {
+    // In no order, so that there is something to sort.
+    let entries = (0..6_000).map(|number| {
+        let number = number * 7_919 % 6_000;
+        let title = format!("Mail {}{number}", "\u{c4}".repeat(4_900));
+        entry(&number.to_string(), &title)
+    });
+    let snapshot = snapshot(Vec::new(), entries.collect());
+    let none = HashMap::new();
+    let start = std::time::Instant::now();
+    assert_eq!(rank_for_panel(&snapshot, "", &none).len(), 6_000);
+    let taken = start.elapsed();
+    assert!(taken.as_millis() < 1_500, "{taken:?}");
 }

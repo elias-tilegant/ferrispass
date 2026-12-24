@@ -51,33 +51,34 @@
 //! client at two customers. [`tie_count`] says how many results share the
 //! first row's identifier or title.
 
+use std::cmp::Reverse;
 use std::collections::HashMap;
 
 use chrono::{DateTime, Local};
 
 use crate::app::kinds::{self, EntryKind, SapRole, SapSystem, Sid};
-use crate::domain::{VaultEntry, VaultSnapshot};
+use crate::domain::{CustomField, VaultEntry, VaultSnapshot};
 
-use super::{TextQuery, by_title};
+use super::{TextQuery, by_title, start_of};
 
 /// What [`rank`] needs to order the results of one query.
 #[derive(Clone, Copy)]
-pub struct RankInput<'a> {
+pub struct RankInput<'a, 'q> {
     pub snapshot: &'a VaultSnapshot,
-    pub query: &'a str,
+    pub query: &'q str,
     /// When each entry was last used in this session, by entry id.
-    pub last_used: &'a HashMap<String, DateTime<Local>>,
+    pub last_used: &'q HashMap<String, DateTime<Local>>,
     /// Works out the kind an exact identifier is read from.
     pub kind_of: fn(&VaultEntry) -> EntryKind,
 }
 
-impl<'a> RankInput<'a> {
+impl<'a, 'q> RankInput<'a, 'q> {
     /// The input the app ranks with, reading kinds through
     /// [`kind_without_protected_fields`].
     pub fn new(
         snapshot: &'a VaultSnapshot,
-        query: &'a str,
-        last_used: &'a HashMap<String, DateTime<Local>>,
+        query: &'q str,
+        last_used: &'q HashMap<String, DateTime<Local>>,
     ) -> Self {
         Self {
             snapshot,
@@ -108,7 +109,7 @@ pub struct Ranked<'a> {
 
 /// Every live entry that matches the query, in the order the app lists them.
 /// Deleted entries never show up, not even by their identifier.
-pub fn rank(input: RankInput<'_>) -> Vec<Ranked<'_>> {
+pub fn rank<'a>(input: RankInput<'a, '_>) -> Vec<Ranked<'a>> {
     let Some(mut text) = TextQuery::new(input.query) else {
         return Vec::new();
     };
@@ -136,18 +137,17 @@ pub fn rank(input: RankInput<'_>) -> Vec<Ranked<'_>> {
     }
 
     let last_used = input.last_used;
-    ranked.sort_by(|a, b| {
-        a.tier
-            .cmp(&b.tier)
-            .then_with(|| b.entry.starred.cmp(&a.entry.starred))
-            // `None` sorts before any time, so comparing b with a puts the
-            // most recent use first and entries never used last.
-            .then_with(|| last_used.get(&b.entry.id).cmp(&last_used.get(&a.entry.id)))
-            .then_with(|| match a.tier {
-                Tier::Text => b.score.cmp(&a.score),
-                _ => std::cmp::Ordering::Equal,
-            })
-            .then_with(|| by_title(a.entry, b.entry))
+    ranked.sort_by_cached_key(|ranked| {
+        let Ranked { entry, tier, score } = *ranked;
+        (
+            tier,
+            Reverse(entry.starred),
+            // `None` sorts before any time, so the reverse puts the most
+            // recent use first and entries never used last.
+            Reverse(last_used.get(&entry.id)),
+            (tier == Tier::Text).then_some(Reverse(score)),
+            by_title(entry),
+        )
     });
     ranked
 }
@@ -164,7 +164,7 @@ pub fn tie_count(ranked: &[Ranked<'_>]) -> usize {
     };
     let identity = |entry: &VaultEntry| {
         (
-            normalize(&entry.title),
+            normalize(start_of(&entry.title)),
             system_identifier(entry, kind_without_protected_fields),
         )
     };
@@ -190,10 +190,12 @@ pub fn kind_without_protected_fields(entry: &VaultEntry) -> EntryKind {
     kinds::classify(&identifier_view(entry), None)
 }
 
-/// A copy of `entry` without its notes and its protected custom fields.
-/// It is built field by field, so neither is ever copied, not even for a
-/// moment. The pattern lists every field on purpose: a new one does not
-/// compile here until someone decides whether an identifier may read it.
+/// A copy of `entry` with what its kind is read from: without its notes, its
+/// protected custom fields and those that say nothing about the kind, and of
+/// long texts only the start. It is built field by field, so the first two are
+/// never copied, not even for a moment. The pattern lists every field on
+/// purpose: a new one does not compile here until someone decides whether an
+/// identifier may read it.
 fn identifier_view(entry: &VaultEntry) -> VaultEntry {
     let VaultEntry {
         id,
@@ -212,31 +214,36 @@ fn identifier_view(entry: &VaultEntry) -> VaultEntry {
         group_path,
         in_recycle_bin,
         auto_type_enabled,
-        auto_type_windows,
+        auto_type_windows: _,
         custom_fields,
     } = entry;
+    let start = |text: &String| start_of(text).to_string();
     VaultEntry {
         id: id.clone(),
-        title: title.clone(),
-        username: username.clone(),
-        url: url.clone(),
+        title: start(title),
+        username: start(username),
+        url: start(url),
         notes: String::new(),
         has_password: *has_password,
         password_length: *password_length,
         has_otp: *has_otp,
         updated: updated.clone(),
-        tags: tags.clone(),
+        tags: tags.iter().map(start).collect(),
         starred: *starred,
         favicon: favicon.clone(),
         strength: *strength,
         group_path: group_path.clone(),
         in_recycle_bin: *in_recycle_bin,
         auto_type_enabled: *auto_type_enabled,
-        auto_type_windows: auto_type_windows.clone(),
+        auto_type_windows: Vec::new(),
         custom_fields: custom_fields
             .iter()
-            .filter(|field| !field.protected)
-            .cloned()
+            .filter(|field| !field.protected && kinds::reads(&field.key))
+            .map(|field| CustomField {
+                key: field.key.clone(),
+                value: start(&field.value),
+                protected: false,
+            })
             .collect(),
     }
 }
@@ -249,7 +256,7 @@ fn exact_identifier(
     kind_of: fn(&VaultEntry) -> EntryKind,
     query: &str,
 ) -> bool {
-    if normalize(&entry.title) == query {
+    if is_named(&entry.title, query) {
         return true;
     }
     // A SID and a client are at least two words. A one-word query can never
@@ -320,6 +327,13 @@ fn sid_and_client(kind: &EntryKind) -> Option<String> {
 /// A SID and a client in the form [`normalize`] gives, "nhp 100".
 fn identifier_of(sid: &Sid, client: &str) -> String {
     normalize(&format!("{} {client}", sid.as_str()))
+}
+
+/// Whether [`normalize`] makes `query` out of `title`. It stops at the first
+/// word that differs: every entry is asked with every key.
+pub fn is_named(title: &str, query: &str) -> bool {
+    let words = start_of(title).split_whitespace().map(str::to_lowercase);
+    words.eq(query.split(' '))
 }
 
 /// Lowercase words joined by single spaces, so neither case nor runs of

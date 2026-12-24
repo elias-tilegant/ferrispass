@@ -15,7 +15,7 @@
 //! compares and writes in one step, on the entry as it is at that moment, so
 //! no change slips in between the answer and the write.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use chrono::NaiveDateTime;
 use keepass::db::{EntryId, GroupId, fields};
@@ -160,6 +160,31 @@ impl OpenedEntry {
 
     pub fn fields(&self) -> &EntryDraft {
         &self.fields
+    }
+
+    /// Whether an editor should leave this entry alone. An editor draws its
+    /// text fields all at once and goes over the whole draft with every key,
+    /// and a file can hold a hundred thousand fields or a hundred million
+    /// letters in one entry.
+    pub fn is_too_much_to_edit(&self) -> bool {
+        const MOST_FIELDS: usize = 1_000;
+        const MOST_TEXT: usize = 1_000_000;
+        let EntryDraft {
+            title,
+            username,
+            password,
+            url,
+            notes,
+            tags,
+            otp,
+            custom_fields,
+        } = &self.fields;
+        let texts = [title, username, &**password, url, notes, &**otp];
+        let extra = custom_fields
+            .iter()
+            .flat_map(|field| [&field.key, &field.value]);
+        let text = texts.into_iter().chain(tags).chain(extra);
+        custom_fields.len() > MOST_FIELDS || text.map(String::len).sum::<usize>() > MOST_TEXT
     }
 
     /// The person has answered `question`, and `took_other` says how. From
@@ -435,10 +460,11 @@ pub(super) fn check_names(
     mine: &[CustomField],
     held: &[&[CustomField]],
 ) -> Result<(), MutationError> {
-    let entry_has = |key: &str| {
-        held.iter()
-            .any(|fields| fields.iter().any(|it| it.key == key))
-    };
+    let held: BTreeSet<&str> = held
+        .iter()
+        .flat_map(|fields| fields.iter().map(|it| it.key.as_str()))
+        .collect();
+    let entry_has = |key: &str| held.contains(key);
     let mut names = BTreeSet::new();
     for field in mine {
         let name = saved_name(&field.key, entry_has);
@@ -548,23 +574,32 @@ fn merge_tags(opened: &[String], mine: &[String], current: &[String]) -> Option<
         Side::Mine => return Some(mine.to_vec()),
         Side::Ask => {}
     }
-    let find = |tags: &'_ [String], tag: &str| -> Option<usize> {
-        let tag = tag.to_lowercase();
-        tags.iter().position(|other| other.to_lowercase() == tag)
+    // Each spelling by the tag it is one of. The first one counts.
+    let spellings = |tags: &'_ [String]| -> HashMap<String, String> {
+        let mut spellings = HashMap::new();
+        for tag in tags {
+            spellings
+                .entry(tag.to_lowercase())
+                .or_insert_with(|| tag.clone());
+        }
+        spellings
     };
+    let [was, now, is] = [opened, mine, current].map(spellings);
     let mut merged: Vec<String> = Vec::new();
     for tag in current {
-        let kept = match (find(opened, tag), find(mine, tag)) {
+        let key = tag.to_lowercase();
+        let kept = match (was.get(&key), now.get(&key)) {
             // Taken away here.
             (Some(_), None) => continue,
             // Written differently here, and as before there.
-            (Some(was), Some(now)) if opened[was] == *tag => &mine[now],
+            (Some(was), Some(now)) if was == tag => now,
             _ => tag,
         };
         merged.push(kept.clone());
     }
     for tag in mine {
-        if find(opened, tag).is_none() && find(current, tag).is_none() {
+        let key = tag.to_lowercase();
+        if !was.contains_key(&key) && !is.contains_key(&key) {
             merged.push(tag.clone());
         }
     }

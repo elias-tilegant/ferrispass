@@ -1,6 +1,7 @@
 //! Remote access: the VPN or remote desktop client someone signs in to before
 //! they can reach anything else.
 
+use crate::app::search::start_of;
 use crate::domain::VaultEntry;
 
 use super::{Source, field, is_word_char};
@@ -99,6 +100,6 @@ fn words(entry: &VaultEntry) -> impl Iterator<Item = &str> {
     [entry.title.as_str(), entry.url.as_str()]
         .into_iter()
         .chain(entry.tags.iter().map(String::as_str))
-        .flat_map(|text| text.split(|c: char| !is_word_char(c)))
+        .flat_map(|text| start_of(text).split(|c: char| !is_word_char(c)))
         .filter(|word| !word.is_empty())
 }

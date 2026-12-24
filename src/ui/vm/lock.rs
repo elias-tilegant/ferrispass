@@ -362,6 +362,7 @@ fn failure_sentence(failure: UnlockFailure) -> Option<SharedString> {
         UnlockFailure::KeyFile => tr!("lock.error.key_file"),
         UnlockFailure::NotAllowed => tr!("lock.error.not_allowed"),
         UnlockFailure::Incomplete => tr!("msg.file_incomplete"),
+        UnlockFailure::Damaged => tr!("lock.error.damaged"),
         UnlockFailure::Format => tr!("lock.error.format"),
         UnlockFailure::NotAVault => tr!("lock.error.not_a_vault"),
         UnlockFailure::Unreadable => tr!("lock.error.unreadable"),
@@ -372,6 +373,8 @@ fn failure_sentence(failure: UnlockFailure) -> Option<SharedString> {
             | LimitExceeded::Iterations
             | LimitExceeded::Lanes
             | LimitExceeded::AesRounds => tr!("lock.error.too_long"),
+            LimitExceeded::Contents => tr!("lock.error.too_much"),
+            LimitExceeded::Depth => tr!("lock.error.too_deep"),
         },
         // The question is on the screen. A file that was missing is back, or
         // the screen would have said so before it came to this. Changes that
@@ -769,6 +772,8 @@ pub(crate) mod tests {
             UnlockFailure::Limit(LimitExceeded::Memory),
             UnlockFailure::Limit(LimitExceeded::FileSize),
             UnlockFailure::Limit(LimitExceeded::Work),
+            UnlockFailure::Limit(LimitExceeded::Contents),
+            UnlockFailure::Limit(LimitExceeded::Depth),
         ] {
             for enrolled in [true, false] {
                 let unusable = Facts {
@@ -797,6 +802,7 @@ pub(crate) mod tests {
         // The next attempt at these may go better.
         for failure in [
             UnlockFailure::Incomplete,
+            UnlockFailure::Damaged,
             UnlockFailure::NotAllowed,
             UnlockFailure::Unreadable,
         ] {
@@ -1170,6 +1176,8 @@ pub(crate) mod tests {
             LimitExceeded::Memory,
             LimitExceeded::FileSize,
             LimitExceeded::Work,
+            LimitExceeded::Contents,
+            LimitExceeded::Depth,
         ];
         let failures = [
             UnlockFailure::NothingEntered,
@@ -1180,6 +1188,7 @@ pub(crate) mod tests {
             UnlockFailure::KeyFile,
             UnlockFailure::NotAllowed,
             UnlockFailure::Incomplete,
+            UnlockFailure::Damaged,
             UnlockFailure::Format,
             UnlockFailure::NotAVault,
             UnlockFailure::Unreadable,

@@ -15,6 +15,7 @@
 //! customers, say. [`twins`] counts them for every row, so the bar can
 //! say so for whichever row is selected.
 
+use std::cmp::Reverse;
 use std::collections::HashMap;
 
 use chrono::{DateTime, Local};
@@ -28,8 +29,8 @@ use crate::domain::{VaultEntry, VaultSnapshot};
 /// Pure: it reads the snapshot and the times of last use, and nothing else.
 pub fn rank_for_panel<'a>(
     snapshot: &'a VaultSnapshot,
-    query: &'a str,
-    last_used: &'a HashMap<String, DateTime<Local>>,
+    query: &str,
+    last_used: &HashMap<String, DateTime<Local>>,
 ) -> Vec<Ranked<'a>> {
     if !query.trim().is_empty() {
         return rank(RankInput::new(snapshot, query, last_used));
@@ -42,7 +43,7 @@ pub fn rank_for_panel<'a>(
     };
 
     let mut favorites: Vec<&VaultEntry> = live.iter().copied().filter(|e| e.starred).collect();
-    favorites.sort_by(|a, b| by_title(a, b));
+    favorites.sort_by_cached_key(|&entry| by_title(entry));
 
     let mut recent: Vec<&VaultEntry> = live
         .iter()
@@ -50,19 +51,14 @@ pub fn rank_for_panel<'a>(
         .filter(|entry| !entry.starred && last_used.contains_key(&entry.id))
         .collect();
     // The most recent first; the title settles two uses at the same moment.
-    recent.sort_by(|a, b| {
-        last_used
-            .get(&b.id)
-            .cmp(&last_used.get(&a.id))
-            .then_with(|| by_title(a, b))
-    });
+    recent.sort_by_cached_key(|&entry| (Reverse(last_used.get(&entry.id)), by_title(entry)));
 
     let mut rest: Vec<&VaultEntry> = live
         .iter()
         .copied()
         .filter(|entry| !entry.starred && !last_used.contains_key(&entry.id))
         .collect();
-    rest.sort_by(|a, b| by_title(a, b));
+    rest.sort_by_cached_key(|&entry| by_title(entry));
 
     favorites
         .into_iter()
