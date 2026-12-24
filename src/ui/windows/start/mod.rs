@@ -566,10 +566,7 @@ impl StartView {
     /// To the vault. The main window can be open already, with an entry of
     /// another one that is not saved. Then it says so, and this window stays.
     fn finish(&mut self, cx: &mut Context<Self>) {
-        let leaves_an_entry = self.service.read(cx).leaves_another_vault(cx)
-            && with_shared_shell(cx, |shell, cx| shell.entry_draft_blocks_close(cx)) == Some(true);
-        if leaves_an_entry {
-            cx.defer(open_the_main_window);
+        if self.service.read(cx).leaves_another_vault(cx) && first_start::holds_an_entry(cx) {
             return;
         }
         self.service.update(cx, |service, cx| service.finish(cx));

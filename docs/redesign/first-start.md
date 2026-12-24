@@ -55,6 +55,8 @@ It can be chosen, dropped on the window, or opened in the Finder: `.kdbx` is a d
 
 `incoming::open` decides whom a file belongs to. Until there is a vault, every file is for the window of the first start, also one of another kind. While the vault is made, a file waits and opens in the main window afterwards. From the emergency sheet on, files go to the main window. A vault that is still on its way here from iCloud Drive is not waited for any more as soon as somebody opens another file, goes back or closes the window.
 
+If the main window is open beside it and has an entry that is not saved, no other vault takes its place at the first try: the main window comes forward and says so. The second try goes through.
+
 A file in iCloud Drive is opened through a copy on this Mac. Opened directly, two Macs would write over each other. A vault that is on the list of recent vaults keeps the way it was opened before.
 
 A file in the older KDBX 3 format opens, and the page says that it can only be read. The file does not say whether it needs a YubiKey, so that is mentioned only after a password did not match.

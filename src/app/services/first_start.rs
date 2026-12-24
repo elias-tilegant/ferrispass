@@ -31,11 +31,12 @@ use crate::app::start::make::{Made, make};
 use crate::app::start::sheet::EmergencySheet;
 use crate::app::start::{Folders, Place};
 use crate::app::state::Held;
-use crate::app::{AppState, PasswordChange};
+use crate::app::{AppState, PasswordChange, with_shared_shell};
 use crate::keepass::create::is_taken;
 use crate::keepass::password_rule::WordLanguage;
 use crate::platform::person;
 use crate::sync::shared_vault::Stop;
+use crate::ui::windows::start::open_the_main_window;
 
 /// The shortcut for Quick Access, on the page that lets somebody try it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -139,6 +140,17 @@ pub fn end(cx: &mut App) {
         });
         cx.remove_global::<Running>();
     }
+}
+
+/// Whether the main window has an entry that is not saved, which another vault
+/// would take away. It says so the first time and comes to the front for it,
+/// as with every other way to another vault. The second time goes through.
+pub(crate) fn holds_an_entry(cx: &mut App) -> bool {
+    let holds = with_shared_shell(cx, |shell, cx| shell.entry_draft_blocks_close(cx));
+    if holds == Some(true) {
+        cx.defer(open_the_main_window);
+    }
+    holds == Some(true)
 }
 
 fn word_language() -> WordLanguage {
@@ -355,6 +367,9 @@ impl FirstStartService {
             if is_keepass(&file) {
                 self.waiting = Some(file);
             }
+            return true;
+        }
+        if is_keepass(&file) && holds_an_entry(cx) {
             return true;
         }
         if !self.act(cx, |flow| flow.take_file(&file)) {

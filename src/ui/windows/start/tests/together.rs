@@ -575,6 +575,70 @@ fn the_last_page_waits_for_an_entry_that_is_not_saved(cx: &mut TestAppContext) {
     }
 }
 
+/// The same for a file that somebody opens here, however it comes, and for a
+/// shared vault. The main window says so first, and nothing has changed yet.
+#[gpui::test]
+fn another_vault_waits_for_an_entry_that_is_not_saved(cx: &mut TestAppContext) {
+    type Way = fn(&Start, &Path, &mut TestAppContext);
+    let ways: [(&str, Step, Way); 3] = [
+        ("chosen", Step::Welcome, |app, file, cx| {
+            app.with(cx, |view, _, cx| view.take_file(file.into(), cx));
+        }),
+        ("the Finder", Step::Open, |_, file, cx| {
+            cx.update(|cx| incoming::open(file.into(), cx));
+        }),
+        ("shared", Step::Join, |app, _, cx| app.keys(cx, "enter")),
+    ];
+    let vaults = ["Mit Eintrag 1", "Mit Eintrag 2", "Mit Eintrag 3"];
+    for (n, (what, step, go)) in ways.into_iter().enumerate() {
+        let (_microsoft, _keychain) = (microsoft(vaults[n], 200), tokens::fake::empty());
+        let file = home().join(format!("Neben dem Eintrag {n}.kdbx"));
+        fs::write(&file, b"some vault").unwrap();
+        let state = with_all_windows(cx);
+        let app = first_start(cx, state);
+        match step {
+            Step::Open => app.with(cx, |view, _, cx| view.act(cx, FirstStart::existing_file)),
+            Step::Join => {
+                app.keys(cx, "3");
+                app.type_text(cx, LINK);
+                app.keys(cx, "enter");
+                app.keys(cx, "enter");
+                for _ in 0..4 {
+                    cx.executor().advance_clock(Duration::from_secs(5));
+                    cx.run_until_parked();
+                }
+                assert_eq!(app.page(cx), super::Page::Join(JoinPage::Found));
+            }
+            _ => {}
+        }
+        app.state.update(cx, |state, cx| {
+            let database = ::keepass::Database::new();
+            let snapshot = crate::keepass::repository::snapshot_from_database(&database);
+            let document = VaultDocument::new(database, snapshot, "another".into(), None);
+            state.open_for_test(home().join("Schon offen.kdbx"), document);
+            cx.notify();
+        });
+        let main = open_main(cx);
+        options::begin_an_entry(cx, &app.state, main);
+        let has_the_entry = |cx: &mut TestAppContext| {
+            app.state
+                .read_with(cx, |state, _| *state.overlay() == Overlay::AddEntry)
+        };
+        for goes_through in [false, true] {
+            to_the_front(cx, app.window);
+            go(&app, &file, cx);
+            cx.run_until_parked();
+            let now = if goes_through { Step::Unlock } else { step };
+            assert_eq!(app.flow(cx, FirstStart::step), now, "{what}");
+            assert_eq!(has_the_entry(cx), !goes_through, "{what}");
+            if !goes_through {
+                assert!(is_in_front(cx, main), "{what}: it says so there");
+            }
+        }
+        close_all(cx);
+    }
+}
+
 /// Another app has the shortcut. The settings have the page for another one,
 /// and what is set there can be tried here at once.
 #[gpui::test]

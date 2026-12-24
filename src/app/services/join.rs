@@ -13,6 +13,7 @@ use std::time::{Duration, SystemTime};
 
 use gpui::{App, AppContext as _, ClipboardItem, Context, Entity, EventEmitter, Subscription};
 
+use super::first_start::holds_an_entry;
 use super::lock::{self, Locked};
 use crate::app::AppState;
 use crate::app::start::Folders;
@@ -280,6 +281,10 @@ impl JoinService {
     // The file.
 
     fn fetch(&mut self, file: DriveItemHit, cx: &mut Context<Self>) {
+        if holds_an_entry(cx) {
+            self.join.fetch_is_over();
+            return;
+        }
         // Joined before. A second copy would only be one more to look after.
         if let Some(copy) = copy_of_remote_file(&file.drive_id, &file.item_id) {
             self.state
