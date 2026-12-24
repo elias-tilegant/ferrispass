@@ -1,0 +1,1595 @@
+//! Several Macs change one vault in any order, with clocks that are wrong, and
+//! sync when it suits them. Next to the files runs a list of what really
+//! happened and which copy knew of it, and the outcome is held against that:
+//!
+//! - A secret somebody has entered is the current one, among the earlier
+//!   versions, or was asked about. Unless somebody who knew it deleted the
+//!   entry.
+//! - Two secrets that were entered without knowing of each other are asked
+//!   about.
+//! - What somebody has changed later, knowing the change before, is not undone
+//!   by a clock. An answer is such a change: it knows both sides.
+//! - An entry taken out of the trash is not deleted without a question by
+//!   somebody who did not know of that.
+//! - All Macs come to rest and hold the same.
+//!
+//! `FERRISPASS_RANDOM_SEED`, `FERRISPASS_RANDOM_CASES` and
+//! `FERRISPASS_RANDOM_THREADS` for a longer run.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+
+use chrono::{NaiveDateTime, TimeDelta};
+use keepass::db::{Database, Entry, EntryId, EntryMut, GroupId, Times, fields};
+use uuid::Uuid;
+
+use super::deleted::{self, Gone, Record};
+use super::*;
+use crate::keepass::document::{ensure_recycle_bin, group_is_within};
+use crate::keepass::history;
+
+/// Numbers that look random and are the same in every run.
+struct Dice(u64);
+
+impl Dice {
+    fn roll(&mut self, sides: usize) -> usize {
+        // SplitMix64.
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut mixed = self.0;
+        mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        ((mixed ^ (mixed >> 31)) % sides as u64) as usize
+    }
+
+    /// The next step goes by the order of the ids, so the ids belong to the
+    /// seed as well.
+    fn id(&mut self) -> Uuid {
+        let mut half = || self.roll(usize::MAX) as u64;
+        Uuid::from_u64_pair(half(), half())
+    }
+
+    fn one_of<T: std::marker::Copy>(&mut self, of: &[T]) -> Option<T> {
+        (!of.is_empty()).then(|| of[self.roll(of.len())])
+    }
+}
+
+/// For vaults that keep 0, 1, 2, 10 or all earlier versions, without and with
+/// the time of the last exchange: how many entries both sides had and held a
+/// secret differently, how often somebody was asked about one, and how often
+/// although only one person had changed it.
+static COUNTS: [[[AtomicU64; 3]; 2]; 5] =
+    [const { [const { [const { AtomicU64::new(0) }; 3] }; 2] }; 5];
+/// What the versions cannot tell. The rule book says so, and it has to stay
+/// rare. How often each has happened, over all cases.
+static RARE: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
+
+#[derive(Clone, Copy, Debug)]
+enum Rare {
+    /// What is dated a day ahead is not believed, so what was done there can
+    /// count for less than it should.
+    WrongClock,
+    /// What wins without a question gets a new time if the other side has a
+    /// later one. Then nothing says any more that it is the same version. So
+    /// somebody is asked who did not have to be, and a note goes by its time.
+    NewTime,
+    /// A secret was replaced by another one and brought back, and a version
+    /// that was made without knowing of it stands behind.
+    BroughtBack,
+    /// Two changes to one entry within one second.
+    OneSecond,
+    /// Versions of another Mac stand in between, by their time. That is a
+    /// question too many, or a note that goes by its time.
+    InBetween,
+}
+
+const RARE_ONES: [Rare; 5] = [
+    Rare::WrongClock,
+    Rare::NewTime,
+    Rare::BroughtBack,
+    Rare::OneSecond,
+    Rare::InBetween,
+];
+
+const PIN: &str = "PIN";
+const SECRETS: [&str; 2] = [fields::PASSWORD, PIN];
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Happened {
+    Set { field: &'static str, value: String },
+    Restored,
+    Gone,
+}
+
+#[derive(Debug)]
+struct Event {
+    entry: EntryId,
+    /// A change, an answer, or what a merge has settled between two changes.
+    what: Happened,
+    /// Everything that had happened to the copy it was done to.
+    knew: BTreeSet<usize>,
+    /// Of an answer, or of what was settled in the trash: the changes it has
+    /// taken, and the ones it was given against.
+    took: Heads,
+    against: Heads,
+    /// By the clock of the Mac it happened on.
+    at: NaiveDateTime,
+}
+
+/// The changes the value of one field is from. More than one if two people
+/// have entered the same.
+type Heads = BTreeSet<usize>;
+
+/// Who can say of two values which one is newer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Relation {
+    Same,
+    /// Whoever set the one on this side knew the other one.
+    Later(Side),
+    /// Nobody knew both.
+    Apart,
+}
+
+/// What became of one field in a merge.
+struct Outcome {
+    entry: EntryId,
+    field: &'static str,
+    value: String,
+    heads: Heads,
+    /// A decision between two changes that did not know of each other, with
+    /// what it was given against.
+    against: Option<Heads>,
+}
+
+const FIELDS: [&str; 3] = [fields::PASSWORD, PIN, fields::NOTES];
+
+/// One copy of the vault: a Mac or the file in the cloud.
+#[derive(Clone)]
+struct Copy {
+    db: Database,
+    knows: BTreeSet<usize>,
+    heads: HashMap<(EntryId, &'static str), Heads>,
+    ahead: TimeDelta,
+    /// When it was last the same as each other copy, by its own clock.
+    together: BTreeMap<usize, NaiveDateTime>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Clocks {
+    Right,
+    /// Seconds and minutes apart, as clocks are.
+    Near,
+    /// One of them can be a day ahead.
+    ADayAhead,
+}
+
+/// How the Macs of one run differ from what is easy.
+#[derive(Clone, Copy, Debug)]
+struct Setup {
+    macs: usize,
+    /// `HistoryMaxItems`. Below zero is no limit.
+    limit: isize,
+    clocks: Clocks,
+    /// The state tells when the copies were last the same.
+    knows_together: bool,
+    /// Two Macs that exchange their files directly. With a cloud in between a
+    /// change can be older than the last exchange and arrive after it.
+    has_a_cloud: bool,
+    /// Some of the merges are done by 0.9.5.
+    with_0_9_5: bool,
+}
+
+/// What one merge has asked about.
+type Asked = HashSet<(EntryId, &'static str)>;
+
+struct World {
+    setup: Setup,
+    dice: Dice,
+    /// The last one is the cloud, if there is one.
+    copies: Vec<Copy>,
+    now: NaiveDateTime,
+    events: Vec<Event>,
+    /// Entries and fields somebody was asked about.
+    asked: Asked,
+    /// Entries somebody was asked about as a whole.
+    asked_whether_it_goes: HashSet<EntryId>,
+    lost_by_0_9_5: HashSet<(EntryId, String)>,
+    /// What every version held that a copy ever had, by its time.
+    held: HashMap<(EntryId, Option<NaiveDateTime>), [String; 3]>,
+    /// The entries that had two versions of one time, wherever they were.
+    had_two_of_one_second: HashSet<EntryId>,
+    /// Entries that lay in the trash of one Mac when another one had deleted
+    /// them for good. They go without a question.
+    gone_from_the_trash: HashSet<EntryId>,
+    /// Nobody changes anything any more, and all Macs have this version.
+    is_resting: bool,
+    is_restless: bool,
+    log: Vec<String>,
+    /// Only one case is run, and it is told what happened in it.
+    is_told: bool,
+}
+
+fn start() -> NaiveDateTime {
+    Times::now() - TimeDelta::hours(30)
+}
+
+impl World {
+    fn new(setup: Setup, mut dice: Dice, is_told: bool) -> Self {
+        let now = start();
+        let mut db = Database::new();
+        db.meta.history_max_items = Some(setup.limit);
+        for time in [
+            &mut db.meta.recyclebin_changed,
+            &mut db.meta.settings_changed,
+            &mut db.meta.database_name_changed,
+            &mut db.meta.database_description_changed,
+            &mut db.meta.default_username_changed,
+            &mut db.meta.entry_templates_group_changed,
+        ] {
+            *time = Some(now);
+        }
+        for name in ["Work", "Home"] {
+            let mut root = db.root_mut();
+            let mut folder = root.add_group();
+            folder.name = name.into();
+            folder.times.last_modification = Some(now);
+            folder.times.location_changed = Some(now);
+        }
+        // A trash from the start. Two that each Mac makes on its own are a
+        // case with tests of its own.
+        let bin = ensure_recycle_bin(&mut db);
+        db.meta.recyclebin_changed = Some(now);
+        db.group_mut(bin).expect("the trash").times.location_changed = Some(now);
+        db.group_mut(bin)
+            .expect("the trash")
+            .times
+            .last_modification = Some(now);
+        let ahead = |dice: &mut Dice| match (setup.clocks, dice.roll(5)) {
+            (Clocks::Right, _) | (_, 0) => TimeDelta::zero(),
+            (_, 1) => TimeDelta::seconds(1),
+            (_, 2) => TimeDelta::seconds(20),
+            (Clocks::Near, 3) => TimeDelta::seconds(90),
+            (_, 3) | (Clocks::Near, _) => TimeDelta::minutes(8),
+            _ => TimeDelta::days(1),
+        };
+        let mut copies = Vec::new();
+        for _ in 0..setup.macs {
+            copies.push(Copy {
+                db: db.clone(),
+                knows: BTreeSet::new(),
+                heads: HashMap::new(),
+                ahead: ahead(&mut dice),
+                together: BTreeMap::new(),
+            });
+        }
+        if setup.has_a_cloud {
+            let ahead = TimeDelta::zero();
+            copies.push(Copy {
+                ahead,
+                ..copies[0].clone()
+            });
+        }
+        let mut world = Self {
+            setup,
+            dice,
+            copies,
+            now,
+            events: Vec::new(),
+            asked: HashSet::new(),
+            asked_whether_it_goes: HashSet::new(),
+            lost_by_0_9_5: HashSet::new(),
+            held: HashMap::new(),
+            had_two_of_one_second: HashSet::new(),
+            gone_from_the_trash: HashSet::new(),
+            is_resting: false,
+            is_restless: false,
+            log: Vec::new(),
+            is_told,
+        };
+        for _ in 0..2 {
+            world.create(0);
+        }
+        for at in 1..world.copies.len() {
+            world.copies[at].db = world.copies[0].db.clone();
+            world.copies[at].knows = world.copies[0].knows.clone();
+            world.copies[at].heads = world.copies[0].heads.clone();
+        }
+        for at in 0..world.copies.len() {
+            let now = world.now + world.copies[at].ahead;
+            for other in 0..world.copies.len() {
+                world.copies[at].together.insert(other, now);
+            }
+        }
+        world.pass(60);
+        world
+    }
+
+    /// Whether what somebody has decided against can be forgotten before its
+    /// time has come. 0.9.5 puts the newest version where the limit drops first.
+    fn is_short_of_versions(&self) -> bool {
+        self.setup.clocks == Clocks::ADayAhead && (0..=10).contains(&self.setup.limit)
+    }
+
+    fn story(&self) -> String {
+        if self.is_told {
+            self.log.join("\n")
+        } else {
+            self.log[self.log.len().min(6)].clone()
+        }
+    }
+
+    fn pass(&mut self, seconds: i64) {
+        self.now += TimeDelta::seconds(seconds);
+    }
+
+    /// The time a change gets, by the clock of this Mac. The same rule as in
+    /// the document.
+    fn stamp(&self, mac: usize, replaced: [Option<NaiveDateTime>; 2]) -> NaiveDateTime {
+        let now = self.now + self.copies[mac].ahead;
+        let limit = now + MAX_CLOCK_SKEW + TimeDelta::seconds(60);
+        let latest = replaced
+            .into_iter()
+            .flatten()
+            .filter(|at| *at <= limit)
+            .max();
+        latest.map_or(now, |latest| now.max(latest + TimeDelta::seconds(1)))
+    }
+
+    fn happened(&mut self, mac: usize, entry: EntryId, what: Happened) -> usize {
+        let clock = self.now + self.copies[mac].ahead;
+        self.log
+            .push(format!("{mac} {what:?} {entry:?} at {clock}"));
+        let knew = self.copies[mac].knows.clone();
+        let number = self.events.len();
+        self.copies[mac].knows.insert(number);
+        self.events.push(Event {
+            entry,
+            what,
+            knew,
+            took: Heads::new(),
+            against: Heads::new(),
+            at: clock,
+        });
+        number
+    }
+
+    fn create(&mut self, mac: usize) {
+        let now = self.stamp(mac, [None, None]);
+        let number = self.events.len();
+        let id = EntryId::from_uuid(self.dice.id());
+        let mut root = self.copies[mac].db.root_mut();
+        let mut entry = root.add_entry_with_id(id);
+        entry.set_unprotected(fields::TITLE, format!("Entry {number}"));
+        entry.times.creation = Some(now);
+        entry.times.last_modification = Some(now);
+        entry.times.location_changed = Some(now);
+        self.set(mac, id, fields::PASSWORD, format!("secret {number}"), false);
+        self.set(mac, id, PIN, format!("pin {number}"), false);
+        self.set(mac, id, fields::NOTES, format!("note {number}"), false);
+    }
+
+    fn set(&mut self, mac: usize, id: EntryId, field: &'static str, value: String, archive: bool) {
+        let entry = self.copies[mac].db.entry(id).expect("the entry");
+        let now = self.stamp(mac, [entry.times.last_modification, None]);
+        let mut entry = self.copies[mac].db.entry_mut(id).expect("the entry");
+        if archive {
+            history::archive(&mut entry);
+            entry.times.last_modification = Some(now);
+        }
+        if SECRETS.contains(&field) {
+            entry.set_protected(field, value.clone());
+        } else {
+            entry.set_unprotected(field, value.clone());
+        }
+        let change = self.happened(mac, id, Happened::Set { field, value });
+        self.copies[mac].heads.insert((id, field), [change].into());
+    }
+
+    /// Something that is no field of these three.
+    fn tag(&mut self, mac: usize, id: EntryId) {
+        let entry = self.copies[mac].db.entry(id).expect("the entry");
+        let now = self.stamp(mac, [entry.times.last_modification, None]);
+        let mut entry = self.copies[mac].db.entry_mut(id).expect("the entry");
+        history::archive(&mut entry);
+        let tag = format!("tag {}", self.events.len());
+        entry.tags.push(tag.clone());
+        entry.times.last_modification = Some(now);
+        self.log.push(format!("{mac} {tag} {id:?} at {now}"));
+    }
+
+    fn relocate(&mut self, mac: usize, id: EntryId, to: GroupId, previous: Option<GroupId>) {
+        let entry = self.copies[mac].db.entry(id).expect("the entry");
+        let times = [entry.times.last_modification, entry.times.location_changed];
+        let now = self.stamp(mac, times);
+        let mut entry = self.copies[mac].db.entry_mut(id).expect("the entry");
+        history::archive(&mut entry);
+        entry.move_to(to).expect("a folder");
+        entry.previous_parent_group = previous;
+        entry.times.last_modification = Some(now);
+        entry.times.location_changed = Some(now);
+    }
+
+    /// By a clock that is right. A folder has no earlier versions, so against
+    /// a move that is dated a day ahead every answer is undone by the Mac that
+    /// made it, until that day has come.
+    fn relocate_folder(&mut self, mac: usize, id: GroupId, to: GroupId, previous: Option<GroupId>) {
+        let ahead = std::mem::take(&mut self.copies[mac].ahead);
+        let folder = self.copies[mac].db.group(id).expect("the folder");
+        let times = [
+            folder.times.last_modification,
+            folder.times.location_changed,
+        ];
+        let now = self.stamp(mac, times);
+        let mut folder = self.copies[mac].db.group_mut(id).expect("the folder");
+        folder.move_to(to).expect("not into itself");
+        folder.previous_parent_group = previous;
+        folder.times.last_modification = Some(now);
+        folder.times.location_changed = Some(now);
+        self.copies[mac].ahead = ahead;
+    }
+
+    fn entries(&self, mac: usize, in_trash: bool) -> Vec<EntryId> {
+        let db = &self.copies[mac].db;
+        let mut ids: Vec<EntryId> = db
+            .iter_all_entries()
+            .filter(|entry| is_in_trash(db, entry.parent().id()) == in_trash)
+            .map(|entry| entry.id())
+            .collect();
+        ids.sort_unstable_by_key(EntryId::uuid);
+        ids
+    }
+
+    fn folders(&self, mac: usize, in_trash: bool) -> Vec<GroupId> {
+        let db = &self.copies[mac].db;
+        let bin = db.recycle_bin().map(|bin| bin.id());
+        let mut folders: Vec<(String, GroupId)> = db
+            .iter_all_groups()
+            .map(|folder| (folder.name.clone(), folder.id()))
+            .filter(|(_, id)| *id != db.root().id() && Some(*id) != bin)
+            .filter(|(_, id)| is_in_trash(db, *id) == in_trash)
+            .collect();
+        folders.sort_unstable_by(|one, other| one.0.cmp(&other.0));
+        folders.into_iter().map(|(_, id)| id).collect()
+    }
+
+    fn below(&self, mac: usize, folder: GroupId) -> Vec<EntryId> {
+        let db = &self.copies[mac].db;
+        let entries = db.iter_all_entries();
+        entries
+            .filter(|entry| group_is_within(db, entry.parent().id(), folder))
+            .map(|entry| entry.id())
+            .collect()
+    }
+
+    fn delete_for_good(&mut self, mac: usize, id: EntryId) {
+        let entry = self.copies[mac].db.entry(id).expect("the entry");
+        let times = [entry.times.last_modification, entry.times.location_changed];
+        let at = self.stamp(mac, times);
+        let record = Record::of_entry(&entry, at);
+        let db = &mut self.copies[mac].db;
+        history::delete(db.entry_mut(id).expect("the entry"));
+        db.deleted_objects.insert(id.uuid(), Some(at));
+        deleted::note(db, [(id.uuid(), record)]);
+        self.happened(mac, id, Happened::Gone);
+        self.copies[mac].heads.retain(|(entry, _), _| *entry != id);
+    }
+
+    fn delete_folder_for_good(&mut self, mac: usize, id: GroupId) {
+        for entry in self.below(mac, id) {
+            if self.copies[mac].db.entry(entry).map(|it| it.parent().id()) == Some(id) {
+                self.delete_for_good(mac, entry);
+            }
+        }
+        let db = &self.copies[mac].db;
+        let folder = db.group(id).expect("the folder");
+        let times = [
+            folder.times.last_modification,
+            folder.times.location_changed,
+        ];
+        let at = self.stamp(mac, times);
+        let record = Record::of_folder(&folder, at);
+        let below: Vec<GroupId> = folder.groups().map(|below| below.id()).collect();
+        for folder in below {
+            self.delete_folder_for_good(mac, folder);
+        }
+        let db = &mut self.copies[mac].db;
+        db.group_mut(id).expect("the folder").remove();
+        db.deleted_objects.insert(id.uuid(), Some(at));
+        deleted::note(db, [(id.uuid(), record)]);
+    }
+
+    fn step(&mut self) {
+        let mac = self.dice.roll(self.setup.macs);
+        let live = self.entries(mac, false);
+        let thrown = self.entries(mac, true);
+        let number = self.events.len();
+        let bin = self.copies[mac].db.recycle_bin().expect("a trash").id();
+        match self.dice.roll(25) {
+            0..=4 => {
+                if let Some(id) = self.dice.one_of(&live) {
+                    let field = SECRETS[self.dice.roll(2)];
+                    self.set(mac, id, field, format!("secret {number}"), true);
+                }
+            }
+            // Back to a secret it had before.
+            5 => {
+                if let Some(id) = self.dice.one_of(&live) {
+                    let entry = self.copies[mac].db.entry(id).expect("the entry");
+                    let now = entry.get(fields::PASSWORD).map(str::to_string);
+                    let earlier = history::newest_first(&entry);
+                    let earlier = earlier.filter_map(|it| it.get(fields::PASSWORD));
+                    let before = earlier
+                        .map(str::to_string)
+                        .find(|it| Some(it) != now.as_ref());
+                    if let Some(before) = before {
+                        self.set(mac, id, fields::PASSWORD, before, true);
+                    }
+                }
+            }
+            6 | 7 => {
+                if let Some(id) = self.dice.one_of(&live) {
+                    self.set(mac, id, fields::NOTES, format!("note {number}"), true);
+                }
+            }
+            8 => {
+                let folders = self.folders(mac, false);
+                if let (Some(id), Some(to)) = (self.dice.one_of(&live), self.dice.one_of(&folders))
+                {
+                    self.relocate(mac, id, to, None);
+                }
+            }
+            9 | 10 => {
+                if let Some(id) = self.dice.one_of(&live) {
+                    let from = self.copies[mac].db.entry(id).expect("it").parent().id();
+                    self.relocate(mac, id, bin, Some(from));
+                    self.log.push(format!("{mac} throws away {id:?}"));
+                }
+            }
+            11 => {
+                if let Some(id) = self.dice.one_of(&thrown) {
+                    let root = self.copies[mac].db.root().id();
+                    self.relocate(mac, id, root, None);
+                    self.happened(mac, id, Happened::Restored);
+                }
+            }
+            12 => {
+                if let Some(id) = self.dice.one_of(&thrown) {
+                    self.delete_for_good(mac, id);
+                }
+            }
+            13 => self.create(mac),
+            14 => self.folder_step(mac, bin),
+            15 if self.setup.macs > 1 => {
+                let other = (mac + 1 + self.dice.roll(self.setup.macs - 1)) % self.setup.macs;
+                self.exchange(mac, other);
+            }
+            16 | 17 => {
+                if let Some(id) = self.dice.one_of(&live) {
+                    self.tag(mac, id);
+                }
+            }
+            18 => {
+                if let Some(id) = self.dice.one_of(&live) {
+                    let field = FIELDS[self.dice.roll(3)];
+                    self.set(mac, id, field, String::new(), true);
+                }
+            }
+            _ if self.setup.has_a_cloud => {
+                self.sync(mac);
+            }
+            _ => {
+                let other = (mac + 1) % self.setup.macs;
+                self.exchange(mac, other);
+            }
+        }
+        let passes = [0, 1, 3, 40, 300, 900, 2_000];
+        let seconds = passes[self.dice.roll(passes.len())];
+        self.pass(seconds);
+    }
+
+    fn folder_step(&mut self, mac: usize, bin: GroupId) {
+        let (live, thrown) = (self.folders(mac, false), self.folders(mac, true));
+        match self.dice.roll(4) {
+            0 | 1 => {
+                if let Some(id) = self.dice.one_of(&live) {
+                    let db = &self.copies[mac].db;
+                    let from = db
+                        .group(id)
+                        .and_then(|it| it.parent().map(|above| above.id()));
+                    self.relocate_folder(mac, id, bin, from);
+                    self.log.push(format!("{mac} throws away folder {id:?}"));
+                }
+            }
+            2 => {
+                if let Some(id) = self.dice.one_of(&thrown) {
+                    let root = self.copies[mac].db.root().id();
+                    self.relocate_folder(mac, id, root, None);
+                    self.log.push(format!("{mac} restores folder {id:?}"));
+                    for entry in self.below(mac, id) {
+                        self.happened(mac, entry, Happened::Restored);
+                    }
+                }
+            }
+            _ => {
+                if let Some(id) = self.dice.one_of(&thrown) {
+                    self.log.push(format!("{mac} deletes folder {id:?}"));
+                    self.delete_folder_for_good(mac, id);
+                }
+            }
+        }
+    }
+
+    /// With few or no earlier versions the common one can be gone, and then a
+    /// time decides. That is only as good as the clocks, and as what the state
+    /// knows about the last exchange.
+    fn can_tell(&self) -> bool {
+        let setup = &self.setup;
+        let believes_all = setup.clocks != Clocks::ADayAhead;
+        setup.limit < 0 || (believes_all && setup.knows_together && !setup.has_a_cloud)
+    }
+
+    /// A single case is told whatever the reason is.
+    fn is_rare(&self, why: Rare, is_it: bool) -> bool {
+        let is_one = is_it && !self.is_told;
+        if is_one {
+            RARE[why as usize].fetch_add(1, Relaxed);
+        }
+        is_one
+    }
+
+    fn is_a_wrong_clock(&self) -> bool {
+        self.is_rare(Rare::WrongClock, self.setup.clocks == Clocks::ADayAhead)
+    }
+
+    /// Whether the times of two changes say something wrong.
+    fn has_a_wrong_time(&self, heads: [&Heads; 2]) -> bool {
+        let mut every = heads.into_iter().flatten();
+        let is_one_second = every.any(|change| {
+            let entry = self.events[*change].entry;
+            self.is_of_one_second(*change) || self.had_two_of_one_second.contains(&entry)
+        });
+        self.is_a_wrong_clock() || self.is_rare(Rare::OneSecond, is_one_second)
+    }
+
+    /// What the versions cannot tell about these two.
+    fn is_hidden(&self, copies: [usize; 2], heads: [&Heads; 2]) -> bool {
+        let every = || heads.into_iter().flatten().copied();
+        let is_new = |change| copies.iter().any(|copy| self.has_a_new_time(*copy, change));
+        self.has_a_wrong_time(heads)
+            || self.is_rare(Rare::NewTime, every().any(is_new))
+            || self.is_rare(
+                Rare::BroughtBack,
+                every().any(|change| self.is_brought_back(change)),
+            )
+    }
+
+    fn count(&self, what: [bool; 3]) {
+        let limits = [0, 1, 2, 10, -1];
+        let limit = limits.iter().position(|limit| *limit == self.setup.limit);
+        let counts = &COUNTS[limit.expect("a limit")][usize::from(self.setup.knows_together)];
+        for (count, _) in counts.iter().zip(what).filter(|(_, is)| *is) {
+            count.fetch_add(1, Relaxed);
+        }
+    }
+
+    fn is_live(&self, copy: usize, id: EntryId) -> bool {
+        let db = &self.copies[copy].db;
+        let folder = db.entry(id).map(|entry| entry.parent().id());
+        folder.is_some_and(|folder| !is_in_trash(db, folder))
+    }
+
+    fn value_of(&self, change: usize) -> &str {
+        match &self.events[change].what {
+            Happened::Set { value, .. } => value,
+            _ => "",
+        }
+    }
+
+    /// Whether all these copies have heard of a change. Two people who have
+    /// decided the same have made one decision.
+    fn knows(&self, known: &BTreeSet<usize>, change: usize) -> bool {
+        let decision = |change: usize| {
+            let Event {
+                entry,
+                took,
+                against,
+                ..
+            } = &self.events[change];
+            (entry, took, against)
+        };
+        let is_decision = !self.events[change].took.is_empty();
+        known.contains(&change)
+            || (is_decision
+                && known
+                    .iter()
+                    .any(|known| decision(*known) == decision(change)))
+    }
+
+    /// Of an answer it is enough to know what it has taken.
+    fn knows_what_it_took(&self, known: &BTreeSet<usize>, change: usize) -> bool {
+        let mut took = self.events[change].took.iter();
+        self.knows(known, change) || took.any(|took| self.knows_what_it_took(known, *took))
+    }
+
+    /// Two sides hold the same. What one of the changes went on from has been
+    /// replaced since, also if the value is the same again.
+    fn latest(&self, here: &Heads, there: &Heads) -> Heads {
+        let every: Heads = here.union(there).copied().collect();
+        let knew = |one: usize, other: usize| self.knows(&self.events[one].knew, other);
+        let is_replaced = |one: &usize| {
+            let mut others = every.iter().filter(|other| *other != one);
+            others.any(|other| knew(*other, *one) && !knew(*one, *other))
+        };
+        let latest = every.iter().filter(|one| !is_replaced(one));
+        latest.copied().collect()
+    }
+
+    /// Which of two copies has the later one, by what they have heard of.
+    fn relation(&self, copies: [usize; 2], here: &Heads, there: &Heads) -> Relation {
+        let value = |heads: &Heads| heads.first().map(|change| self.value_of(*change));
+        if value(here) == value(there) {
+            return Relation::Same;
+        }
+        let [known_here, known_there] = copies.map(|copy| &self.copies[copy].knows);
+        type Knows<'k> = &'k dyn Fn(&BTreeSet<usize>, usize) -> bool;
+        let later = |knows: Knows<'_>| {
+            let here = here.iter().any(|change| knows(known_there, *change));
+            match [there.iter().any(|change| knows(known_here, *change)), here] {
+                [true, false] => Some(Side::Local),
+                [false, true] => Some(Side::Remote),
+                _ => None,
+            }
+        };
+        let side = later(&|known, change| self.knows(known, change))
+            .or_else(|| later(&|known, change| self.knows_what_it_took(known, change)));
+        side.map_or(Relation::Apart, Relation::Later)
+    }
+
+    /// The changes an answer goes back to, or the change itself.
+    fn origins(&self, change: usize) -> Vec<usize> {
+        let took = &self.events[change].took;
+        if took.is_empty() {
+            return vec![change];
+        }
+        took.iter().flat_map(|took| self.origins(*took)).collect()
+    }
+
+    /// Whether this copy has heard of a change, and has no version of its time.
+    fn has_a_new_time(&self, copy: usize, change: usize) -> bool {
+        let copy = &self.copies[copy];
+        self.origins(change).into_iter().any(|change| {
+            let Event { entry, at, .. } = &self.events[change];
+            let entry = copy.db.entry(*entry);
+            copy.knows.contains(&change)
+                && entry.is_some_and(|entry| {
+                    let mut line = super::common::line_of(&entry).into_iter();
+                    !line.any(|version| version.times.last_modification == Some(*at))
+                })
+        })
+    }
+
+    fn is_of_one_second(&self, change: usize) -> bool {
+        self.origins(change).into_iter().any(|change| {
+            let one = &self.events[change];
+            let mut others = self.events.iter().enumerate();
+            others.any(|(at, other)| {
+                let knows = one.knew.contains(&at) || other.knew.contains(&change);
+                at != change && other.entry == one.entry && other.at == one.at && !knows
+            })
+        })
+    }
+
+    /// Remember the time of each version, before one of two is gone.
+    fn note_the_times(&mut self, db: &Database) {
+        for entry in db.iter_all_entries() {
+            for version in super::common::line_of(&entry) {
+                let holds = FIELDS.map(|field| version.get(field).unwrap_or_default().to_string());
+                let time = version.times.last_modification;
+                let held = self.held.entry((entry.id(), time));
+                if *held.or_insert_with(|| holds.clone()) != holds {
+                    self.had_two_of_one_second.insert(entry.id());
+                }
+            }
+        }
+    }
+
+    /// Whether somebody has set what had been there before.
+    fn is_brought_back(&self, change: usize) -> bool {
+        let Happened::Set { field, value } = &self.events[change].what else {
+            return false;
+        };
+        self.origins(change).into_iter().any(|origin| {
+            let mut knew = self.events[origin]
+                .knew
+                .iter()
+                .map(|one| &self.events[*one]);
+            let entry = self.events[origin].entry;
+            knew.any(|one| {
+                let is_it = |set: &str, to: &String| set == *field && to == value;
+                one.entry == entry
+                    && matches!(&one.what, Happened::Set { field, value } if is_it(field, value))
+            })
+        })
+    }
+
+    /// Hold what a merge has made of the entries against who knew what:
+    /// 1. What only one person has changed is taken, and nobody is asked.
+    /// 2. Of two secrets, or two answers, that did not know of each other,
+    ///    none goes without a question.
+    /// 3. A secret nobody was asked about is still there afterwards.
+    fn judged(
+        &self,
+        [mac, other]: [usize; 2],
+        merged: &Database,
+        asked: &Asked,
+        by_0_9_5: bool,
+    ) -> Vec<Outcome> {
+        let story = || self.story();
+        let is_judged = !by_0_9_5 && !self.setup.with_0_9_5;
+        let keeps_all = self.setup.limit < 0;
+        // A change can be older than the last exchange and arrive after it.
+        let is_misled = self.setup.knows_together && self.setup.has_a_cloud && !keeps_all;
+        let mut secrets = secrets_of(merged);
+        let mut outcomes = Vec::new();
+        for entry in merged.iter_all_entries() {
+            let id = entry.id();
+            let kept = secrets.remove(&id).unwrap_or_default();
+            let is_live = self.is_live(mac, id) && self.is_live(other, id);
+            for field in FIELDS {
+                let heads = [mac, other].map(|at| self.copies[at].heads.get(&(id, field)));
+                let value = entry.get(field).unwrap_or_default().to_string();
+                let outcome = |heads: &Heads, against: Option<Heads>| Outcome {
+                    entry: id,
+                    field,
+                    value: value.clone(),
+                    heads: heads.clone(),
+                    against,
+                };
+                let (here, there) = match heads {
+                    [Some(here), Some(there)] => (here, there),
+                    [Some(one), None] | [None, Some(one)] => {
+                        outcomes.push(outcome(one, None));
+                        continue;
+                    }
+                    [None, None] => continue,
+                };
+                let values = [here, there].map(|heads| {
+                    let change = heads.first().expect("a change");
+                    self.value_of(*change)
+                });
+                let is_secret = SECRETS.contains(&field);
+                let was_asked = asked.contains(&(id, field));
+                let relation = self.relation([mac, other], here, there);
+                let about = || {
+                    format!(
+                        "{field} of {id:?}, {here:?} {:?} here and {there:?} {:?} there, \
+                         {relation:?}, is {value:?}, asked: {was_asked}\n{}",
+                        values[0],
+                        values[1],
+                        story()
+                    )
+                };
+                if is_judged && is_secret && relation != Relation::Same {
+                    self.count([true, was_asked, was_asked && relation != Relation::Apart]);
+                }
+                match relation {
+                    Relation::Same => {
+                        outcomes.push(outcome(&self.latest(here, there), None));
+                        continue;
+                    }
+                    Relation::Later(side) if is_judged => {
+                        let later = values[usize::from(side == Side::Remote)];
+                        assert!(
+                            !was_asked
+                                || !keeps_all
+                                || self.is_hidden([mac, other], [here, there])
+                                || self.is_rare(Rare::InBetween, true),
+                            "needless: {}",
+                            about()
+                        );
+                        assert!(
+                            was_asked
+                                || value == later
+                                || is_misled
+                                || (!keeps_all && (!is_secret || kept.contains(later)))
+                                || self.is_hidden([mac, other], [here, there])
+                                || self.is_rare(
+                                    Rare::InBetween,
+                                    !is_secret || (!is_live && kept.contains(later)),
+                                ),
+                            "the older one: {}",
+                            about()
+                        );
+                    }
+                    Relation::Apart if is_judged && is_secret && !was_asked => {
+                        let is_there = |value: &str| value.is_empty() || kept.contains(value);
+                        assert!(
+                            values.iter().all(|value| is_there(value))
+                                || is_misled
+                                || self.has_a_wrong_time([here, there]),
+                            "gone without a word: {}",
+                            about()
+                        );
+                        assert!(
+                            !is_live || !keeps_all || self.is_hidden([mac, other], [here, there]),
+                            "nobody was asked: {}",
+                            about()
+                        );
+                    }
+                    _ => {}
+                }
+                let (taken, refused) = if value == values[0] {
+                    (here, there)
+                } else {
+                    (there, here)
+                };
+                let is_decision = match relation {
+                    Relation::Later(side) => {
+                        was_asked || value != values[usize::from(side == Side::Remote)]
+                    }
+                    _ => true,
+                };
+                outcomes.push(outcome(taken, is_decision.then(|| refused.clone())));
+            }
+        }
+        outcomes
+    }
+
+    /// Merge the other copy into this one, and answer whatever is asked. Gives
+    /// back whether it has to be sent, and what was decided.
+    fn merged(&mut self, mac: usize, other: usize) -> (Database, bool, Vec<Outcome>) {
+        CLOCK.set(Some(self.now + self.copies[mac].ahead));
+        let together = self.copies[mac].together.get(&other).copied();
+        let known = Known::new(together.filter(|_| self.setup.knows_together), []);
+        let [local, remote] = [mac, other].map(|at| self.copies[at].db.clone());
+        self.note_the_times(&local);
+        self.note_the_times(&remote);
+        if self.is_told {
+            self.tell_versions(&local, &remote);
+        }
+        if self.setup.with_0_9_5 && !self.is_resting && self.dice.roll(3) == 0 {
+            let merged = by_0_9_5(&local, &remote);
+            self.log.push(format!("{mac} takes in {other} with 0.9.5"));
+            for db in [&local, &remote] {
+                for (id, secrets) in secrets_of(db) {
+                    let kept = secrets_of(&merged).remove(&id).unwrap_or_default();
+                    let lost = secrets.difference(&kept).map(|secret| (id, secret.clone()));
+                    self.lost_by_0_9_5.extend(lost);
+                }
+            }
+            self.note_what_left_the_trash([&local, &remote], &merged);
+            let decided = self.judged([mac, other], &merged, &Asked::new(), true);
+            return (merged, true, decided);
+        }
+        let report = compare(&local, &remote, &known);
+        self.log.push(format!(
+            "{mac} takes in {other} at {}: {:?} {:?}",
+            self.now,
+            report.questions(),
+            told_plan(&report.plan)
+        ));
+        let mut answers = Answers::default();
+        let mut asked = Asked::new();
+        for question in report.questions() {
+            let side = [Side::Local, Side::Remote][self.dice.roll(2)];
+            answers.give(question.thing.clone(), side);
+            match (&question.thing, &question.deleted) {
+                (Thing::Entry(id), Some(_)) => {
+                    self.asked_whether_it_goes.insert(EntryId::from_uuid(*id));
+                }
+                (Thing::Folder(id), Some(deleted)) => {
+                    let holder = if deleted.on == Side::Local {
+                        other
+                    } else {
+                        mac
+                    };
+                    let mut folders = self.copies[holder].db.iter_all_groups();
+                    let folder = folders.find(|folder| folder.id().uuid() == *id);
+                    let folder = folder.expect("the folder").id();
+                    let below = self.below(holder, folder);
+                    self.asked_whether_it_goes.extend(below);
+                }
+                (Thing::Entry(id), None) => {
+                    let id = EntryId::from_uuid(*id);
+                    for one in &question.differences {
+                        asked.extend(match &one.what {
+                            What::Password => Some((id, fields::PASSWORD)),
+                            What::Own(name) if name == PIN => Some((id, PIN)),
+                            What::Notes => Some((id, fields::NOTES)),
+                            _ => None,
+                        });
+                    }
+                }
+                _ => {}
+            }
+        }
+        let merged = apply(&local, &remote, &answers, &report)
+            .unwrap_or_else(|error| panic!("{error}\n{}", self.story()));
+        self.note_what_left_the_trash([&local, &remote], &merged);
+        // Whoever has the outcome is not asked about it again.
+        if !self.is_short_of_versions() && !(0..10).contains(&self.setup.limit) {
+            for before in [&local, &remote] {
+                let again = compare(&merged, before, &known);
+                if self.is_told && !again.questions().is_empty() {
+                    self.log.push("what came out and what was there".into());
+                    self.tell_versions(&merged, before);
+                }
+                let mut again_asked = again.questions().iter();
+                // With a full list the version of one side can go. Then the
+                // question has said so.
+                let said_so = |question: &Question| {
+                    let mut before = report.questions().iter();
+                    before.any(|before| {
+                        let stays = before.other_stays;
+                        before.thing == question.thing
+                            && before.content.is_some()
+                            && !(stays.here && stays.there)
+                    })
+                };
+                assert!(
+                    again_asked.all(said_so) || self.is_a_wrong_clock(),
+                    "{:?} is asked again\n{}",
+                    again.questions(),
+                    self.story()
+                );
+            }
+        }
+        let sends = report.has_local_contribution() || !report.questions().is_empty();
+        let decided = self.judged([mac, other], &merged, &asked, false);
+        for one in decided.iter().filter(|one| one.against.is_some()) {
+            let (value, id) = (&one.value, one.entry);
+            self.log.push(format!("  decided: {value:?} {id:?}"));
+        }
+        self.asked.extend(asked);
+        (merged, sends, decided)
+    }
+
+    fn note_what_left_the_trash(&mut self, sides: [&Database; 2], merged: &Database) {
+        for db in sides {
+            let thrown = db.iter_all_entries().filter(|entry| {
+                merged.entry(entry.id()).is_none() && is_in_trash(db, entry.parent().id())
+            });
+            self.gone_from_the_trash
+                .extend(thrown.map(|entry| entry.id()));
+        }
+    }
+
+    /// The versions of every entry that is not the same in both copies.
+    fn tell_versions(&mut self, local: &Database, remote: &Database) {
+        let folders = |db: &Database| -> BTreeMap<String, String> {
+            let folders = db.iter_all_groups().map(|folder| {
+                let above = folder.parent().map(|above| above.id().uuid().to_string());
+                let is_away = is_in_trash(db, folder.id());
+                let moved = folder.times.location_changed;
+                let told = format!("in {above:?} since {moved:?}, in the trash: {is_away}");
+                (folder.id().uuid().to_string(), told)
+            });
+            folders.collect()
+        };
+        let [here, there] = [local, remote].map(folders);
+        for (id, told) in &here {
+            if there.get(id) != Some(told) {
+                let there = there.get(id);
+                self.log
+                    .push(format!("  folder {id} here {told}, there {there:?}"));
+            }
+        }
+        for entry in local.iter_all_entries() {
+            let id = entry.id();
+            let [here, there] = [local, remote].map(|db| {
+                let entry = db.entry(id)?;
+                let mut contents = Contents::default();
+                let mut told: Vec<String> = Vec::new();
+                for version in super::common::line_of(&entry) {
+                    let digest = history_version_digest(&version, &mut contents);
+                    let held = [fields::PASSWORD, PIN, fields::NOTES];
+                    let held = held.map(|field| version.get(field).unwrap_or_default());
+                    let times = [
+                        version.times.last_modification,
+                        version.times.location_changed,
+                    ];
+                    let times = times.map(|at| at.map(|at| at.format("%d %T").to_string()));
+                    for (key, item) in &version.custom_data {
+                        if super::answered::is_answer(key) {
+                            told.push(format!("{key} {:?}", item.value));
+                        }
+                    }
+                    told.push(format!(
+                        "{times:?} {:02x}{:02x} {held:?}",
+                        digest[0], digest[1]
+                    ));
+                }
+                let folder = entry.parent().id().uuid().to_string();
+                let is_away = is_in_trash(db, entry.parent().id());
+                let place = if is_away { "the trash" } else { &folder[..8] };
+                told.push(format!("in {place}"));
+                Some(told)
+            });
+            if here != there {
+                self.log.push(format!(
+                    "  {id:?}\n    here  {}\n    there {}",
+                    here.unwrap_or_default().join("\n          "),
+                    there.unwrap_or_default().join("\n          "),
+                ));
+            }
+        }
+    }
+
+    fn note_together(&mut self, mac: usize, other: usize) {
+        for (one, two) in [(mac, other), (other, mac)] {
+            let now = self.now + self.copies[one].ahead;
+            self.copies[one].together.insert(two, now);
+        }
+    }
+
+    /// What this copy knows from now on.
+    fn learn(&mut self, copy: usize, mut known: BTreeSet<usize>, outcomes: Vec<Outcome>) {
+        let knew = known.clone();
+        let at = self.now + self.copies[copy].ahead;
+        let mut heads = HashMap::new();
+        for one in outcomes {
+            let now = if let Some(against) = one.against {
+                let number = self.events.len();
+                known.insert(number);
+                self.events.push(Event {
+                    entry: one.entry,
+                    what: Happened::Set {
+                        field: one.field,
+                        value: one.value,
+                    },
+                    knew: knew.clone(),
+                    took: one.heads,
+                    against,
+                    at,
+                });
+                [number].into()
+            } else {
+                one.heads
+            };
+            heads.insert((one.entry, one.field), now);
+        }
+        self.copies[copy].knows = known;
+        self.copies[copy].heads = heads;
+    }
+
+    /// A Mac and the cloud. Gives back whether anything was written.
+    fn sync(&mut self, mac: usize) -> bool {
+        let cloud = self.copies.len() - 1;
+        let (merged, sends, decided) = self.merged(mac, cloud);
+        let known: BTreeSet<usize> = self.copies[mac]
+            .knows
+            .union(&self.copies[cloud].knows)
+            .copied()
+            .collect();
+        let mut wrote = false;
+        if merged != self.copies[mac].db {
+            wrote = true;
+            self.copies[mac].db = merged.clone();
+        }
+        if sends && merged != self.copies[cloud].db {
+            wrote = true;
+            self.copies[cloud].db = merged;
+        }
+        self.learn(mac, known, decided);
+        if sends || self.copies[cloud].db == self.copies[mac].db {
+            self.copies[cloud].knows = self.copies[mac].knows.clone();
+            self.copies[cloud].heads = self.copies[mac].heads.clone();
+        }
+        self.note_together(mac, cloud);
+        wrote
+    }
+
+    /// Two Macs that each settle the same two files, one after the other, and
+    /// neither has seen what came out on the other one.
+    fn exchange(&mut self, mac: usize, other: usize) -> bool {
+        let (merged, _, decided_here) = self.merged(mac, other);
+        let (theirs, _, decided_there) = self.merged(other, mac);
+        let known: BTreeSet<usize> = self.copies[mac]
+            .knows
+            .union(&self.copies[other].knows)
+            .copied()
+            .collect();
+        let mut wrote = false;
+        self.learn(mac, known.clone(), decided_here);
+        self.learn(other, known, decided_there);
+        for (at, db) in [(mac, merged), (other, theirs)] {
+            wrote |= db != self.copies[at].db;
+            self.copies[at].db = db;
+        }
+        self.note_together(mac, other);
+        wrote
+    }
+
+    fn come_to_rest(&mut self) {
+        self.is_resting = true;
+        // Without earlier versions an answer against a clock that is a day
+        // ahead does not hold. Somebody has to say the other thing once.
+        for _ in 0..40 {
+            self.pass(600);
+            let mut wrote = false;
+            for mac in 0..self.setup.macs {
+                wrote |= if self.setup.has_a_cloud {
+                    self.sync(mac)
+                } else {
+                    self.exchange(mac, (mac + 1) % self.setup.macs)
+                };
+            }
+            if !wrote {
+                return;
+            }
+        }
+        // Where hardly any version stays and a clock is a day ahead, nothing
+        // tells them who knew what until that day has come. And 0.9.5 sends
+        // times that nobody else believes until then.
+        assert!(
+            self.is_short_of_versions()
+                || (self.setup.with_0_9_5 && self.setup.clocks == Clocks::ADayAhead)
+                || self.is_a_wrong_clock(),
+            "they never come to rest\n{}",
+            self.story()
+        );
+        self.is_restless = true;
+    }
+
+    fn all_hold_the_same(&self) {
+        // Without earlier versions nothing tells a Mac whose clock is ahead
+        // where somebody has put an entry since.
+        if self.is_short_of_versions() {
+            return;
+        }
+        // A time nobody believes stays on the Mac that wrote it.
+        // With a limit a copy can hold a version the other one has dropped.
+        let has_all = self.setup.limit < 0;
+        let believes_all = self.setup.clocks != Clocks::ADayAhead;
+        let holdings = |db: &Database| holdings(db, believes_all, has_all);
+        let first = holdings(&self.copies[0].db);
+        for (at, copy) in self.copies.iter().enumerate() {
+            let held = holdings(&copy.db);
+            let ids: BTreeSet<&Uuid> = first.keys().chain(held.keys()).collect();
+            for id in ids {
+                // What is new in the trash goes along with the next upload.
+                let is_away = |copy: usize| {
+                    let mut entries = self.copies[copy].db.iter_all_entries();
+                    let entry = entries.find(|entry| entry.id().uuid() == *id);
+                    entry.is_none_or(|it| is_in_trash(&self.copies[copy].db, it.parent().id()))
+                };
+                if is_away(0) && is_away(at) {
+                    continue;
+                }
+                assert!(
+                    first.get(id) == held.get(id),
+                    "{id} is not the same on 0 and {at}\n{:?}\n{:?}\n{}",
+                    first.get(id),
+                    held.get(id),
+                    self.story()
+                );
+            }
+        }
+    }
+
+    fn check(&self) {
+        let db = &self.copies[0].db;
+        let story = || self.story();
+        // Without a limit a version is only gone if somebody has decided so.
+        let is_unlimited = self.setup.limit < 0;
+        // What was thrown away before anybody else had it stays where it is
+        // until that Mac has something else to send.
+        let mut held = HashMap::new();
+        for copy in &self.copies {
+            for (id, secrets) in secrets_of(&copy.db) {
+                held.entry(id).or_insert(secrets);
+            }
+        }
+        for (at, event) in self.events.iter().enumerate() {
+            let id = event.entry;
+            // A version is known by its time, and that has no fractions.
+            let known_by_time = |later: &Event| {
+                let mut knew = later.knew.iter().map(|one| &self.events[*one]);
+                knew.any(|one| one.entry == id && one.at == event.at)
+            };
+            let was_deleted = self.events.iter().any(|later| {
+                let is_known = later.knew.contains(&at) || known_by_time(later);
+                later.entry == id && later.what == Happened::Gone && is_known
+            });
+            if was_deleted
+                || self.asked_whether_it_goes.contains(&id)
+                || self.gone_from_the_trash.contains(&id)
+            {
+                continue;
+            }
+            match &event.what {
+                Happened::Set { field, value } if SECRETS.contains(field) => {
+                    let is_held = held.get(&id).is_some_and(|held| held.contains(value));
+                    let replaced = self.replaced(at, id, field);
+                    // 0.9.5 takes over what it does not know to be older.
+                    let is_old = self.setup.with_0_9_5 && !event.took.is_empty();
+                    let is_fine = is_held
+                        || is_old
+                        || (!is_unlimited && self.asked.contains(&(id, *field)))
+                        || self.lost_by_0_9_5.contains(&(id, value.clone()))
+                        || (!is_unlimited && replaced);
+                    assert!(is_fine, "{value:?} of {id:?} is lost\n{}", story());
+                }
+                Happened::Restored if !self.setup.with_0_9_5 => {
+                    let is_fine = db.entry(id).is_some() || self.is_a_wrong_clock();
+                    assert!(is_fine, "{id:?} was taken back\n{}", story());
+                }
+                _ => {}
+            }
+        }
+        if !self.lost_by_0_9_5.is_empty() || !is_unlimited {
+            return;
+        }
+        for entry in db.iter_all_entries() {
+            let id = entry.id();
+            // Somebody who had changed it later has also deleted it.
+            let mut events = self.events.iter();
+            if events.any(|event| event.entry == id && event.what == Happened::Gone) {
+                continue;
+            }
+            for field in [fields::PASSWORD, PIN, fields::NOTES] {
+                let now = entry.get(field).unwrap_or_default();
+                let mut events = self.events.iter().enumerate();
+                let stands = events.any(|(at, event)| {
+                    event.entry == id
+                        && matches!(&event.what, Happened::Set { field: set, value }
+                            if *set == field && value == now)
+                        && !self.replaced(at, id, field)
+                });
+                assert!(
+                    stands || self.setup.with_0_9_5,
+                    "an older {field} of {id:?} is back\n{}",
+                    story()
+                );
+            }
+        }
+    }
+
+    /// Whether somebody who knew this value has set another one.
+    fn replaced(&self, at: usize, id: EntryId, field: &str) -> bool {
+        self.events.iter().any(|later| {
+            later.entry == id
+                && later.knew.contains(&at)
+                && matches!(&later.what, Happened::Set { field: set, .. } if *set == field)
+        })
+    }
+}
+
+fn is_in_trash(db: &Database, folder: GroupId) -> bool {
+    let bin = db.recycle_bin().map(|bin| bin.id());
+    bin.is_some_and(|bin| group_is_within(db, folder, bin))
+}
+
+/// Every secret an entry holds or has held.
+fn secrets_of(db: &Database) -> HashMap<EntryId, BTreeSet<String>> {
+    let mut held = HashMap::new();
+    for entry in db.iter_all_entries() {
+        let of = |entry: &Entry| -> Vec<String> {
+            let secrets = SECRETS.iter().filter_map(|field| entry.get(field));
+            secrets.map(str::to_string).collect()
+        };
+        let mut secrets: BTreeSet<String> = of(&entry).into_iter().collect();
+        secrets.extend(history::newest_first(&entry).flat_map(of));
+        held.insert(entry.id(), secrets);
+    }
+    held
+}
+
+/// What a copy holds, in a form two copies can be compared in.
+fn holdings(db: &Database, with_times: bool, has_all: bool) -> BTreeMap<Uuid, String> {
+    let mut contents = Contents::default();
+    let mut held = BTreeMap::new();
+    for entry in db.iter_all_entries() {
+        let versions = history::oldest_first(&entry);
+        let mut earlier: Vec<_> = versions
+            .iter()
+            .map(|version| {
+                let digest = history_version_digest(version, &mut contents);
+                let time = version.times.last_modification;
+                (time.filter(|_| with_times), digest[..4].to_vec())
+            })
+            .collect();
+        earlier.retain(|_| has_all);
+        // Their order goes by times as well, and 0.9.5 has its own for those
+        // of one second.
+        earlier.sort_unstable();
+        earlier.dedup();
+        let fields: BTreeMap<_, _> = entry.fields.iter().collect();
+        let fields = fields.into_iter().map(|(key, value)| (key, value.get()));
+        held.insert(
+            entry.id().uuid(),
+            format!(
+                "{:?} in {:?} since {:?}, before: {earlier:?}",
+                fields.collect::<Vec<_>>(),
+                entry.parent().id(),
+                entry.times.location_changed.filter(|_| with_times),
+            ),
+        );
+    }
+    for folder in db.iter_all_groups() {
+        let above = folder.parent().map(|above| above.id());
+        held.insert(folder.id().uuid(), format!("{} in {above:?}", folder.name));
+    }
+    held
+}
+
+/// The merge by the rules of 0.9.5: the later time wins, this copy where no
+/// time tells, and the library puts the earlier versions together.
+fn by_0_9_5(local: &Database, remote: &Database) -> Database {
+    let (mut merged, mut source) = (local.clone(), remote.clone());
+    let mut contents = <[Contents; 2]>::default();
+    let ids: Vec<EntryId> = local.iter_all_entries().map(|entry| entry.id()).collect();
+    for id in ids {
+        let (Some(ours), Some(theirs)) = (local.entry(id), remote.entry(id)) else {
+            continue;
+        };
+        let content =
+            timestamp_winner(ours.times.last_modification, theirs.times.last_modification);
+        if content.is_none() && !entry_holds_the_same(&ours, &theirs) {
+            archive_the_losing_version(&mut merged, &mut source, id, Side::Local, &mut contents)
+                .expect("both have it");
+            let at =
+                resolution_time([ours.times.last_modification, theirs.times.last_modification]);
+            stamp_both(
+                &mut merged,
+                &mut source,
+                id,
+                |entry, time| {
+                    entry.times.last_modification = Some(time);
+                },
+                at,
+            );
+        }
+        let place = timestamp_winner(ours.times.location_changed, theirs.times.location_changed);
+        if place.is_none() && ours.parent().id() != theirs.parent().id() {
+            let at = resolution_time([ours.times.location_changed, theirs.times.location_changed]);
+            stamp_both(
+                &mut merged,
+                &mut source,
+                id,
+                |entry, time| {
+                    entry.times.location_changed = Some(time);
+                },
+                at,
+            );
+        }
+    }
+    for question in compare(local, remote, &Known::default()).questions() {
+        if let (Thing::Folder(id), None) = (&question.thing, &question.deleted) {
+            force_group_winner(
+                &mut merged,
+                &mut source,
+                &id.to_string(),
+                Side::Local,
+                [true, true],
+            )
+            .expect("both have it");
+        }
+    }
+    reconcile_unsurfaced_metadata(&mut merged, &mut source).expect("both have it");
+    merged.merge(&source).expect("the old merge");
+    carry_markers(&mut merged, local, remote);
+    reunite_recycle_bins(&mut merged, [local, remote]);
+    merged
+}
+
+fn stamp_both(
+    ours: &mut Database,
+    theirs: &mut Database,
+    id: EntryId,
+    set: impl Fn(&mut EntryMut<'_>, NaiveDateTime),
+    at: NaiveDateTime,
+) {
+    set(&mut ours.entry_mut(id).expect("the entry"), at);
+    set(
+        &mut theirs.entry_mut(id).expect("the entry"),
+        Times::epoch(),
+    );
+}
+
+/// What a merge is going to do, with everything a name of a field tells.
+fn told_plan(plan: &Plan) -> String {
+    use super::decide::{Content, Place};
+    let entries = plan.entries.iter().map(|entry| {
+        let content = match &entry.content {
+            None => "nothing".into(),
+            Some(Content::ByTime(side)) => format!("{side:?} by time"),
+            Some(Content::Align { to, at }) => format!("both as {to:?} at {at}"),
+            Some(Content::Settled { mix, lead, at }) => {
+                format!("{:?} with {lead:?} ahead at {at}", mix.picks)
+            }
+            Some(Content::Asked { mix, parts, .. }) => {
+                format!("asks about {parts:?} with {:?}", mix.picks)
+            }
+        };
+        let place = match &entry.place {
+            None => "".into(),
+            Some(Place::Same { at, .. }) => format!(", moved to the same at {at}"),
+            Some(Place::Settled { winner, at }) => format!(", folder of {winner:?} at {at}"),
+            Some(Place::MovedHere) => ", moved here meanwhile".into(),
+            Some(Place::Asked(_)) => ", asks about the folder".into(),
+        };
+        format!("\n    {:?}: {content}{place}", entry.id)
+    });
+    let gone = plan.gone.iter().map(|gone| {
+        let asked = gone.fate;
+        let Gone { item, on, at, .. } = gone;
+        format!("\n    {item:?} gone on {on:?} at {at} {asked:?}")
+    });
+    entries.chain(gone).collect()
+}
+
+fn number(name: &str) -> Option<u64> {
+    std::env::var(name).ok().and_then(|text| text.parse().ok())
+}
+
+fn run(seed: u64, is_told: bool) {
+    let mut dice = Dice(seed);
+    let has_a_cloud = dice.roll(4) > 0;
+    let setup = Setup {
+        macs: if has_a_cloud { 2 + dice.roll(2) } else { 2 },
+        limit: [-1, -1, -1, -1, 10, 2, 1, 0][dice.roll(8)],
+        clocks: [Clocks::Right, Clocks::Near, Clocks::Near, Clocks::ADayAhead][dice.roll(4)],
+        knows_together: dice.roll(2) == 0,
+        has_a_cloud,
+        with_0_9_5: dice.roll(5) == 0,
+    };
+    let steps = 8 + dice.roll(40);
+    let mut world = World::new(setup, dice, is_told);
+    world.log.push(format!("seed {seed}, {setup:?}"));
+    for _ in 0..steps {
+        world.step();
+    }
+    world.come_to_rest();
+    if world.is_restless {
+        return;
+    }
+    world.all_hold_the_same();
+    if world.can_tell() {
+        world.check();
+    }
+}
+
+#[test]
+fn nothing_is_lost_whatever_the_macs_do() {
+    if let Some(seed) = number("FERRISPASS_RANDOM_SEED") {
+        return run(seed, true);
+    }
+    let cases = number("FERRISPASS_RANDOM_CASES").unwrap_or(300);
+    let threads = number("FERRISPASS_RANDOM_THREADS").unwrap_or(2);
+    let from = number("FERRISPASS_RANDOM_FROM").unwrap_or(0);
+    let failed: Vec<u64> = std::thread::scope(|scope| {
+        let threads: Vec<_> = (0..threads)
+            .map(|thread| {
+                scope.spawn(move || {
+                    let seeds = (from + thread..from + cases).step_by(threads as usize);
+                    let fails =
+                        |seed: &u64| std::panic::catch_unwind(|| run(*seed, false)).is_err();
+                    seeds.filter(fails).collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        let threads = threads.into_iter();
+        threads
+            .flat_map(|thread| thread.join().expect("only what is caught"))
+            .collect()
+    });
+    for (limit, counts) in ["0", "1", "2", "10", "all"].iter().zip(&COUNTS) {
+        let counts = counts.each_ref().map(|counts| {
+            let [differ, asked, needless] = counts.each_ref().map(|count| count.load(Relaxed));
+            format!("{differ} differ, {asked} asked, {needless} of them needless")
+        });
+        let [without, with] = counts;
+        eprintln!("{limit} versions, last exchange unknown: {without}; known: {with}");
+    }
+    assert!(
+        failed.is_empty(),
+        "FERRISPASS_RANDOM_SEED={} tells what happened, and there are {}: {failed:?}",
+        failed[0],
+        failed.len()
+    );
+    for why in RARE_ONES {
+        let count = RARE[why as usize].load(Relaxed);
+        eprintln!("{count} times {why:?}");
+        assert!(count <= 1 + cases / 200, "{count} times {why:?}");
+    }
+}

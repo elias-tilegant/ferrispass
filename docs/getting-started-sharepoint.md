@@ -112,15 +112,19 @@ FerrisPass uses HTTP ETags for optimistic-concurrency. If a save would overwrite
 
 1. Downloads the remote version
 2. Decrypts it with your master password
-3. Merges the two files - you see a Conflict overlay listing every entry, group and setting that diverged
+3. Merges the two files - you see a Conflict overlay for everything it cannot settle by itself
 4. You pick the winner for each one
 5. The merged file is re-uploaded with the fresh ETag
 
-There is no common ancestor to compare against: FerrisPass has your copy and
-the cloud copy, and nothing else. Where a modification time can rank the two,
-it does. Where it cannot, because the two agree to the second or one of them
-claims a time nobody could have written yet, you are asked rather than one
-side being picked for you.
+FerrisPass looks for the last version of an entry that both copies had, among
+its earlier versions. What only one side has changed since then is kept, so a
+new password from one Mac and a new note from the other end up in one entry. If
+both sides have changed the password or another secret, you are asked. Anything
+else that both have changed goes by the modification time. Where that cannot
+rank the two, because they agree to the second or one of them claims a time
+nobody could have written yet, you are asked rather than one side being picked
+for you. An entry that was changed on one side and deleted for good on the
+other is kept.
 
 No data is silently lost. If the conflict resolver scares you, the safer path is to lock the vault on machine A before editing on machine B.
 

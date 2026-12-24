@@ -1,0 +1,265 @@
+//! What an answer counts for. It is never replaced by another one without a
+//! question, and nobody is asked the same twice. One test for each way in
+//! which the versions alone do not say it.
+
+use super::*;
+
+const NOBODY_KNOWS: fn() -> Known = Known::default;
+
+/// "ours" at 5, "theirs" at 6.
+fn two_passwords(limit: Option<isize>) -> (Database, Database, EntryId) {
+    let (mut base, id) = vault();
+    if let Some(limit) = limit {
+        base.meta.history_max_items = Some(limit);
+    }
+    let (mut ours, mut theirs) = (base.clone(), base);
+    set(&mut ours, id, 5, fields::PASSWORD, "ours");
+    set(&mut theirs, id, 6, fields::PASSWORD, "theirs");
+    (ours, theirs, id)
+}
+
+/// What comes out if somebody answers this at that minute.
+fn answered_at(minute: i64, one: &Database, two: &Database, side: Side) -> Database {
+    let _clock = At::minute(minute);
+    answered(one, two, &NOBODY_KNOWS(), side)
+}
+
+fn is_asked_about_its_password(one: &Database, two: &Database, id: EntryId, when: &str) {
+    let question = asked(one, two, &NOBODY_KNOWS());
+    assert_eq!(whats(&question), [What::Password], "{when}");
+    // Whatever is said now, the two agree afterwards.
+    for side in [Side::Local, Side::Remote] {
+        let merged = answered(one, two, &NOBODY_KNOWS(), side);
+        let password = value(&merged, id, fields::PASSWORD);
+        for before in [one, two] {
+            let again = diff(before, &merged);
+            let again: Vec<_> = again.questions().iter().map(whats).collect();
+            let is_first = std::ptr::eq(before, one);
+            assert!(again.is_empty(), "{when}: {side:?}, {is_first}: {again:?}");
+            let there = without_a_word(before, &merged, id);
+            assert_eq!(value(&there, id, fields::PASSWORD), password, "{when}");
+        }
+    }
+}
+
+/// However many versions the vault keeps, and whatever else has been done on
+/// one of the two devices before and after it.
+#[test]
+fn an_answer_is_not_replaced_by_another_one_without_a_question() {
+    for limit in [0, 1, 2, 10] {
+        let (ours, theirs, id) = two_passwords(Some(limit));
+        let here = answered_at(20, &ours, &theirs, Side::Local);
+        let there = answered_at(30, &ours, &theirs, Side::Remote);
+        is_asked_about_its_password(&here, &there, id, &format!("{limit}"));
+
+        // Two changes before, or a tag and a field afterwards.
+        let mut earlier = ours.clone();
+        set(&mut earlier, id, 7, fields::PASSWORD, "once more");
+        let here = answered_at(20, &earlier, &theirs, Side::Local);
+        is_asked_about_its_password(&here, &there, id, &format!("{limit}, two before"));
+        let mut here = answered_at(20, &ours, &theirs, Side::Local);
+        change(&mut here, id, 40, |entry| {
+            entry.tags.push("Favorite".into())
+        });
+        set(&mut here, id, 41, fields::NOTES, "");
+        is_asked_about_its_password(&here, &there, id, &format!("{limit}, a tag"));
+    }
+}
+
+/// An answer gets the time after the later one of the two. That can be the
+/// second after a version, or one another device has used as well.
+#[test]
+fn the_second_an_answer_was_given_in_says_nothing() {
+    for limit in [0, 1, 10] {
+        let (ours, theirs, id) = two_passwords(Some(limit));
+        // Both one second after the version at 6.
+        let [here, there] =
+            [Side::Local, Side::Remote].map(|side| answered_at(6, &ours, &theirs, side));
+        let time = |db: &Database| db.entry(id).expect("it").times.last_modification;
+        assert_eq!(time(&here), time(&there));
+        is_asked_about_its_password(&here, &there, id, &format!("{limit}"));
+
+        // Asked again, and in one second again. Then the marker of both says
+        // that a version of one second was taken against another one.
+        let [here, there] =
+            [Side::Local, Side::Remote].map(|side| answered_at(6, &here, &there, side));
+        is_asked_about_its_password(&here, &there, id, &format!("{limit}, twice"));
+        if limit < 2 {
+            // Not both are there any more, so nothing says which of the two
+            // the note was added to. That is one more question.
+            continue;
+        }
+        let mut here = here;
+        set(&mut here, id, 9, fields::NOTES, "a note");
+        is_asked_about_its_password(&here, &there, id, &format!("{limit}, and a note"));
+    }
+}
+
+/// Two people who have said the same have made one version, whatever their
+/// clocks say.
+#[test]
+fn the_same_answer_twice_is_one() {
+    for limit in [0, 1, 10] {
+        let (ours, theirs, id) = two_passwords(Some(limit));
+        let here = answered_at(20, &ours, &theirs, Side::Local);
+        let there = answered_at(30, &ours, &theirs, Side::Local);
+        let merged = without_a_word(&here, &there, id);
+        assert_eq!(value(&merged, id, fields::PASSWORD), "ours");
+        for (one, two) in [(&here, &there), (&there, &here)] {
+            let mut one = one.clone();
+            set(&mut one, id, 40, fields::PASSWORD, "newer");
+            let merged = without_a_word(&one, two, id);
+            assert_eq!(value(&merged, id, fields::PASSWORD), "newer", "{limit}");
+        }
+    }
+}
+
+/// Somebody who has not heard of the answer goes on from the version that was
+/// taken, also if that was the earlier one of the two. That is a change like
+/// any other. From the version that was refused it is not.
+#[test]
+fn a_change_to_what_was_taken_is_newer_than_the_answer() {
+    let (ours, theirs, id) = two_passwords(None);
+    let decided = answered_at(20, &ours, &theirs, Side::Local);
+    let mut taken = ours.clone();
+    set(&mut taken, id, 40, fields::PASSWORD, "newer");
+    let merged = without_a_word(&decided, &taken, id);
+    assert_eq!(value(&merged, id, fields::PASSWORD), "newer");
+    let mut refused = theirs.clone();
+    set(&mut refused, id, 40, fields::PASSWORD, "newer");
+    is_asked_about_its_password(&decided, &refused, id, "refused");
+}
+
+/// Two people, two answers, and one of them has been asked about something else
+/// since. What was asked first still counts.
+#[test]
+fn an_answer_counts_through_a_later_one_about_something_else() {
+    let (ours, theirs, id) = two_passwords(None);
+    let here = answered_at(20, &ours, &theirs, Side::Local);
+    let there = answered_at(21, &ours, &theirs, Side::Remote);
+    let (mut one, mut two) = (here.clone(), here);
+    for (db, minute, key) in [(&mut one, 30, "one"), (&mut two, 31, "two")] {
+        change(db, id, minute, |entry| entry.set_protected("PIN", key));
+    }
+    let question = asked(&one, &two, &NOBODY_KNOWS());
+    assert_eq!(whats(&question), [What::Own("PIN".into())]);
+    let here = answered_at(32, &one, &two, Side::Local);
+    let question = asked(&here, &there, &NOBODY_KNOWS());
+    assert!(whats(&question).contains(&What::Password));
+}
+
+/// The version an answer has made can lose its time: by a merge that gives the
+/// entry a later one. The marker still says that it was there.
+#[test]
+fn an_answer_that_has_lost_its_version_is_still_known() {
+    let (ours, theirs, id) = two_passwords(None);
+    let decided = answered_at(20, &ours, &theirs, Side::Local);
+    let mut changed = decided.clone();
+    set(&mut changed, id, 40, fields::PASSWORD, "newer");
+    let mut moved = decided.clone();
+    // As a merge leaves it, that settles the rest by a later time.
+    let mut entry = moved.entry_mut(id).expect("it");
+    entry.times.last_modification = Some(at(50));
+    entry.set_unprotected(fields::NOTES, "a note");
+    let merged = without_a_word(&changed, &moved, id);
+    assert_eq!(value(&merged, id, fields::PASSWORD), "newer");
+    assert_eq!(value(&merged, id, fields::NOTES), "a note");
+}
+
+/// Its own clock is exact. The one of the other device can be behind by as much
+/// as is believed when it is ahead.
+#[test]
+fn the_time_of_the_last_exchange_is_held_against_two_clocks() {
+    let (ours, theirs, id) = two_passwords(Some(0));
+    let questions = |ours: &Database, theirs: &Database, together| {
+        let known = Known::new(Some(at(together)), []);
+        compare(ours, theirs, &known).questions().len()
+    };
+    // Not changed here since then, so the other one is newer.
+    assert_eq!(questions(&ours, &theirs, 6), 0);
+    // Not changed there, by a clock that is a few minutes behind perhaps.
+    assert_eq!(questions(&theirs, &ours, 6), 1);
+    assert_eq!(questions(&theirs, &ours, 5), 1);
+    let mut later = theirs;
+    set(&mut later, id, 20, fields::PASSWORD, "theirs");
+    assert_eq!(questions(&later, &ours, 15), 1);
+    assert_eq!(questions(&later, &ours, 16), 0);
+}
+
+/// 0.9.6 brings the marker along and can leave out the version. A question too
+/// many, and the answer is not lost.
+#[test]
+fn an_answer_stands_with_the_entry_and_in_none_of_its_versions() {
+    let (ours, theirs, id) = two_passwords(None);
+    let mut decided = answered_at(20, &ours, &theirs, Side::Local);
+    set(&mut decided, id, 30, fields::NOTES, "a note");
+    let markers = |entry: &Entry| {
+        let keys = entry.custom_data.keys();
+        keys.filter(|key| key.starts_with("FerrisPass.Answer."))
+            .count()
+    };
+    let entry = decided.entry(id).expect("it");
+    assert_eq!(markers(&entry), 1);
+    let earlier = entry.history.as_ref().expect("a history");
+    assert!(
+        earlier
+            .get_entries()
+            .iter()
+            .all(|version| markers(version) == 0)
+    );
+    let item = entry.custom_data.values().next().expect("the marker");
+    let told = format!("{:?}", item.value);
+    let seconds = |minute| at(minute).and_utc().timestamp();
+    let text = format!("took {} against {}", seconds(5), seconds(6));
+    assert!(told.contains(&text), "{told}");
+}
+
+/// Two folders. The answer holds against any clock and is asked about again only
+/// if somebody else has given another one.
+#[test]
+fn an_answer_about_a_folder_holds_as_well() {
+    let (mut base, id) = vault();
+    let [one, two, work] = ["One", "Two", "Work"].map(|name| {
+        let folder = base.root_mut().add_group().id();
+        let mut it = base.group_mut(folder).expect("it");
+        it.name = name.into();
+        it.times.last_modification = Some(at(0));
+        it.times.location_changed = Some(at(0));
+        folder
+    });
+    for ahead in [5, FAR_AHEAD] {
+        let (mut ours, mut theirs) = (base.clone(), base.clone());
+        for (db, minute, to) in [(&mut ours, 5, one), (&mut theirs, ahead, two)] {
+            relocate(db, id, minute, to);
+            let mut folder = db.group_mut(work).expect("it");
+            folder.move_to(to).expect("a folder");
+            folder.times.location_changed = Some(at(minute));
+        }
+        let places = |db: &Database| {
+            let entry = db.entry(id).expect("it").parent().id();
+            (
+                entry,
+                db.group(work).expect("it").parent().expect("one").id(),
+            )
+        };
+        let report = compare(&ours, &theirs, &NOBODY_KNOWS());
+        assert_eq!(report.questions().len(), 2, "{ahead}");
+        let here = answered_at(20, &ours, &theirs, Side::Local);
+        let there = answered_at(30, &ours, &theirs, Side::Remote);
+        assert_eq!(places(&here), (one, one));
+        assert_eq!(places(&there), (two, two));
+        for minute in [40, FAR_AHEAD + 1] {
+            let _clock = At::minute(minute);
+            for (decided, place) in [(&here, one), (&there, two)] {
+                for before in [&ours, &theirs] {
+                    let report = diff(before, decided);
+                    assert_eq!(report.questions(), [], "{ahead}, {minute}");
+                    let merged = apply(before, decided, &Answers::default(), &report);
+                    assert_eq!(places(&merged.expect("the merge")), (place, place));
+                }
+            }
+            let report = diff(&here, &there);
+            assert_eq!(report.questions().len(), 2, "{ahead}, {minute}");
+        }
+    }
+}

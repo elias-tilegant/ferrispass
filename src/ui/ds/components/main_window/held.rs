@@ -19,7 +19,7 @@ use gpui::{
     AnyElement, App, AvailableSpace, Bounds, ClickEvent, Display, Div, Element, ElementId,
     GlobalElementId, InspectorElementId, InteractiveElement as _, IntoElement, LayoutId,
     ParentElement as _, Pixels, RenderOnce, SharedString, Style, Styled as _, Window, canvas, div,
-    fill, point, prelude::FluentBuilder as _, px, size,
+    fill, point, px, size,
 };
 
 use super::EntryShape;

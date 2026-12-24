@@ -614,7 +614,8 @@ mod tests {
     /// around the chosen one, none around a word. No edge changes a size.
     #[gpui::test]
     fn the_edge_shows_how_an_answer_stands(cx: &mut TestAppContext) {
-        let looks: [(&str, fn(Answers) -> Answers, [f32; 2]); 4] = [
+        type Look = (&'static str, fn(Answers) -> Answers, [f32; 2]);
+        let looks: [Look; 4] = [
             ("open", |answers| answers, [1., 1.]),
             (
                 "chosen",

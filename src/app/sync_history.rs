@@ -131,9 +131,8 @@ pub fn entries_from_report(
     }
 
     for conflict in &report.conflicts {
-        // Default-to-Local mirrors the picks-map initialisation in
-        // `handle_remote_conflict_for` - a missing key means the user
-        // didn't move the toggle off the default, which is `Local`.
+        // `handle_remote_conflict_for` fills every pick, and a merge without
+        // one is refused, so none is missing here.
         // Title comes from the *chosen* side: if the user kept remote
         // and remote had a different title, the log line should show
         // the title the entry actually has post-merge.

@@ -370,7 +370,7 @@ impl VaultDocument {
             .map(|(name, file)| (name.to_string(), file.data.clone()))
             .collect();
         let version = Entry::clone(&version);
-        let changed_at = next_change_time(entry.times.last_modification);
+        let changed_at = next_change_time([entry.times.last_modification]);
 
         if new_password {
             self.strengths.forget(id);

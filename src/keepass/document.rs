@@ -3,6 +3,7 @@ use crate::custom_icon::CustomIcons;
 use crate::domain::{CustomField, VaultSnapshot};
 use crate::keepass::history::{self, archive};
 use crate::keepass::merge::GENERATED_CUSTOM_DATA;
+use crate::keepass::merge::deleted::{self, Record};
 use crate::keepass::repository::{find_entry_id, find_group_id, snapshot_with_icons};
 use crate::keepass::save_trouble::SaveTrouble;
 use chrono::{DateTime, Utc};
@@ -793,7 +794,7 @@ impl VaultDocument {
             .tags
             .iter()
             .any(|t| t.eq_ignore_ascii_case(FAVORITE_TAG));
-        let changed_at = next_change_time(entry.times.last_modification);
+        let changed_at = next_change_time([entry.times.last_modification]);
         archive(&mut entry);
         entry.edit(|entry| {
             if was_starred {
@@ -860,7 +861,7 @@ impl VaultDocument {
         {
             return Ok(());
         }
-        let changed_at = next_change_time(entry.times.last_modification);
+        let changed_at = next_change_time([entry.times.last_modification]);
         archive(&mut entry);
         // `set_icon_custom_new` registers a fresh `CustomIconId` and leaves
         // the previous image in the table. Re-fetching favicons for a whole
@@ -898,12 +899,8 @@ impl VaultDocument {
         // Both clocks, although the merge is content with the one for the
         // place: FerrisPass up to 0.9.5 on another device refuses to merge a
         // move that left the other clock alone.
-        let changed_at = next_change_time(
-            entry
-                .times
-                .last_modification
-                .max(entry.times.location_changed),
-        );
+        let changed_at =
+            next_change_time([entry.times.last_modification, entry.times.location_changed]);
         archive_and_move(&mut entry, target_id)?;
         entry.times.last_modification = Some(changed_at);
         entry.times.location_changed = Some(changed_at);
@@ -926,12 +923,8 @@ impl VaultDocument {
         if group_is_within(&self.database, previous_parent, recycle_bin_id) {
             return Ok(());
         }
-        let changed_at = next_change_time(
-            entry
-                .times
-                .last_modification
-                .max(entry.times.location_changed),
-        );
+        let changed_at =
+            next_change_time([entry.times.last_modification, entry.times.location_changed]);
         let mut entry = self
             .database
             .entry_mut(entry_id)
@@ -955,12 +948,9 @@ impl VaultDocument {
             .database
             .entry_mut(entry_id)
             .ok_or(MutationError::EntryNotFound)?;
-        let deleted_at = next_change_time(
-            entry
-                .times
-                .last_modification
-                .max(entry.times.location_changed),
-        );
+        let deleted_at =
+            next_change_time([entry.times.last_modification, entry.times.location_changed]);
+        let record = Record::of_entry(&entry.as_ref(), deleted_at);
         history::delete(entry);
         self.replaced = self.replaced.wrapping_add(1);
         // `EntryTrack::remove` uses wall-clock seconds directly. A rapid edit
@@ -970,6 +960,7 @@ impl VaultDocument {
         self.database
             .deleted_objects
             .insert(entry_id.uuid(), Some(deleted_at));
+        deleted::note(&mut self.database, [(entry_id.uuid(), record)]);
         self.refresh_snapshot();
         Ok(())
     }
@@ -1004,12 +995,8 @@ impl VaultDocument {
         if current_parent == target_id && entry.previous_parent_group.is_none() {
             return Ok(());
         }
-        let changed_at = next_change_time(
-            entry
-                .times
-                .last_modification
-                .max(entry.times.location_changed),
-        );
+        let changed_at =
+            next_change_time([entry.times.last_modification, entry.times.location_changed]);
         let mut entry = self
             .database
             .entry_mut(entry_id)
@@ -1075,7 +1062,7 @@ impl VaultDocument {
         if group.name == new_name {
             return Ok(());
         }
-        let changed_at = next_change_time(group.times.last_modification);
+        let changed_at = next_change_time([group.times.last_modification]);
         let mut group = group.track_changes();
         group.edit(|group| group.name = new_name.to_string());
         group.times.last_modification = Some(changed_at);
@@ -1120,7 +1107,9 @@ impl VaultDocument {
             return Ok(());
         }
         check_depth(&group, target_id)?;
-        let changed_at = next_change_time(group.times.location_changed);
+        // Both are written below, so it has to come after both.
+        let changed_at =
+            next_change_time([group.times.last_modification, group.times.location_changed]);
         let mut group = self
             .database
             .group_mut(group_id)
@@ -1176,12 +1165,8 @@ impl VaultDocument {
         if depth_of_the_bin + levels(&group) > MAX_GROUP_DEPTH {
             return Err(MutationError::GroupTooDeepForRecycleBin);
         }
-        let changed_at = next_change_time(
-            group
-                .times
-                .last_modification
-                .max(group.times.location_changed),
-        );
+        let changed_at =
+            next_change_time([group.times.last_modification, group.times.location_changed]);
         let recycle_bin_id = self.ensure_recycle_bin();
         let mut group = self
             .database
@@ -1224,7 +1209,9 @@ impl VaultDocument {
                     && check_depth(&group, *candidate).is_ok()
             })
             .unwrap_or(root_id);
-        let changed_at = next_change_time(group.times.location_changed);
+        // Both are written below, so it has to come after both.
+        let changed_at =
+            next_change_time([group.times.last_modification, group.times.location_changed]);
         let mut group = self
             .database
             .group_mut(group_id)
@@ -1243,21 +1230,7 @@ impl VaultDocument {
     /// Returns the recycle-bin group id, creating one under the root if the
     /// database doesn't already have one set in `meta.recyclebin_uuid`.
     fn ensure_recycle_bin(&mut self) -> keepass::db::GroupId {
-        if let Some(id) = self.database.recycle_bin().map(|group| group.id()) {
-            if self.database.meta.recyclebin_enabled != Some(true) {
-                self.database.meta.recyclebin_enabled = Some(true);
-                self.database.meta.recyclebin_changed = Some(keepass::db::Times::now());
-            }
-            return id;
-        }
-        let mut root = self.database.root_mut();
-        let mut bin = root.add_group();
-        bin.name = RECYCLE_BIN.to_string();
-        let id = bin.id();
-        self.database.meta.recyclebin_enabled = Some(true);
-        self.database.meta.recyclebin_uuid = Some(id.uuid());
-        self.database.meta.recyclebin_changed = Some(keepass::db::Times::now());
-        id
+        ensure_recycle_bin(&mut self.database)
     }
 
     /// Stands for a sync that brought `change`.
@@ -1303,6 +1276,26 @@ pub(crate) fn history_size_cap(db: &Database) -> Option<usize> {
         Some(n) if n < 0 => None,
         Some(n) => Some(n as usize),
     }
+}
+
+/// The trash of a vault, turned on or made if need be.
+pub(super) fn ensure_recycle_bin(database: &mut Database) -> GroupId {
+    if let Some(id) = database.recycle_bin().map(|group| group.id()) {
+        if database.meta.recyclebin_enabled != Some(true) {
+            database.meta.recyclebin_enabled = Some(true);
+            database.meta.recyclebin_changed =
+                Some(next_change_time([database.meta.recyclebin_changed]));
+        }
+        return id;
+    }
+    let mut root = database.root_mut();
+    let mut bin = root.add_group();
+    bin.name = RECYCLE_BIN.to_string();
+    let id = bin.id();
+    database.meta.recyclebin_enabled = Some(true);
+    database.meta.recyclebin_uuid = Some(id.uuid());
+    database.meta.recyclebin_changed = Some(next_change_time([database.meta.recyclebin_changed]));
+    id
 }
 
 /// Archive what an entry holds and move it. A move that fails has archived
@@ -1511,23 +1504,37 @@ fn check_depth(group: &GroupRef<'_>, target: GroupId) -> Result<(), MutationErro
     Ok(())
 }
 
-/// KDBX timestamps have one-second precision. Advancing past an existing
-/// timestamp avoids creating two divergent revisions that native merge cannot
-/// order when a user performs multiple mutations during the same second.
-/// How far past the wall clock a synthetic timestamp may be pushed. KDBX
-/// stores second precision, so back-to-back mutations need a nudge to stay
-/// ordered, but an unbounded nudge would stamp an entry minutes ahead and let
-/// it beat real concurrent edits on last-write-wins for that long. Well
-/// inside `merge::MAX_CLOCK_SKEW`, so our own writes never look implausible.
-const MAX_TIMESTAMP_LEAD: chrono::TimeDelta = chrono::TimeDelta::seconds(5);
+/// How far ahead a version may be dated for a change to go one second past it.
+/// As far as the merge believes a time, and a minute more: the change itself
+/// can land just beyond that limit, and the next one must not fall back.
+const MAX_FOLLOWED_LEAD: chrono::TimeDelta =
+    chrono::TimeDelta::seconds(super::merge::MAX_CLOCK_SKEW.num_seconds() + 60);
 
-fn next_change_time(previous: Option<chrono::NaiveDateTime>) -> chrono::NaiveDateTime {
+/// The time a change made now gets: later than what it replaces. A change that
+/// is about more than one time, as a move is about the place and the version,
+/// names them all.
+///
+/// Two versions with the same time are ones no merge can put in order, and
+/// KDBX only knows whole seconds, so a second change within one second is
+/// dated a second later. The version may also come from a Mac whose clock is
+/// ahead. A change dated earlier than what it replaces loses to it at the next
+/// sync, without a question.
+///
+/// A time beyond `MAX_FOLLOWED_LEAD` is a claim about the future and not taken
+/// over: the merge asks about it, and an entry carrying it would win
+/// everywhere until that day has come. Such a time says nothing about the
+/// others, so the change still goes past the latest of those.
+fn next_change_time(
+    replaced: impl IntoIterator<Item = Option<chrono::NaiveDateTime>>,
+) -> chrono::NaiveDateTime {
     let now = keepass::db::Times::now();
-    match previous {
-        Some(previous) if now <= previous => previous
-            .checked_add_signed(chrono::Duration::seconds(1))
-            .filter(|next| *next <= now + MAX_TIMESTAMP_LEAD)
-            .unwrap_or(now),
+    let latest = replaced
+        .into_iter()
+        .flatten()
+        .filter(|time| *time <= now + MAX_FOLLOWED_LEAD)
+        .max();
+    match latest {
+        Some(latest) if now <= latest => latest + chrono::TimeDelta::seconds(1),
         _ => now,
     }
 }
@@ -2473,9 +2480,9 @@ impl fmt::Debug for VaultDocument {
 mod tests {
     use super::*;
     use crate::domain::VaultGroup;
-    use crate::keepass::history::put_in_order;
     use crate::keepass::repository::snapshot_from_database;
-    use keepass::db::{Entry, History};
+    use crate::keepass::{history::put_in_order, merge};
+    use keepass::db::{Entry, EntryId, History};
     use keepass::{Database, db::fields};
     use tempfile::TempDir;
 
@@ -3314,6 +3321,317 @@ mod tests {
                 merged.entry(entry_id).expect("merged entry").parent().id(),
                 find_group_id(&merged, &target_id).expect("target id"),
             );
+        }
+    }
+
+    /// A vault with one entry, and the same vault on another Mac whose clock
+    /// runs `ahead` seconds fast: that one changes the password, a sync
+    /// brings the change here, and then something is changed here.
+    fn after_a_change_from_a_fast_clock(
+        ahead: i64,
+        change: impl FnOnce(&mut VaultDocument, &str),
+    ) -> (EntryId, VaultDocument, Database) {
+        let first = EntryDraft {
+            title: "Bank".into(),
+            password: "first".to_string().into(),
+            ..Default::default()
+        };
+        let mut here = VaultDocument::new(
+            Database::new(),
+            VaultSnapshot::new(VaultGroup::default()),
+            "pw".into(),
+            None,
+        );
+        let root_id = here.database.root().id().to_string();
+        let id = here.create_entry(&root_id, &first).expect("entry");
+        let entry_id = find_entry_id(&here.database, &id).expect("entry id");
+        let earlier = keepass::db::Times::now() - chrono::TimeDelta::hours(1);
+        let times = &mut here.database.entry_mut(entry_id).unwrap().times;
+        times.last_modification = Some(earlier);
+        times.location_changed = Some(earlier);
+
+        let there = here.database.clone();
+        let mut there = VaultDocument::new(
+            there.clone(),
+            snapshot_from_database(&there),
+            "pw".into(),
+            None,
+        );
+        there
+            .change_entry(&id, |entry| {
+                entry.password = "from the other Mac".to_string().into();
+            })
+            .expect("change there");
+        there
+            .database
+            .entry_mut(entry_id)
+            .unwrap()
+            .times
+            .last_modification =
+            Some(keepass::db::Times::now() + chrono::TimeDelta::seconds(ahead));
+
+        let merged = synced(&here.database, &there.database);
+        here.replace_database(DecodedDatabase::new(merged, here.known_icons()));
+        assert_eq!(
+            here.password_for_entry(&id).expect("password").as_str(),
+            "from the other Mac"
+        );
+        change(&mut here, &id);
+        (entry_id, here, there.database)
+    }
+
+    /// What a sync writes when it has nothing to ask.
+    fn synced(local: &Database, remote: &Database) -> Database {
+        let report = merge::diff(local, remote);
+        assert!(report.conflicts.is_empty(), "nothing to ask");
+        merge::apply_picks(local, remote, &merge::Resolutions::default(), &report)
+            .expect("nothing in the way of a merge")
+    }
+
+    #[test]
+    fn a_new_password_outranks_the_one_it_replaces_when_the_other_clock_is_ahead() {
+        for ahead in [0, 3, 10, 60, 300, 590] {
+            let (id, here, there) = after_a_change_from_a_fast_clock(ahead, |here, id| {
+                here.change_entry(id, |entry| {
+                    entry.password = "from here".to_string().into();
+                })
+                .expect("change here");
+            });
+
+            for merged in [
+                synced(&here.database, &there),
+                synced(&there, &here.database),
+            ] {
+                let entry = merged.entry(id).expect("entry");
+                assert_eq!(
+                    entry.get(fields::PASSWORD),
+                    Some("from here"),
+                    "the other clock is {ahead} seconds ahead"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_deletion_outranks_the_version_it_deletes_when_the_other_clock_is_ahead() {
+        for ahead in [0, 3, 10, 60, 300, 590] {
+            let (id, here, there) = after_a_change_from_a_fast_clock(ahead, |here, id| {
+                here.delete_entry_permanent(id).expect("delete here");
+            });
+
+            for merged in [
+                synced(&here.database, &there),
+                synced(&there, &here.database),
+            ] {
+                assert!(
+                    merged.entry(id).is_none(),
+                    "the other clock is {ahead} seconds ahead"
+                );
+            }
+        }
+    }
+
+    /// A folder has a time for its place and one for the rest, and a move
+    /// writes both. It must not set the second one back, or the next change
+    /// here is dated before the one from the other Mac.
+    #[test]
+    fn a_folder_moved_and_renamed_stays_so_when_the_other_clock_is_ahead() {
+        for ahead in [0, 3, 10, 60, 300, 590] {
+            for out_of_the_bin in [false, true] {
+                let mut here = VaultDocument::new(
+                    Database::new(),
+                    VaultSnapshot::new(VaultGroup::default()),
+                    "pw".into(),
+                    None,
+                );
+                let root_id = here.database.root().id().to_string();
+                let folder = here.create_group(&root_id, "Work").expect("folder");
+                let target = here.create_group(&root_id, "Archive").expect("target");
+                if out_of_the_bin {
+                    here.delete_group(&folder).expect("into the bin");
+                }
+                let id = find_group_id(&here.database, &folder).expect("id");
+                let earlier = keepass::db::Times::now() - chrono::TimeDelta::hours(1);
+                let times = &mut here.database.group_mut(id).unwrap().times;
+                times.last_modification = Some(earlier);
+                times.location_changed = Some(earlier);
+
+                let mut there = here.database.clone();
+                let mut renamed = there.group_mut(id).unwrap();
+                renamed.name = "Office".to_string();
+                renamed.times.last_modification =
+                    Some(keepass::db::Times::now() + chrono::TimeDelta::seconds(ahead));
+                here.synced_for_test(|database| *database = synced(database, &there));
+
+                let expected = if out_of_the_bin {
+                    here.restore_group(&folder).expect("restore here");
+                    here.database.root().id()
+                } else {
+                    here.move_group(&folder, &target).expect("move here");
+                    find_group_id(&here.database, &target).expect("target id")
+                };
+                here.rename_group(&folder, "Home").expect("rename here");
+
+                for merged in [
+                    synced(&here.database, &there),
+                    synced(&there, &here.database),
+                ] {
+                    let folder = merged.group(id).expect("folder");
+                    assert_eq!(
+                        folder.parent().expect("parent").id(),
+                        expected,
+                        "the other clock is {ahead} seconds ahead, out of the bin: {out_of_the_bin}"
+                    );
+                    assert_eq!(
+                        folder.name, "Home",
+                        "the other clock is {ahead} seconds ahead"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Another Mac has switched the bin off, and something is deleted here. The
+    /// bin is on again then, whether this vault still has the group or needs a
+    /// new one.
+    #[test]
+    fn a_bin_turned_on_again_stays_on_when_the_other_clock_is_ahead() {
+        for ahead in [0, 3, 10, 60, 300, 590] {
+            for has_a_bin in [true, false] {
+                let (id, mut here, mut there) = after_a_change_from_a_fast_clock(0, |here, _| {
+                    if has_a_bin {
+                        here.ensure_recycle_bin();
+                    }
+                });
+                let bin = here.database.meta.recyclebin_uuid;
+                assert_eq!(bin.is_some(), has_a_bin);
+                let now = keepass::db::Times::now();
+                here.database.meta.recyclebin_changed = Some(now - chrono::TimeDelta::hours(1));
+                let off = Some(now + chrono::TimeDelta::seconds(ahead));
+                there = synced(&there, &here.database);
+                there.meta.recyclebin_enabled = Some(false);
+                there.meta.recyclebin_changed = off;
+                let merged = synced(&here.database, &there);
+                here.replace_database(DecodedDatabase::new(merged, here.known_icons()));
+                assert!(here.trash_is_off());
+
+                here.delete_entry(&id.to_string()).expect("into the bin");
+                assert!(here.database.meta.recyclebin_changed > off);
+                let on = here.database.meta.recyclebin_uuid;
+                assert!(on.is_some() && (!has_a_bin || on == bin));
+                for merged in [
+                    synced(&here.database, &there),
+                    synced(&there, &here.database),
+                ] {
+                    let told = format!("{ahead} seconds ahead, has a bin: {has_a_bin}");
+                    assert_eq!(merged.meta.recyclebin_enabled, Some(true), "{told}");
+                    assert_eq!(merged.meta.recyclebin_uuid, on, "{told}");
+                }
+            }
+        }
+    }
+
+    /// Of two times only one can be a claim about the future. The change goes
+    /// past the other one all the same: a folder one Mac has moved, a second
+    /// one with a wrong clock has renamed and this one moves again must not
+    /// come out as moved before the first.
+    #[test]
+    fn a_time_nobody_believes_does_not_hide_the_one_beside_it() {
+        let now = keepass::db::Times::now();
+        let ahead = |minutes| Some(now + chrono::TimeDelta::minutes(minutes));
+        for times in [[ahead(5), ahead(15)], [ahead(15), ahead(5)]] {
+            assert_eq!(
+                Some(next_change_time(times)),
+                ahead(5).map(|time| time + chrono::TimeDelta::seconds(1))
+            );
+        }
+
+        let moved = |doc: &VaultDocument, id: &str| {
+            let times = match find_group_id(&doc.database, id) {
+                Some(id) => doc.database.group(id).expect("the folder").times.clone(),
+                None => {
+                    let id = find_entry_id(&doc.database, id).expect("the entry");
+                    doc.database.entry(id).expect("the entry").times.clone()
+                }
+            };
+            times.location_changed
+        };
+        let mut doc = VaultDocument::new(
+            Database::new(),
+            VaultSnapshot::new(VaultGroup::default()),
+            "pw".into(),
+            None,
+        );
+        let root = doc.database.root().id().to_string();
+        let folder = doc.create_group(&root, "Work").expect("folder");
+        let target = doc.create_group(&root, "Archive").expect("target");
+        let entry = doc
+            .create_entry(&root, &EntryDraft::default())
+            .expect("entry");
+        type Step = (&'static str, fn(&mut VaultDocument, &str, &str));
+        let steps: [Step; 6] = [
+            ("move folder", |doc, id, to| doc.move_group(id, to).unwrap()),
+            ("delete folder", |doc, id, _| doc.delete_group(id).unwrap()),
+            ("restore folder", |doc, id, _| {
+                doc.restore_group(id).unwrap()
+            }),
+            ("move entry", |doc, id, to| doc.move_entry(id, to).unwrap()),
+            ("delete entry", |doc, id, _| doc.delete_entry(id).unwrap()),
+            ("restore entry", |doc, id, _| doc.restore_entry(id).unwrap()),
+        ];
+        for (name, step) in steps {
+            let is_folder = name.ends_with("folder");
+            let id = if is_folder { &folder } else { &entry };
+            let place = if is_folder {
+                let id = find_group_id(&doc.database, id).expect("the folder");
+                &mut doc.database.group_mut(id).expect("the folder").times
+            } else {
+                let id = find_entry_id(&doc.database, id).expect("the entry");
+                &mut doc.database.entry_mut(id).expect("the entry").times
+            };
+            place.location_changed = ahead(5);
+            place.last_modification = ahead(15);
+            step(&mut doc, id, &target);
+            assert!(moved(&doc, id) > ahead(5), "{name} goes back in time");
+            assert!(moved(&doc, id) < ahead(10), "{name} takes over the other");
+        }
+
+        let (id, uuid) = (entry.clone(), uuid::Uuid::parse_str(&entry).expect("an id"));
+        let at = find_entry_id(&doc.database, &id).expect("the entry");
+        let times = &mut doc.database.entry_mut(at).expect("the entry").times;
+        times.location_changed = ahead(5);
+        times.last_modification = ahead(15);
+        doc.delete_entry_permanent(&id).expect("gone");
+        let gone = doc.database.deleted_objects[&uuid];
+        assert!(gone > ahead(5) && gone < ahead(10));
+    }
+
+    /// Right at the limit the first change goes past what the merge believes.
+    /// The next one must not fall back behind both.
+    #[test]
+    fn changes_in_a_row_stay_in_order_at_the_limit() {
+        let limit = keepass::db::Times::now() + merge::MAX_CLOCK_SKEW;
+        let mut last = limit;
+        for _ in 0..20 {
+            let next = next_change_time([Some(last)]);
+            assert!(next > last, "{next} comes after {last}");
+            last = next;
+        }
+    }
+
+    /// The merge asks about such a time. A change here does not take it over,
+    /// or it would win everywhere until that day has come.
+    #[test]
+    fn a_change_does_not_take_over_a_time_nobody_believes() {
+        for ahead in [
+            merge::MAX_CLOCK_SKEW + chrono::TimeDelta::minutes(2),
+            chrono::TimeDelta::days(365),
+        ] {
+            let now = keepass::db::Times::now();
+            let next = next_change_time([Some(now + ahead)]);
+
+            assert!(next >= now);
+            assert!(next <= keepass::db::Times::now());
         }
     }
 

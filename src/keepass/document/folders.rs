@@ -4,11 +4,13 @@ use chrono::NaiveDateTime;
 use keepass::db::GroupRef;
 use uuid::Uuid;
 
+use crate::keepass::merge::deleted::{self, Record};
+
 use super::{MutationError, VaultDocument, find_group_id, next_change_time, subtree_contains};
 
 /// What is gone, and since when. Another copy of the vault that still has it
 /// goes by that.
-type Gone = Vec<(Uuid, Option<NaiveDateTime>)>;
+type Gone = Vec<(Uuid, NaiveDateTime, Record)>;
 
 impl VaultDocument {
     /// Removes a folder, the folders in it and all their entries from the
@@ -46,7 +48,10 @@ impl VaultDocument {
             .ok_or(MutationError::GroupNotFound)?
             .remove();
         self.replaced = self.replaced.wrapping_add(1);
-        self.database.deleted_objects.extend(gone);
+        let times = gone.iter().map(|(id, at, _)| (*id, Some(*at)));
+        self.database.deleted_objects.extend(times);
+        let records = gone.into_iter().map(|(id, _, record)| (id, record));
+        deleted::note(&mut self.database, records);
         self.refresh_snapshot();
         Ok(())
     }
@@ -56,16 +61,14 @@ impl VaultDocument {
 /// found the deletion older would bring the entry back.
 fn note_what_goes(group: &GroupRef<'_>, gone: &mut Gone) {
     let after = |times: &keepass::db::Times| {
-        Some(next_change_time(
-            times.last_modification.max(times.location_changed),
-        ))
+        next_change_time([times.last_modification, times.location_changed])
     };
-    gone.push((group.id().uuid(), after(&group.times)));
-    gone.extend(
-        group
-            .entries()
-            .map(|entry| (entry.id().uuid(), after(&entry.times))),
-    );
+    let at = after(&group.times);
+    gone.push((group.id().uuid(), at, Record::of_folder(group, at)));
+    gone.extend(group.entries().map(|entry| {
+        let at = after(&entry.times);
+        (entry.id().uuid(), at, Record::of_entry(&entry, at))
+    }));
     for folder in group.groups() {
         note_what_goes(&folder, gone);
     }
@@ -81,7 +84,7 @@ mod tests {
     /// as after a few quick edits.
     fn vault() -> (VaultDocument, [Uuid; 4], String) {
         let mut database = keepass::Database::new();
-        let late = next_change_time(Some(keepass::db::Times::now()));
+        let late = next_change_time([Some(keepass::db::Times::now())]);
         let mut root = database.root_mut();
         let mut stays = root.add_group();
         stays.name = "Stays".into();

@@ -30,6 +30,8 @@ use crate::{
     },
 };
 
+mod sync_plan;
+
 const SCHEMA: &str = "ferrispass-cli/v1";
 
 /// The Touch ID reason for every command but `run`, which names what it
@@ -140,17 +142,29 @@ struct LaunchEntry {
 #[derive(Subcommand)]
 enum SyncCommand {
     Status,
+    /// Show what a sync would do, or do it with --commit.
     Now(SyncNow),
 }
 
 #[derive(Args)]
 struct SyncNow {
+    /// Do what the plan says. Without it nothing is changed.
     #[arg(long)]
     commit: bool,
+    /// The plan_token of the plan that is to be done.
     #[arg(long, requires = "commit")]
     plan_token: Option<String>,
+    /// Where the answers to the conflicts of the plan are read from.
     #[arg(long, default_value_t = 0)]
     input_fd: u32,
+    /// Ask for an answer to everything a person would be asked about.
+    ///
+    /// Two passwords changed in both copies, and an entry changed in one copy
+    /// and deleted in the other, are settled without an answer otherwise: the
+    /// later password is taken, and the entry is kept. The plan and the result
+    /// list them under "settled". Pass it with --commit as well.
+    #[arg(long)]
+    ask_all: bool,
 }
 
 #[derive(Deserialize)]
@@ -1026,47 +1040,8 @@ fn execute_sync(
     let remote = parse_database_bytes(&remote_bytes, document.database_key())
         .map_err(|e| does_not_open("remote_unlock_failed", &e))?;
     let report = crate::keepass::merge::diff(document.database(), &remote);
-    let conflicts: Vec<Value> = report
-        .conflicts
-        .iter()
-        .map(|conflict| {
-            let fields: Vec<_> = conflict
-                .fields
-                .iter()
-                .filter(|field| field.differs)
-                .map(|field| field.label.in_english())
-                .collect();
-            json!({"entry_id":conflict.id,"fields":fields})
-        })
-        .collect();
-    let group_conflicts: Vec<Value> = report
-        .group_conflicts
-        .iter()
-        .map(|conflict| {
-            let fields: Vec<_> = conflict
-                .fields
-                .iter()
-                .filter(|field| field.differs)
-                .map(|field| field.label.in_english())
-                .collect();
-            json!({
-                "group_id":conflict.id,
-                "name":conflict.name,
-                "path":conflict.path,
-                "fields":fields,
-            })
-        })
-        .collect();
-    let metadata_conflict = report.metadata_conflict.as_ref().map(|conflict| {
-        let fields: Vec<_> = conflict
-            .fields
-            .iter()
-            .filter(|field| field.differs)
-            .map(|field| field.label.in_english())
-            .collect();
-        json!({ "fields": fields })
-    });
-    let plan_token = sync_plan_token(&local_bytes, &remote_etag, &report);
+    let plan = sync_plan::Plan::of(&report, args.ask_all);
+    let plan_token = sync_plan_token(&local_bytes, &remote_etag, &report, args.ask_all);
     let needs_upload = report.has_local_contribution();
     let remote_changes = report.remote_only.len()
         + report
@@ -1075,17 +1050,17 @@ fn execute_sync(
             .filter(|r| matches!(r.winner, crate::keepass::merge::Side::Remote))
             .count();
     if !args.commit {
-        let undecided =
-            !conflicts.is_empty() || !group_conflicts.is_empty() || metadata_conflict.is_some();
+        let undecided = plan.is_undecided();
         return Ok(json!({
             "status":if undecided {"conflict"} else {"ready"},
             "committed":false,
             "plan_token":plan_token,
-            "would_upload":needs_upload || undecided,
+            "would_upload":needs_upload || plan.has_questions(),
             "remote_changes":remote_changes,
-            "conflicts":conflicts,
-            "group_conflicts":group_conflicts,
-            "metadata_conflict":metadata_conflict
+            "conflicts":plan.conflicts(),
+            "group_conflicts":plan.group_conflicts(),
+            "metadata_conflict":plan.metadata_conflict(),
+            "settled":plan.settled()
         }));
     }
     let supplied = args
@@ -1099,9 +1074,10 @@ fn execute_sync(
             "local or remote revision changed; create a new sync plan",
         ));
     }
-    let picks = validated_resolutions(args.input_fd, &report)?;
+    let picks = validated_resolutions(args.input_fd, &plan, report.metadata_conflict.is_some())?;
     let merged_count = report.remote_only.len() + report.auto_resolved.len();
-    let merged = crate::keepass::merge::apply_picks(document.database(), &remote, &picks, &report)
+    let answers = plan.answers(&picks);
+    let merged = crate::keepass::merge::apply(document.database(), &remote, &answers, &report)
         .map_err(|e| CliError::new("merge_failed", 5, e.to_string()))?;
     // Ask the merged result, not the report that predicted it. Every
     // predicate here is a claim about what `apply_picks` will do, and a claim
@@ -1129,7 +1105,7 @@ fn execute_sync(
     // pure pull the merged file is the new baseline, and after an upload it
     // is what we sent.
     config.uploaded_local_revision = Some(crate::sync::config::local_revision(&upload_bytes));
-    let resolved_upload = needs_upload || report.needs_a_decision();
+    let resolved_upload = needs_upload || plan.has_questions();
     // Nothing left to send to a relationship that has ended. Asked here so a
     // binding the user disconnected while the merge ran costs no transfer,
     // and asked again below, because only the second answer is adjacent to
@@ -1167,7 +1143,7 @@ fn execute_sync(
     })?;
     let resolved = picks.entries.len() + picks.groups.len() + usize::from(picks.metadata.is_some());
     Ok(
-        json!({"status":"synced","committed":true,"uploaded":resolved_upload,"merged":merged_count,"resolved":resolved}),
+        json!({"status":"synced","committed":true,"uploaded":resolved_upload,"merged":merged_count,"resolved":resolved,"settled":plan.settled()}),
     )
 }
 
@@ -1209,6 +1185,7 @@ fn sync_plan_token(
     local: &[u8],
     remote_etag: &str,
     report: &crate::keepass::merge::ConflictReport,
+    ask_all: bool,
 ) -> String {
     let mut hasher = Sha256::new();
     hasher.update(b"ferrispass-cli-sync-plan-v1\0");
@@ -1220,6 +1197,14 @@ fn sync_plan_token(
         for field in conflict.fields.iter().filter(|field| field.differs) {
             hasher.update(field.label.in_english().as_bytes());
         }
+    }
+    // What was deleted on one side is in neither list. With `--ask-all` it
+    // needs an answer, so a plan made with it is another one.
+    for question in report.questions().iter().filter(|it| it.deleted.is_some()) {
+        hasher.update(format!("deleted\0{:?}\0", question.thing).as_bytes());
+    }
+    if ask_all {
+        hasher.update(b"ask all\0");
     }
     // Groups belong in the token for the same reason entries do: the commit
     // that quotes this token must be answering the plan the user was shown.
@@ -1250,24 +1235,18 @@ fn sync_plan_token(
 
 fn validated_resolutions(
     fd: u32,
-    report: &crate::keepass::merge::ConflictReport,
+    plan: &sync_plan::Plan<'_>,
+    expects_metadata: bool,
 ) -> Result<crate::keepass::merge::Resolutions, CliError> {
-    if !report.needs_a_decision() {
+    if !plan.is_undecided() {
         return Ok(crate::keepass::merge::Resolutions::default());
     }
     let input: SyncResolutions = read_json_fd(fd)?;
-    let expected_entries: std::collections::HashSet<String> =
-        report.conflicts.iter().map(|c| c.id.clone()).collect();
-    let expected_groups: std::collections::HashSet<String> = report
-        .group_conflicts
-        .iter()
-        .map(|c| c.id.clone())
-        .collect();
     validate_resolution_input(
         input,
-        &expected_entries,
-        &expected_groups,
-        report.metadata_conflict.is_some(),
+        &plan.expected_entries(),
+        &plan.expected_groups(),
+        expects_metadata,
     )
 }
 
@@ -2028,11 +2007,17 @@ mod tests {
     #[test]
     fn sync_plan_token_is_stable_and_revision_bound() {
         let report = crate::keepass::merge::ConflictReport::default();
-        let token = sync_plan_token(b"local revision", "etag-1", &report);
+        let token = sync_plan_token(b"local revision", "etag-1", &report, false);
 
-        assert_eq!(token, sync_plan_token(b"local revision", "etag-1", &report));
-        assert_ne!(token, sync_plan_token(b"changed", "etag-1", &report));
-        assert_ne!(token, sync_plan_token(b"local revision", "etag-2", &report));
+        assert_eq!(
+            token,
+            sync_plan_token(b"local revision", "etag-1", &report, false)
+        );
+        assert_ne!(token, sync_plan_token(b"changed", "etag-1", &report, false));
+        assert_ne!(
+            token,
+            sync_plan_token(b"local revision", "etag-2", &report, false)
+        );
         assert!(token.starts_with("v1:"));
         assert_eq!(token.len(), 67);
 
@@ -2050,7 +2035,7 @@ mod tests {
         };
         assert_ne!(
             token,
-            sync_plan_token(b"local revision", "etag-1", &with_group)
+            sync_plan_token(b"local revision", "etag-1", &with_group, false)
         );
 
         // The database settings are part of the plan for the same reason.
@@ -2066,7 +2051,7 @@ mod tests {
         });
         assert_ne!(
             token,
-            sync_plan_token(b"local revision", "etag-1", &with_metadata)
+            sync_plan_token(b"local revision", "etag-1", &with_metadata, false)
         );
     }
 
