@@ -113,6 +113,10 @@ impl MainView {
     }
 
     fn is_an_answer(&self, click: Option<&ClickEvent>, cx: &App) -> bool {
+        // A key can come before the frame that shows what lies over the bar.
+        if !self.sees_the_vault(cx) {
+            return false;
+        }
         let Some(editor) = &self.editor else {
             return false;
         };

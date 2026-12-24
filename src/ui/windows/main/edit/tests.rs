@@ -3,6 +3,7 @@
 mod after;
 mod answers;
 mod changed_file;
+mod covered;
 mod during;
 mod fields;
 mod focus;

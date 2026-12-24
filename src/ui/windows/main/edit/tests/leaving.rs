@@ -7,8 +7,9 @@ use crate::app::actions::{
     OpenVault, OpenVaultSwitcher,
 };
 use crate::app::services::lock::{LockReason, lock_all};
+use crate::keepass::repository::snapshot_from_database;
 use crate::ui::AppShell;
-use crate::ui::vm::main::Place;
+use crate::ui::vm::main::{EndDoes, Place};
 use crate::ui::vm::switcher::Stop;
 
 /// The form stands where the page was. The cursor is at the end of the name,
@@ -95,7 +96,7 @@ fn asks_to_unlock(app: &App, cx: &mut TestAppContext) -> bool {
 }
 
 impl App {
-    fn shell(
+    pub(super) fn shell(
         &self,
         cx: &mut TestAppContext,
         does: impl FnOnce(&mut AppShell, &mut Window, &mut Context<AppShell>),
@@ -293,6 +294,56 @@ fn saving_on_the_way_out_gets_there_as_well(cx: &mut TestAppContext) {
     app.answers(cx, "cmd-s");
     assert!(!app.is_open(cx), "it locks after the save");
     assert_eq!(saved.titles(), ["AlarmY", "MailboxX", "Savings"]);
+}
+
+/// The field somebody was in is gone after the answer, and what they wanted
+/// need not take the keyboard. The list has it then.
+#[gpui::test]
+fn the_keyboard_is_there_as_well(cx: &mut TestAppContext) {
+    type Way = fn(&mut MainView, &mut Window, &mut Context<MainView>);
+    let ways: [(&str, Way); 6] = [
+        ("nothing", |view, window, cx| {
+            view.leave_then(|_, _, _| {}, window, cx);
+        }),
+        ("Security", MainView::open_security),
+        ("when someone leaves", |view, window, cx| {
+            let click = ClickEvent::default();
+            view.press_end(EndDoes::SomeoneLeaves, &click, window, cx);
+        }),
+        ("a deleted folder", |view, window, cx| {
+            let vault = view.state.read(cx).open_vault().expect("a vault");
+            let folder = vault.snapshot().root.groups[0].id.clone();
+            view.delete_folder(&folder.into(), window, cx);
+        }),
+        ("a place", |view, window, cx| {
+            view.go_to(Place::Favorites, window, cx);
+        }),
+        ("a command of the menu bar", |view, _, cx| {
+            assert!(view.holds_back(|_| {}, cx) || !view.has_unsaved_entry(cx));
+        }),
+    ];
+    // Without a trash a folder goes after a question on its page.
+    let mut database = family().database().clone();
+    database.meta.recyclebin_enabled = Some(false);
+    let snapshot = snapshot_from_database(&database);
+    let document = VaultDocument::new(database, snapshot, "pw".into(), None);
+    let saved = Saved::open(cx, document);
+    let app = &saved.app;
+    for (name, way) in ways {
+        for answer in ["cmd-s", "cmd-backspace"] {
+            app.with(cx, |view, window, cx| {
+                view.go_to(Place::AllItems, window, cx);
+            });
+            app.edit_entry(cx, "Alarm");
+            app.go(cx, EntryField::Notes);
+            app.typed(cx, "!");
+            app.with(cx, way);
+            assert!(app.asks_to_save(cx), "{name}");
+            app.answers(cx, answer);
+            assert!(!app.is_editing(cx), "{name}, {answer}");
+            assert!(app.list_has_focus(cx), "{name}, {answer}");
+        }
+    }
 }
 
 /// A save that fails on the way out leaves the form open and goes nowhere.

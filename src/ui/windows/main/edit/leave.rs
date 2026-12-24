@@ -179,6 +179,13 @@ impl MainView {
                             // command begins where that is.
                             window.focus(&main.host.focus, cx);
                             cx.defer(then);
+                            // It may have shown nothing. Then the list has
+                            // the keyboard, as it does after Escape.
+                            cx.defer_in(window, |main, window, cx| {
+                                if main.host.focus.is_focused(window) {
+                                    main.take_focus(window, cx);
+                                }
+                            });
                         };
                     main.leave_then(after, window, cx);
                 });

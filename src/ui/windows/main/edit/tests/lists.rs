@@ -1,6 +1,7 @@
 //! The lists that hang in the form.
 
 use super::*;
+use crate::app::actions::MoveEntryToGroup;
 use crate::app::editor::EditKind;
 use crate::app::services::settings::SettingsStore;
 use crate::keepass::password_rule::RuleKind;
@@ -36,7 +37,7 @@ fn moving_opens_the_places(cx: &mut TestAppContext) {
     let saved = Saved::open(cx, family());
     let app = &saved.app;
     let key = app.pick(cx, "Mailbox");
-    app.dispatch(cx, &crate::app::actions::MoveEntryToGroup);
+    app.dispatch(cx, &MoveEntryToGroup);
     assert_eq!(app.overlay(cx), Overlay::None);
     assert!(app.is_editing(cx) && app.list_is_open(cx));
     app.keys(cx, "down enter");
@@ -191,4 +192,21 @@ fn a_list_does_not_wait_behind_another_window(cx: &mut TestAppContext) {
     app.see(cx).deactivate_window();
     cx.run_until_parked();
     assert!(!app.list_is_open(cx));
+}
+
+/// "Move to Folder…" of the menu bar, with the form open already: its own
+/// folders open, wherever the cursor is, and what was typed stays.
+#[gpui::test]
+fn the_command_to_move_opens_the_folders_of_the_form(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    app.edit_entry(cx, "Mailbox");
+    app.typed(cx, "X");
+    app.dispatch(cx, &MoveEntryToGroup);
+    assert!(app.chooses_a_place(cx) && !app.asks_to_save(cx));
+    app.keys(cx, "escape");
+    assert!(app.is_editing(cx) && !app.chooses_a_place(cx));
+    assert_eq!(app.value(cx, EntryField::Title), "MailboxX");
+    app.is_beside_the_fields(cx);
+    app.dispatch(cx, &MoveEntryToGroup);
+    assert!(app.chooses_a_place(cx));
 }
