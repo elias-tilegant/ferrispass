@@ -65,14 +65,14 @@ pub(in crate::ui::vm) struct Needs {
 /// What titles that read the same have in common ([`looks_like`]). Every title
 /// of a vault comes by here, and most are shown as they are.
 pub(super) fn reads_as(title: &str) -> String {
-    let plain = title.trim_ascii();
-    let is_shown_as_it_is = !plain.is_empty()
-        && plain.len() <= NAME_MAX
-        && plain.bytes().all(|byte| matches!(byte, b' '..=b'~'));
-    if is_shown_as_it_is && title != UNTITLED {
-        plain.to_ascii_lowercase()
-    } else {
-        looks_like(&shown_title(title))
+    let is_shown_as_it_is = |plain: &&str| {
+        (1..=NAME_MAX).contains(&plain.len())
+            && plain.bytes().all(|byte| matches!(byte, b' '..=b'~'))
+    };
+    let plain = whole(title).filter(|title| *title != UNTITLED);
+    match plain.map(str::trim_ascii).filter(is_shown_as_it_is) {
+        Some(plain) => plain.to_ascii_lowercase(),
+        None => looks_like(&shown_title(title)),
     }
 }
 
@@ -96,8 +96,9 @@ pub(in crate::ui::vm) fn alike<'a>(
     }
     let mut found = HashMap::new();
     for same in by_first.into_values() {
-        // Under each folder the vaults that have one of that name.
-        let mut folders: HashMap<Option<SharedString>, HashSet<OpenVaultId>> = HashMap::new();
+        // Under each folder the vaults that have one that looks like it.
+        let mut folders: HashMap<Option<String>, HashSet<OpenVaultId>> = HashMap::new();
+        let folder = |entry| folder(entry).map(|name| looks_like(&name));
         let placed: Vec<_> = same
             .iter()
             .map(|at| (*at, all[*at].0, folder(all[*at].1)))

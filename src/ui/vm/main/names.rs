@@ -13,7 +13,7 @@ use crate::app::search::start_of;
 use crate::domain::{CustomField, VaultEntry, web_address};
 use crate::launch::sap::{KEY_CLIENT, KEY_EXPERT, KEY_HOST, KEY_INSTANCE, KEY_LANG, KEY_USER};
 use crate::ui::shown::paragraphs;
-use crate::ui::vm::readable::{cleaned, readable_up_to};
+use crate::ui::vm::readable::{can_be_read, cleaned, readable_up_to};
 
 /// The most characters of a title, a user or a host this window holds. The
 /// view cuts to the width it has and VoiceOver reads the whole name, so this
@@ -47,8 +47,8 @@ pub(super) fn notes(text: &str) -> Option<SharedString> {
         .split('\n')
         .map(|line| cleaned(&line.replace('\t', " ")).trim_end().to_string())
         .collect();
-    let first = lines.iter().position(|line| !line.is_empty())?;
-    let last = lines.iter().rposition(|line| !line.is_empty())?;
+    let first = lines.iter().position(|line| can_be_read(line))?;
+    let last = lines.iter().rposition(|line| can_be_read(line))?;
     Some(lines[first..=last].join("\n").into())
 }
 
@@ -765,6 +765,8 @@ mod tests {
             Some(format!("{}\n\n Ende", line.trim_end()).as_str())
         );
         assert_eq!(notes(" \n\t\n"), None);
+        assert_eq!(notes("\u{200b}\n\u{2800}"), None);
+        assert_eq!(notes("\u{200b}\nEnde\n\u{fe0f}").as_deref(), Some("Ende"));
         assert_eq!(notes(""), None);
     }
 

@@ -43,7 +43,7 @@ pub fn readable_up_to(most: usize, name: &str) -> Option<SharedString> {
     if end.is_none() && whole(name).is_some() {
         return (!shown.is_empty()).then(|| shown.to_string().into());
     }
-    let start = shown[..end.unwrap_or(shown.len())].trim_end();
+    let start = without_unseen_ends(&shown[..end.unwrap_or(shown.len())]);
     Some(format!("{start}\u{2026}").into())
 }
 
@@ -59,13 +59,14 @@ fn without_unseen_ends(name: &str) -> &str {
 
 /// What two names have in common that look the same to somebody who reads in a
 /// hurry: large and small letters make no difference, and no sign that nobody
-/// sees does.
+/// sees does, nor what [`readable`] leaves out.
 pub fn looks_like(name: &str) -> String {
-    let seen = name.chars().filter_map(|c| match c {
+    let shown = cleaned(name);
+    let seen = shown.chars().filter_map(|c| match c {
         c if c.is_whitespace() => Some(' '),
         c => (!shows_nothing_alone(c)).then_some(c),
     });
-    seen.collect::<String>().to_lowercase()
+    seen.collect::<String>().trim().to_lowercase()
 }
 
 /// The title of an entry, or `None` for an entry without one. An empty title
@@ -153,6 +154,7 @@ mod tests {
             (format!("{unseen}Haus"), "Haus"),
             (format!("Haus{unseen}"), "Haus"),
             (format!("{unseen}Hausrat"), "Hausr\u{2026}"),
+            (format!("Ha{unseen}usrat"), "Ha\u{2026}"),
             ("Haus am See".to_string(), "Haus\u{2026}"),
         ] {
             let name = readable_up_to(5, &name);
@@ -186,10 +188,12 @@ mod tests {
             "haus AM see",
             "Ha\u{200B}us am\u{A0}See",
             "Haus\u{FE0F} am\u{202E} See",
+            " Haus am See\u{200B} ",
+            "Haus\t am\n See",
         ] {
             assert_eq!(looks_like(same), name);
         }
-        for other in ["Hausam See", "Haus am See 2", "Haus-am See"] {
+        for other in ["Hausam See", "Haus\tam See", "Haus am See 2", "Haus-am See"] {
             assert_ne!(looks_like(other), name);
         }
     }

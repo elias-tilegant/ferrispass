@@ -624,7 +624,8 @@ fn put_in_order(entries: &mut [Indexed]) {
 
 impl Indexed {
     /// `whole` is the entry with everything in it. It says the kind, the role
-    /// and yes or no, and every text comes from what is shown of it.
+    /// and yes or no. The title and the user name are cut here, and every other
+    /// text comes from what is shown of it.
     pub fn read(
         key: EntryKey,
         whole: &VaultEntry,
@@ -638,8 +639,8 @@ impl Indexed {
             key,
             folder,
             kind: list_kind,
-            own_title: entry_title(&entry.title).map(|title| names::name(&title)),
-            user: names::some_name(&entry.username),
+            own_title: entry_title(&whole.title).map(|title| names::name(&title)),
+            user: names::some_name(&whole.username),
             hides_user: false,
             address: None,
             sid: None,

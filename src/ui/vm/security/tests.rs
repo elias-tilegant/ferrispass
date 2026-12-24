@@ -1755,6 +1755,42 @@ fn titles_that_look_the_same_say_where_they_are() {
     assert_eq!(rows, said);
 }
 
+/// Folders that look the same tell nothing apart. In two vaults the vault does.
+#[test]
+fn folders_that_look_the_same_leave_it_to_the_vault() {
+    let mut state = AppState::default();
+    for (name, folder, user) in [("Alt", "Work", "nora"), ("Neu", "Wo\u{200b}rk", "ida")] {
+        let vpn = Held {
+            user,
+            ..held("VPN", STRONG[0])
+        };
+        let path = vault(&format!("look/{name}"));
+        state.open_in_front_for_test(&path, in_folders(&[(&[folder], vpn)]));
+    }
+    state.estimate_for_test(usize::MAX);
+    let mut rows = list(&page(&state))[2..].to_vec();
+    rows.sort_unstable();
+    assert_eq!(
+        rows,
+        [
+            "VPN / same as VPN in Alt in Neu",
+            "VPN / same as VPN in Neu",
+        ]
+    );
+}
+
+/// Of a title of any length only the start is looked at, and what is shown of
+/// it decides whether it looks like another one.
+#[test]
+fn a_very_long_title_looks_like_what_is_shown_of_it() {
+    let far = " ".repeat(20_000);
+    let reads_as = super::names::reads_as;
+    assert_eq!(reads_as(&format!("{far}Haus")), "\u{2026}");
+    assert_eq!(reads_as(&format!("Haus{far}")), "haus\u{2026}");
+    assert_eq!(reads_as(" Haus "), "haus");
+    assert_eq!(reads_as("Untitled"), reads_as(""));
+}
+
 /// An entry with a title nobody can read is one without a title, in a row and
 /// in a sentence.
 #[test]

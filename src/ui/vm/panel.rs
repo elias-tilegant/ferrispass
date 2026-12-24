@@ -108,7 +108,6 @@ use crate::app::registry::{
     self, AsksFirst, CommandCtx, CommandId, Enablement, SelectedKind, Selection, Surface, UrlKind,
 };
 use crate::app::search::rank::{identifier_view, names_exactly, sid_and_client};
-use crate::app::search::{start_of, whole};
 use crate::app::services::copy_clock::CopyShown;
 use crate::app::unlock::locked_panel::{
     ReturnGate, exact_hit_takes_return_at_once, return_accepted, row_was_seen,
@@ -125,7 +124,9 @@ use crate::ui::ds::components::{
 };
 use crate::ui::shown::{joined, line};
 use crate::ui::vm::question::Question;
-use crate::ui::vm::readable::{entry_title_in_words, looks_like, readable, readable_up_to};
+use crate::ui::vm::readable::{
+    can_be_read, entry_title_in_words, looks_like, readable, readable_up_to,
+};
 use crate::{tp, tr};
 
 /// The most rows the panel lists, one for each of ⌘1 to ⌘9.
@@ -217,14 +218,16 @@ impl Hit {
     fn new(entry: &VaultEntry, twins: usize, exact: bool, vault: &SharedString) -> Self {
         let mut shown = identifier_view(entry);
         let mut kind = kinds::classify(&shown, None);
-        if let EntryKind::Sap(sap) = &mut kind
-            && let Some(field) = user_field(entry)
-        {
-            // The launch takes whatever is in there and never goes on to the
-            // user name of the entry, so the row does not either.
-            sap.user = (!field.protected).then(|| start_of(&field.value).to_string());
-        }
         shorten(&mut kind);
+        if let EntryKind::Sap(sap) = &mut kind {
+            // The launch takes whatever is in that field and goes on to the
+            // user name of the entry only without it, so the row does too.
+            sap.user = match user_field(entry) {
+                Some(field) if field.protected => None,
+                Some(field) => in_a_line(&field.value),
+                None => in_a_line(&entry.username),
+            };
+        }
         shown.title = in_a_line(&entry.title).unwrap_or_default();
         shown.username = in_a_line(&entry.username).unwrap_or_default();
         // It can hold a password. What the row says of it is whether a browser
@@ -398,11 +401,10 @@ fn role_word(role: SapRole) -> SharedString {
 /// of its own. This reads the whole entry, the notes and the protected fields
 /// too, and keeps only the answer.
 fn is_note(entry: &VaultEntry, kind: &EntryKind) -> bool {
-    let is_empty = |text: &str| whole(text).is_some_and(|text| text.trim().is_empty());
     matches!(kind, EntryKind::Web(_))
-        && !is_empty(&entry.notes)
-        && is_empty(&entry.username)
-        && is_empty(&entry.url)
+        && can_be_read(&entry.notes)
+        && !can_be_read(&entry.username)
+        && !can_be_read(&entry.url)
         && !entry.has_password
         && !entry.has_otp
         && entry.custom_fields.is_empty()
@@ -1947,6 +1949,50 @@ mod tests {
         assert_eq!(hit.folder.last().map(String::as_str), Some("Work"));
         assert!(hit.parts.accessible_name().contains(", N.WEISS,"));
         assert!(!hit.has_username && hit.user.is_empty());
+    }
+
+    /// Of a very long name only the start is read. The row says that something
+    /// is left out, or somebody else would sign in than the one it names.
+    #[test]
+    fn a_row_does_not_call_the_start_of_a_user_the_user() {
+        let long = format!("N.WEISS{}ADMIN", "\u{200b}".repeat(20_000));
+        let field = |key: &str, value: &str| CustomField {
+            key: key.into(),
+            value: value.into(),
+            protected: false,
+        };
+        let system = field("SAP_SID", "NHP");
+        let user = field("SAP_USER", &long);
+        for (username, custom_fields) in [
+            ("OTTO".to_string(), vec![system.clone(), user]),
+            (long, vec![system]),
+        ] {
+            let entry = VaultEntry {
+                title: "Finance".into(),
+                username,
+                custom_fields,
+                ..VaultEntry::default()
+            };
+            let hit = Hit::new(&entry, 0, false, &"Vault".into());
+            let name = hit.parts.accessible_name();
+            assert!(name.contains(", N.WEISS\u{2026},"));
+        }
+    }
+
+    /// A text is a note when nothing else is there that somebody could see.
+    #[test]
+    fn what_nobody_sees_neither_makes_a_note_nor_keeps_one_from_being_one() {
+        let is_a_note = |notes: &str, username: &str| {
+            let entry = VaultEntry {
+                title: "Door".into(),
+                notes: notes.into(),
+                username: username.into(),
+                ..VaultEntry::default()
+            };
+            Hit::new(&entry, 0, false, &"Vault".into()).note
+        };
+        assert!(is_a_note("4711", "") && is_a_note("4711", "\u{200b}"));
+        assert!(!is_a_note("4711", "nora") && !is_a_note("\u{200b}\n", ""));
     }
 
     /// Every text of a row and of the preview beside it.
