@@ -25,9 +25,9 @@ use thiserror::Error;
 
 use crate::sync::auth::{self, AccessToken, AuthError};
 use crate::sync::config::{self, ConfigError, SyncConfig, SyncProvider};
-use crate::sync::graph::{self, DriveItem, DriveItemHit, GraphError, UploadOutcome};
+use crate::sync::graph::{self, DriveItem, DriveItemHit, GraphError, UploadOutcome, User};
 use crate::sync::icloud::{self, ICloudError};
-use crate::sync::sign_in::{self, SignedIn, Spare};
+use crate::sync::sign_in::{self, Opener};
 use crate::sync::tokens::TokenError;
 
 #[derive(Debug, Error)]
@@ -158,20 +158,19 @@ pub struct ConnectResult {
     pub config: SyncConfig,
     pub access_token: AccessToken,
     pub remote_bytes: Vec<u8>,
-    pub spare: Spare,
 }
 
 /// Prepared Reconnect result: whose sign-in it is by now, for a vault whose
 /// settings were `before` when that began.
 pub struct SignedInAgain {
     before: SyncConfig,
-    is: SignedIn,
-    spare: Spare,
+    user: User,
+    opener: Opener,
 }
 
 impl SignedInAgain {
     pub fn into_access_token(self) -> AccessToken {
-        self.is.token
+        self.opener.token
     }
 }
 
@@ -260,12 +259,10 @@ pub fn prepare_connect_picked(
         // start out identical.
         uploaded_local_revision: Some(crate::sync::config::local_revision(&remote_bytes)),
     };
-    let spare = Spare::ask(&cfg);
     Ok(ConnectResult {
         config: cfg,
         access_token: token,
         remote_bytes,
-        spare,
     })
 }
 
@@ -287,7 +284,6 @@ pub fn prepare_icloud_connect(
         config,
         access_token: AccessToken::provider_placeholder(),
         remote_bytes: remote.bytes,
-        spare: Spare::default(),
     })
 }
 
@@ -378,7 +374,7 @@ fn publish_binding(result: &ConnectResult) -> Result<(), PublishFailure> {
         Err(error) => return Err(PublishFailure::rolled_back(error)),
     };
     let sign_in = &result.access_token.refresh_token;
-    write_binding(&result.config, old.as_ref(), sign_in, &result.spare)
+    write_binding(&result.config, old.as_ref(), sign_in)
 }
 
 /// Write the binding: the config, then the token that belongs to it. What only
@@ -390,15 +386,14 @@ fn write_binding(
     new: &SyncConfig,
     old: Option<&SyncConfig>,
     sign_in: &str,
-    spare: &Spare,
 ) -> Result<(), PublishFailure> {
     let others = config::others_than(&new.local_path).map_err(PublishFailure::rolled_back)?;
-    config::save_unlocked(new).map_err(PublishFailure::rolled_back)?;
+    config::write_unlocked(new).map_err(PublishFailure::rolled_back)?;
     // A config with no token is not a state to leave behind: the next attempt
     // to connect meets the guard above and cannot get past it.
-    sign_in::put(new, old, &others, sign_in, spare).map_err(|error| {
+    sign_in::put(new, old, &others, sign_in).map_err(|error| {
         let taken_back = match old {
-            Some(old) => config::save_unlocked(old),
+            Some(old) => config::write_unlocked(old),
             None => config::delete_unlocked(&new.local_path),
         };
         PublishFailure::after_token_failure(&new.account_email, error, taken_back)
@@ -429,36 +424,28 @@ pub fn prepare_reconnect_rebind(
     config: SyncConfig,
     token: AccessToken,
 ) -> Result<SignedInAgain, ServiceError> {
-    let is = match &config.account_id {
-        Some(id) => {
-            let user = graph::me(&token)?;
-            if user.id.as_ref() != Some(id) {
-                return Err(another_account(&config, user.email));
-            }
-            let tenant = config.tenant.clone();
-            SignedIn {
-                user,
-                tenant,
-                token,
-            }
-        }
-        None => {
-            let found = sign_in::who_opens_the_file(&config, &token)?;
-            let address = match &found {
-                Some(found) => found.user.email.clone(),
-                None => graph::me(&token)?.email,
-            };
-            if !address.eq_ignore_ascii_case(&config.account_email) {
-                return Err(another_account(&config, address));
-            }
-            found.ok_or(ServiceError::FileRefused(address))?
-        }
+    let found = match &config.account_id {
+        Some(_) => Some(Opener {
+            token: token.clone(),
+            tenant: config.tenant.clone(),
+        }),
+        None => sign_in::what_opens_the_file(&config, &token)?,
     };
-    let spare = Spare::ask(&signed_in_as(&config, &is));
+    let user = graph::me(found.as_ref().map_or(&token, |found| &found.token))?;
+    let is_the_same = match &config.account_id {
+        Some(id) => user.id.as_ref() == Some(id),
+        None => user.email.eq_ignore_ascii_case(&config.account_email),
+    };
+    if !is_the_same {
+        return Err(another_account(&config, user.email));
+    }
+    let Some(opener) = found else {
+        return Err(ServiceError::FileRefused(user.email));
+    };
     Ok(SignedInAgain {
         before: config,
-        is,
-        spare,
+        user,
+        opener,
     })
 }
 
@@ -472,32 +459,29 @@ fn another_account(config: &SyncConfig, got: String) -> ServiceError {
     }
 }
 
-fn signed_in_as(config: &SyncConfig, is: &SignedIn) -> SyncConfig {
-    SyncConfig {
-        account_id: is.user.id.clone(),
-        account_email: is.user.email.clone(),
-        tenant: is.tenant.clone(),
-        authenticated_at: now_unix(),
-        ..config.clone()
-    }
-}
-
 /// Publish a prepared reconnect while the caller holds its operation gate.
 /// Returns the settings the vault has now. They are the ones on disk with the
 /// account that signed in, since a sync can have written them meanwhile.
 pub fn persist_reconnect_rebind(again: &SignedInAgain) -> Result<SyncConfig, ServiceError> {
+    let (user, opener) = (&again.user, &again.opener);
+    // They can name an account by now, and another one than this.
+    let is_of_this_one = |now: &SyncConfig| {
+        config::same_relationship(now, &again.before)
+            && (now.account_id.is_none() || now.account_id == user.id)
+    };
     super::lock::held(super::lock::INTERACTIVE, || {
         let old = config::load_unlocked(&again.before.local_path)?
-            .filter(|now| config::same_relationship(now, &again.before))
+            .filter(is_of_this_one)
             .ok_or(ServiceError::SettingsChanged)?;
-        let new = signed_in_as(&old, &again.is);
-        write_binding(
-            &new,
-            Some(&old),
-            &again.is.token.refresh_token,
-            &again.spare,
-        )
-        .map_err(|failure| failure.error)?;
+        let new = SyncConfig {
+            account_id: user.id.clone(),
+            account_email: user.email.clone(),
+            tenant: opener.tenant.clone(),
+            authenticated_at: now_unix(),
+            ..old.clone()
+        };
+        write_binding(&new, Some(&old), &opener.token.refresh_token)
+            .map_err(|failure| failure.error)?;
         Ok(new)
     })
     .unwrap_or_else(|reason| Err(ConfigError::from(reason).into()))
@@ -934,6 +918,26 @@ pub fn ensure_provider_ready(
     }
 }
 
+/// How far [`disconnect`] got. The vault has its settings in each case.
+#[derive(Debug, Error)]
+pub enum StillConnected {
+    /// Nothing was deleted. Another FerrisPass has the lock, or some settings
+    /// cannot be read, and then nobody knows who needs the sign-in.
+    #[error("nothing was deleted: {0}")]
+    AsBefore(#[from] ConfigError),
+    #[error("the sign-in was not deleted: {0}")]
+    SignInStays(#[from] TokenError),
+    /// The sign-in can be gone by then.
+    #[error("the sync settings were not deleted: {0}")]
+    SettingsStay(#[source] ConfigError),
+}
+
+impl StillConnected {
+    pub fn is_busy(&self) -> bool {
+        matches!(self, Self::AsBefore(error) if error.is_busy())
+    }
+}
+
 /// Ends the sync of one vault, as its settings are on disk now: the sign-in if
 /// no other vault needs it, and then the settings.
 ///
@@ -944,7 +948,7 @@ pub fn ensure_provider_ready(
 /// All of it is one hold of the lock. A vault that is connected with the same
 /// account comes before the question who else needs it, or after the removal,
 /// and keeps the token it has just got.
-pub fn disconnect(local_path: &Path) -> Result<(), ServiceError> {
+pub fn disconnect(local_path: &Path) -> Result<(), StillConnected> {
     super::lock::held(super::lock::INTERACTIVE, || {
         match config::load_unlocked(local_path) {
             Ok(Some(gone)) => {
@@ -952,11 +956,11 @@ pub fn disconnect(local_path: &Path) -> Result<(), ServiceError> {
                 sign_in::let_go(&gone, &left.iter().collect::<Vec<_>>())?;
             }
             Ok(None) => return Ok(()),
-            // Settings that cannot be read name no account. They go all the
-            // same.
-            Err(_) => {}
+            // Damaged ones name no account. They go all the same.
+            Err(ConfigError::Parse(..)) => {}
+            Err(error) => return Err(error.into()),
         }
-        Ok(config::delete_unlocked(local_path)?)
+        config::delete_unlocked(local_path).map_err(StillConnected::SettingsStay)
     })
     .unwrap_or_else(|reason| Err(ConfigError::from(reason).into()))
 }
@@ -984,7 +988,7 @@ pub fn read_local(path: &Path) -> Result<Vec<u8>, ServiceError> {
 #[cfg(test)]
 mod tests {
     use super::{
-        AccessToken, ConfigError, ConnectResult, PublishFailure, Spare, SyncConfig, SyncProvider,
+        AccessToken, ConfigError, ConnectResult, PublishFailure, SyncConfig, SyncProvider,
         TokenError, disconnect, persist_connect_picked, persist_downloaded_vault, sort_kdbx_files,
         stable_fallback_etag,
     };
@@ -1042,7 +1046,6 @@ mod tests {
                 config: record(item, etag),
                 access_token: AccessToken::provider_placeholder(),
                 remote_bytes: b"a vault".to_vec(),
-                spare: Spare::default(),
             })
         };
         let on_record = || config::load(&place).unwrap();

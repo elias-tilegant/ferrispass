@@ -183,19 +183,6 @@ impl SyncConfig {
         self.schema_version = CURRENT_SCHEMA_VERSION;
     }
 
-    /// Whether both sync with the same Microsoft account. Without the id of
-    /// both only the address says so, and Microsoft does not care how it is
-    /// written.
-    pub fn is_of_the_same_account(&self, other: &Self) -> bool {
-        let is_there = |config: &Self| config.provider == SyncProvider::SharePoint;
-        is_there(self)
-            && is_there(other)
-            && match (&self.account_id, &other.account_id) {
-                (Some(one), Some(another)) => one == another,
-                _ => (self.account_email).eq_ignore_ascii_case(&other.account_email),
-            }
-    }
-
     pub fn provider_name(&self) -> &'static str {
         self.provider.display_name()
     }
@@ -319,7 +306,23 @@ pub fn save(config: &SyncConfig) -> Result<(), ConfigError> {
 }
 
 /// See [`load_unlocked`].
+///
+/// Whoever syncs saves the copy it began with, and the app can have noted the
+/// account since then. What the disk knows about it stays if the copy does not.
 pub fn save_unlocked(config: &SyncConfig) -> Result<(), ConfigError> {
+    let there = load_unlocked(&config.local_path).ok().flatten();
+    let Some(there) = there.filter(|there| same_relationship(there, config)) else {
+        return write_unlocked(config);
+    };
+    write_unlocked(&SyncConfig {
+        account_id: config.account_id.clone().or(there.account_id),
+        tenant: config.tenant.clone().or(there.tenant),
+        ..config.clone()
+    })
+}
+
+/// The same for exactly these settings, whatever is there.
+pub(super) fn write_unlocked(config: &SyncConfig) -> Result<(), ConfigError> {
     let dir = ensure_dir()?;
     let saved = save_in(&dir, config);
     WRITES.fetch_add(1, Ordering::Relaxed);
@@ -386,16 +389,9 @@ pub fn others_than(local_path: &Path) -> Result<Vec<SyncConfig>, ConfigError> {
     others_than_in(&sync_dir()?, local_path)
 }
 
-/// The other vaults that sync with the same Microsoft account.
-pub fn vaults_that_share_the_account(of: &SyncConfig) -> Result<Vec<PathBuf>, ConfigError> {
-    let others = others_than(&of.local_path)?.into_iter();
-    let same = others.filter(|other| other.is_of_the_same_account(of));
-    Ok(same.map(|other| other.local_path).collect())
-}
-
 /// Every vault that syncs, and with what.
 pub fn synced_vaults() -> Result<Vec<(PathBuf, SyncProvider)>, ConfigError> {
-    let vaults = every_one_in(&sync_dir()?)?.into_iter();
+    let vaults = every_one_in(&sync_dir()?, None)?.into_iter();
     Ok(vaults.map(|it| (it.local_path, it.provider)).collect())
 }
 
@@ -492,15 +488,15 @@ fn all_in(dir: &Path) -> impl Iterator<Item = SyncConfig> + use<> {
         .filter_map(|path| serde_json::from_slice::<SyncConfig>(&fs::read(path).ok()?).ok())
 }
 
+/// The file says which vault it is about, and not the path inside: that is what
+/// [`load_in`] goes by, and anybody can change the text.
 fn others_than_in(dir: &Path, local_path: &Path) -> Result<Vec<SyncConfig>, ConfigError> {
-    let mut others = every_one_in(dir)?;
-    others.retain(|config| config.local_path != local_path);
-    Ok(others)
+    every_one_in(dir, Some(&format!("{}.json", path_hash(local_path))))
 }
 
-/// Every setting there is, without the damaged ones. In contrast to [`all_in`]
-/// it says if one could not be read.
-fn every_one_in(dir: &Path) -> Result<Vec<SyncConfig>, ConfigError> {
+/// Every setting there is, without the damaged ones and without the file `but`.
+/// In contrast to [`all_in`] it says if one could not be read.
+fn every_one_in(dir: &Path, but: Option<&str>) -> Result<Vec<SyncConfig>, ConfigError> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -510,7 +506,9 @@ fn every_one_in(dir: &Path) -> Result<Vec<SyncConfig>, ConfigError> {
     for entry in entries {
         let entry = entry.map_err(|error| ConfigError::Io(dir.to_path_buf(), error))?;
         let path = entry.path();
-        if path.extension().is_none_or(|ending| ending != "json") {
+        if path.extension().is_none_or(|ending| ending != "json")
+            || but.is_some_and(|but| entry.file_name() == but)
+        {
             continue;
         }
         let text = fs::read(&path).map_err(|error| ConfigError::Io(path.clone(), error))?;
@@ -844,32 +842,15 @@ mod tests {
         assert!(!text.contains("account_id"));
     }
 
-    /// A private and a work account can have the same address. Without the ids
-    /// the address is all there is.
+    /// An id that was noted meanwhile ends no relationship, another one does.
     #[test]
-    fn accounts_are_told_apart_by_their_id() {
+    fn another_account_is_another_relationship() {
         let vault = |id: &str, address: &str| SyncConfig {
             account_id: AccountId::new(id),
             account_email: address.into(),
             ..fixture("/tmp/own.kdbx")
         };
         let work = vault("work", "me@example.invalid");
-        for (other, is_same) in [
-            (vault("work", "new-name@example.invalid"), true),
-            (vault("private", "me@example.invalid"), false),
-            (vault("", "ME@example.invalid"), true),
-            (vault("", "somebody@example.invalid"), false),
-        ] {
-            assert_eq!(work.is_of_the_same_account(&other), is_same, "{other:?}");
-            assert_eq!(other.is_of_the_same_account(&work), is_same, "{other:?}");
-        }
-        let icloud = SyncConfig {
-            provider: SyncProvider::ICloudDrive,
-            ..work.clone()
-        };
-        assert!(!icloud.is_of_the_same_account(&work) && !work.is_of_the_same_account(&icloud));
-
-        // An id that was noted meanwhile ends no relationship, another one does.
         let noted = vault("", "me@example.invalid");
         assert!(same_relationship(&work, &noted) && same_relationship(&noted, &work));
         let private = vault("private", "me@example.invalid");

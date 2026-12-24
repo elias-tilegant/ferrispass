@@ -339,8 +339,18 @@ fn sync_settings_that_stay_keep_the_vault(cx: &mut TestAppContext) {
         return;
     }
     let app = bench(&["one", "two/one"], cx);
-    let settings = crate::sync::config::config_path_for(&app.path("one")).unwrap();
-    let in_the_way = || std::fs::create_dir_all(settings.join("in the way")).unwrap();
+    let one = app.path("one");
+    let settings = crate::sync::config::config_path_for(&one).unwrap();
+    // They can be read, and nothing in their folder can be deleted.
+    let folder_is = |is_read_only: bool| {
+        let mode = if is_read_only { 0o500 } else { 0o700 };
+        let mode = std::os::unix::fs::PermissionsExt::from_mode(mode);
+        std::fs::set_permissions(settings.parent().unwrap(), mode).unwrap();
+    };
+    let written_for_good = || {
+        crate::sync::config::save(&icloud(&one)).expect("it is written");
+        folder_is(true);
+    };
     // Known before, and written while it goes. Unlocked again meanwhile or not.
     for (known, touch_id, unlocked) in [
         (true, false, false),
@@ -355,11 +365,13 @@ fn sync_settings_that_stay_keep_the_vault(cx: &mut TestAppContext) {
             });
         }
         if known {
-            in_the_way();
+            written_for_good();
         }
         assert_eq!(app.start("one", cx), Ok(()));
         assert_eq!(app.listed(cx).len(), 2, "they go first");
-        in_the_way();
+        if !known {
+            written_for_good();
+        }
         if unlocked {
             app.open("one", cx);
         }
@@ -372,26 +384,40 @@ fn sync_settings_that_stay_keep_the_vault(cx: &mut TestAppContext) {
         let folder = app.folder.path().file_name().unwrap().to_string_lossy();
         assert!(notice.contains(&*folder), "one of the two: {notice}");
         assert_eq!(notice.contains("Touch ID"), touch_id, "{notice}");
-        std::fs::remove_dir_all(&settings).unwrap();
+        assert!(notice.contains("could not be deleted"), "{notice}");
+        folder_is(false);
+        std::fs::remove_file(&settings).unwrap();
     }
 
     // The same after disconnecting it alone, and then it says it is synced.
-    in_the_way();
-    let one = app.path("one");
-    let ended = app
-        .state
-        .update(cx, |state, cx| state.disconnect_sync_for(&one, cx));
-    assert_eq!(ended, Ok(()));
-    cx.run_until_parked();
-    let notice = app
-        .state
-        .update(cx, |state, _| state.take_pending_notice())
-        .expect("it says so");
+    let take_notice = |cx: &mut TestAppContext| {
+        let notice = app.state.update(cx, |state, _| state.take_pending_notice());
+        notice.expect("it says so")
+    };
+    let disconnect = |cx: &mut TestAppContext| {
+        let ended = (app.state).update(cx, |state, cx| state.disconnect_sync_for(&one, cx));
+        assert_eq!(ended, Ok(()));
+        cx.run_until_parked();
+        assert!(app.stored("one", cx).sync);
+        take_notice(cx)
+    };
+    written_for_good();
+    let notice = disconnect(cx);
     assert!(notice.contains("not fully disconnected"), "{notice}");
-    assert!(app.stored("one", cx).sync);
-    std::fs::remove_dir_all(&settings).unwrap();
+    folder_is(false);
+    std::fs::remove_file(&settings).unwrap();
 
-    // Settings that cannot be read are deleted like any other.
+    // Nobody can read them. Nothing was deleted then, and nobody says so.
+    std::fs::create_dir(&settings).unwrap();
+    let notice = disconnect(cx);
+    assert!(notice.contains("did not work with"), "{notice}");
+    assert_eq!(app.remove("one", cx), Ok(()));
+    let notice = take_notice(cx);
+    assert!(notice.contains("did not work with"), "{notice}");
+    assert_eq!(app.listed(cx).len(), 2);
+    std::fs::remove_dir(&settings).unwrap();
+
+    // Damaged ones are deleted like any other.
     std::fs::write(&settings, "damaged").unwrap();
     assert_eq!(app.remove("one", cx), Ok(()));
     assert_eq!(app.listed(cx).len(), 1);
@@ -1050,24 +1076,19 @@ fn the_sign_in_stays_for_the_vaults_that_need_it(cx: &mut TestAppContext) {
     assert_eq!(app.sign_in("one", cx), SignInAfterwards::NotUsed);
     assert_eq!(app.sign_in("two", cx), SignInAfterwards::Deleted);
 
-    // The same account, and Microsoft does not care how it is written.
-    save(sharepoint(&app.path("four"), "Me@example.invalid"));
+    save(sharepoint(&app.path("four"), "me@example.invalid"));
     let needed_by = |name: &str| SignInAfterwards::NeededBy(vec![app.path(name)]);
     assert_eq!(app.sign_in("two", cx), needed_by("four"));
     assert_eq!(app.sign_in("four", cx), needed_by("two"));
     assert_eq!(app.sign_in("three", cx), SignInAfterwards::Deleted);
 
-    // Two accounts can have the same address, and one a new address.
-    let with_id = |name: &str, address: &str, id: &str| {
-        let mut config = sharepoint(&app.path(name), address);
+    // Two accounts can have the same address.
+    for (name, id) in [("two", "work"), ("four", "private")] {
+        let mut config = sharepoint(&app.path(name), "me@example.invalid");
         config.account_id = crate::sync::config::AccountId::new(id);
         save(config);
-    };
-    with_id("two", "me@example.invalid", "work");
-    with_id("four", "me@example.invalid", "private");
+    }
     assert_eq!(app.sign_in("two", cx), SignInAfterwards::Deleted);
-    with_id("three", "new@example.invalid", "work");
-    assert_eq!(app.sign_in("two", cx), needed_by("three"));
 
     let damaged = crate::sync::config::config_path_for(&app.path("two")).unwrap();
     std::fs::write(damaged, "damaged").unwrap();

@@ -4,6 +4,7 @@
 use gpui::Task;
 
 use super::*;
+use crate::sync::service::StillConnected;
 use crate::sync::shared_vault::Stop;
 
 /// How [`AppState::fetch_shared_vault`] ended.
@@ -40,23 +41,15 @@ pub(super) fn fetch(
     }
 }
 
-/// What macOS did not delete of a vault that was to be disconnected. It is
-/// still connected then.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum StaysConnected {
-    /// The sign-in, and with it the settings.
-    SignIn,
-    /// The settings. The sign-in can be gone.
-    Settings,
-}
-
-impl StaysConnected {
-    fn says(self, vault: &str) -> gpui::SharedString {
-        match self {
-            Self::SignIn => {
-                crate::tr!("vault_settings.disconnect.sign_in_stays", vault = vault)
-            }
-            Self::Settings => crate::tr!("vault_settings.disconnect.data_stays", vault = vault),
+/// The notice about a vault that was to be disconnected and is not.
+fn says(why: &StillConnected, vault: &str) -> gpui::SharedString {
+    match why {
+        StillConnected::AsBefore(_) => crate::tr!("vault_settings.as_before", vault = vault),
+        StillConnected::SignInStays(_) => {
+            crate::tr!("vault_settings.disconnect.sign_in_stays", vault = vault)
+        }
+        StillConnected::SettingsStay(_) => {
+            crate::tr!("vault_settings.disconnect.data_stays", vault = vault)
         }
     }
 }
@@ -229,7 +222,7 @@ impl AppState {
         cx.spawn(async move |this, cx| {
             let stays = ended.await;
             let notice = match stays {
-                Some(stays) => Some(stays.says(&vault).into()),
+                Some(why) => Some(says(&why, &vault).into()),
                 None => when_done.map(str::to_owned),
             };
             if let Some(notice) = notice {
@@ -253,7 +246,7 @@ impl AppState {
         &mut self,
         target: &Path,
         cx: &mut Context<Self>,
-    ) -> gpui::Task<Option<StaysConnected>> {
+    ) -> gpui::Task<Option<StillConnected>> {
         self.unbind(target);
         self.reconnect_target = None;
         self.give_up_connection();
@@ -306,21 +299,13 @@ impl AppState {
         &mut self,
         target: PathBuf,
         cx: &mut Context<Self>,
-    ) -> gpui::Task<Option<StaysConnected>> {
+    ) -> gpui::Task<Option<StillConnected>> {
         use crate::sync::{lock, service};
         let cleanup = self.connect_operations.reserve_cleanup();
         cx.background_spawn(async move {
-            let deleted = cleanup.run(|| {
-                lock::retrying(
-                    || service::disconnect(&target),
-                    service::ServiceError::is_busy,
-                )
-            });
-            match deleted {
-                Ok(()) => None,
-                Err(service::ServiceError::Tokens(_)) => Some(StaysConnected::SignIn),
-                Err(_) => Some(StaysConnected::Settings),
-            }
+            let ended = cleanup
+                .run(|| lock::retrying(|| service::disconnect(&target), StillConnected::is_busy));
+            ended.err()
         })
     }
 

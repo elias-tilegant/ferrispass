@@ -517,10 +517,6 @@ fn a_new_sign_in_arrives_in_the_vault(cx: &mut TestAppContext) {
         let bound = state.sync_binding().expect("it syncs again");
         assert_eq!(bound.config, written);
     });
-    let new = |name: &str| (name.to_owned(), "new".to_owned());
-    assert_eq!(
-        keychain.entries(),
-        [new("arrives"), new("arrives@example.invalid")]
-    );
+    assert_eq!(keychain.entries(), [("arrives".into(), "new".into())]);
     crate::sync::service::disconnect(&vault).unwrap();
 }

@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use super::super::http::fake::{self, Asked, Serving};
-use super::super::service::{self, ConnectResult};
+use super::super::service::{self, ConnectResult, StillConnected};
 use super::super::tokens::fake::{Keychain, Odd};
 use super::*;
 use crate::ui::windows::panel::tests::run_in_own_home;
@@ -26,11 +26,11 @@ struct Microsoft {
     lets_in: RefCell<HashSet<String>>,
     /// Whether every answer brings a new refresh token.
     gives_new: Cell<bool>,
-    /// The last part of an address that gets no answer.
-    is_down: Cell<Option<&'static str>>,
+    /// The last part of an address that has a trouble, and which: a status, or 0
+    /// for no answer.
+    is_down: Cell<Option<(&'static str, u16)>>,
     /// Happens once, before `/me` is answered.
     meanwhile: RefCell<Option<Box<dyn FnOnce()>>>,
-    asked: Cell<usize>,
 }
 
 const FILE: &str = "https://nordhafen.sharepoint.com/sites/Team/Shared%20Documents/v.kdbx";
@@ -38,11 +38,10 @@ const ORGANIZATION: &str = "nordhafen.onmicrosoft.com";
 
 impl Microsoft {
     fn answer(&self, asked: &Asked) -> (u16, String) {
-        self.asked.set(self.asked.get() + 1);
         let address = asked.url.split('?').next().unwrap();
         let last = address.rsplit('/').next().unwrap();
-        if self.is_down.get() == Some(last) {
-            return (503, "{}".into());
+        if let Some((_, status)) = self.is_down.get().filter(|(down, _)| *down == last) {
+            return (status, "{}".into());
         }
         if last == "token" {
             let form = url::form_urlencoded::parse(asked.body.as_bytes());
@@ -114,7 +113,6 @@ fn bench(test: &'static str) -> Bench {
         gives_new: Cell::default(),
         is_down: Cell::default(),
         meanwhile: RefCell::default(),
-        asked: Cell::default(),
     });
     let here = microsoft.clone();
     Bench {
@@ -163,7 +161,7 @@ impl Bench {
 
     fn has(&self, vault: &str, who: Option<&str>) -> SyncConfig {
         let settings = self.settings(vault, who);
-        config::save(&settings).unwrap();
+        config::write_unlocked(&settings).unwrap();
         settings
     }
 
@@ -215,12 +213,10 @@ impl Bench {
 
     /// Somebody signs in as `who` and picks the file.
     fn connect(&self, vault: &str, who: &str, number: usize) -> Result<(), ServiceError> {
-        let config = self.settings(vault, Some(who));
         let result = ConnectResult {
-            spare: Spare::ask(&config),
+            config: self.settings(vault, Some(who)),
             access_token: self.new_token(who, number),
             remote_bytes: b"a vault".to_vec(),
-            config,
         };
         service::persist_connect_picked(&result)
     }
@@ -273,6 +269,19 @@ mod old {
         app.put(&config.account_email, who, number);
         writes(&config);
     }
+
+    pub fn connect(app: &Bench, vault: &str, who: &str, number: usize) {
+        app.put(&app.me(), who, number);
+        writes(&app.settings(vault, None));
+    }
+
+    pub fn disconnect(app: &Bench, vault: &str) {
+        config::delete(&app.path(vault)).unwrap();
+        let others = config::others_than(&app.path(vault)).unwrap();
+        if !others.iter().any(|it| it.account_email == app.me()) {
+            app.keychain.forget(&app.me());
+        }
+    }
 }
 
 #[test]
@@ -285,20 +294,25 @@ fn nobody_signs_in_again_because_of_the_update_or_the_way_back() {
 
     assert_eq!(app.unlock("vault").unwrap(), work);
     assert_eq!(app.noted("vault").unwrap().as_str(), work);
-    let sign_in = || app.sign_in("work", 1);
-    app.entries([(me.clone(), sign_in()), (work.clone(), sign_in())]);
+    let of = |number| app.sign_in("work", number);
+    let entries = |of_old, own| app.entries([(me.clone(), of(of_old)), (work.clone(), of(own))]);
+    entries(1, 1);
 
-    // From now on Microsoft gives out a new one each time.
+    // From now on Microsoft gives out a new one each time. What 0.9.6 has left
+    // stays as it is.
     app.microsoft.gives_new.set(true);
     assert_eq!(app.unlock("vault").unwrap(), work);
-    let sign_in = || app.sign_in("work", 2);
-    app.entries([(me.clone(), sign_in()), (work.clone(), sign_in())]);
+    entries(1, 2);
 
     assert_eq!(old::unlock(&app, "vault").unwrap(), work);
+    entries(2, 2);
     assert_eq!(app.noted("vault"), None, "0.9.6 does not know it");
     assert_eq!(app.unlock("vault").unwrap(), work);
     assert_eq!(app.noted("vault").unwrap().as_str(), work);
+    // Without an id in the settings it was the entry of the vault once more.
+    entries(3, 3);
     assert_eq!(app.unlock("vault").unwrap(), work);
+    entries(3, 4);
     assert_eq!(old::unlock(&app, "vault").unwrap(), work);
 }
 
@@ -337,19 +351,34 @@ fn without_an_answer_everything_goes_on_as_before() {
     nothing_new("the file does not know the account");
     app.lets_in(&work);
     for down in ["file", "me"] {
-        app.microsoft.is_down.set(Some(down));
+        app.microsoft.is_down.set(Some((down, 503)));
         nothing_new(down);
     }
     app.microsoft.is_down.set(None);
     app.keychain.set_odd(&work, Some(Odd::Refuses));
     nothing_new("macOS takes no new entry");
     app.keychain.set_odd(&work, None);
+    app.put(&work, "work", 0);
     let in_the_way = app.blocks_settings("vault");
     let mut config = before.clone();
     service::restore_provider_in_app(&mut config).unwrap();
     assert_eq!(config, before);
-    app.entries([(me.clone(), app.sign_in("work", 1))]);
+    let older = (work.clone(), app.sign_in("work", 0));
+    app.entries([(me.clone(), app.sign_in("work", 1)), older]);
+    app.keychain.forget(&work);
     std::fs::remove_dir(in_the_way).unwrap();
+
+    // Another account signed in with 0.9.6 while Microsoft was asked.
+    let (keychain, address) = (app.keychain.clone(), me.clone());
+    let private = app.sign_in("private", 1);
+    let theirs = private.clone();
+    *app.microsoft.meanwhile.borrow_mut() = Some(Box::new(move || {
+        keychain.put(&address, &theirs);
+    }));
+    app.unlock("vault").unwrap();
+    assert_eq!(app.on_disk("vault"), Some(before.clone()));
+    app.entries([(me.clone(), private)]);
+    app.put(&me, "work", 1);
 
     // Disconnected while Microsoft was asked.
     let path = app.path("vault");
@@ -390,22 +419,26 @@ fn a_newer_sign_in_under_the_address_counts_for_its_own_account() {
         (work.clone(), of("work", 1)),
     ]);
 
-    // Nobody knows whose it is, and that is no reason to sign in again.
-    app.microsoft.is_down.set(Some("me"));
+    // What is wrong with that entry is not what is wrong with the vault. Only
+    // without a network nobody knows yet.
+    app.microsoft.is_down.set(Some(("me", 503)));
+    has_run_out(app.unlock("vault"));
+    app.microsoft.is_down.set(Some(("me", 0)));
     let error = app.unlock("vault").unwrap_err();
-    assert!(matches!(error, ServiceError::Graph(_)), "{error}");
+    assert!(error.is_network(), "{error}");
     app.microsoft.is_down.set(None);
 
     old::sign_in_again(&app, "vault", "work", 5);
-    config::save(&app.settings("vault", Some("work"))).unwrap();
+    app.has("vault", Some("work"));
     app.microsoft.gives_new.set(true);
     assert_eq!(app.unlock("vault").unwrap(), work);
-    app.entries([(me.clone(), of("work", 6)), (work.clone(), of("work", 6))]);
+    app.entries([(me.clone(), of("work", 5)), (work.clone(), of("work", 6))]);
 
-    app.microsoft.gives_new.set(false);
+    // Without an entry of its own the vault syncs, and none is made: the
+    // command line comes here too.
     app.keychain.forget(&work);
     assert_eq!(app.unlock("vault").unwrap(), work);
-    app.entries([(me, of("work", 6)), (work, of("work", 6))]);
+    app.entries([(me, of("work", 5))]);
 }
 
 /// A new refresh token takes the place of the one it was given out for, and of
@@ -415,60 +448,62 @@ fn a_new_token_replaces_only_the_one_it_came_for() {
     let app = bench("replaces");
     let (me, work) = (app.me(), app.id("work"));
     let config = app.has("vault", Some("work"));
-    let secret = |number| Zeroizing::new(app.sign_in("work", number));
-    let of = |who, number| app.sign_in(who, number);
-    let keep = |was: Option<usize>, used: usize, new: usize| {
-        let was = was.map(&secret);
-        keep(
-            &config,
-            was.as_ref(),
-            &secret(used),
-            &app.sign_in("work", new),
-        )
-        .unwrap();
-    };
+    let of = |number| app.sign_in("work", number);
+    let keep = |was: usize, new: usize| keep(&work, &Zeroizing::new(of(was)), &of(new)).unwrap();
     app.put(&work, "work", 1);
     app.put(&me, "work", 1);
-    keep(Some(1), 1, 2);
-    app.entries([(me.clone(), of("work", 2)), (work.clone(), of("work", 2))]);
-
-    app.put(&me, "private", 7);
-    keep(Some(2), 2, 3);
-    let left_alone = || (me.clone(), of("private", 7));
-    app.entries([left_alone(), (work.clone(), of("work", 3))]);
-
+    keep(1, 2);
+    let entries = || app.entries([(me.clone(), of(1)), (work.clone(), of(2))]);
+    entries();
     // Somebody has signed in again meanwhile.
-    keep(Some(2), 2, 4);
-    app.entries([left_alone(), (work.clone(), of("work", 3))]);
-
-    // 0.9.6 does without the new one if macOS says so.
-    app.put(&me, "work", 3);
-    app.keychain.set_odd(&me, Some(Odd::Refuses));
-    keep(Some(3), 3, 4);
-    app.entries([(me.clone(), of("work", 3)), (work.clone(), of("work", 4))]);
-    app.keychain.set_odd(&me, None);
-
-    // Disconnected meanwhile. An empty place looks as it did before then.
+    keep(1, 3);
+    entries();
+    // Disconnected meanwhile.
     service::disconnect(&config.local_path).unwrap();
-    keep(Some(4), 4, 5);
-    keep(None, 3, 5);
+    keep(2, 3);
     app.entries([]);
+}
+
+/// Whoever syncs writes down how that ended, in the settings it began with.
+/// The app can have noted the account since then.
+#[test]
+fn a_copy_from_before_does_not_forget_the_account() {
+    let app = bench("a-copy");
+    app.lets_in("at-nordhafen");
+    let copy = app.has("vault", None);
+    app.put(&app.me(), "guest", 1);
+    app.unlock("vault").unwrap();
+    let synced = SyncConfig {
+        last_etag: "newer".into(),
+        ..copy
+    };
+    config::save(&synced).unwrap();
+    let now = app.on_disk("vault").unwrap();
+    assert_eq!(now.account_id, AccountId::new("at-nordhafen"));
+    assert_eq!(now.tenant.as_deref(), Some(ORGANIZATION));
+    assert_eq!(now.last_etag, "newer");
+
+    // What is not of this sync says nothing about its account.
+    let another = SyncConfig {
+        item_id: "another".into(),
+        ..synced
+    };
+    config::save(&another).unwrap();
+    assert_eq!(app.on_disk("vault"), Some(another));
+    app.has("vault", None);
+    service::disconnect(&app.path("vault")).unwrap();
 }
 
 #[test]
 fn a_private_and_a_work_account_can_have_the_same_address() {
     let app = bench("same-address");
-    let (me, work, private) = (app.me(), app.id("work"), app.id("private"));
+    let (work, private) = (app.id("work"), app.id("private"));
     app.connect("at-work", "work", 1).unwrap();
     app.connect("at-home", "private", 1).unwrap();
     app.connect("also-at-work", "work", 2).unwrap();
     let of = |who, number| app.sign_in(who, number);
-    app.entries([
-        // The first one has it, and the last one is the same account.
-        (me.clone(), of("work", 2)),
-        (work.clone(), of("work", 2)),
-        (private.clone(), of("private", 1)),
-    ]);
+    let at_home = || (private.clone(), of("private", 1));
+    app.entries([(work.clone(), of("work", 2)), at_home()]);
     for (vault, id) in [
         ("at-work", &work),
         ("at-home", &private),
@@ -479,64 +514,92 @@ fn a_private_and_a_work_account_can_have_the_same_address() {
 
     let gone = |vault| service::disconnect(&app.path(vault)).unwrap();
     gone("also-at-work");
-    assert_eq!(app.keychain.entries().len(), 3, "a vault still needs each");
-    // The entry under the address had the sign-in that goes now.
+    app.entries([(work.clone(), of("work", 2)), at_home()]);
     gone("at-work");
-    app.entries([(me, of("private", 1)), (private.clone(), of("private", 1))]);
+    app.entries([at_home()]);
     assert_eq!(app.unlock("at-home").unwrap(), private);
     gone("at-home");
     app.entries([]);
 }
 
-/// What lies under the address when a new sign-in comes: it goes if nobody
-/// loses anything, and only if it is still what Microsoft was asked about.
+/// What 0.9.6 has under the address stays until the vault it was for goes. A
+/// vault with an id only reads it, and a new sign-in is no exception.
 #[test]
-fn a_new_sign_in_leaves_somebody_elses_alone() {
+fn a_new_sign_in_leaves_the_one_of_the_old_version_alone() {
     let app = bench("alone");
-    let (me, work) = (app.me(), app.id("work"));
-    let new = app.settings("new", Some("work"));
-    let of = |who, number| app.sign_in(who, number);
-    let after = |spare: &Spare| {
-        put(&new, None, &[], &of("work", 9), spare).unwrap();
-        assert_eq!(app.keychain.read(&work).unwrap(), Some(of("work", 9)));
-        app.keychain.forget(&work);
-        app.keychain.read(&me).unwrap().unwrap()
-    };
-
-    // Nobody needs it, so nobody has to be asked.
-    app.put(&me, "private", 1);
-    let spare = Spare::ask(&new);
-    assert_eq!(app.microsoft.asked.get(), 0);
-    assert_eq!(after(&spare), of("work", 9));
-
-    // Now a vault with the same address does.
+    let me = app.me();
+    app.lets_in(&app.id("work"));
     app.has("old", None);
-    app.put(&me, "private", 1);
-    assert_eq!(after(&Spare::ask(&new)), of("private", 1));
-    app.microsoft.is_down.set(Some("token"));
-    assert_eq!(after(&Spare::ask(&new)), of("private", 1));
-    app.microsoft.is_down.set(None);
-    app.runs_out("private", 1);
-    let spare = Spare::ask(&new);
-    app.put(&me, "private", 2);
-    assert_eq!(after(&spare), of("private", 2), "a newer one");
-    app.put(&me, "private", 1);
-    assert_eq!(after(&spare), of("work", 9));
-    app.put(&me, "work", 3);
-    assert_eq!(after(&Spare::ask(&new)), of("work", 9), "the same account");
-
-    // Of the same person, but a guest is an account of its own there.
-    let guest = SyncConfig {
-        tenant: Some(ORGANIZATION.into()),
-        ..new.clone()
+    app.put(&me, "work", 1);
+    app.runs_out("work", 1);
+    app.connect("new", "private", 1).unwrap();
+    let of = |who, number| (app.id(who), app.sign_in(who, number));
+    let of_old = (me.clone(), app.sign_in("work", 1));
+    app.entries([of_old.clone(), of("private", 1)]);
+    let again = |vault, who, number| {
+        let config = app.on_disk(vault).unwrap();
+        app.sign_in_again(&config, app.new_token(who, number))
+            .unwrap();
     };
-    app.put(&me, "work", 3);
-    assert!(Spare::ask(&guest).0.is_none());
-    app.put(&me, "guest", 3);
-    assert!(Spare::ask(&guest).0.is_none());
-    let mut guest = guest;
-    guest.account_id = AccountId::new("at-nordhafen");
-    assert!(Spare::ask(&guest).0.is_some());
+    again("new", "private", 2);
+    app.entries([of_old, of("private", 2)]);
+
+    // Its own vault signs in again, and from then on it has an id.
+    again("old", "work", 2);
+    app.entries([of("work", 2), of("private", 2)]);
+    for vault in ["old", "new"] {
+        service::disconnect(&app.path(vault)).unwrap();
+    }
+}
+
+/// What the page says about the sign-in is what happens to it.
+#[test]
+fn the_page_and_the_deletion_agree_on_who_needs_the_sign_in() {
+    let app = bench("agree");
+    let (me, work) = (app.me(), app.id("work"));
+    // The vault that goes, the one that stays, and which entries of the first
+    // one stay with it.
+    let all: [(_, _, &[&str]); 8] = [
+        (Some("work"), None, &[&me]),
+        (Some("work"), Some("work"), &[&me, &work]),
+        (Some("work"), Some("private"), &[]),
+        (None, None, &[&me]),
+        (None, Some("work"), &[]),
+        // Its address is written in another way, or it has another one by now.
+        (None, Some("ME"), &[]),
+        (Some("work"), Some("ME"), &[]),
+        (Some("work"), Some("moved"), &[&work]),
+    ];
+    for (gone, other, stays) in all {
+        app.has("gone", gone);
+        let mut stays_here = app.settings("other", other.filter(|other| *other != "ME"));
+        match other {
+            Some("ME") => stays_here.account_email = me.to_uppercase(),
+            Some("moved") => {
+                stays_here.account_email = app.other();
+                stays_here.account_id = AccountId::new(&work);
+            }
+            _ => {}
+        }
+        config::write_unlocked(&stays_here).unwrap();
+        app.put(&me, "work", 1);
+        if gone.is_some() {
+            app.put(&work, "work", 1);
+        }
+        let says = still_needed_by(&app.path("gone")).unwrap();
+        let needed_by = (!stays.is_empty()).then(|| app.path("other"));
+        assert_eq!(says, Some(needed_by.into_iter().collect()), "{other:?}");
+        service::disconnect(&app.path("gone")).unwrap();
+        let entries = app.keychain.entries();
+        let names: Vec<_> = entries.iter().map(|(name, _)| name.as_str()).collect();
+        let mut stays = stays.to_vec();
+        stays.sort_unstable();
+        assert_eq!(names, stays, "{gone:?} {other:?}");
+        app.keychain.forget(&me);
+        app.keychain.forget(&work);
+    }
+    assert_eq!(still_needed_by(&app.path("gone")).unwrap(), None);
+    service::disconnect(&app.path("other")).unwrap();
 }
 
 #[test]
@@ -565,18 +628,18 @@ fn signing_in_again_takes_only_the_account_it_was() {
         .unwrap();
     assert_eq!(app.on_disk("vault"), Some(now.clone()));
     assert_eq!(now.account_id, AccountId::new(&work));
-    app.entries([(me.clone(), of("work", 2)), (work.clone(), of("work", 2))]);
+    app.entries([(work.clone(), of("work", 2))]);
 
     // With one, only that counts.
     app.lets_in(&app.id("private"));
     assert!(refused(&now, "boss").contains(&format!("connected to {me}")));
     assert!(refused(&now, "private").contains("has the same address"));
 
-    // Its address is another one by now. The old entry leads nowhere.
+    // Its address is another one by now.
     app.microsoft.elsewhere.borrow_mut().insert(work.clone());
     let moved = app.sign_in_again(&now, app.new_token("work", 3)).unwrap();
     assert_eq!(moved.account_email, app.other());
-    app.entries([(app.other(), of("work", 3)), (work, of("work", 3))]);
+    app.entries([(work, of("work", 3))]);
 }
 
 /// A sync can write the settings while somebody signs in, and somebody can
@@ -584,7 +647,7 @@ fn signing_in_again_takes_only_the_account_it_was() {
 #[test]
 fn a_new_sign_in_goes_into_the_settings_as_they_are_then() {
     let app = bench("as-they-are");
-    let (me, work) = (app.me(), app.id("work"));
+    let work = app.id("work");
     let config = app.has("vault", Some("work"));
     let sign_in = |number| {
         service::prepare_reconnect_rebind(config.clone(), app.new_token("work", number)).unwrap()
@@ -601,7 +664,7 @@ fn a_new_sign_in_goes_into_the_settings_as_they_are_then() {
     assert_eq!(now.last_etag, "newer");
     assert_eq!(app.on_disk("vault"), Some(now));
     let of = |number| app.sign_in("work", number);
-    app.entries([(me, of(1)), (work.clone(), of(1))]);
+    app.entries([(work.clone(), of(1))]);
 
     // macOS takes no sign-in: the settings are as before.
     let again = sign_in(2);
@@ -615,11 +678,31 @@ fn a_new_sign_in_goes_into_the_settings_as_they_are_then() {
     assert_eq!((app.keychain.entries(), app.on_disk("vault")), before);
     std::fs::remove_dir(in_the_way).unwrap();
 
+    let has_changed = |again| {
+        let before = (app.keychain.entries(), app.on_disk("vault"));
+        let error = service::persist_reconnect_rebind(again).unwrap_err();
+        assert!(matches!(error, ServiceError::SettingsChanged), "{error}");
+        assert_eq!((app.keychain.entries(), app.on_disk("vault")), before);
+    };
     service::disconnect(&config.local_path).unwrap();
-    let error = service::persist_reconnect_rebind(&again).unwrap_err();
-    assert!(matches!(error, ServiceError::SettingsChanged), "{error}");
-    app.entries([]);
-    assert_eq!(app.on_disk("vault"), None);
+    has_changed(&again);
+
+    // They did not say whose vault it is, and now they name somebody else.
+    app.lets_in(&work);
+    let nobody = app.has("vault", None);
+    let again =
+        service::prepare_reconnect_rebind(nobody.clone(), app.new_token("work", 3)).unwrap();
+    app.keychain.set_odd(&work, Some(Odd::Refuses));
+    assert!(service::persist_reconnect_rebind(&again).is_err());
+    assert_eq!(
+        app.on_disk("vault"),
+        Some(nobody),
+        "without the id, as before"
+    );
+    app.keychain.set_odd(&work, None);
+    app.has("vault", Some("private"));
+    has_changed(&again);
+    service::disconnect(&config.local_path).unwrap();
 }
 
 /// 0.9.6 drops the organization, and then cannot sync the vault itself. The
@@ -631,7 +714,18 @@ fn a_guest_finds_back_to_the_organization() {
     app.lets_in("at-nordhafen");
     app.has("vault", None);
     app.put(&me, "guest", 1);
+    // The way there counts, whether or not somebody says who it is.
+    app.microsoft.is_down.set(Some(("me", 503)));
     assert_eq!(app.unlock("vault").unwrap(), "at-nordhafen");
+    assert_eq!(app.noted("vault"), None);
+    app.microsoft.is_down.set(None);
+    app.has("vault", None);
+    app.microsoft.gives_new.set(true);
+    assert_eq!(app.unlock("vault").unwrap(), "at-nordhafen");
+    // The first is what 0.9.6 goes on with, the second is of the organization.
+    let of = |number| app.sign_in("guest", number);
+    app.entries([(me, of(2)), ("at-nordhafen".into(), of(3))]);
+    app.microsoft.gives_new.set(false);
     let now = app.on_disk("vault").unwrap();
     assert_eq!(now.tenant.as_deref(), Some(ORGANIZATION));
     assert_eq!(now.account_id, AccountId::new("at-nordhafen"));
@@ -669,15 +763,16 @@ fn the_same_place_with_another_account_takes_the_old_sign_in_along() {
         app.keychain.set_odd(&private, None);
     }
     app.connect("vault", "work", 1).unwrap();
-    app.entries([(me.clone(), of("work", 1)), (work.clone(), of("work", 1))]);
+    app.entries([(work.clone(), of("work", 1))]);
     assert_eq!(app.noted("vault"), AccountId::new(&work));
 
     // The same from settings that 0.9.6 has written.
     std::fs::remove_file(&place).unwrap();
     app.has("vault", None);
     app.keychain.forget(&work);
+    app.put(&me, "work", 1);
     app.connect("vault", "private", 2).unwrap();
-    app.entries([(me, of("private", 2)), (private, of("private", 2))]);
+    app.entries([(private, of("private", 2))]);
 }
 
 /// The sign-in goes first. As long as macOS keeps it, the settings lead to it,
@@ -695,7 +790,8 @@ fn disconnecting_can_be_repeated() {
             app.put(&work, "work", 1);
             app.keychain.set_odd(refuses, Some(odd));
             let error = service::disconnect(&vault).unwrap_err();
-            assert!(matches!(error, ServiceError::Tokens(_)), "{error}");
+            let sign_in_stays = matches!(error, StillConnected::SignInStays(_));
+            assert!(sign_in_stays, "{error}");
             assert_eq!(app.on_disk("vault"), Some(settings));
             assert_eq!(app.keychain.read(&work).unwrap(), Some(of(1)));
             assert_eq!(app.unlock("vault").unwrap(), work, "it goes on syncing");
@@ -712,10 +808,9 @@ fn disconnecting_can_be_repeated() {
     service::disconnect(&vault).unwrap();
 }
 
-/// Damaged settings name no account and go alone. If those of another vault
-/// cannot be read, nobody knows who needs the sign-in.
+/// They name no account and go alone.
 #[test]
-fn settings_that_cannot_be_read_delete_no_sign_in() {
+fn damaged_settings_delete_no_sign_in() {
     let app = bench("unread");
     let (me, work) = (app.me(), app.id("work"));
     app.put(&me, "work", 1);
@@ -730,6 +825,8 @@ fn settings_that_cannot_be_read_delete_no_sign_in() {
     assert_eq!(app.keychain.entries().len(), 2);
 }
 
+/// If the settings of another vault cannot be read, nobody knows who needs the
+/// sign-in. If those of the vault itself cannot be, nobody knows which it is.
 #[test]
 fn nothing_is_deleted_as_long_as_nobody_knows_who_needs_it() {
     let test = "nothing_is_deleted_as_long_as_nobody_knows_who_needs_it";
@@ -741,13 +838,30 @@ fn nothing_is_deleted_as_long_as_nobody_knows_who_needs_it() {
     app.put(&app.id("work"), "work", 1);
     let unread = config::ensure_dir().unwrap().join("another.json");
     std::fs::create_dir(&unread).unwrap();
-    let error = service::disconnect(&app.path("vault")).unwrap_err();
-    assert!(matches!(error, ServiceError::Config(_)), "{error}");
+    let as_before = || {
+        let error = service::disconnect(&app.path("vault")).unwrap_err();
+        assert!(matches!(error, StillConnected::AsBefore(_)), "{error}");
+        assert_eq!(app.keychain.entries().len(), 1);
+    };
+    as_before();
     assert!(app.connect("new", "private", 1).is_err());
     assert!(!app.path("new").exists());
     assert_eq!(app.on_disk("vault"), Some(settings));
     assert_eq!(app.keychain.entries().len(), 1);
     std::fs::remove_dir(&unread).unwrap();
+
+    let own = config::config_path_for(&app.path("vault")).unwrap();
+    let aside = own.with_extension("aside");
+    std::fs::rename(&own, &aside).unwrap();
+    std::fs::create_dir(&own).unwrap();
+    as_before();
+    std::fs::remove_dir(&own).unwrap();
+    std::fs::rename(&aside, &own).unwrap();
+
+    // Somebody has changed the path inside. It is still the vault that goes,
+    // and not another one that needs the sign-in.
+    let text = std::fs::read_to_string(&own).unwrap();
+    std::fs::write(&own, text.replace("vault.kdbx", "moved.kdbx")).unwrap();
     service::disconnect(&app.path("vault")).unwrap();
     app.entries([]);
 }
@@ -775,8 +889,107 @@ fn settings_without_an_account_lead_to_no_entry() {
         ..app.settings("vault", Some("work"))
     };
     assert_eq!((its_entry(&icloud), by_address(&icloud)), (None, None));
-    put(&icloud, None, &[], "", &Spare::default()).unwrap();
+    put(&icloud, None, &[], "").unwrap();
     let_go(&icloud, &[]).unwrap();
     let_go(&config, &[]).unwrap();
     assert_eq!(app.keychain.entries().len(), 1);
+}
+
+/// Both programs take turns in any order, with two vaults and two accounts that
+/// have one address.
+#[test]
+fn whatever_the_two_programs_do() {
+    let app = bench("any-order");
+    let me = app.me();
+    let accounts = ["work", "private"];
+    let vaults = ["one", "two"];
+    for who in accounts {
+        app.lets_in(&app.id(who));
+    }
+    let mut seed = 7_u32;
+    let mut any = move |below: usize| {
+        // The generator of Park and Miller.
+        seed = (u64::from(seed) * 48_271 % 2_147_483_647) as u32;
+        seed as usize % below
+    };
+    // The entries that 0.9.6 has left without settings that lead to them.
+    let mut left_behind = HashSet::new();
+    let mut noted_ones = 0;
+    for step in 1..=2000 {
+        let (vault, other) = [("one", "two"), ("two", "one")][any(2)];
+        let who = accounts[any(2)];
+        let number = step * 1000;
+        app.microsoft.gives_new.set(any(2) == 0);
+        let is_good = |name: &str| {
+            let run_out = app.microsoft.run_out.borrow();
+            let entry = app.keychain.read(name).unwrap();
+            entry.is_some_and(|sign_in| !run_out.contains(&sign_in))
+        };
+        let own_entry = |vault| Some(its_entry(&app.on_disk(vault)?)?.to_owned());
+        let before = app.on_disk(vault);
+        let id = before.as_ref().and_then(|it| it.account_id.clone());
+        let under_the_address = app.keychain.read(&me).unwrap();
+        let others = own_entry(other).filter(|name| is_good(name));
+
+        let is_old = any(2) == 0;
+        let action = any(5);
+        match (is_old, action, &before) {
+            (_, 0, _) => {
+                for (_, sign_in) in app.keychain.entries() {
+                    if any(2) == 0 {
+                        app.microsoft.run_out.borrow_mut().insert(sign_in);
+                    }
+                }
+                continue;
+            }
+            (true, 1, _) => old::connect(&app, vault, who, number),
+            (true, 2, Some(_)) => old::sign_in_again(&app, vault, who, number),
+            (true, 3, Some(_)) => old::disconnect(&app, vault),
+            (true, _, Some(_)) => drop(old::unlock(&app, vault)),
+            (false, 1, _) => {
+                let _ = std::fs::remove_file(app.path(vault));
+                app.connect(vault, who, number).unwrap();
+            }
+            (false, 2, Some(config)) => {
+                let again = app.sign_in_again(config, app.new_token(who, number));
+                let is_the_same = id.is_none() || id == AccountId::new(&app.id(who));
+                assert_eq!(again.is_ok(), is_the_same, "{step}");
+            }
+            (false, 3, Some(_)) => service::disconnect(&app.path(vault)).unwrap(),
+            (false, _, Some(_)) => {
+                if let Ok(account) = app.unlock(vault) {
+                    let noted = app.noted(vault).expect("it was asked");
+                    assert_eq!(noted.as_str(), account, "{step}");
+                    assert!(id.is_none_or(|id| id == noted), "{step}");
+                    noted_ones += 1;
+                }
+            }
+            (_, _, None) => continue,
+        }
+
+        let had_an_id = before.is_none_or(|it| it.account_id.is_some());
+        if !is_old && had_an_id {
+            // It goes with the last vault that needs it, and is never written.
+            let now = app.keychain.read(&me).unwrap();
+            let may_go = now.is_none() && [1, 3].contains(&action);
+            assert!(may_go || now == under_the_address, "{step}");
+        }
+        if let Some(name) = others.filter(|_| !is_old) {
+            assert!(is_good(&name), "{step}: the other vault had that one");
+        }
+        let settings: Vec<_> = vaults.iter().filter_map(|it| app.on_disk(it)).collect();
+        let leads_to = |it: &SyncConfig, name: &str| {
+            it.account_email == name || by_id(it).is_some_and(|id| id == name)
+        };
+        let names = app.keychain.entries().into_iter().map(|(name, _)| name);
+        let leads_nowhere = names.filter(|name| !settings.iter().any(|it| leads_to(it, name)));
+        let now: HashSet<_> = leads_nowhere.collect();
+        // 0.9.6 forgets the id, and nobody searches for the entry.
+        assert!(is_old || now.is_subset(&left_behind), "{step}: {now:?}");
+        left_behind = now;
+    }
+    assert!(noted_ones > 40, "{noted_ones}");
+    for vault in vaults {
+        service::disconnect(&app.path(vault)).unwrap();
+    }
 }

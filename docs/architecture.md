@@ -174,8 +174,8 @@ What has to work without a window lives in `src/app/services/`, one global for e
 ┌─────────────────────────────────────────────────────────┐
 │ macOS Keychain                                          │
 │   - service: ferrispass-sync                            │
-│   - account: id of the Microsoft account, and for 0.9.6 │
-│              its address too                            │
+│   - account: id of the Microsoft account, or its        │
+│              address while nobody knows the id          │
 │   - secret:  OAuth refresh token (long-lived)           │
 │                                                         │
 │   - service: ferrispass-biometric   (Touch ID only)     │

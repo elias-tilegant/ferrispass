@@ -2,9 +2,8 @@
 //!
 //! A sign-in lies under the id of its Microsoft account. FerrisPass 0.9.6 and
 //! earlier know only an entry under the address, and a private and a work
-//! account can have the same one. This version still writes that entry too, so
-//! 0.9.6 on the same Mac goes on working, and reads it where there is no id
-//! yet:
+//! account can have the same one. A vault that has an id never writes that
+//! entry. It only reads it:
 //!
 //! - Settings that 0.9.6 has written have no id. [`note_account`] asks
 //!   Microsoft whose sign-in lies under the address and notes the id, once the
@@ -12,8 +11,9 @@
 //! - Settings with an id use the entry under it. If that is gone or has run
 //!   out, the one under the address can be newer: somebody has signed in again
 //!   with 0.9.6. It counts if Microsoft names the same account for it.
-//! - The entry under the address belongs to one account at a time. A sign-in
-//!   for another one leaves it alone.
+//!
+//! What 0.9.6 has left under the address goes on being good for it: Microsoft
+//! does not revoke a refresh token when it gives out a new one.
 //!
 //! An entry goes as soon as no settings lead to it any more.
 //!
@@ -21,13 +21,14 @@
 //! whoever has asked compares afterwards, with the lock, whether the entry is
 //! still the one it asked about.
 
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use zeroize::Zeroizing;
 
 use super::auth::{self, AccessToken, AuthError};
 use super::config::{self, AccountId, ConfigError, SyncConfig, SyncProvider};
-use super::graph::{self, GraphError, User};
+use super::graph::{self, GraphError};
 use super::link::FileLink;
 use super::lock;
 use super::service::ServiceError;
@@ -74,14 +75,18 @@ pub(super) fn note_account(config: &mut SyncConfig, token: AccessToken) -> Acces
     if config.account_id.is_some() {
         return token;
     }
-    // Without an answer everything stays as it was, and the next time asks
-    // again.
-    let Ok(Some(found)) = who_opens_the_file(config, &token) else {
+    let Ok(Some(opener)) = what_opens_the_file(config, &token) else {
         return token;
     };
-    let _ = note(config, &found, &token.refresh_token);
-    let is_noted = config.account_id.is_some();
-    if is_noted { found.token } else { token }
+    // Without an answer the settings stay as they were, and the next time asks
+    // again. The token is the one to go on with all the same.
+    if let Ok(user) = graph::me(&opener.token)
+        && let Some(id) = &user.id
+    {
+        let _ = note(config, id, &opener, &token.refresh_token);
+    }
+    config.tenant = opener.tenant;
+    opener.token
 }
 
 /// `token`, or a new one if it runs out within a minute. That covers clocks that
@@ -104,9 +109,9 @@ pub(super) fn refresh(config: &SyncConfig) -> Result<AccessToken, ServiceError> 
     let own = held(|| Ok(read(name)?))?;
     let why = match &own {
         None => no_sign_in(),
-        Some(sign_in) => match auth::refresh(sign_in, config.tenant.as_deref()) {
+        Some(own) => match auth::refresh(own, config.tenant.as_deref()) {
             Ok(token) => {
-                keep(config, Some(sign_in), sign_in, &token.refresh_token)?;
+                keep(name, own, &token.refresh_token)?;
                 return Ok(token);
             }
             Err(why) => why,
@@ -115,6 +120,10 @@ pub(super) fn refresh(config: &SyncConfig) -> Result<AccessToken, ServiceError> 
     if matches!(why, AuthError::InvalidGrant(_))
         && let Some(token) = refresh_by_address(config, own.as_ref())?
     {
+        if let Some(own) = &own {
+            // If macOS does not take it, the next time comes here again.
+            let _ = keep(name, own, &token.refresh_token);
+        }
         return Ok(token);
     }
     Err(why.into())
@@ -122,6 +131,10 @@ pub(super) fn refresh(config: &SyncConfig) -> Result<AccessToken, ServiceError> 
 
 /// The same with the entry under the address, once `own` is of no use any more:
 /// somebody can have signed in again with 0.9.6. Only for the same account.
+///
+/// Any trouble with that entry is not the trouble of this vault, which still
+/// needs a new sign-in. Except for one that passes: then the answer is not known
+/// yet.
 fn refresh_by_address(
     config: &SyncConfig,
     own: Option<&Secret>,
@@ -129,85 +142,60 @@ fn refresh_by_address(
     let (Some(id), Some(address)) = (&config.account_id, by_address(config)) else {
         return Ok(None);
     };
-    let there = held(|| Ok(read(address)?))?;
-    let Some(there) = there.filter(|there| Some(there) != own) else {
-        return Ok(None);
+    let ask = || -> Result<_, ServiceError> {
+        let there = held(|| Ok(read(address)?))?;
+        let Some(there) = there.filter(|there| Some(there) != own) else {
+            return Ok(None);
+        };
+        let token = auth::refresh(&there, config.tenant.as_deref())?;
+        let is_the_same = graph::me(&token)?.id.as_ref() == Some(id);
+        Ok(is_the_same.then_some(token))
     };
-    let token = match auth::refresh(&there, config.tenant.as_deref()) {
-        Err(AuthError::InvalidGrant(_)) => return Ok(None),
-        answer => answer?,
-    };
-    if graph::me(&token)?.id.as_ref() != Some(id) {
-        return Ok(None);
+    match ask() {
+        Err(error) if !error.is_network() && !error.is_busy() => Ok(None),
+        answer => answer,
     }
-    keep(config, own, &there, &token.refresh_token)?;
-    Ok(Some(token))
 }
 
-/// Writes down the refresh token that Microsoft gave out for `used`. `was` is
-/// what lay in the entry of the account when that began.
+/// Writes down the refresh token that Microsoft gave out for the one in the
+/// entry `name`, which was `was` when that began.
 ///
 /// This can end after somebody has disconnected the vault, which deleted the
 /// entry, or has signed in again, which wrote a newer one. Then it writes
-/// nothing: the answer has served its purpose, and what is there counts.
-fn keep(
-    config: &SyncConfig,
-    was: Option<&Secret>,
-    used: &Secret,
-    new: &str,
-) -> Result<(), ServiceError> {
-    if was == Some(used) && **used == new {
+/// nothing: the answer has served its purpose, and what is there counts. So it
+/// never makes an entry either.
+fn keep(name: &str, was: &Secret, new: &str) -> Result<(), ServiceError> {
+    if **was == new {
         return Ok(());
     }
-    let Some(name) = its_entry(config) else {
-        return Ok(());
-    };
     held(|| {
-        if read(name)?.as_ref() != was {
-            return Ok(());
-        }
-        // No entry can also mean that the vault was disconnected.
-        if was.is_none() && config::load_unlocked(&config.local_path)?.is_none() {
-            return Ok(());
-        }
-        tokens::store_unlocked(name, new)?;
-        // The other entry goes along as long as it was the same sign-in. It is
-        // for 0.9.6, and what it has goes on being good.
-        if let Some(address) = by_address(config).filter(|address| *address != name)
-            && read(address).is_ok_and(|now| now.as_ref() == Some(used))
-        {
-            let _ = tokens::store_unlocked(address, new);
+        if read(name)?.as_ref() == Some(was) {
+            tokens::store_unlocked(name, new)?;
         }
         Ok(())
     })
 }
 
-/// A sign-in that opens the file of a vault.
-pub(super) struct SignedIn {
-    pub user: User,
-    pub tenant: Option<String>,
+/// What gets to the file of a vault.
+pub(super) struct Opener {
     pub token: AccessToken,
+    pub tenant: Option<String>,
 }
 
-/// Whose sign-in `token` is, if the file of `config` answers it.
+/// `token`, if the file of `config` answers it.
 ///
 /// Somebody who was invited to an organization has to sign in there. 0.9.6 does
 /// not know that and drops the organization from the settings. The address of
 /// the file still names it.
-pub(super) fn who_opens_the_file(
+pub(super) fn what_opens_the_file(
     config: &SyncConfig,
     token: &AccessToken,
-) -> Result<Option<SignedIn>, ServiceError> {
-    let signed_in = |token: AccessToken, tenant| -> Result<_, ServiceError> {
-        let user = graph::me(&token)?;
-        Ok(Some(SignedIn {
-            user,
-            tenant,
-            token,
-        }))
-    };
+) -> Result<Option<Opener>, ServiceError> {
     if answers(config, token)? {
-        return signed_in(token.clone(), config.tenant.clone());
+        return Ok(Some(Opener {
+            token: token.clone(),
+            tenant: config.tenant.clone(),
+        }));
     }
     let link = FileLink::from_pasted(&config.remote_url);
     let organization = link.and_then(|link| link.tenant());
@@ -220,11 +208,11 @@ pub(super) fn who_opens_the_file(
         // The account has no place there, or nobody knows the name.
         Err(_) => return Ok(None),
     };
-    if answers(config, &token)? {
-        signed_in(token, Some(tenant))
-    } else {
-        Ok(None)
-    }
+    let opens = answers(config, &token)?;
+    Ok(opens.then_some(Opener {
+        token,
+        tenant: Some(tenant),
+    }))
 }
 
 fn answers(config: &SyncConfig, token: &AccessToken) -> Result<bool, ServiceError> {
@@ -240,11 +228,19 @@ fn answers(config: &SyncConfig, token: &AccessToken) -> Result<bool, ServiceErro
     }
 }
 
-/// Notes in the settings which account the vault syncs with, and puts the
-/// sign-in under its id. The settings on disk count: they can have changed
-/// since they were read.
-fn note(config: &mut SyncConfig, found: &SignedIn, sign_in: &str) -> Result<(), ServiceError> {
-    let Some(id) = &found.user.id else {
+/// Notes in the settings that the vault syncs with the account `id`, and puts
+/// the sign-in that opened the file under it, also over an older one. The
+/// settings on disk count: they can have changed since they were read.
+///
+/// `asked` is what lay under the address then. If something else is there by
+/// now, somebody has signed in again with 0.9.6, and nobody has asked yet who.
+fn note(
+    config: &mut SyncConfig,
+    id: &AccountId,
+    opener: &Opener,
+    asked: &str,
+) -> Result<(), ServiceError> {
+    let Some(address) = by_address(config).map(str::to_owned) else {
         return Ok(());
     };
     held(|| {
@@ -253,72 +249,39 @@ fn note(config: &mut SyncConfig, found: &SignedIn, sign_in: &str) -> Result<(), 
             return Ok(());
         };
         if now.account_id.is_none() {
-            let is_new = read(id.as_str())?.is_none();
-            if is_new {
-                tokens::store_unlocked(id.as_str(), sign_in)?;
+            if read(&address)?.is_none_or(|there| *there != asked) {
+                return Ok(());
             }
             now.account_id = Some(id.clone());
-            now.tenant.clone_from(&found.tenant);
-            if let Err(error) = config::save_unlocked(&now) {
-                if is_new {
-                    let _ = tokens::delete_unlocked(id.as_str());
-                }
-                return Err(error.into());
-            }
+            now.tenant.clone_from(&opener.tenant);
+            let before = Before::of([id.as_str()])?;
+            tokens::store_unlocked(id.as_str(), &opener.token.refresh_token)?;
+            config::write_unlocked(&now).inspect_err(|_| before.comes_back())?;
         }
         if now.account_id.as_ref() == Some(id) {
             config.account_id = now.account_id;
-            config.tenant = now.tenant;
         }
         Ok(())
     })
 }
 
-/// What lies under the address of a new sign-in and may go for it: no other
-/// vault needs it, it has run out, or it is for the same account. Kept as the
-/// text that was asked about. Another FerrisPass can write there before the new
-/// sign-in does.
-#[derive(Default)]
-pub struct Spare(Option<Secret>);
+/// What lay in some entries, for when a later step fails.
+struct Before<'a>(Vec<(&'a str, Option<Secret>)>);
 
-impl Spare {
-    /// Can ask Microsoft, so not with the lock.
-    pub(super) fn ask(config: &SyncConfig) -> Self {
-        let (Some(id), Some(address)) = (&config.account_id, by_address(config)) else {
-            return Self::default();
-        };
-        let found = held(|| {
-            let others = config::others_than(&config.local_path)?;
-            Ok((read(id.as_str())?, read(address)?, others))
-        });
-        let Ok((own, Some(there), others)) = found else {
-            return Self::default();
-        };
-        let is_needed = others.iter().any(|it| by_address(it) == Some(address));
-        let may_go = !is_needed
-            || own.as_ref() == Some(&there)
-            || is_of_no_use(&there, id, config.tenant.as_deref());
-        Self(may_go.then_some(there))
+impl<'a> Before<'a> {
+    fn of(names: impl IntoIterator<Item = &'a str>) -> Result<Self, TokenError> {
+        let entries = names.into_iter().map(|name| Ok((name, read(name)?)));
+        entries.collect::<Result<_, _>>().map(Self)
     }
-}
 
-/// Whether nobody but the account `id` loses anything with this sign-in. 0.9.6
-/// asks without an organization, so that is where it has to have run out.
-/// Without a clear answer it can be somebody's.
-fn is_of_no_use(there: &Secret, id: &AccountId, tenant: Option<&str>) -> bool {
-    let token = match auth::refresh(there, None) {
-        Err(AuthError::InvalidGrant(_)) => return true,
-        Err(_) => return false,
-        Ok(token) => token,
-    };
-    let token = match tenant {
-        None => token,
-        Some(_) => match auth::refresh(there, tenant) {
-            Ok(token) => token,
-            Err(_) => return false,
-        },
-    };
-    graph::me(&token).is_ok_and(|user| user.id.as_ref() == Some(id))
+    fn comes_back(self) {
+        for (name, sign_in) in self.0 {
+            let _ = match sign_in {
+                Some(sign_in) => tokens::store_unlocked(name, &sign_in),
+                None => tokens::delete_unlocked(name),
+            };
+        }
+    }
 }
 
 /// Puts a new sign-in into the keychain. `new` are the settings that it belongs
@@ -331,67 +294,60 @@ pub(super) fn put(
     old: Option<&SyncConfig>,
     others: &[SyncConfig],
     sign_in: &str,
-    spare: &Spare,
 ) -> Result<(), TokenError> {
     let Some(name) = its_entry(new) else {
         return Ok(());
     };
     let of_old = old.map(|old| [by_address(old), by_id(old)]);
-    let touched = of_old.into_iter().flatten().flatten().chain([name]);
-    let before = touched
-        .map(|name| Ok((name, read(name)?)))
-        .collect::<Result<Vec<_>, TokenError>>()?;
+    let before = Before::of(of_old.into_iter().flatten().flatten().chain([name]))?;
     let left: Vec<_> = others.iter().chain([new]).collect();
-    let done = tokens::store_unlocked(name, sign_in)
-        .and_then(|()| old.map_or(Ok(()), |old| let_go(old, &left)));
-    if let Err(error) = done {
-        for (name, sign_in) in before {
-            let _ = match sign_in {
-                Some(sign_in) => tokens::store_unlocked(name, &sign_in),
-                None => tokens::delete_unlocked(name),
-            };
-        }
-        return Err(error);
-    }
-    // For 0.9.6. This version does without, so a keychain that refuses it
-    // changes nothing.
-    if let Some(address) = by_address(new).filter(|address| *address != name)
-        && read(address).is_ok_and(|there| there.is_none() || there == spare.0)
-    {
-        let _ = tokens::store_unlocked(address, sign_in);
-    }
-    Ok(())
+    tokens::store_unlocked(name, sign_in)
+        .and_then(|()| old.map_or(Ok(()), |old| let_go(old, &left)))
+        .inspect_err(|_| before.comes_back())
+}
+
+/// Whether `it` still needs the entry under the id of the vault that goes.
+fn needs_its_id(it: &SyncConfig, gone: &SyncConfig) -> bool {
+    by_id(gone).is_some_and(|id| by_id(it) == Some(id))
+}
+
+/// Whether `it` still needs the one under its address. A vault with the id of
+/// another account does not: what lies there can be the sign-in that has to go,
+/// and that vault has an entry of its own.
+fn needs_its_address(it: &SyncConfig, gone: &SyncConfig) -> bool {
+    by_address(gone).is_some_and(|address| by_address(it) == Some(address))
+        && (by_id(it).is_none() || by_id(it) == by_id(gone))
 }
 
 /// Deletes what only the settings `gone` led to. `left` are those that stay.
 ///
 /// The caller has the lock. The entry of the account comes last: if macOS
-/// refuses that, the vault goes on syncing with it.
+/// refuses that, the vault goes on syncing with it. The one under the address
+/// is gone then, and only 0.9.6 would miss it.
 pub(super) fn let_go(gone: &SyncConfig, left: &[&SyncConfig]) -> Result<(), TokenError> {
-    let id = by_id(gone);
-    if let Some(address) = by_address(gone) {
-        let mut needs = (left.iter()).filter(|it| by_address(it) == Some(address));
-        if needs.clone().next().is_none() {
-            tokens::delete_unlocked(address)?;
-        } else if id.is_some()
-            && needs
-                .clone()
-                .all(|it| by_id(it).is_some_and(|its| Some(its) != id))
-        {
-            // Those vaults have entries of their own, for other accounts with
-            // the same address. What lies here can be the sign-in that has to
-            // go. 0.9.6 gets one of theirs instead.
-            let theirs = needs.find_map(|it| read(by_id(it)?).transpose());
-            match theirs.transpose()? {
-                Some(sign_in) => tokens::store_unlocked(address, &sign_in)?,
-                None => tokens::delete_unlocked(address)?,
-            }
-        }
+    if let Some(address) = by_address(gone)
+        && !left.iter().any(|it| needs_its_address(it, gone))
+    {
+        tokens::delete_unlocked(address)?;
     }
-    match id {
-        Some(id) if left.iter().all(|it| by_id(it) != Some(id)) => tokens::delete_unlocked(id),
-        _ => Ok(()),
+    if let Some(id) = by_id(gone)
+        && !left.iter().any(|it| needs_its_id(it, gone))
+    {
+        tokens::delete_unlocked(id)?;
     }
+    Ok(())
+}
+
+/// The other vaults that [`let_go`] would leave a sign-in for, if the one at
+/// `local_path` were disconnected now. `None` if it has no sign-in.
+pub fn still_needed_by(local_path: &Path) -> Result<Option<Vec<PathBuf>>, ConfigError> {
+    let gone = config::load(local_path)?.filter(|gone| its_entry(gone).is_some());
+    let Some(gone) = gone else {
+        return Ok(None);
+    };
+    let mut others = config::others_than(local_path)?;
+    others.retain(|it| needs_its_id(it, &gone) || needs_its_address(it, &gone));
+    Ok(Some(others.into_iter().map(|it| it.local_path).collect()))
 }
 
 #[cfg(test)]

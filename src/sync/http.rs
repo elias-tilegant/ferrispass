@@ -337,7 +337,8 @@ pub(crate) mod fake {
         }
     }
 
-    /// Answers every request of this test's thread from now on.
+    /// Answers every request of this test's thread from now on. Status 0 is no
+    /// answer at all.
     pub fn serve(server: impl FnMut(&Asked) -> (u16, String) + 'static) -> Serving {
         SERVER.set(Some(Box::new(server)));
         Serving(PhantomData)
@@ -371,6 +372,11 @@ pub(crate) mod fake {
             let server = server.as_mut().expect("a test must not reach the network");
             server(&asked)
         });
+        if status == 0 {
+            // It ends at the dead end of the real client.
+            let request = reqwest::RequestBuilder::from_parts(client, request);
+            return Err(Box::new(request));
+        }
         Ok(MetadataResponse {
             status,
             body,
