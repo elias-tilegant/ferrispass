@@ -2441,6 +2441,54 @@ fn a_version_is_not_new_because_another_one_went() {
     assert_eq!(new(&twice), ["d"]);
 }
 
+/// The save has got through, but by then something else has moved the entry or
+/// replaced one of its files. The editor says so instead of "in the file".
+#[test]
+fn a_folder_or_a_file_that_was_replaced_is_not_in_the_file() {
+    for is_moved in [true, false] {
+        let mut bench = bench();
+        let other = bench.folder_called("Other");
+        let mut editing = Editing::default();
+        let folder = bench.folder.clone();
+        let mut mine = named("New", "mine");
+        mine.files = vec![file("key.pem", "mine")];
+        bench.try_to_save(&mut editing, &mine, &folder);
+        let entry = editing.in_vault().expect("the entry").entry_id();
+        let entry = entry.to_string();
+        if is_moved {
+            bench.doc.move_entry(&entry, &other).expect("the entry");
+        } else {
+            let theirs = file("key.pem", "theirs");
+            let changed = bench.doc.change_entry(&entry, |it| it.files = vec![theirs]);
+            changed.expect("the entry");
+        }
+        bench.settle(&mut editing);
+        assert!(!editing.is_unsaved());
+        assert!(editing.is_replaced(), "is moved: {is_moved}");
+    }
+}
+
+/// The same with a file that was in the file before: this editor has taken it
+/// away or replaced it, and then somebody else does the other.
+#[test]
+fn a_file_that_two_have_changed_is_not_in_the_file() {
+    let (mine, old) = (file("key.pem", "mine"), file("key.pem", "old"));
+    for (mine, theirs) in [(None, Some(file("key.pem", "theirs"))), (Some(mine), None)] {
+        let mut bench = bench();
+        bench.elsewhere(|it| it.files = vec![old.clone()]);
+        bench.doc.note_in_file(bench.doc.generation());
+        let mut editing = bench.doc.edit_entry(&bench.entry).expect("the entry");
+        bench.save_files(&mut editing, &Vec::from_iter(mine));
+        bench.elsewhere(|it| it.files = Vec::from_iter(theirs));
+        bench.settle(&mut editing);
+        assert!(!editing.is_unsaved());
+        assert!(editing.is_replaced());
+        // So what was done about it counts as a change again.
+        let counts = editing.in_file().expect("the entry").fields();
+        assert!(counts.files == [old.clone()]);
+    }
+}
+
 /// Something else changes the entry between two tries, and the second try has
 /// nothing new to write. The version without the edit is then as old as that
 /// change, and the entry has to be newer.

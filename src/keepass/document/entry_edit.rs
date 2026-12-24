@@ -23,8 +23,8 @@ use zeroize::Zeroizing;
 
 use super::files::{FileWrites, merge_files};
 use super::{
-    EntryDraft, MutationError, VaultDocument, find_entry_id, find_group_id, group_is_within,
-    next_change_time,
+    EntryDraft, EntryFile, MutationError, VaultDocument, find_entry_id, find_group_id,
+    group_is_within, next_change_time,
 };
 use crate::domain::CustomField;
 use crate::keepass::repository::{STANDARD_FIELDS, collect_custom_fields, standard_icon};
@@ -209,7 +209,7 @@ impl OpenedEntry {
     /// change, and it would be lost without a word. There it is what the file
     /// has.
     pub(super) fn as_far_as_still_there(&self, now: &Self, in_file: Option<&Self>) -> Self {
-        let blank = EntryDraft::default();
+        let (blank, blank_group) = (EntryDraft::default(), String::new());
         let file = in_file.map_or(&blank, Self::fields);
         let mut fields = self.fields.clone();
         for field in EntryField::OF_EVERY_ENTRY {
@@ -236,15 +236,22 @@ impl OpenedEntry {
             &file.tags,
             |one, other| one.to_lowercase() == other.to_lowercase(),
         );
-        in_a_list(
-            &mut fields.files,
-            &now.fields.files,
-            &file.files,
-            |one, other| one == other,
-        );
-        let group = match in_file {
-            Some(in_file) if now.group_id != self.group_id => &in_file.group_id,
-            _ => &self.group_id,
+        // By their names, as the extra fields. Another file of the same name is
+        // no question, see `merge_files`, but it is not what was saved.
+        let files = [&self.fields, &now.fields, file].map(|it| by_name(&it.files));
+        let [seen, held, in_file_has] = &files;
+        let names: BTreeSet<&str> = seen.keys().chain(in_file_has.keys()).copied().collect();
+        let counts = names.into_iter().filter_map(|name| {
+            let is_there = seen.get(name) == held.get(name);
+            let counts = if is_there { seen } else { in_file_has };
+            Some((*counts.get(name)?).clone())
+        });
+        fields.files = counts.collect();
+        let group = if now.group_id == self.group_id {
+            &self.group_id
+        } else {
+            // A new entry has no folder in the file.
+            in_file.map_or(&blank_group, |in_file| &in_file.group_id)
         };
         Self {
             group_id: group.clone(),
@@ -300,6 +307,10 @@ fn in_a_list<T: Clone>(
     let back = in_file.iter().filter(|it| has(now, it) && !has(seen, it));
     let back: Vec<T> = back.cloned().collect();
     seen.extend(back);
+}
+
+fn by_name(files: &[EntryFile]) -> BTreeMap<&str, &EntryFile> {
+    files.iter().map(|file| (file.name(), file)).collect()
 }
 
 impl EntryDraft {
