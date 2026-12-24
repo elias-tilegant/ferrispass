@@ -63,8 +63,12 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // The sheet's default button, unless the focus is on one of them.
+        // The sheet's default button, unless the focus is on one of them. The
+        // press that opened it is none of those, however long it is held.
         if matches!(self.state.read(cx).overlay(), Overlay::NotSaved) {
+            if key_repeat::is_a_repeat() {
+                return;
+            }
             if self.save_advice_focus.is_focused(window) {
                 self.take_save_advice(window, cx);
             } else {
@@ -96,12 +100,16 @@ impl AppShell {
             return;
         }
         // Over a vault that waits behind the lock Return presses the one
-        // button, unless the focus is on another.
+        // button, unless the focus is on another. One that was held down as
+        // the lock came presses neither.
         if self.waiting_lock(cx).is_some() {
-            if !self.focus_handle.is_focused(window) {
-                cx.propagate();
-            } else if !key_repeat::is_a_repeat() {
+            if key_repeat::is_a_repeat() {
+                return;
+            }
+            if self.focus_handle.is_focused(window) {
                 self.help_the_waiting_save(window, cx);
+            } else {
+                cx.propagate();
             }
             return;
         }

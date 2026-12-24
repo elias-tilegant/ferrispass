@@ -136,8 +136,14 @@ impl AppShell {
         self.update_settings(|settings| settings.auto_type_sequence = template, cx);
     }
 
-    /// Goes where somebody pointed in the vault switcher.
+    /// Goes where somebody pointed in the vault switcher. That is a moment
+    /// ago: a second press can have come before the first one was heard, and a
+    /// lock can have begun to wait for a save.
     pub(crate) fn choose_vault(&mut self, stop: Stop, window: &mut Window, cx: &mut Context<Self>) {
+        let is_there = *self.state.read(cx).overlay() == Overlay::VaultSwitcher;
+        if !is_there || self.stays_with_this_vault(cx) {
+            return;
+        }
         self.state.update(cx, |state, cx| state.close_overlay(cx));
         match stop {
             Stop::Vault(path) => self.open_recent(path, window, cx),
