@@ -1,5 +1,7 @@
 //! How much of what a vault holds a window shows.
 
+use zeroize::Zeroizing;
+
 /// What the screen shows of a text from a vault that stands in one line.
 ///
 /// A text is laid out to its end, also where only the start of it has room,
@@ -10,6 +12,15 @@ pub fn line(text: &str) -> String {
 }
 
 const LINE: usize = 1_000;
+
+/// The same for a secret. What it made on the way is wiped.
+pub fn line_of_a_secret(secret: Zeroizing<String>) -> Zeroizing<String> {
+    if secret.len() <= LINE {
+        secret
+    } else {
+        Zeroizing::new(line(&secret))
+    }
+}
 
 /// The same for a list of texts, without putting all of it together first.
 pub fn joined(texts: &[&str], between: &str) -> String {
@@ -36,8 +47,17 @@ fn excerpt(text: &str, longest: usize) -> String {
     if text.len() <= longest {
         return text.to_string();
     }
-    format!("{}…", &text[..text.floor_char_boundary(longest)])
+    let start = &text[..text.floor_char_boundary(longest)];
+    // The right size at once. A text that grows leaves its first letters
+    // behind in memory, and this can be a secret.
+    let mut shown = String::with_capacity(start.len() + CUT.len());
+    shown.push_str(start);
+    shown.push_str(CUT);
+    shown
 }
+
+/// Stands for what is left out.
+const CUT: &str = "…";
 
 /// How many rows a list shows that puts all of them into the window.
 pub const MOST_ROWS: usize = 5_000;
@@ -53,6 +73,18 @@ mod tests {
         assert_eq!(long, format!("{}…", "ä".repeat(500)));
         assert_eq!(line(&format!("a{long}")).chars().count(), 501);
         assert_eq!(paragraphs(&long), long);
+    }
+
+    /// Memory that is given back is not wiped, only what the last owner of a
+    /// secret holds.
+    #[test]
+    fn a_secret_leaves_no_copy_behind() {
+        let short = Zeroizing::new("x7!".to_string());
+        let place = short.as_ptr();
+        assert_eq!(line_of_a_secret(short).as_ptr(), place, "moved");
+        let long = line_of_a_secret(Zeroizing::new("x7!".repeat(10_000)));
+        assert!(long.ends_with("x…") && long.len() < 1_100);
+        assert_eq!(long.capacity(), long.len(), "it never grew");
     }
 
     #[test]
