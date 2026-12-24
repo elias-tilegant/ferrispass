@@ -242,6 +242,7 @@ fn a_file_under_many_names_is_compared_once() {
         let name = |number: usize| EntryFile {
             name: number.to_string(),
             contents: Arc::clone(&contents),
+            is_protected: true,
         };
         (0..names).map(name).collect::<Vec<_>>()
     };
@@ -282,8 +283,10 @@ fn merge_plainly(opened: &[EntryFile], mine: &[EntryFile], current: &[EntryFile]
             name = format!("{} {number}", file.name);
         }
         taken.push(name.clone());
-        let contents = Arc::clone(&file.contents);
-        writes.added.push(EntryFile { name, contents });
+        writes.added.push(EntryFile {
+            name,
+            ..file.clone()
+        });
     }
     writes
 }

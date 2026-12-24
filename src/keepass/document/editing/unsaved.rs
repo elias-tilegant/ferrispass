@@ -9,20 +9,23 @@
 //!
 //! It goes for the earlier versions as well: one that is new in the vault is
 //! new without the edit too, and where it has the edit in it, the entry without
-//! the edit takes its place. All of this keeps what is in the files and never
+//! the edit takes its place. A version the vault has no room for, only because
+//! the edit has made some too, stays in its place in the list and is marked as
+//! not in the vault. All of this keeps what is in the files and never
 //! the number the vault has for one. After a merge such a number can be that of
 //! another file.
 
 use std::collections::{BTreeSet, HashMap};
 
 use chrono::NaiveDateTime;
-use keepass::db::{Entry, GroupId, Times, Value, fields};
+use keepass::db::{Entry, GroupId, Icon, Times, Value, fields};
 
 use crate::keepass::document::entry_edit::{Extra, OpenedEntry, draft_of, merge_tags};
-use crate::keepass::document::files::merge_files;
+use crate::keepass::document::files::{FileWrites, are_exactly};
 use crate::keepass::document::{
     EntryDraft, EntryFile, OpenSince, VaultDocument, history_cap, is_star,
 };
+use crate::keepass::history;
 use crate::keepass::repository::STANDARD_FIELDS;
 
 /// It goes with the document when the vault locks. The entry without the edit
@@ -45,19 +48,24 @@ pub(in crate::keepass::document) struct Unsaved {
     pub(super) generation: u64,
     /// The state of the vault before the first try. `None` if something else
     /// has changed since, so that no state was ever this one without the edit.
-    pub(super) on_top_of: Option<u64>,
+    pub(super) on_top_of: Option<Before>,
     /// The state of the vault in which something that was typed is not there
     /// any more, because something else has taken its place.
     overwritten: Option<u64>,
-    /// The earlier versions, the newest one first.
+    /// The earlier versions with the edit and without it, the newest one
+    /// first.
     versions: Vec<Earlier>,
-    /// The ones behind those in the list. The vault has no room for them, only
-    /// because the edit has made versions too.
-    pushed_out: Vec<Version>,
-    /// How many earlier versions there were before the first try.
-    versions_before: usize,
     /// The open step the entry has without the edit.
     pub(in crate::keepass::document) step: Option<OpenSince>,
+}
+
+/// A state of the vault, and what the entry was in it.
+#[derive(Clone)]
+pub(super) struct Before {
+    pub(super) generation: u64,
+    /// With its earlier versions, the newest one first. `None` if there was no
+    /// such entry.
+    entry: Option<(Held, Vec<Version>)>,
 }
 
 /// An earlier version of an entry.
@@ -87,10 +95,12 @@ impl PartialEq for Version {
     }
 }
 
-/// An earlier version in the vault.
+/// An earlier version as it is with the edit and without it.
 #[derive(Clone)]
 struct Earlier {
-    with: Version,
+    /// `None` if the vault has no room for it, only because the edit has made
+    /// versions too.
+    with: Option<Version>,
     /// What is there without the edit, the newest one first. That is the same
     /// version, or for a try the entry as it was then without the edit. It is
     /// nothing if there was no such version. That goes for the one the last try
@@ -158,6 +168,23 @@ fn take_out_of_field(
     } else {
         Value::unprotected(left.text)
     })
+}
+
+/// The same for the files, as what has to be done to those of `now`. They count
+/// by their names, as extra fields do: there is one under each, whatever is in
+/// it. So nothing gets another name here, as a file does that an editor adds.
+fn take_out_of_files(before: &[EntryFile], after: &[EntryFile], now: &[EntryFile]) -> FileWrites {
+    let named = |files: &[EntryFile], name: &str| -> Option<EntryFile> {
+        files.iter().find(|file| file.name() == name).cloned()
+    };
+    let is_as_after = |file: &&EntryFile| named(now, file.name()) == named(after, file.name());
+    let was_there = |file: &&EntryFile| named(before, file.name()).is_some();
+    let added = after.iter().filter(is_as_after).filter(|it| !was_there(it));
+    let changed = before.iter().filter(is_as_after);
+    FileWrites {
+        removed: added.map(|file| file.name().to_string()).collect(),
+        added: changed.filter(|it| !after.contains(it)).cloned().collect(),
+    }
 }
 
 impl Written {
@@ -230,9 +257,56 @@ impl Written {
     }
 }
 
+impl Before {
+    /// Whether `now` is what the entry was, so that a file would be the same.
+    pub(super) fn is_exactly(&self, now: Option<&(Held, Vec<Version>)>) -> bool {
+        let (Some((before, versions)), Some((now, its_versions))) = (&self.entry, now) else {
+            return self.entry.is_none() && now.is_none();
+        };
+        let mut pairs = versions.iter().zip(its_versions);
+        before == now
+            && are_exactly(&before.files, &now.files)
+            && versions.len() == its_versions.len()
+            && pairs.all(|(before, now)| before.is_exactly(now))
+    }
+}
+
 impl Version {
     pub(super) fn time(&self) -> Option<NaiveDateTime> {
         self.entry.times.last_modification
+    }
+
+    /// Whether a file would have the same for both.
+    fn is_exactly(&self, other: &Self) -> bool {
+        are_exactly(&self.files, &other.files)
+            && self.entry.icon() == other.entry.icon()
+            && self.with_the_numbers_of(other.entry.clone()) == other.entry
+    }
+
+    /// Whether the vault takes the two for one version when it has no room for
+    /// both. It goes by what an entry says and not by how a program has written
+    /// that down, see [`history::enforce_limit`].
+    pub(super) fn is_a_copy_of(&self, other: &Self) -> bool {
+        let time = |version: &Self| version.time().unwrap_or_else(Times::epoch);
+        // Tells most of them apart, and costs nothing.
+        if time(self) != time(other) {
+            return false;
+        }
+        let what_it_says = |mut entry: Entry| {
+            let times = std::mem::take(&mut entry.times);
+            entry.times.expiry = times.expiry.filter(|_| times.expires == Some(true));
+            entry.tags.sort_unstable();
+            entry.override_url.get_or_insert_default();
+            entry
+        };
+        let icon = |version: &Self| {
+            let icon = version.entry.icon().cloned();
+            icon.filter(|icon| *icon != Icon::BuiltIn(0))
+        };
+        icon(self) == icon(other)
+            && are_exactly(&self.files, &other.files)
+            && what_it_says(self.with_the_numbers_of(other.entry.clone()))
+                == what_it_says(other.entry.clone())
     }
 
     /// The version for the database `state` is from, which is another state of
@@ -348,6 +422,10 @@ impl Unsaved {
     /// The edit of an entry nobody had before, which is `with`. The vault was
     /// in the state `on_top_of` before, and is in the state `generation` now.
     pub(super) fn new(on_top_of: u64, generation: u64, with: Held) -> Self {
+        let before = Before {
+            generation: on_top_of,
+            entry: None,
+        };
         Self {
             number: generation,
             without: None,
@@ -355,42 +433,45 @@ impl Unsaved {
             is_missing: false,
             is_touched: false,
             generation,
-            on_top_of: Some(on_top_of),
+            on_top_of: Some(before),
             overwritten: None,
             versions: Vec::new(),
-            pushed_out: Vec::new(),
-            versions_before: 0,
             step: None,
         }
     }
 
     /// The entry is `with` after another try, which is in the state
     /// `generation` of the vault. None of its `versions` is a try any more.
-    pub(super) fn is_tried_again(&mut self, generation: u64, with: Held, versions: Vec<Version>) {
-        // There may have been no room for all of them with the one the try has
-        // made.
-        self.pushed_out = self.earlier();
-        for version in &versions {
-            let at = self.pushed_out.iter().position(|it| it == version);
-            at.map(|at| self.pushed_out.remove(at));
-        }
-        self.versions = all_in_both(versions);
-        let is_made = |it: &&mut Earlier| Self::is_the_entry(self.without.as_ref(), &it.with);
-        if let Some(made) = self.versions.iter_mut().find(is_made) {
-            made.without = Vec::new();
-        }
+    pub(super) fn is_tried_again(
+        &mut self,
+        generation: u64,
+        with: Held,
+        mut versions: Vec<Version>,
+    ) {
+        // The newest one is the entry without the edit, which the try has made.
+        let without = self.without.as_ref();
+        let is_made = |newest: &Version| Self::is_the_entry(without, newest);
+        let made = versions.first().is_some_and(is_made);
+        let made = made.then(|| Earlier {
+            with: Some(versions.remove(0)),
+            without: Vec::new(),
+        });
+        // There may have been no room for all the others with that one.
+        let known = all_in_both(self.earlier());
+        let places = places_before(&known, &versions, |_| false);
+        let others = the_list_after(known, versions, places, true, Earlier::in_both);
+        self.versions = made.into_iter().chain(others).collect();
         self.with = with;
         self.generation = generation;
         self.is_touched = false;
         self.overwritten = None;
     }
 
-    /// The state that comes back when the edit is given up, if the vault is as
-    /// the last try has left it.
-    pub(super) fn state_without_it(&self, generation: u64) -> Option<u64> {
-        let is_as_before = self.earlier().len() == self.versions_before;
-        self.on_top_of
-            .filter(|_| self.generation == generation && is_as_before)
+    /// The state there was before the edit, if nothing else has changed since.
+    /// `generation` is the state now, which has to be as the last try left it.
+    pub(super) fn state_before_it(&self, generation: u64) -> Option<Before> {
+        let before = self.on_top_of.as_ref();
+        before.filter(|_| self.generation == generation).cloned()
     }
 
     /// The first try to change the entry `now`, which has these versions and
@@ -402,9 +483,13 @@ impl Unsaved {
         versions: Vec<Version>,
         step: Option<OpenSince>,
     ) -> Self {
+        let before = Before {
+            generation: on_top_of,
+            entry: Some((now.clone(), versions.clone())),
+        };
         Self {
             without: Some(now.clone()),
-            versions_before: versions.len(),
+            on_top_of: Some(before),
             versions: all_in_both(versions),
             step,
             ..Self::new(on_top_of, generation, now)
@@ -415,15 +500,14 @@ impl Unsaved {
     /// first.
     pub(super) fn earlier(&self) -> Vec<Version> {
         let versions = self.versions.iter().flat_map(|version| &version.without);
-        versions.chain(&self.pushed_out).cloned().collect()
+        versions.cloned().collect()
     }
 
     /// Every file this has, so that the same contents are in memory once.
     pub(in crate::keepass::document) fn files(&self) -> impl Iterator<Item = &EntryFile> {
         let states = self.without.iter().chain([&self.with]);
         let versions = self.versions.iter();
-        let versions = versions.flat_map(|it| std::iter::once(&it.with).chain(&it.without));
-        let versions = versions.chain(&self.pushed_out);
+        let versions = versions.flat_map(|it| it.with.iter().chain(&it.without));
         let files = states.flat_map(|held| &held.files);
         files.chain(versions.flat_map(|version| &version.files))
     }
@@ -441,10 +525,13 @@ impl Unsaved {
     /// the edit.
     pub(super) fn leave_the_versions(&mut self) {
         for version in &mut self.versions {
-            let is_there = version.without.contains(&version.with)
-                || Self::is_the_entry(self.without.as_ref(), &version.with);
+            let Some(with) = &version.with else {
+                continue;
+            };
+            let is_there =
+                version.without.contains(with) || Self::is_the_entry(self.without.as_ref(), with);
             if !is_there {
-                version.without.insert(0, version.with.clone());
+                version.without.insert(0, with.clone());
             }
         }
     }
@@ -481,7 +568,6 @@ impl Unsaved {
             self.is_touched = true;
             self.without = Some(now.clone());
             self.versions = all_in_both(versions);
-            self.pushed_out = Vec::new();
         } else {
             let is_lost = self.with.has_typed_more_than(self.without.as_ref(), &now);
             if is_lost {
@@ -499,7 +585,7 @@ impl Unsaved {
             // version of it.
             let before = before.as_ref();
             let before = before.filter(|it| !self.without.as_ref().is_some_and(|now| it.is(now)));
-            let limit = history_cap(&vault.database);
+            let limit = history_cap(&vault.database).unwrap_or(usize::MAX);
             self.follow_the_versions(before, versions, limit);
         }
         let password = self.without.as_ref().map_or("", Held::password);
@@ -509,54 +595,62 @@ impl Unsaved {
 
     /// `now` are the versions in the vault. `before` is what the entry was
     /// without the edit, if it is something else now.
-    fn follow_the_versions(
-        &mut self,
-        before: Option<&Held>,
-        now: Vec<Version>,
-        limit: Option<usize>,
-    ) {
-        let is_full = limit.is_some_and(|limit| now.len() >= limit);
+    fn follow_the_versions(&mut self, before: Option<&Held>, now: Vec<Version>, limit: usize) {
+        // The vault is full if some have gone because there is no room for them.
+        // Otherwise somebody has deleted them.
+        let is_full = now.len() >= limit;
         let mut known = std::mem::take(&mut self.versions);
+        let is_the_try = |version: &Version| self.with.is_version(version);
+        let places = places_before(&known, &now, is_the_try);
         // If the entry has become a version, it has done so without the edit
         // too. That one can be there already: the last try has made it.
-        let is_new = |version: &Version| known.iter().all(|it| it.with != *version);
-        let is_the_try = |version: &Version| self.with.is_version(version) && is_new(version);
-        let mut before = before.filter(|_| now.iter().any(is_the_try));
-        let is_made =
-            |it: &&mut Earlier| it.without.is_empty() && Self::is_the_entry(before, &it.with);
+        let mut new = now.iter().zip(&places).filter(|(_, at)| at.is_none());
+        let has_become_one = new.any(|(version, _)| is_the_try(version));
+        let mut before = before.filter(|_| has_become_one);
+        let is_made = |it: &&mut Earlier| {
+            let mut with = it.with.iter();
+            it.without.is_empty() && with.any(|with| Self::is_the_entry(before, with))
+        };
         if let Some(made) = known.iter_mut().find(is_made) {
-            made.without = vec![made.with.clone()];
+            made.without.extend(made.with.clone());
             before = None;
         }
-        for version in now {
-            let known_at = known.iter().position(|it| it.with == version);
-            self.versions.push(if let Some(at) = known_at {
-                known.remove(at)
-            } else {
-                self.pushed_out.retain(|it| *it != version);
-                let without = if self.with.is_version(&version) {
-                    before.map(|before| before.version_like(&version.entry))
-                } else {
-                    Some(version.clone())
-                };
-                Earlier {
-                    with: version,
-                    without: without.into_iter().collect(),
-                }
-            });
+        self.versions = the_list_after(known, now, places, is_full, |version| {
+            if !self.with.is_version(&version) {
+                return Earlier::in_both(version);
+            }
+            let without = before.map(|before| before.version_like(&version.entry));
+            Earlier {
+                without: without.into_iter().collect(),
+                with: Some(version),
+            }
+        });
+        self.keep_to(limit);
+    }
+
+    /// The limit goes for the entry without the edit as well, and drops the
+    /// same ones as in the vault, see [`history::enforce_limit`].
+    fn keep_to(&mut self, limit: usize) {
+        let newest_first = self.versions.iter().flat_map(|it| &it.without);
+        let mut oldest_first: Vec<&Version> = newest_first.collect();
+        let mut place = oldest_first.len();
+        if place > limit {
+            oldest_first.reverse();
+            let is_only_copy = |at: usize| {
+                let mut newer = oldest_first[at + 1..].iter();
+                !newer.any(|newer| newer.is_a_copy_of(oldest_first[at]))
+            };
+            let only_copy: Vec<bool> = (0..place).map(is_only_copy).collect();
+            let kept = history::places_with_room(&only_copy, limit);
+            for version in &mut self.versions {
+                version.without.retain(|_| {
+                    place -= 1;
+                    kept.binary_search(&place).is_ok()
+                });
+            }
         }
-        // Either there was no room for these, or somebody has deleted them.
-        if is_full {
-            let gone = known.into_iter().flat_map(|it| it.without);
-            self.pushed_out = gone.chain(std::mem::take(&mut self.pushed_out)).collect();
-        }
-        // The limit goes for the entry without the edit as well.
-        let mut room = limit.unwrap_or(usize::MAX);
-        let without = self.versions.iter_mut().map(|it| &mut it.without);
-        for versions in without.chain([&mut self.pushed_out]) {
-            versions.truncate(room);
-            room -= versions.len();
-        }
+        let is_somewhere = |it: &Earlier| it.with.is_some() || !it.without.is_empty();
+        self.versions.retain(is_somewhere);
     }
 
     fn without_the_edit(
@@ -570,7 +664,7 @@ impl Unsaved {
         let (group, was_in_trash, previous_group) = self.place_without(&before, now, vault);
         let written = Written::take_out(&before.written, &after.written, &now.written);
         let mut files = now.files.clone();
-        merge_files(&after.files, &before.files, &now.files).apply_to(&mut files);
+        take_out_of_files(&before.files, &after.files, &now.files).apply_to(&mut files);
         let is_moved = (group, previous_group) != (before.group, before.previous_group);
         let is_changed = written != before.written || files != before.files;
         let is_undone = now.written != after.written || now.files != after.files;
@@ -665,11 +759,107 @@ impl Unsaved {
     }
 }
 
-/// None of these is a try.
+impl Earlier {
+    /// One that is no try.
+    fn in_both(version: Version) -> Self {
+        Self {
+            with: Some(version.clone()),
+            without: vec![version],
+        }
+    }
+}
+
 fn all_in_both(versions: Vec<Version>) -> Vec<Earlier> {
-    let versions = versions.into_iter().map(|version| Earlier {
-        with: version.clone(),
-        without: vec![version],
-    });
-    versions.collect()
+    versions.into_iter().map(Earlier::in_both).collect()
+}
+
+/// Where each of the versions `now` in the vault stood in the list before,
+/// which was `known`. Two of them can be equal, and each is one of its own.
+///
+/// Mostly there is a new one in front, and the others are as they were. So this
+/// begins with the oldest one and looks no further than it has to. If the vault
+/// has dropped a second copy, that was the older one, and what has stayed is the
+/// newer one. What is left then has changed its place in a merge, is back
+/// although there was no room for it, or is new. `is_new` says that a version is,
+/// even if there was one that is equal.
+fn places_before(
+    known: &[Earlier],
+    now: &[Version],
+    is_new: impl Fn(&Version) -> bool,
+) -> Vec<Option<usize>> {
+    let is_at = |at: usize, version: &Version| known[at].with.as_ref() == Some(version);
+    let mut places = vec![None; now.len()];
+    let mut newer = known.len();
+    for (place, version) in now.iter().enumerate().rev() {
+        if let Some(at) = (0..newer).rev().find(|at| is_at(*at, version)) {
+            places[place] = Some(at);
+            newer = at;
+        }
+    }
+    let mut is_there = vec![false; known.len()];
+    let mut older = 0;
+    for (place, version) in places.iter_mut().zip(now) {
+        if let Some(at) = place {
+            *at = (older..*at).find(|at| is_at(*at, version)).unwrap_or(*at);
+            is_there[*at] = true;
+            older = *at + 1;
+        }
+    }
+    for (place, version) in now.iter().enumerate() {
+        if places[place].is_some() || is_new(version) {
+            continue;
+        }
+        let is_it = |at: &usize| {
+            !is_there[*at]
+                && match &known[*at].with {
+                    Some(with) => with == version,
+                    None => known[*at].without.contains(version),
+                }
+        };
+        if let Some(at) = (0..known.len()).find(is_it) {
+            places[place] = Some(at);
+            is_there[at] = true;
+        }
+    }
+    places
+}
+
+/// The list there was before, `known`, now that the vault has the versions
+/// `now`, which stood at these `places`. What `new` makes of the ones that were
+/// not there goes where they are in the vault. One that is not in the vault any
+/// more goes, or if there `is_no_room` for it, it stays before the next one that
+/// is still there.
+fn the_list_after(
+    mut known: Vec<Earlier>,
+    now: Vec<Version>,
+    places: Vec<Option<usize>>,
+    is_no_room: bool,
+    new: impl Fn(Version) -> Earlier,
+) -> Vec<Earlier> {
+    let mut is_at: Vec<Option<usize>> = vec![None; known.len()];
+    let mut list = Vec::new();
+    for (place, (version, before)) in now.into_iter().zip(places).enumerate() {
+        if let Some(before) = before {
+            is_at[before] = Some(place);
+            known[before].with = Some(version);
+        } else {
+            list.push((place, new(version)));
+        }
+    }
+    let mut next = usize::MAX;
+    for (mut version, place) in known.into_iter().zip(is_at).rev() {
+        if let Some(place) = place {
+            next = place;
+        } else if is_no_room {
+            version.with = None;
+        } else if version.with.is_some() {
+            continue;
+        }
+        list.push((next, version));
+    }
+    // The ones without a place of their own were pushed behind the one they
+    // stand before.
+    list.reverse();
+    list.sort_by_key(|(place, _)| *place);
+    list.into_iter().map(|(_, version)| version).collect()
 }
