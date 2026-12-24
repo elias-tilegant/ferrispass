@@ -3,38 +3,45 @@
 //! A save goes into the open vault at once and into its file a moment later,
 //! and that second step can fail. The person then goes on typing and saves
 //! again, or gives up. Meanwhile anything can happen to the entry: it is
-//! starred, moved, deleted, or a sync changes it. So the vault remembers of
-//! such an entry what it would be without the edit, see [`Unsaved`]:
+//! starred, moved, deleted, or a sync changes it. So the vault keeps such an
+//! entry twice, with the edit and without it, see [`unsaved`]:
 //!
-//! - What an editor counts as changed is compared with that.
+//! - What an editor counts as changed is compared with the one without.
 //! - Every try is an ordinary save on top of what is in the open vault, as
 //!   [`VaultDocument::save_edit`] makes it. Only the earlier versions are put
 //!   right afterwards: the last one is the entry without the edit. A try the
 //!   file never got is none of them, or it would offer an "earlier password"
 //!   nobody has ever used anywhere.
-//! - Giving up takes out what the tries changed and leaves everything else.
+//! - Giving up puts the one without the edit in place.
+//!
+//! An editor knows its edit by a number. If the vault has none of that number
+//! any more, that alone does not say that the file has it: a sync can have put
+//! something else over it, or another editor has given it up. So the editor
+//! looks at what of its own is still there, and the rest is a change once more,
+//! see [`VaultDocument::settle_editing`].
 //!
 //! `save_edit` writes all of an edit or nothing. What comes after it, and
 //! giving up, can't fail halfway. So there is no try to take back when another
 //! one is refused.
 
-use std::collections::{BTreeSet, HashMap};
+use keepass::db::{EntryId, GroupId, History, Icon};
 
-use chrono::NaiveDateTime;
-use keepass::db::{Entry, EntryId, GroupId, History, Icon, Times, Value};
-
-use super::entry_edit::{FieldQuestion, OpenedEntry, draft_of, merge_tags};
+use super::entry_edit::{FieldQuestion, OpenedEntry};
 use super::files::merge_files;
+use super::live::Since;
 use super::{
-    Deleted, EditDone, EditOutcome, EntryDraft, EntryField, EntryFile, MutationError, OpenSince,
-    VaultDocument, find_entry_id,
+    Deleted, EditDone, EditOutcome, EntryDraft, MutationError, OpenSince, VaultDocument,
+    find_entry_id,
 };
 use crate::keepass::repository::standard_icon;
+pub(super) use unsaved::Unsaved;
+use unsaved::{Held, Written};
 
 #[cfg(test)]
 mod random;
 #[cfg(test)]
 mod tests;
+mod unsaved;
 
 /// An entry while an editor holds it: as the file has it, and as the open
 /// vault has it.
@@ -47,7 +54,14 @@ pub struct Editing {
     /// The entry as this editor last saw it in the open vault, which the next
     /// save is compared with. `None` for a new entry nobody saved yet.
     in_vault: Option<OpenedEntry>,
+    /// The number of the unsaved edit this editor has a part in.
+    part_of: Option<u64>,
+    /// The state of the vault this editor has last read the whole entry in.
+    as_of: u64,
+    /// What the file had when the last save came back with questions.
+    asked_with: Option<OpenedEntry>,
     is_unsaved: bool,
+    is_replaced: bool,
 }
 
 impl Editing {
@@ -69,36 +83,26 @@ impl Editing {
         self.is_unsaved
     }
 
+    /// Whether something of the last save is not in the vault any more,
+    /// because something else has taken its place. It counts as changed again.
+    pub fn is_replaced(&self) -> bool {
+        self.is_replaced
+    }
+
+    fn has_part_in(&self, edit: &Unsaved) -> bool {
+        self.part_of == Some(edit.number)
+    }
+
     /// The person answered a question, see [`OpenedEntry::answered`]. The
-    /// other value is the one in the file, whatever the answer was.
+    /// other value can be one that the file does not have either, because
+    /// another editor has saved it. So what the field is compared with from
+    /// here on is what the file has, whatever the answer was.
     pub fn answered(&mut self, question: &FieldQuestion, took_other: bool) {
         if let Some(in_vault) = &mut self.in_vault {
             in_vault.answered(question, took_other);
         }
-        if let Some(in_file) = &mut self.in_file {
-            in_file.answered(question, true);
-        }
-    }
-
-    /// The open step of the entry once it has `password`, which opens the step
-    /// `new` if it is another one than before. `now` is the step it has in the
-    /// open vault, and `in_file` the one it has without the edit.
-    fn next_step(
-        &self,
-        password: &str,
-        now: Option<OpenSince>,
-        in_file: Option<OpenSince>,
-        new: Option<OpenSince>,
-    ) -> Option<OpenSince> {
-        let has_it = |entry: &Option<OpenedEntry>| {
-            entry.as_ref().map_or("", |it| &it.fields().password) == password
-        };
-        if has_it(&self.in_vault) {
-            now
-        } else if has_it(&self.in_file) {
-            in_file
-        } else {
-            new
+        if let (Some(in_file), Some(asked_with)) = (&mut self.in_file, &self.asked_with) {
+            in_file.take_from(asked_with, &question.field);
         }
     }
 }
@@ -113,310 +117,66 @@ pub enum GivenUp {
     ButTheFolder,
 }
 
-/// An entry with an edit that is in the open vault and not in the file. It
-/// goes with the document when the vault locks.
-pub(super) struct Unsaved {
-    /// What the entry would be by now if nobody had made the edit. `None` if
-    /// the edit made the entry.
-    without: Option<Held>,
-    /// The entry as the last try left it.
-    after: Held,
-    /// The state of the vault with that try in it.
-    pub(super) generation: u64,
-    /// Nothing else is waiting for the file.
-    only_change: bool,
-    /// The open step the entry has without the edit.
-    pub(super) step: Option<OpenSince>,
-}
-
-/// What an editor can change about an entry, and what comes with that. The
-/// protected values are wiped when it is dropped, as those of the open vault
-/// are.
-#[derive(Clone, PartialEq, Eq)]
-struct Held {
-    written: Written,
-    files: Vec<EntryFile>,
-    times: Times,
-    /// The earlier versions.
-    history: Option<History>,
-    group: GroupId,
-    was_in_trash: bool,
-    previous_group: Option<GroupId>,
-}
-
-/// The part of it that an earlier version shows as well.
-#[derive(Clone, PartialEq, Eq)]
-struct Written {
-    fields: HashMap<String, Value<String>>,
-    tags: Vec<String>,
-    expiry: (Option<bool>, Option<NaiveDateTime>),
-}
-
-/// What is known about an entry before an editor saves it once more.
-struct Before {
-    /// `None` for an entry the file does not have.
-    without: Option<Held>,
-    only_change: bool,
-    step: Option<OpenSince>,
-}
-
-/// `now` as it would be if nobody had turned `before` into `after`. What was
-/// changed after that stays.
-fn take_out<T: PartialEq + Clone>(before: &T, after: &T, now: &T) -> T {
-    if now == after { before } else { now }.clone()
-}
-
-/// The same for a field. Its text and whether it is protected are two things:
-/// a field that was protected elsewhere still has the text of the edit.
-fn take_out_of_field(
-    before: Option<&Value<String>>,
-    after: Option<&Value<String>>,
-    now: Option<&Value<String>>,
-) -> Option<Value<String>> {
-    let text = |value: Option<&Value<String>>| value.map(|value| value.get().clone());
-    if text(now) != text(after) {
-        return now.cloned();
-    }
-    let before = before?;
-    let is_protected = |value: Option<&Value<String>>| value.map(Value::is_protected);
-    if is_protected(now) == is_protected(after) {
-        return Some(before.clone());
-    }
-    let protect = is_protected(now).unwrap_or_default();
-    let text = before.get().clone();
-    Some(if protect {
-        Value::protected(text)
-    } else {
-        Value::unprotected(text)
-    })
-}
-
-impl Written {
-    fn of(entry: &Entry) -> Self {
-        Self {
-            fields: entry.fields.clone(),
-            tags: entry.tags.clone(),
-            expiry: (entry.times.expires, entry.times.expiry),
-        }
-    }
-
-    /// See [`take_out`].
-    fn take_out(before: &Self, after: &Self, now: &Self) -> Self {
-        let keys: BTreeSet<&String> = [before, after, now]
-            .iter()
-            .flat_map(|written| written.fields.keys())
-            .collect();
-        let fields = keys.into_iter().filter_map(|key| {
-            let [before, after, now] = [before, after, now].map(|it| it.fields.get(key));
-            Some((key.clone(), take_out_of_field(before, after, now)?))
-        });
-        Self {
-            fields: fields.collect(),
-            tags: merge_tags(&after.tags, &before.tags, &now.tags)
-                .unwrap_or_else(|| now.tags.clone()),
-            expiry: take_out(&before.expiry, &after.expiry, &now.expiry),
-        }
-    }
-}
-
-/// A folder, whether it is in the Trash, and the folder an entry was in before
-/// it was deleted.
-type Place = (GroupId, bool, Option<GroupId>);
-
-impl Held {
-    /// Whether `version` was made of this one.
-    fn is_version(&self, version: &Entry) -> bool {
-        is_of(version, self.times.last_modification, &self.written)
-    }
-
-    fn place(&self) -> Place {
-        (self.group, self.was_in_trash, self.previous_group)
-    }
-
-    /// Whether the two differ in nothing but their times and versions.
-    fn is_same_as(&self, other: &Self) -> bool {
-        self.place() == other.place() && self.written == other.written && self.files == other.files
-    }
-
-    fn opened(&self, entry_id: &str) -> OpenedEntry {
-        let Written {
-            fields,
-            tags,
-            expiry: (expires, expiry),
-        } = &self.written;
-        let expires = expires.unwrap_or(false).then_some(*expiry).flatten();
-        let draft = EntryDraft {
-            files: self.files.clone(),
-            ..draft_of(fields, tags, expires)
-        };
-        OpenedEntry::new(entry_id, self.group, self.was_in_trash, draft)
-    }
-}
-
-impl Unsaved {
-    /// Where the entry is without the edit: its folder, whether that is in the
-    /// Trash, and the folder it goes back to from there. `bin` is the Trash.
-    fn place_without(&self, before: &Held, now: &Held, bin: Option<GroupId>) -> Place {
-        let after = &self.after;
-        if after.place() == before.place() {
-            return now.place();
-        }
-        // It was deleted where the edit had put it. That says nothing about an
-        // entry the edit had taken out of the Trash: it is where it was.
-        // Only deleting writes down where it came from. Moving it into a
-        // folder that lies in the Trash leaves what was written there before.
-        let is_in_bin = Some(now.group) == bin;
-        let names_it = |held: &Held| held.previous_group == Some(after.group);
-        let was_deleted = now.was_in_trash && names_it(now) && (is_in_bin || !names_it(after));
-        let is_back = was_deleted && before.was_in_trash && is_in_bin;
-        if now.group == after.group || is_back {
-            return before.place();
-        }
-        // It has left the Trash for the folder the edit had put it into before
-        // it was deleted.
-        if after.was_in_trash
-            && !now.was_in_trash
-            && after.previous_group == Some(now.group)
-            && let Some(folder) = before.previous_group
-        {
-            return (folder, false, None);
-        }
-        let came_from = if was_deleted && !before.was_in_trash {
-            Some(before.group)
-        } else if was_deleted {
-            before.previous_group
-        } else {
-            // The edit clears it when it takes an entry out of the Trash.
-            take_out(
-                &before.previous_group,
-                &after.previous_group,
-                &now.previous_group,
-            )
-        };
-        (now.group, now.was_in_trash, came_from)
-    }
-
-    /// The entry without the edit, when it is `now` with it.
-    fn take_out(&self, before: &Held, now: &Held, bin: Option<GroupId>) -> Held {
-        let after = &self.after;
-        let written = Written::take_out(&before.written, &after.written, &now.written);
-        let mut files = now.files.clone();
-        merge_files(&after.files, &before.files, &now.files).apply_to(&mut files);
-        let mut times = now.times.clone();
-        (times.expires, times.expiry) = written.expiry;
-        let (group, was_in_trash, previous_group) = self.place_without(before, now, bin);
-        let clean = Held {
-            files,
-            times,
-            written,
-            history: after.history.clone(),
-            group,
-            was_in_trash,
-            previous_group,
-        };
-        // If nothing else has changed it, it is the one from before with its
-        // times. That one is no earlier version of itself.
-        if clean.is_same_as(before) {
-            before.clone()
-        } else {
-            clean
-        }
-    }
-
-    /// The vault has another database, or lost files that only an earlier
-    /// version had. The earlier versions kept here point into the old one, so
-    /// they are taken anew from the entry as it is `now`. `was` is how it was
-    /// just before, with a version for each thing that happened since the
-    /// edit. Those have the edit in them and are left out.
-    fn versions_from(&mut self, was: &Held, now: &Held) {
-        let earlier = keep_versions(now.history.as_ref(), |version| {
-            let since_the_edit =
-                has_version(&was.history, version) && !has_version(&self.after.history, version);
-            !since_the_edit && !was.is_version(version)
-        });
-        if let Some(before) = &mut self.without {
-            let history = keep_versions(earlier.as_ref(), |version| !before.is_version(version));
-            before.history = history;
-        }
-        self.after.history = earlier;
-    }
-
-    /// The entry was deleted for good, and a merge has brought it back as
-    /// `now` from a copy that has never seen the edit.
-    fn is_gone_from(&mut self, now: &Held) {
-        self.after.history.clone_from(&now.history);
-        self.without = Some(now.clone());
-    }
-}
-
-fn has_version(history: &Option<History>, version: &Entry) -> bool {
-    let mut versions = history.iter().flat_map(|history| history.get_entries());
-    versions.any(|it| is_of(version, it.times.last_modification, &Written::of(it)))
-}
-
-/// Whether `version` is the state of an entry that had `written` since
-/// `modified`. A merge that somebody had to decide may have dated it back to
-/// the beginning of time, so that it loses.
-fn is_of(version: &Entry, modified: Option<NaiveDateTime>, written: &Written) -> bool {
-    let time = version.times.last_modification;
-    (time == modified || time == Some(Times::epoch())) && Written::of(version) == *written
-}
-
-/// Takes out of `seen`, or puts back into it, what the last try has added or
-/// removed and something else has undone.
-fn overwritten<T: Clone>(
-    seen: &mut Vec<T>,
-    now: &[T],
-    in_file: &[T],
-    is_same: impl Fn(&T, &T) -> bool,
-) {
-    let has = |list: &[T], it: &T| list.iter().any(|other| is_same(other, it));
-    seen.retain(|it| has(now, it) || has(in_file, it));
-    let back = in_file.iter().filter(|it| has(now, it) && !has(seen, it));
-    let back: Vec<T> = back.cloned().collect();
-    seen.extend(back);
-}
-
-fn keep_versions(history: Option<&History>, keep: impl Fn(&Entry) -> bool) -> Option<History> {
-    let mut kept = History::default();
-    // Each is added in front of the others.
-    for version in history?.get_entries().iter().rev() {
-        if keep(version) {
-            kept.add_entry(version.clone());
-        }
-    }
-    Some(kept)
-}
-
 impl VaultDocument {
     /// Opens an entry for an editor. For a new one there is
     /// [`Editing::default`]. An edit that did not reach the file is still one,
-    /// also if its editor was closed.
+    /// also if its editor was closed. One that something else was put over is
+    /// none any more: what was typed there is an earlier version now.
     pub fn edit_entry(&self, entry_id: &str) -> Option<Editing> {
+        self.assert_nothing_slipped_by();
         let opened = self.open_entry(entry_id)?;
-        let is_unsaved = self.unsaved.contains_key(entry_id);
-        let in_file = if is_unsaved {
-            let before = self.before_the_edit(entry_id, &self.held(entry_id)?);
-            before.without.map(|entry| self.opened_as(entry_id, &entry))
-        } else {
-            Some(opened.clone())
+        let edit = self.unsaved.get(entry_id).filter(|edit| !edit.is_gone());
+        let in_file = match edit {
+            Some(edit) => {
+                let without = edit.without.as_ref();
+                without.map(|entry| self.opened_as(entry_id, entry))
+            }
+            None => Some(opened.clone()),
         };
         Some(Editing {
             in_file,
             in_vault: Some(opened),
-            is_unsaved,
+            part_of: edit.map(|edit| edit.number),
+            as_of: self.generation,
+            asked_with: None,
+            is_unsaved: edit.is_some(),
+            is_replaced: false,
         })
     }
 
-    /// Notes that the last save has reached the file, if it has.
+    /// Notes what became of the last save, once it does not wait for the file
+    /// any more. What the vault still has of it is in the file. What it has
+    /// not is a change again, whoever has put something else there.
     pub fn settle_editing(&self, editing: &mut Editing) {
-        let Some(in_vault) = &editing.in_vault else {
+        self.assert_nothing_slipped_by();
+        let Some(seen) = editing.in_vault.as_ref().filter(|_| editing.is_unsaved) else {
             return;
         };
-        if editing.is_unsaved && !self.unsaved.contains_key(in_vault.entry_id()) {
-            editing.is_unsaved = false;
-            editing.in_file.clone_from(&editing.in_vault);
+        let waits = self
+            .unsaved
+            .get(seen.entry_id())
+            .is_some_and(|edit| editing.has_part_in(edit) && !edit.is_gone() && !edit.is_missing);
+        if waits {
+            return;
         }
+        editing.is_unsaved = false;
+        // One that was deleted for good is asked about when it is saved.
+        let Some(now) = self.open_entry(seen.entry_id()) else {
+            editing.is_replaced = true;
+            return;
+        };
+        let left = seen.as_far_as_still_there(&now, editing.in_file.as_ref());
+        // What another editor has saved can be the same, and the file does not
+        // have that yet.
+        let edit = self.unsaved.get(seen.entry_id());
+        let in_file = edit.and_then(|edit| edit.without.as_ref()).map(|without| {
+            let without = self.opened_as(seen.entry_id(), without);
+            seen.as_far_as_still_there(&without, editing.in_file.as_ref())
+        });
+        let in_file = in_file.unwrap_or_else(|| left.clone());
+        editing.is_replaced = in_file != *seen;
+        editing.in_file = Some(in_file);
+        editing.in_vault = Some(left);
     }
 
     /// Saves an edit as [`Self::save_edit`] does, or creates the entry if it
@@ -435,13 +195,11 @@ impl VaultDocument {
         opens_a_step: bool,
     ) -> Result<EditOutcome, MutationError> {
         self.settle_editing(editing);
-        let only_change = self.is_in_file();
         let Some(seen) = &editing.in_vault else {
             let folder = self.folder_outside_trash(folder)?.to_string();
-            let id = self.create_entry(&folder, mine)?;
-            let new = opens_a_step.then(|| self.now_open(&mine.password));
-            self.put_step(&id, editing.next_step(&mine.password, None, None, new));
-            self.note_new_entry(editing, &id, only_change);
+            let id = self.make_entry(&folder, mine)?;
+            self.note_new_entry(&id, &mine.password, opens_a_step);
+            *editing = self.edit_entry(&id).unwrap_or_default();
             return Ok(EditOutcome::Done(EditDone {
                 fields_changed: true,
                 moved_to: Some(folder),
@@ -450,104 +208,110 @@ impl VaultDocument {
             }));
         };
         let id = seen.entry_id().to_string();
-        let Some(now) = self.held(&id) else {
-            let outcome = self.save_edit(seen, mine, Some(folder), bring_back)?;
+        let Some(now) = self.open_entry(&id) else {
+            let outcome = self.write_changes(seen, mine, Some(folder), bring_back)?;
             if let EditOutcome::Done(EditDone {
                 new_entry: Some(new_entry),
                 ..
             }) = &outcome
             {
                 // The step of the one that was deleted is that of this one.
-                let open = |step: OpenSince| self.now_open(&step.password);
-                let now = self.step_of(&id);
-                let in_file = match self.unsaved.get(&id) {
-                    Some(gone) => gone.step.clone(),
-                    None => now.clone(),
-                };
-                let new = opens_a_step.then(|| self.now_open(&mine.password));
-                let (now, in_file) = (now.map(open), in_file.map(open));
-                let step = editing.next_step(&mine.password, now, in_file, new);
-                self.unsaved.remove(&id);
-                self.put_step(&id, None);
-                self.put_step(new_entry, step);
-                self.note_new_entry(editing, new_entry, only_change);
+                let without = self.unsaved.remove(&id).and_then(|edit| edit.step);
+                let steps = [without, self.open_steps.remove(&id)];
+                let mut steps = steps.into_iter().flatten();
+                let had_it = steps.any(|step| *step.password == *mine.password);
+                let in_file = editing.in_file.as_ref();
+                let is_other = in_file.is_none_or(|it| it.fields().password != mine.password);
+                let opens = had_it || (opens_a_step && is_other);
+                self.note_new_entry(new_entry, &mine.password, opens);
+                *editing = self.edit_entry(new_entry).unwrap_or_default();
             }
             return Ok(outcome);
         };
 
-        let before = self.before_the_edit(&id, &now);
-        let last_try = self.unsaved.get(&id);
-        let is_first_try = last_try.is_none();
-        let was_touched = last_try.is_some_and(|edit| edit.after != now);
-        let compared_with = self.compared_with(editing, seen, &now);
+        let seen = seen.as_far_as_still_there(&now, editing.in_file.as_ref());
+        // One that something else was put over is still one for an editor
+        // that has shown it, and for nobody else.
+        let last = self.unsaved.get(&id);
+        let last = last.filter(|edit| !edit.is_gone() || edit.was_shown(editing.as_of));
+        let is_first_try = last.is_none();
+        let next = self.generation.wrapping_add(1);
+        let now = self.held(&id).ok_or(MutationError::EntryNotFound)?;
+        let mut edit = match last.cloned() {
+            Some(mut edit) => {
+                if !edit.was_shown(editing.as_of) {
+                    edit.leave_the_versions(&now);
+                }
+                edit.on_top_of = edit.state_without_it(self.generation);
+                edit
+            }
+            None => Unsaved::of(self.generation, now, self.step_of(&id)),
+        };
         let last_icon = seen.fields().standard_icon;
-        if is_first_try {
-            // From here on nothing is thrown away that the entry needs to be
-            // as it was.
-            let edit = self.an_unsaved_edit(&before, now);
-            self.unsaved.insert(id.clone(), edit);
-        }
-        let outcome = self.save_edit(&compared_with, mine, Some(folder), bring_back);
-        let done = match &outcome {
-            Ok(EditOutcome::Done(done)) => done,
-            _ => {
-                if is_first_try {
-                    self.unsaved.remove(&id);
-                }
-                return outcome;
+        let mut done = match self.write_changes(&seen, mine, Some(folder), bring_back)? {
+            EditOutcome::Done(done) => done,
+            EditOutcome::Ask(questions) => {
+                // The answers are about these.
+                let without = edit.without.as_ref();
+                editing.asked_with = without.map(|without| self.opened_as(&id, without));
+                editing.in_vault = Some(seen);
+                return Ok(EditOutcome::Ask(questions));
             }
+            deleted => return Ok(deleted),
         };
-        let was_written = done.wrote();
-        let mut done = EditDone {
-            found_in: done.found_in.clone(),
-            ..EditDone::default()
-        };
-        if before.without.is_none() {
-            self.put_icon(&id, last_icon, mine.standard_icon);
+        if edit.without.is_none() && self.put_icon(&id, last_icon, mine.standard_icon) {
+            done.fields_changed = true;
         }
-        // A sync may have made a version of the last try. If nobody wants that
-        // try any more, nothing is written, and the version goes all the same.
-        if was_written || was_touched {
+        // Something else may have made a version of the last try. If nobody
+        // wants that try any more, nothing is written, and the version goes
+        // all the same.
+        if done.wrote() || edit.is_touched {
             let saved = self.held(&id).ok_or(MutationError::EntryNotFound)?;
-            match &before.without {
-                Some(without) if without.is_same_as(&saved) => {
-                    // Typed back to what the file has.
-                    self.put(&id, without);
-                    self.unsaved.remove(&id);
-                    self.refresh_snapshot();
-                    if before.only_change {
-                        self.note_in_file(self.generation);
-                    }
+            let password = saved.password();
+            let known = [edit.step.clone(), self.step_of(&id)];
+            let mut known = known.into_iter().flatten();
+            let step = known.find(|step| *step.password == *password);
+            let was_there = |entry: &Held| entry.password() == password;
+            let is_new = !edit.without.as_ref().is_some_and(was_there);
+            let opens = opens_a_step && is_new && *mine.password == *password;
+            let step = step.or_else(|| opens.then(|| OpenSince::new(next, password)));
+            self.put_step(&id, step);
+            let without = edit.without.as_ref();
+            if let Some(without) = without.filter(|without| without.is_same_as(&saved)) {
+                // Typed back to what the file has.
+                self.put(&id, without);
+                self.unsaved.remove(&id);
+                let was_in_file = edit.on_top_of == Some(self.in_file);
+                self.refresh_snapshot();
+                if was_in_file {
+                    self.note_in_file(self.generation);
                 }
-                _ => {
-                    let saved = if is_first_try {
-                        saved
-                    } else {
-                        self.put_on_top(&id, before.without.as_ref(), saved)
-                    };
-                    let edit = self.an_unsaved_edit(&before, saved);
-                    self.unsaved.insert(id.clone(), edit);
-                    if let Ok(EditOutcome::Done(all)) = outcome {
-                        done = all;
-                    }
+                done = EditDone {
+                    found_in: done.found_in,
+                    ..EditDone::default()
+                };
+            } else {
+                match without {
+                    _ if is_first_try => {}
+                    Some(without) => self.put_on_top(&id, without, &saved),
+                    None => self.put_history(&id, edit.left.clone()),
                 }
+                let with = self.held(&id).ok_or(MutationError::EntryNotFound)?;
+                edit.is_tried_again(next, with);
+                self.unsaved.insert(id.clone(), edit);
+                self.refresh_snapshot();
             }
-        } else if is_first_try {
-            self.unsaved.remove(&id);
         }
-        let new = opens_a_step.then(|| self.now_open(&mine.password));
-        let step = editing.next_step(&mine.password, self.step_of(&id), before.step, new);
-        self.put_step(&id, step);
-        editing.in_file = before.without.map(|entry| self.opened_as(&id, &entry));
-        editing.in_vault = self.open_entry(&id);
-        editing.is_unsaved = self.unsaved.contains_key(&id);
+        *editing = self.edit_entry(&id).unwrap_or_default();
         Ok(EditOutcome::Done(done))
     }
 
     /// Gives up what this editor saved and the file does not have. What
     /// something else changed about the entry stays, and the rest is as the
     /// file has it afterwards. Does nothing to the vault if the file has it
-    /// all.
+    /// all. An edit this editor has no part in stays as well, and so does one
+    /// that another editor has tried again since: nobody has asked for that
+    /// one, and the editor shows it from then on.
     ///
     /// A new entry goes away, or into the Trash if something else changed it.
     pub fn discard_editing(&mut self, editing: &mut Editing) -> Result<GivenUp, MutationError> {
@@ -556,52 +320,72 @@ impl VaultDocument {
             return Ok(GivenUp::All);
         };
         let id = seen.entry_id().to_string();
+        let edit = self.unsaved.get(&id);
+        let edit = edit.filter(|edit| {
+            let has_seen_it = editing.has_part_in(edit) && editing.as_of >= edit.generation;
+            has_seen_it && (!edit.is_gone() || edit.was_shown(editing.as_of))
+        });
+        let edit = edit.cloned();
         let Some(now) = self.held(&id) else {
             // Deleted for good. The next save asks about that.
-            self.unsaved.remove(&id);
-            editing.is_unsaved = false;
-            editing.in_vault.clone_from(&editing.in_file);
+            if let Some(edit) = edit {
+                self.unsaved.remove(&id);
+                self.put_step(&id, edit.step);
+            }
+            *editing = Editing {
+                in_vault: editing.in_file.clone(),
+                in_file: editing.in_file.take(),
+                ..Editing::default()
+            };
             return Ok(GivenUp::All);
         };
-        let mut given_up = GivenUp::All;
-        if let Some(edit) = self.unsaved.get(&id) {
-            let is_untouched = edit.after == now;
-            let before = self.before_the_edit(&id, &now);
-            if let Some(without) = &before.without {
-                let mut without = without.clone();
-                if !self.can_go_into(&without, now.group) {
-                    // The move stays, and the version before it with it.
-                    given_up = GivenUp::ButTheFolder;
-                    without.history = edit.after.history.clone();
-                    without.times.location_changed = now.times.location_changed;
-                }
-                self.put(&id, &without);
-            } else if is_untouched {
-                self.remove_entry(&id);
-            } else {
-                self.delete_entry(&id)?;
-                self.put_history(&id, None);
-            }
-            self.unsaved.remove(&id);
-            self.refresh_snapshot();
-            if before.only_change && given_up == GivenUp::All {
-                self.note_in_file(self.generation);
-            }
-            self.put_step(&id, before.step.clone());
-            if given_up == GivenUp::ButTheFolder
-                && let Some(stays) = self.held(&id)
-            {
-                let edit = self.an_unsaved_edit(&before, stays);
-                self.unsaved.insert(id.clone(), edit);
-            }
-            let is_new = before.without.is_none();
-            editing.in_file = before.without.map(|entry| self.opened_as(&id, &entry));
-            editing.in_vault = self.open_entry(&id).filter(|_| !is_new);
-        } else {
-            editing.in_vault = self.open_entry(&id);
-            editing.in_file.clone_from(&editing.in_vault);
+        let Some(mut edit) = edit else {
+            *editing = self.edit_entry(&id).unwrap_or_default();
+            return Ok(GivenUp::All);
+        };
+        if !edit.was_shown(editing.as_of) {
+            edit.leave_the_versions(&now);
         }
-        editing.is_unsaved = self.unsaved.contains_key(&id);
+        let on_top_of = edit.state_without_it(self.generation);
+        let is_new = edit.without.is_none();
+        let mut given_up = GivenUp::All;
+        match &edit.without {
+            None if edit.is_touched => {
+                self.delete_entry(&id)?;
+                self.put_history(&id, edit.left.clone());
+            }
+            None => self.remove_entry(&id),
+            Some(without) if self.can_go_into(without, now.group) => self.put(&id, without),
+            Some(without) => {
+                // The move stays, and the version before it with it.
+                let mut stays = Held {
+                    group: now.group,
+                    previous_group: now.previous_group,
+                    ..without.clone()
+                };
+                stays.times.location_changed = now.times.location_changed;
+                self.put_on_top(&id, without, &stays);
+                given_up = GivenUp::ButTheFolder;
+            }
+        }
+        self.put_step(&id, edit.step.clone());
+        self.unsaved.remove(&id);
+        if given_up == GivenUp::ButTheFolder
+            && let Some(with) = self.held(&id)
+        {
+            edit.on_top_of = None;
+            edit.is_tried_again(self.generation.wrapping_add(1), with);
+            self.unsaved.insert(id.clone(), edit);
+        }
+        self.refresh_snapshot();
+        // If its folder has gone, something has changed since, and there is no
+        // such state.
+        if on_top_of == Some(self.in_file) {
+            self.note_in_file(self.generation);
+        }
+        // Of a new one there is nothing left to edit, not even in the Trash.
+        let left = self.edit_entry(&id).filter(|_| !is_new);
+        *editing = left.unwrap_or_default();
         Ok(given_up)
     }
 
@@ -617,99 +401,35 @@ impl VaultDocument {
         self.unsaved.retain(|_, edit| edit.generation > in_file);
     }
 
-    fn note_new_entry(&mut self, editing: &mut Editing, id: &str, only_change: bool) {
-        let before = Before {
-            without: None,
-            only_change,
-            step: None,
-        };
-        // It has no earlier version, whatever its first one was made from.
-        self.put_history(id, None);
+    /// Ends every change: whatever has happened to an entry with an unsaved
+    /// edit happens to it without the edit as well, and an open step goes with
+    /// its password.
+    pub(super) fn follow_the_entries(&mut self) {
+        let is_replaced = self.database.since() == Since::Replaced;
+        let mut unsaved = std::mem::take(&mut self.unsaved);
+        for (id, edit) in &mut unsaved {
+            edit.follow(self.held(id), is_replaced, self);
+        }
+        self.unsaved = unsaved;
+        let mut steps = std::mem::take(&mut self.open_steps);
+        steps.retain(|id, step| {
+            let entry = self.entry_id(id).and_then(|id| self.database.entry(id));
+            // One that was deleted for good can come back.
+            entry.is_none_or(|entry| entry.get_password() == Some(step.password.as_str()))
+        });
+        self.open_steps = steps;
+    }
+
+    /// Ends the change that has made the entry `id` for an editor.
+    fn note_new_entry(&mut self, id: &str, password: &str, opens_a_step: bool) {
+        let next = self.generation.wrapping_add(1);
         if let Some(saved) = self.held(id) {
-            let edit = self.an_unsaved_edit(&before, saved);
+            let edit = Unsaved::new(self.generation, saved);
             self.unsaved.insert(id.to_string(), edit);
         }
-        editing.in_file = None;
-        editing.in_vault = self.open_entry(id);
-        editing.is_unsaved = true;
-    }
-
-    fn an_unsaved_edit(&self, before: &Before, after: Held) -> Unsaved {
-        Unsaved {
-            without: before.without.clone(),
-            after,
-            generation: self.generation,
-            only_change: before.only_change,
-            step: before.step.clone(),
-        }
-    }
-
-    /// `now` is the entry as the vault has it.
-    fn before_the_edit(&self, id: &str, now: &Held) -> Before {
-        let Some(edit) = self.unsaved.get(id) else {
-            return Before {
-                without: Some(now.clone()),
-                only_change: self.is_in_file(),
-                step: self.step_of(id),
-            };
-        };
-        let bin = self.database.recycle_bin().map(|bin| bin.id());
-        let without = edit.without.as_ref();
-        Before {
-            without: without.map(|before| edit.take_out(before, now, bin)),
-            only_change: edit.only_change && self.generation == edit.generation,
-            step: edit.step.clone(),
-        }
-    }
-
-    /// The entry to compare the next try with: as the editor saw it last, with
-    /// the last try in it. Where something else has overwritten a value of
-    /// that try since, typing it again would be no change, and it would be
-    /// lost without a word. There it is the value from the file.
-    fn compared_with(&self, editing: &Editing, seen: &OpenedEntry, now: &Held) -> OpenedEntry {
-        let id = seen.entry_id();
-        let Some(edit) = self.unsaved.get(id) else {
-            return seen.clone();
-        };
-        let blank = EntryDraft::default();
-        let in_file = editing.in_file.as_ref();
-        let group = in_file.map_or(seen.group_id(), OpenedEntry::group_id);
-        let in_file = in_file.map_or(&blank, OpenedEntry::fields);
-        let after = edit.after.opened(id);
-        let now = now.opened(id);
-        let mut compared = seen.fields().clone();
-
-        let extras = seen
-            .fields()
-            .custom_fields
-            .iter()
-            .chain(&in_file.custom_fields);
-        let extras = extras.map(|extra| EntryField::Extra(extra.key.clone()));
-        for field in EntryField::OF_EVERY_ENTRY.into_iter().chain(extras) {
-            let [seen, after, now] = [seen, &after, &now].map(|entry| {
-                let value = entry.fields().value(&field);
-                value.map(|value| value.text)
-            });
-            if seen == after && now != after {
-                compared.put(&field, in_file.value(&field));
-            }
-        }
-        let now_has = now.fields();
-        overwritten(
-            &mut compared.tags,
-            &now_has.tags,
-            &in_file.tags,
-            |one, other| one.to_lowercase() == other.to_lowercase(),
-        );
-        overwritten(
-            &mut compared.files,
-            &now_has.files,
-            &in_file.files,
-            |one, other| one == other,
-        );
-        let was_moved = seen.group_id() == after.group_id() && now.group_id() != after.group_id();
-        let group = if was_moved { group } else { seen.group_id() };
-        seen.with(group, compared)
+        let step = opens_a_step.then(|| OpenSince::new(next, password));
+        self.put_step(id, step);
+        self.refresh_snapshot();
     }
 
     fn held(&self, id: &str) -> Option<Held> {
@@ -768,14 +488,7 @@ impl VaultDocument {
 
     /// Makes `without` the last earlier version of the entry that is `saved`
     /// now.
-    fn put_on_top(&mut self, id: &str, without: Option<&Held>, saved: Held) -> Held {
-        let Some(without) = without else {
-            self.put_history(id, None);
-            return Held {
-                history: None,
-                ..saved
-            };
-        };
+    fn put_on_top(&mut self, id: &str, without: &Held, saved: &Held) {
         self.put(
             id,
             &Held {
@@ -785,7 +498,7 @@ impl VaultDocument {
             },
         );
         let Some(entry_id) = self.entry_id(id) else {
-            return saved;
+            return;
         };
         if let Some(mut entry) = self.database.entry_mut(entry_id) {
             entry.track_changes();
@@ -793,44 +506,37 @@ impl VaultDocument {
         let entry = self.database.entry(entry_id);
         let saved = Held {
             history: entry.and_then(|entry| entry.history.clone()),
-            ..saved
+            ..saved.clone()
         };
         self.put(id, &saved);
-        self.refresh_snapshot();
-        saved
     }
 
-    /// Gives an entry the file does not have the icon of what it has become.
-    /// `was` is the one the last try gave it. If it has another by now,
-    /// somebody has chosen that one, and it stays.
-    fn put_icon(&mut self, id: &str, was: Option<usize>, icon: Option<usize>) {
+    /// Gives an entry the file does not have the icon of what it has become,
+    /// and says whether that is another one. `was` is the one the last try
+    /// gave it. If it has another by now, somebody has chosen that one, and it
+    /// stays.
+    fn put_icon(&mut self, id: &str, was: Option<usize>, icon: Option<usize>) -> bool {
         let Some(id) = self.entry_id(id).filter(|_| was != icon) else {
-            return;
+            return false;
         };
-        let Some(mut entry) = self.database.entry_mut(id) else {
-            return;
-        };
-        let has_a_picture = matches!(entry.icon(), Some(Icon::Custom(_)));
-        if has_a_picture || standard_icon(&entry) != was {
-            return;
+        let is_ours = self.database.entry(id).is_some_and(|entry| {
+            let has_a_picture = matches!(entry.icon(), Some(Icon::Custom(_)));
+            !has_a_picture && standard_icon(&entry) == was
+        });
+        if is_ours && let Some(mut entry) = self.database.entry_mut(id) {
+            match icon {
+                Some(number) => entry.set_icon_builtin(number),
+                None => entry.set_icon_none(),
+            }
         }
-        match icon {
-            Some(number) => entry.set_icon_builtin(number),
-            None => entry.set_icon_none(),
-        }
-        self.refresh_snapshot();
+        is_ours
     }
 
     /// The entry as `held` has it, with the icon it has now: no edit changes
     /// the icon of an entry the file has.
     fn opened_as(&self, id: &str, held: &Held) -> OpenedEntry {
-        let opened = held.opened(id);
         let entry = self.entry_id(id).and_then(|id| self.database.entry(id));
-        let fields = EntryDraft {
-            standard_icon: entry.and_then(|entry| standard_icon(&entry)),
-            ..opened.fields().clone()
-        };
-        opened.with(opened.group_id(), fields)
+        held.opened(id, entry.and_then(|entry| standard_icon(&entry)))
     }
 
     fn put_history(&mut self, id: &str, history: Option<History>) {
@@ -843,31 +549,10 @@ impl VaultDocument {
 
     /// Without a trace: no other copy of the vault has ever seen it.
     fn remove_entry(&mut self, id: &str) {
-        self.replacing(|document| {
-            if let Some(id) = document.entry_id(id)
-                && let Some(entry) = document.database.entry_mut(id)
-            {
-                entry.remove();
-            }
-        });
-    }
-
-    /// Makes a change after which the earlier versions of an entry can't be
-    /// put back as they were before it, see [`Unsaved::versions_from`].
-    pub(super) fn replacing<T>(&mut self, change: impl FnOnce(&mut Self) -> T) -> T {
-        let ids = self.unsaved.keys();
-        let were: Vec<_> = ids.map(|id| (id.clone(), self.held(id))).collect();
-        let changed = change(self);
-        for (id, was) in were {
-            if let Some(now) = self.held(&id)
-                && let Some(edit) = self.unsaved.get_mut(&id)
-            {
-                match was {
-                    Some(was) => edit.versions_from(&was, &now),
-                    None => edit.is_gone_from(&now),
-                }
-            }
+        if let Some(id) = self.entry_id(id)
+            && let Some(entry) = self.database.entry_mut(id)
+        {
+            entry.remove();
         }
-        changed
     }
 }

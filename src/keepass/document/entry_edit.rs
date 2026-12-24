@@ -160,7 +160,7 @@ pub struct FieldQuestion {
 
 /// What an entry held when an editor opened it. The editor keeps this next to
 /// what the person types and hands both to [`VaultDocument::save_edit`].
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct OpenedEntry {
     entry_id: String,
     group_id: String,
@@ -188,16 +188,6 @@ impl OpenedEntry {
         }
     }
 
-    /// The same entry in this folder and with these fields.
-    pub(super) fn with(&self, group_id: &str, fields: EntryDraft) -> Self {
-        Self {
-            entry_id: self.entry_id.clone(),
-            group_id: group_id.to_string(),
-            in_trash: self.in_trash,
-            fields,
-        }
-    }
-
     pub fn entry_id(&self) -> &str {
         &self.entry_id
     }
@@ -208,6 +198,59 @@ impl OpenedEntry {
 
     pub fn fields(&self) -> &EntryDraft {
         &self.fields
+    }
+
+    /// What the next save of an editor is compared with. `self` is the entry
+    /// as the editor saw it last, with its own saves in it, `now` as the vault
+    /// has it, and `in_file` as the file has it.
+    ///
+    /// What the editor saw counts for as long as the vault has it. Where
+    /// something else is there now, typing the same once more would be no
+    /// change, and it would be lost without a word. There it is what the file
+    /// has.
+    pub(super) fn as_far_as_still_there(&self, now: &Self, in_file: Option<&Self>) -> Self {
+        let blank = EntryDraft::default();
+        let file = in_file.map_or(&blank, Self::fields);
+        let mut fields = self.fields.clone();
+        for field in EntryField::OF_EVERY_ENTRY {
+            let [seen, now] = [self, now].map(|entry| entry.fields.value(&field));
+            // A built-in one that another program protects is still the same.
+            if seen.map(|it| it.text) != now.map(|it| it.text) {
+                fields.put(&field, file.value(&field));
+            }
+        }
+        let [seen, held, in_file_has] =
+            [&self.fields, &now.fields, file].map(|it| extras(&it.custom_fields));
+        let keys: BTreeSet<&str> = seen.keys().chain(in_file_has.keys()).copied().collect();
+        for key in keys {
+            let [seen, held, in_file] = [&seen, &held, &in_file_has].map(|it| it.get(key).copied());
+            let counts = Extra::where_it_is_the_same([seen, held], seen, in_file);
+            if counts != seen {
+                let value = counts.map(|extra| FieldValue::new(extra.text, extra.protected));
+                fields.put(&EntryField::Extra(key.to_string()), value);
+            }
+        }
+        in_a_list(
+            &mut fields.tags,
+            &now.fields.tags,
+            &file.tags,
+            |one, other| one.to_lowercase() == other.to_lowercase(),
+        );
+        in_a_list(
+            &mut fields.files,
+            &now.fields.files,
+            &file.files,
+            |one, other| one == other,
+        );
+        let group = match in_file {
+            Some(in_file) if now.group_id != self.group_id => &in_file.group_id,
+            _ => &self.group_id,
+        };
+        Self {
+            group_id: group.clone(),
+            fields,
+            ..self.clone()
+        }
     }
 
     /// The person has answered `question`, and `took_other` says how. From
@@ -235,6 +278,28 @@ impl OpenedEntry {
         }
         self.fields.put(&question.field, theirs);
     }
+
+    pub(super) fn take_from(&mut self, other: &Self, field: &EntryField) {
+        if *field == EntryField::Folder {
+            self.group_id.clone_from(&other.group_id);
+        } else {
+            self.fields.put(field, other.fields.value(field));
+        }
+    }
+}
+
+/// [`OpenedEntry::as_far_as_still_there`] for a list whose order says nothing.
+fn in_a_list<T: Clone>(
+    seen: &mut Vec<T>,
+    now: &[T],
+    in_file: &[T],
+    is_same: impl Fn(&T, &T) -> bool,
+) {
+    let has = |list: &[T], it: &T| list.iter().any(|other| is_same(other, it));
+    seen.retain(|it| has(now, it) || has(in_file, it));
+    let back = in_file.iter().filter(|it| has(now, it) && !has(seen, it));
+    let back: Vec<T> = back.cloned().collect();
+    seen.extend(back);
 }
 
 impl EntryDraft {
@@ -497,10 +562,39 @@ pub fn merge_edit(opened: &EntryDraft, mine: &EntryDraft, current: &EntryDraft) 
     merge
 }
 
+/// Its text and whether it is protected are two things, and somebody can have
+/// changed only one of them. The text is borrowed, because a copy of a secret
+/// would have to be wiped.
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct Extra<'a> {
-    text: &'a str,
-    protected: bool,
+pub(super) struct Extra<'a> {
+    pub(super) text: &'a str,
+    pub(super) protected: bool,
+}
+
+impl<'a> Extra<'a> {
+    /// For each of the two what `same` has if it is the same in `these`, and
+    /// what `other` has if it is not. Where one of them has no such field,
+    /// there is only the field as a whole.
+    pub(super) fn where_it_is_the_same(
+        these: [Option<Self>; 2],
+        same: Option<Self>,
+        other: Option<Self>,
+    ) -> Option<Self> {
+        let [one, two] = these;
+        if let (Some(one), Some(two), Some(same), Some(other)) = (one, two, same, other) {
+            let text = if one.text == two.text { same } else { other };
+            let protected = if one.protected == two.protected {
+                same
+            } else {
+                other
+            };
+            return Some(Self {
+                text: text.text,
+                protected: protected.protected,
+            });
+        }
+        if one == two { same } else { other }
+    }
 }
 
 /// The extra fields by key. A row without a key is one the person added and
@@ -743,6 +837,22 @@ impl VaultDocument {
         folder: Option<&str>,
         bring_back: Option<Deleted>,
     ) -> Result<EditOutcome, MutationError> {
+        let outcome = self.write_changes(opened, mine, folder, bring_back)?;
+        if matches!(&outcome, EditOutcome::Done(done) if done.wrote()) {
+            self.refresh_snapshot();
+        }
+        Ok(outcome)
+    }
+
+    /// The same for a caller that has something to do yet before the change is
+    /// complete.
+    pub(super) fn write_changes(
+        &mut self,
+        opened: &OpenedEntry,
+        mine: &EntryDraft,
+        folder: Option<&str>,
+        bring_back: Option<Deleted>,
+    ) -> Result<EditOutcome, MutationError> {
         // Picking the folder the entry was in is no change.
         let picked = match folder.filter(|folder| *folder != opened.group_id) {
             Some(folder) => Some(self.folder_outside_trash(folder)?),
@@ -753,7 +863,7 @@ impl VaultDocument {
                 return Ok(EditOutcome::Deleted(Deleted::ForGood));
             }
             let folder = picked.unwrap_or_else(|| self.home_for(opened)).to_string();
-            let new_entry = self.create_entry(&folder, mine)?;
+            let new_entry = self.make_entry(&folder, mine)?;
             return Ok(EditOutcome::Done(EditDone {
                 fields_changed: true,
                 moved_to: Some(folder),
@@ -831,7 +941,11 @@ impl VaultDocument {
         change(&mut changed);
         check_names(&changed.custom_fields, &[&current.custom_fields])?;
         let merge = merge_edit(&current, &changed, &current);
-        self.write_edit(id, &merge, None)
+        if !merge.is_empty() {
+            self.write_edit(id, &merge, None)?;
+            self.refresh_snapshot();
+        }
+        Ok(())
     }
 
     /// Gives an entry the icon that was fetched for it, unless it has one by
@@ -936,8 +1050,6 @@ impl VaultDocument {
             entry.as_mut().add_attachment(file.name(), file.value());
         }
         entry.times.last_modification = Some(changed_at);
-        drop(entry);
-        self.refresh_snapshot();
         Ok(())
     }
 

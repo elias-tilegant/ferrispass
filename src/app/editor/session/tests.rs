@@ -4,8 +4,8 @@ use super::super::testing::{editor, new_editor, system};
 use super::*;
 use crate::app::AppState;
 use crate::domain::{VaultGroup, VaultSnapshot};
-use crate::keepass::VaultDocument;
 use crate::keepass::password_rule::RuleKind;
+use crate::keepass::{EditOutcome, VaultDocument};
 use crate::launch::sap::KEY_HOST;
 
 fn extra(key: &str, value: &str) -> CustomField {
@@ -313,30 +313,34 @@ fn a_new_entry_counts_from_nothing() {
 /// change.
 #[test]
 fn an_answer_decides_what_is_in_the_form() {
-    let bench = bench();
-    let value = |text: &str| {
-        Some(FieldValue {
-            text: Zeroizing::new(text.into()),
-            protected: false,
-        })
-    };
-    for (field, theirs) in [
-        (EntryField::Password, value("theirs")),
-        (EntryField::Folder, value(&bench.other)),
-        (key("Portal"), None),
-    ] {
+    for field in [EntryField::Password, EntryField::Folder, key("Portal")] {
         for take_other in [true, false] {
+            let mut bench = bench();
             let mut editor = bench.editor();
             editor.roll_password(PasswordRule::new(RuleKind::Mixed));
-            editor.set_folder("somewhere");
             editor.set_text(key("Portal"), "mine");
-            let question = FieldQuestion {
-                field: field.clone(),
-                theirs: theirs.clone(),
-                removed_here: false,
-                secret: false,
+            let document = bench.state.document_for_test();
+            let mine = document.create_group(&bench.root, "Mine");
+            editor.set_folder(&mine.expect("a folder"));
+            let changed = match &field {
+                EntryField::Folder => document.move_entry(&bench.entry, &bench.other),
+                EntryField::Password => document.change_entry(&bench.entry, |fields| {
+                    fields.password = Zeroizing::new("theirs".into());
+                }),
+                _ => document.change_entry(&bench.entry, |fields| {
+                    fields.custom_fields.retain(|extra| extra.key != "Portal");
+                }),
             };
-            editor.answer(&question, take_other);
+            changed.expect("the entry");
+            let (fields, folder) = (editor.to_save(), editor.folder().to_string());
+            let saved = document.save_editing(&mut editor.editing, &fields, &folder, None, false);
+            let Ok(EditOutcome::Ask(questions)) = saved else {
+                panic!("both have changed it: {saved:?}");
+            };
+            assert_eq!(questions.len(), 1);
+            assert_eq!(questions[0].field, field);
+
+            editor.answer(&questions[0], take_other);
             let is_changed = editor.is_changed(&field.clone().into());
             assert_eq!(is_changed, !take_other, "{field:?}");
             assert_eq!(editor.changes().len(), if take_other { 2 } else { 3 });

@@ -1,11 +1,12 @@
 use keepass::Database;
-use keepass::db::fields;
+use keepass::db::{Entry, Times, fields};
 use zeroize::Zeroizing;
 
 use super::*;
 use crate::domain::{VaultGroup, VaultSnapshot};
 use crate::keepass::KeePassRepository;
 use crate::keepass::document::{DecodedDatabase, EntryField, EntryFile};
+use crate::keepass::merge::{self, Resolutions};
 
 fn named(title: &str, password: &str) -> EntryDraft {
     EntryDraft {
@@ -636,6 +637,7 @@ fn a_file_comes_back_although_another_entry_went() {
         let mut bench = bench();
         // The earlier version would keep the contents.
         bench.doc.database.meta.history_max_items = Some(0);
+        bench.doc.refresh_snapshot();
         let mut editing = bench.doc.edit_entry(&bench.entry).expect("the entry");
         let contract = [file("Contract.pdf", "one")];
         bench.save_files(&mut editing, &contract);
@@ -847,6 +849,7 @@ fn a_field_with_blanks_around_its_name_is_not_doubled() {
     let entry = bench.doc.entry_id(&id).expect("the entry");
     let mut entry = bench.doc.database.entry_mut(entry).expect("the entry");
     entry.set_unprotected(" key ", "value");
+    bench.doc.refresh_snapshot();
     bench.give_up(&mut editing);
     let entry = bench.entry();
     assert_eq!(entry.get(" key "), Some("value"));
@@ -907,12 +910,12 @@ fn a_password_that_was_never_saved_is_no_earlier_one() {
             };
             let (password, earlier) = bench.passwords();
             assert_eq!(password, now, "{what}");
-            // The move is a version of its own, as it is without an editor.
             let is_in_file = earlier.iter().all(|it| it == "in the file");
             assert!(is_in_file, "{what}: {earlier:?}");
+            // Each of these changes makes a version, with or without an editor.
             assert_eq!(
                 earlier.is_empty(),
-                is_new || (give_up && what != "move"),
+                is_new || (give_up && what == "another"),
                 "{what}"
             );
         }
@@ -1154,9 +1157,12 @@ fn an_entry_goes_where_it_would_be_without_the_edit() {
         let mut groups = bench.doc.database.iter_all_groups();
         groups.find_map(|group| Some(group.id()).filter(is_it))
     };
-    // Any folder can play the Trash and one that lies in it.
     let [north, south, west] = ["North", "South", "West"].map(&mut folder);
     let [bin, in_bin] = ["Bin", "In the bin"].map(&mut folder);
+    let mut moved = bench.doc.database.group_mut(in_bin.expect("a folder"));
+    let moved = moved.as_mut().expect("a folder").move_to(bin.expect("it"));
+    moved.expect("it moves");
+    bench.doc.database.meta.recyclebin_uuid = bin.map(|bin| bin.uuid());
     let held = bench.doc.held(&bench.entry).expect("the entry");
     let at = |(group, was_in_trash, previous_group): (Option<GroupId>, _, _)| Held {
         group: group.expect("a folder"),
@@ -1165,6 +1171,7 @@ fn an_entry_goes_where_it_would_be_without_the_edit() {
         ..held.clone()
     };
     let (here, trash) = (false, true);
+    let top = Some(bench.doc.database.root().id());
     for (what, before, after, now, expected) in [
         (
             "the edit left it where it was, and somebody deleted it",
@@ -1236,15 +1243,23 @@ fn an_entry_goes_where_it_would_be_without_the_edit() {
             (south, here, None),
             (north, here, None),
         ),
+        (
+            "the same, and the folder it was in is gone, so it goes to the top",
+            (bin, trash, north),
+            (bin, trash, in_bin),
+            (top, here, None),
+            (north, here, None),
+        ),
+        (
+            "the folder the edit had put it into was deleted, and it came out",
+            (north, here, None),
+            (in_bin, trash, None),
+            (top, here, None),
+            (north, here, None),
+        ),
     ] {
-        let edit = Unsaved {
-            without: None,
-            after: at(after),
-            generation: 0,
-            only_change: true,
-            step: None,
-        };
-        let place = edit.place_without(&at(before), &at(now), bin);
+        let edit = Unsaved::new(0, at(after));
+        let place = edit.place_without(&at(before), &at(now), &bench.doc);
         assert_eq!(place, at(expected).place(), "{what}");
     }
 }
@@ -1314,6 +1329,7 @@ fn an_edit_leaves_the_icon_of_an_entry_alone() {
     let id = bench.doc.entry_id(&bench.entry).expect("the entry");
     let mut entry = bench.doc.database.entry_mut(id).expect("the entry");
     entry.set_icon_builtin(5);
+    bench.doc.refresh_snapshot();
     let icon = |bench: &Bench| standard_icon(&bench.entry());
     let mut editing = bench.doc.edit_entry(&bench.entry).expect("the entry");
     let opened = editing.in_vault().expect("opened").fields().clone();
@@ -1345,4 +1361,1027 @@ fn an_edit_leaves_the_icon_of_an_entry_alone() {
     };
     bench.entry = done.new_entry.expect("a new entry");
     assert_eq!(icon(&bench), Some(5));
+}
+
+fn portal(value: &str, protected: bool) -> crate::domain::CustomField {
+    crate::domain::CustomField {
+        key: "Portal".into(),
+        value: value.into(),
+        protected,
+    }
+}
+
+impl Bench {
+    /// Somebody else changes the entry, one version more for it.
+    fn elsewhere(&mut self, change: impl FnOnce(&mut EntryDraft)) {
+        let changed = self.doc.change_entry(&self.entry, change);
+        changed.expect("the entry");
+    }
+
+    /// The entry with one own field, which the file has.
+    fn with_portal(value: &str, protected: bool) -> (Self, Editing, EntryDraft) {
+        let mut bench = bench();
+        bench.elsewhere(|fields| fields.custom_fields = vec![portal(value, protected)]);
+        bench.doc.note_in_file(bench.doc.generation());
+        let editing = bench.doc.edit_entry(&bench.entry).expect("the entry");
+        let mine = editing.in_vault().expect("opened").fields().clone();
+        (bench, editing, mine)
+    }
+
+    fn portal(&self) -> Vec<(String, bool)> {
+        let fields = self.doc.fields_of(&self.entry).expect("the entry");
+        let fields = fields.custom_fields.iter();
+        fields.map(|it| (it.value.clone(), it.protected)).collect()
+    }
+
+    /// Another copy of the vault comes in with this change to the entry, which
+    /// is later than what is here.
+    fn merge(&mut self, change: impl FnOnce(&mut Entry)) {
+        let mut merged = self.doc.database.clone();
+        let id = self.doc.entry_id(&self.entry).expect("the entry");
+        let mut entry = merged.entry_mut(id).expect("the entry");
+        let mut lost = Entry::clone(&entry);
+        lost.history = None;
+        entry.history.get_or_insert_default().add_entry(lost);
+        let later = entry.times.last_modification.expect("a time") + chrono::TimeDelta::hours(1);
+        change(&mut entry);
+        entry.times.last_modification = Some(later);
+        let merged = DecodedDatabase::new(merged, self.doc.known_icons());
+        self.doc.replace_database(merged);
+    }
+}
+
+/// The save never reached the file, and then a sync put something else over
+/// it. That the vault is in its file says nothing about the edit.
+#[test]
+fn an_edit_that_was_overwritten_is_not_in_the_file() {
+    for theirs in ["in the file", "theirs"] {
+        let mut bench = bench();
+        let mut editing = bench.doc.edit_entry(&bench.entry).expect("the entry");
+        bench.save(&mut editing, "mine");
+        bench.elsewhere(|fields| {
+            fields.password = Zeroizing::new(theirs.into());
+            fields.notes = "theirs".into();
+        });
+        bench.settle(&mut editing);
+        let in_file = editing.in_file().expect("the entry").fields();
+        assert_ne!(in_file.password.as_str(), "mine", "no file has it");
+        assert!(editing.is_replaced());
+
+        let mut mine = named("Mail", "mine");
+        mine.username = "alice".into();
+        let folder = bench.folder.clone();
+        let saved = bench
+            .doc
+            .save_editing(&mut editing, &mine, &folder, None, false);
+        if theirs == "theirs" {
+            assert!(matches!(saved, Ok(EditOutcome::Ask(_))), "{saved:?}");
+        } else {
+            assert!(matches!(saved, Ok(EditOutcome::Done(_))), "{saved:?}");
+            assert_eq!(bench.passwords().0, "mine");
+        }
+    }
+}
+
+/// Another editor saves something of its own then. That is not what was typed
+/// in the first one, so there is nothing for it to wait for.
+#[test]
+fn what_was_overwritten_does_not_wait_for_the_save_of_another_editor() {
+    let mut bench = bench();
+    let mut first = bench.doc.edit_entry(&bench.entry).expect("the entry");
+    bench.save(&mut first, "mine");
+    bench.elsewhere(|fields| fields.password = Zeroizing::new("theirs".into()));
+    let mut second = bench.doc.edit_entry(&bench.entry).expect("the entry");
+    let folder = bench.folder.clone();
+    bench.try_to_save(&mut second, &named("New", "theirs"), &folder);
+    assert!(second.is_unsaved());
+    bench.doc.settle_editing(&mut first);
+    assert!(first.is_replaced());
+}
+
+/// The other editor saves the very text that was overwritten, and that does
+/// not reach the file either. Finding it in the vault says nothing about the
+/// file then.
+#[test]
+fn what_another_editor_has_saved_is_not_in_the_file() {
+    let mut bench = bench();
+    let (entry, folder) = (bench.entry.clone(), bench.folder.clone());
+    let mut first = bench.doc.edit_entry(&entry).expect("the entry");
+    let mut mine = named("Mail", "in the file");
+    mine.notes = "mine".into();
+    bench.try_to_save(&mut first, &mine, &folder);
+    bench.elsewhere(|fields| fields.notes = "theirs".into());
+    let mut second = bench.doc.edit_entry(&entry).expect("the entry");
+    bench.try_to_save(&mut second, &mine, &folder);
+
+    bench.doc.settle_editing(&mut first);
+    let in_file = first.in_file().expect("the entry").fields();
+    assert_ne!(in_file.notes, "mine");
+    assert!(first.is_replaced());
+    // Nothing is asked, as it is what the vault has.
+    bench.try_to_save(&mut first, &mine, &folder);
+    assert!(first.is_unsaved());
+    let in_file = first.in_file().expect("the entry").fields();
+    assert_eq!(in_file.notes, "theirs");
+}
+
+/// A question can be about what another editor has saved and the file does not
+/// have. Whatever the answer is, that value is not in the file by it.
+#[test]
+fn an_answer_does_not_say_that_the_file_has_the_other_value() {
+    for take_other in [true, false] {
+        let mut bench = bench();
+        let (entry, folder) = (bench.entry.clone(), bench.folder.clone());
+        let mut first = bench.doc.edit_entry(&entry).expect("the entry");
+        let mut second = bench.doc.edit_entry(&entry).expect("the entry");
+        let mut theirs = named("Mail", "in the file");
+        theirs.notes = "theirs".into();
+        bench.try_to_save(&mut second, &theirs, &folder);
+        let mut mine = named("Mail", "in the file");
+        mine.notes = "mine".into();
+        let saved = bench
+            .doc
+            .save_editing(&mut first, &mine, &folder, None, false);
+        let Ok(EditOutcome::Ask(questions)) = saved else {
+            panic!("both have changed it: {saved:?}");
+        };
+        first.answered(&questions[0], take_other);
+        let in_file = first.in_file().expect("the entry").fields();
+        assert_eq!(in_file.notes, "");
+        if take_other {
+            mine.notes = "theirs".into();
+        }
+        bench.try_to_save(&mut first, &mine, &folder);
+        let now = bench.doc.open_entry(&entry).expect("the entry");
+        assert_eq!(now.fields().notes, mine.notes);
+    }
+}
+
+/// The file has what the first editor saved before the second one changes it
+/// again. Then that is an ordinary change by somebody else, also if the first
+/// editor only looks afterwards.
+#[test]
+fn what_is_in_the_file_is_not_asked_about_again() {
+    let mut bench = bench();
+    let (entry, folder) = (bench.entry.clone(), bench.folder.clone());
+    let mut first = bench.doc.edit_entry(&entry).expect("the entry");
+    let mut mine = named("Mail", "in the file");
+    mine.notes = "mine".into();
+    bench.try_to_save(&mut first, &mine, &folder);
+    bench.doc.note_in_file(bench.doc.generation());
+    let mut second = bench.doc.edit_entry(&entry).expect("the entry");
+    let mut theirs = mine.clone();
+    theirs.notes = "theirs".into();
+    bench.try_to_save(&mut second, &theirs, &folder);
+
+    bench.doc.settle_editing(&mut first);
+    assert!(!first.is_replaced());
+    let in_file = first.in_file().expect("the entry").fields();
+    assert_eq!(in_file.notes, "mine");
+    // Fails if there is a question.
+    mine.username = "mine too".into();
+    bench.try_to_save(&mut first, &mine, &folder);
+    let now = bench.doc.open_entry(&entry).expect("the entry");
+    assert_eq!(now.fields().notes, "theirs");
+    assert_eq!(now.fields().username, "mine too");
+}
+
+/// The same when it was given up by another editor of the entry, or went with
+/// the entry.
+#[test]
+fn an_edit_that_somebody_else_ended_is_not_in_the_file() {
+    for (is_new, is_deleted) in [(false, false), (false, true), (true, false), (true, true)] {
+        let mut bench = bench();
+        let mut editing = Editing::default();
+        if !is_new {
+            editing = bench.doc.edit_entry(&bench.entry).expect("the entry");
+        }
+        bench.save(&mut editing, "mine");
+        let id = editing.in_vault().expect("saved").entry_id().to_string();
+        if is_deleted {
+            bench.doc.delete_entry_permanent(&id).expect("it goes");
+            bench.doc.note_in_file(bench.doc.generation());
+        } else {
+            let mut other = bench.doc.edit_entry(&id).expect("the entry");
+            bench.give_up(&mut other);
+        }
+        bench.doc.settle_editing(&mut editing);
+        let in_file = editing.in_file().map(|it| it.fields().password.to_string());
+        assert_eq!(in_file, (!is_new).then(|| "in the file".to_string()));
+        let saved = bench.save(&mut editing, "mine");
+        let is_asked = matches!(saved, EditOutcome::Deleted(Deleted::ForGood));
+        assert_eq!(is_asked, is_new || is_deleted, "{saved:?}");
+        if !is_asked {
+            assert_eq!(bench.passwords().0, "mine");
+        }
+    }
+}
+
+/// Whoever keeps their own text keeps what they made of the protection too.
+#[test]
+fn an_answer_keeps_the_protection_that_waited() {
+    for protects in [true, false] {
+        let (mut bench, mut editing, mut mine) = Bench::with_portal("old", !protects);
+        mine.custom_fields = vec![portal("mine", protects)];
+        let folder = bench.folder.clone();
+        bench.try_to_save(&mut editing, &mine, &folder);
+        bench.elsewhere(|fields| fields.custom_fields = vec![portal("theirs", !protects)]);
+        let asked = bench
+            .doc
+            .save_editing(&mut editing, &mine, &folder, None, false);
+        let Ok(EditOutcome::Ask(questions)) = asked else {
+            panic!("both changed it: {asked:?}");
+        };
+        editing.answered(&questions[0], false);
+        bench.try_to_save(&mut editing, &mine, &folder);
+        assert_eq!(bench.portal(), [("mine".to_string(), protects)]);
+    }
+}
+
+/// Protecting a field is a change like any other, also if a sync undoes it
+/// before the file has it.
+#[test]
+fn a_protection_that_was_overwritten_is_saved_again() {
+    for protects in [true, false] {
+        let (mut bench, mut editing, mut mine) = Bench::with_portal("text", !protects);
+        mine.custom_fields = vec![portal("text", protects)];
+        let folder = bench.folder.clone();
+        bench.try_to_save(&mut editing, &mine, &folder);
+        bench.elsewhere(|fields| {
+            fields.custom_fields = vec![portal("text", !protects)];
+            fields.notes = "theirs".into();
+        });
+        bench.try_to_save(&mut editing, &mine, &folder);
+        assert_eq!(bench.portal(), [("text".to_string(), protects)]);
+    }
+}
+
+/// Somebody else has changed only the text of the field.
+#[test]
+fn giving_up_takes_the_protection_out_of_another_text() {
+    for protects in [true, false] {
+        let (mut bench, mut editing, mut mine) = Bench::with_portal("text", !protects);
+        mine.custom_fields = vec![portal("text", protects)];
+        let folder = bench.folder.clone();
+        bench.try_to_save(&mut editing, &mine, &folder);
+        bench.elsewhere(|fields| fields.custom_fields = vec![portal("theirs", protects)]);
+        bench.give_up(&mut editing);
+        assert_eq!(bench.portal(), [("theirs".to_string(), !protects)]);
+    }
+}
+
+/// The edit took the entry out of the Trash, and somebody has moved it on.
+/// Once its title is back as well, nothing of the edit is left.
+#[test]
+fn nothing_waits_for_the_file_once_the_folder_is_settled() {
+    let mut bench = bench();
+    let [north, south] = ["North", "South"].map(|name| bench.folder_called(name));
+    bench.doc.delete_entry(&bench.entry).expect("it goes");
+    bench.doc.note_in_file(bench.doc.generation());
+    let mut editing = bench.doc.edit_entry(&bench.entry).expect("the entry");
+    bench.try_to_save(&mut editing, &named("New", "in the file"), &north);
+    bench
+        .doc
+        .move_entry(&bench.entry, &south)
+        .expect("it moves");
+    let mine = named("Mail", "in the file");
+    let asked = bench
+        .doc
+        .save_editing(&mut editing, &mine, &north, None, false);
+    let Ok(EditOutcome::Ask(questions)) = asked else {
+        panic!("both moved it: {asked:?}");
+    };
+    editing.answered(&questions[0], true);
+    bench.try_to_save(&mut editing, &mine, &south);
+    assert!(!editing.is_unsaved());
+    assert_eq!(bench.group_of_entry(), south);
+}
+
+/// Two syncs, and no save got through in between. What the first one brought
+/// is an earlier version by then.
+#[test]
+fn a_version_from_the_sync_before_stays() {
+    for (is_starred, give_up) in [(false, false), (false, true), (true, false), (true, true)] {
+        let mut bench = bench();
+        let mut editing = bench.doc.edit_entry(&bench.entry).expect("the entry");
+        let folder = bench.folder.clone();
+        bench.try_to_save(&mut editing, &named("mine", "in the file"), &folder);
+        for password in ["first sync", "second sync"] {
+            bench.merge(|entry| {
+                entry.set_unprotected(fields::TITLE, "Mail");
+                entry.set_protected(fields::PASSWORD, password);
+            });
+            if is_starred {
+                bench.star();
+            }
+        }
+        if give_up {
+            bench.give_up(&mut editing);
+        } else {
+            let mut mine = named("mine", "second sync");
+            mine.tags = bench.entry().tags;
+            bench.try_to_save(&mut editing, &mine, &folder);
+        }
+        let (now, earlier) = bench.passwords();
+        assert_eq!(now, "second sync");
+        let has_it = earlier.contains(&"first sync".to_string());
+        assert!(
+            has_it,
+            "star: {is_starred}, given up: {give_up}: {earlier:?}"
+        );
+    }
+}
+
+/// The entry was deleted for good, and a merge has brought it back without the
+/// edit. What happens to it after that is none of the edit's business.
+#[test]
+fn an_edit_that_is_gone_takes_nothing_with_it() {
+    let mut bench = bench();
+    bench.elsewhere(|fields| fields.notes = "old".into());
+    bench.doc.note_in_file(bench.doc.generation());
+    let mut elsewhere = bench.doc.database.clone();
+    let id = bench.doc.entry_id(&bench.entry).expect("the entry");
+    let mut entry = elsewhere.entry_mut(id).expect("the entry");
+    entry.set_unprotected(fields::NOTES, "theirs");
+    let mut editing = bench.doc.edit_entry(&bench.entry).expect("the entry");
+    let mut mine = named("mine", "in the file");
+    mine.notes = "old".into();
+    let folder = bench.folder.clone();
+    bench.try_to_save(&mut editing, &mine, &folder);
+    let deleted = bench.doc.delete_entry_permanent(&bench.entry);
+    deleted.expect("the entry");
+    let elsewhere = DecodedDatabase::new(elsewhere, bench.doc.known_icons());
+    bench.doc.replace_database(elsewhere);
+    bench.elsewhere(|fields| fields.notes = "old".into());
+    bench.give_up(&mut editing);
+    let notes = &bench.doc.fields_of(&bench.entry).expect("the entry").notes;
+    assert_eq!(notes, "old", "nobody has given that up");
+}
+
+/// The step of an edit that is given up is that of the entry before, also if
+/// the entry is not there at that moment.
+#[test]
+fn a_step_comes_back_with_a_deleted_entry_and_the_edit_does_not() {
+    for is_rolled in [true, false] {
+        let mut bench = bench();
+        let mut editing = if is_rolled {
+            bench.doc.edit_entry(&bench.entry).expect("the entry")
+        } else {
+            with_an_open_step(&mut bench)
+        };
+        let before = if is_rolled { "in the file" } else { "rolled" };
+        let folder = bench.folder.clone();
+        let mine = named("Mail", "never saved");
+        let saved = bench
+            .doc
+            .save_editing(&mut editing, &mine, &folder, None, is_rolled);
+        assert!(matches!(saved, Ok(EditOutcome::Done(_))));
+        let gone = bench.doc.delete_entry_permanent(&bench.entry);
+        gone.expect("it goes");
+        bench.give_up(&mut editing);
+        let mut steps = bench.doc.open_steps.values();
+        let is_kept = steps.any(|step| *step.password == "never saved");
+        assert!(!is_kept, "a password that was given up");
+        let answer = Some(Deleted::ForGood);
+        let mine = named("Mail", before);
+        let saved = bench
+            .doc
+            .save_editing(&mut editing, &mine, &folder, answer, false);
+        assert!(matches!(saved, Ok(EditOutcome::Done(_))));
+        bench.doc.note_in_file(bench.doc.generation());
+        let entry = editing.in_vault().expect("the entry").entry_id();
+        assert_eq!(bench.doc.has_open_step(entry), !is_rolled);
+    }
+}
+
+/// The new password was overwritten by a sync, and whoever made it took the
+/// other one. If it is typed again later, nobody has made it here.
+#[test]
+fn a_step_goes_with_the_password_that_was_overwritten() {
+    let mut bench = bench();
+    let mut editing = bench.doc.edit_entry(&bench.entry).expect("the entry");
+    roll(&mut bench, &mut editing, "rolled");
+    bench.elsewhere(|fields| fields.password = Zeroizing::new("theirs".into()));
+    let folder = bench.folder.clone();
+    let mine = named("Mail", "rolled");
+    let asked = bench
+        .doc
+        .save_editing(&mut editing, &mine, &folder, None, true);
+    let Ok(EditOutcome::Ask(questions)) = asked else {
+        panic!("both changed it");
+    };
+    editing.answered(&questions[0], true);
+    bench.save(&mut editing, "theirs");
+    assert!(bench.doc.open_steps.is_empty(), "it keeps the password");
+    bench.settle(&mut editing);
+    bench.save(&mut editing, "rolled");
+    assert!(!bench.doc.has_open_step(&bench.entry), "no file has it");
+}
+
+/// The step an entry has in the file ends with a change of its password
+/// elsewhere. It does not come back with that password, also not for whoever
+/// gives up an edit that was made before.
+#[test]
+fn a_step_that_ended_elsewhere_does_not_come_back() {
+    let mut bench = bench();
+    let mut editing = bench.doc.edit_entry(&bench.entry).expect("the entry");
+    roll(&mut bench, &mut editing, "rolled");
+    bench.settle(&mut editing);
+    assert!(bench.doc.has_open_step(&bench.entry));
+    bench.save(&mut editing, "mine");
+    for password in ["theirs", "rolled"] {
+        bench.elsewhere(|fields| fields.password = Zeroizing::new(password.into()));
+    }
+    bench.give_up(&mut editing);
+    assert_eq!(bench.passwords().0, "rolled");
+    assert!(bench.doc.open_steps.is_empty());
+}
+
+/// Only the kind of a new entry was changed, and with it the icon.
+#[test]
+fn another_icon_alone_is_a_save() {
+    let mut bench = bench();
+    let mut editing = Editing::default();
+    let folder = bench.folder.clone();
+    let with_icon = |icon| EntryDraft {
+        standard_icon: Some(icon),
+        ..named("Library", "x")
+    };
+    bench.try_to_save(&mut editing, &with_icon(37), &folder);
+    let first = bench.doc.generation();
+    let saved = bench
+        .doc
+        .save_editing(&mut editing, &with_icon(12), &folder, None, false);
+    assert!(matches!(saved, Ok(EditOutcome::Done(done)) if done.wrote()));
+    bench.doc.note_in_file(first);
+    bench.doc.settle_editing(&mut editing);
+    assert!(editing.is_unsaved(), "the file has the other icon");
+}
+
+/// Two editors of one entry. What one of them saved is not the other's to give
+/// up: nobody has asked for that, and its password would be gone.
+#[test]
+fn an_editor_gives_up_only_its_own_edit() {
+    let mut bench = bench();
+    let mut first = bench.doc.edit_entry(&bench.entry).expect("the entry");
+    let mut second = bench.doc.edit_entry(&bench.entry).expect("the entry");
+    bench.save(&mut second, "mine");
+    let generation = bench.doc.generation();
+    bench.give_up(&mut first);
+    assert_eq!(bench.passwords().0, "mine");
+    assert_eq!(bench.doc.generation(), generation, "nothing was changed");
+    let shown = first.in_vault().expect("the entry").fields();
+    assert_eq!(shown.password.as_str(), "mine");
+    assert!(first.is_unsaved(), "it shows what the file does not have");
+    assert!(second.is_unsaved());
+    bench.give_up(&mut second);
+    assert_eq!(bench.passwords().0, "in the file");
+}
+
+/// The editor was closed after a save that never reached the file, and a sync
+/// brought a later change. Whoever opens the entry next has never seen what
+/// was typed, so the earlier version is the only place that still has it.
+#[test]
+fn what_a_closed_editor_lost_to_a_sync_stays_an_earlier_version() {
+    let mut bench = bench();
+    let mut editing = bench.doc.edit_entry(&bench.entry).expect("the entry");
+    bench.save(&mut editing, "mine");
+    drop(editing);
+    bench.merge(|entry| entry.set_protected(fields::PASSWORD, "in the file"));
+    let mut editing = bench.doc.edit_entry(&bench.entry).expect("the entry");
+    assert!(!editing.is_unsaved(), "nothing of the edit is left");
+    let folder = bench.folder.clone();
+    bench.try_to_save(&mut editing, &named("New", "in the file"), &folder);
+    assert!(bench.passwords().1.contains(&"mine".to_string()));
+    bench.give_up(&mut editing);
+    assert!(bench.passwords().1.contains(&"mine".to_string()));
+}
+
+/// Part of an edit was overwritten and part of it is still there. An editor
+/// that takes it up now has never shown what is gone, nor has one that was
+/// open all along while another one made the last try. So neither can clear
+/// that away: the earlier version is the only place that still has it.
+#[test]
+fn an_editor_clears_away_only_what_it_has_shown() {
+    for (is_new, was_open, gives_up) in [
+        (false, false, false),
+        (false, false, true),
+        (false, true, false),
+        (false, true, true),
+        (true, false, false),
+        (true, false, true),
+    ] {
+        let what = format!("new {is_new}, was open {was_open}, gives up {gives_up}");
+        let mut bench = bench();
+        let folder = bench.folder.clone();
+        let mut open = if is_new {
+            Editing::default()
+        } else {
+            bench.doc.edit_entry(&bench.entry).expect("the entry")
+        };
+        bench.try_to_save(&mut open, &named("New", "first"), &folder);
+        bench.entry = open.in_vault().expect("saved").entry_id().to_string();
+        let mut other = bench.doc.edit_entry(&bench.entry).expect("the entry");
+        bench.try_to_save(&mut other, &named("New", "second"), &folder);
+        bench.elsewhere(|fields| fields.password = Zeroizing::new("theirs".into()));
+        if !was_open {
+            open = bench.doc.edit_entry(&bench.entry).expect("the entry");
+        }
+        assert!(open.is_unsaved(), "the title is not in the file, {what}");
+        if gives_up {
+            bench.give_up(&mut open);
+        } else {
+            let folder = bench.folder.clone();
+            bench.try_to_save(&mut open, &named("Newer", "theirs"), &folder);
+        }
+        let earlier = bench.passwords().1;
+        assert!(earlier.contains(&"second".into()), "{what}: {earlier:?}");
+        assert!(!earlier.contains(&"first".into()), "{what}: {earlier:?}");
+    }
+}
+
+/// Two editors have a part in one edit. The one that did not make the last
+/// try has never shown it, so giving up there does not throw it away: it shows
+/// what there is, and can then be told once more.
+#[test]
+fn an_editor_gives_up_only_what_it_has_shown() {
+    let mut bench = bench();
+    let mut first = bench.doc.edit_entry(&bench.entry).expect("the entry");
+    bench.save(&mut first, "first");
+    let mut second = bench.doc.edit_entry(&bench.entry).expect("the entry");
+    bench.save(&mut second, "second");
+    bench.give_up(&mut first);
+    assert_eq!(bench.passwords().0, "second");
+    assert!(first.is_unsaved());
+    let shown = first.in_vault().expect("the entry").fields();
+    assert_eq!(shown.password.as_str(), "second");
+    bench.give_up(&mut first);
+    assert_eq!(bench.passwords(), ("in the file".into(), vec![]));
+}
+
+/// An edit has moved the entry and added a file, and something else moves the
+/// entry back. Its versions with the file say the same as those without, but
+/// they are no versions of what is left once the edit is given up.
+#[test]
+fn a_file_that_was_given_up_is_in_no_version() {
+    let mut bench = bench();
+    let (work, entry) = (bench.folder.clone(), bench.entry.clone());
+    let south = bench.folder_called("South");
+    bench.doc.note_in_file(bench.doc.generation());
+    let mut editing = bench.doc.edit_entry(&entry).expect("the entry");
+    let mut mine = named("Mail", "in the file");
+    mine.files.push(file("mine.txt", "mine"));
+    bench.try_to_save(&mut editing, &mine, &south);
+    let icon = bench.doc.set_entry_custom_icon(&entry, b"icon".to_vec());
+    icon.expect("the entry");
+    bench.doc.move_entry(&entry, &work).expect("the entry");
+    bench.elsewhere(|it| it.notes = "theirs".into());
+    bench.give_up(&mut editing);
+    let looks = random::looks(&bench.doc, &entry);
+    assert!(looks.len() > 1);
+    let has_none = |look: &random::Look| look.has_no_file("mine.txt");
+    assert!(looks.iter().all(has_none));
+}
+
+/// An edit that only added a file leaves a version that says the same with the
+/// file and without it. Another entry goes for good, so all versions are taken
+/// anew, and the right one still counts.
+#[test]
+fn the_version_before_a_file_was_added_is_not_mixed_up() {
+    let mut bench = bench();
+    let entry = bench.entry.clone();
+    let mut editing = bench.doc.edit_entry(&entry).expect("the entry");
+    bench.save_files(&mut editing, &[file("mine.txt", "mine")]);
+    let other = bench.doc.create_entry(&bench.folder, &named("Other", ""));
+    let gone = bench.doc.delete_entry_permanent(&other.expect("an entry"));
+    gone.expect("it goes");
+    bench.elsewhere(|it| it.notes = "theirs".into());
+    bench.give_up(&mut editing);
+    let looks = random::looks(&bench.doc, &entry);
+    assert_eq!(looks.len(), 2, "how it is, and how it was");
+    assert!(looks.iter().all(|look| look.has_no_file("mine.txt")));
+}
+
+/// Changes made within a few seconds can bring back the time an entry had
+/// before, see `next_change_time`. Then it is once more what it was before the
+/// edit, and still that is a version of its own.
+#[test]
+fn a_version_counts_once_although_another_one_is_the_same() {
+    let mut bench = bench();
+    let entry = bench.entry.clone();
+    let id = bench.doc.entry_id(&entry).expect("the entry");
+    let time = bench.entry().times.last_modification;
+    let mut editing = bench.doc.edit_entry(&entry).expect("the entry");
+    bench.save(&mut editing, "mine");
+    bench.star();
+    bench.star();
+    let mut now = bench.doc.database.entry_mut(id).expect("the entry");
+    now.times.last_modification = time;
+    bench.doc.refresh_snapshot();
+    bench.star();
+    let other = bench.doc.create_entry(&bench.folder, &named("Other", ""));
+    let gone = bench.doc.delete_entry_permanent(&other.expect("an entry"));
+    gone.expect("it goes");
+    bench.give_up(&mut editing);
+    assert_eq!(bench.versions(), 3);
+}
+
+/// The entry goes for good and comes back with an older copy of the vault. That
+/// one may lack an icon the entry had, so none of the versions from before can
+/// be put into it.
+#[test]
+fn an_entry_that_comes_back_has_only_the_versions_it_comes_with() {
+    let mut bench = bench();
+    let entry = bench.entry.clone();
+    let id = bench.doc.entry_id(&entry).expect("the entry");
+    let copy = Database::clone(&bench.doc.database);
+    let time = bench.entry().times.last_modification;
+    let icon = bench.doc.set_entry_custom_icon(&entry, b"icon".to_vec());
+    icon.expect("the entry");
+    let mut now = bench.doc.database.entry_mut(id).expect("the entry");
+    now.times.last_modification = time;
+    bench.doc.refresh_snapshot();
+    let mut editing = bench.doc.edit_entry(&entry).expect("the entry");
+    bench.save(&mut editing, "mine");
+
+    let gone = bench.doc.delete_entry_permanent(&entry);
+    gone.expect("it goes");
+    let copy = DecodedDatabase::new(copy, bench.doc.known_icons());
+    bench.doc.replace_database(copy);
+    bench.star();
+    let edit = bench.doc.unsaved.get(&entry).expect("the edit");
+    let without = edit.without.clone().expect("the entry");
+    bench.doc.put(&entry, &without);
+    bench.doc.refresh_snapshot();
+    let looks = random::looks(&bench.doc, &entry);
+    assert_eq!(looks.len(), 2);
+}
+
+/// An edit has only added a file, and then a merge brings a version that has
+/// it.
+#[test]
+fn a_merge_brings_no_version_with_a_file_that_was_given_up() {
+    let mut bench = bench();
+    let entry = bench.entry.clone();
+    let mut editing = bench.doc.edit_entry(&entry).expect("the entry");
+    bench.save_files(&mut editing, &[file("mine.txt", "mine")]);
+    let icon = bench.doc.set_entry_custom_icon(&entry, b"icon".to_vec());
+    icon.expect("the entry");
+
+    let id = bench.doc.entry_id(&entry).expect("the entry");
+    let mut merged = Database::clone(&bench.doc.database);
+    let mut theirs = merged.entry_mut(id).expect("the entry");
+    let mut theirs = theirs.track_changes();
+    theirs.edit(|it| it.set_unprotected(fields::NOTES, "theirs"));
+    drop(theirs);
+    let merged = DecodedDatabase::new(merged, bench.doc.known_icons());
+    bench.doc.replace_database(merged);
+    bench.give_up(&mut editing);
+    let looks = random::looks(&bench.doc, &entry);
+    assert!(looks.iter().all(|look| look.has_no_file("mine.txt")));
+}
+
+/// Something else has taken the typed password back to what it was, and
+/// another editor goes on. What was typed stays an earlier version, and so
+/// does the entry without the edit, once.
+#[test]
+fn a_version_that_stays_leaves_the_others_as_they_are() {
+    let mut bench = bench();
+    let folder = bench.folder.clone();
+    let mut first = bench.doc.edit_entry(&bench.entry).expect("the entry");
+    let mut second = bench.doc.edit_entry(&bench.entry).expect("the entry");
+    let mut mine = named("Mail", "mine");
+    mine.notes = "mine".into();
+    bench.try_to_save(&mut first, &mine, &folder);
+    bench.elsewhere(|it| it.password = Zeroizing::new("in the file".into()));
+    bench.try_to_save(&mut second, &named("New", "in the file"), &folder);
+    let (_, mut earlier) = bench.passwords();
+    earlier.sort();
+    assert_eq!(earlier, ["in the file", "mine"]);
+}
+
+/// The folder of an entry was deleted, the editor saves the entry into another
+/// one, and then the folder comes back. Without the edit the entry would have
+/// come back with it, so that is where it goes from then on.
+#[test]
+fn an_entry_comes_back_with_its_folder_also_without_the_edit() {
+    let mut bench = bench();
+    let north = bench.folder_called("North");
+    let (work, entry) = (bench.folder.clone(), bench.entry.clone());
+    let mut editing = bench.doc.edit_entry(&entry).expect("the entry");
+    bench.doc.delete_group(&work).expect("the folder");
+    bench.doc.note_in_file(bench.doc.generation());
+    let mine = named("Mail", "mine");
+    let mut save = |deleted: Option<Deleted>| {
+        let saved = bench
+            .doc
+            .save_editing(&mut editing, &mine, &north, deleted, false);
+        saved.expect("it is saved")
+    };
+    let EditOutcome::Deleted(deleted) = save(None) else {
+        panic!("it is in the Trash");
+    };
+    assert!(matches!(save(Some(deleted)), EditOutcome::Done(_)));
+
+    bench.doc.restore_group(&work).expect("the folder");
+    let without = |bench: &Bench| {
+        let edit = bench.doc.unsaved.get(&entry).expect("the edit");
+        let without = edit.without.as_ref().expect("the entry");
+        (without.group.to_string(), without.was_in_trash)
+    };
+    assert_eq!(without(&bench), (work.clone(), false));
+    bench.doc.delete_entry(&entry).expect("the entry");
+    bench.doc.restore_entry(&entry).expect("the entry");
+    assert_eq!(without(&bench), (work.clone(), false));
+    bench.give_up(&mut editing);
+    let opened = bench.doc.open_entry(&entry).expect("the entry");
+    assert_eq!(opened.group_id(), work);
+}
+
+type Edit = (&'static str, fn(&mut EntryDraft));
+
+/// Every value an edit can change, and one change of it. A field that
+/// [`EntryDraft`] gets one day doesn't compile here before it has a line.
+fn every_edit() -> Vec<Edit> {
+    let EntryDraft {
+        title: _,
+        username: _,
+        password: _,
+        url: _,
+        notes: _,
+        tags: _,
+        otp: _,
+        expires: _,
+        custom_fields: _,
+        files: _,
+        // Only written for a new entry.
+        standard_icon: _,
+    } = &EntryDraft::default();
+    vec![
+        ("title", |it| it.title = "mine".into()),
+        ("user", |it| it.username = "mine".into()),
+        ("password", |it| it.password = Zeroizing::new("mine".into())),
+        ("website", |it| it.url = "https://mine.example".into()),
+        ("notes", |it| it.notes = "mine".into()),
+        ("tags", |it| it.tags.push("mine".into())),
+        ("one-time code", |it| {
+            it.otp = Zeroizing::new("JBSWY3DPEHPK3PXP".into())
+        }),
+        ("expiry", |it| {
+            it.expires = Some(Times::epoch() + chrono::Days::new(30_000))
+        }),
+        ("own field", |it| it.custom_fields[0].value = "mine".into()),
+        ("protection", |it| it.custom_fields[0].protected = true),
+        ("new field", |it| it.custom_fields.push(own("New", "mine"))),
+        ("one field less", |it| it.custom_fields.clear()),
+        ("new file", |it| it.files.push(file("mine.txt", "mine"))),
+        ("one file less", |it| it.files.clear()),
+    ]
+}
+
+fn own(key: &str, value: &str) -> crate::domain::CustomField {
+    let mut field = portal(value, false);
+    field.key = key.into();
+    field
+}
+
+type Other = (&'static str, fn(&mut VaultDocument, &str, &str));
+
+/// What else can happen to an entry in the vault: it, its id, and another
+/// folder.
+const EVERYTHING_ELSE: [Other; 14] = [
+    ("nothing", |_, _, _| {}),
+    ("star", |vault, entry, _| {
+        vault.toggle_starred(entry).expect("the entry");
+    }),
+    ("move", |vault, entry, other| {
+        vault.move_entry(entry, other).expect("the entry");
+    }),
+    ("Trash", |vault, entry, _| {
+        vault.delete_entry(entry).expect("the entry");
+    }),
+    ("Trash and back", |vault, entry, _| {
+        vault.delete_entry(entry).expect("the entry");
+        vault.restore_entry(entry).expect("the entry");
+    }),
+    ("icon", |vault, entry, _| {
+        let icon = vault.set_entry_custom_icon(entry, b"icon".to_vec());
+        icon.expect("the entry");
+    }),
+    ("another user", |vault, entry, _| {
+        let changed = vault.change_entry(entry, |it| it.username = "theirs".into());
+        changed.expect("the entry");
+    }),
+    ("another protection", |vault, entry, _| {
+        let changed = vault.change_entry(entry, |it| {
+            for field in &mut it.custom_fields {
+                field.protected = true;
+            }
+        });
+        changed.expect("the entry");
+    }),
+    ("another file", |vault, entry, _| {
+        let changed = vault.change_entry(entry, |it| it.files.push(file("theirs.txt", "theirs")));
+        changed.expect("the entry");
+    }),
+    ("its folder goes", |vault, _, _| {
+        let folder = work(vault);
+        vault.delete_group(&folder).expect("the folder");
+    }),
+    ("its folder goes and comes back", |vault, _, _| {
+        let folder = work(vault);
+        vault.delete_group(&folder).expect("the folder");
+        vault.restore_group(&folder).expect("the folder");
+    }),
+    ("another entry goes for good", |vault, _, other| {
+        let gone = vault.create_entry(other, &named("Gone", "gone"));
+        let gone = vault.delete_entry_permanent(&gone.expect("an entry"));
+        gone.expect("the entry");
+    }),
+    ("a later change in a sync", |vault, entry, _| {
+        a_sync_comes(vault, |theirs| {
+            theirs.change_entry_later(entry, |it| it.username = "theirs".into());
+        });
+    }),
+    ("for good, and back in a sync", |vault, entry, _| {
+        let copy = vault.copy_without_unsaved_edits();
+        vault.delete_entry_permanent(entry).expect("the entry");
+        let copy = DecodedDatabase::new(copy.database().clone(), vault.known_icons());
+        vault.replace_database(copy);
+    }),
+];
+
+fn work(vault: &VaultDocument) -> String {
+    let folders = &vault.snapshot().root.groups;
+    let folder = folders.iter().find(|folder| folder.name == "Work");
+    folder.expect("the folder").id.clone()
+}
+
+/// A real merge with the copy another device has of the vault.
+fn a_sync_comes(vault: &mut VaultDocument, change: impl FnOnce(&mut VaultDocument)) {
+    let mut theirs = vault.copy_without_unsaved_edits();
+    change(&mut theirs);
+    let (ours, theirs) = (vault.database(), theirs.database());
+    let report = merge::diff(ours, theirs);
+    assert!(!report.needs_a_decision());
+    let merged = merge::apply_picks(ours, theirs, &Resolutions::default(), &report);
+    let merged = DecodedDatabase::new(merged.expect("a merge"), vault.known_icons());
+    vault.replace_database(merged);
+}
+
+/// The vault keeps of the entry what it would be without the edit. So with
+/// each change of it and everything else that can happen, there is at the end
+/// what would be there if nobody had edited it: as the entry once the edit is
+/// given up, and as its one earlier version after the next try.
+#[test]
+fn everything_else_happens_to_the_entry_without_the_edit_too() {
+    with_everything_else(|edit| !edit.contains("file"));
+}
+
+/// The same for its files.
+#[test]
+fn everything_else_happens_to_its_files_without_the_edit_too() {
+    with_everything_else(|edit| edit.contains("file"));
+}
+
+fn with_everything_else(is_tested: impl Fn(&str) -> bool) {
+    let mut wrong = Vec::new();
+    for edit in every_edit().into_iter().filter(|(edit, _)| is_tested(edit)) {
+        for other in EVERYTHING_ELSE {
+            // A merge leaves the files of earlier versions behind for now.
+            if edit.0.contains("file") && other.0.contains("sync") {
+                continue;
+            }
+            // The edit has done the same, or taken the field away, so there is
+            // nothing to see of the other change.
+            let has_none = ["protection", "one field less"].contains(&edit.0);
+            if has_none && other.0 == "another protection" {
+                continue;
+            }
+            for tries_again in [false, true] {
+                let it_works = || it_happens_to_both(edit, other, tries_again);
+                if std::panic::catch_unwind(it_works).is_err() {
+                    wrong.push((edit.0, other.0, tries_again));
+                }
+            }
+        }
+    }
+    assert_eq!(wrong, []);
+}
+
+fn it_happens_to_both((edit_name, change): Edit, (other, happens): Other, tries_again: bool) {
+    let what = format!("{edit_name} and {other}");
+    let mut bench = bench();
+    let folder = bench.folder_called("Other");
+    // Otherwise each of the two vaults makes a Trash of its own.
+    let bin = bench.doc.create_entry(&folder, &named("Gone", "gone"));
+    let deleted = bench.doc.delete_entry(&bin.expect("an entry"));
+    deleted.expect("the entry");
+    bench.elsewhere(|it| {
+        it.custom_fields.push(portal("in the file", false));
+        if !other.contains("sync") {
+            it.files.push(file("old.txt", "old"));
+        }
+    });
+    bench.doc.note_in_file(bench.doc.generation());
+    let mut plain = bench.doc.copy_without_unsaved_edits();
+    let mut editing = bench.doc.edit_entry(&bench.entry).expect("the entry");
+    bench.type_and_save(&mut editing, change);
+
+    happens(&mut bench.doc, &bench.entry, &folder);
+    happens(&mut plain, &bench.entry, &folder);
+    let entry = bench.entry.clone();
+    let mut expected = plain.held(&entry).expect("the entry");
+    let edit = bench.doc.unsaved.get(&entry);
+    if let Some(without) = edit.and_then(|edit| edit.without.as_ref()) {
+        random::assert_same(without, &expected, &what);
+    }
+    let same_versions = |doc: &VaultDocument, plain: &VaultDocument, from: usize| {
+        let versions = |doc: &VaultDocument, from: usize| {
+            let looks = random::looks(doc, &entry).into_iter().skip(from);
+            let looks = looks.map(random::Look::without_times);
+            looks.collect::<Vec<_>>()
+        };
+        let (now, expected) = (versions(doc, 1), versions(plain, from));
+        if edit_name.contains("file") {
+            // Nothing can make a version with other files, so one that the
+            // vault never had can be missing.
+            assert!(random::are_among(&now, &expected), "{what}: the versions");
+            return;
+        }
+        assert_eq!(now.len(), expected.len(), "{what}: how many versions");
+        for (now, expected) in now.iter().zip(&expected) {
+            assert_eq!(now.differs_in(expected), [""; 0], "{what}: a version");
+        }
+    };
+    // In the Trash nothing can be changed.
+    if tries_again && !expected.was_in_trash {
+        bench.type_and_save(&mut editing, |it| it.notes = "again".into());
+        same_versions(&bench.doc, &plain, 0);
+        // And something else happens after that.
+        if !edit_name.contains("file") && !other.contains("sync") {
+            for vault in [&mut bench.doc, &mut plain] {
+                a_sync_comes(vault, |theirs| {
+                    theirs.change_entry_later(&entry, |it| it.url = "https://theirs".into());
+                });
+            }
+            expected = plain.held(&entry).expect("the entry");
+        }
+    }
+    bench.doc.discard_editing(&mut editing).expect("it works");
+    assert!(bench.doc.unsaved.is_empty(), "{what}: a copy is left");
+    let now = bench.doc.held(&entry).expect("the entry");
+    random::assert_same(&now, &expected, &what);
+    same_versions(&bench.doc, &plain, 1);
+}
+
+impl Bench {
+    /// The editor shows the entry as the vault has it, somebody changes that,
+    /// and it gets into the vault and not into the file.
+    fn type_and_save(&mut self, editing: &mut Editing, change: impl FnOnce(&mut EntryDraft)) {
+        let opened = self.doc.open_entry(&self.entry).expect("the entry");
+        let mut mine = opened.fields().clone();
+        change(&mut mine);
+        let folder = opened.group_id();
+        let saved = self.doc.save_editing(editing, &mine, folder, None, false);
+        let saved = saved.expect("it can be saved");
+        assert!(matches!(saved, EditOutcome::Done(_)), "{saved:?}");
+    }
+}
+
+impl VaultDocument {
+    /// The copy of the vault on another device: it has everything but the
+    /// edits that are not in the file.
+    pub(crate) fn copy_without_unsaved_edits(&self) -> VaultDocument {
+        let snapshot = VaultSnapshot::new(VaultGroup::default());
+        let mut copy = VaultDocument::new(self.database.clone(), snapshot, "pw".into(), None);
+        for (id, edit) in &self.unsaved {
+            match &edit.without {
+                Some(without) => copy.put(id, without),
+                None => copy.remove_entry(id),
+            }
+        }
+        copy.refresh_snapshot();
+        copy
+    }
+
+    /// Somebody changes the entry there, ten seconds after its last change
+    /// here. A merge does not believe a time that is much later.
+    pub(crate) fn change_entry_later(
+        &mut self,
+        entry_id: &str,
+        change: impl FnOnce(&mut EntryDraft),
+    ) {
+        let id = self.entry_id(entry_id).expect("the entry");
+        let time = |document: &Self| {
+            let entry = document.database.entry(id).expect("the entry");
+            entry.times.last_modification.expect("a time")
+        };
+        let before = time(self);
+        self.change_entry(entry_id, change).expect("the entry");
+        let later = before.max(time(self)) + chrono::TimeDelta::seconds(10);
+        let mut entry = self.database.entry_mut(id).expect("the entry");
+        entry.times.last_modification = Some(later);
+        self.refresh_snapshot();
+    }
 }
