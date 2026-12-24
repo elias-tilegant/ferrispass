@@ -1,5 +1,7 @@
 //! The signs that show nothing: one list for the whole app, so that no two
-//! places disagree about whether somebody can see a sign.
+//! places disagree about whether somebody can see a sign, or read a name.
+
+use super::whole;
 
 /// Whether `c` shows nothing wherever it is: white space, control characters,
 /// the marks that turn the writing direction, the others that take no room, and
@@ -53,6 +55,12 @@ pub(crate) fn shows_nothing_alone(c: char) -> bool {
                 | '\u{e0020}'..='\u{e007f}'
                 | '\u{e0100}'..='\u{e01ef}'
         )
+}
+
+/// Whether there is anything in `name` that somebody could see. Of a very
+/// long one only the start is looked at, and the rest counts as something.
+pub(crate) fn can_be_read(name: &str) -> bool {
+    whole(name).is_none_or(|name| !name.chars().all(shows_nothing_alone))
 }
 
 #[cfg(test)]

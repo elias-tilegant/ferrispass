@@ -186,8 +186,8 @@ fn a_lock_leaves_nothing_in_any_window(cx: &mut TestAppContext) {
             assert_eq!(app.secrets(cx), ["", "", ""], "{case}");
             assert!(!options::holds_something(cx), "{case}");
             for window in windows {
-                for secret in [&*words, ENTRY, TYPED] {
-                    assert!(!says(cx, window, secret), "{case}: {secret}");
+                for (at, secret) in [&*words, ENTRY, TYPED].into_iter().enumerate() {
+                    assert!(!says(cx, window, secret), "{case}: number {at}");
                 }
             }
             close_all(cx);

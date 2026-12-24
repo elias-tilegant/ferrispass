@@ -20,7 +20,6 @@ use std::collections::HashMap;
 use chrono::{DateTime, Datelike, Local, NaiveDate, TimeZone, Utc};
 use gpui::SharedString;
 
-use super::panel::display_untrusted;
 use super::save::not_saved;
 use super::security::names::{self, VaultNames};
 use super::security::{Around, Notice};
@@ -471,14 +470,13 @@ fn row(vault: OpenVaultId, entry: &VaultEntry) -> Row {
         EntryKind::Sap(sap) => sap.role,
         _ => None,
     };
-    let user = entry.username.trim();
     Row {
         key: EntryInVault {
             vault,
             id: entry.id.clone().into(),
         },
-        title: display_untrusted(&entry.title),
-        second_line: (!user.is_empty()).then(|| display_untrusted(user)),
+        title: names::shown_title(&entry.title),
+        second_line: names::shown_user(entry),
         role,
         folder: names::folder(entry),
         names_folder: false,

@@ -52,8 +52,8 @@ fn a_mixed_password_has_some_of_everything() {
         for password in rolls(rule) {
             assert_eq!(password.len(), 8);
             let has = |class: &[u8]| password.bytes().any(|c| class.contains(&c));
-            assert!(has(UPPER) && has(LOWER) && has(DIGITS), "{}", *password);
-            assert_eq!(has(SYMBOLS), symbols, "{}", *password);
+            assert!(has(UPPER) && has(LOWER) && has(DIGITS));
+            assert_eq!(has(SYMBOLS), symbols);
         }
     }
 }
@@ -65,8 +65,8 @@ fn a_password_for_sap_gui_is_one_it_takes() {
     let rule = PasswordRule::new(RuleKind::SapGui).with_length(8);
     let mut later = false;
     for password in (0..4).flat_map(|_| rolls(rule)) {
-        assert!(!password.contains(['&', '=']), "{}", *password);
-        assert!(!password.starts_with(['!', '?']), "{}", *password);
+        assert!(!password.contains(['&', '=']));
+        assert!(!password.starts_with(['!', '?']));
         assert!(password.bytes().any(|c| SAP_SYMBOLS.contains(&c)));
         later |= password.contains(['!', '?']);
     }

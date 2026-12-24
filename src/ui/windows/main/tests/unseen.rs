@@ -49,7 +49,7 @@ struct Reads {
 const ROW: usize = 2;
 
 /// Everything a press can do to an entry.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 struct Done {
     launches: Vec<String>,
     copied: Option<String>,
@@ -62,6 +62,23 @@ struct Done {
     /// The one in the editor.
     edits: Option<EntryKey>,
     revealed: Option<EntryKey>,
+}
+
+impl Done {
+    /// What is another one than in `was`. What was copied is a password, so a
+    /// message says only that.
+    fn news(&self, was: &Self) -> Vec<&'static str> {
+        let news = [
+            (self.launches != was.launches, "signed in"),
+            (self.copied != was.copied, "copied"),
+            (self.entries != was.entries, "an entry"),
+            (self.folders != was.folders, "a folder"),
+            (self.overlay != was.overlay, "a dialog"),
+            (self.revealed != was.revealed, "revealed"),
+        ];
+        let news = news.into_iter().filter(|(is_new, _)| *is_new);
+        news.map(|(_, what)| what).collect()
+    }
 }
 
 fn reads(view: &MainView, cx: &gpui::App) -> Option<Reads> {
@@ -705,7 +722,8 @@ fn a_press_never_acts_on_what_nobody_has_seen(cx: &mut TestAppContext) {
             };
             assert!(
                 same || is_read || (happens == Happens::Dialog && closed == was),
-                "{what}: {was:#?}\n{is:#?}"
+                "{what}: {:?}",
+                is.news(&was)
             );
             let on_the_screen = if same { Some(&before) } else { now.as_ref() };
             app.did_it_to(cx, press, on_the_screen, [&was, &is], &what);

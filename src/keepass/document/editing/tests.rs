@@ -495,8 +495,11 @@ fn an_editing_prints_no_value() {
     let mut editing = bench.doc.edit_entry(&bench.entry).expect("the entry");
     bench.save(&mut editing, "never saved");
     let printed = format!("{editing:?} {:?}", EntryField::Extra("Portal".into()));
-    for secret in ["never saved", "in the file", "Mail", "Portal"] {
-        assert!(!printed.contains(secret), "{secret}: {printed}");
+    for (at, secret) in ["never saved", "in the file", "Mail", "Portal"]
+        .into_iter()
+        .enumerate()
+    {
+        assert!(!printed.contains(secret), "number {at}");
     }
 }
 

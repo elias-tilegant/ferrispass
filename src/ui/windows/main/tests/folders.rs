@@ -50,9 +50,10 @@ impl App {
         })
     }
 
+    #[track_caller]
     pub(super) fn folder_id(&self, cx: &mut TestAppContext, name: &str) -> SharedString {
         let found = self.folder(cx, name);
-        found.unwrap_or_else(|| panic!("no folder {name}")).0
+        found.expect("a folder of this name").0
     }
 
     pub(super) fn go_to_folder(&self, cx: &mut TestAppContext, name: &str) {

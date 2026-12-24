@@ -373,14 +373,14 @@ fn a_file_prints_neither_name_nor_contents() {
         added: vec![secret.clone()],
     };
     let trouble = FileTrouble::NotAFile("contract-with-north.pdf".into());
-    for text in [
-        format!("{secret:?}"),
-        format!("{writes:?}"),
-        format!("{trouble:?}"),
+    for (what, text) in [
+        ("a file", format!("{secret:?}")),
+        ("the writes", format!("{writes:?}")),
+        ("a trouble", format!("{trouble:?}")),
     ] {
         assert!(
             !text.contains("north") && !text.contains("geheim"),
-            "{text}"
+            "{what}"
         );
     }
 }

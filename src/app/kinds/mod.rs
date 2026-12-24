@@ -152,8 +152,7 @@ pub fn classify(entry: &VaultEntry, marker: Option<&str>) -> EntryKind {
 /// This reads the whole entry, its notes and protected fields too, and keeps
 /// only the answer. What the entry is otherwise is for [`classify`] to say.
 pub fn is_note(entry: &VaultEntry) -> bool {
-    // One that is too long to look at has something in it, if only blanks.
-    let has = |text: &str| domain::whole(text).is_none_or(|text| !text.trim().is_empty());
+    let has = domain::can_be_read;
     let is_filled = |field: &&CustomField| has(&field.value);
     let mut filled = entry.custom_fields.iter().filter(is_filled);
     let has_own_field = filled.clone().next().is_some();

@@ -573,10 +573,18 @@ fn a_note_has_something_to_read_and_nothing_to_sign_in_with() {
         assert!(matches!(classify(note, None), EntryKind::Web(_)));
     }
 
+    // A user name nobody can see is none.
+    let unseen = VaultEntry {
+        username: "\u{200b}".into(),
+        ..text.clone()
+    };
+    assert!(is_note(&unseen));
+
     // Nothing in it at all.
     for empty in [
         entry("New", &[]),
         entry("New", &[("Place", " ")]),
+        entry("New", &[("Place", "\u{200b}")]),
         VaultEntry {
             notes: " \n".into(),
             tags: vec!["travel".into()],

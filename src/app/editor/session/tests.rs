@@ -157,7 +157,7 @@ fn the_star_is_not_among_the_tags() {
     });
     let text = |editor: &EditSession| editor.text(FormField::Tags).to_string();
     assert_eq!(text(&editor), "mail, work");
-    for (typed, saved, is_change) in [
+    for (at, (typed, saved, is_change)) in [
         ("mail, work", vec!["mail", "favorite", "work"], false),
         ("work, mail", vec!["mail", "favorite", "work"], false),
         (
@@ -172,10 +172,17 @@ fn the_star_is_not_among_the_tags() {
             true,
         ),
         ("", vec!["favorite"], true),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         editor.set_text(FormField::Tags, typed);
-        assert_eq!(editor.fields().tags, saved, "{typed}");
-        assert_eq!(editor.is_changed(&FormField::Tags), is_change, "{typed}");
+        assert_eq!(editor.fields().tags, saved, "number {at}");
+        assert_eq!(
+            editor.is_changed(&FormField::Tags),
+            is_change,
+            "number {at}"
+        );
     }
     assert_eq!(text(&editor), "");
     editor.take_back(&FormField::Tags);
@@ -233,16 +240,19 @@ fn an_extra_field_keeps_its_protection_while_it_is_typed() {
 #[test]
 fn an_extra_field_with_another_name_is_one_change() {
     let bench = bench();
-    for (name, value, count) in [
+    for (at, (name, value, count)) in [
         ("Gate", "north", 1),
         (" Gate ", "north", 1),
         ("Gate", "x", 2),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let mut editor = bench.editor();
         let row = editor.row_of("Portal").expect("the field");
         editor.set_extra(row, extra(name, value));
         let changes = editor.changes();
-        assert_eq!(changes.len(), count, "{name:?}, {value:?}: {changes:?}");
+        assert_eq!(changes.len(), count, "number {at}: {changes:?}");
         assert!(changes.contains(&key("Gate").into()));
         for change in &changes {
             editor.take_back(change);
@@ -357,7 +367,7 @@ fn a_session_prints_no_value() {
     editor.set_text(key("Portal"), "south");
     editor.set_text(EntryField::Expires, "31/97");
     let printed = format!("{editor:?} {:?}", editor.changes());
-    for secret in [
+    let secrets = [
         "in the file",
         "alice",
         "Portal",
@@ -365,8 +375,9 @@ fn a_session_prints_no_value() {
         "JBSW",
         "mail",
         "31/97",
-    ] {
-        assert!(!printed.contains(secret), "{secret}: {printed}");
+    ];
+    for (at, secret) in secrets.into_iter().enumerate() {
+        assert!(!printed.contains(secret), "number {at}");
     }
 }
 

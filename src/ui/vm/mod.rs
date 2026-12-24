@@ -13,6 +13,7 @@ pub mod main;
 pub mod panel;
 pub mod question;
 mod question_text;
+pub mod readable;
 pub mod save;
 pub mod security;
 pub mod settings;

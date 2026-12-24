@@ -47,13 +47,14 @@
 //!   they are in, or the host they lead to.
 //! - The panel shows an entry without its notes and its protected custom
 //!   fields ([`identifier_view`]): neither reaches a row, the preview or the
-//!   bar. Five answers also read the whole entry. Four are a yes or no:
+//!   bar. Six answers also read the whole entry. Five are a yes or no:
 //!   whether it is a production system, which it is when the fields the row
 //!   shows say so or the whole entry does, whether it is a note, whether SAP
-//!   GUI has a host and an instance to sign in to, and whether signing in
-//!   uses the client and the user the row shows. The bar names them only
-//!   then. The fifth is whether it is a card or a Wi-Fi network, whose own
-//!   fields are protected; the row says that and no more.
+//!   GUI has a host and an instance to sign in to, whether a protected field
+//!   says who signs in, and whether signing in uses the client and the user
+//!   the row shows. The bar names them only then. The sixth is whether it is
+//!   a card or a Wi-Fi network, whose own fields are protected; the row says
+//!   that and no more.
 //! - What Return does follows from what the entry has, in one place
 //!   (`registry::primary_command`): the bar, the action list and Return
 //!   never disagree, and none promises an action that has to fail.
@@ -109,16 +110,15 @@ use crate::app::registry::{
     self, AsksFirst, CommandCtx, CommandId, Enablement, SelectedKind, Selection, Surface, UrlKind,
 };
 use crate::app::search::rank::{identifier_view, names_exactly, sid_and_client};
-use crate::app::search::{start_of, whole};
 use crate::app::services::copy_clock::CopyShown;
 use crate::app::unlock::locked_panel::{
     ReturnGate, exact_hit_takes_return_at_once, return_accepted, row_was_seen,
 };
 use crate::app::{AppState, VaultStatus};
-use crate::domain::{FaviconImage, VaultEntry, VaultSnapshot, web_address};
+use crate::domain::{FaviconImage, VaultEntry, VaultSnapshot, shows_nothing_alone, web_address};
 use crate::launch::{
     self,
-    sap::{client_of, user_of},
+    sap::{client_of, user_field, user_of},
 };
 use crate::ui::ds::components::{
     ActionKey, Actions, BarNotice, BarStatus, GivesWay, ListSelection, ResultsDrawn, RowInView,
@@ -126,6 +126,7 @@ use crate::ui::ds::components::{
 };
 use crate::ui::shown::{joined, line};
 use crate::ui::vm::question::Question;
+use crate::ui::vm::readable::{entry_title_in_words, looks_like, readable, readable_up_to};
 use crate::{tp, tr};
 
 /// The most rows the panel lists, one for each of ⌘1 to ⌘9.
@@ -190,8 +191,8 @@ impl Hit {
     /// protected custom fields reach neither the row nor the bar. Of long
     /// texts that is a copy of the start, and the row shows still less of
     /// them: rows are made with every key. A copy takes its value from the
-    /// vault. Five answers also read the whole entry, protected fields included, each a
-    /// yes or no that keeps no value of such a field:
+    /// vault. Six answers also read the whole entry, protected fields
+    /// included. None keeps a value of such a field:
     ///
     /// - Whether the entry is a card or a Wi-Fi network: the number of a card
     ///   is protected, and so is all else that tells one.
@@ -210,6 +211,8 @@ impl Hit {
     ///   launch reads protected fields too, so an entry the row shows as an
     ///   SAP system still signs in when it protects these two. A row that
     ///   shows no SAP system does not say that there is one to sign in to.
+    /// - Whether a protected `SAP_USER` says who signs in. The row then names
+    ///   nobody, and not the user name of the entry.
     /// - Whether signing in puts exactly the client and the user the row
     ///   shows into SAP GUI's launch file, which reads protected fields too
     ///   ([`signs_in_as`]). The bar names them only then, so it never
@@ -222,9 +225,17 @@ impl Hit {
             _ => kinds::classify(&shown, None),
         };
         shorten(&mut kind);
-        for text in [&mut shown.title, &mut shown.username] {
-            *text = line(text);
+        if let EntryKind::Sap(sap) = &mut kind {
+            // The launch takes whatever is in that field and goes on to the
+            // user name of the entry only without it, so the row does too.
+            sap.user = match user_field(entry) {
+                Some(field) if field.protected => None,
+                Some(field) => in_a_line(&field.value),
+                None => in_a_line(&entry.username),
+            };
         }
+        shown.title = in_a_line(&entry.title).unwrap_or_default();
+        shown.username = in_a_line(&entry.username).unwrap_or_default();
         // It can hold a password. What the row says of it is whether a browser
         // opens it, and the host that one goes to. So it is all of it or
         // nothing. The kind comes from its start, as it does for the search
@@ -248,14 +259,15 @@ impl Hit {
         let note = matches!(kind, EntryKind::Web(_)) && kinds::is_note(entry);
         Self {
             entry_id: entry.id.clone(),
-            title: shown.title.clone().into(),
+            title: entry_title_in_words(&shown.title),
+            has_username: !shown.username.is_empty(),
             user: shown.username.clone().into(),
             about: about(&kind, UrlKind::of(&shown.url), note),
             address: shown_address(&entry.url),
             folder: shown
                 .group_path
                 .iter()
-                .map(|name| line(start_of(name).trim()))
+                .map(|name| in_a_line(name).unwrap_or_default())
                 .collect(),
             host: host(&shown.url, &kind),
             parts: row_parts(&shown, &kind, note, vault),
@@ -270,7 +282,6 @@ impl Hit {
             role,
             note,
             url: UrlKind::of(&entry.url),
-            has_username: !shown.username.trim().is_empty(),
             has_password: shown.has_password,
             has_otp: shown.has_otp,
             sap_connection: matches!(kind, EntryKind::Sap(_))
@@ -359,19 +370,14 @@ impl std::fmt::Debug for Hit {
     }
 }
 
-/// The client and the user a row shows for `sap`, when it shows both.
+/// The client and the user a row shows for `sap`, when it shows both and
+/// nothing is in them that nobody sees.
 fn shown_login(sap: &SapSystem) -> Option<(&str, &str)> {
-    let client = sap
-        .client
-        .as_deref()
-        .map(str::trim)
-        .filter(|c| !c.is_empty())?;
-    let user = sap
-        .user
-        .as_deref()
-        .map(str::trim)
-        .filter(|u| !u.is_empty())?;
-    Some((client, user))
+    let is_seen = |name: &&str| !name.contains(|c| c != ' ' && shows_nothing_alone(c));
+    Some((
+        sap.client.as_deref().filter(is_seen)?,
+        sap.user.as_deref().filter(is_seen)?,
+    ))
 }
 
 /// Whether signing in to `entry` puts exactly `client` and `user` into SAP
@@ -445,7 +451,10 @@ fn tell_apart(hits: &mut [Hit]) {
         },
         |hit| hit.host.clone(),
     ];
-    let names: Vec<SharedString> = hits.iter().map(|hit| hit.parts.accessible_name()).collect();
+    let names = hits
+        .iter()
+        .map(|hit| looks_like(&hit.parts.accessible_name()));
+    let names: Vec<String> = names.collect();
     for (index, name) in names.iter().enumerate() {
         let alike: Vec<usize> = (0..hits.len()).filter(|at| names[*at] == *name).collect();
         // Once for all of them, at the first.
@@ -453,7 +462,10 @@ fn tell_apart(hits: &mut [Hit]) {
             continue;
         }
         let kinds = |tell: &fn(&Hit) -> SharedString| {
-            let mut words: Vec<SharedString> = alike.iter().map(|at| tell(&hits[*at])).collect();
+            let mut words: Vec<_> = alike
+                .iter()
+                .map(|at| looks_like(&tell(&hits[*at])))
+                .collect();
             words.sort();
             words.dedup();
             words.len()
@@ -497,8 +509,6 @@ fn about(kind: &EntryKind, url: UrlKind, note: bool) -> SharedString {
 fn client_words(sap: &SapSystem) -> Option<SharedString> {
     sap.client
         .as_deref()
-        .map(str::trim)
-        .filter(|client| !client.is_empty())
         .map(|client| format!("{} {client}", tr!("glossary.sap_client")).into())
 }
 
@@ -513,8 +523,8 @@ pub fn row_parts(
     vault: &SharedString,
 ) -> RowParts {
     let word = kind_word(kind, UrlKind::of(&entry.url), note);
-    let mut parts = RowParts::new(word, entry.title.clone());
-    let mut user = entry.username.trim().to_string();
+    let mut parts = RowParts::new(word, entry_title_in_words(&entry.title));
+    let mut user = Some(entry.username.as_str());
     if let EntryKind::Sap(sap) = kind {
         if let Some(role) = sap.role {
             parts = parts.role_word(role_word(role));
@@ -522,12 +532,10 @@ pub fn row_parts(
         if let Some(client) = client_words(sap) {
             parts = parts.client(client);
         }
-        if let Some(sap_user) = sap.user.as_deref().map(str::trim).filter(|u| !u.is_empty()) {
-            user = sap_user.to_string();
-        }
+        user = sap.user.as_deref();
     }
-    if !user.is_empty() {
-        parts = parts.user(user);
+    if let Some(user) = user.filter(|user| !user.is_empty()) {
+        parts = parts.user(user.to_string());
     }
     if !vault.trim().is_empty() {
         parts = parts.vault(vault.clone());
@@ -1483,7 +1491,7 @@ impl PanelVm {
             title: hit.title.clone(),
             about: hit.about.clone(),
             vault: self.vault_name.clone().unwrap_or_default(),
-            user: (!hit.user.trim().is_empty()).then(|| hit.user.trim().to_string().into()),
+            user: Some(hit.user.clone()).filter(|user| !user.is_empty()),
             has_password: hit.has_password,
             has_code: hit.has_otp,
             note: hit.note,
@@ -1876,8 +1884,13 @@ impl Login<'_> {
     }
 }
 
-/// Cuts the texts of a kind to what a line has room for ([`line`]): a row is
-/// drawn as a whole in every frame.
+/// `name` as far as a line has room for it ([`line`]): a row is drawn as a
+/// whole in every frame. `None` when it cannot be read.
+fn in_a_line(name: &str) -> Option<String> {
+    readable(name).map(|name| line(&name))
+}
+
+/// Leaves of the texts of a kind what a row shows of them ([`in_a_line`]).
 fn shorten(kind: &mut EntryKind) {
     let texts = match kind {
         EntryKind::Sap(SapSystem {
@@ -1895,7 +1908,7 @@ fn shorten(kind: &mut EntryKind) {
             program: Some(RemoteProgram::Other(name)),
             source: _,
         }) => {
-            *name = line(name);
+            *name = in_a_line(name).unwrap_or_default();
             Vec::new()
         }
         EntryKind::Remote(_)
@@ -1904,8 +1917,8 @@ fn shorten(kind: &mut EntryKind) {
         | EntryKind::Card(_)
         | EntryKind::Web(_) => Vec::new(),
     };
-    for text in texts.into_iter().flatten() {
-        *text = line(text);
+    for text in texts {
+        *text = text.as_deref().and_then(in_a_line);
     }
 }
 
@@ -1919,46 +1932,17 @@ fn shown_address(url: &str) -> SharedString {
 pub const NAME_MAX: usize = 60;
 
 /// `text` as the panel may show a name it read from the disk, such as a
-/// vault's file name: without control characters and the characters that
-/// turn the writing direction, and cut after [`NAME_MAX`] characters. The
-/// open panel and the locked panel both show names through it. It looks only
-/// at the start of a long text: there can be a hundred million characters that
-/// are left out.
+/// vault's file name ([`readable_up_to`]). It is empty when nobody could read
+/// it. The open panel and the locked panel both show names through it.
 pub fn display_untrusted(text: &str) -> SharedString {
-    let read = as_it_reads(start_of(text));
-    let mut shown: String = read.chars().take(NAME_MAX).collect();
-    if shown.len() < read.len() || whole(text).is_none() {
-        shown.push('\u{2026}');
-    }
-    shown.into()
-}
-
-/// The same without the cut, for the paper: a name has to be whole there.
-pub fn as_it_reads(text: &str) -> String {
-    text.chars()
-        .filter(|c| !c.is_control() && !turns_direction(*c))
-        .collect()
-}
-
-/// The marks that turn the writing direction around, so that a name could
-/// read differently from what it is: every character Unicode lists as
-/// `Bidi_Control`, the Arabic letter mark U+061C among them.
-fn turns_direction(c: char) -> bool {
-    matches!(
-        c,
-        '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
-    )
+    readable_up_to(NAME_MAX, text).unwrap_or_default()
 }
 
 /// The vault's name without `.kdbx`, as the windows show it. The name of a file
 /// can have nothing in it that shows, and a row without a name cannot be drawn.
 pub fn vault_name(path: &Path) -> SharedString {
     let name = path.file_stem().unwrap_or_default().to_string_lossy();
-    let name = display_untrusted(&name);
-    if name.trim().is_empty() {
-        return tr!("main.place.unnamed_vault");
-    }
-    name
+    readable_up_to(NAME_MAX, &name).unwrap_or_else(|| tr!("main.place.unnamed_vault"))
 }
 
 /// The address the panel may open for an entry: http and https only, and
@@ -1997,6 +1981,79 @@ mod tests {
         // Behind the start there can be another host.
         assert_eq!((&*hit.address, &*hit.host), ("\u{2026}", ""));
         assert!(hit.title.starts_with('\u{e4}') && hit.title.ends_with('\u{2026}'));
+    }
+
+    /// Hundreds of signs nobody sees in front of a name take no room from it,
+    /// and alone they are no name.
+    #[test]
+    fn what_nobody_sees_takes_no_room_in_a_row() {
+        let unseen = "\u{200b}".repeat(500);
+        let name = |name: &str| format!("{unseen}{name}");
+        let field = |key: &str, value: String| CustomField {
+            key: key.into(),
+            value,
+            protected: false,
+        };
+        let entry = VaultEntry {
+            title: name("Finance"),
+            username: name(""),
+            group_path: ["Root".into(), name("Work").into()].into(),
+            custom_fields: vec![
+                field("SAP_SID", "NHP".into()),
+                field("SAP_HOST", name("nhp.example")),
+                field("SAP_USER", name("N.WEISS")),
+            ],
+            ..VaultEntry::default()
+        };
+        let hit = Hit::new(&entry, 0, false, &"Vault".into());
+        assert_eq!((&*hit.title, &*hit.host), ("Finance", "nhp.example"));
+        assert_eq!(hit.folder.last().map(String::as_str), Some("Work"));
+        assert!(hit.parts.accessible_name().contains(", N.WEISS,"));
+        assert!(!hit.has_username && hit.user.is_empty());
+    }
+
+    /// Of a very long name only the start is read. The row says that something
+    /// is left out, or somebody else would sign in than the one it names.
+    #[test]
+    fn a_row_does_not_call_the_start_of_a_user_the_user() {
+        let long = format!("N.WEISS{}ADMIN", "\u{200b}".repeat(20_000));
+        let field = |key: &str, value: &str| CustomField {
+            key: key.into(),
+            value: value.into(),
+            protected: false,
+        };
+        let system = field("SAP_SID", "NHP");
+        let user = field("SAP_USER", &long);
+        for (username, custom_fields) in [
+            ("OTTO".to_string(), vec![system.clone(), user]),
+            (long, vec![system]),
+        ] {
+            let entry = VaultEntry {
+                title: "Finance".into(),
+                username,
+                custom_fields,
+                ..VaultEntry::default()
+            };
+            let hit = Hit::new(&entry, 0, false, &"Vault".into());
+            let name = hit.parts.accessible_name();
+            assert!(name.contains(", N.WEISS\u{2026},"));
+        }
+    }
+
+    /// A text is a note when nothing else is there that somebody could see.
+    #[test]
+    fn what_nobody_sees_neither_makes_a_note_nor_keeps_one_from_being_one() {
+        let is_a_note = |notes: &str, username: &str| {
+            let entry = VaultEntry {
+                title: "Door".into(),
+                notes: notes.into(),
+                username: username.into(),
+                ..VaultEntry::default()
+            };
+            Hit::new(&entry, 0, false, &"Vault".into()).note
+        };
+        assert!(is_a_note("4711", "") && is_a_note("4711", "\u{200b}"));
+        assert!(!is_a_note("4711", "nora") && !is_a_note("\u{200b}\n", ""));
     }
 
     /// Every text of a row and of the preview beside it.
@@ -2216,10 +2273,19 @@ mod tests {
 
     #[test]
     fn a_vault_has_a_name_whatever_its_file_is_called() {
-        for file in ["\u{202e}.kdbx", " \u{7}.kdbx", "  .kdbx", ""] {
+        for file in [
+            "\u{202e}.kdbx",
+            " \u{7}.kdbx",
+            "\u{200b}.kdbx",
+            "  .kdbx",
+            "",
+        ] {
             assert_eq!(vault_name(Path::new(file)), "Untitled vault", "{file:?}");
         }
-        assert_eq!(vault_name(Path::new("/a/ Work.kdbx")), " Work");
+        let unseen = "\u{200b}".repeat(NAME_MAX);
+        for file in ["/a/ Work.kdbx", &format!("/a/{unseen}Work \u{fe0f}.kdbx")] {
+            assert_eq!(vault_name(Path::new(file)), "Work");
+        }
     }
 
     #[test]

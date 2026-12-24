@@ -206,7 +206,7 @@ fn whatever_is_asked_is_on_the_page(cx: &mut TestAppContext) {
                                 Some((_, Told::HandedOver(words))) => words.clone(),
                                 _ => panic!("nothing was said: {says}"),
                             });
-                            assert_eq!(app.hears(cx, &told).0, 1, "{told}: {says}");
+                            assert_eq!(app.hears(cx, &told).0, 1, "handed over: {says}");
                         }
                     }
                 }
@@ -355,4 +355,57 @@ fn a_question_under_a_long_reason_comes_into_view(cx: &mut TestAppContext) {
             }
         });
     }
+}
+
+/// The question before a production system is a sentence, and all of it
+/// stands in the column of the page: in the smallest window it goes on in a
+/// second line where it has to, over the system and the way out.
+#[gpui::test]
+fn the_question_about_production_ends_where_the_page_does(cx: &mut TestAppContext) {
+    let _mode = ds::tests::lock_mode();
+    let app = open(cx, consultant());
+    let window = size(px(LEAST_SIZE.0), px(LEAST_SIZE.1));
+    app.see(cx).simulate_resize(window);
+    let mut lines = Vec::new();
+    for text in [TextSize::Large, TextSize::Standard] {
+        let look = Appearance {
+            choice: ThemeChoice::Light,
+            prefs: A11yPrefs::default(),
+            text_size: ds::text_size_points(text),
+        };
+        cx.update(|cx| ds::apply(cx, look));
+        for language in [Language::German, Language::English] {
+            for by in [PressedBy::Click, PressedBy::Return] {
+                shown_in::with(language, || {
+                    let says = format!("{text:?}, {language:?}, {by:?}");
+                    app.pick(cx, "Ticket portal");
+                    app.pick(cx, "NHP 100");
+                    app.with(cx, |view, window, cx| {
+                        let now = cx.background_executor().now();
+                        view.press(by, now, window, cx);
+                        view.draw_all(cx);
+                    });
+                    assert!(app.asks(cx), "{says}");
+                    let mut at = |part| app.at(cx, part).unwrap_or_else(|| panic!("{part}"));
+                    // The button goes to the end of the column in this window.
+                    let page = at("fp-entry-column");
+                    let end = at("fp-main-action").right();
+                    let (word, asks) = (at("fp-question-word"), at("fp-state-line"));
+                    let (about, no) = (at("fp-question-about"), at("fp-quiet-verb"));
+                    assert!(word.left() >= page.left(), "{says}: {word:?}");
+                    assert!(asks.left() > word.right(), "{says}: {asks:?}");
+                    assert!(asks.right() <= end, "{says}: {asks:?}");
+                    assert!((asks.top() - word.top()).abs() < px(0.5), "{says}");
+                    assert!(about.top() >= asks.bottom(), "{says}: {about:?}");
+                    assert!(about.right() <= no.left(), "{says}: {about:?} {no:?}");
+                    assert!(no.bottom() > asks.bottom(), "{says}: {no:?}");
+                    assert!(app.has_both_answers_in_view(cx), "{says}");
+                    lines.push((asks.size.height / word.size.height).round());
+                });
+            }
+        }
+    }
+    // The letters of a test are wider than those of a window.
+    assert_eq!(lines[0], 2., "the long one with large text: {lines:?}");
+    assert!(lines.contains(&1.), "{lines:?}");
 }
