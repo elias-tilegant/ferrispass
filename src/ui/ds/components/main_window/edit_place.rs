@@ -15,7 +15,7 @@ use gpui::{
     App, ClickEvent, Div, ElementId, Entity, FocusHandle, InteractiveElement as _, IntoElement,
     KeyDownEvent, ParentElement as _, Pixels, RenderOnce, Role, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, accesskit::Live, canvas, div, fill,
-    linear_color_stop, linear_gradient, px,
+    linear_color_stop, linear_gradient, prelude::FluentBuilder as _, px,
 };
 use gpui_component::FocusableExt as _;
 use gpui_component::input::{Enter, Escape, Input, InputState, MoveDown, MoveUp};
@@ -38,8 +38,9 @@ use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
 
-/// The width of the plain list and of the tree, in points. A stacked entry is
-/// narrower than the tree, and both lists take all of its column.
+/// The width of the tree, in points. The plain list is as wide as its widest
+/// row, from `LIST` up to that. A stacked entry is narrower than the tree, and
+/// both lists take all of its column.
 const LIST: f32 = 260.;
 const TREE: f32 = 340.;
 
@@ -329,11 +330,18 @@ impl PlaceWord {
         let list = match open.search {
             None => {
                 places.push(new_folder);
+                let style = TextStyle::Callout;
+                let widest = places.iter().map(|row| row.width(style, window));
+                let widest = widest.fold(0., f32::max);
                 DropList {
                     id,
                     name,
-                    width: if self.shape.stacked() { TREE } else { LIST },
-                    style: TextStyle::Callout,
+                    width: if self.shape.stacked() {
+                        TREE
+                    } else {
+                        widest.clamp(LIST, TREE)
+                    },
+                    style,
                     rows: places,
                     at: open.at,
                     typed: Typed::Letters,
@@ -516,7 +524,8 @@ impl Tree {
                     .child(tree)
                     .children(fades(&scroll, cx)),
             )
-            .child(parting(cx))
+            // Without a row over it, the line under the search is enough.
+            .when(count > 0, |this| this.child(parting(cx)))
             .child(new_folder)
             .child(announced(
                 div().id("marked").absolute().size_0(),
@@ -582,7 +591,7 @@ fn fades(scroll: &ScrollHandle, cx: &App) -> [Div; 2] {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
 
     use gpui::{AppContext as _, Focusable as _, Modifiers, TestAppContext, VisualTestContext};
 
@@ -785,6 +794,59 @@ mod tests {
             [("Test systems, Nordhafen, S/4HANA", Live::Polite)]
         );
         assert!(heard::names(&said).contains(&"New folder “test” in Nordhafen"));
+    }
+
+    /// While a new folder gets its name, there is no other row in the list, and
+    /// one line under the search, not two.
+    #[gpui::test]
+    fn a_list_without_a_folder_has_one_line(cx: &mut TestAppContext) {
+        for (places, is_parted) in [(some_places(), true), (Vec::new(), false)] {
+            let kept = Search::default();
+            let row = format!("fp-drop-row-{}", places.len());
+            let (_, _, cx) = window(cx, move |window, cx| {
+                let state = search(&kept, "", window, cx);
+                Some(PlaceList::new(places.clone(), 0).searches(&state))
+            });
+            let rows = cx.debug_bounds("fp-place-rows").expect("the rows");
+            let new = cx.debug_bounds(row.leak()).expect("the last row");
+            assert_eq!(new.top() > rows.bottom(), is_parted);
+        }
+    }
+
+    /// The plain list is as wide as its widest row. Where that is more than it
+    /// can be the keys of the last row go, and its words are cut last.
+    #[gpui::test]
+    fn the_plain_list_has_room_for_its_words(cx: &mut TestAppContext) {
+        let letters = Rc::new(Cell::new(0));
+        let length = letters.clone();
+        let (_, _, cx) = window(cx, move |_, _| {
+            let list = PlaceList::new(some_places(), 0);
+            Some(list.new_folder_in("m".repeat(length.get())))
+        });
+        let mut looks = Vec::new();
+        for length in 1..50 {
+            letters.set(length);
+            cx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+            });
+            let list = cx.debug_bounds("fp-drop-list").expect("the list");
+            let keys = cx.debug_bounds("fp-drop-keys").is_some();
+            let is_cut = cx.debug_bounds("fp-name-fade").is_some();
+            looks.push((list.size.width, keys, is_cut));
+        }
+        let (narrow, wide) = (looks[0].0, looks[looks.len() - 1].0);
+        assert!(looks.is_sorted_by_key(|look| look.0));
+        looks.dedup_by_key(|(width, keys, is_cut)| {
+            let is_between = *width > narrow && *width < wide;
+            (is_between, *width == wide, *keys, *is_cut)
+        });
+        let looks: Vec<_> = looks.iter().map(|look| (look.1, look.2)).collect();
+        assert_eq!(
+            looks,
+            [(true, false), (true, false), (false, false), (false, true)],
+            "as it is, wider, without the keys, and cut"
+        );
     }
 
     /// Folders have long names, and a small entry has little room: both lists

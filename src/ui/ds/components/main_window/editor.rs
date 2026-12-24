@@ -406,6 +406,9 @@ pub struct EditField {
 }
 
 impl EditField {
+    /// The width of a date with the button that takes it away, in points.
+    pub const DATE: f32 = 184.;
+
     /// `name` is what VoiceOver reads, the label beside the field. Panics on
     /// an empty name, in every build.
     pub fn new(
@@ -1712,6 +1715,8 @@ mod tests {
     use super::super::field_line::FieldLine;
     use super::super::nodes::heard;
     use super::*;
+    use crate::i18n::Language;
+    use crate::i18n::fmt::written_date;
 
     fn draw(cx: &mut VisualTestContext) {
         cx.update(|window, cx| {
@@ -1743,6 +1748,25 @@ mod tests {
             cx.new(|cx| InputState::new(window, cx).default_value(value.to_string()))
         })
         .clone()
+    }
+
+    /// The year of a date is what somebody has to see. The longest one shows
+    /// whole in its field, beside the button that takes the field away.
+    #[gpui::test]
+    fn a_date_shows_with_its_year(cx: &mut TestAppContext) {
+        let day = chrono::NaiveDate::from_ymd_opt(2028, 9, 28).expect("a day");
+        for language in [Language::German, Language::English] {
+            let kept: Kept<InputState> = Rc::default();
+            let cx = probe::window(cx, move |window, cx| {
+                let state = text(&kept, &written_date(day, language), window, cx);
+                let away = Tool::new("away", FpIcon::Close, "Remove");
+                let field = EditField::new("until", "Valid until", &state).tool(away);
+                let field = field.width(EditField::DATE);
+                div().p(px(20.)).w(px(400.)).child(field).into_any_element()
+            });
+            draw(cx);
+            assert_eq!(fades(cx), 0, "{language:?}");
+        }
     }
 
     /// Several short fields go on in the next line where the entry has no room

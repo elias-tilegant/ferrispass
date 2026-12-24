@@ -102,7 +102,7 @@ fn look_of(field: &FormField, kind: EditKind) -> (bool, Option<f32>) {
         FormField::ConnectWith => (false, Some(120.)),
         FormField::Port => (true, Some(82.)),
         FormField::Entry(EntryField::Expires) if kind == EditKind::Card => (true, Some(94.)),
-        FormField::Entry(EntryField::Expires) => (false, Some(OWN_NAME)),
+        FormField::Entry(EntryField::Expires) => (false, Some(EditField::DATE)),
         FormField::Entry(EntryField::Extra(name)) => match name.as_str() {
             KEY_SID | KEY_CLIENT => (true, Some(76.)),
             KEY_INSTANCE => (true, Some(82.)),

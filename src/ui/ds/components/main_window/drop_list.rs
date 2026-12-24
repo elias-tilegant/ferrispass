@@ -24,8 +24,9 @@ use gpui::{
 
 use super::super::action_list::box_shadows;
 use super::super::keycap::{keys_text, parse_keys};
+use super::editor::width_of;
 use super::mark::VaultMark;
-use super::name::FadingName;
+use super::name::{FadingName, Fitting};
 use super::nodes::spoken;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
@@ -44,6 +45,13 @@ const DEEPEST: usize = 6;
 /// How far a list starts left of its word where the tile stands right before
 /// that, in points: over everything under the word, and clear of the tile.
 pub(super) const BY_TILE: f32 = 8.;
+
+/// The sign a row begins with, and how far apart the parts of a row are, in
+/// points. The end of a row stands a little further off, and from the edge.
+const SIGN: f32 = 16.;
+const APART: f32 = 10.;
+const BEFORE_END: f32 = APART + dimension::SPACE_8;
+const BY_END: f32 = 10.;
 
 /// Between a list and the lower edge of the entry, in pixels.
 const FOOT: f32 = dimension::SPACE_12;
@@ -165,6 +173,39 @@ impl DropRow {
 
     fn is_chosen(&self) -> bool {
         self.chosen == Some(true)
+    }
+
+    /// How wide a list has to be for all of the row, with its text in `style`,
+    /// in points.
+    pub(super) fn width(&self, style: TextStyle, window: &Window) -> f32 {
+        let plain = TextStyle::Callout.weight();
+        let weight = if self.is_chosen() {
+            TextStyle::Headline.weight()
+        } else {
+            plain
+        };
+        let caption = |words: &str| {
+            let words = width_of(
+                words,
+                TextStyle::Caption,
+                TextStyle::Caption.weight(),
+                window,
+            );
+            BEFORE_END + words + BY_END
+        };
+        let end = match &self.end {
+            End::Words(words) => caption(words),
+            End::Keys(keys) => caption(&keys_text(&parse_keys(keys))),
+            End::Digit(digit) => caption(&digit.to_string()),
+            End::Sample(sample) => caption(sample),
+            End::Check if self.is_chosen() => BEFORE_END + SIGN + BY_END,
+            End::Check | End::Nothing | End::KeysUnseen(_) => dimension::SPACE_6,
+        };
+        let behind = self.behind.as_ref();
+        let behind = behind.map(|words| APART + width_of(words, TextStyle::Callout, plain, window));
+        let begins = dimension::SPACE_8 + LEVEL * steps_in(self.level) + SIGN + APART;
+        let label = width_of(&self.label, style, weight, window);
+        2. * dimension::SPACE_6 + begins + label + behind.unwrap_or_default() + end
     }
 
     /// What VoiceOver reads after the label.
@@ -326,7 +367,8 @@ pub(super) fn row(
         .flex_none()
         .items_center()
         .justify_center()
-        .w(u(16.))
+        .w(u(SIGN))
+        .mr(u(APART))
         .map(|this| match row.sign {
             Sign::Glyph(icon) => this.child(sign(icon)),
             Sign::Vault(mark) => this.child(mark),
@@ -355,9 +397,8 @@ pub(super) fn row(
             .child(words)
     };
     let ends = match &row.end {
-        End::Nothing | End::KeysUnseen(_) => None,
+        End::Nothing | End::Keys(_) | End::KeysUnseen(_) => None,
         End::Words(words) => Some(caption(words.clone())),
-        End::Keys(keys) => Some(caption(keys_text(&parse_keys(keys)))),
         End::Digit(digit) => Some(caption(digit.to_string().into())),
         End::Sample(sample) => Some(
             // A space of mono is as wide as a letter, and two groups would
@@ -381,6 +422,18 @@ pub(super) fn row(
     let keys = match &row.end {
         End::Keys(keys) | End::KeysUnseen(keys) => Some(keys_text(&parse_keys(keys))),
         End::Digit(digit) => Some(digit.to_string().into()),
+        _ => None,
+    };
+    // They are in the menu bar as well, so the words go before them.
+    let seen_keys = match &row.end {
+        End::Keys(keys) => {
+            let keys = caption(keys_text(&parse_keys(keys)))
+                .debug_selector(|| "fp-drop-keys".into())
+                .pr(u(BY_END - dimension::SPACE_6));
+            let height = u(TextStyle::Caption.line_height());
+            let keys = Fitting::of([keys], "", height).at_the_end();
+            Some(keys.or_nothing(u(BEFORE_END)))
+        }
         _ => None,
     };
     let role = match (speaks, row.chosen) {
@@ -422,11 +475,10 @@ pub(super) fn row(
         .relative()
         .flex()
         .items_center()
-        .gap(u(10.))
         .min_h(u(DROP_ROW))
         .pl(u(dimension::SPACE_8 + LEVEL * steps_in(row.level)))
         .pr(u(if ends.is_some() {
-            10.
+            BY_END
         } else {
             dimension::SPACE_6
         }))
@@ -454,6 +506,7 @@ pub(super) fn row(
             behind.style().flex_shrink = Some(1000.);
             behind
                 .flex()
+                .ml(u(APART))
                 .min_w(px(0.))
                 .text_style(TextStyle::Callout)
                 .text_color(colors.text_secondary.hsla)
@@ -465,10 +518,11 @@ pub(super) fn row(
                 .flex()
                 .flex_1()
                 .flex_shrink_0()
-                .pl(u(dimension::SPACE_8))
+                .pl(u(BEFORE_END))
                 .justify_end()
                 .child(end)
-        }));
+        }))
+        .children(seen_keys);
     div().flex().flex_col().flex_none().w_full().child(row)
 }
 
@@ -1153,8 +1207,8 @@ mod tests {
         assert!(said.iter().all(|row| row.pressable));
     }
 
-    /// Keys that are not drawn leave their room to the label, and what stands
-    /// behind a name gives way before the name does.
+    /// Keys leave their room to the label, drawn or not, and what stands behind
+    /// a name gives way before the name does.
     #[gpui::test]
     fn the_name_of_a_row_is_cut_last(cx: &mut TestAppContext) {
         let mut drawn = |width: Pixels, end: End, behind: Option<&'static str>| {
@@ -1175,10 +1229,8 @@ mod tests {
             |end, behind| drawn(width, end, behind).size.width < name.size.width - px(0.5);
         assert!(!is_cut(End::Nothing, None));
         assert!(!is_cut(End::KeysUnseen("shift-cmd-n"), None));
-        assert!(
-            is_cut(End::Keys("shift-cmd-n"), None),
-            "drawn, they take room"
-        );
+        assert!(!is_cut(End::Keys("shift-cmd-n"), None), "they go first");
+        assert!(is_cut(End::Words("no folder".into()), None));
         let long = "Nordhafen AG, S/4HANA und noch viel weiter innen";
         assert!(!is_cut(End::Nothing, Some(long)));
     }

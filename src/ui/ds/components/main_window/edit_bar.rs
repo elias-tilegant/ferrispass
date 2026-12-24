@@ -34,6 +34,8 @@ pub struct SaveButton {
     keys: &'static str,
     /// Fewer words for a narrow entry.
     short: Option<SharedString>,
+    /// What VoiceOver reads after the label, where the bar does not show it.
+    unsaved: Option<SharedString>,
     narrow: bool,
     calm: bool,
     ringed: bool,
@@ -45,6 +47,7 @@ impl SaveButton {
             press: Press::new(id, label),
             keys: "cmd-s",
             short: None,
+            unsaved: None,
             narrow: false,
             calm: false,
             ringed: false,
@@ -156,6 +159,7 @@ impl RenderOnce for SaveButton {
         spoken(
             button
                 .active(|style| style.opacity(PRESSED_OPACITY))
+                .when_some(self.unsaved, |this, count| this.aria_value(count))
                 .aria_keyshortcuts(keys),
         )
         .children((ringed || ring).then(|| outside_ring(colors.focus_ring.hsla, None)))
@@ -262,6 +266,16 @@ impl RenderOnce for EditBar {
             shape.label() + shape.gap()
         };
         self.save.narrow = shape.narrow();
+        // The labels of the fields say what changed where the bar has no room
+        // to count. They are not heard from up here, so the button has it.
+        let full = shape.step() == EntryStep::Full;
+        let counts = !stacked && (full || !matches!(self.says, Says::Count(_, _, false)));
+        if let Says::Count(words, ..) = &self.says
+            && !words.is_empty()
+            && !counts
+        {
+            self.save.unsaved = Some(words.clone());
+        }
         let verbs: Vec<_> = self
             .verbs
             .into_iter()
@@ -309,11 +323,8 @@ impl RenderOnce for EditBar {
         // What is before the words gives way first.
         let before = || div().flex_1().min_w(px(0.)).max_w(u(left));
         match self.says {
-            Says::Count(words, short, always) => {
-                // The labels of the fields say what changed where the bar has
-                // no room to count.
-                let full = shape.step() == EntryStep::Full;
-                let shown = !words.is_empty() && !stacked && (always || full);
+            Says::Count(words, short, _) => {
+                let shown = !words.is_empty() && counts;
                 let long = full.then(|| words.clone());
                 let height = u(TextStyle::Callout.line_height());
                 let says = says
@@ -445,6 +456,12 @@ mod tests {
             );
             assert_eq!(said[2].description, "");
             assert_eq!(said[6].description, "The system number has two digits.");
+            // Nobody hears the count from the button where the bar shows it.
+            let unsaved = match step {
+                EntryStep::Stacked => "3 changes, not saved",
+                _ => "",
+            };
+            assert_eq!([&said[2].value, &said[6].value], [unsaved, ""], "{step:?}");
         }
     }
 
@@ -694,6 +711,7 @@ mod tests {
             .into_any_element()
         });
         assert_eq!(heard::names(&said)[1..], ["Discard", "Close", "Save again"]);
+        assert_eq!(said[3].value, "2 changes, not saved");
         assert_eq!(
             heard::read_out(&said),
             [("2 changes, not saved", Live::Polite)]
