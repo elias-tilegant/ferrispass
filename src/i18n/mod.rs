@@ -16,6 +16,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod calendar;
 pub mod fmt;
 /// Lets a test read the texts in either language. The locale of rust-i18n is
 /// one for the whole process, and the other tests run at the same time, so
@@ -171,6 +172,7 @@ const CATALOGUES: &[(&str, &str)] = &[
         include_str!("../../locales/after_leave.yml"),
     ),
     ("bundle.yml", include_str!("../../locales/bundle.yml")),
+    ("calendar.yml", include_str!("../../locales/calendar.yml")),
     ("common.yml", include_str!("../../locales/common.yml")),
     ("editor.yml", include_str!("../../locales/editor.yml")),
     ("glossary.yml", include_str!("../../locales/glossary.yml")),
