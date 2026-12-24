@@ -43,7 +43,7 @@ pub struct Abilities {
 }
 
 /// The page in words.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct AfterLeaveVm {
     pub vault: OpenVaultId,
     /// The vault's name, above the list.
@@ -60,16 +60,16 @@ pub struct AfterLeaveVm {
     pub steps: [Step; 4],
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Group {
     pub title: SharedString,
     pub rows: Vec<Row>,
     /// How the passwords of its entries stand, once there is a day.
-    standing: Option<GroupStanding>,
+    pub(super) standing: Option<GroupStanding>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum GroupStanding {
+pub(super) enum GroupStanding {
     /// That person knows it, or nobody can tell.
     ToChange,
     New,
@@ -87,7 +87,7 @@ impl Group {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Row {
     pub key: EntryInVault,
     pub title: SharedString,
@@ -109,7 +109,7 @@ impl Row {
 }
 
 /// The field with the last day.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Day {
     pub label: SharedString,
     pub chosen: Option<NaiveDate>,
@@ -120,7 +120,7 @@ pub struct Day {
     pub remove: Option<SharedString>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Step {
     /// The number, or a check mark once FerrisPass can see that it is done.
     pub number: usize,
@@ -138,7 +138,7 @@ pub enum StepAction {
 }
 
 /// The bar under the third step.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Progress {
     pub new: usize,
     pub all: usize,

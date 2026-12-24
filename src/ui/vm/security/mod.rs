@@ -24,12 +24,15 @@
 //! password stays where it was, and the others keep their order. Leaving the
 //! page ends both.
 
+mod debug;
 mod list;
 pub(in crate::ui::vm) mod names;
 mod notice;
 
 #[cfg(test)]
 mod random_tests;
+#[cfg(test)]
+pub(in crate::ui::vm) mod said;
 #[cfg(test)]
 mod tests;
 
@@ -131,7 +134,7 @@ enum KnownBy {
 }
 
 /// The page in words.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct SecurityVm {
     pub title: SharedString,
     /// How many entries need care, for the title and for the sidebar. `None`
@@ -148,14 +151,14 @@ pub struct SecurityVm {
 }
 
 /// One line of the list.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub enum Item {
     Group(SharedString),
     Entry(Box<Row>),
 }
 
 /// An entry in the list.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct Row {
     pub key: EntryInVault,
     /// As the app shows names. The view cuts it to the width there is.
@@ -206,7 +209,7 @@ pub enum RowState {
 }
 
 /// A quiet row behind the entries.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum EndRow {
     /// "1 hidden", "Show".
     Hidden {
@@ -221,7 +224,7 @@ pub enum EndRow {
 }
 
 /// What stands beside the list.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub enum Beside {
     /// Nothing is selected.
     Overview(Overview),

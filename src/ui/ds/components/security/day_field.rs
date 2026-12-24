@@ -89,7 +89,7 @@ pub fn bind_keys(cx: &mut App) {
 }
 
 /// Somebody picked a day, or took it away.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct DayPicked(pub Option<NaiveDate>);
 
 /// The calendar while it is open.
@@ -111,7 +111,7 @@ struct Parts {
 }
 
 /// The day and the words around it, new with every frame.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct DayShown {
     /// What the day is, on the axis: "Last day".
     pub label: SharedString,
@@ -486,6 +486,23 @@ impl DayField {
 const DOT: f32 = 3.;
 
 impl EventEmitter<DayPicked> for DayField {}
+
+/// When somebody was there last is nobody's business in a log. These two say
+/// only whether there is a day.
+impl std::fmt::Debug for DayPicked {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "DayPicked(is_a_day: {})", self.0.is_some())
+    }
+}
+
+impl std::fmt::Debug for DayShown {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("DayShown")
+            .field("is_a_day", &self.day.is_some())
+            .finish()
+    }
+}
 
 impl Focusable for DayField {
     fn focus_handle(&self, _: &App) -> FocusHandle {

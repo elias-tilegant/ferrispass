@@ -22,7 +22,7 @@ use crate::ui::vm::save::{InTheBar, not_saved};
 use crate::{tp, tr};
 
 /// What there is to do, large the first of it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Overview {
     pub title: SharedString,
     /// How much was checked.
@@ -39,7 +39,7 @@ pub struct Overview {
 }
 
 /// The entry to start with.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct First {
     pub key: EntryInVault,
     pub label: SharedString,
@@ -48,7 +48,7 @@ pub struct First {
     pub verb: SharedString,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct UnsavedVault {
     /// Its name.
     pub title: SharedString,
@@ -59,7 +59,7 @@ pub struct UnsavedVault {
     pub verb: Option<SharedString>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct LockedVault {
     pub path: PathBuf,
     pub title: SharedString,
@@ -67,7 +67,7 @@ pub struct LockedVault {
     pub verb: SharedString,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Count {
     pub reason: Reason,
     pub number: usize,
@@ -76,7 +76,7 @@ pub struct Count {
 }
 
 /// One line of an overview with nothing left to do.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Check {
     /// With a check mark.
     Fine {

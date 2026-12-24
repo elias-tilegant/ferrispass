@@ -441,3 +441,22 @@ fn a_day_is_written_once_however_many_entries_have_it() {
     };
     assert_eq!(written(40), written(1));
 }
+
+/// The page has the names of a team's logins and the day somebody was there
+/// last. A log has neither.
+#[test]
+fn a_log_does_not_say_who_has_left() {
+    let (state, id) = opened_with("log", some_entries(), day());
+    let vm = show(&state, id);
+    let texts = crate::ui::vm::security::said::when_someone_leaves(&vm).join("\n");
+    for part in ["Team Harbor", "NHP 100", "11-30", "me"] {
+        assert!(texts.contains(part), "the page says it: {part}");
+    }
+    for printed in [format!("{vm:?}"), format!("{vm:#?}")] {
+        let mut rest = printed;
+        for row in vm.groups.iter().flat_map(|group| &group.rows) {
+            rest = rest.replace(&format!("{:?}", row.key.id), "");
+        }
+        assert!(!rest.contains('"') && !rest.contains("2026"), "{rest}");
+    }
+}

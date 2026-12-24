@@ -343,3 +343,26 @@ fn the_calendar_stays_on_the_sheet(cx: &mut TestAppContext) {
         assert!((free.top() - now.top() - up).abs() <= px(0.5), "{less:?}");
     }
 }
+
+/// Neither the day nor the words about it get into a log.
+#[test]
+fn a_log_does_not_say_which_day() {
+    let day = date(2026, 11, 30);
+    let shown = DayShown {
+        label: "Last day".into(),
+        day: Some(day),
+        today: date(2026, 12, 23),
+        text: "30 November".into(),
+        note: "Only the day is kept.".into(),
+        remove: "Remove the day".into(),
+    };
+    for text in [
+        format!("{shown:?}"),
+        format!("{shown:#?}"),
+        format!("{:?}", DayPicked(Some(day))),
+    ] {
+        for part in ["2026", "30", "Nov", "11", "12"] {
+            assert!(!text.contains(part), "{text}");
+        }
+    }
+}

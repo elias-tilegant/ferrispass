@@ -1679,3 +1679,44 @@ fn vaults_that_read_the_same_say_where_they_are() {
     let locked = overview.iter().filter(|line| line.contains("Alt"));
     assert_eq!(locked.count(), 1, "{overview:?}");
 }
+
+/// What the page knows is nobody's business in a log. It prints which entry
+/// something is about by the id, as the rest of the window does, and no other
+/// text at all.
+#[test]
+fn a_log_does_not_say_what_the_page_knows() {
+    let mut state = full("log");
+    let mut page = page(&state);
+    let check = |page: &SecurityPage| {
+        let page = vm(page);
+        let texts = said::on_the_page(page).join("\n");
+        let ids: Vec<String> = page
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Entry(row) => Some(format!("{:?}", row.key.id)),
+                Item::Group(_) => None,
+            })
+            .collect();
+        for printed in [format!("{page:?}"), format!("{page:#?}")] {
+            let mut rest = printed.clone();
+            for id in &ids {
+                rest = rest.replace(id, "");
+            }
+            assert!(!rest.contains('"'), "a text: {rest}");
+            assert!(!rest.contains('/'), "a path: {rest}");
+        }
+        texts
+    };
+    let overview = check(&page);
+    for name in ["Team Harbor", "Attic", "NHP 100", "Shop", "/tmp/"] {
+        assert!(overview.contains(name), "the page says it: {name}");
+    }
+    select(&mut page, &state, "Shop");
+    assert!(check(&page).contains("Movie night"));
+    change(&mut state, &mut page, "Shop", STRONG[3]);
+    page.show_hidden();
+    state.fail_vault_save_for_test(row(&page, "Shop").key.vault);
+    page.refresh(&state, &around());
+    assert!(check(&page).contains("Old forum"));
+}

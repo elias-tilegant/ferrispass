@@ -14,7 +14,7 @@ use crate::ui::vm::panel::web_url;
 use crate::ui::vm::save::not_saved;
 use crate::{tp, tr};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Notice {
     pub tone: Tone,
     pub headline: SharedString,
@@ -46,7 +46,7 @@ pub enum Tone {
 }
 
 /// One numbered step.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Step {
     pub number: usize,
     pub title: SharedString,
@@ -57,7 +57,7 @@ pub struct Step {
     pub spoken: SharedString,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct StepVerb {
     pub word: SharedString,
     pub action: StepAction,
@@ -72,7 +72,7 @@ pub enum StepAction {
     SignIn,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct MainVerb {
     pub word: SharedString,
     pub action: MainAction,

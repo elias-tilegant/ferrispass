@@ -347,6 +347,9 @@ impl Visitor {
             return;
         };
         assert!(!self.paths.is_empty(), "no page after a lock");
+        for text in said::on_the_page(&vm) {
+            self.no_password_in(&text);
+        }
         self.no_password_in(&format!("{vm:?}"));
         self.no_password_in(&format!("{:?}", self.state));
         self.check_the_leaving_page();
@@ -441,7 +444,7 @@ impl Visitor {
         hidden: &BTreeSet<&EntryInVault>,
         pending: usize,
     ) {
-        let said = format!("{vm:?}");
+        let said = said::on_the_page(vm).join("\n");
         let nothing = said.contains("Nothing to do right now");
         let nothing_else = said.contains("Nothing else to do");
         let done = pending == 0 && open.is_empty();
@@ -524,6 +527,9 @@ impl Visitor {
         for (vault, _) in self.state.shared_vaults() {
             let page = after_leave(&self.state, vault, Abilities::default(), self.now);
             let page = page.expect("a page for a shared vault");
+            for text in said::when_someone_leaves(&page) {
+                self.no_password_in(&text);
+            }
             self.no_password_in(&format!("{page:?}"));
             let rows = page.groups.iter().flat_map(|group| &group.rows);
             let keys: BTreeSet<EntryInVault> = rows.map(|row| row.key.clone()).collect();
