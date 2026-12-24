@@ -27,7 +27,15 @@ pub fn for_vault(vault: &Path) -> EmergencySheet {
 /// Opens the print dialog for `sheet` on `window`, unless there is one
 /// already. True once it was printed or saved from there. False if somebody
 /// cancelled, and if no dialog came up.
-pub fn print(sheet: &EmergencySheet, window: AnyWindowHandle, cx: &mut App) -> Task<bool> {
+///
+/// It comes up a moment later, and only if it `is_wanted` by then: the window
+/// may show something else.
+pub fn print(
+    sheet: &EmergencySheet,
+    window: AnyWindowHandle,
+    is_wanted: impl FnOnce(&App) -> bool + 'static,
+    cx: &mut App,
+) -> Task<bool> {
     let paper = system::paper();
     let pdf = system::pdf(sheet, paper);
     let title = sheet.file_name();
@@ -35,6 +43,9 @@ pub fn print(sheet: &EmergencySheet, window: AnyWindowHandle, cx: &mut App) -> T
     // once. So it must not come up while the app's state is borrowed.
     cx.spawn(async move |cx| {
         let title = title.trim_end_matches(".pdf");
+        if !cx.update(|cx| is_wanted(cx)) {
+            return false;
+        }
         let window = window.update(cx, |_, window, _| system::window_of(window));
         let answer = window
             .ok()

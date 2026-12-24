@@ -143,6 +143,38 @@ fn a_file_that_is_no_vault_has_no_field(cx: &mut TestAppContext) {
     app.on(cx, Step::Open);
 }
 
+/// The open panel for a key file may still be up when the vault opens, or
+/// turns out to be none. By then nobody is asked for a password.
+#[gpui::test]
+fn a_key_file_is_for_a_page_that_asks_for_a_password(cx: &mut TestAppContext) {
+    let app = start(cx);
+    let file = no_vault("Ohne Feld");
+    app.opens(cx, &file);
+    let ask = |cx: &mut TestAppContext| {
+        app.with(cx, |view, window, cx| view.choose_a_key_file(window, cx));
+        assert!(cx.did_prompt_for_paths());
+    };
+    let answer = |cx: &mut TestAppContext| {
+        cx.simulate_path_prompt_response(|_| Some(vec![home().join("Zu spät.keyx")]));
+        cx.run_until_parked();
+        assert_eq!(app.key_file(cx), None);
+        assert!(!app.password_has_the_caret(cx), "nobody sees that field");
+    };
+    ask(cx);
+    app.sends(cx, "regen tuba");
+    let says = app.error(cx);
+    assert!(says.is_some());
+    answer(cx);
+    assert_eq!(app.error(cx), says);
+
+    app.opens(cx, &file);
+    ask(cx);
+    app.state
+        .update(cx, |state, cx| state.begin_open(file.clone(), cx));
+    cx.run_until_parked();
+    answer(cx);
+}
+
 /// And whatever is chosen instead of it gets an answer.
 #[gpui::test]
 fn another_file_is_chosen_instead_of_one_that_is_no_vault(cx: &mut TestAppContext) {

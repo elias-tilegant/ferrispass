@@ -293,7 +293,12 @@ impl FirstStartService {
             return;
         };
         self.is_printing = true;
-        let printed = emergency_sheet::print(&sheet, window, cx);
+        let this = cx.weak_entity();
+        let is_wanted = move |cx: &App| {
+            this.upgrade()
+                .is_some_and(|this| this.read(cx).flow.step() == Step::Sheet)
+        };
+        let printed = emergency_sheet::print(&sheet, window, is_wanted, cx);
         cx.spawn(async move |service, cx| {
             let is_out = printed.await;
             let _ = service.update(cx, |service, cx| {

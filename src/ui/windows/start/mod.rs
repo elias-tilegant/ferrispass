@@ -78,6 +78,10 @@ pub struct StartView {
     page: Page,
     /// The one of the service that the page is about.
     round: u64,
+    /// Goes up with each page that comes, also with one that was there before.
+    /// A dialog is for the visit it was opened on: an answer that comes once
+    /// this is another one is about something that is over.
+    visit: u64,
     /// The key that led to this page may still be down.
     is_new: bool,
     /// The window's own focus, where nothing on the page has it.
@@ -170,6 +174,7 @@ impl StartView {
             joining: None,
             page: Page::Step(Step::Over),
             round: 0,
+            visit: 0,
             is_new: true,
             focus: cx.focus_handle(),
             places: cx.focus_handle(),
@@ -223,7 +228,7 @@ impl StartView {
             return;
         }
         let round = self.service.read(cx).round();
-        if (page, round) != self.visit() {
+        if (page, round) != (self.page, self.round) {
             let before = std::mem::replace(&mut self.page, page);
             self.round = round;
             self.page_changed(before, window, cx);
@@ -231,12 +236,6 @@ impl StartView {
         self.code_follows(cx);
         self.lock_follows(window, cx);
         cx.notify();
-    }
-
-    /// What a dialog is opened for. An answer that comes once this is another
-    /// one is about something that is over.
-    fn visit(&self) -> (Page, u64) {
-        (self.page, self.round)
     }
 
     fn follow_joining(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -256,6 +255,7 @@ impl StartView {
     /// begins with, and puts the caret where it is needed. A page that stays
     /// through a lock begins anew as well.
     fn page_changed(&mut self, before: Page, window: &mut Window, cx: &mut Context<Self>) {
+        self.visit += 1;
         self.is_new = true;
         self.copied = None;
         self.held = None;

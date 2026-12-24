@@ -241,6 +241,23 @@ fn one_dialog_at_a_time_and_only_paper_counts(cx: &mut TestAppContext) {
     }
 }
 
+/// The dialog comes up a moment later. Somebody may have gone on by then, and
+/// the next page has nothing to do with paper.
+#[gpui::test]
+fn no_print_dialog_comes_up_over_the_next_page(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    app.up_to_the_button("Weitergegangen", cx);
+    app.act(cx, FirstStartService::check);
+    cx.run_until_parked();
+    app.act(cx, |service, _| assert!(service.sheet().is_some()));
+    app.print(cx);
+    app.act(cx, |service, cx| service.act(cx, FirstStart::sheet_done));
+    cx.run_until_parked();
+    assert_eq!(app.step(cx), Step::Ready);
+    assert!(PRINTED.take().is_empty());
+    assert!(!app.act(cx, |service, _| service.is_printing));
+}
+
 #[gpui::test]
 fn a_lock_wipes_the_words_and_locks_the_new_vault(cx: &mut TestAppContext) {
     let app = bench(cx);

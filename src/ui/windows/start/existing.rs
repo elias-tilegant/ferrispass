@@ -113,7 +113,7 @@ impl StartView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let visit = self.visit();
+        let visit = self.visit;
         let files = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -125,9 +125,9 @@ impl StartView {
                 return;
             };
             let _ = view.update_in(cx, |view, window, cx| {
-                // A lock or another file may have come in the meantime.
+                // Another page, a lock or another file may have come.
                 if let Some(file) = files.into_iter().next()
-                    && view.visit() == visit
+                    && view.visit == visit
                 {
                     then(view, file, window, cx);
                 }
@@ -190,15 +190,19 @@ impl StartView {
 
     // ------------------------------------------------ the lock screen --
 
-    /// Whether the field for the password is on the page now. It is not while
-    /// the file is on its way or opens, nor for one that is no vault, nor
-    /// under another file that is held over the window. The caret, the
-    /// protection of what is typed and Return all depend on this.
-    fn asks_for_password(&self, window: &Window, cx: &App) -> bool {
+    /// Whether the page is about the password now. It is not while the file
+    /// is on its way or opens, nor for one that is no vault.
+    fn wants_a_password(&self, window: &Window, cx: &App) -> bool {
         self.page == Page::Step(Step::Unlock)
-            && self.held.is_none()
             && self.is_here(cx)
             && matches!(self.lock_stage(window, cx), Stage::Ask(_))
+    }
+
+    /// Whether the field for it can be seen as well. It cannot under another
+    /// file that is held over the window. The caret, the protection of what
+    /// is typed and Return all depend on this.
+    fn asks_for_password(&self, window: &Window, cx: &App) -> bool {
+        self.held.is_none() && self.wants_a_password(window, cx)
     }
 
     /// Whether the file is on this Mac.
@@ -313,12 +317,18 @@ impl StartView {
 
     /// Kept here and not in the state, which goes back to the one beside the
     /// vault after a password that does not fit.
+    ///
+    /// The vault may have opened while somebody was choosing, or turned out to
+    /// be none. Then there is nothing the key file could be for.
     pub(super) fn use_key_file(
         &mut self,
         file: Option<PathBuf>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.wants_a_password(window, cx) {
+            return;
+        }
         self.lock.key_file = Some(file);
         self.state
             .update(cx, |state, cx| state.clear_unlock_error(cx));

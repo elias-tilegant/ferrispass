@@ -145,7 +145,7 @@ impl StartView {
     }
 
     fn choose_a_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let visit = self.visit();
+        let visit = self.visit;
         let folders = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
@@ -158,7 +158,7 @@ impl StartView {
             };
             let _ = view.update(cx, |view, cx| {
                 if let Some(folder) = folders.into_iter().next()
-                    && view.visit() == visit
+                    && view.visit == visit
                 {
                     view.service
                         .update(cx, |service, cx| service.folder_chosen(folder, cx));

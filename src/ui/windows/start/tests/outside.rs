@@ -122,12 +122,40 @@ fn a_folder_is_for_the_page_it_was_asked_on(cx: &mut TestAppContext) {
     assert!(!answer(cx));
     app.keys(cx, "escape");
     ask(cx);
+    app.keys(cx, "enter");
+    app.keys(cx, "escape");
+    app.on(cx, Step::Place);
+    assert!(!answer(cx), "from an earlier visit");
+    ask(cx);
     cx.update(|cx| lock_all(LockReason::Session, cx));
     cx.run_until_parked();
     app.on(cx, Step::Place);
     assert!(!answer(cx), "from before a lock");
     ask(cx);
     assert!(answer(cx));
+}
+
+#[gpui::test]
+fn a_file_is_for_the_visit_it_was_asked_on(cx: &mut TestAppContext) {
+    let app = start(cx);
+    let ask = |cx: &mut TestAppContext| {
+        app.with(cx, |view, window, cx| view.choose_a_file(window, cx));
+        assert!(cx.did_prompt_for_paths());
+    };
+    let answer = |cx: &mut TestAppContext| {
+        cx.simulate_path_prompt_response(|_| Some(vec![some_file("Hin und her.kdbx")]));
+        cx.run_until_parked();
+    };
+    app.keys(cx, "2");
+    ask(cx);
+    app.keys(cx, "escape");
+    app.on(cx, Step::Welcome);
+    app.keys(cx, "2");
+    answer(cx);
+    app.on(cx, Step::Open);
+    ask(cx);
+    answer(cx);
+    app.on(cx, Step::Unlock);
 }
 
 /// The PDF is the one that was asked for, whatever came after the question.
@@ -184,6 +212,25 @@ fn hold(app: &Start, cx: &mut TestAppContext) -> bool {
     cx.simulate_event(FileDropEvent::Pending { position });
     cx.run_until_parked();
     cx.debug_bounds("fp-drop-area").is_some()
+}
+
+/// A key file that was chosen just then is taken. The caret waits for the
+/// field.
+#[gpui::test]
+fn a_key_file_is_taken_under_a_held_file(cx: &mut TestAppContext) {
+    let app = start(cx);
+    cx.update(|cx| incoming::open(some_file("Unter dem Schlüssel.kdbx"), cx));
+    cx.run_until_parked();
+    app.with(cx, |view, window, cx| view.choose_a_key_file(window, cx));
+    assert!(hold(&app, cx));
+    let key_file = some_file("Gehalten.keyx");
+    cx.simulate_path_prompt_response(|_| Some(vec![key_file.clone()]));
+    cx.run_until_parked();
+    assert_eq!(app.key_file(cx), Some(key_file));
+    app.see(cx).simulate_event(FileDropEvent::Exited);
+    cx.run_until_parked();
+    app.type_text(cx, "abc");
+    assert_eq!(app.secrets(cx), ["", "", "abc"]);
 }
 
 /// The page that comes under a held file may be one that takes none.
