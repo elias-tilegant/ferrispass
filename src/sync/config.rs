@@ -19,7 +19,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
@@ -31,8 +31,18 @@ pub struct SyncConfig {
     #[serde(default = "legacy_schema_version")]
     pub schema_version: u8,
     pub provider: SyncProvider,
-    /// User-facing identity (e.g. `alice@contoso.onmicrosoft.com`). Also used
-    /// as the Keychain account key when looking up the refresh token.
+    /// The Microsoft account, as Microsoft itself tells accounts apart. The
+    /// sign-in lies under it in the keychain. Settings of 0.9.6 and earlier
+    /// don't have it: see `sign_in`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "AccountId::or_none"
+    )]
+    pub account_id: Option<AccountId>,
+    /// The address of the account (e.g. `alice@contoso.onmicrosoft.com`). A
+    /// private and a work account can have the same one. 0.9.6 and earlier look
+    /// for the sign-in under it.
     pub account_email: String,
     /// Microsoft Graph site id of the form `{host},{site-guid},{web-guid}`.
     /// Stable across renames of the site's display name.
@@ -76,6 +86,32 @@ pub struct SyncConfig {
     /// the next sync reported Synced over an edit that existed on one machine.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub uploaded_local_revision: Option<String>,
+}
+
+/// What Microsoft Graph calls the `id` of an account. It is the name of an
+/// entry in the keychain and comes from a file that anybody can change, so only
+/// what can be one gets in: an empty name would find every entry.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct AccountId(String);
+
+impl AccountId {
+    /// Microsoft does not say what an id looks like. For an account at work it
+    /// is a GUID. This keeps out an address and anything nobody can read.
+    pub fn new(id: &str) -> Option<Self> {
+        let is_one = (1..=64).contains(&id.len())
+            && (id.bytes()).all(|byte| byte.is_ascii_alphanumeric() || byte == b'-');
+        is_one.then(|| Self(id.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// Settings with something else in this place are read as if they had none.
+    fn or_none<'de, D: Deserializer<'de>>(settings: D) -> Result<Option<Self>, D::Error> {
+        let found = serde_json::Value::deserialize(settings)?;
+        Ok(found.as_str().and_then(Self::new))
+    }
 }
 
 /// Digest of a vault file's bytes, for comparing what is on disk against what
@@ -125,6 +161,7 @@ impl SyncConfig {
         Self {
             schema_version: CURRENT_SCHEMA_VERSION,
             provider: SyncProvider::ICloudDrive,
+            account_id: None,
             account_email: String::new(),
             site_id: String::new(),
             drive_id: String::new(),
@@ -269,7 +306,23 @@ pub fn save(config: &SyncConfig) -> Result<(), ConfigError> {
 }
 
 /// See [`load_unlocked`].
+///
+/// Whoever syncs saves the copy it began with, and the app can have noted the
+/// account since then. What the disk knows about it stays if the copy does not.
 pub fn save_unlocked(config: &SyncConfig) -> Result<(), ConfigError> {
+    let there = load_unlocked(&config.local_path).ok().flatten();
+    let Some(there) = there.filter(|there| same_relationship(there, config)) else {
+        return write_unlocked(config);
+    };
+    write_unlocked(&SyncConfig {
+        account_id: config.account_id.clone().or(there.account_id),
+        tenant: config.tenant.clone().or(there.tenant),
+        ..config.clone()
+    })
+}
+
+/// The same for exactly these settings, whatever is there.
+pub(super) fn write_unlocked(config: &SyncConfig) -> Result<(), ConfigError> {
     let dir = ensure_dir()?;
     let saved = save_in(&dir, config);
     WRITES.fetch_add(1, Ordering::Relaxed);
@@ -328,26 +381,18 @@ fn now_at(bookmark: &str) -> Option<PathBuf> {
     Some(path)
 }
 
-/// Whether another vault still relies on the account-level refresh token.
-/// Disconnect uses this after deleting its own config so one vault cannot
-/// revoke every other vault connected to the same Microsoft account.
-pub fn has_account_binding(account_email: &str) -> Result<bool, ConfigError> {
-    has_account_binding_in(&sync_dir()?, account_email)
-}
-
-/// The vaults that sync with this Microsoft account.
-pub fn vaults_of_account(account_email: &str) -> Result<Vec<PathBuf>, ConfigError> {
-    vaults_of_account_in(&sync_dir()?, account_email)
+/// The settings of every vault but the one at `local_path`. Whoever deletes a
+/// sign-in asks here first who else needs it, so a file that cannot be read is
+/// an error. A damaged one names no account and is left out: it must not keep
+/// the others from being disconnected.
+pub fn others_than(local_path: &Path) -> Result<Vec<SyncConfig>, ConfigError> {
+    others_than_in(&sync_dir()?, local_path)
 }
 
 /// Every vault that syncs, and with what.
 pub fn synced_vaults() -> Result<Vec<(PathBuf, SyncProvider)>, ConfigError> {
-    let mut vaults = Vec::new();
-    for_bindings(&sync_dir()?, |config| {
-        vaults.push((config.local_path, config.provider));
-        true
-    })?;
-    Ok(vaults)
+    let vaults = every_one_in(&sync_dir()?, None)?.into_iter();
+    Ok(vaults.map(|it| (it.local_path, it.provider)).collect())
 }
 
 // --- *_in variants take the directory explicitly so tests can use a tempdir
@@ -360,10 +405,10 @@ pub(crate) fn ensure_dir_in(dir: &Path) -> Result<(), ConfigError> {
 
 pub(crate) fn load_in(dir: &Path, local_path: &Path) -> Result<Option<SyncConfig>, ConfigError> {
     let path = dir.join(format!("{}.json", path_hash(local_path)));
-    match fs::read_to_string(&path) {
+    match fs::read(&path) {
         Ok(text) => {
             let cfg: SyncConfig =
-                serde_json::from_str(&text).map_err(|e| ConfigError::Parse(path.clone(), e))?;
+                serde_json::from_slice(&text).map_err(|e| ConfigError::Parse(path.clone(), e))?;
             Ok(Some(cfg))
         }
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -378,8 +423,14 @@ pub(crate) fn load_in(dir: &Path, local_path: &Path) -> Result<Option<SyncConfig
 /// would otherwise write its own copy back and resurrect the relationship
 /// that ended, along with the account it names. The parts that identify the
 /// relationship are compared; the parts a sync legitimately updates, the etag
-/// and the uploaded revision, are not.
+/// and the uploaded revision, are not. Nor is an id that only one of them has:
+/// it is noted while the vault syncs.
 pub fn same_relationship(left: &SyncConfig, right: &SyncConfig) -> bool {
+    if let (Some(one), Some(another)) = (&left.account_id, &right.account_id)
+        && one != another
+    {
+        return false;
+    }
     // An iCloud binding leaves the Graph fields empty and names its file in
     // `remote_url` and the bookmark instead, so comparing only the Graph ones
     // called two different iCloud files the same relationship.
@@ -437,70 +488,38 @@ fn all_in(dir: &Path) -> impl Iterator<Item = SyncConfig> + use<> {
         .filter_map(|path| serde_json::from_slice::<SyncConfig>(&fs::read(path).ok()?).ok())
 }
 
-pub(crate) fn has_account_binding_in(dir: &Path, account_email: &str) -> Result<bool, ConfigError> {
-    let mut found = false;
-    for_bindings_of_account(dir, account_email, |_| {
-        found = true;
-        false
-    })?;
-    Ok(found)
+/// The file says which vault it is about, and not the path inside: that is what
+/// [`load_in`] goes by, and anybody can change the text.
+fn others_than_in(dir: &Path, local_path: &Path) -> Result<Vec<SyncConfig>, ConfigError> {
+    every_one_in(dir, Some(&format!("{}.json", path_hash(local_path))))
 }
 
-pub(crate) fn vaults_of_account_in(
-    dir: &Path,
-    account_email: &str,
-) -> Result<Vec<PathBuf>, ConfigError> {
-    let mut vaults = Vec::new();
-    for_bindings_of_account(dir, account_email, |config| {
-        vaults.push(config.local_path);
-        true
-    })?;
-    Ok(vaults)
-}
-
-/// Hands over every config that binds this account, for as long as
-/// `wants_more` says so.
-fn for_bindings_of_account(
-    dir: &Path,
-    account_email: &str,
-    mut wants_more: impl FnMut(SyncConfig) -> bool,
-) -> Result<(), ConfigError> {
-    for_bindings(dir, |config| {
-        let is_one = config.provider == SyncProvider::SharePoint
-            && config.account_email.eq_ignore_ascii_case(account_email);
-        !is_one || wants_more(config)
-    })
-}
-
-/// The same for every config that can be read.
-fn for_bindings(
-    dir: &Path,
-    mut wants_more: impl FnMut(SyncConfig) -> bool,
-) -> Result<(), ConfigError> {
+/// Every setting there is, without the damaged ones and without the file `but`.
+/// In contrast to [`all_in`] it says if one could not be read.
+fn every_one_in(dir: &Path, but: Option<&str>) -> Result<Vec<SyncConfig>, ConfigError> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(ConfigError::Io(dir.to_path_buf(), error)),
     };
+    let mut found = Vec::new();
     for entry in entries {
         let entry = entry.map_err(|error| ConfigError::Io(dir.to_path_buf(), error))?;
         let path = entry.path();
-        if path.extension().and_then(|extension| extension.to_str()) != Some("json") {
+        if path.extension().is_none_or(|ending| ending != "json")
+            || but.is_some_and(|but| entry.file_name() == but)
+        {
             continue;
         }
-        let text =
-            fs::read_to_string(&path).map_err(|error| ConfigError::Io(path.clone(), error))?;
-        // A damaged config for an unrelated vault must not prevent account
-        // cleanup after the current vault's binding has already been removed.
-        // It cannot reliably prove that it binds this account, so ignore it.
-        let Ok(config) = serde_json::from_str::<SyncConfig>(&text) else {
-            continue;
+        let text = match fs::read(&path) {
+            Ok(text) => text,
+            // Another FerrisPass has just disconnected that vault.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(ConfigError::Io(path, error)),
         };
-        if !wants_more(config) {
-            break;
-        }
+        found.extend(serde_json::from_slice::<SyncConfig>(&text).ok());
     }
-    Ok(())
+    Ok(found)
 }
 
 /// Hex-encoded SHA-256 of the path string. Canonicalisation isn't applied
@@ -637,6 +656,7 @@ mod tests {
         SyncConfig {
             schema_version: CURRENT_SCHEMA_VERSION,
             provider: SyncProvider::SharePoint,
+            account_id: None,
             account_email: "alice@contoso.onmicrosoft.com".into(),
             site_id: "contoso.sharepoint.com,abc-guid,def-guid".into(),
             drive_id: "b!drive-id".into(),
@@ -661,6 +681,7 @@ mod tests {
         let base = SyncConfig {
             schema_version: 2,
             provider: SyncProvider::ICloudDrive,
+            account_id: None,
             account_email: String::new(),
             site_id: String::new(),
             drive_id: String::new(),
@@ -770,25 +791,75 @@ mod tests {
             load_in(dir.path(), &b.local_path).unwrap().as_ref(),
             Some(&b)
         );
-        assert!(has_account_binding_in(dir.path(), "ALICE@contoso.onmicrosoft.com").unwrap());
-        assert!(!has_account_binding_in(dir.path(), "bob@example.invalid").unwrap());
-
-        delete_in(dir.path(), &a.local_path).unwrap();
-        assert!(has_account_binding_in(dir.path(), &b.account_email).unwrap());
-        delete_in(dir.path(), &b.local_path).unwrap();
-        assert!(!has_account_binding_in(dir.path(), &b.account_email).unwrap());
     }
 
+    /// Whoever deletes a sign-in asks who else needs it. A damaged file says
+    /// nothing, and one that cannot be read must not look like nobody.
     #[test]
-    fn corrupt_config_does_not_block_account_binding_scan() {
+    fn the_settings_of_the_others_are_all_there_or_it_says_so() {
         let dir = TempDir::new().unwrap();
-        fs::write(dir.path().join("corrupt.json"), "{ definitely not json").unwrap();
+        let others = || others_than_in(dir.path(), Path::new("/tmp/own.kdbx"));
+        let gone = others_than_in(&dir.path().join("gone"), Path::new("/tmp/own.kdbx"));
+        assert_eq!(gone.unwrap(), []);
+        let other = fixture("/tmp/other.kdbx");
+        for config in [&fixture("/tmp/own.kdbx"), &other] {
+            save_in(dir.path(), config).unwrap();
+        }
+        fs::write(dir.path().join("damaged.json"), "{ definitely not json").unwrap();
+        fs::write(dir.path().join("no-text.json"), [0xff, 0xfe]).unwrap();
+        assert_eq!(others().unwrap(), std::slice::from_ref(&other));
 
-        assert!(!has_account_binding_in(dir.path(), "alice@example.invalid").unwrap());
+        fs::create_dir(dir.path().join("a-folder.json")).unwrap();
+        assert!(matches!(others(), Err(ConfigError::Io(..))));
+    }
 
-        let cfg = fixture("/tmp/still-bound.kdbx");
-        save_in(dir.path(), &cfg).unwrap();
-        assert!(has_account_binding_in(dir.path(), &cfg.account_email).unwrap());
+    /// The id becomes the name of an entry in the keychain, and the file is one
+    /// that anybody can change.
+    #[test]
+    fn an_id_that_cannot_be_one_is_none() {
+        let read = |id: serde_json::Value| {
+            let mut json = serde_json::to_value(fixture("/tmp/id.kdbx")).unwrap();
+            json["account_id"] = id;
+            serde_json::from_value::<SyncConfig>(json).expect("the rest counts")
+        };
+        for id in ["8c8ab1f0c1d2e3f4", "0a7b1c2d-0000-4000-8000-00000000beef"] {
+            let config = read(id.into());
+            assert_eq!(config.account_id.as_ref().map(AccountId::as_str), Some(id));
+            assert_eq!(
+                read(serde_json::to_value(&config.account_id).unwrap()),
+                config
+            );
+        }
+        let too_long = "a".repeat(65);
+        let odd = ["", " ", "me@example.invalid", "a/b", "a\nb", "ä", &too_long];
+        for id in odd {
+            assert_eq!(read(id.into()).account_id, None, "{id:?}");
+        }
+        for id in [
+            serde_json::json!(null),
+            serde_json::json!(7),
+            serde_json::json!({"a": 1}),
+        ] {
+            assert_eq!(read(id).account_id, None);
+        }
+        // 0.9.6 has no such place, and settings without an id look as before.
+        let text = serde_json::to_string(&fixture("/tmp/id.kdbx")).unwrap();
+        assert!(!text.contains("account_id"));
+    }
+
+    /// An id that was noted meanwhile ends no relationship, another one does.
+    #[test]
+    fn another_account_is_another_relationship() {
+        let vault = |id: &str, address: &str| SyncConfig {
+            account_id: AccountId::new(id),
+            account_email: address.into(),
+            ..fixture("/tmp/own.kdbx")
+        };
+        let work = vault("work", "me@example.invalid");
+        let noted = vault("", "me@example.invalid");
+        assert!(same_relationship(&work, &noted) && same_relationship(&noted, &work));
+        let private = vault("private", "me@example.invalid");
+        assert!(!same_relationship(&work, &private));
     }
 
     #[test]

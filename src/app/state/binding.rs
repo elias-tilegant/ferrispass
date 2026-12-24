@@ -53,7 +53,7 @@ impl AppState {
             let Some(mut config) = config else {
                 return Ok(None);
             };
-            let token = crate::sync::service::restore_provider(&mut config)?;
+            let token = crate::sync::service::restore_provider_in_app(&mut config)?;
             Ok::<_, crate::sync::service::ServiceError>(Some((config, token)))
         });
         cx.spawn(async move |this, cx| {
