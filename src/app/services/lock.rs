@@ -98,7 +98,7 @@ impl Global for SharedLock {}
 
 pub struct LockService {
     state: Entity<AppState>,
-    /// How often everything was locked.
+    /// How often somebody or something wanted everything locked.
     locks: u64,
     /// The vault on screen and whether it was open, when last looked.
     vault_seen: (Option<PathBuf>, bool),
@@ -161,11 +161,19 @@ pub fn lock_all(reason: LockReason, cx: &mut App) {
     wipe(cx);
 }
 
-/// How often everything was locked. Whoever opens something a moment later
-/// finds out by it that a lock came in between.
+/// How often somebody or something wanted everything locked. Whoever opens
+/// something a moment later finds out by it that a lock came in between.
 pub(crate) fn locks(cx: &App) -> u64 {
     cx.try_global::<SharedLock>()
         .map_or(0, |shared| shared.0.read(cx).locks)
+}
+
+/// Counts a lock that asks about an entry before it does anything. What is
+/// about to open must not come up over the question.
+pub(crate) fn count_one_that_asks(cx: &mut App) {
+    if let Some(service) = cx.try_global::<SharedLock>().map(|shared| shared.0.clone()) {
+        service.update(cx, |service, _| service.locks += 1);
+    }
 }
 
 /// Clears our copy on the clipboard, if it is still the newest thing there,

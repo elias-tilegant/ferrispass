@@ -377,6 +377,24 @@ fn a_lock_before_the_window_is_there_keeps_it_away(cx: &mut TestAppContext) {
     assert!(!is_there(cx));
 }
 
+/// The main window asks about an entry before it locks. The window that was on
+/// its way does not come up over the question.
+#[gpui::test]
+fn a_lock_that_asks_first_keeps_it_away_as_well(cx: &mut TestAppContext) {
+    let app = another(Way::New, cx);
+    app.start.keys(cx, "escape");
+    app.is_over(cx);
+    write_an_entry(&app, cx);
+    cx.update(|cx| {
+        window::open_another(app.main.state.clone(), Way::New, cx);
+        menubar::lock_all(cx);
+    });
+    cx.run_until_parked();
+    assert!(cx.update(|cx| handle(cx)).is_none());
+    assert!(cx.update(|cx| first_start::running(cx)).is_none());
+    assert!(has_a_draft(&app, cx) && app.is_unlocked(cx, Path::new(WORK)));
+}
+
 /// Closing the main window hides FerrisPass. It does not come back because this
 /// window goes with it.
 #[gpui::test]

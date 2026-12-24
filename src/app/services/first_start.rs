@@ -152,8 +152,10 @@ pub fn end(cx: &mut App) -> Option<PathBuf> {
 
 /// Somebody locks everything, and the main window asks about an entry that is
 /// not saved before it does. The pages of one more vault do not wait for the
-/// answer: nobody is to read them meanwhile.
+/// answer: nobody is to read them meanwhile. Those that are not there yet do
+/// not come.
 pub(crate) fn lock_pages(cx: &mut App) {
+    super::lock::count_one_that_asks(cx);
     if let Some(running) = running(cx)
         && running.read(cx).flow.purpose().is_another()
     {
