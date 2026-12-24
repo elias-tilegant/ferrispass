@@ -63,12 +63,18 @@ use fake as system;
 /// cannot be minimized.
 #[cfg(test)]
 pub(crate) mod fake {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
 
     use gpui::Window;
 
     thread_local! {
         static IN_THE_DOCK: RefCell<Option<String>> = const { RefCell::new(None) };
+        static SENT_THERE: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// How many windows were sent to the Dock since the last call.
+    pub(crate) fn take_sent_there() -> usize {
+        SENT_THERE.take()
     }
 
     /// The window called `title` goes to the Dock, or none is there.
@@ -76,7 +82,9 @@ pub(crate) mod fake {
         IN_THE_DOCK.set(title.map(str::to_owned));
     }
 
-    pub(super) fn minimize(_: &mut Window) {}
+    pub(super) fn minimize(_: &mut Window) {
+        SENT_THERE.set(SENT_THERE.get() + 1);
+    }
 
     pub(super) fn is_minimized(title: &str) -> bool {
         IN_THE_DOCK.with_borrow(|there| there.as_deref() == Some(title))

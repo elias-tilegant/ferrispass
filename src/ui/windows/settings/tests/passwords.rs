@@ -52,20 +52,33 @@ fn a_shown_password_is_covered_behind_another_window(cx: &mut TestAppContext) {
 }
 
 /// In the Dock nobody looks anything up. A window that another one covers is
-/// not there.
+/// not there. macOS can say that nothing of it shows before it says that it is
+/// in the Dock.
 #[gpui::test]
 fn minimizing_takes_the_password_away(cx: &mut TestAppContext) {
-    use crate::platform::minimized;
     let app = bench(cx);
     app.unlock(cx, "Work");
-    type Way = fn(&mut TestAppContext);
-    let ways: [(&str, Way); 2] = [
-        ("⌘M", |cx| {
+    let a_moment = std::time::Duration::from_secs(2);
+    type Way = fn(&mut TestAppContext, std::time::Duration);
+    let ways: [(&str, Way); 3] = [
+        ("⌘M", |cx, _| {
             let own = handle(cx);
             cx.simulate_keystrokes(own, "cmd-m");
         }),
-        ("the yellow button", |cx| {
+        (
+            "the yellow button, and macOS says so late",
+            |cx, a_moment| {
+                see(cx).simulate_visibility_change(WindowVisibility::Hidden);
+                cx.run_until_parked();
+                minimized::fake::put(Some(&title()));
+                assert_eq!(typed(cx), PASSWORD, "nobody knows yet");
+                cx.executor().advance_clock(a_moment);
+            },
+        ),
+        ("the yellow button", |cx, a_moment| {
             see(cx).simulate_visibility_change(WindowVisibility::Hidden);
+            cx.run_until_parked();
+            cx.executor().advance_clock(a_moment);
             cx.run_until_parked();
             assert_eq!(typed(cx), PASSWORD, "covered by another window");
             see(cx).simulate_visibility_change(WindowVisibility::Visible);
@@ -74,13 +87,33 @@ fn minimizing_takes_the_password_away(cx: &mut TestAppContext) {
         }),
     ];
     for (what, go) in ways {
+        minimized::fake::put(None);
         type_for_touch_id(&app, cx);
-        go(cx);
+        see(cx).simulate_visibility_change(WindowVisibility::Visible);
+        go(cx, a_moment);
         cx.run_until_parked();
         assert_eq!((typed(cx), step(cx)), (String::new(), None), "{what}");
         assert!(!app.keys.held(), "{what}");
         app.open(cx, Place::App(Page::General));
     }
+}
+
+/// The Dock keeps the last picture of the window, so it does not go there in
+/// the step that takes the password away. A test draws no frame that macOS
+/// asks for, so it never goes there in one.
+#[gpui::test]
+fn the_picture_in_the_dock_has_no_password(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    app.unlock(cx, "Work");
+    type_for_touch_id(&app, cx);
+    let own = handle(cx);
+    cx.simulate_keystrokes(own, "cmd-m");
+    assert_eq!(typed(cx), "");
+    assert_eq!(
+        minimized::fake::take_sent_there(),
+        0,
+        "with the old picture"
+    );
 }
 
 /// Goes from the field to every control after it, uses that, and returns how

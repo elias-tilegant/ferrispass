@@ -44,7 +44,8 @@ fn bench(cx: &mut TestAppContext) -> Bench {
     crate::autotype::hotkey::fake::reset();
     crate::autotype::typer::fake::take_typed();
     crate::platform::activation::fake::reset();
-    crate::platform::minimized::fake::put(None);
+    minimized::fake::put(None);
+    minimized::fake::take_sent_there();
     crate::platform::status_item::fake::reset();
     login_item::fake::reset();
     crate::app::services::system_state::fake::reset();

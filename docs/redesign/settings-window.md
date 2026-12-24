@@ -60,5 +60,5 @@ The page of a vault has a row that prints its emergency sheet, with the words of
 8. Reduce Motion: what unfolds is there at once.
 9. Print the emergency sheet of a locked and of an unlocked vault: the dialog comes up on the settings window, also when it is cancelled and opened again, and does nothing when the button is pressed twice.
 10. The list in its compact setting, with both text sizes.
-11. Type a master password, show it with the eye, and go to another app: it is covered when you come back. Minimize the window with ⌘M and with the yellow button: the field is gone when it comes back.
+11. Type a master password, show it with the eye, and go to another app: it is covered when you come back. Minimize the window with ⌘M and with the yellow button: the field is gone when it comes back. After ⌘M the picture in the Dock doesn't show the password either. After the yellow button it can, because macOS says so only when the picture is taken.
 12. Hold Return on the right master password for Touch ID: the switch stays on.
