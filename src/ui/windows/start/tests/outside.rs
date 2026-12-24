@@ -207,10 +207,10 @@ fn the_print_dialog_is_on_this_window(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_vault_that_waits_for_its_save_is_for_the_main_window(cx: &mut TestAppContext) {
     let app = start(cx);
-    app.with_a_vault(cx, "Ungesichert");
+    app.with_a_vault(cx, "Ohne Datei");
     app.with(cx, |view, _, cx| view.act(cx, FirstStart::sheet_done));
     // Somebody takes the file away, so there is nothing to save to.
-    fs::remove_file(file("Ungesichert")).unwrap();
+    fs::remove_file(file("Ohne Datei")).unwrap();
     app.state.update(cx, |state, cx| state.save_async(cx));
     cx.update(|cx| lock_all(LockReason::Idle, cx));
     cx.run_until_parked();
@@ -218,7 +218,7 @@ fn a_vault_that_waits_for_its_save_is_for_the_main_window(cx: &mut TestAppContex
         app.state
             .read_with(cx, |state, _| state.failed_save_behind_the_lock())
     };
-    assert_eq!(waits(cx).as_deref(), Some("Ungesichert.kdbx"));
+    assert_eq!(waits(cx).as_deref(), Some("Ohne Datei.kdbx"));
     app.on(cx, Step::Ready);
     app.keys(cx, "enter enter");
     cx.run_until_parked();

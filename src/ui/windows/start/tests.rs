@@ -195,6 +195,7 @@ impl Start {
         self.type_text(cx, &words);
         self.type_text(cx, " ");
         cx.run_until_parked();
+        assert_eq!(self.flow(cx, FirstStart::failure), None);
         self.on(cx, Step::Sheet);
     }
 
