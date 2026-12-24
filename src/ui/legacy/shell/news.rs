@@ -122,12 +122,6 @@ impl AppShell {
         self.news_alone = Some((about, pane));
     }
 
-    /// The title of that page, for a keyboard that has nowhere else to go.
-    pub(super) fn news_title(&self, cx: &App) -> Option<FocusHandle> {
-        let (_, pane) = self.news_alone.as_ref()?;
-        Some(pane.read(cx).title())
-    }
-
     /// The page alone in the window, up to its edges.
     pub(super) fn news_on_the_window(
         &self,

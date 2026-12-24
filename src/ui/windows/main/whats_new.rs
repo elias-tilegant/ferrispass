@@ -12,7 +12,7 @@
 
 use std::rc::Rc;
 
-use gpui::{App, ClickEvent, Context, Entity, FocusHandle, Subscription, Window, px};
+use gpui::{App, ClickEvent, Context, Entity, FocusHandle, Window, px};
 
 use super::MainView;
 use super::on_screen::Drawn;
@@ -27,7 +27,6 @@ pub(super) struct Opened {
     pub pane: Entity<NewsPane>,
     /// Where the keyboard was before.
     came_from: Option<FocusHandle>,
-    _follows: Subscription,
 }
 
 impl MainView {
@@ -79,15 +78,7 @@ impl MainView {
         self.hide_secrets(cx);
         self.end_the_question(None, cx);
         self.vm.answer_no();
-        // An update that is replaced or withdrawn changes the line as well.
-        let follows = cx.observe_in(&pane, window, |main, _, window, cx| {
-            main.catch_up(window, cx);
-        });
-        self.whats_new = Some(Opened {
-            pane,
-            came_from,
-            _follows: follows,
-        });
+        self.whats_new = Some(Opened { pane, came_from });
         self.settle(window, cx);
         self.draw_all(cx);
         self.focus_list(window, cx);

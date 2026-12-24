@@ -134,7 +134,7 @@ pub(crate) struct NewsPane {
     /// The version that is unfolded. There is one at a time.
     unfolded: Option<SharedString>,
     /// The stop for Tab of each version before.
-    older: Vec<(SharedString, FocusHandle)>,
+    older: Vec<FocusHandle>,
     page: Rc<NewsPage>,
     made_of: MadeOf,
     /// What VoiceOver reads out since the page is open: that a download is
@@ -162,7 +162,7 @@ impl NewsPane {
                 pane.follow(window, cx);
             });
             Self {
-                older: stops(&page, cx),
+                older: page.earlier.iter().map(|_| cx.focus_handle()).collect(),
                 state,
                 about,
                 host,
@@ -223,7 +223,8 @@ impl NewsPane {
         cx.notify();
     }
 
-    /// Makes the words anew. Says no when there is nothing to say.
+    /// Makes the words anew. Says no when there is nothing to say. The list of
+    /// the earlier versions is always the same one, whatever it says.
     fn make(&mut self, made_of: MadeOf, cx: &mut App) -> bool {
         let made = page(&self.about, self.state.read(cx), made_of.language);
         let Some((page, about)) = made else {
@@ -233,15 +234,6 @@ impl NewsPane {
         self.made_of = made_of;
         if same_language {
             self.say(&page);
-        }
-        let there = |version: &SharedString| page.earlier.iter().any(|it| it.version == *version);
-        if self.unfolded.as_ref().is_some_and(|open| !there(open)) {
-            self.unfolded = None;
-        }
-        let is_known = page.earlier.len() == self.older.len()
-            && (page.earlier.iter().zip(&self.older)).all(|(it, (of, _))| it.version == *of);
-        if !is_known {
-            self.older = stops(&page, cx);
         }
         (self.about, self.page) = (about, Rc::new(page));
         true
@@ -281,6 +273,12 @@ impl NewsPane {
         &self.page
     }
 
+    /// What VoiceOver was told since the page opened, the last of it.
+    #[cfg(test)]
+    pub fn said(&self) -> Option<SharedString> {
+        self.said.clone()
+    }
+
     /// How far it is scrolled, and which version is unfolded.
     #[cfg(test)]
     pub fn at_now(&self) -> (gpui::Pixels, Option<SharedString>) {
@@ -290,7 +288,7 @@ impl NewsPane {
     /// The stop for Tab of the first version in the list.
     #[cfg(test)]
     pub fn first_version(&self) -> FocusHandle {
-        self.older.first().expect("a version").1.clone()
+        self.older.first().expect("a version").clone()
     }
 
     /// `drawn` is the version that is not installed whose words were on the
@@ -367,7 +365,7 @@ impl NewsPane {
     // --------------------------------------------------------- the keys --
 
     fn version_at_the_keys(&self, window: &Window) -> Option<usize> {
-        (self.older.iter()).position(|(_, focus)| focus.is_focused(window))
+        (self.older.iter()).position(|focus| focus.is_focused(window))
     }
 
     /// The arrow keys go from version to version, and scroll everywhere else.
@@ -377,7 +375,7 @@ impl NewsPane {
             return self.scroll_by(line * by as f32, cx);
         };
         let to = at.saturating_add_signed(by).min(self.older.len() - 1);
-        window.focus(&self.older[to].1, cx);
+        window.focus(&self.older[to], cx);
     }
 
     fn unfold(&mut self, unfold: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -392,10 +390,9 @@ impl NewsPane {
     }
 
     fn scroll_by(&mut self, by: gpui::Pixels, cx: &mut Context<Self>) {
+        // The next frame puts right what goes beyond an end.
         let at = self.scroll.offset();
-        let last = -self.scroll.max_offset().y;
-        self.scroll
-            .set_offset(point(at.x, (at.y - by).clamp(last, px(0.))));
+        self.scroll.set_offset(point(at.x, at.y - by));
         cx.notify();
     }
 
@@ -448,12 +445,6 @@ fn made_of(about: &About, state: &AppState) -> MadeOf {
     }
 }
 
-fn stops(page: &NewsPage, cx: &App) -> Vec<(SharedString, FocusHandle)> {
-    (page.earlier.iter())
-        .map(|earlier| (earlier.version.clone(), cx.focus_handle()))
-        .collect()
-}
-
 impl Render for NewsPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The settings draw every window anew for another language, and say
@@ -479,10 +470,7 @@ impl Render for NewsPane {
         )
         .alone(self.host.alone)
         .title_focus(&self.title)
-        .older(
-            self.unfolded.clone(),
-            self.older.iter().map(|(_, focus)| focus.clone()).collect(),
-        )
+        .older(self.unfolded.clone(), self.older.clone())
         .keys(Self::keys(cx));
         div()
             .debug_selector(|| "fp-news-pane".into())

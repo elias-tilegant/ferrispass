@@ -493,8 +493,6 @@ impl AppShell {
                     }
                     if let Some(view) = shell.shown_main_view(window, cx) {
                         view.update(cx, |view, cx| view.take_focus(window, cx));
-                    } else if let Some(title) = shell.news_title(cx) {
-                        window.focus(&title, cx);
                     }
                 }
             }),

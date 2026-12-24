@@ -1436,8 +1436,7 @@ impl HintLine {
     }
 
     /// Its page is open: it looks like the place somebody is at. There is
-    /// nothing to press then, and it is still a stop for Tab where it has a
-    /// handler.
+    /// nothing to press then.
     pub fn current(mut self, current: bool) -> Self {
         self.current = current;
         self
@@ -1466,12 +1465,7 @@ impl RenderOnce for HintLine {
         let current = self.current;
         let pressable = self.press.handler.is_some();
         let words = self.press.name.clone();
-        let explains = self.press.description.clone().filter(|_| !current);
-        let (surface, hover) = if current {
-            (colors.ground_selected.hsla, colors.ground_selected.hsla)
-        } else {
-            (colors.ground_bg.hsla, colors.ground_hover.hsla)
-        };
+        let explains = self.press.description.clone();
         let (ink, text) = if current {
             // The chosen place is a light surface by day, where the green of
             // the ground is too pale.
@@ -1507,7 +1501,7 @@ impl RenderOnce for HintLine {
             .text_style(TextStyle::Callout)
             .font_features(tabular_figures())
             .text_color(text)
-            .when(current, |line| line.bg(surface))
+            .when(current, |line| line.bg(colors.ground_selected.hsla))
             .child(
                 div()
                     .flex_none()
@@ -1525,15 +1519,14 @@ impl RenderOnce for HintLine {
                     .child(in_pairs(&words)),
             );
         let line = if pressable {
-            let line = line.font_weight(MEDIUM).hover(move |style| style.bg(hover));
+            let line = line
+                .font_weight(MEDIUM)
+                .hover(move |style| style.bg(colors.ground_hover.hsla));
             let (line, ringed) = self.press.make(line, window, cx);
             let ring =
                 ringed.then(|| outside_ring(colors.ground_focus.hsla, Some(dimension::RADIUS_MD)));
             let line = line.when_some(explains, |this, sentence| this.tooltip(tip(sentence)));
-            spoken(
-                line.when(current, |line| line.aria_selected(true))
-                    .children(ring),
-            )
+            spoken(line.children(ring))
         } else {
             let line = line.when(current, |line| line.font_weight(MEDIUM));
             let line = line.id(self.press.id).role(Role::Label).aria_value(words);
