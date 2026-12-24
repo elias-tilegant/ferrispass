@@ -35,6 +35,7 @@ use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, tabular_figures, u};
 use crate::ui::vm::main::{Does, EntryKey, FieldId, MenuCommand, Narrow, PressedBy, Subject};
+use crate::ui::vm::question::QUESTION_RESTS;
 
 /// How wide a menu is, in points.
 pub(super) const WIDTH: f32 = 240.;
@@ -303,11 +304,13 @@ impl MainView {
 
     /// A menu goes because something changed: what it was about is gone, or it
     /// has nothing to choose from any more. When that came by itself, the key
-    /// that was on its way to it is none for the entry on the page.
+    /// that was on its way to it is none for the entry on the page, nor for
+    /// what the keyboard is on now.
     pub(super) fn menu_goes(&mut self, by_hand: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.close_menu(window, cx);
         if !by_hand {
             let now = cx.background_executor().now();
+            self.keys_wait = Some(now + QUESTION_RESTS);
             self.page_pane.update(cx, |page, _| {
                 page.shown_entry.waits_again(now);
                 page.shown_buttons.waits_again(now);

@@ -3,6 +3,7 @@
 //! folder can go while somebody is about to press.
 
 use super::folders::{four_folders, with_folders};
+use super::on_screen::TheKeys;
 use super::*;
 use crate::app::actions::{DeleteEntry, DuplicateEntry, EditEntry, MoveEntryToGroup};
 use crate::ui::vm::main::{Naming, Zone};
@@ -259,6 +260,99 @@ fn a_menu_that_goes_leaves_its_keys_to_nothing(cx: &mut TestAppContext) {
     app.wait(cx, READ);
     app.keys(cx, "cmd-backspace");
     assert_eq!(app.in_trash(cx, &mail), Some(true), "now it is the entry's");
+}
+
+/// The same with the keyboard in the sidebar. Once the menu is gone it is on
+/// another folder there, and the key does not mean that one either: whether
+/// the menu came by key on the row itself or with the mouse on another one,
+/// and whether the window has heard of the sync yet or not.
+#[gpui::test]
+fn a_menu_that_goes_leaves_its_keys_to_no_other_folder(cx: &mut TestAppContext) {
+    let names = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L"];
+    let app = open(
+        cx,
+        vault(|root| {
+            new("Mailbox").login("nora", "pw-mail").add(root);
+            for name in names {
+                folder(root, name, |_| {});
+            }
+        }),
+    );
+    app.lock_screen_is_gone(cx);
+    let mail = app.pick(cx, "Mailbox");
+    let mut left = names.to_vec();
+    for by_key in [true, false] {
+        for heard in [true, false] {
+            let why = format!("by key: {by_key}, heard: {heard}");
+            // The menu of the first one, and the keys on that or the next.
+            let gone = left.remove(0);
+            let row = app.place_of(cx, gone);
+            app.keys_to_folder(cx, if by_key { gone } else { left[0] });
+            app.wait(cx, READ);
+            if by_key {
+                app.keys(cx, "ctrl-enter");
+            } else {
+                app.right_click(cx, row);
+            }
+            app.wait(cx, READ);
+            assert!(app.row_menu_is_open(cx), "{why}");
+            if heard {
+                app.the_sync_takes(cx, gone);
+            } else {
+                app.with(cx, |view, window, cx| {
+                    view.state.update(cx, |state, _| {
+                        state.document_for_test().synced_for_test(|database| {
+                            change_folder(database, gone, |group| group.remove());
+                        });
+                    });
+                    let keys = view.the_keys_mean(window, cx);
+                    assert!(keys == TheKeys::Nothing, "{why}");
+                });
+            }
+            assert!(!app.menu_is_open(cx), "{why}");
+            for keys in ["cmd-backspace", "cmd-e", "cmd-n", "cmd-shift-n"] {
+                app.keys(cx, keys);
+                app.left_alone(cx, &mail, &format!("{keys}, {why}"));
+                assert_eq!(app.naming(cx), None, "{keys}, {why}");
+                for name in &left {
+                    assert!(app.folder(cx, name).is_some(), "{name}, {keys}, {why}");
+                }
+            }
+            app.wait(cx, READ);
+            let now = app.at_the_keys(cx).expect("a folder");
+            app.keys(cx, "cmd-backspace");
+            assert_eq!(app.folder(cx, &now), None, "somebody could read it, {why}");
+            left.retain(|name| *name != now);
+        }
+    }
+}
+
+/// With the keyboard in the list or the search, the keys in the menu of a
+/// folder for a new one and for a new entry mean neither the vault nor the
+/// folder that is shown, once a sync has closed that menu.
+#[gpui::test]
+fn a_menu_that_goes_begins_nothing_new(cx: &mut TestAppContext) {
+    let app = open(cx, four_folders());
+    app.lock_screen_is_gone(cx);
+    let mail = app.pick(cx, "Mailbox");
+    for (name, comes_from) in [("Archive", "home"), ("Bank", "cmd-f")] {
+        let row = app.place_of(cx, name);
+        app.keys(cx, comes_from);
+        app.right_click(cx, row);
+        assert!(app.row_menu_is_open(cx));
+        app.the_sync_takes(cx, name);
+        assert!(!app.menu_is_open(cx));
+        assert!(!app.keys_are_in_the_sidebar(cx));
+        for keys in ["cmd-n", "cmd-shift-n"] {
+            app.keys(cx, keys);
+            app.left_alone(cx, &mail, keys);
+            assert_eq!(app.naming(cx), None, "{keys} after {comes_from}");
+        }
+        app.wait(cx, READ);
+        app.keys(cx, "cmd-shift-n");
+        assert_eq!(app.naming(cx), Some(Naming::New { inside: None }));
+        app.keys(cx, "escape");
+    }
 }
 
 /// While somebody writes a name, "Delete" and "Edit" of the menu bar are not

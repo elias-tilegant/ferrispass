@@ -120,7 +120,8 @@ pub(super) enum TheKeys {
     Folder(SharedString),
     /// Something else in the sidebar, which such a key does nothing to.
     Place,
-    /// A row that nobody can have read yet.
+    /// A row that nobody can have read yet, or a menu that a sync has just
+    /// closed.
     Nothing,
 }
 
@@ -332,7 +333,6 @@ impl MainView {
     pub(super) fn the_keys_mean(&mut self, window: &mut Window, cx: &mut Context<Self>) -> TheKeys {
         self.catch_up(window, cx);
         let now = cx.background_executor().now();
-        // When a sync has closed the menu, the entry waits (`menu_goes`).
         if let Some(menu) = &self.row_menu {
             return match menu.about.clone() {
                 Subject::Shown => TheKeys::Entry,
@@ -340,6 +340,9 @@ impl MainView {
                 Subject::Folder(folder) => TheKeys::Folder(folder),
                 _ => TheKeys::Place,
             };
+        }
+        if self.keys_wait.is_some_and(|until| now < until) {
+            return TheKeys::Nothing;
         }
         if !self.in_the_sidebar(window) {
             return TheKeys::Entry;

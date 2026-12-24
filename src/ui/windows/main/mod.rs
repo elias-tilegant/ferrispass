@@ -65,7 +65,7 @@ pub use title::{LEAST_SIZE, STRIP, moves_the_window, titlebar};
 
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, Context, DispatchPhase, Entity, FocusHandle,
@@ -162,6 +162,8 @@ pub struct MainView {
     /// What the open menu is about, while it is that of a row.
     row_menu: Option<menu::RowMenu>,
     shown_menu: Drawn<TheMenu>,
+    /// A sync has closed a menu. Until then a key can have been meant for it.
+    keys_wait: Option<Instant>,
     /// How the last press of a key and the last one of the mouse began, and
     /// which menu was open then.
     presses: Presses<menu::MenuKind>,
@@ -342,6 +344,7 @@ impl MainView {
             menu: None,
             row_menu: None,
             shown_menu: Drawn::default(),
+            keys_wait: None,
             presses: Presses::default(),
             led_by_a_key: false,
             keys_came_to_the_list: false,
@@ -463,6 +466,7 @@ impl MainView {
             menu,
             row_menu,
             shown_menu,
+            keys_wait,
             presses,
             led_by_a_key,
             keys_came_to_the_list,
@@ -497,7 +501,7 @@ impl MainView {
             _subscriptions: _,
         } = self;
         (*cursors, *presses, *mouse_is_down, *pressed_at) = Default::default();
-        (*menu, *row_menu, *shown_menu) = Default::default();
+        (*menu, *row_menu, *shown_menu, *keys_wait) = Default::default();
         (*copied, *face, *own_copies, *waiting) = Default::default();
         (*told, *first_star, *deleting, *news) = Default::default();
         (*naming, *typed_since_deleting) = Default::default();
