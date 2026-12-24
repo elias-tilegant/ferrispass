@@ -304,7 +304,11 @@ pub fn publish_icloud_binding(
 /// this while the operation is current; once publication begins it either
 /// rolls back the local file on error or completes as a discoverable vault.
 pub fn persist_connect_picked(result: &ConnectResult) -> Result<(), ServiceError> {
-    if config::load(&result.config.local_path)?.is_some() {
+    // A copy that is gone comes back to its place, and the new record takes
+    // that of the old one as a whole.
+    if config::load(&result.config.local_path)?
+        .is_some_and(|old| !old.is_of_the_same_vault(&result.config))
+    {
         return Err(already_configured(&result.config.local_path));
     }
     let mut staged = StagedVault::new(&result.config.local_path, &result.remote_bytes)?;
@@ -337,15 +341,15 @@ pub fn persist_connect_picked(result: &ConnectResult) -> Result<(), ServiceError
 fn publish_binding(result: &ConnectResult) -> Result<(), PublishFailure> {
     // The guard from the caller, asked again where it means something: two
     // processes that both passed the unlocked check must not both write.
-    match config::load_unlocked(&result.config.local_path) {
-        Ok(None) => {}
-        Ok(Some(_)) => {
+    let old = match config::load_unlocked(&result.config.local_path) {
+        Ok(Some(old)) if !old.is_of_the_same_vault(&result.config) => {
             return Err(PublishFailure::rolled_back(already_configured(
                 &result.config.local_path,
             )));
         }
+        Ok(old) => old,
         Err(error) => return Err(PublishFailure::rolled_back(error)),
-    }
+    };
     if let Err(error) = config::save_unlocked(&result.config) {
         return Err(PublishFailure::rolled_back(error));
     }
@@ -359,11 +363,15 @@ fn publish_binding(result: &ConnectResult) -> Result<(), PublishFailure> {
         return Ok(());
     };
     // A config with no token is not a state to leave behind: the next
-    // attempt meets the guard above and cannot get past it.
+    // attempt meets the guard above and cannot get past it. One that was
+    // there before comes back.
     Err(PublishFailure::after_token_failure(
         &result.config.account_email,
         error,
-        config::delete_unlocked(&result.config.local_path),
+        match old {
+            Some(old) => config::save_unlocked(&old),
+            None => config::delete_unlocked(&result.config.local_path),
+        },
     ))
 }
 
@@ -915,10 +923,51 @@ pub fn read_local(path: &Path) -> Result<Vec<u8>, ServiceError> {
 #[cfg(test)]
 mod tests {
     use super::{
-        ConfigError, PublishFailure, TokenError, persist_downloaded_vault, sort_kdbx_files,
-        stable_fallback_etag,
+        AccessToken, ConfigError, ConnectResult, PublishFailure, TokenError, config,
+        persist_connect_picked, persist_downloaded_vault, sort_kdbx_files, stable_fallback_etag,
+        tokens,
     };
     use crate::sync::graph::DriveItemHit;
+
+    /// A place that has a record is free only for the vault the record is
+    /// about, and only while its copy is gone. A step that fails leaves the
+    /// record as it was.
+    #[test]
+    fn a_record_gives_way_only_to_its_own_vault() {
+        let folder = tempfile::tempdir().unwrap();
+        let place = folder.path().join("Haus.kdbx");
+        let record = |item: &str, etag: &str| -> config::SyncConfig {
+            serde_json::from_value(serde_json::json!({
+                "provider": "SharePoint", "account_email": "a@b.test", "site_id": "",
+                "drive_id": "drive", "item_id": item, "last_etag": etag,
+                "local_path": place, "remote_url": "",
+            }))
+            .unwrap()
+        };
+        let connect = |item: &str, etag: &str| {
+            persist_connect_picked(&ConnectResult {
+                config: record(item, etag),
+                access_token: AccessToken::provider_placeholder(),
+                remote_bytes: b"a vault".to_vec(),
+            })
+        };
+        let on_record = || config::load(&place).unwrap();
+        let old = record("own", "old");
+        config::save(&old).unwrap();
+
+        tokens::fake::empty();
+        assert!(connect("another", "new").is_err());
+        assert_eq!((on_record(), place.exists()), (Some(old.clone()), false));
+        tokens::fake::denied();
+        assert!(connect("own", "new").is_err());
+        assert_eq!((on_record(), place.exists()), (Some(old), false));
+        tokens::fake::empty();
+        assert!(connect("own", "new").is_ok());
+        let new = record("own", "new");
+        assert_eq!((on_record(), place.exists()), (Some(new.clone()), true));
+        assert!(connect("own", "newer").is_err(), "its copy is there");
+        assert_eq!(on_record(), Some(new));
+    }
 
     /// Disconnect is reached by opening the vault, so a config that would not
     /// go has to keep the vault that leads to it. Rolling the vault back

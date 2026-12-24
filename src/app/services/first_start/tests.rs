@@ -457,9 +457,10 @@ fn a_file_from_the_finder_waits_for_the_new_vault(cx: &mut TestAppContext) {
 fn without_a_new_vault_the_page_says_why_and_no_file_comes(cx: &mut TestAppContext) {
     let app = bench(cx);
     app.up_to_the_button("Kein Platz", cx);
+    app.act(cx, FirstStartService::check);
+    // It comes while the key is being made.
     fs::create_dir_all(home().join("FerrisPass")).unwrap();
     fs::write(file("Kein Platz"), "another one").unwrap();
-    app.act(cx, FirstStartService::check);
     assert!(app.act(cx, |service, cx| service.take_file(file("Neu"), cx)));
     cx.run_until_parked();
     assert_eq!(app.step(cx), Step::Place);

@@ -144,14 +144,15 @@ impl AppState {
             self.request_password(file.clone(), cx);
             return file;
         }
-        if let Some(copy) = crate::sync::config::copy_of_icloud_file(&file, &self.unlocked_paths())
-        {
+        let places = self.places();
+        let before = crate::sync::config::copies_of_icloud_file(&file);
+        if let Some(copy) = places.copy_among(&before) {
             self.request_password(copy.clone(), cx);
             return copy;
         }
-        let copy = self.places().free_name(copies, &file);
         // The download fails without it, and says so.
         let _ = std::fs::create_dir_all(copies);
+        let copy = places.place_to_fetch(&before, copies, &file);
         self.drop_file_conflict();
         self.overlay = Overlay::Connect;
         self.connect_icloud_existing(file, copy.clone(), cx);
@@ -297,6 +298,95 @@ mod tests {
             assert!(state.unlocked_paths().is_empty());
         });
         assert_eq!(is_free(cx), Err(CreateError::IsOpen));
+    }
+
+    /// Its copy is in use, only the file of it is not there at the moment.
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn a_vault_in_use_is_not_fetched_again(cx: &mut TestAppContext) {
+        let folder = tempfile::tempdir().unwrap();
+        crate::sync::icloud::fake_drive::add(folder.path());
+        let file = folder.path().join("Haus.kdbx");
+        std::fs::write(&file, "a vault").unwrap();
+        // Nothing can be saved in a folder that is not there.
+        let copies = folder.path().join("weg");
+        let copy = copies.join("Haus.kdbx");
+        let [bookmark, revision] = Default::default();
+        crate::sync::config::save(&SyncConfig::new_icloud(
+            copy.clone(),
+            file.clone(),
+            bookmark,
+            revision,
+        ))
+        .unwrap();
+        let state = cx.new(|_| AppState::default());
+        let is_known = |cx: &mut TestAppContext| {
+            state.update(cx, |state, cx| {
+                state.open_vault_file(file.clone(), &copies, cx) == copy
+                    && state.connect_flow.is_none()
+            })
+        };
+        state.update(cx, |state, cx| state.begin_open(copy.clone(), cx));
+        assert!(is_known(cx), "its key is made");
+
+        state.update(cx, |state, cx| {
+            state.begin_open(copy.clone(), cx);
+            assert!(state.finish_open_attempt(copy.clone(), Ok(document()), cx));
+        });
+        assert!(is_known(cx), "it is open");
+
+        state.update(cx, |state, cx| {
+            state.request_password(copy.clone(), cx);
+            state.save_async(cx);
+        });
+        cx.run_until_parked();
+        state.update(cx, |state, cx| assert!(!state.lock_vault(cx)));
+        assert!(is_known(cx), "a lock waits for its save");
+    }
+
+    /// The copy was deleted, and the file in iCloud Drive has another name by
+    /// now. The place of the copy belongs to this vault and to no other.
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn a_copy_that_is_gone_comes_back_to_its_place(cx: &mut TestAppContext) {
+        let folder = tempfile::tempdir().unwrap();
+        crate::sync::icloud::fake_drive::add(folder.path());
+        // The way a bookmark names it.
+        let drive = folder.path().canonicalize().unwrap();
+        let [file, renamed] = ["Haus.kdbx", "Umbau.kdbx"].map(|name| drive.join(name));
+        let copies = tempfile::tempdir().unwrap();
+        let copy = copies.path().join("Haus.kdbx");
+        let state = cx.new(|_| AppState::default());
+        let fetched = |file: &Path, cx: &mut TestAppContext| {
+            let copy = state.update(cx, |state, cx| {
+                state.open_vault_file(file.to_path_buf(), copies.path(), cx)
+            });
+            cx.run_until_parked();
+            state.update(cx, |state, cx| state.leave_lock_screen(cx));
+            (copy, crate::sync::config::on_record())
+        };
+        let about = |record: &SyncConfig| record.local_path.starts_with(copies.path());
+
+        std::fs::write(&file, "a vault").unwrap();
+        let (place, records) = fetched(&file, cx);
+        assert_eq!(place, copy);
+        let before = records.into_iter().find(about).unwrap();
+        std::fs::remove_file(&copy).unwrap();
+        std::fs::rename(&file, &renamed).unwrap();
+        std::fs::write(&renamed, "what it is by now").unwrap();
+
+        let (place, records) = fetched(&renamed, cx);
+        assert_eq!(place, copy);
+        assert_eq!(std::fs::read(&copy).unwrap(), b"what it is by now");
+        let now: Vec<_> = records.into_iter().filter(about).collect();
+        assert_eq!(now.len(), 1);
+        assert!(now[0].remote_url.ends_with("/Umbau.kdbx"));
+        assert_ne!(now[0].last_etag, before.last_etag);
+        assert_ne!(
+            now[0].uploaded_local_revision,
+            before.uploaded_local_revision
+        );
+        assert_ne!(now[0].remote_bookmark, before.remote_bookmark);
     }
 
     /// The download goes on for the vault that is open.

@@ -99,6 +99,57 @@ fn an_open_vault_is_not_joined_twice(cx: &mut TestAppContext) {
     assert_eq!((app.step(cx), app.to_show(cx)), (Step::Over, Some(copy)));
 }
 
+fn joins_again(app: &Bench, cx: &mut TestAppContext) {
+    let join = with_a_shared_vault(app, cx);
+    join.update(cx, |join, cx| assert!(join.act(cx, Join::take)));
+    drop(join);
+    cx.run_until_parked();
+    assert_eq!(app.step(cx), Step::Unlock);
+}
+
+/// Somebody deleted its copy and joins it again. The place is still its own,
+/// and nothing else of the old connection is left.
+#[gpui::test]
+fn a_vault_that_is_joined_again_gets_its_place_back(cx: &mut TestAppContext) {
+    let _keychain = crate::sync::tokens::fake::empty();
+    let _microsoft = microsoft("Wieder da", 200);
+    let elsewhere = joined_before("Wieder da");
+    let mut old = config::load(&elsewhere).unwrap().unwrap();
+    config::delete(&elsewhere).unwrap();
+    fs::remove_file(&elsewhere).unwrap();
+    let copy = file("Wieder da");
+    old.local_path = copy.clone();
+    old.account_email = "vorher@nordhafen.example".into();
+    old.tenant = Some("woanders".into());
+    old.last_etag = "alt".into();
+    old.uploaded_local_revision = Some("alt".into());
+    old.remote_bookmark = Some("alt".into());
+    config::save(&old).unwrap();
+
+    joins_again(&beside(Way::Join, cx), cx);
+    assert!(copy.exists() && !file("Wieder da 2").exists());
+    let new = config::load(&copy).unwrap().unwrap();
+    assert_eq!(new.account_email, "n.weiss@nordhafen.example");
+    assert_eq!(new.tenant.as_deref(), Some("nordhafen.onmicrosoft.com"));
+    assert_ne!(new.last_etag, "alt");
+    let here = config::local_revision(&fs::read(&copy).unwrap());
+    assert_eq!(new.uploaded_local_revision, Some(here));
+    assert_eq!(new.remote_bookmark, None);
+}
+
+/// It was somewhere else, maybe on a disk that is only unplugged. That copy
+/// keeps its connection.
+#[gpui::test]
+fn a_copy_that_was_somewhere_else_keeps_its_place(cx: &mut TestAppContext) {
+    let _keychain = crate::sync::tokens::fake::empty();
+    let _microsoft = microsoft("Auf der Platte", 200);
+    let elsewhere = joined_before("Auf der Platte");
+    fs::remove_file(&elsewhere).unwrap();
+    joins_again(&beside(Way::Join, cx), cx);
+    assert!(file("Auf der Platte").exists() && !elsewhere.exists());
+    assert!(config::is_on_record(&elsewhere));
+}
+
 /// The file on this Mac of a vault in iCloud Drive.
 #[cfg(target_os = "macos")]
 #[gpui::test]
@@ -160,6 +211,32 @@ fn a_name_is_taken_in_every_spelling(cx: &mut TestAppContext) {
         assert_eq!(app.refused("Grüne Akte", Some(&folder), cx), taken);
     }
     assert_eq!(app.refused("Graue Akte", None, cx), None);
+}
+
+/// Another vault came to the place while somebody read the words. Its file can
+/// be gone again before the new one is written, and the place is still not
+/// free then.
+#[gpui::test]
+fn a_place_that_was_taken_meanwhile_is_not_used(cx: &mut TestAppContext) {
+    let mut app = beside(Way::New, cx);
+    for (name, is_open) in [("Kurz da", false), ("Kurz offen", true)] {
+        app = once_more(app, cx);
+        app.up_to_the_button(name, cx);
+        let why = if is_open {
+            app.has_open(file(name), cx);
+            CreateError::IsOpen
+        } else {
+            CreateError::NameTaken
+        };
+        fs::create_dir_all(home().join("FerrisPass")).unwrap();
+        fs::write(file(name), "another one").unwrap();
+        app.act(cx, FirstStartService::check);
+        fs::remove_file(file(name)).unwrap();
+        cx.run_until_parked();
+        assert_eq!(app.flow(cx, FirstStart::failure), Some(why), "{name}");
+        assert_eq!(app.step(cx), Step::Place);
+        assert!(!file(name).exists());
+    }
 }
 
 /// It is locked, and its file is not there at the moment. A new vault in its

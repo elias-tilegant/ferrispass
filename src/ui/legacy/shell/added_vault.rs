@@ -51,14 +51,18 @@ impl AppShell {
     }
 
     /// What the notice says about `vault`, which waits behind what is on the
-    /// screen. One that was joined before may be locked.
+    /// screen. One that was joined before may be locked, or in front already.
     pub(crate) fn how_to_get_to(&self, vault: &Path, cx: &App) -> Option<SharedString> {
+        let state = self.state.read(cx);
+        let is_in_front = state
+            .current_vault_path()
+            .is_some_and(|front| front == vault);
         // Nothing leads to another vault while a lock waits for a save.
-        if self.waiting_lock(cx).is_some() {
+        if is_in_front || self.waiting_lock(cx).is_some() {
             return None;
         }
         let name = self.shown_vault_name(vault, cx);
-        Some(if self.state.read(cx).is_unlocked_path(vault) {
+        Some(if state.is_unlocked_path(vault) {
             tr!("start.another.waits", vault = name)
         } else {
             tr!("start.another.is_here", vault = name)

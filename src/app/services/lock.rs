@@ -105,7 +105,7 @@ impl Global for SharedLock {}
 
 pub struct LockService {
     state: Entity<AppState>,
-    /// How often everything was locked.
+    /// How often somebody or something wanted everything locked.
     locks: u64,
     /// The vault on screen and whether it was open, when last looked.
     vault_seen: (Option<PathBuf>, bool),
@@ -170,15 +170,19 @@ pub fn lock_all(reason: LockReason, cx: &mut App) {
 }
 
 /// Instead of [`lock_all`], while the main window asks. Every way to a lock
-/// that somebody chooses has to come here then.
+/// that somebody chooses has to come here then. It counts already: what is
+/// about to open must not come up over the question.
 pub(crate) fn lock_waits(cx: &mut App) {
     if let Some(service) = cx.try_global::<SharedLock>().map(|shared| shared.0.clone()) {
-        service.update(cx, |_, cx| cx.emit(LockWaits));
+        service.update(cx, |service, cx| {
+            service.locks += 1;
+            cx.emit(LockWaits);
+        });
     }
 }
 
-/// How often everything was locked. Whoever opens something a moment later
-/// finds out by it that a lock came in between.
+/// How often somebody or something wanted everything locked. Whoever opens
+/// something a moment later finds out by it that a lock came in between.
 pub(crate) fn locks(cx: &App) -> u64 {
     cx.try_global::<SharedLock>()
         .map_or(0, |shared| shared.0.read(cx).locks)
