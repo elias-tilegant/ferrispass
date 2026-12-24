@@ -20,6 +20,14 @@ vault_settings:
     vault:
       en: Vault
       de: Tresor
+  # Below the name of an unlocked vault.
+  entries:
+    one:
+      en: "%{count} entry"
+      de: "%{count} Eintrag"
+    other:
+      en: "%{count} entries"
+      de: "%{count} Einträge"
   locked:
     state:
       en: Locked
@@ -41,9 +49,10 @@ vault_settings:
       en: Touch ID keeps working.
       de: Touch ID funktioniert danach weiter.
   key_file:
+    # The name of the file comes after it.
     name:
-      en: Key file %{file}
-      de: Schlüsseldatei %{file}
+      en: Key file
+      de: Schlüsseldatei
     # For a vault that opens with it alone, and for one with a password.
     needed:
       en: Only this file unlocks the vault.

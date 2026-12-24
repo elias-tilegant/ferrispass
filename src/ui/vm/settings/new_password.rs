@@ -7,7 +7,7 @@
 
 use gpui::SharedString;
 
-use super::say;
+use super::{Note, Tone, say};
 use crate::app::{PasswordChange, PasswordRefused, TouchIdAfterwards};
 use crate::tr;
 use crate::ui::vm::save::not_saved;
@@ -83,17 +83,20 @@ pub struct Now {
 
 /// How it went, in a sentence or two. Of what became of Touch ID and of the
 /// copy it says only what is still so.
-pub fn outcome(change: PasswordChange, now: &Now) -> SharedString {
+pub fn outcome(change: PasswordChange, now: &Now) -> Note {
     let touch_id = match change {
-        PasswordChange::Running => return tr!("vault_settings.new_password.saving"),
+        PasswordChange::Running => {
+            return Note::plain(tr!("vault_settings.new_password.saving"));
+        }
         PasswordChange::Failed(trouble) => {
-            return say([
+            return Note::bad(say([
                 not_saved(trouble, false).said,
                 tr!("vault_settings.new_password.unchanged"),
-            ]);
+            ]));
         }
         PasswordChange::Done { touch_id } => touch_id,
     };
+    let mut tone = Tone::Good;
     let touch_id = match touch_id {
         TouchIdAfterwards::GoesOn if now.touch_id && !now.touch_id_is_outdated => {
             Some(tr!("vault_settings.new_password.touch_id_goes_on"))
@@ -102,6 +105,7 @@ pub fn outcome(change: PasswordChange, now: &Now) -> SharedString {
             Some(tr!("vault_settings.new_password.touch_id_off"))
         }
         TouchIdAfterwards::KeepsTheOld if now.touch_id_is_outdated => {
+            tone = Tone::Attention;
             Some(tr!("vault_settings.touch_id.outdated"))
         }
         _ => None,
@@ -110,7 +114,7 @@ pub fn outcome(change: PasswordChange, now: &Now) -> SharedString {
         .old_copy
         .map(|place| tr!("vault_settings.new_password.old_copy", place = place));
     let done = Some(tr!("vault_settings.new_password.done"));
-    say([done, copy, touch_id].into_iter().flatten())
+    Note::of(tone, say([done, copy, touch_id].into_iter().flatten()))
 }
 
 /// Whether [`outcome`] says that already, so that the row above need not.
@@ -183,14 +187,22 @@ mod tests {
             (KeepsTheOld, off, ""),
             (KeepsTheOld, on, ""),
         ] {
-            assert_eq!(done(touch_id, now), format!("{is_active}{words}"));
+            let said = done(touch_id, now);
+            assert_eq!(said.text, format!("{is_active}{words}"));
+            // Only there somebody has to do something.
+            let tone = if (touch_id, now) == (KeepsTheOld, outdated) {
+                Tone::Attention
+            } else {
+                Tone::Good
+            };
+            assert_eq!(said.tone, tone, "{said:?}");
         }
         let old_copy = Now {
             old_copy: Some("SharePoint"),
             ..off
         };
         assert_eq!(
-            done(NotUsed, old_copy),
+            done(NotUsed, old_copy).text,
             format!(
                 "{is_active} Until the next sync the copy in SharePoint still has the old one."
             )
@@ -198,7 +210,7 @@ mod tests {
         let failed = outcome(PasswordChange::Failed(SaveTrouble::NoRoom), &old_copy);
         assert_eq!(
             failed,
-            "Not saved. The disk is full. The password has not changed."
+            Note::bad("Not saved. The disk is full. The password has not changed.".into())
         );
     }
 }

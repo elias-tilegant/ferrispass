@@ -27,7 +27,7 @@ use chrono::{DateTime, Local};
 use gpui::{App, Entity, SharedString};
 
 use super::new_password::{self, Now};
-use super::{change, say, say_if_any};
+use super::{Note, Tone, change, say, say_if_any};
 use crate::app::services::settings::SettingsStore;
 use crate::app::{
     AppState, FaviconDownloadStatus, PasswordChange, SignInAfterwards, StoredForVault, SyncFailure,
@@ -89,8 +89,8 @@ pub enum SignIn {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Page {
     pub name: SharedString,
-    /// Below the name, while it is locked.
-    pub state: Option<SharedString>,
+    /// Below the name: how many entries it has, or that it is locked.
+    pub state: SharedString,
     pub unlock: Option<Row>,
     pub password: Option<Row>,
     pub key_file: Option<Row>,
@@ -99,6 +99,22 @@ pub struct Page {
     pub file: Row,
     pub icons: Option<Row>,
     pub end: Row,
+}
+
+impl Page {
+    /// Every row with buttons that there is, from the top.
+    pub fn rows(&self) -> impl Iterator<Item = &Row> {
+        let rows = [
+            self.unlock.as_ref(),
+            self.password.as_ref(),
+            self.key_file.as_ref(),
+            self.sync.as_ref(),
+            Some(&self.file),
+            self.icons.as_ref(),
+            Some(&self.end),
+        ];
+        rows.into_iter().flatten()
+    }
 }
 
 /// The groups of the page, each with its name in the column on the left.
@@ -129,10 +145,12 @@ impl Section {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
     pub name: SharedString,
+    /// The name of a file after it.
+    pub file: Option<SharedString>,
     pub sign: Sign,
     pub about: Option<SharedString>,
     /// How it went, the last time one of its buttons was pressed.
-    pub result: Option<SharedString>,
+    pub result: Option<Note>,
     /// In the order they stand in.
     pub acts: Vec<Act>,
 }
@@ -235,6 +253,7 @@ impl Row {
     fn new(name: SharedString, acts: &[Act]) -> Self {
         Self {
             name,
+            file: None,
             sign: Sign::None,
             about: None,
             result: None,
@@ -249,7 +268,14 @@ impl Row {
         }
     }
 
-    fn result(self, result: Option<SharedString>) -> Self {
+    fn file(self, name: SharedString) -> Self {
+        Self {
+            file: Some(name),
+            ..self
+        }
+    }
+
+    fn result(self, result: Option<Note>) -> Self {
         Self { result, ..self }
     }
 
@@ -318,7 +344,10 @@ impl Facts {
         let sync = open.map(|open| open.sync.as_ref());
         Page {
             name: self.name.clone(),
-            state: open.is_none().then(|| tr!("vault_settings.locked.state")),
+            state: match open {
+                Some(open) => tp!("vault_settings.entries", open.entries),
+                None => tr!("vault_settings.locked.state"),
+            },
             unlock: open.is_none().then(|| {
                 Row::new(tr!("vault_settings.locked.more"), &[Act::Unlock])
                     .result(self.password_result())
@@ -409,7 +438,7 @@ impl Facts {
     }
 
     /// How the last change of the master password went.
-    fn password_result(&self) -> Option<SharedString> {
+    fn password_result(&self) -> Option<Note> {
         let has_the_old = self.sync().is_some_and(|sync| sync.old_password);
         let now = Now {
             touch_id: self.stored.touch_id,
@@ -438,9 +467,9 @@ impl Facts {
     }
 
     fn key_file(&self, path: &Path, has_password: bool) -> Row {
-        let name = tr!("vault_settings.key_file.name", file = file_name(path));
+        let row = |acts| Row::new(tr!("vault_settings.key_file.name"), acts).file(file_name(path));
         if !self.key_file_is_there {
-            return Row::new(name, &[])
+            return row(&[])
                 .sign(Sign::Attention)
                 .about([tr!("vault_settings.key_file.gone")]);
         }
@@ -449,7 +478,7 @@ impl Facts {
         } else {
             tr!("vault_settings.key_file.needed")
         };
-        Row::new(name, &[Act::ShowKeyFile]).about([needed, tr!("vault_settings.key_file.copy")])
+        row(&[Act::ShowKeyFile]).about([needed, tr!("vault_settings.key_file.copy")])
     }
 
     fn not_synced(&self) -> Row {
@@ -784,14 +813,15 @@ fn icons(icons: &VaultIcons) -> Row {
     }
     let result = match icons.download {
         FaviconDownloadStatus::Finished { succeeded, .. } if succeeded > 0 => {
-            Some(tp!("vault_settings.icons.found", succeeded))
+            let found = tp!("vault_settings.icons.found", succeeded);
+            Some(Note::of(Tone::Good, found))
         }
         FaviconDownloadStatus::Finished {
             total, unanswered, ..
         } if total > 0 && icons.missing > 0 => Some(if unanswered == 0 {
-            tr!("vault_settings.icons.none_found")
+            Note::plain(tr!("vault_settings.icons.none_found"))
         } else {
-            tr!("vault_settings.icons.no_answer")
+            Note::bad(tr!("vault_settings.icons.no_answer"))
         }),
         _ => None,
     };

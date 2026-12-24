@@ -10,6 +10,8 @@ use crate::sync::service::ServiceError;
 /// The facts of one unlocked vault.
 #[derive(Clone, Debug, PartialEq)]
 pub struct UnlockedVault {
+    /// How many it has, without the trash.
+    pub entries: usize,
     /// A vault can have a key file and nothing else.
     pub has_password: bool,
     /// The key file it was opened with.
@@ -95,6 +97,7 @@ impl AppState {
         let session = self.vault_session_id_for(target)?;
         let document = self.document_for_session(target, session)?;
         Some(UnlockedVault {
+            entries: document.snapshot().live_entries().len(),
             has_password: document.has_password(),
             key_file: document.keyfile_path().map(Path::to_path_buf),
             sync: self.vault_sync(target, document),

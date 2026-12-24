@@ -101,22 +101,22 @@ pub enum Tone {
     /// Something is to be tried.
     Try,
     Good,
+    /// It worked, and something is left to do.
+    Attention,
     Bad,
 }
 
 impl Note {
     fn plain(text: SharedString) -> Self {
-        Self {
-            tone: Tone::Plain,
-            text,
-        }
+        Self::of(Tone::Plain, text)
     }
 
     fn bad(text: SharedString) -> Self {
-        Self {
-            tone: Tone::Bad,
-            text,
-        }
+        Self::of(Tone::Bad, text)
+    }
+
+    fn of(tone: Tone, text: SharedString) -> Self {
+        Self { tone, text }
     }
 }
 

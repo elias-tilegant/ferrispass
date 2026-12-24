@@ -14,6 +14,7 @@ fn at(day: u32, hour: u32, minute: u32) -> DateTime<Local> {
 
 fn open() -> UnlockedVault {
     UnlockedVault {
+        entries: 48,
         has_password: true,
         key_file: None,
         sync: None,
@@ -113,18 +114,7 @@ fn stages() -> Vec<SyncStage> {
 
 /// Every row there is, from the top.
 fn rows(page: &Page) -> Vec<&Row> {
-    [
-        page.unlock.as_ref(),
-        page.password.as_ref(),
-        page.key_file.as_ref(),
-        page.sync.as_ref(),
-        Some(&page.file),
-        page.icons.as_ref(),
-        Some(&page.end),
-    ]
-    .into_iter()
-    .flatten()
-    .collect()
+    page.rows().collect()
 }
 
 fn sync_row(facts: &Facts) -> Row {
@@ -141,7 +131,7 @@ fn a_locked_vault_has_a_way_to_unlock_it_its_file_and_the_end() {
     facts.open = None;
     facts.stored.touch_id = true;
     let page = facts.page();
-    assert_eq!(page.state, Some("Locked".into()));
+    assert_eq!(page.state, "Locked");
     let acts: Vec<&[Act]> = rows(&page).iter().map(|row| &*row.acts).collect();
     assert_eq!(acts, [&[Act::Unlock][..], &[Act::ShowFile], &[Act::Remove]]);
     assert!(page.often.is_none());
@@ -163,7 +153,7 @@ fn how_the_change_went_is_there_behind_the_lock_too() {
     let result = |facts: &Facts| {
         let page = facts.page();
         let row = page.unlock.or(page.password).expect("one of them");
-        row.result.map(String::from)
+        row.result.map(|result| String::from(result.text))
     };
     let said = result(&facts).expect("it says how");
     assert!(
@@ -180,7 +170,7 @@ fn how_the_change_went_is_there_behind_the_lock_too() {
 fn a_private_vault_reads_like_the_design() {
     let facts = private();
     let page = shown_in::with(Language::German, || facts.page());
-    assert_eq!(page.state, None);
+    assert_eq!(page.state, "48 Einträge");
     let shown: Vec<(&str, &str, &[Act])> = rows(&page)
         .into_iter()
         .map(|row| (&*row.name, about(row), &*row.acts))
@@ -247,7 +237,8 @@ fn a_key_file_is_shown_where_it_was_and_only_if_it_still_is() {
     facts.open.as_mut().unwrap().key_file = Some("/keys/personal.keyx".into());
     facts.key_file_is_there = true;
     let row = facts.page().key_file.expect("a row");
-    assert_eq!(row.name, "Key file personal.keyx");
+    assert_eq!(row.name, "Key file");
+    assert_eq!(row.file, Some("personal.keyx".into()));
     assert_eq!(row.acts, [Act::ShowKeyFile]);
     assert!(about(&row).contains("not even with the password"));
     facts.open.as_mut().unwrap().has_password = false;
@@ -716,7 +707,7 @@ fn the_icons_say_where_they_come_from_and_what_came() {
             (none_missing, "", &[]),
         ),
     ] {
-        let result = row.result.as_deref().unwrap_or_default();
+        let result = row.result.as_ref().map_or("", |result| &result.text);
         assert_eq!((about(&row), result, &*row.acts), expected);
     }
 }
@@ -817,6 +808,7 @@ fn every_vault(mut look: impl FnMut(&Facts)) {
                                 let download = pick(number, &downloads);
                                 let others_run = pick(number, &BOTH) && !download.is_running();
                                 let open = sync.map(|sync| UnlockedVault {
+                                    entries: 48,
                                     has_password,
                                     key_file: key_file.map(|_| "/keys/personal.keyx".into()),
                                     sync: sync.map(|(place, stage)| VaultSync {
@@ -879,7 +871,7 @@ fn all_words(facts: &Facts, page: &Page) -> Vec<String> {
         words.extend([
             Some(row.name.clone()),
             row.about.clone(),
-            row.result.clone(),
+            row.result.clone().map(|result| result.text),
         ]);
     }
     words.push(page.often.as_ref().and_then(|often| often.about.clone()));
@@ -1056,10 +1048,11 @@ fn check(facts: &Facts) {
     );
 
     // Nothing is said twice in the rows.
-    let texts = rows(&page)
-        .into_iter()
-        .flat_map(|row| [&row.about, &row.result]);
-    let often = page.often.iter().map(|often| &often.about);
+    let texts = rows(&page).into_iter().flat_map(|row| {
+        let result = row.result.as_ref().map(|result| &result.text);
+        [row.about.as_ref(), result]
+    });
+    let often = page.often.iter().map(|often| often.about.as_ref());
     let mut said: Vec<&str> = Vec::new();
     for sentence in texts.chain(often).flatten().flat_map(|it| it.split(". ")) {
         let sentence = sentence.trim_end_matches('.');
