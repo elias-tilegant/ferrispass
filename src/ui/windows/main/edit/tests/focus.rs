@@ -5,6 +5,8 @@ use super::super::lists::OwnVerb;
 use super::*;
 use crate::app::kinds::{KEY_ROLE, KEY_SID};
 use crate::keepass::EntryFile;
+use std::cell::Cell;
+use std::rc::Rc;
 
 impl App {
     fn own_field(&self, cx: &mut TestAppContext, name: &str) -> usize {
@@ -271,26 +273,59 @@ fn the_keyboard_stays_on_the_eye(cx: &mut TestAppContext) {
     assert!(app.form(cx, |form| form.changes().is_empty()));
 }
 
-/// The arrow goes when the value is as it was, whoever put it back. GPUI says
-/// that the keyboard is lost while it still draws, and nobody would hear that
-/// the cursor is back.
+/// The arrow goes when the value is as it was, whoever put it back. Whoever was
+/// on it is in the field they were in before.
 #[gpui::test]
 fn a_keyboard_that_is_lost_comes_back(cx: &mut TestAppContext) {
+    let password = EntryField::Password;
     let app = open(cx, family());
     app.edit_entry(cx, "Savings");
-    app.go(cx, EntryField::Username);
+    app.go(cx, password.clone());
+    app.eye(cx, password.clone());
     app.typed(cx, "2");
     app.keys(cx, "tab");
     assert!(!app.is_in_a_field(cx), "the arrow");
     app.with(cx, |view, window, cx| {
         let editor = view.editor.as_mut().expect("open");
-        editor.session.set_text(EntryField::Username, "4711");
+        editor.session.set_text(password.clone(), "pw-bank");
         view.lay_out_form(window, cx);
     });
-    assert!(app.cursor_is_in(cx, EntryField::Username));
-    let user = Key::from(EntryField::Username);
+    assert!(app.cursor_is_in(cx, password.clone()));
+    let password = Key::from(password);
     assert!(
-        app.form(cx, |form| form.cursor == Some(user)),
-        "and is told"
+        app.form(cx, |form| form.cursor == Some(password)),
+        "it knows"
     );
+}
+
+/// A field with choices has no caret that blinks, and with that nothing that
+/// asks for another frame. The page goes to it all the same.
+#[gpui::test]
+fn a_choice_has_the_keyboard_back(cx: &mut TestAppContext) {
+    let field = EntryField::Extra(KEY_ROLE.into());
+    let role = Key::from(field.clone());
+    let app = open(cx, consultant());
+    app.edit_entry(cx, "NHQ 100");
+    let was = app.form(cx, |form| form.session.text(field.clone()).to_string());
+    let put = |cx: &mut TestAppContext, text: &str| {
+        app.with(cx, |view, window, cx| {
+            let editor = view.editor.as_mut().expect("open");
+            editor.session.set_text(field.clone(), text);
+            view.lay_out_form(window, cx);
+        });
+    };
+    put(cx, if was == "DEV" { "QAS" } else { "DEV" });
+    app.with(cx, |view, window, cx| view.go_to_field(&role, window, cx));
+    app.keys(cx, "tab");
+    assert!(!app.cursor_is_in(cx, field.clone()), "the arrow");
+    let told = Rc::new(Cell::new(false));
+    let _tells = app.with(cx, |view, window, cx| {
+        let editor = view.editor.as_ref().expect("open");
+        let focus = editor.at(&role).expect("the field").focus_handle(cx);
+        let told = told.clone();
+        window.on_focus_in(&focus, cx, move |_, _| told.set(true))
+    });
+    put(cx, &was);
+    assert!(app.cursor_is_in(cx, field.clone()));
+    assert!(told.get(), "and the page knows");
 }

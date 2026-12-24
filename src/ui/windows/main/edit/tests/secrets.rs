@@ -168,24 +168,27 @@ fn undo_brings_a_hidden_password_back(cx: &mut TestAppContext) {
     assert!(app.form(cx, |form| form.changes().is_empty()));
 }
 
-/// Only what was typed is taken back. The value from elsewhere that somebody
-/// took in its place stays.
+/// Only what was typed is taken back. Somebody types the password that was
+/// there anyway, and with the save another one comes from elsewhere. That one
+/// stays.
 #[gpui::test]
 fn undo_leaves_the_value_from_elsewhere(cx: &mut TestAppContext) {
     let app = open(cx, family());
     let key = app.edit_entry(cx, "Mailbox");
+    app.typed(cx, "X");
+    let was = app.value(cx, PASSWORD);
     app.go(cx, PASSWORD);
-    app.typed(cx, "x");
+    app.typed(cx, &was);
+    assert_eq!(app.value(cx, PASSWORD), was);
     app.edit(cx, &key, |mine| {
         mine.password = "elsewhere".to_string().into();
     });
-    app.keys(cx, "cmd-s");
-    app.wait(cx, QUESTION_RESTS);
     app.with(cx, |view, window, cx| {
-        view.answer(Answer::TakeOther(PASSWORD), None, window, cx);
+        view.answer(Answer::Save, None, window, cx);
+        view.editor.as_mut().expect("open").touched = true;
     });
+    assert!(app.cursor_is_in(cx, PASSWORD));
     assert_eq!(app.value(cx, PASSWORD), "elsewhere");
-    app.go(cx, PASSWORD);
     app.keys(cx, "cmd-z");
     assert_eq!(app.value(cx, PASSWORD), "elsewhere");
 }
