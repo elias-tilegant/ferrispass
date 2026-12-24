@@ -147,17 +147,30 @@ fn keep_the_newest(entry: &mut EntryMut<'_>, contents: &mut Contents) {
     let Some(cap) = history_cap(now.database()).filter(|cap| held > *cap) else {
         return;
     };
-    let mut seen = HashSet::new();
-    let mut only_copy: Vec<bool> = keys(&now, contents)
-        .into_iter()
-        .rev()
-        .map(|key| seen.insert(key))
-        .collect();
-    only_copy.reverse();
-    let kept = places_with_room(&only_copy, cap);
+    let kept = places_with_room(&only_copies(&now, contents), cap);
     let versions = kept.into_iter().filter_map(|at| now.historical(at));
     let versions = versions.map(|version| Entry::clone(&version)).collect();
     entry.history = Some(history_of(versions));
+}
+
+/// Whether each version, from the oldest to the newest, is the only copy or the
+/// newest one. This runs with every change of an entry whose list is full, and
+/// its files can be large. So it looks only at versions that share their second
+/// with another one, as no others can be copies.
+fn only_copies(entry: &EntryRef<'_>, contents: &mut Contents) -> Vec<bool> {
+    let mut made_then: HashMap<NaiveDateTime, usize> = HashMap::new();
+    for version in earlier(entry) {
+        *made_then.entry(time_of(&version)).or_default() += 1;
+    }
+    let versions: Vec<EntryRef<'_>> = earlier(entry).collect();
+    let mut seen = HashSet::new();
+    let newest_first = versions.iter().rev().map(|version| {
+        let is_alone = made_then.get(&time_of(version)) == Some(&1);
+        is_alone || seen.insert(key(version, contents))
+    });
+    let mut only_copy: Vec<bool> = newest_first.collect();
+    only_copy.reverse();
+    only_copy
 }
 
 /// The places of the versions that stay when there is room for `cap` of them.
@@ -187,9 +200,12 @@ fn key(version: &EntryRef<'_>, contents: &mut Contents) -> Key {
         "{plugin_data:?}{:?}",
         version.previous_parent_group
     ));
-    // The fork's merge gives a version without a time the epoch.
-    let time = version.times.last_modification.unwrap_or_else(Times::epoch);
-    (time, hasher.finalize().into())
+    (time_of(version), hasher.finalize().into())
+}
+
+/// The fork's merge gives a version without a time the epoch.
+fn time_of(version: &Entry) -> NaiveDateTime {
+    version.times.last_modification.unwrap_or_else(Times::epoch)
 }
 
 /// Whether two versions hold the same, whenever they were made. With what is
@@ -468,6 +484,82 @@ mod tests {
         let history = entry.history.as_ref().expect("a history");
         let notes = history.get_entries().iter().map(|v| v.get(fields::NOTES));
         notes.map(|notes| notes.expect("notes").into()).collect()
+    }
+
+    /// An entry with one version for each of these times and notes, from the
+    /// oldest to the newest. Those with a file have the same one.
+    fn with_versions(versions: &[(Option<NaiveDateTime>, &str, bool)]) -> (Database, EntryId) {
+        let mut db = Database::new();
+        let mut root = db.root_mut();
+        let mut entry = root.add_entry();
+        entry.add_attachment("a", Value::Unprotected(vec![1]));
+        let with_file = Entry::clone(&entry);
+        entry.remove_attachment_by_name("a");
+        let without = Entry::clone(&entry);
+        let made = versions.iter().map(|(time, notes, has_file)| {
+            let mut version = if *has_file { &with_file } else { &without }.clone();
+            version.set_unprotected(fields::NOTES, *notes);
+            version.times.last_modification = *time;
+            version
+        });
+        entry.history = Some(history_of(made.collect()));
+        let id = entry.id();
+        (db, id)
+    }
+
+    /// Going by the time first must find the same copies as a look at every
+    /// version does.
+    #[test]
+    fn copies_are_the_same_ones_without_looking_at_every_version() {
+        let mut state = 0_u64;
+        let mut below = |limit: usize| {
+            state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mixed = (state ^ (state >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            let mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            ((mixed ^ (mixed >> 31)) % limit as u64) as usize
+        };
+        let times = [None, made_in(0), made_in(1), made_in(2), made_in(3)];
+        let (mut with_copies, mut with_others_of_that_time) = (0, 0);
+        for run in 0..3000 {
+            let mut versions = Vec::new();
+            for _ in 0..below(9) {
+                let version = (times[below(5)], ["a", "b"][below(2)], below(2) == 0);
+                versions.push(version);
+            }
+            for _ in 0..below(3) {
+                if let Some(copy) = versions.get(below(9)).copied() {
+                    versions.insert(below(versions.len() + 1), copy);
+                }
+            }
+            let (db, id) = with_versions(&versions);
+            let entry = db.entry(id).expect("the entry");
+            let mut seen = HashSet::new();
+            let all = keys(&entry, &mut Contents::default());
+            let seconds: HashSet<_> = all.iter().map(|(time, _)| *time).collect();
+            let mut expected: Vec<bool> = all.iter().rev().map(|key| seen.insert(*key)).collect();
+            expected.reverse();
+            let found = only_copies(&entry, &mut Contents::default());
+            assert!(found == expected, "run {run}");
+            with_copies += usize::from(seen.len() < all.len());
+            with_others_of_that_time += usize::from(seconds.len() < seen.len());
+        }
+        assert!(with_copies > 500 && with_others_of_that_time > 500);
+    }
+
+    /// A file can be large, and nothing has to be known of it as long as every
+    /// version is of another second.
+    #[test]
+    fn files_are_read_only_for_versions_of_one_second() {
+        for (second, is_read) in [(2, false), (1, true)] {
+            let versions = [(made_in(1), "a", true), (made_in(second), "b", true)];
+            let (mut db, id) = with_versions(&versions);
+            db.meta.history_max_items = Some(1);
+            let mut contents = Contents::default();
+            let mut entry = db.entry_mut(id).expect("the entry");
+            keep_the_newest(&mut entry, &mut contents);
+            assert_eq!(contents.is_empty(), !is_read);
+            assert_eq!(notes(&db, id), ["b"]);
+        }
     }
 
     /// A settled version that is not to be found must not take another one
