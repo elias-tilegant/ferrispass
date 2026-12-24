@@ -39,6 +39,13 @@ pub fn editor(fields: &EntryDraft) -> EditSession {
     opened(document).open_editor(&entry).expect("the entry")
 }
 
+/// For an entry this app would not make.
+pub fn editor_in(database: keepass::Database, entry: &str) -> EditSession {
+    let snapshot = VaultSnapshot::new(VaultGroup::default());
+    let document = VaultDocument::new(database, snapshot, "pw".into(), None);
+    opened(document).open_editor(entry).expect("the entry")
+}
+
 pub fn new_editor(kind: EditKind) -> EditSession {
     let document = empty_vault();
     let root = document.database().root().id().to_string();

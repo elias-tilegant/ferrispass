@@ -92,7 +92,8 @@ fn the_table_has_every_kind_once_and_the_notes_last() {
     assert_eq!(EditKind::from_key("wifi"), None);
 }
 
-/// Every kind changed into every other one, and back.
+/// Every kind changed into every other one, and back. It is a change only
+/// where the file will tell the new kind.
 #[test]
 fn changing_the_kind_loses_nothing() {
     let mut remote = login();
@@ -135,7 +136,7 @@ fn changing_the_kind_loses_nothing() {
                     "{from:?} to {kind:?}: {field:?}"
                 );
             }
-            let changed = (kind != from).then_some(FormField::Kind);
+            let changed = (editor.kind_after_saving() != from).then_some(FormField::Kind);
             assert_eq!(editor.changes(), Vec::from_iter(changed), "{kind:?}");
             editor.take_back(&FormField::Kind);
             assert_eq!((editor.kind(), editor.has_changes()), (from, false));
@@ -237,6 +238,162 @@ fn a_server_has_three_fields_for_one_text() {
     loud.set_text(FormField::Address, "db02.example/");
     assert!(!loud.has_changes());
     assert_eq!(loud.fields().url, "SSH://db02.example/");
+}
+
+/// What the three show is what is saved, in whatever order and into whichever
+/// field it is typed.
+#[test]
+fn the_three_fields_of_a_server_show_what_is_saved() {
+    use FormField::{Address, ConnectWith, Port};
+    type Typed = [(FormField, &'static str)];
+    let rows: [(&str, &Typed, &str, [&str; 3]); 14] = [
+        (
+            "https://db02.example:8443",
+            &[(ConnectWith, "SSH"), (Port, "2222")],
+            "ssh://db02.example:2222",
+            ["db02.example", "SSH", "2222"],
+        ),
+        // The port of the website is in sight, and can be taken out there.
+        (
+            "https://db02.example:8443",
+            &[(ConnectWith, "SSH")],
+            "ssh://db02.example:8443",
+            ["db02.example", "SSH", "8443"],
+        ),
+        (
+            "ssh://db02",
+            &[(Address, "db02:2222")],
+            "ssh://db02:2222",
+            ["db02:2222", "SSH", "2222"],
+        ),
+        (
+            "ssh://db02",
+            &[(Address, "db02:2222"), (Port, "4444")],
+            "ssh://db02:4444",
+            ["db02", "SSH", "4444"],
+        ),
+        (
+            "ssh://db02:22",
+            &[(Address, "rdp://db02")],
+            "rdp://db02:22",
+            ["rdp://db02", "RDP", "22"],
+        ),
+        (
+            "ssh://db02",
+            &[(Address, "rdp://db02"), (ConnectWith, "VNC")],
+            "vnc://db02",
+            ["db02", "VNC", ""],
+        ),
+        // Nobody types a port for a website.
+        (
+            "https://db02",
+            &[(Port, "2222")],
+            "ssh://db02:2222",
+            ["db02", "SSH", "2222"],
+        ),
+        (
+            "https://db02",
+            &[(Port, "")],
+            "https://db02",
+            ["https://db02", "SSH", ""],
+        ),
+        (
+            "ssh://db02",
+            &[(Port, "123456")],
+            "ssh://db02:12345",
+            ["db02", "SSH", "12345"],
+        ),
+        (
+            "ssh://db02",
+            &[(Port, "99999")],
+            "ssh://db02:9999",
+            ["db02", "SSH", "9999"],
+        ),
+        (
+            "ssh://db02",
+            &[(Port, "0")],
+            "ssh://db02",
+            ["db02", "SSH", ""],
+        ),
+        (
+            "ssh://root@::1",
+            &[(Port, "22")],
+            "ssh://root@[::1]:22",
+            ["root@::1", "SSH", "22"],
+        ),
+        (
+            "ssh://db02/?next=https://other",
+            &[(Port, "2222")],
+            "ssh://db02:2222/?next=https://other",
+            ["db02/?next=https://other", "SSH", "2222"],
+        ),
+        (
+            "db02/?next=https://other",
+            &[(ConnectWith, "SSH")],
+            "ssh://db02/?next=https://other",
+            ["db02/?next=https://other", "SSH", ""],
+        ),
+    ];
+    for (file, typed, saved, shown) in rows {
+        let mut fields = login();
+        fields.url = file.into();
+        let mut db = editor(&fields);
+        db.set_kind(EditKind::Server);
+        for (field, text) in typed {
+            db.set_text(field, text);
+        }
+        assert_eq!(db.fields().url, saved, "{file} {typed:?}");
+        let texts = [Address, ConnectWith, Port].map(|field| db.text(field).to_string());
+        assert_eq!(texts, shown, "{file} {typed:?}");
+    }
+}
+
+/// The fields of the server are not in the file as long as it has no address.
+#[test]
+fn taking_back_something_else_leaves_the_server_alone() {
+    let mut db = new_editor(EditKind::Server);
+    db.set_connect_with(ServerProgram::Rdp);
+    db.set_text(FormField::Port, "3390");
+    db.set_text(EntryField::Username, "root");
+    db.take_back(&EntryField::Username.into());
+    let question = FieldQuestion {
+        field: EntryField::Notes,
+        theirs: None,
+        removed_here: false,
+        secret: false,
+    };
+    db.answer(&question, true);
+    assert_eq!(db.connect_with(), ServerProgram::Rdp);
+    assert_eq!(db.text(FormField::Port).as_str(), "3390");
+    db.set_text(FormField::Address, "ts1");
+    assert_eq!(db.fields().url, "rdp://ts1:3390");
+}
+
+/// Blanks and the way an address is spelled are no change by themselves, and
+/// the file keeps its own.
+#[test]
+fn an_address_that_says_the_same_is_not_written() {
+    let mut loud = server();
+    loud.url = "SSH://db02.example:22".into();
+    let mut loud = editor(&loud);
+    loud.set_text(FormField::Address, "db02.example ");
+    assert_eq!(loud.fields().url, "SSH://db02.example:22");
+    loud.set_text(FormField::Address, "ssh://db02.example:22");
+    assert_eq!(loud.fields().url, "SSH://db02.example:22");
+    assert!(!loud.has_changes());
+
+    // A website that is looked at as a server, and nothing else.
+    let mut mail = login();
+    mail.url = " https://mail.example ".into();
+    let mut mail = editor(&mail);
+    mail.set_kind(EditKind::Server);
+    mail.set_text(FormField::Address, "https://mail.example");
+    assert!(!mail.has_changes());
+    mail.set_text(FormField::Port, "2222");
+    assert_eq!(mail.changes(), [FormField::Kind, FormField::Address]);
+    mail.take_back(&FormField::Address);
+    assert!(!mail.has_changes());
+    assert_eq!(mail.text(FormField::Port).as_str(), "");
 }
 
 #[test]
@@ -363,6 +520,42 @@ fn a_second_field_of_the_same_name_is_shown() {
     assert_eq!(own.map(|slot| slot.label), Some(KEY_HOST.to_string()));
 }
 
+/// On the way to the name somebody has in mind an own field can be called like
+/// one that the editor knows. It stays where it is.
+#[test]
+fn a_field_that_is_being_named_stays_in_its_place() {
+    let names = |editor: &EditSession| {
+        let slots = editor.lines().into_iter().flatten();
+        let own = slots.filter(|slot| slot.own.is_some());
+        own.map(|slot| slot.label).collect::<Vec<_>>()
+    };
+    for (kind, value) in [
+        (EditKind::Login, ""),
+        (EditKind::Login, "x"),
+        (EditKind::Sap, ""),
+        (EditKind::Sap, "x"),
+    ] {
+        let mut new = new_editor(kind);
+        new.add(Addition::OwnField);
+        for name in ["SAP_SI", KEY_SID, "SAP_SID2"] {
+            new.set_extra(0, field(name, value));
+            assert_eq!(names(&new), [name], "{kind:?} {value:?}");
+        }
+        new.set_extra(0, field(KEY_SID, value));
+        let slots: Vec<Slot> = new.lines().into_iter().flatten().collect();
+        let own = slots.iter().find(|slot| slot.own.is_some());
+        new.remove(own.expect("the row"));
+        assert!(new.fields().custom_fields.is_empty());
+    }
+
+    // One the file already has is renamed the same way.
+    let mut mail = login();
+    mail.custom_fields = vec![field("Host", "db02")];
+    let mut mail = editor(&mail);
+    mail.set_extra(0, field(KEY_HOST, "db02"));
+    assert_eq!(names(&mail), [KEY_HOST]);
+}
+
 /// The quick button of the old editor leaves fields without a value behind.
 #[test]
 fn an_empty_field_of_another_kind_is_not_shown() {
@@ -391,6 +584,10 @@ fn a_name_is_proposed_from_what_is_there() {
         ("www.buchclub.example", Some("Buchclub")),
         ("https://1und1.example", Some("1und1")),
         ("https://login.shop.co.uk", Some("Shop")),
+        ("https://Example.CO.UK", Some("Example")),
+        ("https://WWW.co.uk", Some("Co")),
+        ("https://.example.com", Some("Example")),
+        ("shop.example/?next=https://other.example", Some("Shop")),
         ("https://www.co.uk", Some("Co")),
         ("https://my.sap.de", Some("Sap")),
         ("https://müller.example", Some("Müller")),
@@ -472,6 +669,8 @@ fn a_proposed_name_is_enough_to_save() {
     assert_eq!(mail.unready(), None);
     assert_eq!(mail.to_save().title, "Mail");
     assert_eq!(mail.fields().title, "", "the form still shows it in gray");
+    // Nobody can take back what nobody typed.
+    assert_eq!(mail.changes(), [EntryField::Url.into()]);
 
     let mut nhp = editor(&system());
     nhp.set_text(EntryField::Title, "");
@@ -486,7 +685,21 @@ fn a_proposed_name_is_enough_to_save() {
     let mut old = login();
     old.title = String::new();
     let mut old = editor(&old);
+    assert_eq!(old.proposed(&EntryField::Title.into()), None);
     old.set_text(EntryField::Notes, "x");
     assert_eq!(old.to_save().title, "");
     assert_eq!(old.changes(), [EntryField::Notes.into()]);
+}
+
+/// The name of an own field is the person's own text.
+#[test]
+fn a_slot_does_not_print_its_label() {
+    let mut mail = login();
+    mail.custom_fields = vec![field("Geheimnis", "x")];
+    let mail = editor(&mail);
+    let text = format!("{:?}", mail.lines());
+    assert!(
+        text.contains("own") && !text.contains("Geheimnis"),
+        "{text}"
+    );
 }

@@ -100,6 +100,11 @@ fn a_size_reads_as_in_the_finder() {
         (1_450_000, "1.5 MB", "1,5 MB"),
         (10_000_000, "10 MB", "10 MB"),
         (1_234_500_000, "1,234.5 MB", "1.234,5 MB"),
+        (
+            u64::MAX,
+            "18,446,744,073,709.6 MB",
+            "18.446.744.073.709,6 MB",
+        ),
     ] {
         assert_eq!(size_in(bytes, Language::English), english);
         assert_eq!(size_in(bytes, Language::German), german);

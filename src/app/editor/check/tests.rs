@@ -142,6 +142,14 @@ fn an_entry_needs_a_name_and_so_does_each_field() {
     new.set_extra(row, field(" ", "x"));
     assert_eq!(new.unready(), Some(Unready::NoFieldName(row)));
 
+    // One that came from somewhere else stops nothing. It is not lost either.
+    let mut odd = system();
+    odd.custom_fields.push(field("", "x"));
+    let mut odd = editor(&odd);
+    odd.set_text(EntryField::Notes, "new");
+    assert_eq!(odd.unready(), None);
+    assert_eq!(odd.changes(), [EntryField::Notes.into()]);
+
     let mut existing = editor(&system());
     existing.set_text(&EntryField::Title, "");
     assert_eq!(existing.unready(), Some(Unready::NoName));
@@ -159,9 +167,16 @@ fn a_sign_the_launch_file_cannot_carry_gets_a_remark() {
         extra(KEY_CLIENT),
     ];
     for field in &launched {
+        let is_password = *field == EntryField::Password;
+        let remark = if is_password {
+            Remark::LaunchFile
+        } else {
+            Remark::LaunchValue
+        };
         for (text, remark) in [
-            ("a&b", Some(Remark::LaunchFile)),
-            ("a=b", Some(Remark::LaunchFile)),
+            ("a&b", Some(remark)),
+            ("a=b", Some(remark)),
+            ("a\nb", Some(remark)),
             ("ab", None),
         ] {
             system.set_text(field, text);
@@ -172,6 +187,11 @@ fn a_sign_the_launch_file_cannot_carry_gets_a_remark() {
     }
     system.set_text(EntryField::Notes, "a&b");
     assert_eq!(system.remark(&EntryField::Notes), None);
+    // It is wrong anyway, and one sentence is enough.
+    let number = extra(KEY_INSTANCE);
+    system.set_text(&number, "0&");
+    assert_eq!(system.wrong(&number), Some(Wrong::SystemNumber));
+    assert_eq!(system.remark(&number), None);
     let mut login = new_editor(EditKind::Login);
     login.set_text(EntryField::Password, "a&b");
     assert_eq!(login.remark(&EntryField::Password), None);
@@ -214,6 +234,9 @@ fn what_is_missing_to_sign_in_is_named_and_leads_there() {
         assert_eq!(there[0].field, Some(field));
         (german(&parts), there[0].text.clone())
     };
+    let german_name = shown_in::with(Language::German, || alone(extra(KEY_INSTANCE)));
+    let sentence = "Zum Anmelden fehlt noch die Systemnummer.";
+    assert_eq!(german_name, (sentence.into(), "Systemnummer".into()));
     let expected = [
         (
             extra(KEY_INSTANCE),
@@ -261,7 +284,16 @@ fn everything_is_there_only_if_signing_in_works() {
     assert!(ready(&editor(&system())));
     assert!(ready(&changed(EntryField::Notes, "x")));
     assert!(ready(&changed(EntryField::Username, "other")));
-    assert!(!ready(&changed(EntryField::Password, "new")));
+    // Somebody who types it knows it, so it is the one that counts there.
+    assert!(ready(&changed(EntryField::Password, "new")));
+    let mut without = system();
+    without.password = Zeroizing::default();
+    let mut without = editor(&without);
+    without.roll_password(PasswordRule::new(RuleKind::SapGui));
+    assert!(
+        ready(&without),
+        "there is no old one it could be mixed up with"
+    );
     assert!(!ready(&changed(extra(KEY_INSTANCE), "1")));
     assert!(!ready(&changed(EntryField::Username, "a&b")));
     let mut rolled = editor(&system());
@@ -276,7 +308,11 @@ fn everything_is_there_only_if_signing_in_works() {
 fn every_judgement_has_its_sentence() {
     let texts = || {
         let wrong = [Wrong::SystemNumber, Wrong::CodeNotKey, Wrong::NoKey];
-        let remarks = [Remark::KeyRecognized, Remark::LaunchFile];
+        let remarks = [
+            Remark::KeyRecognized,
+            Remark::LaunchFile,
+            Remark::LaunchValue,
+        ];
         let mut texts: Vec<String> = wrong.into_iter().map(Wrong::text).collect();
         texts.extend(remarks.into_iter().map(Remark::text));
         texts
@@ -286,9 +322,36 @@ fn every_judgement_has_its_sentence() {
     assert!(english[1].starts_with("This is a code"));
     assert!(english[2].starts_with("That is not a key"));
     assert!(english[3].starts_with("Key recognized"));
-    assert!(english[4].contains("& and ="));
+    assert!(english[4].contains("& and =") && english[5].contains("& or ="));
     english.extend(shown_in::with(Language::German, texts));
     english.sort();
     english.dedup();
-    assert_eq!(english.len(), 10);
+    assert_eq!(english.len(), 12);
+}
+
+/// It is still a system once it is saved, so its values are still judged.
+#[test]
+fn another_kind_on_screen_does_not_let_a_wrong_number_through() {
+    let mut nhp = editor(&system());
+    nhp.set_text(extra(KEY_INSTANCE), "bad");
+    nhp.set_text(EntryField::Password, "a&b");
+    nhp.set_kind(EditKind::Login);
+    assert_eq!(nhp.kind_after_saving(), EditKind::Sap);
+    let wrong = Unready::Wrong(extra(KEY_INSTANCE), Wrong::SystemNumber);
+    assert_eq!(nhp.unready(), Some(wrong));
+    let remark = nhp.remark(&EntryField::Password);
+    assert_eq!(remark, Some(Remark::LaunchFile));
+}
+
+/// A name with blanks around it is saved without them, and is the field of the
+/// system then.
+#[test]
+fn blanks_around_a_name_hide_no_wrong_value() {
+    let mut fields = system();
+    fields.custom_fields.remove(1);
+    let mut nhp = editor(&fields);
+    nhp.set_text(EntryField::Title, "NHP 100");
+    nhp.add_extra(field(&format!(" {KEY_INSTANCE} "), "bad"));
+    let wrong = Unready::Wrong(extra(KEY_INSTANCE), Wrong::SystemNumber);
+    assert_eq!(nhp.unready(), Some(wrong));
 }

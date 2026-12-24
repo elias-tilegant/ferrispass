@@ -6,7 +6,7 @@
 
 use url::Url;
 
-use super::address::ServerAddress;
+use super::address::{ServerAddress, split_scheme};
 use super::{EditKind, EditSession, FormField};
 use crate::app::kinds::{
     EntryKind, KEY_LINE, KEY_REMOTE_CLIENT, KEY_ROLE, KEY_SID, RemoteProgram, SapRole, classify,
@@ -137,7 +137,7 @@ pub const REMOTE_APPS: [&str; 5] = [
 ];
 
 /// One field as the editor shows it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Slot {
     pub field: FormField,
     /// What stands in front of it. For an own field the name it has, which is
@@ -149,6 +149,18 @@ pub struct Slot {
     /// Whether it has a button that takes it away. A field of the kind has
     /// none.
     pub removable: bool,
+}
+
+/// The name of an own field is the person's own text, so it is not printed.
+impl std::fmt::Debug for Slot {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Slot")
+            .field("field", &self.field)
+            .field("own", &self.own)
+            .field("removable", &self.removable)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Place {
@@ -276,8 +288,9 @@ impl EditSession {
         });
         let mut lines: Vec<Vec<Slot>> = of_the_kind.collect();
         let mut more = self.left_over();
+        let own_fields = self.own_fields(&more);
         more.extend(self.added());
-        more.extend(self.own_fields());
+        more.extend(own_fields);
         more.extend(self.files().iter().map(|file| Slot {
             field: FormField::File(file.name().to_string()),
             label: Addition::File.label(),
@@ -325,25 +338,48 @@ impl EditSession {
         }
     }
 
-    /// Values of fields that only other kinds have. Each keeps the name it was
-    /// last shown under. One that was never shown here goes by what it is.
-    fn left_over(&self) -> Vec<Slot> {
+    /// The places of every kind: those of this one, then those of the kinds
+    /// that were shown here before, the last one first. The others go by what
+    /// the entry is by itself.
+    fn known_places(&self) -> impl Iterator<Item = Place> {
         let is_server = ServerAddress::of(&self.fields().url).program.is_some();
         let by_itself = if is_server {
             EditKind::Server
         } else {
             EditKind::Login
         };
-        let last_first = self.kinds_before.iter().rev().copied();
-        let kinds = last_first.chain([by_itself]).chain(EditKind::ALL);
+        let before = self.kinds_before.iter().rev().copied();
+        let kinds = [self.kind()].into_iter().chain(before);
+        kinds
+            .chain([by_itself])
+            .chain(EditKind::ALL)
+            .flat_map(places)
+    }
+
+    /// Whether some kind has a place for this field. The others are fields
+    /// somebody gave a name.
+    pub(super) fn is_of_a_kind(&self, field: &EntryField) -> bool {
+        self.known_places().any(|place| place.stored() == *field)
+    }
+
+    /// Whether the name of this extra field was typed in this editor.
+    fn is_named_here(&self, field: &EntryField) -> bool {
+        matches!(field, EntryField::Extra(_)) && self.opened.contains(&field.into())
+    }
+
+    /// Values of fields that only other kinds have. Each keeps the name it was
+    /// last shown under. One that was never shown here goes by what it is.
+    fn left_over(&self) -> Vec<Slot> {
         let mut seen: Vec<EntryField> = places(self.kind()).map(Place::stored).collect();
         let mut slots = Vec::new();
-        for place in kinds.flat_map(places) {
+        for place in self.known_places() {
             let field = place.stored();
             if seen.contains(&field) {
                 continue;
             }
-            if !self.text(&field).is_empty() {
+            // While somebody types the name of an own field it can be this one
+            // for a moment. Its row must not change under their hands.
+            if !self.text(&field).is_empty() && !self.is_named_here(&field) {
                 slots.push(Slot {
                     field: field.clone().into(),
                     label: place.label(),
@@ -369,23 +405,33 @@ impl EditSession {
         EVERYTHING.iter().copied().filter_map(slot).collect()
     }
 
-    /// The fields somebody gave a name. A second row called like a field of
-    /// some kind is one of them, or nobody could see why saving refuses it.
-    fn own_fields(&self) -> Vec<Slot> {
-        let mut known: Vec<EntryField> = EditKind::ALL
-            .into_iter()
-            .flat_map(places)
-            .map(Place::stored)
-            .collect();
+    /// The fields somebody gave a name: every row that is not shown as
+    /// something else. A second row of one name is among them, or nobody could
+    /// see why saving refuses it.
+    ///
+    /// One row is not shown at all: that of another kind's field without a
+    /// value. The quick button of the old editor leaves those behind.
+    fn own_fields(&self, left_over: &[Slot]) -> Vec<Slot> {
+        let of_the_kind = places(self.kind()).map(|place| place.stored().into());
+        let left_over = left_over.iter().map(|slot| slot.field.clone());
+        let mut shown: Vec<FormField> = of_the_kind.chain(left_over).collect();
+        let rows = &self.fields().custom_fields;
         let mut slots = Vec::new();
-        for (row, extra) in self.fields().custom_fields.iter().enumerate() {
-            let field = EntryField::Extra(extra.key.clone());
-            if known.contains(&field) {
-                known.retain(|known| *known != field);
+        for (row, extra) in rows.iter().enumerate() {
+            let name = self.name_of(extra);
+            let field = EntryField::Extra(name.to_string());
+            let at = shown.iter().position(|shown| *shown == (&field).into());
+            if let Some(at) = at {
+                shown.remove(at);
+            }
+            let is_only = rows.iter().filter(|it| self.name_of(it) == name).count() == 1;
+            let is_left_empty = is_only && extra.value.is_empty() && self.is_of_a_kind(&field);
+            let is_named_here = is_only && self.is_named_here(&field);
+            if (at.is_some() || is_left_empty) && !is_named_here {
                 continue;
             }
             slots.push(Slot {
-                field: EntryField::Extra(extra.key.trim().to_string()).into(),
+                field: field.into(),
                 label: extra.key.clone(),
                 own: Some(row),
                 removable: true,
@@ -411,6 +457,8 @@ impl EditSession {
             return None;
         }
         match (self.kind(), field) {
+            // One that has none is not given one along the way.
+            (_, FormField::Entry(EntryField::Title)) if self.has_no_name() => None,
             (_, FormField::Entry(EntryField::Title)) => self.proposed_name(),
             (EditKind::Server, FormField::Port) => {
                 Some(self.connect_with().usual_port().to_string())
@@ -502,7 +550,7 @@ pub(super) fn server_name(url: &str) -> Option<String> {
 /// write `müller.example` as `xn--mller-kva.example`.
 pub(super) fn host_as_typed(url: &str) -> Option<&str> {
     let url = url.trim();
-    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let rest = split_scheme(url).map_or(url, |(_, rest)| rest);
     let host = rest.split(['/', '\\', '?', '#']).next()?;
     let host = host.rsplit('@').next()?;
     Url::parse(&format!("https://{host}")).ok()?;
@@ -510,7 +558,7 @@ pub(super) fn host_as_typed(url: &str) -> Option<&str> {
         Some(ipv6) => ipv6.split(']').next()?,
         None => host.split(':').next()?,
     };
-    let host = host.trim_end_matches('.');
+    let host = host.trim_matches('.');
     (!host.is_empty()).then_some(host)
 }
 
@@ -524,9 +572,13 @@ fn site_name(url: &str) -> Option<String> {
         return Some(host.to_string());
     }
     let parts: Vec<&str> = host.split('.').collect();
+    let is_before_it = |part: &str| {
+        let mut known = BEFORE_THE_COUNTRY.iter();
+        known.any(|it| it.eq_ignore_ascii_case(part))
+    };
     let name = match parts.as_slice() {
         [.., name, second, country]
-            if country.len() == 2 && BEFORE_THE_COUNTRY.contains(second) && *name != "www" =>
+            if country.len() == 2 && is_before_it(second) && !name.eq_ignore_ascii_case("www") =>
         {
             name
         }

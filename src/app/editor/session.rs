@@ -5,7 +5,7 @@
 //! comparison. So the number the editor shows and what is saved can't differ,
 //! and setting a value back by hand takes its change away.
 
-use chrono::{Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
+use chrono::{Local, NaiveDate, NaiveDateTime, NaiveTime, Offset, TimeDelta, TimeZone};
 use zeroize::Zeroizing;
 
 use super::EditKind;
@@ -156,12 +156,15 @@ impl EditSession {
         if kind == self.kind {
             return;
         }
+        let was_server = self.kind == EditKind::Server;
         self.kinds_before.push(self.kind);
         self.kind = kind;
         if kind == EditKind::Server {
             self.take_address_apart();
         }
-        self.write_address();
+        if was_server || kind == EditKind::Server {
+            self.write_address();
+        }
     }
 
     /// The kind this entry will be shown as once it is saved. The file has no
@@ -179,7 +182,7 @@ impl EditSession {
 
     /// What connects to the server.
     pub fn connect_with(&self) -> ServerProgram {
-        self.server.program.unwrap_or_default()
+        self.server.parts().program.unwrap_or_default()
     }
 
     pub fn set_connect_with(&mut self, program: ServerProgram) {
@@ -198,7 +201,10 @@ impl EditSession {
         let was = ServerAddress::of(in_file);
         let is_server = self.kind == EditKind::Server;
         let usual = is_server.then(ServerProgram::default);
-        self.form.fields.url = if self.server == was && (was.program.is_some() || !is_server) {
+        // A host alone has to say how to connect to it once it is a server.
+        let is_host =
+            was.program.is_none() && !was.address.is_empty() && !was.is_for_something_else();
+        self.form.fields.url = if self.server.parts() == was.parts() && !(is_server && is_host) {
             in_file.clone()
         } else {
             self.server.url(usual)
@@ -231,13 +237,13 @@ impl EditSession {
     pub fn text(&self, field: impl Into<FormField>) -> Zeroizing<String> {
         let text = match field.into() {
             FormField::Entry(field) => {
-                let value = self.form.fields.value(&field);
+                let value = self.value(&field);
                 return value.map(|value| value.text).unwrap_or_default();
             }
+            FormField::Address => return self.server.address.clone(),
             FormField::Tags => self.form.fields.tags.join(", "),
-            FormField::Address => self.server.address.clone(),
             FormField::ConnectWith => self.connect_with().name().to_string(),
-            FormField::Port => self.server.port.clone(),
+            FormField::Port => self.server.parts().port,
             FormField::File(name) => name,
             FormField::Kind => String::new(),
         };
@@ -249,8 +255,9 @@ impl EditSession {
     /// without a value is no field. For the extra fields the person named
     /// there is [`Self::set_extra`].
     ///
-    /// Ask for the text again afterwards. A port keeps only its digits, and an
-    /// SID is in capitals.
+    /// Ask for the text again afterwards, and for that of the other fields. A
+    /// port keeps only its digits, an SID is in capitals, and an address can
+    /// bring its port along.
     pub fn set_text(&mut self, field: impl Into<FormField>, text: &str) {
         match field.into() {
             FormField::Entry(field) => {
@@ -265,11 +272,11 @@ impl EditSession {
                 self.set_tags(tags.map(str::to_string).collect());
             }
             FormField::Address => {
-                self.server.address = text.to_string();
+                self.server.address = Zeroizing::new(text.to_string());
                 self.write_address();
             }
             FormField::Port => {
-                self.server.port = text.chars().filter(char::is_ascii_digit).collect();
+                self.server.set_port(text);
                 self.write_address();
             }
             FormField::ConnectWith => {
@@ -293,8 +300,6 @@ impl EditSession {
         let value = FieldValue {
             text: Zeroizing::new(text),
             protected: self
-                .form
-                .fields
                 .value(field)
                 .or_else(|| before.clone())
                 .is_some_and(|value| value.protected),
@@ -304,23 +309,55 @@ impl EditSession {
         if *field == EntryField::Password && *value.text != *self.form.fields.password {
             self.rolled = None;
         }
-        self.form.fields.put(field, (!is_gone).then_some(value));
+        self.put(field, (!is_gone).then_some(value));
+    }
+
+    /// What the form has for a field of the entry. An extra field goes by the
+    /// name it will be saved under.
+    fn value(&self, field: &EntryField) -> Option<FieldValue> {
+        let EntryField::Extra(key) = field else {
+            return self.form.fields.value(field);
+        };
+        let extra = &self.form.fields.custom_fields[self.row_of(key)?];
+        let key = EntryField::Extra(extra.key.clone());
+        self.form.fields.value(&key)
+    }
+
+    fn put(&mut self, field: &EntryField, value: Option<FieldValue>) {
+        if let EntryField::Extra(key) = field
+            && let Some(row) = self.row_of(key)
+        {
+            self.form.fields.custom_fields[row].key.clone_from(key);
+        }
+        self.form.fields.put(field, value);
+    }
+
+    /// The same where nobody typed it: afterwards there is no second row of
+    /// that name.
+    fn put_back(&mut self, field: &EntryField, value: Option<FieldValue>) {
+        if let EntryField::Extra(key) = field {
+            while let Some(row) = self.row_of(key) {
+                let is_last = self.rows_of(key).count() == 1;
+                if is_last && value.is_some() {
+                    break;
+                }
+                self.remove_extra(row);
+            }
+        }
+        self.put(field, value);
     }
 
     /// The last day the entry is valid, where this Mac is.
     pub fn valid_until(&self) -> Option<NaiveDate> {
         let expires = self.form.fields.expires?;
-        Some(Local.from_utc_datetime(&expires).date_naive())
+        Some(day_of(&expires, &Local))
     }
 
     /// Lets the entry expire at the end of this day, or never. The day the
     /// file has is no change, whatever time of the day it has there.
     pub fn set_valid_until(&mut self, day: Option<NaiveDate>) {
         let in_file = self.fields_in_file().expires;
-        let same_day = |time: &NaiveDateTime| {
-            let there = Local.from_utc_datetime(time).date_naive();
-            Some(there) == day
-        };
+        let same_day = |time: &NaiveDateTime| Some(day_of(time, &Local)) == day;
         self.form.fields.expires = in_file
             .filter(same_day)
             .or_else(|| day.map(|day| end_of_day(day, &Local)));
@@ -344,14 +381,27 @@ impl EditSession {
 
     /// Adds an extra field and returns its row in `fields().custom_fields`.
     pub fn add_extra(&mut self, field: CustomField) -> usize {
+        let name = EntryField::Extra(field.key.trim().to_string());
+        self.opened.push(name.into());
         self.form.fields.custom_fields.push(field);
         self.form.fields.custom_fields.len() - 1
     }
 
     /// Name, value and protection of the extra field in this row.
     pub fn set_extra(&mut self, row: usize, field: CustomField) {
-        if let Some(extra) = self.form.fields.custom_fields.get_mut(row) {
-            *extra = field;
+        let Some(extra) = self.form.fields.custom_fields.get_mut(row) else {
+            return;
+        };
+        let [was, name] = [&*extra, &field].map(|it| {
+            let name = EntryField::Extra(it.key.trim().to_string());
+            FormField::from(name)
+        });
+        *extra = field;
+        if was != name {
+            if let Some(at) = self.opened.iter().position(|opened| *opened == was) {
+                self.opened.remove(at);
+            }
+            self.opened.push(name);
         }
     }
 
@@ -383,12 +433,17 @@ impl EditSession {
         } = self.merge();
         let renamed = self.renamed(&writes);
         let mut changes = Vec::new();
-        if self.kind != self.kind_in_file() {
+        let kind_in_file = self.kind_in_file();
+        if self.kind != kind_in_file && self.kind_after_saving() != kind_in_file {
             changes.push(FormField::Kind);
         }
+        let proposed_title = self.form.fields.title == self.fields_in_file().title;
         for write in &writes {
-            if write.field == EntryField::Url && self.kind == EditKind::Server {
-                changes.extend(self.changed_parts());
+            if write.field == EntryField::Title && proposed_title {
+                // Nobody has typed it, and there is nothing to take back.
+            } else if write.field == EntryField::Url && self.kind == EditKind::Server {
+                let was = ServerAddress::of(&self.fields_in_file().url);
+                changes.extend(self.server.changed_parts(&was));
             } else if !renamed.iter().any(|(was, _)| *was == write.field) {
                 changes.push(write.field.clone().into());
             }
@@ -404,21 +459,6 @@ impl EditSession {
             changes.push(EntryField::Folder.into());
         }
         changes
-    }
-
-    /// Which parts of the address of a server differ. That it says how to
-    /// connect at all belongs to the change of the kind.
-    fn changed_parts(&self) -> impl Iterator<Item = FormField> {
-        let was = ServerAddress::of(&self.fields_in_file().url);
-        let now = &self.server;
-        let program = was.program.unwrap_or_default() != self.connect_with();
-        [
-            (FormField::Address, was.address != now.address.trim()),
-            (FormField::ConnectWith, program),
-            (FormField::Port, was.port != now.port),
-        ]
-        .into_iter()
-        .filter_map(|(field, differs)| differs.then_some(field))
     }
 
     pub fn is_changed(&self, field: &FormField) -> bool {
@@ -437,7 +477,6 @@ impl EditSession {
     /// Puts one place back to what the file has. An extra field that was only
     /// renamed gets its name back.
     pub fn take_back(&mut self, field: &FormField) {
-        let address = ServerAddress::of(&self.fields_in_file().url);
         let field = match field {
             FormField::Kind => {
                 self.set_kind(self.kind_in_file());
@@ -448,16 +487,9 @@ impl EditSession {
                 self.form.fields.tags = self.fields_in_file().tags.clone();
                 return;
             }
-            FormField::Address => {
-                self.server.address = address.address;
-                return self.write_address();
-            }
-            FormField::ConnectWith => {
-                self.server.program = address.program;
-                return self.write_address();
-            }
-            FormField::Port => {
-                self.server.port = address.port;
+            FormField::Address | FormField::ConnectWith | FormField::Port => {
+                let was = ServerAddress::of(&self.fields_in_file().url);
+                self.server.take_back(field, was);
                 return self.write_address();
             }
             FormField::File(name) => return self.take_file_back(name),
@@ -473,26 +505,40 @@ impl EditSession {
         let was = self.fields_in_file().value(field);
         let EntryField::Extra(key) = field else {
             self.form.fields.put(field, was);
-            return self.take_address_apart();
+            if *field == EntryField::Url {
+                self.take_address_apart();
+            }
+            return;
         };
         let renamed = self.renamed(&self.merge().writes);
         let old_name = renamed.into_iter().find(|(_, now)| now == field);
-        // The name in the form can have blanks around it, which are dropped
-        // when it is saved.
-        let row = self.row_of(key);
-        match (row, old_name) {
+        match (self.row_of(key), old_name) {
             (Some(row), Some((EntryField::Extra(old), _))) => {
                 self.form.fields.custom_fields[row].key = old;
             }
-            (Some(row), _) if was.is_none() => self.remove_extra(row),
-            _ => self.form.fields.put(field, was),
+            _ => self.put_back(field, was),
         }
     }
 
+    /// The name an extra field is saved under. Blanks around it are dropped,
+    /// unless the file has it with them.
+    pub(super) fn name_of<'a>(&self, extra: &'a CustomField) -> &'a str {
+        let in_file = &self.fields_in_file().custom_fields;
+        if in_file.iter().any(|it| it.key == extra.key) {
+            &extra.key
+        } else {
+            extra.key.trim()
+        }
+    }
+
+    fn rows_of(&self, key: &str) -> impl Iterator<Item = usize> {
+        let rows = self.form.fields.custom_fields.iter().enumerate();
+        rows.filter(move |(_, extra)| self.name_of(extra) == key)
+            .map(|(row, _)| row)
+    }
+
     fn row_of(&self, key: &str) -> Option<usize> {
-        let rows = &self.form.fields.custom_fields;
-        let exact = rows.iter().position(|row| row.key == key);
-        exact.or_else(|| rows.iter().position(|row| row.key.trim() == key))
+        self.rows_of(key).next()
     }
 
     /// Answers a question a save came back with. Save again after the last
@@ -507,9 +553,11 @@ impl EditSession {
         }
         match (&question.field, &question.theirs) {
             (EntryField::Folder, Some(folder)) => self.form.folder = folder.text.to_string(),
-            (field, theirs) => self.form.fields.put(field, theirs.clone()),
+            (field, theirs) => self.put_back(field, theirs.clone()),
         }
-        self.take_address_apart();
+        if question.field == EntryField::Url {
+            self.take_address_apart();
+        }
     }
 
     /// The form shows the entry as the open vault has it: after a save also
@@ -533,14 +581,15 @@ impl EditSession {
     /// that has had no name before is not given one along the way.
     pub(in crate::app) fn to_save(&self) -> EntryDraft {
         let mut fields = self.form.fields.clone();
-        let had_none = !self.is_new() && self.fields_in_file().title.trim().is_empty();
-        if fields.title.trim().is_empty()
-            && !had_none
-            && let Some(name) = self.proposed(&EntryField::Title.into())
-        {
+        if let Some(name) = self.proposed(&EntryField::Title.into()) {
             fields.title = name;
         }
         fields
+    }
+
+    /// Whether the file has the entry without a name.
+    pub(super) fn has_no_name(&self) -> bool {
+        !self.is_new() && self.fields_in_file().title.trim().is_empty()
     }
 
     pub(in crate::app) fn forget_the_rule(&mut self) {
@@ -557,19 +606,23 @@ impl EditSession {
         &mut self.form.fields.files
     }
 
-    /// The extra fields that have the same value under another name: the old
-    /// name and the new one. For the vault that is one field less and one
-    /// more, for the person it is one change.
+    /// The extra fields somebody gave another name while the value stayed: the
+    /// old name and the new one. For the vault that is one field less and one
+    /// more, for the person it is one change. A value that went from one field
+    /// of the kind into another is two.
     fn renamed(&self, writes: &[FieldWrite]) -> Vec<(EntryField, EntryField)> {
         let in_file = self.fields_in_file();
+        let is_own = |field: &EntryField| !self.is_of_a_kind(field);
+        let is_named_here = |field: &EntryField| self.opened.contains(&field.into());
         let writes = writes
             .iter()
             .filter(|write| matches!(write.field, EntryField::Extra(_)));
         let mut added: Vec<&FieldWrite> = writes
             .clone()
             .filter(|write| in_file.value(&write.field).is_none())
+            .filter(|write| is_own(&write.field) || is_named_here(&write.field))
             .collect();
-        let removed = writes.filter(|write| write.value.is_none());
+        let removed = writes.filter(|write| write.value.is_none() && is_own(&write.field));
         removed
             .filter_map(|write| {
                 let was = in_file.value(&write.field);
@@ -581,10 +634,23 @@ impl EditSession {
 }
 
 /// The last second of `day` in `zone`, in UTC. A day that has it twice, because
-/// the clocks go back, ends with the second one.
+/// the clocks go back, ends with the second one. One that is cut short, because
+/// they go forward, ends that much earlier.
 fn end_of_day<Zone: TimeZone>(day: NaiveDate, zone: &Zone) -> NaiveDateTime {
+    const MINUTES: i64 = 24 * 60;
     let last = NaiveTime::from_hms_opt(23, 59, 59).unwrap_or_default();
     let last = day.and_time(last);
-    let there = zone.from_local_datetime(&last).latest();
+    let there = (0..MINUTES).find_map(|earlier| {
+        let time = last.checked_sub_signed(TimeDelta::minutes(earlier))?;
+        zone.from_local_datetime(&time).latest()
+    });
     there.map_or(last, |time| time.naive_utc())
+}
+
+/// The day that `time`, which is in UTC, has in `zone`. Files from somewhere
+/// else can have a time at the very end of what a date can be, where there is
+/// no other zone.
+fn day_of<Zone: TimeZone>(time: &NaiveDateTime, zone: &Zone) -> NaiveDate {
+    let offset = zone.offset_from_utc_datetime(time).fix();
+    time.checked_add_offset(offset).unwrap_or(*time).date()
 }
