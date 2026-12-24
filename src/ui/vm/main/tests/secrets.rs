@@ -723,7 +723,23 @@ fn debug_of_a_button_names_no_system_and_no_program() {
         let printed = format!("{action:?}");
         assert!(!printed.contains(name), "{printed}");
         assert!(printed.contains(&format!("{:?}", action.does)), "{printed}");
+        if let Some(second) = &window.entry().second {
+            assert_eq!(
+                format!("{second:?}"),
+                format!("SecondAction({:?})", second.does)
+            );
+        }
     }
+
+    // The question names the system, who signs in, and the folder it is in.
+    window.pick("Werk/NHP 100");
+    let now = std::time::Instant::now();
+    assert_eq!(window.vm.press(PressedBy::Return, now), Press::Asked);
+    window.refresh();
+    let question = window.entry().question.as_ref().expect("a question");
+    let said = format!("{}{}{}", question.about, question.asks, question.says);
+    assert!(said.contains("NHP") && said.contains("N.WEISS") && said.contains("Werk"));
+    assert_eq!(format!("{question:?}"), "ProductionQuestion");
 }
 
 /// The search above would find a secret if there were one: it finds what

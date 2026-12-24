@@ -85,7 +85,7 @@ impl MainAction {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct SecondAction {
     pub does: Does,
     pub label: SharedString,
@@ -94,7 +94,7 @@ pub struct SecondAction {
 /// The question before the first sign-in to a production system, in the words
 /// of quick access: "Production: press ⏎ again to sign in", "NHP 100 as
 /// N.WEISS".
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ProductionQuestion {
     /// The word before the sentence, which stands where labels do.
     pub word: SharedString,
@@ -881,6 +881,19 @@ impl std::fmt::Debug for MainAction {
             .field("does", &self.does)
             .field("lacks", &self.lacks)
             .finish()
+    }
+}
+
+impl std::fmt::Debug for SecondAction {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "SecondAction({:?})", self.does)
+    }
+}
+
+/// Every word of it can name a system, a user or a folder.
+impl std::fmt::Debug for ProductionQuestion {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("ProductionQuestion")
     }
 }
 
