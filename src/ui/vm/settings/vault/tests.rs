@@ -313,7 +313,7 @@ fn the_state_of_the_sync_reads_like_the_design() {
         (
             SharePoint,
             SyncStage::Running,
-            "Gleicht ab ...",
+            "Gleicht ab …",
             "Zuletzt abgeglichen heute, 10:42.",
         ),
         (

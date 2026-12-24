@@ -487,7 +487,8 @@ fn a_new_master_password_is_checked_in_its_row(cx: &mut TestAppContext) {
     press_on(cx, &change);
     assert_eq!(step(cx), Some(Step::NewPassword));
     for typed in ["not this one", GOOD, GOOD] {
-        assert!(app.is_unlocked(cx, "Work"));
+        let nothing_wrong = with(cx, |view, _, _| view.wrong.is_none());
+        assert!(nothing_wrong, "sent before all of it was there");
         write(cx, typed);
         press(cx, "enter");
     }
@@ -730,7 +731,7 @@ fn the_buttons_of_a_vault_do_something(cx: &mut TestAppContext) {
     assert_eq!(overlay, crate::app::Overlay::Connect);
 }
 
-/// "Unlock ..." shows the lock screen of the main window for this vault.
+/// "Unlock …" shows the lock screen of the main window for this vault.
 #[gpui::test]
 fn a_locked_vault_is_unlocked_in_the_main_window(cx: &mut TestAppContext) {
     let app = bench(cx);
