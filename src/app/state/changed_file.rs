@@ -26,7 +26,8 @@
 //! 7. A new master password on its way into the file goes along with the merge,
 //!    or with the save of the answer. The file must not have one side of the
 //!    content and another key than the vault. If neither comes about, the change
-//!    has failed, like after any other save.
+//!    has failed, like after any other save. Whatever way a save or a merge
+//!    ends, the change has an end with it, or another save that takes it along.
 //!
 //! What was read from the file goes away with the round, unless its question
 //! is on the screen. A vault behind the lock keeps nothing of it.
@@ -121,6 +122,15 @@ impl AppState {
         writer.is_some_and(|queued| queued.owner == merge.vault)
     }
 
+    /// Gives the slot of the file back, and returns who waits behind it. If it
+    /// is another save's by now, that one keeps it.
+    fn give_back_the_slot(&mut self, merge: &FileMerge) -> Option<QueuedSave> {
+        if !self.is_the_writer(merge) {
+            return None;
+        }
+        self.saves_in_flight.remove(&merge.target)
+    }
+
     fn look_at_the_file(&mut self, merge: FileMerge, cx: &mut Context<Self>) {
         let document = self.document_for_session(&merge.target, merge.vault);
         let writer = self.saves_in_flight.get(&merge.target);
@@ -143,6 +153,7 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         if !self.is_the_writer(&merge) {
+            self.end_a_change_nobody_writes(merge.vault, SaveTrouble::Other);
             return;
         }
         let file = match file {
@@ -224,7 +235,7 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         if self.the_new_key_was_not_saved(merge.vault, trouble) {
-            let queued = self.saves_in_flight.remove(&merge.target);
+            let queued = self.give_back_the_slot(&merge);
             return self.go_on_without_the_key(&merge, queued, cx);
         }
         self.count_as_failed(merge, trouble, message, cx);
@@ -237,7 +248,7 @@ impl AppState {
         message: String,
         cx: &mut Context<Self>,
     ) {
-        let queued = self.saves_in_flight.remove(&merge.target);
+        let queued = self.give_back_the_slot(&merge);
         let sync_after = merge.sync_after || queued.as_ref().is_some_and(|it| it.sync_after);
         self.save_failed(&merge.target, merge.vault, trouble, sync_after, message, cx);
         self.go_on_after(&merge, queued, cx);
@@ -245,7 +256,8 @@ impl AppState {
 
     /// Nobody has the vault any more. Its slot goes to whoever waits for it.
     fn the_vault_is_gone(&mut self, merge: &FileMerge, cx: &mut Context<Self>) {
-        let queued = self.saves_in_flight.remove(&merge.target);
+        let queued = self.give_back_the_slot(merge);
+        self.end_a_change_nobody_writes(merge.vault, SaveTrouble::Other);
         self.go_on_after(merge, queued, cx);
     }
 
@@ -372,6 +384,8 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         if !self.is_the_writer(&merge) {
+            let written = Some(save.base_generation);
+            self.settle_the_new_key(merge.vault, has_new_key, written, &result, cx);
             return;
         }
         if matches!(result, Err(SaveError::ExternalModification(_))) && merge.round < ROUNDS {
@@ -407,6 +421,7 @@ impl AppState {
                 {
                     let push = queued.sync_after || push;
                     self.start_save(merge.target.clone(), session, push, cx);
+                    self.go_on_with_the_new_key(&merge.target, merge.vault, push, cx);
                 }
             }
             MergeSaved::Overtaken => {
@@ -427,7 +442,9 @@ impl AppState {
                 self.look_at_the_file(merge, cx);
             }
             MergeSaved::InTheFile { receipt, installed } => {
-                if installed {
+                // A new password that came while the merge was written isn't
+                // in there, and behind the lock the vault still waits for it.
+                if installed && self.new_key_for(merge.vault).is_none() {
                     self.mark_vault_session_persisted(merge.vault);
                 }
                 // Nobody hears about a vault that is locked, also not whoever
@@ -437,20 +454,17 @@ impl AppState {
                     cx.notify();
                 }
                 let another_goes_on = self.go_on_after(&merge, queued, cx);
-                if self.new_key_for(merge.vault).is_some() {
-                    // Somebody changed the password while the merge was
-                    // written, so it isn't in there.
-                    let target = merge.target.clone();
-                    return self.start_save(target, merge.vault, push || owed_push, cx);
-                }
-                if another_goes_on {
+                let push = push || owed_push;
+                if self.go_on_with_the_new_key(&merge.target, merge.vault, push, cx)
+                    || another_goes_on
+                {
                     return;
                 }
                 if self.finish_deferred_lock_if_ready() {
                     cx.notify();
                     return;
                 }
-                if push || owed_push {
+                if push {
                     let published = receipt.published();
                     self.push_after_save(&merge.target, merge.vault, sync_after, published, cx);
                 }
@@ -502,8 +516,14 @@ impl AppState {
             picks,
             base_generation,
         } = *conflict;
+        let merge = FileMerge {
+            target: target.clone(),
+            vault,
+            sync_after: true,
+            round: 1,
+        };
         let Some(document) = self.document_for_session(&target, vault) else {
-            return;
+            return self.the_vault_is_gone(&merge, cx);
         };
         if document.generation() != base_generation {
             self.request_save_for_session(target, vault, true, cx);
@@ -516,15 +536,7 @@ impl AppState {
                 self.replace_database_for_session(&target, vault, merged, cx);
                 self.request_save_over(target, vault, &file, cx);
             }
-            Err(error) => {
-                let merge = FileMerge {
-                    target,
-                    vault,
-                    sync_after: true,
-                    round: 1,
-                };
-                self.merge_is_blocked(merge, &error, cx);
-            }
+            Err(error) => self.merge_is_blocked(merge, &error, cx),
         }
     }
 

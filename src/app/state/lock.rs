@@ -66,6 +66,9 @@ impl AppState {
             return;
         }
 
+        // While its vault is still where it was: it may have nothing left to
+        // save then, and doesn't wait behind the lock.
+        self.drop_file_conflict();
         self.rotate_auto_type_context();
         self.forget_new_passwords();
         self.discard_deferred_armed = false;
@@ -114,7 +117,6 @@ impl AppState {
         self.parked_order.clear();
         self.active_vault_session_id = None;
         self.overlay = Overlay::None;
-        self.drop_file_conflict();
         self.merged_files.clear();
         self.sync = None;
         self.sync_status = SyncStatus::Disconnected;

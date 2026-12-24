@@ -993,6 +993,12 @@ impl AppState {
                                     true,
                                     cx,
                                 );
+                                state.go_on_with_the_new_key(
+                                    &callback_path,
+                                    session.vault,
+                                    true,
+                                    cx,
+                                );
                             }
                             return None;
                         }
@@ -1046,7 +1052,11 @@ impl AppState {
                     };
 
                     let durable = receipt.is_some();
-                    if installed && durable && queued.pending_session != Some(session.vault) {
+                    if installed
+                        && durable
+                        && queued.pending_session != Some(session.vault)
+                        && state.new_key_for(session.vault).is_none()
+                    {
                         state.mark_vault_session_persisted(session.vault);
                     }
                     if let Some(pending_session) = queued.pending_session {
@@ -1056,6 +1066,7 @@ impl AppState {
                             true,
                             cx,
                         );
+                        state.go_on_with_the_new_key(&callback_path, session.vault, true, cx);
                         return None;
                     }
 

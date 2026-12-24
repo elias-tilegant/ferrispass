@@ -14,7 +14,7 @@
 //! goes away without one.
 
 use super::*;
-use crate::keepass::{NewKey, SaveTrouble};
+use crate::keepass::{NewKey, SaveError, SaveReceipt, SaveTrouble};
 
 /// How the change of a vault's master password stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -249,6 +249,53 @@ impl AppState {
             .insert(change.target.clone(), PasswordChange::Failed(trouble));
         change.in_the_file.is_some()
             && change.in_the_file == self.document_generation_for_session(&change.target, session)
+    }
+
+    /// A save or a merge of the vault is over, and its slot is no longer its
+    /// own. If it has given the file the new key, the vault takes that as ever.
+    pub(super) fn settle_the_new_key(
+        &mut self,
+        session: VaultSessionId,
+        has_new_key: bool,
+        written: Option<u64>,
+        result: &Result<SaveReceipt, SaveError>,
+        cx: &mut Context<Self>,
+    ) {
+        match result {
+            Ok(_) if has_new_key => {
+                self.the_file_has_the_new_key(session, written, cx);
+            }
+            Ok(_) => self.end_a_change_nobody_writes(session, SaveTrouble::Other),
+            Err(error) => self.end_a_change_nobody_writes(session, error.trouble()),
+        }
+    }
+
+    /// If no save of the vault runs or waits, its new key does not get into the
+    /// file any more, and the change has failed.
+    pub(super) fn end_a_change_nobody_writes(
+        &mut self,
+        session: VaultSessionId,
+        trouble: SaveTrouble,
+    ) {
+        if !self.save_queue_contains_session(session) {
+            self.the_new_key_was_not_saved(session, trouble);
+        }
+    }
+
+    /// Somebody changed the password while a save of the vault ran, and another
+    /// session of the file has asked for a save after that. The change still
+    /// has its turn. Returns whether there is one.
+    pub(super) fn go_on_with_the_new_key(
+        &mut self,
+        target: &Path,
+        session: VaultSessionId,
+        sync_after: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.new_key_for(session).is_some() && !self.save_queue_contains_session(session) {
+            self.start_save(target.to_path_buf(), session, sync_after, cx);
+        }
+        self.new_key_for(session).is_some()
     }
 
     /// The new password as text goes at a lock, like every other one. If the

@@ -209,6 +209,71 @@ fn a_change_behind_a_merge_fails_alone(cx: &mut TestAppContext) {
     assert!(app.is_settled(cx));
 }
 
+/// The change begins while the merge is written, and then another session of
+/// the file asks for a save. The change still has its turn, whether or not the
+/// merge got into the file, and behind the lock too.
+#[gpui::test]
+fn a_change_behind_a_merge_keeps_its_turn(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    for (works, locks) in [(true, false), (true, true), (false, false)] {
+        let file = app.open(&format!("{works}-{locks}.kdbx"), cx);
+        bind(&app, &file, cx);
+        let again = KeePassRepository::open_with_password(&file.path, OLD).expect("it opens");
+        let copy = with_theirs(&fs::read(&file.path).expect("the file"), OLD);
+        app.state.update(cx, |state, cx| {
+            let session = state.sync_session_for(&file.path).expect("unlocked");
+            state.handle_remote_conflict_for(&file.path, session, copy, "etag-1".into(), true, cx);
+        });
+        let writer = |cx: &TestAppContext| {
+            app.state.read_with(cx, |state, _| {
+                let slot = state.saves_in_flight.get(&file.path);
+                slot.map(|slot| slot.owner)
+            })
+        };
+        while writer(cx).is_none() {
+            assert!(cx.executor().tick(), "the merge ended without a save");
+        }
+        if !works {
+            file.break_it();
+        }
+        app.start(&file, OLD, NEW, cx).expect("it begins");
+        let other = app.state.update(cx, |state, cx| {
+            let other = VaultSessionId::next();
+            let held = DeferredSaveSession {
+                path: file.path.clone(),
+                document: Box::new(again),
+                save_status: SaveStatus::Idle,
+            };
+            state.deferred_lock_sessions.insert(other, held);
+            state.start_save(file.path.clone(), other, false, cx);
+            if locks {
+                assert!(!state.lock_vault(cx), "it waits");
+            }
+            other
+        });
+        while writer(cx) != Some(other) {
+            assert!(cx.executor().tick(), "the other one had no turn");
+        }
+        if !works {
+            file.mend();
+        }
+        cx.run_until_parked();
+        let result = app.result(&file, cx);
+        assert!(
+            matches!(result, Some(PasswordChange::Done { .. })),
+            "{result:?}"
+        );
+        assert!(file.opened_with(NEW).is_some());
+        app.state.update(cx, |state, _| {
+            assert!(state.key_changes.is_empty());
+            // A file with a new password is closed to it.
+            state.mark_vault_session_persisted(other);
+            state.finish_deferred_lock_if_ready();
+            assert_eq!(matches!(state.vault, VaultStatus::Empty), locks);
+        });
+    }
+}
+
 /// Nothing was sent for a change that did not happen.
 #[gpui::test]
 fn a_failed_change_leaves_a_vault_in_sync_alone(cx: &mut TestAppContext) {
@@ -415,6 +480,25 @@ fn a_conflict_that_they_win_still_gives_the_copy_the_new_password(cx: &mut TestA
     });
 }
 
+/// Lets the change follow the save that runs.
+fn until_the_change_follows(app: &Bench, file: &File, cx: &mut TestAppContext) {
+    while app.state.read_with(cx, |state, _| {
+        state.saves_in_flight[&file.path].pending_session.is_some()
+    }) {
+        assert!(cx.executor().tick(), "the change did not follow");
+    }
+}
+
+/// The change fails, and the file is the one FerrisPass has written: it gets a
+/// second name, and no save takes that away.
+fn the_change_fails_alone(app: &Bench, file: &File, cx: &mut TestAppContext) {
+    fs::hard_link(&file.path, file.away()).expect("a second name");
+    cx.run_until_parked();
+    let failed = PasswordChange::Failed(SaveTrouble::SecondName);
+    assert_eq!(app.result(file, cx), Some(failed));
+    assert!(app.is_settled(cx));
+}
+
 /// The save before the change left its push to the change. When that fails,
 /// the edit still goes out.
 #[gpui::test]
@@ -424,28 +508,48 @@ fn an_edit_goes_out_although_the_change_behind_it_failed(cx: &mut TestAppContext
     bind(&app, &file, cx);
     app.start_edit(&file, "first", cx);
     app.start(&file, OLD, NEW, cx).expect("it begins");
-    while app.state.read_with(cx, |state, _| {
-        state.saves_in_flight[&file.path].pending_session.is_some()
-    }) {
-        assert!(cx.executor().tick(), "the change did not follow");
+    until_the_change_follows(&app, &file, cx);
+    the_change_fails_alone(&app, &file, cx);
+    assert!(wanted_to_send(&app, cx));
+}
+
+/// The same for what a merge has brought in from the file, although nobody
+/// asked for a push. The change begins at every step of the merge.
+#[gpui::test]
+fn what_a_merge_brought_in_goes_out_without_the_change_behind_it(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let mut behind_a_merge = 0;
+    for step in 0.. {
+        let file = app.open(&format!("{step}.kdbx"), cx);
+        bind(&app, &file, cx);
+        let theirs = with_theirs(&fs::read(&file.path).expect("the file"), OLD);
+        fs::write(&file.path, &theirs).expect("the other program");
+        app.state
+            .update(cx, |state, cx| state.save_async_local_only(cx));
+        for _ in 0..step {
+            cx.executor().tick();
+        }
+        let is_over = app
+            .state
+            .read_with(cx, |state, _| state.saves_in_flight.is_empty());
+        if is_over {
+            cx.run_until_parked();
+            assert!(wanted_to_send(&app, cx), "without a change as well");
+            break;
+        }
+        app.start(&file, OLD, NEW, cx).expect("it begins");
+        until_the_change_follows(&app, &file, cx);
+        if fs::read(&file.path).expect("the file") == theirs {
+            // It goes along with the merge.
+            cx.run_until_parked();
+            continue;
+        }
+        behind_a_merge += 1;
+        the_change_fails_alone(&app, &file, cx);
+        assert_eq!(entries(&file, OLD), 2);
+        assert!(wanted_to_send(&app, cx), "{step}");
     }
-    // Their file is a vault too, so that a push could read it. It changed the
-    // same entry in the same second, and here is nobody to ask.
-    let ours = fs::read(&file.path).expect("the file");
-    let at = file.changed_at(OLD);
-    let theirs = with_username(&ours, OLD, &file.entry, "theirs", at);
-    fs::write(&file.path, theirs).expect("the other program");
-    cx.run_until_parked();
-    let failed = PasswordChange::Failed(SaveTrouble::BothChanged);
-    assert_eq!(app.result(&file, cx), Some(failed));
-    app.state.read_with(cx, |state, _| {
-        assert!(
-            matches!(state.sync_status(), SyncStatus::Failed(_)),
-            "{:?}",
-            state.sync_status()
-        );
-    });
-    assert!(app.is_settled(cx));
+    assert!(behind_a_merge > 0);
 }
 
 /// The other device: the copy has a new password already, and the vault here

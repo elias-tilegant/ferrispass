@@ -165,6 +165,7 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         if !self.save_session_is_retained(&target, session_id) {
+            self.end_a_change_nobody_writes(session_id, SaveTrouble::Other);
             return;
         }
         // Somebody is just choosing. If the file has changed once more, a save
@@ -189,6 +190,7 @@ impl AppState {
         // running: quit stayed vetoed, the status never left `Saving`, and the
         // discard escape waits for `Failed`, which would never arrive.
         let Some(payload) = self.what_to_write(&target, session_id, over) else {
+            self.end_a_change_nobody_writes(session_id, SaveTrouble::Other);
             self.save_failed(
                 &target,
                 session_id,
@@ -219,24 +221,22 @@ impl AppState {
             let result = task.await;
             let _ = this.update(cx, |state, cx| {
                 let writer = state.saves_in_flight.get(&target);
-                if matches!(result, Err(SaveError::ExternalModification(_)))
-                    && writer.is_some_and(|queued| queued.owner == session_id)
-                {
+                let is_the_writer = writer.is_some_and(|queued| queued.owner == session_id);
+                if is_the_writer && matches!(result, Err(SaveError::ExternalModification(_))) {
                     // Another program wrote the file. This save goes on with
                     // what is there now, and keeps its slot until then.
                     state.merge_with_the_file(target, session_id, sync_after, cx);
                     return;
                 }
-                let Some(queued) = state.saves_in_flight.remove(&target) else {
+                let queued = is_the_writer.then(|| state.saves_in_flight.remove(&target));
+                let Some(queued) = queued.flatten() else {
+                    // Nobody waits for this save any more, or a different
+                    // writer owns the slot. Never let an unexpected callback
+                    // consume or update another session's bookkeeping. What
+                    // key the file has is still for the vault to know.
+                    state.settle_the_new_key(session_id, has_new_key, generation, &result, cx);
                     return;
                 };
-                if queued.owner != session_id {
-                    // A different writer owns the slot. This should be
-                    // unreachable, but never let an unexpected callback
-                    // consume or update another session's bookkeeping.
-                    state.saves_in_flight.insert(target, queued);
-                    return;
-                }
                 let mut generation = generation;
                 // A new master password that did not get into the file, in
                 // which everything else is.
@@ -294,7 +294,10 @@ impl AppState {
 
                 // A successful payload makes its owner durable unless that
                 // same session requested a newer trailing snapshot.
-                if settled && queued.pending_session != Some(session_id) {
+                if settled
+                    && queued.pending_session != Some(session_id)
+                    && state.new_key_for(session_id).is_none()
+                {
                     state.mark_vault_session_persisted(session_id);
                 }
 
@@ -305,7 +308,9 @@ impl AppState {
                     // that save instead, so the newest bytes are what
                     // reach the server - pushing now would upload state
                     // the trailing save is about to supersede.
-                    state.start_save(target, pending_session, queued.sync_after || sync_after, cx);
+                    let push = queued.sync_after || sync_after;
+                    state.start_save(target.clone(), pending_session, push, cx);
+                    state.go_on_with_the_new_key(&target, session_id, push, cx);
                     return;
                 }
 

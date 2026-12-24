@@ -472,3 +472,277 @@ fn the_cloud_is_not_forgotten_without_an_answer(cx: &mut TestAppContext) {
     assert_eq!(cloud.read(), file.read());
     assert_eq!(username(&file.saved(), file.bank).as_deref(), Some("ours"));
 }
+
+impl Bench {
+    /// A second session of `file`, behind the lock, as it is in the file now.
+    fn hold_another(&self, file: &File, cx: &mut TestAppContext) -> VaultSessionId {
+        let again = KeePassRepository::open_with_password(&file.path, PASSWORD).expect("it opens");
+        self.state.update(cx, |state, _| {
+            let other = VaultSessionId::next();
+            let session = DeferredSaveSession {
+                path: file.path.clone(),
+                document: Box::new(again),
+                save_status: SaveStatus::Idle,
+            };
+            state.deferred_lock_sessions.insert(other, session);
+            state.mark_vault_session_unpersisted(other);
+            other
+        })
+    }
+
+    /// The second session is of no use any more: a file with a new password
+    /// is closed to it. A lock has waited for nothing else.
+    fn the_other_one_goes(
+        &self,
+        other: VaultSessionId,
+        locks: bool,
+        when: &str,
+        cx: &mut TestAppContext,
+    ) {
+        self.state.update(cx, |state, _| {
+            state.mark_vault_session_persisted(other);
+            state.finish_deferred_lock_if_ready();
+            let is_locked = matches!(state.vault, VaultStatus::Empty);
+            assert_eq!(is_locked, locks, "{when}");
+        });
+    }
+
+    /// The change has come to its end, and what is said about it is so.
+    fn is_settled(&self, file: &File, when: &str, cx: &mut TestAppContext) {
+        let change = self.change_of(file, cx);
+        self.state.read_with(cx, |state, _| {
+            assert!(state.key_changes.is_empty(), "{when}: {change:?}");
+        });
+        let has_the_new_one = opened(file).0 == NEW;
+        match change {
+            PasswordChange::Done { .. } => assert!(has_the_new_one, "{when}"),
+            PasswordChange::Failed(_) => assert!(!has_the_new_one, "{when}"),
+            PasswordChange::Running => panic!("{when}: it goes on for ever"),
+        }
+    }
+}
+
+/// Somebody's answer cannot be put in while another session of the file is
+/// just writing a new password. That save is not theirs to end: it goes
+/// through, and its vault has the password the file has.
+#[gpui::test]
+fn an_answer_that_fails_leaves_another_save_alone(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let file = app.open("work.kdbx", cx);
+    app.change_the_same_thing(&file, cx);
+    app.save(cx);
+    assert!(app.asks(cx));
+    let other = app.hold_another(&file, cx);
+    app.state.update(cx, |state, cx| {
+        let document = state.document_for_session(&file.path, other);
+        let new = document.expect("just held").new_key(NEW);
+        state.start_key_change(&file.path, other, new, NEW.to_string().into());
+        state.start_save(file.path.clone(), other, true, cx);
+        let conflict = state.file_conflict.as_mut().expect("a question");
+        conflict.report.conflicts[0].id = "no entry".into();
+        state.apply_file_conflict(cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(opened(&file).0, NEW, "it was written");
+    app.is_settled(&file, "after the other save", cx);
+    // Here the changes still wait.
+    assert_eq!(app.trouble(cx), Some(SaveTrouble::ChangedElsewhere));
+    assert_eq!(app.unsaved(cx), 1);
+}
+
+/// A save, or a merge, that comes back and finds its slot gone. Whatever
+/// happened to that: the file has the new password or it has not, and the
+/// vault goes with the file.
+#[cfg(unix)]
+#[gpui::test]
+fn a_save_without_its_slot_settles_the_password(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let app = bench(cx);
+    let folder = |mode| {
+        fs::set_permissions(app.folder.path(), fs::Permissions::from_mode(mode)).expect("chmod");
+    };
+    let mut ends = BTreeSet::new();
+    for merges in [false, true] {
+        for works in [true, false] {
+            for step in 0..STEPS {
+                let when = format!("{merges}-{works}-{step}");
+                let file = app.open(&format!("{when}.kdbx"), cx);
+                app.edit(file.bank, "earlier", cx);
+                if merges {
+                    file.change(|theirs| {
+                        add_entry(theirs, "Theirs");
+                    });
+                }
+                app.start_change(&file, cx);
+                if !works {
+                    folder(0o500);
+                }
+                for _ in 0..step {
+                    cx.executor().tick();
+                }
+                app.state
+                    .update(cx, |state, _| state.saves_in_flight.remove(&file.path));
+                cx.run_until_parked();
+                folder(0o700);
+                app.is_settled(&file, &when, cx);
+                let (password, _) = opened(&file);
+                app.state.update(cx, |state, _| {
+                    assert!(state.document_for_test().is_opened_by(password), "{when}");
+                });
+                ends.insert((merges, password));
+            }
+        }
+    }
+    assert_eq!(ends.len(), 4, "each with both ends: {ends:?}");
+}
+
+/// The vault is gone from memory in the middle of it, and no lock has ended
+/// the change. Somebody can still ask for another save of it.
+#[gpui::test]
+fn a_change_whose_vault_is_gone_has_an_end(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    for merges in [false, true] {
+        for step in 0..STEPS {
+            let when = format!("{merges}-{step}");
+            let file = app.open(&format!("{when}.kdbx"), cx);
+            let again = KeePassRepository::open_with_password(&file.path, PASSWORD);
+            let again = again.expect("it opens");
+            if merges {
+                file.change(|theirs| {
+                    add_entry(theirs, "Theirs");
+                });
+            }
+            app.start_change(&file, cx);
+            for _ in 0..step {
+                cx.executor().tick();
+            }
+            app.state.update(cx, |state, cx| {
+                let gone = state.active_vault_session_id.expect("it is open");
+                state.open_for_test(file.path.clone(), again);
+                state.start_save(file.path.clone(), gone, false, cx);
+            });
+            cx.run_until_parked();
+            app.is_settled(&file, &when, cx);
+        }
+    }
+
+    // While it waits for the save of another session.
+    let file = app.open("queued.kdbx", cx);
+    let again = KeePassRepository::open_with_password(&file.path, PASSWORD).expect("it opens");
+    let other = app.hold_another(&file, cx);
+    app.state.update(cx, |state, cx| {
+        state.start_save(file.path.clone(), other, false, cx);
+    });
+    app.start_change(&file, cx);
+    app.state.update(cx, |state, _| {
+        state.open_for_test(file.path.clone(), again);
+    });
+    cx.run_until_parked();
+    app.is_settled(&file, "queued", cx);
+
+    // While somebody is asked.
+    let (file, _) = overwritten(&app, "asked.kdbx", cx);
+    let again = KeePassRepository::open_with_password(&file.path, PASSWORD).expect("it opens");
+    app.start_change(&file, cx);
+    cx.run_until_parked();
+    assert!(app.asks(cx));
+    app.state.update(cx, |state, _| {
+        state.open_for_test(file.path.clone(), again);
+    });
+    app.answer(Side::Local, cx);
+    app.is_settled(&file, "asked", cx);
+}
+
+/// The change begins while a save or a merge of the vault runs, and then
+/// another session of the file asks for a save. The change comes after that
+/// and is not forgotten, also if the first save fails or a lock comes.
+#[cfg(unix)]
+#[gpui::test]
+fn a_change_keeps_its_turn_when_another_session_asks(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let app = bench(cx);
+    let folder = |mode| {
+        fs::set_permissions(app.folder.path(), fs::Permissions::from_mode(mode)).expect("chmod");
+    };
+    for merges in [false, true] {
+        for (works, locks) in [(true, false), (true, true), (false, false)] {
+            for step in 0..STEPS {
+                let when = format!("{merges}-{works}-{locks}-{step}");
+                let file = app.open(&format!("{when}.kdbx"), cx);
+                app.edit(file.bank, "earlier", cx);
+                if merges {
+                    file.change(|theirs| {
+                        add_entry(theirs, "Theirs");
+                    });
+                }
+                let other = app.hold_another(&file, cx);
+                if !works {
+                    folder(0o500);
+                }
+                app.start_edit(file.mail, "first", cx);
+                for _ in 0..step {
+                    cx.executor().tick();
+                }
+                app.start_change(&file, cx);
+                app.state.update(cx, |state, cx| {
+                    state.start_save(file.path.clone(), other, false, cx);
+                    if locks {
+                        assert!(!state.lock_vault(cx), "{when}: it waits");
+                    }
+                });
+                folder(0o700);
+                cx.run_until_parked();
+                app.is_settled(&file, &when, cx);
+                if works {
+                    assert_eq!(opened(&file).0, NEW, "{when}");
+                }
+                app.the_other_one_goes(other, locks, &when, cx);
+            }
+        }
+    }
+}
+
+/// Somebody changes the password while a merge is written, and locks right
+/// after that. The change still gets into the file, and then the lock ends.
+#[gpui::test]
+fn a_lock_waits_for_a_change_behind_a_merge(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    for step in 0..STEPS {
+        let when = format!("{step}");
+        let file = app.open(&format!("{when}.kdbx"), cx);
+        file.change(|theirs| {
+            add_entry(theirs, "Theirs");
+        });
+        app.start_edit(file.bank, "ours", cx);
+        for _ in 0..step {
+            cx.executor().tick();
+        }
+        app.start_change(&file, cx);
+        app.state.update(cx, |state, cx| state.lock_vault(cx));
+        cx.run_until_parked();
+        app.is_settled(&file, &when, cx);
+        assert_eq!(opened(&file).0, NEW, "{when}");
+        app.state.read_with(cx, |state, _| {
+            assert!(matches!(state.vault, VaultStatus::Empty), "{when}");
+        });
+    }
+}
+
+/// Whoever puts the vaults behind the lock without asking first whether there
+/// is anything to save.
+#[gpui::test]
+fn nothing_waits_behind_the_lock_for_a_question(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let (file, _) = overwritten(&app, "work.kdbx", cx);
+    app.start_change(&file, cx);
+    cx.run_until_parked();
+    assert!(app.asks(cx));
+    app.state.update(cx, |state, _| {
+        state.quarantine_sessions_for_deferred_lock();
+        assert!(!state.has_unpersisted_save_work());
+        assert!(state.deferred_lock_sessions.is_empty(), "nothing waits");
+    });
+    app.is_settled(&file, "behind the lock", cx);
+}
