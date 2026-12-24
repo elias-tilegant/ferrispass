@@ -141,6 +141,7 @@ cmd-o	FerrisPass	ferrispass::OpenVaultSwitcher
 enter	FerrisPass	ferrispass::SubmitPassword
 escape	FerrisPass	ferrispass::CancelUnlock
 cmd-l	FerrisPass	ferrispass::LockVault
+cmd-l	AnotherVault	ferrispass::LockVault
 cmd-f	FerrisPass	ferrispass::FocusSearch
 cmd-c	FerrisPass	ferrispass::CopyUsername
 cmd-shift-c	FerrisPass	ferrispass::CopyPassword
@@ -148,6 +149,7 @@ alt-cmd-c	FerrisPass	ferrispass::CopyCode
 cmd-shift-u	FerrisPass	ferrispass::CopyUsernameFormerKey
 cmd-shift-l	FerrisPass	ferrispass::CopyUrl
 cmd-,	FerrisPass	ferrispass::OpenSettings
+cmd-,	AnotherVault	ferrispass::OpenSettings
 cmd-shift-,	FerrisPass	ferrispass::OpenSyncSettings
 cmd-n	FerrisPass	ferrispass::NewEntry
 cmd-shift-d	FerrisPass	ferrispass::ToggleTheme
