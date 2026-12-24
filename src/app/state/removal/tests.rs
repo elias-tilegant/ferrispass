@@ -1,6 +1,7 @@
 use gpui::{Entity, TestAppContext};
 
 use super::*;
+use crate::app::confirmed::SignInTarget;
 use crate::app::health::notes::{self, VaultNotes};
 use crate::biometric::memory::InMemoryBiometricStore;
 use crate::ui::windows::panel::tests::run_in_own_home;
@@ -603,6 +604,57 @@ fn removing_an_unlocked_vault_locks_only_that_one(cx: &mut TestAppContext) {
         assert!(state.active_vault_session_id.is_none());
     });
     assert!(app.listed(cx).is_empty());
+}
+
+/// A yes to a production system counts for the vault it was said in, and an
+/// entry that is to be shown is one of the vault in front. Both go with their
+/// vault, wherever it is, and no other vault loses its own.
+#[gpui::test]
+fn what_was_said_goes_with_its_vault(cx: &mut TestAppContext) {
+    if !run_in_own_home(module_path!(), "what_was_said_goes_with_its_vault") {
+        return;
+    }
+    let names = ["one", "two", "three", "four"];
+    let app = bench(&names, cx);
+    let system = SignInTarget::for_test(1);
+    let vaults = names.map(|name| {
+        app.open(name, cx);
+        app.state.read_with(cx, |state, _| {
+            let vault = read::VaultSession(state.active_vault_session_id);
+            state.confirmed().add(vault, system);
+            vault
+        })
+    });
+    let said_in = |cx: &TestAppContext| {
+        let confirmed = app.state.read_with(cx, |state, _| state.confirmed());
+        vaults.map(|vault| confirmed.contains(vault, system))
+    };
+    let ask_to_show = |cx: &mut TestAppContext| {
+        app.state
+            .update(cx, |state, _| state.ask_to_show("an-entry".into()));
+    };
+    let is_asked = |cx: &TestAppContext| {
+        app.state
+            .read_with(cx, |state, _| state.show_request.is_some())
+    };
+    assert_eq!(said_in(cx), [true; 4]);
+
+    // Behind another one, whose entry is still to be shown.
+    ask_to_show(cx);
+    assert_eq!(app.remove("one", cx), Ok(()));
+    assert_eq!(said_in(cx), [false, true, true, true]);
+    assert!(is_asked(cx));
+    // In front, with others behind it.
+    assert_eq!(app.remove("four", cx), Ok(()));
+    assert_eq!(said_in(cx), [false, true, true, false]);
+    assert!(!is_asked(cx));
+    assert_eq!(app.remove("three", cx), Ok(()));
+    assert_eq!(said_in(cx), [false, true, false, false]);
+    // The last one.
+    ask_to_show(cx);
+    assert_eq!(app.remove("two", cx), Ok(()));
+    assert_eq!(said_in(cx), [false; 4]);
+    assert!(!is_asked(cx));
 }
 
 /// The lock screen that asks for the password of a removed vault goes too.

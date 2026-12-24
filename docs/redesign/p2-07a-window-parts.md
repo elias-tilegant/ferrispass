@@ -13,7 +13,7 @@ One sheet of paper lies on a colored ground. The sidebar stands on the ground; t
 | `WindowGround` | The whole window: ground, margin of 8, sheet with round corners in one or two tones | A popover or a dialog. It fills the window |
 | `Sidebar` | The three zones, the foot with sync and lock, the tool that hides it | A list of entries |
 | `PlaceZone` | Rows that belong together, with one stop for Tab. The middle one scrolls, brings the row the keys come to into view and keeps it clear of the fade | Rows on paper: its colors are made for the ground |
-| `PlaceRow` | One place: a glyph or a vault mark, the name, and at the end a count, words or a sign. It folds, and takes what is dropped on it | An entry, for which there is `EntryRow` |
+| `PlaceRow` | One place: a glyph or a vault mark, the name, and at the end a count, words or a sign. Of words with a number, such as "10 notices", the number stands alone before the name is cut. It folds, and takes what is dropped on it | An entry, for which there is `EntryRow` |
 | `SyncLine` | How the sync stands, in the foot. Each state has a glyph of its own | A message about one entry, for which there is `Notice` |
 | `VaultMark` | Which vault: a dot in the color of a team, a ring for one's own, a dashed ring for any other | A status. The colors mean a vault and nothing else |
 

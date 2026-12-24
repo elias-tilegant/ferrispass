@@ -1183,7 +1183,7 @@ impl MainWindowVm {
             now: around.now,
         };
         let list = match &apart {
-            Some(apart) => apart.list(state),
+            Some(apart) => apart.list(state, index),
             None => rows::build(index, vault, &asked),
         };
         // Those lists are built again with every change of a vault, and most

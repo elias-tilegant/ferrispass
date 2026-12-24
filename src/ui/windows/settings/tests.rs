@@ -198,7 +198,7 @@ fn typed(cx: &mut TestAppContext) -> String {
 
 /// Everything VoiceOver gets of the next frame.
 fn said(cx: &mut TestAppContext) -> Vec<Heard> {
-    heard::in_a_frame(&mut see(cx))
+    heard::again(&mut see(cx))
 }
 
 fn says(cx: &mut TestAppContext, words: &str) -> bool {

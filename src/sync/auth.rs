@@ -612,10 +612,13 @@ mod tests {
     /// The organizations that were asked, in the order of the questions.
     fn asked(
         answer: impl Fn(&str) -> &'static str + 'static,
-    ) -> std::rc::Rc<std::cell::RefCell<Vec<String>>> {
+    ) -> (
+        std::rc::Rc<std::cell::RefCell<Vec<String>>>,
+        crate::sync::http::fake::Serving,
+    ) {
         let asked = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let log = asked.clone();
-        crate::sync::http::fake::serve(move |request| {
+        let server = crate::sync::http::fake::serve(move |request| {
             let path = (request.url)
                 .strip_prefix("https://login.microsoftonline.com/")
                 .unwrap();
@@ -623,13 +626,13 @@ mod tests {
             log.borrow_mut().push(tenant.to_owned());
             (200, answer(tenant).to_owned())
         });
-        asked
+        (asked, server)
     }
 
     #[test]
     fn the_sign_in_stays_at_the_organization_of_the_link() {
         let tenant = "contoso.onmicrosoft.com";
-        let asked = asked(|_| CODE);
+        let (asked, _server) = asked(|_| CODE);
         let challenge = request_device_code(Some(tenant)).unwrap();
         poll_token(&challenge);
         let _ = refresh("a refresh token", Some(tenant));
@@ -643,7 +646,7 @@ mod tests {
 
     #[test]
     fn an_organization_that_microsoft_does_not_know_by_that_name_is_no_obstacle() {
-        let asked = asked(|tenant| match tenant {
+        let (asked, _server) = asked(|tenant| match tenant {
             "common" => CODE,
             _ => {
                 r#"{"error": "invalid_request", "error_description":

@@ -47,9 +47,9 @@ mod sidebar;
 mod system_line;
 mod tile;
 
-// What the parts of the settings window share with these.
 #[cfg(test)]
 pub(crate) use nodes::heard;
+// What the parts of the settings window share with these.
 pub(super) use {
     control::{Press, inside_ring, keep_press, outside_ring, ring_instead_of_edge},
     drop_list::{DropList, DropRow, Hands, Sign, Speaks, Typed, cover},

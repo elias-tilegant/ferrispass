@@ -40,7 +40,8 @@ pub(super) struct Strengths {
 }
 
 impl Strengths {
-    /// For an entry with a new password. Nothing is known about that one.
+    /// For an entry with a new password, or without one from now on. Nothing is
+    /// known about that.
     pub(super) fn forget(&mut self, entry: EntryId) {
         self.by_entry.remove(&entry);
     }
@@ -476,6 +477,25 @@ mod tests {
         document.refresh_snapshot();
         forget(&mut document);
         assert!(stamp(&document) != third);
+    }
+
+    /// Nothing is kept about a password the entry does not have any more, also
+    /// when it has no other one now.
+    #[test]
+    fn a_change_of_the_password_forgets_its_estimate() {
+        let kept_after = |change: fn(&mut EntryDraft)| {
+            let (mut document, id) = with_password("a word");
+            let held = document.held_entries()[0].id();
+            let (stamp, password) = document.password_to_estimate(held).expect("one");
+            document.keep_strength(held, stamp, password.strength());
+            assert_eq!(document.strengths_kept(), 1);
+            document.change_entry(&id, change).expect("changed");
+            document.strengths_kept()
+        };
+        assert_eq!(kept_after(|mine| mine.notes = "a note".into()), 1);
+        let another = |mine: &mut EntryDraft| mine.password = "another".to_string().into();
+        assert_eq!(kept_after(another), 0);
+        assert_eq!(kept_after(|mine| mine.password = String::new().into()), 0);
     }
 
     #[test]

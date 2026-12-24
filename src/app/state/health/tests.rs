@@ -56,6 +56,11 @@ impl AppState {
         sync_config::save_unlocked(&config(path, SyncProvider::SharePoint)).expect("saved");
     }
 
+    /// The vault at `path` does not come from SharePoint any more.
+    pub(crate) fn share_no_more_for_test(path: &Path) {
+        sync_config::delete(path).expect("deleted");
+    }
+
     /// Shows another open vault and sets the one before it aside.
     pub(crate) fn show_for_test(&mut self, vault: OpenVaultId) {
         let path = self.open_vault_path(vault).expect("open").to_path_buf();
@@ -63,6 +68,12 @@ impl AppState {
             self.park_active();
             assert!(self.unpark(&path));
         }
+    }
+
+    /// An entry of any open vault, also one that is not on screen.
+    pub(crate) fn entry_in(&self, key: &EntryInVault) -> Option<&VaultEntry> {
+        let (_, document) = self.open_document(key.vault)?;
+        document.snapshot().find_entry(&key.id)
     }
 
     pub(crate) fn lock_for_test(&mut self) {

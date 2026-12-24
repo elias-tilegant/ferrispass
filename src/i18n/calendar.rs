@@ -26,6 +26,40 @@ pub fn week() -> Week {
     fixed_week(Weekday::Mon)
 }
 
+/// The name of the region, which changes when somebody chooses another one
+/// while FerrisPass runs. The texts of the days follow it.
+#[cfg(all(target_os = "macos", not(test)))]
+pub fn region() -> String {
+    objc2_foundation::NSLocale::currentLocale()
+        .localeIdentifier()
+        .to_string()
+}
+
+#[cfg(not(any(target_os = "macos", test)))]
+pub fn region() -> String {
+    String::new()
+}
+
+#[cfg(test)]
+pub fn region() -> String {
+    in_region::NAME.with_borrow(Clone::clone)
+}
+
+/// The region a unit test is in.
+#[cfg(test)]
+pub(crate) mod in_region {
+    use std::cell::RefCell;
+
+    thread_local! {
+        pub(super) static NAME: RefCell<String> = const { RefCell::new(String::new()) };
+    }
+
+    /// For the rest of the test.
+    pub(crate) fn go_to(name: &str) {
+        NAME.set(name.to_string());
+    }
+}
+
 /// A month in the head of a calendar: "November 2026".
 pub fn month(day: NaiveDate) -> String {
     super::fmt::format_day(day, "yMMMM")

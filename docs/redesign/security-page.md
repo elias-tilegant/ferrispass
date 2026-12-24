@@ -53,9 +53,14 @@ For a shared vault the choice stays on this Mac, in `security/<hash>.json` next 
 - After a vault is opened, the head says "Still checking…" and the overview gives no number of checked entries. The group "Easy to guess" gets the entries of a vault when all its passwords have been estimated once. An entry that is checked again later does not take the group away.
 - "No password used twice" and its neighbors stand only when that is so for hidden entries as well, and only when every vault is in its file.
 - The check mark and "New password saved" stand only when the file has the password and its estimate is there. Before that the row says "saving…" or "checking…". After a save that failed it says "not saved", and the notice says what the status bar says and offers no way on. Once the file has had the password, a later save of something else does not take the mark away.
+- That mark belongs to the password that was saved here. It goes when the entry has no password any more, or gets another one, by a sync for example. A new title or note leaves it alone.
+- "Continue with …" stands only when the entry is done. While its password is being saved or checked, nothing leads away from it.
+- "Password expired" is the usual wording. When the password is known to be younger than the date, saved on this visit or later by its earlier versions, the notice and the overview speak of the date in the entry instead. The time in the entry counts, so a password changed later on the same day is younger.
 - "The old one is under Earlier versions" stands only when the vault keeps them.
 
-The list does not jump during a visit. Rows keep their order, an entry with a new password stays in its place, also among the hidden ones, and leaving the page ends that. An entry whose new password is weak, or whose date has still passed, stays a normal entry of the list: changing a password does not change its date. When only the date is left, its notice has no steps and only asks for that.
+Two entries with one title say their folder, in their rows and in every sentence that names them: "Continue with Portal in Nordhafen AG". When the folder is the same as well, the sentence adds the vault. Two vaults with one name say their folder on the disk, as in the sidebar.
+
+The list does not jump during a visit. Rows keep their order, an entry with a new password stays in its place, also among the hidden ones, and leaving the page ends that. A visit begins when somebody comes from another place. The way back from "When someone leaves", from an entry or from a search belongs to the same one. The heading of the hidden ones counts those that still are hidden; when only changed ones are left, it says "Changed". An entry whose new password is weak, or whose date has still passed, stays a normal entry of the list: changing a password does not change its date. When only the date is left, its notice has no steps and only asks for that.
 
 ## When someone leaves
 
@@ -69,13 +74,17 @@ The times decide, not the order of the versions, which differs between programs.
 
 In a vault that keeps no earlier versions no entry is new. A changed entry has nothing there that shows what changed, so it is unknown. The step for the entries then has no bar and no check mark, and says why.
 
+While the last changes are not in the file, nothing on this page is done: no check mark, no "All new", neither for the entries nor for the password of the vault. Where one of them would stand, the page says "Still saving…", or "Not saved" and why, in the words of "Security". Whoever has left can still open the file as it is. Entries that are left to change stay as they are, with their count and the bar. A save that failed stands under the name of the vault as soon as one password is new.
+
+The page is about one vault. With several shared ones the list of "Security" ends with one row for each, with its name.
+
 The last day stays on this Mac, in the same file as the hidden notices. In the vault it would tell everybody that somebody leaves. No name is asked for.
 
 The password of the vault gets a check mark when `MasterKeyChanged` is after that day. Taking away access and the earlier versions in SharePoint never get one, because FerrisPass cannot see them.
 
 ## In the window
 
-The row "Security" stands at the foot of the sidebar, with the number of entries that need care and without one when there is none. The list, the arrow keys, the search and the page of an entry are those of every other place. What is different:
+The row "Security" stands at the foot of the sidebar, with the number of entries that need care and without one when there is none. Where the word after the number has no room beside the name, the number stands alone. The list, the arrow keys, the search and the page of an entry are those of every other place. What is different:
 
 **An entry has a notice.** It stands above the fields, in the place of the main button: what is wrong, what to do in two steps, and one button. "Change password" opens the editor. After a new password is in the file the entry stays in its place with a check mark, and the button leads to the next one.
 
@@ -90,6 +99,12 @@ The row "Security" stands at the foot of the sidebar, with the number of entries
 "Hide notice" is in both menus of the entry, the "…" of the page and the one of the right mouse button, and only where the entry has a notice. A hidden one has a check mark there, and the same command shows it again. "Sign in" stands in the menu without a key here. When someone leaves, an entry with an old or unknown password has the same two steps under the name of its group, and one with a new password is an ordinary page.
 
 "Change…" at the step "Change the team password" opens the settings on the page of the vault, where the master password is changed. The step is done as soon as the file has the new one. The step "Take away access" has no button yet: FerrisPass does not know the address of the file in the browser. "Type in" beside "Sign in" waits for typing from a button.
+
+## What is built when
+
+Both pages are built when something they say can have changed, never for a frame. The check of the passwords ends with one change of the state. "Security" is built again then, and "When someone leaves" is not, because it says nothing about how good a password is. Whether a password is younger than its date takes a look through all the passwords of its vault. One look answers it for every entry whose password is older, until something in a vault changes. The rows of the vault on screen come from its index. For rows of other vaults their entries are read once for the whole list.
+
+`Debug` of both pages, and of the day somebody chose, prints which entry something is about by its id, and no text: the pages name logins, users and vaults, say who shares a password with whom, and when somebody was there last.
 
 ## Limits
 
@@ -120,6 +135,12 @@ Every rule was taken out once, and each time a test failed. Among them:
 | Without earlier versions nothing is new | `how_an_entry_stands_after_somebody_left` |
 | A password known by the last day makes every entry with it old | `a_known_password_does_not_get_new_in_another_entry` |
 | A version without a time makes no entry new | `how_an_entry_stands_after_somebody_left` |
+| Nothing is done on "When someone leaves" before it is in the file | `nothing_is_done_before_it_is_in_the_file`, `a_failed_save_hides_nothing_that_is_left` |
+| A password that is taken away or replaced loses its check mark | `a_password_that_was_taken_away_is_not_called_saved`, `a_password_from_elsewhere_ends_the_check_mark` |
+| A password younger than the date is not called expired | `the_overview_does_not_call_a_new_password_expired`, `a_password_younger_than_the_date_did_not_expire` |
+| The last day goes with its row | `the_last_day_goes_with_its_page`, `nothing_is_kept_of_a_locked_vault` |
+| From another place a visit begins | `from_another_place_a_visit_begins` |
+| No name, user, path or day in a log | `a_log_does_not_say_what_the_page_knows`, `a_log_does_not_say_who_has_left` |
 
 ## How to check this on a Mac
 
