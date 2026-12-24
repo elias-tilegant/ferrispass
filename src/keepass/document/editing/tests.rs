@@ -2156,7 +2156,7 @@ type Other = (&'static str, fn(&mut VaultDocument, &str, &str));
 
 /// What else can happen to an entry in the vault: it, its id, and another
 /// folder.
-const EVERYTHING_ELSE: [Other; 14] = [
+const EVERYTHING_ELSE: [Other; 15] = [
     ("nothing", |_, _, _| {}),
     ("star", |vault, entry, _| {
         vault.toggle_starred(entry).expect("the entry");
@@ -2208,6 +2208,12 @@ const EVERYTHING_ELSE: [Other; 14] = [
     ("a later change in a sync", |vault, entry, _| {
         a_sync_comes(vault, |theirs| {
             theirs.change_entry_later(entry, |it| it.username = "theirs".into());
+        });
+    }),
+    ("changed and changed back in a sync", |vault, entry, _| {
+        a_sync_comes(vault, |theirs| {
+            theirs.change_entry_later(entry, |it| it.notes = "theirs".into());
+            theirs.change_entry_later(entry, |it| it.notes.clear());
         });
     }),
     ("for good, and back in a sync", |vault, entry, _| {
@@ -2305,11 +2311,23 @@ fn it_happens_to_both((edit_name, change): Edit, (other, happens): Other, tries_
     }
     let same_versions = |doc: &VaultDocument, plain: &VaultDocument, from: usize| {
         let versions = |doc: &VaultDocument, from: usize| {
-            let looks = random::looks(doc, &entry).into_iter().skip(from);
-            let looks = looks.map(random::Look::without_times);
+            let looks = random::looks(doc, &entry).into_iter();
+            looks.skip(from).collect::<Vec<_>>()
+        };
+        // A merge can put a version in front that is in the list already. The
+        // entry with the edit has each of them once, in its place.
+        let mut once = Vec::new();
+        for version in versions(plain, from).into_iter().rev() {
+            if !once.contains(&version) {
+                once.push(version);
+            }
+        }
+        once.reverse();
+        let without_times = |looks: Vec<random::Look>| {
+            let looks = looks.into_iter().map(random::Look::without_times);
             looks.collect::<Vec<_>>()
         };
-        let (now, expected) = (versions(doc, 1), versions(plain, from));
+        let (now, expected) = (without_times(versions(doc, 1)), without_times(once));
         if edit_name.contains("file") {
             // Nothing can make a version with other files, so one that the
             // vault never had can be missing.
@@ -2437,4 +2455,163 @@ fn an_entry_is_newer_than_its_version_without_the_edit() {
     let earlier = vec!["in the file".into(); 2];
     assert_eq!(bench.passwords(), ("mine".into(), earlier));
     bench.no_two_states_have_one_time();
+}
+
+/// Two devices, and the clock of the other one is ahead: by the time of the
+/// last change, or by that of the last move.
+const AHEAD: [(i64, i64); 3] = [(300, 5), (5, 300), (300, 300)];
+
+type When = (Option<chrono::NaiveDateTime>, Option<chrono::NaiveDateTime>);
+
+/// Of the two times a move writes both and a change the first. A merge drops
+/// what is older than another copy without a question, so neither goes back.
+fn assert_dated_after(before: &(String, When), now: &(String, When), what: &str) {
+    let ((was_in, was), (is_in, is)) = (before, now);
+    assert!(
+        is.0 > was.0,
+        "{what}: the change is older than the last one"
+    );
+    assert!(is.1 >= was.1, "{what}: the last move goes back");
+    if was_in != is_in {
+        assert!(is.1 > was.1, "{what}: the move is older than the last one");
+    }
+}
+
+fn put_ahead(times: &mut Times, change: i64, moved: i64) {
+    let ahead = |seconds| Some(Times::now() + chrono::TimeDelta::seconds(seconds));
+    times.last_modification = ahead(change);
+    times.location_changed = ahead(moved);
+}
+
+impl Bench {
+    /// The other device has changed and moved the entry, and that is in the
+    /// file here.
+    fn entry_is_ahead(&mut self, change: i64, moved: i64) {
+        let id = self.doc.entry_id(&self.entry).expect("the entry");
+        let mut entry = self.doc.database.entry_mut(id).expect("the entry");
+        put_ahead(&mut entry.times, change, moved);
+        self.doc.refresh_snapshot();
+        self.doc.note_in_file(self.doc.generation());
+    }
+}
+
+#[test]
+fn every_change_of_an_entry_is_later_than_the_one_before() {
+    let when = |bench: &Bench| {
+        let times = bench.entry().times;
+        let when = (times.last_modification, times.location_changed);
+        (bench.group_of_entry(), when)
+    };
+    let of_the_entry = |name: &str| {
+        let is_none =
+            name == "nothing" || name.contains("folder") || name.contains("another entry");
+        !is_none && !name.contains("sync")
+    };
+    let elsewhere = EVERYTHING_ELSE.into_iter().filter(|it| of_the_entry(it.0));
+    let more: [Other; 4] = [
+        ("back from the Trash", |vault, entry, _| {
+            vault.restore_entry(entry).expect("the entry");
+        }),
+        ("an edit", |vault, entry, _| {
+            save_as(vault, entry, "mine", None);
+        }),
+        ("an edit with another folder", |vault, entry, other| {
+            save_as(vault, entry, "mine", Some(other));
+        }),
+        (
+            "an edit that is given up but for its folder",
+            |vault, entry, other| {
+                let mut editing = save_as(vault, entry, "mine", Some(other));
+                let folder = work(vault);
+                vault.delete_group(&folder).expect("the folder");
+                let given_up = vault.discard_editing(&mut editing);
+                assert!(matches!(given_up, Ok(GivenUp::ButTheFolder)));
+            },
+        ),
+    ];
+    for (name, happens) in elsewhere.chain(more) {
+        for (change, moved) in AHEAD {
+            let mut bench = bench();
+            let other = bench.folder_called("Other");
+            bench.elsewhere(|it| it.custom_fields.push(portal("in the file", false)));
+            if name.starts_with("back from") {
+                bench.doc.delete_entry(&bench.entry).expect("the entry");
+            }
+            bench.entry_is_ahead(change, moved);
+            let before = when(&bench);
+            happens(&mut bench.doc, &bench.entry, &other);
+            let what = format!("{name}, {change} and {moved} seconds ahead");
+            assert_dated_after(&before, &when(&bench), &what);
+        }
+    }
+}
+
+fn save_as(
+    vault: &mut VaultDocument,
+    entry: &str,
+    password: &str,
+    folder: Option<&str>,
+) -> Editing {
+    let mut editing = vault.edit_entry(entry).expect("the entry");
+    let folder = folder.map_or_else(|| work(vault), String::from);
+    let saved = vault.save_editing(&mut editing, &named("Mail", password), &folder, None, false);
+    assert!(matches!(saved, Ok(EditOutcome::Done(_))));
+    editing
+}
+
+/// All that stays of the entry is this time.
+#[test]
+fn an_entry_goes_for_good_later_than_it_was_changed_or_moved() {
+    for (change, moved) in AHEAD {
+        let mut bench = bench();
+        bench.entry_is_ahead(change, moved);
+        let id = bench.doc.entry_id(&bench.entry).expect("the entry");
+        let times = bench.entry().times;
+        let gone = bench.doc.delete_entry_permanent(&bench.entry);
+        gone.expect("the entry");
+        let deleted = bench.doc.database.deleted_objects[&id.uuid()];
+        assert!(deleted > times.last_modification.max(times.location_changed));
+    }
+}
+
+#[test]
+fn every_change_of_a_folder_is_later_than_the_one_before() {
+    let changes: [Other; 4] = [
+        ("a name", |vault, folder, _| {
+            vault.rename_group(folder, "Home").expect("the folder");
+        }),
+        ("a move", |vault, folder, other| {
+            vault.move_group(folder, other).expect("the folder");
+        }),
+        ("into the Trash", |vault, folder, _| {
+            vault.delete_group(folder).expect("the folder");
+        }),
+        ("back from the Trash", |vault, folder, _| {
+            vault.restore_group(folder).expect("the folder");
+        }),
+    ];
+    for (name, happens) in changes {
+        for (change, moved) in AHEAD {
+            let mut bench = bench();
+            let other = bench.folder_called("Other");
+            let id = crate::keepass::document::find_group_id(&bench.doc.database, &bench.folder);
+            let id = id.expect("the folder");
+            let when = |bench: &Bench| {
+                let folder = bench.doc.database.group(id).expect("the folder");
+                let parent = folder.parent().expect("a folder above").id().to_string();
+                let times = &folder.times;
+                (parent, (times.last_modification, times.location_changed))
+            };
+            if name.starts_with("back from") {
+                bench.doc.delete_group(&bench.folder).expect("the folder");
+            }
+            let mut folder = bench.doc.database.group_mut(id).expect("the folder");
+            put_ahead(&mut folder.times, change, moved);
+            bench.doc.refresh_snapshot();
+            let before = when(&bench);
+            happens(&mut bench.doc, &bench.folder, &other);
+            let what = format!("{name}, {change} and {moved} seconds ahead");
+            assert_dated_after(&before, &when(&bench), &what);
+        }
+    }
 }
