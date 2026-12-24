@@ -97,5 +97,5 @@ fn a_port_does_not_come_back_with_another_address() {
 #[test]
 fn debug_does_not_show_the_address() {
     let text = format!("{:?}", ServerAddress::of("ssh://root:geheim@db02"));
-    assert!(!text.contains("geheim") && !text.contains("db02"), "{text}");
+    assert!(!text.contains("geheim") && !text.contains("db02"));
 }

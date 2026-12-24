@@ -1684,7 +1684,10 @@ mod tests {
     /// the line ends. Both stay in the field.
     #[gpui::test]
     fn a_long_password_takes_two_lines(cx: &mut TestAppContext) {
-        for (text, of_words) in [("tulip-shelf-moon-boat-owl-lamp", true), (SECRET, false)] {
+        for (at, (text, of_words)) in [("tulip-shelf-moon-boat-owl-lamp", true), (SECRET, false)]
+            .into_iter()
+            .enumerate()
+        {
             let cx = probe::window(cx, move |_, _| {
                 let shape = EntryShape::of(EntryStep::Narrow);
                 let field = field("p", shape).revealed(secret(text), of_words);
@@ -1699,9 +1702,9 @@ mod tests {
             let shown = cx.debug_bounds("fp-edit-secret").expect("the password");
             let roll = cx.debug_bounds("fp-roll").expect("the die");
             let line = cx.update(|window, _| u(20.).to_pixels(window.rem_size()));
-            assert!(shown.size.height >= line * 2., "{text}: {shown:?}");
-            assert!(shown.right() <= roll.left(), "{text}");
-            assert!(shown.bottom() <= whole.bottom(), "{text}");
+            assert!(shown.size.height >= line * 2., "number {at}: {shown:?}");
+            assert!(shown.right() <= roll.left(), "number {at}");
+            assert!(shown.bottom() <= whole.bottom(), "number {at}");
         }
     }
 
@@ -1894,10 +1897,13 @@ mod tests {
     /// A value may take several lines. The words stand beside the first.
     #[gpui::test]
     fn the_words_stand_beside_the_first_line(cx: &mut TestAppContext) {
-        for value in [
+        for (at, value) in [
             "Harbor",
             "administration.harbor-street@example.org and more",
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
             let cx = probe::window(cx, move |window, _| {
                 window.set_rem_size(px(13.));
                 let take = QuietVerb::new("take", "Take the other one").on_click(|_, _, _| {});
@@ -1908,7 +1914,7 @@ mod tests {
             });
             let words = cx.debug_bounds("fp-other-words").expect("the words");
             let open = cx.debug_bounds("fp-other-open").expect("the value");
-            assert!((words.top() - open.top()).abs() < px(1.), "{value}");
+            assert!((words.top() - open.top()).abs() < px(1.), "number {at}");
             assert_eq!(open.size.height > words.size.height * 1.5, value.len() > 9);
         }
     }

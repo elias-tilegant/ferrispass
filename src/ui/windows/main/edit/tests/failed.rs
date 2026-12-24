@@ -168,11 +168,11 @@ fn a_try_that_fails_again_disturbs_nobody(cx: &mut TestAppContext) {
     let far_down = offset(cx);
     assert!(far_down < px(0.));
     // Nothing was typed yet, and then something was.
-    for typed in ["", "a"] {
+    for (at, typed) in ["", "a"].into_iter().enumerate() {
         app.typed(cx, typed);
         app.is_tried_again(cx);
-        assert!(app.cursor_is_in(cx, EntryField::Notes), "{typed:?}");
-        assert_eq!(offset(cx), far_down, "{typed:?}");
+        assert!(app.cursor_is_in(cx, EntryField::Notes), "number {at}");
+        assert_eq!(offset(cx), far_down, "number {at}");
     }
     app.keys(cx, "cmd-l");
     assert!(app.asks_to_save(cx));

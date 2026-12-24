@@ -133,7 +133,7 @@ fn the_error_names_the_file_and_the_limit() {
 #[test]
 fn a_change_of_a_file_does_not_print_its_name() {
     let text = format!("{:?}", on("contract-with-north.pdf"));
-    assert!(!text.contains("north"), "{text}");
+    assert!(!text.contains("north"));
 }
 
 /// Only what was saved before is in an earlier version, and only in a vault

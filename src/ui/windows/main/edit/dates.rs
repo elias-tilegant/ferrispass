@@ -145,10 +145,10 @@ mod tests {
         let read = |text: &str, language| day(text, language).map(|day| day.to_string());
         let both = |text: &str| {
             let german = read(text, Language::German);
-            assert_eq!(german, read(text, Language::English), "{text}");
+            assert_eq!(german, read(text, Language::English));
             german
         };
-        for text in [
+        for (at, text) in [
             "31.3.2027",
             "31.03.27",
             " 31. März 2027 ",
@@ -159,8 +159,11 @@ mod tests {
             "3/27",
             "03/2027",
             "März 2027",
-        ] {
-            assert_eq!(both(text).as_deref(), Some("2027-03-31"), "{text}");
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(both(text).as_deref(), Some("2027-03-31"), "number {at}");
         }
         assert_eq!(both("2/28").as_deref(), Some("2028-02-29"));
         assert_eq!(both("12/29").as_deref(), Some("2029-12-31"));
@@ -177,7 +180,7 @@ mod tests {
 
     #[test]
     fn what_is_no_day_is_none() {
-        for text in [
+        for (at, text) in [
             "",
             "soon",
             "31",
@@ -206,9 +209,12 @@ mod tests {
             "31 März",
             "12foo.03.2027",
             "12x/2027",
-        ] {
-            assert_eq!(day(text, Language::German), None, "{text}");
-            assert_eq!(day(text, Language::English), None, "{text}");
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(day(text, Language::German), None, "number {at}");
+            assert_eq!(day(text, Language::English), None, "number {at}");
         }
     }
 
@@ -219,8 +225,8 @@ mod tests {
             for month in 1..=12 {
                 let there = NaiveDate::from_ymd_opt(2027, month, 5).expect("a day");
                 let shown = written(there, language);
-                assert_eq!(day(&shown, Language::German), Some(there), "{shown}");
-                assert_eq!(day(&shown, Language::English), Some(there), "{shown}");
+                assert_eq!(day(&shown, Language::German), Some(there), "month {month}");
+                assert_eq!(day(&shown, Language::English), Some(there), "month {month}");
             }
         }
         let last = NaiveDate::from_ymd_opt(2027, 3, 31).expect("a day");
