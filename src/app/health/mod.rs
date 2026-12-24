@@ -268,23 +268,37 @@ fn same_password(entries: &[Checked<'_>]) -> Vec<Option<Shared>> {
 ///
 /// and by title where that leaves a choice.
 fn in_order(found: &mut [Finding], entries: &[Checked<'_>]) {
-    let title = |at: usize| entries[at].entry.title.to_lowercase();
-    found.sort_by_cached_key(|finding| {
+    let place = places_by_title(found, entries);
+    found.sort_by_key(|finding| {
         let checked = &entries[finding.at];
         let reason = finding.reason();
         let dated = matches!(reason, Reason::Expired | Reason::ExpiresSoon);
         let set = finding.shared.as_ref().filter(|_| reason == Reason::Reused);
-        let set = set.map(|shared| (title(shared.set), shared.set));
+        let set = set.map(|shared| place[&shared.set]);
         (
             reason,
             reason == Reason::Expired && !finding.production,
             dated.then_some(checked.expires_at),
             set,
             reason == Reason::Guessable && checked.estimate.strength() != Some(Strength::Weak),
-            title(finding.at),
-            finding.at,
+            place[&finding.at],
         )
     });
+}
+
+/// Where each entry that stands in the list, or that a set is named after,
+/// comes by its title, and by its place in the vaults where two have the same
+/// one. A number, because the title of a set would be there once for each of
+/// its entries.
+fn places_by_title(found: &[Finding], entries: &[Checked<'_>]) -> HashMap<usize, usize> {
+    let sets = found.iter().filter_map(|finding| finding.shared.as_ref());
+    let mut named: Vec<usize> = found.iter().map(|finding| finding.at).collect();
+    named.extend(sets.map(|shared| shared.set));
+    named.sort_unstable();
+    named.dedup();
+    // It leaves entries with the same title as they were.
+    named.sort_by_cached_key(|at| entries[*at].entry.title.to_lowercase());
+    named.into_iter().zip(0..).collect()
 }
 
 /// Whether the password of `entry` is one to estimate. The PIN of a card, the
