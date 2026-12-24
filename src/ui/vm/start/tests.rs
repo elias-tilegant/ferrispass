@@ -225,7 +225,7 @@ fn the_last_sentence_is_true_for_every_place() {
             .text
     };
     assert!(text(Place::ThisMac).contains("Persönlich liegt verschlüsselt auf diesem Mac."));
-    assert!(text(Place::ICloudDrive).contains("in iCloud Drive, mit einer Kopie"));
+    assert!(text(Place::ICloudDrive).contains("in iCloud Drive,\nmit einer Kopie"));
     let stick = Place::Folder(PathBuf::from("/Volumes/STICK"));
     assert_eq!(
         text(stick),
@@ -336,7 +336,7 @@ fn the_keys_are_spelled_out_and_named_only_if_they_are_set_up() {
     };
     assert_eq!(
         german(|| reach_page(&shortcut(false))).said,
-        "Halt Control, Option und Command, dann tipp P. Probier es gleich aus."
+        "Halt Control, Option und Command, dann tipp P.\nProbier es gleich aus."
     );
     let page = german(|| reach_page(&shortcut(true)));
     assert_eq!(page.said, "Genau so");

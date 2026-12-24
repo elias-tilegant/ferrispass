@@ -1,0 +1,258 @@
+//! What a page has to say in several lines: names on the left, what they
+//! stand for on the right, with a hairline under the right side only.
+//!
+//! It is the same shape for the facts about a vault that was found, for the
+//! ways a file gets to this Mac, and for what a sign-in means. VoiceOver reads
+//! each line as one text with a name.
+
+use gpui::{
+    AnyElement, App, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, Role,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px,
+};
+
+use super::super::main_window::nodes::spoken;
+use super::page::in_one_line;
+use crate::ui::ds::ActiveTokens as _;
+use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
+use crate::ui::ds::tokens::dimension;
+use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
+
+const LABEL: f32 = 96.;
+const GAP: f32 = dimension::SPACE_16;
+const LINE_PADDING: f32 = 11.;
+/// How much higher they begin where there are many.
+const MANY: f32 = 7.;
+
+struct Line {
+    name: SharedString,
+    fact: SharedString,
+    second: Option<(SharedString, bool)>,
+    verb: Option<AnyElement>,
+}
+
+/// The lines. A line break in a name puts two names one above the other.
+#[derive(IntoElement, Default)]
+pub struct StartFacts {
+    lines: Vec<Line>,
+    many: bool,
+}
+
+impl StartFacts {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn fact(mut self, name: impl Into<SharedString>, fact: impl Into<SharedString>) -> Self {
+        self.lines.push(Line {
+            name: name.into(),
+            fact: fact.into(),
+            second: None,
+            verb: None,
+        });
+        self
+    }
+
+    /// They fill the page, so they begin a little higher.
+    pub fn many(mut self) -> Self {
+        self.many = true;
+        self
+    }
+
+    /// A quieter line under the last fact.
+    pub fn second(mut self, words: impl Into<SharedString>) -> Self {
+        if let Some(line) = self.lines.last_mut() {
+            line.second = Some((words.into(), false));
+        }
+        self
+    }
+
+    /// The same with the sign to look twice.
+    pub fn attention(mut self, words: impl Into<SharedString>) -> Self {
+        if let Some(line) = self.lines.last_mut() {
+            line.second = Some((words.into(), true));
+        }
+        self
+    }
+
+    /// What can be done about the last fact.
+    pub fn verb(mut self, verb: impl IntoElement) -> Self {
+        if let Some(line) = self.lines.last_mut() {
+            line.verb = Some(verb.into_any_element());
+        }
+        self
+    }
+}
+
+impl RenderOnce for StartFacts {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = cx.ds().colors;
+        let quiet = colors.text_secondary.hsla;
+        let lines = (self.lines.into_iter().enumerate()).map(|(n, line)| {
+            let says: SharedString = match &line.second {
+                Some((second, _)) => format!("{}. {second}", line.fact).into(),
+                None => line.fact.clone(),
+            };
+            let node = spoken(
+                div()
+                    .id(("start-fact", n))
+                    .role(Role::Label)
+                    .aria_label(in_one_line(&line.name))
+                    .aria_value(says),
+            )
+            .absolute()
+            .inset_0();
+            div()
+                .debug_selector(move || format!("fp-start-fact-{n}"))
+                .relative()
+                .flex()
+                .gap(u(GAP))
+                .child(node)
+                .child(
+                    div()
+                        .flex_none()
+                        .w(u(LABEL))
+                        .pt(u(LINE_PADDING))
+                        .text_style(TextStyle::Callout)
+                        // The first line of both has one baseline.
+                        .line_height(u(TextStyle::Body.line_height()))
+                        .text_color(quiet)
+                        .child(line.name),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .py(u(LINE_PADDING))
+                        .when(n > 0, |this| {
+                            this.border_t_1().border_color(colors.entry_line.hsla)
+                        })
+                        .text_style(TextStyle::Body)
+                        .child(line.fact)
+                        .children(line.second.map(|(second, looks_twice)| {
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(u(dimension::SPACE_4))
+                                .text_style(TextStyle::Callout)
+                                .text_color(if looks_twice {
+                                    colors.text_primary.hsla
+                                } else {
+                                    quiet
+                                })
+                                .children(looks_twice.then(|| {
+                                    glyph(FpIcon::StatusDecision, IconSize::Chip12)
+                                        .text_color(colors.status_attention_text.hsla)
+                                }))
+                                .child(div().flex_1().min_w(px(0.)).child(second))
+                        }))
+                        .children(line.verb.map(|verb| {
+                            div()
+                                .flex()
+                                .mt(u(dimension::SPACE_2))
+                                .ml(u(-dimension::SPACE_8))
+                                .mb(u(-dimension::SPACE_6))
+                                .child(verb)
+                        })),
+                )
+        });
+        div()
+            .debug_selector(|| "fp-start-facts".into())
+            .flex_none()
+            .when(self.many, |this| this.mt(u(-MANY)))
+            .w_full()
+            .flex()
+            .flex_col()
+            .children(lines)
+    }
+}
+
+/// A text for somebody else, which the main action of the page copies as a
+/// whole.
+#[derive(IntoElement)]
+pub struct Letter {
+    title: SharedString,
+    text: SharedString,
+    facts: Vec<(SharedString, SharedString)>,
+}
+
+impl Letter {
+    pub fn new(
+        title: impl Into<SharedString>,
+        text: impl Into<SharedString>,
+        facts: impl IntoIterator<Item = (SharedString, SharedString)>,
+    ) -> Self {
+        Self {
+            title: title.into(),
+            text: text.into(),
+            facts: facts.into_iter().collect(),
+        }
+    }
+}
+
+impl RenderOnce for Letter {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = cx.ds().colors;
+        let quiet = colors.text_secondary.hsla;
+        let mut says = self.text.to_string();
+        for (name, fact) in &self.facts {
+            says.push_str(&format!(" {name}: {fact}."));
+        }
+        let facts = self.facts.into_iter().map(|(name, fact)| {
+            div()
+                .flex()
+                .gap(u(dimension::SPACE_12))
+                .child(
+                    div()
+                        .flex_none()
+                        .min_w(u(48.))
+                        .text_style(TextStyle::Callout)
+                        .text_color(quiet)
+                        .child(name),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .text_style(TextStyle::Identifier)
+                        .text_size(u(TextStyle::Caption.size()))
+                        .line_height(u(TextStyle::Callout.line_height()))
+                        .child(fact),
+                )
+        });
+        spoken(
+            div()
+                .id("start-letter")
+                .role(Role::Label)
+                .aria_label(self.title.clone())
+                .aria_value(says),
+        )
+        .debug_selector(|| "fp-start-letter".into())
+        .flex_none()
+        .w_full()
+        .px(u(dimension::SPACE_16))
+        .py(u(14.))
+        .rounded(px(dimension::RADIUS_LG))
+        .bg(colors.bg_entry_hover.hsla)
+        .child(
+            div()
+                .text_style(TextStyle::Caption)
+                .text_color(quiet)
+                .child(self.title),
+        )
+        .child(
+            div()
+                .mt(u(dimension::SPACE_4))
+                .text_style(TextStyle::Body)
+                .child(self.text),
+        )
+        .child(
+            div()
+                .mt(u(10.))
+                .flex()
+                .flex_col()
+                .gap(u(dimension::SPACE_4))
+                .children(facts),
+        )
+    }
+}

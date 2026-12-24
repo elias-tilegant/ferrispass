@@ -3,11 +3,19 @@ _version: 2
 # lock screen and its errors are those of lock.yml, the page after that is
 # "start.ready".
 join:
+  # On the button while an answer is on its way.
+  waits:
+    en: One moment...
+    de: Einen Moment ...
   link:
+    # The label of the field.
+    label:
+      en: Link
+      de: Link
     # Also the name of the way here, on the welcome and in the empty vault.
     title:
       en: Join a shared vault
-      de: Geteiltem Tresor beitreten
+      de: Einem geteilten Tresor beitreten
     text:
       en: Paste the link you were given. A link to the file in SharePoint or OneDrive works as well.
       de: Füg den Link ein, den du bekommen hast. Ein Link zur Datei in SharePoint oder OneDrive passt auch.
@@ -42,11 +50,11 @@ join:
       en: Sign in to Microsoft
       de: Kurz bei Microsoft anmelden
     text:
-      en: The vault is kept in %{keeper}. FerrisPass needs your account for it.
-      de: Der Tresor liegt in %{keeper}. FerrisPass braucht dafür dein Konto.
+      en: "The vault is kept in %{keeper}.\nFerrisPass needs your account for it."
+      de: "Der Tresor liegt in %{keeper}.\nFerrisPass braucht dafür dein Konto."
     without_link:
-      en: After that, FerrisPass shows you the vaults your account has access to.
-      de: Danach zeigt dir FerrisPass die Tresore, auf die dein Konto Zugriff hat.
+      en: "After that, FerrisPass shows you the vaults\nyour account has access to."
+      de: "Danach zeigt dir FerrisPass die Tresore,\nauf die dein Konto Zugriff hat."
     password:
       title:
         en: Password
@@ -72,6 +80,10 @@ join:
       en: Sign in with the browser
       de: Im Browser anmelden
   code:
+    # What VoiceOver says before the letters.
+    name:
+      en: Code
+      de: Code
     title:
       en: Enter this code
       de: Gib diesen Code ein
@@ -159,11 +171,14 @@ join:
       en: Which vault?
       de: Welcher Tresor?
     text:
-      en: "KeePass files your account has access to: %{account}"
-      de: "KeePass-Dateien, auf die dein Konto Zugriff hat: %{account}"
+      en: "KeePass files your account has access to:\n%{account}"
+      de: "KeePass-Dateien, auf die dein Konto Zugriff hat:\n%{account}"
     search:
       en: Search
       de: Suchen
+    copy_kept:
+      en: An encrypted copy of the file is kept on this Mac.
+      de: Eine verschlüsselte Kopie der Datei kommt auf diesen Mac.
     nothing_fits:
       en: No vault with this name
       de: Kein Tresor mit diesem Namen
@@ -204,6 +219,9 @@ join:
     text:
       en: Have a quick look before you type its master password.
       de: Schau kurz hin, bevor du sein Master-Passwort eintippst.
+    vault:
+      en: Vault
+      de: Tresor
     kept_in:
       en: Kept in
       de: Liegt in
@@ -217,8 +235,8 @@ join:
       en: Not the one of your account
       de: Eine andere als bei deinem Konto
     not_own_hint:
-      en: That is fine if somebody from there invited you. If you are not sure, ask first.
-      de: Das passt, wenn dich jemand von dort eingeladen hat. Bist du nicht sicher, frag kurz nach.
+      en: "That is fine if somebody from there invited you.\nIf you are not sure, ask first."
+      de: "Das passt, wenn dich jemand von dort eingeladen hat.\nBist du nicht sicher, frag kurz nach."
     private_hint:
       en: It is in a private OneDrive. If you are not sure whose it is, ask first.
       de: Er liegt in einem privaten OneDrive. Bist du nicht sicher, wessen es ist, frag kurz nach.
@@ -260,8 +278,8 @@ join:
       de: gestern um %{time}
   # On the lock screen of the vault.
   its_password:
-    en: It has a master password of its own. You get it from the person who shares it with you.
-    de: Er hat ein eigenes Master-Passwort. Du bekommst es von der Person, die ihn mit dir teilt.
+    en: "It has a master password of its own.\nYou get it from the person who shares it with you."
+    de: "Er hat ein eigenes Master-Passwort.\nDu bekommst es von der Person, die ihn mit dir teilt."
   trouble:
     offline:
       en: Microsoft cannot be reached. Check your connection and try again.

@@ -19,6 +19,7 @@ use crate::app::start::{Folders, Place, Start};
 use crate::app::unlock::failure::UnlockFailure;
 use crate::keepass::create::CreateError;
 use crate::keepass::master_password::{TooEasy, WORDS};
+use crate::ui::vm::panel::display_untrusted;
 use crate::{tp, tr};
 
 /// Which of the four dots is lit. `None` on a page without them.
@@ -306,6 +307,7 @@ pub struct SheetPage {
     pub text: SharedString,
     /// The first line of the little sheet.
     pub slip_vault: SharedString,
+    pub slip_file: SharedString,
     pub slip_way: SharedString,
     /// The row with "Show". It is gone after a lock.
     pub to_copy: Option<SharedString>,
@@ -326,6 +328,7 @@ pub fn sheet_page(start: &FirstStart) -> Option<SheetPage> {
             tr!("start.sheet.text")
         },
         slip_vault: tr!("start.sheet.slip.vault", vault = vault_name(file)),
+        slip_file: display_untrusted(&file.file_name().unwrap_or_default().to_string_lossy()),
         slip_way: way(file, folders),
         to_copy: start.has_secret_to_copy().then(|| match start.takes_own() {
             true => tr!("start.sheet.own"),
@@ -343,10 +346,9 @@ fn vault_name(file: &Path) -> String {
 /// The page for choosing a file, below the area to drop it on.
 pub fn file_trouble(start: &FirstStart) -> Option<SharedString> {
     Some(match start.file_trouble()? {
-        FileTrouble::NotKeePass(file) => tr!(
-            "start.existing.not_keepass",
-            file = crate::ui::vm::panel::display_untrusted(file)
-        ),
+        FileTrouble::NotKeePass(file) => {
+            tr!("start.existing.not_keepass", file = display_untrusted(file))
+        }
         FileTrouble::NotFetched => tr!("start.existing.not_fetched"),
     })
 }
@@ -376,6 +378,9 @@ pub fn may_be_a_yubikey(failure: &UnlockFailure) -> Option<SharedString> {
 pub struct ReadyPage {
     pub title: SharedString,
     pub text: SharedString,
+    /// What of the text is what somebody looks for: the name of a new vault,
+    /// and how much there is in another one.
+    pub strong: SharedString,
     pub second: Option<SharedString>,
 }
 
@@ -397,6 +402,7 @@ pub fn ready_page(start: &FirstStart, has_sensor: bool, is_locked: bool) -> Opti
                     ),
                     _ => tr!("start.ready.vault.mac", vault = vault),
                 },
+                strong: vault.into(),
                 second: has_sensor.then(|| tr!("start.ready.touch_id_later")),
             }
         }
@@ -404,6 +410,7 @@ pub fn ready_page(start: &FirstStart, has_sensor: bool, is_locked: bool) -> Opti
             contents, shared, ..
         } => ReadyPage {
             title: tr!("start.ready.here"),
+            strong: tp!("start.ready.entries", contents.entries),
             text: match shared {
                 true => tr!("start.ready.shared", what = what_is_shared(*contents)),
                 false => tr!("start.ready.unchanged", what = what_is_in_it(*contents)),

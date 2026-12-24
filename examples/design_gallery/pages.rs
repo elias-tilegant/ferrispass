@@ -52,6 +52,7 @@ use gpui_component::input::InputState;
 use zeroize::Zeroizing;
 
 use crate::main_window::{self, Scene};
+use crate::start;
 
 /// The gallery's test secret. It looks like a password and is none.
 pub const SECRET: &str = "gallery-9Qz!2026";
@@ -104,6 +105,8 @@ pub enum Page {
     MainWindowNoFolders,
     MainWindowEditor,
     MainWindowHardCases,
+    FirstStart,
+    FirstStartShared,
     Glyphs,
     StatusShapes,
     KitGlyphs,
@@ -137,6 +140,8 @@ impl Page {
         Page::MainWindowNoFolders,
         Page::MainWindowEditor,
         Page::MainWindowHardCases,
+        Page::FirstStart,
+        Page::FirstStartShared,
         Page::Glyphs,
         Page::StatusShapes,
         Page::KitGlyphs,
@@ -170,6 +175,8 @@ impl Page {
             Page::MainWindowNoFolders => "Main window, no folders",
             Page::MainWindowEditor => "Main window, the editor",
             Page::MainWindowHardCases => "Main window, long names",
+            Page::FirstStart => "First start, a vault of one's own",
+            Page::FirstStartShared => "First start, a shared vault",
             Page::Glyphs => "glyphs",
             Page::StatusShapes => "status shapes",
             Page::KitGlyphs => "Kit glyphs",
@@ -204,6 +211,7 @@ impl Page {
             | Page::MainWindowNoFolders
             | Page::MainWindowEditor
             | Page::MainWindowHardCases => &["main_window"],
+            Page::FirstStart | Page::FirstStartShared => &["start"],
             Page::Glyphs | Page::StatusShapes | Page::KitGlyphs => &[],
         }
     }
@@ -252,6 +260,8 @@ impl Page {
             Page::MainWindowNoFolders => "gallery-main-window-no-folders",
             Page::MainWindowEditor => "gallery-main-window-editor",
             Page::MainWindowHardCases => "gallery-main-window-hard-cases",
+            Page::FirstStart => "gallery-first-start",
+            Page::FirstStartShared => "gallery-first-start-shared",
             Page::Glyphs => "gallery-glyphs",
             Page::StatusShapes => "gallery-status-shapes",
             Page::KitGlyphs => "gallery-kit-glyphs",
@@ -287,6 +297,8 @@ pub struct Samples {
     kit_glyphs: Vec<KitGlyph>,
     /// What the pages of the main window keep.
     pub window: main_window::Samples,
+    /// The same for the pages of the first start.
+    pub start: start::Samples,
     /// What the lock screen on the page "Ferris" shows, and how many vaults
     /// were made there.
     night: Night,
@@ -322,6 +334,7 @@ impl Samples {
             last_run: Rc::new(RefCell::new("nothing yet".into())),
             kit_glyphs: kit_glyphs(),
             window: main_window::Samples::new(window, cx),
+            start: start::Samples::new(window, cx),
             night: Night::default(),
             new_vaults: Rc::default(),
         };
@@ -342,6 +355,7 @@ impl Samples {
         }
         *self.actions.borrow_mut() = actions_for(Some(system()));
         self.window.follow_language(window, cx);
+        self.start.follow_language(window, cx);
     }
 
     /// The inputs of the text field with text and of the masked one that
@@ -390,6 +404,8 @@ pub fn page(page: Page, samples: &Samples, cx: &App) -> AnyElement {
             cx,
         ),
         Page::MainWindowHardCases => main_window::hard_cases::page(&samples.window, cx),
+        Page::FirstStart => start::page(&samples.start, start::MAKE, cx),
+        Page::FirstStartShared => start::page(&samples.start, start::JOIN, cx),
         Page::Glyphs => glyphs(cx),
         Page::StatusShapes => status_shapes(cx),
         Page::KitGlyphs => kit_glyph_page(samples, cx),

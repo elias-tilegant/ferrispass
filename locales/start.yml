@@ -8,8 +8,8 @@ start:
       en: Welcome to FerrisPass
       de: Willkommen bei FerrisPass
     text:
-      en: All your passwords in one encrypted file that belongs to you. A single one unlocks them all.
-      de: Alle Passwörter in einer verschlüsselten Datei, die dir gehört. Ein einziges entsperrt sie alle.
+      en: "All your passwords in one encrypted file that belongs to you.\nA single one unlocks them all."
+      de: "Alle Passwörter in einer verschlüsselten Datei,\ndie dir gehört. Ein einziges entsperrt sie alle."
     create:
       title:
         en: Create a new vault
@@ -52,12 +52,12 @@ start:
       en: A place for your vault
       de: Ein Platz für deinen Tresor
     text:
-      en: A vault is an encrypted file. You decide where it is kept.
-      de: Ein Tresor ist eine verschlüsselte Datei. Du entscheidest, wo sie liegt.
+      en: "A vault is an encrypted file.\nYou decide where it is kept."
+      de: "Ein Tresor ist eine verschlüsselte Datei.\nDu entscheidest, wo sie liegt."
     # The label of the field for the name.
-    file:
-      en: File
-      de: Datei
+    name:
+      en: Name
+      de: Name
     # What is in that field to begin with.
     first_name:
       en: Personal
@@ -86,6 +86,10 @@ start:
       text:
         en: On a USB stick, for example.
         de: Zum Beispiel auf einem USB-Stick.
+      # On the button of the macOS dialog.
+      choose:
+        en: Choose
+        de: Auswählen
     where:
       home:
         en: The file is called %{file}, in the folder FerrisPass in your home folder.
@@ -96,6 +100,10 @@ start:
       folder:
         en: The file is called %{file}, in the folder %{folder}.
         de: Die Datei heißt %{file} und liegt im Ordner %{folder}.
+    # Why the button is out, while the field is empty.
+    needs_name:
+      en: It still needs a name
+      de: Er braucht noch einen Namen
     # Why there is no vault.
     error:
       name_taken:
@@ -181,20 +189,13 @@ start:
     not_yet:
       en: This password is still too easy to guess
       de: Das Passwort ist noch zu leicht zu erraten
-  password:
-    show:
-      en: Show password
-      de: Passwort zeigen
-    hide:
-      en: Hide password
-      de: Passwort verbergen
   confirm:
     title:
       en: Once from memory
       de: Einmal aus dem Kopf
     words:
-      en: Type the five words. The space bar takes you to the next one.
-      de: Tipp die fünf Wörter ein. Mit der Leertaste springst du zum nächsten.
+      en: "Type the five words.\nThe space bar takes you to the next one."
+      de: "Tipp die fünf Wörter ein.\nMit der Leertaste springst du zum nächsten."
     own:
       en: Type your master password once more.
       de: Tipp dein Master-Passwort noch einmal ein.
@@ -282,6 +283,10 @@ start:
     own:
       en: Your master password to copy down
       de: Dein Master-Passwort zum Abschreiben
+    # Beside the words above the page, where there is room for three short lines.
+    words_how:
+      en: "All lowercase,\nwith spaces\nin between"
+      de: "Alles klein,\nmit Leerzeichen\ndazwischen"
     only_here:
       en: Only here, not afterwards.
       de: Nur noch hier, danach nicht mehr.
@@ -419,6 +424,13 @@ start:
     choose:
       en: Choose file...
       de: Datei wählen ...
+    # On the button of the macOS dialog.
+    open:
+      en: Open
+      de: Öffnen
+    on_its_way:
+      en: Coming from iCloud Drive...
+      de: Kommt aus iCloud Drive ...
     not_here:
       en: It is not on this Mac
       de: Sie liegt nicht auf diesem Mac
@@ -476,11 +488,11 @@ start:
       de: Alles da
     vault:
       mac:
-        en: Your vault %{vault} is on this Mac, encrypted. From now on it remembers your passwords.
-        de: Dein Tresor %{vault} liegt verschlüsselt auf diesem Mac. Ab jetzt merkt er sich deine Passwörter.
+        en: "Your vault %{vault} is on this Mac, encrypted.\nFrom now on it remembers your passwords."
+        de: "Dein Tresor %{vault} liegt verschlüsselt auf diesem Mac.\nAb jetzt merkt er sich deine Passwörter."
       icloud:
-        en: Your vault %{vault} is in iCloud Drive, encrypted, with a copy on this Mac.
-        de: Dein Tresor %{vault} liegt verschlüsselt in iCloud Drive, mit einer Kopie auf diesem Mac.
+        en: "Your vault %{vault} is in iCloud Drive, encrypted,\nwith a copy on this Mac."
+        de: "Dein Tresor %{vault} liegt verschlüsselt in iCloud Drive,\nmit einer Kopie auf diesem Mac."
       folder:
         en: Your vault %{vault} is in the folder %{folder}, encrypted.
         de: Dein Tresor %{vault} liegt verschlüsselt im Ordner %{folder}.
@@ -490,8 +502,8 @@ start:
       en: It is locked right now. Your master password opens it.
       de: Er ist gerade gesperrt. Dein Master-Passwort öffnet ihn.
     touch_id_later:
-      en: After you have unlocked it a few times, FerrisPass offers you Touch ID.
-      de: Nach ein paar Mal Entsperren bietet dir FerrisPass Touch ID an.
+      en: "After you have unlocked it a few times,\nFerrisPass offers you Touch ID."
+      de: "Nach ein paar Mal Entsperren\nbietet dir FerrisPass Touch ID an."
     entries:
       one:
         en: "%{count} entry"
@@ -554,8 +566,8 @@ start:
       en: Within reach everywhere
       de: Von überall erreichbar
     try_it:
-      en: Hold %{held}, then press %{key}. Try it right now.
-      de: Halt %{held}, dann tipp %{key}. Probier es gleich aus.
+      en: "Hold %{held}, then press %{key}.\nTry it right now."
+      de: "Halt %{held}, dann tipp %{key}.\nProbier es gleich aus."
     # "Control, Option and Command"
     list:
       en: "%{keys} and %{last}"
@@ -564,8 +576,8 @@ start:
       en: Just like that
       de: Genau so
     works_everywhere:
-      en: This works in every app while FerrisPass is running.
-      de: Das klappt in jeder App, solange FerrisPass läuft.
+      en: "This works in every app\nwhile FerrisPass is running."
+      de: "Das klappt in jeder App,\nsolange FerrisPass läuft."
     not_set_up:
       en: The shortcut could not be set up, another app may have it. The chest in the menu bar works as well.
       de: Das Kürzel ließ sich nicht einrichten, vielleicht hat es eine andere App. Über die Truhe in der Menüleiste geht es auch.
@@ -580,9 +592,7 @@ start:
         en: A click on the chest does the same.
         de: Ein Klick auf die Truhe tut dasselbe.
     login:
-      title:
-        en: Open at login
-        de: Mit dem Mac starten
+      # Its title is "app_settings.login.name".
       text:
         en: Ready and locked after a restart.
         de: Nach dem Neustart bereit und gesperrt.

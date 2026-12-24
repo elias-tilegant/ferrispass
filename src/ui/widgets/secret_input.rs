@@ -44,7 +44,7 @@ pub struct SecretInput {
     protected: bool,
     content_type: Option<InputContentType>,
     name: Option<SharedString>,
-    framed_elsewhere: bool,
+    framed_elsewhere: Option<TextStyle>,
 }
 
 impl SecretInput {
@@ -58,7 +58,7 @@ impl SecretInput {
             protected,
             content_type,
             name: None,
-            framed_elsewhere: false,
+            framed_elsewhere: None,
         }
     }
 
@@ -81,8 +81,13 @@ impl SecretInput {
 
     /// Without an edge, a ring or a surface of its own, for a field that
     /// stands in a frame such as the design system's `CapsuleField`.
-    pub fn framed_elsewhere(mut self) -> Self {
-        self.framed_elsewhere = true;
+    pub fn framed_elsewhere(self) -> Self {
+        self.framed_elsewhere_in(TextStyle::Body)
+    }
+
+    /// The same with the text in `style`, for a larger frame.
+    pub fn framed_elsewhere_in(mut self, style: TextStyle) -> Self {
+        self.framed_elsewhere = Some(style);
         self
     }
 }
@@ -109,17 +114,17 @@ impl RenderOnce for SecretInput {
                 input.content_type(content_type)
             })
             .when_some(self.name, |input, name| input.aria_label(name))
-            .when(self.framed_elsewhere, |input| {
+            .when_some(self.framed_elsewhere, |input, style| {
                 input
                     .appearance(false)
                     .focus_ring(false)
                     .px_0()
-                    .text_style(TextStyle::Body)
+                    .text_style(style)
             })
             .when(self.protected, |input| {
                 let input =
                     input.context_menu(|_, _, _| NativeMenu::from(protected_context_menu()));
-                if self.framed_elsewhere {
+                if self.framed_elsewhere.is_some() {
                     input.suffix(reveal_button(&self.state, cx))
                 } else {
                     input.mask_toggle()

@@ -375,7 +375,7 @@ app_settings:
       de: "%{keys} hat funktioniert."
     not_set_up:
       en: "%{keys} could not be set up, another app may have it. Choose other keys."
-      de: "%{keys} ließ sich nicht einrichten, vielleicht hat es ein anderes Programm. Nimm andere Tasten."
+      de: "%{keys} konnte FerrisPass nicht einrichten, vielleicht hat es ein anderes Programm. Nimm andere Tasten."
     refused:
       copies:
         en: "%{keys} copies in every app. Add %{add}."

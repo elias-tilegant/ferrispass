@@ -455,6 +455,10 @@ pub struct QuietVerb {
 }
 
 impl QuietVerb {
+    /// The room at both sides of the word, in points. Where the word stands at
+    /// the edge of a page, this much hangs over.
+    pub const PADDING: f32 = dimension::SPACE_8;
+
     /// `label` is also the name VoiceOver reads.
     pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
         Self {
@@ -597,7 +601,7 @@ impl QuietVerb {
             .items_center()
             .gap(u(dimension::SPACE_6))
             .h(u(height))
-            .px(u(dimension::SPACE_8))
+            .px(u(QuietVerb::PADDING))
             .rounded(px(radius))
             .whitespace_nowrap()
             .map(|this| {

@@ -26,7 +26,7 @@ use super::super::keycap::{Keycap, keys_text, parse_keys};
 use super::EntryShape;
 use super::axis::{Hairline, line, thirds};
 use super::control::{Press, QuietVerb, outside_ring};
-use super::name::{CutValue, wrapped};
+use super::name::{CutValue, tip, wrapped};
 use super::nodes::{announced, spoken};
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
 use crate::ui::ds::tokens::dimension;
@@ -270,6 +270,7 @@ pub struct MainAction {
     shape: EntryShape,
     keys: &'static str,
     calm: bool,
+    why_not: Option<SharedString>,
     alone: bool,
     second: Option<QuietVerb>,
     state: Option<StateLine>,
@@ -287,6 +288,7 @@ impl MainAction {
             shape,
             keys: "enter",
             calm: false,
+            why_not: None,
             alone: false,
             second: None,
             state: None,
@@ -303,6 +305,18 @@ impl MainAction {
     /// has to say why.
     pub fn calm(mut self, calm: bool) -> Self {
         self.calm = calm;
+        self
+    }
+
+    /// It cannot run yet, and `why` is what VoiceOver and the tooltip say
+    /// about that. It is calm then.
+    pub fn why_not(mut self, why: Option<impl Into<SharedString>>) -> Self {
+        if let Some(why) = why {
+            let why = why.into();
+            self.press.description = Some(why.clone());
+            self.why_not = Some(why);
+            self.calm = true;
+        }
         self
     }
 
@@ -415,7 +429,8 @@ impl RenderOnce for MainAction {
         let capsule = spoken(
             capsule
                 .active(|style| style.opacity(PRESSED_OPACITY))
-                .when(!calm, |this| this.aria_keyshortcuts(keys_text(&keys))),
+                .when(!calm, |this| this.aria_keyshortcuts(keys_text(&keys)))
+                .when_some(self.why_not, |this, why| this.tooltip(tip(why))),
         )
         .children(ringed.then(|| outside_ring(colors.focus_ring.hsla, None)));
         if self.alone {

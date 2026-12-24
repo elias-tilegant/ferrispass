@@ -1,0 +1,440 @@
+//! What lies on the sheet: a title, a sentence, the content of the page, and
+//! the foot with what can be done.
+//!
+//! The foot has the same height on every page, whether it holds a quiet verb
+//! or not. So the main action never moves while somebody goes on from page to
+//! page with the mouse in one place. A page without a foot ends with its
+//! content: the welcome, and the one that asks for a password, whose button
+//! stands in the field.
+
+use std::ops::Range;
+
+use gpui::{
+    AnyElement, App, Div, ElementId, FontWeight, HighlightStyle, InteractiveElement as _,
+    IntoElement, ParentElement as _, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, StyledText, Window, accesskit::Live, div,
+    prelude::FluentBuilder as _, px,
+};
+use gpui_component::{Icon, IconName};
+
+use super::super::main_window::nodes::{announced, spoken};
+use super::super::main_window::{Announcement, MainAction, QuietVerb};
+use crate::ui::ds::ActiveTokens as _;
+use crate::ui::ds::icons::{FpIcon, IconSize};
+use crate::ui::ds::tokens::dimension;
+use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
+
+/// The room around what is on the sheet, in points.
+const SIDE: f32 = dimension::SPACE_32;
+const ABOVE: f32 = 28.;
+/// Under Ferris the title is larger and has more room in its own line.
+const ABOVE_LARGE: f32 = 26.;
+const LEAD_ABOVE: f32 = dimension::SPACE_6;
+const CONTENT_ABOVE: f32 = 22.;
+/// Between the lead and a line that belongs to it.
+const LINE_ABOVE: f32 = 14.;
+
+/// The foot: the main action, 8 below it a line of verbs, and 16 to the edge.
+const FOOT: f32 = dimension::HEIGHT_CAPSULE + dimension::SPACE_8 + dimension::HEIGHT_CONTROL + 16.;
+
+/// A text on a page, which VoiceOver reads as one, without the breaks that
+/// only the eye needs.
+pub(super) fn text(id: impl Into<ElementId>, words: &SharedString) -> gpui::Stateful<Div> {
+    div()
+        .id(id)
+        .role(Role::Label)
+        .aria_value(in_one_line(words))
+}
+
+pub(super) fn in_one_line(words: &SharedString) -> SharedString {
+    if words.contains('\n') {
+        words.replace('\n', " ").into()
+    } else {
+        words.clone()
+    }
+}
+
+/// `text` with `strong` in the color of text and heavier.
+fn with_strong(text: SharedString, strong: Option<Range<usize>>, cx: &App) -> StyledText {
+    StyledText::new(text).with_highlights(strong.map(|range| {
+        (
+            range,
+            HighlightStyle {
+                color: Some(cx.ds().colors.text_primary.hsla),
+                font_weight: Some(FontWeight::SEMIBOLD),
+                ..HighlightStyle::default()
+            },
+        )
+    }))
+}
+
+/// One page.
+#[derive(IntoElement)]
+pub struct StartPage {
+    title: SharedString,
+    lead: Option<SharedString>,
+    strong: Option<Range<usize>>,
+    second: Option<SharedString>,
+    centered: bool,
+    line: Option<Hint>,
+    content: Vec<AnyElement>,
+    in_the_middle: bool,
+    action: Option<MainAction>,
+    others: Vec<QuietVerb>,
+}
+
+impl StartPage {
+    pub fn new(title: impl Into<SharedString>) -> Self {
+        Self {
+            title: title.into(),
+            lead: None,
+            strong: None,
+            second: None,
+            centered: false,
+            line: None,
+            content: Vec::new(),
+            in_the_middle: false,
+            action: None,
+            others: Vec::new(),
+        }
+    }
+
+    /// The sentence under the title. A line break in it is where the eye
+    /// rests; VoiceOver does not hear it.
+    pub fn lead(mut self, lead: impl Into<SharedString>) -> Self {
+        self.lead = Some(lead.into());
+        self
+    }
+
+    /// The part of the lead that stands out: the name of the vault. A name
+    /// that is not in it changes nothing.
+    pub fn strong(mut self, name: &str) -> Self {
+        self.strong = self
+            .lead
+            .as_ref()
+            .filter(|_| !name.is_empty())
+            .and_then(|lead| lead.find(name))
+            .map(|at| at..at + name.len());
+        self
+    }
+
+    /// Another sentence with a free line before it.
+    pub fn second(mut self, second: Option<impl Into<SharedString>>) -> Self {
+        self.second = second.map(Into::into);
+        self
+    }
+
+    /// The words stand in the middle under Ferris, and the title is larger.
+    pub fn under_ferris(mut self) -> Self {
+        self.centered = true;
+        self
+    }
+
+    /// A line that belongs to the lead, closer to it than the content.
+    pub fn line(mut self, line: Hint) -> Self {
+        self.line = Some(line);
+        self
+    }
+
+    /// The content is one line, in the middle between the words and the main
+    /// action.
+    pub fn in_the_middle(mut self) -> Self {
+        self.in_the_middle = true;
+        self
+    }
+
+    pub fn child(mut self, content: impl IntoElement) -> Self {
+        self.content.push(content.into_any_element());
+        self
+    }
+
+    pub fn children(mut self, content: impl IntoIterator<Item = impl IntoElement>) -> Self {
+        self.content
+            .extend(content.into_iter().map(IntoElement::into_any_element));
+        self
+    }
+
+    /// What goes on, at the foot of the page.
+    pub fn action(mut self, action: MainAction) -> Self {
+        self.action = Some(action.alone());
+        self
+    }
+
+    /// A quiet verb under the main action. Two of them stand side by side.
+    pub fn other(mut self, verb: QuietVerb) -> Self {
+        self.others.push(verb);
+        self
+    }
+
+    pub fn others(mut self, verbs: impl IntoIterator<Item = QuietVerb>) -> Self {
+        self.others.extend(verbs);
+        self
+    }
+}
+
+impl RenderOnce for StartPage {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = cx.ds().colors;
+        let centered = self.centered;
+        let secondary = colors.text_secondary.hsla;
+        // The window stays the same one, so VoiceOver would not notice that
+        // another page has come.
+        let has_come = Announcement::new("start-page", self.title.clone());
+        let title = spoken(
+            div()
+                .id("start-title")
+                .debug_selector(|| "fp-start-title".into())
+                .role(Role::Heading)
+                .aria_level(1)
+                .aria_label(self.title.clone())
+                .w_full()
+                .truncate()
+                .text_style(if centered {
+                    TextStyle::Display
+                } else {
+                    TextStyle::Title1
+                })
+                .child(self.title),
+        );
+        let strong = self.strong;
+        let lead = self.lead.map(|lead| {
+            spoken(
+                text("start-lead", &lead)
+                    .debug_selector(|| "fp-start-lead".into())
+                    .mt(u(LEAD_ABOVE))
+                    .text_style(TextStyle::Body)
+                    .text_color(secondary),
+            )
+            .child(with_strong(lead, strong, cx))
+        });
+        let second = self.second.map(|second| {
+            spoken(
+                text("start-second", &second)
+                    .mt(u(TextStyle::Body.line_height()))
+                    .text_style(TextStyle::Body)
+                    .text_color(secondary),
+            )
+            .child(second)
+        });
+        let has_foot = self.action.is_some() || !self.others.is_empty();
+        let foot = has_foot.then(|| {
+            div()
+                .debug_selector(|| "fp-start-foot".into())
+                .flex_none()
+                .h(u(FOOT))
+                .flex()
+                .flex_col()
+                .items_center()
+                .children(self.action)
+                .child(
+                    div()
+                        .mt(u(dimension::SPACE_8))
+                        .h(u(dimension::HEIGHT_CONTROL))
+                        .flex()
+                        .items_center()
+                        .gap(u(dimension::SPACE_12))
+                        .children(self.others),
+                )
+        });
+        div()
+            .debug_selector(|| "fp-start-page".into())
+            .size_full()
+            .flex()
+            .flex_col()
+            .px(u(SIDE))
+            .pt(u(if centered { ABOVE_LARGE } else { ABOVE }))
+            .child(has_come)
+            .child(
+                div()
+                    .flex_none()
+                    .when(centered, |head| head.text_center())
+                    .child(title)
+                    .children(lead)
+                    .children(second)
+                    .children(self.line.map(|line| div().pt(u(LINE_ABOVE)).child(line))),
+            )
+            .child(
+                div()
+                    .debug_selector(|| "fp-start-content".into())
+                    .flex_1()
+                    .min_h(px(0.))
+                    .flex()
+                    .flex_col()
+                    .map(|content| match self.in_the_middle {
+                        true => content.justify_center(),
+                        false => content.pt(u(CONTENT_ABOVE)),
+                    })
+                    .children(self.content),
+            )
+            .children(foot)
+    }
+}
+
+/// How a line under a field or a list is meant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Tone {
+    Good,
+    Attention,
+    Danger,
+    /// Something to know, with a glyph that says what about.
+    Known(FpIcon),
+    /// A sentence without a glyph.
+    Plain,
+}
+
+/// A line under what somebody did: a tick, a sign to look twice, or what was
+/// wrong. It never stands in the way, and nothing moves beside it.
+///
+/// VoiceOver reads it out by itself once it comes up, except for a line that
+/// is there from the start.
+#[derive(IntoElement)]
+pub struct Hint {
+    id: ElementId,
+    tone: Tone,
+    strong: Option<SharedString>,
+    text: Option<SharedString>,
+    then: Option<SharedString>,
+}
+
+impl Hint {
+    fn new(id: impl Into<ElementId>, tone: Tone) -> Self {
+        Self {
+            id: id.into(),
+            tone,
+            strong: None,
+            text: None,
+            then: None,
+        }
+    }
+
+    fn text(mut self, text: impl Into<SharedString>) -> Self {
+        self.text = Some(text.into());
+        self
+    }
+
+    /// What somebody typed is good, or was understood.
+    pub fn good(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Self {
+        Self::new(id, Tone::Good).text(text)
+    }
+
+    /// Something to look at twice, which is nobody's fault.
+    pub fn attention(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Self {
+        Self::new(id, Tone::Attention).text(text)
+    }
+
+    /// The same with a first sentence that says what it is.
+    pub fn attention_to(
+        id: impl Into<ElementId>,
+        said: impl Into<SharedString>,
+        why: Option<SharedString>,
+    ) -> Self {
+        Self {
+            strong: Some(said.into()),
+            text: why,
+            ..Self::new(id, Tone::Attention)
+        }
+    }
+
+    /// What did not work.
+    pub fn danger(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Self {
+        Self::new(id, Tone::Danger).text(text)
+    }
+
+    /// Something to know, there from the start.
+    pub fn known(id: impl Into<ElementId>, icon: FpIcon, text: impl Into<SharedString>) -> Self {
+        Self::new(id, Tone::Known(icon)).text(text)
+    }
+
+    /// A sentence without a glyph, there from the start.
+    pub fn plain(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Self {
+        Self::new(id, Tone::Plain).text(text)
+    }
+
+    /// What helps, on a line of its own.
+    pub fn then(mut self, then: impl Into<SharedString>) -> Self {
+        self.then = Some(then.into());
+        self
+    }
+
+    fn says(&self) -> SharedString {
+        let all: Vec<SharedString> = [&self.strong, &self.text, &self.then]
+            .into_iter()
+            .flatten()
+            .map(in_one_line)
+            .collect();
+        all.join(" ").into()
+    }
+}
+
+impl RenderOnce for Hint {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = cx.ds().colors;
+        let says = self.says();
+        let quiet = colors.text_secondary.hsla;
+        let (sign, ink) = match self.tone {
+            Tone::Good => (
+                Some((Icon::new(FpIcon::Check), colors.status_ok_text.hsla)),
+                quiet,
+            ),
+            Tone::Attention => (
+                Some((
+                    Icon::new(FpIcon::StatusDecision),
+                    colors.status_attention_text.hsla,
+                )),
+                quiet,
+            ),
+            Tone::Danger => {
+                let danger = colors.status_danger_text.hsla;
+                // The sign of a field that says what is wrong with it.
+                (Some((Icon::new(IconName::CircleX), danger)), danger)
+            }
+            Tone::Known(icon) => (Some((Icon::new(icon), quiet)), quiet),
+            Tone::Plain => (None, quiet),
+        };
+        // What went wrong stands out from the calm sentence after it.
+        let stands_out = self.tone == Tone::Danger && self.then.is_some();
+        let line = div()
+            .id(self.id)
+            .debug_selector(|| "fp-start-hint".into())
+            .flex()
+            .flex_none()
+            .w_full()
+            .gap(u(dimension::SPACE_8))
+            .text_style(TextStyle::Callout)
+            .text_color(ink)
+            .children(sign.map(|(icon, color)| {
+                icon.size(u(IconSize::Standard16.points()))
+                    .flex_none()
+                    .text_color(color)
+            }))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .flex()
+                    .flex_col()
+                    .gap(u(dimension::SPACE_4))
+                    .child({
+                        // One text, so that the second sentence follows the
+                        // first in the same line.
+                        let strong = self.strong.unwrap_or_default();
+                        let all = match (&*strong, self.text) {
+                            (_, None) => strong.clone(),
+                            ("", Some(text)) => text,
+                            (strong, Some(text)) => format!("{strong} {text}").into(),
+                        };
+                        let range = (!strong.is_empty()).then(|| 0..strong.len());
+                        div()
+                            .when(stands_out, |line| line.font_weight(FontWeight::SEMIBOLD))
+                            .child(with_strong(all, range, cx))
+                    })
+                    .children(self.then.map(|then| div().text_color(quiet).child(then))),
+            );
+        match self.tone {
+            Tone::Known(_) | Tone::Plain => {
+                spoken(line.role(Role::Label).aria_value(says)).into_any_element()
+            }
+            _ => announced(line, says, Live::Polite).into_any_element(),
+        }
+    }
+}
