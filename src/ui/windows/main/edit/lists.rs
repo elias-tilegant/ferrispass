@@ -163,6 +163,10 @@ impl Editor {
 
     /// The field somebody types in for a change of the form.
     pub(super) fn key_of(&self, field: &FormField) -> Option<Key> {
+        // The name stands over the lines.
+        if *field == EntryField::Title.into() {
+            return Some(Self::name());
+        }
         let shown = self
             .lines
             .iter()
@@ -204,6 +208,7 @@ impl MainView {
         };
         window.focus(focus, cx);
         editor.open = Some(open);
+        editor.made_in_the_list = false;
         // Who looks for another folder does not leave either.
         editor.asks = None;
         self.draw_page(cx);
@@ -223,6 +228,8 @@ impl MainView {
         let Some(open) = editor.open.take() else {
             return;
         };
+        editor.made_in_the_list = false;
+        editor.key_is_spent = window.last_input_was_keyboard();
         if matches!(open, Open::Places { .. } | Open::NewFolder { .. }) {
             // Nothing of a search is there when the list opens again.
             editor
@@ -304,7 +311,7 @@ impl MainView {
             return;
         };
         let rule = self.rule_for(kind, cx);
-        if let Some(editor) = &mut self.editor {
+        if let Some(editor) = self.form_at_hand(window, cx) {
             editor.session.set_kind(kind);
             editor.rule = rule;
         }
@@ -458,7 +465,7 @@ impl MainView {
     ) {
         match pick {
             PlacePick::Place(at) => {
-                let Some(editor) = &mut self.editor else {
+                let Some(editor) = self.form_at_hand(window, cx) else {
                     return;
                 };
                 if rests(editor.places_moved, cx) {
@@ -512,6 +519,7 @@ impl MainView {
             }
             return;
         }
+        self.form_at_hand(window, cx);
         let made = match &mut self.editor {
             Some(editor) => self.state.update(cx, |state, cx| {
                 state.create_folder_for_editor(&mut editor.session, &inside, &name, cx)
@@ -531,7 +539,7 @@ impl MainView {
 
     /// Makes a new password. It stays hidden if the old one was.
     pub(super) fn roll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(editor) = &mut self.editor {
+        if let Some(editor) = self.form_at_hand(window, cx) {
             editor.roll();
             window.focus(&editor.focus.die, cx);
         }
@@ -567,7 +575,7 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(editor) = &mut self.editor else {
+        let Some(editor) = self.form_at_hand(window, cx) else {
             return;
         };
         let rule = match pick {
@@ -585,17 +593,19 @@ impl MainView {
         };
         editor.rule = rule;
         editor.roll();
+        editor.made_in_the_list = matches!(editor.open, Some(Open::Rule(_)));
         let kind = editor.session.kind();
         SettingsStore::handle(cx).update(cx, |store, cx| {
             store.update(|settings| settings.password_rules.remember(kind, rule), cx);
         });
+        self.hide_after_a_while(window, cx);
         self.form_changed(window, cx);
     }
 
     /// ⌘Z after a throw of the die: the password from before. Anything else
     /// that was typed is the input's own to take back.
     pub(super) fn undo_roll(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(editor) = &mut self.editor else {
+        let Some(editor) = self.form_at_hand(window, cx) else {
             return false;
         };
         if !editor.rolled_last {
@@ -641,7 +651,7 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(editor) = &mut self.editor
+        if let Some(editor) = self.form_at_hand(window, cx)
             && let Some((choices, _)) = editor.choices(field)
             && let Some(choice) = choices.get(at)
         {
@@ -666,7 +676,7 @@ impl MainView {
                 self.go_to_field(&Key::OwnName(number), window, cx);
             }
             OwnVerb::Hide => {
-                if let Some(editor) = &mut self.editor
+                if let Some(editor) = self.form_at_hand(window, cx)
                     && let Some(row) = editor.row(number)
                     && let Some(extra) = editor.session.fields().custom_fields.get(row)
                 {
@@ -696,13 +706,13 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(editor) = &mut self.editor else {
-            return;
-        };
         if addition == Addition::File {
             self.choose_files(window, cx);
             return;
         }
+        let Some(editor) = self.form_at_hand(window, cx) else {
+            return;
+        };
         editor.session.add(addition);
         self.form_changed(window, cx);
         let Some(editor) = &self.editor else {
@@ -726,23 +736,31 @@ impl MainView {
     /// Takes a field away with its value. The cursor goes on to the one after
     /// it.
     pub(super) fn remove_field(&mut self, key: &Key, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(editor) = &mut self.editor else {
+        let Some(editor) = self.form_at_hand(window, cx) else {
             return;
         };
         let next = editor.at(key).and_then(|field| editor.after(field.id));
-        if rests(editor.moved_up, cx) {
+        if rests(editor.lines_moved, cx) {
             return;
         }
         let Some(shown) = editor.find(key) else {
             return;
         };
-        let mut slot = shown.slot.clone();
+        let (mut slot, number) = (shown.slot.clone(), shown.number);
         // Somebody may have emptied a row over it since the page was laid out.
-        slot.own = shown.number.and_then(|number| editor.row(number));
-        if shown.number.is_some() && slot.own.is_none() {
+        slot.own = number.and_then(|number| editor.row(number));
+        if number.is_some() && slot.own.is_none() {
             return;
         }
         editor.session.remove(&slot);
+        // Another own field may have the same name, so the numbers of those
+        // below it move up here, where it is known which one went.
+        if let (Some(number), Some(gone)) = (number, slot.own) {
+            editor.own.retain(|own| own.number != number);
+            for own in editor.own.iter_mut().filter(|own| own.row > gone) {
+                own.row -= 1;
+            }
+        }
         editor.shown = editor.shown.take().filter(|shown| shown != key);
         if *key == EntryField::Expires.into() {
             editor.odd_date = None;
@@ -751,11 +769,26 @@ impl MainView {
         self.a_line_went(next, window, cx);
     }
 
+    /// Whether the key that is down has closed a list and is still held.
+    pub(super) fn key_is_spent(&mut self, is_held: bool) -> bool {
+        self.editor.as_mut().is_some_and(|editor| {
+            editor.key_is_spent &= is_held;
+            editor.key_is_spent
+        })
+    }
+
+    /// Whether the lines have moved so lately that a press from `began` was
+    /// for what stood there before.
+    pub(super) fn lines_moved_since(&self, began: Instant) -> bool {
+        let moved = self.editor.as_ref().and_then(|editor| editor.lines_moved);
+        moved.is_some_and(|moved| began < moved + QUESTION_RESTS)
+    }
+
     /// The lines under one that went stand higher now, so the second half of a
     /// double click would be on the next one. The cursor goes to `key`.
     fn a_line_went(&mut self, key: Option<Key>, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(editor) = &mut self.editor {
-            editor.moved_up = Some(cx.background_executor().now());
+            editor.lines_moved = Some(cx.background_executor().now());
             editor.go_to_one_that_is_left(key, window, cx);
         }
     }
@@ -776,7 +809,7 @@ impl MainView {
     /// Takes the day away that is over. The die has the keyboard then, since
     /// the button is gone.
     pub(super) fn expire_no_more(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(editor) = &mut self.editor else {
+        let Some(editor) = self.form_at_hand(window, cx) else {
             return;
         };
         editor.session.set_valid_until(None);
@@ -786,10 +819,10 @@ impl MainView {
 
     /// Takes a file out of the entry.
     pub(super) fn remove_file(&mut self, slot: &Slot, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(editor) = &mut self.editor else {
+        let Some(editor) = self.form_at_hand(window, cx) else {
             return;
         };
-        if rests(editor.moved_up, cx) {
+        if rests(editor.lines_moved, cx) {
             return;
         }
         editor.session.remove(slot);
@@ -804,10 +837,10 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(editor) = &mut self.editor else {
+        let Some(editor) = self.form_at_hand(window, cx) else {
             return;
         };
-        if rests(editor.moved_up, cx) {
+        if rests(editor.lines_moved, cx) {
             return;
         }
         // An own field that gets its old name back goes by that one then.
@@ -815,7 +848,7 @@ impl MainView {
             Some(Key::OwnValue(number)) => Some(Key::OwnName(number)),
             _ => None,
         };
-        let is_gone = !editor.is_shown(field);
+        let is_gone = editor.key_of(field).is_none();
         editor.session.take_back(field);
         match field {
             FormField::Entry(EntryField::Expires) => editor.odd_date = None,
@@ -872,7 +905,10 @@ impl MainView {
                     }
                     let trouble = match read {
                         Ok(file) => {
+                            // They stand by name, so others can be under it
+                            // now.
                             editor.session.add_file(file);
+                            editor.lines_moved = Some(cx.background_executor().now());
                             None
                         }
                         Err(trouble) => Some(trouble.text().into()),

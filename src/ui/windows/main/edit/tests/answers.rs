@@ -12,7 +12,12 @@ use crate::app::actions::DeleteEntry;
 impl App {
     /// A press of the mouse. `count` is 2 for the second half of a double
     /// click.
-    fn press_times(&self, cx: &mut TestAppContext, position: Point<Pixels>, count: usize) {
+    pub(super) fn press_times(
+        &self,
+        cx: &mut TestAppContext,
+        position: Point<Pixels>,
+        count: usize,
+    ) {
         let mut see = self.see(cx);
         see.simulate_event(MouseDownEvent {
             position,

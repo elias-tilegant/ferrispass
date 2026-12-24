@@ -1,6 +1,6 @@
-//! Anything a person can do in the form, in any order. Whatever they do,
-//! nothing they typed is gone without an answer of theirs, and no secret is
-//! where somebody could see it.
+//! Anything a person can do in the form and in the window around it, in any
+//! order. Whatever they do, nothing they typed is gone without an answer of
+//! theirs, and no secret is where somebody could see it.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -9,11 +9,12 @@ use gpui::EntityInputHandler as _;
 
 use super::*;
 use crate::app::EditorState;
+use crate::app::actions::{GeneratePassword, MoveEntryToGroup};
 use crate::app::editor::Addition;
 use crate::app::kinds::{KEY_CVV, KEY_HOLDER, KEY_NUMBER, KEY_PIN, KEY_SSID};
 use crate::keepass::EntryDraft;
 use crate::ui::ds::components::main_window::KindPick;
-use crate::ui::vm::main::EntryKey;
+use crate::ui::vm::main::{EntryKey, Place, SidebarItem};
 
 const RUNS: u64 = 9;
 const STEPS: usize = 60;
@@ -136,6 +137,13 @@ impl Run {
         })
     }
 
+    /// Which form is open.
+    fn form(&self, cx: &mut TestAppContext) -> Option<usize> {
+        self.app
+            .view
+            .read_with(cx, |view, _| view.editor.as_ref().map(|form| form.number))
+    }
+
     fn would_lose(&self, cx: &mut TestAppContext) -> bool {
         self.app
             .view
@@ -219,6 +227,9 @@ impl Run {
                 let id = self.dice.of(&ids);
                 self.done.push(format!("edit {id}"));
                 self.app.with(cx, |view, window, cx| {
+                    // "Security" does not list every one.
+                    let everything = SidebarItem::Place(Place::AllItems);
+                    view.open_row(&everything, &ClickEvent::default(), window, cx);
                     let key = EntryKey::new(view.session.expect("a vault").session(), &id);
                     view.pick(&key, window, cx);
                 });
@@ -227,7 +238,6 @@ impl Run {
                 });
             }
             assert!(self.app.is_editing(cx), "{:?}", self.done);
-            (self.opened, self.synced) = (self.form_look(cx), false);
             return May::Nothing;
         }
         if self.app.asks_to_save(cx) {
@@ -240,7 +250,7 @@ impl Run {
                 _ => May::Nothing,
             };
         }
-        let step = self.dice.below(28);
+        let step = self.dice.below(34);
         self.done.push(step.to_string());
         let app = &self.app;
         match step {
@@ -339,6 +349,20 @@ impl Run {
                 self.done.push(format!("{key} held"));
                 app.hold(cx, key, 3);
             }
+            // What the window has around the form.
+            27 | 28 => {
+                app.keys(cx, "shift-cmd-n");
+                app.typed(cx, "Cards");
+                let key = self.dice.of(&["enter", "escape", "tab"]);
+                self.done.push(format!("a folder, {key}"));
+                app.keys(cx, key);
+            }
+            29 => app.dispatch(cx, &MoveEntryToGroup),
+            30 => app.dispatch(cx, &GeneratePassword),
+            31 => app.with(cx, |view, window, cx| {
+                let click = ClickEvent::default();
+                view.open_row(&SidebarItem::Security, &click, window, cx);
+            }),
             _ => {
                 // Somebody wants to see another entry.
                 let ids: Vec<_> = self.stored(cx).into_keys().collect();
@@ -420,6 +444,7 @@ fn nothing_is_lost_whatever_somebody_does(cx: &mut TestAppContext) {
         for _ in 0..STEPS {
             let before = run.stored(cx);
             let was_editing = run.app.is_editing(cx);
+            let form = run.form(cx);
             let look = was_editing.then(|| run.form_look(cx));
             let half = run.half_typed(cx);
             let could_lose = was_editing && run.would_lose(cx);
@@ -427,7 +452,8 @@ fn nothing_is_lost_whatever_somebody_does(cx: &mut TestAppContext) {
             let may = run.step(cx);
             let after = run.stored(cx);
             let done = &run.done;
-            if !run.app.is_editing(cx) {
+            let form_now = run.form(cx);
+            if form_now != form {
                 let is_over = match &may {
                     May::Nothing => false,
                     May::Save | May::Discard => true,
@@ -447,6 +473,7 @@ fn nothing_is_lost_whatever_somebody_does(cx: &mut TestAppContext) {
                 };
                 assert!(!could_lose || is_over, "it is lost: {done:?}");
             }
+            let opened = (form_now.is_some() && form_now != form).then(|| run.form_look(cx));
             match may {
                 May::Nothing => assert!(after == before, "the vault changed: {done:?}"),
                 May::Sync(id) => {
@@ -495,6 +522,9 @@ fn nothing_is_lost_whatever_somebody_does(cx: &mut TestAppContext) {
             if there.exists() {
                 run.in_file = run.stored(cx);
             }
+            if let Some(opened) = opened {
+                (run.opened, run.synced) = (opened, false);
+            }
             run.check(cx);
         }
         // The file has what the vault has, once nothing waits for it.
@@ -510,6 +540,10 @@ fn nothing_is_lost_whatever_somebody_does(cx: &mut TestAppContext) {
         if run.dialog {
             run.app.close_dialog(cx);
             run.dialog = false;
+        }
+        // Where somebody was on their way to, another form can come up.
+        if run.app.is_editing(cx) && run.app.asks_to_save(cx) {
+            run.app.answers(cx, "escape");
         }
         if run.app.is_editing(cx) {
             run.app.leave_the_editor(cx);

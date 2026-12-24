@@ -114,7 +114,8 @@ impl FieldBox {
         window: &mut Window,
         cx: &mut Context<MainView>,
     ) -> Self {
-        let (body, events) = match sort {
+        let text = cx.focus_handle();
+        let (body, mut events) = match sort {
             Sort::Line => {
                 let state = cx.new(|cx| InputState::new(window, cx).masked(secret));
                 if secret {
@@ -141,17 +142,22 @@ impl FieldBox {
             Sort::Pick => {
                 let focus = cx.focus_handle();
                 let enters = cx.on_focus(&focus, window, move |main, _, cx| {
-                    main.choice_has_the_focus(id, cx);
+                    main.gets_the_focus(id, cx);
                 });
                 (Body::Pick(focus), vec![enters])
             }
         };
+        if secret {
+            events.push(cx.on_focus(&text, window, move |main, _, cx| {
+                main.gets_the_focus(id, cx);
+            }));
+        }
         Self {
             key,
             id,
             body,
             ends,
-            text: cx.focus_handle(),
+            text,
             sort,
             secret,
             has_text: false,
@@ -316,11 +322,19 @@ impl Editor {
     /// Whether the text of a secret can be seen. Behind another window none
     /// can.
     pub(super) fn shows(&self, key: &Key) -> bool {
-        !self.covered && (self.shown.as_ref() == Some(key) || self.has_no_eye(key))
+        !self.covered && (self.has_an_open_eye(key) || self.has_no_eye(key))
     }
 
-    /// The same for the field as it is now. A key for one-time codes can be
-    /// seen while it is typed, and as long as something is wrong with it.
+    /// Whether the eye of a field is open: somebody opened it, or the list of
+    /// the rule shows the password it has just made.
+    fn has_an_open_eye(&self, key: &Key) -> bool {
+        self.shown.as_ref() == Some(key)
+            || self.made_in_the_list && *key == EntryField::Password.into()
+    }
+
+    /// Whether the field has dots as it is now. A key for one-time codes can
+    /// be seen while it is typed. Once somebody has left it, it is under dots
+    /// like a password, also when it is not right yet.
     fn is_hidden(&self, key: &Key) -> bool {
         let code = Key::from(EntryField::OneTimeCode);
         if *key != code {
@@ -329,7 +343,7 @@ impl Editor {
         if self.cursor.as_ref() == Some(key) {
             return self.at(key).is_some_and(|field| field.secret);
         }
-        !self.text(key).is_empty() && !self.is_wrong(key)
+        !self.text(key).is_empty()
     }
 
     /// The inputs the page needs now, those that were there with what they
@@ -481,11 +495,13 @@ impl Editor {
             .collect();
     }
 
-    /// Somebody begins to replace the secret in `key`. The first one of all is
-    /// the one that comes back, whatever they try in its place.
+    /// Somebody begins to replace the secret in `key`. It is the one that comes
+    /// back, whatever they try in its place: once it is gone the field is
+    /// empty, and nothing is no secret to go back to.
     fn replaces(&mut self, key: &Key) {
-        if self.replaced.as_ref().is_none_or(|(known, _)| known != key) {
-            self.replaced = Some((key.clone(), self.text(key)));
+        let secret = self.text(key);
+        if !secret.is_empty() {
+            self.replaced = Some((key.clone(), secret));
         }
     }
 
@@ -717,7 +733,8 @@ impl Editor {
 
     /// Opens the eye of a secret, or closes it. The cursor stays where it is.
     fn toggle_eye(&mut self, key: &Key, window: &mut Window, cx: &mut Context<MainView>) {
-        self.shown = (self.shown.as_ref() != Some(key)).then(|| key.clone());
+        self.shown = (!self.has_an_open_eye(key)).then(|| key.clone());
+        self.made_in_the_list = false;
         let is_in = self.cursor.as_ref() == Some(key);
         let has_text = self.at(key).is_some_and(|field| field.has_text(cx));
         if is_in && self.shown.is_some() && !has_text {
@@ -727,8 +744,8 @@ impl Editor {
     }
 
     /// Puts dots over what is typed into a secret, unless its eye is open. Over
-    /// a key for one-time codes that is not right yet they are only behind
-    /// another window.
+    /// a key for one-time codes that is typed for the first time they are only
+    /// behind another window.
     fn mask(&self, window: &mut Window, cx: &mut Context<MainView>) {
         for field in &self.boxes {
             let Some(state) = field.line() else {
@@ -747,9 +764,10 @@ impl Editor {
 
     /// Nothing secret shows any more. What somebody is typing stays, under
     /// dots.
-    pub(super) fn hide(&mut self) {
+    fn hide(&mut self) {
         self.shown = None;
         self.other_shown = None;
+        self.made_in_the_list = false;
         self._hides = None;
     }
 }
@@ -825,9 +843,9 @@ impl MainView {
         self.draw_page(cx);
     }
 
-    /// The word of a field with choices has no cursor, and is scrolled to all
-    /// the same.
-    fn choice_has_the_focus(&mut self, id: usize, cx: &mut Context<Self>) {
+    /// The word of a field with choices has no cursor, nor has a secret of
+    /// several lines that shows. Both are scrolled to all the same.
+    fn gets_the_focus(&mut self, id: usize, cx: &mut Context<Self>) {
         if let Some(editor) = &mut self.editor
             && let Some(field) = editor.boxes.iter().find(|field| field.id == id)
         {
@@ -930,7 +948,8 @@ impl MainView {
         let Some(editor) = &mut self.editor else {
             return;
         };
-        if editor.shown.is_none() && editor.other_shown.is_none() {
+        let shows = editor.shown.is_some() || editor.made_in_the_list;
+        if !shows && editor.other_shown.is_none() {
             editor._hides = None;
             return;
         }
@@ -970,17 +989,35 @@ impl MainView {
             return;
         };
         let key = key.clone();
+        let Some(field) = editor.at(&key) else {
+            return;
+        };
+        // The input says what became of it after this.
+        editor.take_from(field.id, window, cx);
         let is_empty = editor
             .at(&key)
             .is_some_and(|field| field.typed(cx).is_empty());
-        if is_empty && let Some((_, was)) = editor.replaced.take() {
-            editor.write(&key, &was);
-            if let Some(field) = editor.at_mut(&key) {
-                field.has_text = false;
-                // The input forgets what was tried before this.
-                field.put("", window, cx);
-            }
-            self.draw_page(cx);
+        if !is_empty {
+            return;
         }
+        let Some((_, was)) = editor.replaced.take() else {
+            return;
+        };
+        // Another value may have come into the empty field: from a sync, or
+        // with the arrow. Nobody takes that back here.
+        if !editor.text(&key).is_empty() {
+            return;
+        }
+        editor.write(&key, &was);
+        if let Some(field) = editor.at_mut(&key) {
+            field.has_text = false;
+            // The input forgets what was tried before this.
+            field.put("", window, cx);
+        }
+        // With the eye open it stands in the input, where the cursor is.
+        if editor.cursor.as_ref() == Some(&key) {
+            editor.go_to(&key, window, cx);
+        }
+        self.draw_page(cx);
     }
 }

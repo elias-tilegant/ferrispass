@@ -208,5 +208,5 @@ Before it can replace the old window it also needs the old screens translated, s
 
 - the menu bar of the app (`install_app_menus` in `src/app/actions.rs`)
 - what an action says when it fails (`src/ui/errors.rs`, `src/app/state/`, `src/biometric/`, `src/sync/http.rs`), and why Auto-Type did nothing (`src/ui/legacy/shell/auto_type.rs`)
-- the editor, the settings, a sync conflict, SharePoint, About and What's New (`src/ui/legacy/screens/`)
+- the settings, a sync conflict, SharePoint, About and What's New (`src/ui/legacy/screens/`)
 - the button in the file dialog of macOS

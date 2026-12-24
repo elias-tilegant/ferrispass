@@ -338,7 +338,9 @@ impl Form<'_> {
             tr!("main.edit.remove", field = name),
         )
         .focus_handle(place.ends.remove.clone())
-        .on_click(self.click(move |main, window, cx| main.remove_field(&key, window, cx)))
+        .on_click(self.click_in_a_line(move |main, window, cx| {
+            main.remove_field(&key, window, cx);
+        }))
     }
 
     fn file(&self, shown: &Shown, name: SharedString, file: &str) -> EditField {
@@ -365,7 +367,9 @@ impl Form<'_> {
             FpIcon::Close,
             tr!("main.edit.remove", field = file),
         )
-        .on_click(self.click(move |main, window, cx| main.remove_file(&slot, window, cx)));
+        .on_click(self.click_in_a_line(move |main, window, cx| {
+            main.remove_file(&slot, window, cx);
+        }));
         EditField::framing(("edit-file", id), name, what, None)
             .marked(self.mark(shown), self)
             .tool(removes)
@@ -510,12 +514,7 @@ impl Form<'_> {
             return field.empty(state, secret_input(state));
         }
         let is_password = *key == EntryField::Password.into();
-        // Under the list of the rule stands what it has just made, and nothing
-        // that was there before.
-        let rule = is_password
-            && matches!(editor.open, Some(Open::Rule(_)))
-            && editor.session.rolled().is_some();
-        if !shows && !rule {
+        if !shows {
             let clears = key.clone();
             let field = field.waits(state, secret_input(state));
             return field.on_clear(does(self.this, move |main, _, cx| {
@@ -530,7 +529,7 @@ impl Form<'_> {
         if !one_line {
             return field.focus_handle(place.text.clone());
         }
-        if rule {
+        if is_password && matches!(editor.open, Some(Open::Rule(_))) {
             return field;
         }
         let edits = key.clone();
@@ -734,18 +733,27 @@ impl Form<'_> {
             EntryField::Extra(name) if is_secret(name) => other.number(),
             _ => other,
         };
-        match text {
-            None => other.open(""),
-            Some(text) if !question.secret => other.open(text.to_string()),
-            Some(text) => {
-                let other = if editor.other_shown.as_ref() == Some(&field) {
-                    other.revealed(text, false)
-                } else {
-                    other
-                };
-                other.on_eye(self.answers(Answer::SeeOther(field)))
-            }
+        let Some(text) = text else {
+            return other.open("");
+        };
+        if !question.secret {
+            // The number of a card shows, though not behind another window.
+            let is_secret = matches!(&field, EntryField::Extra(name) if is_secret(name));
+            return if is_secret && editor.covered {
+                other
+            } else {
+                other.open(text.to_string())
+            };
         }
+        let other = if editor.other_shown.as_ref() == Some(&field) && !editor.covered {
+            other.revealed(text, false)
+        } else {
+            other
+        };
+        // An eye answers nothing, so a quick second click closes it again.
+        other.on_eye(self.click(move |main, window, cx| {
+            main.toggle_the_other(&field, window, cx);
+        }))
     }
 }
 

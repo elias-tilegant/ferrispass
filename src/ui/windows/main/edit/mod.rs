@@ -134,6 +134,9 @@ pub(super) struct Editor {
     /// The secret whose eye is open, and the other version whose is.
     shown: Option<Key>,
     other_shown: Option<EntryField>,
+    /// The list of the rule is open and has made the password that is there.
+    /// It shows until the list closes, or somebody closes the eye.
+    made_in_the_list: bool,
     /// Another window or a dialog is in front.
     covered: bool,
     /// A date nobody can read. The form still has the one before it.
@@ -148,6 +151,9 @@ pub(super) struct Editor {
     rule: PasswordRule,
 
     open: Option<Open>,
+    /// The key that is down has closed a list. Its repeats are for nothing
+    /// that has the keyboard now.
+    key_is_spent: bool,
     /// Where somebody wants to go, while they are asked whether to save.
     asks: Option<Then>,
     questions: Vec<FieldQuestion>,
@@ -171,8 +177,9 @@ pub(super) struct Editor {
     /// put other ones into it.
     places: Vec<String>,
     places_moved: Option<Instant>,
-    /// When a line went last, and the ones under it moved up.
-    moved_up: Option<Instant>,
+    /// When lines moved last: one over them went or came back, or a file came
+    /// in between.
+    lines_moved: Option<Instant>,
     focus: Handles,
     /// Whether the page was narrow when the inputs got their gray words.
     narrow: Option<bool>,
@@ -255,6 +262,7 @@ impl Editor {
             judged: Vec::new(),
             shown: None,
             other_shown: None,
+            made_in_the_list: false,
             covered: false,
             odd_date: None,
             replaced: None,
@@ -262,6 +270,7 @@ impl Editor {
             rolled_last: false,
             rule,
             open: None,
+            key_is_spent: false,
             asks: None,
             questions: Vec::new(),
             deleted: None,
@@ -275,7 +284,7 @@ impl Editor {
             folder_search,
             places: Vec::new(),
             places_moved: None,
-            moved_up: None,
+            lines_moved: None,
             focus: Handles::new(cx),
             narrow: None,
             system_lines: Vec::new(),
@@ -299,11 +308,11 @@ impl Editor {
         let own: Vec<_> = own
             .filter_map(|slot| Some((slot.own?, slot.label.clone())))
             .collect();
-        let shown = self.shown_own_name();
+        let shown = self.shown_own_field();
         self.own = follow(std::mem::take(&mut self.own), &own, &mut self.numbers);
         // The number may stand for another field by now, and nobody has opened
         // the eye of that one.
-        if shown != self.shown_own_name() {
+        if shown != self.shown_own_field() {
             self.shown = None;
         }
         let number = |slot: &Slot| {
@@ -338,13 +347,20 @@ impl Editor {
         EntryField::Title.into()
     }
 
-    /// What the own field is called whose eye is open.
-    fn shown_own_name(&self) -> Option<String> {
+    /// What tells the own field whose eye is open from the others: its name.
+    /// Where others are called the same, it is that one for sure only while
+    /// all of them are in the rows they were in.
+    fn shown_own_field(&self) -> Option<(String, Vec<usize>)> {
         let Some(Key::OwnValue(number)) = &self.shown else {
             return None;
         };
         let own = self.own.iter().find(|own| own.number == *number)?;
-        Some(own.name.clone())
+        let namesakes = self.own.iter().filter(|other| other.name == own.name);
+        let mut rows: Vec<_> = namesakes.map(|own| own.row).collect();
+        if rows.len() == 1 {
+            rows.clear();
+        }
+        Some((own.name.clone(), rows))
     }
 
     /// Whether the day the entry expires is written as a month, as it stands
@@ -591,6 +607,15 @@ impl MainView {
     fn rule_for(&self, kind: EditKind, cx: &mut Context<Self>) -> PasswordRule {
         let settings = SettingsStore::handle(cx);
         settings.read(cx).get().password_rules.get(kind)
+    }
+
+    /// The form, for a change with something else than a letter. What stands
+    /// in the inputs goes into it first: half a letter is in no form yet, and
+    /// would be written over when the form is laid out anew.
+    fn form_at_hand(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<&mut Editor> {
+        let editor = self.editor.as_mut()?;
+        editor.take_all(window, cx);
+        Some(editor)
     }
 
     /// Somebody changed the form with something else than a letter.

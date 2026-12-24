@@ -5,6 +5,7 @@ mod answers;
 mod changed_file;
 mod fields;
 mod focus;
+mod kept;
 mod kinds;
 mod leaving;
 mod lists;
@@ -12,6 +13,7 @@ mod random;
 mod room;
 mod saving;
 mod secrets;
+mod too_early;
 mod untouched;
 
 use std::path::PathBuf;

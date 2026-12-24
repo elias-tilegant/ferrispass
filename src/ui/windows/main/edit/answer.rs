@@ -8,10 +8,12 @@
 //! stood on the screen for a moment (`on_screen.rs`).
 
 use std::mem::Discriminant;
+use std::time::Instant;
 
 use gpui::{App, ClickEvent, Context, Window};
 
 use super::{Editor, MainView};
+use crate::app::EditorState;
 use crate::keepass::{Deleted, EntryField};
 
 /// What somebody says with a verb, or with its key.
@@ -27,8 +29,6 @@ pub(in crate::ui::windows::main) enum Answer {
     Close,
     /// Takes the value from elsewhere.
     TakeOther(EntryField),
-    /// Shows it, or hides it again.
-    SeeOther(EntryField),
 }
 
 /// What the verbs are about at the moment.
@@ -37,17 +37,22 @@ pub(super) struct Asked {
     /// Whether to save before leaving.
     first: bool,
     failed: bool,
+    /// A sync took what was saved out of the vault, and the next save writes
+    /// it over what is there now.
+    replaced: bool,
     deleted: Option<Discriminant<Deleted>>,
     fields: Vec<EntryField>,
-    /// How many times the vault has asked. It can ask about the same field
-    /// again, with another value.
+    /// How many times the vault has asked, or had something to say about a
+    /// save. It can ask about the same field again, with another value, and a
+    /// second save can fail for another reason.
     times: usize,
 }
 
 impl Asked {
     /// Whether the keys mean something else than they do with nothing asked.
     fn is_a_question(&self) -> bool {
-        self.first || self.failed || self.deleted.is_some() || !self.fields.is_empty()
+        let of_the_vault = self.failed || self.replaced || self.deleted.is_some();
+        self.first || of_the_vault || !self.fields.is_empty()
     }
 }
 
@@ -56,6 +61,7 @@ impl Editor {
         Asked {
             first: self.asks.is_some(),
             failed: self.trouble().is_some(),
+            replaced: matches!(self.state, EditorState::Replaced { .. }),
             deleted: self.deleted.as_ref().map(std::mem::discriminant),
             fields: self.questions.iter().map(|it| it.field.clone()).collect(),
             times: self.times_asked,
@@ -82,11 +88,18 @@ impl MainView {
             Answer::Keep => self.keep_editing(window, cx),
             Answer::Discard => self.discard_changes(window, cx),
             Answer::TakeOther(field) => self.take_the_other(&field, window, cx),
-            Answer::SeeOther(field) => self.toggle_the_other(&field, window, cx),
         }
         // Its key a second time is "Move to Trash" on the page.
         if rests && self.editor.is_none() {
             self.let_the_page_rest();
+        }
+    }
+
+    /// A menu beside the form went by itself. The press that was on its way to
+    /// it is none for the bar.
+    pub(in crate::ui::windows::main) fn the_bar_waits(&mut self, now: Instant) {
+        if let Some(editor) = &mut self.editor {
+            editor.bar_shown.waits_again(now);
         }
     }
 

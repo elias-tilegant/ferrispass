@@ -21,13 +21,12 @@ const MONTHS: [&[&str]; 12] = [
     &["dec", "dez"],
 ];
 
-/// Whether nothing but a slash stands between two parts and around them.
+/// Whether nothing but one slash stands between two parts, and nothing around
+/// them.
 fn is_slashed(text: &str) -> bool {
-    let signs: String = text
-        .chars()
-        .filter(|sign| !sign.is_alphanumeric())
-        .collect();
-    signs.trim() == "/"
+    let is_part = |part: &str| part.trim().chars().all(char::is_alphanumeric);
+    text.split_once('/')
+        .is_some_and(|(one, two)| is_part(one) && is_part(two))
 }
 
 /// The day `text` means, or none. `language` decides what 3/4/2027 is.
@@ -198,6 +197,9 @@ mod tests {
             "03 27",
             "3//27",
             "3/27/",
+            "/3/27",
+            "/3 27",
+            "3 27/",
             // "June 12" is a day as well, and nobody says of which year.
             "June 12",
             "12. Juni",

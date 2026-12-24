@@ -20,19 +20,26 @@ pub(super) struct Saving {
 }
 
 impl Saving {
-    /// This one after `before`, which did not get into the file. The second
-    /// try writes nothing new, and what the first one did is still news.
-    fn after(before: Option<Self>, done: EditDone, rolled: bool) -> Self {
-        match before {
-            Some(before) if !done.wrote() => Self {
-                done: before.done,
-                rolled: rolled || before.rolled,
-            },
-            before => Self {
-                done,
-                rolled: rolled || before.is_some_and(|before| before.rolled),
-            },
+    /// This one after `before`, which did not get into the file. What the
+    /// first try did is still news, whether the second one wrote more or not.
+    /// The folder is the one the entry is in by now.
+    fn after(before: Option<Self>, mut done: EditDone, mut rolled: bool) -> Self {
+        if let Some(Self {
+            done: before,
+            rolled: before_rolled,
+        }) = before
+        {
+            rolled |= before_rolled;
+            let now = done.moved_to.clone().or_else(|| done.found_in.clone());
+            if before.brought_back || before.new_entry.is_some() {
+                done.moved_to = now.or(before.moved_to);
+                done.brought_back |= before.brought_back;
+                done.new_entry = done.new_entry.or(before.new_entry);
+            } else if now.is_none() {
+                done.found_in = before.found_in;
+            }
         }
+        Self { done, rolled }
     }
 }
 
@@ -282,7 +289,7 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(editor) = &mut self.editor else {
+        let Some(editor) = self.form_at_hand(window, cx) else {
             return;
         };
         let at = editor
@@ -349,7 +356,12 @@ impl MainView {
             EditorState::InFile => {
                 let goes_on = editor.goes_on(cx);
                 match editor.saving.take() {
-                    Some(saving) if goes_on => self.say_what_became_of(&saving.done, cx),
+                    Some(saving) if goes_on => {
+                        // Half a letter took no question back yet.
+                        editor.asks = None;
+                        self.keep_the_keyboard(window, cx);
+                        self.say_what_became_of(&saving.done, cx);
+                    }
                     Some(saving) => self.saved(&saving, window, cx),
                     None => {}
                 }
@@ -357,6 +369,7 @@ impl MainView {
             EditorState::NotSaved(_) => {
                 let is_news = !matches!(before, EditorState::NotSaved(_));
                 if is_news && editor.saving.is_some() {
+                    editor.times_asked += 1;
                     editor.asks = None;
                     editor.scroll.set_offset(gpui::Point::default());
                     // Somebody who typed on stays where they are.
@@ -376,9 +389,10 @@ impl MainView {
             // somebody waits for the save.
             EditorState::Replaced { .. } => {
                 editor.saving = None;
-                if before == EditorState::OnItsWay {
+                if before != editor.state {
+                    editor.times_asked += 1;
                     editor.asks = None;
-                    if !editor.touched {
+                    if before == EditorState::OnItsWay && !editor.touched {
                         editor.scroll.set_offset(gpui::Point::default());
                         window.focus(&editor.focus.save, cx);
                     }
@@ -475,5 +489,27 @@ mod tests {
         let other = Saving::after(Some(again), moved("Home"), false);
         assert_eq!(other.done, moved("Home"));
         assert!(other.rolled, "its password is not in the file before this");
+
+        // The second try can have something of its own to write.
+        let more = || EditDone {
+            fields_changed: true,
+            ..EditDone::default()
+        };
+        let back = Saving::after(Some(other), more(), false).done;
+        assert!(back.brought_back && back.fields_changed);
+        assert_eq!(back.moved_to.as_deref(), Some("Home"));
+        let found = |folder: &str| EditDone {
+            found_in: Some(folder.into()),
+            ..EditDone::default()
+        };
+        let first = Saving::after(None, found("Bank"), false);
+        let then = Saving::after(Some(first), more(), false);
+        assert_eq!(then.done.found_in.as_deref(), Some("Bank"));
+        // Where it is by now counts, and not where it was at the first try.
+        let elsewhere = Saving::after(Some(then), found("Home"), false).done;
+        assert_eq!(elsewhere.found_in.as_deref(), Some("Home"));
+        let first = Saving::after(None, moved("Bank"), false);
+        let back = Saving::after(Some(first), found("Home"), false).done;
+        assert_eq!(back.moved_to.as_deref(), Some("Home"));
     }
 }

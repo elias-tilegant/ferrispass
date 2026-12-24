@@ -322,6 +322,14 @@ fn files_are_added_and_removed(cx: &mut TestAppContext) {
     app.edit_entry(cx, "Mailbox");
     app.add(cx, Addition::File);
     assert_eq!(app.form(cx, |form| form.session.files().len()), 1);
+    let just_moved = |cx: &mut TestAppContext| {
+        app.with(cx, |view, _, cx| {
+            view.lines_moved_since(cx.background_executor().now())
+        })
+    };
+    assert!(just_moved(cx), "it can stand over another one");
+    app.wait(cx, QUESTION_RESTS);
+    assert!(!just_moved(cx));
     app.keys(cx, "cmd-s");
     assert!(!app.is_editing(cx));
     app.wait(cx, QUESTION_RESTS);

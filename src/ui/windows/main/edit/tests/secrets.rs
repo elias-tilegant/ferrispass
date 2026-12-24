@@ -232,10 +232,11 @@ fn undo_takes_the_throws_of_the_die_back(cx: &mut TestAppContext) {
     assert_eq!(app.value(cx, PASSWORD), rolled);
 }
 
-/// The key for one-time codes can be seen while it is typed. Once it is one,
-/// it goes under dots.
+/// The key for one-time codes can be seen while it is typed. Once somebody
+/// leaves it, it goes under dots, also when it is not right yet. Then its eye
+/// opens it for a change.
 #[gpui::test]
-fn a_key_for_codes_is_hidden_once_it_is_one(cx: &mut TestAppContext) {
+fn a_key_for_codes_is_hidden_once_somebody_left_it(cx: &mut TestAppContext) {
     let app = open(cx, family());
     app.edit_entry(cx, "Mailbox");
     app.with(cx, |view, window, cx| {
@@ -252,14 +253,20 @@ fn a_key_for_codes_is_hidden_once_it_is_one(cx: &mut TestAppContext) {
     app.go(cx, EntryField::Notes);
     let judged = |form: &Editor| form.judged.contains(&EntryField::OneTimeCode.into());
     assert!(app.form(cx, judged), "a code is no key");
-    assert_eq!(app.input(cx, code.clone()), "482913", "it can be put right");
+    assert_eq!(app.input(cx, code.clone()), "");
+    assert!(app.is_masked(cx, code.clone()));
+    let shows = |form: &Editor| form.shows(&EntryField::OneTimeCode.into());
+    assert!(!app.form(cx, shows), "nobody has opened its eye");
 
+    app.eye(cx, code.clone());
     app.go(cx, code.clone());
+    assert_eq!(app.input(cx, code.clone()), "482913", "it can be put right");
     app.keys(cx, "cmd-a");
     app.typed(cx, "JBSWY3DPEHPK3PXP");
     assert!(!app.form(cx, judged), "it is right with the last letter");
     app.go(cx, EntryField::Notes);
     assert_eq!(app.input(cx, code.clone()), "");
+    app.eye(cx, code.clone());
     assert!(app.is_masked(cx, code));
 }
 
@@ -375,8 +382,9 @@ fn half_a_letter_is_asked_about(cx: &mut TestAppContext) {
     }
 }
 
-/// The number of a card and a key that is not right yet have no eye. Behind a
-/// dialog or another window they are under dots like everything else.
+/// The number of a card has no eye, and neither has a key for codes while it is
+/// typed. Behind a dialog or another window they are under dots like everything
+/// else.
 #[gpui::test]
 fn what_has_no_eye_is_covered_as_well(cx: &mut TestAppContext) {
     use crate::app::kinds::{KEY_CVV, KEY_NUMBER};
@@ -423,14 +431,14 @@ fn what_has_no_eye_is_covered_as_well(cx: &mut TestAppContext) {
         view.add_field(crate::app::editor::Addition::OneTimeCode, window, cx);
     });
     app.typed(cx, "482913");
-    app.go(cx, EntryField::Notes);
     let code = EntryField::OneTimeCode;
     assert_eq!(app.input(cx, code.clone()), "482913");
     assert!(!app.is_masked(cx, code.clone()));
     app.open_dialog(cx);
     assert!(app.is_masked(cx, code.clone()));
+    // The keyboard was in the dialog, so somebody has left the field.
     app.close_dialog(cx);
-    assert!(!app.is_masked(cx, code));
+    assert!(app.is_masked(cx, code));
 }
 
 /// An eye is open for the field it was opened for, and for no longer than it
@@ -503,7 +511,7 @@ fn the_other_value_is_hidden_after_a_while(cx: &mut TestAppContext) {
     app.keys(cx, "cmd-s");
     app.wait(cx, QUESTION_RESTS);
     app.with(cx, |view, window, cx| {
-        view.answer(Answer::SeeOther(PASSWORD), None, window, cx);
+        view.toggle_the_other(&PASSWORD, window, cx);
     });
     app.go(cx, PASSWORD);
     app.eye(cx, PASSWORD);

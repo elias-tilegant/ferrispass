@@ -12,6 +12,7 @@ use gpui::{
     IntoElement as _, KeyDownEvent, ParentElement as _, Pixels, SharedString, Styled as _,
     WeakEntity, Window, canvas, div, prelude::FluentBuilder as _,
 };
+use gpui_component::input::Enter;
 use zeroize::Zeroizing;
 
 use super::lists::Open;
@@ -166,6 +167,21 @@ impl Form<'_> {
         })
     }
 
+    /// A button that takes something out of a line or puts it back. The lines
+    /// under it move then, so a press that began before that, or the second
+    /// half of a double click, is not meant for the one that is there now.
+    pub fn click_in_a_line(
+        &self,
+        run: impl Fn(&mut MainView, &mut Window, &mut Context<MainView>) + 'static,
+    ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+        on(self.this, move |main, click: &ClickEvent, window, cx| {
+            let began = main.began(click, cx).at;
+            if click.click_count() < 2 && !main.lines_moved_since(began) {
+                run(main, window, cx);
+            }
+        })
+    }
+
     /// A verb that answers what the bar or a line under it asks.
     pub fn answers(&self, answer: Answer) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
         on(self.this, move |main, click: &ClickEvent, window, cx| {
@@ -240,7 +256,7 @@ impl Form<'_> {
         let discard = does(self.this, |main, window, cx| {
             main.answer(Answer::Discard, None, window, cx);
         });
-        let types = self.this.clone();
+        let (this, returns) = (self.this.clone(), self.this.clone());
         div()
             .id("form")
             .size_full()
@@ -248,11 +264,23 @@ impl Form<'_> {
                 this.key_context(MAIN_QUESTION_CONTEXT)
                     .on_action(move |_: &MainDiscard, window, cx| discard(window, cx))
             })
-            // Space took a row of a list, and the word that opened it has the
-            // keyboard again. The repeats would be a press of that word.
+            // A key took a row of a list, and the word that opened it has the
+            // keyboard again, or the field the choice went into. The repeats
+            // would press that word, or be typed.
             .capture_key_down(move |press: &KeyDownEvent, window, cx| {
-                let is_text = types.read_with(cx, |main, cx| main.types_here(window, cx));
-                if press.is_held && press.keystroke.key == "space" && !is_text.unwrap_or_default() {
+                let is_spent = this.update(cx, |main, cx| {
+                    let presses = press.keystroke.key == "space" && !main.types_here(window, cx);
+                    main.key_is_spent(press.is_held) || press.is_held && presses
+                });
+                if is_spent.unwrap_or_default() {
+                    cx.stop_propagation();
+                }
+            })
+            // Return comes as a command where somebody types.
+            .capture_action(move |_: &Enter, _, cx| {
+                let is_held = key_repeat::is_a_repeat();
+                let is_spent = returns.update(cx, |main, _| main.key_is_spent(is_held));
+                if is_spent.unwrap_or_default() {
                     cx.stop_propagation();
                 }
             })
@@ -390,7 +418,7 @@ impl Form<'_> {
         &self,
         field: FormField,
     ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
-        self.click(move |main, window, cx| main.take_change_back(&field, window, cx))
+        self.click_in_a_line(move |main, window, cx| main.take_change_back(&field, window, cx))
     }
 
     fn kinds(&self) -> KindWords {

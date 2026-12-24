@@ -371,26 +371,42 @@ fn a_form_closes_unless_somebody_goes_on(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_refused_save_keeps_the_question(cx: &mut TestAppContext) {
     let app = open(cx, family());
-    let key = app.edit_entry(cx, "Mailbox");
-    app.go(cx, EntryField::Username);
-    app.typed(cx, "1");
-    app.edit(cx, &key, |mine| mine.username = "elsewhere".into());
-    app.keys(cx, "cmd-s");
-    let home = app.form(cx, |form| form.session.folder().to_string());
-    app.with(cx, |view, _, _| {
-        let editor = view.editor.as_mut().expect("open");
-        editor.session.set_folder("no folder");
-    });
-    app.answers(cx, "cmd-s");
-    assert!(app.form(cx, |form| form.refused.is_some()));
-    assert_eq!(app.form(cx, |form| form.questions.len()), 1);
-    app.with(cx, |view, _, _| {
-        let editor = view.editor.as_mut().expect("open");
-        editor.session.set_folder(&home);
-    });
-    app.answers(cx, "cmd-s");
-    assert!(app.form(cx, |form| form.refused.is_none()));
-    assert!(app.form(cx, |form| form.questions.is_empty()));
+    for (user, takes_the_other) in [("first", false), ("second", true)] {
+        let key = app.edit_entry(cx, "Mailbox");
+        app.go(cx, EntryField::Username);
+        app.typed(cx, "1");
+        app.edit(cx, &key, |mine| mine.username = user.into());
+        app.keys(cx, "cmd-s");
+        let home = app.form(cx, |form| form.session.folder().to_string());
+        app.with(cx, |view, _, _| {
+            let editor = view.editor.as_mut().expect("open");
+            editor.session.set_folder("no folder");
+        });
+        app.answers(cx, "cmd-s");
+        assert!(app.form(cx, |form| form.refused.is_some()));
+        assert_eq!(app.form(cx, |form| form.questions.len()), 1);
+        app.with(cx, |view, _, _| {
+            let editor = view.editor.as_mut().expect("open");
+            editor.session.set_folder(&home);
+        });
+        if takes_the_other {
+            // Command-S said "mine" before it was refused, and nothing was
+            // written. The other answer counts all the same.
+            app.wait(cx, QUESTION_RESTS);
+            app.with(cx, |view, window, cx| {
+                let takes = Answer::TakeOther(EntryField::Username);
+                view.answer(takes, None, window, cx);
+            });
+            assert_eq!(app.value(cx, EntryField::Username), user);
+            assert!(app.form(cx, |form| form.changes().is_empty()));
+        }
+        app.answers(cx, "cmd-s");
+        if app.is_editing(cx) {
+            assert!(app.form(cx, |form| form.refused.is_none()));
+            assert!(app.form(cx, |form| form.questions.is_empty()));
+            app.leave_the_editor(cx);
+        }
+    }
 }
 
 /// "Discard" can be refused as well, and its verb is gone then.
