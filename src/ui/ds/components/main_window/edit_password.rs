@@ -605,7 +605,7 @@ impl PasswordField {
         press.description = self.change.says(self.wrong);
         let focus = press.focus_or_own(window, cx);
         let focused = focus.is_focused(window);
-        let edits = self.on_edit.clone();
+        let edits = self.on_edit.clone().map(|handler| (handler, focus.clone()));
         if let Some(handler) = self.on_edit.clone() {
             if focused {
                 // Also with Tab: a field somebody is in is one they can type
@@ -634,17 +634,24 @@ impl PasswordField {
             body.cursor_text()
                 .when_some(says, |this, says| this.aria_value(says)),
         )
-        // Fast hands type before the input is there, which takes a frame.
-        .when_some(edits, |this, handler| {
+        // Fast hands type before the input is there, which takes a frame. The
+        // key goes to that input and to nothing else: a question may come up
+        // before it does, and a space would answer it.
+        .when_some(edits, |this, (handler, text)| {
             this.on_key_down(move |press: &KeyDownEvent, window, cx| {
                 if !types(&press.keystroke) {
                     return;
                 }
                 cx.stop_propagation();
                 handler(window, cx);
+                let Some(input) = window.focused(cx).filter(|input| *input != text) else {
+                    return;
+                };
                 let key = press.keystroke.clone();
                 window.defer(cx, move |window, cx| {
-                    window.dispatch_keystroke(key, cx);
+                    if input.is_focused(window) && window.is_window_active() {
+                        window.dispatch_keystroke(key, cx);
+                    }
                 });
             })
         });
@@ -1543,6 +1550,82 @@ mod tests {
             let value = cx.update(|_, cx| state.read(cx).value().to_string());
             assert_eq!(value, becomes, "{key}");
         }
+    }
+
+    /// The second letter can come before the next frame as well. Both are
+    /// typed, in their order.
+    #[gpui::test]
+    fn two_quick_letters_after_tab_are_typed(cx: &mut TestAppContext) {
+        let focus = cx.update(|cx| cx.focus_handle());
+        let (state, cx) = shown_until_edited(cx, &focus);
+        cx.update(|window, cx| window.focus(&focus, cx));
+        for key in ["a", "b"] {
+            cx.update(|window, cx| {
+                let key = Keystroke::parse(key).expect("a key");
+                window.dispatch_keystroke(key, cx);
+            });
+        }
+        let value = cx.update(|_, cx| state.read(cx).value().to_string());
+        assert_eq!(value, format!("{SECRET}ab"));
+    }
+
+    /// The key that is sent on to the input is for nothing else. A question
+    /// that has the focus by then does not get it.
+    #[gpui::test]
+    fn a_key_that_is_sent_on_answers_nothing(cx: &mut TestAppContext) {
+        let [focus, question, input] = cx.update(|cx| [(); 3].map(|()| cx.focus_handle()));
+        let heard = Rc::new(std::cell::Cell::new(0));
+        let (hears, text, asks) = (heard.clone(), focus.clone(), question.clone());
+        let cx = probe::window(cx, move |_, _| {
+            let (hears, input, comes) = (hears.clone(), input.clone(), asks.clone());
+            let other = div()
+                .size(px(20.))
+                .track_focus(&asks)
+                .on_key_down(move |_, _, _| hears.set(hears.get() + 1));
+            let field = field("p", EntryShape::default())
+                .revealed(secret(SECRET), false)
+                .focus_handle(text.clone())
+                .on_edit(move |window, cx| {
+                    window.focus(&input, cx);
+                    let comes = comes.clone();
+                    window.defer(cx, move |window, cx| window.focus(&comes, cx));
+                });
+            let field = div().w(px(500.)).flex().child(field);
+            div().child(other).child(field).into_any_element()
+        });
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.focus(&focus, cx);
+            let key = Keystroke::parse("space").expect("a key");
+            window.dispatch_keystroke(key, cx);
+        });
+        cx.run_until_parked();
+        assert!(cx.update(|window, _| question.is_focused(window)));
+        assert_eq!(heard.get(), 0);
+    }
+
+    /// With nowhere to go the key is not sent round and round.
+    #[gpui::test]
+    fn a_key_without_an_input_ends(cx: &mut TestAppContext) {
+        let focus = cx.update(|cx| cx.focus_handle());
+        let text = focus.clone();
+        let cx = probe::window(cx, move |_, _| {
+            let field = field("p", EntryShape::default())
+                .revealed(secret(SECRET), false)
+                .focus_handle(text.clone())
+                .on_edit(|_, _| {});
+            div().w(px(500.)).flex().child(field).into_any_element()
+        });
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.focus(&focus, cx);
+            let key = Keystroke::parse("x").expect("a key");
+            window.dispatch_keystroke(key, cx);
+        });
+        cx.run_until_parked();
+        assert!(cx.update(|window, _| focus.is_focused(window)));
     }
 
     /// A question that comes up in the same moment has the focus then, and a

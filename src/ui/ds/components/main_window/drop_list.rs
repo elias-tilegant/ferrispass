@@ -662,8 +662,9 @@ struct Room {
     /// Whether a list hangs in the frame that is drawn.
     hangs: Cell<bool>,
     /// Where the last list ended that the entry made room for, from the top
-    /// of the column. The entry moves once for a list.
-    made_for: Cell<Option<Pixels>>,
+    /// of the column, and how high the entry was. It moves once for a list, and
+    /// once more when somebody makes the window lower meanwhile.
+    made_for: Cell<Option<(Pixels, Pixels)>>,
 }
 
 impl HangRoom {
@@ -713,12 +714,13 @@ impl HangRoom {
             return;
         };
         let (entry, offset) = (scroll.bounds(), scroll.offset());
-        let ends = list.bottom() - entry.top() - offset.y;
+        let now = (list.bottom() - entry.top() - offset.y, entry.size.height);
+        let is_same = |known: Pixels, now: Pixels| (known - now).abs() < px(0.5);
         let known = self.0.made_for.get();
-        if known.is_some_and(|known| (known - ends).abs() < px(0.5)) {
+        if known.is_some_and(|known| is_same(known.0, now.0) && is_same(known.1, now.1)) {
             return;
         }
-        self.0.made_for.set(Some(ends));
+        self.0.made_for.set(Some(now));
         // The upper edge of a list that is higher than the entry stays.
         let over = list.bottom() + px(FOOT) - entry.bottom();
         let up = over.min(list.top() - entry.top()).max(px(0.));
@@ -1182,12 +1184,13 @@ mod tests {
     }
 
     /// An entry gets longer and scrolls for a list that would end below it,
-    /// once, and has its own length again when the list is gone.
+    /// once, and has its own length again when the list is gone. In a window
+    /// that gets lower the list is brought into view again.
     #[gpui::test]
     fn an_entry_makes_room_for_its_list(cx: &mut TestAppContext) {
-        let open = Rc::new(Cell::new(false));
+        let (open, height) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(300.)));
         let scroll = ScrollHandle::new();
-        let (shown, kept) = (open.clone(), scroll.clone());
+        let (shown, kept, high) = (open.clone(), scroll.clone(), height.clone());
         let room = HangRoom::default();
         let cx = probe::window(cx, move |_, _| {
             let list = div()
@@ -1207,7 +1210,7 @@ mod tests {
                 .id("entry")
                 .relative()
                 .w(px(300.))
-                .h(px(300.))
+                .h(px(high.get()))
                 .overflow_y_scroll()
                 .track_scroll(&kept)
                 .child(div().h(px(300.) + more).flex_none().child(word))
@@ -1223,18 +1226,22 @@ mod tests {
         assert_eq!(scroll.offset().y, px(0.));
         open.set(true);
         settle(cx);
-        let entry = cx.debug_bounds("entry").expect("the entry");
-        let list = cx.debug_bounds("hung").expect("the list");
-        assert!(
-            (entry.bottom() - list.bottom() - px(FOOT)).abs() < px(1.),
-            "{list:?}"
-        );
+        let ends_in_it = |cx: &mut VisualTestContext| {
+            let entry = cx.debug_bounds("entry").expect("the entry");
+            let list = cx.debug_bounds("hung").expect("the list");
+            let left = entry.bottom() - list.bottom() - px(FOOT);
+            assert!(left.abs() < px(1.), "{list:?}");
+        };
+        ends_in_it(cx);
         // It moves once for a list.
         scroll.set_offset(point(px(0.), px(-20.)));
         settle(cx);
         assert_eq!(scroll.offset().y, px(-20.));
+        height.set(250.);
+        settle(cx);
+        ends_in_it(cx);
         open.set(false);
         settle(cx);
-        assert_eq!(scroll.max_offset().y, px(0.), "its own length");
+        assert_eq!(scroll.max_offset().y, px(50.), "its own length");
     }
 }

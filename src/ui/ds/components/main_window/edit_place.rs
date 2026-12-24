@@ -527,26 +527,27 @@ impl Tree {
 }
 
 /// The row `at` as VoiceOver hears it: the name, where that is, and whether the
-/// entry is there now. Two folders may have the same name, and nobody would
-/// hear that the mark has moved.
+/// entry is there now. Two folders may have the same name, also one in the
+/// other, and nobody would hear that the mark has moved.
 fn says_where(places: &[DropRow], at: usize) -> Option<SharedString> {
     let row = places.get(at)?;
-    let over = || {
-        let level = row.level?.checked_sub(1)?;
-        let mut before = places[..at].iter().rev();
-        before.find(|it| it.level == Some(level))
-    };
-    let within = row.description();
-    let within = within.or_else(|| Some(over()?.label.clone()));
-    let now = (row.chosen == Some(true)).then(|| tr!("a11y.chosen"));
-    let said = [Some(row.label.clone()), within, now];
-    Some(
-        said.into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join(", ")
-            .into(),
-    )
+    let mut said = vec![row.label.clone()];
+    if let Some(within) = row.description() {
+        said.push(within);
+    } else {
+        // Every folder it is in, from the inside.
+        let mut level = row.level;
+        for over in places[..at].iter().rev() {
+            if level.is_some_and(|level| level > 0 && over.level == Some(level - 1)) {
+                said.push(over.label.clone());
+                level = over.level;
+            }
+        }
+    }
+    if row.chosen == Some(true) {
+        said.push(tr!("a11y.chosen"));
+    }
+    Some(said.join(", ").into())
 }
 
 /// The fades at the upper and the lower edge of the rows, each while more
@@ -832,6 +833,7 @@ mod tests {
             PlaceChoice::folder("2026", 2),
             PlaceChoice::folder("Garden", 0),
             PlaceChoice::folder("Bills", 1).current(true),
+            PlaceChoice::folder("Bills", 2),
         ];
         let places: Vec<_> = places.into_iter().map(|place| place.row).collect();
         let says: Vec<_> = (0..places.len())
@@ -843,9 +845,10 @@ mod tests {
                 "Personal, no folder",
                 "Home",
                 "Bills, Home",
-                "2026, Bills",
+                "2026, Bills, Home",
                 "Garden",
                 "Bills, Garden, selected",
+                "Bills, Bills, Garden",
             ]
         );
         assert_eq!(says_where(&places, places.len()), None);
