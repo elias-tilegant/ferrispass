@@ -335,7 +335,7 @@ impl RenderOnce for Pair {
             if below {
                 this.flex_col().gap(u(GAP.1))
             } else if half.is_some() {
-                // What is left of a pixel is between them.
+                // The second ends where the column does.
                 this.justify_between()
             } else {
                 this.gap(u(GAP.0))
@@ -524,16 +524,26 @@ mod tests {
             assert_eq!(one.size, other.size, "{page:?}");
             assert!((one.size.height - points(high)).abs() < px(0.6), "{page:?}");
             assert_eq!(one.top(), other.top(), "{page:?}");
-            // Each is as wide as whole pixels let it be, and the gap has what
-            // is left.
-            let more = other.left() - one.right() - points(8.);
-            assert!(more > px(-0.6) && more < px(2.), "{page:?}");
+            assert!((other.left() - one.right() - points(8.)).abs() < px(0.6));
             assert_eq!(other.right(), column.right(), "{page:?}");
             let axis = if page.0 > 600. { points(120.) } else { px(0.) };
             assert!(
                 (one.left() - column.left() - axis).abs() < px(0.6),
                 "{page:?}"
             );
+        }
+    }
+
+    /// The same at any width of the entry, whatever part of a pixel is left.
+    #[gpui::test]
+    fn no_width_makes_one_answer_larger(cx: &mut TestAppContext) {
+        for width in 600..640 {
+            for text in [13., 15.] {
+                let page = (width as f32, 760., text);
+                let (cx, _) = drawn(cx, page, LABELS, |answers| answers);
+                let [one, other] = both(cx);
+                assert_eq!(one.size, other.size, "{page:?}");
+            }
         }
     }
 

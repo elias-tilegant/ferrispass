@@ -234,15 +234,15 @@ impl EntryShape {
     }
 
     /// How wide each of two parts is that share the room of a value, `gap`
-    /// points apart, or the whole line in a narrow entry. In whole pixels, so
-    /// that both are drawn as wide as each other wherever they start.
+    /// points apart, or the whole line in a narrow entry. Two that only share
+    /// their row can come out half a pixel apart.
     pub(super) fn half(self, gap: f32, rem_size: Pixels) -> Option<Pixels> {
         let points = |points: f32| u(points).to_pixels(rem_size);
         let entry = points(self.width?);
         let column = (entry - px(2. * self.margin())).min(points(COLUMN));
         let labels = self.label() + self.gap();
         let before = if self.narrow() { 0. } else { labels };
-        Some(((column - points(before + gap)) / 2.).floor().max(px(0.)))
+        Some(((column - points(before + gap)) / 2.).max(px(0.)))
     }
 
     /// The side of the large tile, in points, and its radius in pixels.
