@@ -231,3 +231,84 @@ fn measure_building_for_1000_and_5000_entries() {
         });
     }
 }
+
+/// ```sh
+/// cargo test --release --locked --lib measure_a_step_onto -- --ignored --nocapture
+/// ```
+#[test]
+#[ignore = "measures time, run by hand in release"]
+fn measure_a_step_onto_an_entry_of_a_big_folder() {
+    let print = |what: &str, mut window: Window, titles: [&str; 2]| {
+        let keys = titles.map(|title| window.key(title));
+        let mut runs: Vec<std::time::Duration> = Vec::new();
+        for _ in 0..11 {
+            for (at, key) in keys.iter().enumerate() {
+                window.vm.pick(key);
+                let start = std::time::Instant::now();
+                window.refresh();
+                if at == 1 {
+                    runs.push(start.elapsed());
+                }
+            }
+        }
+        runs.sort();
+        println!(
+            "{what}: {:.2} ms, longest {:.2} ms",
+            runs[5].as_secs_f64() * 1e3,
+            runs[10].as_secs_f64() * 1e3
+        );
+    };
+    let system = |number: usize, title: String| {
+        new(&title)
+            .login("N.WEISS")
+            .server(&format!("host{number}.example"))
+            .field("SAP_CLIENT", "100")
+    };
+    let folder_with = |fill: &dyn Fn(&mut GroupMut<'_>)| {
+        open(vault(|root| {
+            folder(root, "Nordhafen AG", |folder| {
+                new("Zugang VPN")
+                    .login("nora")
+                    .field("REMOTE_CLIENT", "GlobalProtect")
+                    .add(folder);
+                new("Notiz").notes("Eine Zeile.").add(folder);
+                fill(folder);
+            });
+        }))
+    };
+    let vpn = ["Nordhafen AG/Notiz", "Nordhafen AG/Zugang VPN"];
+    for count in [500, 2_000] {
+        let names = folder_with(&|folder| {
+            for number in 0..count - 2 {
+                system(number, format!("System {number}")).add(folder);
+            }
+        });
+        print(
+            &format!("{count}, a VPN, each system with its name"),
+            names,
+            vpn,
+        );
+        let same = folder_with(&|folder| {
+            for number in 0..count - 2 {
+                system(number, "NHP 100".into()).add(folder);
+            }
+        });
+        print(
+            &format!("{count}, a VPN, all systems with one name"),
+            same,
+            vpn,
+        );
+        let line = folder_with(&|folder| {
+            system(0, "NHP 100".into()).line("ERP").add(folder);
+            for number in 1..count - 2 {
+                system(number, "NHD 100".into()).line("ERP").add(folder);
+            }
+        });
+        let of_the_line = ["Nordhafen AG/Notiz", "Nordhafen AG/NHP 100"];
+        print(
+            &format!("{count}, a system of one long line"),
+            line,
+            of_the_line,
+        );
+    }
+}

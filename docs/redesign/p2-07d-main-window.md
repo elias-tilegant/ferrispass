@@ -31,6 +31,7 @@ AppShell                 the root of the window: dialogs, the old screens, the l
 | `security.rs` | The pages ["Security" and "When someone leaves"](security-page.md), and the notice of an entry on them |
 | `copy.rs`, `sign_in.rs` | Copying and showing a value; the main button and what changes an entry |
 | `menu.rs` | The two menus: the kinds of the list, and what else can be done with an entry |
+| `on_screen.rs` | What a press can mean: what the last frame showed, and for how long |
 | `title.rs`, `switch.rs` | The title bar that is not drawn, the smallest size, the switch |
 
 `src/ui/legacy/shell/new_window.rs` puts the view into the old window. `MainView` never asks the shell for anything. What it needs of it, the lock, the editor and another vault, comes in as functions when it is made.
@@ -49,9 +50,15 @@ Under a dialog the commands are the old window's again, and its selection is on 
 
 ### A question is about the entry that is shown
 
-"Delete for good?", the question before a production system, an open menu and a copy that waits for the next one-time code are all about one entry. `settle` compares the entry that is shown with the one it saw the last time and drops all four when it is another, whatever brought it there. An answer names its entry too: a click that was made on one page and arrives on the next does nothing.
+"Delete for good?", the question before a production system, an open menu and a copy that waits for the next one-time code are all about one entry. `bring_up_to_date` compares the entry that is shown with the one it saw the last time and drops all four when it is another, whatever brought it there. The two questions also end with another place, kind or search, although that list may show the same entry. An answer names its entry too: a click that was made on one page and arrives on the next does nothing.
 
-A press brings the model up to date before it asks it anything, so a change of the vault counts although it is not drawn yet. When that puts another entry there, or takes the question away, the press does nothing: it meant what was on the screen.
+### A press means what was on the screen
+
+Every key, menu item and button about an entry has one of four ways in, in `on_screen.rs`: by the entry, by the two large buttons, by the one button of "Security", or by "Take back". The page and the head of the list note with each frame what they showed: which entry of which vault, whether it was in the trash, what the buttons said and did, and whether a question was open. The way in brings the model up to date once and compares. When it is not the same any more, the press does nothing.
+
+What somebody chose by hand takes a press at once. What came there by itself, by a sync or under a dialog, takes one after 300 ms. So do the buttons that come up under the mouse after a click on one: a double click on "Restore" puts one entry back and not the next one too. `a_press_never_acts_on_what_nobody_has_seen` lets any change of the vault happen between two frames and then presses anything.
+
+The lock screen fades for a moment over a vault that was just unlocked. The search, the letters and the arrows work at once, and no key uses an entry nobody can see yet.
 
 Both questions take an answer only once they have been in view for 300 ms. The line that asks says with every frame whether all of it is inside the part of the page that shows (`StateLine::on_seen`). Asking scrolls the page back to it, and so does a Return while it is out of view, which answers nothing then.
 
@@ -86,7 +93,7 @@ Tab stays in a dialog that lies over the window, whatever has the focus when it 
 | ↑ ↓ Home End | Move in the list, also from the search field |
 | any letter, ⌘F | Search |
 | ⏎ | The main button. On "Security" that is the one of the notice, and never "Sign in" |
-| Esc | Takes back one thing: the wait for a code, a menu, a question, the search, a step on "Security" |
+| Esc | Takes back one thing, the one opened last first: the wait for a code, a menu, a question, then the search, or a step on "Security" |
 | ⌘C, ⇧⌘C, ⌥⌘C | Copy the user, the password, the one-time code |
 | ⌘Y | Show the password for 6 seconds |
 | ⌘N, ⌘E, ⌘D | New entry, edit, star |
@@ -97,7 +104,7 @@ Tab stays in a dialog that lies over the window, whatever has the focus when it 
 
 A vault can have its trash switched off. FerrisPass leaves that setting alone: ⌘⌫ asks on the page whether to delete the entry for good and says why, and the answer is a button, as in the trash. In the old window deleting still switches the trash on again.
 
-⌘⌫ in the search field deletes what was typed and never an entry, as in every text field of macOS. "To the trash" in the menu works from there as well. ⌘Z after that takes the entry back, unless something was typed since: then it is the undo of the field.
+⌘⌫ in the search field deletes what was typed and never an entry, as in every text field of macOS. "To the trash" in the menu works from there as well. ⌘Z after that takes the entry back, unless something was typed since: then it is the undo of the field. Held down it does one of the two and not the other after it.
 
 The keys that copy, show, change or type an entry do nothing to one in the trash, and the head of the list says that it has to be restored first. The buttons on its page work. A copy made there does not put the entry among the ones that were used.
 
@@ -108,7 +115,8 @@ The keys that copy, show, change or type an entry do nothing to one in the trash
 - A value is read from the vault for the frame it is drawn in or the copy that is made of it. The view, the model, ids, names and sentences hold none.
 - A password that shows hides after 60 seconds, or 6 with ⌘Y, on another entry, when a dialog opens, when another app comes to the front, and with the lock.
 - Every copy goes through `ClipboardService::write_secret` with the time from the settings.
-- A lock, or a change to another vault, takes along what was typed into the search, the messages, the menus and where the lists were scrolled to.
+- A lock, or a change to another vault, takes along what was typed into the search, the messages, the menus and where the lists were scrolled to. `forget` names every field of the view, so a new one does not compile until somebody says whether it is about the vault. The place comes back with its vault as long as the app runs, a folder by its id. A tag does not, since its name is what somebody wrote.
+- A field nobody has marked as protected is hidden like a password when it is called one or looks like one: "API Key (Prod)", "Netzwerkschlüssel", a token of GitHub or Slack, a long number in hex. Hosts, numbers of customers and words stay readable. `a_key_is_hidden_and_a_host_a_number_and_a_word_are_not` has both lists.
 
 ## What it does not do yet
 

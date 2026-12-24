@@ -32,7 +32,7 @@
 //! first, or because the one that was selected is gone. Who takes an entry
 //! away here goes on with the one next to it, as in a list of mail. When it
 //! went by itself, by a sync, the view waits a moment before a press means the
-//! one that stands in its place ([`MainWindowVm::came_by_itself`]).
+//! one that stands in its place.
 
 mod apart;
 mod clock;
@@ -273,7 +273,9 @@ pub struct MainWindowVm {
     before_search: Option<Choice>,
 
     /// The vault that is shown, and the last place in every vault that was,
-    /// for as long as the app runs. In memory only: a place names a folder.
+    /// for as long as the app runs. In memory only, and nothing somebody wrote
+    /// into the vault: a folder is there with its id, and a tag, which is its
+    /// own name, is not kept.
     vault: Option<PathBuf>,
     places: HashMap<PathBuf, Place>,
 
@@ -392,6 +394,8 @@ impl MainWindowVm {
         {
             return;
         }
+        // It was about what the screen showed, which is another list now.
+        self.question = None;
         self.place = place;
         self.query.clear();
         self.filter = None;
@@ -522,15 +526,6 @@ impl MainWindowVm {
 
     // ------------------------------------------------------- the keys --
 
-    /// Whether the selected entry stands where another one was that went away
-    /// by itself. Nobody has seen that coming, so a press right after it can
-    /// still mean the other one, and the view lets a moment pass.
-    pub fn came_by_itself(&self) -> bool {
-        self.choice
-            .as_ref()
-            .is_some_and(|choice| choice.how == How::Neighbor)
-    }
-
     /// The main button was pressed, at `now`: when the key or the button of
     /// the mouse went down, which is what the question goes by. The view
     /// refreshes first, so that a change of the vault counts, runs what comes
@@ -562,9 +557,6 @@ impl MainWindowVm {
             return Press::Nothing;
         }
         let (key, does, production) = (page.key.clone(), action.does, page.production);
-        if by == PressedBy::Click {
-            self.pick(&key);
-        }
         if does == Does::SignIn && production && !self.is_confirmed(&key) {
             let Some(vault) = self.index.as_ref().map(|index| index.id) else {
                 return Press::Nothing;
@@ -580,6 +572,8 @@ impl MainWindowVm {
                     }
                 }
                 _ => {
+                    // First, since picking an entry ends a question.
+                    self.pick_by(by, &key);
                     self.question = Some(Question::new(asked));
                     return Press::Asked;
                 }
@@ -589,7 +583,15 @@ impl MainWindowVm {
             }
         }
         self.question = None;
+        self.pick_by(by, &key);
         Press::Run(key, does)
+    }
+
+    /// A click on the large button also picks its entry.
+    fn pick_by(&mut self, by: PressedBy, key: &EntryKey) {
+        if by == PressedBy::Click {
+            self.pick(key);
+        }
     }
 
     /// What a sign-in with this entry goes to, for a production system.
@@ -715,11 +717,15 @@ impl MainWindowVm {
         });
     }
 
-    /// An entry came back out of the trash at `now`. There is as much time
-    /// again for the one that went there before it.
+    /// An entry came back out of the trash at `now`. When it is one of those
+    /// that can still be taken back, there is as much time again for the one
+    /// that went there before it.
     pub fn was_taken_back(&mut self, key: &EntryKey, now: Instant) {
         self.takes_away(key);
-        if let Some(undo) = &mut self.undo {
+        self.undo.take_if(|undo| now >= undo.until);
+        if let Some(undo) = &mut self.undo
+            && undo.keys.contains(key)
+        {
             undo.keys.retain(|other| other != key);
             undo.until = undo.until.max(now + UNDO);
         }
@@ -786,7 +792,7 @@ impl MainWindowVm {
         };
         let index = self.index(&vault);
         self.confirmed = state.confirmed();
-        self.keep_place(&index);
+        self.keep_place(&index, &vault);
         let vaults = state.known_vaults();
         let unsaved = state.save_trouble().map(|trouble| Unsaved {
             trouble,
@@ -831,7 +837,12 @@ impl MainWindowVm {
     }
 
     fn remember_place(&mut self) {
-        if let Some(path) = self.vault.take() {
+        let Some(path) = self.vault.take() else {
+            return;
+        };
+        if self.place.tag().is_some() {
+            self.places.remove(&path);
+        } else {
             self.places.insert(path, self.place.clone());
         }
     }
@@ -858,11 +869,15 @@ impl MainWindowVm {
         index
     }
 
-    /// A folder that is gone, or is in the trash by now, is no place.
-    fn keep_place(&mut self, index: &Index) {
-        if let Place::Group(id) = &self.place
-            && index.folder(id).is_none()
-        {
+    /// A folder that is gone, or is in the trash by now, is no place, and
+    /// neither is a tag that no entry has any more.
+    fn keep_place(&mut self, index: &Index, vault: &OpenVault<'_>) {
+        let is_there = match &self.place {
+            Place::Group(id) => index.folder(id).is_some(),
+            Place::Tag(tag) => !vault.snapshot().entries_with_tag(tag).is_empty(),
+            _ => true,
+        };
+        if !is_there {
             self.place = Place::AllItems;
         }
     }

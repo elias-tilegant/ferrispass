@@ -42,9 +42,11 @@ enum Then {
     GoesOn,
 }
 
-/// `root`, the root of the window, with the commands of `view`. It is for a
-/// window in which `view` shows; the commands of the old window are added
-/// after these.
+/// `root`, the root of the window, with the commands of `view`. The shell adds
+/// them only to a frame in which `view` shows and nothing lies over it, so
+/// under a dialog there are none. A dialog that opened after the last frame
+/// is what the way in asks for (`on_screen.rs`). The commands of the old window
+/// are added after these.
 pub fn commands(root: Div, view: &Entity<MainView>) -> Div {
     let mut context = KeyContext::default();
     context.add(APP_CONTEXT);
@@ -116,7 +118,7 @@ pub fn commands(root: Div, view: &Entity<MainView>) -> Div {
     });
 
     let root = on(root, view, |main, _: &MainToggleStar, window, cx| {
-        if let Some(key) = main.live_or_say(cx) {
+        if let Some(key) = main.live_or_say(window, cx) {
             main.toggle_star(&key, window, cx);
         }
         Then::Done
@@ -126,18 +128,20 @@ pub fn commands(root: Div, view: &Entity<MainView>) -> Div {
         Then::Done
     });
     let root = on(root, view, |main, _: &MainUndo, window, cx| {
-        main.undo_delete(window, cx);
+        main.undo_delete(cx.background_executor().now(), window, cx);
         Then::Done
     });
     // "Undo" of the menu bar, and ⌘Z in the search field, are about what was
     // typed there. An entry that went to the trash after that comes first.
+    // Then the keyboard is in the list, where a key that is held down does
+    // nothing more.
     let undoes = view.clone();
     let root = root.capture_action(move |_: &input::Undo, window, cx| {
         let taken = undoes.update(cx, |main, cx| {
             let entry_first = main.undo_means_the_entry(window, cx);
             if entry_first {
                 main.close_menu(window, cx);
-                main.undo_delete(window, cx);
+                main.undo_delete(cx.background_executor().now(), window, cx);
             }
             entry_first
         });
@@ -151,13 +155,17 @@ pub fn commands(root: Div, view: &Entity<MainView>) -> Div {
     });
 
     // The editor and the typing into another window are the old code's.
-    let root = on(root, view, |main, _: &EditEntry, _, cx| main.hand_over(cx));
-    let root = on(root, view, |main, _: &MoveEntryToGroup, _, cx| {
-        main.hand_over(cx)
+    let root = on(root, view, |main, _: &EditEntry, window, cx| {
+        main.hand_over(window, cx)
     });
-    let root = on(root, view, |main, _: &PerformAutoTypeForSelected, _, cx| {
-        main.hand_over(cx)
+    let root = on(root, view, |main, _: &MoveEntryToGroup, window, cx| {
+        main.hand_over(window, cx)
     });
+    let root = on(
+        root,
+        view,
+        |main, _: &PerformAutoTypeForSelected, window, cx| main.hand_over(window, cx),
+    );
     let starts = view.clone();
     let root = root.on_action(move |_: &NewEntry, window, cx| {
         starts.update(cx, |main, cx| main.close_menu(window, cx));
@@ -277,7 +285,8 @@ impl MainView {
             return Then::Done;
         }
         if let Some(OpenMenu { kind, at }) = self.menu {
-            self.run_menu_row(kind, at, window, cx);
+            let now = cx.background_executor().now();
+            self.run_menu_row(kind, at, now, window, cx);
             return Then::Done;
         }
         if !self.keys_mean_the_list(window, cx) {
@@ -301,6 +310,10 @@ impl MainView {
     fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Then {
         let step = esc(EscState {
             waiting_for_code: self.waits_for_code(),
+            opened_since: self
+                .waiting
+                .as_ref()
+                .is_some_and(|waiting| !waiting.over_another && self.lies_over_the_page()),
             popover: self.menu.is_some(),
             question: self.vm.asks() || self.deleting.is_some(),
             editing: false,
@@ -334,8 +347,13 @@ impl MainView {
     /// The entry that is shown, for a key that uses or changes it. With one
     /// that is in the trash no such key does anything, and the head of the
     /// list says why. The buttons on its page do what they say.
-    pub(super) fn live_or_say(&mut self, cx: &mut Context<Self>) -> Option<EntryKey> {
-        if !self.means_this_page(cx.background_executor().now()) {
+    pub(super) fn live_or_say(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<EntryKey> {
+        let now = cx.background_executor().now();
+        if !self.means_the_entry(now, window, cx) {
             return None;
         }
         let page = self.vm.page().and_then(Page::entry)?;
@@ -357,9 +375,9 @@ impl MainView {
     /// Hands the entry that is shown to a command of the old window, which
     /// acts on that window's selection. Without one, or with one that is in
     /// the trash, the command ends here: it would take another entry.
-    fn hand_over(&mut self, cx: &mut Context<Self>) -> Then {
+    fn hand_over(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Then {
         let picked = self.vm.is_picked();
-        let handed = self.live_or_say(cx).is_some_and(|key| {
+        let handed = self.live_or_say(window, cx).is_some_and(|key| {
             self.state.update(cx, |state, cx| {
                 state.hand_over_entry(key.as_str(), picked, cx)
             })

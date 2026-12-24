@@ -220,36 +220,46 @@ impl MainView {
                 cx.background_executor()
                     .timer(wait + Duration::from_millis(50))
                     .await;
-                let _ = view.update_in(cx, |view, window, cx| view.settle(window, cx));
+                let _ = view.update_in(cx, |view, window, cx| view.catch_up(window, cx));
             })
         });
     }
 
     // ------------------------------------------------------------ presses --
 
-    /// Return in the list of one of the pages: what the large button does that
-    /// shows. It signs in to nothing, answers no question, and does nothing on
-    /// a page without that button.
-    pub(super) fn press_return_apart(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let now = cx.background_executor().now();
-        let meant = self.settled.clone();
-        self.settle(window, cx);
-        if meant != self.settled || !self.means_this_page(now) || self.vm.asks() {
-            return;
-        }
+    /// What the large button does that shows: the one of the notice, or the
+    /// one the overview begins with. It never signs in.
+    pub(super) fn advised(&self) -> Option<MainAction> {
         if self.shown().is_some() {
-            let main = self.vm.advice().and_then(|notice| notice.main.as_ref());
-            if let Some(action) = main.map(|main| main.action.clone()) {
-                self.run_advice(action, window, cx);
-            }
-        } else if self.vm.apart() == Some(Apart::Security)
-            && let Some(first) = first(self.vm.security())
-        {
-            self.go_on_with(&first, window, cx);
+            Some(self.vm.advice()?.main.as_ref()?.action.clone())
+        } else if self.vm.apart()? == Apart::Security {
+            first(self.vm.security()).map(MainAction::GoOn)
+        } else {
+            None
         }
     }
 
-    /// The large button of the notice of the entry that is shown.
+    /// Return in the list of one of the pages: what the large button does. It
+    /// answers no question, and does nothing on a page without that button.
+    pub(super) fn press_return_apart(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        if let Some(does) = self.means_the_advice(now, window, cx) {
+            self.run_advice(does, window, cx);
+        }
+    }
+
+    /// The large button itself.
+    fn press_advice(&mut self, click: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let began = self.began(click, cx);
+        let Some(does) = self.means_the_advice(began.at, window, cx) else {
+            return;
+        };
+        self.run_advice(does, window, cx);
+        if !began.by_key {
+            self.noticed.rests.for_the_mouse();
+        }
+    }
+
     fn run_advice(&mut self, action: MainAction, window: &mut Window, cx: &mut Context<Self>) {
         match action {
             // The old window's editor, which begins in the title.
@@ -372,13 +382,10 @@ impl On<'_> {
         let Some(main) = &notice.main else {
             return advice;
         };
-        let (key, action) = (self.page.key.clone(), main.action.clone());
         let button = MainButton::new("main-advice-action", shape, main.word.clone()).on_click(on(
             this,
-            move |main, click: &ClickEvent, window, cx| {
-                if main.means_what_shows(click, &key, window, cx) {
-                    main.run_advice(action.clone(), window, cx);
-                }
+            |main, click: &ClickEvent, window, cx| {
+                main.press_advice(click, window, cx);
             },
         ));
         advice.action(match self.told() {
@@ -436,10 +443,9 @@ fn overview(
             ),
             None => tile(ListKind::Other, None, None, None, false),
         };
-        let start =
-            MainButton::new("main-security-start", shape, first.verb.clone()).on_click(on(this, {
-                let key = first.key.clone();
-                move |main, _: &ClickEvent, window, cx| main.go_on_with(&key, window, cx)
+        let start = MainButton::new("main-security-start", shape, first.verb.clone())
+            .on_click(on(this, |main, click: &ClickEvent, window, cx| {
+                main.press_advice(click, window, cx)
             }));
         let title = row.map_or_else(|| first.title.clone(), |row| row.title.clone());
         parts.push(

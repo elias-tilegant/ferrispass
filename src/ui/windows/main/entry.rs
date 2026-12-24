@@ -15,6 +15,7 @@ use gpui::{
 use super::copy::Face;
 use super::list::tile;
 use super::menu::{MenuKind, with_menu};
+use super::on_screen::{Drawn, TheAdvice, TheButtons, TheEntry};
 use super::sign_in::Button;
 use super::{MainView, Told, on};
 use crate::app::actions::{EditEntry, SaveVault};
@@ -47,6 +48,10 @@ pub(super) struct PagePane {
     /// The stop for Tab of each field, so that the focus can come back to the
     /// line a copy was made from.
     lines: Vec<(FieldId, FocusHandle)>,
+    /// What the keys and the buttons did in the last frame.
+    pub shown_entry: Drawn<TheEntry>,
+    pub shown_buttons: Drawn<TheButtons>,
+    pub shown_advice: Drawn<TheAdvice>,
     #[cfg(test)]
     pub drawn: usize,
     /// The entry of the last frame.
@@ -61,6 +66,9 @@ impl PagePane {
             scroll: ScrollHandle::new(),
             code: None,
             lines: Vec::new(),
+            shown_entry: Drawn::default(),
+            shown_buttons: Drawn::default(),
+            shown_advice: Drawn::default(),
             #[cfg(test)]
             drawn: 0,
             #[cfg(test)]
@@ -83,6 +91,9 @@ impl PagePane {
     pub fn forget(&mut self) {
         self.stop_ticking();
         self.lines.clear();
+        self.shown_entry = Drawn::default();
+        self.shown_buttons = Drawn::default();
+        self.shown_advice = Drawn::default();
         self.begin_again();
     }
 
@@ -612,6 +623,9 @@ impl PagePane {
             self.drawn_entry = Some(key.clone());
         }
         let ids: Vec<FieldId> = page.fields.iter().map(|field| field.id.clone()).collect();
+        // What another entry had, or this one before a change, is no stop any
+        // more, and nothing gives the keyboard to a line that is gone.
+        self.lines.retain(|(id, _)| ids.contains(id));
         for id in &ids {
             if self.line_focus(id).is_none() {
                 self.lines.push((id.clone(), cx.focus_handle()));
@@ -700,6 +714,16 @@ impl Render for PagePane {
         let Some(main) = self.main.upgrade() else {
             return div().size_full();
         };
+        // Under a dialog nobody reads it.
+        let view = main.read(cx);
+        if !view.covered {
+            let (now, rests) = (cx.background_executor().now(), view.noticed.rests);
+            self.shown_entry.shows(view.the_entry(), rests.entry, now);
+            self.shown_buttons
+                .shows(view.the_buttons(), rests.buttons, now);
+            self.shown_advice
+                .shows(view.the_advice(), rests.advice, now);
+        }
         let page = match self.entry(&main, window, cx) {
             entry @ Some(_) => entry,
             None => {

@@ -17,7 +17,7 @@
 //! several lines. That shows too little, and it must not become a wrong claim:
 //! before a role is called missing, [`stops`] looks at the other folders too.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use gpui::SharedString;
 
@@ -222,12 +222,10 @@ pub fn stops(line: &Line, systems: &[System], near: &[System]) -> Vec<Stop> {
         }
     }
     if all_known {
+        let known = Known::of(members());
         for role in SystemRole::EXPECTED {
             let there = stops.iter().any(|stop| stop.role == Some(role));
-            let may_be_there = || {
-                near.iter()
-                    .any(|other| members().any(|member| may_fill(other, role, member)))
-            };
+            let may_be_there = || near.iter().any(|other| known.may_have(other, role));
             if !there && !may_be_there() {
                 stops.push(Stop {
                     role: Some(role),
@@ -240,24 +238,48 @@ pub fn stops(line: &Line, systems: &[System], near: &[System]) -> Vec<Stop> {
     stops
 }
 
-/// Whether `other` may be the system of `role` in the line of `member`. The
-/// rules that put systems into one line are strict, so that nobody lands in
-/// the wrong system. This one is wide: the first two characters of the system
-/// id or the name of the line are enough, whatever the client, and what an
-/// entry does not say speaks for it.
-fn may_fill(other: &System, role: SystemRole, member: &System) -> bool {
-    if other.role.is_some_and(|other| other != role) {
-        return false;
+/// What the systems of a line say about it, to ask whether another one may
+/// belong to it.
+struct Known {
+    /// How the system ids begin, and `None` for a system without one.
+    starts: HashSet<Option<String>>,
+    names: HashSet<String>,
+}
+
+impl Known {
+    fn of<'a>(members: impl Iterator<Item = &'a System>) -> Self {
+        let mut known = Self {
+            starts: HashSet::new(),
+            names: HashSet::new(),
+        };
+        for system in members {
+            known.starts.insert(start(system));
+            known.names.extend(named(system));
+        }
+        known
     }
-    let start = |system: &System| {
-        let sid = system.sid.as_ref()?.as_str();
-        Some(sid.chars().take(2).collect::<String>())
-    };
-    let same_name = named(other).is_some() && named(other) == named(member);
-    match (start(other), start(member)) {
-        (Some(other), Some(member)) => same_name || other == member,
-        _ => true,
+
+    /// Whether `other` may be the system of `role` in the line. The rules
+    /// that put systems into one line are strict, so that nobody lands in the
+    /// wrong system. This one is wide: the first two characters of the system
+    /// id or the name of the line are enough, whatever the client, and what
+    /// an entry does not say speaks for it.
+    fn may_have(&self, other: &System, role: SystemRole) -> bool {
+        if other.role.is_some_and(|other| other != role) {
+            return false;
+        }
+        let start = start(other);
+        start.is_none()
+            || self.starts.contains(&None)
+            || self.starts.contains(&start)
+            || named(other).is_some_and(|name| self.names.contains(&name))
     }
+}
+
+/// The first two characters of the system id.
+fn start(system: &System) -> Option<String> {
+    let sid = system.sid.as_ref()?.as_str();
+    Some(sid.chars().take(2).collect())
 }
 
 impl std::fmt::Debug for System {

@@ -69,6 +69,7 @@ impl App {
             .update(cx, |state, cx| state.request_password(path(name), cx));
         cx.run_until_parked();
         self.unlock(cx, name, document);
+        self.lock_screen_is_gone(cx);
     }
 
     fn vault_name(&self, cx: &mut TestAppContext) -> String {
@@ -188,6 +189,23 @@ fn return_means_what_was_on_the_screen(cx: &mut TestAppContext) {
     assert_eq!(app.lines(cx), ["[Easy to guess]", "Mail"]);
 }
 
+/// The button of the next page comes up under the mouse. The second half of a
+/// double click does not mean that one.
+#[gpui::test]
+fn a_double_click_goes_one_step(cx: &mut TestAppContext) {
+    let app = open(cx, two_weak_ones());
+    app.go_to_security(cx);
+    app.wait(cx, Duration::from_secs(2));
+    app.click_on(cx, "fp-main-action");
+    assert_eq!(app.title(cx).as_deref(), Some("Garden"));
+    app.wait(cx, Duration::from_millis(150));
+    app.click_on(cx, "fp-main-action");
+    assert_eq!(app.overlay(cx), Overlay::None);
+    app.wait(cx, Duration::from_secs(2));
+    app.click_on(cx, "fp-main-action");
+    assert!(matches!(app.overlay(cx), Overlay::EditEntry { .. }));
+}
+
 #[gpui::test]
 fn escape_takes_one_step_back_at_a_time(cx: &mut TestAppContext) {
     let app = open(cx, two_weak_ones());
@@ -267,6 +285,14 @@ fn an_entry_of_another_vault_brings_that_vault(cx: &mut TestAppContext) {
     assert_eq!(app.title(cx).as_deref(), Some("Radio"));
     app.keys(cx, "up up");
     assert_eq!(app.title(cx).as_deref(), Some("Garden"));
+    // Somebody chose it, so there is nothing to wait for.
+    app.keys(cx, "down down enter");
+    let radio = app.shown(cx).expect("an entry").as_str().to_string();
+    assert_eq!(app.vault_name(cx), "Second");
+    assert_eq!(app.overlay(cx), Overlay::EditEntry { entry_id: radio });
+    app.close_dialog(cx);
+    app.keys(cx, "up up");
+    assert_eq!(app.vault_name(cx), "Work");
 
     // Another vault for its own sake is not a visit to this page, also when
     // somebody was about to unlock a third one from it.

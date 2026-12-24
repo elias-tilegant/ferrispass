@@ -30,7 +30,7 @@ impl App {
     }
 
     /// Tab, until the large button has the keyboard.
-    fn tab_to_the_button(&self, cx: &mut TestAppContext) {
+    pub(super) fn tab_to_the_button(&self, cx: &mut TestAppContext) {
         self.with(cx, |view, window, cx| view.take_focus(window, cx));
         for _ in 0..20 {
             self.keys(cx, "tab");
@@ -149,11 +149,7 @@ fn a_held_key_never_confirms(cx: &mut TestAppContext) {
             }
             app.hold(cx, key, 40);
             app.wait(cx, A_MOMENT);
-            assert_eq!(
-                launches().len(),
-                0,
-                "{key}, on the button: {on_the_button}"
-            );
+            assert_eq!(launches().len(), 0, "{key}, on the button: {on_the_button}");
             assert_eq!(app.asks(cx), on_the_button || key == "enter", "{key}");
             app.keys(cx, "escape");
         }
@@ -329,7 +325,13 @@ fn no_button_means_an_entry_it_was_not_drawn_for(cx: &mut TestAppContext) {
         let click = ClickEvent::default();
         view.vm.pick(&other);
         assert!(!view.means_what_shows(&click, &first, window, cx));
-        assert!(view.means_what_shows(&click, &other, window, cx));
+        assert!(!view.means_what_shows(&click, &other, window, cx));
+    });
+    app.wait(cx, A_MOMENT);
+    app.with(cx, |view, window, cx| {
+        let click = ClickEvent::default();
+        assert!(!view.means_what_shows(&click, &first, window, cx));
+        assert!(view.means_what_shows(&click, &other, window, cx), "drawn");
     });
 }
 
@@ -409,6 +411,8 @@ fn the_list_has_the_keyboard_after_an_answer(cx: &mut TestAppContext) {
         view.pick(&asked, window, cx);
     });
     for button in [Button::KeepIt, Button::DeleteForever] {
+        // A click right after another one would be half of a double click.
+        app.wait(cx, A_MOMENT);
         app.tab_to_the_button(cx);
         app.with(cx, |view, window, cx| {
             view.pressed_with(&ClickEvent::default(), &asked, Button::Second, window, cx);

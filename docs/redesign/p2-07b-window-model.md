@@ -95,7 +95,7 @@ There is room for one notice, the worst first: a failed save, a password that ha
 
 ## What the keys mean
 
-An entry is selected because somebody picked it, because a search put it first, or because the one that was selected is gone. Who deletes or restores an entry goes on with the one next to it, and the next press means that one, as in a list of mail. When the entry went away by itself, by a sync, nobody has seen that coming: `came_by_itself` tells the view, and a press that began before, or in the first 300 ms after, does nothing. An entry that only moved is still the same entry and stays picked.
+An entry is selected because somebody picked it, because a search put it first, or because the one that was selected is gone. Who deletes or restores an entry goes on with the one next to it, and the next press means that one, as in a list of mail. When the entry went away by itself, by a sync, nobody has seen that coming: the view lets a press do nothing that began before, or in the first 300 ms after. An entry that only moved is still the same entry and stays picked.
 
 The first match of a search behaves like any other entry, also when it is a production system. Return always does something there: it asks, as everywhere, and the next one signs in.
 
@@ -119,7 +119,8 @@ An address is shown as its host, with a port when it has one, and with its schem
 
 A field somebody added can hold a secret although the vault does not mark it as protected. It is hidden when
 
-- it is called a password, a PIN, a key, a token or a seed, by the names KeePassXC, KeePass, KeeOtp, KeeTrayTOTP, 1Password and Bitwarden give the seed of a one-time code among them. Short words count only as whole ones: "Shipping" has no PIN in it, and a "Key User" is a person;
+- it is called a password, a PIN, a key, a token or a seed, by the names KeePassXC, KeePass, KeeOtp, KeeTrayTOTP, 1Password and Bitwarden give the seed of a one-time code among them. Short words count only as whole ones: "Shipping" has no PIN in it, and a "Key User" is a person. What comes after the name makes no difference: "API Key (Prod)" and "api_key_prod" are keys;
+- its value is a token by itself: it begins like those of GitHub, GitLab, Stripe, OpenAI, Anthropic, Slack or Google, it is a JWT, a UUID, a long number in hex or in Base64, or it follows `Bearer` or `Basic`. A name in one piece that has letters and digits in it, `win2019dc01ffm02`, changes less often between them than a token of that length, and stays readable;
 - its value is or holds a seed: `otpauth:`, Google Authenticator's export, `steam://`, or Base32 in one piece or in the groups it is shown in;
 - its value holds a login (`nora:...@host`, `scott/...@db`), names a secret and says it (`password=...`, `Password: ...`), or is a command or a SAProuter string with a password;
 - an address in it carries, behind the host, something called token, key, sig, code, session or password, or a long value from a machine. `?a=1`, `?lang=de` and the words of a title in a path do not hide it.

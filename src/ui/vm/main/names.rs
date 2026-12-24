@@ -83,7 +83,9 @@ pub(super) fn address(url: &str) -> Option<SharedString> {
         return None;
     }
     let (start, end) = authority(url);
-    if start == end {
+    let host = &url[start..end];
+    // A token can have slashes in it as well, and then it begins like a host.
+    if host.is_empty() || is_a_token(host) || start == 0 && !host.contains('.') && is_a_token(url) {
         return None;
     }
     // In `https://nas.example:5001/of/n@example` this `@` belongs to the
@@ -196,6 +198,7 @@ pub(super) fn holds_a_secret(key: &str, value: &str) -> bool {
             && (is_a_seed(value)
                 || carries_a_login(value)
                 || carries_a_token(value)
+                || has_a_token(value)
                 || names_its_secret(value)
                 || is_a_command_with_a_password(value)
                 || is_a_route_with_a_password(value))
@@ -250,17 +253,8 @@ fn names_a_secret(name: &str) -> bool {
         "kennwort",
     ];
     /// Also written in one with what they open: "clientsecret".
-    const AT_THE_END: [&str; 8] = [
-        "secret",
-        "token",
-        "apikey",
-        "accesskey",
-        "authkey",
-        "privatekey",
-        "secretkey",
-        "otp",
-    ];
-    const WHOLE: [&str; 20] = [
+    const AT_THE_END: [&str; 3] = ["secret", "token", "otp"];
+    const WHOLE: [&str; 24] = [
         "pass",
         "pw",
         "pwd",
@@ -271,6 +265,10 @@ fn names_a_secret(name: &str) -> bool {
         "mfa",
         "authenticator",
         "authorization",
+        "bearer",
+        "jwt",
+        "hmac",
+        "psk",
         "credential",
         "credentials",
         "secrets",
@@ -282,14 +280,38 @@ fn names_a_secret(name: &str) -> bool {
         "schlüssel",
         "schluessel",
     ];
-    /// Written with or without a space or a dash between them.
-    const TOGETHER: [&str; 6] = [
+    /// Written with or without a space or a dash between them, and with more
+    /// after them: "API Key (Prod)", "api_key_prod", "SSHKeys".
+    const TOGETHER: [&str; 28] = [
         "twofactor",
         "zweifaktor",
         "onetimecode",
         "einmalcode",
         "recoverycode",
         "backupcode",
+        "apikey",
+        "accesskey",
+        "authkey",
+        "privatekey",
+        "secretkey",
+        "sharedkey",
+        "masterkey",
+        "recoverykey",
+        "signingkey",
+        "encryptionkey",
+        "licensekey",
+        "productkey",
+        "networkkey",
+        "sshkey",
+        "gpgkey",
+        "pgpkey",
+        "wpakey",
+        // With "ü" written as "ue", see below.
+        "netzwerkschluessel",
+        "sicherheitsschluessel",
+        "wiederherstellungsschluessel",
+        "lizenzschluessel",
+        "produktschluessel",
     ];
     let mut words = words_of(name);
     // "Password 2" and "PIN1" are called what they are called without it.
@@ -307,8 +329,10 @@ fn names_a_secret(name: &str) -> bool {
     if ["settings", "period", "length", "algorithm", "counter"].contains(&last.as_str()) {
         return false;
     }
-    // Somebody can be the "Key User", so this one has to be what it is about.
-    last == "key"
+    let together = words.concat().replace('ü', "ue");
+    // Somebody can be the "Key User", and "Auth Method" is a word to read. So
+    // these have to be what it is about.
+    ["key", "keys", "auth"].contains(&last.as_str())
         || words.iter().any(|word| {
             ANYWHERE.iter().any(|part| word.contains(part))
                 || AT_THE_END.iter().any(|end| word.ends_with(end))
@@ -316,7 +340,7 @@ fn names_a_secret(name: &str) -> bool {
                 || word.starts_with("otp")
                 || word.starts_with("totp")
         })
-        || TOGETHER.iter().any(|part| words.concat().contains(part))
+        || TOGETHER.iter().any(|part| together.contains(part))
 }
 
 /// The words of a name in small letters: "TimeOtp-Secret" has three.
@@ -448,18 +472,117 @@ fn carries_a_token(text: &str) -> bool {
 /// signs that change again and again between letters and digits, or from small
 /// letters to large ones. Words, numbers and years between dashes do not.
 fn is_random(part: &str) -> bool {
-    let signs: Vec<char> = part.chars().collect();
-    let count = signs.iter().filter(|sign| sign.is_alphanumeric()).count();
-    let changes = signs
-        .windows(2)
-        .filter(|pair| {
-            let (one, next) = (pair[0], pair[1]);
+    let count = part.chars().filter(|sign| sign.is_alphanumeric()).count();
+    count >= 16 && changes(part) * 5 >= count
+}
+
+/// How often a text changes between letters and digits, or from small
+/// letters to large ones.
+fn changes(text: &str) -> usize {
+    text.chars()
+        .zip(text.chars().skip(1))
+        .filter(|(one, next)| {
             one.is_alphabetic() && next.is_ascii_digit()
                 || one.is_ascii_digit() && next.is_alphabetic()
                 || one.is_lowercase() && next.is_uppercase()
         })
-        .count();
-    count >= 16 && changes * 5 >= count
+        .count()
+}
+
+/// Whether a token stands in a text by itself, in no address: `ghp_...`, a
+/// long number in hex, or what a program sends as `Bearer ...`.
+fn has_a_token(text: &str) -> bool {
+    let words: Vec<&str> = text
+        .split(|sign: char| sign.is_whitespace() || "\"',;()<>".contains(sign))
+        .filter(|word| !word.is_empty())
+        .collect();
+    let is_sent = |pair: &[&str]| {
+        let signs: Vec<char> = pair[1].chars().collect();
+        ["bearer", "basic"].contains(&pair[0].trim_end_matches(':').to_lowercase().as_str())
+            && signs.len() >= 8
+            && (signs
+                .iter()
+                .any(|sign| sign.is_ascii_digit() || *sign == '=')
+                || signs
+                    .windows(2)
+                    .any(|two| two[0].is_lowercase() && two[1].is_uppercase()))
+    };
+    // What comes after the host of an address is `carries_a_token`'s.
+    words
+        .iter()
+        .any(|word| !word.contains("//") && is_a_token(word))
+        || words.windows(2).any(is_sent)
+}
+
+/// Whether a word is a token beyond what a name looks like. Names have
+/// letters and digits in them too, "win2019dc01ffm02" and "SapNhpProdServer2",
+/// so a word in one piece has to be longer than those or change more often
+/// than they do. A name in small letters that ends like a host is one,
+/// whatever its parts look like.
+fn is_a_token(word: &str) -> bool {
+    /// How the tokens of GitHub, GitLab, Stripe, OpenAI, Anthropic, Slack and
+    /// Google begin, and every JWT.
+    const BEGINS: [&str; 17] = [
+        "ghp_",
+        "gho_",
+        "ghu_",
+        "ghs_",
+        "github_pat_",
+        "glpat-",
+        "sk_live_",
+        "sk_test_",
+        "rk_live_",
+        "whsec_",
+        "sk-proj-",
+        "sk-ant-",
+        "xoxb-",
+        "xoxp-",
+        "xapp-",
+        "AIzaSy",
+        "eyJ",
+    ];
+    if word.len() < 16 {
+        return false;
+    }
+    if BEGINS.iter().any(|begins| word.starts_with(begins)) || is_a_uuid(word) {
+        return true;
+    }
+    let is_host = word.rsplit_once('.').is_some_and(|(_, last)| {
+        last.bytes().all(|sign| sign.is_ascii_lowercase())
+            && !word.contains(|sign: char| sign.is_uppercase())
+    });
+    if is_host {
+        return false;
+    }
+    // Base64 has two signs more, which part folders as well. In a path most
+    // of the letters are words.
+    let in_base64 = |sign: char| sign.is_ascii_alphanumeric() || "+/=".contains(sign);
+    let has = |is: fn(&char) -> bool| word.chars().any(|sign| is(&sign));
+    let mixed =
+        has(char::is_ascii_digit) && has(char::is_ascii_lowercase) && has(char::is_ascii_uppercase);
+    if word.len() >= 32 && mixed && word.chars().all(in_base64) && is_random(word) {
+        return true;
+    }
+    let groups: Vec<&str> = word.split('-').collect();
+    let is_a_license = groups.len() >= 4
+        && groups[0].len() >= 4
+        && groups.iter().all(|group| group.len() == groups[0].len())
+        && is_random(word);
+    is_a_license
+        || word
+            .split(|sign: char| !sign.is_alphanumeric())
+            .any(|piece| {
+                is_random(piece) && (piece.len() >= 24 || changes(piece) * 3 >= piece.len())
+            })
+}
+
+/// Whether a word is written like `8f14e45f-ceea-467a-9575-1c2b4e6d7f80`.
+fn is_a_uuid(word: &str) -> bool {
+    let groups = word.split('-').map(str::len);
+    groups.eq([8, 4, 4, 4, 12])
+        && word
+            .chars()
+            .all(|sign| sign == '-' || sign.is_ascii_hexdigit())
 }
 
 /// Whether a text names a secret and says it: `password=secret`,
