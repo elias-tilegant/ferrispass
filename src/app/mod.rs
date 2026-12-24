@@ -2,7 +2,7 @@ pub mod actions;
 pub mod assets;
 
 mod recents;
-mod search;
+pub(crate) mod search;
 pub mod settings;
 mod state;
 pub mod sync_history;
@@ -13,8 +13,8 @@ pub(crate) use search::match_groups;
 pub use settings::AppSettings;
 pub use state::{
     AppState, BiometricAttempt, BiometricLaunch, ConflictState, ConnectFlow, CopyValueKind,
-    FaviconDownloadStatus, LibrarySelection, Overlay, SaveStatus, SyncActivity, SyncBinding,
-    SyncStatus, SyncTone, UnlockPrompt, VaultBrowserModel, VaultStatus, VaultSummary,
+    FaviconDownloadStatus, LibrarySelection, Overlay, SaveStatus, ShownEntry, SyncActivity,
+    SyncBinding, SyncStatus, SyncTone, UnlockPrompt, VaultBrowserModel, VaultStatus, VaultSummary,
 };
 pub use sync_history::{SyncChangeKind, SyncHistoryEntry};
 

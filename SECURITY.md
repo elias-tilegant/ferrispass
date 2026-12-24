@@ -20,6 +20,7 @@ In scope:
 
 - **Vault decryption / re-encryption flaws** - incorrect KDBX 4 parsing, weak key derivation parameters, plaintext leakage on disk
 - **Credential exfiltration** - any path where a malicious .kdbx, malicious favicon URL, or malicious SharePoint response could read out secrets the running process holds
+- **A vault file that stops the app** - a damaged or prepared .kdbx or .kdb that makes FerrisPass quit, hang or run out of memory (see "Damaged and hostile vault files")
 - **OAuth token handling** - refresh tokens leaking outside the macOS Keychain, access tokens persisting beyond their TTL
 - **Update mechanism** - bypassing the minisign signature check, downgrade attacks, replay attacks against the manifest endpoint
 - **Build supply chain** - compromise paths through our pinned dependencies (`keepass-rs` fork in particular) or the GitHub Actions release pipeline
@@ -55,6 +56,22 @@ The two signatures cover different things and different routes. A DMG downloaded
 An update the running app installs is the other way round: the archive's minisign signature is checked before anything is unpacked, and the staged bundle is then checked for shape, not for an Apple signature. Gatekeeper checks the replacement on the next launch, so a bundle that is not properly signed fails then rather than at install time. Verifying it at install time is in the backlog.
 
 So an attacker needs the minisign key to push an update the app installs, and Apple's signing infrastructure to get past Gatekeeper afterwards. Neither key alone gets a malicious build both installed and running.
+
+## Damaged and hostile vault files
+
+Anybody who can write to the place where a vault is stored can replace the file, and anybody who knows the password of a shared vault can put anything into it. FerrisPass may refuse such a file, but it must not quit, hang or run out of memory over it:
+
+- A file of more than 250 MB is not read. A header that asks for more than 1 GiB of memory for the key, or for hours of work, is refused before the work starts. If its Argon2 settings take more than a few seconds, you are asked first.
+- A file may unpack to 512 MB more than its own size. The entries, groups, fields and tags in it may need about 768 MB of memory, which is enough for 130 MB of text besides attachments and earlier versions. A vault with more than that is not opened, and the message says that it is too large, not that it is damaged. The same limits apply before saving, so a vault that was saved can be opened again.
+- Groups can be nested 126 deep, as in KeePass. If a sync or a restored group would go deeper, the groups that are too deep go to the top of the vault, or stay in the Trash if they are in there.
+- A time that is cut off or outside the years 1 to 9999 becomes the nearest one that KeePass can hold, and is saved like that with the next change. An entry or group with an id that is there twice gets a new one.
+- A one-time code link with impossible numbers gives no code. An icon that is broken or larger than 4096 pixels on a side is not drawn, and the entry shows its letter. Of an icon that moves, only the first frame is shown. All of them stay in the file as they are.
+- Passwords are encrypted one after the other over the whole file. All of them are decrypted before anything in the file is left out, so that one part nobody can use does not change the passwords after it.
+- What cannot be read at all gives an error that says the file is damaged, and the file is not changed.
+
+A test in the repository (`src/keepass/damaged_files.rs`) changes vaults at random, seals them again and opens, merges and saves them. It also checks that every value that was not changed is still the same.
+
+What this does not cover: a file that is made for it can still be slow to open, to merge or to scroll through. And FerrisPass cannot tell who changed a vault. Somebody with the password can change or delete entries like you can.
 
 ## Master-password handling - what FerrisPass does and doesn't do
 

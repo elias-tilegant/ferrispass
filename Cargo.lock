@@ -2022,7 +2022,7 @@ dependencies = [
 
 [[package]]
 name = "ferrispass"
-version = "0.9.5"
+version = "0.9.6"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -2030,6 +2030,7 @@ dependencies = [
  "block2 0.6.2",
  "bytes",
  "cargo-packager-updater",
+ "chacha20",
  "chrono",
  "clap",
  "core-foundation 0.10.1",
@@ -2041,6 +2042,7 @@ dependencies = [
  "gpui-kit-assets",
  "gpui-pre",
  "gpui-pre-platform",
+ "image",
  "keepass",
  "keyring",
  "libc",
@@ -3867,7 +3869,7 @@ dependencies = [
 [[package]]
 name = "keepass"
 version = "0.0.0-placeholder-version"
-source = "git+https://github.com/elias-tilegant/keepass-rs?rev=a1c3e0a#a1c3e0a270fffd7bcdea57ab15a8651017b27e68"
+source = "git+https://github.com/elias-tilegant/keepass-rs?rev=eff485a#eff485a05a02447bfc7704c7b7bc6322b6d08569"
 dependencies = [
  "aes 0.9.3",
  "base32",

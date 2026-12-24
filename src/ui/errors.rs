@@ -6,7 +6,7 @@
 //! surfaces, so the mapping lives here rather than at each call site.
 
 use crate::keepass::MutationError;
-use keepass::db::DatabaseOpenError;
+use keepass::{db::DatabaseOpenError, error::LimitError};
 
 /// What went wrong with a vault mutation, phrased for a toast.
 pub fn mutation_message(error: &MutationError) -> String {
@@ -24,6 +24,11 @@ pub fn mutation_message(error: &MutationError) -> String {
         MutationError::WouldCreateCycle => "A group cannot be moved inside itself.".into(),
         MutationError::EntryInRecycleBin => "That entry is in the Trash. Restore it first.".into(),
         MutationError::GroupInRecycleBin => "That group is in the Trash. Pick another one.".into(),
+        MutationError::GroupTooDeep => "Groups cannot be nested that deep.".into(),
+        MutationError::GroupTooDeepForRecycleBin => {
+            "This group has too many levels for the Trash. Delete the groups inside it first."
+                .into()
+        }
     }
 }
 
@@ -35,13 +40,13 @@ pub fn mutation_message(error: &MutationError) -> String {
 /// read like a corrupt file.
 pub fn open_message(error: &DatabaseOpenError) -> String {
     match error {
-        // A wrong password fails the HMAC before anything is parsed, so it
-        // surfaces as a key, cryptography or format error depending on where
-        // the mismatch lands. A user cannot tell those apart and does not
-        // need to: the action is the same.
-        DatabaseOpenError::Key(_)
-        | DatabaseOpenError::Cryptography(_)
-        | DatabaseOpenError::Format(_) => "Wrong master password or key file.".to_string(),
+        DatabaseOpenError::Key(_) => "Wrong master password or key file.".to_string(),
+        // All of these come from the header, or after the password was right.
+        // Without the reason, which can quote the vault.
+        DatabaseOpenError::Format(_) | DatabaseOpenError::Cryptography(_) => {
+            "This vault file is damaged. Restore it from a backup or from your cloud provider."
+                .to_string()
+        }
         // Not "cannot open KDBX 3": it can, and does. What it cannot open
         // is the pre-release KeePass 2 format, and a header whose version
         // will not parse at all.
@@ -51,6 +56,16 @@ pub fn open_message(error: &DatabaseOpenError) -> String {
         }
         DatabaseOpenError::UnexpectedEof => {
             "This vault file is truncated. Restore it from a backup or from your cloud provider."
+                .to_string()
+        }
+        // A backup of such a vault is no smaller.
+        DatabaseOpenError::Limit(LimitError::TooLarge) => {
+            "There is more in this vault than FerrisPass can open. The file is not damaged."
+                .to_string()
+        }
+        DatabaseOpenError::Limit(LimitError::TooDeep) => {
+            "The groups in this vault are nested deeper than FerrisPass can open. The file is not \
+             damaged."
                 .to_string()
         }
         DatabaseOpenError::Io(io_error) => match io_error.kind() {
@@ -78,9 +93,28 @@ pub fn open_message(error: &DatabaseOpenError) -> String {
 mod tests {
     use super::*;
 
-    /// The overwhelmingly common failure is a mistyped password, and it
-    /// arrives as whichever low-level error the mismatch happened to trip.
-    /// All of them have to read as "wrong password", not as "corrupt file".
+    /// Typing the password once more is no help here. What exactly is wrong
+    /// stays out, because it can quote the vault.
+    #[test]
+    fn a_damaged_file_is_not_a_wrong_password() {
+        // A header with a field that does not exist.
+        let file = b"\x03\xd9\xa2\x9a\x67\xfb\x4b\xb5\0\0\x04\0\xff\0\0\0\0";
+        let key = keepass::DatabaseKey::new().with_password("test");
+        let error = keepass::Database::parse(file, key).expect_err("no vault");
+        assert!(matches!(error, DatabaseOpenError::Format(_)), "{error:?}");
+        assert!(open_message(&error).contains("damaged"));
+    }
+
+    /// Restoring a backup would not help, and neither would the password.
+    #[test]
+    fn a_vault_that_is_too_large_is_not_damaged() {
+        for limit in [LimitError::TooLarge, LimitError::TooDeep] {
+            let message = open_message(&DatabaseOpenError::Limit(limit));
+            assert!(message.contains("not damaged"), "{message}");
+            assert!(!message.contains("backup") && !message.contains("password"));
+        }
+    }
+
     #[test]
     fn a_truncated_file_points_at_a_backup() {
         assert!(
@@ -140,6 +174,8 @@ mod tests {
             MutationError::WouldCreateCycle,
             MutationError::EntryInRecycleBin,
             MutationError::GroupInRecycleBin,
+            MutationError::GroupTooDeep,
+            MutationError::GroupTooDeepForRecycleBin,
         ] {
             let message = mutation_message(&error);
             assert!(message.ends_with('.'), "{error:?} is not a sentence");

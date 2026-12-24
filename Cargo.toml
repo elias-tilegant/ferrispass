@@ -1,6 +1,6 @@
 [package]
 name = "ferrispass"
-version = "0.9.5"
+version = "0.9.6"
 authors = ["Elias Tilegant <45147025+elias-tilegant@users.noreply.github.com>"]
 edition = "2024"
 publish = false
@@ -33,9 +33,11 @@ strip = "none"
 # when another one is removed, plus the attachment-aware and custom-icon-aware
 # merge this app relies on, which compares icons by the picture behind the
 # reference rather than by its id and keeps what stands in a folder that was
-# deleted elsewhere. Re-evaluate the pin if those land upstream; bump it
-# deliberately and re-run the interop round trip against KeePassXC first.
-keepass = { git = "https://github.com/elias-tilegant/keepass-rs", rev = "a1c3e0a", features = ["save_kdbx4", "totp", "_merge"] }
+# deleted elsewhere. A damaged or prepared file gives an error there instead of
+# a panic, and what a file unpacks to is measured before it is read or saved.
+# Re-evaluate the pin if those land upstream; bump it deliberately and re-run
+# the interop round trip against KeePassXC first.
+keepass = { git = "https://github.com/elias-tilegant/keepass-rs", rev = "eff485a", features = ["save_kdbx4", "totp", "_merge"] }
 # GPUI ships as the crates.io snapshot family `gpui-pre` (0.3.8 = zed@279fe07).
 # gpui-component requires exactly this snapshot (=0.3.8); these pins must match it,
 # or resolution fails loudly instead of drifting. On every bump: diff the snapshot
@@ -50,6 +52,9 @@ gpui = { package = "gpui-pre", version = "=0.3.8" }
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.8", features = ["font-kit"] }
 gpui-component = "=0.7.1"
 gpui-kit-assets = "=0.7.1"
+# Only to check custom icons and to take the first frame of one that moves,
+# before GPUI draws them. GPUI has the same version with these formats anyway.
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "webp"] }
 rust-embed = "8"
 anyhow = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
@@ -168,6 +173,9 @@ proptest = "1"
 # library build then fails to resolve `gpui_kit`.
 gpui = { package = "gpui-pre", version = "=0.3.8", features = ["test-support"] }
 gpui-component = { version = "=0.7.1", features = ["test-support"] }
+# To make vault files that are damaged but have the right checksums. The keepass
+# dependency has the same version.
+chacha20 = "0.10"
 
 [lints.rust]
 # `deny` (rather than `forbid`) so a single targeted module - currently
