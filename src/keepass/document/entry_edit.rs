@@ -18,9 +18,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::NaiveDateTime;
-use keepass::db::{EntryId, GroupId, fields};
+use keepass::db::{EntryId, GroupId, Times, fields};
 use zeroize::Zeroizing;
 
+use super::files::{FileWrites, merge_files};
 use super::{
     EntryDraft, MutationError, VaultDocument, archive_and_move, find_entry_id, find_group_id,
     group_is_within, next_change_time,
@@ -44,12 +45,14 @@ pub enum EntryField {
     /// An extra field, by its key. The fields of a SAP system are extra
     /// fields as well.
     Extra(String),
+    /// When the entry expires.
+    Expires,
     /// The folder the entry is in.
     Folder,
 }
 
 impl EntryField {
-    /// The key KeePass knows the field by. The folder has none.
+    /// The key KeePass knows the field by. Folder and expiry have none.
     fn key(&self) -> Option<&str> {
         Some(match self {
             Self::Title => fields::TITLE,
@@ -59,7 +62,7 @@ impl EntryField {
             Self::Notes => fields::NOTES,
             Self::OneTimeCode => fields::OTP,
             Self::Extra(key) => key,
-            Self::Folder => return None,
+            Self::Expires | Self::Folder => return None,
         })
     }
 }
@@ -76,6 +79,7 @@ impl std::fmt::Debug for EntryField {
             Self::Notes => formatter.write_str("Notes"),
             Self::OneTimeCode => formatter.write_str("OneTimeCode"),
             Self::Extra(key) => write!(formatter, "Extra({} chars)", key.chars().count()),
+            Self::Expires => formatter.write_str("Expires"),
             Self::Folder => formatter.write_str("Folder"),
         }
     }
@@ -95,7 +99,18 @@ impl FieldValue {
             protected,
         }
     }
+
+    fn of_time(time: NaiveDateTime) -> Self {
+        Self::new(&time.format(TIME).to_string(), false)
+    }
+
+    /// The time in UTC that an [`EntryField::Expires`] stands for.
+    pub fn time(&self) -> Option<NaiveDateTime> {
+        NaiveDateTime::parse_from_str(&self.text, TIME).ok()
+    }
 }
+
+const TIME: &str = "%Y-%m-%dT%H:%M:%S%.f";
 
 /// The value must stay in a zeroizing container. Checked at compile time, as
 /// for `EntryDraft`: reading the freed memory to prove it is undefined
@@ -122,7 +137,9 @@ impl std::fmt::Debug for FieldValue {
 pub struct FieldQuestion {
     pub field: EntryField,
     /// What the entry holds now. `None` for an extra field that was removed
-    /// there. For [`EntryField::Folder`] the text is the folder's id.
+    /// there, and for an entry that does not expire there. For
+    /// [`EntryField::Folder`] the text is the folder's id, and for
+    /// [`EntryField::Expires`] what [`FieldValue::time`] reads.
     pub theirs: Option<FieldValue>,
     /// The editor removed the extra field instead of changing it.
     pub removed_here: bool,
@@ -132,6 +149,7 @@ pub struct FieldQuestion {
 
 /// What an entry held when an editor opened it. The editor keeps this next to
 /// what the person types and hands both to [`VaultDocument::save_edit`].
+#[derive(Clone)]
 pub struct OpenedEntry {
     entry_id: String,
     group_id: String,
@@ -169,44 +187,102 @@ impl OpenedEntry {
     /// more after the question, the new value differs from it too, and the
     /// next save asks again.
     pub fn answered(&mut self, question: &FieldQuestion, took_other: bool) {
-        let opened = &mut self.fields;
-        let text = || {
-            question
-                .theirs
-                .as_ref()
-                .map(|value| value.text.clone())
-                .unwrap_or_default()
-        };
-        match &question.field {
-            EntryField::Title => opened.title = text().to_string(),
-            EntryField::Username => opened.username = text().to_string(),
-            EntryField::Password => opened.password = text(),
-            EntryField::Url => opened.url = text().to_string(),
-            EntryField::Notes => opened.notes = text().to_string(),
-            EntryField::OneTimeCode => opened.otp = text(),
-            EntryField::Folder => self.group_id = text().to_string(),
+        let mut theirs = question.theirs.clone();
+        if question.field == EntryField::Folder {
+            self.group_id = theirs.map_or_else(String::new, |folder| folder.text.to_string());
+            return;
+        }
+        // Whether an extra field is protected is compared by itself. An editor
+        // that keeps its own text also keeps the protection it opened with, so
+        // a change of that elsewhere has to go on counting as one.
+        if matches!(question.field, EntryField::Extra(_))
+            && !took_other
+            && !question.removed_here
+            && let Some(was) = self.fields.value(&question.field)
+            && let Some(theirs) = &mut theirs
+        {
+            theirs.protected = was.protected;
+        }
+        self.fields.put(&question.field, theirs);
+    }
+
+    /// Takes over what happened to the entry since it was `seen`.
+    pub(super) fn follow(&mut self, seen: &OpenedEntry, now: &OpenedEntry) {
+        let change = merge_edit(&seen.fields, &now.fields, &seen.fields);
+        for write in change.writes {
+            self.fields.put(&write.field, write.value);
+        }
+        let tags = merge_tags(&seen.fields.tags, &now.fields.tags, &self.fields.tags);
+        if let Some(tags) = tags {
+            self.fields.tags = tags;
+        }
+        change.files.apply_to(&mut self.fields.files);
+        if now.group_id != seen.group_id {
+            self.group_id.clone_from(&now.group_id);
+        }
+    }
+}
+
+impl EntryDraft {
+    /// `None` for an extra field that is not there, for an entry that never
+    /// expires, and for the folder, which is no part of the draft.
+    pub fn value(&self, field: &EntryField) -> Option<FieldValue> {
+        let (text, protected) = match field {
+            EntryField::Title => (self.title.as_str(), false),
+            EntryField::Username => (self.username.as_str(), false),
+            EntryField::Password => (self.password.as_str(), true),
+            EntryField::Url => (self.url.as_str(), false),
+            EntryField::Notes => (self.notes.as_str(), false),
+            EntryField::OneTimeCode => (self.otp.as_str(), true),
             EntryField::Extra(key) => {
-                let at = opened
-                    .custom_fields
-                    .iter()
-                    .position(|field| field.key == *key);
-                let was = at.map(|at| opened.custom_fields.remove(at));
-                if let Some(theirs) = &question.theirs {
-                    // Whether the field is protected is compared by itself. An
-                    // editor that keeps its own text also keeps the protection
-                    // it opened with, so a change of that elsewhere has to go
-                    // on counting as one.
-                    let protected = match was {
-                        Some(was) if !took_other && !question.removed_here => was.protected,
-                        _ => theirs.protected,
-                    };
-                    opened.custom_fields.push(CustomField {
-                        key: key.clone(),
-                        value: theirs.text.to_string(),
-                        protected,
-                    });
-                }
+                let extra = self.custom_fields.iter().find(|field| field.key == *key)?;
+                (extra.value.as_str(), extra.protected)
             }
+            EntryField::Expires => return self.expires.map(FieldValue::of_time),
+            EntryField::Folder => return None,
+        };
+        Some(FieldValue::new(text, protected))
+    }
+
+    /// `None` takes an extra field away and empties any other. An extra field
+    /// that is there keeps its place.
+    pub fn put(&mut self, field: &EntryField, value: Option<FieldValue>) {
+        if *field == EntryField::Expires {
+            self.expires = value.and_then(|value| value.time());
+            return;
+        }
+        let EntryField::Extra(key) = field else {
+            let text = value.map(|value| value.text).unwrap_or_default();
+            match field {
+                EntryField::Title => self.title = text.to_string(),
+                EntryField::Username => self.username = text.to_string(),
+                EntryField::Password => self.password = text,
+                EntryField::Url => self.url = text.to_string(),
+                EntryField::Notes => self.notes = text.to_string(),
+                EntryField::OneTimeCode => self.otp = text,
+                EntryField::Extra(_) | EntryField::Expires | EntryField::Folder => {}
+            }
+            return;
+        };
+        let at = self.custom_fields.iter().position(|it| it.key == *key);
+        match (at, value) {
+            (Some(at), Some(value)) => {
+                let extra = &mut self.custom_fields[at];
+                *extra = CustomField {
+                    key: key.clone(),
+                    value: value.text.to_string(),
+                    protected: value.protected,
+                };
+            }
+            (None, Some(value)) => self.custom_fields.push(CustomField {
+                key: key.clone(),
+                value: value.text.to_string(),
+                protected: value.protected,
+            }),
+            (Some(at), None) => {
+                self.custom_fields.remove(at);
+            }
+            (None, None) => {}
         }
     }
 }
@@ -259,7 +335,8 @@ impl EditDone {
     }
 }
 
-/// One field to write. `None` removes an extra field.
+/// One field to write. `None` removes an extra field, and lets an entry never
+/// expire.
 #[derive(Debug, PartialEq, Eq)]
 pub struct FieldWrite {
     pub field: EntryField,
@@ -272,6 +349,7 @@ pub struct FieldWrite {
 pub struct EditMerge {
     pub writes: Vec<FieldWrite>,
     pub tags: Option<Vec<String>>,
+    pub files: FileWrites,
     pub questions: Vec<FieldQuestion>,
 }
 
@@ -282,6 +360,7 @@ impl std::fmt::Debug for EditMerge {
             .debug_struct("EditMerge")
             .field("writes", &self.writes)
             .field("tag_count", &self.tags.as_ref().map(Vec::len))
+            .field("files", &self.files)
             .field("questions", &self.questions)
             .finish()
     }
@@ -289,7 +368,7 @@ impl std::fmt::Debug for EditMerge {
 
 impl EditMerge {
     fn is_empty(&self) -> bool {
-        self.writes.is_empty() && self.tags.is_none()
+        self.writes.is_empty() && self.tags.is_none() && self.files.is_empty()
     }
 
     /// Whether the entry has another password afterwards, or none any more.
@@ -343,7 +422,9 @@ pub fn merge_edit(opened: &EntryDraft, mine: &EntryDraft, current: &EntryDraft) 
         notes,
         tags,
         otp,
+        expires,
         custom_fields,
+        files,
     } = opened;
 
     let mut merge = EditMerge::default();
@@ -396,6 +477,20 @@ pub fn merge_edit(opened: &EntryDraft, mine: &EntryDraft, current: &EntryDraft) 
         }
     }
     merge.tags = merge_tags(tags, &mine.tags, &current.tags);
+    merge.files = merge_files(files, &mine.files, &current.files);
+    match decide(expires, &mine.expires, &current.expires) {
+        Side::Current => {}
+        Side::Mine => merge.writes.push(FieldWrite {
+            field: EntryField::Expires,
+            value: mine.value(&EntryField::Expires),
+        }),
+        Side::Ask => merge.questions.push(FieldQuestion {
+            field: EntryField::Expires,
+            theirs: current.value(&EntryField::Expires),
+            removed_here: mine.expires.is_none(),
+            secret: false,
+        }),
+    }
     merge_extras(
         custom_fields,
         &mine.custom_fields,
@@ -577,6 +672,15 @@ fn merge_tags(opened: &[String], mine: &[String], current: &[String]) -> Option<
     (merged != current).then_some(merged)
 }
 
+/// KeePass programs write some date into every entry and say in a second field
+/// whether it counts. An entry that stops expiring keeps the date there.
+pub(super) fn set_expiry(times: &mut Times, expires: Option<NaiveDateTime>) {
+    times.expires = Some(expires.is_some());
+    if expires.is_some() {
+        times.expiry = expires;
+    }
+}
+
 impl VaultDocument {
     /// Everything an editor needs to know about an entry before it lets the
     /// person type.
@@ -587,8 +691,13 @@ impl VaultDocument {
             entry_id: entry_id.to_string(),
             group_id: group.to_string(),
             in_trash: self.is_in_trash(group),
-            fields: self.held_fields(id)?,
+            fields: self.fields_and_files(id)?,
         })
+    }
+
+    /// The fields of an entry, for whoever only wants to read them.
+    pub(crate) fn fields_of(&self, entry_id: &str) -> Option<EntryDraft> {
+        self.held_fields(find_entry_id(&self.database, entry_id)?)
     }
 
     /// Saves what an editor changed, and only that. `opened` is the entry as
@@ -642,7 +751,7 @@ impl VaultDocument {
         }
 
         let current = self
-            .held_fields(entry_id)
+            .fields_and_files(entry_id)
             .ok_or(MutationError::EntryNotFound)?;
         check_names(
             &mine.custom_fields,
@@ -694,7 +803,9 @@ impl VaultDocument {
         change: impl FnOnce(&mut EntryDraft),
     ) -> Result<(), MutationError> {
         let id = find_entry_id(&self.database, entry_id).ok_or(MutationError::EntryNotFound)?;
-        let current = self.held_fields(id).ok_or(MutationError::EntryNotFound)?;
+        let current = self
+            .fields_and_files(id)
+            .ok_or(MutationError::EntryNotFound)?;
         let mut changed = current.clone();
         change(&mut changed);
         check_names(&changed.custom_fields, &[&current.custom_fields])?;
@@ -769,6 +880,10 @@ impl VaultDocument {
             entry.times.location_changed = Some(changed_at);
         }
         for write in &merge.writes {
+            if write.field == EntryField::Expires {
+                let time = write.value.as_ref().and_then(FieldValue::time);
+                set_expiry(&mut entry.times, time);
+            }
             // The folder is not a field of the entry; it is `target`.
             let Some(key) = write.field.key() else {
                 continue;
@@ -796,13 +911,27 @@ impl VaultDocument {
         if let Some(tags) = &merge.tags {
             entry.tags = tags.clone();
         }
+        for name in &merge.files.removed {
+            entry.remove_attachment_by_name(name);
+        }
+        for file in &merge.files.added {
+            entry.add_attachment(file.name(), file.value());
+        }
         entry.times.last_modification = Some(changed_at);
         self.refresh_snapshot();
         Ok(())
     }
 
+    fn fields_and_files(&self, entry_id: EntryId) -> Option<EntryDraft> {
+        Some(EntryDraft {
+            files: self.held_files(entry_id),
+            ..self.held_fields(entry_id)?
+        })
+    }
+
     /// The fields as the entry holds them. The title is the real one, not the
-    /// "Untitled" the list shows for an entry without one.
+    /// "Untitled" the list shows for an entry without one. The files are left
+    /// out, because each call would copy what is in them.
     fn held_fields(&self, entry_id: EntryId) -> Option<EntryDraft> {
         let entry = self.database.entry(entry_id)?;
         let text = |key: &str| entry.get(key).unwrap_or_default().to_string();
@@ -814,7 +943,14 @@ impl VaultDocument {
             notes: text(fields::NOTES),
             tags: entry.tags.clone(),
             otp: Zeroizing::new(text(fields::OTP)),
+            expires: entry
+                .times
+                .expires
+                .unwrap_or(false)
+                .then_some(entry.times.expiry)
+                .flatten(),
             custom_fields: collect_custom_fields(&entry),
+            files: Vec::new(),
         })
     }
 

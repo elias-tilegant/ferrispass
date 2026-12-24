@@ -51,6 +51,7 @@ pub struct Switch {
     note: Option<SharedString>,
     checked: bool,
     disabled: bool,
+    at_the_end: bool,
     frame: Option<FocusHandle>,
     on_change: Option<ChangeHandler>,
 }
@@ -67,6 +68,7 @@ impl Switch {
             note: None,
             checked: false,
             disabled: false,
+            at_the_end: false,
             frame: None,
             on_change: None,
         }
@@ -79,6 +81,13 @@ impl Switch {
 
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// The label comes first and the track stands at the end of the line, as
+    /// in a list of settings that has its values there.
+    pub fn at_the_end(mut self) -> Self {
+        self.at_the_end = true;
         self
     }
 
@@ -139,6 +148,9 @@ impl RenderOnce for Switch {
             .child(
                 div()
                     .flex()
+                    .when(self.at_the_end, |this| {
+                        this.flex_row_reverse().justify_between()
+                    })
                     .items_center()
                     .gap(u(dimension::SPACE_8))
                     .child(
@@ -338,5 +350,23 @@ mod tests {
             note.bounds().top() >= switch.bounds().bottom(),
             "the sentence is below the switch: {note:?}, switch {switch:?}"
         );
+    }
+    /// In a list of settings the track stands at the end of the line, and the
+    /// label still belongs to it.
+    #[gpui::test]
+    fn the_track_can_stand_at_the_end(cx: &mut TestAppContext) {
+        let changed = Rc::new(Cell::new(None));
+        let kept = changed.clone();
+        let cx = probe::window(cx, move |_, _| {
+            let kept = kept.clone();
+            let switch = Switch::new("symbols", text("Symbols"))
+                .at_the_end()
+                .on_change(move |on, _, _| kept.set(Some(*on)));
+            div().w(px(300.)).child(switch).into_any_element()
+        });
+        let track = cx.debug_bounds("fp-switch-track").expect("the track");
+        assert_eq!(track.right(), px(300.));
+        cx.simulate_click(track.center(), Modifiers::default());
+        assert_eq!(changed.get(), Some(true));
     }
 }

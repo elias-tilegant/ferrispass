@@ -21,6 +21,10 @@ impl AppState {
         self.sync_status = sync;
     }
 
+    pub(crate) fn set_update_status_for_test(&mut self, status: UpdateStatus) {
+        self.update_status = status;
+    }
+
     pub(crate) fn use_entry_for_test(&mut self, id: &str, at: DateTime<Local>) {
         let VaultStatus::Open { last_used, .. } = &mut self.vault else {
             panic!("no vault is open");

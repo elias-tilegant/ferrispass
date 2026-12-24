@@ -463,7 +463,8 @@ mod tests {
                     };
                     div().w(px(500.)).child(line).into_any_element()
                 });
-                cx.debug_bounds("fp-label").expect("the label")
+                let last = landscape.map_or("fp-label Systemlinie", |_| "fp-label EWM");
+                cx.debug_bounds(last).expect("the label")
             };
             let one = height(cx, None);
             let two = height(cx, Some("EWM"));

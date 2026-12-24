@@ -261,7 +261,7 @@ pub struct Notice {
     tone: NoticeTone,
     icon: FpIcon,
     sentence: SharedString,
-    verb: Option<QuietVerb>,
+    verbs: Vec<QuietVerb>,
 }
 
 impl Notice {
@@ -278,13 +278,14 @@ impl Notice {
             tone,
             icon,
             sentence: sentence.into(),
-            verb: None,
+            verbs: Vec::new(),
         }
     }
 
-    /// What to do about it, at the end of the line.
+    /// What to do about it, at the end of the line. Two of them stand below
+    /// the sentence: a password was rolled, and the website has the old one.
     pub fn verb(mut self, verb: QuietVerb) -> Self {
-        self.verb = Some(verb.tone(VerbTone::Primary));
+        self.verbs.push(verb.tone(VerbTone::Primary));
         self
     }
 }
@@ -293,6 +294,7 @@ impl RenderOnce for Notice {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.ds().colors;
         let narrow = self.shape.narrow();
+        let several = self.verbs.len() > 1;
         let ink = match self.tone {
             NoticeTone::News => colors.text_secondary.hsla,
             NoticeTone::Attention => colors.status_attention_text.hsla,
@@ -308,7 +310,9 @@ impl RenderOnce for Notice {
             .id(self.id)
             .py(u(5.))
             .map(|this| {
-                if narrow {
+                if several {
+                    this.pb_0()
+                } else if narrow {
                     this.min_w(px(0.)).max_w_full()
                 } else {
                     // A long verb gets no more than the other half.
@@ -327,21 +331,38 @@ impl RenderOnce for Notice {
         let stacked = shape.stacked();
         let says = div()
             .debug_selector(|| "fp-notice".into())
-            .flex()
-            .items_start()
-            .min_h(u(dimension::HEIGHT_CONTROL))
-            .gap_x(u(dimension::SPACE_12))
-            .when(narrow, |this| this.flex_wrap())
-            .child(sentence)
-            .children(self.verb.map(|verb| {
-                let side = u(-dimension::SPACE_8);
+            .map(|this| {
+                if several {
+                    return this;
+                }
+                this.flex()
+                    .items_start()
+                    .min_h(u(dimension::HEIGHT_CONTROL))
+                    .gap_x(u(dimension::SPACE_12))
+                    .when(narrow, |this| this.flex_wrap())
+            })
+            .child(sentence);
+        let verbs = self.verbs.into_iter().map(|verb| {
+            div()
+                .flex()
+                .min_w(px(0.))
+                .max_w_full()
+                .child(verb.in_shape(shape))
+        });
+        let side = u(-dimension::SPACE_8);
+        let says = if several {
+            says.child(
                 div()
                     .flex()
-                    .min_w(px(0.))
-                    .max_w_full()
-                    .map(|this| if narrow { this.ml(side) } else { this.mr(side) })
-                    .child(verb.in_shape(shape))
-            }));
+                    .flex_wrap()
+                    .pt(u(dimension::SPACE_4))
+                    .ml(side)
+                    .gap_x(u(dimension::SPACE_8))
+                    .children(verbs),
+            )
+        } else {
+            says.children(verbs.map(|verb| if narrow { verb.ml(side) } else { verb.mr(side) }))
+        };
         // Without a column for labels the sign stands before the sentence,
         // also when that takes several lines.
         let value = if stacked {
@@ -685,6 +706,35 @@ mod tests {
         });
         assert_eq!(heard::read_out(&said), [("Not saved.", Live::Assertive)]);
         assert_eq!(said.len(), 1);
+    }
+
+    /// One verb stands at the end of the sentence, two below it, with the
+    /// first on the axis like the sentence. All of them can be pressed.
+    #[gpui::test]
+    fn two_verbs_of_a_notice_stand_below(cx: &mut TestAppContext) {
+        for step in [EntryStep::Full, EntryStep::Narrow, EntryStep::Stacked] {
+            for (count, below) in [(1, false), (2, true)] {
+                let cx = probe::window(cx, move |window, _| {
+                    window.set_rem_size(px(13.));
+                    let words = "The new password is saved.";
+                    let shape = EntryShape::of(step);
+                    let notice = Notice::new("n", shape, NoticeTone::News, FpIcon::Dice, words);
+                    let verbs = ["Copy the previous one", "Done"].into_iter().take(count);
+                    let notice = verbs.enumerate().fold(notice, |notice, (at, verb)| {
+                        notice.verb(QuietVerb::new(("verb", at), verb))
+                    });
+                    div().w(px(700.)).child(notice).into_any_element()
+                });
+                let words = cx.debug_bounds("fp-notice").expect("the sentence");
+                let verb = cx.debug_bounds("fp-quiet-verb").expect("the last verb");
+                let under = verb.top() >= words.top() + px(20.);
+                assert_eq!(under, below, "{step:?} with {count}: {verb:?} {words:?}");
+                // The ground of a verb reaches a little past the edge, its
+                // word does not.
+                let edge = px(700. + dimension::SPACE_8);
+                assert!(verb.right() <= edge, "{step:?} with {count}");
+            }
+        }
     }
 
     /// Either half of the line under the title may be missing, and the other

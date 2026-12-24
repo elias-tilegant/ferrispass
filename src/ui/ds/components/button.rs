@@ -219,6 +219,8 @@ pub struct Button {
     keys: Vec<Keystroke>,
     /// Whether a line around the button says where it ends.
     edged: bool,
+    /// Whether it lies in a box on the page.
+    boxed: bool,
     /// Instead of the text style of the button's size.
     label_style: Option<TextStyle>,
     default: DefaultRole,
@@ -272,6 +274,7 @@ impl Button {
             icon: None,
             keys: Vec::new(),
             edged: false,
+            boxed: false,
             label_style: None,
             default: DefaultRole::default(),
             disabled: false,
@@ -354,6 +357,14 @@ impl Button {
         self
     }
 
+    /// For a secondary button in a box on the page, such as in a question. In
+    /// dark the box is darker than the page, and the usual surface is hard to
+    /// tell from it: this one is a step lighter, with a hairline around it.
+    pub(super) fn boxed(mut self) -> Self {
+        self.boxed = true;
+        self
+    }
+
     /// The label in the regular weight, for a button on the line of the one
     /// action a view is for, which alone is semibold there.
     pub(super) fn regular(mut self) -> Self {
@@ -406,7 +417,12 @@ impl Button {
             let (surface, text) = self.kind.disabled_colors(colors);
             (surface, None, text)
         } else {
-            let (surface, hover, text) = self.kind.colors(colors);
+            let (mut surface, mut hover, text) = self.kind.colors(colors);
+            if self.boxed {
+                let paper = colors.bg_entry_hover.hsla;
+                surface = Some(paper);
+                hover = paper.blend(text.opacity(0.06));
+            }
             (surface, self.takes_clicks().then_some(hover), text)
         };
         let description = if self.disabled {
@@ -514,14 +530,18 @@ impl Button {
             .children(glyph)
             .child(content)
             .children(keycaps)
-            .when(self.edged, |this| {
+            .when(self.edged || self.boxed, |this| {
                 // Over the surface, so that it takes no room.
                 let edge = div()
                     .debug_selector(|| "fp-button-edge".into())
                     .absolute()
                     .inset_0()
                     .border_1()
-                    .border_color(colors.border_control.hsla);
+                    .border_color(if self.boxed {
+                        colors.entry_line.hsla
+                    } else {
+                        colors.border_control.hsla
+                    });
                 this.child(if capsule {
                     edge.rounded_full()
                 } else {

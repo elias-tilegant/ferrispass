@@ -5,3 +5,4 @@
 pub mod main;
 pub mod panel;
 mod press;
+pub mod settings;

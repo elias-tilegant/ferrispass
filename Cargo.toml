@@ -65,6 +65,9 @@ rust-embed = "8"
 anyhow = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 zxcvbn = { version = "3", default-features = false }
+# Takes the marks off letters, so that "Muller" is found in "Müller". It is in
+# the lock already, because `url` brings it.
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 thiserror = "2"
 rand = "0.9"
 # The only HTTP transport: sign-in, Graph metadata, vault and update-bundle
@@ -167,9 +170,17 @@ core-foundation = "0.10"
 # the NSError deref in the reply block); that's why the workspace lint
 # is `unsafe_code = "deny"` rather than `forbid`.
 objc2-local-authentication = "0.3"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSAccessibility", "NSApplication", "NSBitmapImageRep", "NSButton", "NSControl", "NSEvent", "NSImage", "NSImageRep", "NSMenu", "NSMenuItem", "NSResponder", "NSRunningApplication", "NSScreen", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSView", "NSWindow", "NSPasteboard", "NSPasteboardItem", "NSWorkspace", "libc"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSAccessibility", "NSApplication", "NSBitmapImageRep", "NSButton", "NSControl", "NSEvent", "NSFont", "NSFontDescriptor", "NSImage", "NSImageRep", "NSImageView", "NSMenu", "NSMenuItem", "NSPrintInfo", "NSPrintOperation", "NSResponder", "NSRunningApplication", "NSScreen", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSView", "NSWindow", "NSPasteboard", "NSPasteboardItem", "NSWorkspace", "libc"] }
 objc2-foundation = "0.3"
+# The emergency sheet is set with CoreText on a page of CoreGraphics
+# (`src/platform/paper.rs`). GPUI already brings all three.
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFArray", "CFAttributedString", "CFCGTypes", "CFData", "CFDictionary", "CFString"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGColor", "CGContext", "CGDataConsumer", "CGPDFContext", "CGPath"] }
+objc2-core-text = { version = "0.3", default-features = false, features = ["std", "CTFont", "CTFontDescriptor", "CTFontManager", "CTLine", "CTStringAttributes", "CTTypesetter", "objc2-core-graphics"] }
 objc2 = "0.6"
+# GPUI hands its native view over through this crate, and the print dialog
+# needs the window that view is in.
+raw-window-handle = "0.6"
 block2 = "0.6"
 
 [dev-dependencies]

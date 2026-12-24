@@ -106,11 +106,8 @@ impl AppState {
         target: &Path,
         cx: &mut Context<Self>,
     ) -> Result<(), RemovalRefused> {
-        if let Some(unsaved) = self.unsaved_in(target) {
-            return Err(unsaved);
-        }
-        if self.connects_another(target) {
-            return Err(RemovalRefused::AnotherConnects);
+        if let Some(why) = self.what_holds_up_removal(target) {
+            return Err(why);
         }
         let used_touch_id = self.uses_touch_id(target);
         if !self.forget_enrollment(target) {
@@ -144,6 +141,7 @@ impl AppState {
                 } else if !is_opening && state.vault_session_id_for(&target).is_none() {
                     if state.forget_notes_about(&target).is_ok() {
                         state.remove_recent(&target, cx);
+                        state.forget_made_here(&target, cx);
                     } else {
                         let vault = state.name_in_the_list(&target);
                         let stays = crate::tr!("vault_settings.remove.notes_stay", vault = vault);
@@ -192,6 +190,14 @@ impl AppState {
         Ok(())
     }
 
+    /// Why [`Self::remove_vault`] would not even begin right now.
+    pub fn what_holds_up_removal(&self, target: &Path) -> Option<RemovalRefused> {
+        self.unsaved_in(target).or_else(|| {
+            self.connects_another(target)
+                .then_some(RemovalRefused::AnotherConnects)
+        })
+    }
+
     /// The name of the vault at `target`, with its folder if another one in the
     /// list has the same name.
     pub fn name_in_the_list(&self, target: &Path) -> gpui::SharedString {
@@ -211,15 +217,7 @@ impl AppState {
                 RemovalRefused::UnsavedBehindTheLock
             });
         }
-        let edited = self.is_active_vault(target)
-            && matches!(
-                self.overlay,
-                Overlay::AddEntry
-                    | Overlay::EditEntry { .. }
-                    | Overlay::AddGroup { .. }
-                    | Overlay::RenameGroup { .. }
-            );
-        if edited {
+        if self.is_active_vault(target) && self.has_open_editor() {
             return Some(RemovalRefused::Unsaved);
         }
         let session = self.vault_session_id_for(target)?;
@@ -229,6 +227,18 @@ impl AppState {
             let waits = self.unpersisted_vault_sessions.contains(&session);
             waits.then_some(RemovalRefused::Unsaved)
         }
+    }
+
+    /// Whether somebody edits something in the vault in front. What is typed
+    /// there goes when another vault takes its place.
+    pub(super) fn has_open_editor(&self) -> bool {
+        matches!(
+            self.overlay,
+            Overlay::AddEntry
+                | Overlay::EditEntry { .. }
+                | Overlay::AddGroup { .. }
+                | Overlay::RenameGroup { .. }
+        )
     }
 
     /// Takes one vault out of memory. Another unlocked one comes to the front
@@ -241,9 +251,6 @@ impl AppState {
         }
         if was_in_front {
             self.park_active();
-            if self.overlay == Overlay::Connect {
-                self.overlay = Overlay::None;
-            }
         }
         self.parked_order.retain(|path| path != target);
         self.merged_files.retain(|path| path != target);

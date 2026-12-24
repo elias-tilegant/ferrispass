@@ -355,7 +355,7 @@ fn after_saving(shape: EntryShape, scene: Scene) -> Advice {
 fn leaving(samples: &super::Samples, shape: EntryShape, scene: Scene) -> Vec<AnyElement> {
     let all_new = scene == Scene::AllNew;
     let day = (scene != Scene::NoDay).then(last_day);
-    let open = quiet("open", tr!("after_leave.step.access.open")).leaves();
+    let open = quiet("open", tr!("after_leave.step.access.open")).leads_out();
     let row = |id: &'static str, number: usize, done: bool, title: SharedString, why| {
         let mark = if done {
             RowMark::Done
@@ -520,7 +520,7 @@ pub fn scene(
                 step(1, tr!("security.step.website.title")).verb(
                     quiet("open", tr!("security.step.website.open"))
                         .tone(VerbTone::Primary)
-                        .leaves(),
+                        .leads_out(),
                 ),
             )
             .step(enter_here(tr!("security.step.enter.the_website")))

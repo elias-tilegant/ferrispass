@@ -1676,19 +1676,61 @@ const STANDARD_MESSAGES: [&str; 24] = [
     "msg.security_model",
 ];
 
-/// Texts that open alike on purpose. Quick access and the main window name
-/// the same step, each with what its keys can do: the panel's bar has room for
-/// the user and offers ⌘1, the window's button and its line do not. The
-/// question before a folder goes for good is one for an empty folder and
-/// another for one with something in it.
-const MEANT_ALIKE: [[&str; 2]; 2] = [
-    ["main.action.sign_in", "quick.footer.sap_login"],
-    ["main.folder.delete_forever", "main.folder.delete_with_all"],
+/// Texts that open alike on purpose.
+const MEANT_ALIKE: [&[&str]; 10] = [
+    // The old editor and the new one ask about the same thing. The new one
+    // says since when, and the old one goes.
+    &["editor.changed.password", "main.edit.changed_elsewhere"],
+    // Quick access and the main window name the same step, each with what its
+    // keys can do: the panel's bar has room for the user and offers ⌘1, the
+    // window's button and its line do not.
+    &["main.action.sign_in", "quick.footer.sap_login"],
+    // The row in the editor goes on to a name, and its sign says so. The plus
+    // in the sidebar is called by what it makes.
+    &["main.edit.new_folder_in", "main.folder.new_in"],
+    // The question before a folder goes for good is one for an empty folder and
+    // another for one with something in it.
+    &["main.folder.delete_forever", "main.folder.delete_with_all"],
+    // Where a new password has to be changed too. Each place has a sentence of
+    // its own, since the words around it differ: on a website, in a router.
+    &[
+        "main.password.then_elsewhere",
+        "main.password.then_router",
+        "main.password.then_server",
+        "main.password.then_system",
+        "main.password.then_website",
+    ],
+    &[
+        "main.password.now_elsewhere",
+        "main.password.now_router",
+        "main.password.now_server",
+        "main.password.now_website",
+    ],
+    &["main.password.now_system", "main.password.now_system_team"],
+    // The editor names whatever is missing, the sign-in only the number.
+    &["main.edit.missing", "msg.sap_missing_sysnr"],
+    // A file and a key, and what each should have been.
+    &["lock.error.not_a_vault", "main.edit.key_wrong"],
+    // A place inside a sentence, and a line of its own.
+    &["start.where", "vault_settings.file.folder"],
 ];
 
 /// How many words two texts may share at their start before they count as
 /// the same message written twice.
 const SAME_OPENING: usize = 4;
+
+/// One message in several forms, of which a page shows the one that fits. To
+/// the rule they are one text, as the two forms of a plural are.
+const FORMS: [&str; 2] = ["start.ready.vault", "start.where"];
+
+/// The editor and the samples of its parts in the gallery say the same until
+/// the editor is drawn. Then the samples have its words, and theirs go.
+fn is_editor_and_sample(duplicate: &str) -> bool {
+    let keys = duplicate.split(" start alike").next().unwrap_or_default();
+    matches!(keys.split(" and ").collect::<Vec<_>>()[..], [editor, sample]
+        if editor.starts_with("editor.")
+            && (sample.starts_with("main.edit.") || sample.starts_with("main.password.")))
+}
 
 /// The first words of `text`, lower case, placeholders as `%`. `None` for a
 /// text too short to compare.
@@ -1716,6 +1758,11 @@ fn near_duplicates(texts: &BTreeMap<String, String>) -> Vec<String> {
             let message = key
                 .strip_suffix(".one")
                 .or_else(|| key.strip_suffix(".other"))
+                .or_else(|| {
+                    FORMS.into_iter().find(|message| {
+                        (key.strip_prefix(message)).is_some_and(|form| form.starts_with('.'))
+                    })
+                })
                 .unwrap_or(key);
             by_opening.entry(opening).or_default().insert(message);
         }
@@ -1756,7 +1803,7 @@ fn msg_unique() {
             let meant = MEANT_ALIKE
                 .iter()
                 .any(|pair| duplicate.starts_with(&format!("{} start alike", pair.join(" and "))));
-            if meant {
+            if meant || is_editor_and_sample(&duplicate) {
                 continue;
             }
             problems.push(format!("{}: {duplicate}", language.code()));

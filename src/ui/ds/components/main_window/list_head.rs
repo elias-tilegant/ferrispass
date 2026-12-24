@@ -891,9 +891,13 @@ pub struct GroupHead {
     pushed: Pixels,
 }
 
-/// How far the head over rows of two lines has gone up when its name stands
-/// where the head that sticks has it, in points. There the two change places.
-pub const GROUP_HEAD_STICKS: f32 = dimension::SPACE_12 - dimension::SPACE_6;
+/// How far a head has gone up when its name stands where the head that sticks
+/// has it, in points: over rows of two lines and over compact ones. There the
+/// two change places.
+pub const GROUP_HEAD_STICKS: (f32, f32) = (
+    dimension::SPACE_12 - dimension::SPACE_6,
+    dimension::SPACE_8 - dimension::SPACE_6,
+);
 
 /// The height of a group head over rows of two lines and over compact rows,
 /// in points.

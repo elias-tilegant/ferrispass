@@ -100,17 +100,12 @@ pub fn load(account_email: &str) -> Result<Option<String>, TokenError> {
 
 /// Remove the refresh token for the given account. No-op when the entry
 /// already doesn't exist (Disconnect should be safe to retry).
-pub fn delete(account_email: &str) -> Result<(), TokenError> {
-    super::lock::held(super::lock::INTERACTIVE, || {
-        let _guard = locked();
-        let entry = Entry::new(SERVICE, account_email)?;
-        match entry.delete_credential() {
-            Ok(()) => Ok(()),
-            Err(keyring::Error::NoEntry) => Ok(()),
-            Err(e) => Err(e.into()),
-        }
-    })
-    .unwrap_or_else(|reason| Err(reason.into()))
+///
+/// Whether another vault needs it is asked in the same hold of the
+/// cross-process lock, so the caller has that already.
+pub(super) fn delete_unlocked(account_email: &str) -> Result<(), TokenError> {
+    let _guard = locked();
+    remove(account_email)
 }
 
 /// Replace the stored refresh token, but only while the one we started from
@@ -136,6 +131,10 @@ pub fn replace(account_email: &str, expected: &str, rotated: &str) -> Result<boo
 }
 
 fn read(account_email: &str) -> Result<Option<String>, TokenError> {
+    #[cfg(test)]
+    if let Some(keychain) = fake::instead() {
+        return keychain.read(account_email);
+    }
     let entry = Entry::new(SERVICE, account_email)?;
     match entry.get_password() {
         Ok(secret) => Ok(Some(secret)),
@@ -145,22 +144,114 @@ fn read(account_email: &str) -> Result<Option<String>, TokenError> {
 }
 
 fn write(account_email: &str, refresh_token: &str) -> Result<(), TokenError> {
+    #[cfg(test)]
+    if let Some(keychain) = fake::instead() {
+        return keychain.write(account_email, refresh_token);
+    }
     let entry = Entry::new(SERVICE, account_email)?;
     entry.set_password(refresh_token)?;
     Ok(())
 }
 
+fn remove(account_email: &str) -> Result<(), TokenError> {
+    #[cfg(test)]
+    if let Some(keychain) = fake::instead() {
+        return keychain.remove(account_email);
+    }
+    let entry = Entry::new(SERVICE, account_email)?;
+    match entry.delete_credential() {
+        Ok(()) => Ok(()),
+        Err(keyring::Error::NoEntry) => Ok(()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// A keychain for the tests, one for each thread. Without one a test that
+/// gets here fails, and does not touch the keychain of the person who runs it.
+#[cfg(test)]
+pub(crate) mod fake {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    use std::rc::Rc;
+
+    use super::TokenError;
+
+    #[derive(Default)]
+    pub struct Keychain {
+        tokens: RefCell<HashMap<String, String>>,
+        /// Somebody pressed "Deny" when macOS asked.
+        is_denied: bool,
+    }
+
+    thread_local! {
+        static HERE: RefCell<Option<Option<Rc<Keychain>>>> = const { RefCell::new(None) };
+    }
+
+    /// An empty keychain for this test.
+    pub fn empty() -> Rc<Keychain> {
+        put(Keychain::default())
+    }
+
+    /// One that gives nothing away and takes nothing.
+    pub fn denied() -> Rc<Keychain> {
+        put(Keychain {
+            is_denied: true,
+            ..Keychain::default()
+        })
+    }
+
+    fn put(keychain: Keychain) -> Rc<Keychain> {
+        let keychain = Rc::new(keychain);
+        HERE.set(Some(Some(keychain.clone())));
+        keychain
+    }
+
+    /// For the one test that is only run by hand.
+    pub(super) fn use_the_real_one() {
+        HERE.set(Some(None));
+    }
+
+    pub(super) fn instead() -> Option<Rc<Keychain>> {
+        HERE.with_borrow(Clone::clone)
+            .expect("a test must not reach the keychain")
+    }
+
+    impl Keychain {
+        pub fn read(&self, account: &str) -> Result<Option<String>, TokenError> {
+            self.asks()?;
+            Ok(self.tokens.borrow().get(account).cloned())
+        }
+
+        pub(super) fn write(&self, account: &str, token: &str) -> Result<(), TokenError> {
+            self.asks()?;
+            (self.tokens.borrow_mut()).insert(account.to_owned(), token.to_owned());
+            Ok(())
+        }
+
+        pub(super) fn remove(&self, account: &str) -> Result<(), TokenError> {
+            self.asks()?;
+            self.tokens.borrow_mut().remove(account);
+            Ok(())
+        }
+
+        fn asks(&self) -> Result<(), TokenError> {
+            if self.is_denied {
+                let denied = Box::new(std::io::Error::other("denied"));
+                return Err(keyring::Error::NoStorageAccess(denied).into());
+            }
+            Ok(())
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    //! These tests touch the real macOS Keychain. They're `#[ignore]` by
-    //! default so `cargo test` stays hermetic; run them explicitly with:
+    //! Against a keychain of the test. The last one takes the real one of
+    //! macOS and is run by hand:
     //!
     //! ```sh
     //! cargo test --lib sync::tokens -- --ignored
     //! ```
-    //!
-    //! On CI / Linux they'd fail without a working backend; gating on
-    //! `target_os = "macos"` keeps that noise away.
 
     use super::*;
 
@@ -176,61 +267,70 @@ mod tests {
         assert!(!broken.is_busy(), "waiting cannot make the lock appear");
     }
 
+    #[test]
+    #[should_panic(expected = "a test must not reach the keychain")]
+    fn a_test_does_not_get_to_the_real_keychain() {
+        let _ = load("somebody@ferrispass.invalid");
+    }
+
     /// A refresh that finishes after the user disconnected, or after they
     /// reconnected the same account, must not write. Blind stores recreated
     /// an entry for a relationship that was over, or replaced a live token
     /// with a stale one.
-    #[cfg(target_os = "macos")]
     #[test]
-    #[ignore = "touches real macOS Keychain - run explicitly with --ignored"]
     fn replace_only_writes_over_the_token_it_started_from() {
-        let account = format!("replace-{}@ferrispass.invalid", std::process::id());
-        let _ = delete(&account);
+        fake::empty();
+        let account = "replace@ferrispass.invalid";
 
         // Nothing stored: a disconnect got there first.
-        assert!(!replace(&account, "old", "rotated").expect("keychain"));
-        assert_eq!(load(&account).expect("keychain"), None);
+        assert!(!replace(account, "old", "rotated").expect("keychain"));
+        assert_eq!(load(account).expect("keychain"), None);
 
-        store(&account, "old").expect("keychain");
-        assert!(replace(&account, "old", "rotated").expect("keychain"));
-        assert_eq!(
-            load(&account).expect("keychain").as_deref(),
-            Some("rotated")
-        );
+        store(account, "old").expect("keychain");
+        assert!(replace(account, "old", "rotated").expect("keychain"));
+        assert_eq!(load(account).expect("keychain").as_deref(), Some("rotated"));
 
         // Something newer is stored: a reconnect got there first.
-        store(&account, "from-a-newer-connection").expect("keychain");
-        assert!(!replace(&account, "old", "rotated").expect("keychain"));
+        store(account, "from-a-newer-connection").expect("keychain");
+        assert!(!replace(account, "old", "rotated").expect("keychain"));
         assert_eq!(
-            load(&account).expect("keychain").as_deref(),
+            load(account).expect("keychain").as_deref(),
             Some("from-a-newer-connection")
         );
+    }
 
-        delete(&account).expect("keychain");
+    #[test]
+    fn a_token_is_stored_replaced_and_removed() {
+        fake::empty();
+        round_trip("round-trip@ferrispass.invalid");
     }
 
     #[cfg(target_os = "macos")]
     #[test]
     #[ignore = "touches real macOS Keychain - run explicitly with --ignored"]
-    fn round_trip_store_load_delete() {
-        let account = format!("test-{}@ferrispass.invalid", std::process::id());
+    fn the_real_keychain_does_the_same() {
+        fake::use_the_real_one();
+        round_trip(&format!("test-{}@ferrispass.invalid", std::process::id()));
+    }
+
+    fn round_trip(account: &str) {
         let token = "abc123-refresh-token";
 
         // Pre-clean in case a prior run left state behind.
-        let _ = delete(&account);
-        assert_eq!(load(&account).unwrap(), None);
+        let _ = delete_unlocked(account);
+        assert_eq!(load(account).unwrap(), None);
 
-        store(&account, token).unwrap();
-        assert_eq!(load(&account).unwrap().as_deref(), Some(token));
+        store(account, token).unwrap();
+        assert_eq!(load(account).unwrap().as_deref(), Some(token));
 
         // Overwrite must replace, not append.
-        store(&account, "rotated").unwrap();
-        assert_eq!(load(&account).unwrap().as_deref(), Some("rotated"));
+        store(account, "rotated").unwrap();
+        assert_eq!(load(account).unwrap().as_deref(), Some("rotated"));
 
-        delete(&account).unwrap();
-        assert_eq!(load(&account).unwrap(), None);
+        delete_unlocked(account).unwrap();
+        assert_eq!(load(account).unwrap(), None);
 
         // Second delete must be a no-op (idempotent - Disconnect retries).
-        delete(&account).unwrap();
+        delete_unlocked(account).unwrap();
     }
 }

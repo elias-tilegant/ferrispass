@@ -55,7 +55,11 @@ use crate::ui::ds::typography::{TextStyle, TextStyled as _, tabular_figures, u};
 use crate::{tp, tr};
 
 /// How many dots a hidden secret is, whatever its length.
-const DOTS: usize = 12;
+pub(super) const DOTS: usize = 12;
+
+/// The height of a line of dots, and how far they stand apart, in points.
+const DOTS_LINE: f32 = 18.;
+pub(super) const DOT_GAP: f32 = 4.5;
 
 /// How many dots each half of a hidden code is.
 const CODE_DOTS: usize = 3;
@@ -104,6 +108,7 @@ pub struct FieldLine {
     shape: EntryShape,
     label: SharedString,
     shown: Shown,
+    number: bool,
     assistive: bool,
     copied: Copied,
     flash: bool,
@@ -173,6 +178,7 @@ impl FieldLine {
             shape,
             label,
             shown,
+            number: false,
             assistive: false,
             copied: Copied::No,
             flash: false,
@@ -193,6 +199,14 @@ impl FieldLine {
         if let Shown::Secret(slot) = &mut self.shown {
             *slot = Some(secret);
         }
+        self
+    }
+
+    /// The secret is the number of a card, its PIN or its security code. The
+    /// long one shows in groups of four, and none of them has a color: there is
+    /// nothing its digits stand apart from. What is copied is up to the caller.
+    pub fn number(mut self) -> Self {
+        self.number = true;
         self
     }
 
@@ -344,36 +358,89 @@ fn cut(value: SharedString, style: TextStyle) -> Div {
 
 /// `groups` of round dots, a little apart. They are shapes, so nothing can
 /// read or count them as text.
-pub(super) fn dots(groups: &[usize], colors: &ColorSet) -> Div {
-    let color = colors.text_secondary.hsla;
+fn dots(groups: &[usize], colors: &ColorSet) -> Div {
     div()
         .debug_selector(|| "fp-field-dots".into())
         .flex()
         .flex_none()
         .items_center()
-        .h(u(18.))
-        .gap(u(4.5))
+        .h(u(DOTS_LINE))
+        .gap(u(DOT_GAP))
         .children(groups.iter().enumerate().flat_map(move |(at, count)| {
             let gap = (at > 0).then(|| div().flex_none().w(u(5.)));
-            gap.into_iter().chain((0..*count).map(move |_| {
-                div()
-                    .flex_none()
-                    .size(u(dimension::SPACE_6))
-                    .rounded_full()
-                    .bg(color)
-            }))
+            gap.into_iter().chain((0..*count).map(move |_| dot(colors)))
+        }))
+}
+
+/// One dot.
+fn dot(colors: &ColorSet) -> Div {
+    div()
+        .flex_none()
+        .size(u(dimension::SPACE_6))
+        .rounded_full()
+        .bg(colors.text_secondary.hsla)
+}
+
+/// Up to `most` dots `gap` points apart, as many as have room: none of them is
+/// cut, and none goes on below.
+pub(super) fn dots_with_room(most: usize, gap: f32, colors: &ColorSet) -> Div {
+    let line = u(DOTS_LINE);
+    // The ones without room go to a second line, which does not show.
+    div()
+        .debug_selector(|| "fp-field-dots".into())
+        .flex()
+        .flex_wrap()
+        .min_w(px(0.))
+        .h(line)
+        .overflow_hidden()
+        .gap_x(u(gap))
+        .children((0..most).map(|_| {
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .h(line)
+                .child(dot(colors))
         }))
 }
 
 /// The dots of a hidden secret, as many for each.
-pub(super) fn hidden_dots(colors: &ColorSet) -> Div {
+fn hidden_dots(colors: &ColorSet) -> Div {
     dots(&[DOTS], colors)
+}
+
+/// The number of a card as people read it out: 13 to 19 digits in groups of
+/// four, whatever stood between them. Any other is shown as it was typed, such
+/// as the one of a library card.
+pub(super) fn card_number(typed: &str) -> Zeroizing<String> {
+    let mut digits = Zeroizing::new(String::with_capacity(typed.len()));
+    digits.extend(typed.chars().filter(|c| !matches!(c, ' ' | '-')));
+    if !(13..=19).contains(&digits.len()) || !digits.bytes().all(|c| c.is_ascii_digit()) {
+        return Zeroizing::new(typed.to_string());
+    }
+    // As long as it gets, so that no copy is left where it grew.
+    let mut groups = Zeroizing::new(String::with_capacity(digits.len() + 4));
+    for (at, digit) in digits.chars().enumerate() {
+        if at > 0 && at % 4 == 0 {
+            groups.push(' ');
+        }
+        groups.push(digit);
+    }
+    groups
 }
 
 /// The colors of a shown secret by the place in its text: digits and symbols
 /// stand apart from letters. An accent of its own belongs to its letter, and
-/// what makes up one emoji stays together.
-fn secret_colors(secret: &str, colors: &ColorSet) -> Vec<(Range<usize>, HighlightStyle)> {
+/// what makes up one emoji stays together. In a `number` there are no letters,
+/// so it has the color of the text.
+pub(super) fn secret_colors(
+    secret: &str,
+    number: bool,
+    colors: &ColorSet,
+) -> Vec<(Range<usize>, HighlightStyle)> {
+    if number {
+        return Vec::new();
+    }
     let mut marks: Vec<(Range<usize>, HighlightStyle)> = Vec::new();
     // Whether the character before has a color, and whether it joins the next.
     let (mut apart, mut joined) = (false, false);
@@ -404,9 +471,14 @@ fn secret_colors(secret: &str, colors: &ColorSet) -> Vec<(Range<usize>, Highligh
 }
 
 impl RenderOnce for FieldLine {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.ds().colors;
         let shape = self.shape;
+        if let Shown::Secret(Some(secret)) = &mut self.shown
+            && self.number
+        {
+            *secret = card_number(secret);
+        }
         let name = self.spoken_name();
         let in_tree = self.spoken_value();
         let revealed = matches!(self.shown, Shown::Secret(Some(_)));
@@ -429,7 +501,7 @@ impl RenderOnce for FieldLine {
             Shown::Text(value) => Some(cut(value, TextStyle::Body).into_any_element()),
             Shown::Identifier(value) => Some(cut(value, TextStyle::Identifier).into_any_element()),
             Shown::Secret(Some(secret)) => {
-                let marks = secret_colors(&secret, colors);
+                let marks = secret_colors(&secret, self.number, colors);
                 Some(
                     div()
                         .debug_selector(|| "fp-field-secret".into())
@@ -675,6 +747,32 @@ impl RenderOnce for FieldLine {
 
 #[cfg(test)]
 mod tests {
+    /// Cards have 13 to 19 digits. Whatever else has a number, such as a
+    /// library card, shows it the way somebody typed it.
+    #[test]
+    fn the_number_of_a_card_has_groups_of_four() {
+        for (typed, shown) in [
+            ("0000111122223333", "0000 1111 2222 3333"),
+            ("0000-1111-2222-3333", "0000 1111 2222 3333"),
+            ("0000 111122 22333", "0000 1111 2222 333"),
+            ("0000111122223", "0000 1111 2222 3"),
+            ("0000111122223333444", "0000 1111 2222 3333 444"),
+            // One too few and one too many.
+            ("000011112222", "000011112222"),
+            ("00001111222233334444", "00001111222233334444"),
+            ("40 2231 78", "40 2231 78"),
+            ("B-4471 7209 0001 2222", "B-4471 7209 0001 2222"),
+            // As many bytes as a card has digits.
+            (
+                "\u{661}\u{662}\u{663}\u{664}\u{665}\u{666}\u{667}",
+                "\u{661}\u{662}\u{663}\u{664}\u{665}\u{666}\u{667}",
+            ),
+            ("", ""),
+        ] {
+            assert_eq!(card_number(typed).as_str(), shown, "{typed}");
+        }
+    }
+
     use std::cell::{Cell, RefCell};
 
     use gpui::{Modifiers, TestAppContext};
@@ -794,11 +892,27 @@ mod tests {
         );
     }
 
-    /// Letters keep the color of the text, digits and symbols have their own.
+    /// VoiceOver reads the number of a card in the groups that show.
+    #[gpui::test]
+    fn the_number_of_a_card_is_read_in_groups(cx: &mut TestAppContext) {
+        let said = heard::of(cx, |_, _| {
+            FieldLine::secret("number", EntryShape::default(), "Card number")
+                .number()
+                .revealed(Zeroizing::new("0000111122223333".into()))
+                .assistive(true)
+                .into_any_element()
+        });
+        let values = said.iter().map(|node| node.value.as_str());
+        let values: Vec<_> = values.filter(|value| !value.is_empty()).collect();
+        assert_eq!(values, ["0000 1111 2222 3333"]);
+    }
+
+    /// Letters keep the color of the text, digits and symbols have their own. A
+    /// number has none.
     #[test]
     fn digits_and_symbols_stand_apart() {
         let colors = &crate::ui::ds::tokens::LIGHT;
-        let marks = secret_colors("aB1-ü", colors);
+        let marks = secret_colors("aB1-ü", false, colors);
         let places: Vec<_> = marks
             .iter()
             .map(|(place, style)| (place.clone(), style.color))
@@ -810,6 +924,7 @@ mod tests {
                 (3..4, Some(colors.secret_symbol.hsla)),
             ]
         );
+        assert_eq!(secret_colors("0000 1111", true, colors), []);
     }
 
     /// An accent that macOS writes as a character of its own has the color of
@@ -818,7 +933,7 @@ mod tests {
     fn an_accent_has_the_color_of_its_letter() {
         let colors = &crate::ui::ds::tokens::LIGHT;
         let places = |secret: &str| -> Vec<_> {
-            let marks = secret_colors(secret, colors);
+            let marks = secret_colors(secret, false, colors);
             let ends = |(place, _): (Range<usize>, _)| (place.start, place.end);
             marks.into_iter().map(ends).collect()
         };

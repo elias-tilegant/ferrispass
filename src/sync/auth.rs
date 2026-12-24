@@ -15,9 +15,16 @@ use std::{
 use serde::Deserialize;
 use thiserror::Error;
 
-/// Multi-tenant + personal MS accounts. Use `organizations` if you want to
-/// exclude personal MS accounts; `{tenant-guid}` to lock to one tenant.
-const AUTHORITY: &str = "https://login.microsoftonline.com/common/oauth2/v2.0";
+use crate::sync::shared_vault::{Stop, is_unknown_tenant};
+
+/// Where to sign in. `None` lets Microsoft find the organization of the
+/// account, and takes private accounts too. With a tenant, such as
+/// `contoso.onmicrosoft.com`, the token is for that organization, which is the
+/// only way in for somebody who was invited there from another one.
+fn authority(tenant: Option<&str>) -> String {
+    let tenant = tenant.unwrap_or("common");
+    format!("https://login.microsoftonline.com/{tenant}/oauth2/v2.0")
+}
 
 /// Delegated scopes the device-code flow requests.
 ///
@@ -102,6 +109,8 @@ pub struct DeviceCodeChallenge {
     /// Server-recommended polling interval. We honour this exactly to avoid
     /// `slow_down` responses; if we get `slow_down` anyway we double it.
     pub interval: Duration,
+    /// The organization the code is for, see [`authority`].
+    pub tenant: Option<String>,
 }
 
 impl fmt::Debug for DeviceCodeChallenge {
@@ -168,12 +177,26 @@ pub enum PollOutcome {
 }
 
 /// Step 1 of device code flow: request a code. Doesn't sign anyone in yet.
-pub fn request_device_code() -> Result<DeviceCodeChallenge, AuthError> {
-    let url = format!("{AUTHORITY}/devicecode");
+///
+/// The name of an organization is a guess from the address of its SharePoint.
+/// If Microsoft does not know it, the account decides.
+pub fn request_device_code(tenant: Option<&str>) -> Result<DeviceCodeChallenge, AuthError> {
+    match device_code_at(tenant) {
+        Err(error) if tenant.is_some() && is_unknown_tenant(&error) => device_code_at(None),
+        answer => answer,
+    }
+}
+
+fn device_code_at(tenant: Option<&str>) -> Result<DeviceCodeChallenge, AuthError> {
+    let url = format!("{}/devicecode", authority(tenant));
     let body = post_form(&url, &[("client_id", client_id()), ("scope", SCOPE)])?;
 
-    let resp: DeviceCodeResponse = serde_json::from_str(&body)
-        .map_err(|e| AuthError::Parse(format!("devicecode response: {e}")))?;
+    let resp: DeviceCodeResponse = serde_json::from_str(&body).map_err(|e| {
+        match serde_json::from_str::<ErrorResponse>(&body) {
+            Ok(error) => server_error(&error),
+            Err(_) => AuthError::Parse(format!("devicecode response: {e}")),
+        }
+    })?;
 
     Ok(DeviceCodeChallenge {
         user_code: resp.user_code,
@@ -181,13 +204,14 @@ pub fn request_device_code() -> Result<DeviceCodeChallenge, AuthError> {
         device_code: resp.device_code,
         expires_at: SystemTime::now() + Duration::from_secs(resp.expires_in),
         interval: Duration::from_secs(resp.interval),
+        tenant: tenant.map(str::to_owned),
     })
 }
 
 /// Step 2 of device code flow: poll once for the token. Caller drives the
 /// loop (so they can `cx.background_spawn` between polls).
 pub fn poll_token(challenge: &DeviceCodeChallenge) -> PollOutcome {
-    let url = format!("{AUTHORITY}/token");
+    let url = format!("{}/token", authority(challenge.tenant.as_deref()));
     let result = post_form(
         &url,
         &[
@@ -208,8 +232,11 @@ pub fn poll_token(challenge: &DeviceCodeChallenge) -> PollOutcome {
 /// Refresh an access token. Returns a fresh `AccessToken` (with a possibly
 /// rotated refresh token - Microsoft sometimes does, sometimes doesn't,
 /// callers should always persist whatever comes back).
-pub fn refresh(refresh_token: &str) -> Result<AccessToken, AuthError> {
-    let url = format!("{AUTHORITY}/token");
+///
+/// A refresh token belongs to the account and not to an organization, so the
+/// one that is stored for an account serves all its vaults.
+pub fn refresh(refresh_token: &str, tenant: Option<&str>) -> Result<AccessToken, AuthError> {
+    let url = format!("{}/token", authority(tenant));
     let body = post_form(
         &url,
         &[
@@ -287,7 +314,12 @@ fn classify_token_response(body: &str) -> PollOutcome {
         "authorization_pending" => PollOutcome::Pending,
         "slow_down" => PollOutcome::SlowDown,
         "expired_token" => PollOutcome::Failed(AuthError::Expired),
-        "authorization_declined" | "access_denied" => PollOutcome::Failed(AuthError::Declined),
+        // A rule of the organization can say it with the same word.
+        "authorization_declined" | "access_denied"
+            if Stop::from(&server_error(&err)) != Stop::Blocked =>
+        {
+            PollOutcome::Failed(AuthError::Declined)
+        }
         _ => PollOutcome::Failed(server_error(&err)),
     }
 }
@@ -546,6 +578,7 @@ mod tests {
             device_code: "DEVICE-CODE-SENTINEL-2ca7".into(),
             expires_at: SystemTime::UNIX_EPOCH + Duration::from_secs(900),
             interval: Duration::from_secs(5),
+            tenant: None,
         };
 
         let debug = format!("{challenge:?}");
@@ -570,5 +603,74 @@ mod tests {
             assert!(!debug.contains("REFRESH-TOKEN-SENTINEL-e392"));
             assert!(debug.contains("<redacted>"));
         }
+    }
+
+    const CODE: &str = r#"{"user_code": "KTRW4HPQ", "device_code": "secret",
+        "verification_uri": "https://microsoft.com/devicelogin",
+        "expires_in": 900, "interval": 5}"#;
+
+    /// The organizations that were asked, in the order of the questions.
+    fn asked(
+        answer: impl Fn(&str) -> &'static str + 'static,
+    ) -> (
+        crate::sync::http::fake::Serving,
+        std::rc::Rc<std::cell::RefCell<Vec<String>>>,
+    ) {
+        let asked = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let log = asked.clone();
+        let server = crate::sync::http::fake::serve(move |request| {
+            let path = (request.url)
+                .strip_prefix("https://login.microsoftonline.com/")
+                .unwrap();
+            let (tenant, _) = path.split_once('/').unwrap();
+            log.borrow_mut().push(tenant.to_owned());
+            (200, answer(tenant).to_owned())
+        });
+        (server, asked)
+    }
+
+    #[test]
+    fn the_sign_in_stays_at_the_organization_of_the_link() {
+        let tenant = "contoso.onmicrosoft.com";
+        let (_server, asked) = asked(|_| CODE);
+        let challenge = request_device_code(Some(tenant)).unwrap();
+        poll_token(&challenge);
+        let _ = refresh("a refresh token", Some(tenant));
+        assert_eq!(*asked.borrow(), [tenant; 3]);
+
+        asked.borrow_mut().clear();
+        poll_token(&request_device_code(None).unwrap());
+        let _ = refresh("a refresh token", None);
+        assert_eq!(*asked.borrow(), ["common"; 3]);
+    }
+
+    #[test]
+    fn an_organization_that_microsoft_does_not_know_by_that_name_is_no_obstacle() {
+        let (_server, asked) = asked(|tenant| match tenant {
+            "common" => CODE,
+            _ => {
+                r#"{"error": "invalid_request", "error_description":
+                "AADSTS90002: Tenant 'renamed.onmicrosoft.com' not found."}"#
+            }
+        });
+        let challenge = request_device_code(Some("renamed.onmicrosoft.com")).unwrap();
+        assert_eq!(challenge.tenant, None);
+        assert_eq!(*asked.borrow(), ["renamed.onmicrosoft.com", "common"]);
+    }
+
+    #[test]
+    fn a_rule_of_the_organization_is_not_taken_for_a_no_of_the_person() {
+        let answer = |said: &str| {
+            let body = format!(r#"{{"error": "access_denied", "error_description": "{said}"}}"#);
+            match classify_token_response(&body) {
+                PollOutcome::Failed(error) => Stop::from(&error),
+                _ => panic!("no failure"),
+            }
+        };
+        assert_eq!(
+            answer("AADSTS53003: Access has been blocked"),
+            Stop::Blocked
+        );
+        assert_eq!(answer("The user declined"), Stop::Declined);
     }
 }

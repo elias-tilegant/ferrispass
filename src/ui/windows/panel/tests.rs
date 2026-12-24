@@ -1856,9 +1856,14 @@ fn quit_and_notifications_from_the_panel_go_to_the_main_window(cx: &mut TestAppC
         main_before + 1,
         "the notice went to the main window"
     );
-    assert_eq!(notices(cx, panel), 0, "no notice in the panel");
+    let is_in_front = |cx: &mut TestAppContext, window: AnyWindowHandle| {
+        window.update(cx, |_, window, _| window.is_window_active())
+    };
+    assert_eq!(is_in_front(cx, app.main).ok(), Some(true));
+    assert!(!panel_is_open(cx), "it covers the notice");
 
     // Without a main window nothing happens to it, and nothing panics.
+    let panel = app.open_panel(cx);
     cx.update(|cx| cx.remove_global::<actions::MainWindow>());
     cx.update(actions::minimize_main_window);
     cx.update(actions::quit_from_anywhere);
@@ -3073,7 +3078,11 @@ fn the_panel_never_activates_the_app() {
     let mut found = Vec::new();
     let mut shown = 0;
     let mut key_again = 0;
-    for (file, code) in panel_sources() {
+    // The settings are a window of the app: they come to the front with it.
+    let panel = panel_sources()
+        .into_iter()
+        .filter(|(file, _)| !file.contains("/windows/settings/"));
+    for (file, code) in panel {
         let answered = code.find("fn take_key(").map(|start| {
             let body = probe::braced(&code[start..]);
             let at = body.as_ptr() as usize - code.as_ptr() as usize;

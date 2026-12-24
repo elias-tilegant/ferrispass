@@ -18,11 +18,11 @@ msg:
     en: Please sign in to Microsoft again. Your data on this Mac is safe.
     de: Bitte melde dich erneut bei Microsoft an. Deine Daten auf diesem Mac sind sicher.
   consent_missing:
-    en: Your company has to allow FerrisPass once to access SharePoint.
-    de: Deine Firma muss FerrisPass einmal erlauben, auf SharePoint zuzugreifen.
+    en: Your organization may have to allow FerrisPass first.
+    de: Deine Organisation muss FerrisPass vielleicht erst erlauben.
   no_access_read:
-    en: You don't have access to the SharePoint site '%{site}'. Ask the person who invited you to add you.
-    de: Du hast keinen Zugriff auf die SharePoint-Seite '%{site}'. Bitte die Person, die dich eingeladen hat, dich hinzuzufügen.
+    en: You don't have access to the SharePoint site “%{site}”. Ask the person who invited you to add you.
+    de: Du hast keinen Zugriff auf die SharePoint-Seite „%{site}“. Bitte die Person, die dich eingeladen hat, dich hinzuzufügen.
   no_access_write:
     en: You can only read %{vault}. Your change to '%{entry}' is only on this Mac.
     de: Du darfst %{vault} nur lesen. Deine Änderung an '%{entry}' liegt nur auf diesem Mac.

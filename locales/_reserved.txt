@@ -9,12 +9,9 @@
 # key                                read by
 
 common.later                         dialog and onboarding buttons
-common.done                          dialog and onboarding buttons
 common.why                           the "Why?" links next to settings and hints
 
 msg.offline                          sync status
-msg.consent_missing                  sync status and team onboarding
-msg.no_access_read                   sync status
 msg.no_access_write                  sync status
 msg.concurrent_change                sync decisions
 msg.own_version_replaced             sync status
@@ -68,17 +65,155 @@ main.facts.earlier_versions_short    the main window: the page of an entry
 main.facts.window                    the main window: the page of an entry
 main.start.import                    the main window: a new vault
 main.start.team_vault                the main window: a new vault
-main.password.new                    the main window: the editor
-main.password.roll                   the main window: the editor
-main.password.roll_name              the main window: the editor
+main.password.copy_previous          the main window: the editor
+main.password.digits_hint            the main window: the editor
+main.password.done                   the main window: the editor
+main.password.made_of.digits         the main window: the editor
+main.password.made_of.easy_to_type   the main window: the editor
+main.password.made_of.mixed          the main window: the editor
+main.password.made_of.sap_gui        the main window: the editor
+main.password.made_of.short          the main window: the editor
+main.password.made_of.words          the main window: the editor
+main.password.now_website            the main window: the editor
+main.password.old_is_gone            the main window: the editor
+main.password.old_stays              the main window: the editor
+main.password.old_stays_short        the main window: the editor
+main.password.strength.medium        the main window: the editor
+main.password.strength.strong        the main window: the editor
+main.password.strength.weak          the main window: the editor
+main.password.then_website           the main window: the editor
 main.edit.applies_to                 the main window: the editor
+main.edit.cancel                     the main window: the editor
+main.edit.card_number                the main window: the editor
+main.edit.changed_elsewhere          the main window: the editor
 main.edit.changes                    the main window: the editor
 main.edit.changes_short              the main window: the editor
+main.edit.close                      the main window: the editor
 main.edit.complete                   the main window: the editor
 main.edit.discard                    the main window: the editor
+main.edit.field_menu                 the main window: the editor
+main.edit.file                       the main window: the editor
+main.edit.in_days                    the main window: the editor
 main.edit.keep_editing               the main window: the editor
-main.edit.more_fields                the main window: the editor
-main.edit.more_fields_hint           the main window: the editor
+main.edit.keep_editing_short         the main window: the editor
+main.edit.key_found                  the main window: the editor
+main.edit.key_is_a_code              the main window: the editor
+main.edit.kinds.card                 the main window: the editor
+main.edit.kinds.note                 the main window: the editor
+main.edit.kinds.remote_access        the main window: the editor
+main.edit.kinds.sap                  the main window: the editor
+main.edit.kinds.server               the main window: the editor
+main.edit.kinds.web                  the main window: the editor
+main.edit.kinds.wifi                 the main window: the editor
+main.edit.name                       the main window: the editor
+main.edit.network                    the main window: the editor
+main.edit.no_room                    the main window: the editor
+main.edit.not_saved                  the main window: the editor
+main.edit.one_time_code              the main window: the editor
+main.edit.only_here                  the main window: the editor
+main.edit.other_from                 the main window: the editor
+main.edit.own_field                  the main window: the editor
+main.edit.remove                     the main window: the editor
+main.edit.role                       the main window: the editor
 main.edit.save                       the main window: the editor
+main.edit.save_again                 the main window: the editor
 main.edit.save_first                 the main window: the editor
 main.edit.system_number_wrong        the main window: the editor
+main.edit.tags                       the main window: the editor
+main.edit.take_this_one              the main window: the editor
+main.edit.user_empty                 the main window: the editor
+main.edit.yours_applies              the main window: the editor
+start.welcome.title                  the first start, its welcome page
+start.welcome.text                   the first start, its welcome page
+start.welcome.create.title           the first start, its welcome page
+start.welcome.create.text            the first start, its welcome page
+start.welcome.existing.text          the first start, its welcome page
+start.let_go                         the first start, its window, while a file is held over it
+start.place.title                    the first start, its page for the place
+start.place.text                     the first start, its page for the place
+start.place.file                     the first start, its page for the place
+start.place.place                    the first start, its page for the place
+start.words.title                    the first start, its page with the words
+start.words.text                     the first start, its page with the words
+start.words.roll                     the first start, its page with the words
+start.words.previous                 the first start, its page with the words
+start.words.how                      the first start, its page with the words
+start.words.keep                     the first start, its page with the words
+start.words.own                      the first start, its page with the words
+start.own.title                      the first start, its page for an own password
+start.own.text                       the first start, its page for an own password
+start.own.roll                       the first start, its page for an own password
+start.password.show                  the first start, its fields for an own password
+start.password.hide                  the first start, its fields for an own password
+start.confirm.title                  the first start, its page for typing from memory
+start.confirm.look_again             the first start, its page for typing from memory
+start.sheet.title                    the first start, its page with the emergency sheet
+start.sheet.only_here                the first start, its page with the emergency sheet
+start.sheet.show                     the first start, its page with the emergency sheet
+start.sheet.hide                     the first start, its page with the emergency sheet
+start.sheet.save_pdf                 the first start, its page with the emergency sheet
+start.sheet.slip.by_hand             the first start, its page with the emergency sheet
+start.existing.title                 the first start, its pages for an existing file
+start.existing.text                  the first start, its pages for an existing file
+start.existing.drag                  the first start, its pages for an existing file
+start.existing.ending                the first start, its pages for an existing file
+start.existing.choose                the first start, its pages for an existing file
+start.existing.not_here              the first start, its pages for an existing file
+start.existing.key_file              the first start, its pages for an existing file
+start.elsewhere.title                the first start, its page for a file that is not here
+start.elsewhere.text                 the first start, its page for a file that is not here
+start.elsewhere.other_mac.title      the first start, its page for a file that is not here
+start.elsewhere.other_mac.text       the first start, its page for a file that is not here
+start.elsewhere.drive.text           the first start, its page for a file that is not here
+start.elsewhere.sharepoint.text      the first start, its page for a file that is not here
+start.elsewhere.paste_link           the first start, its page for a file that is not here
+start.ready.to_vault                 the first start, its page at the end
+start.reach.title                    the first start, its last page
+start.reach.other_shortcut           the first start, its last page
+start.reach.menu_bar.title           the first start, its last page
+start.reach.login.text               the first start, its last page
+start.reach.to_my_vault              the first start, its last page
+start.first_entry.got_it             the first start, the first entry of a new vault
+join.link.title                      the pages for joining a shared vault
+join.link.second_vault               the pages for joining a shared vault
+join.link.none                       the pages for joining a shared vault
+join.sign_in.title                   the pages for joining a shared vault
+join.sign_in.password.title          the pages for joining a shared vault
+join.sign_in.password.text           the pages for joining a shared vault
+join.sign_in.permission.title        the pages for joining a shared vault
+join.sign_in.permission.text         the pages for joining a shared vault
+join.sign_in.afterwards.title        the pages for joining a shared vault
+join.sign_in.afterwards.text         the pages for joining a shared vault
+join.sign_in.button                  the pages for joining a shared vault
+join.code.copy                       the pages for joining a shared vault
+join.code.copied                     the pages for joining a shared vault
+join.code.open_again                 the pages for joining a shared vault
+join.code.says_no                    the pages for joining a shared vault
+join.code.new                        the pages for joining a shared vault
+join.looking.again                   the pages for joining a shared vault
+join.blocked.letter.title            the pages for joining a shared vault
+join.blocked.letter.copy             the pages for joining a shared vault
+join.blocked.sign_in_again           the pages for joining a shared vault
+join.no_access.title                 the pages for joining a shared vault
+join.no_access.again                 the pages for joining a shared vault
+join.no_access.use_another           the pages for joining a shared vault
+join.which.title                     the pages for joining a shared vault
+join.which.search                    the pages for joining a shared vault
+join.which.nothing_fits              the pages for joining a shared vault
+join.which.none.title                the pages for joining a shared vault
+join.which.none.link.title           the pages for joining a shared vault
+join.which.none.link.text            the pages for joining a shared vault
+join.which.none.new.title            the pages for joining a shared vault
+join.which.none.new.text             the pages for joining a shared vault
+join.which.none.again                the pages for joining a shared vault
+join.which.none.account              the pages for joining a shared vault
+join.which.paste_link                the pages for joining a shared vault
+join.found.title                     the pages for joining a shared vault
+join.found.text                      the pages for joining a shared vault
+join.found.kept_in                   the pages for joining a shared vault
+join.found.saved                     the pages for joining a shared vault
+join.found.account                   the pages for joining a shared vault
+join.found.take                      the pages for joining a shared vault
+join.found.fetching                  the pages for joining a shared vault
+join.found.not_this                  the pages for joining a shared vault
+join.its_password                    the pages for joining a shared vault

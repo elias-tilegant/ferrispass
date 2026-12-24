@@ -22,9 +22,11 @@ pub mod config;
 pub mod graph;
 pub mod http;
 pub mod icloud;
+pub mod link;
 pub mod lock;
 pub mod provider;
 pub mod service;
+pub mod shared_vault;
 #[cfg(test)]
 pub(crate) mod test_cloud;
 pub mod tokens;

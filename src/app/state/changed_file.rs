@@ -333,12 +333,13 @@ impl AppState {
         queued: Option<QueuedSave>,
         cx: &mut Context<Self>,
     ) -> bool {
-        if let Some(queued) = queued
-            && let Some(other) = queued.pending_session.filter(|it| *it != merge.vault)
-        {
-            self.start_save(merge.target.clone(), other, queued.sync_after, cx);
+        // Whoever asked for the cloud as well, the next save takes it along.
+        let push = merge.sync_after || queued.as_ref().is_some_and(|it| it.sync_after);
+        let waits = queued.and_then(|it| it.pending_session);
+        if let Some(other) = waits.filter(|it| *it != merge.vault) {
+            self.start_save(merge.target.clone(), other, push, cx);
         }
-        self.go_on_with_the_new_key(&merge.target, merge.sync_after, cx)
+        self.go_on_with_the_new_key(&merge.target, push, cx)
     }
 
     /// For a merge nobody had to decide anything about. The vault takes it
@@ -434,10 +435,7 @@ impl AppState {
             MergeSaved::NotSaved { .. } | MergeSaved::Unconfirmed { .. } => {
                 // As after any other save: what was asked for meanwhile gets
                 // a try of its own. It may be what helps.
-                if let Some((session, queued)) =
-                    queued.and_then(|it| Some((it.pending_session?, it)))
-                {
-                    let push = queued.sync_after || push;
+                if let Some(session) = queued.and_then(|it| it.pending_session) {
                     self.start_save(merge.target.clone(), session, push, cx);
                 }
                 self.go_on_with_the_new_key(&merge.target, push, cx);
@@ -501,7 +499,13 @@ impl AppState {
             .filter(|_| self.overlay == Overlay::FileConflict)
     }
 
-    /// Whether the question about the file of this vault is on the screen.
+    /// Whether the question about the file at `path` is on the screen.
+    pub fn asks_about_the_file(&self, path: &Path) -> bool {
+        let vault = self.vault_session_id_for(path);
+        vault.is_some_and(|vault| self.asks_about(vault))
+    }
+
+    /// The same for this vault.
     pub(super) fn asks_about(&self, vault: VaultSessionId) -> bool {
         self.file_conflict().is_some_and(|it| it.vault == vault)
     }

@@ -724,13 +724,264 @@ main:
     roll_name:
       en: Roll a new password
       de: Neues Passwort würfeln
-    new:
-      en: New password
-      de: Neues Passwort
+    # In the empty field, and in one that has less room.
+    empty:
+      en: Type or roll
+      de: Eintippen oder würfeln
+    empty_short:
+      en: Type
+      de: Eintippen
+    # The rule new passwords are rolled by, and its list.
+    rule:
+      en: Rule for new passwords
+      de: Regel für neue Passwörter
+    mixed:
+      en: Mixed
+      de: Gemischt
+    easy_to_type:
+      en: Easy to type
+      de: Abtippbar
+    words:
+      en: Words
+      de: Wörter
+    digits:
+      en: Digits only
+      de: Nur Ziffern
+    sap_gui:
+      en: For SAP GUI
+      de: Für SAP GUI
+    sap_gui_without:
+      en: without & and =
+      de: ohne & und =
+    # An example of a password made of words, shorter than a real one.
+    words_sample:
+      en: tulip-shelf-moon
+      de: Tulpe-Regal-Mond
+    # What the length counts.
+    count_characters:
+      en: Characters
+      de: Zeichen
+    count_words:
+      en: Words
+      de: Wörter
+    count_digits:
+      en: Digits
+      de: Ziffern
+    shorter:
+      en: Shorter
+      de: Kürzer
+    longer:
+      en: Longer
+      de: Länger
+    symbols:
+      en: Symbols
+      de: Sonderzeichen
+    # How strong a password is, one word.
+    strength:
+      weak:
+        en: Weak
+        de: Schwach
+      medium:
+        en: Medium
+        de: Mittel
+      strong:
+        en: Strong
+        de: Stark
+    # What a password is made of, after its strength.
+    made_of:
+      mixed:
+        en: "%{strength}, %{count} characters, mixed."
+        de: "%{strength}, %{count} Zeichen, gemischt."
+      easy_to_type:
+        en: "%{strength}, %{count} characters, easy to type."
+        de: "%{strength}, %{count} Zeichen, abtippbar."
+      words:
+        en: "%{strength}, %{count} words."
+        de: "%{strength}, %{count} Wörter."
+      digits:
+        en: "%{strength}, %{count} digits."
+        de: "%{strength}, %{count} Ziffern."
+      sap_gui:
+        en: "%{strength}, %{count} characters, for SAP GUI."
+        de: "%{strength}, %{count} Zeichen, für SAP GUI."
+      # In a narrow entry, where the kind has no room.
+      short:
+        en: "%{strength}, %{count} characters."
+        de: "%{strength}, %{count} Zeichen."
+    # Under the length of six digits.
+    digits_hint:
+      en: Enough only where a few wrong tries lock the account.
+      de: Das reicht nur, wo nach wenigen falschen Versuchen gesperrt wird.
+    old_stays:
+      en: The old one stays under Earlier versions.
+      de: Das bisherige bleibt unter Frühere Versionen.
+    old_stays_short:
+      en: The old one is kept.
+      de: Das bisherige bleibt erhalten.
+    old_is_gone:
+      en: This vault keeps no earlier versions. Once saved, the old password is gone, and the website may still ask you for it.
+      de: Dieser Tresor hebt keine früheren Versionen auf. Nach dem Sichern ist das bisherige Passwort weg, auf der Website brauchst du es vielleicht noch.
+    # What is still to do elsewhere, before the entry is saved.
+    then_website:
+      en: After saving, change it on the website too.
+      de: Ändere es nach dem Sichern auch auf der Website.
+    # The same after it, in the notice of the entry.
+    now_website:
+      en: The new password is saved. Now change it on the website too.
+      de: Das neue Passwort ist gesichert. Ändere es jetzt auch auf der Website.
+    copy_previous:
+      en: Copy the previous one
+      de: Voriges kopieren
+    done:
+      en: Done
+      de: Erledigt
   edit:
+    name:
+      en: Name
+      de: Name
+    # What an entry is.
+    kind:
+      en: Kind
+      de: Art
+    kinds:
+      web:
+        en: Web login
+        de: Web-Zugang
+      note:
+        en: Note
+        de: Notiz
+      wifi:
+        en: Wi-Fi
+        de: WLAN
+      card:
+        en: Card
+        de: Karte
+      server:
+        en: Server
+        de: Server
+      remote_access:
+        en: Remote access
+        de: Fernzugang
+      sap:
+        en: SAP system
+        de: SAP-System
+    more_kinds:
+      en: More
+      de: Mehr
+    more_kinds_name:
+      en: More kinds
+      de: Weitere Arten
+    from_message:
+      en: Fill in from a message
+      de: Aus Nachricht übernehmen
+    # Where an entry belongs: the vault, and the folder in it.
+    place_name:
+      en: Vault and folder
+      de: Tresor und Ordner
+    place:
+      en: "%{vault}, folder %{folder}"
+      de: "%{vault}, Ordner %{folder}"
+    place_short:
+      en: "%{vault}, %{folder}"
+      de: "%{vault}, %{folder}"
+    no_folder:
+      en: no folder
+      de: ohne Ordner
+    search_folders:
+      en: Search folders
+      de: Ordner suchen
+    new_folder:
+      en: New folder…
+      de: Neuer Ordner …
+    new_folder_in:
+      en: New folder in %{folder}…
+      de: Neuer Ordner in %{folder} …
+    new_folder_named:
+      en: New folder “%{name}”
+      de: Neuer Ordner „%{name}“
+    new_folder_named_in:
+      en: New folder “%{name}” in %{folder}
+      de: Neuer Ordner „%{name}“ in %{folder}
+    # What else the entry can have.
+    add:
+      en: Add
+      de: Hinzufügen
+    add_one:
+      en: "Add: %{field}"
+      de: "Hinzufügen: %{field}"
+    one_time_code:
+      en: One-time code
+      de: Einmalcode
+    tags:
+      en: Tags
+      de: Schlagwörter
+    own_field:
+      en: Custom field
+      de: Eigenes Feld
+    file:
+      en: File
+      de: Datei
+    field_menu:
+      en: Rename, hide, remove
+      de: Umbenennen, verbergen, entfernen
+    remove:
+      en: Remove %{field}
+      de: "%{field} entfernen"
+    user_empty:
+      en: Name or email
+      de: Name oder E-Mail
+    network:
+      en: Network
+      de: Netzwerk
+    card_number:
+      en: Card number
+      de: Kartennummer
+    role:
+      en: Role
+      de: Rolle
+    in_days:
+      one:
+        en: in %{count} day
+        de: in %{count} Tag
+      other:
+        en: in %{count} days
+        de: in %{count} Tagen
+    key_found:
+      en: Key recognized. Once saved, you can copy the code.
+      de: Schlüssel erkannt. Nach dem Sichern kannst du den Code kopieren.
+    key_is_a_code:
+      en: This is a code, not the key. The key is on the website next to the QR code, and it is longer.
+      de: Das ist ein Code, nicht der Schlüssel. Der steht auf der Website beim QR-Code und ist länger.
+    # The sentence about the whole entry.
+    missing:
+      one:
+        en: "Still missing to sign in: %{fields}."
+        de: "Zum Anmelden fehlt noch %{fields}."
+      other:
+        en: "Still missing to sign in: %{fields}."
+        de: "Zum Anmelden fehlen noch %{fields}."
+    and:
+      en: and
+      de: und
+    go_to:
+      en: Go to %{field}
+      de: Zum Feld %{field}
+    complete:
+      en: Everything is there to sign in.
+      de: Alles da zum Anmelden.
     applies_to:
-      en: Once saved, this applies to all in %{vault}
-      de: Gilt nach dem Sichern für alle in %{vault}
+      en: Once saved, this applies to all in %{vault}.
+      de: Gilt nach dem Sichern für alle in %{vault}.
+    system_number_wrong:
+      en: Two digits, for example 00, or the whole port, for example 3200.
+      de: Zwei Ziffern, zum Beispiel 00, oder der ganze Port, zum Beispiel 3200.
+    # Something is not what is saved, and the way back.
+    changed:
+      en: changed
+      de: geändert
+    undo:
+      en: "Take this change back: %{field}"
+      de: "Diese Änderung zurücknehmen: %{field}"
     changes:
       one:
         en: One change, not saved yet
@@ -740,14 +991,18 @@ main:
         de: "%{count} Änderungen, noch nicht gesichert"
     changes_short:
       one:
-        en: One change
-        de: Eine Änderung
+        en: "%{count} change"
+        de: "%{count} Änderung"
       other:
         en: "%{count} changes"
         de: "%{count} Änderungen"
+    cancel:
+      en: Cancel
+      de: Abbrechen
     save:
       en: Save
       de: Sichern
+    # Somebody leaves with changes.
     save_first:
       en: Save first?
       de: Erst sichern?
@@ -757,18 +1012,39 @@ main:
     keep_editing:
       en: Keep editing
       de: Weiter bearbeiten
-    more_fields:
-      en: More fields
-      de: Weitere Felder
-    more_fields_hint:
-      en: Valid until, tags, one-time code
-      de: Gültig bis, Schlagwörter, Einmalcode
-    complete:
-      en: Everything is there to sign in.
-      de: Alles da, um dich anzumelden.
-    system_number_wrong:
-      en: The system number has two digits, for example 00.
-      de: Die Systemnummer hat zwei Ziffern, zum Beispiel 00.
+    keep_editing_short:
+      en: Back
+      de: Zurück
+    # Saving failed: why, and then where the changes are or what happens next.
+    not_saved:
+      en: "Not saved: %{reason}"
+      de: "Nicht gesichert: %{reason}"
+    no_room:
+      en: there is no room left on this Mac.
+      de: Auf diesem Mac ist kein Platz mehr.
+    close:
+      en: Close
+      de: Schließen
+    save_again:
+      en: Save again
+      de: Erneut sichern
+    only_here:
+      en: Not saved yet, only in FerrisPass
+      de: Noch nicht gesichert, nur in FerrisPass
+    # Somebody else changed the same field meanwhile.
+    changed_elsewhere:
+      en: The password was changed elsewhere too, %{when}.
+      de: Das Passwort wurde auch woanders geändert, %{when}.
+    other_from:
+      en: From %{time}
+      de: Von %{time}
+    take_this_one:
+      en: Take this one
+      de: Dieses nehmen
+    # Two sentences, each on a line of its own.
+    yours_applies:
+      en: "If you save, your password applies.\nThe other one stays under Earlier versions."
+      de: "Wenn du sicherst, gilt dein Passwort.\nDas andere bleibt unter Frühere Versionen."
 # The question before the first sign-in to a production system since the
 # vault was unlocked. "SAP client" is a word of SAP entries. The system comes
 # with the folders it is in, "Nordhafen AG, SAP, NHP": two customers can both
