@@ -18,6 +18,7 @@ The settings are a window of their own: 800 by 660 points, the pages on the left
 - With large text the window is larger in the same proportion, so there is the same room for the words. It is never larger than the room between the menu bar and the Dock. A page that is higher than the window scrolls.
 - Something moves only after a click on it, in the window in front. A key, another window in front and Reduce Motion end it at once.
 - Unlocking, a sign-in and a new connection happen in the main window. The settings bring it forward. An entry there that is not saved holds that up, and the main window says so.
+- The red button of the main window works while that lies behind the settings, and ⌘Q works from here. If something holds either of them up, the main window comes forward and says what.
 - Keys, clicks and scrolling here count for the auto-lock like those in the main window.
 - A change that did not reach the disk is said on every page until one did.
 

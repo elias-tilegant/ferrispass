@@ -273,6 +273,22 @@ pub(crate) fn notify_main_window(
     }
 }
 
+/// Says why nobody can quit or close the main window yet, in that window. It
+/// comes to the front for it: the settings can lie over it, and whoever tries
+/// again without having read that loses something.
+fn say_what_holds_it_back(window: Option<&mut Window>, message: SharedString, cx: &mut App) {
+    if let Some(window) = window {
+        window.activate_window();
+        window.push_notification(message, cx);
+        return;
+    }
+    if let Some(main) = main_window(cx) {
+        let _ = main.update(cx, |_, window, _| window.activate_window());
+        cx.activate(true);
+    }
+    notify_main_window(None, message, cx);
+}
+
 /// Open the "New group" modal targeting the database root. Dispatched by
 /// the `+` button next to the "Groups" section heading.
 #[derive(Clone, PartialEq, Default, Debug, gpui::Action)]
@@ -321,7 +337,7 @@ fn block_lifecycle_action_while_saving(window: Option<&mut Window>, cx: &mut App
         },
     };
 
-    notify_main_window(window, message, cx);
+    say_what_holds_it_back(window, message.into(), cx);
     true
 }
 
@@ -345,7 +361,7 @@ fn block_lifecycle_action_over_dirty_editor(window: Option<&mut Window>, cx: &mu
         return false;
     }
     let message = "This entry has unsaved changes. Save it, or repeat this to discard it.";
-    notify_main_window(window, message, cx);
+    say_what_holds_it_back(window, message.into(), cx);
     true
 }
 

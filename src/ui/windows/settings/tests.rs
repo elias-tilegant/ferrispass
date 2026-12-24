@@ -883,6 +883,42 @@ fn a_locked_vault_is_unlocked_in_the_main_window(cx: &mut TestAppContext) {
     assert_eq!(asks, Some(path("Work")));
 }
 
+/// The red button of the main window works while that lies behind the settings,
+/// and ⌘Q comes from there. The entry goes at the second try, so the first one
+/// brings its warning to the front.
+#[gpui::test]
+fn a_warning_of_the_main_window_comes_to_the_front(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    app.unlock(cx, "Work");
+    let close = |cx: &mut TestAppContext| {
+        let mut main = VisualTestContext::from_window(app.main, cx);
+        assert!(!main.simulate_close(), "it is never closed, only hidden");
+        cx.run_until_parked();
+    };
+    let quit = |cx: &mut TestAppContext| {
+        let own = handle(cx);
+        cx.dispatch_action(own, actions::Quit);
+        cx.run_until_parked();
+    };
+    let ways: [&dyn Fn(&mut TestAppContext); 2] = [&close, &quit];
+    for go in ways {
+        cx.dispatch_action(app.main, actions::NewEntry);
+        cx.run_until_parked();
+        cx.simulate_input(app.main, "Bank");
+        cx.run_until_parked();
+        app.open(cx, None);
+        assert!(!app.main_is_in_front(cx));
+        go(cx);
+        assert!(app.main_is_in_front(cx));
+        assert!(app.is_unlocked(cx, "Work"));
+        // Escape twice gives the entry up.
+        for _ in 0..2 {
+            cx.simulate_keystrokes(app.main, "escape");
+            cx.run_until_parked();
+        }
+    }
+}
+
 /// Rule 6: an entry that is not saved holds it up once, as it does with every
 /// other way out of the vault on screen.
 #[gpui::test]
