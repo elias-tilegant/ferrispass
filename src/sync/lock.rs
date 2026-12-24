@@ -56,7 +56,21 @@ pub enum Unavailable {
 pub fn held<T>(wait: Duration, f: impl FnOnce() -> T) -> Result<T, Unavailable> {
     // The tests of a process share one folder, and with it this lock.
     let wait = if cfg!(test) { BATCH } else { wait };
+    #[cfg(test)]
+    HOLDS.set(HOLDS.get() + 1);
     with_file(&path().map_err(Unavailable::Broken)?, wait, f)
+}
+
+#[cfg(test)]
+thread_local! {
+    static HOLDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How often this test has taken the lock so far. What has to be one operation
+/// takes it once.
+#[cfg(test)]
+pub(super) fn holds() -> usize {
+    HOLDS.get()
 }
 
 /// How many times a background operation asks again before treating the lock
