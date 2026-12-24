@@ -540,8 +540,7 @@ impl VaultDocument {
     pub fn totp_for_entry_at(&self, entry_id: &str, now: Duration) -> Option<OtpDisplay> {
         let entry = self
             .database
-            .iter_all_entries()
-            .find(|e| e.id().to_string() == entry_id)?;
+            .entry(find_entry_id(&self.database, entry_id)?)?;
         let raw = entry.get_raw_otp_value()?;
         let totp = parse_otp_value(raw)?;
         if totp.period == 0 {
