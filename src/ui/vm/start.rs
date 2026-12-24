@@ -396,9 +396,11 @@ pub fn stays_there(file: &Path, folders: &Folders, through_a_copy: bool) -> Shar
 
 /// Below the sentence of the lock screen, once a password did not match. The
 /// file does not say whether it needs a key, and a warning before that would
-/// frighten everybody else.
+/// frighten everybody else. With a key file that is the first thing to look
+/// at.
 pub fn may_be_a_yubikey(failure: &UnlockFailure) -> Option<SharedString> {
-    matches!(failure, UnlockFailure::WrongPassword { .. }).then(|| tr!("start.existing.yubikey"))
+    matches!(failure, UnlockFailure::WrongPassword { key_file: false })
+        .then(|| tr!("start.existing.yubikey"))
 }
 
 /// The page that says it is done.

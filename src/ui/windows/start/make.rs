@@ -8,6 +8,7 @@ use gpui_component::input::InputContentType;
 use zeroize::Zeroizing;
 
 use super::{StartView, below};
+use crate::app::services::first_start::FirstStartService;
 use crate::app::start::Place;
 use crate::app::start::flow::{FirstStart, ToCopy};
 use crate::app::start::recall::Mark;
@@ -106,7 +107,12 @@ impl StartView {
         }
     }
 
-    fn choose_place(&mut self, what: ChoiceOf, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn choose_place(
+        &mut self,
+        what: ChoiceOf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match what {
             ChoiceOf::ThisMac => self.act(cx, |flow| flow.choose_place(Place::ThisMac)),
             ChoiceOf::ICloudDrive => self.act(cx, |flow| flow.choose_place(Place::ICloudDrive)),
@@ -138,6 +144,7 @@ impl StartView {
     }
 
     fn choose_a_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let visit = self.visit();
         let folders = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
@@ -149,7 +156,9 @@ impl StartView {
                 return;
             };
             let _ = view.update(cx, |view, cx| {
-                if let Some(folder) = folders.into_iter().next() {
+                if let Some(folder) = folders.into_iter().next()
+                    && view.visit() == visit
+                {
                     view.service
                         .update(cx, |service, cx| service.folder_chosen(folder, cx));
                 }
@@ -353,17 +362,14 @@ impl StartView {
         let save = self.verb(
             "start-pdf",
             tr!("start.sheet.save_pdf"),
-            |view, window, cx| view.save_as_pdf(window, cx),
+            |view, _, cx| view.save_as_pdf(cx),
             cx,
         );
         let second = if page.goes_on {
             self.verb(
                 "start-print-again",
                 tr!("start.sheet.print"),
-                |view, _, cx| {
-                    view.service
-                        .update(cx, |service, cx| service.print_sheet(cx))
-                },
+                |view, window, cx| view.print(window, cx),
                 cx,
             )
         } else {
@@ -412,27 +418,30 @@ impl StartView {
     }
 
     /// Prints, and goes on once there is a sheet.
-    pub(super) fn sheet_action(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn sheet_action(&mut self, window: &Window, cx: &mut Context<Self>) {
         if self.flow(cx).has_sheet() {
             self.act(cx, FirstStart::sheet_done);
         } else {
-            self.service
-                .update(cx, |service, cx| service.print_sheet(cx));
+            self.print(window, cx);
         }
     }
 
-    fn save_as_pdf(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn print(&self, window: &Window, cx: &mut Context<Self>) {
+        let window = window.window_handle();
+        self.service
+            .update(cx, |service, cx| service.print_sheet(window, cx));
+    }
+
+    pub(super) fn save_as_pdf(&mut self, cx: &mut Context<Self>) {
         let Some(sheet) = self.service.read(cx).sheet() else {
             return;
         };
         let folder = self.flow(cx).folders().documents();
         let file = cx.prompt_for_new_path(&folder, Some(&sheet.file_name()));
-        cx.spawn_in(window, async move |view, cx| {
+        let service = self.service.downgrade();
+        cx.spawn(async move |_, cx| {
             if let Ok(Ok(Some(file))) = file.await {
-                let _ = view.update(cx, |view, cx| {
-                    view.service
-                        .update(cx, |service, cx| service.save_sheet(file, cx));
-                });
+                cx.update(|cx| FirstStartService::save_sheet(service, &sheet, file, cx));
             }
         })
         .detach();

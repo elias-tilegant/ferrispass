@@ -1,0 +1,337 @@
+//! The lock screen of a file that was there before: what a lock and another
+//! file take away, where the caret is, and what goes with the password.
+
+use super::*;
+use crate::app::services::settings::{SettingsStore, keep_in_memory};
+use crate::app::unlock::failure::UnlockFailure;
+use crate::keepass::limits::{Argon2Variant, KdfCost};
+
+/// More than FerrisPass accepts without asking.
+const COST: KdfCost = KdfCost {
+    variant: Argon2Variant::Argon2id,
+    memory: 1024 * 1024 * 1024,
+    iterations: 40,
+    parallelism: 4,
+};
+
+impl Start {
+    /// Opens `file` in the Finder.
+    fn opens(&self, cx: &mut TestAppContext, file: &Path) {
+        cx.update(|cx| incoming::open(file.to_path_buf(), cx));
+        cx.run_until_parked();
+        self.on(cx, Step::Unlock);
+    }
+
+    fn pending(&self, cx: &mut TestAppContext) -> (Option<PathBuf>, Option<PathBuf>) {
+        let file = |state: &AppState, _: &App| state.pending_unlock_path();
+        (self.state.read_with(cx, file), self.key_file(cx))
+    }
+
+    fn sends(&self, cx: &mut TestAppContext, password: &str) {
+        self.type_text(cx, password);
+        self.keys(cx, "enter");
+        cx.run_until_parked();
+    }
+
+    /// The one under the field. Letters are wider in a test than in the app,
+    /// so the page is longer.
+    fn presses_the_verb(&self, cx: &mut TestAppContext) {
+        self.see(cx).simulate_resize(size(px(460.), px(900.)));
+        self.click(cx, "fp-quiet-verb");
+    }
+
+    fn error(&self, cx: &mut TestAppContext) -> Option<UnlockFailure> {
+        self.state
+            .read_with(cx, |state, _| state.unlock_prompt()?.error)
+    }
+
+    /// The way it is after some tries: a password that can be read, wrong
+    /// ones before it, and a key file.
+    fn try_a_little(&self, cx: &mut TestAppContext) {
+        self.type_text(cx, "regen tuba");
+        self.with(cx, |view, window, cx| {
+            view.lock.wrong_passwords = 3;
+            view.lock
+                .password
+                .update(cx, |field, cx| field.set_masked(false, window, cx));
+            view.use_key_file(Some(home().join("anything.keyx")), window, cx);
+        });
+        assert_eq!(self.secrets(cx), ["", "", "regen tuba"]);
+    }
+
+    #[track_caller]
+    fn begins_anew(&self, cx: &mut TestAppContext, file: &Path) {
+        self.on(cx, Step::Unlock);
+        assert_eq!(self.secrets(cx), ["", "", ""]);
+        assert_eq!(self.pending(cx), (Some(file.to_path_buf()), None));
+        let (is_covered, wrong_passwords) = self.view.read_with(cx, |view, cx| {
+            let field = view.lock.password.read(cx);
+            (field.presentation().is_masked(), view.lock.wrong_passwords)
+        });
+        assert!(is_covered, "the next password would be read by everybody");
+        assert_eq!(wrong_passwords, 0);
+        assert!(self.password_has_the_caret(cx));
+        assert!(holds(cx), "other programs see the keys");
+    }
+}
+
+/// The page stays, since the file is still the one to open. What was typed
+/// does not.
+#[gpui::test]
+fn a_lock_empties_the_lock_screen(cx: &mut TestAppContext) {
+    let app = start(cx);
+    let file = no_vault("Gesperrt");
+    app.opens(cx, &file);
+    app.try_a_little(cx);
+    cx.update(|cx| lock_all(LockReason::Session, cx));
+    cx.run_until_parked();
+    app.begins_anew(cx, &file);
+}
+
+/// The password of one vault does not get to another one, and choosing the
+/// same one again is a new begin as well.
+#[gpui::test]
+fn every_file_begins_anew(cx: &mut TestAppContext) {
+    let app = start(cx);
+    let [first, second] = ["Erste", "Zweite"].map(no_vault);
+    app.opens(cx, &first);
+    for file in [&second, &second, &first] {
+        app.try_a_little(cx);
+        app.opens(cx, file);
+        app.begins_anew(cx, file);
+    }
+}
+
+/// While the vault is made, the field is still on the page.
+#[gpui::test]
+fn the_repeated_password_is_gone_once_it_was_right(cx: &mut TestAppContext) {
+    const OWN: &str = "regen tuba blechdach sieben";
+    let app = start(cx);
+    app.up_to_the_own_one(cx, "Wiederholt", OWN);
+    app.type_text(cx, OWN);
+    app.with(cx, |view, window, cx| {
+        view.again
+            .update(cx, |field, cx| field.set_masked(false, window, cx));
+    });
+    app.at_once(cx, |view, window, cx| view.go_on(window, cx));
+    assert!(app.flow(cx, FirstStart::is_making));
+    app.on(cx, Step::Confirm);
+    assert_eq!(app.secrets(cx), ["", "", ""]);
+    cx.run_until_parked();
+    app.on(cx, Step::Sheet);
+    assert!(file("Wiederholt").exists());
+}
+
+/// Without a field there is no caret, no protection for it, and Escape is the
+/// way back.
+#[gpui::test]
+fn a_file_that_is_no_vault_has_no_field(cx: &mut TestAppContext) {
+    let app = start(cx);
+    let file = no_vault("Kein Tresor");
+    app.opens(cx, &file);
+    app.sends(cx, "regen tuba");
+    let is_shown = |cx: &mut TestAppContext| app.see(cx).debug_bounds("fp-capsule-field").is_some();
+    // Return has nothing to do here.
+    for _ in 0..2 {
+        assert!(!is_shown(cx));
+        assert!(!app.password_has_the_caret(cx));
+        assert!(app.focus_is_seen(cx));
+        assert!(!holds(cx));
+        app.keys(cx, "enter");
+    }
+    app.keys(cx, "escape");
+    app.on(cx, Step::Open);
+}
+
+/// And whatever is chosen instead of it gets an answer.
+#[gpui::test]
+fn another_file_is_chosen_instead_of_one_that_is_no_vault(cx: &mut TestAppContext) {
+    let app = start(cx);
+    let picture = home().join("Kein Ersatz.jpg");
+    fs::write(&picture, b"a picture").unwrap();
+    let vault = no_vault("Ein Ersatz");
+    for (chosen, step) in [(vault.clone(), Step::Unlock), (picture, Step::Open)] {
+        app.opens(cx, &no_vault("Unbrauchbar"));
+        app.sends(cx, "regen tuba");
+        app.click(cx, "fp-quiet-verb");
+        assert!(cx.did_prompt_for_paths());
+        cx.simulate_path_prompt_response(|_| Some(vec![chosen.clone()]));
+        cx.run_until_parked();
+        app.on(cx, step);
+        let says_no = app.flow(cx, |flow| flow.file_trouble().is_some());
+        assert_eq!(says_no, step == Step::Open);
+        if step == Step::Unlock {
+            app.begins_anew(cx, &vault);
+        }
+    }
+}
+
+/// The same while the file is on its way from iCloud Drive. The caret comes
+/// with the field.
+#[gpui::test]
+fn the_caret_waits_for_the_file(cx: &mut TestAppContext) {
+    let app = start(cx);
+    let file = no_vault("Unterwegs");
+    app.opens(cx, &file);
+    let on_its_way = |state: &mut AppState, cx: &mut Context<AppState>| state.leave_lock_screen(cx);
+    app.state.update(cx, on_its_way);
+    cx.run_until_parked();
+    app.on(cx, Step::Unlock);
+    assert!(!app.password_has_the_caret(cx));
+    assert!(app.focus_is_seen(cx));
+    assert!(!holds(cx));
+    app.type_text(cx, "a");
+    assert_eq!(app.secrets(cx), ["", "", ""]);
+    app.state
+        .update(cx, |state, cx| state.request_password(file.clone(), cx));
+    cx.run_until_parked();
+    app.begins_anew(cx, &file);
+}
+
+/// Another app in front may have a password field of its own.
+#[gpui::test]
+fn the_protection_comes_back_with_the_window(cx: &mut TestAppContext) {
+    let app = start(cx);
+    app.opens(cx, &no_vault("Im Hintergrund"));
+    assert!(holds(cx));
+    for _ in 0..2 {
+        app.see(cx).deactivate_window();
+        cx.run_until_parked();
+        assert!(!holds(cx));
+        app.with(cx, |_, window, _| window.activate_window());
+        assert!(holds(cx));
+    }
+}
+
+/// Return while the vault opens belongs to what was sent already.
+#[gpui::test]
+fn a_second_return_does_not_send_anything(cx: &mut TestAppContext) {
+    let app = start(cx);
+    app.opens(cx, &no_vault("Zweimal"));
+    app.try_a_little(cx);
+    app.at_once(cx, |view, window, cx| view.go_on(window, cx));
+    let attempt =
+        |cx: &mut TestAppContext| app.state.read_with(cx, |state, _| state.open_attempt());
+    let first = attempt(cx);
+    app.at_once(cx, |view, window, cx| view.go_on(window, cx));
+    assert_eq!(attempt(cx), first);
+    let opens = app.state.read_with(cx, |state, _| {
+        matches!(state.vault_status(), VaultStatus::Opening { .. })
+    });
+    assert!(opens);
+}
+
+// --------------------------------------------------------- the key file --
+
+/// Somebody chose a file that does not belong to the vault. That is neither
+/// forgotten after the first try nor there for good, and the sentence does
+/// not only blame the password.
+#[gpui::test]
+fn a_key_file_can_be_taken_away_again(cx: &mut TestAppContext) {
+    let app = start(cx);
+    let words = app.up_to_the_words(cx, "Kein Schlüssel");
+    app.sends(cx, &words);
+    app.close(cx);
+
+    let app = start(cx);
+    app.opens(cx, &file("Kein Schlüssel"));
+    let key_file = home().join("Falscher Schlüssel.key");
+    fs::write(&key_file, b"some other file").unwrap();
+    app.presses_the_verb(cx);
+    assert!(cx.did_prompt_for_paths());
+    cx.simulate_path_prompt_response(|_| Some(vec![key_file.clone()]));
+    cx.run_until_parked();
+    for _ in 0..2 {
+        assert_eq!(app.key_file(cx), Some(key_file.clone()));
+        app.sends(cx, &words);
+        app.on(cx, Step::Unlock);
+        let says = Some(UnlockFailure::WrongPassword { key_file: true });
+        assert_eq!(app.error(cx), says);
+    }
+    app.presses_the_verb(cx);
+    assert!(!cx.did_prompt_for_paths());
+    assert_eq!((app.key_file(cx), app.error(cx)), (None, None));
+    app.sends(cx, &words);
+    app.on(cx, Step::Ready);
+}
+
+/// The one beside the vault goes with it as in the main window. It is on the
+/// page, and it can be left out as well.
+#[gpui::test]
+fn a_key_file_beside_the_vault_is_named(cx: &mut TestAppContext) {
+    let app = start(cx);
+    let words = app.up_to_the_words(cx, "Schlüssel daneben");
+    app.sends(cx, &words);
+    app.close(cx);
+
+    let key_file = file("Schlüssel daneben").with_extension("key");
+    fs::write(&key_file, b"of something else").unwrap();
+    let app = start(cx);
+    app.opens(cx, &file("Schlüssel daneben"));
+    let is_named =
+        |cx: &mut TestAppContext| app.see(cx).debug_bounds("fp-text-field-error").is_some();
+    assert_eq!(app.key_file(cx), Some(key_file));
+    assert!(is_named(cx));
+    app.presses_the_verb(cx);
+    assert_eq!(app.key_file(cx), None);
+    assert!(!is_named(cx));
+    app.sends(cx, &words);
+    app.on(cx, Step::Ready);
+}
+
+// -------------------------------------------------- the cost of a password --
+
+/// The question about a slow vault is answered by the button that says so, and
+/// never before it was on the screen.
+#[gpui::test]
+fn a_cost_that_nobody_has_seen_is_not_allowed(cx: &mut TestAppContext) {
+    let app = start(cx);
+    cx.update(keep_in_memory);
+    let file = no_vault("Langsam");
+    app.opens(cx, &file);
+    app.type_text(cx, "regen tuba");
+    let allowed = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let settings = SettingsStore::handle(cx);
+            settings.read(cx).get().confirmed_kdf_costs.contains(&COST)
+        })
+    };
+    let click = |view: &mut StartView, window: &mut Window, cx: &mut Context<StartView>| {
+        crate::ui::ds::motion::note_input(crate::ui::ds::motion::Input::Pointer, cx);
+        view.unlock(window, cx);
+    };
+    // The click comes between the answer about the file and the next picture.
+    app.with(cx, |view, window, cx| {
+        view.state.update(cx, |state, cx| {
+            state.note_kdf_check(file.clone(), Some(COST), cx);
+        });
+        click(view, window, cx);
+    });
+    assert!(!allowed(cx));
+    assert_eq!(app.secrets(cx), ["", "", "regen tuba"]);
+    assert!(app.see(cx).debug_bounds("fp-start-hint").is_some());
+    app.with(cx, click);
+    assert!(allowed(cx));
+}
+
+/// Behind another window nobody reads the question.
+#[gpui::test]
+fn a_question_is_read_once_the_window_is_in_front(cx: &mut TestAppContext) {
+    let app = start(cx);
+    cx.update(keep_in_memory);
+    let file = no_vault("Verdeckt");
+    app.opens(cx, &file);
+    app.state.update(cx, |state, cx| {
+        state.note_kdf_check(file.clone(), Some(COST), cx);
+    });
+    cx.run_until_parked();
+    app.see(cx).deactivate_window();
+    cx.executor().advance_clock(Duration::from_secs(20));
+    app.with(cx, |_, window, _| window.activate_window());
+    app.type_text(cx, "regen tuba");
+    app.keys(cx, "enter");
+    assert_eq!(app.secrets(cx), ["", "", "regen tuba"], "it was sent");
+    cx.executor().advance_clock(Duration::from_secs(2));
+    app.keys(cx, "enter");
+    assert_eq!(app.secrets(cx), ["", "", ""]);
+}

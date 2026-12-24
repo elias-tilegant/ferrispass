@@ -9,8 +9,9 @@
 //! - Return is the main action of the page and nothing where that is neutral.
 //!   Escape goes one page back. Neither closes the window.
 //! - A secret is in a field only while its page is on the screen. The fields
-//!   are emptied when the page changes, and the five words never get into a
-//!   field of the Kit, see [`slots`].
+//!   are emptied when the page changes, at every lock, and for every file that
+//!   comes to the lock screen. The five words never get into a field of the
+//!   Kit, see [`slots`].
 //! - The tree of VoiceOver has a password only while it shows and VoiceOver
 //!   runs.
 //! - Whatever starts a motion says what it was started by. After a key nothing
@@ -23,9 +24,10 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Div, Entity, ExternalPaths, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, ScrollHandle,
-    SharedString, Styled as _, Subscription, Task, Window, div,
+    AnyElement, App, AppContext as _, Context, DispatchPhase, Div, Entity, ExternalPaths,
+    FileDropEvent, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent,
+    ParentElement as _, Render, ScrollHandle, SharedString, Styled as _, Subscription, Task,
+    Window, canvas, div,
 };
 use gpui_component::input::{InputEvent, InputState};
 
@@ -35,6 +37,7 @@ use crate::app::services::join::JoinService;
 use crate::app::services::shortcuts::ShortcutFields;
 use crate::app::start::flow::{FirstStart, Step};
 use crate::app::start::join::{Join, Page as JoinPage};
+use crate::platform::key_repeat;
 use crate::tr;
 use crate::ui::ds::a11y_prefs;
 use crate::ui::ds::components::main_window::{EntryShape, MainAction, QuietVerb};
@@ -73,6 +76,10 @@ pub struct StartView {
     /// The pages of a shared vault, once somebody has gone there.
     joining: Option<(Entity<JoinService>, Subscription)>,
     page: Page,
+    /// The one of the service that the page is about.
+    round: u64,
+    /// The key that led to this page may still be down.
+    is_new: bool,
     /// The window's own focus, where nothing on the page has it.
     focus: FocusHandle,
     places: FocusHandle,
@@ -131,12 +138,15 @@ impl StartView {
                 cx.notify();
             }),
             cx.observe_window_activation(window, |view, window, cx| {
-                view.assistive = voiceover_running();
-                if !window.is_window_active() {
+                if window.is_window_active() {
+                    view.lock.back_in_front(cx);
+                } else {
                     view.window_went(cx);
                 }
                 cx.notify();
             }),
+            // What had it is no longer on the page.
+            cx.on_focus_lost(window, |view, window, cx| window.focus(&view.focus, cx)),
             // The shortcut came through, from whatever app.
             cx.observe(&shortcuts, |_, _, cx| cx.notify()),
             input::count_key_presses(window, cx),
@@ -154,6 +164,8 @@ impl StartView {
             state,
             joining: None,
             page: Page::Step(Step::Over),
+            round: 0,
+            is_new: true,
             focus: cx.focus_handle(),
             places: cx.focus_handle(),
             slots,
@@ -168,7 +180,7 @@ impl StartView {
             opens_browser: false,
             clock: None,
             held: None,
-            assistive: voiceover_running(),
+            assistive: false,
             _subscriptions: subscriptions,
         };
         view.follow(window, cx);
@@ -205,13 +217,21 @@ impl StartView {
             window::hand_over(window, cx);
             return;
         }
-        if page != self.page {
+        let round = self.service.read(cx).round();
+        if (page, round) != self.visit() {
             let before = std::mem::replace(&mut self.page, page);
+            self.round = round;
             self.page_changed(before, window, cx);
         }
         self.code_follows(cx);
         self.lock_follows(window, cx);
         cx.notify();
+    }
+
+    /// What a dialog is opened for. An answer that comes once this is another
+    /// one is about something that is over.
+    fn visit(&self) -> (Page, u64) {
+        (self.page, self.round)
     }
 
     fn follow_joining(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -228,17 +248,17 @@ impl StartView {
     }
 
     /// Empties what belongs to the page before, fills in what the new one
-    /// begins with, and puts the caret where it is needed.
+    /// begins with, and puts the caret where it is needed. A page that stays
+    /// through a lock begins anew as well.
     fn page_changed(&mut self, before: Page, window: &mut Window, cx: &mut Context<Self>) {
+        self.is_new = true;
         self.copied = None;
+        self.held = None;
         self.slots.forget();
         self.lock.leave();
         let fields = [&self.own, &self.again, &self.lock.password];
         for field in fields.map(Clone::clone) {
-            field.update(cx, |field, cx| {
-                field.set_masked(true, window, cx);
-                field.set_value("", window, cx);
-            });
+            empty(&field, window, cx);
         }
         match self.page {
             Page::Step(Step::Place) => {
@@ -261,9 +281,6 @@ impl StartView {
                 let at = self.flow(cx).recall().at();
                 window.focus(&self.slots.focus[at], cx);
             }
-            Page::Step(Step::Unlock) => {
-                self.focus_field(&self.lock.password.clone(), window, cx);
-            }
             Page::Join(JoinPage::Link) => {
                 let link = self.joins(cx).map(|join| join.typed().to_owned());
                 self.fill(&self.link.clone(), &link.unwrap_or_default(), window, cx);
@@ -276,6 +293,8 @@ impl StartView {
                 self.vaults.scroll_to_item(0);
                 self.focus_field(&self.search.clone(), window, cx);
             }
+            // The lock screen as well: its field gets the caret once it is
+            // there.
             _ => window.focus(&self.focus, cx),
         }
     }
@@ -321,6 +340,8 @@ impl StartView {
                 let text = zeroize::Zeroizing::new(field.read(cx).value().to_string());
                 self.text_changed(field, &text, window, cx);
             }
+            // One press is one step here as well.
+            InputEvent::PressEnter { .. } if key_repeat::is_a_repeat() => {}
             InputEvent::PressEnter { .. } => self.go_on(window, cx),
             InputEvent::Focus | InputEvent::Blur => {
                 if field == &self.lock.password {
@@ -372,6 +393,15 @@ impl StartView {
                 self.vaults.scroll_to_item(0);
             }
             _ => {}
+        }
+    }
+
+    /// A key that is still down from the page before does nothing on this one.
+    /// It would type into a field somebody has not even seen yet.
+    fn any_key_down(&mut self, key: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.is_new &= key.is_held;
+        if self.is_new {
+            cx.stop_propagation();
         }
     }
 
@@ -441,7 +471,7 @@ impl StartView {
                 Step::Words => self.act(cx, FirstStart::words_done),
                 Step::Own => self.act(cx, FirstStart::own_done),
                 Step::Confirm => self.check(window, cx),
-                Step::Sheet => self.sheet_action(cx),
+                Step::Sheet => self.sheet_action(window, cx),
                 Step::Open | Step::Elsewhere => self.choose_a_file(window, cx),
                 Step::Unlock => self.unlock(window, cx),
                 Step::Ready => self.act(cx, FirstStart::ready_done),
@@ -458,11 +488,19 @@ impl StartView {
         if self.page != Page::Step(Step::Confirm) {
             return;
         }
-        // A wrong own password is gone, as on the lock screen.
-        if self.flow(cx).takes_own() && self.flow(cx).recall().own_was_wrong() {
+        let flow = self.flow(cx);
+        let (own, was_wrong) = (flow.takes_own(), flow.recall().own_was_wrong());
+        if flow.is_making() {
+            // It was right, and nobody needs it any more.
+            empty(&self.again.clone(), window, cx);
+        } else if own && was_wrong {
+            // Gone, as on the lock screen.
             self.fill(&self.again.clone(), "", window, cx);
+            self.focus_field(&self.again.clone(), window, cx);
+        } else if !own && !flow.recall().wrong().is_empty() {
+            let at = flow.recall().at();
+            window.focus(&self.slots.focus[at], cx);
         }
-        self.caret_follows(window, cx);
     }
 
     fn back(&mut self, cx: &mut Context<Self>) {
@@ -525,19 +563,42 @@ impl StartView {
 
     /// The name of the file that is held over the window.
     fn hold_files(&mut self, files: &ExternalPaths, cx: &mut Context<Self>) {
-        if self.held.is_some() || !self.flow(cx).takes_a_file() {
+        if !self.flow(cx).takes_a_file() {
             return;
         }
         let name = files
             .paths()
             .first()
             .map(|file| display_untrusted(file_name(file)));
-        self.held = Some(name.unwrap_or_default());
-        cx.notify();
+        let held = Some(name.unwrap_or_default());
+        if self.held != held {
+            self.held = held;
+            cx.notify();
+        }
+    }
+
+    /// The file is over the window no longer. It may be over another one of
+    /// FerrisPass at once, so whether there is one in the air does not tell.
+    fn note_files_leaving(view: Entity<Self>) -> impl IntoElement {
+        canvas(
+            |_, _, _| {},
+            move |_, _, window, _| {
+                window.on_mouse_event(move |event: &FileDropEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture && matches!(event, FileDropEvent::Exited) {
+                        view.update(cx, |view, cx| {
+                            view.held = None;
+                            cx.notify();
+                        });
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_full()
     }
 
     fn held_file(&mut self, cx: &App) -> Option<DropArea> {
-        if !cx.has_active_drag() {
+        if !cx.has_active_drag() || !self.flow(cx).takes_a_file() {
             self.held = None;
         }
         let name = self.held.clone()?;
@@ -574,6 +635,14 @@ fn file_name(file: &std::path::Path) -> &str {
         .unwrap_or("")
 }
 
+/// Nothing is left of what was typed, and the next password is covered.
+fn empty(field: &Entity<InputState>, window: &mut Window, cx: &mut App) {
+    field.update(cx, |field, cx| {
+        field.set_masked(true, window, cx);
+        field.set_value("", window, cx);
+    });
+}
+
 /// Whether VoiceOver runs, as macOS says.
 fn voiceover_running() -> bool {
     a11y_prefs::read().voiceover
@@ -595,6 +664,9 @@ impl Focusable for StartView {
 
 impl Render for StartView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // VoiceOver can come and go while the window is in front. GPUI draws
+        // anew for that.
+        self.assistive = voiceover_running();
         let over = self.held_file(cx);
         let frame = self
             .frame(window, cx)
@@ -617,6 +689,7 @@ impl Render for StartView {
             .track_focus(&self.focus)
             .relative()
             .size_full()
+            .capture_key_down(cx.listener(Self::any_key_down))
             .on_key_down(cx.listener(Self::key_down))
             .on_drag_move(
                 cx.listener(|view, held: &gpui::DragMoveEvent<ExternalPaths>, _, cx| {
@@ -626,6 +699,7 @@ impl Render for StartView {
             )
             .on_drop(cx.listener(|view, files: &ExternalPaths, _, cx| view.drop_files(files, cx)))
             .child(input::pointer_activity())
+            .child(Self::note_files_leaving(cx.entity()))
             .child(frame)
     }
 }

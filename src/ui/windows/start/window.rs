@@ -38,7 +38,24 @@ impl Global for StartWindow {}
 
 /// Whether FerrisPass begins with this window and not with the main one.
 pub(crate) fn is_wanted(state: &Entity<AppState>, cx: &App) -> bool {
-    main::new_main_window() && first_start::is_due(state.read(cx))
+    comes_with_the_app(cx) && first_start::is_due(state.read(cx))
+}
+
+#[cfg(not(test))]
+fn comes_with_the_app(_: &App) -> bool {
+    main::new_main_window()
+}
+
+/// A test puts this there by hand, like the new main window.
+#[cfg(test)]
+pub(super) struct ComesWithTheApp;
+
+#[cfg(test)]
+impl Global for ComesWithTheApp {}
+
+#[cfg(test)]
+fn comes_with_the_app(cx: &App) -> bool {
+    main::new_main_window() || cx.has_global::<ComesWithTheApp>()
 }
 
 pub(crate) fn handle(cx: &App) -> Option<AnyWindowHandle> {
@@ -75,6 +92,12 @@ pub(crate) fn open(state: Entity<AppState>, cx: &mut App) {
 pub(super) fn open_with(state: Entity<AppState>, last_page: Rc<dyn LastPage>, cx: &mut App) {
     let options = options(cx);
     cx.spawn(async move |cx| {
+        // Somebody may ask twice before the window is there.
+        let there = cx.update(|cx| handle(cx).filter(|window| cx.windows().contains(window)));
+        if let Some(there) = there {
+            let _ = there.update(cx, |_, window, _| window.activate_window());
+            return;
+        }
         cx.open_window(options, |window, cx| {
             window.on_window_should_close(cx, actions::request_window_close);
             cx.set_global(StartWindow(window.window_handle()));
@@ -107,14 +130,15 @@ pub(crate) fn closed(window: &mut Window, cx: &mut App) -> bool {
     true
 }
 
-/// Whether the main window is not open yet.
+/// Whether the main window is not open.
 fn is_the_only_one(cx: &App) -> bool {
-    actions::main_window(cx) == handle(cx)
+    let main = actions::main_window(cx).filter(|main| cx.windows().contains(main));
+    main.is_none() || main == handle(cx)
 }
 
 /// Nothing leads to this window any more.
 fn forget(cx: &mut App) {
-    if is_the_only_one(cx) {
+    if is_the_only_one(cx) && cx.has_global::<actions::MainWindow>() {
         cx.remove_global::<actions::MainWindow>();
     }
     cx.remove_global::<StartWindow>();
@@ -140,7 +164,7 @@ pub(super) fn hand_over(window: &Window, cx: &mut Context<StartView>) {
 
 /// The main window, beside this one if it is still open.
 pub(crate) fn open_the_main_window(cx: &mut App) {
-    if handle(cx).is_some() && is_the_only_one(cx) {
+    if handle(cx).is_some() && is_the_only_one(cx) && cx.has_global::<actions::MainWindow>() {
         cx.remove_global::<actions::MainWindow>();
     }
     crate::app::show_main_window(cx);

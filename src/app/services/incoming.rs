@@ -6,7 +6,7 @@
 //! files wait until [`install`] takes them. A second FerrisPass is never
 //! started for a file: the one that runs gets it.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use async_channel::{Receiver, Sender};
 use gpui::{App, Application};
@@ -55,16 +55,17 @@ pub fn install(files: Receiver<PathBuf>, cx: &mut App) {
 /// Goes to the lock screen of `file`, in the first start if one is under way
 /// and in the main window otherwise.
 pub fn open(file: PathBuf, cx: &mut App) {
-    if let Some(start) = first_start::running(cx)
-        && start.update(cx, |start, cx| start.take_file(file.clone(), cx))
-    {
-        cx.activate(true);
+    if is_for_the_first_start(&file, cx) {
         return;
     }
     crate::ui::windows::start::open_the_main_window(cx);
-    // The window may still be opening. It is there by the next turn.
+    // The window may still be opening. It is there by the next turn, and if
+    // FerrisPass knows no vault it is the one of the first start.
     cx.spawn(async move |cx| {
         cx.update(|cx| {
+            if is_for_the_first_start(&file, cx) {
+                return;
+            }
             let Some(main) = main_window(cx) else { return };
             let _ = main.update(cx, |_, window, cx| {
                 with_shared_shell(cx, |shell, cx| {
@@ -74,6 +75,15 @@ pub fn open(file: PathBuf, cx: &mut App) {
         });
     })
     .detach();
+}
+
+fn is_for_the_first_start(file: &Path, cx: &mut App) -> bool {
+    let took = first_start::running(cx)
+        .is_some_and(|start| start.update(cx, |start, cx| start.take_file(file.into(), cx)));
+    if took {
+        cx.activate(true);
+    }
+    took
 }
 
 #[cfg(test)]

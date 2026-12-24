@@ -19,7 +19,9 @@
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use gpui::{App, AppContext as _, Context, Entity, Global, Subscription};
+use gpui::{
+    AnyWindowHandle, App, AppContext as _, Context, Entity, Global, Subscription, WeakEntity,
+};
 
 use super::emergency_sheet;
 use super::join::{JoinService, Joined};
@@ -76,6 +78,9 @@ pub struct FirstStartService {
     opened: Option<PathBuf>,
     /// A file that was opened in the Finder while the new vault is made.
     waiting: Option<PathBuf>,
+    /// Goes up with every lock and with every vault that comes to the lock
+    /// screen, also when that is the same one again.
+    round: u64,
     /// The print dialog is open.
     is_printing: bool,
     /// The pages of a shared vault, while they are needed.
@@ -147,6 +152,7 @@ impl FirstStartService {
             last_page,
             opened: None,
             waiting: None,
+            round: 0,
             is_printing: false,
             join: None,
             _subscriptions: [
@@ -163,6 +169,13 @@ impl FirstStartService {
 
     pub fn flow(&self) -> &FirstStart {
         &self.flow
+    }
+
+    /// What was typed, counted and asked in an earlier round is over, and an
+    /// answer to it comes too late. The page alone does not tell: it can stay
+    /// the same through a lock.
+    pub fn round(&self) -> u64 {
+        self.round
     }
 
     /// Everything that only moves between the pages.
@@ -273,14 +286,14 @@ impl FirstStartService {
             .map(|vault| emergency_sheet::for_vault(vault.file()))
     }
 
-    /// Opens the print dialog, one at a time. The page stays, because now
-    /// somebody has to write.
-    pub fn print_sheet(&mut self, cx: &mut Context<Self>) {
+    /// Opens the print dialog on `window`, one at a time. The page stays,
+    /// because now somebody has to write.
+    pub fn print_sheet(&mut self, window: AnyWindowHandle, cx: &mut Context<Self>) {
         let Some(sheet) = self.sheet().filter(|_| !self.is_printing) else {
             return;
         };
         self.is_printing = true;
-        let printed = emergency_sheet::print(&sheet, cx);
+        let printed = emergency_sheet::print(&sheet, window, cx);
         cx.spawn(async move |service, cx| {
             let is_out = printed.await;
             let _ = service.update(cx, |service, cx| {
@@ -293,15 +306,14 @@ impl FirstStartService {
         .detach();
     }
 
-    /// Writes the PDF to where the dialog said.
-    pub fn save_sheet(&mut self, file: PathBuf, cx: &mut Context<Self>) {
-        let Some(sheet) = self.sheet() else {
-            return;
-        };
-        let saved = emergency_sheet::save_pdf(&sheet, file, cx);
-        cx.spawn(async move |service, cx| {
+    /// Writes `sheet` as a PDF to where the dialog said. Somebody chose that
+    /// place and pressed Save, so the file is written also if the window is
+    /// gone by now. The sheet holds no secret.
+    pub fn save_sheet(this: WeakEntity<Self>, sheet: &EmergencySheet, file: PathBuf, cx: &mut App) {
+        let saved = emergency_sheet::save_pdf(sheet, file, cx);
+        cx.spawn(async move |cx| {
             let saved = saved.await.is_ok();
-            let _ = service.update(cx, |service, cx| {
+            let _ = this.update(cx, |service, cx| {
                 service.act(cx, |flow| flow.pdf_saved(saved));
             });
         })
@@ -333,7 +345,18 @@ impl FirstStartService {
             .state
             .update(cx, |state, cx| state.open_vault_file(file, &copies, cx));
         self.opened = Some(opened);
+        self.round += 1;
         true
+    }
+
+    /// `file` was chosen because the one on the lock screen cannot be opened.
+    /// If this is no vault either, the page for choosing one says so.
+    pub fn take_instead(&mut self, file: PathBuf, cx: &mut Context<Self>) {
+        self.act(cx, FirstStart::cannot_be_opened);
+        self.opened = None;
+        self.state
+            .update(cx, |state, cx| state.leave_lock_screen(cx));
+        self.take_file(file, cx);
     }
 
     // A shared vault.
@@ -347,6 +370,7 @@ impl FirstStartService {
             let join = cx.new(|cx| JoinService::new(state, cx));
             let joined = cx.subscribe(&join, |service, _, Joined(copy), cx| {
                 service.opened = Some(copy.clone());
+                service.round += 1;
                 service.act(cx, |flow| flow.joined(copy));
             });
             self.join = Some((join, joined));
@@ -404,6 +428,7 @@ impl FirstStartService {
     /// Everything is locked. The lock screen of a chosen file goes on with
     /// that file.
     fn locked(&mut self, cx: &mut Context<Self>) {
+        self.round += 1;
         self.act(cx, FirstStart::lock);
         if self.flow.step() != Step::Unlock {
             return;

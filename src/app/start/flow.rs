@@ -713,6 +713,16 @@ impl FirstStart {
         true
     }
 
+    /// The file on the lock screen is none that opens, and another one is
+    /// chosen in its place.
+    pub fn cannot_be_opened(&mut self) {
+        if self.step == Step::Unlock {
+            self.chosen = None;
+            self.shared = false;
+            self.step = Step::Open;
+        }
+    }
+
     /// The shared vault is on this Mac, as `copy`.
     pub fn joined(&mut self, copy: &Path) {
         if self.step == Step::Join {

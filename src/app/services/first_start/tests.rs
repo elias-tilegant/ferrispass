@@ -77,6 +77,23 @@ fn bench_with(settings: Settings, cx: &mut TestAppContext) -> Bench {
 }
 
 impl Bench {
+    /// The dialog needs a window to be on.
+    fn print(&self, cx: &mut TestAppContext) {
+        let window = match cx.update(|cx| cx.windows()).first() {
+            Some(window) => *window,
+            None => cx
+                .add_empty_window()
+                .update(|window, _| window.window_handle()),
+        };
+        self.act(cx, |service, cx| service.print_sheet(window, cx));
+    }
+
+    fn save_pdf(&self, cx: &mut TestAppContext, file: PathBuf) {
+        let service = self.service.downgrade();
+        let sheet = self.act(cx, |service, _| service.sheet()).unwrap();
+        cx.update(|cx| FirstStartService::save_sheet(service, &sheet, file, cx));
+    }
+
     fn act<R>(
         &self,
         cx: &mut TestAppContext,
@@ -150,9 +167,10 @@ fn from_nothing_to_an_unlocked_vault_and_a_sheet(cx: &mut TestAppContext) {
             .read_with(cx, |state, _| state.may_offer_touch_id(&file("Neu")))
     );
 
-    app.act(cx, FirstStartService::print_sheet);
+    app.print(cx);
     cx.run_until_parked();
-    assert_eq!(PRINTED.take(), ["Emergency sheet Neu"]);
+    let on = cx.update(|cx| cx.windows()[0]);
+    assert_eq!(PRINTED.take(), [("Emergency sheet Neu".to_owned(), on)]);
     answer_the_dialog(true);
     cx.run_until_parked();
     assert!(app.flow(cx, FirstStart::has_sheet));
@@ -186,12 +204,12 @@ fn a_pdf_is_written_where_the_dialog_said(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     let nowhere = home().join("no such folder/a.pdf");
-    app.act(cx, |service, cx| service.save_sheet(nowhere, cx));
+    app.save_pdf(cx, nowhere);
     cx.run_until_parked();
     assert!(app.flow(cx, |flow| flow.pdf_failed() && !flow.has_sheet()));
 
     let pdf = home().join("Blatt.pdf");
-    app.act(cx, |service, cx| service.save_sheet(pdf.clone(), cx));
+    app.save_pdf(cx, pdf.clone());
     cx.run_until_parked();
     assert!(app.flow(cx, |flow| !flow.pdf_failed() && flow.has_sheet()));
     assert!(fs::read(pdf).unwrap().starts_with(b"%PDF-"));
@@ -205,14 +223,14 @@ fn one_dialog_at_a_time_and_only_paper_counts(cx: &mut TestAppContext) {
     app.act(cx, FirstStartService::check);
     cx.run_until_parked();
     let nowhere = home().join("no such folder/a.pdf");
-    app.act(cx, |service, cx| service.save_sheet(nowhere, cx));
+    app.save_pdf(cx, nowhere);
     cx.run_until_parked();
 
     for prints in [false, true] {
-        app.act(cx, FirstStartService::print_sheet);
-        app.act(cx, FirstStartService::print_sheet);
+        app.print(cx);
+        app.print(cx);
         cx.run_until_parked();
-        app.act(cx, FirstStartService::print_sheet);
+        app.print(cx);
         cx.run_until_parked();
         assert_eq!(PRINTED.take().len(), 1);
         assert!(!app.flow(cx, FirstStart::has_sheet), "it is only open");

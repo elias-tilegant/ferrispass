@@ -480,6 +480,10 @@ start:
     key_file:
       en: Unlock with a key file
       de: Mit Schlüsseldatei entsperren
+    # In its place while there is one, chosen or found beside the vault.
+    no_key_file:
+      en: Unlock without a key file
+      de: Ohne Schlüsseldatei entsperren
     # Under "That password doesn't match", for a file that was never unlocked
     # here. The file itself does not say whether it needs one.
     yubikey:

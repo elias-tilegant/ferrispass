@@ -23,9 +23,13 @@ They are in `src/ui/ds/components/start/`, and the design gallery shows every pa
 
 ## What it promises
 
-- Return is the main action. On the welcome it does nothing, because nothing is chosen there. Escape goes one page back and never closes the window. A key that is held down counts once.
+- Return is the main action. On the welcome it does nothing, because nothing is chosen there. Escape goes one page back and never closes the window. A key that is held down counts once, and does nothing on the page it led to.
 - There is no way back once a vault exists.
-- A password is in a field only while its page is on the screen. The fields are emptied when the page changes, when the Mac locks and when the window closes.
+- A password is in a field only while its page is on the screen. The fields are emptied when the page changes, when the Mac locks and when the window closes. The lock screen of a file begins anew at every lock and for every file, also for the same one again: the field is empty and covered, and nothing is left of earlier tries or of a key file. A repeated password is gone as soon as it was right.
+- The caret, the protection from other programs and Return belong to the field for the password only while that field is on the page. It is not there while a file is on its way, opens, or cannot be opened.
+- A cost that needs a yes is allowed only after the question was on the screen, in a window in front.
+- The answer of a dialog counts for what it was opened for. If there was a lock in between, another file or another page, it does nothing. The PDF is different: it is written wherever somebody chose, also if the window is gone by then, because it holds no secret and would be missing otherwise.
+- The key file that goes with a password is named on the page, whether somebody chose it or it lies beside the vault, and it can be left out. A wrong password does not change it.
 - The five words are typed into fields of our own. The fields of the Kit would keep a second copy of them with a history to undo. Nothing can be pasted into ours, and macOS gets no text back out of them. Accents and input methods work.
 - VoiceOver gets a password only while it is shown and while VoiceOver runs. The words are one text. A new page says its title, and what went wrong with a password is said at once.
 - The browser opens once, after "Sign in with the browser" was pressed.
@@ -34,7 +38,9 @@ They are in `src/ui/ds/components/start/`, and the design gallery shows every pa
 
 The password for a file that exists is asked for by the rules of the lock screen and opened by the same code, `src/app/unlock/password.rs`, which the old window uses too. There is no Touch ID on this page, since nothing is stored for a file that was never opened here.
 
-A file from the Finder goes to this window until there is a vault. After that the main window opens beside it, and the last pages stay until somebody has read them.
+A file from the Finder goes to this window until there is a vault, and it opens the window if there is none. After that the main window opens beside it, and the last pages stay until somebody has read them.
+
+Closing the last window locks. An entry in the main window that is not saved yet does not hold this one back.
 
 ## Different from the design
 
@@ -52,4 +58,7 @@ A file from the Finder goes to this window until there is a vault. After that th
 - the shortcut on the last page, pressed in another app;
 - a file dragged onto the window from the Finder, and dragged away again;
 - the dialogs for a folder, a file and the PDF, cancelled and answered;
+- the print dialog comes down on this window while the main window is open and in front;
+- a file opened in the Finder after the window was closed, and after a login without a window;
+- VoiceOver switched on and off with Cmd+F5 while the words are on the page;
 - an external display with another scale.

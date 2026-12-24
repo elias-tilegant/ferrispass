@@ -4,11 +4,11 @@
 
 use std::cell::{Cell, RefCell};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gpui::{
     AnyWindowHandle, ClipboardItem, FileDropEvent, KeyDownEvent, Keystroke, Modifiers,
-    TestAppContext, VisualTestContext, point, px,
+    TestAppContext, VisualTestContext, point, px, size,
 };
 use rand::rngs::StdRng;
 use rand::{Rng as _, SeedableRng as _};
@@ -26,6 +26,10 @@ use crate::platform::secure_input::{self, fake::FakeApi};
 use crate::sync::{http, tokens};
 use crate::ui::ds::components::start::BACK;
 use crate::ui::windows::main::new_main_window;
+
+mod keys;
+mod outside;
+mod unlocking;
 
 /// The settings, as far as the last page knows them.
 #[derive(Default)]
@@ -67,9 +71,17 @@ struct Prepared;
 impl gpui::Global for Prepared {}
 
 fn start(cx: &mut TestAppContext) -> Start {
+    let state = prepare(cx);
+    let settings = Rc::new(Settings::default());
+    cx.update(|cx| window::open_with(state.clone(), settings.clone(), cx));
+    cx.run_until_parked();
+    the_window(cx, state, settings)
+}
+
+/// The app as it is before there is a window.
+fn prepare(cx: &mut TestAppContext) -> Entity<AppState> {
     fs::create_dir_all(home()).unwrap();
     let state = cx.new(|_| AppState::default());
-    let settings = Rc::new(Settings::default());
     cx.update(|cx| {
         if cx.try_global::<Prepared>().is_none() {
             cx.set_global(Prepared);
@@ -78,9 +90,12 @@ fn start(cx: &mut TestAppContext) -> Start {
             secure_input::fake::install(cx, FakeApi::new());
         }
         share_state_for_test(cx, state.clone());
-        window::open_with(state.clone(), settings.clone(), cx);
     });
-    cx.run_until_parked();
+    state
+}
+
+/// The window that is there, in front.
+fn the_window(cx: &mut TestAppContext, state: Entity<AppState>, settings: Rc<Settings>) -> Start {
     let window = cx.update(|cx| handle(cx)).expect("the window");
     let view = window
         .update(cx, |root, window, cx| {
@@ -185,6 +200,67 @@ impl Start {
     fn is_there(&self, cx: &mut TestAppContext) -> bool {
         cx.update(|cx| cx.windows().contains(&self.window))
     }
+
+    fn close(&self, cx: &mut TestAppContext) {
+        self.window
+            .update(cx, |_, window, cx| {
+                actions::request_window_close(window, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+    }
+
+    /// Does something without waiting for what it starts.
+    fn at_once<R>(
+        &self,
+        cx: &mut TestAppContext,
+        what: impl FnOnce(&mut StartView, &mut Window, &mut Context<StartView>) -> R,
+    ) -> R {
+        self.window
+            .update(cx, |_, window, cx| {
+                self.view.update(cx, |view, cx| what(view, window, cx))
+            })
+            .expect("the window")
+    }
+
+    /// Whether what has the focus is something somebody sees.
+    fn focus_is_seen(&self, cx: &mut TestAppContext) -> bool {
+        self.with(cx, |view, window, cx| {
+            view.focus.contains_focused(window, cx)
+        })
+    }
+
+    fn key_file(&self, cx: &mut TestAppContext) -> Option<PathBuf> {
+        self.view.read_with(cx, |view, cx| view.key_file(cx))
+    }
+
+    fn password_has_the_caret(&self, cx: &mut TestAppContext) -> bool {
+        self.with(cx, |view, window, cx| {
+            StartView::is_focused(&view.lock.password, window, cx)
+        })
+    }
+
+    /// Chooses an own password and goes to the page that asks for it again.
+    fn up_to_the_own_one(&self, cx: &mut TestAppContext, name: &str, own: &str) {
+        self.up_to_the_words(cx, name);
+        self.keys(cx, "escape");
+        self.with(cx, |view, _, cx| view.act(cx, FirstStart::make_up_own));
+        self.type_text(cx, own);
+        self.keys(cx, "enter");
+        self.on(cx, Step::Confirm);
+    }
+}
+
+/// Something that ends in .kdbx and is no vault.
+fn no_vault(name: &str) -> PathBuf {
+    fs::create_dir_all(home()).unwrap();
+    let file = home().join(format!("{name}.kdbx"));
+    fs::write(&file, "a text ".repeat(40)).unwrap();
+    file
+}
+
+fn holds(cx: &mut TestAppContext) -> bool {
+    cx.update(|cx| secure_input::held(cx))
 }
 
 fn file(name: &str) -> PathBuf {
@@ -475,9 +551,9 @@ fn another_file_opens_beside_the_last_pages(cx: &mut TestAppContext) {
 /// take one.
 #[gpui::test]
 fn a_file_can_be_dropped_on_the_window(cx: &mut TestAppContext) {
+    let app = start(cx);
     let vault = home().join("Gezogen.kdbx");
     fs::write(&vault, b"some vault").unwrap();
-    let app = start(cx);
     let position = point(px(200.), px(300.));
     let enter = |app: &Start, cx: &mut TestAppContext| {
         let paths = ExternalPaths([vault.clone()].into_iter().collect());
@@ -655,8 +731,10 @@ fn a_refusal_without_an_organization_has_nothing_to_copy(cx: &mut TestAppContext
 // --------------------------------------------------- whatever is pressed --
 
 /// Presses keys and locks at random. There is one window and it stays, the
-/// page is the one of the first start, something always has the keyboard, and
-/// no secret is in a field of another page.
+/// page is the one of the first start, something that is on it always has the
+/// keyboard, no secret is in a field of another page or after a lock, and
+/// other programs cannot listen while the caret is in the field for the
+/// password of a file.
 #[gpui::test]
 fn whatever_is_pressed_the_window_keeps_its_promises(cx: &mut TestAppContext) {
     const KEYS: [&str; 17] = [
@@ -693,13 +771,15 @@ fn whatever_is_pressed_the_window_keeps_its_promises(cx: &mut TestAppContext) {
     }
     let _microsoft = microsoft("Zufall", 200);
     let _keychain = tokens::fake::empty();
+    let files = ["Zufall eins", "Zufall zwei"].map(no_vault);
     let reached = RefCell::new(Vec::new());
-    for seed in 0..12 {
+    for seed in 0..24 {
         let mut random = StdRng::seed_from_u64(seed);
         let app = start(cx);
         let mut done = Vec::new();
         for _ in 0..90 {
-            match random.random_range(0..12) {
+            let mut is_locked = false;
+            match random.random_range(0..14) {
                 0 | 3 => {
                     let text = what_fits(&app, cx);
                     app.type_text(cx, &text);
@@ -713,11 +793,26 @@ fn whatever_is_pressed_the_window_keeps_its_promises(cx: &mut TestAppContext) {
                 }
                 1 if random.random_ratio(1, 3) => {
                     cx.update(|cx| lock_all(LockReason::Idle, cx));
+                    is_locked = true;
                     done.push("lock".to_string());
                 }
                 2 => {
                     cx.executor().advance_clock(Duration::from_secs(3));
                     done.push("wait".to_string());
+                }
+                5 if random.random_ratio(1, 8) => {
+                    let file = files[random.random_range(0..2)].clone();
+                    cx.update(|cx| incoming::open(file, cx));
+                    done.push("a file".to_string());
+                }
+                6 => {
+                    app.see(cx).deactivate_window();
+                    cx.run_until_parked();
+                    assert!(!holds(cx), "{seed}: {done:?}");
+                    if app.is_there(cx) {
+                        app.with(cx, |_, window, _| window.activate_window());
+                    }
+                    done.push("another app".to_string());
                 }
                 _ => {
                     let key = KEYS[random.random_range(0..KEYS.len())];
@@ -740,15 +835,20 @@ fn whatever_is_pressed_the_window_keeps_its_promises(cx: &mut TestAppContext) {
             let now = app.view.read_with(cx, |view, cx| view.page_now(cx));
             assert_eq!(page, now, "{seed}: {done:?}");
             let [own, again, unlock] = app.secrets(cx);
+            if is_locked {
+                assert_eq!([&own, &again, &unlock], ["", "", ""], "{seed}: {done:?}");
+            }
             let step = |step| page == Page::Step(step);
             assert!(own.is_empty() || step(Step::Own), "{seed}: {done:?}");
             assert!(again.is_empty() || step(Step::Confirm), "{seed}: {done:?}");
             assert!(unlock.is_empty() || step(Step::Unlock), "{seed}: {done:?}");
             assert_eq!(cx.update(|cx| cx.windows().len()), 1, "{seed}: {done:?}");
-            let focused = app.with(cx, |_, window, cx| window.focused(cx).is_some());
-            assert!(focused, "nothing has the keyboard, {seed}: {done:?}");
-            let holds = cx.update(|cx| secure_input::held(cx));
-            assert!(!holds || step(Step::Unlock), "{seed}: {done:?}");
+            assert!(
+                app.focus_is_seen(cx),
+                "nothing has the keyboard, {seed}: {done:?}"
+            );
+            let types_a_password = step(Step::Unlock) && app.password_has_the_caret(cx);
+            assert_eq!(holds(cx), types_a_password, "{seed}: {done:?}");
         }
         cx.update(|cx| {
             for window in cx.windows() {

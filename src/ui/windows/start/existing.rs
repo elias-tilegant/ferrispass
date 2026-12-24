@@ -14,11 +14,12 @@ use gpui::{
 use gpui_component::input::{InputContentType, InputState};
 use zeroize::Zeroizing;
 
-use super::{Page, StartView, below, file_name};
+use super::{Page, StartView, below, empty, file_name};
 use crate::app::VaultStatus;
 use crate::app::start::flow::{FirstStart, Step};
 use crate::app::unlock::failure::UnlockFailure;
 use crate::app::unlock::password::{self, KeyFile as KeyFileOf};
+use crate::keepass::limits::KdfCost;
 use crate::platform::secure_input::{self, SecureInputGuard};
 use crate::tr;
 use crate::ui::ds::components::main_window::{Announcement, VerbTone};
@@ -40,11 +41,17 @@ pub(super) struct Lock {
     pub secure: Option<SecureInputGuard>,
     /// macOS does not let us hold it, and the page says so.
     refused: bool,
-    wrong_passwords: u32,
+    pub wrong_passwords: u32,
     cost: Option<CostOnScreen>,
+    /// The cost the page has asked about. No other one is allowed.
+    asked: Option<KdfCost>,
     /// The vault whose header was read.
     checked: Option<PathBuf>,
-    opening: bool,
+    /// The field for the password is on the page.
+    asks: bool,
+    /// What somebody said about a key file, or that there is none. Until then
+    /// it is the one beside the vault, if there is one.
+    key_file: Option<Option<PathBuf>>,
 }
 
 impl Lock {
@@ -55,8 +62,17 @@ impl Lock {
             refused: false,
             wrong_passwords: 0,
             cost: None,
+            asked: None,
             checked: None,
-            opening: false,
+            asks: false,
+            key_file: None,
+        }
+    }
+
+    /// The window was in the background, where nobody reads.
+    pub fn back_in_front(&mut self, cx: &App) {
+        if let Some(cost) = &mut self.cost {
+            cost.back_in_front(cx.background_executor().now());
         }
     }
 
@@ -70,7 +86,20 @@ impl StartView {
     pub(super) fn choose_a_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.pick(
             tr!("start.existing.open"),
-            |view, file, cx| view.take_file(file, cx),
+            |view, file, _, cx| view.take_file(file, cx),
+            window,
+            cx,
+        );
+    }
+
+    /// Instead of the one on the lock screen, which cannot be opened.
+    fn choose_instead(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pick(
+            tr!("start.existing.open"),
+            |view, file, _, cx| {
+                view.service
+                    .update(cx, |service, cx| service.take_instead(file, cx));
+            },
             window,
             cx,
         );
@@ -80,11 +109,11 @@ impl StartView {
     fn pick(
         &mut self,
         open: SharedString,
-        then: impl FnOnce(&mut Self, PathBuf, &mut Context<Self>) + 'static,
+        then: impl FnOnce(&mut Self, PathBuf, &mut Window, &mut Context<Self>) + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let page = self.page;
+        let visit = self.visit();
         let files = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -95,12 +124,12 @@ impl StartView {
             let Ok(Ok(Some(files))) = files.await else {
                 return;
             };
-            let _ = view.update(cx, |view, cx| {
-                // A lock may have come while the dialog was open.
+            let _ = view.update_in(cx, |view, window, cx| {
+                // A lock or another file may have come in the meantime.
                 if let Some(file) = files.into_iter().next()
-                    && view.page == page
+                    && view.visit() == visit
                 {
-                    then(view, file, cx);
+                    then(view, file, window, cx);
                 }
             });
         })
@@ -160,33 +189,41 @@ impl StartView {
 
     // ------------------------------------------------ the lock screen --
 
+    /// Whether the field for the password is on the page now. It is not while
+    /// the file is on its way or opens, nor for one that is no vault. The
+    /// caret, the protection of what is typed and Return all depend on this.
+    fn asks_for_password(&self, window: &Window, cx: &App) -> bool {
+        self.page == Page::Step(Step::Unlock)
+            && self.is_here(cx)
+            && matches!(self.lock_stage(window, cx), Stage::Ask(_))
+    }
+
+    /// Whether the file is on this Mac.
+    fn is_here(&self, cx: &App) -> bool {
+        self.state.read(cx).current_vault_path().is_some()
+    }
+
     /// Keeps the lock screen in step with the vault it is about: the header
-    /// is read once, and after a refused password the caret is back.
+    /// is read once, and the caret is in the field whenever that comes.
     pub(super) fn lock_follows(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let asks = self.asks_for_password(window, cx);
+        let asked = std::mem::replace(&mut self.lock.asks, asks);
+        if asks && !asked {
+            self.focus_field(&self.lock.password.clone(), window, cx);
+        } else if asked && !asks && self.page == Page::Step(Step::Unlock) {
+            // Escape still goes back.
+            window.focus(&self.focus, cx);
+        }
+        self.secure_input_follows(window, cx);
         if self.page != Page::Step(Step::Unlock) {
             return;
         }
-        let (pending, opening) = {
-            let state = self.state.read(cx);
-            let opening = matches!(state.vault_status(), VaultStatus::Opening { .. });
-            (state.pending_unlock_path(), opening)
-        };
-        let was_opening = std::mem::replace(&mut self.lock.opening, opening);
-        if opening && !was_opening {
-            // The field is gone until there is an answer, and Escape still
-            // goes back.
-            window.focus(&self.focus, cx);
-        }
-        let Some(vault) = pending else {
+        let Some(vault) = self.state.read(cx).pending_unlock_path() else {
             return;
         };
-        if was_opening && !opening {
-            self.focus_field(&self.lock.password.clone(), window, cx);
-        }
         if self.lock.checked.as_ref() != Some(&vault) {
             self.lock.checked = Some(vault.clone());
             password::check_cost(&self.state, vault, cx);
-            self.focus_field(&self.lock.password.clone(), window, cx);
         }
         let cost = self.state.read(cx).kdf_confirmation_for_pending();
         let typing = !self.lock.password.read(cx).value().is_empty();
@@ -196,7 +233,7 @@ impl StartView {
 
     /// Other programs don't see the keys while the caret is in the field.
     pub(super) fn secure_input_follows(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let needed = self.page == Page::Step(Step::Unlock)
+        let needed = self.asks_for_password(window, cx)
             && window.is_window_active()
             && Self::is_focused(&self.lock.password, window, cx);
         if !needed {
@@ -210,13 +247,13 @@ impl StartView {
     }
 
     pub(super) fn unlock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (path, key_file) = {
-            let state = self.state.read(cx);
-            (state.pending_unlock_path(), state.pending_unlock_keyfile())
-        };
-        let Some(path) = path else {
+        if !self.asks_for_password(window, cx) {
+            return;
+        }
+        let Some(path) = self.state.read(cx).pending_unlock_path() else {
             return;
         };
+        let key_file = self.key_file(cx);
         let password = Zeroizing::new(self.lock.password.read(cx).value().to_string());
         if password.is_empty() && key_file.is_none() {
             self.state.update(cx, |state, cx| {
@@ -225,7 +262,12 @@ impl StartView {
             self.focus_field(&self.lock.password.clone(), window, cx);
             return;
         }
-        // The password stays in the field, and the question on the page.
+        // The password stays in the field, and the question on the page. One
+        // that came up since the page was drawn has not been read by anybody.
+        let cost = self.state.read(cx).kdf_confirmation_for_pending();
+        if cost.is_some() && cost != self.lock.asked {
+            return;
+        }
         let by_key = motion::last_input(cx) == Input::Keyboard;
         let now = cx.background_executor().now();
         let read = self
@@ -237,19 +279,13 @@ impl StartView {
             return;
         }
         password::allow_pending_cost(&self.state, cx);
-        self.lock.password.update(cx, |field, cx| {
-            field.set_masked(true, window, cx);
-            field.set_value("", window, cx);
-        });
+        empty(&self.lock.password.clone(), window, cx);
         let attempt = self.state.update(cx, |state, cx| {
             state.begin_open(path.clone(), cx);
             state.open_attempt()
         });
-        let key_file = match key_file {
-            None => KeyFileOf::LookForIt,
-            chosen => KeyFileOf::Chosen(chosen),
-        };
-        let opening = password::open(path, password, key_file, cx);
+        // The one the page names, and no other.
+        let opening = password::open(path, password, KeyFileOf::Chosen(key_file), cx);
         let state = self.state.downgrade();
         cx.spawn(async move |view, cx| {
             let opened = opening.await;
@@ -266,16 +302,35 @@ impl StartView {
         .detach();
     }
 
-    fn choose_a_key_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn choose_a_key_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.pick(
             tr!("start.place.other.choose"),
-            |view, file, cx| {
-                view.state
-                    .update(cx, |state, cx| state.set_unlock_keyfile(Some(file), cx));
-            },
+            |view, file, window, cx| view.use_key_file(Some(file), window, cx),
             window,
             cx,
         );
+    }
+
+    /// Kept here and not in the state, which goes back to the one beside the
+    /// vault after a password that does not fit.
+    pub(super) fn use_key_file(
+        &mut self,
+        file: Option<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.lock.key_file = Some(file);
+        self.state
+            .update(cx, |state, cx| state.clear_unlock_error(cx));
+        // The password comes next, and the button that was pressed is gone.
+        self.focus_field(&self.lock.password.clone(), window, cx);
+        cx.notify();
+    }
+
+    /// The key file that goes with the password. The page names it.
+    pub(super) fn key_file(&self, cx: &App) -> Option<PathBuf> {
+        let beside_the_vault = || self.state.read(cx).pending_unlock_keyfile();
+        self.lock.key_file.clone().unwrap_or_else(beside_the_vault)
     }
 
     fn lock_stage(&self, window: &Window, cx: &App) -> Stage {
@@ -283,7 +338,7 @@ impl StartView {
         let prompt = state.unlock_prompt();
         let focused = Self::is_focused(&self.lock.password, window, cx);
         Facts {
-            progress: if self.lock.opening {
+            progress: if matches!(state.vault_status(), VaultStatus::Opening { .. }) {
                 Progress::Opening
             } else {
                 Progress::Idle
@@ -305,7 +360,7 @@ impl StartView {
             wrong_passwords: self.lock.wrong_passwords,
             password_wanted: true,
             key_file_wanted: false,
-            key_file_known: prompt.is_some_and(|prompt| prompt.keyfile.is_some()),
+            key_file_known: self.key_file(cx).is_some(),
             password_focused: focused,
             caps_lock: window.capslock().on,
         }
@@ -327,8 +382,8 @@ impl StartView {
             )
         };
         let page = StartPage::new(title).under_ferris().lead(lead);
-        let is_here = self.state.read(cx).current_vault_path().is_some();
-        let page = if is_here {
+        self.lock.asked = self.state.read(cx).kdf_confirmation_for_pending();
+        let page = if self.is_here(cx) {
             match self.lock_stage(window, cx) {
                 Stage::Opening | Stage::Confirm(_) => page.child(waits(tr!("lock.opening"))),
                 Stage::Unusable { why, .. } => page
@@ -336,7 +391,7 @@ impl StartView {
                     .child(centered(self.verb(
                         "start-other-file",
                         tr!("start.existing.choose"),
-                        |view, window, cx| view.choose_a_file(window, cx),
+                        |view, window, cx| view.choose_instead(window, cx),
                         cx,
                     ))),
                 Stage::Ask(ask) => self.password_way(page, &ask, window, cx),
@@ -372,7 +427,7 @@ impl StartView {
         let yubikey = prompt
             .as_ref()
             .and_then(|prompt| vm::may_be_a_yubikey(prompt.error.as_ref()?));
-        let key_file = prompt.and_then(|prompt| prompt.keyfile);
+        let key_file = self.key_file(cx);
         let mut notes: Vec<AnyElement> = Vec::new();
         let mut say = |id, tone, text: SharedString| {
             notes.push(field_note(id, tone, text, cx).into_any_element());
@@ -409,12 +464,21 @@ impl StartView {
                 Some(cost.exact.clone()),
             ))
         });
-        let key_file_verb = self.verb(
-            "start-key-file",
-            tr!("start.existing.key_file"),
-            |view, window, cx| view.choose_a_key_file(window, cx),
-            cx,
-        );
+        let key_file_verb = if key_file.is_some() {
+            self.verb(
+                "start-no-key-file",
+                tr!("start.existing.no_key_file"),
+                |view, window, cx| view.use_key_file(None, window, cx),
+                cx,
+            )
+        } else {
+            self.verb(
+                "start-key-file",
+                tr!("start.existing.key_file"),
+                |view, window, cx| view.choose_a_key_file(window, cx),
+                cx,
+            )
+        };
         // VoiceOver says at once what went wrong. It is still on the field.
         let wrong =
             (ask.error.clone()).map(|error| Announcement::new("start-error-said", error).at_once());

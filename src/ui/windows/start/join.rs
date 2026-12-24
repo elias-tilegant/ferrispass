@@ -90,6 +90,7 @@ impl StartView {
     pub(super) fn code_follows(&mut self, cx: &mut Context<Self>) {
         let Some(join) = self.joins(cx) else {
             self.opens_browser = false;
+            self.clock = None;
             return;
         };
         let is_waiting = join.is_waiting();

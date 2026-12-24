@@ -1,0 +1,166 @@
+//! Keys that are held, and where the keyboard is when what it was on goes
+//! away.
+
+use super::*;
+use crate::platform::key_repeat;
+
+impl Start {
+    /// The key is down for a while.
+    fn hold(&self, cx: &mut TestAppContext, key: &str) {
+        self.keys(cx, key);
+        self.goes_on(cx, key);
+    }
+
+    /// The key that led here is still down.
+    fn goes_on(&self, cx: &mut TestAppContext, key: &str) {
+        key_repeat::fake::set_held(true);
+        for _ in 0..3 {
+            let keystroke = Keystroke::parse(key).unwrap().with_simulated_ime();
+            let text = keystroke.key_char.clone();
+            let event = KeyDownEvent {
+                keystroke,
+                is_held: true,
+                prefer_character_input: false,
+            };
+            let taken = self
+                .window
+                .update(cx, |_, window, cx| {
+                    use gpui::InputEvent as _;
+                    let result = window.dispatch_event(event.to_platform_input(), cx);
+                    !result.propagate || result.default_prevented
+                })
+                .expect("the window");
+            // What macOS does with a key that nobody took.
+            if let Some(text) = text.filter(|_| !taken) {
+                self.type_text(cx, &text);
+            }
+            cx.run_until_parked();
+        }
+        key_repeat::fake::set_held(false);
+    }
+}
+
+/// One press goes one page on, also out of a field.
+#[gpui::test]
+fn a_held_return_is_one_return(cx: &mut TestAppContext) {
+    let app = start(cx);
+    app.keys(cx, "1");
+    app.with(cx, |view, window, cx| {
+        view.focus_field(&view.name.clone(), window, cx);
+    });
+    app.type_text(cx, "Gedrückt");
+    app.hold(cx, "enter");
+    app.on(cx, Step::Words);
+    app.with(cx, |view, _, cx| view.act(cx, FirstStart::make_up_own));
+    app.type_text(cx, "regen tuba blechdach sieben");
+    app.hold(cx, "enter");
+    app.on(cx, Step::Confirm);
+    // Also out of the field on that page.
+    app.type_text(cx, "regen");
+    app.goes_on(cx, "enter");
+    let was_wrong = |cx: &mut TestAppContext| app.flow(cx, |flow| flow.recall().own_was_wrong());
+    assert!(!was_wrong(cx), "nobody pressed it");
+    app.keys(cx, "enter");
+    assert!(was_wrong(cx));
+}
+
+/// The key that chose the way does not type into the page behind it.
+#[gpui::test]
+fn a_held_number_types_nothing(cx: &mut TestAppContext) {
+    let app = start(cx);
+    app.hold(cx, "3");
+    assert_eq!(app.page(cx), Page::Join(JoinPage::Link));
+    let typed = |cx: &mut TestAppContext| {
+        app.view
+            .read_with(cx, |view, cx| view.link.read(cx).value().to_string())
+    };
+    assert_eq!(typed(cx), "");
+    // Whoever lets go and holds it again means it.
+    app.type_text(cx, "3");
+    assert_eq!(typed(cx), "3");
+}
+
+/// The caret goes to what was wrong, wherever the button was pressed from.
+#[gpui::test]
+fn the_caret_goes_to_what_was_wrong(cx: &mut TestAppContext) {
+    let app = start(cx);
+    let words = app.up_to_the_words(cx, "Mit der Maus");
+    let mut typed: Vec<&str> = words.split(' ').collect();
+    typed[3] = "quatsch";
+    app.type_text(cx, &typed.join(" "));
+    app.with(cx, |view, window, cx| {
+        window.focus(&view.focus, cx);
+        view.go_on(window, cx);
+    });
+    let at = app.with(cx, |view, window, _| view.slots.focused(window));
+    assert_eq!(at, Some(3));
+
+    app.keys(cx, "escape");
+    app.with(cx, |view, _, cx| view.act(cx, FirstStart::make_up_own));
+    app.type_text(cx, "regen tuba blechdach sieben");
+    app.keys(cx, "enter");
+    app.type_text(cx, "regen");
+    app.with(cx, |view, window, cx| {
+        window.focus(&view.focus, cx);
+        view.go_on(window, cx);
+    });
+    let has_caret = app.with(cx, |view, window, cx| {
+        StartView::is_focused(&view.again, window, cx)
+    });
+    assert!(has_caret);
+}
+
+/// The password is hidden by a lock, and with it the button that hides it.
+#[gpui::test]
+fn the_focus_does_not_stay_on_what_is_gone(cx: &mut TestAppContext) {
+    let app = start(cx);
+    app.with_a_vault(cx, "Fokus");
+    let has_row = |cx: &mut TestAppContext| app.see(cx).debug_bounds("fp-start-row").is_some();
+    assert!(has_row(cx));
+    // The first thing on the page that Tab reaches.
+    app.keys(cx, "tab");
+    cx.update(|cx| lock_all(LockReason::Session, cx));
+    cx.run_until_parked();
+    assert!(!has_row(cx));
+    assert!(app.focus_is_seen(cx));
+    let on_the_page =
+        |cx: &mut TestAppContext| app.with(cx, |view, window, _| view.focus.is_focused(window));
+    assert!(on_the_page(cx), "so that Return is the button again");
+}
+
+/// "Later" goes once there is a sheet, and it may be what Tab came to.
+#[gpui::test]
+fn a_button_that_goes_hands_the_focus_to_the_page(cx: &mut TestAppContext) {
+    for tabs in 1..=4 {
+        let app = start(cx);
+        app.with_a_vault(cx, &format!("Später {tabs}"));
+        for _ in 0..tabs {
+            app.keys(cx, "tab");
+        }
+        app.with(cx, |view, _, cx| {
+            view.act(cx, |flow| flow.pdf_saved(true));
+        });
+        assert!(app.focus_is_seen(cx), "after {tabs}");
+        app.close(cx);
+    }
+}
+
+/// The clock of the page with the code stops with the page, whatever took its
+/// place.
+#[gpui::test]
+fn the_clock_stops_with_the_page(cx: &mut TestAppContext) {
+    let _microsoft = microsoft("Uhr", 200);
+    let app = start(cx);
+    app.keys(cx, "3");
+    app.type_text(cx, LINK);
+    app.keys(cx, "enter enter");
+    assert_eq!(app.page(cx), Page::Join(JoinPage::Code));
+    let runs = |cx: &mut TestAppContext| app.view.read_with(cx, |view, _| view.clock.is_some());
+    assert!(runs(cx));
+    let vault = home().join("Statt des Codes.kdbx");
+    fs::write(&vault, b"some vault").unwrap();
+    cx.update(|cx| incoming::open(vault, cx));
+    cx.run_until_parked();
+    app.on(cx, Step::Unlock);
+    assert!(!runs(cx));
+}

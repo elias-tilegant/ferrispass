@@ -377,10 +377,11 @@ pub(crate) fn request_window_close(window: &mut Window, cx: &mut App) -> bool {
     if block_lifecycle_action_while_saving(Some(window), cx) {
         return false;
     }
-    if block_lifecycle_action_over_dirty_editor(Some(window), cx) {
+    // An editor is in the main window, so it holds only that one back.
+    if start::closed(window, cx) {
         return false;
     }
-    if start::closed(window, cx) {
+    if block_lifecycle_action_over_dirty_editor(Some(window), cx) {
         return false;
     }
     remember_window_geometry(window, cx);
