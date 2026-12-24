@@ -809,6 +809,8 @@ fn the_last_pages_keep_up_with_the_settings(cx: &mut TestAppContext) {
     change(cx, |settings| settings.menu_bar_item = false);
     assert_eq!(shows(cx), [true, true, false, false]);
     assert_eq!(on_the_ground(cx), [false, false], "there is no chest");
+    let sheet = drawn(cx, "fp-start-sheet").expect("the sheet");
+    assert!(sheet.top() < key.top(), "the sheet is there instead");
 }
 
 /// Nobody can pull this window larger, so it grows with its text. The main

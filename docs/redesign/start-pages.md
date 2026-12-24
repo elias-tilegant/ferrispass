@@ -43,7 +43,7 @@ They are in `src/ui/ds/components/start/`, and the design gallery shows every pa
 - A second ⌘Q loses changes that could not be saved. This window shows no notices, so the main window opens beside it and says so at the first one.
 - If the master password is changed in the settings while the page with the sheet is up, the one there was to copy down is gone, and the page says why.
 - If the vault is removed in the settings while one of the last two pages is up, that is the end of the first start: the main window takes over, or the welcome if there is no vault left. The page with the sheet stays until somebody leaves it, because the file is still there and its words are nowhere else. While its password is asked for, the pages go back by one: the password would put the vault on the list again. A new vault that was removed before the window for it is done stays away, and the main window keeps what it has.
-- If the shortcut could not be set up or is switched off, "Another shortcut…" opens the settings where it is chosen. The new one can be tried here at once.
+- If the shortcut could not be set up or is switched off, "Another shortcut…" opens the settings where it is chosen. The new one can be tried here at once. Without a shortcut the chest of the menu bar stands on the ground, and without both the sheet reaches nearly to the top, as on a page that has no picture.
 - What somebody changes in the settings beside this window counts here too: the size of the text, the shortcut, the icon in the menu bar, Touch ID.
 
 The password for a file that exists is asked for by the rules of the lock screen and opened by the same code, `src/app/unlock/password.rs`, which the old window uses too. There is no Touch ID on this page, since nothing is stored for a file that was never opened here.
@@ -85,6 +85,13 @@ The old window keeps its own screen for a shared vault. Signing in again and con
 - "Show" on the last page opens Quick Access, which is what a click on the menu bar icon does.
 - When FerrisPass opens at login and there is no vault, no window comes up.
 - The first page of one more vault says "a vault of its own next to …" and not "a second vault", because it may be the third.
+
+## Still open
+
+- After a vault was removed in the settings, the main window or the welcome comes up in front of them.
+- "Unlock with a key file" opens a dialog, but has no "…" at its end.
+- ⌘M covers the words and the passwords, but a copy that waits for the next one-time code goes on waiting.
+- Closing the main window hides the first start as well.
 
 ## Left to check on a Mac
 

@@ -92,11 +92,11 @@ impl StartView {
         } else {
             sheet
         };
-        let frame = StartFrame::new(Stage::High, sheet);
         match big_keys(&shortcut) {
-            Some(keys) => frame.scene(keys),
-            None if has_icon => frame.scene(BigChest),
-            None => frame,
+            Some(keys) => StartFrame::new(Stage::High, sheet).scene(keys),
+            None if has_icon => StartFrame::new(Stage::High, sheet).scene(BigChest),
+            // There is nothing to show on the ground.
+            None => StartFrame::new(Stage::Low, sheet),
         }
     }
 }
