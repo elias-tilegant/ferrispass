@@ -8,12 +8,14 @@
 use std::rc::Rc;
 use std::time::Instant;
 
+use super::super::apart::{Advised, Leaving, Seen};
 use super::super::folders::Deleted;
 use super::clock::{Reveal, Step, Undo};
 use super::index::{Folder, Index, Indexed};
 use super::*;
 use crate::app::read::KnownVault;
 use crate::ui::ds::components::main_window::TileLetter;
+use crate::ui::vm::security::said;
 
 /// Every text the model holds, from the index to the page.
 pub(super) fn texts(vm: &MainWindowVm) -> Vec<String> {
@@ -590,19 +592,50 @@ impl Texts {
         }
     }
 
-    /// The pages "Security" and "When someone leaves". What they print has all
-    /// they say.
+    /// The pages "Security" and "When someone leaves".
     fn care(&mut self, care: &Care) {
         let Care {
             shown: _,
             security,
             leaving,
-            advice,
+            advised,
             back_to,
         } = care;
-        self.say(format!("{:?}", security.vm()));
-        let leaving = leaving.as_ref().map(|(_, page)| page);
-        self.say(format!("{leaving:?} {advice:?} {back_to:?}"));
+        let page = security.vm().into_iter();
+        page.flat_map(|page| said::on_the_page(page))
+            .for_each(|text| self.say(text));
+        if let Some(Leaving {
+            key: _,
+            stamp: _,
+            seen,
+            page,
+        }) = leaving
+        {
+            let texts = said::when_someone_leaves(page);
+            texts.into_iter().for_each(|text| self.say(text));
+            if let Some(Seen {
+                entries: _,
+                file: _,
+                shared: _,
+                last_day: _,
+                master_key_changed_at: _,
+                name,
+            }) = seen
+            {
+                self.say(name);
+            }
+        }
+        let Advised {
+            about,
+            notice,
+            stale: _,
+        } = advised;
+        if let Some((key, _, _)) = about {
+            self.key(key);
+        }
+        let notice = notice.iter().flat_map(said::in_a_notice);
+        notice.for_each(|text| self.say(text));
+        self.say(format!("{back_to:?}"));
     }
 
     fn field_id(&mut self, field: &FieldId) {

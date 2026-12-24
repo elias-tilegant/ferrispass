@@ -5,6 +5,11 @@ security:
   title:
     en: Security
     de: Sicherheit
+  # An entry whose title another one has as well. "place" is its folder or its
+  # vault, or both.
+  entry_in:
+    en: "%{entry} in %{place}"
+    de: "%{entry} in %{place}"
   # At the end of its row in the sidebar.
   sidebar:
     one:
@@ -174,8 +179,8 @@ security:
           de: "%{count} weiteren"
     # Behind the reason, in a vault other people read as well.
     shared:
-      en: This affects everyone in %{vault}. Change it only if that is your job.
-      de: Betrifft alle in %{vault}. Ändere es nur, wenn du dafür zuständig bist.
+      en: This affects everyone in %{vault}.
+      de: Das betrifft alle in %{vault}.
   number:
     two:
       en: two
@@ -291,6 +296,11 @@ security:
       other:
         en: "%{count} hidden"
         de: "%{count} ausgeblendet"
+    # The heading in the place of that number, once every one of them has a new
+    # password.
+    changed:
+      en: Changed
+      de: Geändert
     # Beside the name of a reason.
     notices:
       one:

@@ -14,17 +14,25 @@
 //! - A line like "No password used twice" stands only when that is so for the
 //!   hidden entries as well.
 //! - An entry with a new password gets its check mark and "New password saved"
-//!   only when the password is in the file and its estimate is there.
+//!   only when the password is in the file and its estimate is there, and only
+//!   for as long as it has that password.
+//! - "Password expired" stands only while the password can be the one the date
+//!   was meant for. One that is known to be younger did not expire, so the
+//!   page speaks of the date in the entry then.
 //!
 //! While the page is open, the list does not jump. An entry with a new
 //! password stays where it was, and the others keep their order. Leaving the
 //! page ends both.
 
+mod debug;
 mod list;
+pub(in crate::ui::vm) mod names;
 mod notice;
 
 #[cfg(test)]
 mod random_tests;
+#[cfg(test)]
+pub(in crate::ui::vm) mod said;
 #[cfg(test)]
 mod tests;
 
@@ -97,16 +105,36 @@ enum Place {
 /// An entry that got a new password on this visit.
 struct Saved {
     key: EntryInVault,
-    /// The group it stood in.
+    /// The group it stood in last.
     place: Place,
     at: DateTime<Local>,
     /// The file has had it. A later save of something else does not change
     /// that, also when it fails.
     in_file: bool,
+    /// By what it is told from a password that comes later.
+    known_by: KnownBy,
+}
+
+/// How to see that an entry still has the password that was saved here. A sync
+/// can bring another one, and the page hears nothing of that. Nothing made
+/// from the password is kept for it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum KnownBy {
+    /// Nobody has looked since it was saved.
+    Nothing,
+    /// The earlier versions show since when it is there. Another title or note
+    /// does not change that.
+    Since(Option<DateTime<Utc>>),
+    /// They do not, above all where the vault keeps none. The entry has to
+    /// stay as it is then. `estimated` says that its password was, so when it
+    /// waits for that again, the entry was changed. The page always sees it
+    /// wait: the window builds it as soon as it hears of a change, and an
+    /// estimate comes later.
+    TheEntry { estimated: bool },
 }
 
 /// The page in words.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct SecurityVm {
     pub title: SharedString,
     /// How many entries need care, for the title and for the sidebar. `None`
@@ -115,20 +143,22 @@ pub struct SecurityVm {
     /// The second line of the head.
     pub line: SharedString,
     pub items: Rc<[Item]>,
+    /// The vaults its entries are in.
+    pub vaults: BTreeSet<OpenVaultId>,
     /// What ends the list, in this order.
     pub ends: Vec<EndRow>,
     pub beside: Beside,
 }
 
 /// One line of the list.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub enum Item {
     Group(SharedString),
     Entry(Box<Row>),
 }
 
 /// An entry in the list.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct Row {
     pub key: EntryInVault,
     /// As the app shows names. The view cuts it to the width there is.
@@ -140,6 +170,10 @@ pub struct Row {
     pub says: SharedString,
     pub state: RowState,
     pub role: Option<SapRole>,
+    /// The folders it is in, for VoiceOver.
+    pub folder: Option<SharedString>,
+    /// Another entry has the same title, so the row shows the folder too.
+    pub names_folder: bool,
     /// The name of its vault.
     pub vault: SharedString,
     /// It is not in the vault most of the list is in, so the row says where.
@@ -148,6 +182,19 @@ pub struct Row {
     pub names_vault: bool,
     /// Its notice is hidden.
     pub hidden: bool,
+    /// Its number in the [`VaultHealth`](crate::app::VaultHealth) the page was
+    /// built from, for whoever needs the entry itself. The page is built again
+    /// when that changes.
+    pub(in crate::ui::vm) at: usize,
+}
+
+impl Row {
+    /// What stands under the title: the folder where the title alone does not
+    /// say which entry it is, and the second line.
+    pub fn under_the_title(&self) -> Option<SharedString> {
+        let folder = self.folder.as_ref().filter(|_| self.names_folder);
+        names::under_the_title(folder, self.second_line.as_ref())
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -162,19 +209,22 @@ pub enum RowState {
 }
 
 /// A quiet row behind the entries.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum EndRow {
     /// "1 hidden", "Show".
     Hidden {
         text: SharedString,
         verb: SharedString,
     },
-    /// Leads to the page [`after_leave`](super::after_leave).
-    SomeoneLeaves(SharedString),
+    /// Leads to the page [`after_leave`](super::after_leave) about this vault.
+    SomeoneLeaves {
+        vault: OpenVaultId,
+        text: SharedString,
+    },
 }
 
 /// What stands beside the list.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub enum Beside {
     /// Nothing is selected.
     Overview(Overview),
@@ -285,6 +335,7 @@ impl SecurityPage {
             place,
             at,
             in_file: false,
+            known_by: KnownBy::Nothing,
         });
         self.stale = true;
     }

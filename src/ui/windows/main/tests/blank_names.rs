@@ -3,10 +3,9 @@
 //! panics without one, so the words for "no name" have to get there first.
 
 use super::menu::MenuKind;
-use super::security::click;
 use super::*;
 use crate::app::OpenVaultId;
-use crate::ui::vm::main::{EndDoes, SidebarItem};
+use crate::ui::vm::main::SidebarItem;
 
 /// Nothing, a space, a mark that turns the writing direction with a control
 /// character, and a mark without a width.
@@ -123,15 +122,12 @@ fn no_blank_name_ends_the_app(cx: &mut TestAppContext) {
 
         app.go_to_security(cx);
         app.sees_all_of_the_list(cx);
-        app.with(cx, |view, window, cx| {
-            let vault = view.session.expect("an open vault").session();
-            let vault = OpenVaultId::of(vault).expect("an open vault");
-            view.state.update(cx, |state, cx| {
-                let today = chrono::Local::now().date_naive();
-                state.set_last_day(vault, Some(today), cx).expect("kept");
-            });
-            view.press_end(EndDoes::SomeoneLeaves, &click(), window, cx);
+        let vault = app.vault_id(cx);
+        app.state.update(cx, |state, cx| {
+            let today = chrono::Local::now().date_naive();
+            state.set_last_day(vault, Some(today), cx).expect("kept");
         });
+        app.open_leaving(cx);
         app.sees_all_of_the_list(cx);
 
         app.keys(cx, "cmd-o");

@@ -1,5 +1,8 @@
 //! What VoiceOver hears of the parts, and where they stand in every shape.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use gpui::accesskit::Live;
 use gpui::{
     AnyElement, Bounds, InteractiveElement as _, IntoElement as _, ParentElement as _, Pixels,
@@ -364,4 +367,29 @@ fn the_button_is_as_wide_as_in_an_entry(cx: &mut TestAppContext) {
         });
         assert_eq!(overview, entry, "{shape:?}");
     }
+}
+
+/// Tab reaches the rows behind the entries, and Return runs them.
+#[gpui::test]
+fn the_rows_behind_the_entries_are_reached_with_the_keyboard(cx: &mut TestAppContext) {
+    let pressed = Rc::new(RefCell::new(Vec::new()));
+    let cx = probe::window(cx, {
+        let pressed = pressed.clone();
+        move |_, _| {
+            let end = |name: &'static str| {
+                let pressed = pressed.clone();
+                ListEnd::new(name, name).on_click(move |_, _, _| pressed.borrow_mut().push(name))
+            };
+            div()
+                .w(px(300.))
+                .child(end("hidden"))
+                .child(end("leaves"))
+                .into_any_element()
+        }
+    });
+    for _ in 0..2 {
+        cx.update(|window, cx| window.focus_next(cx));
+        heard::press(cx, "enter");
+    }
+    assert_eq!(*pressed.borrow(), ["hidden", "leaves"]);
 }

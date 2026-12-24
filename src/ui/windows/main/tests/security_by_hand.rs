@@ -10,7 +10,7 @@ use super::unseen::Dice;
 use super::*;
 use crate::ui::ds::components::main_window::heard;
 use crate::ui::ds::components::security::DayPicked;
-use crate::ui::vm::main::{Apart, EndDoes};
+use crate::ui::vm::main::Apart;
 use crate::ui::windows::panel::tests::run_in_own_home;
 
 const LEAVES: &str = "When someone leaves the team";
@@ -52,9 +52,7 @@ impl App {
     }
 
     fn leave(&self, cx: &mut TestAppContext) {
-        self.with(cx, |view, window, cx| {
-            view.press_end(EndDoes::SomeoneLeaves, &click(), window, cx);
-        });
+        self.open_leaving(cx);
         assert!(self.is_leaving(cx));
     }
 
@@ -529,6 +527,33 @@ fn the_end_of_a_long_list_is_one_tab_away(cx: &mut TestAppContext) {
         let gap = end(cx).top() - bottom;
         assert!((gap - px(17.)).abs() < px(1.), "{count}: {gap:?}");
         app.lock(cx);
+    }
+}
+
+/// Each vault other people read has a row of its own there. Tab stops at each,
+/// and Return opens the page about that vault.
+#[gpui::test]
+fn each_shared_vault_can_be_reached_there(cx: &mut TestAppContext) {
+    let app = open_locked(cx);
+    let vaults = ["Ash", "Birch"].map(|name| {
+        AppState::share_for_test(&path(name));
+        app.unlock(cx, name, two_weak_ones());
+        app.lock_screen_is_gone(cx);
+        app.vault_id(cx)
+    });
+    for (before, vault) in vaults.into_iter().enumerate() {
+        app.go_to_security(cx);
+        app.with(cx, |view, window, cx| view.focus_list(window, cx));
+        for _ in 0..=before {
+            app.keys(cx, "tab");
+            assert!(!app.list_has_the_keyboard(cx), "{before}");
+            assert!(app.at(cx, "fp-focus-ring-inside").is_some(), "{before}");
+        }
+        app.tap(cx, "enter");
+        assert_eq!(app.apart(cx), Some(Apart::Leaving(vault)), "{before}");
+        assert!(app.list_has_the_keyboard(cx), "{before}");
+        app.keys(cx, "escape");
+        assert_eq!(app.apart(cx), Some(Apart::Security), "{before}");
     }
 }
 

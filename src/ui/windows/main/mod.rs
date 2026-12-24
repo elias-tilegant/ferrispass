@@ -273,7 +273,7 @@ impl MainView {
         let clock = cx.new(CopyClock::new);
         let clipboard = ClipboardService::handle(cx);
         let this = cx.weak_entity();
-        let rows_pane = cx.new(|cx| RowsPane::new(this.clone(), window, cx));
+        let rows_pane = cx.new(|_| RowsPane::new(this.clone()));
         let list_pane = cx.new(|cx| ListPane::new(this.clone(), &clock, &search, cx));
         let sidebar_pane = cx.new(|cx| SidebarPane::new(this.clone(), cx));
         let page_pane = cx.new(|_| entry::PagePane::new(this));

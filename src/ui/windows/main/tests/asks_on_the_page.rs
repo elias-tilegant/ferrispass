@@ -9,7 +9,6 @@ use super::folders::folders_without_a_trash;
 use super::menu::MenuKind;
 use super::security::click;
 use super::*;
-use crate::app::OpenVaultId;
 use crate::app::registry::CommandId;
 use crate::app::settings::{TextSize, ThemeChoice};
 use crate::i18n::{Language, shown_in};
@@ -17,7 +16,7 @@ use crate::keepass::SaveTrouble;
 use crate::ui::ds::components::main_window::{FOLD, heard};
 use crate::ui::ds::typography::u;
 use crate::ui::ds::{self, A11yPrefs, Appearance};
-use crate::ui::vm::main::{Apart, EndDoes, PressedBy, SidebarItem};
+use crate::ui::vm::main::{Apart, PressedBy, SidebarItem};
 
 /// Where the entry is looked at.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -85,15 +84,12 @@ impl App {
     }
 
     fn go_to_someone_leaves(&self, cx: &mut TestAppContext) {
-        self.with(cx, |view, window, cx| {
-            let vault = view.session.expect("an open vault").session();
-            let vault = OpenVaultId::of(vault).expect("an open vault");
-            view.state.update(cx, |state, cx| {
-                let today = chrono::Local::now().date_naive();
-                state.set_last_day(vault, Some(today), cx).expect("kept");
-            });
-            view.press_end(EndDoes::SomeoneLeaves, &click(), window, cx);
+        let vault = self.vault_id(cx);
+        self.state.update(cx, |state, cx| {
+            let today = chrono::Local::now().date_naive();
+            state.set_last_day(vault, Some(today), cx).expect("kept");
         });
+        self.open_leaving(cx);
         assert!(matches!(self.apart(cx), Some(Apart::Leaving(_))));
     }
 

@@ -11,7 +11,7 @@ use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, ContentMask, Context, ElementId, Entity,
     FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
     ParentElement as _, Pixels, Point, Render, SharedString, Size, Styled as _, Subscription,
-    WeakEntity, Window, canvas, div, point, px, size,
+    WeakEntity, Window, canvas, div, point, prelude::FluentBuilder as _, px, size,
 };
 use gpui_component::input::InputState;
 use gpui_component::{VirtualListScrollHandle, v_virtual_list};
@@ -548,36 +548,42 @@ pub(super) struct RowsPane {
     /// How high the head above is, and how much it grew since the last frame.
     head: Option<Pixels>,
     grown: Pixels,
-    /// The rows behind the entries: whether the keyboard is in one.
-    show_hidden: FocusHandle,
-    someone_leaves: FocusHandle,
-    _reached: [Subscription; 2],
+    /// The rows behind the entries, as far as the list has any.
+    ends: Vec<End>,
     #[cfg(test)]
     pub built: Rc<std::cell::Cell<usize>>,
 }
 
-impl RowsPane {
-    pub fn new(main: WeakEntity<MainView>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let (show_hidden, someone_leaves) = (cx.focus_handle(), cx.focus_handle());
+/// A row behind the entries, and whether the keyboard is in it.
+struct End {
+    does: EndDoes,
+    focus: FocusHandle,
+    _reached: Subscription,
+}
+
+impl End {
+    fn new(does: EndDoes, window: &mut Window, cx: &mut Context<RowsPane>) -> Self {
+        let focus = cx.focus_handle();
         // GPUI says so while it still draws, when nothing can ask to be drawn,
         // so the list scrolls a moment later.
-        let reached = [
-            cx.on_focus_in(&show_hidden, window, |_, window, cx| {
-                cx.defer_in(window, |rows, window, cx| {
-                    rows.end_is_reached(EndDoes::ShowHidden, window, cx);
-                });
-            }),
-            cx.on_focus_in(&someone_leaves, window, |_, window, cx| {
-                cx.defer_in(window, |rows, window, cx| {
-                    rows.end_is_reached(EndDoes::SomeoneLeaves, window, cx);
-                });
-            }),
-        ];
+        let reached = cx.on_focus_in(&focus, window, move |_, window, cx| {
+            cx.defer_in(window, move |rows, window, cx| {
+                rows.end_is_reached(does, window, cx);
+            });
+        });
+        Self {
+            does,
+            focus,
+            _reached: reached,
+        }
+    }
+}
+
+impl RowsPane {
+    pub fn new(main: WeakEntity<MainView>) -> Self {
         Self {
             main,
-            show_hidden,
-            someone_leaves,
-            _reached: reached,
+            ends: Vec::new(),
             scroll: VirtualListScrollHandle::new(),
             measured: None,
             wanted: false,
@@ -613,6 +619,7 @@ impl RowsPane {
     /// The vault is gone, and what the rows said with it.
     pub fn forget(&mut self) {
         (self.head, self.grown) = (None, px(0.));
+        self.ends.clear();
         self.begin_again();
     }
 
@@ -779,6 +786,21 @@ impl RowsPane {
         .size_0()
     }
 
+    /// Gives each row behind the entries of `items` a place for the keyboard.
+    /// One that was there before keeps its own.
+    fn keep_the_ends(&mut self, items: &[ListItem], window: &mut Window, cx: &mut Context<Self>) {
+        let mut before = std::mem::take(&mut self.ends);
+        for item in items {
+            if let ListItem::End(end) = item {
+                let kept = before.iter().position(|kept| kept.does == end.does);
+                self.ends.push(match kept {
+                    Some(at) => before.swap_remove(at),
+                    None => End::new(end.does, window, cx),
+                });
+            }
+        }
+    }
+
     /// The keyboard came to a row behind the entries, which can be far below.
     /// One that is pressed stays under the pointer.
     fn end_is_reached(&mut self, does: EndDoes, window: &Window, cx: &mut Context<Self>) {
@@ -800,10 +822,11 @@ impl RowsPane {
     /// A row behind the entries.
     fn end(&self, end: &EndVm) -> AnyElement {
         let does = end.does;
-        let (id, focus) = match does {
-            EndDoes::ShowHidden => ("main-end-hidden", &self.show_hidden),
-            EndDoes::SomeoneLeaves => ("main-end-leaves", &self.someone_leaves),
-        };
+        let id = SharedString::from(match does {
+            EndDoes::ShowHidden => "main-end-hidden".to_string(),
+            EndDoes::SomeoneLeaves(vault) => format!("main-end-leaves-{vault:?}"),
+        });
+        let kept = self.ends.iter().find(|kept| kept.does == does);
         let row = ListEnd::new(id, end.words.clone())
             .ruled(end.first)
             .on_click(on(&self.main, move |main, click, window, cx| {
@@ -820,14 +843,14 @@ impl RowsPane {
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default());
         div()
             .w_full()
-            .track_focus(focus)
+            .when_some(kept, |this, kept| this.track_focus(&kept.focus))
             .child(around.child(row))
             .into_any_element()
     }
 }
 
 impl Render for RowsPane {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let around = div().size_full().flex().flex_col();
         let Some(main) = self.main.upgrade() else {
             return around;
@@ -850,7 +873,9 @@ impl Render for RowsPane {
             // The selected row was in view and has another place now: its
             // entry got a new name, or a sync put others before it.
             self.wanted |= was_at.is_some() && was_at != is_at;
+            let items = measured.items.clone();
             self.measured = Some(measured);
+            self.keep_the_ends(&items, window, cx);
         }
         self.follow_selection(selected);
         let Some(measured) = &self.measured else {

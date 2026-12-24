@@ -38,18 +38,27 @@ pub(super) fn go(day: NaiveDate, go: Go, first: Weekday) -> NaiveDate {
         Go::WeekStart => day.checked_sub_days(Days::new(into_week)),
         Go::WeekEnd => day.checked_add_days(Days::new(6 - into_week)),
     };
-    there
-        .filter(|day| YEARS.contains(&day.year()))
-        .unwrap_or(day)
+    there.filter(|day| can_be_picked(*day)).unwrap_or(day)
 }
 
 /// The years with four digits, which every form of a date can say.
 const YEARS: std::ops::RangeInclusive<i32> = 1000..=9999;
 
+/// Whether the calendar takes `day`. The first and the last month it shows
+/// have days of other years beside them.
+pub(super) fn can_be_picked(day: NaiveDate) -> bool {
+    YEARS.contains(&day.year())
+}
+
 /// The days shown for the month of `day`, week by week: all of the month, and
-/// what fills up its first and its last weeks.
+/// what fills up its first and its last weeks. Each stands under the name of
+/// its weekday, also where [`can_be_picked`] says no.
 pub(super) fn sheet(day: NaiveDate, first: Weekday) -> [[NaiveDate; 7]; WEEKS] {
-    let begin = go(day.with_day(1).unwrap_or(day), Go::WeekStart, first);
+    let start = day.with_day(1).unwrap_or(day);
+    let into_week = u64::from(start.weekday().days_since(first));
+    let begin = start
+        .checked_sub_days(Days::new(into_week))
+        .unwrap_or(start);
     std::array::from_fn(|week| {
         std::array::from_fn(|at| {
             let after = Days::new((week * 7 + at) as u64);
@@ -88,6 +97,23 @@ mod tests {
         let last = day(9999, 12, 31);
         assert_eq!(go(last, Go::Days(1), Weekday::Mon), last);
         assert_eq!(go(last, Go::Months(1), Weekday::Mon), last);
+    }
+
+    /// The first and the last month there are have every day under its name,
+    /// and no day of the year before or after can be picked.
+    #[test]
+    fn the_first_and_the_last_month_keep_their_columns() {
+        for first in (0u8..7).map(|at| Weekday::try_from(at).expect("one of seven")) {
+            for (month, outside) in [(day(1000, 1, 15), 999), (day(9999, 12, 15), 10_000)] {
+                let weeks = sheet(month, first);
+                for week in &weeks {
+                    assert_eq!(week[0].weekday(), first, "{month}");
+                }
+                for one in weeks.iter().flatten() {
+                    assert_eq!(can_be_picked(*one), one.year() != outside, "{one}");
+                }
+            }
+        }
     }
 
     #[test]

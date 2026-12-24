@@ -292,8 +292,14 @@ impl EditMerge {
         self.writes.is_empty() && self.tags.is_none()
     }
 
-    /// Whether it writes a password. Taking one away is a write as well, and
-    /// the one the entry has already is never written again.
+    /// Whether the entry has another password afterwards, or none any more.
+    /// The one it has already is never written again.
+    fn writes_the_password(&self) -> bool {
+        let mut writes = self.writes.iter();
+        writes.any(|write| write.field == EntryField::Password)
+    }
+
+    /// The same, but not for a password that is taken away.
     fn gives_a_password(&self) -> bool {
         let mut writes = self.writes.iter();
         writes.any(|write| {
@@ -749,7 +755,7 @@ impl VaultDocument {
             None => entry.times.last_modification,
         };
         let changed_at = next_change_time(last_change);
-        if merge.gives_a_password() {
+        if merge.writes_the_password() {
             self.strengths.forget(entry_id);
         }
         match target {

@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use gpui::{AppContext as _, TestAppContext};
 use keepass::Database;
 use keepass::db::{History, fields};
 
@@ -91,7 +92,7 @@ fn list(vm: &AfterLeaveVm) -> Vec<String> {
     for group in &vm.groups {
         lines.push(format!("[{}]", group.title));
         lines.extend(group.rows.iter().map(|row| {
-            let second = row.second_line.as_deref().unwrap_or("-");
+            let second = row.under_the_title().unwrap_or("-".into());
             format!("{} / {second}", row.title)
         }));
     }
@@ -236,6 +237,68 @@ fn a_check_mark_only_for_what_is_known() {
     assert_eq!(done(&show(&state, id)), [false; 4]);
 }
 
+/// Whoever left can still open the file with what it says. So as long as the
+/// last changes are not in it, nothing is done, and the page says why.
+#[gpui::test]
+fn nothing_is_done_before_it_is_in_the_file(cx: &mut TestAppContext) {
+    let mut database = Database::new();
+    let new = [("2025-03-01T12:00:00Z", "a"), ("2026-12-10T12:00:00Z", "b")];
+    put(&mut database, "Wiki", &new);
+    database.meta.master_key_changed = Some(at("2026-12-01T09:00:00Z").naive_utc());
+    let path = vault("not-in-the-file");
+    let state = cx.new(|_| AppState::default());
+    state.update(cx, |state, cx| {
+        let id = state.open_in_front_for_test(&path, database);
+        let wiki = state.vault_health().expect("open").key(0);
+        // In a vault of one's own this goes into the file.
+        state.hide_notice(&wiki, true, cx).expect("hidden");
+        AppState::share_for_test(&path);
+        state.keep_last_day(id, Some(day())).expect("kept");
+        let look = |state: &AppState| {
+            let vm = show(state, id);
+            assert_eq!(vm.steps[1].verb, None, "it was changed");
+            assert_eq!(vm.steps[2].progress, None, "a full bar would say done");
+            let step = |at: usize| (vm.steps[at].done, vm.steps[at].why.to_string());
+            (vm.line.to_string(), step(1), step(2))
+        };
+        let not_done = |line: &str, why: &str| {
+            let step = (false, why.to_string());
+            (line.to_string(), step.clone(), step)
+        };
+
+        assert_eq!(state.file_state(id), Some(FileState::Writing));
+        let saving = not_done("Still saving\u{2026}", "Still saving\u{2026}");
+        assert_eq!(look(state), saving);
+        shown_in::with(Language::German, || {
+            let saving = not_done("Sichert noch \u{2026}", "Sichert noch \u{2026}");
+            assert_eq!(look(state), saving);
+        });
+
+        state.fail_save_for_test(SaveTrouble::NoRoom);
+        let failed = "Not saved. The disk is full.";
+        assert_eq!(look(state), not_done("Not saved", failed));
+        shown_in::with(Language::German, || {
+            let failed = "Nicht gesichert. Auf dem Laufwerk ist kein Platz mehr.";
+            assert_eq!(look(state), not_done("Nicht gesichert", failed));
+        });
+
+        state.save_for_test(id);
+        let (line, team_password, entries) = look(state);
+        assert_eq!(line, "All new");
+        assert_eq!(team_password, (true, "Changed on 12-01.".into()));
+        assert_eq!(entries, (true, "The one entry is new since 11-30.".into()));
+    });
+}
+
+/// What is left to do is that, whether or not the file has the rest.
+#[test]
+fn a_failed_save_hides_nothing_that_is_left() {
+    let (mut state, id) = opened_with("left", some_entries(), day());
+    let before = show(&state, id);
+    state.fail_vault_save_for_test(id);
+    assert_eq!(show(&state, id), before);
+}
+
 /// Nothing to change is not the same as everything changed.
 #[test]
 fn a_vault_without_passwords_gets_no_check_mark() {
@@ -306,4 +369,94 @@ fn only_for_a_vault_other_people_read() {
         after_leave(&state, id, Abilities::default(), Local::now()),
         None
     );
+}
+
+/// Two entries of one name, each in the folder of its customer.
+#[test]
+fn entries_that_read_the_same_say_their_folder() {
+    let mut database = Database::new();
+    for (folder, title) in [
+        ("Nordhafen", "Portal"),
+        ("Brenner", "portal"),
+        ("Brenner", "Mail"),
+    ] {
+        let mut root = database.root_mut();
+        let mut group = root.add_group();
+        group.name = folder.into();
+        let mut entry = group.add_entry();
+        entry.set_unprotected(fields::TITLE, title);
+        entry.set_unprotected(fields::USERNAME, "me");
+        entry.set_protected(fields::PASSWORD, title);
+        entry.times.last_modification = Some(at("2025-03-01T12:00:00Z").naive_utc());
+    }
+    let (state, id) = opened_with("alike", database, day());
+    let vm = show(&state, id);
+    let mut rows = list(&vm)[2..].to_vec();
+    rows.sort_unstable();
+    assert_eq!(
+        rows,
+        [
+            "Mail / me",
+            "Portal / Nordhafen · me",
+            "portal / Brenner · me"
+        ]
+    );
+    let rows = &vm.groups[0].rows;
+    let mail = rows.iter().find(|row| row.title == "Mail").expect("a row");
+    assert_eq!(
+        mail.folder.as_deref(),
+        Some("Brenner"),
+        "VoiceOver hears it"
+    );
+}
+
+/// The page is about one of two vaults with the same name.
+#[test]
+fn a_vault_that_reads_the_same_says_its_folder() {
+    let (mut state, id) = opened("one-name", some_entries());
+    assert_eq!(show(&state, id).name, "Team Harbor");
+    state.remember_for_test(vault("another"));
+    assert_eq!(show(&state, id).name, "Team Harbor in one-name");
+}
+
+/// On a Mac every text of a day makes a formatter, and an import gives all
+/// entries the same day.
+#[test]
+fn a_day_is_written_once_however_many_entries_have_it() {
+    let written = |entries: usize| {
+        let mut database = Database::new();
+        for at in 0..entries {
+            let password = format!("password {at}");
+            let passwords = [
+                ("2025-03-01T12:00:00Z", "before"),
+                ("2026-12-01T12:00:00Z", &*password),
+            ];
+            put(&mut database, &format!("Entry {at}"), &passwords);
+        }
+        let (state, id) = opened_with(&format!("days-{entries}"), database, day());
+        let before = crate::i18n::fmt::days_written();
+        let vm = show(&state, id);
+        assert_eq!(vm.entries, entries);
+        crate::i18n::fmt::days_written() - before
+    };
+    assert_eq!(written(40), written(1));
+}
+
+/// The page has the names of a team's logins and the day somebody was there
+/// last. A log has neither.
+#[test]
+fn a_log_does_not_say_who_has_left() {
+    let (state, id) = opened_with("log", some_entries(), day());
+    let vm = show(&state, id);
+    let texts = crate::ui::vm::security::said::when_someone_leaves(&vm).join("\n");
+    for part in ["Team Harbor", "NHP 100", "11-30", "me"] {
+        assert!(texts.contains(part), "the page says it: {part}");
+    }
+    for printed in [format!("{vm:?}"), format!("{vm:#?}")] {
+        let mut rest = printed;
+        for row in vm.groups.iter().flat_map(|group| &group.rows) {
+            rest = rest.replace(&format!("{:?}", row.key.id), "");
+        }
+        assert!(!rest.contains('"') && !rest.contains("2026"), "{rest}");
+    }
 }

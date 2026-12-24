@@ -5,6 +5,10 @@ after_leave:
   row:
     en: When someone leaves the team
     de: Wenn jemand das Team verlässt
+  # The same, once for each vault, when several are shared.
+  row_of:
+    en: "When someone leaves: %{vault}"
+    de: "Wenn jemand geht: %{vault}"
   title:
     en: When someone leaves
     de: Wenn jemand geht
