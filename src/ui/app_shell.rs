@@ -470,10 +470,7 @@ impl AppShell {
                 let (current_id, current_path, current_is_open, editor_is_open) = {
                     let state = state.read(cx);
                     (
-                        state
-                            .vault_browser()
-                            .and_then(|b| b.selected_entry)
-                            .map(|e| e.id),
+                        state.vault_browser().and_then(|b| b.selected_entry_id),
                         state.current_vault_path(),
                         matches!(state.vault_status(), crate::app::VaultStatus::Open { .. }),
                         matches!(

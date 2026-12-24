@@ -529,7 +529,7 @@ fn use_vault(document: &mut VaultDocument, rng: &mut StdRng) {
         crate::app::search::ranked_entries(&snapshot, query);
         crate::app::search::match_groups(&snapshot.root, None, query);
     }
-    let _ = (snapshot.tags(), snapshot.entries_with_otp());
+    let _ = snapshot.entries_with_otp();
     let foreground = ForegroundInfo {
         pid: 0,
         app_name: "Mail".into(),

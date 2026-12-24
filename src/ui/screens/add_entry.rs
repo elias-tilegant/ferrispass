@@ -17,7 +17,7 @@ use crate::domain::VaultGroup;
 use crate::ui::app_shell::AppShell;
 use crate::ui::icons::AppIcon;
 use crate::ui::palette;
-use crate::ui::widgets::atoms::{MOST_ROWS, label, line, rows_left_out};
+use crate::ui::widgets::atoms::{MOST_ROWS, joined, label, line, rows_left_out};
 use crate::ui::widgets::interaction::Interaction as _;
 use crate::ui::widgets::secret_input::SecretInput;
 
@@ -737,7 +737,7 @@ fn group_picker_panel(
         let row_id: SharedString = format!("add-entry-group-row-{idx}").into();
         let name: SharedString = line(&group.name).into();
         let path: Option<SharedString> =
-            (searching && !row.parents.is_empty()).then(|| line(&row.parents.join(" / ")).into());
+            (searching && row.depth > 1).then(|| joined(&row.parents(), " / ").into());
         col = col.child(
             h_flex()
                 .id(row_id)

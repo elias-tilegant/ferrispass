@@ -9,7 +9,8 @@ use gpui_component::{Sizable as _, h_flex, input::Input, menu::ContextMenuExt as
 use zeroize::Zeroizing;
 
 use crate::app::{
-    AppState, CopyValueKind, SaveStatus, SyncTone, VaultBrowserModel, VaultStatus, VaultSummary,
+    AppState, CopyValueKind, SaveStatus, ShownEntry, SyncTone, VaultBrowserModel, VaultStatus,
+    VaultSummary,
     actions::{
         CopyPassword, CopyUrl, CopyUsername, DeleteEntry, DeleteGroup, DuplicateEntry, EditEntry,
         LockVault, MoveEntryToGroup, NewEntry, NewGroup, NewSubgroup, OpenAddVault, OpenSettings,
@@ -88,7 +89,7 @@ fn sidebar(
     // Header chip text. `provider` is None when the vault is local-only;
     // `synced_at` is None in that case too. Fall back to a neutral "Local"
     // / "-" pair rather than showing stale OneDrive copy.
-    let tags = snapshot.map(VaultSnapshot::tags).unwrap_or_default();
+    let tags = snapshot.map_or(&[][..], |snapshot| &snapshot.tags);
     let provider = summary.provider.clone().unwrap_or_else(|| "Local".into());
     let synced_at = summary.synced_at.clone().unwrap_or_else(|| "-".into());
     // Header status dot + label now track the real sync health (via
@@ -237,7 +238,7 @@ fn sidebar(
                 ))
                 .child(tags_section(
                     twofa_count,
-                    &tags,
+                    tags,
                     selection,
                     state_entity.clone(),
                     cx,
@@ -621,7 +622,7 @@ fn tags_section(
     cx: &mut Context<AppShell>,
 ) -> impl gpui::IntoElement {
     use crate::app::LibrarySelection as L;
-    let selected_tag = selection.tag().unwrap_or_default().to_string();
+    let selected_tag = selection.tag().unwrap_or_default();
 
     let mut column = v_flex()
         .gap_0p5()
@@ -644,17 +645,19 @@ fn tags_section(
     // The vault's own tags, not a fixed demo pair. Colour comes from the
     // name, so a tag keeps its colour as others come and go.
     for tag in tags.iter().take(MOST_ROWS) {
+        let name = line(&tag.key);
         column = column.child(nav_row(
             NavRow {
                 // Keyed by the lowercase spelling, not the label: the label
                 // follows the vault and would move this row's identity, and
                 // its selection, when a differently-cased spelling appears.
-                id: format!("tag-{}", tag.key).into(),
+                // The length tells most of the long ones apart that are cut.
+                id: format!("tag-{}-{name}", tag.key.len()).into(),
                 icon: AppIcon::Dot,
                 label: line(&tag.label).into(),
                 count: Some(tag.entry_count),
                 selected: selected_tag.eq_ignore_ascii_case(&tag.key),
-                icon_color: stable_accent(&tag.key),
+                icon_color: stable_accent(&name),
                 target: L::Tag(tag.key.clone()),
             },
             state_entity.clone(),
@@ -1221,7 +1224,7 @@ fn vault_split(
     let group_name = if browser.showing_search_results {
         "Search results".to_string()
     } else {
-        line(&browser.selection_label)
+        selection_label(&browser.selection, &browser.snapshot)
     };
     let pending_group_delete = shell.pending_group_delete().and_then(|id| {
         browser
@@ -1289,6 +1292,21 @@ fn vault_split(
             shell.state().clone(),
             cx,
         ))
+}
+
+fn selection_label(selection: &crate::app::LibrarySelection, snapshot: &VaultSnapshot) -> String {
+    use crate::app::LibrarySelection as L;
+    match selection {
+        L::Group(id) => snapshot
+            .find_group(id)
+            .map_or_else(|| line(&snapshot.root.name), |group| line(&group.name)),
+        L::AllItems => "All items".to_string(),
+        L::Favorites => "Favorites".to_string(),
+        L::RecentlyUsed => "Recently used".to_string(),
+        L::Trash => "Trash".to_string(),
+        L::Tag(name) => format!("Tag · {}", line(name)),
+        L::TotpEnabled => "2FA enabled".to_string(),
+    }
 }
 
 /// One row in the virtual entry list - either a section heading or an index
@@ -1822,7 +1840,9 @@ fn entry_row(
                 .child({
                     let mut row = h_flex().gap_1();
                     for tag in entry.tags.iter().take(2) {
-                        row = row.child(chip(line(tag), stable_chip_tone(tag)));
+                        let tag = line(tag);
+                        let tone = stable_chip_tone(&tag);
+                        row = row.child(chip(tag, tone));
                     }
                     row
                 })
@@ -1855,7 +1875,7 @@ fn entry_row(
 }
 
 fn entry_detail(
-    selected: Option<VaultEntry>,
+    selected: Option<ShownEntry>,
     selected_strength: Option<crate::keepass::StrengthReport>,
     pending_perma_delete: Option<String>,
     revealed_password: Option<Zeroizing<String>>,
@@ -1901,7 +1921,7 @@ fn entry_detail(
 }
 
 fn entry_detail_body(
-    entry: VaultEntry,
+    entry: ShownEntry,
     selected_strength: Option<crate::keepass::StrengthReport>,
     pending_perma_delete: Option<String>,
     revealed_password: Option<Zeroizing<String>>,
@@ -1944,7 +1964,9 @@ fn entry_detail_header(entry: &VaultEntry, cx: &mut Context<AppShell>) -> impl g
 
     let mut chips_row = h_flex().gap_1().flex_wrap();
     for tag in entry.tags.iter().take(4) {
-        chips_row = chips_row.child(chip(line(tag), stable_chip_tone(tag)));
+        let tag = line(tag);
+        let tone = stable_chip_tone(&tag);
+        chips_row = chips_row.child(chip(tag, tone));
     }
 
     div()
@@ -2026,13 +2048,12 @@ fn entry_detail_header(entry: &VaultEntry, cx: &mut Context<AppShell>) -> impl g
 /// The field rows: username, password, URL, TOTP, notes, custom fields.
 /// Everything here is click-to-copy and reads from the snapshot.
 fn entry_detail_fields(
-    entry: &VaultEntry,
+    entry: &ShownEntry,
     selected_strength: Option<crate::keepass::StrengthReport>,
     revealed_password: Option<Zeroizing<String>>,
     state_entity: gpui::Entity<AppState>,
     cx: &mut Context<AppShell>,
 ) -> impl gpui::IntoElement {
-    let url = entry.url.clone();
     let notes = paragraphs(&entry.notes);
     let has_password = entry.has_password;
     let has_otp = entry.has_otp;
@@ -2042,7 +2063,7 @@ fn entry_detail_fields(
         Some(report) => (report.strength, report.length, Some(report.bits)),
         None => (entry.strength, entry.password_length, None),
     };
-    let url_for_row = url.clone();
+    let entry_for_url = entry.clone();
     let entry_id_for_password = entry.id.clone();
     let entry_id_for_reveal = entry.id.clone();
 
@@ -2078,11 +2099,11 @@ fn entry_detail_fields(
         .child(clickable_field_row(
             "detail-row-url",
             "URL",
-            value_or_dash(&url_for_row),
+            value_or_dash(&entry.url),
             false,
-            !url.is_empty(),
+            !entry.url.is_empty(),
             cx.listener(move |_: &mut AppShell, _: &ClickEvent, _, cx| {
-                cx.open_url(&ensure_scheme(&url_for_row));
+                cx.open_url(&ensure_scheme(&entry_for_url.url));
             }),
         ));
 
@@ -2394,10 +2415,10 @@ fn entry_detail_footer(
 ///
 /// Hidden when the entry has no custom fields (the caller gates the
 /// whole section behind `.when(!entry.custom_fields.is_empty(), …)`).
-fn custom_fields_section(entry: &VaultEntry, cx: &mut Context<AppShell>) -> impl gpui::IntoElement {
+fn custom_fields_section(entry: &ShownEntry, cx: &mut Context<AppShell>) -> impl gpui::IntoElement {
     let mut col = v_flex().gap_1().child(label("Additional fields"));
-    for cf in entry.custom_fields.iter().take(MOST_ROWS) {
-        let key_label: SharedString = line(&cf.key).into();
+    for (place, cf) in entry.custom_fields.iter().enumerate().take(MOST_ROWS) {
+        let key_label = line(&cf.key);
         let display: SharedString = if cf.protected {
             "••••".into()
         } else if cf.value.is_empty() {
@@ -2405,15 +2426,14 @@ fn custom_fields_section(entry: &VaultEntry, cx: &mut Context<AppShell>) -> impl
         } else {
             line(&cf.value).into()
         };
-        let entry_id = entry.id.clone();
-        let field_key = cf.key.clone();
         let copyable = !cf.value.is_empty();
         // Keyed by the entry and the field, not by row position: switching
         // between two entries with different field lists reused interactive
         // state across unrelated rows.
-        let row_id = SharedString::from(format!("detail-cf-{}-{}", entry.id, cf.key));
+        // The length tells most of the long names apart that are cut.
+        let row_id = format!("detail-cf-{}-{}-{key_label}", entry.id, cf.key.len());
         let mut row = h_flex()
-            .id(row_id)
+            .id(SharedString::from(row_id))
             .gap_2()
             .items_center()
             .h(px(34.))
@@ -2445,9 +2465,11 @@ fn custom_fields_section(entry: &VaultEntry, cx: &mut Context<AppShell>) -> impl
                     .child(display),
             );
         if copyable {
+            let entry = entry.clone();
             row = row.hover_press(palette::border()).on_click(cx.listener(
                 move |shell: &mut AppShell, _: &ClickEvent, window, cx| {
-                    shell.copy_custom_field(&entry_id, &field_key, window, cx);
+                    let key = &entry.custom_fields[place].key;
+                    shell.copy_custom_field(&entry.id, key, window, cx);
                 },
             ));
         }

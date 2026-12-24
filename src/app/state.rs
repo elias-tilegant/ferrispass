@@ -811,7 +811,8 @@ pub struct ConflictState {
     pub local_db: Database,
     pub remote_db: Database,
     pub remote_etag: String,
-    pub report: ConflictReport,
+    /// Shared with the screen, which reads it in every frame.
+    pub report: Arc<ConflictReport>,
     pub picks: crate::keepass::merge::Resolutions,
     /// `VaultDocument::generation` at the moment `local_db` was cloned.
     /// `commit_merged_for` compares against the live document before
@@ -928,7 +929,7 @@ pub enum LibrarySelection {
     Favorites,
     RecentlyUsed,
     Trash,
-    Tag(String),
+    Tag(Arc<str>),
     /// Entries with a TOTP secret configured. Decoupled from the tag
     /// system on purpose - used to be a synthetic "2FA" tag, but that
     /// lied to users (and disagreed with KeePassXC). Driven by the real
@@ -946,7 +947,7 @@ impl LibrarySelection {
 
     pub fn tag(&self) -> Option<&str> {
         match self {
-            LibrarySelection::Tag(name) => Some(name.as_str()),
+            LibrarySelection::Tag(name) => Some(name),
             _ => None,
         }
     }
@@ -1077,16 +1078,31 @@ pub struct VaultBrowserModel {
     /// the group tree, recently-used count, etc. without re-cloning.
     pub snapshot: Arc<VaultSnapshot>,
     pub selection: LibrarySelection,
-    pub selection_label: String,
     pub selected_entry_id: Option<String>,
     /// Currently-visible entries (after selection + search filter), shared by
     /// `Rc` so the virtual list, scroll handler, and detail-pane all read from
     /// the same allocation.
     pub entries: Rc<Vec<VaultEntry>>,
-    pub selected_entry: Option<VaultEntry>,
+    pub selected_entry: Option<ShownEntry>,
     pub selected_strength: Option<StrengthReport>,
     pub search_query: String,
     pub showing_search_results: bool,
+}
+
+/// An entry of the list that is shown. It shares the list: a copy of the entry
+/// in every frame, and for every click handler, can be hundreds of megabytes.
+#[derive(Clone, Debug)]
+pub struct ShownEntry {
+    entries: Rc<Vec<VaultEntry>>,
+    place: usize,
+}
+
+impl std::ops::Deref for ShownEntry {
+    type Target = VaultEntry;
+
+    fn deref(&self) -> &VaultEntry {
+        &self.entries[self.place]
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -4732,8 +4748,8 @@ impl AppState {
         let entry = model.selected_entry?;
 
         match kind {
-            CopyValueKind::Username => non_empty_copy(entry.username).map(Zeroizing::new),
-            CopyValueKind::Url => non_empty_copy(entry.url).map(Zeroizing::new),
+            CopyValueKind::Username => non_empty_copy(&entry.username),
+            CopyValueKind::Url => non_empty_copy(&entry.url),
             CopyValueKind::Password => {
                 let VaultStatus::Open { document, .. } = &self.vault else {
                     return None;
@@ -4776,16 +4792,16 @@ impl AppState {
         // paths read; this one needs the whole entry rather than the id.
         let selected_entry = selected_entry_id
             .as_deref()
-            .and_then(|id| visible_entries.iter().find(|entry| entry.id == id))
-            .cloned()
-            .or_else(|| visible_entries.first().cloned());
-
-        let selection_label = selection_label_for(selection, &snapshot);
+            .and_then(|id| visible_entries.iter().position(|entry| entry.id == id))
+            .or((!visible_entries.is_empty()).then_some(0))
+            .map(|place| ShownEntry {
+                entries: Rc::clone(visible_entries),
+                place,
+            });
 
         Some(VaultBrowserModel {
             snapshot,
             selection: selection.clone(),
-            selection_label,
             selected_entry_id: selected_entry.as_ref().map(|entry| entry.id.clone()),
             entries: Rc::clone(visible_entries),
             selected_entry,
@@ -6226,7 +6242,7 @@ impl AppState {
                     local_db,
                     remote_db,
                     remote_etag,
-                    report,
+                    report: Arc::new(report),
                     picks,
                     base_generation,
                     session,
@@ -6842,23 +6858,8 @@ fn entries_for_selection(
     }
 }
 
-fn selection_label_for(selection: &LibrarySelection, snapshot: &VaultSnapshot) -> String {
-    match selection {
-        LibrarySelection::Group(id) => snapshot
-            .find_group(id)
-            .map(|g| g.name.clone())
-            .unwrap_or_else(|| snapshot.root.name.clone()),
-        LibrarySelection::AllItems => "All items".to_string(),
-        LibrarySelection::Favorites => "Favorites".to_string(),
-        LibrarySelection::RecentlyUsed => "Recently used".to_string(),
-        LibrarySelection::Trash => "Trash".to_string(),
-        LibrarySelection::Tag(name) => format!("Tag · {name}"),
-        LibrarySelection::TotpEnabled => "2FA enabled".to_string(),
-    }
-}
-
-fn non_empty_copy(value: String) -> Option<String> {
-    if value.is_empty() { None } else { Some(value) }
+fn non_empty_copy(value: &str) -> Option<Zeroizing<String>> {
+    (!value.is_empty()).then(|| Zeroizing::new(value.to_string()))
 }
 
 fn file_name(path: &Path) -> String {
@@ -6999,7 +7000,7 @@ mod park_tests {
             remote_db: local_db.clone(),
             local_db,
             remote_etag: etag_secret.into(),
-            report: ConflictReport::default(),
+            report: Arc::default(),
             picks: crate::keepass::merge::Resolutions::default(),
             base_generation: 7,
             session: sync_session_of(VaultSessionId::next()),
@@ -9083,7 +9084,7 @@ mod selection_tests {
             LibrarySelection::AllItems,
             LibrarySelection::Favorites,
             LibrarySelection::TotpEnabled,
-            LibrarySelection::Tag("Work".to_string()),
+            LibrarySelection::Tag("Work".into()),
         ] {
             assert_eq!(
                 ids(&selection),
