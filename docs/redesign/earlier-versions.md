@@ -30,6 +30,8 @@ It looks like the page of the entry: its title and icon of then, the same lines 
 
 While an entry is edited the form stands in the place of its page, and the number that leads here is not there. No key leads here either. A new entry can begin over the list or over a version, with "+" or Command-N. Whoever gives it up is back where they were, and after a save the new entry shows.
 
+An edit can still wait for its file when a version comes back. Without the edit the entry then holds what the version holds, and that is what is left when the edit is given up. If only a try to save has made that version, no file has it: it is still the edit, and only the picture and the other parts that no editor changes come back without it too. The random test of the editor's core brings versions back at any time (`src/keepass/document/editing/random.rs`).
+
 ## Bringing it back
 
 `VaultDocument::bring_back` writes what the version holds onto the entry: title, user, password, address, notes, own fields, one-time key, passkey, expiry, files, tags, icon, Auto-Type, colors and the data of other programs. The folder stays, because a version remembers one that can be gone by now. The star stays like it: both say where the entry is found, and who wants an old password back does not want to lose it from the favorites. So the list can name the star, and the page never does. A version that differs in nothing else has no button. The marks of FerrisPass stay too: they say something about the entry of today.

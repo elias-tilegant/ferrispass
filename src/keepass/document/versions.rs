@@ -370,6 +370,9 @@ impl VaultDocument {
             .collect();
         let version = Entry::clone(&version);
         let changed_at = next_change_time(entry.times.last_modification);
+        let is_more = [VersionPart::Icon, VersionPart::Other];
+        let is_more = is_more.iter().any(|part| changes.contains(part));
+        let for_the_edit = self.what_comes_back(entry_id, number, is_more);
 
         if new_password {
             self.strengths.forget(id);
@@ -418,7 +421,7 @@ impl VaultDocument {
         entry.times.expires = version.times.expires;
         entry.times.expiry = version.times.expiry;
         entry.times.last_modification = Some(changed_at);
-        self.refresh_snapshot();
+        self.refresh_after(for_the_edit.as_ref());
         Ok(BroughtBack::Done)
     }
 }

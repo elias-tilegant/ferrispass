@@ -37,7 +37,7 @@ mod previous;
 mod versions;
 
 pub(crate) use changed_file::{ChangedFile, Unmergeable};
-use editing::Unsaved;
+use editing::{Back, Unsaved};
 pub use editing::{Editing, GivenUp};
 pub use entry_edit::{
     Deleted, EditDone, EditMerge, EditOutcome, EntryField, FieldQuestion, FieldValue, FieldWrite,
@@ -1324,6 +1324,11 @@ impl VaultDocument {
     }
 
     fn refresh_snapshot(&mut self) {
+        self.refresh_after(None);
+    }
+
+    /// `back` is what an entry with an unsaved edit has just been given back.
+    fn refresh_after(&mut self, back: Option<&Back>) {
         // After every edit: an image whose last history version was just
         // trimmed away is now unreferenced, and every mutation path ends here.
         // An edit that can still be given up brings that version back, so the
@@ -1331,7 +1336,7 @@ impl VaultDocument {
         if self.unsaved.is_empty() {
             self.database.prune_unused_custom_icons();
         }
-        self.follow_the_entries();
+        self.follow_the_entries(back);
         self.database.is_seen();
         self.generation = self.next_generation();
         self.last_generation = self.generation;

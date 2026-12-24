@@ -24,8 +24,8 @@ use super::*;
 use crate::domain::{CustomField, VaultGroup, VaultSnapshot};
 use crate::keepass::document::clock::{self, stopped::Clock};
 use crate::keepass::document::{DecodedDatabase, EntryField, find_group_id, history_cap};
-use crate::keepass::history;
 use crate::keepass::merge::{self, Resolutions, Side};
+use crate::keepass::{BroughtBack, history};
 
 const RUNS: u64 = 400;
 const STEPS: usize = 50;
@@ -307,6 +307,35 @@ impl Look {
         self.rest.clear();
         self.written.tags.sort();
         self
+    }
+
+    pub(super) fn picture(&self) -> Option<&[u8]> {
+        self.picture.as_deref()
+    }
+
+    /// One change of the entry, if it has another picture.
+    fn gives_its_picture(&self, vault: &mut VaultDocument, entry: &str) {
+        let Some(now) = looks(vault, entry).into_iter().next() else {
+            return;
+        };
+        if (&now.picture, now.icon) == (&self.picture, self.icon) {
+            return;
+        }
+        if let Some(picture) = &self.picture {
+            let set = vault.set_entry_custom_icon(entry, picture.clone());
+            set.expect("the entry");
+            return;
+        }
+        let id = vault.entry_id(entry).expect("the entry");
+        let mut entry = vault.database.entry_mut(id).expect("the entry");
+        history::archive(&mut entry);
+        match self.icon {
+            Some(icon) => entry.set_icon_builtin(icon),
+            None => entry.set_icon_none(),
+        }
+        let changed_at = next_change_time(entry.times.last_modification);
+        entry.times.last_modification = Some(changed_at);
+        vault.refresh_snapshot();
     }
 
     pub(super) fn has_no_file(&self, name: &str) -> bool {
@@ -717,7 +746,8 @@ impl World {
 
     fn something_elsewhere(&mut self) {
         let folder = self.a_folder();
-        match self.dice.below(23) {
+        match self.dice.below(25) {
+            23.. => self.a_version_comes_back(),
             20.. => self.another_value(),
             19 => self.a_version_is_deleted(),
             18 if self.is_roomy => {}
@@ -847,6 +877,48 @@ impl World {
             }
             entry.history = stay;
             vault.refresh_snapshot();
+        });
+    }
+
+    /// Somebody gives the entry back what an earlier version holds. If only a
+    /// try has made that one, it is still the edit. Then nothing but its picture
+    /// comes back without the edit, because no editor changes that.
+    fn a_version_comes_back(&mut self) {
+        let entry = self.entry.clone().unwrap_or_default();
+        let earlier = |vault: &VaultDocument, entry: &str| {
+            let versions = looks(vault, entry).into_iter().skip(1);
+            versions.map(Look::without_times)
+        };
+        let mut versions: Vec<Look> = earlier(&self.vault, &entry).collect();
+        if versions.is_empty() {
+            return;
+        }
+        let back = versions.swap_remove(self.dice.below(versions.len()));
+        let is_a_try = !earlier(&self.plain, &entry).any(|version| version == back);
+        // Nothing comes back to an entry in the Trash. The edit can have taken
+        // it out, and then this is no change that can happen to both.
+        let held = self.plain.held(&entry);
+        if !is_a_try && held.is_some_and(|held| held.was_in_trash) {
+            return;
+        }
+        // One that a try has left behind for good can be either.
+        if is_a_try && self.versions_can_differ {
+            return;
+        }
+        let what = if is_a_try {
+            "a try comes back"
+        } else {
+            "a version comes back"
+        };
+        self.elsewhere(what, move |vault, entry| {
+            let number = earlier(vault, entry).position(|version| version == back);
+            let Some(number) = number else {
+                back.gives_its_picture(vault, entry);
+                return;
+            };
+            let seen = vault.versions(entry, 0).expect("the entry").seen;
+            let came = vault.bring_back(entry, number, seen, true);
+            assert!(!matches!(came, Ok(BroughtBack::Changed) | Err(_)));
         });
     }
 

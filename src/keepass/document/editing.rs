@@ -41,7 +41,7 @@ use super::{
 };
 use crate::keepass::history;
 use crate::keepass::repository::standard_icon;
-pub(super) use unsaved::Unsaved;
+pub(super) use unsaved::{Back, Unsaved};
 use unsaved::{Before, Held, Version, Written};
 
 #[cfg(test)]
@@ -452,12 +452,13 @@ impl VaultDocument {
     /// Ends every change: whatever has happened to an entry with an unsaved
     /// edit happens to it without the edit as well, and an open step goes with
     /// its password.
-    pub(super) fn follow_the_entries(&mut self) {
+    pub(super) fn follow_the_entries(&mut self, back: Option<&Back>) {
         let is_replaced = self.database.since() == Since::Replaced;
         let mut unsaved = std::mem::take(&mut self.unsaved);
         for (id, edit) in &mut unsaved {
             let now = self.look_at(id, &mut Contents::of(edit.files()));
-            edit.follow(now, is_replaced, self);
+            let back = back.filter(|back| back.entry_id == *id);
+            edit.follow(now, is_replaced, back, self);
         }
         self.unsaved = unsaved;
         let mut steps = std::mem::take(&mut self.open_steps);
@@ -467,6 +468,20 @@ impl VaultDocument {
             entry.is_none_or(|entry| entry.get_password() == Some(step.password.as_str()))
         });
         self.open_steps = steps;
+    }
+
+    /// The earlier version `number` of an entry that is about to get it back,
+    /// if there is an edit that has to hear of it. `is_more` says that something
+    /// comes back with it that no editor changes.
+    pub(super) fn what_comes_back(&self, id: &str, number: usize, is_more: bool) -> Option<Back> {
+        self.unsaved.get(id)?;
+        let (_, mut versions) = self.look_at(id, &mut self.contents_of(id))?;
+        let version = (number < versions.len()).then(|| versions.swap_remove(number))?;
+        Some(Back {
+            entry_id: id.to_string(),
+            version,
+            is_more,
+        })
     }
 
     /// Ends the change that has made the entry `id` for an editor.

@@ -4,10 +4,10 @@ use zeroize::Zeroizing;
 
 use super::*;
 use crate::domain::{VaultGroup, VaultSnapshot};
-use crate::keepass::KeePassRepository;
 use crate::keepass::document::files::tests::one_file_under;
 use crate::keepass::document::{DecodedDatabase, EntryField, EntryFile, FAVORITE_TAG};
 use crate::keepass::merge::{self, Resolutions};
+use crate::keepass::{BroughtBack, KeePassRepository};
 
 fn named(title: &str, password: &str) -> EntryDraft {
     EntryDraft {
@@ -72,6 +72,25 @@ impl Bench {
 
     fn star(&mut self) {
         self.doc.toggle_starred(&self.entry).expect("the entry");
+    }
+
+    /// The newest version with this password comes back.
+    fn brings_back(&mut self, password: &str) {
+        let versions = self.passwords().1;
+        let number = versions.iter().position(|it| it == password);
+        self.brings_back_number(number.expect("the version"));
+    }
+
+    fn brings_back_number(&mut self, number: usize) {
+        let seen = self.doc.versions(&self.entry, 0).expect("the entry").seen;
+        let came = self.doc.bring_back(&self.entry, number, seen, false);
+        assert_eq!(came.expect("the entry"), BroughtBack::Done);
+    }
+
+    /// The picture of the entry and those of its versions.
+    fn pictures(&self) -> Vec<Option<u8>> {
+        let looks = random::looks(&self.doc, &self.entry).into_iter();
+        looks.map(|look| look.picture().map(|it| it[0])).collect()
     }
 }
 
@@ -278,6 +297,81 @@ fn giving_up_brings_the_oldest_version_back() {
     assert!((bench.entry(), icons(&bench)) == before);
     bench.star();
     assert_eq!(kept(&bench.doc), 10, "nobody needs it any more");
+}
+
+/// An earlier version comes back while an edit waits for its file. Without the
+/// edit the entry has all of that one too, also what the edit had made like it
+/// already. And in a full list that version makes room, not the oldest one.
+#[test]
+fn a_version_comes_back_whole_without_the_edit() {
+    let mut bench = bench();
+    bench.doc.database.meta.history_max_items = Some(2);
+    for (password, tags) in [("second", vec![]), ("third", vec!["bills".to_string()])] {
+        bench.elsewhere(|fields| {
+            fields.password = Zeroizing::new(password.into());
+            fields.tags = tags;
+        });
+    }
+    bench.doc.note_in_file(bench.doc.generation());
+    let mut editing = bench.doc.edit_entry(&bench.entry).expect("the entry");
+    let (mut mine, folder) = (named("Mail", "third"), bench.folder.clone());
+    mine.notes = "typed".into();
+    bench.try_to_save(&mut editing, &mine, &folder);
+    bench.brings_back("second");
+
+    bench.give_up(&mut editing);
+    let earlier = ["third", "in the file"].map(str::to_string).to_vec();
+    assert!(bench.passwords() == ("second".to_string(), earlier));
+    let fields = bench.doc.fields_of(&bench.entry).expect("the entry");
+    assert!(fields.tags.is_empty() && fields.notes.is_empty());
+}
+
+/// A sync has put another password over one that no file has yet, and somebody
+/// brings that one back. It still waits for the file.
+#[test]
+fn a_try_that_comes_back_still_waits_for_its_file() {
+    let mut bench = bench();
+    let mut editing = bench.doc.edit_entry(&bench.entry).expect("the entry");
+    bench.save(&mut editing, "mine");
+    bench.elsewhere(|fields| fields.password = Zeroizing::new("theirs".into()));
+    bench.brings_back("mine");
+    bench.doc.settle_editing(&mut editing);
+    let in_file = editing.in_file().expect("the entry").fields();
+    assert!(*in_file.password != *"mine", "no file has it");
+    assert!(!bench.doc.unsaved[&bench.entry].is_gone());
+
+    bench.give_up(&mut editing);
+    assert!(bench.passwords().0 == "theirs");
+}
+
+/// No editor changes the picture. So it comes back without the edit as well, as
+/// one change with a version, whether a file has the version or not.
+#[test]
+fn a_picture_comes_back_without_the_edit_too() {
+    for is_a_try in [false, true] {
+        let mut bench = bench();
+        let mut editing = bench.doc.edit_entry(&bench.entry).expect("the entry");
+        if is_a_try {
+            bench.save(&mut editing, "mine");
+        }
+        for picture in [1, 2] {
+            let set = bench.doc.set_entry_custom_icon(&bench.entry, vec![picture]);
+            set.expect("the entry");
+        }
+        if !is_a_try {
+            bench.doc.note_in_file(bench.doc.generation());
+            bench.doc.settle_editing(&mut editing);
+            bench.save(&mut editing, "mine");
+        }
+        assert_eq!(bench.pictures()[0], Some(2));
+        bench.brings_back_number(if is_a_try { 0 } else { 1 });
+        assert_eq!(bench.pictures()[0], Some(1));
+
+        bench.give_up(&mut editing);
+        assert_eq!(bench.pictures(), [Some(1), Some(2), Some(1), None]);
+        assert!(bench.passwords().0 == "in the file");
+        bench.no_two_states_have_one_time();
+    }
 }
 
 /// Its editor was closed, and the save goes on failing. Whoever opens the
