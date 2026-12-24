@@ -128,3 +128,35 @@ mod system {
         None
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sync::config::SyncConfig;
+    use crate::ui::windows::panel::tests::run_in_own_home;
+
+    /// The copy on this Mac is nothing to look for on another one.
+    #[test]
+    fn the_sheet_names_the_vault_in_icloud_drive_and_not_its_copy() {
+        if !run_in_own_home(
+            module_path!(),
+            "the_sheet_names_the_vault_in_icloud_drive_and_not_its_copy",
+        ) {
+            return;
+        }
+        let copy = Path::new("/nonexistent/copy/Work.kdbx");
+        let there = Path::new("/nonexistent/drive/Work.kdbx");
+        assert_eq!(file_on_the_sheet(copy), copy);
+        let mut sync = SyncConfig::new_icloud(
+            copy.into(),
+            there.into(),
+            "not a bookmark".into(),
+            "a revision".into(),
+        );
+        config::save(&sync).expect("kept");
+        assert_eq!(file_on_the_sheet(copy), there);
+        sync.provider = SyncProvider::SharePoint;
+        config::save(&sync).expect("kept");
+        assert_eq!(file_on_the_sheet(copy), copy);
+    }
+}

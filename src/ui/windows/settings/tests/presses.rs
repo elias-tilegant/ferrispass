@@ -132,6 +132,33 @@ fn a_press_ends_on_what_it_began_on(cx: &mut TestAppContext) {
     assert_eq!(names.map(|name| key_of(cx, name)), before);
 }
 
+/// A finger goes down on the page of one vault. When it comes up, the next
+/// picture has the same button in the same place, on the page of another.
+#[gpui::test]
+fn a_press_does_not_end_on_another_page(cx: &mut TestAppContext) {
+    use vault_vm::Act;
+    let app = bench(cx);
+    for name in ["Home", "Work"] {
+        app.unlock(cx, name);
+    }
+    for (then, left) in [("Home", 2), ("Work", 1)] {
+        app.open(cx, vault("Work"));
+        press_on(cx, &Stop::Act(Act::Remove));
+        let at = first_answer(cx);
+        see(cx).simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+        with(cx, |view, window, cx| {
+            view.go_to(vault(then), window, cx);
+            view.run(Act::Remove, &path(then), window, cx);
+        });
+        assert_eq!(first_answer(cx), at);
+        see(cx).simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+        cx.run_until_parked();
+        app.state.read_with(cx, |state, _| {
+            assert_eq!(state.recents().len(), left, "{then}");
+        });
+    }
+}
+
 /// The same for the button of the updates, which says something else once
 /// there is an update.
 #[gpui::test]
@@ -308,6 +335,41 @@ fn the_focus_goes_to_nothing_on_another_page(cx: &mut TestAppContext) {
     assert!(!has_focus(cx, &Stop::Order));
     press(cx, "cmd-2");
     assert_eq!(place(cx), Place::App(Page::Locking), "the keys still work");
+
+    // What is on one page is not on the next.
+    app.unlock(cx, "Work");
+    for (page, is_there) in [(Page::Locking, true), (Page::General, false)] {
+        app.open(cx, Place::App(page));
+        let finds = with(cx, |view, _, cx| view.is_there(&touch_id_of("Work"), cx));
+        assert_eq!(finds, is_there);
+    }
+
+    // Two vaults have the same button. The one that waits is not the other.
+    let sync_now = Stop::Act(vault_vm::Act::SyncNow);
+    let syncs = |cx: &mut TestAppContext, name: &str, status| {
+        app.state.update(cx, |state, cx| {
+            state.sync_for_test(&path(name), status, cx);
+            cx.notify();
+        });
+        cx.run_until_parked();
+    };
+    for name in ["Home", "Work"] {
+        app.unlock(cx, name);
+        syncs(cx, name, SyncStatus::Idle);
+    }
+    for (then, comes_back) in [("Work", true), ("Home", false)] {
+        app.open(cx, vault("Work"));
+        with(cx, |view, window, cx| {
+            let focus = view.stop(sync_now.clone(), cx);
+            window.focus(&focus, cx);
+        });
+        syncs(cx, "Work", SyncStatus::Syncing);
+        assert!(!has_focus(cx, &sync_now), "it is away while it syncs");
+        app.open(cx, vault(then));
+        with(cx, |view, window, cx| window.focus(&view.focus, cx));
+        syncs(cx, "Work", SyncStatus::Idle);
+        assert_eq!(has_focus(cx, &sync_now), comes_back, "{then}");
+    }
 }
 
 /// A button can go while it has the keyboard, as "Check now" does once

@@ -126,7 +126,6 @@ impl<E: IntoElement + 'static> RenderOnce for Unfolds<E> {
         };
         let elapsed = now.saturating_duration_since(began);
         if elapsed >= time {
-            state.update(cx, |state, _| state.began = None);
             return body.child(self.inner);
         }
         window.request_animation_frame();
