@@ -166,6 +166,11 @@ join:
     has_to_allow:
       en: "An organization may have to allow FerrisPass first: the one of your account, or the one that keeps the vault. Or it blocks signing in with a code."
       de: Vielleicht muss eine Organisation FerrisPass erst erlauben, die deines Kontos oder die, bei der der Tresor liegt. Oder sie sperrt Anmeldungen mit einem Code.
+    # Without a link that names one, only the organization of the account can
+    # have refused.
+    yours_has_to_allow:
+      en: "Your account's organization may have to allow FerrisPass first. Or it blocks signing in with a code."
+      de: Die Organisation deines Kontos muss FerrisPass vielleicht erst erlauben. Oder sie sperrt Anmeldungen mit einem Code.
     # For everybody else.
     nobody:
       title:

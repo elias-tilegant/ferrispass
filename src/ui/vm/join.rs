@@ -222,6 +222,8 @@ fn organizations(join: &Join) -> Vec<(SharedString, SharedString)> {
 
 pub fn blocked_page(join: &Join) -> BlockedPage {
     let organizations = organizations(join);
+    let link = join.link_in_use();
+    let is_kept_by_one = link.and_then(|link| link.organization()).is_some();
     let is_managed = join.refusal() == Some(Refusal::ForTheAdministrator);
     if organizations.is_empty() && !is_managed {
         return BlockedPage {
@@ -253,7 +255,11 @@ pub fn blocked_page(join: &Join) -> BlockedPage {
     );
     BlockedPage {
         title: tr!("join.blocked.title"),
-        text: tr!("join.blocked.has_to_allow"),
+        text: if is_kept_by_one {
+            tr!("join.blocked.has_to_allow")
+        } else {
+            tr!("join.blocked.yours_has_to_allow")
+        },
         way: WayOn::Ask(Letter {
             text: tr!("join.blocked.letter.text"),
             facts: (organizations.into_iter())

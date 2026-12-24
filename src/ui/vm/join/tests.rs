@@ -198,13 +198,17 @@ fn the_text_for_the_it_has_all_it_needs() {
     assert!(text.contains(both), "{text}");
 
     // Microsoft says there is an administrator, and nobody knows of what.
-    let mut join = Join::new();
-    join.no_link();
-    let mut join = at_the_code(join);
-    join.failed(Stop::Blocked);
-    let page = german(|| blocked_page(&join));
-    assert!((page.text).starts_with("Vielleicht muss eine Organisation FerrisPass"));
-    assert!(matches!(page.way, WayOn::Ask(letter) if letter.facts.len() == 2));
+    // Without a link that names an organization it is the one of the account.
+    let mut without = Join::new();
+    without.no_link();
+    for join in [without, with_link(PRIVATE)] {
+        let mut join = at_the_code(join);
+        join.failed(Stop::Blocked);
+        let page = german(|| blocked_page(&join));
+        assert!((page.text).contains("Organisation deines Kontos"));
+        assert!(!page.text.contains("Tresor"), "{}", page.text);
+        assert!(matches!(page.way, WayOn::Ask(letter) if letter.facts.len() == 2));
+    }
 }
 
 /// Most people have no IT, and whoever has a private OneDrive has none for it.
