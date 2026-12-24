@@ -2,8 +2,6 @@
 //! decides which page comes next. This asks its questions in the background,
 //! drops late answers, and holds the token of the sign-in.
 //!
-//! - The browser opens only when somebody presses the button for it, never by
-//!   itself.
 //! - The token opens files, so it goes with a lock and with the pages. So does
 //!   a sign-in that somebody is still in the browser for.
 //! - The end is [`Joined`]. In a first start the lock screen of the copy on
@@ -11,18 +9,18 @@
 //!   hear of any of this, and what is under way there goes on.
 
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
 
 use gpui::{App, AppContext as _, ClipboardItem, Context, Entity, EventEmitter, Subscription};
 
+use super::device_code::{self, Step};
 use super::first_start::holds_an_entry;
 use super::lock::{self, LockWaits, Locked};
 use crate::app::AppState;
 use crate::app::start::Folders;
-use crate::app::start::join::{Ask, Code, Join};
+use crate::app::start::join::{Ask, Join};
 use crate::app::start::purpose::Purpose;
 use crate::app::state::{Fetched, Fetching, Held};
-use crate::sync::auth::{self, AccessToken, DeviceCodeChallenge, PollOutcome};
+use crate::sync::auth::AccessToken;
 use crate::sync::config::copies_of_remote_file;
 use crate::sync::graph::DriveItemHit;
 use crate::sync::shared_vault::{self, Stop};
@@ -133,7 +131,7 @@ impl JoinService {
 
     fn ask(&mut self, ask: Ask, cx: &mut Context<Self>) {
         match ask {
-            Ask::Code { tenant } => self.request_code(tenant, cx),
+            Ask::Code { tenant } => self.sign_in(tenant, cx),
             Ask::Look(link) => self.with_token(cx, move |token| {
                 shared_vault::look(&link, &token).map(|file| {
                     move |join: &mut Join| {
@@ -199,103 +197,27 @@ impl JoinService {
 
     // The sign-in.
 
-    fn request_code(&mut self, tenant: Option<String>, cx: &mut Context<Self>) {
+    fn sign_in(&mut self, tenant: Option<String>, cx: &mut Context<Self>) {
         let question = self.join.question();
-        let code = cx.background_spawn(async move { auth::request_device_code(tenant.as_deref()) });
-        cx.spawn(async move |service, cx| {
-            let code = code.await;
-            let _ = service.update(cx, |service, cx| {
-                if service.join.question() != question {
-                    return;
-                }
-                service.act(cx, |join| {
-                    match &code {
-                        Ok(challenge) => join.code_came(Code {
-                            code: challenge.user_code.clone(),
-                            address: challenge.verification_uri.clone(),
-                            valid_until: challenge.expires_at,
-                        }),
-                        Err(error) => join.failed(error.into()),
-                    }
+        let is_awaited = move |service: &Self| service.join.question() == question;
+        let at = tenant.clone();
+        let came = move |service: &mut Self, step, cx: &mut Context<Self>| {
+            if let Step::SignedIn(token, _) = &step {
+                service.token = Some((token.clone(), at.clone()));
+            }
+            service.act(cx, |join| match step {
+                Step::Code(code) => {
+                    join.code_came(code);
                     None
-                });
-                if let Ok(challenge) = code {
-                    service.wait_for_sign_in(challenge, question, cx);
+                }
+                Step::SignedIn(_, account) => join.signed_in(account),
+                Step::Failed(stop) => {
+                    join.failed(stop);
+                    None
                 }
             });
-        })
-        .detach();
-    }
-
-    fn wait_for_sign_in(
-        &mut self,
-        challenge: DeviceCodeChallenge,
-        question: u64,
-        cx: &mut Context<Self>,
-    ) {
-        cx.spawn(async move |service, cx| {
-            let mut pause = challenge.interval;
-            let valid = challenge.expires_at.duration_since(SystemTime::now());
-            let end = cx.background_executor().now() + valid.unwrap_or_default();
-            loop {
-                // At the end of the code is the last time to ask.
-                let left = end.saturating_duration_since(cx.background_executor().now());
-                cx.background_executor().timer(pause.min(left)).await;
-                let is_over = cx.background_executor().now() >= end;
-                let is_open =
-                    service.read_with(cx, |service, _| service.join.question() == question);
-                if !is_open.unwrap_or(false) {
-                    return;
-                }
-                let asked = challenge.clone();
-                let came = cx.background_spawn(async move {
-                    if SystemTime::now() > asked.expires_at {
-                        return Some(Err(Stop::CodeExpired));
-                    }
-                    match auth::poll_token(&asked) {
-                        PollOutcome::Pending => Some(Ok(None)),
-                        PollOutcome::SlowDown => None,
-                        PollOutcome::Failed(error) => Some(Err(Stop::from(&error))),
-                        // Who it is comes with it: the page after this names
-                        // the account.
-                        PollOutcome::Token(token) => Some(
-                            shared_vault::account(&token).map(|account| Some((token, account))),
-                        ),
-                    }
-                });
-                let signed_in = match came.await {
-                    Some(Ok(Some(signed_in))) => Ok(signed_in),
-                    Some(Err(stop)) => Err(stop),
-                    _ if is_over => Err(Stop::CodeExpired),
-                    Some(Ok(None)) => continue,
-                    None => {
-                        // By five seconds each time, says RFC 8628.
-                        pause += Duration::from_secs(5);
-                        continue;
-                    }
-                };
-                let tenant = challenge.tenant.clone();
-                let _ = service.update(cx, |service, cx| {
-                    if service.join.question() != question {
-                        return;
-                    }
-                    match signed_in {
-                        Ok((token, account)) => {
-                            service.token = Some((token, tenant));
-                            service.act(cx, |join| join.signed_in(account));
-                        }
-                        Err(stop) => {
-                            service.act(cx, |join| {
-                                join.failed(stop);
-                                None
-                            });
-                        }
-                    }
-                });
-                return;
-            }
-        })
-        .detach();
+        };
+        device_code::sign_in(tenant, is_awaited, came, cx);
     }
 
     // The file.
