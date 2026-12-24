@@ -31,7 +31,7 @@ use super::files::merge_files;
 use super::live::Since;
 use super::{
     Deleted, EditDone, EditOutcome, EntryDraft, MutationError, OpenSince, VaultDocument,
-    find_entry_id,
+    find_entry_id, next_change_time,
 };
 use crate::keepass::repository::standard_icon;
 pub(super) use unsaved::Unsaved;
@@ -504,10 +504,16 @@ impl VaultDocument {
             entry.track_changes();
         }
         let entry = self.database.entry(entry_id);
-        let saved = Held {
+        let mut saved = Held {
             history: entry.and_then(|entry| entry.history.clone()),
             ..saved.clone()
         };
+        // Something else can have been the last to change it, with and without
+        // the edit in the same second.
+        let version = without.times.last_modification;
+        if saved.times.last_modification <= version {
+            saved.times.last_modification = Some(next_change_time(version));
+        }
         self.put(id, &saved);
     }
 

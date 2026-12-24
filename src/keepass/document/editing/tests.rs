@@ -65,11 +65,8 @@ impl Bench {
     fn passwords(&self) -> (String, Vec<String>) {
         let entry = self.entry();
         let password = |entry: &Entry| entry.get_password().unwrap_or_default().to_string();
-        let earlier = entry.history.as_ref().map(|history| {
-            let versions = history.get_entries().iter();
-            versions.map(password).collect()
-        });
-        (password(&entry), earlier.unwrap_or_default())
+        let earlier = unsaved::versions(&entry.history).map(password);
+        (password(&entry), earlier.collect())
     }
 
     fn star(&mut self) {
@@ -758,6 +755,7 @@ fn an_entry_whose_folder_is_gone_stays_where_it_is() {
         // The version before the move, as after every move.
         let password = "in the file".to_string();
         assert_eq!(bench.passwords(), (password.clone(), vec![password]));
+        bench.no_two_states_have_one_time();
         assert!(editing.is_unsaved(), "the file has it somewhere else");
         assert!(!bench.doc.is_in_file());
 
@@ -1376,6 +1374,16 @@ impl Bench {
     fn elsewhere(&mut self, change: impl FnOnce(&mut EntryDraft)) {
         let changed = self.doc.change_entry(&self.entry, change);
         changed.expect("the entry");
+    }
+
+    /// A merge can't tell which of two is the later one, and drops one.
+    fn no_two_states_have_one_time(&self) {
+        let entry = self.entry();
+        let times = unsaved::versions(&entry.history).map(|it| it.times.last_modification);
+        let mut newest_first = vec![entry.times.last_modification];
+        newest_first.extend(times);
+        let is_older = |pair: &[_]| pair[1] < pair[0];
+        assert!(newest_first.windows(2).all(is_older), "{newest_first:?}");
     }
 
     /// The entry with one own field, which the file has.
@@ -2383,4 +2391,50 @@ impl VaultDocument {
         entry.times.last_modification = Some(later);
         self.refresh_snapshot();
     }
+}
+
+/// Which versions a full list gives up is not for the edit to know: the last
+/// in the list, the oldest by their time, or second copies. What was there
+/// before is not new because another one has gone.
+#[test]
+fn a_version_is_not_new_because_another_one_went() {
+    let mut bench = bench();
+    for password in ["b", "c", "d", "e"] {
+        bench.elsewhere(|it| it.password = Zeroizing::new(password.into()));
+    }
+    let before = bench.entry().history;
+    bench.elsewhere(|it| it.password = Zeroizing::new("f".into()));
+    let after = bench.entry().history;
+    let all: Vec<&Entry> = unsaved::versions(&after).collect();
+    let new = |newest_first: &[&Entry]| {
+        let oldest_first = newest_first.iter().rev();
+        let now = Some(unsaved::history_of(oldest_first.copied().cloned()));
+        let new = unsaved::added(&before, &now).into_iter();
+        new.map(|it| it.get_password().unwrap_or_default().to_string())
+            .collect::<Vec<_>>()
+    };
+    for gone in 1..all.len() {
+        let mut stay = all.clone();
+        stay.remove(gone);
+        assert_eq!(new(&stay), ["e"], "without number {gone}");
+    }
+    // Two changes in one second make the same one twice.
+    let twice: Vec<&Entry> = all[1..2].iter().chain(&all[1..]).copied().collect();
+    assert_eq!(new(&twice), ["d"]);
+}
+
+/// Something else changes the entry between two tries, and the second try has
+/// nothing new to write. The version without the edit is then as old as that
+/// change, and the entry has to be newer.
+#[test]
+fn an_entry_is_newer_than_its_version_without_the_edit() {
+    let mut bench = bench();
+    let mut editing = bench.doc.edit_entry(&bench.entry).expect("the entry");
+    bench.save(&mut editing, "mine");
+    bench.star();
+    bench.save(&mut editing, "mine");
+    // One from before the star.
+    let earlier = vec!["in the file".into(); 2];
+    assert_eq!(bench.passwords(), ("mine".into(), earlier));
+    bench.no_two_states_have_one_time();
 }
