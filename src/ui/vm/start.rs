@@ -574,11 +574,14 @@ fn in_a_row(keys: &[String]) -> SharedString {
     }
 }
 
-/// The one hint next to the first entry of a new vault.
-pub fn first_entry_hint(shortcut: &Shortcut) -> SharedString {
+/// The one hint next to the first entry of a new vault. `has_icon` as in
+/// [`reach_page`]. Without either there is no way from anywhere to speak of.
+pub fn first_entry_hint(shortcut: &Shortcut, has_icon: bool) -> Option<SharedString> {
     match shortcut {
-        Shortcut::Ready { signs, .. } => tr!("start.first_entry.saved", keys = signs),
-        Shortcut::NotSetUp | Shortcut::Off => tr!("start.first_entry.saved_without_shortcut"),
+        Shortcut::Ready { signs, .. } => Some(tr!("start.first_entry.saved", keys = signs)),
+        Shortcut::NotSetUp | Shortcut::Off => {
+            has_icon.then(|| tr!("start.first_entry.saved_without_shortcut"))
+        }
     }
 }
 

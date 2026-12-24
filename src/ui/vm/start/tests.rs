@@ -417,8 +417,12 @@ fn the_keys_are_spelled_out_and_named_only_if_they_are_set_up() {
     assert!(alone.said.contains("Truhe"));
     let does_it = "Die Truhe öffnet die Suche in jeder App.".into();
     assert_eq!(alone.menu_bar, Some(does_it));
-    assert!(german(|| first_entry_hint(&shortcut(false))).contains("⌃⌥⌘P"));
-    assert!(!german(|| first_entry_hint(&Shortcut::NotSetUp)).contains('⌘'));
+    for has_icon in [true, false] {
+        let hint = german(|| first_entry_hint(&shortcut(false), has_icon));
+        assert!(hint.expect("the shortcut").contains("⌃⌥⌘P"));
+        let hint = german(|| first_entry_hint(&Shortcut::NotSetUp, has_icon));
+        assert_eq!(hint.is_some_and(|hint| hint.contains("Truhe")), has_icon);
+    }
 }
 
 // ------------------------------------------ every page with every fact --
