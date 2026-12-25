@@ -714,6 +714,7 @@ impl Texts {
             label,
             value,
             identifier: _,
+            warns: _,
         } in left_out.iter().chain(facts)
         {
             self.say(label);

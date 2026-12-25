@@ -1,14 +1,12 @@
 //! Rolling a new password by a rule.
 //!
-//! A rule says what a password is made of and how long it is. How strong the
-//! result is comes from the rule alone: it is the number of passwords the
-//! rule could have made, whatever this one happens to look like. That only
-//! holds if every one of them is as likely as every other, so each choice
-//! comes from the random source of the operating system, and a number that
-//! would favor some choices is thrown away and drawn again.
+//! A rule says what a password is made of and how long it is. Every password
+//! it can make is as likely as every other: each choice comes from the random
+//! source of the operating system, and a number that would favor some choices
+//! is thrown away and drawn again.
 //!
-//! Nothing can be said that way about a password somebody typed or pasted.
-//! [`typed_is_weak`] can call one weak, and nothing here calls one strong.
+//! How hard the result is to guess is not said here. `document/health.rs` says
+//! it of every password in the same way, wherever it came from.
 
 use std::ops::RangeInclusive;
 
@@ -16,10 +14,8 @@ use rand::TryRngCore as _;
 use rand::rngs::OsRng;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
-use zxcvbn::Score;
 
-use super::password_gen::{DIGITS, LOWER, SYMBOLS, UPPER, strength_from_bits};
-use crate::domain::Strength;
+use super::password_gen::{DIGITS, LOWER, SYMBOLS, UPPER};
 
 #[cfg(test)]
 mod tests;
@@ -209,27 +205,6 @@ impl PasswordRule {
         self.kind != RuleKind::SapGui || !NOT_FIRST_IN_SAP.contains(&character)
     }
 
-    /// How many passwords the rule can make, as a power of two.
-    pub fn bits(&self) -> f64 {
-        if self.kind == RuleKind::Words {
-            return (WORDS as f64).log2() * self.length as f64;
-        }
-        let sizes: Vec<ClassSize> = self
-            .classes()
-            .iter()
-            .map(|class| ClassSize {
-                all: class.len(),
-                first: class.iter().filter(|c| self.can_begin_with(**c)).count(),
-            })
-            .collect();
-        bits_with_every_class(&sizes, self.length)
-    }
-
-    pub fn strength(&self) -> Strength {
-        // Rounded down: what falls short of strong is not strong.
-        strength_from_bits(self.bits() as u32)
-    }
-
     /// A new password. The words are those of `language`; the other rules
     /// have none.
     pub fn roll(&self, language: WordLanguage) -> Zeroizing<String> {
@@ -271,37 +246,6 @@ impl PasswordRule {
             }
         }
     }
-}
-
-/// The characters of a group, and those of them that may come first.
-struct ClassSize {
-    all: usize,
-    first: usize,
-}
-
-/// The passwords of `length` characters that have at least one of every class,
-/// as a power of two: all of them, less those that miss a class, plus those
-/// that miss two and were taken off twice, and so on.
-fn bits_with_every_class(classes: &[ClassSize], length: usize) -> f64 {
-    let all: usize = classes.iter().map(|class| class.all).sum();
-    let all = all as f64;
-    let share: f64 = (0..1_u32 << classes.len())
-        .map(|missing| {
-            let left = || {
-                let classes = classes.iter().enumerate();
-                classes.filter(|(n, _)| missing & (1 << n) == 0)
-            };
-            let first: usize = left().map(|(_, class)| class.first).sum();
-            let rest: usize = left().map(|(_, class)| class.all).sum();
-            let share = first as f64 / all * (rest as f64 / all).powi(length as i32 - 1);
-            if missing.count_ones() % 2 == 0 {
-                share
-            } else {
-                -share
-            }
-        })
-        .sum();
-    all.log2() * length as f64 + share.log2()
 }
 
 /// Draws numbers from random bytes.
@@ -346,15 +290,4 @@ impl<F: FnMut(&mut [u8])> Dice<F> {
             }
         }
     }
-}
-
-/// Whether a password somebody typed or pasted is certainly a weak one: it is
-/// among the first hundred million that a program would try. `about` is what
-/// else stands in the entry, such as its name and the user, since a password
-/// made from those comes early.
-///
-/// `false` does not mean that it is a good one. An estimate cannot see that a
-/// long password is the name of a street with a year.
-pub fn typed_is_weak(password: &str, about: &[&str]) -> bool {
-    !password.is_empty() && zxcvbn::zxcvbn(password, about).score() < Score::Three
 }

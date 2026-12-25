@@ -922,12 +922,12 @@ pub enum Rolled {
 impl Rolled {
     /// How strong it is and what it is made of.
     fn made_of(self) -> SharedString {
-        let strong = tr!("editor.password.strong");
+        let strong = tr!("editor.password.hard");
         match self {
             Self::Mixed => tp!("editor.password.mixed", 20, strength = strong),
             Self::Words => tp!("editor.password.words", 5, strength = strong),
             Self::Digits => {
-                let weak = tr!("editor.password.weak");
+                let weak = tr!("security.reason.guessable.name");
                 let what = tp!("editor.password.digits", 6, strength = weak);
                 tr!("editor.password.few_tries", what = what)
             }

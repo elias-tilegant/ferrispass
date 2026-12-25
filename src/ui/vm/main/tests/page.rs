@@ -1088,6 +1088,7 @@ fn facts_say_what_is_written_down_and_nothing_else() {
         assert_eq!(
             facts(&window),
             [
+                "Stärke: Leicht zu erraten",
                 "Mandant: 100",
                 "Server: nhp.nordhafen.example",
                 "Systemnummer: 00",
@@ -1101,7 +1102,11 @@ fn facts_say_what_is_written_down_and_nothing_else() {
         window.pick("Nordhafen AG/Nordhafen VPN");
         assert_eq!(
             facts(&window),
-            ["Programm: GlobalProtect", "Portal: vpn.nordhafen.example"]
+            [
+                "Stärke: Leicht zu erraten",
+                "Programm: GlobalProtect",
+                "Portal: vpn.nordhafen.example"
+            ]
         );
         window.pick("Brenner GmbH/NHQ 100");
         assert_eq!(
@@ -1110,6 +1115,36 @@ fn facts_say_what_is_written_down_and_nothing_else() {
             "no empty row for the rest"
         );
     });
+}
+
+/// Only a password that is easy to guess looks like something to do. Nothing is
+/// said about one in the trash, nor about one that somebody has left out of the
+/// checks, which "Security" does not list either.
+#[test]
+fn a_password_that_nobody_minds_has_no_strength() {
+    let strength = |window: &Window| -> Vec<bool> {
+        let facts = window.entry().facts.iter();
+        let strength = facts.filter(|fact| fact.label == tr!("main.facts.strength"));
+        strength.map(|fact| fact.warns).collect()
+    };
+    let entry = |password: &str| new("Mail").user("nora").password(password);
+    assert_eq!(strength(&page_of(entry("sommer2026"))), [true]);
+    assert_eq!(strength(&page_of(entry("vT4-hq9_Rw7mLc2+Zx8d"))), [false]);
+
+    let mut window = page_of(entry("sommer2026"));
+    window.delete("Werk/Mail");
+    window.go_to(Place::Trash);
+    window.pick("trash/Mail");
+    assert!(strength(&window).is_empty());
+
+    let mut window = open(vault(|root| {
+        let mut entry = root.add_entry();
+        entry.set_unprotected(fields::TITLE, "Mail");
+        entry.set_protected(fields::PASSWORD, "sommer2026");
+        entry.quality_check = Some(false);
+    }));
+    window.pick("Mail");
+    assert!(strength(&window).is_empty());
 }
 
 /// The star has its own place on the page, so it is not among the tags. Of a
@@ -1980,7 +2015,7 @@ fn protected_fields_say_what_an_entry_is_and_nothing_else() {
         );
         let first = page.first_step.as_ref().expect("a first step");
         assert_eq!(first.name, "Zugang");
-        assert!(page.facts.is_empty());
+        assert!(labels_of_facts(page).is_empty());
 
         // It may be the production system of the one beside it.
         window.pick("Werk/QXD 815");
@@ -1990,7 +2025,7 @@ fn protected_fields_say_what_an_entry_is_and_nothing_else() {
         let page = window.entry();
         assert_eq!(page.kind, ListKind::Remote);
         assert_eq!(page.what.as_deref(), Some("Fernzugang"));
-        assert!(page.facts.is_empty(), "the program is not said");
+        assert!(labels_of_facts(page).is_empty(), "the program is not said");
 
         for path in ["Werk/Finanzen", "Werk/QXD 815", "Werk/Zugang"] {
             window.pick(path);
@@ -2001,6 +2036,12 @@ fn protected_fields_say_what_an_entry_is_and_nothing_else() {
             }
         }
     });
+}
+
+/// What the page says about an entry besides its password.
+fn labels_of_facts(page: &DetailVm) -> Vec<&str> {
+    let labels = page.facts.iter().map(|fact| fact.label.as_ref());
+    labels.filter(|label| *label != "Stärke").collect()
 }
 
 /// A title is a guess, a protected field is not. Where the two differ the
@@ -2037,7 +2078,7 @@ fn a_title_that_a_protected_field_contradicts_is_not_repeated_as_a_fact() {
         let mut window = page_of(vpn);
         window.around.typing = true;
         window.refresh();
-        assert!(window.entry().facts.is_empty());
+        assert!(labels_of_facts(window.entry()).is_empty());
         assert_eq!(
             labels(window.entry()),
             said("Passwort kopieren", None, Some("Eintippen …")),

@@ -142,6 +142,10 @@ Three kinds of sentences have three places, and nothing comes up in the corner o
 
 `no_command_leaves_a_toast` runs the commands of the window and holds that the corner stays empty.
 
+### How strong a password is
+
+The page of an entry says it in one line of its facts. The page, the form and "Security" ask the same judge, `Guess` in `src/keepass/document/health.rs`, and have the same three words. There is no line without a password, and none for a PIN, a card or a one-time code. `page_form_and_security_have_one_judge` compares them.
+
 ### A failed save is said once
 
 One place says it in words: the page of the entry, or the line over the list while no entry is shown, or the foot of the sidebar while that line says something else. The page and the line lead to the sheet with the reason and the way out. The sign beside the vault stays, because it says which vault it is.
@@ -207,11 +211,7 @@ These still have their old shape. A sync conflict, the question about a file tha
 
 A window that was saved smaller than 900 x 600, which the old one allows, opens at that size and in its place.
 
-Not there, and therefore not drawn. The old window has these:
-
-- the tags of an entry and how strong its password is, while it is not edited
-
-And these neither window has:
+Neither window has these:
 
 - typing user and password into another program from a button, "Type in" and "Type there"; ⇧⌘T and the menu bar do it
 - what a sync brought: "New" and "Changed" at a row, "3 new" in the head
