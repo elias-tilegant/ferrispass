@@ -101,7 +101,7 @@ pub(super) fn notices(cx: &mut TestAppContext, window: AnyWindowHandle) -> usize
         .expect("the window")
 }
 
-fn says(cx: &mut TestAppContext, window: AnyWindowHandle, words: &str) -> bool {
+pub(super) fn says(cx: &mut TestAppContext, window: AnyWindowHandle, words: &str) -> bool {
     let said = heard::again(&mut VisualTestContext::from_window(window, cx));
     let mut texts = said.iter().flat_map(Heard::texts);
     texts.any(|text| text.contains(words))
@@ -111,7 +111,7 @@ pub(super) fn is_unlocked(cx: &mut TestAppContext, app: &Start) -> bool {
     app.state.read_with(cx, |state, _| state.has_any_unlocked())
 }
 
-fn close_all(cx: &mut TestAppContext) {
+pub(super) fn close_all(cx: &mut TestAppContext) {
     cx.update(|cx| {
         for window in cx.windows() {
             let _ = window.update(cx, |_, window, _| window.remove_window());

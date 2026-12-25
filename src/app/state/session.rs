@@ -242,7 +242,10 @@ impl AppState {
     /// on a share that no longer answers, and the frame that takes its
     /// contents off the screen must not wait for that.
     pub(crate) fn ask_again_after_lock(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        debug_assert!(matches!(self.vault, VaultStatus::Empty));
+        debug_assert!(matches!(
+            self.vault,
+            VaultStatus::Empty | VaultStatus::Error { .. }
+        ));
         self.wait_for_password(path, None, cx);
         // Before anything reads the new request.
         self.require_biometric_confirmation();

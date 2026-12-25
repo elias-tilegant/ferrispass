@@ -4,6 +4,7 @@
 use gpui::ExternalPaths;
 
 use super::*;
+use crate::ui::ds::ActiveTokens as _;
 use crate::ui::windows::input;
 
 impl AppShell {
@@ -32,6 +33,14 @@ impl AppShell {
             return crate::ui::screens::lock_waits::render(&screen, self, window, cx);
         }
         match vault_status {
+            // `show_what_was_locked` leads on from here, as soon as nothing
+            // lies over the window any more.
+            crate::app::VaultStatus::Empty | crate::app::VaultStatus::Error { .. }
+                if self.has_the_new_window() =>
+            {
+                let ground = cx.ds().colors.bg_window.hsla;
+                div().size_full().bg(ground).into_any_element()
+            }
             crate::app::VaultStatus::Empty => crate::ui::screens::welcome::render(self, cx),
             // The two screens of the lock, above.
             crate::app::VaultStatus::AwaitingPassword { .. }

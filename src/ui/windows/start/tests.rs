@@ -29,6 +29,7 @@ use crate::ui::windows::main::new_main_window;
 
 mod another;
 mod keys;
+mod no_vault;
 mod one_more;
 mod outside;
 mod room;

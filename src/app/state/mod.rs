@@ -416,6 +416,9 @@ pub struct AppState {
     /// construction (`with_resume`), prepended on every successful unlock,
     /// persisted async. Most-recent first.
     recents: Vec<RecentEntry>,
+    /// The vaults that are being removed. They leave `recents` once the
+    /// settings of their sync are gone.
+    being_removed: Vec<PathBuf>,
     /// The vaults that were made on this Mac.
     made_here: MadeHere,
     /// What is held, and when that was last changed. See `set_held`.
@@ -848,6 +851,7 @@ impl Default for AppState {
             greeting: crate::news::Greeting::none(),
             whats_new_info: None,
             made_here: MadeHere::default(),
+            being_removed: Vec::new(),
             held_elsewhere: Vec::new(),
             parked: HashMap::new(),
             parked_order: Vec::new(),

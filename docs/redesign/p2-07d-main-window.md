@@ -118,6 +118,8 @@ The plus beside "Vaults" offers the three ways there are: a new vault, a file on
 
 While a lock waits for a save, neither leads anywhere, because no other vault can be opened then.
 
+There is no page for no vault. When the vault on the screen is removed, the window asks for the next one of the list. With the last one gone the first start takes its place: that window opens before this one closes, and leaves the keyboard where it was. Escape on the lock screen goes back to a vault that is still open, and offers the others if there is none. `there_is_always_a_vault_or_the_first_start` does all of that in any order.
+
 ### A lock that waits for a save
 
 A lock with a change that is not saved keeps the vault in memory and shows nothing of it but its name and what is missing. When several vaults wait it names all of them, says whose save failed, and the question whether to give the changes up is about all of them. Return presses the one button. One that was held down as the lock came presses nothing.

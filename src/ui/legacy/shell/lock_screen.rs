@@ -23,6 +23,7 @@ use crate::ui::ds::components::{BreathPhase, Ride, WakeUp};
 use crate::ui::ds::motion::{self, Input, Shake};
 use crate::ui::vm::lock::{Ask, CostOnScreen, Facts, Progress, Sensor, Stage, shown_name};
 use crate::ui::vm::panel::vault_name;
+use crate::ui::windows::start;
 
 /// What the lock screen keeps for as long as the window lives.
 pub(super) struct LockParts {
@@ -342,14 +343,29 @@ impl AppShell {
     /// Runs when the lock service says that everything is locked, and with
     /// every change of the state: after a lock that had to wait for a save,
     /// and once a dialog that opened over the lock is closed.
+    ///
+    /// Nothing leads back to a vault that somebody has removed. The new window
+    /// goes on to the next one then, and has no page for no vault at all: the
+    /// first start takes its place.
     pub(super) fn show_what_was_locked(&mut self, cx: &mut Context<Self>) {
         self.note_vault_on_screen(cx);
         let state = self.state.read(cx);
         // A dialog that is open already would go with the request.
-        if !matches!(state.vault_status(), VaultStatus::Empty) || state.overlay().is_active() {
+        let shows_nothing = match state.vault_status() {
+            VaultStatus::Empty => true,
+            VaultStatus::Error { .. } => self.has_the_new_window(),
+            _ => false,
+        };
+        if !shows_nothing || state.overlay().is_active() {
             return;
         }
-        let Some(path) = self.lock_parts.on_screen.take() else {
+        let before = self.lock_parts.on_screen.take();
+        let before = before.filter(|path| !state.is_being_removed(path));
+        let next = || state.next_vault().filter(|_| self.has_the_new_window());
+        let Some(path) = before.or_else(next) else {
+            if self.has_the_new_window() {
+                start::takes_the_place_of(self.window_handle, &self.state, cx);
+            }
             return;
         };
         self.visit = LockVisit::default();

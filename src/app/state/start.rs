@@ -253,7 +253,7 @@ impl AppState {
         }
     }
 
-    pub(super) fn is_held(&self, what: Held) -> bool {
+    pub(crate) fn is_held(&self, what: Held) -> bool {
         self.held_elsewhere.iter().any(|(held, _)| *held == what)
     }
 

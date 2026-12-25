@@ -20,10 +20,18 @@ impl AppShell {
         let rehydrated = self
             .state
             .update(cx, |state, cx| state.rehydrate_most_recent_park(cx));
-        if !rehydrated {
-            self.leave_lock_screen();
-            lock_service::lock_all(LockReason::UnlockCancelled, cx);
+        if rehydrated {
+            return;
         }
+        // Nothing is open and nothing waits for its save, so there is nothing
+        // to lock either. The new window stays and shows the way on.
+        let state = self.state.read(cx);
+        if self.has_the_new_window() && !state.changes_wait_behind_the_lock() {
+            self.open_vault_switcher(window, cx);
+            return;
+        }
+        self.leave_lock_screen();
+        lock_service::lock_all(LockReason::UnlockCancelled, cx);
     }
 
     /// What the lock service has to know, and this view to remember, while

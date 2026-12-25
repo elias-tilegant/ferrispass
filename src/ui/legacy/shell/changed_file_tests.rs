@@ -415,6 +415,36 @@ fn the_lock_screen_leads_back_to_the_unsaved_changes(cx: &mut TestAppContext) {
     assert_eq!(std::fs::read(&app.path).expect("the file"), theirs);
 }
 
+/// The new window stays on the lock screen where nothing is open and offers the
+/// other vaults. Not here: whoever goes back means the changes that wait.
+#[gpui::test]
+fn the_new_window_leads_back_to_the_unsaved_changes_too(cx: &mut TestAppContext) {
+    if !run_in_own_home(
+        module_path!(),
+        "the_new_window_leads_back_to_the_unsaved_changes_too",
+    ) {
+        return;
+    }
+    let app = bench(cx);
+    let new_window = app.main.update(cx, |_, window, cx| {
+        crate::app::with_shared_shell(cx, |shell, cx| {
+            shell.use_new_main_view(window, cx);
+        })
+    });
+    new_window.expect("the window").expect("its shell");
+    app.change_both(true, cx);
+    app.save(cx);
+    cx.update(|cx| lock_service::lock_all(LockReason::Idle, cx));
+    cx.run_until_parked();
+
+    app.click("locked-unlock-unsaved", cx);
+    app.press(&crate::tr!("common.back"), cx);
+    assert!(app.there("locked-unlock-unsaved", cx));
+    app.state.read_with(cx, |state, _| {
+        assert_eq!(*state.overlay(), crate::app::Overlay::None);
+    });
+}
+
 /// Closing the window locks, and the question goes with it. What it was about
 /// waits behind the lock.
 #[gpui::test]

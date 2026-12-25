@@ -272,6 +272,9 @@ fn notes_that_stay_keep_the_vault(cx: &mut TestAppContext) {
         "{said}"
     );
     assert!(!said.contains("syncs"), "{said}");
+    // It is a vault like the others again.
+    let next = (app.state).read_with(cx, |state, _| state.next_vault());
+    assert_eq!(next.as_ref(), Some(&path));
     app.store_everything("one", cx);
     assert_eq!(app.remove("one", cx), Ok(()));
     let said = notice(cx);

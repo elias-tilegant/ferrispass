@@ -116,6 +116,7 @@ impl AppState {
         // Also for one without a sync that anybody knows of: it can have been
         // locked while its connection was being written.
         let sync_data_is_gone = self.end_sync_of(target, cx);
+        self.being_removed.push(target.to_path_buf());
         self.close_vault(target);
         self.password_changes.remove(target);
         cx.notify();
@@ -123,6 +124,7 @@ impl AppState {
         cx.spawn(async move |this, cx| {
             let failure = sync_data_is_gone.await;
             let _ = this.update(cx, |state, cx| {
+                state.being_removed.retain(|path| *path != target);
                 let is_opening = matches!(
                     &state.vault,
                     VaultStatus::Opening { path } if *path == target
@@ -202,6 +204,20 @@ impl AppState {
         })
         .detach();
         Ok(())
+    }
+
+    /// Whether somebody has just removed the vault at `path`. It is on the list
+    /// for a moment longer, and nothing leads back to it.
+    pub(crate) fn is_being_removed(&self, path: &Path) -> bool {
+        self.being_removed.iter().any(|removed| removed == path)
+    }
+
+    /// The vault to ask for when nothing says which: the last one that was
+    /// opened.
+    pub(crate) fn next_vault(&self) -> Option<PathBuf> {
+        (self.recents.iter().map(|recent| &recent.path))
+            .find(|path| !self.is_being_removed(path))
+            .cloned()
     }
 
     /// Why [`Self::remove_vault`] would not even begin right now.

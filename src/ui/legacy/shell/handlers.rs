@@ -39,6 +39,10 @@ impl AppShell {
             self.state.update(cx, |state, cx| state.close_overlay(cx));
             return;
         }
+        self.open_vault_switcher(window, cx);
+    }
+
+    pub(super) fn open_vault_switcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.vault_switcher
             .update(cx, |switcher, cx| switcher.begin(window, cx));
         self.state.update(cx, |state, cx| {

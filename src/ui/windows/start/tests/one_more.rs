@@ -416,7 +416,11 @@ fn one_more_vault_can_become_the_only_one(cx: &mut TestAppContext) {
     app.type_text(cx, " ");
     cx.run_until_parked();
     app.on(cx, Step::Sheet);
+    // The main window had nothing to show any more, and comes back with it.
+    assert!(!cx.update(|cx| cx.windows()).contains(&main));
     app.with(cx, |view, _, cx| view.sheet_done(cx));
-    assert!(!app.is_there(cx) && is_in_front(cx, main));
+    cx.run_until_parked();
+    let main = cx.update(|cx| actions::main_window(cx)).expect("a window");
+    assert_eq!(cx.update(|cx| cx.windows()), [main], "only the new one");
     assert_eq!(on_screen(cx, &app), (Some(file("Der einzige")), true));
 }
