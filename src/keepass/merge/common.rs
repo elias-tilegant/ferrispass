@@ -199,9 +199,10 @@ impl<'l, 'c> Line<'l, 'c> {
     }
 
     /// When this side got what it holds in a part, and what somebody has
-    /// answered here. Neither is another one with a star or an icon.
+    /// answered here. Neither is another one with a star or an icon. If a clock
+    /// was wrong its times do not say when, and every change counts.
     pub(super) fn decided(&mut self, part: Part<&'l str>) -> impl Hash {
-        let got = self.got(part).map(|[_, last]| last);
+        let got = self.got(part).map(|[_, last]| last).ok_or(&self.times);
         (got, self.answered.given.clone())
     }
 }

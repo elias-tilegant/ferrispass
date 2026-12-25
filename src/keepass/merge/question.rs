@@ -54,6 +54,20 @@ pub struct Open {
     pub place: bool,
     /// Whether it goes for good.
     pub deletion: bool,
+    /// What somebody has answered to that.
+    pub said: Option<Said>,
+}
+
+/// An answer that was given while another question was still open. The vault
+/// does not have it yet, so its versions do not say it. It counts all the same:
+/// what they would settle against it is asked about once more.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Said {
+    Takes(Side),
+    /// What one side has deleted stays.
+    Keeps,
+    /// It goes.
+    Deletes,
 }
 
 impl Open {
@@ -61,6 +75,11 @@ impl Open {
     /// question.
     pub(super) fn is_any(self) -> bool {
         self != Self::default()
+    }
+
+    /// Whether somebody has taken the other side.
+    pub(super) fn is_against(self, winner: Side) -> bool {
+        matches!(self.said, Some(Said::Takes(taken)) if taken != winner)
     }
 }
 
@@ -79,15 +98,17 @@ impl Known {
     }
 
     /// Hold on to what is asked now, for the next time the two copies are
-    /// compared. What a command changes in the meantime does not become part
-    /// of a question, and does not take anything out of it.
-    pub fn keep(&mut self, report: &ConflictReport) {
+    /// compared, and to the `answers` that wait. What a command changes in the
+    /// meantime does not become part of a question, and does not take anything
+    /// out of it.
+    pub fn keep(&mut self, report: &ConflictReport, answers: &Answers) {
         let questions = || report.questions().iter();
         let open = questions().map(|question| {
             let open = Open {
                 content: question.content.is_some(),
                 place: question.place.is_some(),
                 deletion: question.deleted.is_some(),
+                said: answers.of(&question.thing).map(|side| question.says(side)),
             };
             (question.thing.clone(), open)
         });
@@ -347,6 +368,14 @@ impl Question {
             Side::Local => Side::Remote,
             Side::Remote => Side::Local,
         })
+    }
+
+    fn says(&self, side: Side) -> Said {
+        match self.deleted {
+            None => Said::Takes(side),
+            Some(deletion) if deletion.on == side => Said::Deletes,
+            Some(_) => Said::Keeps,
+        }
     }
 
     /// Whether nothing is gone with either answer: only what is in an entry

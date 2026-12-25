@@ -7,7 +7,7 @@ use super::common::told;
 use super::*;
 
 /// "ours" at 5, "theirs" at 6.
-fn two_passwords(limit: Option<isize>) -> (Database, Database, EntryId) {
+pub(super) fn two_passwords(limit: Option<isize>) -> (Database, Database, EntryId) {
     let (mut base, id) = vault();
     if let Some(limit) = limit {
         base.meta.history_max_items = Some(limit);
@@ -19,7 +19,7 @@ fn two_passwords(limit: Option<isize>) -> (Database, Database, EntryId) {
 }
 
 /// What comes out if somebody answers this at that minute.
-fn answered_at(minute: i64, one: &Database, two: &Database, side: Side) -> Database {
+pub(super) fn answered_at(minute: i64, one: &Database, two: &Database, side: Side) -> Database {
     let _clock = At::minute(minute);
     answered(one, two, &NOBODY_KNOWS(), side)
 }
@@ -66,11 +66,11 @@ fn an_answer_is_not_replaced_by_another_one_without_a_question() {
     }
 }
 
-const NEITHER: Both<bool> = Both {
+pub(super) const NEITHER: Both<bool> = Both {
     here: false,
     there: false,
 };
-const THERE: Both<bool> = Both {
+pub(super) const THERE: Both<bool> = Both {
     here: false,
     there: true,
 };
@@ -121,7 +121,7 @@ fn a_name_somebody_has_decided_on_there_is_asked_about_once_more() {
     let (ours, theirs, _) = two_names();
     let mut known = NOBODY_KNOWS();
     let before = compare(&ours, &theirs, &known);
-    known.keep(&before);
+    known.keep(&before, &Answers::default());
     let decided = answered_at(30, &theirs, &ours, Side::Local);
     for (there, expected) in [(&theirs, NEITHER), (&decided, THERE)] {
         let now = compare(&ours, there, &known);
@@ -197,6 +197,52 @@ fn two_names_given_to_a_folder_are_asked_about_once_more() {
     let mut renamed = here.clone();
     rename_folder(&mut renamed, id, 60, "renamed");
     assert_eq!(settled(&renamed, &there), "renamed");
+}
+
+/// A folder keeps the last five answers. The one that has decided about the
+/// name from there still says so when that answer has no room here.
+#[test]
+fn a_name_that_was_decided_on_is_not_asked_about_for_ever() {
+    let (ours, theirs, id) = two_names();
+    let there = answered_at(30, &ours, &theirs, Side::Remote);
+    let mut here = ours;
+    for minute in [40, 50, 60, 70, 80] {
+        let mut other = here.clone();
+        other.group_mut(id).expect("the folder").name = "other".into();
+        here = answered_at(minute, &here, &other, Side::Local);
+    }
+    let is_asked = |one: &Database, two: &Database| {
+        let report = diff(one, two);
+        let mut questions = report.questions().iter();
+        questions.any(|question| question.thing == Thing::Folder(id.uuid()))
+    };
+    assert!(is_asked(&here, &there));
+    let merged = answered_at(90, &here, &there, Side::Local);
+    assert!(!is_asked(&merged, &there));
+    assert!(!is_asked(&there, &merged));
+}
+
+/// A clock was ahead there once, so its times do not say when it got what it
+/// holds. A password that was changed and taken back is a decision all the
+/// same.
+#[test]
+fn a_change_after_a_clock_was_ahead_is_not_missed() {
+    let (base, id) = vault();
+    let (mut ours, mut theirs) = (base.clone(), base);
+    set(&mut ours, id, 5, fields::PASSWORD, "ours");
+    set(&mut theirs, id, 60, fields::NOTES, "by a fast clock");
+    set(&mut theirs, id, 6, fields::PASSWORD, "theirs");
+    let before = asked(&ours, &theirs, &NOBODY_KNOWS());
+    let here = answered_at(10, &ours, &theirs, Side::Local);
+    let mut gone_back = theirs.clone();
+    set(&mut gone_back, id, 20, fields::PASSWORD, "tried");
+    set(&mut gone_back, id, 21, fields::PASSWORD, "theirs");
+    for (there, expected) in [(&theirs, NEITHER), (&gone_back, THERE)] {
+        let now = asked(&ours, there, &NOBODY_KNOWS());
+        assert_eq!(now.changed_since(&before), expected);
+    }
+    let now = asked(&here, &gone_back, &NOBODY_KNOWS());
+    assert_eq!(now.changed_since_the_answer(&before, Side::Local), THERE);
 }
 
 /// An answer gets the time after the later one of the two. That can be the

@@ -23,7 +23,7 @@ use keepass::{Database, DatabaseKey};
 use rand::{Rng as _, RngCore as _, SeedableRng as _, rngs::StdRng, seq::IndexedRandom as _};
 use uuid::Uuid;
 
-use super::merge::{ApplyError, Known, Open, Resolutions, Side, Thing, apply_picks, compare};
+use super::merge::{ApplyError, Known, Open, Resolutions, Said, Side, Thing, apply_picks, compare};
 use super::repository::{parse_database_bytes, snapshot_from_database};
 use super::{
     BroughtBack, DecodedDatabase, EditOutcome, EntryDraft, KeePassRepository, SaveAbortHandle,
@@ -1036,6 +1036,12 @@ fn merge(ours: &Database, theirs: &Database, rng: &mut StdRng) -> Option<Databas
             content: rng.random(),
             place: rng.random(),
             deletion: rng.random(),
+            said: match rng.random_range(0..4) {
+                0 => Some(Said::Takes(Side::Local)),
+                1 => Some(Said::Keeps),
+                2 => Some(Said::Deletes),
+                _ => None,
+            },
         };
         let about = Uuid::from_u128(rng.random_range(0..0x25));
         let open = [Thing::Entry(about), Thing::Folder(about)].map(|thing| (thing, open));

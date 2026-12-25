@@ -67,8 +67,8 @@ pub mod words;
 use decide::{Judge, Plan};
 pub(crate) use parts::is_kept;
 pub use question::{
-    Answers, Both, Deletion, Difference, Kind, Known, Open, Question, Reason, Shown, Text, Thing,
-    What, Which, Why,
+    Answers, Both, Deletion, Difference, Kind, Known, Open, Question, Reason, Said, Shown, Text,
+    Thing, What, Which, Why,
 };
 
 pub use words::FieldName;
@@ -2138,7 +2138,7 @@ fn group_conflicts(
                 .flatten();
             let moved = local_group.parent().map(|parent| parent.id())
                 != remote_group.parent().map(|parent| parent.id());
-            let place = || decide::place_of_folder(&local_group, &remote_group, open.place);
+            let place = || decide::place_of_folder(&local_group, &remote_group, open);
             let place = match moved.then(place).flatten() {
                 Some(Ok(plan)) => {
                     settled.push(plan);
