@@ -29,6 +29,22 @@ impl AppShell {
         start::open_another(self.state.clone(), way, cx);
     }
 
+    /// Opens the same window for `file` if that has to come from iCloud Drive
+    /// first. This one goes to the vault once it is unlocked there.
+    pub(super) fn fetches(&mut self, file: &Path, cx: &mut Context<Self>) -> bool {
+        if !self.has_the_new_window() || !self.state.read(cx).has_to_be_fetched(file) {
+            return false;
+        }
+        self.state.update(cx, |state, cx| {
+            if *state.overlay() == Overlay::VaultSwitcher {
+                state.close_overlay(cx);
+            }
+        });
+        // It does not come while a lock waits for a save.
+        start::open_file(self.state.clone(), file.to_path_buf(), cx);
+        true
+    }
+
     /// The window for one more vault is done with `vault`, and this one goes
     /// to it. What somebody is in the middle of here stays, though: the vault
     /// waits behind it then, and a notice says how to get there.

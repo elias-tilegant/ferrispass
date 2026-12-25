@@ -52,6 +52,8 @@ impl FirstStartService {
                 let join = join.read(cx).join();
                 join.page() == Page::Link && join.typed().is_empty()
             }),
+            // Nothing came of the file.
+            Step::Open => true,
             _ => false,
         };
         if untouched {

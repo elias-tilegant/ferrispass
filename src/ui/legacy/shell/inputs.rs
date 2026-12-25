@@ -229,7 +229,8 @@ impl AppShell {
                     shell.update(cx, |shell, cx| {
                         // Somebody can have gone on in the window behind the
                         // panel.
-                        if shell.says_it_is_no_vault(&path, window, cx) {
+                        if shell.says_it_is_no_vault(&path, window, cx) || shell.fetches(&path, cx)
+                        {
                             return;
                         }
                         let chosen = path.clone();
@@ -278,7 +279,7 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.says_it_is_no_vault(&file, window, cx) {
+        if self.says_it_is_no_vault(&file, window, cx) || self.fetches(&file, cx) {
             return;
         }
         let opens = file.clone();

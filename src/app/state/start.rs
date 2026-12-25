@@ -37,6 +37,17 @@ impl Held {
     }
 }
 
+/// How a vault file is opened that somebody has chosen.
+pub(super) enum WayInto {
+    File,
+    /// Through the copy on this Mac.
+    Copy(PathBuf),
+    /// Through a copy that has to come first. `before` is where one was.
+    NotHereYet {
+        before: Vec<PathBuf>,
+    },
+}
+
 impl AppState {
     /// Shows the vault that was just made at `path`, unlocked. False if a
     /// lock still waits for a save, or somebody has opened another vault
@@ -133,6 +144,24 @@ impl AppState {
         open
     }
 
+    /// Whether a copy of `file` has to come from iCloud Drive before anybody
+    /// can be asked for its password.
+    pub(crate) fn has_to_be_fetched(&self, file: &Path) -> bool {
+        matches!(self.way_into(file), WayInto::NotHereYet { .. })
+    }
+
+    pub(super) fn way_into(&self, file: &Path) -> WayInto {
+        let known = self.recents.iter().any(|recent| recent.path == file);
+        if known || !crate::sync::icloud::is_icloud_item(file) {
+            return WayInto::File;
+        }
+        let before = crate::sync::config::copies_of_icloud_file(file);
+        match self.places().copy_among(&before) {
+            Some(copy) => WayInto::Copy(copy),
+            None => WayInto::NotHereYet { before },
+        }
+    }
+
     /// Opens a vault file that somebody has chosen, dropped on the window or
     /// opened in the Finder, and says which file the lock screen is for.
     ///
@@ -147,24 +176,24 @@ impl AppState {
         cx: &mut Context<Self>,
     ) -> PathBuf {
         self.stop_waiting_for_a_vault();
-        let known = self.recents.iter().any(|recent| recent.path == file);
-        if known || !crate::sync::icloud::is_icloud_item(&file) {
-            self.request_password(file.clone(), cx);
-            return file;
-        }
-        let places = self.places();
-        let before = crate::sync::config::copies_of_icloud_file(&file);
-        if let Some(copy) = places.copy_among(&before) {
-            self.request_password(copy.clone(), cx);
-            return copy;
-        }
+        let before = match self.way_into(&file) {
+            WayInto::File => {
+                self.request_password(file.clone(), cx);
+                return file;
+            }
+            WayInto::Copy(copy) => {
+                self.request_password(copy.clone(), cx);
+                return copy;
+            }
+            WayInto::NotHereYet { before } => before,
+        };
         if matches!(self.vault, VaultStatus::LockedPendingSave) {
             // Nobody could be asked for its password.
             return file;
         }
         // The download fails without it, and says so.
         let _ = std::fs::create_dir_all(copies);
-        let copy = places.place_to_fetch(&before, copies, &file);
+        let copy = self.places().place_to_fetch(&before, copies, &file);
         self.drop_file_conflict();
         self.overlay = Overlay::Connect;
         self.connect_icloud_existing(file, copy.clone(), cx);
@@ -398,6 +427,22 @@ mod tests {
             state.open_vault_file(other, &copies, cx);
             assert!(state.connect_flow.is_none());
             assert_eq!(state.overlay, Overlay::None);
+        });
+    }
+
+    /// Somebody has always opened it there. A copy would be a second vault.
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn a_file_that_is_on_the_list_is_not_fetched(cx: &mut TestAppContext) {
+        let folder = tempfile::tempdir().unwrap();
+        crate::sync::icloud::fake_drive::add(folder.path());
+        let file = folder.path().join("Haus.kdbx");
+        std::fs::write(&file, "a vault").unwrap();
+        let state = cx.new(|_| AppState::default());
+        state.update(cx, |state, _| {
+            assert!(state.has_to_be_fetched(&file));
+            state.remember_for_test(&file);
+            assert!(!state.has_to_be_fetched(&file));
         });
     }
 

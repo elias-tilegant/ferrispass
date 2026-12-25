@@ -53,7 +53,7 @@ fn once_more(app: Bench, cx: &mut TestAppContext) -> Bench {
 
 /// A folder that is in iCloud Drive for this test.
 #[cfg(target_os = "macos")]
-fn drive(name: &str) -> PathBuf {
+pub(super) fn drive(name: &str) -> PathBuf {
     let drive = home().join(name);
     fs::create_dir_all(&drive).unwrap();
     crate::sync::icloud::fake_drive::add(&drive);

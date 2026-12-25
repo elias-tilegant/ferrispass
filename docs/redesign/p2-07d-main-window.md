@@ -122,6 +122,8 @@ There is no page for no vault. When the vault on the screen is removed, the wind
 
 A file that is no vault changes nothing, whether it was chosen, dropped or opened from the Finder. The head of the list says so, or the line below the password field.
 
+A file in iCloud Drive needs a copy on this Mac first. The window for one more vault waits for it and asks for the password, and this one stays as it is until then.
+
 ### A lock that waits for a save
 
 A lock with a change that is not saved keeps the vault in memory and shows nothing of it but its name and what is missing. When several vaults wait it names all of them, says whose save failed, and the question whether to give the changes up is about all of them. Return presses the one button. One that was held down as the lock came presses nothing.

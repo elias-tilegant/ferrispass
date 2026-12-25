@@ -45,7 +45,7 @@ impl Bench {
     }
 
     #[track_caller]
-    fn front_is_as_it_was(&self, cx: &mut TestAppContext) {
+    pub(super) fn front_is_as_it_was(&self, cx: &mut TestAppContext) {
         let on_screen = self.state.read_with(cx, |state, _| state.vault_on_screen());
         assert_eq!(on_screen, (Some(FRONT.into()), true));
         assert!(
@@ -75,20 +75,20 @@ impl Bench {
         });
     }
 
-    fn knows(&self, vault: &Path, cx: &mut TestAppContext) -> bool {
+    pub(super) fn knows(&self, vault: &Path, cx: &mut TestAppContext) -> bool {
         self.state.read_with(cx, |state, _| {
             state.recents().iter().any(|recent| recent.path == vault)
         })
     }
 
     /// Unlocks the vault on the page. True if the password was wrong.
-    fn unlock(&self, password: &str, cx: &mut TestAppContext) -> gpui::Task<bool> {
+    pub(super) fn unlock(&self, password: &str, cx: &mut TestAppContext) -> gpui::Task<bool> {
         self.act(cx, |service, cx| {
             service.unlock(password.to_owned().into(), None, cx)
         })
     }
 
-    fn failure(&self, cx: &mut TestAppContext) -> Option<UnlockFailure> {
+    pub(super) fn failure(&self, cx: &mut TestAppContext) -> Option<UnlockFailure> {
         self.service
             .read_with(cx, |service, cx| service.prompt(cx)?.error)
     }

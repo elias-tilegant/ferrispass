@@ -167,9 +167,28 @@ pub(crate) fn open_another(state: Entity<AppState>, way: Way, cx: &mut App) {
     );
 }
 
+/// Opens it in front of the main window, for `file`, which has to come from
+/// iCloud Drive first. Whoever is in the middle of another vault there finds
+/// that one.
+pub(crate) fn open_file(state: Entity<AppState>, file: PathBuf, cx: &mut App) {
+    let purpose = Purpose::Another(Way::File);
+    let last_page = super::last_page::from_the_settings();
+    open_for(state, purpose, Some(file), last_page, cx);
+}
+
 pub(super) fn open_with(
     state: Entity<AppState>,
     purpose: Purpose,
+    last_page: Rc<dyn LastPage>,
+    cx: &mut App,
+) {
+    open_for(state, purpose, None, last_page, cx);
+}
+
+fn open_for(
+    state: Entity<AppState>,
+    purpose: Purpose,
+    file: Option<PathBuf>,
     last_page: Rc<dyn LastPage>,
     cx: &mut App,
 ) {
@@ -185,7 +204,7 @@ pub(super) fn open_with(
             purpose.is_another() && (waits || lock::locks(cx) != locks)
         });
         if !too_late {
-            cx.update(|cx| come(state, purpose, last_page, true, cx));
+            cx.update(|cx| come(state, purpose, file, last_page, true, cx));
         }
     })
     .detach();
@@ -212,6 +231,7 @@ pub(crate) fn takes_the_place_of(main: AnyWindowHandle, state: &Entity<AppState>
             come(
                 state,
                 Purpose::First,
+                None,
                 last_page,
                 keyboard.unwrap_or(false),
                 cx,
@@ -229,6 +249,7 @@ pub(crate) fn takes_the_place_of(main: AnyWindowHandle, state: &Entity<AppState>
 fn come(
     state: Entity<AppState>,
     purpose: Purpose,
+    file: Option<PathBuf>,
     last_page: Rc<dyn LastPage>,
     keyboard: bool,
     cx: &mut App,
@@ -240,6 +261,11 @@ fn come(
         && let Some(running) = first_start::running(cx)
     {
         running.update(cx, |running, cx| running.ask_for(way, cx));
+    }
+    if let Some(file) = file {
+        // The first picture of the window has the right page already.
+        let pages = first_start::begin(&state, purpose, last_page.clone(), cx);
+        pages.update(cx, |pages, cx| pages.fetch(file, cx));
     }
     if let Some(there) = there {
         let _ = there.update(cx, |_, window, cx| {

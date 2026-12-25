@@ -68,7 +68,7 @@ use existing::Lock;
 use secret_keys::SecretKeys;
 use slots::Slots;
 pub(crate) use window::{
-    closed, cover, handle, is_in_front_of_the_main_one, is_wanted, open, open_another,
+    closed, cover, handle, is_in_front_of_the_main_one, is_wanted, open, open_another, open_file,
     open_the_main_window, takes_the_place_of, titlebar, with_the_main_window,
 };
 

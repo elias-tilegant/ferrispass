@@ -1,5 +1,5 @@
-//! One more vault, made or joined in the window for it while the main window
-//! is there. Whatever is on screen in the main window stays there, with its
+//! One more vault, made, joined or fetched in the window for it while the main
+//! window is there. Whatever is on screen in the main window stays there, with its
 //! overlay and what somebody has typed: the new vault comes in behind it, and
 //! the main window goes to it once that window is done.
 
@@ -7,10 +7,12 @@ use gpui::Task;
 
 use super::connect::fetch;
 use super::open::FirstLook;
+use super::start::WayInto;
 use super::*;
+use crate::sync::service::{self, ServiceError};
 use crate::sync::shared_vault::Stop;
 
-/// A shared vault that is on its way here. Nobody waits for it any more once
+/// A vault that is on its way here. Nobody waits for it any more once
 /// this is dropped, and then it does not come. Only one that was written at
 /// that moment stays, on the list of vaults.
 pub(crate) struct Fetching(ConnectOperationGate);
@@ -116,9 +118,55 @@ impl AppState {
         let task_path = path.clone();
         let task = cx.background_spawn(async move {
             let fetched = fetch(&gate, generation, &hit, token, tenant, &task_path).await?;
-            Ok::<_, crate::sync::service::ServiceError>(fetched.is_some())
+            Ok(fetched.is_some())
         });
-        let fetched = cx.spawn(async move |this, cx| {
+        (fetching, self.comes_beside(path, task, cx))
+    }
+
+    /// The same for `file` in iCloud Drive, which gets a copy in the folder
+    /// `copies`. The answer begins with where that will be.
+    pub(crate) fn fetch_from_icloud_beside(
+        &mut self,
+        file: PathBuf,
+        copies: &Path,
+        cx: &mut Context<Self>,
+    ) -> (PathBuf, Fetching, Task<Fetched>) {
+        let before = match self.way_into(&file) {
+            WayInto::NotHereYet { before } => before,
+            WayInto::File | WayInto::Copy(_) => Vec::new(),
+        };
+        let gate = ConnectOperationGate::default();
+        let generation = gate.advance();
+        let fetching = Fetching(gate.clone());
+        // The download fails without it, and says so. Only a folder that is
+        // there can say whether it is in iCloud Drive.
+        let _ = std::fs::create_dir_all(copies);
+        if crate::sync::icloud::is_icloud_item(copies) {
+            // It would be no copy on this Mac.
+            let copy = copies.join(file.file_name().unwrap_or_default());
+            return (copy, fetching, Task::ready(Fetched::Failed(Stop::Other)));
+        }
+        let copy = self.places().place_to_fetch(&before, copies, &file);
+        let path = copy.clone();
+        let task = cx.background_spawn(async move {
+            let fetched = service::prepare_icloud_connect(&file, &path)?;
+            let persist = || service::persist_connect_picked(&fetched);
+            let persisted = gate.commit_if_current(generation, persist).await;
+            persisted.transpose().map(|written| written.is_some())
+        });
+        let fetched = self.comes_beside(copy.clone(), task, cx);
+        (copy, fetching, fetched)
+    }
+
+    /// Puts the vault at `path` on the list once `task` has written it. False
+    /// if nobody waited for it any more.
+    fn comes_beside(
+        &self,
+        path: PathBuf,
+        task: Task<Result<bool, ServiceError>>,
+        cx: &mut Context<Self>,
+    ) -> Task<Fetched> {
+        cx.spawn(async move |this, cx| {
             let result = task.await;
             let fetched = this.update(cx, |state, cx| match result {
                 Ok(true) => {
@@ -135,8 +183,7 @@ impl AppState {
                 }
             });
             fetched.unwrap_or(Fetched::Dropped)
-        });
-        (fetching, fetched)
+        })
     }
 }
 
@@ -178,6 +225,24 @@ mod tests {
     fn listed(state: &AppState) -> Vec<&str> {
         let paths = state.recents().iter().map(|recent| recent.path.to_str());
         paths.map(Option::unwrap).collect()
+    }
+
+    /// Whoever keeps the copies in iCloud Drive as well would get no copy on
+    /// this Mac, but a second file there.
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    async fn nothing_is_fetched_into_icloud_drive(cx: &mut TestAppContext) {
+        let drive = tempfile::tempdir().unwrap();
+        crate::sync::icloud::fake_drive::add(drive.path());
+        let file = drive.path().join("Haus.kdbx");
+        std::fs::write(&file, "a vault").unwrap();
+        let copies = drive.path().join("copies");
+        let state = in_front(cx);
+        let (copy, _fetching, fetched) = state.update(cx, |state, cx| {
+            state.fetch_from_icloud_beside(file, &copies, cx)
+        });
+        assert_eq!(fetched.await, Fetched::Failed(Stop::Other));
+        assert!(!copy.exists());
     }
 
     #[gpui::test]

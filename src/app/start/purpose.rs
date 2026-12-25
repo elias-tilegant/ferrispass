@@ -25,6 +25,9 @@ pub enum Purpose {
 pub enum Way {
     New,
     Join,
+    /// A file in iCloud Drive that was opened. A copy of it comes to this Mac
+    /// first.
+    File,
 }
 
 impl Purpose {
@@ -33,6 +36,7 @@ impl Purpose {
             Self::First => Step::Welcome,
             Self::Another(Way::New) => Step::Place,
             Self::Another(Way::Join) => Step::Join,
+            Self::Another(Way::File) => Step::Open,
         }
     }
 
@@ -96,7 +100,7 @@ mod tests {
 
     #[test]
     fn the_way_back_from_the_first_page_leads_out() {
-        for way in [Way::New, Way::Join] {
+        for way in [Way::New, Way::Join, Way::File] {
             let mut start = another(way);
             assert!(start.back());
             assert_eq!(start.step(), Step::Over);
@@ -122,13 +126,50 @@ mod tests {
     #[test]
     fn a_file_is_for_the_main_window() {
         let file = Path::new("/a/b.kdbx");
-        for way in [Way::New, Way::Join] {
+        for way in [Way::New, Way::Join, Way::File] {
             let mut start = another(way);
             let page = start.step();
             assert!(start.takes_a_file());
             assert!(!start.files_are_for_it());
             assert!(!start.take_file(file));
             assert_eq!(start.step(), page);
+        }
+    }
+
+    #[test]
+    fn a_file_from_icloud_drive_ends_with_its_password() {
+        let file = Path::new("/Users/anna/iCloud/Haus.kdbx");
+        let on_its_way = || {
+            let mut start = another(Way::File);
+            start.fetches(file);
+            assert_eq!((start.step(), start.chosen()), (Step::Unlock, Some(file)));
+            start
+        };
+        let mut start = on_its_way();
+        start.goes_on_in_the_main_window();
+        assert_eq!((start.step(), start.chosen()), (Step::Over, None));
+        // There is no page before it here.
+        let mut start = on_its_way();
+        assert!(start.back());
+        assert_eq!((start.step(), start.chosen()), (Step::Over, None));
+        start.fetches(file);
+        assert_eq!(start.step(), Step::Over, "that window is gone");
+
+        // It did not come. The page says so, and another one can be chosen.
+        let mut start = on_its_way();
+        assert!(!start.not_fetched());
+        assert_eq!(start.step(), Step::Open);
+        assert!(start.file_trouble().is_some());
+        start.not_here();
+        assert_eq!(start.step(), Step::Open, "that is for the first start");
+        start.fetches(file);
+        assert_eq!(start.step(), Step::Unlock);
+        assert!(start.file_trouble().is_none());
+
+        for way in [Way::New, Way::Join] {
+            let mut start = another(way);
+            start.fetches(file);
+            assert_eq!(start.step(), another(way).step());
         }
     }
 
