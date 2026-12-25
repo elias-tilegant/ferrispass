@@ -12,7 +12,7 @@ use gpui::SharedString;
 
 use super::super::named::enumerated;
 use super::super::{Apart, Choice, MainWindowVm};
-use super::{AnswerVm, SIDES, ToDecide, from, is_only_two, name_of, saved, values};
+use super::{AnswerVm, SIDES, ToDecide, are_two, from, is_only_two, name_of, saved, values};
 use crate::app::AppState;
 use crate::i18n::{Language, current_language, fmt};
 use crate::keepass::merge::Side;
@@ -123,12 +123,13 @@ impl ToDecide {
     }
 }
 
-/// The entries by what an answer means for them: a password somebody signs in
-/// with, another secret, or none.
+/// The entries by what an answer means for them: two passwords of which one
+/// works, another secret, or none. A password that only one side has is there
+/// to be named, and nobody has to find out which one works.
 fn kinds(meant: &[&Question]) -> Vec<Counted> {
     let has_password = |question: &Question| {
         let mut differences = question.differences.iter();
-        differences.any(|one| one.what == What::Password)
+        differences.any(|one| one.what == What::Password && are_two(one))
     };
     let (passwords, others): (Vec<&Question>, Vec<&Question>) =
         meant.iter().partition(|question| has_password(question));

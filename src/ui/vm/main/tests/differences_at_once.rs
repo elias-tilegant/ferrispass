@@ -197,6 +197,27 @@ fn the_kinds_are_counted_apart() {
     );
 }
 
+/// Of a password that only one side has nobody can say "which one works". It is
+/// one more secret that differs, and its name says which.
+#[test]
+fn a_password_on_one_side_is_no_two() {
+    let of = |questions: &[&Question]| {
+        let all = questions.iter().map(|question| another(question, "One"));
+        let mut window = window_with(all.collect());
+        window.asks_about_all();
+        window.kinds()
+    };
+    let (here, there) = (one_password(Side::Local), one_password(Side::Remote));
+    assert_eq!(of(&[&here, &there]), ["2 Secrets: Password."]);
+    assert_eq!(
+        of(&[&two_passwords(), &here]),
+        [
+            "1 Password: FerrisPass can’t tell which one works.",
+            "1 other secret: Password.",
+        ]
+    );
+}
+
 /// The question speaks of passwords only while nothing else differs.
 #[test]
 fn it_is_asked_about_what_differs() {
