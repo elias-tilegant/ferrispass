@@ -51,6 +51,8 @@ struct OneDrive {
     version: Cell<usize>,
     may_read: Cell<bool>,
     may_write: Cell<bool>,
+    /// The access ends right after an upload that came too late.
+    is_about_to_shut: Cell<bool>,
     is_there: Cell<bool>,
     is_offline: Cell<bool>,
     /// Whether it says who may write before it says which file is there.
@@ -126,6 +128,9 @@ impl OneDrive {
         }
         if is_another {
             note(Done::Overtaken);
+            if self.is_about_to_shut.take() {
+                self.may_read.set(false);
+            }
             return (412, "{}".into());
         }
         note(Done::Uploaded);
@@ -238,18 +243,27 @@ impl Mac {
 
     /// Puts an entry at the top of the vault, which saves it.
     fn add(&self, title: &str, cx: &mut TestAppContext) {
+        let draft = EntryDraft {
+            title: title.into(),
+            ..EntryDraft::default()
+        };
+        self.create(draft, cx);
+    }
+
+    fn create(&self, draft: EntryDraft, cx: &mut TestAppContext) {
         let top = self.database(cx, |db| db.root().id().to_string());
         self.act(cx, |state, cx| {
-            let draft = EntryDraft {
-                title: title.into(),
-                ..EntryDraft::default()
-            };
             state.create_entry(&top, draft, cx).expect("an entry");
         });
     }
 
     /// Gives an entry another username, and saves it.
     fn edit(&self, title: &str, name: &str, cx: &mut TestAppContext) {
+        self.change(title, |mine| mine.username = name.into(), cx);
+    }
+
+    /// Changes an entry as the editor does, and saves it.
+    fn change(&self, title: &str, change: impl FnOnce(&mut EntryDraft), cx: &mut TestAppContext) {
         self.act(cx, |state, cx| {
             let VaultStatus::Open { document, .. } = state.vault_status() else {
                 panic!("it is locked");
@@ -257,7 +271,7 @@ impl Mac {
             let entry = entry_called(document.database(), title).to_string();
             let opened = document.open_entry(&entry).expect("it is there");
             let mut mine = opened.fields().clone();
-            mine.username = name.into();
+            change(&mut mine);
             let saved = state.save_entry_edit(&opened, &mine, None, None, cx);
             assert!(matches!(saved, Ok(EditOutcome::Done(_))));
         });
@@ -375,6 +389,7 @@ impl All {
             version: Cell::new(0),
             may_read: Cell::new(true),
             may_write: Cell::new(false),
+            is_about_to_shut: Cell::new(false),
             is_there: Cell::new(true),
             is_offline: Cell::new(false),
             asks_who_first: Cell::new(true),
@@ -671,6 +686,13 @@ fn a_second_older_copy_is_not_the_same_either(cx: &mut TestAppContext) {
             assert!(here.contains(title), "round {round}");
         }
     }
+    // Somebody takes over all of it, and then there is an older one once more.
+    onedrive.put(fs::read(&reader.vault).unwrap());
+    reader.interval(cx);
+    assert!(reader.is_up_to_date(cx));
+    onedrive.put(old);
+    reader.interval(cx);
+    assert!(reader.keeps_something(cx));
 }
 
 /// Opening a folder is no change anybody else has to get.
@@ -713,6 +735,30 @@ fn an_open_folder_sends_nothing(cx: &mut TestAppContext) {
     });
     reader.interval(cx);
     assert_eq!(onedrive.done(), [Done::Looked]);
+
+    // The save has written the file, and the app does not know yet.
+    let is_written = |state: &mut AppState, cx: &mut Context<AppState>| {
+        state.toggle_group_expanded(&folder, cx);
+        let VaultStatus::Open { document, .. } = state.vault_status() else {
+            panic!("it is locked");
+        };
+        fs::write(&reader.vault, bytes_of(document.database())).unwrap();
+        state.sync_session_for(&reader.vault).unwrap()
+    };
+    reader.state.update(cx, |state, cx| {
+        let session = is_written(state, cx);
+        state.nothing_new_there(&reader.vault, session, cx);
+        assert!(state.syncs_in_flight.is_empty(), "after a look");
+        state.auto_sync_for_path(&reader.vault, cx);
+        assert!(state.syncs_in_flight.is_empty(), "at the interval");
+        // But somebody has put an older copy there.
+        state.has_all_that_is_there(&reader.vault, session, "v0".into(), true, cx);
+        assert!(!state.syncs_in_flight.is_empty(), "there is more to send");
+    });
+    cx.run_until_parked();
+    reader.sync_now(cx);
+    assert!(reader.is_up_to_date(cx));
+    onedrive.done();
 
     // A real change goes out, with the folder or without.
     onedrive.go_offline(true);
@@ -798,6 +844,38 @@ fn a_look_that_is_refused_is_shown_until_one_works(cx: &mut TestAppContext) {
     assert!(reader.keeps_something(cx));
     reader.interval(cx);
     assert_eq!(onedrive.done(), [Done::Looked]);
+
+    // The access can end between the upload that came too late and the download.
+    // Nor does that send the file at every interval.
+    onedrive.may_write.set(true);
+    reader.sync_now(cx);
+    assert!(reader.is_up_to_date(cx));
+    all.others_add("Theirs");
+    onedrive.is_about_to_shut.set(true);
+    onedrive.done();
+    reader.add("Mine too", cx);
+    assert_eq!(onedrive.done(), [Done::Overtaken, Done::ShutOut]);
+    reader.interval(cx);
+    assert_eq!(onedrive.done(), [Done::ShutOut]);
+    assert_eq!(reader.page(cx).stage, no_access);
+    onedrive.may_read.set(true);
+    reader.interval(cx);
+    assert!(reader.is_up_to_date(cx) && reader.has("Theirs", cx));
+    assert!(all.there(titles).contains("Mine too"));
+
+    // A look that works, and a file nobody can read: that is another reason.
+    let whole = onedrive.file.borrow().clone();
+    onedrive.may_read.set(false);
+    reader.interval(cx);
+    assert_eq!(reader.page(cx).stage, no_access);
+    onedrive.may_read.set(true);
+    onedrive.put(b"no vault".to_vec());
+    reader.interval(cx);
+    let another = SyncStage::Failed(SyncFailure::Other);
+    assert_eq!(reader.page(cx).stage, another);
+    onedrive.put(whole);
+    reader.interval(cx);
+    assert!(reader.is_up_to_date(cx));
 }
 
 /// OneDrive says for a moment that a file is not there while somebody replaces it.
@@ -915,4 +993,85 @@ fn a_vault_syncs_while_another_is_being_connected(cx: &mut TestAppContext) {
     assert!(reader.has("Theirs", cx) && reader.is_up_to_date(cx));
     let overlay = (reader.state).read_with(cx, |state, _| state.overlay().clone());
     assert_eq!(overlay, Overlay::Connect, "it stays where it is");
+}
+
+/// An entry somebody has just made or changed is on its way to the cloud and back
+/// the same. In 0.9.6 a field with nothing in it was a second version of it, and
+/// the next change of somebody else asked which one is right.
+#[gpui::test]
+fn an_own_entry_is_no_question(cx: &mut TestAppContext) {
+    at_home!("an_own_entry_is_no_question");
+    let whole = |otp: &str| EntryDraft {
+        title: "Mine".into(),
+        username: "name".into(),
+        password: "word".to_owned().into(),
+        url: "https://nordhafen.example".into(),
+        notes: "a note".into(),
+        otp: otp.to_owned().into(),
+        ..EntryDraft::default()
+    };
+    let bare = EntryDraft {
+        title: "Mine".into(),
+        password: "word".to_owned().into(),
+        ..EntryDraft::default()
+    };
+    let otp = "otpauth://totp/a?secret=JBSWY3DPEHPK3PXP";
+    let created = |draft| ("Mine", Some(draft), Some("word"));
+    let cases = [
+        created(bare),
+        created(whole("")),
+        created(whole(otp)),
+        // Another password for one that has no one-time key.
+        ("Entry 01", None, Some("another")),
+        // Nothing at all.
+        ("Entry 00", None, None),
+    ];
+    for (case, (title, draft, password)) in cases.into_iter().enumerate() {
+        for by_hand in [false, true] {
+            let all = All::new(2, cx);
+            let (mac, onedrive) = (&all.reader, &all.onedrive);
+            onedrive.may_write.set(true);
+            match draft.clone() {
+                Some(draft) => mac.create(draft, cx),
+                None if title == "Entry 01" => {
+                    let another = |mine: &mut EntryDraft| {
+                        mine.password = "another".to_owned().into();
+                    };
+                    mac.change(title, another, cx);
+                }
+                None => mac.interval(cx),
+            }
+            assert!(mac.is_up_to_date(cx), "{case}");
+            // What the app has sent, and one entry more.
+            let mine = all.there(|db| fields_of(db, title));
+            if let Some(password) = password {
+                let mut all = mine.iter();
+                assert!(all.any(|(_, text)| text == password), "{case}");
+            }
+            all.others_add("Theirs");
+            onedrive.done();
+            match by_hand {
+                true => mac.sync_now(cx),
+                false => mac.interval(cx),
+            }
+            let done = onedrive.done();
+            assert_eq!(done, [Done::Looked, Done::Fetched], "{case}, {by_hand}");
+            assert!(mac.is_up_to_date(cx), "{case}, {by_hand}");
+            let overlay = (mac.state).read_with(cx, |state, _| state.overlay().clone());
+            assert_eq!(overlay, Overlay::None, "{case}, {by_hand}");
+            assert!(mac.has("Theirs", cx), "{case}, {by_hand}");
+            let here = mac.database(cx, |db| fields_of(db, title));
+            assert!(here == mine, "{case}, {by_hand}: it is not whole");
+            end(mac);
+        }
+    }
+}
+
+/// What an entry has in its fields, if there is anything.
+fn fields_of(db: &Database, title: &str) -> BTreeSet<(String, String)> {
+    let entry = db.entry(entry_called(db, title)).unwrap();
+    let all = entry.fields.iter();
+    all.map(|(name, value)| (name.clone(), value.get().clone()))
+        .filter(|(_, text)| !text.is_empty())
+        .collect()
 }

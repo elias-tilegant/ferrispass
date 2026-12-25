@@ -333,7 +333,7 @@ impl AppState {
     /// `Reconnect` (with the Azure reason) so the user discovers an expired
     /// sign-in while the app is open - early enough to fix it before it
     /// blocks a real save.
-    fn auto_sync_for_path(&mut self, target: &Path, cx: &mut Context<Self>) {
+    pub(super) fn auto_sync_for_path(&mut self, target: &Path, cx: &mut Context<Self>) {
         let Some(session) = self.sync_session_for(target) else {
             return;
         };
