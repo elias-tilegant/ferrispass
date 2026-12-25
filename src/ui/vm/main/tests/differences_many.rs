@@ -366,6 +366,128 @@ fn after_the_passwords_comes_the_rest() {
     assert!(window.overview().is_none() && window.vm.all_at_once().is_none());
 }
 
+/// Then comes what no single answer can be about, and one answer for the rest
+/// is the last step. It saves all of them.
+#[test]
+fn what_is_left_out_comes_before_the_rest() {
+    let left_out = || {
+        let folder = |name: &str| {
+            let mut folder = a_folder(|folder, side| folder.name = side.into());
+            (folder.name, folder.thing) = (name.into(), Thing::Folder(uuid::Uuid::new_v4()));
+            folder
+        };
+        [
+            another(&deleted(true), "Filme"),
+            another(&that_loses(details(&["user"])), "Radio"),
+            folder("Haushalt"),
+        ]
+    };
+    let answers_all = |window: &mut Window, begins: &str| {
+        let mut asked = Vec::new();
+        while let Some(name) = window.asks() {
+            asked.push(name);
+            assert!(asked.len() < 20, "{begins}: one after the other");
+            window.answers(Side::Local);
+            let next = window.vm.difference().and_then(|page| page.next.clone());
+            let next = next.expect("it goes on");
+            let is_last = next.to == GoesTo::AllAtOnce;
+            assert_eq!(is_last, next.label == "Continue with the rest");
+            window.goes_on();
+        }
+        assert!(
+            window
+                .vm
+                .all_at_once()
+                .expect("the rest")
+                .stays_open
+                .is_none()
+        );
+        window.vm.answer_all(Side::Local);
+        window.refresh();
+        assert_eq!(window.to_decide().answers.len(), 106);
+        asked
+    };
+    let questions = || {
+        let mut questions = many(3, 100);
+        let at = [0, 50, 100];
+        for (at, question) in at.into_iter().zip(left_out()) {
+            questions.insert(at, question);
+        }
+        questions
+    };
+    let passwords = ["Passwort 0000", "Passwort 0001", "Passwort 0002"];
+    let others = ["Filme", "Radio", "Haushalt"];
+
+    let mut window = window_with(questions());
+    assert_eq!(
+        window.first_words()[1],
+        "You only have to look at 5 of them."
+    );
+    window.goes_on();
+    let all = [&passwords[..], &others].concat();
+    assert_eq!(answers_all(&mut window, "at the first"), all);
+
+    // From the last of the others it goes to those above it, and then to the
+    // passwords that were passed by.
+    let mut window = window_with(questions());
+    let vault = window.shown_vault();
+    let folder = window.to_decide().questions[100].thing.clone();
+    window.vm.go_to_differences(vault, Some(&folder));
+    window.refresh();
+    let all = [&["Haushalt", "Filme", "Radio"], &passwords[..]].concat();
+    assert_eq!(answers_all(&mut window, "at the folder"), all);
+
+    // A detail that somebody has picked goes on to the one beside it.
+    let mut window = window_with(questions());
+    let vault = window.shown_vault();
+    let detail = window.to_decide().questions[60].thing.clone();
+    window.vm.go_to_differences(vault, Some(&detail));
+    window.refresh();
+    assert_eq!(window.asks().as_deref(), Some("Angabe 0058"));
+    window.answers(Side::Local);
+    window.goes_on();
+    assert_eq!(window.asks().as_deref(), Some("Angabe 0059"));
+}
+
+/// Without a secret, and with more of them than somebody looks at, one answer
+/// is there from the start. What it leaves out leads back to it.
+#[test]
+fn what_is_left_out_leads_to_one_answer_for_all() {
+    for passwords in [0, FEW + 1] {
+        let mut questions = many(passwords, 100);
+        let lost = that_loses(details(&["user"]));
+        questions.splice(5..5, some(2, &lost, "Weg"));
+        let left_out = questions[5].thing.clone();
+        let mut window = window_with(questions);
+        let vault = window.shown_vault();
+        window.vm.go_to_differences(vault, Some(&left_out));
+        window.refresh();
+        for name in ["Weg 0000", "Weg 0001"] {
+            assert_eq!(window.asks().as_deref(), Some(name), "{passwords}");
+            window.answers(Side::Local);
+            window.goes_on();
+        }
+        let page = window.vm.all_at_once().expect("the page");
+        assert_eq!(page.title, "Answer all at once", "{passwords}");
+        assert!(page.stays_open.is_none(), "{passwords}");
+    }
+}
+
+/// With fewer entries each leads to the one beside it, as in any list.
+#[test]
+fn among_a_few_nothing_has_its_turn() {
+    let mut questions = many(1, 20);
+    questions.splice(5..5, some(1, &that_loses(details(&["user"])), "Weg"));
+    let left_out = questions[5].thing.clone();
+    let mut window = window_with(questions);
+    let vault = window.shown_vault();
+    window.vm.go_to_differences(vault, Some(&left_out));
+    window.refresh();
+    window.answers(Side::Local);
+    window.goes_on();
+    assert_eq!(window.asks().as_deref(), Some("Angabe 0005"));
+}
+
 /// Whoever goes through the rest one by one after the passwords is led from
 /// one to the next, and not to the answer for all after each of them.
 #[test]
@@ -624,7 +746,16 @@ proptest! {
             };
             let asked = questions.iter().find(|one| one.thing == thing);
             prop_assert!(!waits || asked.is_some_and(|one| is_secret(&one)));
+            let has_its_turn = asked.is_some_and(|one| !loses_nothing(one) || few && is_secret(&one));
             window.answers(Side::Remote);
+            let open_now = open(window.to_decide());
+            let leads_to_all = window.vm.goes_on_to() == Some(GoesTo::AllAtOnce);
+            if leads_to_all {
+                prop_assert!(is_many && open_now.iter().all(loses_nothing), "it is the last step");
+            } else if is_many && has_its_turn && open_now.len() > 1 {
+                let is_left = |one: &Question| !loses_nothing(one) || few && is_secret(&one);
+                prop_assert!(open_now.iter().any(is_left), "nothing else is left");
+            }
             match window.vm.goes_on_to() {
                 Some(_) => window.goes_on(),
                 None => {

@@ -17,7 +17,7 @@ use super::super::index::{Index, Indexed, ListKind};
 use super::super::rows::ListItem;
 use super::super::{EntryKey, names};
 use super::{
-    DifferenceLine, GoesTo, Next, Other, Overview, answered, between, line_in, order, waits,
+    DifferenceLine, GoesTo, Next, Other, Overview, answered, between, line_in, many, order, waits,
 };
 use crate::app::kinds::Sid;
 use crate::app::read::VaultSession;
@@ -49,6 +49,8 @@ pub struct DifferencesVm {
     /// So many of the rows are about a secret and stand first, under a head of
     /// their own.
     secrets: Option<usize>,
+    /// There are so many entries that each sort of them has its turn.
+    are_many: bool,
     /// The secrets have their answers, and one is offered for what is left.
     is_down_to_the_rest: bool,
     /// The page before the first question, with many of them.
@@ -60,6 +62,9 @@ struct Asked {
     line: DifferenceLine,
     /// One answer for all is about it as well.
     is_meant: bool,
+    /// Somebody has to look at it: one of a few secrets, or something no
+    /// single answer can be about.
+    is_looked_at: bool,
     /// The picture of an entry this vault does not have.
     otherwise: Picture,
 }
@@ -149,6 +154,7 @@ impl DifferencesVm {
             Asked {
                 line: line_in(question, answer, all.other, place),
                 is_meant: meant.contains(&question.thing),
+                is_looked_at: left.is_looked_at(question),
                 otherwise: Picture::of_what_is_asked(question),
             }
         });
@@ -169,6 +175,7 @@ impl DifferencesVm {
             line,
             rows,
             secrets,
+            are_many: many::are_many(&all.questions),
             is_down_to_the_rest: left.before_the_rest().is_some(),
             overview: left.overview(all).map(Rc::new),
             other: all.other,
@@ -186,7 +193,7 @@ impl DifferencesVm {
 
     /// What the verb for that is called, here and on the page it begins with.
     pub fn at_once(&self) -> SharedString {
-        super::many::at_once(self.is_down_to_the_rest)
+        many::at_once(self.is_down_to_the_rest)
     }
 
     /// The sentence under the list of the vault called `vault`.
@@ -202,31 +209,43 @@ impl DifferencesVm {
     }
 
     /// What to go on with after the question about `thing`: the next one below
-    /// it without an answer, and after the last one the first of them. The
-    /// secrets that stand first are a list of their own, and after them all
-    /// that is left can have one answer.
+    /// it without an answer, and after the last one the first of them.
+    ///
+    /// With many entries whoever is at one that has to be looked at goes on to
+    /// the others of its group, then to those of the other one, and last to
+    /// one answer for the rest.
     pub(in super::super) fn next_after(&self, thing: &Thing, vault: VaultSession) -> Option<Next> {
         let at = self.rows.iter().position(|row| row.line.thing == *thing)?;
-        let next_in = |rows: &'_ [Asked]| {
-            let (above, below) = rows.split_at(at);
-            let mut others = below.iter().skip(1).chain(above);
-            let next = &others.find(|row| row.line.from.is_none())?.line;
-            Some(Next {
-                to: GoesTo::Row(EntryKey::of_a_thing(vault, &next.thing)),
-                label: tr!("security.saved.next", entry = next.name),
-            })
+        let is_open = |row: &usize| self.rows[*row].line.from.is_none();
+        let mut others = (at + 1..self.rows.len()).chain(0..at).filter(is_open);
+        let is_secret = |row: usize| self.secrets.is_some_and(|secrets| row < secrets);
+        let is_beside = |row: usize| is_secret(row) == is_secret(at);
+        // Among more secrets than somebody looks at, the next one is a secret.
+        let is_looked_at =
+            |row: usize| self.rows[row].is_looked_at || is_secret(row) && is_secret(at);
+        let next = if self.are_many && is_looked_at(at) {
+            let looked_at = others.clone().filter(|row| is_looked_at(*row));
+            // The first of those that are beside it, or else of the others.
+            let next = looked_at.min_by_key(|row| !is_beside(*row));
+            if next.is_none() && self.offers_all_at_once() {
+                return Some(Next {
+                    to: GoesTo::AllAtOnce,
+                    label: if self.is_down_to_the_rest {
+                        tr!("differences.at_once.rest.go_on")
+                    } else {
+                        self.at_once()
+                    },
+                });
+            }
+            next
+        } else {
+            None
         };
-        let secrets = self.secrets.filter(|secrets| at < *secrets);
-        if let Some(next) = secrets.and_then(|secrets| next_in(&self.rows[..secrets])) {
-            return Some(next);
-        }
-        if secrets.is_some() && self.is_down_to_the_rest {
-            return Some(Next {
-                to: GoesTo::AllAtOnce,
-                label: tr!("differences.at_once.rest.go_on"),
-            });
-        }
-        next_in(&self.rows)
+        let next = &self.rows[next.or_else(|| others.next())?].line;
+        Some(Next {
+            to: GoesTo::Row(EntryKey::of_a_thing(vault, &next.thing)),
+            label: tr!("security.saved.next", entry = next.name),
+        })
     }
 
     /// `index` is the one of this vault.

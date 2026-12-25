@@ -57,6 +57,9 @@ pub(super) struct Left<'a> {
     /// All the others.
     pub(super) others: Vec<&'a Question>,
     pub(super) secrets_come_first: bool,
+    /// There are few enough secrets to look at each, whether they have an
+    /// answer or not.
+    are_few: bool,
     /// With many entries, how many are about a secret, whether they have an
     /// answer or not, and the open ones.
     secrets: Vec<&'a Question>,
@@ -96,7 +99,8 @@ impl ToDecide {
         };
         let open_secrets = secrets.iter().copied().filter(|one| self.is_open(one));
         let open_secrets: Vec<&Question> = open_secrets.collect();
-        let secrets_come_first = !open_secrets.is_empty() && secrets.len() <= LOOKED_AT;
+        let are_few = (1..=LOOKED_AT).contains(&secrets.len());
+        let secrets_come_first = are_few && !open_secrets.is_empty();
         let (mut meant, others): (Vec<&Question>, Vec<&Question>) = self
             .open()
             .partition(|one| loses_nothing(one) && !(secrets_come_first && is_secret(one)));
@@ -107,6 +111,7 @@ impl ToDecide {
             meant,
             others,
             secrets_come_first,
+            are_few,
             secrets,
             open_secrets,
         }
@@ -121,6 +126,12 @@ impl<'a> Left<'a> {
         } else {
             &self.meant
         }
+    }
+
+    /// Whether somebody has to look at it, answered or not: it is one of a few
+    /// secrets, or no single answer can be about it.
+    pub(super) fn is_looked_at(&self, question: &Question) -> bool {
+        !loses_nothing(question) || self.are_few && question.kind() == Kind::Secret
     }
 
     /// The answers to the secrets that came first, once all of them have one
