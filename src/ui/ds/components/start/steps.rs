@@ -8,6 +8,7 @@ use gpui::{
 
 use super::super::main_window::QuietVerb;
 use super::super::main_window::nodes::{announced, spoken};
+use super::super::main_window::prose::{in_company, with_its_place};
 use super::page::{find, in_one_line};
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
@@ -78,8 +79,9 @@ impl RenderOnce for Steps {
             }
             let file = step.file.and_then(|file| find(&step.says, &file));
             let mono: SharedString = Family::Mono.name().into();
-            let words = StyledText::new(step.says)
-                .with_font_family_overrides(file.map(|file| (file, mono)));
+            let (words, file) = with_its_place(&step.says, file);
+            let words =
+                StyledText::new(words).with_font_family_overrides(file.map(|file| (file, mono)));
             div()
                 .debug_selector(move || format!("fp-step-{n}"))
                 .flex()
@@ -108,7 +110,7 @@ impl RenderOnce for Steps {
                         div()
                             .text_style(TextStyle::Callout)
                             .text_color(colors.text_secondary.hsla)
-                            .child(second)
+                            .child(in_company(&second))
                     })),
                 )
                 .children(step.verb.map(|verb| {

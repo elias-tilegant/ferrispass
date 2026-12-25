@@ -12,6 +12,7 @@ use gpui::{
 };
 
 use super::super::main_window::nodes::spoken;
+use super::super::main_window::prose::in_company;
 use super::page::in_one_line;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
@@ -23,6 +24,16 @@ const GAP: f32 = dimension::SPACE_16;
 const LINE_PADDING: f32 = 11.;
 /// How much higher they begin where there are many.
 const MANY: f32 = 7.;
+
+/// A fact as it is drawn. If it is a sentence, its last word is not left alone.
+/// A name stays as it is.
+fn drawn(fact: &SharedString) -> SharedString {
+    if fact.ends_with('.') {
+        in_company(fact)
+    } else {
+        fact.clone()
+    }
+}
 
 struct Line {
     name: SharedString,
@@ -143,7 +154,7 @@ impl RenderOnce for StartFacts {
                                 .when(line.is_a_file, |fact| {
                                     fact.text_style(TextStyle::Identifier)
                                 })
-                                .child(line.fact),
+                                .child(drawn(&line.fact)),
                         )
                         .children(line.second.map(|(second, looks_twice)| {
                             div()
@@ -160,7 +171,7 @@ impl RenderOnce for StartFacts {
                                     glyph(FpIcon::StatusDecision, IconSize::Chip12)
                                         .text_color(colors.status_attention_text.hsla)
                                 }))
-                                .child(div().flex_1().min_w(px(0.)).child(second))
+                                .child(div().flex_1().min_w(px(0.)).child(drawn(&second)))
                         }))
                         .children(line.verb.map(|verb| {
                             div()

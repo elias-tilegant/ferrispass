@@ -23,7 +23,7 @@ use gpui::{
 use gpui_component::{Icon, IconName};
 
 use super::super::main_window::nodes::{announced, spoken};
-use super::super::main_window::prose::in_company;
+use super::super::main_window::prose::with_its_place;
 use super::super::main_window::{
     Announcement, FOLD, GONE_ROWS, MainAction, QuietVerb, fold, fold_above, gone_above, more_below,
 };
@@ -78,15 +78,8 @@ pub(in crate::ui::ds::components) fn in_one_line(words: &SharedString) -> Shared
 
 /// The sentence `text` with `strong` in the color of text and heavier.
 fn with_strong(text: SharedString, strong: Option<Range<usize>>, cx: &App) -> StyledText {
-    let set = in_company(&text);
-    // A space that does not break has more bytes than the one it stands for.
-    let place = |byte: usize| {
-        let letters = text[..byte].chars().count();
-        let mut places = set.char_indices().map(|(place, _)| place);
-        places.nth(letters).unwrap_or(set.len())
-    };
-    let strong = strong.map(|range| place(range.start)..place(range.end));
-    StyledText::new(set.clone()).with_highlights(strong.map(|range| {
+    let (set, strong) = with_its_place(&text, strong);
+    StyledText::new(set).with_highlights(strong.map(|range| {
         (
             range,
             HighlightStyle {

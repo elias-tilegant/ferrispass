@@ -23,6 +23,7 @@ use super::page::find;
 use super::*;
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::tokens::{TEXT_SIZE_LARGE, TEXT_SIZE_STANDARD};
+use crate::ui::ds::typography::TextStyle;
 
 mod room;
 
@@ -705,6 +706,36 @@ fn a_held_file_takes_the_place_of_the_page(cx: &mut TestAppContext) {
 }
 
 /// A name that is a part of another word is not what stands out.
+/// In a step and in a fact the last word takes the one before it along. A name
+/// stays as somebody wrote it.
+#[gpui::test]
+fn the_last_word_of_a_step_and_of_a_fact_is_not_alone(cx: &mut TestAppContext) {
+    // Room for twelve letters. In tests each is as wide as 0.6 of the size.
+    let room = 12.1 * 0.6 * TextStyle::Body.size();
+    let lines = |cx: &mut TestAppContext, says: &'static str, of_a_step: bool| {
+        let (name, beside, air) = match of_a_step {
+            true => ("fp-step-0", 12. + 12., 0.),
+            false => ("fp-start-fact-0", 96. + 16., 2. * 11.),
+        };
+        let cx = probe::window(cx, move |window, _| {
+            window.set_rem_size(px(TEXT_SIZE_STANDARD));
+            let what = match of_a_step {
+                true => Steps::new().step(says).into_any_element(),
+                false => StartFacts::new().fact("Here", says).into_any_element(),
+            };
+            div().w(px(beside + room)).child(what).into_any_element()
+        });
+        let height = cx.debug_bounds(name).expect(name).size.height - px(air);
+        (height / px(TextStyle::Body.line_height())).round()
+    };
+    let sentence = "Move 3 plants into their place.";
+    // Move | 3 plants | into | their place.
+    assert_eq!(lines(cx, sentence, true), 4.);
+    assert_eq!(lines(cx, sentence, false), 4.);
+    // Move 3 | plants into | their place
+    assert_eq!(lines(cx, "Move 3 plants into their place", false), 3.);
+}
+
 #[test]
 fn the_name_that_stands_out_is_the_quoted_one() {
     let found = |text: &str, name: &str| find(text, name).map(|at| at.start);

@@ -9,6 +9,8 @@
 //! the space it was written with, and names and whatever somebody typed are
 //! never set this way.
 
+use std::ops::Range;
+
 use gpui::{Div, SharedString};
 
 use super::name::wrapped;
@@ -31,6 +33,22 @@ pub(in crate::ui::ds::components) fn in_company(text: &SharedString) -> SharedSt
     }
     let lines: Vec<_> = text.split('\n').map(line_in_company).collect();
     lines.join("\n").into()
+}
+
+/// The same, and where `range` of `text` is in it. A space that does not break
+/// has more bytes than the one it stands for.
+pub(in crate::ui::ds::components) fn with_its_place(
+    text: &SharedString,
+    range: Option<Range<usize>>,
+) -> (SharedString, Option<Range<usize>>) {
+    let set = in_company(text);
+    let place = |byte: usize| {
+        let letters = text[..byte].chars().count();
+        let mut places = set.char_indices().map(|(place, _)| place);
+        places.nth(letters).unwrap_or(set.len())
+    };
+    let range = range.map(|range| place(range.start)..place(range.end));
+    (set, range)
 }
 
 fn line_in_company(line: &str) -> String {
@@ -107,6 +125,22 @@ mod tests {
             set("These are 1000 vertrauliche Unterlagen"),
             "These are 1000 vertrauliche~Unterlagen"
         );
+    }
+
+    #[test]
+    fn a_name_keeps_its_place_in_a_sentence() {
+        for (text, name) in [
+            ("Take 1 copy of “My house 2.kdbx”.", "My house 2.kdbx"),
+            ("Nimm „Haus.kdbx“", "Haus.kdbx"),
+            ("Take 3 of them", "them"),
+        ] {
+            let at = text.find(name).expect("it is in there");
+            let (set, place) = with_its_place(&text.into(), Some(at..at + name.len()));
+            let place = place.expect("a place");
+            assert_ne!(set, text, "a space that does not break");
+            assert_eq!(set[place].replace('\u{a0}', " "), name);
+        }
+        assert_eq!(with_its_place(&"One".into(), None), ("One".into(), None));
     }
 
     /// Whatever the words are, a line can always break after 24 letters, and
