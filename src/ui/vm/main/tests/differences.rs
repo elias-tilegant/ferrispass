@@ -366,6 +366,21 @@ fn somebody_unsure_hears_what_helps() {
     assert!(page(&notes.asked(), &around()).doubt.is_none());
 }
 
+/// Whoever tries a password needs the user and the website. What else the entry
+/// holds would only push the answers down.
+#[test]
+fn only_what_a_sign_in_needs_stands_below() {
+    let mut copies = copies();
+    copies.change(at_once(), |entry, _| {
+        entry.set_unprotected(fields::NOTES, "Kundenkarte im Auto");
+        entry.set_protected("PIN", SECRET);
+    });
+    copies.passwords(today());
+    let asks = page(&copies.asked(), &around());
+    let names: Vec<_> = asks.once.iter().map(|one| one.name.clone()).collect();
+    assert_eq!(names, ["User", "Website"]);
+}
+
 /// Next to a file nothing is said of a Mac or of iCloud Drive.
 #[test]
 fn a_file_is_called_a_file() {
