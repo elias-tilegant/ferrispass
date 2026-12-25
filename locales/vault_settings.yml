@@ -279,6 +279,13 @@ vault_settings:
     in_icloud:
       en: The file itself is there. macOS brings it to your other devices.
       de: Die Datei selbst liegt dort. macOS bringt sie auf deine anderen Geräte.
+    # Either the vault itself or its copy is in iCloud Drive on this Mac.
+    icloud_full:
+      en: There is no space left in iCloud, so the vault does not get to your other devices.
+      de: In iCloud ist kein Platz mehr, darum kommt der Tresor nicht auf deine anderen Geräte.
+    icloud_room:
+      en: Once you have freed up space, macOS uploads it.
+      de: Schaff dort Platz, dann lädt macOS ihn hoch.
     # The file is in the folder of Dropbox, for example.
     by_another:
       en: "%{name} syncs this vault"

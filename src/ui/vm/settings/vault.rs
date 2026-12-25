@@ -37,6 +37,7 @@ use crate::app::{
 use crate::i18n::fmt;
 use crate::keepass::limits::KdfCost;
 use crate::sync::config::SyncProvider;
+use crate::sync::icloud;
 use crate::sync::other::OtherSync;
 use crate::ui::vm::connect::{ICLOUD, ONEDRIVE, place_of};
 use crate::ui::vm::lock::cost_settings;
@@ -56,6 +57,9 @@ pub struct Facts {
     pub file_is_there: bool,
     /// The file itself is in iCloud Drive.
     pub in_icloud: bool,
+    /// Its file or its copy waits in iCloud Drive on this Mac, because the storage
+    /// of the account is full.
+    pub icloud_is_full: bool,
     /// Another program syncs the file, because it is in its folder.
     pub other_sync: Option<OtherSync>,
     /// Its emergency sheet sends people to iCloud Drive.
@@ -341,12 +345,18 @@ impl Facts {
             let listed = synced.into_iter().filter(|(vault, _)| is_listed(vault));
             listed.map(|(_, place)| place).collect()
         });
+        let in_icloud = icloud::is_icloud_item(path);
         Self {
             path: path.into(),
             name: state.name_in_the_list(path),
             folder: folder_of(path),
             file_is_there: path.exists(),
-            in_icloud: crate::sync::icloud::is_icloud_item(path),
+            in_icloud,
+            icloud_is_full: match place {
+                Some(SyncProvider::ICloudDrive) => is_full_for_the_copy_of(path),
+                Some(SyncProvider::SharePoint) => false,
+                None => in_icloud && icloud::has_no_room(path),
+            },
             other_sync: crate::sync::other::who_syncs(&crate::app::start::home(), path),
             sheet_is_for_icloud: emergency_sheet::is_for_icloud(path),
             key_file_is_there: open
@@ -563,6 +573,9 @@ impl Facts {
     fn not_synced(&self) -> Row {
         let name = tr!("vault_settings.sync.none");
         if self.is_in_icloud_drive() {
+            if self.icloud_is_full {
+                return no_room_in_icloud(&[]);
+            }
             return Row::new(tr!("vault_settings.sync.by_icloud"), &[Act::HowElsewhere])
                 .about([tr!("vault_settings.sync.in_icloud")]);
         }
@@ -619,6 +632,9 @@ impl Facts {
                 .sign(Sign::Attention)
                 .about([tr!("vault_settings.sync.unreadable")]);
         };
+        if self.icloud_is_full && has_worked(sync.stage) {
+            return no_room_in_icloud(&[Act::Disconnect]);
+        }
         let with = match place {
             SyncProvider::ICloudDrive => tr!("vault_settings.sync.icloud"),
             SyncProvider::SharePoint => tr!(
@@ -813,10 +829,8 @@ impl Facts {
             offered.push(self.often);
             offered.sort_by_key(|seconds| seconds.unwrap_or(u64::MAX));
         }
-        let works = matches!(
-            stage,
-            SyncStage::UpToDate | SyncStage::Ready | SyncStage::Running
-        );
+        let works = has_worked(stage) || stage == SyncStage::Running;
+        let works = works && !self.icloud_is_full;
         let waits_for_somebody = matches!(
             stage,
             SyncStage::SignInNeeded
@@ -1025,6 +1039,27 @@ fn icons(icons: &VaultIcons) -> Row {
         row(&[Act::GetIcons]).about([tr!("vault_settings.icons.about")])
     };
     row.result(result)
+}
+
+/// FerrisPass has nothing to do for it at the moment.
+fn has_worked(stage: SyncStage) -> bool {
+    matches!(stage, SyncStage::UpToDate | SyncStage::Ready)
+}
+
+/// It is in iCloud Drive on this Mac, and macOS does not get it to iCloud. Neither
+/// does another sync.
+fn no_room_in_icloud(acts: &[Act]) -> Row {
+    Row::new(tr!("vault_settings.sync.failed"), acts)
+        .sign(Sign::Attention)
+        .about([
+            tr!("vault_settings.sync.icloud_full"),
+            tr!("vault_settings.sync.icloud_room"),
+        ])
+}
+
+fn is_full_for_the_copy_of(vault: &Path) -> bool {
+    let settings = crate::sync::config::load_unlocked(vault).ok().flatten();
+    settings.is_some_and(|settings| icloud::has_no_room(Path::new(&settings.remote_url)))
 }
 
 fn is_in_onedrive(vault: &Path) -> bool {

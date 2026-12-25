@@ -47,6 +47,7 @@ fn private() -> Facts {
         folder: "Documents".into(),
         file_is_there: true,
         in_icloud: false,
+        icloud_is_full: false,
         other_sync: None,
         sheet_is_for_icloud: false,
         open: Some(open()),
@@ -263,6 +264,78 @@ fn a_file_in_icloud_drive_is_already_on_the_other_macs() {
     let row = sync_row(&gone);
     assert_eq!(row.name, "FerrisPass does not sync this vault");
     assert_eq!(row.acts, []);
+}
+
+/// The file is in iCloud Drive on this Mac, and that is as far as it gets. Nothing
+/// says that it is on the other Macs, and no button that FerrisPass has helps.
+#[test]
+fn a_full_icloud_is_not_up_to_date() {
+    let itself = Facts {
+        in_icloud: true,
+        ..private()
+    };
+    let copy = |stage| synced(SyncProvider::ICloudDrive, stage);
+    for (mut facts, acts) in [
+        (itself, &[][..]),
+        (copy(SyncStage::UpToDate), &[Act::Disconnect]),
+        (copy(SyncStage::Ready), &[Act::Disconnect]),
+    ] {
+        facts.icloud_is_full = true;
+        let row = shown_in::with(Language::German, || sync_row(&facts));
+        assert_eq!(
+            (&*row.name, row.sign),
+            ("Nicht abgeglichen", Sign::Attention)
+        );
+        assert_eq!(
+            about(&row),
+            "In iCloud ist kein Platz mehr, darum kommt der Tresor nicht auf deine anderen \
+             Geräte. Schaff dort Platz, dann lädt macOS ihn hoch."
+        );
+        assert_eq!(row.acts, acts);
+        let often = facts.page().often.and_then(|often| often.about);
+        assert!(!often.is_some_and(|about| about.contains("right away")));
+    }
+    // What FerrisPass has to say itself comes first.
+    let mut facts = copy(SyncStage::Failed(SyncFailure::FileGone));
+    let before = sync_row(&facts);
+    facts.icloud_is_full = true;
+    assert_eq!(sync_row(&facts), before);
+}
+
+/// macOS is asked about the file it has: the vault itself, or its copy.
+#[gpui::test]
+fn a_full_icloud_is_asked_about_the_file_that_is_there(cx: &mut gpui::TestAppContext) {
+    use crate::sync::config::{self, SyncConfig};
+    use crate::ui::windows::panel::tests::run_in_own_home;
+    let name = "a_full_icloud_is_asked_about_the_file_that_is_there";
+    if !run_in_own_home(module_path!(), name) {
+        return;
+    }
+    cx.update(crate::app::services::settings::keep_in_memory);
+    let folder = tempfile::tempdir().expect("a folder");
+    let at = |path: &str| folder.path().join(path);
+    std::fs::create_dir(at("drive")).expect("a folder");
+    for file in ["drive/itself", "drive/copy", "synced", "library", "alone"] {
+        std::fs::write(at(file), "").expect("a file");
+    }
+    icloud::fake_drive::add(&at("drive"));
+    let mut settings = SyncConfig::new_icloud(
+        at("synced"),
+        at("drive/copy"),
+        "not a bookmark".into(),
+        "etag".into(),
+    );
+    config::save(&settings).expect("they are written");
+    (settings.local_path, settings.provider) = (at("library"), SyncProvider::SharePoint);
+    config::save(&settings).expect("they are written");
+    let state = cx.update(|cx| gpui::AppContext::new(cx, |_| AppState::default()));
+    let full = |cx: &mut gpui::TestAppContext| {
+        ["drive/itself", "synced", "library", "alone"]
+            .map(|vault| cx.update(|cx| Facts::read(&at(vault), &state, cx).icloud_is_full))
+    };
+    assert_eq!(full(cx), [false; 4]);
+    icloud::fake_drive::fills_up();
+    assert_eq!(full(cx), [true, true, false, false]);
 }
 
 /// The same with Dropbox and the like. FerrisPass is no second one beside it.
@@ -1095,9 +1168,15 @@ fn every_vault(mut look: impl FnMut(&Facts)) {
                                     SignIn::NeededBy(names(1)),
                                     SignIn::NeededBy(names(3)),
                                 ];
+                                let in_icloud = pick(number, &BOTH);
                                 look(&Facts {
                                     file_is_there,
-                                    in_icloud: pick(number, &BOTH),
+                                    in_icloud,
+                                    icloud_is_full: match place {
+                                        Some(SyncProvider::SharePoint) => false,
+                                        Some(SyncProvider::ICloudDrive) => pick(number, &BOTH),
+                                        None => in_icloud && file_is_there && pick(number, &BOTH),
+                                    },
                                     // Nobody can see whose folder it was.
                                     other_sync: (file_is_there && pick(number, &BOTH))
                                         .then_some(OtherSync::Of("Dropbox")),
@@ -1177,7 +1256,7 @@ fn leads_somewhere(act: Act, facts: &Facts) -> bool {
             sync.is_none() && !by_others && facts.is_being_set_up
         }
         Act::HowElsewhere => {
-            let is_there = facts.in_icloud && facts.file_is_there;
+            let is_there = facts.in_icloud && facts.file_is_there && !facts.icloud_is_full;
             facts.place.is_some() || (sync.is_none() && is_there)
         }
         Act::SyncNow => facts.place.is_some() && stage != Some(gone),
@@ -1230,13 +1309,15 @@ fn check(facts: &Facts) {
     let is_known = sync.is_some_and(|sync| sync.place.is_some());
     same(
         has("right away"),
-        goes_out && is_known && file && facts.often.is_some(),
+        goes_out && is_known && file && facts.often.is_some() && !facts.icloud_is_full,
         "it goes out right away as long as the sync does not rest",
     );
     let ahead = sync.is_some_and(|sync| sync.ahead);
+    let rests = matches!(stage, Some(SyncStage::UpToDate | SyncStage::Ready));
+    let is_held_up = facts.icloud_is_full && rests;
     same(
         has("on this Mac only"),
-        ahead && is_known && file && !moving,
+        ahead && is_known && file && !moving && !is_held_up,
         "changes that were not sent are said",
     );
     let is_good = page.sync.as_ref().is_some_and(|row| row.sign == Sign::Good);
@@ -1246,7 +1327,11 @@ fn check(facts: &Facts) {
     });
     same(
         is_good,
-        stage == Some(SyncStage::UpToDate) && is_known && !ahead && is_from_today,
+        stage == Some(SyncStage::UpToDate)
+            && is_known
+            && !ahead
+            && is_from_today
+            && !facts.icloud_is_full,
         "good is only what was synced today, with everything in it",
     );
     same(has("Up to date"), is_good, "and only that is up to date");
