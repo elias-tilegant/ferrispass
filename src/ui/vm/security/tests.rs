@@ -363,7 +363,7 @@ fn the_overview_says_what_comes_first() {
             overview(&page(&state)),
             [
                 "Darum solltest du dich kümmern",
-                "7 von 9 Einträgen, geprüft nur auf diesem Mac.",
+                "7 von 9 Einträgen, nur auf diesem Mac geprüft.",
                 "Zuerst: NHP 100 / Passwort seit 3 Tagen abgelaufen > Damit anfangen",
                 "Attic ist gesperrt. Die Einträge darin sind nicht geprüft. > Entsperren …",
                 "2 Abgelaufen. Das Datum im Eintrag ist vorbei.",
@@ -447,7 +447,7 @@ fn the_steps_in_german() {
                 "1. Auf der Website ändern > Website öffnen",
                 "2. Das neue hier eintragen / \
                  Sichere es erst, wenn die Website es angenommen hat.",
-                ">> Passwort wechseln",
+                ">> Passwort ändern",
             ]
         );
         let steps = &notice(&page).steps;
@@ -732,7 +732,7 @@ fn a_saved_entry_keeps_its_place_and_the_next_one_is_known() {
         beside_entry(&page),
         [
             "New password saved",
-            "If something goes wrong: the old one is under Earlier versions.",
+            "If something goes wrong: the old one is under “Earlier versions”.",
             ">> Continue with Cat",
         ]
     );

@@ -416,7 +416,7 @@ pub enum Voice {
         /// The time it has left: "Password copied, 7 s left".
         words: SharedString,
         /// What VoiceOver reads out, the same for as long as the copy runs:
-        /// "Password copied, cleared in 10 seconds".
+        /// "Password copied, on the clipboard for 10 seconds".
         says: SharedString,
         /// "Clear now".
         clear: Box<QuietVerb>,
@@ -1216,7 +1216,7 @@ mod tests {
                     "voice",
                     Voice::Copied {
                         words: format!("Password copied, {left} s left").into(),
-                        says: "Password copied, cleared in 10 seconds".into(),
+                        says: "Password copied, on the clipboard for 10 seconds".into(),
                         clear: Box::new(QuietVerb::new("clear", "Clear now")),
                     },
                 )
@@ -1224,7 +1224,10 @@ mod tests {
             });
             assert_eq!(
                 heard::read_out(&said),
-                [("Password copied, cleared in 10 seconds", Live::Polite)]
+                [(
+                    "Password copied, on the clipboard for 10 seconds",
+                    Live::Polite
+                )]
             );
             assert_eq!(heard::names(&said), ["", "Clear now"]);
         }

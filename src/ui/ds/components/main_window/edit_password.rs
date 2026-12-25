@@ -488,7 +488,7 @@ impl PasswordField {
         let empty = matches!(self.shows, Shows::Empty(..));
         let wordless = self.shape.narrow() && !empty;
         let still = self.still;
-        let name = tr!("main.password.roll_name");
+        let name = tr!("action.generate_password.label");
         let mut press = Press::new((self.id.clone(), "roll"), name.clone())
             .focus(self.roll_focus.clone())
             .handler(Some(Rc::new(move |click, window, cx| {
@@ -1878,7 +1878,7 @@ mod tests {
         for shown in [false, true] {
             let cx = probe::window(cx, move |window, _| {
                 window.set_rem_size(px(13.));
-                let take = QuietVerb::new("take", "Take the other one").on_click(|_, _, _| {});
+                let take = QuietVerb::new("take", "Take the other version").on_click(|_, _, _| {});
                 let shape = EntryShape::of(EntryStep::Stacked);
                 let other = OtherVersion::new("other", shape, "Elsewhere", "Name", take);
                 let other = if shown {
@@ -1906,7 +1906,7 @@ mod tests {
         {
             let cx = probe::window(cx, move |window, _| {
                 window.set_rem_size(px(13.));
-                let take = QuietVerb::new("take", "Take the other one").on_click(|_, _, _| {});
+                let take = QuietVerb::new("take", "Take the other version").on_click(|_, _, _| {});
                 let shape = EntryShape::of(EntryStep::Narrow);
                 let other = OtherVersion::new("other", shape, "Elsewhere", "Name", take);
                 let other = other.open(value);

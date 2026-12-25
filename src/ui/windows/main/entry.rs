@@ -524,7 +524,7 @@ impl On<'_> {
                 let words = tr!("main.head.copied_kept", field = label);
                 line.copied(words.clone(), words.clone(), words)
             }
-            Face::Cleared => line.cleared(tr!("main.head.cleared"), tr!("quick.footer.cleared")),
+            Face::Cleared => line.cleared(tr!("quick.footer.cleared")),
         }
     }
 

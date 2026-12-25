@@ -261,10 +261,13 @@ fn an_incomplete_system_names_what_is_missing() {
 fn a_system_whose_field_no_launch_takes_names_it() {
     let system = || new("NHQ 100").login("N.WEISS").server("nhq.example");
     let refused = |field: &str| {
-        format!("“{field}” has a sign in it that SAP GUI does not take: &, = or a line break.")
+        format!("“{field}” contains a character SAP GUI does not accept: &, = or a line break.")
     };
     for (entry, field) in [
-        (new("NHQ 100").login("N&W").server("nhq.example"), "User"),
+        (
+            new("NHQ 100").login("N&W").server("nhq.example"),
+            "User name",
+        ),
         (system().field("SAP_USER", "N=W"), "SAP user"),
         (system().secret("SAP_USER", "N=W"), "SAP user"),
         (new("NHQ 100").login("N.WEISS").server("host=nhq"), "Server"),
@@ -309,7 +312,7 @@ fn a_system_with_a_field_that_goes_on_out_of_sight_names_it() {
     for (entry, field) in [
         (
             new("NHQ 100").login(&far("N.WEISS")).server("nhq.example"),
-            "User",
+            "User name",
         ),
         (system().field("SAP_USER", &far("NWEISS")), "SAP user"),
         (system().secret("SAP_USER", &far("NWEISS")), "SAP user"),
@@ -770,9 +773,9 @@ fn a_notice_says_when_the_password_expires_or_has_expired() {
         for (days, text) in [
             (15, None),
             (8, Some("Passwort läuft in 8 Tagen ab")),
-            (1, Some("Passwort läuft in 1 Tag ab")),
-            (0, Some("Passwort ist heute abgelaufen")),
-            (-1, Some("Passwort seit 1 Tag abgelaufen")),
+            (1, Some("Passwort läuft morgen ab")),
+            (0, Some("Passwort seit heute abgelaufen")),
+            (-1, Some("Passwort seit gestern abgelaufen")),
             (-3, Some("Passwort seit 3 Tagen abgelaufen")),
         ] {
             assert_eq!(notice(days).as_deref(), text, "{days}");
@@ -975,12 +978,12 @@ fn a_copy_gives_what_the_line_shows() {
     for (entry, said) in [
         (
             sap().field("SAP_USER", "NWEISS"),
-            &["SAP user, NWEISS", "User, nora.weiss@example.org"][..],
+            &["SAP user, NWEISS", "User name, nora.weiss@example.org"][..],
         ),
-        (sap(), &["User, nora.weiss@example.org"]),
+        (sap(), &["User name, nora.weiss@example.org"]),
         (
             sap().field("SAP_USER", " nora.weiss@example.org"),
-            &["User, nora.weiss@example.org"],
+            &["User name, nora.weiss@example.org"],
         ),
         (
             sap().user("").field("SAP_USER", "NWEISS"),
@@ -988,7 +991,7 @@ fn a_copy_gives_what_the_line_shows() {
         ),
         (
             sap().secret("SAP_USER", "NWEISS"),
-            &["SAP user, hidden", "User, nora.weiss@example.org"],
+            &["SAP user, hidden", "User name, nora.weiss@example.org"],
         ),
         (
             new("Portal")
@@ -997,7 +1000,7 @@ fn a_copy_gives_what_the_line_shows() {
                 .field("SAP_USER", "NWEISS")
                 .field("Raum", "4.12"),
             &[
-                "User, nora",
+                "User name, nora",
                 "Website, portal.example",
                 "Raum, 4.12",
                 "SAP_USER, NWEISS",
@@ -1489,16 +1492,16 @@ fn an_entry_without_a_title_says_so_in_the_language_of_the_window() {
         window.refresh();
         assert_eq!(
             window.titles(),
-            ["Ohne Titel", "Zug", "Ohne Titel"],
+            ["Ohne Namen", "Zug", "Ohne Namen"],
             "the index is the one that was built in English"
         );
         assert_eq!(window.vm.builds().index, 1);
         window.vm.pick_first();
         window.refresh();
-        assert_eq!(window.entry().title, "Ohne Titel");
+        assert_eq!(window.entry().title, "Ohne Namen");
         assert_eq!(
             labels(window.entry()).0.as_deref(),
-            Some("In Ohne Titel anmelden")
+            Some("In Ohne Namen anmelden")
         );
     });
 }
@@ -1543,7 +1546,7 @@ fn names_and_addresses_on_the_page_are_cleaned() {
     assert_eq!(
         fields(page),
         [
-            "User, noraweiss",
+            "User name, noraweiss",
             "Password, hidden",
             "Website, portal.example",
             "Raum, 4.12",

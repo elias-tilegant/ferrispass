@@ -1681,18 +1681,44 @@ const STANDARD_MESSAGES: [&str; 24] = [
 ];
 
 /// Texts that open alike on purpose.
-const MEANT_ALIKE: [&[&str]; 21] = [
+const MEANT_ALIKE: [&[&str]; 25] = [
     // Quick access and the main window name the same step, each with what its
     // keys can do: the panel's bar has room for the user and offers ⌘1, the
-    // window's button and its line do not.
-    &["main.action.sign_in", "quick.footer.sap_login"],
+    // window's button and its line do not. After a question it is "anyway".
+    &[
+        "main.action.sign_in",
+        "main.action.sign_in_confirmed",
+        "quick.footer.sap_login",
+    ],
     // The question before a folder goes for good is one for an empty folder and
     // another for one with something in it.
     &["main.folder.delete_forever", "main.folder.delete_with_all"],
-    // The editor names whatever is missing, the sign-in only the number.
-    &["editor.check.missing", "msg.sap_missing_sysnr"],
-    // A file and a key, and what each should have been.
-    &["editor.check.no_key", "lock.error.not_a_vault"],
+    // Several things are missing, or one.
+    &["editor.check.missing", "editor.check.missing_one"],
+    // The name that is there twice, where there is room for it.
+    &["editor.field_name.twice", "refused.same_name_twice"],
+    // What was copied, to see and to hear.
+    &["main.head.copied_field", "main.head.copied_says"],
+    // The folder to change is in the trash, or the one to put something into.
+    &["main.folder.restore_first", "refused.folder_in_trash"],
+    // A folder that is gone, and one that was asked for a place.
+    &["refused.no_folder", "start.place.error.folder_missing"],
+    // One vault from a link, or all there are.
+    &["join.looking.for_the_link", "join.looking.for_the_list"],
+    // What the account may not do.
+    &["join.no_access.file", "join.no_access.may_not_search"],
+    // What is missing in an entry: a value to copy, a page to open.
+    &["quick.error.nothing_to_copy", "quick.error.website_failed"],
+    // What a vault loses that is no longer shown, one thing or two.
+    &[
+        "vault_settings.remove.both",
+        "vault_settings.remove.touch_id",
+    ],
+    // Where the password is, and that it is about to be another one.
+    &[
+        "vault_settings.touch_id.changing",
+        "vault_settings.touch_id.turned_on",
+    ],
     // A place inside a sentence, and a line of its own.
     &["start.where", "vault_settings.file.folder"],
     // A password that was changed elsewhere too is kept, any other value not.
@@ -1731,20 +1757,6 @@ const MEANT_ALIKE: [&[&str]; 21] = [
         "vault_settings.disconnect.sign_in_stays",
         "vault_settings.disconnect.unreadable",
     ],
-    // One vault from a link, or all there are.
-    &["join.looking.for_the_link", "join.looking.for_the_list"],
-    // What the account may not do.
-    &["join.no_access.file", "join.no_access.may_not_search"],
-    // What a vault loses that is no longer shown, one thing or two.
-    &[
-        "vault_settings.remove.both",
-        "vault_settings.remove.touch_id",
-    ],
-    // Where the password is, and that it is about to be another one.
-    &[
-        "vault_settings.touch_id.changing",
-        "vault_settings.touch_id.turned_on",
-    ],
 ];
 
 /// How many words two texts may share at their start before they count as
@@ -1753,7 +1765,14 @@ const SAME_OPENING: usize = 4;
 
 /// One message in several forms, of which a page shows the one that fits. To
 /// the rule they are one text, as the two forms of a plural are.
-const FORMS: [&str; 3] = ["start.reach.menu_bar", "start.ready.vault", "start.where"];
+const FORMS: [&str; 6] = [
+    "quick.error.nothing_to_copy",
+    "refused.top_level",
+    "refused.trash",
+    "start.reach.menu_bar",
+    "start.ready.vault",
+    "start.where",
+];
 
 /// The first words of `text`, lower case, placeholders as `%`. `None` for a
 /// text too short to compare.

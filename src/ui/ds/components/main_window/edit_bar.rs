@@ -3,8 +3,8 @@
 //!
 //! Leaving with changes asks here and not in a dialog, [`EditBar::asks`]. The
 //! question is never cut; where it has no room beside its answers it goes on
-//! below them. After a save that failed the bar has three ways on,
-//! [`EditBar::failed`].
+//! below them. After a save that failed the bar has three ways on, or two where
+//! no further save can work, [`EditBar::failed`].
 
 use std::rc::Rc;
 
@@ -187,7 +187,7 @@ pub struct EditBar {
     shape: EntryShape,
     says: Says,
     verbs: Vec<QuietVerb>,
-    save: SaveButton,
+    save: Option<SaveButton>,
 }
 
 impl EditBar {
@@ -207,7 +207,7 @@ impl EditBar {
             shape,
             says: Says::Count(count.into(), short.into(), true),
             verbs: vec![cancel],
-            save,
+            save: Some(save),
         }
     }
 
@@ -228,14 +228,15 @@ impl EditBar {
             shape,
             says: Says::Asks(question.into()),
             verbs: vec![discard, keep.rings_for_any_focus()],
-            save,
+            save: Some(save),
         }
     }
 
     /// Saving failed, and an [`EditSays::failed`](super::EditSays::failed)
     /// says why. `discard` goes back to what is in the file, `close` leaves
-    /// with the changes kept in the open vault, and `save` tries once more. The
-    /// count goes first where the room beside three ways on gets small.
+    /// with the changes kept in the open vault, and `save` tries once more, if
+    /// that can work. The count goes first where the room beside three ways on
+    /// gets small.
     pub fn failed(
         id: impl Into<ElementId>,
         shape: EntryShape,
@@ -243,14 +244,14 @@ impl EditBar {
         short: impl Into<SharedString>,
         discard: QuietVerb,
         close: QuietVerb,
-        save: SaveButton,
+        save: impl Into<Option<SaveButton>>,
     ) -> Self {
         Self {
             id: id.into(),
             shape,
             says: Says::Count(count.into(), short.into(), false),
             verbs: vec![discard, close],
-            save,
+            save: save.into(),
         }
     }
 }
@@ -265,16 +266,18 @@ impl RenderOnce for EditBar {
         } else {
             shape.label() + shape.gap()
         };
-        self.save.narrow = shape.narrow();
+        if let Some(save) = &mut self.save {
+            save.narrow = shape.narrow();
+        }
         // The labels of the fields say what changed where the bar has no room
         // to count. They are not heard from up here, so the button has it.
         let full = shape.step() == EntryStep::Full;
         let counts = !stacked && (full || !matches!(self.says, Says::Count(_, _, false)));
-        if let Says::Count(words, ..) = &self.says
+        if let (Says::Count(words, ..), Some(save)) = (&self.says, &mut self.save)
             && !words.is_empty()
             && !counts
         {
-            self.save.unsaved = Some(words.clone());
+            save.unsaved = Some(words.clone());
         }
         let verbs: Vec<_> = self
             .verbs
@@ -297,7 +300,7 @@ impl RenderOnce for EditBar {
             Says::Asks(_) => APART - dimension::SPACE_4,
             Says::Count(..) => BEFORE_SAVE,
         };
-        let save = div().flex_none().ml(u(before)).child(self.save);
+        let save = (self.save).map(|save| div().flex_none().ml(u(before)).child(save));
         // The verbs keep their place in the title zone. What has no room
         // beside them goes on below, the first in the bar last.
         let bar = div()
@@ -308,7 +311,7 @@ impl RenderOnce for EditBar {
             .justify_end()
             .gap_x(u(dimension::SPACE_4));
         let verbs = verbs.into_iter().map(IntoElement::into_any_element);
-        let verbs = verbs.chain([save.into_any_element()]);
+        let verbs = verbs.chain(save.map(IntoElement::into_any_element));
         let verbs = div()
             .debug_selector(|| "fp-edit-verbs".into())
             .flex()
@@ -479,7 +482,7 @@ mod tests {
                     shape,
                     "Erst sichern?",
                     QuietVerb::new("discard", "Verwerfen"),
-                    QuietVerb::new("keep", "Weiter bearbeiten").short("Zurück"),
+                    QuietVerb::new("keep", "Weiter bearbeiten").short("Bleiben"),
                     SaveButton::new("save", "Sichern"),
                 )
             } else {
@@ -570,7 +573,7 @@ mod tests {
         for (width, points, under) in [
             (628., 13., false),
             (628., 15., false),
-            (400., 13., false),
+            (420., 13., false),
             (360., 13., true),
             (360., 15., true),
             (320., 13., true),

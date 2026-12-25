@@ -141,7 +141,7 @@ impl MainView {
                     ),
                 }
             }
-            Says::Copied(_, Face::Cleared) => Voice::News(tr!("main.head.cleared"), None),
+            Says::Copied(_, Face::Cleared) => Voice::News(tr!("quick.footer.cleared"), None),
             Says::Copied(copied, _) => {
                 Voice::News(tr!("main.head.copied_kept", field = copied.label), None)
             }

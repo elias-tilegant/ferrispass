@@ -229,7 +229,7 @@ pub fn places(cx: &App) -> Div {
         PlaceRow::new("vault", LONG)
             .vault(team_mark(cx))
             .words(say("3 Hinweise", "3 notices"))
-            .attention(say("Anmelden nötig", "Sign-in needed")),
+            .attention(say("Anmeldung nötig", "Sign-in needed")),
     ));
     rows.push((
         "long words at the end",
@@ -253,7 +253,7 @@ pub fn places(cx: &App) -> Div {
         "sync",
         SyncState::SignInNeeded,
         say(
-            "Anmelden nötig, zuletzt gestern, 10:42",
+            "Anmeldung nötig, zuletzt gestern, 10:42",
             "Sign-in needed, last yesterday, 10:42",
         ),
     )
@@ -363,10 +363,8 @@ pub fn entry(samples: &Samples, width: f32, cx: &App) -> Stateful<Div> {
         part(
             "a code, copied and cleared",
             div().child(hard_copy(code_line("v6", shape, 18))).child(
-                code_line("v7", shape, 18).cleared(
-                    say("Zwischenablage geleert", "Clipboard was cleared"),
-                    copied_says(),
-                ),
+                code_line("v7", shape, 18)
+                    .cleared(say("Zwischenablage geleert", "Clipboard was cleared")),
             ),
         ),
         part(

@@ -11,7 +11,7 @@ save_file:
     en: File
     de: Datei
   taken:
-    en: Another file is there by now. FerrisPass has not replaced it.
+    en: There is another file there now. FerrisPass did not replace it.
     de: Dort liegt inzwischen eine andere Datei. FerrisPass hat sie nicht ersetzt.
   # It could be a vault.
   cannot_look:

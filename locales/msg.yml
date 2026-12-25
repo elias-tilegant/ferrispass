@@ -24,17 +24,17 @@ msg:
     en: You don't have access to the SharePoint site “%{site}”. Ask the person who invited you to add you.
     de: Du hast keinen Zugriff auf die SharePoint-Seite „%{site}“. Bitte die Person, die dich eingeladen hat, dich hinzuzufügen.
   no_access_write:
-    en: You can only read %{vault}. Your change to '%{entry}' is only on this Mac.
-    de: Du darfst %{vault} nur lesen. Deine Änderung an '%{entry}' liegt nur auf diesem Mac.
+    en: You can only read %{vault}. Your change to “%{entry}” is only on this Mac.
+    de: Du darfst %{vault} nur lesen. Deine Änderung an „%{entry}“ liegt nur auf diesem Mac.
   decision_needed:
     en: Two versions need your decision. Until that is settled, %{vault} does not sync.
-    de: Zwei Fassungen brauchen deine Entscheidung. Solange das offen ist, gleicht %{vault} nicht ab.
+    de: Zwei Fassungen brauchen deine Entscheidung. Solange das offen ist, wird %{vault} nicht abgeglichen.
   concurrent_change:
-    en: If two people change the same entry at the same time, we ask you. Otherwise the newer version counts, and the older one stays under Earlier versions.
-    de: Haben zwei denselben Eintrag zur selben Zeit geändert, fragen wir dich. Sonst gilt die neuere Fassung, die ältere bleibt unter Frühere Versionen.
+    en: If two people change the same entry at the same time, we ask you. Otherwise the newer version counts, and the older one stays under “Earlier versions”.
+    de: Haben zwei denselben Eintrag zur selben Zeit geändert, fragen wir dich. Sonst gilt die neuere Fassung, die ältere bleibt unter „Frühere Versionen“.
   own_version_replaced:
-    en: Your change to '%{entry}' from %{time} was replaced by a newer one. It is under Earlier versions.
-    de: Deine Änderung von %{time} an '%{entry}' wurde durch eine neuere ersetzt. Sie liegt unter Frühere Versionen.
+    en: Your change to “%{entry}” from %{time} was replaced by a newer one. It is under “Earlier versions”.
+    de: Deine Änderung von %{time} an „%{entry}“ wurde durch eine neuere ersetzt. Sie liegt unter „Frühere Versionen“.
   folder_no_history:
     en: Folders have no earlier versions. The other version is gone afterwards.
     de: Für Ordner gibt es keine frühere Version. Die andere Fassung ist danach weg.
@@ -61,8 +61,8 @@ msg:
     en: SAP GUI quit right away. This is a known bug in SAP GUI %{gui_version} on macOS %{macos_version}.
     de: SAP GUI hat sich gleich wieder beendet. Das ist ein bekannter Fehler von SAP GUI %{gui_version} unter macOS %{macos_version}.
   type_nothing_remembered:
-    en: Nothing is remembered for '%{app}' yet. Choose the login and press ⌘⏎.
-    de: Für '%{app}' ist noch nichts gemerkt. Wähl den Zugang und drück ⌘⏎.
+    en: Nothing is remembered for “%{app}” yet. Choose the login and press ⌘⏎.
+    de: Für „%{app}“ ist noch nichts gemerkt. Wähl den Zugang und drück ⌘⏎.
   type_browser_explicit:
     en: Over a browser, I only type when you choose the entry yourself.
     de: Über einem Browser tippe ich nur, wenn du den Eintrag ausdrücklich wählst.
@@ -76,8 +76,8 @@ msg:
     en: "Window closed and locked. To keep working in the background: minimize or ⌘H."
     de: "Fenster zu und gesperrt. Im Hintergrund weiterarbeiten: minimieren oder ⌘H."
   delete_permanently:
-    en: Delete '%{entry}' from this vault for good? Older copies (SharePoint versions, backups) may still contain it. If it has to stay secret, change the password in the system.
-    de: "'%{entry}' endgültig aus diesem Tresor löschen? Ältere Kopien (SharePoint-Versionen, Sicherungskopien) können ihn noch enthalten. Muss er geheim bleiben, ändere das Passwort im System."
+    en: Delete “%{entry}” forever? Older copies of the vault, such as a backup, may still contain it. If a password in it has to stay secret, change it where you sign in with it.
+    de: „%{entry}“ endgültig löschen? Ältere Kopien des Tresors, zum Beispiel ein Backup, können den Eintrag noch enthalten. Muss ein Passwort darin geheim bleiben, ändere es dort, wo du dich damit anmeldest.
   security_model:
     en: Every vault is a KeePass file that is decrypted only on its members' devices. SharePoint holds the encrypted file, its name, its versions and who saved it last. The master password never leaves the Mac; with Touch ID it is kept in the keychain on this Mac. Passwords of team vaults are stored encrypted in each member's personal vault. FerrisPass uses the Files.ReadWrite.All permission.
     de: Jeder Tresor ist eine KeePass-Datei, die nur auf den Geräten der Mitglieder entschlüsselt wird. In SharePoint liegen die verschlüsselte Datei, ihr Name, ihre Versionen und wer sie zuletzt gesichert hat. Das Master-Passwort verlässt den Mac nie, mit Touch ID liegt es im lokalen Schlüsselbund. Passwörter von Team-Tresoren liegen verschlüsselt im persönlichen Tresor jedes Mitglieds. FerrisPass nutzt die Berechtigung Files.ReadWrite.All.

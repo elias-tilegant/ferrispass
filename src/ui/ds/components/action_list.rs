@@ -485,7 +485,7 @@ mod tests {
                 "Copy password",
                 "Copy code",
                 "Show in FerrisPass",
-                "Generate password",
+                "Roll a new password",
                 "Open FerrisPass",
                 "Lock everything",
                 "Settings",
@@ -587,7 +587,7 @@ mod tests {
             labels(&nothing),
             [
                 "New entry",
-                "Generate password",
+                "Roll a new password",
                 "Open FerrisPass",
                 "Lock everything",
                 "Settings",

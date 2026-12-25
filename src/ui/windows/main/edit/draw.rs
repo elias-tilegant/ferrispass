@@ -302,16 +302,10 @@ impl Form<'_> {
 
     // --------------------------------------------------------------- bar --
 
-    fn save_button(&self) -> SaveButton {
+    fn save_button(&self, words: SharedString) -> SaveButton {
         let editor = self.editor;
-        let words = match (editor.deleted, editor.trouble()) {
-            (Some(Deleted::InTrash(_)), _) => tr!("editor.deleted.put_back"),
-            (Some(Deleted::ForGood), _) => tr!("editor.deleted.save_as_new"),
-            (None, Some(_)) => tr!("main.edit.save_again"),
-            (None, None) => tr!("main.edit.save"),
-        };
-        let button = SaveButton::new("edit-save", words)
-            .short(tr!("main.edit.save"))
+        let button = SaveButton::new("edit-save", words.clone())
+            .short(editor.save_words_in_short(words))
             .focus_handle(editor.focus.save.clone())
             .on_click(self.answers(Answer::Save));
         match editor.calm() {
@@ -341,7 +335,7 @@ impl Form<'_> {
                     .short(tr!("main.edit.keep_editing_short"))
                     .focus_handle(editor.focus.keep.clone())
                     .on_click(self.answers(Answer::Keep)),
-                self.save_button(),
+                self.save_button(tr!("main.edit.save")),
             );
         }
         let changes = editor.how_many_changes();
@@ -358,8 +352,9 @@ impl Form<'_> {
         };
         if editor.trouble().is_some() {
             let close = QuietVerb::new("edit-close", tr!("main.edit.close"))
+                .focus_handle(editor.focus.close.clone())
                 .on_click(self.answers(Answer::Close));
-            let save = self.save_button();
+            let save = editor.save_words().map(|words| self.save_button(words));
             return EditBar::failed("edit-bar", shape, count, short, discard(), close, save);
         }
         // A save that runs is not canceled any more.
@@ -371,8 +366,19 @@ impl Form<'_> {
         };
         let cancel = QuietVerb::new("edit-cancel", words)
             .as_wide_as(others)
+            // It stands where "Close" does after a save that failed, which
+            // goes away while FerrisPass tries again.
+            .focus_handle(editor.focus.close.clone())
             .on_click(self.answers(Answer::Leave));
-        EditBar::new("edit-bar", shape, count, short, cancel, self.save_button())
+        let save = editor.save_words().unwrap_or(tr!("main.edit.save"));
+        EditBar::new(
+            "edit-bar",
+            shape,
+            count,
+            short,
+            cancel,
+            self.save_button(save),
+        )
     }
 
     // -------------------------------------------------------------- head --
@@ -569,7 +575,7 @@ impl Form<'_> {
             [] => {}
             [question] => return says.elsewhere(question_text(question)),
             several => {
-                return says.elsewhere(tp!("editor.changed.open_questions", several.len()));
+                return says.elsewhere(tp!("main.edit.changed_elsewhere", several.len()));
             }
         }
         if let Some(words) = editor.replaced() {

@@ -74,10 +74,11 @@ quick:
       text:
         en: Selected text copied
         de: Markierter Text kopiert
-    # Follows what was copied, as in "Password copied · cleared in 10 s".
+    # Follows what was copied, as in "Password copied · 10 s left".
     clears_in:
-      en: cleared in %{seconds} s
-      de: wird in %{seconds} s geleert
+      en: "%{seconds} s left"
+      de: noch %{seconds} s
+    # Here, and at the field in the main window.
     cleared:
       en: Clipboard cleared
       de: Zwischenablage geleert
@@ -138,7 +139,7 @@ quick:
       de: Passwort
     user_name:
       en: User name
-      de: Benutzername
+      de: Benutzer
     address:
       en: Address
       de: Adresse
@@ -153,16 +154,16 @@ quick:
       de: Alles zum Kopieren steht unter Aktionen.
     # The same place, for a note. The panel never shows its text.
     note:
-      en: You read the note in FerrisPass.
+      en: Open FerrisPass to read this note.
       de: Die Notiz liest du in FerrisPass.
   # The page in the place of the results: a title, a sentence and buttons.
   empty:
     text:
-      en: Nothing is saved in %{vault} yet
-      de: In %{vault} ist noch nichts gespeichert
+      en: There is no entry in %{vault} yet
+      de: In %{vault} ist noch kein Eintrag
     hint:
       en: Entries you save show up here.
-      de: Einträge, die du speicherst, erscheinen hier.
+      de: Einträge, die du sicherst, erscheinen hier.
   no_match:
     text:
       en: No match in %{vault}
@@ -273,25 +274,25 @@ quick:
         de: Dieser Eintrag hat kein Passwort.
       user:
         en: No user name is saved in this entry.
-        de: In diesem Eintrag steht kein Benutzer.
+        de: Dieser Eintrag hat keinen Benutzer.
       one_time_code:
         en: No one-time code is set up in this entry.
         de: Dieser Eintrag hat keinen Einmalcode.
       address:
         en: No address is saved in this entry.
-        de: In diesem Eintrag ist keine Adresse gespeichert.
+        de: Dieser Eintrag hat keine Adresse.
       network:
         en: No network is saved in this entry.
-        de: Dieser Eintrag nennt kein Netzwerk.
+        de: Dieser Eintrag hat kein Netzwerk.
       card_number:
         en: No card number is saved in this entry.
-        de: Eine Kartennummer fehlt in diesem Eintrag.
+        de: Dieser Eintrag hat keine Kartennummer.
       pin:
         en: No PIN is saved in this entry.
-        de: Eine PIN fehlt in diesem Eintrag.
+        de: Dieser Eintrag hat keine PIN.
       security_code:
         en: No security code is saved in this entry.
-        de: Eine Prüfnummer fehlt in diesem Eintrag.
+        de: Dieser Eintrag hat keine Prüfnummer.
     sign_in_failed:
       en: SAP GUI didn't start.
       de: SAP GUI ließ sich nicht starten.

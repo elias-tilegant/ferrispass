@@ -125,8 +125,8 @@ action:
   # A vault that is unlocked and not the one that is shown.
   show_vault:
     label:
-      en: Open
-      de: Öffnen
+      en: Show
+      de: Zeigen
   unlock:
     label:
       en: Unlock…
@@ -142,8 +142,8 @@ action:
   # Opens the generator in the form for a new entry.
   generate_password:
     label:
-      en: Generate password
-      de: Passwort erzeugen
+      en: Roll a new password
+      de: Neues Passwort würfeln
   quick_access:
     label:
       en: Quick Access

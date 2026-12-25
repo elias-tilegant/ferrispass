@@ -141,8 +141,8 @@ lock:
         en: The changes that aren't saved are lost forever, in %{count} vaults.
         de: Die nicht gesicherten Änderungen gehen endgültig verloren, in %{count} Tresoren.
     discard_now:
-      en: Yes, discard them
-      de: Ja, verwerfen
+      en: Discard changes
+      de: Änderungen verwerfen
     # A save is replacing the file at this moment. One that never ends can
     # only be left by quitting FerrisPass by force.
     publishing:
@@ -193,10 +193,10 @@ lock:
       de: Die Tresor-Datei ließ sich nicht lesen. Versuch es noch einmal.
     memory:
       en: Unlocking this vault needs more than %{limit} of memory, and FerrisPass doesn't allow that. In KeePassXC you can lower the encryption settings.
-      de: Diesen Tresor zu entsperren braucht mehr als %{limit} Arbeitsspeicher, und das lässt FerrisPass nicht zu. In KeePassXC kannst du die Verschlüsselungseinstellungen herabsetzen.
+      de: Diesen Tresor zu entsperren braucht mehr als %{limit} Arbeitsspeicher, und das lässt FerrisPass nicht zu. Setz in KeePassXC die Verschlüsselungseinstellungen herab.
     too_long:
       en: Unlocking this file would take far longer than any vault needs. FerrisPass doesn't start it. In KeePassXC you can lower the encryption settings.
-      de: Diese Datei zu entsperren würde viel länger dauern, als ein Tresor je braucht. FerrisPass fängt damit nicht an. In KeePassXC kannst du die Verschlüsselungseinstellungen herabsetzen.
+      de: Diese Datei zu entsperren würde viel länger dauern, als ein Tresor je braucht. FerrisPass fängt damit nicht an. Setz in KeePassXC die Verschlüsselungseinstellungen herab.
     too_large:
       en: This file is larger than %{limit}. FerrisPass doesn't read files of that size.
       de: Diese Datei ist größer als %{limit}. So große Dateien liest FerrisPass nicht.

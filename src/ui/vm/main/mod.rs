@@ -1039,7 +1039,8 @@ impl MainWindowVm {
             trouble,
             trying: matches!(state.save_status(), SaveStatus::Saving),
         });
-        let sync = SyncState::of(unsaved.is_some(), state.sync_status());
+        let why = state.sync_failure();
+        let sync = SyncState::of(unsaved.is_some(), state.sync_status(), why);
         let language = current_language();
         let news = NewsLine::of(
             state.update_status(),

@@ -427,7 +427,7 @@ mod tests {
     type Pressed = Rc<RefCell<Vec<usize>>>;
 
     const MISSING: [&str; 7] = [
-        "Still missing to sign in: ",
+        "To sign in, you still need: ",
         "system number",
         ", ",
         "server",
@@ -458,7 +458,7 @@ mod tests {
         let pressed = Pressed::default();
         let kept = pressed.clone();
         let said = heard::of(cx, move |_, _| sentence(&MISSING, &kept).into_any_element());
-        let whole = "Still missing to sign in: system number, server and password.";
+        let whole = "To sign in, you still need: system number, server and password.";
         assert_eq!(heard::read_out(&said), [(whole, Live::Polite)]);
         let buttons: Vec<_> = said
             .iter()

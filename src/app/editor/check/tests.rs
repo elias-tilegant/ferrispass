@@ -316,12 +316,12 @@ fn what_is_missing_to_sign_in_is_named_and_leads_there() {
         ),
         (
             extra(KEY_HOST),
-            "Only the server is still missing to sign in.",
+            "To sign in, you only need the server.",
             "server",
         ),
         (
             EntryField::Password,
-            "Only the password is still missing to sign in.",
+            "To sign in, you only need the password.",
             "password",
         ),
     ];
@@ -345,7 +345,7 @@ fn what_is_missing_to_sign_in_is_named_and_leads_there() {
 fn everything_is_there_only_if_signing_in_works() {
     let ready = |editor: &EditSession| {
         let line = editor.sign_in_line().map(|line| german(&line));
-        line.is_some_and(|line| line == "Everything is there to sign in.")
+        line.is_some_and(|line| line == "You have everything you need to sign in.")
     };
     let changed = |field: EntryField, text: &str| {
         let mut editor = editor(&system());
@@ -537,12 +537,15 @@ fn an_expired_entry_with_a_new_password_is_still_expired() {
     mail.roll_password(PasswordRule::new(RuleKind::Mixed));
     let said = mail.still_expired_at(after).expect("it is said");
     let texts = [said.text, said.new_date, said.no_expiry];
-    assert_eq!(texts, ["Still counts as expired", "New date", "No expiry"]);
+    assert_eq!(
+        texts,
+        ["Still counts as expired", "New date", "Remove date"]
+    );
     let german = shown_in::with(Language::German, || {
         let said = mail.still_expired_at(after).expect("it is said");
         [said.text, said.new_date, said.no_expiry]
     });
-    let expected = ["Läuft weiter als abgelaufen", "Neues Datum", "Kein Ablauf"];
+    let expected = ["Gilt noch als abgelaufen", "Neues Datum", "Datum entfernen"];
     assert_eq!(german, expected);
 
     // Each of the two buttons ends it, and so does going back.

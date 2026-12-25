@@ -121,19 +121,8 @@ security:
   # Above the fields of an entry that needs care, and as the reason of the
   # first one on the overview.
   notice:
-    # The other days are "main.notice.expired_since" and its neighbors.
-    expired:
-      today:
-        en: Password expired today
-        de: Passwort seit heute abgelaufen
-      yesterday:
-        en: Password expired yesterday
-        de: Passwort seit gestern abgelaufen
-    expires:
-      tomorrow:
-        en: Password expires tomorrow
-        de: Passwort läuft morgen ab
-    # An entry without a password, a passport for example.
+    # An entry without a password, a passport for example. With one it is
+    # "main.notice.expired_since" and its neighbors.
     no_password:
       expired:
         today:
@@ -269,7 +258,7 @@ security:
   change:
     password:
       en: Change password
-      de: Passwort wechseln
+      de: Passwort ändern
     details:
       en: Enter the new details
       de: Neue Angaben eintragen
@@ -287,8 +276,8 @@ security:
       en: New password saved
       de: Neues Passwort gesichert
     old_one:
-      en: "If something goes wrong: the old one is under Earlier versions."
-      de: "Falls etwas nicht klappt: Das bisherige steht unter Frühere Versionen."
+      en: "If something goes wrong: the old one is under “Earlier versions”."
+      de: "Falls etwas nicht klappt: Das bisherige steht unter „Frühere Versionen“."
     next:
       en: Continue with %{entry}
       de: Weiter mit %{entry}
@@ -331,10 +320,10 @@ security:
     count:
       one:
         en: "%{found} of %{count} entry, checked on this Mac only."
-        de: "%{found} von %{count} Eintrag, geprüft nur auf diesem Mac."
+        de: "%{found} von %{count} Eintrag, nur auf diesem Mac geprüft."
       other:
         en: "%{found} of %{count} entries, checked on this Mac only."
-        de: "%{found} von %{count} Einträgen, geprüft nur auf diesem Mac."
+        de: "%{found} von %{count} Einträgen, nur auf diesem Mac geprüft."
     first:
       en: First
       de: Zuerst
