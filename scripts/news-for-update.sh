@@ -53,8 +53,8 @@ WORDS="$(jq -s --arg release "${RELEASE}" '
     map(select((.version | order) <= ($release | order)))
     | sort_by(.version | order) | reverse
     | .[0:12] + (.[12:]
-        | map(select(.security or .to_do)
-            | {version, security, to_do}
+        | map({version, security, to_do: (.to_do | select(length > 0) // null)}
+            | select(.security or .to_do)
             | with_entries(select(.value))))
 ' "${NEWS}"/*.json)"
 

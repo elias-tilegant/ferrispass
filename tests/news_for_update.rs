@@ -139,6 +139,7 @@ fn what_matters_is_there_however_old_it_is() {
             3 => words["security"] = json!({"title": text("A hole"), "still_open": text("Bad.")}),
             7 => words["to_do"] = json!([text("Update them all.")]),
             9 => words["security"] = json!(false),
+            11 => words["to_do"] = json!([]),
             _ => {}
         }
         copy.write(&version, &words);
