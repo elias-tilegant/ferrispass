@@ -328,6 +328,35 @@ fn a_version_that_is_the_same_has_no_button() {
     assert!(window.vm.press_bring_back(Instant::now()) == BringsBack::Nothing);
 }
 
+/// The last change of the entry is on its way into the file, or did not get
+/// there. The page says so in the place of the button, and has it again as soon
+/// as the file has the change.
+#[test]
+fn nothing_comes_back_while_a_change_waits_for_the_file() {
+    let mut window = open_shop();
+    let shop = window.vm.selected().expect("the shop").clone();
+    window.change(|document| {
+        let mut editing = document.edit_entry(shop.as_str()).expect("the shop");
+        let opened = editing.in_vault().expect("the shop");
+        let (mut mine, folder) = (opened.fields().clone(), opened.group_id().to_string());
+        mine.notes = "Closed on Mondays.".into();
+        let saved = document.save_editing(&mut editing, &mine, &folder, None, false);
+        saved.expect("it is in the open vault");
+    });
+    window.refresh();
+    window.open_versions();
+    window.open_version(1);
+    let why = "Your last change to this entry is not saved yet. After that you can bring back \
+               an earlier version.";
+    assert!(window.version().1.back == WayBack::None(why.into()));
+    assert!(window.vm.press_bring_back(Instant::now()) == BringsBack::Nothing);
+
+    window.change(|document| document.note_in_file(document.generation()));
+    assert!(window.refresh().page);
+    assert_eq!(window.version().1.number, 1, "it stays open");
+    assert!(matches!(window.version().1.back, WayBack::Offered { .. }));
+}
+
 /// A vault that keeps fewer versions, or none.
 #[test]
 fn what_a_vault_does_not_keep_is_said_first() {

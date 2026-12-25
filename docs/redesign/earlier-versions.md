@@ -30,8 +30,6 @@ It looks like the page of the entry: its title and icon of then, the same lines 
 
 While an entry is edited the form stands in the place of its page, and the number that leads here is not there. No key leads here either. A new entry can begin over the list or over a version, with "+" or Command-N. Whoever gives it up is back where they were, and after a save the new entry shows.
 
-An edit can still wait for its file when a version comes back. Without the edit the entry then holds what the version holds, and that is what is left when the edit is given up. If only a try to save has made that version, no file has it: it is still the edit. Its picture comes back without the edit as well, and that is no mistake: no editor changes a picture, so it is no part of the edit. The random test of the editor's core brings versions back at any time (`src/keepass/document/editing/random.rs`).
-
 ## Bringing it back
 
 `VaultDocument::bring_back` writes what the version holds onto the entry: title, user, password, address, notes, own fields, one-time key, passkey, expiry, files, tags, icon, Auto-Type, colors and the data of other programs. The folder stays, because a version remembers one that can be gone by now. The star stays like it: both say where the entry is found, and who wants an old password back does not want to lose it from the favorites. So the list can name the star, and the page never does. A version that differs in nothing else has no button. The marks of FerrisPass stay too: they say something about the entry of today.
@@ -41,6 +39,7 @@ An edit can still wait for its file when a version comes back. Without the edit 
 - A vault that keeps no earlier versions would lose the entry as it is. The button ends in "…" there, and the first press asks. The answer counts once the question has been on the screen for 300 ms.
 - `HistorySeen` is a digest of the entry with all its versions. It is read with the list and compared before anything is written. After a sync or any other change of the entry nothing is written, the list is there anew and says why. A change of another entry disturbs nothing. When only the limit of the vault changes, the page says the new thing, and a press counts once it was there for a moment.
 - In the trash the versions can be read. The page says that the entry has to be restored first.
+- While the last edit of the entry waits for its file, nothing comes back, and the page says that this edit has to be saved first. It can still be given up, and then the entry has to be what the file has. With a version on top nobody could say what belongs to the edit, and a save that does not get through has to be looked after first anyway. The random test of the editor's core tries it at any time (`src/keepass/document/editing/random.rs`).
 - With a password that comes back, the reminder that the new one still has to be changed somewhere is over.
 
 Return never brings a version back from the list of entries, and a second click of a double click does not press what has just come up under the mouse.

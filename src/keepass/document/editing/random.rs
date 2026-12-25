@@ -309,35 +309,6 @@ impl Look {
         self
     }
 
-    pub(super) fn picture(&self) -> Option<&[u8]> {
-        self.picture.as_deref()
-    }
-
-    /// One change of the entry, if it has another picture.
-    fn gives_its_picture(&self, vault: &mut VaultDocument, entry: &str) {
-        let Some(now) = looks(vault, entry).into_iter().next() else {
-            return;
-        };
-        if (&now.picture, now.icon) == (&self.picture, self.icon) {
-            return;
-        }
-        if let Some(picture) = &self.picture {
-            let set = vault.set_entry_custom_icon(entry, picture.clone());
-            set.expect("the entry");
-            return;
-        }
-        let id = vault.entry_id(entry).expect("the entry");
-        let mut entry = vault.database.entry_mut(id).expect("the entry");
-        history::archive(&mut entry);
-        match self.icon {
-            Some(icon) => entry.set_icon_builtin(icon),
-            None => entry.set_icon_none(),
-        }
-        let changed_at = next_change_time(entry.times.last_modification);
-        entry.times.last_modification = Some(changed_at);
-        vault.refresh_snapshot();
-    }
-
     pub(super) fn has_no_file(&self, name: &str) -> bool {
         !self.files.contains_key(name)
     }
@@ -880,45 +851,56 @@ impl World {
         });
     }
 
-    /// Somebody gives the entry back what an earlier version holds. If only a
-    /// try has made that one, it is still the edit. Then nothing but its picture
-    /// comes back without the edit, because no editor changes that.
+    /// Somebody wants the entry back as an earlier version has it. As long as
+    /// an edit of it waits for the file, that is refused.
     fn a_version_comes_back(&mut self) {
         let entry = self.entry.clone().unwrap_or_default();
-        let earlier = |vault: &VaultDocument, entry: &str| {
-            let versions = looks(vault, entry).into_iter().skip(1);
-            versions.map(Look::without_times)
-        };
-        let mut versions: Vec<Look> = earlier(&self.vault, &entry).collect();
-        if versions.is_empty() {
+        let mut versions = looks(&self.vault, &entry);
+        if versions.len() < 2 {
             return;
         }
-        let back = versions.swap_remove(self.dice.below(versions.len()));
-        let is_a_try = !earlier(&self.plain, &entry).any(|version| version == back);
-        // Nothing comes back to an entry in the Trash. The edit can have taken
-        // it out, and then this is no change that can happen to both.
-        let held = self.plain.held(&entry);
-        if !is_a_try && held.is_some_and(|held| held.was_in_trash) {
-            return;
-        }
-        // One that a try has left behind for good can be either.
-        if is_a_try && self.versions_can_differ {
-            return;
-        }
-        let what = if is_a_try {
-            "a try comes back"
-        } else {
-            "a version comes back"
-        };
-        self.elsewhere(what, move |vault, entry| {
-            let number = earlier(vault, entry).position(|version| version == back);
-            let Some(number) = number else {
-                back.gives_its_picture(vault, entry);
-                return;
-            };
+        let number = self.dice.below(versions.len() - 1);
+        let version = versions.swap_remove(number + 1);
+        let texts = version.written.fields.values();
+        let texts: Vec<String> = texts.map(|value| value.get().clone()).collect();
+        let bring_back = |vault: &mut VaultDocument, entry: &str, number| {
             let seen = vault.versions(entry, 0).expect("the entry").seen;
             let came = vault.bring_back(entry, number, seen, true);
-            assert!(!matches!(came, Ok(BroughtBack::Changed) | Err(_)));
+            came.expect("the entry")
+        };
+        if self.vault.unsaved.contains_key(&entry) {
+            self.done.push("no version comes back".into());
+            let before = self.vault.database.clone();
+            let generation = self.vault.generation();
+            let is_in_trash = self.vault.held(&entry).expect("it is there").was_in_trash;
+            match bring_back(&mut self.vault, &entry, number) {
+                BroughtBack::EditWaits => assert!(!is_in_trash),
+                BroughtBack::InTrash => assert!(is_in_trash),
+                BroughtBack::IsTheSame => {}
+                came => panic!("{came:?} while an edit waits"),
+            }
+            assert!(*self.vault.database == before, "a refusal wrote");
+            assert_eq!(self.vault.generation(), generation);
+            return;
+        }
+        // A try can have stayed as a version. Once no edit waits for the file,
+        // the vault is what it would be without one.
+        if self.vault.unsaved.is_empty() {
+            self.plain = document(self.vault.database.clone());
+        }
+        let number_in = move |vault: &VaultDocument, entry: &str| {
+            let mut earlier = looks(vault, entry).into_iter().skip(1);
+            earlier.position(|it| it == version)
+        };
+        if number_in(&self.plain, &entry).is_none() {
+            return;
+        }
+        // It can be a try that no file ever had. From here on that is a change
+        // of the vault like a star, and no editor waits for it any more.
+        self.typed.retain(|typed| !texts.contains(&typed.text));
+        self.elsewhere("a version comes back", move |vault, entry| {
+            let number = number_in(vault, entry).expect("the version");
+            bring_back(vault, entry, number);
         });
     }
 

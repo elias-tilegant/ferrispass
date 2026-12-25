@@ -115,6 +115,11 @@ impl<'a> OpenVault<'a> {
         self.document.version(entry_id, number)
     }
 
+    /// Whether the entry has an edit that is not in the file yet.
+    pub fn has_unsaved_edit(&self, entry_id: &str) -> bool {
+        self.document.has_unsaved_edit(entry_id)
+    }
+
     /// When a value of this entry was last copied or used since the vault
     /// was unlocked.
     pub fn last_used(&self, entry_id: &str) -> Option<DateTime<Local>> {

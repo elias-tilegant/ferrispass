@@ -12,7 +12,7 @@ use super::unseen::Dice;
 use super::*;
 use crate::app::actions::{DuplicateEntry, EditEntry, MainPrimary, MoveEntryToGroup};
 use crate::app::services::settings::change_in_memory;
-use crate::keepass::append_version;
+use crate::keepass::{BroughtBack, append_version};
 use crate::ui::ds::components::main_window::heard;
 use crate::ui::vm::main::{Place, Shows, WayBack};
 
@@ -911,6 +911,60 @@ fn a_yes_does_not_outlive_a_sync(cx: &mut TestAppContext) {
     });
     assert!(!app.asks(cx));
     assert!(app.password_of_today(cx, &key).as_deref() == Some("pw-of-another-mac"));
+}
+
+/// The save of the last change did not get through. Until it does, the page of
+/// a version says so in the place of its button, and nothing comes back.
+#[gpui::test]
+fn nothing_comes_back_before_the_last_change_is_saved(cx: &mut TestAppContext) {
+    let saved = Saved::open(cx, with_versions());
+    let app = &saved.app;
+    let why = tr!("versions.edit_waits");
+    let says_why = |cx: &mut TestAppContext| {
+        let heard = heard::again(&mut app.see(cx));
+        heard.iter().any(|it| it.name == *why || it.value == *why)
+    };
+    let key = app.pick(cx, "Bookshop");
+    app.keys(cx, "cmd-e");
+    app.with(cx, |view, window, cx| {
+        view.type_the_name("Bookshop at the market", window, cx);
+    });
+    saved.disk_works(false);
+    app.keys(cx, "cmd-s");
+    app.wait(cx, A_MOMENT);
+    app.keys(cx, "escape");
+    assert!(!app.is_editing(cx), "the vault has the change");
+    app.wait(cx, A_MOMENT);
+    app.click_on(cx, "fp-quiet-verb");
+    app.wait(cx, A_MOMENT);
+    app.click_on(cx, "fp-version-2");
+    app.wait(cx, A_MOMENT);
+    assert_eq!(app.on_versions(cx), Some(Some(2)));
+    assert!(says_why(cx) && app.at(cx, "fp-main-action").is_none());
+    let generation = |cx: &mut TestAppContext| {
+        app.state
+            .update(cx, |state, _| state.document_for_test().generation())
+    };
+    let before = generation(cx);
+    app.with(cx, |view, window, cx| {
+        view.bring_back(&by_key(), window, cx)
+    });
+    app.state.update(cx, |state, cx| {
+        let seen = state.open_vault().expect("open").versions(key.as_str(), 0);
+        let seen = seen.expect("the entry").seen;
+        let came = state.bring_back_version(key.as_str(), 2, seen, true, cx);
+        assert_eq!(came.expect("the entry"), BroughtBack::EditWaits);
+    });
+    assert_eq!(generation(cx), before);
+    assert_eq!(app.on_versions(cx), Some(Some(2)), "it stays where it is");
+
+    saved.disk_works(true);
+    app.state.update(cx, |state, cx| state.save_on_request(cx));
+    cx.run_until_parked();
+    assert!(!says_why(cx));
+    app.wait(cx, A_MOMENT);
+    app.click_on(cx, "fp-main-action");
+    assert!(app.password_of_today(cx, &key).as_deref() == Some(PASSWORDS[1]));
 }
 
 /// An entry in the trash can be read, and no way back is offered.

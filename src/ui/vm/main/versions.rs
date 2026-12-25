@@ -38,6 +38,8 @@ pub(super) struct Versions {
     /// The entry changed while this was open.
     pub(super) changed: bool,
     pub(super) asks: Option<Question<usize>>,
+    /// An edit of the entry is not in the file yet.
+    pub(super) edit_waits: bool,
 }
 
 /// The list as it was read last.
@@ -55,6 +57,7 @@ pub(super) struct Shown {
     open: Option<usize>,
     changed: bool,
     asks: bool,
+    edit_waits: bool,
 }
 
 /// What the list is once the vault has changed.
@@ -73,6 +76,7 @@ impl Versions {
             open: self.open,
             changed: self.changed,
             asks: self.asks.is_some(),
+            edit_waits: self.edit_waits,
         }
     }
 
@@ -249,6 +253,7 @@ impl MainWindowVm {
             read: None,
             changed: false,
             asks: None,
+            edit_waits: false,
         });
     }
 
@@ -410,6 +415,7 @@ impl MainWindowVm {
         let Some(versions) = &mut self.versions else {
             return;
         };
+        versions.edit_waits = vault.has_unsaved_edit(versions.key.as_str());
         match versions.read_in(index.id, vault) {
             Now::TheSame => {}
             Now::Another => self.reveal = None,
@@ -573,6 +579,9 @@ fn way_back(
     let Some(parts) = words(changes, kind) else {
         return WayBack::None(tr!("versions.same"));
     };
+    if versions.edit_waits {
+        return WayBack::None(tr!("versions.edit_waits"));
+    }
     if costs.loses_now && versions.asks.is_some() {
         let lost = match costs.older {
             0 => tr!("versions.loses_now"),

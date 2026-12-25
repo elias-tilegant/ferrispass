@@ -361,6 +361,8 @@ impl MainView {
                         self.vm.read_versions_again();
                         self.catch_up(window, cx);
                     }
+                    // The page says so now.
+                    Ok(BroughtBack::EditWaits) => self.settle(window, cx),
                     Err(error) => {
                         self.failed(&error, cx);
                         self.settle(window, cx);

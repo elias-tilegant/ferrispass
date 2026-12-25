@@ -101,6 +101,20 @@ impl Saved {
         self.folder.path().join("Home.kdbx")
     }
 
+    /// Without its folder the file cannot be written, until that is back.
+    pub(in crate::ui::windows::main) fn disk_works(&self, works: bool) {
+        let (here, away) = (
+            self.folder.path(),
+            self.folder.path().with_extension("away"),
+        );
+        let (from, to) = if works {
+            (&*away, here)
+        } else {
+            (here, &*away)
+        };
+        std::fs::rename(from, to).expect("the folder");
+    }
+
     /// The vault as the file has it.
     fn in_file(&self) -> VaultDocument {
         KeePassRepository::open_with_password(self.there(), "pw").expect("it opens")

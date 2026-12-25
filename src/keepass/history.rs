@@ -168,38 +168,21 @@ pub(crate) fn lost_by_bringing_back(entry: &EntryRef<'_>, number: usize) -> (boo
 fn stay_when_brought_back(entry: &EntryRef<'_>, number: usize) -> Option<(Vec<Key>, Vec<usize>)> {
     let cap = history_cap(entry.database())?;
     let earlier = entry.history.as_ref().map_or(0, |h| h.get_entries().len());
-    if earlier < cap {
-        return None;
-    }
+    let mut over = (earlier + 1).checked_sub(cap).filter(|over| *over > 0)?;
     let mut contents = Contents::default();
     let mut versions = keys(entry, &mut contents);
     versions.push(key(entry, &mut contents));
     let back = place_of(entry, number).map(|at| versions[at].1);
-    let comes_back: Vec<bool> = versions.iter().map(|it| Some(it.1) == back).collect();
-    let stay = places_beside(&comes_back, cap, |stay| {
-        the_only_or_the_newest(stay.iter().map(|at| Some(versions[*at])))
-    });
-    Some((versions, stay))
-}
-
-/// The places of the versions that stay when there is room for `cap` of them,
-/// and one of them comes back: the list says which hold what that one does,
-/// from the oldest to the newest. Those go before any other. Which of the ones
-/// left is the only copy or the newest one says `only_copies`.
-pub(crate) fn places_beside(
-    comes_back: &[bool],
-    cap: usize,
-    only_copies: impl FnOnce(&[usize]) -> Vec<bool>,
-) -> Vec<usize> {
-    let mut over = comes_back.len().saturating_sub(cap);
-    let mut stay: Vec<usize> = (0..comes_back.len()).collect();
+    let mut stay: Vec<usize> = (0..versions.len()).collect();
     stay.retain(|at| {
-        let goes = over > 0 && comes_back[*at];
+        let goes = over > 0 && Some(versions[*at].1) == back;
         over -= usize::from(goes);
         !goes
     });
-    let kept = places_with_room(&only_copies(&stay), cap).into_iter();
-    kept.map(|at| stay[at]).collect()
+    let left = the_only_or_the_newest(stay.iter().map(|at| Some(versions[*at])));
+    let kept = places_with_room(&left, cap).into_iter();
+    let stay = kept.map(|at| stay[at]).collect();
+    Some((versions, stay))
 }
 
 /// What tells an entry with all its earlier versions from the same one after
