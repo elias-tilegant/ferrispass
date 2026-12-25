@@ -452,6 +452,11 @@ main:
     untitled:
       en: Untitled
       de: Ohne Namen
+    # What an entry that was duplicated has after its title. It is saved with
+    # the entry.
+    copy:
+      en: "- Copy"
+      de: "- Kopie"
   action:
     # The system by its id and client, such as NHP 100, or by its title.
     sign_in:
