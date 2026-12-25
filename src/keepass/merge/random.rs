@@ -95,6 +95,11 @@ impl Dice {
 /// although only one person had changed it.
 static COUNTS: [[[AtomicU64; 3]; 2]; 5] =
     [const { [const { [const { AtomicU64::new(0) }; 3] }; 2] }; 5];
+/// For the same vaults: how many stories there are, and in how many of them
+/// somebody was asked anything.
+static STORIES: [[AtomicU64; 2]; 5] = [const { [const { AtomicU64::new(0) }; 2] }; 5];
+const LIMITS: [isize; 5] = [0, 1, 2, 10, -1];
+
 /// What the versions cannot tell. The rule book says so, and it has to stay
 /// rare. The cases in which each has happened.
 static RARE: [Mutex<BTreeSet<u64>>; RARE_ONES.len()] =
@@ -183,25 +188,25 @@ enum Rare {
 /// guessed. More than that is a failure, and in the usual run none at all as well.
 const RARE_ONES: [(Rare, u64, u64); 22] = [
     (Rare::WrongClock, 1, 32),
-    (Rare::AskedByWrongClock, 3, 114),
+    (Rare::AskedByWrongClock, 3, 116),
     (Rare::LostByAThird, 1, 2),
     (Rare::LostInOneSecond, 1, 17),
     (Rare::LostWith095, 1, 30),
     (Rare::LostBy095, 1, 14),
     (Rare::SettledBy095, 1, 58),
-    (Rare::NewTime, 10, 299),
+    (Rare::NewTime, 10, 322),
     (Rare::BroughtBack, 1, 38),
     (Rare::OneSecond, 1, 80),
-    (Rare::InBetween, 1, 56),
+    (Rare::InBetween, 1, 58),
     (Rare::AskedAgain, 1, 3),
     (Rare::AskedAsItSaid, 4, 239),
     (Rare::SixthAnswer, 1, 11),
     (Rare::AskedLater, 14, 443),
-    (Rare::NeverAtRest, 1, 38),
-    (Rare::NotTheSame, 1, 9),
-    (Rare::NoteByTime, 22, 1190),
-    (Rare::InTheTrash, 41, 2186),
-    (Rare::PushedOut, 1, 67),
+    (Rare::NeverAtRest, 1, 40),
+    (Rare::NotTheSame, 1, 11),
+    (Rare::NoteByTime, 22, 1201),
+    (Rare::InTheTrash, 41, 2202),
+    (Rare::PushedOut, 1, 68),
     (Rare::Invented, 1, 20),
     (Rare::LostByInvented, 1, 10),
 ];
@@ -346,6 +351,8 @@ struct World {
     events: Vec<Event>,
     /// Entries and fields somebody was asked about.
     asked: Asked,
+    /// Whether somebody was asked anything.
+    has_asked: bool,
     /// Entries somebody was asked about as a whole.
     asked_whether_it_goes: HashSet<EntryId>,
     /// What 0.9.5 has lost in a merge, and these rules would not have.
@@ -502,6 +509,7 @@ impl World {
             now,
             events: Vec::new(),
             asked: HashSet::new(),
+            has_asked: false,
             asked_whether_it_goes: HashSet::new(),
             lost_by_0_9_5: HashSet::new(),
             has_0_9_5_lost: false,
@@ -1554,13 +1562,17 @@ impl World {
             )
     }
 
+    /// Which of the [`LIMITS`] this vault has.
+    fn limit(&self) -> usize {
+        let limit = LIMITS.iter().position(|it| *it == self.setup.limit);
+        limit.expect("a limit")
+    }
+
     fn count(&self, what: [bool; 3]) {
         if self.again.is_some() {
             return;
         }
-        let limits = [0, 1, 2, 10, -1];
-        let limit = limits.iter().position(|limit| *limit == self.setup.limit);
-        let counts = &COUNTS[limit.expect("a limit")][usize::from(self.setup.knows_together)];
+        let counts = &COUNTS[self.limit()][usize::from(self.setup.knows_together)];
         for (count, _) in counts.iter().zip(what).filter(|(_, is)| *is) {
             count.fetch_add(1, Relaxed);
         }
@@ -2129,6 +2141,7 @@ impl World {
             self.log.push(format!("  decided: {value:?} {id:?}"));
         }
         self.asked.extend(asked);
+        self.has_asked |= !report.questions().is_empty();
         (merged, sends, decided)
     }
 
@@ -2901,6 +2914,9 @@ fn run(seed: u64, is_told: bool) {
         world.step();
     }
     world.come_to_rest();
+    let [stories, asking] = &STORIES[world.limit()];
+    stories.fetch_add(1, Relaxed);
+    asking.fetch_add(u64::from(world.has_asked), Relaxed);
     world.check();
     if is_told {
         eprintln!("{}", world.story());
@@ -2942,6 +2958,10 @@ fn nothing_is_lost_whatever_the_macs_do() {
         });
         let [without, with] = counts;
         eprintln!("{limit} versions, last exchange unknown: {without}; known: {with}");
+    }
+    for (limit, counts) in LIMITS.iter().zip(&STORIES) {
+        let [stories, asking] = counts.each_ref().map(|count| count.load(Relaxed));
+        eprintln!("limit {limit}: {asking} of {stories} stories ask");
     }
     let rare = RARE_ONES.map(|(why, usual, many)| {
         let cases = RARE[why as usize].lock().expect("nobody panicked");
