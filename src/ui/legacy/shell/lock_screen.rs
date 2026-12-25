@@ -20,6 +20,7 @@ use super::*;
 use crate::app::unlock::failure::UnlockFailure;
 use crate::app::{BiometricAttempt, VaultStatus};
 use crate::tr;
+use crate::ui::ds::components::main_window::gone_above;
 use crate::ui::ds::components::{BreathPhase, Ride, WakeUp};
 use crate::ui::ds::motion::{self, Input, Shake};
 use crate::ui::vm::lock::{Ask, CostOnScreen, Facts, Progress, Sensor, Stage, shown_name};
@@ -156,6 +157,8 @@ pub(super) struct LockVisit {
 pub(super) struct Leaving {
     pub(super) wake_up: WakeUp,
     pub(super) vault: SharedString,
+    /// How far somebody had scrolled down before.
+    pub(super) gone: gpui::Pixels,
     _end: Task<()>,
 }
 
@@ -837,6 +840,7 @@ impl AppShell {
         self.leaving = Some(Leaving {
             wake_up,
             vault: self.shown_vault_name(path, cx),
+            gone: gone_above(&self.lock_parts.scroll),
             _end: cx.spawn(async move |shell, cx| {
                 end.await;
                 let _ = shell.update(cx, |shell, cx| {

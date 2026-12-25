@@ -2415,6 +2415,64 @@ mod places {
             cx.run_until_parked();
         }
     }
+
+    /// So does he in a window that is too low for the screen, and where somebody
+    /// has scrolled down.
+    #[gpui::test]
+    fn ferris_wakes_up_where_he_was_scrolled_to(cx: &mut TestAppContext) {
+        if !in_a_home_of_its_own("places::ferris_wakes_up_where_he_was_scrolled_to") {
+            return;
+        }
+        let _mode = ds::tests::lock_mode();
+        app(cx);
+        let mut seen = [0; 2];
+        let states = [State::TouchId, State::ThirdWrong];
+        let heights = (240..600).step_by(40);
+        let all = heights.flat_map(|high| states.map(|state| (state, high as f32)));
+        for (state, high) in all {
+            for is_down in [false, true] {
+                let lock = state.show(cx);
+                dress(cx, TextSize::Large);
+                look(&lock, cx, TextSize::Large, (860., high));
+                if is_down {
+                    scroll_down(&lock, cx);
+                }
+                lock.in_window(cx, |shell, window, cx| {
+                    shell.submit_biometric_unlock(window, cx)
+                });
+                while lock.stage(cx) != Some(Stage::Opening) {
+                    assert!(cx.executor().tick(), "the vault never opened");
+                }
+                // The last frame before the vault is open. It has less to show,
+                // so the figure can have moved already.
+                let drawn = lock.handle().update(cx, |_, window, cx| {
+                    window.refresh();
+                    window.draw(cx).clear(cx);
+                });
+                drawn.expect("the window");
+                let slept = lock.bounds(cx, "fp-ferris").expect("the figure");
+                let gone = cx.read(|cx| -lock.shell.read(cx).lock_scroll().offset().y);
+                cx.run_until_parked();
+                assert!(lock.bounds(cx, "fp-wake-up").is_some());
+                let wakes = lock.bounds(cx, "fp-ferris").expect("the figure");
+                assert_eq!(wakes, slept, "{state:?}, {high}, {gone}");
+                seen[usize::from(gone > gpui::px(1.))] += 1;
+                lock.view(cx).deactivate_window();
+                cx.run_until_parked();
+            }
+        }
+        assert!(seen.iter().all(|seen| *seen > 3), "{seen:?}");
+    }
+
+    fn scroll_down(lock: &Lock, cx: &mut TestAppContext) {
+        lock.in_window(cx, |shell, _, cx| {
+            let scroll = shell.lock_scroll();
+            let low = -scroll.max_offset().y;
+            scroll.set_offset(gpui::point(gpui::px(0.), low));
+            cx.notify();
+        });
+        cx.run_until_parked();
+    }
 }
 
 /// The screen has one plain sentence for it. The status code goes to the

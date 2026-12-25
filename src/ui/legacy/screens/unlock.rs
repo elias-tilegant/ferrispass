@@ -22,7 +22,7 @@
 
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, InteractiveElement as _, IntoElement,
-    ParentElement as _, Role, ScrollHandle, SharedString, Stateful,
+    ParentElement as _, Pixels, Role, ScrollHandle, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::InputContentType;
@@ -131,10 +131,12 @@ pub fn render(
 }
 
 /// The screen once the vault is open, for the moment in which it fades over
-/// the vault. A picture: it has no node, no button and no field.
+/// the vault. A picture: it has no node, no button and no field. It stands as
+/// far up as the screen before it, of which so much was `gone` above.
 pub fn leaving(
     wake_up: &WakeUp,
     vault: &SharedString,
+    gone: Pixels,
     shell: &AppShell,
     window: &Window,
     cx: &Context<AppShell>,
@@ -142,9 +144,16 @@ pub fn leaving(
     let notice = shell.notice_on_the_lock_screen(window, cx);
     let place = place(shell, notice.as_ref(), window);
     let heading = wake_up.text(heading(title(cx), Some(name(vault, false, cx))), cx);
+    let content = content(&place, wake_up.figure(place.figure, cx), heading);
+    let surface = cx.ds().colors.bg_window.hsla;
     let scene = frame()
         .child(div().flex_none().h(u(bar_above(shell))))
-        .child(content(&place, wake_up.figure(place.figure, cx), heading))
+        .child(
+            its_place()
+                .overflow_hidden()
+                .child(content.mt(-gone))
+                .child(fold_above(surface, GONE, move || gone)),
+        )
         .child(strip())
         // The slip lies under the sheet by now.
         .children(notice.map(|notice| div().flex_none().h(notice.height())));
@@ -154,6 +163,17 @@ pub fn leaving(
 /// The content above the strip.
 pub(super) fn frame() -> Div {
     div().size_full().flex().flex_col()
+}
+
+/// What is left for the content between the bar and the strip.
+fn its_place() -> Div {
+    div()
+        .relative()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .w_full()
 }
 
 /// The `content` with room for the ring at its end. Where it is higher than
@@ -169,13 +189,7 @@ pub(super) fn scrolls(
     // The layout puts it on a pixel of the screen, which can be a little more.
     let end = u(END).to_pixels(window.rem_size()) + px(1.);
     let is_cut = move || below.max_offset().y + below.offset().y > end;
-    div()
-        .relative()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_h_0()
-        .w_full()
+    its_place()
         .child(
             content
                 .child(div().flex_none().h(u(END)))
