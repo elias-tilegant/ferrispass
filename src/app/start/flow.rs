@@ -42,7 +42,7 @@ pub enum Step {
     Words,
     /// A master password somebody makes up.
     Own,
-    /// Once from memory.
+    /// Now from memory.
     Confirm,
     /// The emergency sheet.
     Sheet,
@@ -560,7 +560,7 @@ impl FirstStart {
         }
     }
 
-    // Once from memory.
+    // Now from memory.
 
     /// Whether the own password is typed again, in one field, and not the
     /// words in five.

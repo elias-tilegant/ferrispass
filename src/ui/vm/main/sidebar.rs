@@ -23,7 +23,7 @@ use super::Place;
 use super::folders::Naming;
 use super::index::Index;
 use crate::app::read::{KnownVault, VaultStanding};
-use crate::app::{SyncQuestion, SyncStatus};
+use crate::app::{SyncFailure, SyncQuestion, SyncStatus};
 use crate::i18n::fmt;
 use crate::ui::ds::components::main_window::neighbors;
 use crate::ui::vm::lock::shown_name;
@@ -202,6 +202,9 @@ pub enum SyncState {
     Asks(SyncQuestion),
     /// It goes on with the next save, and there is nothing to do for it.
     Waiting,
+    /// There is no network, or nobody answers. The sync goes on with the next
+    /// save or when somebody asks for it, and nothing is wrong.
+    Offline,
     Failed,
     /// The last save failed. It comes before everything the sync has to say:
     /// the change is in memory only.
@@ -209,7 +212,8 @@ pub enum SyncState {
 }
 
 impl SyncState {
-    pub fn of(save_failed: bool, sync: &SyncStatus) -> Self {
+    /// `why` is the reason of a sync that failed.
+    pub fn of(save_failed: bool, sync: &SyncStatus, why: Option<SyncFailure>) -> Self {
         if save_failed {
             return Self::NotSaved;
         }
@@ -220,8 +224,7 @@ impl SyncState {
             SyncStatus::Synced { at, .. } => Self::UpToDate(*at),
             SyncStatus::Conflict(_) => Self::DecisionNeeded,
             SyncStatus::Question { about, .. } => Self::Asks(*about),
-            // The status carries a sentence and no reason, so "offline"
-            // cannot be told from other failures here.
+            SyncStatus::Failed(_) if why == Some(SyncFailure::Offline) => Self::Offline,
             SyncStatus::Failed(_) => Self::Failed,
             SyncStatus::Reconnect { .. } => Self::SignInNeeded,
         }
@@ -230,7 +233,8 @@ impl SyncState {
     /// Somebody has to do something.
     pub fn needs_somebody(self) -> bool {
         match self {
-            Self::Silent | Self::UpToDate(_) | Self::Running | Self::Waiting => false,
+            Self::Silent | Self::UpToDate(_) | Self::Running => false,
+            Self::Waiting | Self::Offline => false,
             Self::SignInNeeded | Self::DecisionNeeded | Self::Asks(_) => true,
             Self::Failed | Self::NotSaved => true,
         }
@@ -249,6 +253,7 @@ impl SyncState {
             // vault does not know.
             Self::Failed | Self::Asks(SyncQuestion::OtherPassword) => tr!("main.sync.failed"),
             Self::Waiting => tr!("main.sync.waiting"),
+            Self::Offline => tr!("main.sync.offline"),
             Self::NotSaved => tr!("main.sync.not_saved"),
         })
     }

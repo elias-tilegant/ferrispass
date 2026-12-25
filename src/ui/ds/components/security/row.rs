@@ -60,7 +60,7 @@ impl MarkedRow {
     }
 
     /// What VoiceOver reads for the title, where the mark says more than the
-    /// words do: "Step 2, done: Change the team password". It reads the
+    /// words do: "Step 2, done: Change the master password". It reads the
     /// sentence after it either way.
     pub fn says(mut self, words: impl Into<SharedString>) -> Self {
         self.says = Some(words.into());

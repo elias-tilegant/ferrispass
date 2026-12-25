@@ -277,7 +277,10 @@ pub(super) fn blocked(
 /// The page for an account that may not do what somebody wants.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NoAccessPage {
+    pub title: SharedString,
     pub text: SharedString,
+    /// A link is the way on. Another try would end here again.
+    pub needs_a_link: bool,
     pub account: SharedString,
     /// Only the one of the link.
     pub organization: Option<SharedString>,
@@ -285,12 +288,19 @@ pub struct NoAccessPage {
 
 pub fn no_access_page(join: &Join) -> Option<NoAccessPage> {
     let link = join.link_in_use();
+    let needs_a_link = join.refusal() == Some(Refusal::ToSearch);
     Some(NoAccessPage {
-        text: match (join.refusal(), link.and_then(|link| link.site())) {
-            (Some(Refusal::ToSearch), _) => tr!("join.no_access.search"),
-            (_, Some(site)) => tr!("msg.no_access_read", site = display_untrusted(&site)),
-            _ => tr!("join.no_access.file"),
+        title: if needs_a_link {
+            tr!("join.no_access.may_not_search")
+        } else {
+            tr!("join.no_access.title")
         },
+        text: match link.and_then(|link| link.site()) {
+            _ if needs_a_link => tr!("join.no_access.search"),
+            Some(site) => tr!("msg.no_access_read", site = display_untrusted(&site)),
+            None => tr!("join.no_access.file"),
+        },
+        needs_a_link,
         account: display_untrusted(&join.account()?.address),
         organization: (link.and_then(|link| link.organization()))
             .map(|host| display_untrusted(&host)),

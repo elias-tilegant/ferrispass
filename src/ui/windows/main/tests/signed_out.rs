@@ -83,7 +83,7 @@ fn the_menu_of_a_signed_out_vault_has_the_way_to_sign_in(cx: &mut TestAppContext
         })
     };
     // Only "Home" is on the screen.
-    for (name, before) in [("Home", &[][..]), ("Work", &["Open"][..])] {
+    for (name, before) in [("Home", &[][..]), ("Work", &["Show"][..])] {
         let says = format!("{name}, Sign-in needed");
         assert_eq!(sign(name, cx), (Some(EndSign::SignIn), says));
         let labels = app.with(cx, |view, _, _| {

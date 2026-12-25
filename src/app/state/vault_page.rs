@@ -93,6 +93,15 @@ impl SyncFailure {
 }
 
 impl AppState {
+    /// Why the last sync of the open vault did not work, as long as it is the
+    /// last one.
+    pub fn sync_failure(&self) -> Option<SyncFailure> {
+        match &self.vault {
+            VaultStatus::Open { path, .. } => self.sync_failures.get(path).copied(),
+            _ => None,
+        }
+    }
+
     /// The facts of the vault at `target`, or `None` while it is locked. It
     /// may read a file, so not for every frame.
     pub fn unlocked_vault(&self, target: &Path) -> Option<UnlockedVault> {

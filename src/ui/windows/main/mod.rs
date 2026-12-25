@@ -87,6 +87,7 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState};
 
 use crate::app::AppState;
+use crate::app::actions::menus_follow_the_language;
 use crate::app::read::SnapshotId;
 use crate::app::services::clipboard::{ClipboardEvent, ClipboardService};
 use crate::app::services::copy_clock::CopyClock;
@@ -1249,6 +1250,7 @@ fn hears_the_mouse(view: WeakEntity<MainView>) -> impl IntoElement {
 
 impl Render for MainView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        menus_follow_the_language(cx);
         self.place_buttons(window, cx);
         self.menu_is_drawn(cx);
         self.undo_is_there_without_a_list(cx);

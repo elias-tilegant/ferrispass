@@ -198,7 +198,7 @@ mod tests {
         for title in ["", "\u{200B}", UNTITLED] {
             assert_eq!(entry_title(title), None, "{title:?}");
             shown_in::with(Language::German, || {
-                assert_eq!(entry_title_in_words(title), "Ohne Titel", "{title:?}");
+                assert_eq!(entry_title_in_words(title), "Ohne Namen", "{title:?}");
             });
         }
         assert_eq!(entry_title_in_words(" Radio "), "Radio");

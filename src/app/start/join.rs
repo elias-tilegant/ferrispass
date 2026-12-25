@@ -237,7 +237,7 @@ impl Join {
         self.sign_in_or_go_on()
     }
 
-    /// "I have no link".
+    /// "I don't have a link".
     pub fn no_link(&mut self) -> Option<Ask> {
         if self.page() != Page::Link || self.is_waiting {
             return None;
@@ -313,7 +313,7 @@ impl Join {
         self.ask(ask)
     }
 
-    /// "The browser says no". Microsoft tells FerrisPass nothing about that.
+    /// "Get help with signing in". Microsoft tells FerrisPass nothing about that.
     pub fn browser_says_no(&mut self) {
         if self.page() == Page::Code {
             self.go(Page::Blocked);
@@ -455,7 +455,7 @@ impl Join {
         self.look()
     }
 
-    /// "Paste link" and "A different one".
+    /// "Paste link" and "Use another link".
     pub fn other_link(&mut self) {
         if matches!(
             self.page(),

@@ -11,7 +11,7 @@ Click the shell to open Quick Access over the app you are using. Click again to 
 | Quick Access | Opens Quick Access. If the panel still has focus, it stays open. Losing focus closes the panel and wipes any masked input. |
 | Open FerrisPass | Brings the main window forward. |
 | Sync now | Syncs the unlocked vaults that sync. Only there where one does. |
-| Clear copy now | Clears the copy FerrisPass made. Only there while it is on the clipboard. |
+| Clear clipboard now | Clears the copy FerrisPass made. Only there while it is on the clipboard. |
 | Lock everything | Locks every vault, with or without a main window. This row disappears when everything is locked. |
 | Settings | Opens settings in the main window. |
 | Quit | Takes the same path as Command-Q, including the prompt for an unsaved draft. |

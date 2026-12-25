@@ -233,7 +233,9 @@ impl Act {
             Self::HowElsewhere => tr!("vault_settings.elsewhere.how"),
             Self::SyncNow => tr!("vault_settings.sync.now"),
             Self::SignIn => tr!("action.sign_in_vault.label"),
-            Self::LookAtVersions | Self::LookAtCost => tr!("vault_settings.sync.look"),
+            // As in the main window, where this leads.
+            Self::LookAtVersions => tr!("save.choose"),
+            Self::LookAtCost => tr!("vault_settings.sync.look"),
             Self::Disconnect => tr!("vault_settings.sync.disconnect"),
             Self::GetIcons => tr!("vault_settings.icons.get"),
             Self::Remove => tr!("vault_settings.remove.ask"),
@@ -673,7 +675,7 @@ impl Facts {
             // Another program has written the file. Another try would only
             // find that again, or the question about it in the main window.
             SyncStage::Waiting => (
-                tr!("save.sync_waiting"),
+                tr!("main.sync.waiting"),
                 Sign::None,
                 vec![Some(tr!("save.sync_waits"))],
                 None,
@@ -688,7 +690,11 @@ impl Facts {
             SyncStage::Failed(SyncFailure::FileGone) => (
                 not_synced(),
                 Sign::Attention,
-                vec![Some(tr!("vault_settings.sync.file_gone", place = place))],
+                vec![
+                    Some(tr!("vault_settings.sync.file_gone", place = place)),
+                    // Without the file on this Mac there is nothing to set up.
+                    (self.file_is_there).then(|| tr!("vault_settings.sync.start_over")),
+                ],
                 None,
             ),
             SyncStage::Failed(SyncFailure::Other) => (

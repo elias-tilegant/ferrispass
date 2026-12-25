@@ -7,8 +7,8 @@
 //!
 //! A line that comes up by itself goes through [`announced`], and VoiceOver
 //! reads it without being moved to it. The words of such a line must not
-//! count down: "cleared in 10 seconds" stays as it is while the seconds
-//! beside it run.
+//! count down: "on the clipboard for 10 seconds" stays as it is while the
+//! seconds beside it run.
 
 use gpui::{
     App, Div, ElementId, InteractiveElement as _, IntoElement, RenderOnce, SharedString, Stateful,

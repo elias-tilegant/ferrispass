@@ -1,7 +1,7 @@
 //! The sidebar: its places, its folders, its vaults and its foot.
 
 use super::*;
-use crate::app::SyncQuestion;
+use crate::app::{SyncFailure, SyncQuestion};
 
 use crate::keepass::limits::{Argon2Variant, KdfCost};
 
@@ -287,7 +287,7 @@ fn the_foot_says_how_the_sync_stands_and_a_failed_save_comes_first() {
                     detail: Some("geheim".into()),
                 },
                 SyncState::SignInNeeded,
-                Some("Anmelden nötig".into()),
+                Some("Anmeldung nötig".into()),
             ),
             (
                 SaveStatus::Idle,
@@ -345,5 +345,56 @@ fn the_foot_says_how_the_sync_stands_and_a_failed_save_comes_first() {
             };
             assert_eq!(vault.end, state.needs_somebody().then_some(sign));
         }
+    });
+}
+
+/// On a train nothing is wrong with the vault, and nobody has to do anything.
+/// Any other reason is a failure, and so is one that nobody noted.
+#[test]
+fn a_sync_without_a_network_is_no_fault() {
+    in_german(|| {
+        let failed = SyncStatus::Failed("no route to host".into());
+        for (why, state, text) in [
+            (Some(SyncFailure::Offline), SyncState::Offline, "Offline"),
+            (
+                Some(SyncFailure::FileGone),
+                SyncState::Failed,
+                "Nicht abgeglichen",
+            ),
+            (
+                Some(SyncFailure::Other),
+                SyncState::Failed,
+                "Nicht abgeglichen",
+            ),
+            (None, SyncState::Failed, "Nicht abgeglichen"),
+        ] {
+            let mut window = open(household());
+            window
+                .state
+                .set_status_for_test(SaveStatus::Saved, failed.clone());
+            window.state.set_sync_failure_for_test(why);
+            window.refresh();
+            let sidebar = window.vm.sidebar().expect("a sidebar");
+            assert_eq!(
+                (sidebar.sync, sidebar.sync_text.as_deref()),
+                (state, Some(text))
+            );
+            let vault = sidebar.rows.iter().find(|row| row.name == "Beratung");
+            let sign = vault.expect("the vault").end;
+            assert_eq!(sign.is_none(), why == Some(SyncFailure::Offline), "{why:?}");
+            // What is saved here is not held back either.
+            assert_eq!(state.needs_somebody(), sign.is_some());
+        }
+        // A reason that is left over says nothing about a sync that works.
+        let mut window = open(household());
+        window
+            .state
+            .set_status_for_test(SaveStatus::Saved, SyncStatus::Syncing);
+        window
+            .state
+            .set_sync_failure_for_test(Some(SyncFailure::Offline));
+        window.refresh();
+        let sidebar = window.vm.sidebar().expect("a sidebar");
+        assert_eq!(sidebar.sync, SyncState::Running);
     });
 }

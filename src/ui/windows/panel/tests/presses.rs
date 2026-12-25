@@ -756,7 +756,7 @@ fn the_rows_for_the_app_hand_over_to_the_main_window(cx: &mut TestAppContext) {
         } else {
             super::apps::run_command(cx, panel, CommandId::APP_GENERATE_PASSWORD);
         }
-        assert!(!panel_is_open(cx), "Generate password");
+        assert!(!panel_is_open(cx), "Roll a new password");
         assert_eq!(overlay(cx), Overlay::AddEntry);
         made.push(password(cx));
     }

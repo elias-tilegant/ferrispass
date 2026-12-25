@@ -22,6 +22,18 @@ impl AppState {
         self.sync_status = sync;
     }
 
+    /// The reason that is noted for the open vault's last failed sync.
+    pub(crate) fn set_sync_failure_for_test(&mut self, why: Option<SyncFailure>) {
+        let VaultStatus::Open { path, .. } = &self.vault else {
+            panic!("no vault is open");
+        };
+        let path = path.clone();
+        match why {
+            Some(why) => self.sync_failures.insert(path, why),
+            None => self.sync_failures.remove(&path),
+        };
+    }
+
     pub(crate) fn set_update_status_for_test(&mut self, status: UpdateStatus) {
         self.update_status = status;
     }

@@ -287,7 +287,7 @@ impl MainView {
     fn sync_press(state: SyncState) -> Option<SyncPress> {
         Some(match state {
             SyncState::Silent | SyncState::Running => return None,
-            SyncState::UpToDate(_) | SyncState::Failed => {
+            SyncState::UpToDate(_) | SyncState::Offline | SyncState::Failed => {
                 |_, _, window, cx| window.dispatch_action(Box::new(SyncNow), cx)
             }
             SyncState::SignInNeeded => Self::sign_in_at_the_foot,
@@ -646,7 +646,9 @@ impl Render for SidebarPane {
                 SyncState::DecisionNeeded | SyncState::Asks(SyncQuestion::Cost { .. }) => {
                     Mark::DecisionNeeded
                 }
-                SyncState::Failed | SyncState::Asks(SyncQuestion::OtherPassword) => Mark::Offline,
+                SyncState::Offline
+                | SyncState::Failed
+                | SyncState::Asks(SyncQuestion::OtherPassword) => Mark::Offline,
                 SyncState::Waiting => Mark::Waiting,
                 SyncState::NotSaved => Mark::NotSaved,
             };

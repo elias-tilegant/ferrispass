@@ -308,7 +308,7 @@ fn the_head_of_an_update_says_how_it_stands() {
         (
             UpdateStatus::Available(info.clone()),
             is_there.clone(),
-            format!("Du hast {now}. Neu gestartet wird erst, wenn du es sagst."),
+            format!("Du hast {now}. FerrisPass startet erst neu, wenn du es sagst."),
             Some((Act::Install, "Installieren")),
         ),
         (
@@ -321,7 +321,7 @@ fn the_head_of_an_update_says_how_it_stands() {
             look_failed,
             is_there,
             not_reached.clone(),
-            Some((Act::Again, "Noch einmal")),
+            Some((Act::Again, "Erneut versuchen")),
         ),
         (
             loads(0.42),
@@ -339,18 +339,18 @@ fn the_head_of_an_update_says_how_it_stands() {
             failed(&info, Trouble::NotReached),
             is_not.clone(),
             not_reached,
-            Some((Act::Again, "Noch einmal")),
+            Some((Act::Again, "Erneut versuchen")),
         ),
         (
             failed(&info, Trouble::WrongPlace),
             is_not.clone(),
             format!("Leg FerrisPass zuerst in den Ordner Programme. Du hast weiter {now}."),
-            Some((Act::Again, "Noch einmal")),
+            Some((Act::Again, "Erneut versuchen")),
         ),
         (
             failed(&info, kept),
             is_not,
-            "Die App, wie sie war, liegt als Kopie unter /Applications/.old/FerrisPass.app. \
+            "Eine Kopie des bisherigen FerrisPass liegt unter /Applications/.old/FerrisPass.app. \
              Startet FerrisPass nicht mehr, zieh diese Kopie an den alten Platz."
                 .into(),
             Some((Act::ShowCopy, "Im Finder zeigen")),

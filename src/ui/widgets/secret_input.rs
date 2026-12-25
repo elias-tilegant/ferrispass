@@ -10,6 +10,7 @@ use gpui_component::{
     native_menu::NativeMenu,
 };
 
+use crate::tr;
 use crate::ui::ds::components::IconButton;
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::typography::{TextStyle, TextStyled as _};
@@ -30,9 +31,9 @@ impl Global for SecretInputMaskRegistry {}
 /// into the native menu item for item.
 pub(crate) fn protected_context_menu() -> Menu {
     Menu::new("").items([
-        MenuItem::action("Paste", input::Paste),
+        MenuItem::action(tr!("menu.edit.paste"), input::Paste),
         MenuItem::separator(),
-        MenuItem::action("Select All", input::SelectAll),
+        MenuItem::action(tr!("menu.edit.select_all"), input::SelectAll),
     ])
 }
 

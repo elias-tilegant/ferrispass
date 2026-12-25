@@ -13,7 +13,7 @@ start:
     create:
       title:
         en: Create a new vault
-        de: Neuen Tresor erstellen
+        de: Neuen Tresor anlegen
       text:
         en: Takes about three minutes.
         de: Dauert etwa drei Minuten.
@@ -23,8 +23,8 @@ start:
         en: Open an existing one
         de: Vorhandenen öffnen
       text:
-        en: KeePass or KeePassXC.
-        de: KeePass oder KeePassXC.
+        en: From FerrisPass, KeePass or KeePassXC.
+        de: Aus FerrisPass, KeePass oder KeePassXC.
   # Over the window while a file is held there.
   let_go:
     en: Let go to open
@@ -154,8 +154,8 @@ start:
       en: Your master password
       de: Dein Master-Passwort
     text:
-      en: It gets you to all the others. Make up a little story around it and it will stick.
-      de: Damit kommst du an alle anderen. Denk dir eine kleine Geschichte dazu aus, dann bleibt es hängen.
+      en: These five words together are your password. It gets you to all the others. Make up a little story with the five words and they will stick.
+      de: Diese fünf Wörter zusammen sind dein Passwort. Damit kommst du an alle anderen. Denk dir aus den fünf Wörtern eine kleine Geschichte aus, dann bleiben sie hängen.
     roll:
       en: Roll again
       de: Neu würfeln
@@ -221,12 +221,12 @@ start:
     # Before the vault is made, on the page with the words and on the one for an
     # own password.
     nobody_resets:
-      en: Nobody can reset it. An emergency sheet for it comes right after.
-      de: "Niemand kann es zurücksetzen.\nGleich danach gibt es ein Notfallblatt dafür."
+      en: Nobody can reset it. In a moment you can print an emergency sheet to write it on.
+      de: "Niemand kann es zurücksetzen.\nGleich kannst du ein Notfallblatt drucken, auf das du es schreibst."
   confirm:
     title:
-      en: Once from memory
-      de: Einmal aus dem Kopf
+      en: Now from memory
+      de: Jetzt aus dem Kopf
     words:
       en: "Type the five words.\nThe space bar takes you to the next one."
       de: "Tipp die fünf Wörter ein.\nMit der Leertaste springst du zum nächsten."
@@ -261,17 +261,17 @@ start:
       de: Noch mal ansehen
     wrong:
       word:
-        en: The %{nth} word was a different one.
+        en: The %{nth} word was different.
         de: Das %{nth} Wort war ein anderes.
       two:
-        en: The %{nth} and the %{second} word were different ones.
+        en: The %{nth} and the %{second} word were different.
         de: Das %{nth} und das %{second} Wort waren andere.
       several:
-        en: Several words were different ones.
+        en: Several words were different.
         de: Mehrere Wörter waren andere.
       own:
-        en: That was a different one. Feel free to look again.
-        de: Das war ein anderes. Schau ruhig noch mal nach.
+        en: That is not the password you chose. Feel free to look again.
+        de: Das ist nicht das Passwort, das du gewählt hast. Schau ruhig noch mal nach.
       calm:
         en: Feel free to look again. Nothing has been created yet.
         de: Schau ruhig noch mal nach. Es ist noch nichts angelegt.
@@ -326,8 +326,8 @@ start:
       en: "All lowercase,\nwith spaces\nin between"
       de: "Alles klein,\nmit Leerzeichen\ndazwischen"
     only_here:
-      en: Only here, not afterwards.
-      de: Nur noch hier, danach nicht mehr.
+      en: Shown only here, not later.
+      de: Nur hier zu sehen, später nicht mehr.
     # In place of the row with "Show" after a lock.
     cleared:
       en: FerrisPass forgot the password when it was locked. Write it down from memory.
@@ -457,8 +457,8 @@ start:
   # Somebody has a KeePass file already.
   existing:
     title:
-      en: Your KeePass file
-      de: Deine KeePass-Datei
+      en: Your vault file
+      de: Deine Tresor-Datei
     text:
       en: It stays where it is and stays a KeePass file. Other apps can still open it.
       de: Sie bleibt, wo sie ist, und bleibt eine KeePass-Datei. Andere Programme können sie weiter öffnen.
@@ -482,14 +482,14 @@ start:
       en: It is not on this Mac
       de: Sie liegt nicht auf diesem Mac
     not_keepass:
-      en: “%{file}” is not a KeePass file. It has to end in .kdbx.
-      de: „%{file}“ ist keine KeePass-Datei. Sie muss auf .kdbx enden.
+      en: “%{file}” is not a vault. The file has to end in .kdbx.
+      de: „%{file}“ ist kein Tresor. Die Datei muss auf .kdbx enden.
     not_fetched:
       en: The file did not arrive from iCloud Drive. Try again.
       de: Die Datei kam nicht aus iCloud Drive an. Versuch es noch einmal.
     # From anywhere else.
     not_reached:
-      en: FerrisPass cannot get at the file. Try again.
+      en: FerrisPass can’t reach the file. Try again.
       de: FerrisPass kommt nicht an die Datei heran. Versuch es noch einmal.
     # The place is one of "start.where".
     in_folder:
@@ -506,8 +506,8 @@ start:
     # Under "That password doesn't match", for a file that was never unlocked
     # here. The file itself does not say whether it needs one.
     yubikey:
-      en: FerrisPass cannot open files with a YubiKey yet.
-      de: Dateien mit YubiKey kann FerrisPass noch nicht öffnen.
+      en: Does this vault also need a YubiKey? FerrisPass can’t unlock vaults with a YubiKey yet.
+      de: Braucht dieser Tresor auch einen YubiKey? Tresore mit YubiKey kann FerrisPass noch nicht entsperren.
   elsewhere:
     title:
       en: Where is your file?
@@ -528,8 +528,8 @@ start:
         de: Wenn sie auf diesem Mac eingerichtet sind, stehen beide im Finder wie ein Ordner. Wähl die Datei dort aus.
     sharepoint:
       text:
-        en: FerrisPass fetches it there through its link and keeps it up to date.
-        de: FerrisPass holt sie dort über ihren Link und hält sie auf dem neuesten Stand.
+        en: FerrisPass gets it from there through its link and keeps it up to date.
+        de: FerrisPass holt sie von dort über ihren Link und hält sie auf dem neuesten Stand.
     paste_link:
       en: Paste link
       de: Link einfügen
@@ -538,12 +538,12 @@ start:
       en: All done
       de: Geschafft
     here:
-      en: All here
+      en: Everything is here
       de: Alles da
     vault:
       mac:
-        en: "Your vault “%{vault}” is on this Mac, encrypted.\nFrom now on it remembers your passwords."
-        de: "Dein Tresor „%{vault}“ liegt verschlüsselt auf diesem Mac.\nAb jetzt merkt er sich deine Passwörter."
+        en: "Your vault “%{vault}” is on this Mac, encrypted.\nIt keeps the passwords you put into it."
+        de: "Dein Tresor „%{vault}“ liegt verschlüsselt auf diesem Mac.\nEr bewahrt die Passwörter auf, die du einträgst."
       icloud:
         en: "Your vault “%{vault}” is in iCloud Drive, encrypted,\nwith a copy on this Mac."
         de: "Dein Tresor „%{vault}“ liegt verschlüsselt in iCloud Drive,\nmit einer Kopie auf diesem Mac."
@@ -608,7 +608,7 @@ start:
       de: "%{entries} in %{folders}"
     not_at_once:
       en: Do not edit it in another app at the same time.
-      de: Bearbeite sie nicht gleichzeitig in einer anderen App.
+      de: Bearbeite sie nicht gleichzeitig in einem anderen Programm.
     read_only:
       en: You can view the file. To change it, convert it in KeePassXC.
       de: Du kannst die Datei ansehen. Zum Ändern wandle sie in KeePassXC um.
@@ -617,15 +617,15 @@ start:
       en: FerrisPass can only show you this vault. The person it belongs to can change that.
       de: FerrisPass kann dir diesen Tresor nur zeigen. Ändern kann das die Person, der er gehört.
     to_vault:
-      en: Straight to the vault
-      de: Direkt zum Tresor
+      en: Go to the vault
+      de: Zum Tresor gehen
   reach:
     title:
-      en: Within reach everywhere
-      de: Von überall erreichbar
+      en: Always at hand
+      de: Immer griffbereit
     try_it:
-      en: "Hold %{held}, then press %{key}.\nTry it right now."
-      de: "Halt %{held}, dann tipp %{key}.\nProbier es gleich aus."
+      en: "Quick Access gets you to your passwords from any app.\nHold down %{held} and press %{key}."
+      de: "Per Schnellzugriff kommst du überall an deine Passwörter.\nHalt %{held} gedrückt und tipp %{key}."
     # "Control, Option and Command"
     list:
       en: "%{keys} and %{last}"
@@ -635,10 +635,10 @@ start:
       de: Genau so
     works_everywhere:
       en: "This works in every app\nwhile FerrisPass is running."
-      de: "Das klappt in jeder App,\nsolange FerrisPass läuft."
+      de: "Das klappt in jedem Programm,\nsolange FerrisPass läuft."
     not_set_up:
-      en: The shortcut could not be set up, another app may have it. The chest in the menu bar works as well.
-      de: Das Kürzel ließ sich nicht einrichten, vielleicht hat es eine andere App. Über die Truhe in der Menüleiste geht es auch.
+      en: The shortcut could not be set up. Another app may have it. A click on the chest in the menu bar works as well.
+      de: Das Kürzel ließ sich nicht einrichten, vielleicht hat es ein anderes Programm. Mit einem Klick auf die Truhe in der Menüleiste geht es auch.
     # It was switched off in the settings, or the chest was and there is none.
     no_shortcut:
       en: Quick Access has no shortcut at the moment.
@@ -651,12 +651,12 @@ start:
         en: In the menu bar
         de: In der Menüleiste
       text:
-        en: A click on the chest does the same.
-        de: Ein Klick auf die Truhe tut dasselbe.
+        en: The chest opens Quick Access too.
+        de: Die Truhe öffnet den Schnellzugriff auch.
       # Without a shortcut.
       alone:
-        en: The chest opens the search in every app.
-        de: Die Truhe öffnet die Suche in jeder App.
+        en: The chest opens Quick Access.
+        de: Die Truhe öffnet den Schnellzugriff.
     login:
       # Its title is "app_settings.login.name".
       text:
@@ -683,11 +683,11 @@ start:
   # The one hint, next to the first entry of a new vault.
   first_entry:
     saved:
-      en: Saved. %{keys} bring it up anywhere.
-      de: Gesichert. Mit %{keys} holst du es überall her.
+      en: Saved. Press %{keys} to get to it from any app.
+      de: Gesichert. Mit %{keys} kommst du aus jedem Programm an den Eintrag.
     saved_without_shortcut:
-      en: Saved. The chest in the menu bar brings it up anywhere.
-      de: Gesichert. Über die Truhe in der Menüleiste holst du es überall her.
+      en: Saved. The chest in the menu bar gets you to it from any app.
+      de: Gesichert. Über die Truhe in der Menüleiste kommst du aus jedem Programm an den Eintrag.
     got_it:
       en: Got it
       de: Verstanden

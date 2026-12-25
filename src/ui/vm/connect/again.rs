@@ -204,7 +204,10 @@ fn done(settings: Option<&SyncConfig>, facts: &Facts, shown: Shown) -> Page {
                 .block(Block::Doing(steps, 1))
         }
         SyncStage::Ready => close(not_yet()),
-        SyncStage::Waiting => close(not_yet().lead(tr!("save.sync_waits"))),
+        SyncStage::Waiting => close(not_yet().lead(tr!(
+            "connect.again.worked.waiting",
+            then = tr!("save.sync_waits")
+        ))),
         // Another try would only find the same again. The settings of the vault
         // have the words for both, and what helps.
         SyncStage::Question(SyncQuestion::OtherPassword) => {

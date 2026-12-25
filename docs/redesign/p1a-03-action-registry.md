@@ -48,11 +48,11 @@ The commands so far:
 | `entry.open_url` | Open address | Adresse öffnen | `alt-enter` | Panel |
 | `entry.show_in_app` | Show in FerrisPass | In FerrisPass zeigen | `cmd-o` | Panel |
 | `app.new_entry` | New entry | Neuer Eintrag | `cmd-n` | Panel, while no entry is selected |
-| `app.generate_password` | Generate password | Passwort erzeugen | `alt-cmd-g` | Panel |
+| `app.generate_password` | Roll a new password | Neues Passwort würfeln | `alt-cmd-g` | Panel |
 | `app.quick_access` | Quick Access | Schnellzugriff | | menu bar item |
 | `app.open` | Open FerrisPass | FerrisPass öffnen | | Panel, menu bar item |
 | `app.sync_now` | Sync now | Jetzt abgleichen | | menu bar item |
-| `app.clear_copy` | Clear copy now | Kopie jetzt löschen | | menu bar item |
+| `app.clear_copy` | Clear clipboard now | Zwischenablage jetzt leeren | | menu bar item |
 | `app.lock_all` | Lock everything | Alles sperren | `cmd-l` | Panel, menu bar item |
 | `app.settings` | Settings | Einstellungen | `cmd-,` | Panel, menu bar item |
 | `app.quit` | Quit | Beenden | `cmd-q` | menu bar item |
@@ -77,11 +77,11 @@ Each row reads its word with `tr!("action.<verb>.label")` in a small function, s
 - Commands on an entry are hidden while the app is locked and while nothing is selected.
 - Copy code needs a one-time code, Copy user name a user name, Copy address any address.
 - Open address opens only http and https. An address without a scheme, such as `github.com/login`, counts as https, because that is how the main window opens it. `ftp:`, `javascript:`, `file:` and other schemes can be copied but not opened.
-- Lock everything and Generate password are hidden while everything is locked. New entry is too, and while an entry is selected.
-- Sync now is disabled while everything is locked. Whether a vault syncs, and for Clear copy now whether a copy is there, the context does not say; the menu bar item leaves those rows out itself.
+- Lock everything and Roll a new password are hidden while everything is locked. New entry is too, and while an entry is selected.
+- Sync now is disabled while everything is locked. Whether a vault syncs, and for Clear clipboard now whether a copy is there, the context does not say; the menu bar item leaves those rows out itself.
 - Quick Access, Open FerrisPass, Settings, Quit and Close are always there.
 
-`for_surface(surface, ctx)` lists what a surface shows, in table order, without the hidden commands. For the menu bar item that is Quick Access, Open FerrisPass, Sync now, Clear copy now, Lock everything, Settings and Quit.
+`for_surface(surface, ctx)` lists what a surface shows, in table order, without the hidden commands. For the menu bar item that is Quick Access, Open FerrisPass, Sync now, Clear clipboard now, Lock everything, Settings and Quit.
 
 ## Return and production systems
 

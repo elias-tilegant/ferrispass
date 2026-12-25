@@ -9,7 +9,7 @@ use crate::app::EditorState;
 use crate::app::editor::Addition;
 use crate::app::settings::{TextSize, ThemeChoice};
 use crate::i18n::{Language, shown_in};
-use crate::keepass::{Deleted, EntryDraft, FieldQuestion};
+use crate::keepass::{Deleted, EntryDraft, FieldQuestion, SaveTrouble};
 use crate::ui::ds::{self, components::main_window::heard};
 use crate::ui::windows::main::tests::change_folder;
 
@@ -20,6 +20,32 @@ impl App {
     fn is_heard(&self, cx: &mut TestAppContext, words: &str) -> bool {
         let said = heard::again(&mut self.see(cx));
         said.iter().any(|it| it.name == words || it.value == words)
+    }
+
+    /// What the bar offers, from left to right.
+    fn verbs(&self, cx: &mut TestAppContext) -> Vec<String> {
+        const VERBS: [&str; 9] = [
+            "Discard",
+            "Keep editing",
+            "Cancel",
+            "Close",
+            "Save",
+            "Save again",
+            "Choose…",
+            "Restore and save",
+            "Save as a new entry",
+        ];
+        let said = heard::again(&mut self.see(cx));
+        let names = said.into_iter().map(|it| it.name);
+        names.filter(|it| VERBS.contains(&it.as_str())).collect()
+    }
+
+    fn fails_because(&self, cx: &mut TestAppContext, trouble: SaveTrouble) {
+        self.state
+            .update(cx, |state, cx| state.pretend_the_reason_is(trouble, cx));
+        cx.run_until_parked();
+        let state = self.form(cx, |form| form.state);
+        assert_eq!(state, EditorState::NotSaved(trouble));
     }
 
     fn types_on(&self, cx: &mut TestAppContext) {
@@ -45,6 +71,106 @@ impl App {
         let now = self.state.read_with(cx, |state, _| state.unsaved_vaults());
         assert!(now.first().is_some_and(|now| *now != vault), "it was tried");
     }
+}
+
+/// The bar promises only what can happen. Where the same save never works
+/// there is no button for it, and the keyboard is on "Close". Two versions of
+/// an entry have to be chosen from first.
+#[gpui::test]
+fn no_save_is_offered_where_none_can_work(cx: &mut TestAppContext) {
+    use SaveTrouble::*;
+    let app = failed(cx);
+    let again = ["Discard", "Close", "Save again"];
+    assert_eq!(app.verbs(cx), again);
+    let hopeless = [ChangedElsewhere, OtherKey, CostQuestion, TooLarge, TooMuch];
+    for trouble in hopeless {
+        app.fails_because(cx, trouble);
+        assert_eq!(app.verbs(cx), ["Discard", "Close"], "{trouble:?}");
+        assert!(app.focus_of(cx, |focus| &focus.close), "{trouble:?}");
+        assert!(app.at(cx, "fp-save-button").is_none(), "{trouble:?}");
+        // The next reason is one that passes, and the button is back.
+        app.fails_because(cx, NoRoom);
+        assert_eq!(app.verbs(cx), again);
+        assert!(app.focus_of(cx, |focus| &focus.save), "{trouble:?}");
+    }
+    app.fails_because(cx, BothChanged);
+    assert_eq!(app.verbs(cx), ["Discard", "Close", "Choose…"]);
+    assert!(app.focus_of(cx, |focus| &focus.save));
+}
+
+/// Two answers need a save whatever the file does: the one on leaving, and the
+/// one to a field that was changed elsewhere as well. A vault that is too full
+/// can have room again after a change in this form.
+#[gpui::test]
+fn what_is_asked_can_be_answered_after_any_failure(cx: &mut TestAppContext) {
+    let app = failed(cx);
+    app.fails_because(cx, SaveTrouble::TooLarge);
+    app.types_on(cx);
+    assert_eq!(app.verbs(cx), ["Discard", "Close", "Save again"]);
+    app.fails_because(cx, SaveTrouble::OtherKey);
+    assert_eq!(app.verbs(cx), ["Discard", "Close"]);
+    app.goes_to_alarm(cx);
+    assert_eq!(app.verbs(cx), ["Discard", "Keep editing", "Save"]);
+    app.answers(cx, "escape");
+    app.with(cx, |view, window, cx| {
+        let editor = view.editor.as_mut().expect("open");
+        editor.questions = vec![asked_about(EntryField::Notes)];
+        view.form_changed(window, cx);
+    });
+    assert_eq!(app.verbs(cx), ["Discard", "Close", "Save"]);
+}
+
+/// Whoever leaves an entry that was deleted elsewhere is told what a save does
+/// there: it takes the entry out of the trash, or makes a new one.
+#[gpui::test]
+fn the_question_says_what_a_save_does_to_a_deleted_entry(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    let key = app.edit_entry(cx, "Mailbox");
+    app.typed(cx, "X");
+    app.state.update(cx, |state, cx| {
+        state.delete_entry(key.as_str(), cx).expect("it is deleted");
+    });
+    cx.run_until_parked();
+    app.keys(cx, "cmd-s");
+    let save = "Restore and save";
+    assert_eq!(app.verbs(cx), ["Cancel", save]);
+    app.goes_to_alarm(cx);
+    assert_eq!(app.verbs(cx), ["Discard", "Keep editing", save]);
+    app.with(cx, |view, _, cx| {
+        let editor = view.editor.as_mut().expect("open");
+        editor.deleted = Some(Deleted::ForGood);
+        cx.notify();
+    });
+    let save = "Save as a new entry";
+    assert_eq!(app.verbs(cx), ["Discard", "Keep editing", save]);
+}
+
+fn asked_about(field: EntryField) -> FieldQuestion {
+    FieldQuestion {
+        field,
+        theirs: None,
+        removed_here: false,
+        secret: false,
+    }
+}
+
+/// "Save" does not wait for an answer to each field: it keeps what is in the
+/// form. The line over the fields says so.
+#[gpui::test]
+fn several_changes_from_elsewhere_do_not_hold_a_save_up(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    app.edit_entry(cx, "Mailbox");
+    app.typed(cx, "X");
+    app.with(cx, |view, window, cx| {
+        let editor = view.editor.as_mut().expect("open");
+        editor.questions = vec![
+            asked_about(EntryField::Notes),
+            asked_about(EntryField::Username),
+        ];
+        view.form_changed(window, cx);
+    });
+    let words = "2 fields were changed elsewhere too. If you save, your values are kept.";
+    assert!(app.is_heard(cx, words));
 }
 
 /// Whoever types on and leaves is asked about that alone, and "Discard" takes

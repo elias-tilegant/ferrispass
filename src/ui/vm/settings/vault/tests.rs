@@ -168,7 +168,7 @@ fn a_locked_vault_has_a_way_to_unlock_it_its_sheet_its_file_and_the_end() {
     assert_eq!(facts.cost(), None);
     // What goes with it is known for a locked one as well, and what stays.
     let says = facts.remove().says;
-    assert!(says.contains("Touch ID and sync"));
+    assert!(says.contains("Touch ID is turned off and sync is disconnected"));
     assert!(says.contains("here and in SharePoint"), "{says}");
 }
 
@@ -206,7 +206,7 @@ fn a_private_vault_reads_like_the_design() {
         [
             (
                 "Master-Passwort",
-                "Ältere Kopien der Datei lassen sich weiter mit dem alten öffnen.",
+                "Nach einer Änderung lassen sich ältere Kopien der Datei weiter mit dem bisherigen Passwort öffnen.",
                 &[Act::ChangePassword][..]
             ),
             (
@@ -218,7 +218,7 @@ fn a_private_vault_reads_like_the_design() {
             ),
             (
                 "FerrisPass gleicht diesen Tresor nicht ab",
-                "Mit einem Abgleich hast du ihn auch auf deinen anderen Macs.",
+                "Beim Abgleich liegt eine verschlüsselte Kopie in der Cloud, zum Beispiel in iCloud Drive. So hast du den Tresor auch auf deinen anderen Macs.",
                 &[Act::SetUpSync]
             ),
             ("personal.kdbx", "Im Ordner Documents", &[Act::ShowFile]),
@@ -321,7 +321,7 @@ fn touch_id_is_promised_only_to_a_vault_that_uses_it() {
     let said = |facts: &Facts| about(&facts.page().password.expect("a row")).to_owned();
     assert!(!said(&facts).contains("Touch ID"));
     facts.stored.touch_id = true;
-    assert!(said(&facts).ends_with("Touch ID keeps working."));
+    assert!(said(&facts).ends_with("Touch ID keeps working after a change."));
     facts.touch_id_is_outdated = true;
     assert!(said(&facts).ends_with("Turn Touch ID off and on again."));
     // A vault that opens with its key file alone has no password to change.
@@ -380,7 +380,7 @@ fn a_key_file_is_shown_where_it_was_and_only_if_it_still_is() {
     facts.key_file_is_there = false;
     let gone = facts.page().key_file.expect("a row");
     assert_eq!((&*gone.acts, gone.sign), (&[][..], Sign::Attention));
-    assert!(about(&gone).contains("before you lock the vault"));
+    assert!(about(&gone).contains("FerrisPass also locks by itself"));
 }
 
 #[test]
@@ -446,25 +446,25 @@ fn the_state_of_the_sync_reads_like_the_design() {
             SharePoint,
             SyncStage::Running,
             "Gleicht ab …",
-            "Zuletzt abgeglichen heute, 10:42.",
+            "Zuletzt abgeglichen: heute, 10:42.",
         ),
         (
             SharePoint,
             SyncStage::Failed(SyncFailure::Offline),
             "Offline",
-            "Zuletzt abgeglichen heute, 10:42.",
+            "Zuletzt abgeglichen: heute, 10:42.",
         ),
         (
             SharePoint,
             SyncStage::Waiting,
-            "Wartet",
-            "Die Synchronisierung geht weiter, wenn der Tresor das nächste Mal gesichert wird.",
+            "Abgleich beim Sichern",
+            "Fragt FerrisPass im Hauptfenster nach der Datei, antworte erst dort.",
         ),
         (
             SharePoint,
             SyncStage::SignInNeeded,
-            "Anmelden nötig",
-            "Zuletzt abgeglichen heute, 10:42.",
+            "Anmeldung nötig",
+            "Zuletzt abgeglichen: heute, 10:42.",
         ),
         (
             SharePoint,
@@ -476,13 +476,39 @@ fn the_state_of_the_sync_reads_like_the_design() {
             ICloudDrive,
             SyncStage::Failed(SyncFailure::FileGone),
             "Nicht abgeglichen",
-            "Die Datei liegt nicht mehr in iCloud Drive. \
-             Trenne sie und richte den Abgleich neu ein.",
+            "Die Datei liegt nicht mehr in iCloud Drive. Dein Tresor ist noch auf diesem Mac. \
+             Trenne den Abgleich und richte ihn dann neu ein.",
         ),
     ];
     for (place, stage, name, about) in cases {
         assert_eq!(shown(place, stage), (name.into(), about.into()));
     }
+}
+
+/// Whoever reads that the file is gone from the cloud hears that the vault is
+/// not, unless its file is gone here as well.
+#[test]
+fn a_copy_that_is_gone_is_not_the_vault() {
+    let said = |file_is_there| {
+        let stage = SyncStage::Failed(SyncFailure::FileGone);
+        let mut facts = synced(SyncProvider::SharePoint, stage);
+        facts.file_is_there = file_is_there;
+        about(&sync_row(&facts)).to_owned()
+    };
+    let gone = "The file is no longer in SharePoint.";
+    assert_eq!(
+        said(true),
+        format!("{gone} Your vault is still on this Mac. Disconnect, then set sync up again.")
+    );
+    assert_eq!(said(false), gone);
+}
+
+/// The question about two versions has one name everywhere. The one about the
+/// cost is another.
+#[test]
+fn two_versions_are_chosen_and_the_cost_is_reviewed() {
+    let buttons = [Act::LookAtVersions, Act::LookAtCost].map(Act::label);
+    assert_eq!(buttons, ["Choose…", "Review…"]);
 }
 
 /// The time of the last sync counts from the start of the app, and before the
@@ -526,14 +552,16 @@ fn a_copy_that_does_not_open_says_what_helps() {
         said(true, None),
         "Dein Master-Passwort passt nicht zur Kopie in SharePoint. \
          Hast du das Passwort auf einem anderen Gerät geändert, ändere es hier auf dasselbe. \
-         Weißt du nichts davon, trenne den Abgleich."
+         Weißt du nichts davon, frag die Person, mit der du den Tresor teilst. \
+         Gibt es keine, trenne den Abgleich."
     );
     assert!(said(true, Some("/keys/a.keyx")).contains("Passwort und deiner Schlüsseldatei geht"));
     assert_eq!(
         said(false, Some("/keys/a.keyx")),
         "Mit deiner Schlüsseldatei geht die Kopie in SharePoint nicht auf. \
          Hast du auf einem anderen Gerät geändert, was sie aufschließt, mach das dort \
-         rückgängig und gleiche noch einmal ab. Sonst trenne den Abgleich."
+         rückgängig und gleiche noch einmal ab. Sonst frag die Person, mit der du den \
+         Tresor teilst. Gibt es keine, trenne den Abgleich."
     );
 }
 
@@ -683,15 +711,15 @@ fn removing_names_what_goes_and_what_stays() {
     assert_eq!(asks(false, false), stays);
     assert_eq!(
         asks(true, false),
-        format!("{stays} Touch ID for this vault is deleted.")
+        format!("{stays} Touch ID is turned off for this vault.")
     );
     assert_eq!(
         asks(false, true),
-        format!("{stays} Sync for this vault is deleted.")
+        format!("{stays} Sync for this vault is disconnected.")
     );
     assert_eq!(
         asks(true, true),
-        format!("{stays} Touch ID and sync for this vault are deleted.")
+        format!("{stays} Touch ID is turned off and sync is disconnected for this vault.")
     );
     let hides = Facts {
         stored: StoredForVault {
@@ -709,14 +737,14 @@ fn removing_names_what_goes_and_what_stays() {
     facts.sign_in = SignIn::Deleted;
     assert_eq!(
         facts.remove().says,
-        "The file stays, here and in SharePoint. Sync for this vault is deleted. \
+        "The file stays, here and in SharePoint. Sync for this vault is disconnected. \
          The sign-in to Microsoft is deleted on this Mac."
     );
     let nothing = Facts {
         file_is_there: false,
         ..private()
     };
-    assert_eq!(nothing.remove().says, "It only leaves the list.");
+    assert_eq!(nothing.remove().says, "It is only removed from the list.");
     assert_eq!(nothing.page().end.about, None);
 }
 
@@ -1232,7 +1260,13 @@ fn check(facts: &Facts) {
     must(!has("OneDrive") || facts.in_onedrive, "not in OneDrive");
     must(!has("Microsoft") || microsoft, "no vault needs Microsoft");
     let icloud = facts.place == Some(SyncProvider::ICloudDrive) || (facts.in_icloud && file);
-    must(!has("iCloud") || icloud, "nothing is in iCloud Drive");
+    // It is an example where sync is offered, and only there.
+    let offer = tr!("vault_settings.sync.why_sync");
+    let speaks = |words: &String| words.contains("iCloud") && offer != words.as_str();
+    must(
+        !words.iter().any(speaks) || icloud,
+        "nothing is in iCloud Drive",
+    );
 
     // Every button leads somewhere, and what it gives away stands beside it.
     let acts: Vec<Act> = rows(&page)

@@ -73,10 +73,10 @@ main:
       en: locked
       de: gesperrt
     vault_attention:
-      en: needs you
-      de: braucht dich
+      en: needs attention
+      de: braucht Aufmerksamkeit
     folder_closed:
-      en: folded in
+      en: collapsed
       de: eingeklappt
   folder:
     word:
@@ -182,7 +182,7 @@ main:
       de: Offline
     sign_in_needed:
       en: Sign-in needed
-      de: Anmelden nötig
+      de: Anmeldung nötig
     decision:
       en: Decision needed
       de: Entscheidung nötig
@@ -202,11 +202,11 @@ main:
         en: Sync of %{vault}
         de: Abgleich von %{vault}
       title:
-        en: "%{vault} is not syncing"
-        de: "%{vault} gleicht nicht ab"
+        en: “%{vault}” is not syncing
+        de: „%{vault}“ wird nicht abgeglichen
       last:
         en: Last synced %{when}.
-        de: Zuletzt abgeglichen %{when}.
+        de: "Zuletzt abgeglichen: %{when}."
       waiting:
         one:
           en: One change since then is on this Mac only.
@@ -350,11 +350,11 @@ main:
     # What VoiceOver says once, when the copy is made.
     copied_says:
       one:
-        en: "%{field} copied, cleared in %{count} second"
-        de: "%{field} kopiert, wird in %{count} Sekunde geleert"
+        en: "%{field} copied, on the clipboard for %{count} second"
+        de: "%{field} kopiert, noch %{count} Sekunde in der Zwischenablage"
       other:
-        en: "%{field} copied, cleared in %{count} seconds"
-        de: "%{field} kopiert, wird in %{count} Sekunden geleert"
+        en: "%{field} copied, on the clipboard for %{count} seconds"
+        de: "%{field} kopiert, noch %{count} Sekunden in der Zwischenablage"
     # The same for a copy the settings say to keep.
     copied_kept:
       en: "%{field} copied"
@@ -366,10 +366,6 @@ main:
     copied_short:
       en: Copied, %{seconds} s
       de: Kopiert, %{seconds} s
-    # At the field, once the copy is gone from the clipboard.
-    cleared:
-      en: Cleared
-      de: Geleert
   tools:
     new_entry:
       en: New entry
@@ -410,24 +406,24 @@ main:
       de: Passwort läuft heute ab
     expires_in:
       one:
-        en: Password expires in %{count} day
-        de: Passwort läuft in %{count} Tag ab
+        en: Password expires tomorrow
+        de: Passwort läuft morgen ab
       other:
         en: Password expires in %{count} days
         de: Passwort läuft in %{count} Tagen ab
     expired_today:
-      en: Password has expired today
-      de: Passwort ist heute abgelaufen
+      en: Password expired today
+      de: Passwort seit heute abgelaufen
     expired_since:
       one:
-        en: Password expired %{count} day ago
-        de: Passwort seit %{count} Tag abgelaufen
+        en: Password expired yesterday
+        de: Passwort seit gestern abgelaufen
       other:
         en: Password expired %{count} days ago
         de: Passwort seit %{count} Tagen abgelaufen
     change_password:
       en: Change password
-      de: Passwort wechseln
+      de: Passwort ändern
     new_password:
       en: New password, taken over at %{time}
       de: Neues Passwort, übernommen um %{time}
@@ -451,15 +447,15 @@ main:
     # In the place of a title, for an entry without one.
     untitled:
       en: Untitled
-      de: Ohne Titel
+      de: Ohne Namen
   action:
     # The system by its id and client, such as NHP 100, or by its title.
     sign_in:
       en: Sign in to %{system}
       de: In %{system} anmelden
     sign_in_confirmed:
-      en: Yes, sign in to %{system}
-      de: Ja, in %{system} anmelden
+      en: Sign in to %{system} anyway
+      de: Trotzdem in %{system} anmelden
     # Under the question before a production system, where quick access says
     # "NHP 100 as N.WEISS": the vault hides who signs in.
     user_hidden:
@@ -485,8 +481,8 @@ main:
       de: Endgültig löschen …
     # The answer to the question what deleting forever means.
     delete_forever_confirmed:
-      en: Yes, delete forever
-      de: Ja, endgültig löschen
+      en: Delete forever
+      de: Endgültig löschen
     complete:
       en: Add it
       de: Ergänzen
@@ -499,7 +495,7 @@ main:
       de: "Es fehlt noch: %{fields}."
     # The field is one of those above, such as "Server".
     refused:
-      en: "“%{field}” has a sign in it that SAP GUI does not take: &, = or a line break."
+      en: "“%{field}” contains a character SAP GUI does not accept: &, = or a line break."
       de: "In „%{field}“ steht ein Zeichen, das SAP GUI nicht annimmt: &, = oder ein Zeilenumbruch."
     # The same field, with thousands of letters in it. FerrisPass does not read
     # all of them before a sign-in, and does not guess.
@@ -533,7 +529,7 @@ main:
       de: Feld ohne Namen
     # For a field somebody added to the entry, by its name.
     copy_failed:
-      en: "“%{field}” couldn't be copied."
+      en: "“%{field}” couldn’t be copied."
       de: "„%{field}“ ließ sich nicht kopieren."
     nothing_to_copy:
       en: "“%{field}” is empty."
@@ -627,7 +623,7 @@ main:
   recent:
     title:
       en: Back to where you were
-      de: Weiter, wo du warst
+      de: Hier warst du zuletzt
     hint:
       en: Or search with ⌘F.
       de: Oder such mit ⌘F.
@@ -660,8 +656,8 @@ main:
       de: Er wartet auf deinen ersten Eintrag.
     playful:
       text:
-        en: Ferris has cleared his things out. Create your first entry.
-        de: Ferris hat schon Platz gemacht. Leg deinen ersten Eintrag an.
+        en: This is Ferris. He has made room for your first entry.
+        de: Das ist Ferris. Er hat Platz für deinen ersten Eintrag gemacht.
     create:
       en: Create first entry
       de: Ersten Eintrag anlegen
@@ -710,11 +706,11 @@ main:
       de: Nichts gefunden
     # What the search really goes through. Notes are not part of it.
     searched:
-      en: Searched names, users, addresses, folders and tags.
+      en: Searched names, user names, addresses, folders and tags.
       de: Gesucht in Namen, Benutzern, Adressen, Ordnern und Schlagwörtern.
     playful:
       searched:
-        en: "Ferris turned everything upside down: names, users, addresses, folders and tags."
+        en: "Ferris turned everything upside down: names, user names, addresses, folders and tags."
         de: "Ferris hat alles auf den Kopf gestellt: Namen, Benutzer, Adressen, Ordner und Schlagwörter."
     # In front of the vaults: searched, unlocked but not searched, locked.
     in:
@@ -745,9 +741,6 @@ main:
     roll:
       en: Roll
       de: Würfeln
-    roll_name:
-      en: Roll a new password
-      de: Neues Passwort würfeln
     # In the empty field, and in one that has less room.
     empty:
       en: Type or roll
@@ -764,7 +757,7 @@ main:
       de: Gemischt
     easy_to_type:
       en: Easy to type
-      de: Abtippbar
+      de: Leicht zu tippen
     words:
       en: Words
       de: Wörter
@@ -918,8 +911,8 @@ main:
         de: in %{count} Tagen
     # The key of a one-time code.
     key_empty:
-      en: Key or link from the website
-      de: Schlüssel oder Link von der Website
+      en: Key or link next to the QR code
+      de: Schlüssel oder Link beim QR-Code
     key_empty_short:
       en: Key or link
       de: Schlüssel oder Link
@@ -927,8 +920,8 @@ main:
       en: Go to %{field}
       de: Zum Feld %{field}
     applies_to:
-      en: Once saved, this applies to all in %{vault}.
-      de: Gilt nach dem Sichern für alle in %{vault}.
+      en: Once saved, this applies to everyone in “%{vault}”.
+      de: Gilt nach dem Sichern für alle in „%{vault}“.
     # Something is not what is saved, and the way back.
     changed:
       en: changed
@@ -969,12 +962,21 @@ main:
     discard:
       en: Discard
       de: Verwerfen
+    # The line over the fields. "Save" saves at once and keeps what is in the
+    # form.
+    changed_elsewhere:
+      one:
+        en: "%{count} field was changed elsewhere too. If you save, your value is kept."
+        de: "%{count} Feld wurde inzwischen auch woanders geändert. Wenn du sicherst, gilt dein Wert."
+      other:
+        en: "%{count} fields were changed elsewhere too. If you save, your values are kept."
+        de: "%{count} Felder wurden inzwischen auch woanders geändert. Wenn du sicherst, gelten deine Werte."
     keep_editing:
       en: Keep editing
       de: Weiter bearbeiten
     keep_editing_short:
-      en: Back
-      de: Zurück
+      en: Stay
+      de: Bleiben
     close:
       en: Close
       de: Schließen
@@ -987,10 +989,10 @@ main:
     # The password was changed elsewhere too, and this one is saved now. Two
     # sentences, each on a line of its own.
     yours_applies:
-      en: "If you save, your password applies.\nThe other one stays under Earlier versions."
-      de: "Wenn du sicherst, gilt dein Passwort.\nDas andere bleibt unter Frühere Versionen."
+      en: "If you save, your password is kept.\nThe other one stays under “Earlier versions”."
+      de: "Wenn du sicherst, gilt dein Passwort.\nDas andere bleibt unter „Frühere Versionen“."
     yours_applies_field:
-      en: If you save, your value applies.
+      en: If you save, your value is kept.
       de: Wenn du sicherst, gilt dein Wert.
     # Why "Save" cannot save yet.
     nothing_changed:
@@ -1011,8 +1013,8 @@ main:
     # A sync, or somebody who gave the change up elsewhere, took what was saved
     # here out of the vault again.
     saved_is_replaced:
-      en: "No longer saved: the vault has something else by now. What you typed is still here."
-      de: "Nicht mehr gesichert: Im Tresor steht inzwischen etwas anderes. Deine Eingabe ist noch da."
+      en: Your change is no longer in the vault. Something else is there now. What you typed is still here.
+      de: Deine Änderung steht nicht mehr im Tresor, dort steht jetzt etwas anderes. Deine Eingabe ist noch da.
 # The question before the first sign-in to a production system since the
 # vault was unlocked. "SAP client" is a word of SAP entries. The system comes
 # with the folders it is in, "Nordhafen AG, SAP, NHP": two customers can both
@@ -1029,3 +1031,8 @@ entry:
     server_empty:
       en: Application server or address
       de: Anwendungsserver oder Adresse
+  # A command for an entry that a dialog lies over.
+  covered:
+    nothing_copied:
+      en: Nothing copied. Close this first.
+      de: Nichts kopiert. Schließ das hier zuerst.

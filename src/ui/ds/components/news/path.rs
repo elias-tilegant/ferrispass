@@ -185,7 +185,7 @@ mod tests {
     #[gpui::test]
     fn what_is_copied_has_no_breaks(cx: &mut TestAppContext) {
         let path = "/Applications/.ferrispass-update-Ab12Cd/FerrisPass.app";
-        let text = format!("A copy of the app as it was is at {path}.");
+        let text = format!("A copy of the previous FerrisPass is at {path}.");
         let shown = SharedString::from(text.clone());
         let cx = probe::window(cx, move |_, _| {
             let sentence = WithPath {

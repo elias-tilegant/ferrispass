@@ -115,7 +115,7 @@ connect:
       en: The code is on its way
       de: Der Code kommt gleich
     text:
-      en: FerrisPass gets it from Microsoft. You type it in your browser then.
+      en: Microsoft is about to send it. You then type it in your browser.
       de: FerrisPass holt ihn bei Microsoft. Du tippst ihn dann im Browser ein.
   code:
     copy_and_open:
@@ -265,8 +265,8 @@ connect:
       de: Später
   not_signed_in:
     title:
-      en: One more sign-in
-      de: Noch einmal anmelden
+      en: Sign in again
+      de: Erneut anmelden
     then:
       en: For the first sync, Microsoft asks for your account once more.
       de: Für den ersten Abgleich fragt Microsoft noch einmal nach deinem Konto.
@@ -292,7 +292,7 @@ connect:
       en: Free up space
       de: Platz schaffen
     trash:
-      en: Empty the Trash in Finder, for example, and try again.
+      en: Empty the trash in Finder, for example, and try again.
       de: Leer zum Beispiel im Finder den Papierkorb und versuch es noch einmal.
     trash_there:
       en: Empty the recycle bin of your OneDrive, for example, and try again.
@@ -321,7 +321,7 @@ connect:
       de: Dieses Konto darf in OneDrive keine Datei anlegen. Angelegt ist noch nichts.
     vault:
       en: The sign-in worked, but this account cannot get to the file. The sign-in has not been saved.
-      de: Angemeldet bist du, aber dieses Konto kommt an die Datei nicht heran. Gespeichert ist die Anmeldung nicht.
+      de: Angemeldet bist du, aber dieses Konto kommt an die Datei nicht heran. Die Anmeldung wurde nicht übernommen.
     ask:
       en: If it belongs to somebody else, ask them for access.
       de: Gehört sie jemand anderem, bitte dort um Zugriff.
@@ -351,7 +351,7 @@ connect:
       de: Das hat nicht geklappt
     sign_in:
       en: The sign-in has not been saved. Your vault works as always.
-      de: Die Anmeldung ist nicht gespeichert. Dein Tresor funktioniert wie immer.
+      de: Die Anmeldung wurde nicht übernommen. Dein Tresor funktioniert wie immer.
   # The last part was sent, and no answer came. Or a copy that is not wanted
   # any more could not be removed.
   maybe_there:
@@ -379,8 +379,8 @@ connect:
   # Signing in again for a vault that syncs.
   again:
     title:
-      en: Sign in once more
-      de: Einmal neu anmelden
+      en: Sign in again
+      de: Erneut anmelden
     text:
       en: Microsoft asks now and then. Type this code in your browser and use the same account as before.
       de: Microsoft fragt ab und zu nach. Tipp im Browser diesen Code ein und nimm dein Konto von bisher.
@@ -414,7 +414,7 @@ connect:
         de: Das war ein anderes Konto
       text:
         en: "“%{vault}” belongs to the account you used before. Nothing has been synced, and the new sign-in has not been saved."
-        de: "„%{vault}“ hängt an deinem Konto von bisher. Abgeglichen wurde nichts, und die neue Anmeldung ist nicht gespeichert."
+        de: "„%{vault}“ hängt an deinem Konto von bisher. Abgeglichen wurde nichts, und die neue Anmeldung wurde nicht übernommen."
       before:
         en: Before
         de: Bisher
@@ -452,6 +452,10 @@ connect:
       not_synced:
         en: Only the sync has not worked yet.
         de: Nur der Abgleich hat noch nicht geklappt.
+      # `then` says what it can wait for.
+      waiting:
+        en: The sync goes on with the next save. %{then}
+        de: Der Abgleich geht beim nächsten Sichern weiter. %{then}
       offline:
         en: For the sync, Microsoft cannot be reached right now.
         de: Für den Abgleich ist Microsoft gerade nicht erreichbar.
@@ -491,7 +495,7 @@ connect:
         de: Keine Anmeldung mehr nötig
       text:
         en: The sync of “%{vault}” has been disconnected or changed in the meantime. The sign-in has not been saved.
-        de: Der Abgleich von „%{vault}“ wurde inzwischen getrennt oder geändert. Die Anmeldung ist nicht gespeichert.
+        de: Der Abgleich von „%{vault}“ wurde inzwischen getrennt oder geändert. Die Anmeldung wurde nicht übernommen.
   # How the vault gets to another Mac.
   elsewhere:
     title:
@@ -541,11 +545,11 @@ connect:
       en: Type the master password of the copy. It is a different one there.
       de: Tipp das Master-Passwort der Kopie ein. Dort ist es ein anderes.
     with_key_file:
-      en: Choose “%{verb}” there too.
-      de: Wähl dort auch „%{verb}“.
+      en: Click “%{verb}” there too.
+      de: Klick dort auch auf „%{verb}“.
     key_file_alone:
-      en: Choose “%{verb}” and take that file. The vault has no password.
-      de: Wähl „%{verb}“ und nimm diese Datei. Ein Passwort hat der Tresor nicht.
+      en: Click “%{verb}” and take that file. The vault has no password.
+      de: Klick auf „%{verb}“ und nimm diese Datei. Ein Passwort hat der Tresor nicht.
     link:
       en: Copy the link to the file here.
       de: Kopier hier den Link zur Datei.
