@@ -17,9 +17,9 @@ use gpui::{
 use super::super::AccessibilityId;
 use super::super::button::PRESSED_OPACITY;
 use super::super::keycap::{keys_text, parse_keys};
-use super::control::{Press, QuietVerb, outside_ring};
+use super::control::{Press, QuietVerb, outside_ring, with_keys};
 use super::list_head::ZONE;
-use super::name::{Fitting, wrapped};
+use super::name::{Fitting, tip, wrapped};
 use super::nodes::{announced, spoken};
 use super::{EntryShape, EntryStep};
 use crate::ui::ds::ActiveTokens as _;
@@ -62,7 +62,8 @@ impl SaveButton {
         self
     }
 
-    /// Fewer words, for a narrow entry. VoiceOver reads the label.
+    /// Fewer words, for a narrow entry. VoiceOver reads the label, and a
+    /// tooltip shows it.
     pub fn short(mut self, words: impl Into<SharedString>) -> Self {
         self.short = Some(words.into());
         self
@@ -128,6 +129,8 @@ impl RenderOnce for SaveButton {
             .short
             .filter(|_| self.narrow)
             .unwrap_or_else(|| self.press.name.clone());
+        // A narrow one says less and leaves its keys out.
+        let whole = (self.narrow).then(|| with_keys(&self.press.name, Some(&keys)));
         let ring = self.ringed;
         let body = div()
             .debug_selector(|| "fp-save-button".into())
@@ -165,6 +168,7 @@ impl RenderOnce for SaveButton {
             button
                 .active(|style| style.opacity(PRESSED_OPACITY))
                 .when_some(self.unsaved, |this, count| this.aria_value(count))
+                .when_some(whole, |this, whole| this.tooltip(tip(whole)))
                 .aria_keyshortcuts(keys),
         )
         .children((ringed || ring).then(|| outside_ring(colors.focus_ring.hsla, None)))
@@ -298,9 +302,7 @@ impl RenderOnce for EditBar {
             .into_iter()
             .map(|verb| {
                 let verb = verb.in_shape(shape);
-                if gives_way {
-                    return verb.in_few_words();
-                }
+                let verb = if gives_way { verb.in_few_words() } else { verb };
                 if shape.narrow() {
                     verb.keys_unseen()
                 } else {
@@ -612,9 +614,46 @@ mod tests {
 
     /// What a save does to an entry that was deleted takes many words. In an
     /// entry that is not narrow the answers stand in one row all the same, and
-    /// "keep" has its long words wherever there is room for them.
+    /// "keep" has its long words wherever there is room for them. A narrow one
+    /// shows no keys, whatever the button says.
     #[gpui::test]
     fn the_answers_stand_in_one_row(cx: &mut TestAppContext) {
+        const LONG: &str = "Wiederherstellen und sichern";
+        // How wide "keep" and the whole row are.
+        let mut row = |width: f32, points: f32, words: &'static str, keys: bool| {
+            let cx = probe::window(cx, move |window, _| {
+                window.set_rem_size(px(points));
+                let shape = EntryShape::for_width(px(width), px(points));
+                let discard = QuietVerb::new("discard", "Verwerfen");
+                let bar = EditBar::asks(
+                    "bar",
+                    shape,
+                    "Erst sichern?",
+                    if keys {
+                        discard.keys("cmd-backspace")
+                    } else {
+                        discard
+                    },
+                    QuietVerb::new("keep", "Weiter bearbeiten").short("Bleiben"),
+                    SaveButton::new("save", words).short("Sichern"),
+                );
+                div()
+                    .debug_selector(|| "whole".into())
+                    .w(px(width - 2. * shape.margin()))
+                    .child(bar)
+                    .into_any_element()
+            });
+            let whole = cx.debug_bounds("whole").expect("the bar");
+            let verbs = cx.debug_bounds("fp-edit-verbs").expect("the answers");
+            let keep = cx.debug_bounds("fp-quiet-verb").expect("the last verb");
+            let save = cx.debug_bounds("fp-save-button").expect("the button");
+            let step = format!("{width} at {points}: {keep:?} {save:?}");
+            assert_eq!(keep.center().y, save.center().y, "{step}");
+            assert!(keep.right() <= save.left(), "{step}");
+            assert!(verbs.left() >= whole.left(), "{step}");
+            assert!(save.right() <= whole.right() + px(0.5), "{step}");
+            (keep.size.width, verbs.size.width)
+        };
         for (width, points, fewer) in [
             (521., 13., true),
             (600., 13., true),
@@ -624,37 +663,43 @@ mod tests {
             (628., 13., false),
             (694., 15., false),
         ] {
-            let mut keep = |words: &'static str| {
-                let cx = probe::window(cx, move |window, _| {
-                    window.set_rem_size(px(points));
-                    let shape = EntryShape::for_width(px(width), px(points));
-                    let bar = EditBar::asks(
-                        "bar",
-                        shape,
-                        "Erst sichern?",
-                        QuietVerb::new("discard", "Verwerfen").keys("cmd-backspace"),
-                        QuietVerb::new("keep", "Weiter bearbeiten").short("Bleiben"),
-                        SaveButton::new("save", words).short("Sichern"),
-                    );
-                    div()
-                        .debug_selector(|| "whole".into())
-                        .w(px(width - 2. * shape.margin()))
-                        .child(bar)
-                        .into_any_element()
-                });
-                let whole = cx.debug_bounds("whole").expect("the bar");
-                let verbs = cx.debug_bounds("fp-edit-verbs").expect("the answers");
-                let keep = cx.debug_bounds("fp-quiet-verb").expect("the last verb");
-                let save = cx.debug_bounds("fp-save-button").expect("the button");
-                let step = format!("{width} at {points}: {keep:?} {save:?}");
-                assert_eq!(keep.center().y, save.center().y, "{step}");
-                assert!(keep.right() <= save.left(), "{step}");
-                assert!(verbs.left() >= whole.left(), "{step}");
-                assert!(save.right() <= whole.right() + px(0.5), "{step}");
-                keep.size.width
-            };
-            let (beside_many, beside_few) = (keep("Wiederherstellen und sichern"), keep("Sichern"));
+            let (beside_many, _) = row(width, points, LONG, true);
+            let (beside_few, _) = row(width, points, "Sichern", true);
             assert_eq!(beside_many < beside_few, fewer, "{width} at {points}");
+        }
+        for (width, points) in [(520., 13.), (400., 13.), (600., 15.), (400., 15.)] {
+            let keyed = row(width, points, LONG, true);
+            assert_eq!(keyed, row(width, points, LONG, false), "{width}");
+        }
+        let (_, keyed) = row(521., 13., LONG, true);
+        assert!(keyed > row(521., 13., LONG, false).1, "there is room");
+    }
+
+    /// A narrow entry says "Save" on a button that takes the entry out of the
+    /// trash. The tooltip has its whole name and its keys. With all of it on
+    /// the button there is none.
+    #[gpui::test]
+    fn a_button_that_says_less_has_a_tooltip(cx: &mut TestAppContext) {
+        for (step, tips) in [
+            (EntryStep::Full, false),
+            (EntryStep::NoCopiedDots, false),
+            (EntryStep::Narrow, true),
+            (EntryStep::Stacked, true),
+        ] {
+            let cx = probe::window(cx, move |_, _| {
+                EditBar::new(
+                    "bar",
+                    EntryShape::of(step),
+                    "",
+                    "",
+                    QuietVerb::new("cancel", "Cancel"),
+                    SaveButton::new("save", "Restore and save").short("Save"),
+                )
+                .into_any_element()
+            });
+            let save = cx.debug_bounds("fp-save-button").expect("the button");
+            let tip = heard::tooltip_at(cx, save.center());
+            assert_eq!(tip.is_some(), tips, "{step:?}");
         }
     }
 

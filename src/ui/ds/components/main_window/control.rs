@@ -289,7 +289,7 @@ pub(in crate::ui::ds::components) fn ring_instead_of_edge(color: Hsla, radius: f
 }
 
 /// `name` and the keys that do the same, for a tooltip.
-fn with_keys(name: &SharedString, keys: Option<&SharedString>) -> SharedString {
+pub(super) fn with_keys(name: &SharedString, keys: Option<&SharedString>) -> SharedString {
     match keys {
         Some(keys) => format!("{name} {keys}").into(),
         None => name.clone(),

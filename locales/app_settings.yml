@@ -351,8 +351,8 @@ app_settings:
     # The permission is missing or the order cannot be read, and the rows
     # below say which.
     type_in_later:
-      en: FerrisPass can’t type yet. What is missing is shown below.
-      de: FerrisPass tippt noch nichts. Was fehlt, steht darunter.
+      en: FerrisPass can’t type yet. The reason is shown below.
+      de: FerrisPass tippt noch nichts. Der Grund steht darunter.
     space:
       en: Space
       de: Leertaste
