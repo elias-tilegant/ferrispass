@@ -62,7 +62,7 @@ static COUNTS: [[[AtomicU64; 3]; 2]; 5] =
     [const { [const { [const { AtomicU64::new(0) }; 3] }; 2] }; 5];
 /// What the versions cannot tell. The rule book says so, and it has to stay
 /// rare. In how many cases each has happened.
-static RARE: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
+static RARE: [AtomicU64; 8] = [const { AtomicU64::new(0) }; 8];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Rare {
@@ -71,6 +71,13 @@ enum Rare {
     WrongClock,
     /// One question more than there would be with a clock that is right.
     AskedByWrongClock,
+    /// A secret is gone without a word. The vault keeps two versions at most,
+    /// a clock was a day ahead at the last exchange and has dated this entry.
+    /// Nothing is left that could say so.
+    LostByWrongClock,
+    /// The same, because a change that is older than the last exchange came
+    /// from a third device after it.
+    LostByAThird,
     /// What wins without a question gets a new time if the other side has a
     /// later one. Then nothing says any more that it is the same version. So
     /// somebody is asked who did not have to be, and a note goes by its time.
@@ -85,9 +92,11 @@ enum Rare {
     InBetween,
 }
 
-const RARE_ONES: [Rare; 6] = [
+const RARE_ONES: [Rare; 8] = [
     Rare::WrongClock,
     Rare::AskedByWrongClock,
+    Rare::LostByWrongClock,
+    Rare::LostByAThird,
     Rare::NewTime,
     Rare::BroughtBack,
     Rare::OneSecond,
@@ -205,6 +214,14 @@ struct World {
     /// The entries that had a time nobody believes, or were put together when
     /// the time of the last exchange was one.
     are_wrongly_dated: BTreeSet<Uuid>,
+    /// Those that had such a time themselves.
+    have_a_wrong_time: BTreeSet<Uuid>,
+    /// Whether the time of the last exchange between the two copies that are
+    /// put together now is one.
+    is_exchange_wrong: bool,
+    /// Entries that have lost a secret by the limits. What happens to them
+    /// afterwards follows from that, and is not counted again.
+    are_lost: RefCell<BTreeSet<Uuid>>,
     /// Entries that lay in the trash of one Mac when another one had deleted
     /// them for good. They go without a question.
     gone_from_the_trash: HashSet<EntryId>,
@@ -302,6 +319,9 @@ impl World {
             held: HashMap::new(),
             had_two_of_one_second: HashSet::new(),
             are_wrongly_dated: BTreeSet::new(),
+            have_a_wrong_time: BTreeSet::new(),
+            is_exchange_wrong: false,
+            are_lost: RefCell::new(BTreeSet::new()),
             gone_from_the_trash: HashSet::new(),
             is_resting: false,
             is_restless: false,
@@ -692,42 +712,74 @@ impl World {
     fn note_wrong_times(&mut self, dbs: [&Database; 2], together: Option<NaiveDateTime>) {
         let believed = self.now + super::MAX_CLOCK_SKEW;
         let is_wrong = |time: Option<NaiveDateTime>| time.is_some_and(|time| time > believed);
+        self.is_exchange_wrong = is_wrong(together);
         for db in dbs {
             let entries = db.iter_all_entries().filter(|entry| {
-                is_wrong(together)
-                    || super::common::line_of(entry).iter().any(|version| {
-                        let times = &version.times;
-                        is_wrong(times.last_modification) || is_wrong(times.location_changed)
-                    })
+                let versions = super::common::line_of(entry);
+                versions.iter().any(|version| {
+                    let times = &version.times;
+                    is_wrong(times.last_modification) || is_wrong(times.location_changed)
+                })
             });
             let deleted = db.deleted_objects.iter().filter(|(_, at)| is_wrong(**at));
-            self.are_wrongly_dated
+            self.have_a_wrong_time
                 .extend(entries.map(|entry| entry.id().uuid()));
-            self.are_wrongly_dated.extend(deleted.map(|(id, _)| *id));
+            self.have_a_wrong_time.extend(deleted.map(|(id, _)| *id));
+            if self.is_exchange_wrong {
+                let every = db.iter_all_entries().map(|entry| entry.id().uuid());
+                self.are_wrongly_dated.extend(every);
+            }
         }
+        self.are_wrongly_dated.extend(&self.have_a_wrong_time);
+    }
+
+    /// Whether nothing can say that a secret goes.
+    fn is_lost_by_the_limits(&self, id: EntryId) -> bool {
+        let setup = &self.setup;
+        let is_short = (0..=2).contains(&setup.limit);
+        let is_wrong =
+            is_short && self.is_exchange_wrong && self.have_a_wrong_time.contains(&id.uuid());
+        let is_misled = is_short && setup.knows_together && setup.has_a_cloud;
+        let is_lost = self.is_rare(Rare::LostByWrongClock, is_wrong)
+            || self.is_rare(Rare::LostByAThird, is_misled);
+        if is_lost && self.are_lost.borrow().is_empty() {
+            let case = self.log.iter().find(|line| line.starts_with("seed"));
+            eprintln!("lost: {case:?}, by a wrong clock: {is_wrong}");
+        }
+        if is_lost {
+            self.are_lost.borrow_mut().insert(id.uuid());
+        }
+        is_lost || self.are_lost.borrow().contains(&id.uuid())
     }
 
     /// Whether the times of two changes say something wrong.
     fn has_a_wrong_time(&self, heads: [&Heads; 2]) -> bool {
         let mut every = heads.into_iter().flatten();
-        let is_one_second = every.any(|change| {
-            let entry = self.events[*change].entry;
-            self.is_of_one_second(*change) || self.had_two_of_one_second.contains(&entry)
-        });
-        let mut every = heads.into_iter().flatten();
         let is_wrong = every.any(|change| {
             let id = self.events[*change].entry.uuid();
             self.are_wrongly_dated.contains(&id)
         });
-        self.is_rare(Rare::WrongClock, is_wrong) || self.is_rare(Rare::OneSecond, is_one_second)
+        self.is_rare(Rare::WrongClock, is_wrong) || self.is_of_two_in_one_second(heads)
+    }
+
+    fn is_of_two_in_one_second(&self, heads: [&Heads; 2]) -> bool {
+        let mut every = heads.into_iter().flatten();
+        let is_one_second = every.any(|change| {
+            let entry = self.events[*change].entry;
+            self.is_of_one_second(*change) || self.had_two_of_one_second.contains(&entry)
+        });
+        self.is_rare(Rare::OneSecond, is_one_second)
     }
 
     /// What the versions cannot tell about these two.
     fn is_hidden(&self, copies: [usize; 2], heads: [&Heads; 2]) -> bool {
+        self.has_a_wrong_time(heads) || self.is_out_of_order(copies, heads)
+    }
+
+    fn is_out_of_order(&self, copies: [usize; 2], heads: [&Heads; 2]) -> bool {
         let every = || heads.into_iter().flatten().copied();
         let is_new = |change| copies.iter().any(|copy| self.has_a_new_time(*copy, change));
-        self.has_a_wrong_time(heads)
-            || self.is_rare(Rare::NewTime, every().any(is_new))
+        self.is_rare(Rare::NewTime, every().any(is_new))
             || self.is_rare(
                 Rare::BroughtBack,
                 every().any(|change| self.is_brought_back(change)),
@@ -909,8 +961,6 @@ impl World {
         let story = || self.story();
         let is_judged = !by_0_9_5 && !self.setup.with_0_9_5;
         let keeps_all = self.setup.limit < 0;
-        // A change can be older than the last exchange and arrive after it.
-        let is_misled = self.setup.knows_together && self.setup.has_a_cloud && !keeps_all;
         let mut secrets = secrets_of(merged);
         let mut outcomes = Vec::new();
         for entry in merged.iter_all_entries() {
@@ -973,15 +1023,27 @@ impl World {
                             "needless: {}",
                             about()
                         );
+                        // Nothing tells what is newer if both have the time
+                        // of one second, or a new one.
+                        let two = [here, there];
+                        let is_lost = is_secret && !later.is_empty() && !kept.contains(later);
+                        let is_excused = || {
+                            if is_lost {
+                                self.is_lost_by_the_limits(id)
+                                    || self.is_of_two_in_one_second(two)
+                                    || self.is_out_of_order([mac, other], two)
+                            } else {
+                                self.is_hidden([mac, other], two)
+                            }
+                        };
                         assert!(
                             was_asked
                                 || value == later
-                                || is_misled
                                 || (!keeps_all && (!is_secret || kept.contains(later)))
                                 // Nobody is asked in the trash as long as
                                 // what loses stays.
                                 || (is_secret && !is_live && kept.contains(later))
-                                || self.is_hidden([mac, other], [here, there])
+                                || is_excused()
                                 || self.is_rare(Rare::InBetween, !is_secret),
                             "the older one: {}",
                             about()
@@ -991,8 +1053,8 @@ impl World {
                         let is_there = |value: &str| value.is_empty() || kept.contains(value);
                         assert!(
                             values.iter().all(|value| is_there(value))
-                                || is_misled
-                                || self.has_a_wrong_time([here, there]),
+                                || self.is_lost_by_the_limits(id)
+                                || self.is_of_two_in_one_second([here, there]),
                             "gone without a word: {}",
                             about()
                         );
@@ -1685,9 +1747,16 @@ fn nothing_is_lost_whatever_the_macs_do() {
         failed.len()
     );
     for why in RARE_ONES {
+        eprintln!("{} times {why:?}", RARE[why as usize].load(Relaxed));
+    }
+    for why in RARE_ONES {
         let count = RARE[why as usize].load(Relaxed);
-        eprintln!("{count} times {why:?}");
-        // The first cases are few, and the time of day has a say in them.
-        assert!(count <= 5 + cases / 100, "{count} times {why:?}");
+        // The first cases are few, and the time of day has a say in them. A
+        // question too many is a nuisance. A secret that is gone is not.
+        let most = match why {
+            Rare::LostByWrongClock | Rare::LostByAThird => 2 + cases / 500,
+            _ => 5 + cases / 100,
+        };
+        assert!(count <= most, "{count} times {why:?}");
     }
 }
