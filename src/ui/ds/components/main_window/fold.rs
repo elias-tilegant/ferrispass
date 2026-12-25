@@ -77,10 +77,14 @@ pub fn gone_above(scroll: &ScrollHandle) -> gpui::Pixels {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
     use gpui::{
-        AppContext as _, InteractiveElement as _, StatefulInteractiveElement as _, TestAppContext,
-        point,
+        AppContext as _, EmptyView, InteractiveElement as _, StatefulInteractiveElement as _,
+        TestAppContext, UniformListScrollHandle, point, size, uniform_list,
     };
+    use gpui_component::{VirtualListScrollHandle, v_virtual_list};
 
     use super::super::super::probe;
     use super::*;
@@ -155,6 +159,98 @@ mod tests {
             });
             let expected: Vec<_> = high.map(|high| (0., high)).into_iter().collect();
             assert_eq!(painted, expected, "{gone} are gone");
+        }
+    }
+
+    /// Somebody is far down when rows go: a search, or a sync. The fade above
+    /// has the height of what is gone in the very next frame, in each of the
+    /// three ways something scrolls here.
+    #[gpui::test]
+    fn the_fade_above_goes_with_the_rows(cx: &mut TestAppContext) {
+        const ROW: f32 = 30.;
+        #[derive(Clone, Copy, Debug)]
+        enum Scrolls {
+            APart,
+            RowsOfOneHeight,
+            RowsOfAnyHeight,
+        }
+        let ways = [
+            Scrolls::APart,
+            Scrolls::RowsOfOneHeight,
+            Scrolls::RowsOfAnyHeight,
+        ];
+        for way in ways {
+            for (left, high) in [(3, None), (4, Some(20.))] {
+                let rows = Rc::new(Cell::new(40));
+                let shown = rows.clone();
+                let one_height = UniformListScrollHandle::new();
+                let any_height = VirtualListScrollHandle::new();
+                let part = ScrollHandle::new();
+                let scroll = match way {
+                    Scrolls::APart => part.clone(),
+                    Scrolls::RowsOfOneHeight => one_height.0.borrow().base_handle.clone(),
+                    Scrolls::RowsOfAnyHeight => ScrollHandle::clone(&any_height),
+                };
+                let above = scroll.clone();
+                let plain = probe::window(cx, |_, _| div().size(px(100.)).into_any_element());
+                let before = plain.update(|window, _| window.painted_quads().len());
+                let cx = probe::window(cx, move |window, cx| {
+                    window.set_rem_size(px(TEXT_SIZE_STANDARD));
+                    let count = shown.get();
+                    let row = || div().flex_none().h(px(ROW)).w_full();
+                    let list = match way {
+                        Scrolls::APart => div()
+                            .id("part")
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&part)
+                            .children((0..count).map(|_| row()))
+                            .into_any_element(),
+                        Scrolls::RowsOfOneHeight => {
+                            uniform_list("rows", count, move |range, _, _| {
+                                range.map(|_| row()).collect::<Vec<_>>()
+                            })
+                            .track_scroll(&one_height)
+                            .size_full()
+                            .into_any_element()
+                        }
+                        Scrolls::RowsOfAnyHeight => {
+                            let view = window.use_keyed_state("view", cx, |_, _| EmptyView);
+                            let sizes = Rc::new(vec![size(px(100.), px(ROW)); count]);
+                            v_virtual_list(view, "rows", sizes, move |_, range, _, _| {
+                                range.map(|_| row()).collect::<Vec<_>>()
+                            })
+                            .track_scroll(&any_height)
+                            .size_full()
+                            .into_any_element()
+                        }
+                    };
+                    let above = above.clone();
+                    div()
+                        .relative()
+                        .size(px(100.))
+                        .child(list)
+                        .child(fold_above(gpui::red(), FOLD, move || gone_above(&above)))
+                        .into_any_element()
+                });
+                let fades = |cx: &mut gpui::VisualTestContext| {
+                    cx.update(|window, cx| {
+                        window.refresh();
+                        window.draw(cx).clear(cx);
+                        let scale = window.scale_factor();
+                        let quads = window.painted_quads().into_iter();
+                        let fades = quads
+                            .skip(before)
+                            .map(|quad| quad.bounds.size.height.0 / scale);
+                        fades.collect::<Vec<_>>()
+                    })
+                };
+                scroll.set_offset(point(px(0.), px(-600.)));
+                assert_eq!(fades(cx), [FOLD], "{way:?}: far down");
+                rows.set(left);
+                let expected: Vec<f32> = high.into_iter().collect();
+                assert_eq!(fades(cx), expected, "{way:?}: {left} rows are left");
+            }
         }
     }
 }

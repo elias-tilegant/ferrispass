@@ -339,6 +339,10 @@ impl RenderOnce for EditBar {
             .flex_wrap()
             .max_w_full()
             .min_h(u(ZONE))
+            // Two rows of them have the room over and under them that one has.
+            // What scrolls below begins and fades in there. A quarter of a
+            // point less, or rounding makes a bar with one row higher.
+            .py(u((ZONE - dimension::HEIGHT_CONTROL) / 2. - 0.25))
             .items_center()
             .content_center()
             .justify_end()
@@ -958,6 +962,89 @@ mod tests {
                 assert!(part.bottom() <= whole.bottom() + px(0.5), "{step}");
             }
         }
+    }
+
+    /// What has gone up in the entry fades under the bar and not over it: not
+    /// over a second row of verbs, the ring around a button or the question.
+    #[gpui::test]
+    fn the_fade_of_the_entry_does_not_touch_the_bar(cx: &mut TestAppContext) {
+        const RING: f32 = dimension::FOCUS_GAP + dimension::FOCUS_WIDTH;
+        let (mut in_rows, mut below) = (0, 0);
+        for (width, points) in [
+            (250., 13.),
+            (260., 15.),
+            (320., 13.),
+            (384., 15.),
+            (521., 13.),
+            (628., 15.),
+        ] {
+            for says in ["counts", "asks", "failed"] {
+                let cx = probe::window(cx, move |window, _| {
+                    window.set_rem_size(px(points));
+                    let shape = EntryShape::for_width(px(width), px(points));
+                    let save = SaveButton::new("save", "Erneut sichern").short("Sichern");
+                    let verb = QuietVerb::new("discard", "Änderungen verwerfen");
+                    let bar = match says {
+                        "counts" => EditBar::new("bar", shape, "Zwei Änderungen", "2", verb, save),
+                        "asks" => EditBar::asks(
+                            "bar",
+                            shape,
+                            "Sollen die Änderungen an diesem Eintrag gesichert werden?",
+                            verb,
+                            QuietVerb::new("keep", "Weiterbearbeiten"),
+                            save,
+                        ),
+                        _ => EditBar::failed(
+                            "bar",
+                            shape,
+                            "Zwei Änderungen",
+                            "2",
+                            verb,
+                            QuietVerb::new("close", "Schließen"),
+                            save,
+                        ),
+                    };
+                    let column = super::super::EntryColumn::new("entry", "Entry", shape)
+                        .bar(bar)
+                        .child(div().h(px(900.)).w_full());
+                    div()
+                        .w(px(width))
+                        .h(px(300.))
+                        .child(column)
+                        .into_any_element()
+                });
+                cx.simulate_event(gpui::ScrollWheelEvent {
+                    position: gpui::point(px(100.), px(250.)),
+                    delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-100.))),
+                    ..Default::default()
+                });
+                draw(cx);
+                let fade = cx.update(|window, _| {
+                    let scale = window.scale_factor();
+                    let quads = window.painted_quads().into_iter();
+                    let fades = quads
+                        .filter(|quad| format!("{:?}", quad.background).contains("Gradient"))
+                        .map(|quad| quad.bounds.origin.y.0 / scale);
+                    fades.fold(f32::INFINITY, f32::min)
+                });
+                assert!(fade < 200., "{says} at {width}: the one above, {fade}");
+                let verbs = cx.debug_bounds("fp-edit-verbs").expect("the verbs");
+                in_rows += usize::from(verbs.size.height > u(ZONE + 1.).to_pixels(px(points)));
+                for (part, ring) in [
+                    ("fp-quiet-verb", RING),
+                    ("fp-save-button", RING),
+                    ("fp-edit-question", 0.),
+                ] {
+                    let Some(at) = cx.debug_bounds(part) else {
+                        continue;
+                    };
+                    below += usize::from(part == "fp-edit-question" && at.top() >= verbs.bottom());
+                    let free = fade - f32::from(at.bottom()) - ring;
+                    assert!(free >= -0.5, "{says} at {width}: {part} by {free}");
+                }
+            }
+        }
+        assert!(in_rows > 0 && below > 0, "{in_rows} {below}");
     }
 
     /// A narrow bar has no room for the keys of a verb. VoiceOver still reads
