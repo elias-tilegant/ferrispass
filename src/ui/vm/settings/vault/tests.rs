@@ -645,6 +645,27 @@ fn nobody_is_told_to_wait_for_a_save_without_a_file() {
     }
 }
 
+/// "They then only arrive when you save or sync yourself" is no promise for a sync
+/// that cannot work.
+#[test]
+fn nothing_arrives_by_hand_while_the_sync_is_refused() {
+    let promised = |stage| {
+        let mut facts = synced(SyncProvider::SharePoint, stage);
+        facts.often = None;
+        let often = facts.page().often.expect("a row").about;
+        often.is_some_and(|about| about.contains("sync yourself"))
+    };
+    assert!(promised(SyncStage::UpToDate));
+    for why in [
+        SyncFailure::FileGone,
+        SyncFailure::NoAccess,
+        SyncFailure::MayNotChange,
+        SyncFailure::NoRoom,
+    ] {
+        assert!(!promised(SyncStage::Failed(why)), "{why:?}");
+    }
+}
+
 /// The question about two versions has one name everywhere. The one about the
 /// cost is another.
 #[test]

@@ -1396,6 +1396,30 @@ mod tests {
         config::delete(&app.vault()).unwrap();
     }
 
+    /// The same with a folder that was made for it.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_folder_for_a_copy_that_comes_too_late_goes_with_it() {
+        let mac = tempfile::tempdir().unwrap();
+        let (vault, drive) = (mac.path().join("Haus.kdbx"), mac.path().join("drive"));
+        fs::write(&vault, "ours").unwrap();
+        fs::create_dir(&drive).unwrap();
+        icloud::fake_drive::add(&drive);
+        let theirs = SyncConfig::new_icloud(
+            vault.clone(),
+            "/drive/theirs.kdbx".into(),
+            "theirs".into(),
+            "theirs".into(),
+        );
+        icloud::fake_drive::once_it_is_written(move |_| config::save(&theirs).unwrap());
+        let there = drive.join("FerrisPass/Haus.kdbx");
+        let bytes = Arc::new(b"ours".to_vec());
+        let error = publish_icloud_binding(&vault, &there, &bytes).unwrap_err();
+        assert!(matches!(error, NotCopied::Before(_)));
+        assert_eq!(fs::read_dir(&drive).unwrap().count(), 0);
+        config::delete(&vault).unwrap();
+    }
+
     /// A place that has a record is free only for the vault the record is
     /// about, and only while its copy is gone. A step that fails leaves the
     /// record as it was.
