@@ -13,13 +13,12 @@ use std::rc::Rc;
 
 use gpui::{
     App, ClickEvent, Div, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
-    KeyDownEvent, ParentElement as _, RenderOnce, Role, ScrollHandle, SharedString,
+    KeyDownEvent, ParentElement as _, RenderOnce, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, accesskit, div,
     prelude::FluentBuilder as _, px,
 };
 
 use super::super::button::voiceover_press;
-use super::super::settings::InView;
 use super::EntryShape;
 use super::axis::{Hairline, REACH, label, line};
 use super::control::{QuietVerb, inner_ring, keep_press};
@@ -76,20 +75,18 @@ pub struct VersionRows {
     rows: Vec<VersionRow>,
     stop: usize,
     left_out: Option<(SharedString, QuietVerb)>,
-    page: ScrollHandle,
     on_open: Option<OnOpen>,
     on_move: Option<OnMove>,
 }
 
 impl VersionRows {
     /// `name` is what VoiceOver calls the list. `heads` stand over the days
-    /// and over what was different, and `page` is what the list scrolls in.
+    /// and over what was different.
     pub fn new(
         id: impl Into<ElementId>,
         shape: EntryShape,
         name: impl Into<SharedString>,
         heads: [SharedString; 2],
-        page: &ScrollHandle,
     ) -> Self {
         Self {
             id: id.into(),
@@ -100,7 +97,6 @@ impl VersionRows {
             rows: Vec::new(),
             stop: 0,
             left_out: None,
-            page: page.clone(),
             on_open: None,
             on_move: None,
         }
@@ -309,7 +305,7 @@ impl RenderOnce for VersionRows {
                 let click = opens.clone();
                 let id = ElementId::from((self.id.clone(), number.to_string()));
                 let button = keep_press(
-                    body.id(id.clone())
+                    body.id(id)
                         .role(Role::ListItem)
                         .aria_label(row.says)
                         .aria_position_in_set(before + at + 1)
@@ -324,8 +320,7 @@ impl RenderOnce for VersionRows {
                     click(event, window, cx);
                 });
                 let day = is_new_day.then_some(day);
-                let drawn = in_line(day, div().child(spoken(button)), cx);
-                InView::new((id, "in view"), &self.page, drawn)
+                in_line(day, div().child(spoken(button)), cx)
             })
             .collect();
         let left_out = self.left_out.map(|(words, verb)| {
@@ -434,7 +429,6 @@ mod tests {
             .collect();
         let opened = Opened::default();
         let (handles, open) = (focus.clone(), opened.clone());
-        let page = ScrollHandle::new();
         let cx = probe::window(cx, move |window, _| {
             window.set_rem_size(px(points));
             let shape = EntryShape::for_width(px(width), px(points));
@@ -444,7 +438,6 @@ mod tests {
                 shape,
                 "Earlier versions",
                 ["As of".into(), "Changed after that".into()],
-                &page,
             )
             .now(now())
             .rows(rows(&handles))
@@ -519,7 +512,6 @@ mod tests {
     fn the_longest_time_says_where_the_words_start(cx: &mut TestAppContext) {
         let mut starts = |time: &'static str| {
             let focus = cx.update(|cx| cx.focus_handle());
-            let page = ScrollHandle::new();
             let cx = probe::window(cx, move |_, _| {
                 let mut row = rows(std::slice::from_ref(&focus)).remove(0);
                 row.time = Some(time.into());
@@ -528,7 +520,6 @@ mod tests {
                     EntryShape::default(),
                     "Earlier versions",
                     ["As of".into(), "Changed after that".into()],
-                    &page,
                 )
                 .now(now())
                 .rows([row])
@@ -611,14 +602,12 @@ mod tests {
             .iter()
             .map(|_| cx.update(|cx| cx.focus_handle()))
             .collect();
-        let page = ScrollHandle::new();
         let said = heard::of(cx, move |_, _| {
             VersionRows::new(
                 "versions",
                 EntryShape::default(),
                 "Earlier versions",
                 ["As of".into(), "Changed after that".into()],
-                &page,
             )
             .now(now())
             .rows(rows(&focus))

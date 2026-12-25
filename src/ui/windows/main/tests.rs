@@ -17,6 +17,7 @@ mod drawing;
 mod files;
 mod first_star;
 mod folders;
+mod follows;
 mod into_the_form;
 mod keys_in_the_sidebar;
 mod menu_bar;

@@ -96,6 +96,8 @@ A name written from right to left starts at the right and fades at the left.
 
 A control without a handler is no stop for Tab and has no hand for a pointer.
 
+`EntryColumn` goes where the keyboard goes, on the page of an entry, of an earlier version and of a question. The line that Tab or an arrow key leads to shows whole, clear of the fade at the top and of the fade or the held answers at the bottom. Of a line that is higher than the page it is the part with the keyboard. The ring says where that is, so a part of the page has to do nothing for it; one that is not drawn with `line` says `whole_line`. A click never scrolls the page, and neither does a second key on the same button. The form of an entry scrolls by itself and does the same for its fields.
+
 ## The editor
 
 The same axis. A field starts 11 before the axis, so a value stays where it is when somebody starts to edit. Tile, name, user and password do not move; `nothing_jumps_when_somebody_starts_to_edit` measures it.

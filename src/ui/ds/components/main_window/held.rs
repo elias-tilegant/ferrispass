@@ -49,7 +49,10 @@ struct AtEdge {
     ends: RefCell<Vec<Pixels>>,
     /// How many of them end behind the block.
     below: Cell<usize>,
-    held: Cell<bool>,
+    /// Where the block begins.
+    top: Cell<Pixels>,
+    /// How far below that its place is.
+    away: Cell<Pixels>,
     /// Where the last line of the block ends.
     end: Cell<Pixels>,
 }
@@ -68,7 +71,19 @@ impl Edge {
     /// Whether the block stands at the edge and not in its place, in the
     /// frame that is drawn.
     pub(super) fn holds(&self) -> bool {
-        self.0.held.get()
+        // Less is where a page ends up that goes there.
+        self.0.away.get() > px(0.5)
+    }
+
+    /// What of `view` the block does not cover in this frame, and how far the
+    /// page goes down until the block is in its place and covers nothing.
+    pub(super) fn room(&self, view: Bounds<Pixels>) -> (Bounds<Pixels>, Option<Pixels>) {
+        if !self.holds() {
+            return (view, None);
+        }
+        let end = point(view.right(), self.0.top.get());
+        let over = Bounds::from_corners(view.origin, end);
+        (over, Some(self.0.away.get()))
     }
 
     /// Where the last line of the block ends in this frame. All of it can be
@@ -77,12 +92,13 @@ impl Edge {
         self.0.end.get()
     }
 
-    /// The block begins at `top`.
-    fn settle(&self, top: Pixels, held: bool) {
+    /// The block begins at `top`, so far over its place.
+    fn settle(&self, top: Pixels, away: Pixels) {
         let ends = self.0.ends.take();
         let hidden = ends.iter().filter(|end| **end > top + px(SLACK)).count();
-        self.0.below.set(if held { hidden } else { 0 });
-        self.0.held.set(held);
+        self.0.top.set(top);
+        self.0.away.set(away);
+        self.0.below.set(if self.holds() { hidden } else { 0 });
     }
 }
 
@@ -239,16 +255,22 @@ impl<P: Fn(Bounds<Pixels>, &mut Window) + 'static> Element for Held<P> {
         let page = window.content_mask().bounds;
         let up = (page.bottom() - bounds.bottom()).min(px(0.));
         bounds.origin.y += up;
-        self.edge.settle(bounds.top(), up < px(0.));
+        self.edge.settle(bounds.top(), -up);
         self.edge.0.end.set(bounds.bottom() - self.under);
         // What is behind the block cannot be pressed, and the page still
         // scrolls.
         window.insert_hitbox(bounds, HitboxBehavior::BlockMouseExceptScroll);
+        let ring_behind = window.take_autoscroll();
         // Before the answers, for Tab and for VoiceOver.
         let below = self.edge.0.below.get();
         let more = self.more.take().filter(|_| below > 0);
         self.said = more.map(|more| more.on_the_line(below, bounds, self.ground, window, cx));
         window.with_element_offset(point(px(0.), up), |window| self.block.prepaint(window, cx));
+        // The keyboard in a block at the edge is in view.
+        let ring_here = window.take_autoscroll().filter(|_| !self.edge.holds());
+        if let Some(ring) = ring_behind.or(ring_here) {
+            window.request_autoscroll(ring);
+        }
         bounds
     }
 

@@ -61,6 +61,7 @@ pub mod ferris;
 pub mod field_card;
 pub(crate) mod fitted_text;
 mod focus_ring;
+mod in_view;
 pub(in crate::ui::ds) mod keycap;
 pub mod main_window;
 pub mod news;

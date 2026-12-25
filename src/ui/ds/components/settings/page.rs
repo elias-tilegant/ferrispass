@@ -7,6 +7,7 @@ use gpui::{
     linear_gradient, point, px, size,
 };
 
+use super::super::in_view::FADE;
 use super::super::main_window::{VaultMark, fold, more_below, spoken, wrapped};
 use super::{InView, OptionRow, RowNote};
 use crate::ui::ds::ActiveTokens as _;
@@ -23,9 +24,6 @@ const RIM: f32 = dimension::SPACE_32;
 
 /// From the hairline of a group to the top of its first line, in points.
 const TO_LINE: f32 = 3. + 9.;
-
-/// How far the options fade under the title, in points.
-pub(super) const FADE: f32 = 12.;
 
 /// Something in a group.
 enum Part {
