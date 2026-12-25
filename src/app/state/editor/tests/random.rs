@@ -8,6 +8,7 @@
 use std::collections::BTreeSet;
 
 use super::*;
+use crate::keepass::DecodedDatabase;
 
 const RUNS: u64 = 30;
 const STEPS: usize = 25;

@@ -816,12 +816,14 @@ impl AppState {
 
         // An answer counts only for the vault it was given for. If that has
         // changed since, `commit_merged_for` saves it and asks again.
-        if let Some(document) = self.document_for_session(&target, session.vault)
+        if let SyncStatus::Conflict(state) = &self.sync_status
+            && let Some(document) = self.document_for_session(&target, session.vault)
             && document.generation() == base_generation
         {
             // New icons show as none for as long as the save takes, which
             // decodes them in the background and puts them in place.
-            let answered = DecodedDatabase::of_known(merged.clone(), document.known_icons());
+            let icons = document.known_icons();
+            let answered = document.answered(merged.clone(), &state.remote_db, &state.picks, icons);
             self.replace_database_for_session(&target, session.vault, answered, cx);
             if let Some(answered) = self.document_generation_for_session(&target, session.vault) {
                 base_generation = answered;

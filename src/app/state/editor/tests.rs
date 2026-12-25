@@ -10,7 +10,7 @@ use crate::clipboard::fake::FakePasteboard;
 use crate::domain::{CustomField, VaultGroup};
 use crate::keepass::merge::{self, Resolutions};
 use crate::keepass::password_rule::{PasswordRule, RuleKind};
-use crate::keepass::{DecodedDatabase, EntryField, EntryFile, KeePassRepository};
+use crate::keepass::{EntryField, EntryFile, KeePassRepository};
 
 mod random;
 
@@ -1168,7 +1168,8 @@ impl AppState {
         let report = merge::diff(ours, theirs);
         assert!(!report.needs_a_decision(), "it would ask: {report:?}");
         let merged = merge::apply_picks(ours, theirs, &Resolutions::default(), &report);
-        let merged = DecodedDatabase::new(merged.expect("a merge"), document.known_icons());
+        let (merged, picks) = (merged.expect("a merge"), Resolutions::default());
+        let merged = document.answered(merged, theirs, &picks, document.known_icons());
         let (path, session) = (path.clone(), self.active_vault_session_id);
         let session = session.expect("an open vault");
         self.mark_vault_session_unpersisted(session);

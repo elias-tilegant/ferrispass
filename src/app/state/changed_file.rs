@@ -554,7 +554,8 @@ impl AppState {
         match apply_picks(document.database(), file.database(), &picks, &report) {
             Ok(mut merged) => {
                 merged.config = file.database().config.clone();
-                let merged = DecodedDatabase::of_known(merged, document.known_icons_with(&file));
+                let icons = document.known_icons_with(&file);
+                let merged = document.answered(merged, file.database(), &picks, icons);
                 self.replace_database_for_session(&target, vault, merged, cx);
                 self.request_save_over(target, vault, &file, cx);
             }
