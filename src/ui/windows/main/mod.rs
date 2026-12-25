@@ -54,6 +54,7 @@ mod drag;
 mod edit;
 mod empty;
 mod entry;
+mod files;
 mod folders;
 mod list;
 mod menu;
@@ -206,6 +207,8 @@ pub struct MainView {
 
     /// What became of the main action, under its button.
     told: Option<(EntryKey, Told)>,
+    /// What becomes of the files somebody saves.
+    files: Vec<files::OnItsWay>,
     /// The very first favorite of all, while a starfish wobbles in the place
     /// of its star.
     first_star: Option<(EntryKey, FirstStar)>,
@@ -387,6 +390,7 @@ impl MainView {
             own_copies: 0,
             waiting: None,
             told: None,
+            files: Vec::new(),
             first_star: None,
             deleting: None,
             naming: None,
@@ -537,6 +541,7 @@ impl MainView {
             own_copies,
             waiting,
             told,
+            files,
             first_star,
             deleting,
             naming,
@@ -567,6 +572,7 @@ impl MainView {
         (*menu, *row_menu, *shown_menu, *keys_wait) = Default::default();
         (*copied, *face, *own_copies, *waiting) = Default::default();
         (*told, *first_star, *deleting, *news) = Default::default();
+        files.clear();
         (*naming, *typed_since_deleting) = Default::default();
         (*led_by_a_key, *keys_came_to_the_list) = Default::default();
         (*settled, *noticed, *rested) = (Settled::default(), Noticed::default(), true);
@@ -662,6 +668,9 @@ impl MainView {
             }
             self.stop_waiting(cx);
             self.page_pane.update(cx, |pane, _| pane.begin_again());
+        }
+        if (&before.page, &before.versions) != (&self.settled.page, &self.settled.versions) {
+            self.files.retain(files::OnItsWay::goes_on);
         }
         if before.versions != self.settled.versions && !by_hand {
             self.versions_went(window, cx);

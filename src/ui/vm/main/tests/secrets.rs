@@ -9,6 +9,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use super::super::apart::{Advised, Leaving, Seen};
+use super::super::files::Unfolded;
 use super::super::folders::Deleted;
 use super::super::versions;
 use super::clock::{Reveal, Step, Undo};
@@ -51,6 +52,15 @@ impl Texts {
         self.say(id);
     }
 
+    fn unfolded(&mut self, unfolded: &Unfolded) {
+        let Unfolded {
+            key,
+            version: _,
+            most: _,
+        } = unfolded;
+        self.key(key);
+    }
+
     fn window(&mut self, vm: &MainWindowVm) {
         let MainWindowVm {
             place,
@@ -73,6 +83,7 @@ impl Texts {
             undo,
             question,
             versions,
+            unfolded,
             confirmed,
             said_evening: _,
             care,
@@ -81,6 +92,7 @@ impl Texts {
         if let Some(versions) = versions {
             self.versions(versions);
         }
+        unfolded.iter().for_each(|it| self.unfolded(it));
         self.place(place);
         self.say(query);
         self.narrow(filter);
@@ -129,6 +141,7 @@ impl Texts {
                 unsaved: _,
                 question: _,
                 versions: _,
+                unfolded,
                 several_vaults: _,
                 used: _,
                 vaults,
@@ -136,6 +149,7 @@ impl Texts {
                 says_evening: _,
             } = key;
             self.list_key(list);
+            unfolded.iter().for_each(|it| self.unfolded(it));
             choice.iter().for_each(|choice| self.choice(choice));
             self.vaults(vaults);
             self.page(page);
@@ -595,10 +609,31 @@ impl Texts {
             line,
             left_out,
             facts,
+            files,
             notes,
             changed,
             earlier_versions,
         } = entry;
+        let FileLines {
+            lines,
+            more,
+            as_of: _,
+        } = files;
+        self.may_say(more);
+        for line in lines {
+            let FileLine {
+                id:
+                    FileId {
+                        at: _,
+                        name: given,
+                        number: _,
+                    },
+                name,
+                is_empty: _,
+            } = line;
+            self.say(given);
+            self.say(name);
+        }
         self.key(key);
         self.sid(sid);
         self.letter(letter);

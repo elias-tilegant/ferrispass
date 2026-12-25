@@ -1135,15 +1135,62 @@ fn the_page_names_the_tags_and_files_of_an_entry() {
         });
     });
     window.refresh();
+    assert_eq!(facts(&window), ["Tags: Balkon and winter"]);
     assert_eq!(
-        facts(&window),
-        [
-            "Tags: Balkon and winter",
-            "Files: Foto.jpg, Rechnung.pdf and Untitled file"
-        ]
+        files(&window),
+        (vec!["Foto.jpg", "Rechnung.pdf", "Untitled file"], None)
     );
     let window = page_of(new("Fahrrad").starred());
     assert_eq!(facts(&window), [""; 0], "no empty row");
+    assert_eq!(files(&window), (vec![], None));
+}
+
+fn files(window: &Window) -> (Vec<&str>, Option<&str>) {
+    let files = &window.entry().files;
+    let names = files.lines.iter().map(|line| line.name.as_ref());
+    (names.collect(), files.more.as_deref())
+}
+
+/// An entry can have a thousand files. The first few have a line, and the
+/// rest comes with one press, until another entry is on the page.
+#[test]
+fn the_rest_of_the_files_comes_with_a_press() {
+    let mut window = open(vault(|root| {
+        new("Fahrrad").add(root);
+        new("Garten").add(root);
+    }));
+    window.change(|document| {
+        document.synced_for_test(|database| {
+            for number in 0..1_000 {
+                let mut root = database.root_mut();
+                let mut entry = root.entry_by_name_mut("Fahrrad").expect("the entry");
+                let file = ::keepass::db::Value::protected(vec![1; number % 2]);
+                entry.add_attachment(format!("{number:03}.txt"), file);
+            }
+        });
+    });
+    window.refresh();
+    window.pick("Fahrrad");
+    let first = ["000.txt", "001.txt", "002.txt", "003.txt", "004.txt"];
+    assert_eq!(files(&window), (first.to_vec(), Some("995 more files")));
+    let empty = window.entry().files.lines.iter().map(|line| line.is_empty);
+    assert_eq!(empty.collect::<Vec<_>>(), [true, false, true, false, true]);
+
+    window.vm.more_files();
+    window.refresh();
+    let (names, more) = files(&window);
+    assert_eq!((names.len(), more), (1_000, None));
+    let ids = window
+        .entry()
+        .files
+        .lines
+        .iter()
+        .map(|line| line.id.number());
+    assert_eq!(ids.collect::<HashSet<_>>().len(), 1_000);
+
+    window.pick("Garten");
+    window.pick("Fahrrad");
+    assert_eq!(files(&window).0.len(), 5);
 }
 
 #[test]

@@ -9,6 +9,7 @@ mod commands;
 mod damaged;
 mod drag;
 mod drawing;
+mod files;
 mod first_star;
 mod folders;
 mod into_the_form;

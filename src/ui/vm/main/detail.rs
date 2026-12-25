@@ -19,9 +19,10 @@ use std::time::Duration;
 use chrono::{DateTime, Days, Local, TimeZone};
 use gpui::SharedString;
 
+use super::files::FileLines;
 use super::index::{Index, Indexed, ListKind, SignInField, opens_as_website};
 use super::landscape::{self, System, SystemRole};
-use super::named::tags_and_files;
+use super::named;
 use super::rows::{Expiry, expiry};
 use super::{EntryKey, names, words};
 use crate::app::editor::month_text;
@@ -31,7 +32,7 @@ use crate::app::kinds::{
 use crate::domain::web_address::{self, Unreadable};
 use crate::domain::{CustomField, FaviconImage, VaultEntry, field, said, whole as looked_at};
 use crate::i18n::{current_language, fmt};
-use crate::keepass::{EntryField, FileNames, SaveTrouble, VersionPart};
+use crate::keepass::{EntryField, SaveTrouble, VersionPart};
 use crate::launch::sap::{
     KEY_CLIENT, KEY_HOST, KEY_INSTANCE, KEY_USER, client_of, refusal, user_field,
 };
@@ -389,6 +390,8 @@ pub struct DetailVm {
     /// somebody has made by hand.
     pub left_out: Vec<Fact>,
     pub facts: Vec<Fact>,
+    /// They stand under the facts.
+    pub files: FileLines,
     /// Cleaned, with its line breaks.
     pub notes: Option<SharedString>,
     /// When it was last changed, in words.
@@ -407,7 +410,6 @@ pub(super) struct Around {
     pub vault: SharedString,
     /// How long a one-time code of the entry holds, if it has a readable one.
     pub code_period: Option<Duration>,
-    pub files: FileNames,
 }
 
 pub(super) fn build(
@@ -446,7 +448,9 @@ pub(super) fn build(
         fields: fields(entry, &shown, whole, around.code_period),
         left_out: left_out(entry.kind, whole, line.as_ref()),
         line,
-        facts: facts(entry, &shown, &whole.url, &around.files),
+        facts: facts(entry, &shown, &whole.url),
+        // Whoever knows which version this is reads them.
+        files: FileLines::default(),
         notes: names::notes(&whole.notes),
         changed: match entry.times.changed_at {
             Some(at) => Some(when(&at, &around.now)),
@@ -1091,7 +1095,7 @@ fn worded(
 /// left out: the page says neither what it is nor that it is protected here,
 /// since signing in works all the same. One that is hidden although the vault
 /// does not say so has a line among the fields.
-fn facts(entry: &Indexed, shown: &VaultEntry, url: &str, files: &FileNames) -> Vec<Fact> {
+fn facts(entry: &Indexed, shown: &VaultEntry, url: &str) -> Vec<Fact> {
     let of = |key: &str| names::some_name(&field(&shown.custom_fields, key)?.value);
     let mut facts = Vec::new();
     match entry.kind {
@@ -1131,7 +1135,7 @@ fn facts(entry: &Indexed, shown: &VaultEntry, url: &str, files: &FileNames) -> V
         };
         facts.push(Fact::text(tr!("editor.label.valid_until"), until.into()));
     }
-    facts.extend(tags_and_files(&entry.tags, files));
+    facts.extend(named::tags(&entry.tags));
     facts
 }
 
@@ -1234,6 +1238,7 @@ impl std::fmt::Debug for DetailVm {
             .field("fields", &self.fields)
             .field("line", &self.line)
             .field("fact_count", &self.facts.len())
+            .field("files", &self.files)
             .field("has_notes", &self.notes.is_some())
             .field("has_versions", &self.earlier_versions.is_some())
             .finish()

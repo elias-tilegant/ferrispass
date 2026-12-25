@@ -243,7 +243,7 @@ impl MainView {
     // ------------------------------------------------- its own values --
 
     /// Whether a press on one of the two pages means what is there now.
-    fn is_meant(
+    pub(super) fn is_meant(
         &mut self,
         click: &ClickEvent,
         window: &mut Window,
@@ -650,7 +650,7 @@ impl PagePane {
                     .children(before)
                     .children(fields)
                     .children(on.fact_lines("main-left-out", &shown.page.left_out))
-                    .children(on.fact_lines("main-facts", &shown.page.facts))
+                    .children(on.facts_and_files(self))
                     .children(after)
             }
         };

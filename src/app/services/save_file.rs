@@ -30,6 +30,15 @@ use write::{Leaving, Target};
 use crate::keepass::{EntryFile, SaveTrouble};
 use crate::tr;
 
+/// What whoever wanted the file hears of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// Somebody has chosen a place, and the file is being written there.
+    Writes,
+    /// The last step.
+    Ended(Ended),
+}
+
 /// How it ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ended {
@@ -73,8 +82,8 @@ struct AllOnTheirWay {
 
 impl Global for AllOnTheirWay {}
 
-/// Asks over `window` where to save `file`, and writes it there. `then` hears
-/// how that ended, once. While the panel asks about another file nothing
+/// Asks over `window` where to save `file`, and writes it there. `hears` gets
+/// each [`Step`] of that once. While the panel asks about another file nothing
 /// comes up.
 ///
 /// The panel opens a moment later, and only if `window` is in front then:
@@ -82,12 +91,12 @@ impl Global for AllOnTheirWay {}
 pub fn save_as(
     file: EntryFile,
     window: AnyWindowHandle,
-    then: impl FnOnce(Ended, &mut App) + 'static,
+    mut hears: impl FnMut(Step, &mut App) + 'static,
     cx: &mut App,
 ) {
     let all = cx.default_global::<AllOnTheirWay>();
     if all.asking.is_some() {
-        cx.defer(|cx| then(Ended::Stopped, cx));
+        cx.defer(move |cx| hears(Step::Ended(Ended::Stopped), cx));
         return;
     }
     let name = name::file_name(file.name());
@@ -109,6 +118,7 @@ pub fn save_as(
             all.asking.take_if(|asking| asking.file.is(&file));
             if place.is_some() && !file.is_stopped() {
                 all.writing.push(file.clone());
+                hears(Step::Writes, cx);
             }
         });
         let ended = match place {
@@ -120,7 +130,7 @@ pub fn save_as(
         cx.update(|cx| {
             let all = cx.default_global::<AllOnTheirWay>();
             all.writing.retain(|one| !one.is(&file));
-            then(ended, cx);
+            hears(Step::Ended(ended), cx);
         });
     })
     .detach();

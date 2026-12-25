@@ -63,6 +63,8 @@ pub(super) struct PagePane {
     /// line a copy was made from.
     lines: Vec<(FieldId, FocusHandle)>,
     pub versions: Stops,
+    /// The first of the files that came up last, and its stop for Tab.
+    pub new_file: (Option<u64>, FocusHandle),
     /// What the keys and the buttons did in the last frame.
     pub shown_entry: Drawn<TheEntry>,
     pub shown_buttons: Drawn<TheButtons>,
@@ -87,6 +89,7 @@ impl PagePane {
             code: None,
             lines: Vec::new(),
             versions: Stops::new(cx),
+            new_file: (None, cx.focus_handle()),
             shown_entry: Drawn::default(),
             shown_buttons: Drawn::default(),
             shown_advice: Drawn::default(),
@@ -145,6 +148,7 @@ impl PagePane {
         self.stop_ticking();
         self.lines.clear();
         self.versions.forget();
+        self.new_file.0 = None;
         self.shown_entry = Drawn::default();
         self.shown_buttons = Drawn::default();
         self.shown_advice = Drawn::default();
@@ -611,17 +615,8 @@ impl On<'_> {
     }
 
     pub(super) fn fact_lines(&self, id: &'static str, facts: &[vm::main::Fact]) -> Option<Facts> {
-        let facts: Vec<_> = facts
-            .iter()
-            .map(|fact| {
-                if fact.identifier {
-                    Fact::identifier(fact.label.clone(), fact.value.clone())
-                } else {
-                    Fact::new(fact.label.clone(), fact.value.clone())
-                }
-            })
-            .collect();
-        (!facts.is_empty()).then(|| Facts::new(id, self.shape, facts))
+        let facts = facts.iter().map(fact_line);
+        (facts.len() > 0).then(|| Facts::new(id, self.shape, facts))
     }
 
     /// When the entry was changed, and the way to what it was before.
@@ -648,6 +643,15 @@ impl On<'_> {
         } else {
             NoteText::notes("main-notes", self.shape, tr!("editor.label.notes"), notes)
         })
+    }
+}
+
+pub(super) fn fact_line(fact: &vm::main::Fact) -> Fact {
+    let (label, value) = (fact.label.clone(), fact.value.clone());
+    if fact.identifier {
+        Fact::identifier(label, value)
+    } else {
+        Fact::new(label, value)
     }
 }
 
@@ -848,7 +852,7 @@ impl PagePane {
             .children(fields)
             .children(page.line.as_ref().map(|line| on.system_line(line)))
             .children(on.fact_lines("main-left-out", &page.left_out))
-            .children(on.fact_lines("main-facts", &page.facts))
+            .children(on.facts_and_files(self))
             .children(after)
             .children(on.changed(&self.versions.way_in));
         let mut column = EntryColumn::new(

@@ -2,7 +2,18 @@
 
 A file in an entry could be seen and not used: there was no way out of the vault. "Save As…" is that way, and the only one. FerrisPass opens no file and lets none be dragged out, because either would put a copy somewhere nobody chose.
 
-The code is in `src/app/services/save_file.rs`, the panel in `src/platform/save_panel.rs`. So far nothing in a window calls it.
+The code is in `src/app/services/save_file.rs`, the panel in `src/platform/save_panel.rs`, and the rows on the page in `src/ui/windows/main/files.rs`.
+
+## On the page
+
+Every file of an entry has a quiet row below the fields, with "Save As…" at its end. So has every file of an earlier version. The first five stand there, and "7 more files" shows the rest with one press, because an entry can have a thousand. A file with nothing in it says "empty".
+
+- **A press means the file that was drawn.** The row keeps the place of the file and its name, and a version also what the page had seen of its entry. If a sync has put another file there, nothing is saved. The page shows what is there now, and the list of the versions says that the entry has changed.
+- While the panel asks, the verb is gray and takes no second press. While the file is written, it says "Saving…".
+- "Saved" stands before the verb until somebody goes to another page or the entry changes. A file with the same name that came later was not saved.
+- The reason for a refusal stands under the row until the next press. If another entry is on the page by then, the head of the list says it, with the name of the file.
+- A lock forgets all of it.
+- A file is always one row. A long name is cut in the middle, and all of it is in a tooltip. In a narrow entry the German verb is shorter, and a check stands for "Saved".
 
 ## The panel
 
@@ -49,6 +60,7 @@ A file that is at its place already stays there. It was saved.
 3. Choose a vault as the place, answer "Replace": it is still there and opens, and the page says why nothing was saved.
 4. Lock with the menu bar item while the panel is open: it closes, no file is there, and the lock screen takes the keys. With an entry that is not saved, the panel closes and the question can be answered.
 5. Let the Mac lock itself while it is open: the same.
-6. Cancel with Escape: the keyboard is back where it was.
+6. Go to "Save As…" with Tab, press Return, and cancel the panel with Escape: the keyboard is back on the verb.
 7. Save a file called "report.sql": it has exactly that name, and not "report.sql.s".
 8. Save a `.command` file or an app in a zip file and open it in Finder: macOS asks first. A PDF opens as always, and a key file still opens its vault.
+9. With VoiceOver on: the row says the name, the verb says "Save “name” as…", and "“name” is saved" is read out once.
