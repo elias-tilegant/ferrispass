@@ -27,6 +27,11 @@ use crate::platform::keyboard::{self, Held, KeyCode};
 use crate::tr;
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 
+/// The name of the key ⇧. Control, Option and Command are the same in German.
+pub fn shift_key() -> SharedString {
+    tr!("app_settings.shortcut.shift")
+}
+
 /// The shortcut that opens Quick Access until somebody picks another, ⌃⌥⌘P.
 pub const QUICK_ACCESS_DEFAULT: &str = "ctrl+alt+super+KeyP";
 /// The same for typing in, ⌃⌥⌘V.
@@ -269,19 +274,18 @@ impl Combo {
         self.keys().concat().into()
     }
 
-    /// The names of the keys to hold, in the order macOS writes them. They
-    /// are the same in German.
+    /// The names of the keys to hold, in the order macOS writes them.
     pub fn held_names(self) -> Vec<String> {
         let held = self.held();
         [
-            (held.control, "Control"),
-            (held.option, "Option"),
-            (held.shift, "Shift"),
-            (held.command, "Command"),
+            (held.control, "Control".into()),
+            (held.option, "Option".into()),
+            (held.shift, shift_key()),
+            (held.command, "Command".into()),
         ]
         .into_iter()
         .filter(|(is_held, _)| *is_held)
-        .map(|(_, name)| name.to_owned())
+        .map(|(_, name)| name.to_string())
         .collect()
     }
 
@@ -742,8 +746,11 @@ mod tests {
         fake::use_layout(Layout::Unreadable);
         assert_eq!(z.text(), "⌃⌥⌘Z");
         fake::reset();
-        assert_eq!(combo("⌥⇧⌘K").keys(), ["⌥", "⇧", "⌘", "K"]);
+        let with_shift = combo("⌥⇧⌘K");
+        assert_eq!(with_shift.keys(), ["⌥", "⇧", "⌘", "K"]);
+        assert_eq!(with_shift.spoken(), "Option Shift Command K");
         shown_in::with(Language::German, || {
+            assert_eq!(with_shift.spoken(), "Option Umschalt Command K");
             assert_eq!(combo("⇧⌘Space").text(), "⇧⌘Leertaste");
         });
         shown_in::with(Language::English, || {

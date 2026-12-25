@@ -356,6 +356,10 @@ app_settings:
     space:
       en: Space
       de: Leertaste
+    # The key ⇧. Control, Option and Command are called the same in German.
+    shift:
+      en: Shift
+      de: Umschalt
     none:
       en: No shortcut
       de: Kein Kürzel

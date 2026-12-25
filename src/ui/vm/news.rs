@@ -11,6 +11,7 @@ use gpui::SharedString;
 
 use super::main::UpdateHint;
 use super::settings::general::what_went_wrong;
+use crate::app::shortcuts::shift_key;
 use crate::i18n::fmt;
 use crate::news::{self, Act, Brings, Greeting, Head, Offer, Open, Page, ThingId};
 use crate::news::{shown, shown_text};
@@ -258,10 +259,11 @@ impl Changed {
         let binding = change.keys.unwrap_or_default();
         let mut parts: Vec<&str> = binding.split('-').collect();
         let last = parts.pop().unwrap_or_default().to_uppercase();
+        let shift = shift_key();
         let held = [
             ("ctrl", "⌃", "Control"),
             ("alt", "⌥", "Option"),
-            ("shift", "⇧", "Shift"),
+            ("shift", "⇧", &*shift),
             ("cmd", "⌘", "Command"),
         ]
         .into_iter()
