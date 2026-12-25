@@ -39,7 +39,7 @@ use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{MEDIUM, TextStyle, TextStyled as _, tabular_figures, u};
 use crate::ui::vm::main::{
     Does, EntryKey, FieldId, MenuCommand, Narrow, PressedBy, SignedOut, Subject, SyncState,
-    signed_out,
+    asks_for_an_account, name_of_the_list, signed_out,
 };
 use crate::ui::vm::question::QUESTION_RESTS;
 use crate::ui::windows::connect::{self, About};
@@ -707,14 +707,14 @@ fn drawn(
     let name = match kind {
         MenuKind::Kinds => tr!("main.kind.any"),
         MenuKind::Entry => tr!("main.tools.more"),
-        MenuKind::Row => {
-            let about = main.row_menu.as_ref().map(|menu| &menu.about);
-            let name = about.and_then(|about| main.vm.name_of(about));
-            match (about, name) {
-                (Some(Subject::Accounts), Some(name)) => name,
-                (_, name) => tr!("main.menu.about", name = name.unwrap_or_default()),
+        MenuKind::Row => match &main.row_menu {
+            Some(menu) if menu.about == Subject::Accounts => name_of_the_list(&menu.accounts),
+            menu => {
+                let menu = menu.as_ref();
+                let name = menu.and_then(|menu| main.vm.name_of(&menu.about));
+                tr!("main.menu.about", name = name.unwrap_or_default())
             }
-        }
+        },
     };
     let head = main.vm.list().map(|list| &list.head);
     let left_out = match (kind, head) {
@@ -726,6 +726,7 @@ fn drawn(
         .as_ref()
         .filter(|menu| menu.about == Subject::Accounts);
     let accounts = of_accounts.map(|menu| Accounts {
+        asks_for_one: asks_for_an_account(&menu.accounts),
         once_is_enough: menu.accounts.iter().all(|account| account.is_sure),
     });
     let rows = MenuRows {
@@ -744,9 +745,10 @@ struct MenuRows {
     accounts: Option<Accounts>,
 }
 
-/// The rows are accounts, which takes a question over them and can take a sentence
-/// below.
+/// The rows are accounts, which can take a question over them and a sentence below.
 struct Accounts {
+    /// Somebody can sign in for at least one of them.
+    asks_for_one: bool,
     /// FerrisPass knows of each row whose vaults it has. Without that somebody
     /// signs in for each vault, and the sentence would not be true.
     once_is_enough: bool,
@@ -951,7 +953,8 @@ fn list(
         .overflow_y_scroll()
         .track_scroll(&main.menu_scroll)
         .children(content);
-    menu.child(line("fp-accounts-head", TextStyle::Caption, name))
+    let question = accounts.asks_for_one.then_some(name);
+    menu.children(question.map(|name| line("fp-accounts-head", TextStyle::Caption, name)))
         .child(rows)
         .children(accounts.once_is_enough.then(|| {
             let words = tr!("main.accounts.enough");

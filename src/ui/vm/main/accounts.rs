@@ -68,6 +68,20 @@ pub fn signed_out(state: &AppState) -> Vec<SignedOut> {
     accounts.into_iter().map(shown).collect()
 }
 
+/// Whether there is somebody to sign in for. Without that the rows are vaults, and
+/// nothing is to be said about accounts.
+pub fn asks_for_an_account(rows: &[SignedOut]) -> bool {
+    rows.iter().any(|row| row.can_sign_in)
+}
+
+/// What the list is called for VoiceOver.
+pub fn name_of_the_list(rows: &[SignedOut]) -> SharedString {
+    match asks_for_an_account(rows) {
+        true => tr!("main.accounts.which"),
+        false => tr!("join.which.title"),
+    }
+}
+
 /// Two accounts can have the same address. As long as nobody has noted which
 /// one it is, somebody signs in for each vault.
 fn is_one(one: &Option<SyncConfig>, other: &Option<SyncConfig>) -> bool {

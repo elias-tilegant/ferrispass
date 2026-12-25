@@ -249,14 +249,30 @@ fn a_vault_with_unreadable_settings_is_on_the_list(cx: &mut TestAppContext) {
     assert_eq!(says, [("nora@example.invalid", "Home"), work]);
     app.wait(cx, Duration::from_secs(1));
     app.click_on(cx, "fp-sync-line");
+    assert!(app.at(cx, "fp-accounts-head").is_some());
     assert!(app.at(cx, "fp-accounts-foot").is_none());
     app.keys(cx, "down down enter");
     assert!(shown(cx).is_none());
     assert_eq!(settings::tests::place(cx), Place::Vault(path("Work")));
 
-    // With nobody to sign in for there is nothing to choose.
-    config::delete(&path("Work")).unwrap();
+    // With nobody to sign in for nothing is about accounts any more.
+    let name = |app: &App, cx: &mut TestAppContext| {
+        let state = app.state.clone();
+        let rows = state.read_with(cx, |state, _| crate::ui::vm::main::signed_out(state));
+        crate::ui::vm::main::name_of_the_list(&rows)
+    };
+    assert_eq!(name(&app, cx), "With which account?");
     cannot_be_read("Home");
+    assert_eq!(name(&app, cx), "Which vault?");
+    app.wait(cx, Duration::from_secs(1));
+    app.click_on(cx, "fp-sync-line");
+    assert!(app.menu_is_open(cx));
+    assert!(app.at(cx, "fp-accounts-head").is_none());
+    assert!(app.at(cx, "fp-accounts-foot").is_none());
+    app.keys(cx, "escape");
+
+    // And with one of them there is nothing to choose.
+    config::delete(&path("Work")).unwrap();
     app.wait(cx, Duration::from_secs(1));
     app.click_on(cx, "fp-sync-line");
     assert!(!app.menu_is_open(cx) && shown(cx).is_none());
