@@ -119,6 +119,14 @@ impl Record {
         time != 0 && (self.moved == time || self.places.contains(&time))
     }
 
+    /// A folder has no earlier versions, so the order has to do. By a clock that
+    /// was ahead it says nothing: a rescue since then has an earlier time.
+    fn knew_folder(&self, moved: i64) -> bool {
+        let thrown_away = DateTime::from_timestamp(self.moved, 0).map(|at| at.naive_utc());
+        let is_ahead = self.moved > self.at || thrown_away.is_some_and(is_future_dated);
+        self.moved == moved || moved < self.moved && !is_ahead
+    }
+
     /// Words this version does not know are left out, so that a later one can
     /// add some.
     fn read(at: i64, text: &str) -> Self {
@@ -457,9 +465,8 @@ impl Search<'_> {
             version: false,
             place: match &records {
                 Some(records) => {
-                    // It has no earlier versions, so the order has to do.
-                    let latest = records.every.iter().map(|record| record.moved).max();
-                    let knew = |time| Some(time) <= latest;
+                    let every = &records.every;
+                    let knew = |time| every.iter().any(|record| record.knew_folder(time));
                     !self.is_place_known(records, 0, moved, above, knew)
                 }
                 None => self.is_since(moved),

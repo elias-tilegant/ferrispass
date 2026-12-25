@@ -262,6 +262,37 @@ fn delete_folder_for_good(db: &mut Database, id: GroupId, minute: i64) {
     deleted::note(db, records);
 }
 
+/// Two devices have a folder in the trash. One empties the trash, and the other
+/// one has taken the folder out. Also if a clock that was ahead has thrown it
+/// away, so that the time of that is later than the one of the rescue: that
+/// time has not come yet, or it has and the deletion has an earlier one.
+#[test]
+fn a_folder_that_was_taken_out_does_not_go_when_the_trash_is_emptied() {
+    for (thrown_away, emptied, now) in [
+        (4, 8, 20),
+        (FAR_AHEAD, 8, 20),
+        (FAR_AHEAD, FAR_AHEAD + 2, 20),
+        (FAR_AHEAD, 8, 2 * FAR_AHEAD),
+    ] {
+        let _clock = At::minute(now);
+        let (mut base, id) = vault();
+        let work = folder(&base, "Work");
+        let (bin, root) = (trash(&base), base.root().id());
+        relocate_folder(&mut base, work, thrown_away, bin);
+        let (mut ours, mut gone) = (base.clone(), base);
+        relocate_folder(&mut ours, work, 6, root);
+        delete_folder_for_good(&mut gone, work, emptied);
+        let question = asked(&ours, &gone, &NOBODY_KNOWS());
+        assert_eq!(question.thing, Thing::Folder(work.uuid()));
+        let deletion = question.deleted.expect("a deletion");
+        assert!(deletion.is_moved && deletion.entries == 1);
+        let merged = answered(&ours, &gone, &NOBODY_KNOWS(), Side::Local);
+        let above = |id| merged.group(id).expect("it").parent().map(|it| it.id());
+        assert_eq!(merged.entry(id).expect("it").parent().id(), work);
+        assert_eq!(above(work), Some(root));
+    }
+}
+
 /// Taken out of a folder by a program that does not date a move. The folder was
 /// deleted for good without the trash. Or it was thrown away and taken out
 /// again as well, and there is nothing in the trash any more.

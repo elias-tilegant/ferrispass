@@ -34,6 +34,8 @@ If an entry ends up in the trash, nobody is asked about it as long as the versio
 
 An entry without a time is never one the deletion knew. A change in the second of a move does not count as that move, and the other way round.
 
+A folder has no earlier versions. A deletion knew where it is if it knew a later place of it. That does not count if the clock that dated the later place was ahead: somebody can have taken the folder out of the trash since then, with a time that is earlier.
+
 What somebody sees of this: an entry that was deleted for good elsewhere can still be in the trash here, because this Mac had a version the other one had never seen.
 
 **The folder an entry is in** has a time of its own, and the earlier versions keep the times of the moves before. A move that knows the other one wins, and only the folder is asked about if only that is open. If an entry is in the trash on one side and nothing tells which move was last, it stays where it can be seen.
@@ -96,6 +98,7 @@ Nothing is lost by these. The other one is among the earlier versions, as far as
 ### What the files cannot say
 
 - A deletion by KeePassXC or by FerrisPass up to 0.9 leaves no record of what was known. It is asked about if the entry was changed after the deletion or after `together`, or if nobody believes the time of the deletion and nobody knows when the last exchange was. Else it goes.
+- A clock a day ahead throws a folder away and empties the trash, and another Mac has taken the folder out before. Until that day has come this is asked about. After it nothing in the two files says that the clock was wrong. The folder goes, with the entries nobody has changed.
 - A program that drops plugin data drops the markers too. Then an answer is a change like any other.
 - Two deletions of one entry in one second leave one record.
 
