@@ -3,7 +3,7 @@
 //! Data only. Nothing here knows how it is drawn, no text is in a language,
 //! and nothing prints what a vault holds.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::hash::{BuildHasher as _, Hash, RandomState};
 use std::sync::{Arc, OnceLock};
@@ -22,13 +22,14 @@ pub struct Known {
     /// this Mac. Used where the versions say nothing: no common version is
     /// left, or another program has deleted something.
     pub together: Option<NaiveDateTime>,
-    /// Questions that were put and not answered. They stay questions, also
-    /// when a time would settle them by now, until both sides hold the same
-    /// or one side knows the other.
-    pub open: HashSet<Thing>,
-    /// What these questions were about, as long as the app remembers it. It
-    /// is not written down: a field can have a name that says something.
-    pub(super) asked: HashMap<Thing, Asked>,
+    /// Questions that were put and not answered, and what they were about.
+    /// They stay questions, also when a time would settle them by now, until
+    /// both sides hold the same or one side knows the other.
+    pub open: HashMap<Thing, Open>,
+    /// Which parts of an entry these questions were about, as long as the app
+    /// remembers it. It is not written down: a field can have a name that says
+    /// something.
+    pub(super) parts: HashMap<Thing, Vec<Part<String>>>,
     /// What somebody has moved on this Mac while its folder was asked about,
     /// with the folder it had on the other side then.
     pub(super) moved: HashMap<Thing, u64>,
@@ -46,19 +47,33 @@ impl fmt::Debug for Known {
     }
 }
 
-/// What one question was about.
-#[derive(Clone, Default, PartialEq, Eq)]
-pub(super) struct Asked {
+/// What one question is about. Each stays open on its own: a new note says
+/// nothing about the folder.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Open {
+    /// What it holds. A setting has nothing else.
     pub content: bool,
-    /// Of an entry, the parts of its content.
-    pub parts: Vec<Part<String>>,
+    /// Which folder it is in.
     pub place: bool,
+    /// Whether it goes for good.
+    pub deletion: bool,
+}
+
+impl Open {
+    /// Whatever is open about something, it does not go for good without a
+    /// question.
+    pub(super) fn is_any(self) -> bool {
+        self != Self::default()
+    }
 }
 
 impl Known {
     /// What is written down: when both were the same, and the ids of what was
     /// asked about and not answered.
-    pub fn new(together: Option<NaiveDateTime>, open: impl IntoIterator<Item = Thing>) -> Self {
+    pub fn new(
+        together: Option<NaiveDateTime>,
+        open: impl IntoIterator<Item = (Thing, Open)>,
+    ) -> Self {
         Self {
             together,
             open: open.into_iter().collect(),
@@ -70,18 +85,23 @@ impl Known {
     /// compared. What a command changes in the meantime does not become part
     /// of a question, and does not take anything out of it.
     pub fn keep(&mut self, report: &ConflictReport) {
-        let questions = report.questions().iter();
-        self.asked = questions
-            .map(|question| {
-                let asked = Asked {
-                    content: question.content.is_some(),
-                    parts: question.parts.clone(),
-                    place: question.place.is_some(),
-                };
-                (question.thing.clone(), asked)
-            })
-            .collect();
-        self.open = self.asked.keys().cloned().collect();
+        let questions = || report.questions().iter();
+        let open = questions().map(|question| {
+            let open = Open {
+                content: question.content.is_some(),
+                place: question.place.is_some(),
+                deletion: question.deleted.is_some(),
+            };
+            (question.thing.clone(), open)
+        });
+        self.open = open.collect();
+        let parts = questions().map(|one| (one.thing.clone(), one.parts.clone()));
+        self.parts = parts.collect();
+    }
+
+    /// What is open about this. Nothing, if nobody was asked.
+    pub(super) fn open_about(&self, thing: &Thing) -> Open {
+        self.open.get(thing).copied().unwrap_or_default()
     }
 
     /// Somebody has moved on this Mac what this question asks a folder for.
@@ -92,13 +112,6 @@ impl Known {
             let there = question.marks.folder(Side::Remote);
             self.moved.insert(question.thing.clone(), there);
         }
-    }
-
-    /// Whether it is open where something belongs. If only the id is left of
-    /// the question, it was about the folder `unless` something else differs.
-    pub(super) fn is_place_open(&self, thing: &Thing, unless: bool) -> bool {
-        let asked = self.asked.get(thing);
-        asked.map_or(!unless && self.open.contains(thing), |asked| asked.place)
     }
 
     /// Whether a move on this Mac has said where it belongs, with the folder

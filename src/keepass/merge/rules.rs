@@ -103,6 +103,23 @@ fn delete_for_good(db: &mut Database, id: EntryId, minute: i64) {
     deleted::note(db, [(id.uuid(), record)]);
 }
 
+/// What a question was about that nobody has answered.
+const CONTENT: Open = Open {
+    content: true,
+    place: false,
+    deletion: false,
+};
+const PLACE: Open = Open {
+    content: false,
+    place: true,
+    deletion: false,
+};
+const DELETION: Open = Open {
+    content: false,
+    place: false,
+    deletion: true,
+};
+
 /// As another program does it.
 fn delete_elsewhere(db: &mut Database, id: EntryId, minute: i64) {
     history::delete(db.entry_mut(id).expect("the entry"));
@@ -822,7 +839,7 @@ fn a_folder_was_kept(is_marked: bool) {
         deleted::note(&mut gone, [(work.uuid(), record)]);
     }
     let known = Known {
-        open: [Thing::Folder(work.uuid())].into(),
+        open: [(Thing::Folder(work.uuid()), DELETION)].into(),
         ..Known::default()
     };
     let report = compare(&base, &gone, &known);
@@ -903,7 +920,7 @@ fn a_question_about_a_deletion_stays_open() {
     delete_elsewhere(&mut gone, id, 8);
     assert_eq!(diff(&ours, &gone).questions(), []);
     let known = Known {
-        open: [Thing::Entry(id.uuid())].into(),
+        open: [(Thing::Entry(id.uuid()), DELETION)].into(),
         ..Known::default()
     };
     assert!(asked(&ours, &gone, &known).deleted.is_some());
@@ -1525,7 +1542,7 @@ fn an_open_question_stays_one() {
     set(&mut theirs, id, 5, fields::NOTES, "theirs");
     let first = asked(&ours, &theirs, &Known::default());
     let open = Known {
-        open: [Thing::Entry(id.uuid())].into(),
+        open: [(Thing::Entry(id.uuid()), CONTENT)].into(),
         ..Known::default()
     };
     set(&mut ours, id, 8, fields::NOTES, "ours once more");

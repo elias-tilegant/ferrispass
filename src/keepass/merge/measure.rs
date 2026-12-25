@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use chrono::{NaiveDateTime, TimeDelta};
 use keepass::db::{Database, Entry, EntryId, History, Times, Value, fields};
 
-use super::{Resolutions, apply_picks, diff};
+use super::{Answers, Resolutions, Side, apply, apply_picks, diff};
 
 const ENTRIES: usize = 5_000;
 const VERSIONS: i64 = 10;
@@ -99,5 +99,97 @@ fn a_large_vault_is_merged() {
             median(diffs),
             median(merges)
         );
+    }
+}
+
+/// One entry with this many versions.
+fn with_versions(many: usize, kind: Versions) -> [Database; 2] {
+    let start = Times::now() - TimeDelta::days(3_000);
+    let mut db = Database::new();
+    let id = db.root_mut().add_entry().id();
+    [0, 1].map(|side| {
+        let mut db = db.clone();
+        let mut entry = db.entry_mut(id).expect("the entry");
+        let versions = (0..many).map(|number| {
+            let mut version: Entry = (*entry).clone();
+            version.set_unprotected(fields::TITLE, "An entry");
+            let password = match kind {
+                Versions::WithoutATime | Versions::NeverTheSameTime => 0,
+                Versions::InCommon => number,
+                Versions::AllOfOneTime => 2 * number + side,
+            };
+            version.set_protected(fields::PASSWORD, format!("not-a-secret-{password}"));
+            let minutes = (2 * number + side) as i64;
+            version.times.last_modification = match kind {
+                Versions::WithoutATime => None,
+                Versions::NeverTheSameTime => Some(start + TimeDelta::minutes(minutes)),
+                Versions::InCommon => Some(start + TimeDelta::minutes(number as i64)),
+                Versions::AllOfOneTime => Some(start),
+            };
+            version
+        });
+        let mut history = History::default();
+        for version in versions.collect::<Vec<_>>().into_iter().rev() {
+            history.add_entry(version);
+        }
+        entry.history = Some(history);
+        entry.set_unprotected(fields::TITLE, "An entry");
+        entry.set_protected(fields::PASSWORD, format!("not-a-secret-now-{side}"));
+        entry.times.last_modification = Some(start + TimeDelta::days(100 + side as i64));
+        db
+    })
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Versions {
+    InCommon,
+    WithoutATime,
+    NeverTheSameTime,
+    AllOfOneTime,
+}
+
+/// The shortest of three runs, so that something else on this Mac does not
+/// count.
+fn time_for(many: usize, kind: Versions) -> [Duration; 2] {
+    let [mut ours, theirs] = with_versions(many, kind);
+    ours.meta.history_max_items = Some(-1);
+    let report = diff(&ours, &theirs);
+    let mut answers = Answers::default();
+    for question in report.questions() {
+        answers.give(question.thing.clone(), Side::Local);
+    }
+    let shortest = |run: &dyn Fn()| {
+        let runs = (0..3).map(|_| {
+            let started = Instant::now();
+            run();
+            started.elapsed()
+        });
+        runs.min().expect("three runs")
+    };
+    let compares = shortest(&|| {
+        diff(&ours, &theirs);
+    });
+    let merges = shortest(&|| {
+        apply(&ours, &theirs, &answers, &report).expect("the merge");
+    });
+    [compares, merges]
+}
+
+/// Ten times as many versions take about ten times as long. If each is held
+/// against each, they take a hundred times as long, and an entry that somebody
+/// has changed every day for years stops the app.
+#[test]
+fn many_versions_take_as_long_as_they_are_many() {
+    for kind in [
+        Versions::InCommon,
+        Versions::WithoutATime,
+        Versions::NeverTheSameTime,
+        Versions::AllOfOneTime,
+    ] {
+        let [few, many] = [200, 2_000].map(|many| time_for(many, kind));
+        eprintln!("{kind:?}: {few:?} and {many:?}");
+        for (few, many) in few.into_iter().zip(many) {
+            assert!(many < few * 40, "{kind:?}: {few:?} and {many:?}");
+        }
     }
 }

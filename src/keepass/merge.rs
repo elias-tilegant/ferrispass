@@ -66,8 +66,8 @@ pub mod words;
 
 use decide::{Judge, Plan};
 pub use question::{
-    Answers, Both, Deletion, Difference, Kind, Known, Question, Reason, Shown, Text, Thing, What,
-    Which, Why,
+    Answers, Both, Deletion, Difference, Kind, Known, Open, Question, Reason, Shown, Text, Thing,
+    What, Which, Why,
 };
 
 pub use words::FieldName;
@@ -558,14 +558,14 @@ fn metadata_conflict(
     // tied name got uploaded over the other side on the strength of an
     // unrelated edit.
     let tied = asked_settings(local, remote, |setting| {
-        known.open.contains(&Thing::Setting(setting))
+        known.open_about(&Thing::Setting(setting)).content
     });
     let mut questions: Vec<Question> = Vec::new();
     for divergence in &tied {
         // Several rows share `Settings`, and the fields under it move as one.
         let thing = Thing::Setting(ask::setting_of(&divergence.field));
         if questions.iter().all(|question| question.thing != thing) {
-            let is_open = known.open.contains(&thing);
+            let is_open = known.open_about(&thing).content;
             let question = ask::about_setting([local, remote], &divergence.field, is_open);
             questions.push(question);
         }
@@ -1132,9 +1132,8 @@ fn has_a_trash_afterwards(local: &Database, remote: &Database, known: &Known) ->
         return here;
     }
     let times = [local, remote].map(|db| db.meta.recyclebin_changed);
-    let is_open = known
-        .open
-        .contains(&Thing::Setting(question::Setting::Trash));
+    let trash = Thing::Setting(question::Setting::Trash);
+    let is_open = known.open_about(&trash).content;
     let winner = recycle_bin_winner(local, remote, timestamp_winner(times[0], times[1]));
     match winner.filter(|_| !is_open) {
         Some(Side::Local) => here,
@@ -2113,18 +2112,14 @@ fn group_conflicts(
             // ranked by `last_modification`, where the group sits by
             // `location_changed`, and either can tie on its own.
             let thing = Thing::Folder(local_group.id().uuid());
-            let asked = known.asked.get(&thing);
-            let is_open = known.open.contains(&thing);
+            let open = known.open_about(&thing);
             let why = |of: fn(&Times) -> Option<NaiveDateTime>, is_open| {
                 let times = [of(&local_group.times), of(&remote_group.times)];
                 let ranked = timestamp_winner(times[0], times[1]);
                 (is_open || ranked.is_none()).then(|| Why::of(times.map(common::told), is_open))
             };
             let content = group_content_differs(&local_group, &remote_group)
-                .then(|| {
-                    let is_open = asked.map_or(is_open, |asked| asked.content);
-                    why(|times| times.last_modification, is_open)
-                })
+                .then(|| why(|times| times.last_modification, open.content))
                 .flatten();
             let moved = local_group.parent().map(|parent| parent.id())
                 != remote_group.parent().map(|parent| parent.id());
@@ -2137,7 +2132,7 @@ fn group_conflicts(
                     is_an_answer: true,
                 }))
             } else {
-                let is_open = known.is_place_open(&thing, false);
+                let is_open = open.place;
                 let place = || decide::place_of_folder(&local_group, &remote_group, is_open);
                 moved.then(place).flatten()
             };

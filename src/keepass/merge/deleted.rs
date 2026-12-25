@@ -463,7 +463,7 @@ impl Search<'_> {
                 None => self.is_since(moved),
             },
         };
-        let is_open = self.known.open.contains(&Thing::Folder(id));
+        let is_open = self.known.open_about(&Thing::Folder(id)).is_any();
         let is_against = |records: &Records<'_>| records.are_against(&answered);
         if news.is_any() || is_open || records.as_ref().is_some_and(is_against) {
             return Some(Fate::Asked(news));
@@ -510,7 +510,7 @@ impl Search<'_> {
                 return Some(Fate::Stays);
             }
         } else {
-            let is_open = self.known.open.contains(&Thing::Entry(id));
+            let is_open = self.known.open_about(&Thing::Entry(id)).is_any();
             let is_against = |records: &Records<'_>| records.are_against(&answered);
             if news.is_any() || is_open || records.as_ref().is_some_and(is_against) {
                 return Some(Fate::Asked(news));

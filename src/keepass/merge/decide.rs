@@ -142,21 +142,15 @@ impl Judge<'_> {
         let known = self.known;
         let thing = Thing::Entry(ours.id().uuid());
         let there = Some(theirs.parent().id().uuid());
-        let place = |differs: bool| {
-            if folder_differs(ours, theirs) && known.is_place_answered(&thing, there) {
-                return Some(Place::MovedHere);
-            }
-            place(ours, theirs, is_live, known.is_place_open(&thing, differs))
+        let place = if folder_differs(ours, theirs) && known.is_place_answered(&thing, there) {
+            Some(Place::MovedHere)
+        } else {
+            place(ours, theirs, is_live, known.open_about(&thing).place)
         };
-        let content = self.content(ours, theirs, is_live == [true; 2], place(false).is_some());
-        let differs = matches!(
-            content,
-            Some(Content::ByTime(_) | Content::Settled { .. } | Content::Asked { .. })
-        );
         EntryPlan {
             id: ours.id(),
-            content,
-            place: place(differs),
+            content: self.content(ours, theirs, is_live == [true; 2], place.is_some()),
+            place,
             covers: [covers_more(ours, theirs), covers_more(theirs, ours)],
         }
     }
@@ -227,11 +221,11 @@ impl Judge<'_> {
         );
         let thing = Thing::Entry(ours.id().uuid());
         let mut still_open = false;
-        if self.known.open.contains(&thing) {
-            let still = if let Some(before) = self.known.asked.get(&thing) {
+        if self.known.open_about(&thing).content {
+            let still = if let Some(before) = self.known.parts.get(&thing) {
                 // A star here gives this side the later time. That does not
                 // answer the part of the question that a time could settle.
-                let was_asked = |part: &Part<&str>| before.parts.contains(&part.owned());
+                let was_asked = |part: &Part<&str>| before.contains(&part.owned());
                 differing(&here, &there)
                     .into_iter()
                     .filter(was_asked)

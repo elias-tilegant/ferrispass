@@ -27,7 +27,7 @@ const EVERY: [About; 5] = [
     About::Deleted,
 ];
 
-struct Open {
+struct StillOpen {
     ours: Database,
     theirs: Database,
     id: EntryId,
@@ -35,7 +35,7 @@ struct Open {
     first: Question,
 }
 
-impl Open {
+impl StillOpen {
     fn new(ours: Database, theirs: Database, id: EntryId) -> Self {
         let mut known = Known {
             together: Some(at(2)),
@@ -142,7 +142,7 @@ fn icon_of(db: &Database, id: EntryId) -> Option<Icon> {
 #[test]
 fn a_star_is_not_what_is_asked_about() {
     for about in EVERY {
-        let mut open = Open::about(about);
+        let mut open = StillOpen::about(about);
         star(&mut open.ours, open.id, 10);
         open.is_as_before(&format!("{about:?}"));
         for side in [Side::Local, Side::Remote] {
@@ -167,7 +167,7 @@ fn a_star_is_not_what_is_asked_about() {
 #[test]
 fn an_icon_is_not_what_is_asked_about() {
     for about in EVERY {
-        let mut open = Open::about(about);
+        let mut open = StillOpen::about(about);
         give_icon(&mut open.ours, open.id, 10);
         open.is_as_before(&format!("{about:?}"));
         for side in [Side::Local, Side::Remote] {
@@ -186,7 +186,7 @@ fn a_star_is_not_asked_about_after_a_start_of_the_app() {
     set(&mut ours, id, 5, fields::URL, "ours");
     set(&mut theirs, id, 5, fields::URL, "theirs");
     star(&mut ours, id, 10);
-    let known = Known::new(None, [Thing::Entry(id.uuid())]);
+    let known = Known::new(None, [(Thing::Entry(id.uuid()), CONTENT)]);
     assert_eq!(diff(&ours, &theirs).questions(), []);
     let question = asked(&ours, &theirs, &known);
     assert_eq!(whats(&question), [What::Website]);
@@ -194,6 +194,41 @@ fn a_star_is_not_asked_about_after_a_start_of_the_app() {
         question.content.expect("a reason").reason,
         Reason::StillOpen
     );
+}
+
+/// Two people have put an entry into two folders in one second. While that is
+/// open, one of them writes a note, and one of them moves it on.
+#[test]
+fn a_note_does_not_close_a_question_about_the_folder() {
+    let (mut base, id) = vault();
+    let [one, two, three] = ["One", "Two", "Three"].map(|name| {
+        let mut root = base.root_mut();
+        let mut folder = root.add_group();
+        folder.name = name.into();
+        folder.times.last_modification = Some(at(0));
+        folder.times.location_changed = Some(at(0));
+        folder.id()
+    });
+    let (mut ours, mut theirs) = (base.clone(), base);
+    relocate(&mut ours, id, 5, one);
+    relocate(&mut theirs, id, 5, two);
+    assert_eq!(
+        whats(&asked(&ours, &theirs, &Known::default())),
+        [What::Folder]
+    );
+    relocate(&mut theirs, id, 8, three);
+    assert_eq!(diff(&ours, &theirs).questions(), []);
+
+    let known = Known::new(None, [(Thing::Entry(id.uuid()), PLACE)]);
+    for is_here in [true, false] {
+        let (mut ours, mut theirs) = (ours.clone(), theirs.clone());
+        let noted = if is_here { &mut ours } else { &mut theirs };
+        set(noted, id, 9, fields::NOTES, "a note");
+        assert_eq!(whats(&asked(&ours, &theirs, &known)), [What::Folder]);
+        let merged = answered(&ours, &theirs, &known, Side::Local);
+        assert_eq!(merged.entry(id).expect("it").parent().id(), one);
+        assert_eq!(value(&merged, id, fields::NOTES), "a note");
+    }
 }
 
 /// All that differs is one question where no common version is left, and the
@@ -228,7 +263,7 @@ fn an_icon_is_asked_about_on_its_own() {
 #[test]
 fn a_move_is_not_what_is_asked_about() {
     for about in EVERY {
-        let mut open = Open::about(about);
+        let mut open = StillOpen::about(about);
         let to = open.ours.root().id();
         relocate(&mut open.ours, open.id, 10, to);
         // Nobody asks about the folder, so this is no answer to anything.
@@ -246,7 +281,7 @@ fn a_move_is_not_what_is_asked_about() {
 
 /// Two folders for one entry. The time of the other one is the same, one that
 /// nobody believes, none, or a known one.
-fn two_folders(there: Option<i64>, with_a_password: bool) -> (Open, GroupId) {
+fn two_folders(there: Option<i64>, with_a_password: bool) -> (StillOpen, GroupId) {
     let (mut base, id) = vault();
     let (home, bank) = (add_folder(&mut base, "Home"), add_folder(&mut base, "Bank"));
     let to = add_folder(&mut base, "Later");
@@ -259,7 +294,7 @@ fn two_folders(there: Option<i64>, with_a_password: bool) -> (Open, GroupId) {
         set(&mut ours, id, 6, fields::PASSWORD, "ours");
         set(&mut theirs, id, 7, fields::PASSWORD, "theirs");
     }
-    (Open::new(ours, theirs, id), to)
+    (StillOpen::new(ours, theirs, id), to)
 }
 
 #[test]
@@ -333,7 +368,7 @@ fn throw_away(db: &mut Database, id: EntryId, minute: i64) {
 #[test]
 fn an_open_question_ends_in_the_trash_if_nothing_is_lost() {
     for about in EVERY {
-        let mut open = Open::about(about);
+        let mut open = StillOpen::about(about);
         throw_away(&mut open.ours, open.id, 10);
         if about == About::NoVersions {
             continue;
@@ -365,7 +400,7 @@ fn a_question_stays_open_in_the_trash_if_the_other_version_would_be_gone() {
         let (mut ours, mut theirs) = (base.clone(), base);
         set(&mut ours, id, 5, fields::PASSWORD, "ours");
         set(&mut theirs, id, 6, fields::PASSWORD, "theirs");
-        let mut open = Open::new(ours, theirs, id);
+        let mut open = StillOpen::new(ours, theirs, id);
         throw_away(&mut open.ours, id, 10);
         if limit == 1 {
             let merged = open.is_settled();
@@ -423,7 +458,7 @@ fn in_the_trash_a_password_that_would_be_gone_is_asked_about() {
 #[test]
 fn deleting_for_good_asks_about_the_deletion() {
     for about in EVERY {
-        let mut open = Open::about(about);
+        let mut open = StillOpen::about(about);
         delete_for_good(&mut open.ours, open.id, 10);
         if about == About::Deleted {
             // Gone on both sides.
@@ -446,21 +481,21 @@ fn deleting_for_good_asks_about_the_deletion() {
 #[test]
 fn a_change_to_what_is_asked_drops_the_answer() {
     for about in EVERY {
-        let changed = |open: &Open| {
+        let changed = |open: &StillOpen| {
             let changed = open.now().changed_since(&open.first);
             (changed.here, changed.there)
         };
-        let mut open = Open::about(about);
+        let mut open = StillOpen::about(about);
         set(&mut open.ours, open.id, 10, fields::PASSWORD, "another");
         assert_eq!(changed(&open), (true, false), "{about:?}");
         if about != About::Deleted {
-            let mut open = Open::about(about);
+            let mut open = StillOpen::about(about);
             set(&mut open.theirs, open.id, 10, fields::PASSWORD, "another");
             assert_eq!(changed(&open), (false, true), "{about:?}");
         }
     }
     // Something that differs since then, and no time that tells.
-    let mut open = Open::about(About::OneTime);
+    let mut open = StillOpen::about(About::OneTime);
     for (db, value) in [(&mut open.ours, "ours"), (&mut open.theirs, "theirs")] {
         set(db, open.id, 10, fields::NOTES, value);
     }
