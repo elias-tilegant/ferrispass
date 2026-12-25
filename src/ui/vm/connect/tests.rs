@@ -209,6 +209,20 @@ fn every_page_of_signing_in_again_is_whole() {
     assert_eq!(seen.len(), 11, "a page that no test sees");
 }
 
+const STAGES: [SyncStage; 11] = [
+    SyncStage::UpToDate,
+    SyncStage::Ready,
+    SyncStage::Connecting,
+    SyncStage::Running,
+    SyncStage::SignInNeeded,
+    SyncStage::Conflict,
+    SyncStage::Question(SyncQuestion::OtherPassword),
+    SyncStage::Waiting,
+    SyncStage::Failed(SyncFailure::Offline),
+    SyncStage::Failed(SyncFailure::FileGone),
+    SyncStage::Failed(SyncFailure::Other),
+];
+
 /// The check is the promise that both files are the same.
 #[test]
 fn the_check_stands_only_where_both_are_the_same() {
@@ -220,6 +234,14 @@ fn the_check_stands_only_where_both_are_the_same() {
         assert_eq!(route.first == Leg::Connected, is_done, "{:?}", copy.page());
         // Nobody knows what another Mac has fetched.
         assert_ne!(route.second, Some(Leg::Connected));
+    }
+    for stage in STAGES {
+        let facts = syncs(SyncProvider::ICloudDrive, "/drive/Haus.kdbx", stage);
+        let Stage::Route(route) = elsewhere::page(&facts).stage else {
+            panic!("the way");
+        };
+        let is_the_same = stage == SyncStage::UpToDate;
+        assert_eq!(route.first == Leg::Connected, is_the_same, "{stage:?}");
     }
 }
 
@@ -356,20 +378,7 @@ fn up_to_date_is_said_only_when_it_is() {
     let again = again_steps::every_page("n.weiss@nordhafen.example");
     let done = again.iter().find(|it| it.page() == AgainPage::Done);
     let done = done.expect("the last page");
-    let stages = [
-        SyncStage::UpToDate,
-        SyncStage::Ready,
-        SyncStage::Connecting,
-        SyncStage::Running,
-        SyncStage::SignInNeeded,
-        SyncStage::Conflict,
-        SyncStage::Question(SyncQuestion::OtherPassword),
-        SyncStage::Waiting,
-        SyncStage::Failed(SyncFailure::Offline),
-        SyncStage::Failed(SyncFailure::FileGone),
-        SyncStage::Failed(SyncFailure::Other),
-    ];
-    for stage in stages {
+    for stage in STAGES {
         let facts = syncs(SyncProvider::SharePoint, LIBRARY, stage);
         let page = || of_again(done, &facts);
         whole(&[STRANGE_SHOWN], || texts(&page()));

@@ -17,9 +17,9 @@ It looks like the window of the first start and is made of the same parts. The n
 - It opens over the window in front, and whatever led to it stays open behind it.
 - Closing it is "Cancel" where that stands on the page. ⌘W, Escape and the red button do the same. None of them locks anything.
 - A lock closes it, except while somebody signs in again. That needs nothing of the vault.
-- The last pages say where the copy is. They go when that is no longer so: the vault was disconnected or has another copy by now. A copy that was moved in iCloud Drive is still the same. For a vault that leaves the list the window closes too, unless somebody is just signing in.
+- The last pages say where the copy is. They go when that is no longer so: the vault was disconnected or has another copy by now. A copy that was moved in iCloud Drive is still the same. For a vault that leaves the list the window closes too. A step that goes on, such as a sign-in, ends first.
 - Some pages come by themselves, such as the one after the browser, and "Create the copy" then stands where "Copy the code" was. So nothing that is pressed in the first 0.3 seconds of such a page counts. A page is also a new one when its main button does something else.
-- Return presses the button with the keycap. It counts only 0.6 seconds after the page has come, whatever led there. Where the choice is somebody's own, no button has the keycap. The digits and the arrows choose.
+- Return presses the button with the keycap. It waits these 0.3 seconds on every page, also on one that a press led to: whoever presses it twice has not read the second page. Where the choice is somebody's own, no button has the keycap. The digits and the arrows choose.
 - The browser opens once for each press that says so, and only for an https address. The code is on the clipboard by then, and ⌘C copies it again. It is no secret: it is good for a few minutes, and only together with an account.
 - While FerrisPass asks Microsoft whether an account is still signed in, the page before stays for 0.3 seconds. The one that says so would only flash up.
 

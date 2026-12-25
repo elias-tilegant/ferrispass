@@ -94,7 +94,7 @@ pub(crate) struct Bench {
     microsoft: Rc<Microsoft>,
     keychain: Rc<Keychain>,
     folder: tempfile::TempDir,
-    state: Entity<AppState>,
+    pub(crate) state: Entity<AppState>,
     /// The id of the account. All settings of a test process lie in one folder.
     pub(crate) me: String,
     /// All vaults have the same file.

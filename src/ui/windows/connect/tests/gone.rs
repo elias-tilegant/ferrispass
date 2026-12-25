@@ -7,7 +7,6 @@ use std::rc::Rc;
 use super::turning::shows_again;
 use super::*;
 use crate::app::VaultStatus;
-use crate::app::connect::copy;
 use crate::sync::config::{self, SyncProvider};
 
 /// The settings of a copy of "Haus" in iCloud Drive at `there`.
@@ -24,17 +23,6 @@ fn tells(app: &copies::Bench, cx: &mut TestAppContext) {
     cx.run_until_parked();
 }
 
-fn shows_the_end_of_a_copy(cx: &mut TestAppContext) {
-    let mut copies = copy::tests::every_page("Haus").into_iter();
-    let done = copies.find(|copy| copy.page() == CopyPage::Done).unwrap();
-    with(cx, |view, _, cx| {
-        let Steps::Copy(service) = &view.steps else {
-            panic!("a copy");
-        };
-        service.update(cx, |service, cx| service.show_for_test(done, cx));
-    });
-}
-
 type Ends = (About, fn(&mut TestAppContext), At);
 
 /// The pages that say how a vault gets to another Mac.
@@ -42,7 +30,7 @@ const LAST_PAGES: [Ends; 3] = [
     (About::Elsewhere, |_| {}, At::Elsewhere),
     (
         About::Copy,
-        shows_the_end_of_a_copy,
+        |cx| shows_a_copy(CopyPage::Done, cx),
         At::Copy(CopyPage::Done),
     ),
     (
@@ -114,6 +102,25 @@ fn it_goes_with_a_vault_that_leaves_the_list(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(handle(cx), None);
     app.end();
+}
+
+/// Somebody is in the browser when the vault leaves the list. The sign-in goes on,
+/// and its last page has nothing to say.
+#[gpui::test]
+fn a_step_that_goes_on_ends_before_the_window_goes(cx: &mut TestAppContext) {
+    let app = again("list", cx);
+    read(cx);
+    press(cx, "enter");
+    cx.update(|cx| lock_all(LockReason::Session, cx));
+    cx.run_until_parked();
+    app.state.update(cx, |state, cx| {
+        assert!(state.remove_recent(&app.vault("mine"), cx));
+    });
+    cx.run_until_parked();
+    assert_eq!(at(cx), At::Again(AgainPage::Browser), "it goes on");
+    app.signs_in(&app.me);
+    wait(cx);
+    assert_eq!(handle(cx), None);
 }
 
 /// A page is about the first sync, whatever comes after it.

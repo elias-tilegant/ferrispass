@@ -30,11 +30,6 @@ fn just_signed_in(test: &str, cx: &mut TestAppContext) -> copies::Bench {
     app
 }
 
-fn rested(cx: &mut TestAppContext) {
-    cx.executor().advance_clock(QUESTION_RESTS);
-    cx.run_until_parked();
-}
-
 #[gpui::test]
 fn a_press_for_the_page_before_makes_no_copy(cx: &mut TestAppContext) {
     let app = just_signed_in("turning", cx);
@@ -43,9 +38,32 @@ fn a_press_for_the_page_before_makes_no_copy(cx: &mut TestAppContext) {
     press(cx, "escape");
     assert_eq!(at(cx), At::Copy(CopyPage::Plan));
     assert!(app.settings().is_none());
-    rested(cx);
+    read(cx);
     click(cx, "fp-main-action");
     assert_eq!(at(cx), At::Copy(CopyPage::Done));
+    app.end();
+}
+
+/// Whoever presses Return twice on a place has not read what a copy there needs.
+#[gpui::test]
+fn a_second_return_does_not_reach_the_next_page(cx: &mut TestAppContext) {
+    if !run_in_own_home(
+        module_path!(),
+        "a_second_return_does_not_reach_the_next_page",
+    ) {
+        return;
+    }
+    icloud_drive();
+    let app = haus("turning-return", cx);
+    press(cx, "down");
+    press(cx, "enter");
+    // A button that has the focus waits until the key is up.
+    let keystroke = Keystroke::parse("enter").unwrap();
+    see(cx).simulate_event(KeyUpEvent { keystroke });
+    cx.run_until_parked();
+    assert_eq!(at(cx), At::Copy(CopyPage::Plan));
+    returns_count_after_a_moment(CopyPage::Plan, cx);
+    assert!(app.settings().is_some(), "and then it makes the copy");
     app.end();
 }
 
@@ -60,7 +78,7 @@ fn a_click_belongs_to_the_button_it_began_on(cx: &mut TestAppContext) {
     app.microsoft.has_signed_in.set(true);
     wait(cx);
     assert_eq!(at(cx), At::Copy(CopyPage::Plan));
-    rested(cx);
+    read(cx);
     assert!(button(cx).is_some_and(|button| button.contains(&place)));
     see(cx).simulate_mouse_up(place, MouseButton::Left, Modifiers::none());
     cx.run_until_parked();
@@ -78,7 +96,7 @@ fn a_digit_waits_only_for_what_came_by_itself(cx: &mut TestAppContext) {
     cx.run_until_parked();
     press(cx, "1");
     assert_eq!(at(cx), At::Copy(CopyPage::Where));
-    rested(cx);
+    read(cx);
     for (key, next) in [
         ("1", CopyPage::ICloudOff),
         ("escape", CopyPage::Where),
@@ -104,7 +122,7 @@ fn another_main_button_is_another_page(cx: &mut TestAppContext) {
     assert_eq!(does(cx), Some(Act::Done));
     click(cx, "fp-main-action");
     assert!(handle(cx).is_some(), "that was for the other button");
-    rested(cx);
+    read(cx);
     click(cx, "fp-main-action");
     assert_eq!(handle(cx), None);
     app.end();

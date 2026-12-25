@@ -16,6 +16,7 @@ mod turning;
 
 use super::*;
 use crate::app::actions;
+use crate::app::connect::copy;
 use crate::app::services::first_copy::tests as copies;
 use crate::app::services::lock::{LockReason, lock_all};
 use crate::app::services::sign_in_again::tests as sign_ins;
@@ -87,9 +88,9 @@ fn press(cx: &mut TestAppContext, keys: &str) {
     cx.run_until_parked();
 }
 
-/// Until a page that has just come takes a press, and also a Return.
+/// Until a page that has just come takes a press.
 fn read(cx: &mut TestAppContext) {
-    cx.executor().advance_clock(TOO_SOON);
+    cx.executor().advance_clock(QUESTION_RESTS);
     cx.run_until_parked();
 }
 
@@ -98,6 +99,17 @@ fn click(cx: &mut TestAppContext, what: &'static str) {
     let place = cx.debug_bounds(what).unwrap_or_else(|| panic!("{what}"));
     cx.simulate_click(place.center(), Modifiers::none());
     cx.run_until_parked();
+}
+
+/// Return begins to count on `page`, which has just come, when a click does.
+fn returns_count_after_a_moment(page: CopyPage, cx: &mut TestAppContext) {
+    let last = Duration::from_millis(10);
+    cx.executor().advance_clock(QUESTION_RESTS - last);
+    press(cx, "enter");
+    assert_eq!(at(cx), At::Copy(page), "too soon");
+    cx.executor().advance_clock(last);
+    press(cx, "enter");
+    assert_ne!(at(cx), At::Copy(page));
 }
 
 /// From the first page to the one that says what a sign-in means.
@@ -111,6 +123,19 @@ fn to_the_browser(cx: &mut TestAppContext) {
     read(cx);
     press(cx, "enter");
     assert_eq!(at(cx), At::Copy(CopyPage::Browser));
+}
+
+/// Puts the window on `page` of a copy.
+fn shows_a_copy(page: CopyPage, cx: &mut TestAppContext) {
+    let mut copies = copy::tests::every_page("Haus").into_iter();
+    let copy = copies.find(|copy| copy.page() == page).expect("the page");
+    with(cx, |view, _, cx| {
+        let Steps::Copy(service) = &view.steps else {
+            panic!("a copy");
+        };
+        service.update(cx, |service, cx| service.show_for_test(copy, cx));
+    });
+    assert_eq!(at(cx), At::Copy(page));
 }
 
 /// Microsoft is asked every five seconds whether somebody was there.
@@ -335,6 +360,18 @@ fn no_browser_opens_for_a_page_that_is_left(cx: &mut TestAppContext) {
     app.end();
 }
 
+/// "Try again" gets a new code and says nothing of a browser.
+#[gpui::test]
+fn no_browser_opens_after_a_failure(cx: &mut TestAppContext) {
+    let app = haus("failure", cx);
+    to_the_sign_in(cx);
+    with(cx, |view, _, _| view.opens_browser = true);
+    shows_a_copy(CopyPage::Offline, cx);
+    shows_a_copy(CopyPage::Code, cx);
+    assert_eq!(cx.opened_url(), None);
+    app.end();
+}
+
 /// The address comes from an answer of a server.
 #[gpui::test]
 fn only_a_safe_address_opens(cx: &mut TestAppContext) {
@@ -455,7 +492,10 @@ fn closing_it_takes_a_copy_back(cx: &mut TestAppContext) {
 fn again(test: &str, cx: &mut TestAppContext) -> sign_ins::Bench {
     prepare(cx);
     let app = sign_ins::bench(&format!("window-{test}"), cx);
-    ask_for(About::SignInAgain, app.vault("mine"), cx);
+    let mine = app.vault("mine");
+    // As with every vault that somebody has opened.
+    (app.state).update(cx, |state, _| state.remember_for_test(mine.clone()));
+    ask_for(About::SignInAgain, mine, cx);
     assert_eq!(at(cx), At::Again(AgainPage::Code));
     app
 }

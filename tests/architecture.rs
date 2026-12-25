@@ -1885,6 +1885,7 @@ const LOCK_CALL_SITES: &[(&str, &str, &str)] = &[
     ("src/ui/windows/settings/mod.rs", "on_lock", "lock_all"),
     ("src/ui/windows/about.rs", "on_lock", "lock_all"),
     ("src/ui/windows/start/mod.rs", "on_lock", "lock_all"),
+    ("src/ui/windows/connect/mod.rs", "on_lock", "lock_all"),
     // The one place for each part of it.
     ("src/app/services/lock.rs", "lock_all", "lock_vault"),
     ("src/app/services/lock.rs", "wipe", "clear_owned"),

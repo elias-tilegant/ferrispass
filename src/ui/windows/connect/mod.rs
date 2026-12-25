@@ -59,9 +59,6 @@ pub(crate) use window::{close_in_front, is_about, minimize_in_front, open};
 /// How long a button says "Copied".
 const COPIED: Duration = Duration::from_millis(1500);
 
-/// A Return that somebody meant for the page before does not reach this one.
-const TOO_SOON: Duration = Duration::from_millis(600);
-
 /// Microsoft usually answers sooner whether an account is still signed in. The
 /// page that says so would only flash up.
 const SOON: Duration = Duration::from_millis(300);
@@ -124,9 +121,10 @@ pub struct ConnectView {
     facts: Option<Facts>,
     /// How the vault syncs, the last time somebody could read that.
     known: Option<SyncConfig>,
-    /// What the page talks about: whether the vault is on the list, and what
-    /// takes it to other Macs.
-    about: (bool, Tie),
+    /// The vault was on the list when the window began with it.
+    was_listed: bool,
+    /// What takes the vault to other Macs, as the page has it.
+    tie: Tie,
     /// When the first sync has worked, for the page that says so.
     synced_at: Option<DateTime<Local>>,
     icloud_is_on: bool,
@@ -209,7 +207,8 @@ impl ConnectView {
             is_new: true,
             facts: None,
             known: None,
-            about: (false, Tie::Nothing),
+            was_listed: false,
+            tie: Tie::Nothing,
             synced_at: None,
             icloud_is_on: Folders::here().icloud_is_on(),
             was_ahead: false,
@@ -259,6 +258,7 @@ impl ConnectView {
         };
         self.at = self.at_now(cx);
         self.page_changed(by_press, window, cx);
+        self.was_listed = self.facts.as_ref().is_some_and(|facts| facts.is_listed);
         // The settings say for which vault this window is there.
         self.state.update(cx, |_, cx| cx.notify());
         cx.notify();
@@ -339,6 +339,13 @@ impl ConnectView {
         } else if self.main_act(cx) != self.does {
             self.page_came(by_press, cx);
         }
+        // For a vault that has left the list there is nothing more to do here.
+        // A step that goes on ends first.
+        let is_listed = self.facts.as_ref().is_some_and(|facts| facts.is_listed);
+        if self.was_listed && !is_listed && !self.is_busy() {
+            self.close(window, cx);
+            return;
+        }
         self.browser_follows(cx);
         cx.notify();
     }
@@ -350,7 +357,7 @@ impl ConnectView {
         self.points_at = None;
         self.facts = None;
         let facts = self.facts(cx);
-        self.about = (facts.is_listed, facts.tie());
+        self.tie = facts.tie();
         self.synced_at = facts.sync.as_ref().and_then(|sync| sync.last);
         self.facts = Some(facts);
         self.quiet = (self.at == At::Copy(CopyPage::Known)).then(|| {
@@ -377,27 +384,30 @@ impl ConnectView {
         self.page(None, cx).main.and_then(|main| main.act)
     }
 
-    /// Whether the page came by itself a moment ago. Whatever is pressed now was
-    /// meant for the one before.
-    fn rests(&self, cx: &Context<Self>) -> bool {
+    /// Whatever is pressed now was meant for the page before.
+    fn has_just_come(&self, cx: &Context<Self>) -> bool {
         let now = cx.background_executor().now();
-        self.came_by_itself && now.saturating_duration_since(self.came) < QUESTION_RESTS
+        now.saturating_duration_since(self.came) < QUESTION_RESTS
+    }
+
+    /// After a press somebody waits for the next page. One that came by itself is
+    /// a surprise.
+    fn rests(&self, cx: &Context<Self>) -> bool {
+        self.came_by_itself && self.has_just_come(cx)
     }
 
     /// Something in the app has changed. Once the vault is no longer tied to what
-    /// the last pages talk about, they are not true any more, and for a vault that
-    /// is no longer on the list there is nothing to do here.
+    /// the last pages talk about, they are not true any more.
     fn look_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.facts = None;
         let facts = self.facts(cx);
-        let about = (facts.is_listed, facts.tie());
+        let tie = facts.tie();
         self.facts = Some(facts);
         let is_last = matches!(
             self.at,
             At::Elsewhere | At::Copy(CopyPage::Done) | At::Again(AgainPage::Done)
         );
-        let is_gone = self.about.0 && !about.0;
-        if is_last && about != self.about || is_gone && !self.is_busy() {
+        if is_last && tie != self.tie {
             self.close(window, cx);
             return;
         }
@@ -775,9 +785,10 @@ impl ConnectView {
             "enter" | "escape" if key.is_held => true,
             // A button with the focus has its own Return.
             "enter" if self.focus.is_focused(window) || window.focused(cx).is_none() => {
-                let now = cx.background_executor().now();
+                // Return stands on every page, so also a second one after a press
+                // would be for a page that nobody has read.
                 let main = page.main.filter(|main| main.has_return);
-                if now.saturating_duration_since(self.came) >= TOO_SOON
+                if !self.has_just_come(cx)
                     && let Some(act) = main.and_then(|main| main.act)
                 {
                     self.run(act, window, cx);
