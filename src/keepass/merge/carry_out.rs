@@ -541,7 +541,7 @@ impl Deletion<'_> {
             record = record.with_its_folder();
         }
         if let Some(deletion) = self.deletions.get(&id) {
-            record = record.as_the_answer_to(*deletion);
+            record = record.answering(*deletion);
         }
         self.merged.deleted_objects.insert(id, Some(at));
         self.records.push((id, record));

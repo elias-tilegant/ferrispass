@@ -181,7 +181,7 @@ fn a_line_that_reads_alike_is_not_the_same() {
             db
         };
         let question = asked(&with(ours), &with(theirs), &Known::default());
-        assert_eq!(whats(&question), [expected.clone()]);
+        assert_eq!(whats(&question), std::slice::from_ref(&expected));
         assert!(question.settled.iter().all(|(what, _)| *what != expected));
         let values = &question.differences[0].values;
         assert!(values.here != values.there);
@@ -391,7 +391,6 @@ fn what_stays_is_counted_in_the_order_the_merge_makes() {
     versions.reverse();
     assert_eq!(versions.len(), 3);
     entry.history = Some(history::history_of(versions));
-    drop(entry);
     for db in [&mut ours, &mut theirs] {
         db.meta.history_max_items = Some(2);
     }
@@ -432,7 +431,6 @@ fn two_ways_to_write_the_same_become_one() {
     let (ours, mut theirs) = (base.clone(), base);
     let mut entry = theirs.entry_mut(id).expect("it");
     entry.set_unprotected(fields::NOTES, "");
-    drop(entry);
     let names = |db: &Database| {
         let entry = db.entry(id).expect("it");
         let names: BTreeSet<String> = entry.fields.keys().cloned().collect();
@@ -586,7 +584,6 @@ fn in_the_trash_a_password_nobody_can_date_is_asked_about() {
         let mut versions = entry.history.take().expect("some").get_entries().clone();
         versions[0].times.last_modification = time;
         entry.history = Some(history::history_of(versions));
-        drop(entry);
         is_asked(&ours, &theirs);
     }
     // A clock was set back after ours: it can be older than its time.

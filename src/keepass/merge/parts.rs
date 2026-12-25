@@ -333,7 +333,7 @@ pub(super) fn weigh<'a>(
     Weighed { mix, asked }.with_what_belongs_to_it()
 }
 
-impl<'a> Part<&'a str> {
+impl Part<&str> {
     /// A password belongs to its user name. Somebody who has to choose between
     /// two of them chooses between two ways to sign in. Whether a field is
     /// hidden goes with what it holds, or a hidden value would come out open.

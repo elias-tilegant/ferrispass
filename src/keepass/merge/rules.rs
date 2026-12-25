@@ -980,7 +980,6 @@ fn who_has_moved_it_once_more_wins_with_a_clock_that_is_behind() {
     let mut it = base.group_mut(other).expect("it");
     it.times.last_modification = Some(at(0));
     it.times.location_changed = Some(at(0));
-    drop(it);
     let mut theirs = base;
     relocate(&mut theirs, id, 5, other);
     relocate(&mut theirs, id, 8, root);

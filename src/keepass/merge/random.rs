@@ -479,7 +479,7 @@ fn times_of(entry: &EntryRef<'_>) -> Vec<Version> {
 impl World {
     fn new(seed: u64, setup: Setup, mut dice: Dice, is_told: bool) -> Self {
         let now = start();
-        let db = new_vault(now, setup.limit, seed % 2 == 0);
+        let db = new_vault(now, setup.limit, seed.is_multiple_of(2));
         let ahead = |dice: &mut Dice| match (setup.clocks, dice.roll(5)) {
             (Clocks::Right, _) | (_, 0) => TimeDelta::zero(),
             (_, 1) => TimeDelta::seconds(1),
@@ -1268,7 +1268,6 @@ impl World {
             every.for_each(|version| later(&mut version.times.last_modification));
             entry.history = Some(history::history_of(versions));
         }
-        drop(entry);
         is_one.then_some(sides)
     }
 
@@ -1519,7 +1518,6 @@ impl World {
                 let mut entry = db.entry_mut(id).expect("the entry");
                 entry.custom_data.remove(own);
                 entry.custom_data.insert(key.clone(), item.clone());
-                drop(entry);
                 every.push(db);
             }
         }
