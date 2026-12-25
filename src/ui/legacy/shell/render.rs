@@ -128,7 +128,6 @@ impl AppShell {
 impl Render for AppShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
         let new_view = self.drawn_main_view(window, cx);
-        // The new view says itself how long a copy has left.
         let in_new_view = new_view.is_some();
         let body = match new_view {
             Some(view) => view.into_any_element(),
@@ -141,9 +140,10 @@ impl Render for AppShell {
         let leaving = self.leaving.as_ref().map(|leaving| {
             crate::ui::screens::unlock::leaving(&leaving.wake_up, &leaving.vault, window, cx)
         });
+        // In the new window whoever copies says it: the view, or quick access.
         let clipboard_deadline = ClipboardService::handle(cx).read(cx).deadline();
         let clipboard_pill =
-            Self::render_clipboard_pill(clipboard_deadline.filter(|_| !in_new_view));
+            Self::render_clipboard_pill(clipboard_deadline.filter(|_| !self.has_the_new_window()));
         let mut modal_overlay = self.render_modal_overlay(cx);
         if in_new_view {
             modal_overlay = modal_overlay.map(|dialog| self.over_the_view(dialog));

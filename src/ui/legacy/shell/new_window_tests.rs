@@ -10,8 +10,8 @@ use super::*;
 use crate::app::VaultStatus;
 use crate::ui::screens::drawn;
 
-/// What is still to go.
-const STILL_THERE: [&str; 4] = ["clipboard_pill", "conflict", "connect", "file_conflict"];
+/// Each has a page of its own that is on its way.
+const STILL_THERE: [&str; 3] = ["conflict", "connect", "file_conflict"];
 
 const OLD: [&str; 12] = [
     "about",
