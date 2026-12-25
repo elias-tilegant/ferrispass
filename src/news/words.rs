@@ -30,7 +30,11 @@ const INSIDE: &[(&str, &str)] = &[
     ("1.0.0", include_str!("../../news/1.0.0.json")),
 ];
 
-/// So many versions, rows and sentences are read of one list.
+/// So many versions are read of a manifest. An installed app never learns to
+/// read more, and somebody can be far behind: a security hole that was closed
+/// long ago still has to be found.
+const RELEASES: usize = 60;
+/// So many rows and sentences are read of one version.
 const MOST: usize = 12;
 /// The longest sentence or two that are shown, in letters.
 const LONGEST: usize = 400;
@@ -50,7 +54,7 @@ pub fn inside() -> Vec<Release> {
 /// The words that came with an update, oldest first. Of two about the same
 /// version the first counts.
 pub fn from_manifest(news: Value) -> Vec<Release> {
-    let mut all: Vec<Release> = list(news);
+    let mut all: Vec<Release> = list(news, RELEASES);
     all.sort_by(|one, other| one.version.cmp(&other.version));
     all.dedup_by(|later, earlier| later.version == earlier.version);
     all
@@ -312,16 +316,16 @@ where
     D: Deserializer<'de>,
     T: DeserializeOwned,
 {
-    Ok(list(Value::deserialize(deserializer)?))
+    Ok(list(Value::deserialize(deserializer)?, MOST))
 }
 
-fn list<T: DeserializeOwned>(value: Value) -> Vec<T> {
+fn list<T: DeserializeOwned>(value: Value, most: usize) -> Vec<T> {
     let Value::Array(items) = value else {
         return Vec::new();
     };
     items
         .into_iter()
-        .take(MOST)
+        .take(most)
         .filter_map(|item| serde_json::from_value(item).ok())
         .collect()
 }

@@ -259,7 +259,7 @@ fn a_manifest_that_says_nothing_useful_has_no_words() {
         .rev()
         .map(|patch| json!({"version": format!("1.0.{patch}")}));
     let words = from_manifest(endless.collect());
-    assert_eq!(words.len(), MOST);
+    assert_eq!(words.len(), RELEASES);
     let newest = words.last().expect("words").version.patch;
     assert_eq!(newest, 99, "the first ones of the list");
     let twice = json!([
@@ -358,7 +358,7 @@ proptest! {
             value
         });
         let words = from_manifest(news.collect());
-        prop_assert!(words.len() <= MOST);
+        prop_assert!(words.len() <= RELEASES);
         let everything = VaultFacts {
             trash: true, earlier_versions: true, master_password: true, sap: true, sharepoint: true,
         };

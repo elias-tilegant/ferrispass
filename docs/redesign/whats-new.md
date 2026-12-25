@@ -66,6 +66,7 @@ The manifest is signed, and it can still come from a later version that knows mo
 - A text is shown whole or not at all, and not if it is too long or has something invisible in it. Half a sentence can say the opposite.
 - A row with a condition this version does not know is left out.
 - A security hole counts even if nothing about it can be read.
+- 60 versions are read, although only the last twelve come whole. Of the ones before, `update.json` keeps every security hole and everything that is left to do, so somebody who is 30 versions behind still hears of them. The release stops above 60 versions or 64 KiB; every installed version reads 256 KiB at most.
 - No address is taken from there, and nothing in it can keep an update from being installed.
 
 ## Tests

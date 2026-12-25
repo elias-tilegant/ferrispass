@@ -1,6 +1,6 @@
 # What FerrisPass says about its versions
 
-One file for each version, with English and German side by side. The app has all of them inside and shows them on the page "New in version 1.0". The release build also puts the last ones into the signed `update.json`, so that an installed app can say what an update brings before it is installed.
+One file for each version, with English and German side by side. The app has all of them inside and shows them on the page "New in version 1.0". The release build also puts the last twelve into the signed `update.json`, so that an installed app can say what an update brings before it is installed. Of the versions before those it takes only `security` and `to_do`, so whoever is far behind still hears of them. It stops if that is more than an installed app reads.
 
 This is not the list of changes. That one is on GitHub, see [the release notes](../docs/release-notes/README.md). Here is what somebody has to know who only wants to go on working, and nothing generated.
 
