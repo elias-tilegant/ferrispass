@@ -66,4 +66,6 @@ Every vault counts as somebody's own. The name and color of a vault, and one tha
 8. Delete a synced file in iCloud Drive: the row says that it is no longer there. Then again after moving it to the Trash, where macOS may still find it.
 9. The folder of the file is named as in Finder, for `Documents` on a German Mac and for a folder in iCloud Drive.
 10. Sync a vault with an account that may only read its file: the row says that the account isn’t allowed to change it. Microsoft documents the codes of its errors, but not which one an upload gets.
-11. The same with a full OneDrive, and with a full site in SharePoint: the row says that there is no space left.
+11. The same with a full OneDrive, and with a full site in SharePoint: the row says that it is full.
+12. Save a vault in iCloud Drive while the storage of the account is full: some time later the row says that there is no space left. With more space it goes back to normal by itself. The page opens as fast as with any other vault.
+13. Open a vault from the folder of Dropbox, of Google Drive and of the OneDrive app: the row names the program and offers no sync.
