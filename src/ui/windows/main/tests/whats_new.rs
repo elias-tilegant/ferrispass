@@ -876,6 +876,47 @@ fn the_arrow_keys_mean_the_versions_or_the_page(cx: &mut TestAppContext) {
     assert!(!app.shows_news(cx));
 }
 
+/// A version without details is a line to read. The keyboard would be nowhere
+/// on it, so the arrow keys go on to the next one, or stay.
+#[gpui::test]
+fn the_arrow_keys_skip_a_version_without_details(cx: &mut TestAppContext) {
+    let app = updated(cx);
+    app.dispatch(cx, &OpenWhatsNew);
+    let pane = app.news_pane(cx).expect("the page");
+    let versions = pane.read_with(cx, |pane, _| {
+        let earlier = pane.words().earlier.iter();
+        earlier.map(|it| it.version.clone()).collect::<Vec<_>>()
+    });
+    assert_eq!(versions.len(), 3);
+    app.with(cx, |_, window, cx| {
+        pane.update(cx, |pane, cx| {
+            pane.without_details(1);
+            window.focus(&pane.first_version(), cx);
+            cx.notify();
+        });
+    });
+    let unfolds = |cx: &mut TestAppContext| {
+        app.keys(cx, "right");
+        let version = pane.read_with(cx, |pane, _| pane.at_now().1);
+        app.keys(cx, "left");
+        version
+    };
+    app.keys(cx, "down");
+    assert_eq!(unfolds(cx).as_ref(), Some(&versions[2]));
+    app.keys(cx, "up");
+    assert_eq!(unfolds(cx).as_ref(), Some(&versions[0]));
+    pane.update(cx, |pane, cx| {
+        pane.without_details(2);
+        cx.notify();
+    });
+    app.keys(cx, "down");
+    assert_eq!(
+        unfolds(cx).as_ref(),
+        Some(&versions[0]),
+        "there is no other"
+    );
+}
+
 /// Another language in the settings is there with the next frame, and nobody
 /// is told that the title is another one.
 #[gpui::test]

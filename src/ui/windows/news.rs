@@ -308,6 +308,12 @@ impl NewsPane {
         (-self.scroll.offset().y, self.unfolded.clone())
     }
 
+    /// Makes the version `at` one nobody has written details about.
+    #[cfg(test)]
+    pub fn without_details(&mut self, at: usize) {
+        Rc::make_mut(&mut self.page).earlier[at].texts.clear();
+    }
+
     /// The stop for Tab of the first version in the list.
     #[cfg(test)]
     pub fn first_version(&self) -> FocusHandle {
@@ -395,14 +401,22 @@ impl NewsPane {
         (self.older.iter()).position(|focus| focus.is_focused(window))
     }
 
-    /// The arrow keys go from version to version, and scroll everywhere else.
+    /// The arrow keys go from version to version, and scroll everywhere else. One
+    /// without details is a line to read, and the keyboard cannot be on it.
     fn step(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(at) = self.version_at_the_keys(window) else {
             let line = u(LINE).to_pixels(window.rem_size());
             return self.scroll_by(line * by as f32, cx);
         };
-        let to = at.saturating_add_signed(by).min(self.older.len() - 1);
-        window.focus(&self.older[to], cx);
+        let unfolds = |at: &usize| !self.page.earlier[*at].texts.is_empty();
+        let to = if by > 0 {
+            (at + 1..self.older.len()).find(unfolds)
+        } else {
+            (0..at).rev().find(unfolds)
+        };
+        if let Some(to) = to {
+            window.focus(&self.older[to], cx);
+        }
     }
 
     fn unfold(&mut self, unfold: bool, window: &mut Window, cx: &mut Context<Self>) {
