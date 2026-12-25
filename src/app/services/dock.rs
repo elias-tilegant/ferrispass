@@ -107,8 +107,9 @@ mod tests {
 
     /// The words of the menu that is up.
     fn menu(cx: &mut TestAppContext) -> Vec<String> {
-        let shown = cx.update(|cx| cx.global::<Dock>().0);
-        let items = items(shown.expect("a menu")).into_iter();
+        let shown = cx.update(|cx| cx.global::<Dock>().0).expect("a menu");
+        assert_eq!(shown.language, current_language(), "it was built again");
+        let items = items(shown).into_iter();
         items
             .map(|item| match item {
                 MenuItem::Action { name, .. } => name.to_string(),

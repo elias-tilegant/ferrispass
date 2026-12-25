@@ -1,3 +1,6 @@
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui::{AppContext as _, Entity, TestAppContext};
 use proptest::prelude::*;
 
@@ -42,6 +45,26 @@ fn they_come_one_after_the_other(cx: &mut TestAppContext) {
         });
     }
     assert_eq!(shown(&state, cx), None);
+}
+
+/// The window draws the slip anew only if it hears that a notice has gone.
+#[gpui::test]
+fn a_notice_that_goes_by_itself_is_heard(cx: &mut TestAppContext) {
+    let state = state(cx);
+    let heard = Rc::new(Cell::new(0));
+    let hears = heard.clone();
+    cx.update(|cx| {
+        cx.observe(&state, move |_, _| hears.set(hears.get() + 1))
+            .detach();
+    });
+    state.update(cx, |state, _| {
+        state.leave_notice("not written", About::Settings);
+    });
+    for _ in 0..2 {
+        state.update(cx, |state, cx| state.settings_are_written_again(cx));
+        assert_eq!(shown(&state, cx), None);
+        assert_eq!(heard.get(), 1, "once, for the one that was there");
+    }
 }
 
 /// The same sentence twice is one notice, and so are two about one matter, of
