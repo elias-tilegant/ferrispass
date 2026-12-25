@@ -1,11 +1,10 @@
-//! The vault in its new shape inside the old window.
+//! What shows an open vault, inside the window.
 //!
-//! While the switch for it is on (`ui::windows::main`), the shell draws
-//! [`MainView`] in the place of the old list and entry. Everything else is
-//! still drawn by the shell. Dialogs lie over the view, and the editor of an
-//! entry is the view's own. A conflict and the lock screen take its place. They
-//! know nothing of a window without a title bar, so they stand below a strip
-//! that is as high as one.
+//! The shell draws [`MainView`] in the place of the old list and entry.
+//! Everything else is still drawn by the shell. Dialogs lie over the view, and
+//! the editor of an entry is the view's own. A conflict and the lock screen
+//! take its place. They know nothing of a window without a title bar, so they
+//! stand below a strip that is as high as one.
 
 use std::rc::Rc;
 
@@ -40,12 +39,8 @@ fn takes_its_place(overlay: &Overlay) -> bool {
 }
 
 impl AppShell {
-    /// Shows vaults in the new shape from now on, in the view it returns.
-    pub(crate) fn use_new_main_view(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Entity<MainView> {
+    /// Makes the view that shows vaults from now on.
+    pub(super) fn use_new_main_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (locks, advises, shell) = (cx.weak_entity(), cx.weak_entity(), cx.weak_entity());
         let state = self.state.clone();
         let host = Host {
@@ -90,7 +85,6 @@ impl AppShell {
         self.vault_switcher
             .update(cx, |switcher, _| switcher.offer_new_vaults());
         cx.notify();
-        view
     }
 
     /// Whatever asks for a dialog of the old window, nobody sees it in this

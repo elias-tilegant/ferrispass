@@ -184,6 +184,7 @@ impl Bench {
 /// error.
 #[gpui::test]
 fn a_merge_is_told_once(cx: &mut TestAppContext) {
+    OLD_SHAPE.set(true);
     let app = bench(cx);
     app.change_both(false, cx);
     let before = app.notices(cx);
@@ -200,6 +201,7 @@ fn a_merge_is_told_once(cx: &mut TestAppContext) {
 /// the status bar brings the question up again.
 #[gpui::test]
 fn the_question_can_wait_and_is_a_click_away(cx: &mut TestAppContext) {
+    OLD_SHAPE.set(true);
     let app = bench(cx);
     app.change_both(true, cx);
     app.save(cx);
@@ -218,6 +220,7 @@ fn the_question_can_wait_and_is_a_click_away(cx: &mut TestAppContext) {
 /// Then the question takes the place of the sheet.
 #[gpui::test]
 fn saving_again_from_the_sheet_leads_to_the_question(cx: &mut TestAppContext) {
+    OLD_SHAPE.set(true);
     let app = bench(cx);
     app.change_both(true, cx);
     let away = app.path.with_extension("away");
@@ -426,12 +429,6 @@ fn the_new_window_leads_back_to_the_unsaved_changes_too(cx: &mut TestAppContext)
         return;
     }
     let app = bench(cx);
-    let new_window = app.main.update(cx, |_, window, cx| {
-        crate::app::with_shared_shell(cx, |shell, cx| {
-            shell.use_new_main_view(window, cx);
-        })
-    });
-    new_window.expect("the window").expect("its shell");
     app.change_both(true, cx);
     app.save(cx);
     cx.update(|cx| lock_service::lock_all(LockReason::Idle, cx));

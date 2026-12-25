@@ -1,6 +1,5 @@
 //! The small window "About FerrisPass": which version this is, where to report
-//! something, and the licenses. It opens while the switch for the new main
-//! window is on; without it this is the dialog of the old one.
+//! something, and the licenses.
 //!
 //! 1. There is one window. Asking for it again brings it to the front, on the
 //!    page it is on.
@@ -43,7 +42,7 @@ use crate::ui::ds::tokens::TEXT_SIZE_STANDARD;
 use crate::ui::ds::typography::u;
 use crate::ui::ds::{ActiveTokens as _, DsTokens};
 use crate::ui::vm::about::{self as vm, Leads, Page};
-use crate::ui::windows::main::{moves_the_window, new_main_window};
+use crate::ui::windows::main::moves_the_window;
 use crate::ui::windows::name::WindowName;
 use crate::ui::windows::{input, start};
 
@@ -95,18 +94,8 @@ struct AboutWindow(AnyWindowHandle);
 
 impl Global for AboutWindow {}
 
-/// Opens the window or brings it to the front, if the main window is the new
-/// one, and returns whether it is. The old one shows its dialog.
-pub fn open_beside_the_new_window(cx: &mut App) -> bool {
-    let new = new_main_window();
-    if new {
-        open(cx);
-    }
-    new
-}
-
-/// It happens a moment later: this is asked for in the menu, while a window is
-/// busy with that.
+/// Opens the window or brings it to the front. It happens a moment later: this
+/// is asked for in the menu, while a window is busy with that.
 pub(crate) fn open(cx: &mut App) {
     cx.defer(|cx| {
         if let Some(there) = cx.try_global::<AboutWindow>().map(|open| open.0) {

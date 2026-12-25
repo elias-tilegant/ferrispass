@@ -103,9 +103,16 @@ pub struct CustomFieldDraftInputs {
     _subscriptions: [Subscription; 2],
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Set by the tests that are still about the old window. The app does not
+    /// open it any more.
+    pub(crate) static OLD_SHAPE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 pub struct AppShell {
     state: Entity<AppState>,
-    /// The vault in its new shape, while the switch for it is on.
+    /// What shows an open vault. Only a test about the old window has none.
     main_view: Option<Entity<MainView>>,
     /// A file from the Finder is over the window.
     held_file: Option<HeldFile>,
@@ -702,7 +709,11 @@ impl AppShell {
             window_handle: window.window_handle(),
             _subscriptions,
         };
-        if crate::ui::windows::main::new_main_window() {
+        #[cfg(test)]
+        let shows_vaults = !OLD_SHAPE.get();
+        #[cfg(not(test))]
+        let shows_vaults = true;
+        if shows_vaults {
             shell.use_new_main_view(window, cx);
         }
         // Bring up the global shortcuts the settings ask for: the quick

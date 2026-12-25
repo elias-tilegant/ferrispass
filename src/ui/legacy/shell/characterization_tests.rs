@@ -29,6 +29,7 @@ pub(super) fn take_error_notice() -> Option<SharedString> {
 /// throws it away. The user has to be told, not left with an empty editor.
 #[gpui::test]
 fn automatic_lock_discards_the_draft_and_says_so(cx: &mut TestAppContext) {
+    OLD_SHAPE.set(true);
     cx.update(|cx| {
         gpui_component::init(cx);
         crate::app::actions::init(cx);

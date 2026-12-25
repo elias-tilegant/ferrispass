@@ -27,7 +27,6 @@ use crate::platform::secure_input::{self, fake::FakeApi};
 use crate::sync::shared_vault::{Account, Stop};
 use crate::sync::{http, tokens};
 use crate::ui::ds::components::start::BACK;
-use crate::ui::windows::main::new_main_window;
 
 mod another;
 #[cfg(target_os = "macos")]
@@ -995,10 +994,4 @@ fn the_last_page_names_the_shortcut_from_the_settings(cx: &mut TestAppContext) {
     assert_eq!(held, ["Control", "Option", "Command"]);
     assert_eq!((key.as_str(), signs.as_str()), ("P", "⌃⌥⌘P"));
     assert!(!worked);
-}
-
-/// The first window is part of the new main window and comes with it.
-#[test]
-fn the_window_waits_for_the_new_main_window() {
-    assert!(!new_main_window());
 }

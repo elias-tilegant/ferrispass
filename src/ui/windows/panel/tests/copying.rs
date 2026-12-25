@@ -21,6 +21,7 @@ use crate::biometric::memory::InMemoryBiometricStore;
 use crate::biometric::registry::{BiometricEnrollment, BiometricRegistry};
 use crate::ui::ds::components::{CopyState, probe};
 use crate::ui::vm::panel::{MAX_HITS, Press, PressedBy, Value};
+use crate::ui::windows::main::tests::unsaved;
 use crate::ui::windows::panel::parts::{CopyHandler, preview};
 
 /// What someone would paste after an ordinary copy.
@@ -1230,28 +1231,25 @@ fn reading_the_same_results_again_does_not_end_the_wait(cx: &mut TestAppContext)
 #[gpui::test]
 fn a_copy_in_quick_access_ends_a_wait_in_the_main_window(cx: &mut TestAppContext) {
     let app = code_app(cx);
-    let id = app.id(cx, "Salesforce");
-    app.state.update(cx, |state, cx| {
-        state.select_library(LibrarySelection::Favorites, cx);
-        state.select_library(LibrarySelection::AllItems, cx);
-        state.select_entry(id.clone(), cx);
-    });
-    cx.run_until_parked();
-    let main_waits = |cx: &mut TestAppContext| {
-        cx.update(|cx| crate::app::with_shared_shell(cx, |shell, _| shell.waits_for_code(&id)))
-            .expect("the main window's shell")
-    };
+    let shown =
+        |cx: &mut TestAppContext| unsaved::view(cx).read_with(cx, |view, _| view.shown_title());
+    for _ in 0..2 {
+        if shown(cx).as_deref() != Some("Salesforce") {
+            cx.simulate_keystrokes(app.main, "down");
+        }
+    }
+    assert_eq!(shown(cx).as_deref(), Some("Salesforce"));
     cx.update(|cx| test_clock::start_with(Duration::from_millis(3_000), cx));
     cx.dispatch_action(app.main, actions::CopyCode);
     cx.run_until_parked();
-    assert!(main_waits(cx), "the test needs a wait");
+    assert!(unsaved::waits_for_code(cx), "the test needs a wait");
 
     let panel = app.open_panel(cx);
     type_into(cx, panel, "sales portal");
     keys(cx, panel, "cmd-shift-c");
     assert_eq!(app.copied(), (1, Some("sp-portal".to_string())));
     advance(cx, 300);
-    assert!(!main_waits(cx), "the main window still counts down");
+    assert!(!unsaved::waits_for_code(cx), "it still counts down");
     advance(cx, 3_000);
     assert_eq!(app.copied(), (1, Some("sp-portal".to_string())));
 }

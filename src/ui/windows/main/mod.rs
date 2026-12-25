@@ -1,4 +1,4 @@
-//! The main window in its new shape, behind a switch (`switch.rs`).
+//! What the main window shows of an open vault.
 //!
 //! ```text
 //! AppShell                 the window's root: overlays, dialogs, old screens
@@ -63,7 +63,6 @@ mod on_screen;
 mod security;
 mod sidebar;
 mod sign_in;
-mod switch;
 #[cfg(test)]
 pub(crate) mod tests;
 mod title;
@@ -73,7 +72,6 @@ mod whats_new;
 pub use commands::commands;
 pub(crate) use notices::{Laid, Notices};
 pub(crate) use on_screen::Drawn;
-pub use switch::new_main_window;
 pub use title::{LEAST_SIZE, STRIP, buttons_at, moves_the_window, titlebar};
 
 use std::path::PathBuf;
@@ -956,6 +954,18 @@ impl MainView {
     pub(crate) fn shown_title(&self) -> Option<SharedString> {
         let page = self.vm.page().and_then(Page::entry)?;
         Some(page.title.clone())
+    }
+
+    /// What stands in the search.
+    #[cfg(test)]
+    pub(crate) fn typed_into_the_search(&self, cx: &App) -> String {
+        self.search.read(cx).value().to_string()
+    }
+
+    /// How often the page beside the list was drawn.
+    #[cfg(test)]
+    pub(crate) fn drawings_of_the_page(&self, cx: &App) -> usize {
+        self.page_pane.read(cx).drawn
     }
 
     /// The page of a vault without an entry, which has no list beside it.

@@ -3208,38 +3208,6 @@ fn files_under_a_test_only_module_are_found() {
     );
 }
 
-/// Where the switch for the unfinished main window is read.
-const NEW_WINDOW_SWITCH: &str = "src/ui/windows/main/switch.rs";
-
-/// The new main window is not finished, so nobody can turn it on in a release
-/// build. Its environment variable is named in one file, and what that file
-/// says about it depends on `debug_assertions`.
-#[test]
-fn only_a_debug_build_can_open_the_new_window() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let name = ["FERRISPASS", "NEW", "WINDOW"].join("_");
-    let mut readers = Vec::new();
-    for (file, path) in rust_sources(root) {
-        let source = fs::read_to_string(&path).expect("read a source file");
-        if source.contains(&name) {
-            readers.push(file);
-        }
-    }
-    assert_eq!(readers, [NEW_WINDOW_SWITCH], "the switch has one place");
-
-    let source = fs::read_to_string(root.join(NEW_WINDOW_SWITCH)).expect("read the switch");
-    let reads: Vec<&str> = source
-        .lines()
-        .filter(|line| line.contains("std::env") || line.contains("env!("))
-        .map(str::trim)
-        .collect();
-    assert_eq!(
-        reads,
-        ["cfg!(all(debug_assertions, not(test))) && std::env::var_os(SWITCH).is_some()"],
-        "a release build must not look at the environment for it"
-    );
-}
-
 // -------------------------------------------------------- release pipeline --
 
 /// The release rules, read from the workflow files as text, because nothing

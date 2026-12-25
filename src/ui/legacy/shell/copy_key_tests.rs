@@ -31,6 +31,7 @@ struct Shown {
 /// The main window with a vault of two entries, Webmail picked, and the
 /// keyboard on the window itself, as after a click on the row.
 fn open(cx: &mut TestAppContext) -> Shown {
+    OLD_SHAPE.set(true);
     let pasteboard = FakePasteboard::new(AccessBehavior::Default);
     cx.update(|cx| {
         gpui_component::init(cx);

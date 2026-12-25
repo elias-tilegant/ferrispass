@@ -36,6 +36,7 @@ struct Bench {
 /// A window over a vault with a change that did not reach its file, because
 /// that is not where it was.
 fn bench(cx: &mut TestAppContext) -> Bench {
+    OLD_SHAPE.set(true);
     let session = cx.update(FakeSessionLock::install);
     cx.update(|cx| secure_input::fake::install(cx, FakeApi::new()));
     let (state, _) = open_app_without_a_window(cx, &[]);

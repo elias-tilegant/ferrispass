@@ -1,16 +1,12 @@
 # P2.07 d: The new main window
 
-The new main window can be opened: the sidebar, the list and the page of an entry, put together from the [parts](p2-07a-window-parts.md) and the [model](p2-07b-window-model.md), with every key and menu item of its first step. It is off. A release build has the old window whatever anybody sets, and in a debug build without the switch nothing has changed.
+The new main window: the sidebar, the list and the page of an entry, put together from the [parts](p2-07a-window-parts.md) and the [model](p2-07b-window-model.md), with every key and menu item of its first step. At first a debug build opened it when it was asked to. Now every start does, in every build.
 
 Started from `rebuild` at `d2be2e9` on 2026-12-23.
 
-## How to turn it on
+## What it opens with
 
-```sh
-FERRISPASS_NEW_WINDOW=1 cargo run
-```
-
-Any value turns it on, and it counts for the whole run. `src/ui/windows/main/switch.rs` is the one place that reads it, `only_a_debug_build_can_open_the_new_window` in `tests/architecture.rs` holds that it stays the one place and stays out of release builds. The window opens the vaults of the app that runs, so try it with a copy of a vault or with a new one.
+Place and size are those of the last time. A window that was saved smaller than 900 x 600, which 0.9.6 allowed, grows to that and keeps its place. One that nobody could reach on the displays there are now opens in the middle. Which folders are open is in the vault.
 
 ## How it is put together
 
@@ -34,7 +30,7 @@ AppShell                 the root of the window: dialogs, the old screens, the l
 | `folders.rs`, `drag.rs` | Making, renaming and deleting folders; taking an entry to one with the mouse |
 | `edit/` | The editor, in the place of the page, see [entry-editor.md](entry-editor.md) |
 | `on_screen.rs` | What a press can mean: what the last frame showed, and for how long |
-| `title.rs`, `switch.rs` | The title bar that is not drawn, the smallest size, the switch |
+| `title.rs` | The title bar that is not drawn, the smallest size |
 
 `src/ui/legacy/shell/new_window.rs` puts the view into the old window. `MainView` never asks the shell for anything. What it needs of it, the lock, another vault and the dialog that chooses files, comes in as functions when it is made.
 
@@ -213,8 +209,6 @@ While no entry is shown, the same keys do nothing and the head of the list says 
 
 These still have their old shape. A sync conflict and the question about a file that another program has changed take the place of the new window, below a strip as high as a title bar that moves the window. `the_new_window_draws_nothing_of_the_old_one` holds that nothing else of the old window shows.
 
-A window that was saved smaller than 900 x 600, which the old one allows, opens at that size and in its place.
-
 Neither window has these:
 
 - typing user and password into another program from a button, "Type in" and "Type there"; ⇧⌘T and the menu bar do it
@@ -223,7 +217,7 @@ Neither window has these:
 - which vault belongs to a team: every vault has the ring of one's own
 - importing from another program
 
-Before it can replace the old window it also needs the old screens translated, since German is off until then. What a person can still see in English with the new window:
+German is off until everything is translated. What a person can still see in English:
 
 - what some actions say when they fail (`src/app/state/`, `src/biometric/`, `src/sync/http.rs`)
 - a sync conflict and SharePoint (`src/ui/legacy/screens/`)

@@ -96,6 +96,7 @@ fn copy_that_is_cleared(cx: &mut App) {
 /// The old screens that show in a window, whatever it is about, with every
 /// dialog over it, and while a copy waits to be cleared.
 fn old_screens(is_new: bool, cx: &mut TestAppContext) -> BTreeSet<&'static str> {
+    OLD_SHAPE.set(!is_new);
     let app = bench(cx);
     let main = app.open_window(cx);
     let root = app.state.update(cx, |state, _| {
@@ -103,11 +104,6 @@ fn old_screens(is_new: bool, cx: &mut TestAppContext) -> BTreeSet<&'static str> 
         let vault = state.open_vault().expect("an open vault");
         vault.snapshot().root.id.clone()
     });
-    if is_new {
-        shell(main, cx, |shell, window, cx| {
-            shell.use_new_main_view(window, cx);
-        });
-    }
     let mut overlays = overlays("entry-Work".into(), root);
     overlays.push(Overlay::News(crate::news::About::Running));
     drawn::take();

@@ -48,6 +48,11 @@ const COST: KdfCost = KdfCost {
     parallelism: 4,
 };
 
+/// A dialog of the app that asks for nothing.
+fn news() -> Overlay {
+    Overlay::News(crate::news::About::Running)
+}
+
 /// Every element of the lock screen that takes part in unlocking.
 const ACTIONS: [&str; 2] = ["unlock-submit", "fp-capsule-field"];
 
@@ -272,6 +277,27 @@ impl Lock {
 
     fn is_open(&self, cx: &TestAppContext) -> bool {
         cx.read(|cx| matches!(self.state.read(cx).vault_status(), VaultStatus::Open { .. }))
+    }
+
+    /// What stands in the search of the open vault.
+    fn searched_for(&self, cx: &mut TestAppContext) -> String {
+        let view = self.in_window(cx, |shell, _, _| shell.main_view_for_test());
+        let view = view.expect("the view");
+        view.read_with(cx, |view, cx| view.typed_into_the_search(cx))
+    }
+
+    /// Whether the other vaults are offered, over this screen.
+    fn offers_the_others(&self, cx: &mut TestAppContext) -> bool {
+        self.stage(cx).is_some()
+            && cx.read(|cx| *self.state.read(cx).overlay() == Overlay::VaultSwitcher)
+    }
+
+    /// The chest in the sidebar locks everything.
+    fn click_the_lock(&self, cx: &mut TestAppContext) {
+        let chest = self.bounds(cx, "fp-chest").expect("the chest");
+        self.view(cx)
+            .simulate_click(chest.center(), Modifiers::default());
+        cx.run_until_parked();
     }
 
     fn leaving(&self, cx: &TestAppContext) -> bool {
@@ -1014,6 +1040,7 @@ fn the_vault_never_waits_for_ferris(cx: &mut TestAppContext) {
     }
     app(cx);
     let lock = lock(cx, TouchId::Ready, true);
+    write_vault_with(&lock.path, &["Mailbox"]);
     lock.unlock_with_touch_id(cx);
     assert!(lock.is_open(cx));
     assert!(lock.leaving(cx), "he wakes up");
@@ -1021,9 +1048,7 @@ fn the_vault_never_waits_for_ferris(cx: &mut TestAppContext) {
     assert_eq!(lock.stage(cx), None, "the lock screen is gone");
     cx.simulate_keystrokes(lock.handle(), "cmd-f");
     cx.simulate_input(lock.handle(), "nord");
-    lock.in_window(cx, |shell, _, cx| {
-        assert_eq!(shell.search_input.read(cx).value().as_ref(), "nord");
-    });
+    assert_eq!(lock.searched_for(cx), "nord");
     assert!(lock.leaving(cx), "all of it while he wakes up");
     for _ in 0..31 {
         assert!(lock.next_frame(cx, Duration::from_millis(10)) > 0);
@@ -1046,6 +1071,7 @@ fn a_copy_runs(cx: &mut TestAppContext) -> bool {
 /// read an entry through it, so no command uses one.
 #[gpui::test]
 fn no_entry_is_used_through_the_lock_screen(cx: &mut TestAppContext) {
+    OLD_SHAPE.set(true);
     if !in_a_home_of_its_own("no_entry_is_used_through_the_lock_screen") {
         return;
     }
@@ -1078,21 +1104,19 @@ fn no_entry_is_used_through_the_lock_screen(cx: &mut TestAppContext) {
     assert!(edits(cx));
 }
 
-/// The same with the vault in its new shape. The list has the keyboard from
-/// the first frame on, whichever way the vault was unlocked, and keeps it when
-/// the lock screen is gone.
+/// The list has the keyboard from the first frame on, whichever way the vault
+/// was unlocked, and keeps it when the lock screen is gone.
 #[gpui::test]
 fn the_new_window_takes_keys_at_once_and_uses_no_entry(cx: &mut TestAppContext) {
     if !in_a_home_of_its_own("the_new_window_takes_keys_at_once_and_uses_no_entry") {
         return;
     }
     app(cx);
-    cx.update(crate::app::actions::bind_main_window_keys);
     for way in ["touch id", "click", "return"] {
         let lock = lock(cx, TouchId::Ready, true);
         write_vault_with(&lock.path, &["Mailbox", "Portal", "Router"]);
-        let view = lock.in_window(cx, |shell, window, cx| shell.use_new_main_view(window, cx));
-        cx.run_until_parked();
+        let view = lock.in_window(cx, |shell, _, _| shell.main_view_for_test());
+        let view = view.expect("the view");
         let figure = lock.bounds(cx, "fp-ferris").expect("the figure");
         match way {
             "touch id" => lock.unlock_with_touch_id(cx),
@@ -1278,7 +1302,7 @@ fn return_does_not_allow_a_cost_that_nobody_has_read(cx: &mut TestAppContext) {
     lock.activate(cx);
     turned_away(cx, "as the window comes to the front");
     lock.state
-        .update(cx, |state, cx| state.open_overlay(Overlay::About, cx));
+        .update(cx, |state, cx| state.open_overlay(news(), cx));
     cx.run_until_parked();
     cx.executor().advance_clock(second);
     lock.state.update(cx, |state, cx| state.close_overlay(cx));
@@ -1320,6 +1344,7 @@ fn after_touch_id_the_shortcuts_of_the_open_vault_work(cx: &mut TestAppContext) 
     app(cx);
     for by_key in [false, true] {
         let lock = lock(cx, TouchId::Ready, true);
+        write_vault_with(&lock.path, &["Mailbox"]);
         let touch_id = Way::TouchId.button(false);
         if by_key {
             lock.tab_to(cx, &touch_id);
@@ -1330,10 +1355,7 @@ fn after_touch_id_the_shortcuts_of_the_open_vault_work(cx: &mut TestAppContext) 
         assert!(lock.is_open(cx), "by key: {by_key}");
         cx.simulate_keystrokes(lock.handle(), "cmd-f");
         cx.simulate_input(lock.handle(), "nord");
-        lock.in_window(cx, |shell, _, cx| {
-            let search = shell.search_input.read(cx).value();
-            assert_eq!(search.as_ref(), "nord", "by key: {by_key}");
-        });
+        assert_eq!(lock.searched_for(cx), "nord", "by key: {by_key}");
         cx.simulate_keystrokes(lock.handle(), "cmd-l");
         cx.run_until_parked();
         assert!(!lock.is_open(cx), "Cmd+L locks, by key: {by_key}");
@@ -1373,7 +1395,7 @@ fn after_a_cancelled_dialog_return_and_escape_work(cx: &mut TestAppContext) {
         lock.press(cx, &Way::TouchId.button(false));
         cx.simulate_keystrokes(lock.handle(), "escape");
         cx.run_until_parked();
-        assert_eq!(lock.stage(cx), None, "Esc leaves the screen");
+        assert!(lock.offers_the_others(cx), "Esc leads on");
     }
 }
 
@@ -1466,7 +1488,7 @@ fn forgetting_touch_id_next_to_the_field_leaves_the_focus_on_the_screen(cx: &mut
     assert_eq!(lock.store.entry_count(), 0);
     cx.simulate_keystrokes(lock.handle(), "escape");
     cx.run_until_parked();
-    assert_eq!(lock.stage(cx), None, "next to a missing file");
+    assert!(lock.offers_the_others(cx), "next to a missing file");
 }
 
 /// The file goes while the focus is on the button for Touch ID, which goes
@@ -1482,7 +1504,7 @@ fn a_file_that_goes_missing_takes_no_key_with_it(cx: &mut TestAppContext) {
     assert_eq!(lock.unusable(cx), Some(missing(&lock)));
     cx.simulate_keystrokes(lock.handle(), "escape");
     cx.run_until_parked();
-    assert_eq!(lock.stage(cx), None);
+    assert!(lock.offers_the_others(cx));
 }
 
 /// The button at the left says where it leads. A vault that can't be opened
@@ -1501,7 +1523,7 @@ fn the_way_out_says_where_it_leads(cx: &mut TestAppContext) {
     let lock = self::lock(cx, TouchId::Ready, true);
     assert_eq!((named(&lock, cx, &choose), named(&lock, cx, &back)), (1, 0));
     lock.press(cx, &choose);
-    assert_eq!(lock.stage(cx), None);
+    assert!(lock.offers_the_others(cx));
 
     let lock = self::lock(cx, TouchId::NoSensor, false);
     assert!(lock.unusable(cx).is_some());
@@ -1644,32 +1666,24 @@ fn the_vault_on_the_screen_can_be_chosen_again(cx: &mut TestAppContext) {
     assert!(lock.password_has_focus(cx));
 }
 
-/// Some dialogs of the app have nothing to type into and leave the focus
-/// where it was. What is typed over them is not for the field below.
+/// A dialog that has nothing to type into leaves the focus where it was. What
+/// is typed over it is not for the field below.
 #[gpui::test]
 fn no_key_reaches_the_field_under_a_dialog_of_the_app(cx: &mut TestAppContext) {
     app(cx);
-    for overlay in [Overlay::About, Overlay::AddVault, Overlay::Settings] {
-        let lock = lock(cx, TouchId::NoSensor, true);
-        cx.simulate_input(lock.handle(), "p");
-        lock.state
-            .update(cx, |state, cx| state.open_overlay(overlay.clone(), cx));
-        cx.run_until_parked();
-        assert!(!lock.password_has_focus(cx), "{overlay:?}");
-        assert!(
-            cx.read(|cx| lock.shell.read(cx).secure_input.is_none()),
-            "{overlay:?}"
-        );
-        lock.type_and_return(cx, "w");
-        assert_eq!(lock.typed(cx), 1, "{overlay:?}");
-        lock.state.update(cx, |state, cx| state.close_overlay(cx));
-        cx.run_until_parked();
-        assert_eq!(lock.ask(cx).error, None, "{overlay:?}: it was not sent");
-        assert!(
-            lock.password_has_focus(cx),
-            "{overlay:?}: the caret is back"
-        );
-    }
+    let lock = lock(cx, TouchId::NoSensor, true);
+    cx.simulate_input(lock.handle(), "p");
+    lock.state
+        .update(cx, |state, cx| state.open_overlay(news(), cx));
+    cx.run_until_parked();
+    assert!(!lock.password_has_focus(cx));
+    assert!(cx.read(|cx| lock.shell.read(cx).secure_input.is_none()));
+    lock.type_and_return(cx, "w");
+    assert_eq!(lock.typed(cx), 1);
+    lock.state.update(cx, |state, cx| state.close_overlay(cx));
+    cx.run_until_parked();
+    assert_eq!(lock.ask(cx).error, None, "it was not sent");
+    assert!(lock.password_has_focus(cx), "the caret is back");
 }
 
 /// The search of a vault that was locked still has the focus, and is gone.
@@ -1698,7 +1712,7 @@ fn the_lock_screen_takes_the_focus_from_what_was_there_before(cx: &mut TestAppCo
         }
         cx.simulate_keystrokes(lock.handle(), "escape");
         cx.run_until_parked();
-        assert_eq!(lock.stage(cx), None, "{touch_id:?}: Esc leaves it");
+        assert!(lock.offers_the_others(cx), "{touch_id:?}: Esc leads on");
     }
 }
 
@@ -1788,8 +1802,9 @@ fn ferris_rests_under_a_dialog_of_the_app(cx: &mut TestAppContext) {
     let breath = |cx: &TestAppContext| cx.read(|cx| format!("{:?}", lock.shell.read(cx).breath()));
     let asleep = format!("{:?}", BreathPhase::default());
     assert_ne!(breath(cx), asleep);
-    lock.state
-        .update(cx, |state, cx| state.open_overlay(Overlay::AddVault, cx));
+    lock.state.update(cx, |state, cx| {
+        state.open_overlay(Overlay::VaultSwitcher, cx)
+    });
     cx.run_until_parked();
     lock.next_frame(cx, Duration::from_millis(200));
     assert_eq!(drawn_in(cx, &lock, 2), 0, "he rests under a dialog");
@@ -1805,7 +1820,7 @@ fn ferris_does_not_wake_up_under_a_dialog_of_the_app(cx: &mut TestAppContext) {
     app(cx);
     let lock = lock(cx, TouchId::Ready, true);
     lock.state
-        .update(cx, |state, cx| state.open_overlay(Overlay::AddVault, cx));
+        .update(cx, |state, cx| state.open_overlay(news(), cx));
     cx.run_until_parked();
     let document = KeePassRepository::open(&lock.path, "pw", None).expect("open the vault");
     lock.state.update(cx, |state, cx| {
@@ -1880,14 +1895,6 @@ fn a_file_that_is_no_vault_leaves_no_field_until_it_has_changed(cx: &mut TestApp
 const WAYS: [&str; 3] = ["the dialog", "the Finder", "a drop"];
 
 impl Lock {
-    /// The new window, on the lock screen.
-    fn in_the_new_window(cx: &mut TestAppContext, touch_id: TouchId) -> Self {
-        let lock = lock(cx, touch_id, true);
-        lock.in_window(cx, |shell, window, cx| shell.use_new_main_view(window, cx));
-        cx.run_until_parked();
-        lock
-    }
-
     fn bring(&self, cx: &mut TestAppContext, way: &str, file: PathBuf) {
         match way {
             "the dialog" => {
@@ -1916,15 +1923,8 @@ impl Lock {
 #[gpui::test]
 fn a_held_file_covers_the_lock_screen(cx: &mut TestAppContext) {
     app(cx);
-    for (is_new, file) in [
-        (true, "Reisen.kdbx"),
-        (true, "Foto.png"),
-        (false, "Reisen.kdbx"),
-    ] {
-        let lock = match is_new {
-            true => Lock::in_the_new_window(cx, TouchId::NoSensor),
-            false => lock(cx, TouchId::NoSensor, true),
-        };
+    for file in ["Reisen.kdbx", "Foto.png"] {
+        let lock = lock(cx, TouchId::NoSensor, true);
         cx.simulate_input(lock.handle(), "half");
         let position = gpui::point(px(400.), px(300.));
         let paths = gpui::ExternalPaths(
@@ -1936,20 +1936,17 @@ fn a_held_file_covers_the_lock_screen(cx: &mut TestAppContext) {
         view.simulate_event(gpui::FileDropEvent::Entered { position, paths });
         view.simulate_event(gpui::FileDropEvent::Pending { position });
         view.run_until_parked();
-        let area = view.debug_bounds("fp-drop-area");
-        assert_eq!(area.is_some(), is_new, "{file}");
-        if let Some(area) = area {
-            let window = view.update(|window, _| window.viewport_size());
-            assert_eq!(area.left(), px(8.));
-            assert_eq!(
-                (area.right(), area.bottom()),
-                (window.width - px(8.), window.height - px(8.))
-            );
-            assert_eq!(
-                area.top(),
-                u(STRIP).to_pixels(view.update(|window, _| window.rem_size()))
-            );
-        }
+        let area = view.debug_bounds("fp-drop-area").expect(file);
+        let window = view.update(|window, _| window.viewport_size());
+        assert_eq!(area.left(), px(8.));
+        assert_eq!(
+            (area.right(), area.bottom()),
+            (window.width - px(8.), window.height - px(8.))
+        );
+        assert_eq!(
+            area.top(),
+            u(STRIP).to_pixels(view.update(|window, _| window.rem_size()))
+        );
         view.simulate_event(gpui::FileDropEvent::Exited);
         view.run_until_parked();
         assert!(view.debug_bounds("fp-drop-area").is_none());
@@ -1966,7 +1963,7 @@ fn a_held_file_covers_the_lock_screen(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_field_has_the_keyboard_again_after_the_slip(cx: &mut TestAppContext) {
     app(cx);
-    let lock = Lock::in_the_new_window(cx, TouchId::NoSensor);
+    let lock = lock(cx, TouchId::NoSensor, true);
     cx.simulate_input(lock.handle(), "half");
     lock.state.update(cx, |state, cx| {
         state.leave_pending_notice("one");
@@ -2001,7 +1998,7 @@ fn what_others_can_read_is_said_for_as_long_as_it_is_so(cx: &mut TestAppContext)
     app(cx);
     let shield = cx.update(|cx| secure_input::fake::install(cx, FakeApi::new()));
     shield.api.refuse_enables(secure_input::OsStatus(-50));
-    let lock = Lock::in_the_new_window(cx, TouchId::NoSensor);
+    let lock = lock(cx, TouchId::NoSensor, true);
     let is_said_after_the_caret_comes = |cx: &mut TestAppContext| {
         lock.in_window(cx, |_, window, cx| window.blur(cx));
         cx.run_until_parked();
@@ -2031,7 +2028,7 @@ fn a_file_that_is_no_vault_is_said_below_the_field(cx: &mut TestAppContext) {
 fn no_vault_below_the_field(way: &str, cx: &mut TestAppContext) {
     let words = no_vault("Rechnung.pdf");
     assert!(words.contains("Rechnung.pdf") && words.contains(".kdbx"));
-    let lock = Lock::in_the_new_window(cx, TouchId::NoSensor);
+    let lock = lock(cx, TouchId::NoSensor, true);
     cx.simulate_input(lock.handle(), "half");
     lock.bring(cx, way, "/nonexistent/Rechnung.pdf".into());
     let ask = lock.ask(cx);
@@ -2052,10 +2049,9 @@ fn no_vault_below_the_field(way: &str, cx: &mut TestAppContext) {
 fn what_lies_over_the_screen_makes_room_for_an_answer(cx: &mut TestAppContext) {
     app(cx);
     let words = no_vault("Rechnung.pdf");
-    let news = Overlay::News(crate::news::About::Running);
-    for over in [Overlay::VaultSwitcher, news] {
+    for over in [Overlay::VaultSwitcher, news()] {
         for touch_id in [TouchId::NoSensor, TouchId::Ready] {
-            let lock = Lock::in_the_new_window(cx, touch_id);
+            let lock = lock(cx, touch_id, true);
             lock.state
                 .update(cx, |state, cx| state.open_overlay(over.clone(), cx));
             cx.run_until_parked();
@@ -2073,7 +2069,7 @@ fn what_lies_over_the_screen_makes_room_for_an_answer(cx: &mut TestAppContext) {
 fn a_prompt_that_comes_by_itself_leaves_the_answer(cx: &mut TestAppContext) {
     app(cx);
     let words = no_vault("Rechnung.pdf");
-    let lock = Lock::in_the_new_window(cx, TouchId::Ready);
+    let lock = lock(cx, TouchId::Ready, true);
     lock.view(cx).deactivate_window();
     let other = lock.path.with_file_name("beside.kdbx");
     write_vault(&other);
@@ -2107,11 +2103,11 @@ fn a_prompt_that_comes_by_itself_leaves_the_answer(cx: &mut TestAppContext) {
 fn a_file_that_is_no_vault_is_said_without_a_field(cx: &mut TestAppContext) {
     app(cx);
     let words = no_vault("Rechnung.pdf");
-    let lock = Lock::in_the_new_window(cx, TouchId::Ready);
-    lock.bring(cx, "a drop", "/nonexistent/Rechnung.pdf".into());
-    assert_eq!(lock.ask(cx).error.as_ref(), Some(&words));
+    let asks = lock(cx, TouchId::Ready, true);
+    asks.bring(cx, "a drop", "/nonexistent/Rechnung.pdf".into());
+    assert_eq!(asks.ask(cx).error.as_ref(), Some(&words));
 
-    let lock = Lock::in_the_new_window(cx, TouchId::NoSensor);
+    let lock = lock(cx, TouchId::NoSensor, true);
     std::fs::write(&lock.path, b"not a vault").expect("write the file");
     lock.send(cx, "pw", Input::Keyboard);
     lock.bring(cx, "a drop", "/nonexistent/Rechnung.pdf".into());
@@ -2129,7 +2125,7 @@ fn a_file_that_comes_while_the_vault_opens_is_said_afterwards(cx: &mut TestAppCo
     let words = no_vault("Rechnung.pdf");
     // A vault without an entry has no list. The slip says it there.
     for titles in [&["Mailbox"][..], &[]] {
-        let lock = Lock::in_the_new_window(cx, TouchId::NoSensor);
+        let lock = lock(cx, TouchId::NoSensor, true);
         write_vault_with(&lock.path, titles);
         let send = |password: &str, cx: &mut TestAppContext| {
             cx.simulate_input(lock.handle(), password);
@@ -2467,7 +2463,7 @@ mod good_night {
     /// Locks an open vault with a click on the lock button.
     fn riding(cx: &mut TestAppContext, touch_id: TouchId) -> Lock {
         let lock = open(cx, touch_id);
-        lock.click(cx, "toolbar-lock");
+        lock.click_the_lock(cx);
         cx.run_until_parked();
         assert!(eyes_open(), "{touch_id:?}: he rides");
         lock
@@ -2587,7 +2583,7 @@ mod good_night {
                 cx.dispatch_action(lock.handle(), LockVault);
             }),
             ("the idle clock or macOS", |lock, cx| {
-                lock.click(cx, "toolbar-sync");
+                lock.click(cx, "fp-main-window");
                 cx.update(|cx| lock_service::lock_all(LockReason::Idle, cx));
             }),
             ("a key on the button", |lock, cx| {
@@ -2599,7 +2595,7 @@ mod good_night {
             }),
             ("Reduce Motion", |lock, cx| {
                 cx.update(|cx| cx.set_reduce_motion(true));
-                lock.click(cx, "toolbar-lock");
+                lock.click_the_lock(cx);
             }),
         ];
         app(cx);
@@ -2640,8 +2636,9 @@ mod good_night {
             (
                 "a dialog",
                 |lock, cx| {
-                    lock.state
-                        .update(cx, |state, cx| state.open_overlay(Overlay::AddVault, cx));
+                    lock.state.update(cx, |state, cx| {
+                        state.open_overlay(Overlay::VaultSwitcher, cx)
+                    });
                 },
                 |lock, cx| {
                     lock.state.update(cx, |state, cx| state.close_overlay(cx));
@@ -2718,11 +2715,11 @@ mod good_night {
         let lock = open(cx, TouchId::Ready);
         lock.state.update(cx, |state, cx| {
             let _ = state.lock_vault(cx);
-            state.open_overlay(crate::app::Overlay::Settings, cx);
+            state.open_overlay(news(), cx);
         });
         cx.run_until_parked();
         lock.state.update(cx, |state, cx| {
-            assert!(matches!(state.overlay(), crate::app::Overlay::Settings));
+            assert_eq!(*state.overlay(), news());
             state.close_overlay(cx);
         });
         cx.run_until_parked();
@@ -2730,8 +2727,8 @@ mod good_night {
         assert_eq!(lock.store.retrieve_calls().len(), 0, "Touch ID waits");
     }
 
-    /// Escape leaves the lock screen for the list of vaults, as before, and
-    /// a lock there does not lead back.
+    /// Escape offers the other vaults over the lock screen, and a lock there
+    /// leaves it as it is.
     #[gpui::test]
     fn escape_leads_on_to_the_other_vaults(cx: &mut TestAppContext) {
         if !own_home("escape_leads_on_to_the_other_vaults") {
@@ -2742,13 +2739,10 @@ mod good_night {
         cx.simulate_keystrokes(lock.handle(), "cmd-l");
         cx.run_until_parked();
         assert!(waits(&lock, cx));
-        for key in ["escape", "cmd-l"] {
-            lock.key(cx, key);
-            lock.state.read_with(cx, |state, _| {
-                assert!(matches!(state.vault_status(), VaultStatus::Empty), "{key}");
-            });
-            assert_eq!(lock.stage(cx), None, "{key}");
-        }
+        lock.key(cx, "escape");
+        assert!(lock.offers_the_others(cx));
+        lock.key(cx, "cmd-l");
+        assert!(waits(&lock, cx) && lock.stage(cx).is_some());
     }
 }
 
@@ -2816,7 +2810,7 @@ mod locked_again {
         for (way, again) in WAYS {
             let (lock, macos) = lock_and_macos(cx, TouchId::Ready);
             lock.send(cx, "pw", Input::Keyboard);
-            lock.click(cx, "toolbar-lock");
+            lock.click_the_lock(cx);
             cx.run_until_parked();
             lock.next_frame(cx, Duration::from_millis(100));
             assert!(eyes_open(), "{way}: he is on his way");

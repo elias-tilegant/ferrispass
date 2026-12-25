@@ -1,6 +1,6 @@
 //! The page about a version, wherever the window can show it: in the view of
 //! an open vault, or else alone in the window, over the lock screen or the
-//! first screen. Only the window in its new shape has it.
+//! first screen.
 //!
 //! Nothing that somebody has typed or begun goes for it. A dialog that only
 //! offers something makes room; one that holds something stays, and the window

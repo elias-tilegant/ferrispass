@@ -2,6 +2,7 @@
 //! view in the place of the old list, driven by keys and by the mouse.
 
 mod add_vault;
+mod after_an_update;
 mod asked;
 mod asks_on_the_page;
 pub(super) mod blank_names;
@@ -274,7 +275,7 @@ pub(crate) fn consultant() -> VaultDocument {
     })
 }
 
-/// The app with its main window in the new shape.
+/// The app with its main window.
 pub(crate) struct App {
     pub state: Entity<AppState>,
     pub view: Entity<MainView>,
@@ -292,6 +293,24 @@ pub(crate) fn open(cx: &mut TestAppContext, document: VaultDocument) -> App {
     app
 }
 
+/// What the main window answers, wherever it has room for that, and what the
+/// notice of the app says.
+pub(crate) fn window_says(cx: &mut TestAppContext) -> [Option<SharedString>; 2] {
+    cx.update(|cx| {
+        let answer = crate::app::with_shared_shell(cx, |shell, cx| {
+            let view = shell.main_view_for_test().expect("the view");
+            let view = view.read(cx);
+            let news = view.news.clone();
+            news.or_else(|| view.host.notices.read(cx).answer())
+                .or_else(|| shell.answer_on_the_lock_screen())
+        });
+        let notice = crate::app::with_shared_state(cx, |state, _| {
+            state.notice().map(|(notice, _)| notice.text.clone())
+        });
+        [answer.flatten(), notice.flatten()]
+    })
+}
+
 /// The window before a vault is open.
 pub(crate) fn open_locked(cx: &mut TestAppContext) -> App {
     crate::autotype::hotkey::fake::reset();
@@ -303,7 +322,6 @@ pub(crate) fn open_locked(cx: &mut TestAppContext) -> App {
     cx.update(|cx| {
         gpui_component::init(cx);
         actions::init(cx);
-        actions::bind_main_window_keys(cx);
         ClipboardService::install_for_test(cx, Box::new(pasteboard.clone()));
     });
     let state = cx.new(|_| AppState::default());
@@ -315,10 +333,11 @@ pub(crate) fn open_locked(cx: &mut TestAppContext) -> App {
     let view = window
         .update(cx, |_, window, cx| {
             window.activate_window();
-            crate::app::with_shared_shell(cx, |shell, cx| shell.use_new_main_view(window, cx))
+            crate::app::with_shared_shell(cx, |shell, _| shell.main_view_for_test())
         })
         .expect("the window")
-        .expect("its shell");
+        .flatten()
+        .expect("its view");
     cx.run_until_parked();
     App {
         state,

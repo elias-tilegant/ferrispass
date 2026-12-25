@@ -5,9 +5,10 @@
 use super::*;
 use crate::app::services::emergency_sheet::system::PRINTED;
 use crate::app::start::Place;
-use crate::app::{Overlay, with_shared_shell};
+use crate::app::with_shared_shell;
 use crate::ui::ds::a11y_prefs::fake::VOICEOVER;
 use crate::ui::vm::start::ChoiceOf;
+use crate::ui::windows::main::tests::unsaved;
 
 fn some_file(name: &str) -> PathBuf {
     let file = home().join(name);
@@ -421,26 +422,14 @@ fn an_unsaved_entry_does_not_hold_the_window_back(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let main = cx.update(|cx| actions::main_window(cx)).expect("beside it");
     assert_ne!(main, app.window);
-    app.state
-        .update(cx, |state, cx| state.open_overlay(Overlay::AddEntry, cx));
-    main.update(cx, |_, window, cx| {
-        let title = with_shared_shell(cx, |shell, cx| {
-            shell.mark_entry_form_pristine(cx);
-            shell.new_entry_title_input().clone()
-        })
-        .expect("the shell");
-        title.update(cx, |title, cx| title.set_value("Router", window, cx));
-        let is_unsaved = with_shared_shell(cx, |shell, cx| shell.entry_form_is_dirty(cx));
-        assert_eq!(is_unsaved, Some(true));
-    })
-    .unwrap();
+    unsaved::begin(cx, main);
     app.close(cx);
     assert!(!app.is_there(cx));
     assert_eq!(cx.update(|cx| cx.windows()), [main]);
     app.state.read_with(cx, |state, _| {
-        assert!(matches!(state.overlay(), Overlay::AddEntry));
         assert!(state.has_any_unlocked());
     });
+    assert!(unsaved::is_there(cx) && !unsaved::is_asked_about(cx));
 }
 
 /// VoiceOver can be switched on while the window is in front.

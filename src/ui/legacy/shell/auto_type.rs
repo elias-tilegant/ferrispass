@@ -713,24 +713,23 @@ mod tests {
         let type_now = |cx: &mut TestAppContext| {
             cx.update(|cx| AppShell::dispatch_global_auto_type(shell.clone(), cx));
             cx.run_until_parked();
-            let notices = app
-                .main
-                .update(cx, |_, window, cx| window.notifications(cx).len())
-                .expect("the main window");
+            let [answer, _] = crate::ui::windows::main::tests::window_says(cx);
             let said = cx.update(|cx| hud::said_for_test(cx));
-            (notices, said.is_some())
+            (answer.is_some(), said.is_some())
         };
         let to_the_front = |cx: &mut TestAppContext| {
             let front = app.main.update(cx, |_, window, _| window.activate_window());
             front.expect("the main window");
             cx.run_until_parked();
         };
-        to_the_front(cx);
-        assert_eq!(type_now(cx), (1, false));
         gpui::VisualTestContext::from_window(app.main, cx).deactivate_window();
-        assert_eq!(type_now(cx), (1, true), "the main window says it as well");
+        assert_eq!(
+            type_now(cx),
+            (false, true),
+            "the main window says it as well"
+        );
         to_the_front(cx);
-        assert_eq!(type_now(cx), (2, false), "the display is still there");
+        assert_eq!(type_now(cx), (true, false), "the display is still there");
     }
 
     /// The button "Cancel" ends a countdown without a word, whatever is open
