@@ -269,11 +269,6 @@ impl DifferencesVm {
         Some(EntryKey::of_a_thing(vault, &first.line.thing))
     }
 
-    pub(in super::super) fn has(&self, key: &EntryKey, vault: VaultSession) -> bool {
-        let mut things = self.rows.iter().map(|row| &row.line.thing);
-        things.any(|thing| EntryKey::of_a_thing(vault, thing) == *key)
-    }
-
     /// What to go on with after the question about `thing`: the next one below
     /// it without an answer, and after the last one the first of them.
     ///
