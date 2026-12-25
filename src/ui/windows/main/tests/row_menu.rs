@@ -42,16 +42,6 @@ impl App {
         at.center()
     }
 
-    /// The folder the form for a new entry would put it into.
-    pub(super) fn folder_of_the_new_entry(&self, cx: &mut TestAppContext) -> Option<String> {
-        self.see(cx).update(|_, cx| {
-            crate::app::with_shared_shell(cx, |shell, _| {
-                shell.new_entry_target_group_id().map(str::to_string)
-            })
-            .expect("the shell")
-        })
-    }
-
     pub(super) fn row_menu_is_open(&self, cx: &mut TestAppContext) -> bool {
         self.view
             .read_with(cx, |view, _| view.menu_is_open(MenuKind::Row))
@@ -180,7 +170,6 @@ fn the_menu_of_a_folder_changes_that_folder(cx: &mut TestAppContext) {
 
     app.right_click(cx, row);
     app.choose(cx, CommandId::APP_NEW_ENTRY);
-    assert_eq!(app.overlay(cx), Overlay::AddEntry);
     assert_eq!(app.folder_of_the_new_entry(cx).as_deref(), Some(&*work));
     app.keys(cx, "escape");
 

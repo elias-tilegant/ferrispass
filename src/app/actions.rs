@@ -1,16 +1,17 @@
 use gpui::{
-    Action as _, AnyWindowHandle, App, KeyBinding, Menu, MenuItem, SharedString, Unbind, Window,
-    actions,
+    Action as _, AnyWindowHandle, App, Global, KeyBinding, Menu, MenuItem, OsAction, SharedString,
+    Unbind, Window, actions,
 };
-use gpui_component::WindowExt as _;
+use gpui_component::{WindowExt as _, input};
 
 use super::services::lock::{self, LockReason};
 use super::services::settings::SettingsStore;
 use super::services::terminal_command;
 use super::state::QuitWaits;
-use crate::platform::{activation, minimized};
+use crate::i18n::{Language, current_language};
+use crate::platform::{activation, minimized, named_menus};
 use crate::tr;
-use crate::ui::windows::start;
+use crate::ui::windows::{connect, start};
 
 pub const APP_CONTEXT: &str = "FerrisPass";
 
@@ -46,6 +47,11 @@ pub const MAIN_CONTEXT: &str = "MainWindow";
 /// Its search field. A single-line Kit input binds Home, End and Cmd+C
 /// itself, so the window binds them one level further in, as the panel does.
 const MAIN_FIELD_CONTEXT: &str = "MainWindow > Input";
+
+/// The form of an entry while it asks whether to save first. Only then
+/// Cmd+Backspace means "Discard", and in a field it goes on deleting to the
+/// start of the line.
+pub const MAIN_QUESTION_CONTEXT: &str = "MainQuestion";
 
 /// The keys that open the panel's action list. The bar shows them on the
 /// button that does the same.
@@ -199,6 +205,8 @@ actions!(
         MainShowPassword,
         /// Take an entry back out of the trash, right after it went there.
         MainUndo,
+        /// "Discard", while the editor asks whether to save first.
+        MainDiscard,
         MainToggleStar,
         /// Begins a new folder in the sidebar, where it gets its name.
         MainNewFolder,
@@ -269,6 +277,19 @@ pub(crate) fn main_window_is_visible(cx: &mut App) -> bool {
     })
 }
 
+/// Runs a command of the main window there. It may have waited for a save, and
+/// another window or another app can be in front by now.
+pub(crate) fn run_in_the_main_window(action: &impl gpui::Action, cx: &mut App) {
+    match main_window(cx) {
+        Some(main) => {
+            let _ = main.update(cx, |_root, window, cx| {
+                window.dispatch_action(action.boxed_clone(), cx);
+            });
+        }
+        None => cx.dispatch_action(action),
+    }
+}
+
 /// Shows `message` in `window`, the main window when one is in hand, or else
 /// in the main window. Without a main window the message is dropped.
 pub(crate) fn notify_main_window(
@@ -290,19 +311,28 @@ pub(crate) fn notify_main_window(
 /// comes to the front for it: the settings can lie over it, or another app
 /// while somebody presses the red button. Whoever tries again without having
 /// read that loses something. The window of the first start has no place for
-/// such words, so the main one opens beside it.
-fn say_what_holds_it_back(window: Option<&mut Window>, message: SharedString, cx: &mut App) {
+/// such words, so the main one opens beside it. Without a `message` the main
+/// window has its own words for it.
+fn say_what_holds_it_back(
+    window: Option<&mut Window>,
+    message: Option<SharedString>,
+    cx: &mut App,
+) {
     let start = start::handle(cx);
     if let Some(window) = window.filter(|window| Some(window.window_handle()) != start) {
         window.activate_window();
         activation::come_forward(cx);
-        window.push_notification(message, cx);
+        if let Some(message) = message {
+            window.push_notification(message, cx);
+        }
         return;
     }
     cx.defer(move |cx| {
         start::with_the_main_window(cx, |cx| {
             activation::come_forward(cx);
-            notify_main_window(None, message, cx);
+            if let Some(message) = message {
+                notify_main_window(None, message, cx);
+            }
         });
     });
 }
@@ -337,8 +367,16 @@ pub struct DeleteGroup {
     pub group_id: String,
 }
 
-const SAVE_IN_PROGRESS_MESSAGE: &str =
-    "FerrisPass is still saving vault changes. Wait for the save to finish.";
+/// What holds quitting back, in words.
+fn why_it_waits(waits: &QuitWaits) -> SharedString {
+    match waits {
+        QuitWaits::ForASave => tr!("save.still_saving"),
+        QuitWaits::WithAWarning(vaults) => match vaults.as_slice() {
+            [vault] => tr!("save.quit_loses", vault = vault),
+            vaults => tr!("save.quit_loses_several", vaults = vaults.join(", ")),
+        },
+    }
+}
 
 /// Changes that are not in their file hold quitting back. FerrisPass tries a
 /// failed save again, but it may never work, so refusing forever left the user
@@ -346,16 +384,10 @@ const SAVE_IN_PROGRESS_MESSAGE: &str =
 /// through and loses those changes, which is the user's call to make once they
 /// have been told.
 fn block_lifecycle_action_while_saving(window: Option<&mut Window>, cx: &mut App) -> bool {
-    let message = match super::state::quit_waits_for() {
-        None => return false,
-        Some(QuitWaits::ForASave) => SAVE_IN_PROGRESS_MESSAGE.to_string(),
-        Some(QuitWaits::WithAWarning(vaults)) => match vaults.as_slice() {
-            [vault] => tr!("save.quit_loses", vault = vault).to_string(),
-            vaults => tr!("save.quit_loses_several", vaults = vaults.join(", ")).to_string(),
-        },
+    let Some(waits) = super::state::quit_waits_for() else {
+        return false;
     };
-
-    say_what_holds_it_back(window, message.into(), cx);
+    say_what_holds_it_back(window, Some(why_it_waits(&waits)), cx);
     true
 }
 
@@ -374,28 +406,45 @@ pub(crate) fn quit_waits_for_a_save(cx: &mut App) -> bool {
 /// Returns `true` when the caller must stand down. The first attempt arms the
 /// discard banner in the editor and refuses; repeating the gesture goes
 /// through, the same two-step Escape has always used.
-fn block_lifecycle_action_over_dirty_editor(window: Option<&mut Window>, cx: &mut App) -> bool {
+///
+/// The editor of the new main window asks in its own bar. It does `then` once
+/// it has an answer, so nobody has to repeat anything.
+fn block_lifecycle_action_over_dirty_editor(
+    window: Option<&mut Window>,
+    then: impl FnOnce(&mut App) + 'static,
+    cx: &mut App,
+) -> bool {
+    let asks = super::with_shared_shell(cx, |shell, cx| shell.unsaved_entry_holds_back(then, cx));
+    if asks == Some(true) {
+        say_what_holds_it_back(window, None, cx);
+        return true;
+    }
     if super::with_shared_shell(cx, |shell, cx| shell.entry_draft_blocks_close(cx)) != Some(true) {
         return false;
     }
     let message = "This entry has unsaved changes. Save it, or repeat this to discard it.";
-    say_what_holds_it_back(window, message.into(), cx);
+    say_what_holds_it_back(window, Some(message.into()), cx);
     true
 }
 
 /// Whether the main window has a reason to stay open. It comes to the front and
-/// says it.
-fn main_window_holds_back(cx: &mut App) -> bool {
+/// says it. `again` is what was asked for, once nothing is in its way.
+fn main_window_holds_back(again: impl FnOnce(&mut App) + 'static, cx: &mut App) -> bool {
     block_lifecycle_action_while_saving(None, cx)
-        || block_lifecycle_action_over_dirty_editor(None, cx)
+        || block_lifecycle_action_over_dirty_editor(None, again, cx)
 }
 
 fn request_quit(cx: &mut App) -> bool {
-    if main_window_holds_back(cx) {
+    if main_window_holds_back(quit_again, cx) {
         return false;
     }
     quit(cx);
     true
+}
+
+/// Quit, asked for a second time once the editor has its answer.
+fn quit_again(cx: &mut App) {
+    request_quit(cx);
 }
 
 /// Quit once nothing holds it back.
@@ -460,7 +509,7 @@ pub(crate) fn request_window_close(window: &mut Window, cx: &mut App) -> bool {
     if start::closed(window, cx) {
         return false;
     }
-    if block_lifecycle_action_over_dirty_editor(Some(window), cx) {
+    if block_lifecycle_action_over_dirty_editor(Some(window), close_again, cx) {
         return false;
     }
     remember_window_geometry(window, cx);
@@ -470,6 +519,13 @@ pub(crate) fn request_window_close(window: &mut Window, cx: &mut App) -> bool {
     cx.hide();
     // Always veto the platform close. The window stays alive behind the hide.
     false
+}
+
+/// Closing the main window, once its editor has its answer.
+fn close_again(cx: &mut App) {
+    if let Some(main) = main_window(cx) {
+        let _ = main.update(cx, |_root, window, cx| request_window_close(window, cx));
+    }
 }
 
 /// The windows whose geometry was stored, on this thread, for the tests:
@@ -514,7 +570,10 @@ pub(crate) fn quit_from_anywhere(cx: &mut App) -> bool {
 /// window in front. The panel may be the window this runs in, so it closes
 /// right after.
 pub(crate) fn close_main_window(cx: &mut App) {
-    if crate::ui::windows::settings::close_in_front(cx) {
+    if connect::close_in_front(cx)
+        || crate::ui::windows::settings::close_in_front(cx)
+        || crate::ui::windows::about::close_in_front(cx)
+    {
         return;
     }
     let closes = |window: &mut Window, cx: &mut App| {
@@ -547,7 +606,7 @@ fn in_the_key_window(cx: &mut App, f: impl Fn(&mut Window, &mut App)) -> bool {
 /// not minimized either. No password and no word of one is on the picture that
 /// the Dock shows.
 pub(crate) fn minimize_main_window(cx: &mut App) {
-    if crate::ui::windows::settings::minimize_in_front(cx) {
+    if connect::minimize_in_front(cx) || crate::ui::windows::settings::minimize_in_front(cx) {
         return;
     }
     in_the_key_window(cx, |window, cx| {
@@ -586,7 +645,8 @@ pub fn init(cx: &mut App) {
     cx.on_action(|_: &InstallTerminalCommand, cx: &mut App| terminal_command::install(cx));
 
     cx.on_action(|_: &RestartToUpdate, cx: &mut App| {
-        if main_window_holds_back(cx) {
+        let again = |cx: &mut App| cx.dispatch_action(&RestartToUpdate);
+        if main_window_holds_back(again, cx) {
             return;
         }
         restart(cx);
@@ -641,6 +701,14 @@ pub fn init(cx: &mut App) {
     if crate::ui::windows::main::new_main_window() {
         bind_main_window_keys(cx);
         bind_settings_keys(cx);
+        // The main window does it itself. This is for when another one is in
+        // front, or none.
+        cx.on_action(|_: &OpenWhatsNew, cx: &mut App| {
+            crate::ui::windows::news::show(crate::news::About::Running, cx);
+        });
+        cx.on_action(|_: &OpenAbout, cx: &mut App| {
+            crate::ui::windows::about::open_beside_the_new_window(cx);
+        });
     }
 
     install_app_menus(cx);
@@ -745,6 +813,7 @@ pub fn bind_main_window_keys(cx: &mut App) {
         KeyBinding::new("escape", MainEscape, Some(MAIN_CONTEXT)),
         KeyBinding::new("cmd-y", MainShowPassword, Some(MAIN_CONTEXT)),
         KeyBinding::new("cmd-z", MainUndo, Some(MAIN_CONTEXT)),
+        KeyBinding::new("cmd-backspace", MainDiscard, Some(MAIN_QUESTION_CONTEXT)),
         // Duplicating an entry keeps its place in the menus, without a key:
         // they would show one that does something else.
         KeyBinding::new("cmd-d", MainToggleStar, Some(MAIN_CONTEXT)),
@@ -761,6 +830,8 @@ pub fn bind_main_window_keys(cx: &mut App) {
         KeyBinding::new("cmd-c", MainCopyInField, Some(MAIN_FIELD_CONTEXT)),
     ]);
     crate::ui::ds::components::security::bind_keys(cx);
+    crate::ui::windows::news::bind_keys(cx);
+    crate::ui::windows::about::bind_keys(cx);
 }
 
 /// The keys of the settings window, and what opens it from the one of the
@@ -781,6 +852,23 @@ pub fn bind_settings_keys(cx: &mut App) {
     }));
 }
 
+/// The language the menus at the top of the screen are in.
+struct MenusIn(Language);
+
+impl Global for MenusIn {}
+
+/// Puts the menus up again once the app shows another language. Whatever
+/// changes the language draws every window anew and says nothing else about
+/// it, so this belongs to each frame.
+pub fn menus_follow_the_language(cx: &mut App) {
+    let shown = cx.try_global::<MenusIn>().map(|menus| menus.0);
+    if shown.is_some_and(|shown| shown != current_language()) {
+        // Noted before they are up: every open window asks in the same frame.
+        cx.set_global(MenusIn(current_language()));
+        cx.defer(install_app_menus);
+    }
+}
+
 /// Register the application-level menu bar. On macOS this populates the
 /// standard `FerrisPass` menu shown next to the Apple logo (About,
 /// Preferences, Quit, …). On Linux and Windows the GPUI platform layer
@@ -788,75 +876,74 @@ pub fn bind_settings_keys(cx: &mut App) {
 /// and the same action dispatches still work - the items are simply not
 /// rendered in a system menu bar.
 fn install_app_menus(cx: &mut App) {
+    cx.set_global(MenusIn(current_language()));
     let app_menu = app_menu(cx);
     // What only the new window can do has no item without it.
-    let in_the_new_window = crate::ui::windows::main::new_main_window();
-    let new_folder = in_the_new_window.then(|| MenuItem::action("New Folder", MainNewFolder));
-    let move_entry = if in_the_new_window {
-        "Move Entry to Folder…"
-    } else {
-        "Move Entry to Group…"
-    };
+    let new_folder = crate::ui::windows::main::new_main_window()
+        .then(|| MenuItem::action(tr!("menu.edit.new_folder"), MainNewFolder));
+    let windows = tr!("menu.window.title");
+    let help = tr!("menu.help.title");
     cx.set_menus([
         app_menu,
-        Menu::new("File").items([
+        Menu::new(tr!("menu.file.title")).items([
             // No "New Vault…" here: the flow is not built, and a menu item
             // that answers with a toast is a menu that lies.
-            MenuItem::action("Open Vault…", OpenVaultSwitcher),
+            MenuItem::action(tr!("menu.file.switch_vault"), OpenVaultSwitcher),
             MenuItem::separator(),
-            MenuItem::action("Save Vault", SaveVault),
+            MenuItem::action(tr!("menu.file.save_vault"), SaveVault),
             MenuItem::separator(),
-            MenuItem::action("Close Window", CloseWindow),
+            MenuItem::action(tr!("menu.file.close_window"), CloseWindow),
         ]),
         // The standard editing commands work in every text field through
         // gpui-component's own bindings, but without menu items macOS shows
         // no shortcuts for them and VoiceOver cannot reach them at all.
-        Menu::new("Edit").items(
+        Menu::new(tr!("menu.edit.title")).items(
             [
-                MenuItem::os_action("Undo", gpui_component::input::Undo, gpui::OsAction::Undo),
-                MenuItem::os_action("Redo", gpui_component::input::Redo, gpui::OsAction::Redo),
+                MenuItem::os_action(tr!("menu.edit.undo"), input::Undo, OsAction::Undo),
+                MenuItem::os_action(tr!("menu.edit.redo"), input::Redo, OsAction::Redo),
                 MenuItem::separator(),
-                MenuItem::os_action("Cut", gpui_component::input::Cut, gpui::OsAction::Cut),
-                MenuItem::os_action("Copy", gpui_component::input::Copy, gpui::OsAction::Copy),
-                MenuItem::os_action("Paste", gpui_component::input::Paste, gpui::OsAction::Paste),
+                MenuItem::os_action(tr!("menu.edit.cut"), input::Cut, OsAction::Cut),
+                MenuItem::os_action(tr!("menu.edit.copy"), input::Copy, OsAction::Copy),
+                MenuItem::os_action(tr!("menu.edit.paste"), input::Paste, OsAction::Paste),
                 MenuItem::os_action(
-                    "Select All",
-                    gpui_component::input::SelectAll,
-                    gpui::OsAction::SelectAll,
+                    tr!("menu.edit.select_all"),
+                    input::SelectAll,
+                    OsAction::SelectAll,
                 ),
                 MenuItem::separator(),
-                MenuItem::action("New Entry", NewEntry),
+                MenuItem::action(tr!("menu.edit.new_entry"), NewEntry),
             ]
             .into_iter()
             .chain(new_folder)
             .chain([
-                MenuItem::action("Edit Entry", EditEntry),
-                MenuItem::action("Duplicate Entry", DuplicateEntry),
-                MenuItem::action(move_entry, MoveEntryToGroup),
-                MenuItem::action("Delete Entry", DeleteEntry),
+                MenuItem::action(tr!("menu.edit.edit_entry"), EditEntry),
+                MenuItem::action(tr!("menu.edit.duplicate_entry"), DuplicateEntry),
+                MenuItem::action(tr!("menu.edit.move_entry"), MoveEntryToGroup),
+                MenuItem::action(tr!("menu.edit.entry_to_trash"), DeleteEntry),
                 MenuItem::separator(),
-                MenuItem::action("Copy Username", CopyUsername),
-                MenuItem::action("Copy Password", CopyPassword),
-                MenuItem::action("Copy One-Time Code", CopyCode),
-                MenuItem::action("Copy URL", CopyUrl),
+                MenuItem::action(tr!("menu.edit.copy_user"), CopyUsername),
+                MenuItem::action(tr!("menu.edit.copy_password"), CopyPassword),
+                MenuItem::action(tr!("menu.edit.copy_code"), CopyCode),
+                MenuItem::action(tr!("menu.edit.copy_address"), CopyUrl),
                 MenuItem::separator(),
-                MenuItem::action("Auto-Type Selected Entry", PerformAutoTypeForSelected),
+                MenuItem::action(tr!("menu.edit.type_elsewhere"), PerformAutoTypeForSelected),
             ]),
         ),
-        Menu::new("View").items([
-            MenuItem::action("Find in Vault", FocusSearch),
-            MenuItem::action("Toggle Theme", ToggleTheme),
+        Menu::new(tr!("menu.view.title")).items([
+            MenuItem::action(tr!("menu.view.find"), FocusSearch),
+            MenuItem::action(tr!("menu.view.light_or_dark"), ToggleTheme),
             MenuItem::separator(),
-            MenuItem::action("Sync Settings…", OpenSyncSettings),
+            MenuItem::action(tr!("menu.view.sync_settings"), OpenSyncSettings),
         ]),
-        Menu::new("Window").items([
-            MenuItem::action("Minimize", MinimizeWindow),
+        Menu::new(windows.clone()).items([
+            MenuItem::action(tr!("menu.window.minimize"), MinimizeWindow),
             MenuItem::separator(),
-            MenuItem::action("Show FerrisPass", ShowWindow),
-            MenuItem::action("Quick Access", OpenQuickAccess),
+            MenuItem::action(tr!("menu.window.open_app"), ShowWindow),
+            MenuItem::action(tr!("menu.window.quick_access"), OpenQuickAccess),
         ]),
-        Menu::new("Help").items([MenuItem::action("What's New", OpenWhatsNew)]),
+        Menu::new(help.clone()).items([MenuItem::action(tr!("menu.help.whats_new"), OpenWhatsNew)]),
     ]);
+    named_menus::are_called(&windows, &help);
 }
 
 /// The menu with the name of the app. The command for Terminal is on it until
@@ -869,19 +956,26 @@ fn app_menu(cx: &mut App) -> Menu {
         .then(|| MenuItem::action(tr!("app_settings.terminal.menu"), InstallTerminalCommand));
     Menu::new("FerrisPass").items(
         [
-            MenuItem::action("About FerrisPass", OpenAbout),
+            MenuItem::action(tr!("menu.app.about"), OpenAbout),
             MenuItem::separator(),
-            MenuItem::action("Settings…", OpenSettings),
+            MenuItem::action(tr!("menu.app.settings"), OpenSettings),
         ]
         .into_iter()
         .chain(offer)
         .chain([
             MenuItem::separator(),
-            MenuItem::action("Lock Vault", LockVault),
+            MenuItem::action(tr!("menu.app.lock_all"), LockVault),
             MenuItem::separator(),
-            MenuItem::action("Quit FerrisPass", Quit),
+            MenuItem::action(tr!("menu.app.quit"), Quit),
         ]),
     )
+}
+
+/// What the menus at the top of the screen are called.
+#[cfg(test)]
+pub(crate) fn menu_titles(cx: &mut gpui::TestAppContext) -> Vec<SharedString> {
+    let menus = cx.update(|cx| cx.get_menus()).unwrap_or_default();
+    menus.into_iter().map(|menu| menu.name).collect()
 }
 
 #[cfg(test)]
@@ -890,14 +984,109 @@ mod tests {
     use crate::app::services::clipboard::ClipboardService;
     use crate::app::services::terminal_command::fake::{self as terminal, Disk};
     use crate::clipboard::{AccessBehavior, fake::FakePasteboard};
+    use crate::i18n::shown_in;
     use crate::platform::secure_input::{self, fake::FakeApi};
-    use gpui::TestAppContext;
+    use gpui::{OwnedMenuItem, TestAppContext};
 
     fn offers_the_command(cx: &mut TestAppContext) -> bool {
         cx.update(app_menu)
             .items
             .iter()
             .any(|item| matches!(item, MenuItem::Action { action, .. } if action.partial_eq(&InstallTerminalCommand)))
+    }
+
+    /// The names of the menus and of what is on them, from left to right.
+    fn menus(cx: &mut TestAppContext) -> Vec<(String, Vec<String>)> {
+        let menus = cx.update(|cx| cx.get_menus()).expect("the menus");
+        let menus = menus.into_iter().map(|menu| {
+            let items = menu.items.into_iter().filter_map(|item| match item {
+                OwnedMenuItem::Action { name, .. } => Some(name),
+                _ => None,
+            });
+            (menu.name.to_string(), items.collect())
+        });
+        menus.collect()
+    }
+
+    /// What every app on a Mac calls the same, and what is FerrisPass's own.
+    #[gpui::test]
+    fn the_menus_follow_the_language_while_the_app_runs(cx: &mut TestAppContext) {
+        terminal::reset(Disk::Free);
+        cx.update(init);
+        let english = menus(cx);
+        assert_eq!(
+            menu_titles(cx),
+            ["FerrisPass", "File", "Edit", "View", "Window", "Help"]
+        );
+        assert_eq!(named_menus::fake::names(), ["Window", "Help"]);
+
+        shown_in::with(Language::German, || {
+            cx.update(menus_follow_the_language);
+            let german = menus(cx);
+            assert_eq!(
+                menu_titles(cx),
+                [
+                    "FerrisPass",
+                    "Ablage",
+                    "Bearbeiten",
+                    "Darstellung",
+                    "Fenster",
+                    "Hilfe"
+                ]
+            );
+            assert_eq!(named_menus::fake::names(), ["Fenster", "Hilfe"]);
+            assert_eq!(
+                german[0].1,
+                [
+                    "Über FerrisPass",
+                    "Einstellungen …",
+                    "Befehl ferrispass-cli installieren …",
+                    "Alles sperren",
+                    "FerrisPass beenden"
+                ]
+            );
+            assert_eq!(
+                german[2].1[..6],
+                [
+                    "Widerrufen",
+                    "Wiederholen",
+                    "Ausschneiden",
+                    "Kopieren",
+                    "Einsetzen",
+                    "Alles auswählen"
+                ]
+            );
+            assert_eq!(german[4].1[0], "Im Dock ablegen");
+            for (menu, there) in english.iter().zip(&german) {
+                assert_eq!(menu.1.len(), there.1.len());
+                for (word, there) in menu.1.iter().zip(&there.1) {
+                    assert_ne!(word, there, "the same in both languages");
+                }
+            }
+        });
+        cx.update(menus_follow_the_language);
+        assert!(menus(cx) == english, "and back again");
+    }
+
+    /// The menus are put up once for a language and not in every frame, however
+    /// many windows ask in the one where the language changes.
+    #[gpui::test]
+    fn a_frame_in_the_same_language_leaves_the_menus_alone(cx: &mut TestAppContext) {
+        terminal::reset(Disk::Free);
+        cx.update(menus_follow_the_language);
+        assert!(menus(cx).is_empty(), "none before the app has any");
+        cx.update(init);
+        let before = named_menus::fake::times();
+        cx.update(menus_follow_the_language);
+        assert_eq!(named_menus::fake::times(), before);
+        shown_in::with(Language::German, || {
+            cx.update(|cx| {
+                for _window in 0..3 {
+                    menus_follow_the_language(cx);
+                }
+            });
+            assert_eq!(named_menus::fake::times(), before + 1);
+        });
     }
 
     #[gpui::test]
@@ -916,6 +1105,34 @@ mod tests {
         terminal::put(Disk::Unavailable);
         cx.update(terminal_command::look_again);
         assert!(!offers_the_command(cx));
+    }
+
+    /// Whoever quits reads in their own language why nothing happens yet.
+    #[test]
+    fn what_holds_quitting_back_is_said_in_both_languages() {
+        let vaults = ["Privat.kdbx", "Team.kdbx"].map(String::from);
+        for (waits, english, german) in [
+            (
+                QuitWaits::ForASave,
+                "FerrisPass is still saving",
+                "FerrisPass sichert deine Änderungen noch",
+            ),
+            (
+                QuitWaits::WithAWarning(vaults[..1].to_vec()),
+                "The last changes to “Privat.kdbx” are not",
+                "Die letzten Änderungen an „Privat.kdbx“ stehen",
+            ),
+            (
+                QuitWaits::WithAWarning(vaults.to_vec()),
+                "files yet: Privat.kdbx, Team.kdbx. If",
+                "Dateien stehen: Privat.kdbx, Team.kdbx. Beendest",
+            ),
+        ] {
+            assert!(why_it_waits(&waits).contains(english), "{english}");
+            shown_in::with(Language::German, || {
+                assert!(why_it_waits(&waits).contains(german), "{german}");
+            });
+        }
     }
 
     /// Cmd+Q, the Quit menu item and "Restart to update" let go of secure

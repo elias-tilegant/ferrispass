@@ -19,16 +19,20 @@ use std::time::Duration;
 use chrono::{DateTime, Days, Local, TimeZone};
 use gpui::SharedString;
 
+use super::files::FileLines;
 use super::index::{Index, Indexed, ListKind, SignInField, opens_as_website};
 use super::landscape::{self, System, SystemRole};
-use super::named::tags_and_files;
+use super::named;
 use super::rows::{Expiry, expiry};
 use super::{EntryKey, names, words};
-use crate::app::kinds::{KEY_REMOTE_CLIENT, Sid};
+use crate::app::editor::month_text;
+use crate::app::kinds::{
+    self, KEY_CVV, KEY_HOLDER, KEY_NUMBER, KEY_PIN, KEY_REMOTE_CLIENT, KEY_SSID, Sid,
+};
 use crate::domain::web_address::{self, Unreadable};
 use crate::domain::{CustomField, FaviconImage, VaultEntry, field, said, whole as looked_at};
-use crate::i18n::fmt;
-use crate::keepass::{FileNames, SaveTrouble, VersionPart};
+use crate::i18n::{current_language, fmt};
+use crate::keepass::{EntryField, SaveTrouble, VersionPart};
 use crate::launch::sap::{
     KEY_CLIENT, KEY_HOST, KEY_INSTANCE, KEY_USER, client_of, refusal, user_field,
 };
@@ -58,6 +62,7 @@ pub enum Does {
     /// Types into another app that is chosen first.
     TypeIn,
     CopyPassword,
+    CopyCardNumber,
     /// Opens the editor at what is missing.
     Complete,
     /// Puts an entry in the trash back where it was.
@@ -71,12 +76,10 @@ pub enum Does {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Lacks {
     Fields(Vec<SignInField>),
-    /// What this field is called. There is a sign in it that the launch file
-    /// cannot carry.
-    Refused(SharedString),
-    /// What this field is called. There is more in it than anybody reads
-    /// before a launch.
-    TooLong(SharedString),
+    /// There is a sign in this field that the launch file cannot carry.
+    Refused(EntryField),
+    /// There is more in this field than anybody reads before a launch.
+    TooLong(EntryField),
     SapGui,
 }
 
@@ -201,7 +204,7 @@ impl CustomKey {
 
     /// What the page calls the field.
     pub fn label(&self) -> SharedString {
-        label_of(&self.key)
+        field_name(&self.key)
     }
 
     /// What stands for the key as long as the app runs.
@@ -387,6 +390,8 @@ pub struct DetailVm {
     /// somebody has made by hand.
     pub left_out: Vec<Fact>,
     pub facts: Vec<Fact>,
+    /// They stand under the facts.
+    pub files: FileLines,
     /// Cleaned, with its line breaks.
     pub notes: Option<SharedString>,
     /// When it was last changed, in words.
@@ -405,7 +410,6 @@ pub(super) struct Around {
     pub vault: SharedString,
     /// How long a one-time code of the entry holds, if it has a readable one.
     pub code_period: Option<Duration>,
-    pub files: FileNames,
 }
 
 pub(super) fn build(
@@ -444,7 +448,9 @@ pub(super) fn build(
         fields: fields(entry, &shown, whole, around.code_period),
         left_out: left_out(entry.kind, whole, line.as_ref()),
         line,
-        facts: facts(entry, &shown, &whole.url, &around.files),
+        facts: facts(entry, &shown, &whole.url),
+        // Whoever knows which version this is reads them.
+        files: FileLines::default(),
         notes: names::notes(&whole.notes),
         changed: match entry.times.changed_at {
             Some(at) => Some(when(&at, &around.now)),
@@ -475,7 +481,8 @@ fn notice(entry: &Indexed, around: &Around) -> Option<Notice> {
 ///   what, rather than turning into another button.
 /// - A remote access types into its program once FerrisPass can do that.
 ///   Until then it copies its password, as Return does in quick access.
-/// - A website opens. Everything else copies its password.
+/// - A website opens, and a card copies its number. Everything else copies its
+///   password.
 /// - An entry with nothing to do, a note above all, has no button.
 fn actions(
     entry: &Indexed,
@@ -510,6 +517,7 @@ fn actions(
         ListKind::Web if opens_as_website(whole) => {
             (Does::OpenWebsite, tr!("main.action.open_website"), None)
         }
+        ListKind::Card => (Does::CopyCardNumber, tr!("action.copy_number.label"), None),
         _ if whole.has_password => (Does::CopyPassword, tr!("main.action.copy_password"), None),
         _ => return (None, None),
     };
@@ -558,15 +566,14 @@ fn lacks(whole: &VaultEntry, sap_gui: SapGui) -> Option<Lacks> {
     if sap_gui == SapGui::Missing {
         return Some(Lacks::SapGui);
     }
-    let called = |key: &str| match key {
-        KEY_USER if user_field(whole).is_some() => tr!("main.field.sap_user"),
-        KEY_USER => tr!("main.field.user"),
-        "title" => tr!("save.two_versions.field.title"),
-        _ => label_elsewhere(key),
+    let of = |key: &str| match key {
+        KEY_USER if user_field(whole).is_none() => EntryField::Username,
+        "title" => EntryField::Title,
+        _ => EntryField::Extra(key.to_string()),
     };
     let refusal = refusal(whole);
     if let Some(LaunchError::TooLong { field }) = refusal {
-        return Some(Lacks::TooLong(called(field)));
+        return Some(Lacks::TooLong(of(field)));
     }
     let mut missing = Vec::new();
     for (key, name) in [
@@ -589,17 +596,36 @@ fn lacks(whole: &VaultEntry, sap_gui: SapGui) -> Option<Lacks> {
         return Some(Lacks::Fields(missing));
     }
     match refusal {
-        Some(LaunchError::UnsupportedCharacter { field }) => Some(Lacks::Refused(called(field))),
+        Some(LaunchError::UnsupportedCharacter { field }) => Some(Lacks::Refused(of(field))),
         _ => None,
     }
 }
 
 impl Lacks {
+    /// The first field somebody has to fill in or to correct.
+    pub fn field(&self) -> Option<EntryField> {
+        match self {
+            Self::SapGui => None,
+            Self::Refused(field) | Self::TooLong(field) => Some(field.clone()),
+            Self::Fields(fields) => Some(match fields.first()? {
+                SignInField::Server => EntryField::Extra(KEY_HOST.into()),
+                SignInField::SystemNumber => EntryField::Extra(KEY_INSTANCE.into()),
+                SignInField::Password => EntryField::Password,
+            }),
+        }
+    }
+
     fn reason(&self) -> SharedString {
+        let called = |field: &EntryField| match field {
+            EntryField::Extra(key) if key == KEY_USER => tr!("main.field.sap_user"),
+            EntryField::Extra(key) => label_elsewhere(key),
+            EntryField::Title => tr!("main.edit.name"),
+            _ => tr!("editor.label.user"),
+        };
         match self {
             Self::SapGui => tr!("main.action.no_sap_gui"),
-            Self::Refused(field) => tr!("main.action.refused", field = field),
-            Self::TooLong(field) => tr!("main.action.too_long", field = field),
+            Self::Refused(field) => tr!("main.action.refused", field = called(field)),
+            Self::TooLong(field) => tr!("main.action.too_long", field = called(field)),
             Self::Fields(fields) if fields[..] == [SignInField::SystemNumber] => {
                 tr!("msg.sap_missing_sysnr")
             }
@@ -607,9 +633,9 @@ impl Lacks {
                 let names: Vec<SharedString> = fields
                     .iter()
                     .map(|field| match field {
-                        SignInField::Server => tr!("main.facts.server"),
+                        SignInField::Server => tr!("editor.label.server"),
                         SignInField::SystemNumber => tr!("glossary.system_number"),
-                        SignInField::Password => tr!("main.field.password"),
+                        SignInField::Password => tr!("editor.label.password"),
                     })
                     .collect();
                 tr!("main.action.missing", fields = names.join(", "))
@@ -708,6 +734,7 @@ fn read_elsewhere(kind: ListKind, key: &str) -> bool {
     match kind {
         ListKind::Sap => names::is_read_for_sap(key),
         ListKind::Remote => key == KEY_REMOTE_CLIENT,
+        ListKind::Wifi | ListKind::Card => own_lines(kind).iter().any(|(known, _)| *known == key),
         ListKind::Web
         | ListKind::Server
         | ListKind::Password
@@ -716,20 +743,49 @@ fn read_elsewhere(kind: ListKind, key: &str) -> bool {
     }
 }
 
-/// What the page calls a field it reads for a fact.
-pub(super) fn label_elsewhere(key: &str) -> SharedString {
-    match key {
-        KEY_HOST => tr!("main.facts.server"),
-        KEY_INSTANCE => tr!("glossary.system_number"),
-        KEY_CLIENT => tr!("glossary.sap_client"),
-        KEY_REMOTE_CLIENT => tr!("main.facts.program"),
-        _ => label_of(key),
+/// What only an entry of this kind has a line for, with what the line is
+/// called, in the order of the form.
+fn own_lines(kind: ListKind) -> Vec<(&'static str, SharedString)> {
+    match kind {
+        ListKind::Wifi => vec![(KEY_SSID, tr!("editor.label.network"))],
+        ListKind::Card => vec![
+            (KEY_NUMBER, tr!("editor.label.card_number")),
+            (KEY_CVV, tr!("editor.label.security_code")),
+            (KEY_PIN, tr!("editor.label.pin")),
+            (KEY_HOLDER, tr!("editor.label.holder")),
+        ],
+        _ => Vec::new(),
     }
 }
 
-/// What the page calls a field somebody added. A name can be empty or have
+/// What the page of an entry of this kind calls a field somebody added.
+pub(super) fn label_on(kind: ListKind, key: &str) -> SharedString {
+    let own = own_lines(kind).into_iter().find(|(line, _)| *line == key);
+    own.map_or_else(|| label_elsewhere(key), |(_, label)| label)
+}
+
+/// Where the page of an entry of this kind has the line of a field: the ones
+/// of the kind stand first.
+pub(super) fn place_on(kind: ListKind, key: &str) -> usize {
+    let own = own_lines(kind);
+    let place = own.iter().position(|(line, _)| *line == key);
+    place.unwrap_or(own.len())
+}
+
+/// What the page calls a field it reads for a fact.
+fn label_elsewhere(key: &str) -> SharedString {
+    match key {
+        KEY_HOST => tr!("editor.label.server"),
+        KEY_INSTANCE => tr!("glossary.system_number"),
+        KEY_CLIENT => tr!("glossary.sap_client"),
+        KEY_REMOTE_CLIENT => tr!("editor.label.app"),
+        _ => field_name(key),
+    }
+}
+
+/// What the window calls a field somebody added. A name can be empty or have
 /// nothing in it that shows, and a line without a name cannot be drawn.
-fn label_of(key: &str) -> SharedString {
+pub fn field_name(key: &str) -> SharedString {
     names::some_name(key).unwrap_or_else(|| tr!("main.field.unnamed"))
 }
 
@@ -772,9 +828,13 @@ fn gone_through(kind: ListKind, whole: &VaultEntry) -> impl Iterator<Item = &Cus
         .map(|(_, field)| field)
 }
 
-/// User, password, code and address, each where the entry has one, then the
-/// fields somebody added ([`gone_through`]). A one-time code holds for
-/// `period`.
+/// What only this kind of entry has, then user, password, code and address,
+/// each where the entry has one, and the fields somebody added
+/// ([`gone_through`]). A one-time code holds for `period`.
+///
+/// The numbers of a card are hidden here whatever the file says about them:
+/// another program may have written them as open ones, and two cards would
+/// look different for no reason anybody sees.
 fn fields(
     entry: &Indexed,
     shown: &VaultEntry,
@@ -782,17 +842,32 @@ fn fields(
     period: Option<Duration>,
 ) -> Vec<FieldVm> {
     let mut fields = Vec::from_iter(sap_user(entry, whole));
+    for (key, label) in own_lines(entry.kind) {
+        let field = field(&whole.custom_fields, key);
+        let Some(field) = field.filter(|field| !names::is_blank(&field.value)) else {
+            continue;
+        };
+        let value = if kinds::is_secret(key) || names::is_secret(field) {
+            FieldValue::Secret
+        } else {
+            match names::some_name(&field.value) {
+                Some(value) => FieldValue::Text(value),
+                None => continue,
+            }
+        };
+        fields.push(FieldVm::new(FieldId::Custom(key.into()), label, value));
+    }
     if let Some(user) = names::some_name(&shown.username) {
         fields.push(FieldVm::new(
             FieldId::User,
-            tr!("main.field.user"),
+            tr!("editor.label.user"),
             FieldValue::Text(user),
         ));
     }
     if whole.has_password {
         fields.push(FieldVm::new(
             FieldId::Password,
-            tr!("main.field.password"),
+            tr!("editor.label.password"),
             FieldValue::Secret,
         ));
     }
@@ -812,9 +887,9 @@ fn fields(
         fields.push(FieldVm::new(
             FieldId::Address,
             if opens {
-                tr!("main.field.website")
+                tr!("editor.label.website")
             } else {
-                tr!("main.field.address")
+                tr!("editor.label.address")
             },
             address.map_or(FieldValue::Secret, |shown| FieldValue::Address {
                 shown,
@@ -829,8 +904,9 @@ fn fields(
             // that is what somebody wanted. Where only this window does, the
             // value stays in reach: a line says it is there, and the eye and
             // a copy work as for a password.
+            let has_a_line = field.key == KEY_USER || !own_lines(entry.kind).is_empty();
             if !field.protected
-                && field.key != KEY_USER
+                && !has_a_line
                 && !names::is_blank(&field.value)
                 && names::is_secret(field)
             {
@@ -856,7 +932,7 @@ fn fields(
         };
         fields.push(FieldVm::new(
             FieldId::Custom(field.key.as_str().into()),
-            label_of(&field.key),
+            field_name(&field.key),
             value,
         ));
     }
@@ -875,7 +951,7 @@ pub(super) fn left_out(kind: ListKind, whole: &VaultEntry, line: Option<&LineVm>
         Ok("") => None,
         _ => (names::address(&whole.url).is_none()).then(|| tr!("main.facts.address_hidden")),
     };
-    let address = address.map(|why| Fact::text(tr!("main.field.address"), why));
+    let address = address.map(|why| Fact::text(tr!("editor.label.address"), why));
     let counted = [
         (
             tr!("main.facts.more_fields"),
@@ -905,7 +981,7 @@ fn line(index: &Index, entry: &Indexed) -> Option<LineVm> {
             };
             let stops = landscape::stops(&line, &systems, &index.systems_near(entry));
             (!stops.is_empty()).then(|| LineVm {
-                label: tr!("main.line.label"),
+                label: tr!("editor.label.system_line"),
                 name: line.name,
                 stops: worded(index, stops, &members, Some(&entry.key)),
             })
@@ -936,6 +1012,8 @@ fn line(index: &Index, entry: &Indexed) -> Option<LineVm> {
         }
         ListKind::Web
         | ListKind::Server
+        | ListKind::Wifi
+        | ListKind::Card
         | ListKind::Password
         | ListKind::Note
         | ListKind::Other => None,
@@ -1012,7 +1090,7 @@ fn worded(
 /// left out: the page says neither what it is nor that it is protected here,
 /// since signing in works all the same. One that is hidden although the vault
 /// does not say so has a line among the fields.
-fn facts(entry: &Indexed, shown: &VaultEntry, url: &str, files: &FileNames) -> Vec<Fact> {
+fn facts(entry: &Indexed, shown: &VaultEntry, url: &str) -> Vec<Fact> {
     let of = |key: &str| names::some_name(&field(&shown.custom_fields, key)?.value);
     let mut facts = Vec::new();
     match entry.kind {
@@ -1021,7 +1099,7 @@ fn facts(entry: &Indexed, shown: &VaultEntry, url: &str, files: &FileNames) -> V
                 facts.push(Fact::identifier(tr!("glossary.sap_client"), client.clone()));
             }
             if let Some(host) = of(KEY_HOST) {
-                facts.push(Fact::identifier(tr!("main.facts.server"), host));
+                facts.push(Fact::identifier(tr!("editor.label.server"), host));
             }
             if let Some(number) = of(KEY_INSTANCE) {
                 facts.push(Fact::identifier(tr!("glossary.system_number"), number));
@@ -1029,25 +1107,30 @@ fn facts(entry: &Indexed, shown: &VaultEntry, url: &str, files: &FileNames) -> V
         }
         ListKind::Remote => {
             if let Some(program) = &entry.program {
-                facts.push(Fact::text(tr!("main.facts.program"), program.clone()));
+                facts.push(Fact::text(tr!("editor.label.app"), program.clone()));
             }
             if let Some(portal) = names::address(url) {
-                facts.push(Fact::identifier(tr!("main.facts.portal"), portal));
+                facts.push(Fact::identifier(tr!("editor.label.portal"), portal));
             }
         }
         ListKind::Web
         | ListKind::Server
+        | ListKind::Wifi
+        | ListKind::Card
         | ListKind::Password
         | ListKind::Note
         | ListKind::Other => {}
     }
     if let Some(at) = entry.times.expires_at {
-        facts.push(Fact::text(
-            tr!("main.facts.valid_until"),
-            fmt::date(&at.with_timezone(&Local)).into(),
-        ));
+        let at = at.with_timezone(&Local);
+        // A card says a month and no day.
+        let until = match entry.kind {
+            ListKind::Card => month_text(at.date_naive()),
+            _ => fmt::written_date(at.date_naive(), current_language()),
+        };
+        facts.push(Fact::text(tr!("editor.label.valid_until"), until.into()));
     }
-    facts.extend(tags_and_files(&entry.tags, files));
+    facts.extend(named::tags(&entry.tags));
     facts
 }
 
@@ -1150,6 +1233,7 @@ impl std::fmt::Debug for DetailVm {
             .field("fields", &self.fields)
             .field("line", &self.line)
             .field("fact_count", &self.facts.len())
+            .field("files", &self.files)
             .field("has_notes", &self.notes.is_some())
             .field("has_versions", &self.earlier_versions.is_some())
             .finish()

@@ -22,7 +22,7 @@ src/
 │               a window: the form and its changes, the fields of each kind
 │               of entry, its files, the folders to choose from, which
 │               values can't be right, rules for new passwords, and what it
-│               says.
+│               says. Its window is `ui/windows/main/edit/`.
 ├── domain/     Vault types the UI renders - VaultSnapshot, VaultEntry,
 │               VaultGroup. Decrypted, and not secret-free: a protected custom
 │               field's value is cleartext here, same trust zone as the
@@ -40,6 +40,10 @@ src/
 │               the title is half a second at most. A worker thread then finds
 │               out who has the keyboard (`target.rs`), types, and checks before
 │               each step that the focus has not moved to another app.
+├── news/       What FerrisPass says about its own versions: the words of each
+│               version from `news/*.json` and from the signed manifest, which
+│               of them one person gets, and when the line after an update is
+│               there. No GPUI.
 ├── platform/   One file per macOS API without a safe wrapper. New `unsafe`
 │               code goes here (`tests/architecture.rs` keeps the list).
 ├── ui/         GPUI views, screens, widgets. AppShell is the top-level
@@ -68,6 +72,7 @@ bundle/
 
 scripts/
 ├── build-mac.sh         9-stage release pipeline (build → sign → notarize → manifest).
+├── news-for-update.sh   The words of the last versions, for the signed manifest.
 └── setup-minisign.sh    One-time keypair generation for update signing.
 
 examples/
@@ -170,6 +175,7 @@ What has to work without a window lives in `src/app/services/`, one global for e
 │   - settings.json    plain JSON, no secrets             │
 │   - recent.json      paths only, no passwords           │
 │   - last-update-look.json  a time and a version         │
+│   - version-seen.json  versions that ran here, a time   │
 │   - sync/<hash>.json site/drive/item ids, no tokens     │
 └─────────────────────────────────────────────────────────┘
               │ Security framework (keyring crate)
@@ -352,6 +358,7 @@ If you're touching one of these, get a second pair of eyes:
 | File | Why |
 |---|---|
 | `src/keepass/document.rs` | Vault save path. Bug here = corrupted .kdbx files. |
+| `src/keepass/document/editing/` | Edits the file does not have yet. Bug here = a typed password is gone without a question, or counts as saved. |
 | `src/keepass/repository.rs` | Vault open + snapshot extraction. Bug here = entries showing wrong data or password leakage. |
 | `src/sync/auth.rs` | OAuth device-code flow. Bug = users sign in to attacker-controlled apps. |
 | `src/sync/tokens.rs` | Keychain interaction. Bug = refresh tokens written to disk in plaintext. |

@@ -261,6 +261,7 @@ pub struct Notice {
     tone: NoticeTone,
     icon: FpIcon,
     sentence: SharedString,
+    is_an_answer: bool,
     verbs: Vec<QuietVerb>,
 }
 
@@ -278,8 +279,16 @@ impl Notice {
             tone,
             icon,
             sentence: sentence.into(),
+            is_an_answer: false,
             verbs: Vec::new(),
         }
+    }
+
+    /// Somebody has pressed something and this is what became of it, so
+    /// VoiceOver reads it out.
+    pub fn answers(mut self) -> Self {
+        self.is_an_answer = true;
+        self
     }
 
     /// What to do about it, at the end of the line. Two of them stand below
@@ -322,10 +331,15 @@ impl RenderOnce for Notice {
             .child(self.sentence.clone());
         // What failed cannot wait. The rest is found in its place under the
         // title, or somebody would hear it with every entry they open.
-        let sentence = if self.tone == NoticeTone::Danger {
-            announced(sentence, self.sentence, Live::Assertive).into_any_element()
-        } else {
-            spoken(sentence.role(Role::Status).aria_label(self.sentence)).into_any_element()
+        let live = match self.tone {
+            NoticeTone::Danger => Some(Live::Assertive),
+            _ => self.is_an_answer.then_some(Live::Polite),
+        };
+        let sentence = match live {
+            Some(live) => announced(sentence, self.sentence, live).into_any_element(),
+            None => {
+                spoken(sentence.role(Role::Status).aria_label(self.sentence)).into_any_element()
+            }
         };
         let shape = self.shape;
         let stacked = shape.stacked();
@@ -557,7 +571,7 @@ impl RenderOnce for FirstStep {
 pub struct EntryTop {
     shape: EntryShape,
     title: EntryTitle,
-    notice: Option<Notice>,
+    notices: Vec<Notice>,
     first: Option<FirstStep>,
     action: Option<MainAction>,
 }
@@ -567,14 +581,15 @@ impl EntryTop {
         Self {
             shape: title.shape,
             title,
-            notice: None,
+            notices: Vec::new(),
             first: None,
             action: None,
         }
     }
 
+    /// A second one stands below the first.
     pub fn notice(mut self, notice: Notice) -> Self {
-        self.notice = Some(notice);
+        self.notices.push(notice);
         self
     }
 
@@ -593,14 +608,14 @@ impl EntryTop {
     fn rooms(&self) -> (f32, f32, f32) {
         let narrow = self.shape.narrow();
         let by = |wide: f32, tight: f32| if narrow { tight } else { wide };
-        let first = if self.notice.is_some() {
+        let first = if !self.notices.is_empty() {
             dimension::SPACE_8
         } else {
             by(dimension::SPACE_20, 14.)
         };
         let action = if self.first.is_some() {
             by(dimension::SPACE_6, dimension::SPACE_4)
-        } else if self.notice.is_some() {
+        } else if !self.notices.is_empty() {
             14.
         } else {
             by(26., 18.)
@@ -617,7 +632,10 @@ impl RenderOnce for EntryTop {
             .flex_col()
             .w_full()
             .child(self.title)
-            .children(self.notice.map(|part| div().pt(u(notice)).child(part)))
+            .children(self.notices.into_iter().enumerate().map(|(at, part)| {
+                let room = if at == 0 { notice } else { dimension::SPACE_8 };
+                div().pt(u(room)).child(part)
+            }))
             .children(self.first.map(|part| div().pt(u(first)).child(part)))
             .children(self.action.map(|part| div().pt(u(action)).child(part)))
     }
@@ -640,6 +658,40 @@ mod tests {
         assert!(!is_long(&"ü".repeat(24)), "characters, not bytes");
         let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466}";
         assert!(!is_long(&family.repeat(4)), "as somebody counts them");
+    }
+
+    /// What became of a press comes above what the entry had to say before.
+    #[gpui::test]
+    fn two_notices_stand_one_below_the_other(cx: &mut TestAppContext) {
+        for step in [EntryStep::Full, EntryStep::Narrow] {
+            let shape = EntryShape::of(step);
+            let drawn = move |count: usize| {
+                let words = ["The entry has just changed.", "Not saved: disk full"];
+                let title = EntryTitle::new("title", shape, EntryTile::new(FpIcon::TypeSap), "NAS");
+                let notice = move |(at, words): (usize, &'static str)| {
+                    Notice::new(at, shape, NoticeTone::News, FpIcon::Clock, words).answers()
+                };
+                let notices = words.into_iter().enumerate().take(count).map(notice);
+                notices.fold(EntryTop::new(title), EntryTop::notice)
+            };
+            let said = heard::of(cx, move |_, _| drawn(2).into_any_element());
+            let words: Vec<_> = heard::read_out(&said).into_iter().map(|it| it.0).collect();
+            assert_eq!(
+                words,
+                ["The entry has just changed.", "Not saved: disk full"]
+            );
+            let [one, two] = [1, 2].map(|count| {
+                let cx = probe::window(cx, move |window, _| {
+                    window.set_rem_size(px(13.));
+                    let top = div().debug_selector(|| "top".into()).child(drawn(count));
+                    div().w(px(500.)).child(top).into_any_element()
+                });
+                let top = cx.debug_bounds("top").expect("the top").size.height;
+                let notice = cx.debug_bounds("fp-notice").expect("a notice");
+                (top, notice.size.height)
+            });
+            assert_eq!(two.0 - one.0, two.1 + px(dimension::SPACE_8));
+        }
     }
 
     /// The title is the heading, in full, and what the entry is and who can

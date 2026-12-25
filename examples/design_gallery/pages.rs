@@ -51,7 +51,10 @@ use gpui_component::Icon;
 use gpui_component::input::InputState;
 use zeroize::Zeroizing;
 
+use crate::about;
+use crate::main_window::editor::Moment as Editing;
 use crate::main_window::{self, Scene};
+use crate::news;
 use crate::settings;
 use crate::start;
 
@@ -106,18 +109,43 @@ pub enum Page {
     MainWindowNoFolders,
     MainWindowEditor,
     MainWindowHardCases,
+    WhatsNew,
+    AnUpdate,
     Security,
     Settings,
+    /// The editor of an entry in one of its states, in both sizes of the
+    /// window.
+    Editor(Editing),
     FirstStart,
     FirstStartShared,
+    About,
     Glyphs,
     StatusShapes,
     KitGlyphs,
 }
 
 impl Page {
-    /// The pages in the order of the list.
-    pub const ALL: &'static [Page] = &[
+    /// The pages in the order of the list, the states of the editor after its
+    /// parts.
+    pub const ALL: &'static [Page] = &{
+        let mut all = [Page::Button; Self::FIRST.len() + Editing::ALL.len() + Self::LAST.len()];
+        let mut at = 0;
+        while at < all.len() {
+            let editor = Self::FIRST.len();
+            let last = editor + Editing::ALL.len();
+            all[at] = if at < editor {
+                Self::FIRST[at]
+            } else if at < last {
+                Page::Editor(Editing::ALL[at - editor])
+            } else {
+                Self::LAST[at - last]
+            };
+            at += 1;
+        }
+        all
+    };
+
+    const FIRST: [Page; 24] = [
         Page::Button,
         Page::IconButton,
         Page::Shortcut,
@@ -142,11 +170,17 @@ impl Page {
         Page::MainWindowPrivate,
         Page::MainWindowNoFolders,
         Page::MainWindowEditor,
+    ];
+
+    const LAST: [Page; 11] = [
         Page::MainWindowHardCases,
+        Page::WhatsNew,
+        Page::AnUpdate,
         Page::Security,
         Page::Settings,
         Page::FirstStart,
         Page::FirstStartShared,
+        Page::About,
         Page::Glyphs,
         Page::StatusShapes,
         Page::KitGlyphs,
@@ -179,11 +213,15 @@ impl Page {
             Page::MainWindowPrivate => "Main window, a private vault",
             Page::MainWindowNoFolders => "Main window, no folders",
             Page::MainWindowEditor => "Editor parts",
+            Page::Editor(moment) => moment.named().0,
             Page::MainWindowHardCases => "Main window, long names",
+            Page::WhatsNew => "What's new",
+            Page::AnUpdate => "An update",
             Page::Security => "Security",
             Page::Settings => "Settings parts",
             Page::FirstStart => "First start, a vault of one's own",
             Page::FirstStartShared => "First start, a shared vault",
+            Page::About => "About FerrisPass",
             Page::Glyphs => "glyphs",
             Page::StatusShapes => "status shapes",
             Page::KitGlyphs => "Kit glyphs",
@@ -217,10 +255,13 @@ impl Page {
             | Page::MainWindowPrivate
             | Page::MainWindowNoFolders
             | Page::MainWindowEditor
+            | Page::Editor(_)
             | Page::MainWindowHardCases => &["main_window"],
+            Page::WhatsNew | Page::AnUpdate => &["news"],
             Page::Security => &["security"],
             Page::Settings => &["settings"],
             Page::FirstStart | Page::FirstStartShared => &["start"],
+            Page::About => &["about"],
             Page::Glyphs | Page::StatusShapes | Page::KitGlyphs => &[],
         }
     }
@@ -268,11 +309,15 @@ impl Page {
             Page::MainWindowPrivate => "gallery-main-window-private",
             Page::MainWindowNoFolders => "gallery-main-window-no-folders",
             Page::MainWindowEditor => "gallery-main-window-editor",
+            Page::Editor(moment) => moment.named().1,
             Page::MainWindowHardCases => "gallery-main-window-hard-cases",
+            Page::WhatsNew => "gallery-whats-new",
+            Page::AnUpdate => "gallery-an-update",
             Page::Security => "gallery-security",
             Page::Settings => "gallery-settings",
             Page::FirstStart => "gallery-first-start",
             Page::FirstStartShared => "gallery-first-start-shared",
+            Page::About => "gallery-about",
             Page::Glyphs => "gallery-glyphs",
             Page::StatusShapes => "gallery-status-shapes",
             Page::KitGlyphs => "gallery-kit-glyphs",
@@ -310,9 +355,11 @@ pub struct Samples {
     /// window beside the first one does.
     pub window: main_window::Samples,
     pub small_window: main_window::Samples,
+    pub news: news::Samples,
     settings: settings::Samples,
     /// The same for the pages of the first start.
     pub start: start::Samples,
+    about: about::Samples,
     /// What the lock screen on the page "Ferris" shows, and how many vaults
     /// were made there.
     night: Night,
@@ -349,8 +396,10 @@ impl Samples {
             kit_glyphs: kit_glyphs(),
             window: main_window::Samples::new(false, window, cx),
             small_window: main_window::Samples::new(true, window, cx),
+            news: news::Samples::new(),
             settings: settings::Samples::new(cx),
             start: start::Samples::new(window, cx),
+            about: about::Samples::new(),
             night: Night::default(),
             new_vaults: Rc::default(),
         };
@@ -387,6 +436,24 @@ fn whole_window(samples: &Samples, scene: Scene, width: f32, height: f32, cx: &A
     main_window::window(&samples.window, scene, width, height, cx)
 }
 
+/// The editor in one of its states, in a window of the standard size and in
+/// the smallest one.
+fn editor_windows(samples: &Samples, moment: Editing, cx: &App) -> Div {
+    let windows = [
+        ("editor", &samples.window, (1180., 760.)),
+        ("editor-small", &samples.small_window, (900., 600.)),
+    ];
+    div()
+        .flex()
+        .flex_col()
+        .gap(u(dimension::SPACE_24))
+        .children(windows.map(|(id, samples, size)| {
+            div()
+                .id(id)
+                .child(main_window::editor::window(samples, moment, size, cx))
+        }))
+}
+
 /// `page` with its heading.
 pub fn page(page: Page, samples: &Samples, cx: &App) -> AnyElement {
     let body = match page {
@@ -416,11 +483,15 @@ pub fn page(page: Page, samples: &Samples, cx: &App) -> AnyElement {
         Page::MainWindowEditor => {
             main_window::editor_parts::page(&samples.window, &samples.small_window, cx)
         }
+        Page::Editor(moment) => editor_windows(samples, moment, cx),
         Page::MainWindowHardCases => main_window::hard_cases::page(&samples.window, cx),
+        Page::WhatsNew => news::page(&samples.news, &samples.window, news::RUNNING, cx),
+        Page::AnUpdate => news::page(&samples.news, &samples.window, news::OFFERED, cx),
         Page::Security => main_window::security::page(&samples.window, cx),
         Page::Settings => settings::page(&samples.settings, cx),
         Page::FirstStart => start::page(&samples.start, start::MAKE, cx),
         Page::FirstStartShared => start::page(&samples.start, start::JOIN, cx),
+        Page::About => about::page(&samples.about),
         Page::Glyphs => glyphs(cx),
         Page::StatusShapes => status_shapes(cx),
         Page::KitGlyphs => kit_glyph_page(samples, cx),
@@ -1885,6 +1956,14 @@ fn ferris(samples: &Samples) -> Div {
             cell(
                 "no favorites: point at him",
                 OnASheet(FerrisMoment::star_is_taken("ferris-star"), 240.0),
+            ),
+            cell(
+                "a version that has moved things: click him",
+                OnASheet(FerrisMoment::moved_house("ferris-moved"), 240.0),
+            ),
+            cell(
+                "a version with small corrections: click him",
+                OnASheet(FerrisMoment::swept("ferris-swept"), 240.0),
             ),
             cell(
                 "a new vault: he waves once by himself, then point at him",

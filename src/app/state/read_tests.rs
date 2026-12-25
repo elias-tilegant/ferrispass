@@ -22,6 +22,18 @@ impl AppState {
         self.sync_status = sync;
     }
 
+    /// The reason that is noted for the open vault's last failed sync.
+    pub(crate) fn set_sync_failure_for_test(&mut self, why: Option<SyncFailure>) {
+        let VaultStatus::Open { path, .. } = &self.vault else {
+            panic!("no vault is open");
+        };
+        let path = path.clone();
+        match why {
+            Some(why) => self.sync_failures.insert(path, why),
+            None => self.sync_failures.remove(&path),
+        };
+    }
+
     pub(crate) fn set_update_status_for_test(&mut self, status: UpdateStatus) {
         self.update_status = status;
     }
@@ -60,6 +72,15 @@ impl AppState {
         let document = crate::keepass::KeePassRepository::open_with_password(path, "pw");
         self.park_active();
         self.open_for_test(path.to_path_buf(), document.expect("it opens"));
+    }
+
+    pub(crate) fn sync_status_for_test(&self, path: &Path) -> &SyncStatus {
+        self.sync_status_for(path).expect("it is unlocked")
+    }
+
+    /// Whether a first copy is on its way, or its cleanup.
+    pub(crate) fn has_a_copy_for_test(&self) -> bool {
+        !self.copies.is_empty()
     }
 
     pub(crate) fn park_for_test(&mut self) {
@@ -375,6 +396,7 @@ fn known_vaults_say_how_far_each_is_from_being_read() {
     let known = |path: &str, standing| KnownVault {
         path: PathBuf::from(path),
         standing,
+        signed_out: false,
     };
     assert_eq!(
         state.known_vaults(),

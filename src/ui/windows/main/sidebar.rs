@@ -17,11 +17,11 @@ use super::folders::KeysAt;
 use super::on_screen::{Drawn, ThePlaces};
 use super::{MainView, on};
 use crate::app::actions::{
-    InstallUpdate, MainToggleSidebar, OpenReconnect, OpenSettings, OpenSyncSettings,
-    RestartToUpdate, SaveVault, SyncNow,
+    InstallUpdate, MainToggleSidebar, OpenSyncSettings, RestartToUpdate, SaveVault, SyncNow,
 };
 use crate::app::read::VaultStanding;
 use crate::app::{Overlay, SyncQuestion};
+use crate::news::About;
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::Chest;
@@ -34,6 +34,7 @@ use crate::ui::vm::main::{
     Adds, EndSign, Place, SidebarGroup, SidebarItem, SidebarRow, SidebarVm, Subject, SyncState,
     UpdateHint, Zone,
 };
+use crate::ui::vm::news::NewsLine;
 use crate::ui::vm::save::InTheBar;
 
 pub(super) struct SidebarPane {
@@ -52,6 +53,8 @@ pub(super) struct SidebarPane {
     /// The plus over the vaults: its stop for Tab, and where it is.
     pub new_vault: FocusHandle,
     pub new_vault_at: Measured,
+    /// Where the line of the sync is.
+    pub foot_at: Measured,
     #[cfg(test)]
     pub drawn: usize,
     /// How many rows the last frame has.
@@ -71,6 +74,7 @@ impl SidebarPane {
             shown_places: Drawn::default(),
             new_vault: cx.focus_handle(),
             new_vault_at: Measured::default(),
+            foot_at: Measured::default(),
             #[cfg(test)]
             drawn: 0,
             #[cfg(test)]
@@ -268,34 +272,41 @@ impl MainView {
                 let advice = self.host.save_advice.clone();
                 window.defer(cx, move |window, cx| advice(window, cx));
             }
-            InTheBar::Choose => window.dispatch_action(Box::new(SaveVault), cx),
+            // The question comes up with a save, and not over a form somebody
+            // types in.
+            InTheBar::Choose => self.leave_then(
+                |_, window, cx| window.dispatch_action(Box::new(SaveVault), cx),
+                window,
+                cx,
+            ),
         }
     }
 
     /// What a press on the line of the sync does. `None` while there is
     /// nothing to do but wait.
-    fn sync_press(state: SyncState) -> Option<fn(&mut Self, &mut Window, &mut Context<Self>)> {
+    fn sync_press(state: SyncState) -> Option<SyncPress> {
         Some(match state {
             SyncState::Silent | SyncState::Running => return None,
-            SyncState::UpToDate(_) | SyncState::Failed => {
-                |_, window, cx| window.dispatch_action(Box::new(SyncNow), cx)
+            SyncState::UpToDate(_) | SyncState::Offline | SyncState::Failed => {
+                |_, _, window, cx| window.dispatch_action(Box::new(SyncNow), cx)
             }
-            SyncState::SignInNeeded => {
-                |_, window, cx| window.dispatch_action(Box::new(OpenReconnect), cx)
-            }
-            SyncState::NotSaved => Self::about_the_failed_save,
-            SyncState::DecisionNeeded => |main, _, cx| {
+            SyncState::SignInNeeded => Self::sign_in_at_the_foot,
+            SyncState::NotSaved => |main, _, window, cx| main.about_the_failed_save(window, cx),
+            SyncState::DecisionNeeded => |main, _, _, cx| {
                 main.state
                     .update(cx, |state, cx| state.open_overlay(Overlay::Conflict, cx));
             },
             // The settings of the vault have the question and its answers, and
             // say what the sync waits for.
             SyncState::Asks(_) | SyncState::Waiting => {
-                |_, window, cx| window.dispatch_action(Box::new(OpenSyncSettings), cx)
+                |_, _, window, cx| window.dispatch_action(Box::new(OpenSyncSettings), cx)
             }
         })
     }
 }
+
+/// What a press on the line of the sync does.
+type SyncPress = fn(&mut MainView, &ClickEvent, &mut Window, &mut Context<MainView>);
 
 /// Opens the menu about `about` at the pointer.
 fn opens_menu(
@@ -316,7 +327,7 @@ fn place_row(main: &MainView, this: &WeakEntity<MainView>, row: &SidebarRow, cx:
     }
     let mut drawn = PlaceRow::new(id, row.name.clone())
         .depth(row.indent)
-        .current(row.current)
+        .current(row.current && !main.shows_news())
         .on_open(on(this, {
             let item = row.item.clone();
             move |main, click, window, cx| main.open_row(&item, click, window, cx)
@@ -346,6 +357,7 @@ fn place_row(main: &MainView, this: &WeakEntity<MainView>, row: &SidebarRow, cx:
     match (row.end, &row.item) {
         (Some(EndSign::ShutChest), _) => drawn.sign(shut_chest(cx), tr!("main.place.vault_locked")),
         (Some(EndSign::Attention), _) => drawn.attention(tr!("main.place.vault_attention")),
+        (Some(EndSign::SignIn), _) => drawn.attention(tr!("main.sync.sign_in_needed")),
         (
             Some(sign @ (EndSign::Folded | EndSign::Unfolded)),
             SidebarItem::Place(Place::Group(folder)),
@@ -360,22 +372,54 @@ fn place_row(main: &MainView, this: &WeakEntity<MainView>, row: &SidebarRow, cx:
     }
 }
 
+/// The line about FerrisPass itself. While its page is open it is the place
+/// somebody is at, and nothing to press.
+fn news_line(line: &NewsLine, this: &WeakEntity<MainView>) -> HintLine {
+    let id = "main-news";
+    match line {
+        NewsLine::Update(update) => update_line(update, this),
+        NewsLine::OfferIsOpen { words, failed } => {
+            let line = HintLine::new(id, words.clone()).current(true);
+            if *failed { line.failed() } else { line }
+        }
+        NewsLine::Greeting {
+            words,
+            is_open: true,
+        } => HintLine::new(id, words.clone()).installed().current(true),
+        NewsLine::Greeting { words, .. } => HintLine::new(id, words.clone())
+            .installed()
+            .explains(tr!("news.line.opens"))
+            .hide(
+                Tool::new("main-news-hide", FpIcon::Close, tr!("news.line.hide"))
+                    .on_click(on(this, MainView::hide_the_line)),
+            )
+            .on_click(on(this, |main, click, window, cx| {
+                main.leaves_the_line(click, window, cx);
+                main.open_news(About::Running, window, cx);
+            })),
+    }
+}
+
 /// The line about a new version, with what a press on it does.
-fn hint_line(update: &UpdateHint) -> HintLine {
+fn update_line(update: &UpdateHint, this: &WeakEntity<MainView>) -> HintLine {
     let line = HintLine::new("main-update", update.words());
     let line = match update.explains() {
         Some(sentence) => line.explains(sentence),
         None => line,
     };
     match update {
-        UpdateHint::Install(_) => {
+        UpdateHint::Install(_) | UpdateHint::Secure(_) => {
             line.on_click(|_, window, cx| window.dispatch_action(Box::new(InstallUpdate), cx))
         }
         UpdateHint::Restart(_) => {
             line.on_click(|_, window, cx| window.dispatch_action(Box::new(RestartToUpdate), cx))
         }
         UpdateHint::Failed(_) => {
-            line.on_click(|_, window, cx| window.dispatch_action(Box::new(OpenSettings), cx))
+            let line = line.failed();
+            line.on_click(on(this, |main, click, window, cx| {
+                main.leaves_the_line(click, window, cx);
+                main.open_what_failed(window, cx);
+            }))
         }
         UpdateHint::Loads(_) => line,
     }
@@ -574,6 +618,7 @@ impl Render for SidebarPane {
                     .keys("cmd-l")
                     .on_click(on(&this, |main, click: &ClickEvent, window, cx| {
                         // Locking takes this view down, so it has to be over.
+                        // The shell asks the editor first.
                         let (lock, click) = (main.host.lock.clone(), click.clone());
                         window.defer(cx, move |window, cx| lock(&click, window, cx));
                     })),
@@ -589,8 +634,8 @@ impl Render for SidebarPane {
                 .on_click(|_, window, cx| window.dispatch_action(Box::new(MainToggleSidebar), cx)),
             );
         }
-        if let Some(update) = &vm.update {
-            bar = bar.hint(hint_line(update));
+        if let Some(line) = &vm.news {
+            bar = bar.hint(news_line(line, &this));
         }
         let said = vm.sync == SyncState::NotSaved && main.says_what_failed(cx);
         if let Some(words) = vm.sync_text.as_ref().filter(|_| !said) {
@@ -601,16 +646,21 @@ impl Render for SidebarPane {
                 SyncState::DecisionNeeded | SyncState::Asks(SyncQuestion::Cost { .. }) => {
                     Mark::DecisionNeeded
                 }
-                SyncState::Failed | SyncState::Asks(SyncQuestion::OtherPassword) => Mark::Offline,
+                SyncState::Offline
+                | SyncState::Failed
+                | SyncState::Asks(SyncQuestion::OtherPassword) => Mark::Offline,
                 SyncState::Waiting => Mark::Waiting,
                 SyncState::NotSaved => Mark::NotSaved,
             };
             let mut line = SyncLine::new("main-sync", mark, words.clone());
             if let Some(press) = MainView::sync_press(vm.sync) {
-                line = line.on_click(on(&this, move |main, _: &ClickEvent, window, cx| {
-                    press(main, window, cx);
+                line = line.on_click(on(&this, move |main, click: &ClickEvent, window, cx| {
+                    press(main, click, window, cx);
                 }));
             }
+            let line = line
+                .open(main.has_its_menu(&Subject::Accounts))
+                .measured(&self.foot_at);
             bar = bar.sync(line);
         }
         around

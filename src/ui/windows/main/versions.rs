@@ -18,10 +18,9 @@ use super::entry::{On, PagePane, body, heard};
 use super::{MainView, Told, on};
 use crate::keepass::{BroughtBack, HistorySeen};
 use crate::ui::ds::components::main_window::{
-    EntryColumn, EntryTop, FieldLine, MainAction, Notice, NoticeTone, NowRow, QuietVerb, StateLine,
-    VersionRow, VersionRows,
+    EntryColumn, EntryTop, FieldLine, MainAction, NowRow, QuietVerb, StateLine, VersionRow,
+    VersionRows,
 };
-use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::u;
 use crate::ui::vm::main::{
@@ -243,7 +242,7 @@ impl MainView {
     // ------------------------------------------------- its own values --
 
     /// Whether a press on one of the two pages means what is there now.
-    fn is_meant(
+    pub(super) fn is_meant(
         &mut self,
         click: &ClickEvent,
         window: &mut Window,
@@ -357,7 +356,12 @@ impl MainView {
                     Ok(BroughtBack::WouldLoseNow) => self.asks_about_the_version(window, cx),
                     // Something was changed that this page has not heard of.
                     // Nobody here led to the list that comes now.
-                    Ok(BroughtBack::IsTheSame | BroughtBack::Changed | BroughtBack::InTrash) => {
+                    Ok(
+                        BroughtBack::IsTheSame
+                        | BroughtBack::Changed
+                        | BroughtBack::InTrash
+                        | BroughtBack::EditWaits,
+                    ) => {
                         self.vm.read_versions_again();
                         self.catch_up(window, cx);
                     }
@@ -606,9 +610,8 @@ impl PagePane {
             this: &this,
             page: &shown.page,
             shape: view.shape(window, cx),
-        };
-        let news = |id: &'static str, words| {
-            Notice::new(id, on.shape, NoticeTone::News, FpIcon::Clock, words)
+            // What is still to do belongs to the entry of today.
+            step: None,
         };
         // Ochre is for the word for a production system, which is not here.
         let what = shown.page.what.clone().unwrap_or_default();
@@ -617,7 +620,9 @@ impl PagePane {
         let content = match &shown.shows {
             Shows::List(list) => {
                 if list.changed {
-                    top = top.notice(news("main-versions-changed", tr!("versions.changed")));
+                    let words = [tr!("versions.changed"), tr!("versions.new_list")];
+                    let news = on.news("main-versions-changed", words.join(" "));
+                    top = top.notice(news.answers());
                 }
                 let rows = on.list_of_versions(list, rows, self, this_pane);
                 let below = body(on.shape);
@@ -631,7 +636,7 @@ impl PagePane {
             Shows::One(OneVersion { back, .. }) => {
                 top = match on.way_back(back) {
                     Ok(action) => top.action(action),
-                    Err(why) => top.notice(news("main-no-way-back", why)),
+                    Err(why) => top.notice(on.news("main-no-way-back", why)),
                 };
                 let fields = shown.page.fields.iter();
                 let fields =
@@ -646,7 +651,7 @@ impl PagePane {
                     .children(before)
                     .children(fields)
                     .children(on.fact_lines("main-left-out", &shown.page.left_out))
-                    .children(on.fact_lines("main-facts", &shown.page.facts))
+                    .children(on.facts_and_files(self))
                     .children(after)
             }
         };

@@ -36,8 +36,7 @@ pub struct VaultIcons {
 #[derive(Clone, Debug, PartialEq)]
 pub struct VaultSync {
     /// Where the copy is and the account it is reached with. `None` when the
-    /// settings of the sync cannot be read, or not right now: then it is
-    /// [`SyncStage::Connecting`].
+    /// settings of the sync cannot be read.
     pub place: Option<(SyncProvider, String)>,
     pub stage: SyncStage,
     /// The last time both had the same, since FerrisPass was started.
@@ -94,6 +93,15 @@ impl SyncFailure {
 }
 
 impl AppState {
+    /// Why the last sync of the open vault did not work, as long as it is the
+    /// last one.
+    pub fn sync_failure(&self) -> Option<SyncFailure> {
+        match &self.vault {
+            VaultStatus::Open { path, .. } => self.sync_failures.get(path).copied(),
+            _ => None,
+        }
+    }
+
     /// The facts of the vault at `target`, or `None` while it is locked. It
     /// may read a file, so not for every frame.
     pub fn unlocked_vault(&self, target: &Path) -> Option<UnlockedVault> {
@@ -130,23 +138,18 @@ impl AppState {
         if bound.is_none() && !crate::sync::config::is_on_record(target) {
             return None;
         }
-        let mut busy = false;
         let config = match bound {
             Some(config) => Some(config),
-            None => match crate::sync::config::load(target) {
+            // They are replaced as a whole, so this waits for nobody who writes
+            // them.
+            None => match crate::sync::config::load_unlocked(target) {
                 Ok(Some(config)) => Some(config),
                 // Deleted since the look a few lines above.
                 Ok(None) => return None,
-                Err(error) => {
-                    // Somebody else has them right now, and that is no fault
-                    // of theirs.
-                    busy = error.is_busy();
-                    None
-                }
+                Err(_) => None,
             },
         };
         let stage = match self.sync_status_for(target)? {
-            _ if busy => SyncStage::Connecting,
             SyncStatus::Connecting | SyncStatus::Restoring => SyncStage::Connecting,
             SyncStatus::Syncing => SyncStage::Running,
             SyncStatus::Disconnected | SyncStatus::Idle => SyncStage::Ready,

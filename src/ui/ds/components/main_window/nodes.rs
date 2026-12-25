@@ -7,8 +7,8 @@
 //!
 //! A line that comes up by itself goes through [`announced`], and VoiceOver
 //! reads it without being moved to it. The words of such a line must not
-//! count down: "cleared in 10 seconds" stays as it is while the seconds
-//! beside it run.
+//! count down: "on the clipboard for 10 seconds" stays as it is while the
+//! seconds beside it run.
 
 use gpui::{
     App, Div, ElementId, InteractiveElement as _, IntoElement, RenderOnce, SharedString, Stateful,
@@ -278,7 +278,7 @@ mod tests {
             let name = path.file_name().expect("a name").to_string_lossy();
             name.starts_with("edit") || name == "drop_list.rs"
         });
-        assert_eq!(files.len(), 9, "{files:?}");
+        assert_eq!(files.len(), 10, "{files:?}");
         for path in files {
             let source = std::fs::read_to_string(&path).expect("the source");
             for color in ["ground_", "Underlay::Ground", "MarkOn::Ground"] {

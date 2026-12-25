@@ -187,8 +187,13 @@ impl MainView {
     /// ⇧⌘N: a folder at the top, as the plus beside "Folders" makes one. With
     /// the keyboard on a folder in the sidebar it is what the menu of that
     /// folder does, which shows the same keys. While the name of a new one is
-    /// written it is the next one beside that.
+    /// written it is the next one beside that. In the list of the places of the
+    /// form it is the folder that list offers.
     pub(super) fn begin_folder_here(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.new_folder_goes_into().is_some() {
+            self.new_folder(window, cx);
+            return;
+        }
         if self.vm.naming().is_none() && self.the_keys_mean(window, cx) == TheKeys::Nothing {
             return;
         }
@@ -219,6 +224,7 @@ impl MainView {
             return;
         }
         self.put_away(window, cx);
+        self.close_list(false, window, cx);
         // Where a name that was written until now has left it.
         let came_from = self.comes_from(window, cx);
         self.vm.name_folder(Some(naming));
@@ -358,20 +364,26 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The head of the list says how to take it back.
+        self.leave_news(cx);
         self.acted(window, cx);
         let Some(key) = self.vm.folder_key(folder) else {
             return;
         };
         if self.vm.trash_is_off() {
-            self.told = None;
-            self.vm.answer_no();
-            self.go_to(Place::Group(folder.to_string()), window, cx);
-            self.vm.pick(&key);
-            let asks = self.vm.to_delete(self.state.read(cx), &key);
-            self.deleting = asks.map(Question::new);
-            self.opens_over_the_page();
-            self.settle(window, cx);
-            self.show_question(cx);
+            let place = Place::Group(folder.to_string());
+            let asks = move |main: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                main.told = None;
+                main.vm.answer_no();
+                main.go_to(place, window, cx);
+                main.vm.pick(&key);
+                let asks = main.vm.to_delete(main.state.read(cx), &key);
+                main.deleting = asks.map(Question::new);
+                main.opens_over_the_page();
+                main.settle(window, cx);
+                main.show_question(cx);
+            };
+            self.leave_then(asks, window, cx);
             return;
         }
         // The keys stay in the place of the row that goes.

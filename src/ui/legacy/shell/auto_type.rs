@@ -2,14 +2,7 @@
 
 use super::*;
 use crate::ui::widgets::line;
-
-/// Shown when the app in front has no window to type into.
-const AUTO_TYPE_NO_WINDOW: &str =
-    "No window is in front. Switch to the window you want to fill and try again.";
-
-/// Shown when the entry was deleted after the user selected it.
-const AUTO_TYPE_ENTRY_GONE: &str =
-    "The selected entry was deleted or is in the Trash, so Auto-Type does not type it.";
+use crate::{tp, tr};
 
 /// The longest window title a notification shows.
 const AUTO_TYPE_TITLE_CHARS: usize = 80;
@@ -43,7 +36,7 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         let Some(entry_id) = self.selected_entry_id(cx) else {
-            window.push_notification("Select an entry first.", cx);
+            window.push_notification(tr!("typing.select_first"), cx);
             return;
         };
         // Quick preconditions check before we surface a countdown the
@@ -51,25 +44,17 @@ impl AppShell {
         // are the load-bearing ones; foreground is deferred to the
         // moment the typing happens (it'll have changed by then).
         if !autotype::permissions::is_trusted() {
-            window.push_notification(
-                "Auto-Type needs Accessibility access. Open Settings → Auto-Type to grant.",
-                cx,
-            );
+            window.push_notification(tr!("typing.needs_permission"), cx);
             return;
         }
         if !matches!(
             self.state.read(cx).vault_status(),
             crate::app::VaultStatus::Open { .. }
         ) {
-            window.push_notification("Unlock the vault first.", cx);
+            window.push_notification(tr!("typing.unlock_first"), cx);
             return;
         }
-        window.push_notification(
-            format!(
-                "Auto-Type starting in {AUTO_TYPE_COUNTDOWN_SECS} s - switch to the target window."
-            ),
-            cx,
-        );
+        window.push_notification(tp!("typing.starts", AUTO_TYPE_COUNTDOWN_SECS as usize), cx);
         self.auto_type_after_countdown(entry_id, cx);
     }
 
@@ -146,7 +131,7 @@ impl AppShell {
             return;
         }
         let Some(foreground) = autotype::window::foreground() else {
-            window.push_notification(AUTO_TYPE_NO_WINDOW, cx);
+            window.push_notification(tr!("typing.no_window"), cx);
             return;
         };
 
@@ -218,73 +203,43 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        use autotype::Outcome;
-        match outcome {
-            Outcome::Cancelled => {}
-            Outcome::Typed { entry_title } => {
-                window.push_notification(format!("Auto-typed {}.", line(&entry_title)), cx);
-            }
-            Outcome::NotTrusted => {
-                window.push_notification(
-                    "Auto-Type needs Accessibility access. Open Settings → Auto-Type to grant.",
-                    cx,
-                );
-            }
-            Outcome::NoForeground => {
-                window.push_notification(AUTO_TYPE_NO_WINDOW, cx);
-            }
-            Outcome::SelfForeground => {
-                window.push_notification(
-                    "Switch to your target window before triggering Auto-Type.",
-                    cx,
-                );
-            }
-            Outcome::VaultLocked => {
-                window.push_notification("Unlock the vault first.", cx);
-            }
-            Outcome::NoMatch => {
-                window.push_notification(no_match_message(foreground, false), cx);
-            }
-            Outcome::HeldBackInBrowser => {
-                window.push_notification(no_match_message(foreground, true), cx);
-            }
-            Outcome::SeveralMatches => {
-                window.push_notification(several_matches_message(foreground), cx);
-            }
-            Outcome::EntryGone => {
-                window.push_notification(AUTO_TYPE_ENTRY_GONE, cx);
-            }
-            Outcome::NoPassword => {
-                window.push_notification("The matched entry has no password set.", cx);
-            }
-            Outcome::AutoTypeDisabled { entry_title } => {
-                window.push_notification(
-                    format!(
-                        "Auto-Type is disabled for \"{}\" (KeePass entry setting).",
-                        line(&entry_title)
-                    ),
-                    cx,
-                );
-            }
-            Outcome::BadSequence(error) => {
-                // Cache for the Settings tab and surface inline so the
-                // user knows which knob to turn.
-                window.push_notification(format!("Auto-Type sequence invalid: {error}"), cx);
-                self.auto_type_sequence_error = Some(error);
-            }
-            Outcome::TypingFailed(message) => {
-                window.push_notification(format!("Auto-Type failed: {message}"), cx);
-            }
-            Outcome::FocusChanged { app_name } => {
-                let message = if app_name.is_empty() {
-                    "Auto-Type cancelled - the target window lost focus.".to_string()
-                } else {
-                    format!("Auto-Type cancelled - {app_name} has the keyboard focus.")
-                };
-                window.push_notification(message, cx);
-            }
+        if let Some(words) = what_became_of(&outcome, foreground) {
+            window.push_notification(words, cx);
+        }
+        // The old settings say what is wrong with it.
+        if let autotype::Outcome::BadSequence(error) = outcome {
+            self.auto_type_sequence_error = Some(error);
         }
     }
+}
+
+/// What the main window says about the end of a run. A run that was called
+/// off, as by a lock, ends without a word.
+fn what_became_of(
+    outcome: &autotype::Outcome,
+    foreground: &autotype::ForegroundInfo,
+) -> Option<SharedString> {
+    use autotype::Outcome;
+    Some(match outcome {
+        Outcome::Cancelled => return None,
+        Outcome::Typed { entry_title } => tr!("typing.done", entry = line(entry_title)),
+        Outcome::NotTrusted => tr!("typing.needs_permission"),
+        Outcome::NoForeground => tr!("typing.no_window"),
+        Outcome::SelfForeground => tr!("typing.own_window"),
+        Outcome::VaultLocked => tr!("typing.unlock_first"),
+        Outcome::NoMatch => no_match_message(foreground, false),
+        Outcome::HeldBackInBrowser => no_match_message(foreground, true),
+        Outcome::SeveralMatches => several_matches_message(foreground),
+        Outcome::EntryGone => tr!("typing.entry_gone"),
+        Outcome::NoPassword => tr!("typing.no_password"),
+        Outcome::AutoTypeDisabled { entry_title } => {
+            tr!("typing.turned_off", entry = line(entry_title))
+        }
+        Outcome::BadSequence(_) => tr!("typing.order_not_understood"),
+        Outcome::TypingFailed(_) => tr!("typing.failed"),
+        Outcome::FocusChanged { app_name } if app_name.is_empty() => tr!("typing.stopped"),
+        Outcome::FocusChanged { app_name } => tr!("typing.stopped_by", app = line(app_name)),
+    })
 }
 
 /// Tells the main window that Auto-Type typed nothing because the quick
@@ -292,14 +247,14 @@ impl AppShell {
 fn say_the_panel_is_open(window: &mut Window, cx: &mut gpui::App) {
     #[cfg(test)]
     tests::note_held_back();
-    window.push_notification("Auto-Type typed nothing because Quick Access is open.", cx);
+    window.push_notification(tr!("typing.quick_access_is_open"), cx);
 }
 
-/// The app in front, and its window with the title if there is one.
-fn in_words(foreground: &autotype::ForegroundInfo) -> (&str, String) {
+/// The window in front as the sentences name it, and whether it has a title.
+fn in_words(foreground: &autotype::ForegroundInfo) -> (SharedString, bool) {
     let app = match foreground.app_name.trim() {
-        "" => "the app in front",
-        name => name,
+        "" => tr!("typing.window.unnamed"),
+        name => line(name).into(),
     };
     // The title is another app's text: one line, and not a page of it.
     let mut title = foreground
@@ -313,17 +268,14 @@ fn in_words(foreground: &autotype::ForegroundInfo) -> (&str, String) {
         title.push('…');
     }
     if title.is_empty() {
-        (app, app.to_string())
+        (app, false)
     } else {
-        (app, format!("\"{title}\" in {app}"))
+        (tr!("typing.window.titled", title = title, app = app), true)
     }
 }
 
-fn several_matches_message(foreground: &autotype::ForegroundInfo) -> String {
-    let (_, window) = in_words(foreground);
-    format!(
-        "More than one entry matches {window}. Select the right one in FerrisPass and press ⌘⇧T."
-    )
+fn several_matches_message(foreground: &autotype::ForegroundInfo) -> SharedString {
+    tr!("typing.several_fit", window = in_words(foreground).0)
 }
 
 /// Says what the hotkey saw and what to do about it.
@@ -333,29 +285,13 @@ fn several_matches_message(foreground: &autotype::ForegroundInfo) -> String {
 /// that does. In a browser no association is used; `held_back` says that one
 /// would have matched, and then the text gives that as the reason. Without a
 /// title none can match, and the text does not send anyone to add one.
-fn no_match_message(foreground: &autotype::ForegroundInfo, held_back: bool) -> String {
-    let (app, window) = in_words(foreground);
-
-    if foreground.browser {
-        let what = if held_back {
-            format!("A window association matches {window}, but is not used there.")
-        } else {
-            format!("No entry is picked for {window}.")
-        };
-        format!(
-            "{what} {app} opens web pages, and a page chooses its own title. Check the address, \
-             select the entry in FerrisPass and press ⌘⇧T."
-        )
-    } else if window == app {
-        format!(
-            "No matching entry for {app}: its window has no title FerrisPass can read. Select \
-             the entry in FerrisPass and press ⌘⇧T."
-        )
-    } else {
-        format!(
-            "No matching entry for {window}. To match this window, add an Auto-Type window \
-             association to the entry in KeePassXC."
-        )
+fn no_match_message(foreground: &autotype::ForegroundInfo, held_back: bool) -> SharedString {
+    let (window, has_title) = in_words(foreground);
+    match (foreground.browser, held_back, has_title) {
+        (true, true, _) => tr!("typing.not_used_in_a_browser", window = window),
+        (true, false, _) => tr!("typing.in_a_browser", window = window),
+        (false, _, true) => tr!("typing.none_fits", window = window),
+        (false, _, false) => tr!("typing.no_title", window = window),
     }
 }
 
@@ -371,6 +307,7 @@ mod tests {
     use crate::app::services::settings::change_in_memory;
     use crate::autotype::hotkey::fake;
     use crate::clipboard::{AccessBehavior, fake::FakePasteboard};
+    use crate::i18n::{Language, shown_in};
 
     thread_local! {
         static RUNS: RefCell<Vec<AnyWindowHandle>> = const { RefCell::new(Vec::new()) };
@@ -684,53 +621,115 @@ mod tests {
     #[test]
     fn no_match_names_the_window_title_it_saw() {
         let message = no_match_message(&in_front("TextEdit", "ferrispass-autotype.txt"), false);
-        assert!(message.contains("\"ferrispass-autotype.txt\" in TextEdit"));
-        assert!(message.contains("add an Auto-Type window association"));
+        assert!(message.contains("“ferrispass-autotype.txt” in TextEdit"));
+        assert!(message.contains("⇧⌘T") && message.contains("KeePassXC"));
+        let message = shown_in::with(Language::German, || {
+            no_match_message(&in_front("TextEdit", "ferrispass-autotype.txt"), false)
+        });
+        assert!(
+            message.starts_with("Zu „ferrispass-autotype.txt“ in TextEdit passt kein Eintrag.")
+        );
     }
 
     #[test]
-    fn no_match_without_a_title_does_not_advise_an_association() {
-        let message = no_match_message(&in_front("Citrix Viewer", ""), false);
-        assert!(message.contains("Citrix Viewer"));
-        assert!(!message.contains("association"));
-        assert!(message.contains("⌘⇧T"));
+    fn no_match_without_a_title_does_not_advise_to_set_one_up() {
+        for held_back in [false, true] {
+            let message = no_match_message(&in_front("Citrix Viewer", ""), held_back);
+            assert!(message.contains("Citrix Viewer"));
+            assert!(!message.contains("KeePassXC"));
+            assert!(message.contains("⇧⌘T"));
+        }
     }
 
     #[test]
     fn in_a_browser_the_message_says_what_to_do_instead() {
-        let message = no_match_message(&in_front("Safari", "Sign in to GitHub"), false);
-        assert!(message.contains("\"Sign in to GitHub\" in Safari"));
-        assert!(message.contains("Check the address"));
-        assert!(message.contains("⌘⇧T"));
-        // Nothing to add, and no association that was passed over.
-        assert!(!message.contains("association"));
+        let safari = in_front("Safari", "Sign in to GitHub");
+        let plain = no_match_message(&safari, false);
+        let held_back = no_match_message(&safari, true);
+        for message in [&plain, &held_back] {
+            assert!(message.contains("“Sign in to GitHub” in Safari"));
+            assert!(message.contains("Check the address"));
+            assert!(message.contains("⇧⌘T"));
+            assert!(message.contains("any title"));
+        }
+        // An entry that was set up for this title and was passed over is
+        // named, and one that is not there is not.
+        assert!(held_back.starts_with("An entry is set up for"));
+        assert!(!plain.contains("set up"));
     }
 
     #[test]
-    fn an_association_that_was_held_back_is_named_as_the_reason() {
-        let message = no_match_message(&in_front("Safari", "Sign in to GitHub"), true);
-        assert!(message.starts_with(
-            "A window association matches \"Sign in to GitHub\" in Safari, but is not used there."
-        ));
-        assert!(message.contains("a page chooses its own title"));
-        assert!(message.contains("⌘⇧T"));
-    }
-
-    #[test]
-    fn several_matches_ask_for_a_choice_and_not_for_an_association() {
+    fn several_matches_ask_for_a_choice_and_not_to_set_one_up() {
         let message = several_matches_message(&in_front("TextEdit", "GitHub login"));
-        assert!(message.starts_with("More than one entry matches \"GitHub login\" in TextEdit."));
-        assert!(message.contains("⌘⇧T"));
-        assert!(!message.contains("association"));
+        assert!(message.starts_with("More than one entry fits “GitHub login” in TextEdit."));
+        assert!(message.contains("⇧⌘T"));
+        assert!(!message.contains("KeePassXC"));
     }
 
     #[test]
     fn no_match_keeps_a_long_title_to_one_short_line() {
         let title = format!("Save\n\u{0} as {}", "ä".repeat(500));
         let message = no_match_message(&in_front("TextEdit", &title), false);
-        assert!(message.contains("\"Save as ä"));
+        assert!(message.contains("“Save as ä"));
         assert!(!message.contains('\n') && !message.contains('\u{0}'));
-        assert!(message.contains("…\""));
+        assert!(message.contains("…”"));
         assert!(!message.contains(&"ä".repeat(AUTO_TYPE_TITLE_CHARS)));
+    }
+
+    /// Every end of a run is said in the language of the app, and none with
+    /// words that only a program understands.
+    #[test]
+    fn every_end_of_a_run_is_said_in_words() {
+        use autotype::Outcome;
+        let ends = [
+            Outcome::Typed {
+                entry_title: "Zq".into(),
+            },
+            Outcome::NotTrusted,
+            Outcome::NoForeground,
+            Outcome::SelfForeground,
+            Outcome::VaultLocked,
+            Outcome::NoMatch,
+            Outcome::HeldBackInBrowser,
+            Outcome::SeveralMatches,
+            Outcome::EntryGone,
+            Outcome::NoPassword,
+            Outcome::AutoTypeDisabled {
+                entry_title: "Zq".into(),
+            },
+            Outcome::BadSequence(autotype::ParseError::UnbalancedBrace),
+            Outcome::TypingFailed("failed to dispatch keystroke".into()),
+            Outcome::FocusChanged {
+                app_name: String::new(),
+            },
+            Outcome::FocusChanged {
+                app_name: "Zq".into(),
+            },
+        ];
+        let number = ends.len();
+        let mut said = Vec::new();
+        for (at, end) in ends.iter().enumerate() {
+            // An entry is held back in a browser only.
+            let app = match end {
+                Outcome::HeldBackInBrowser => "Safari",
+                _ => "TextEdit",
+            };
+            let front = in_front(app, "Zq letter");
+            let [en, de] = [Language::English, Language::German].map(|language| {
+                shown_in::with(language, || what_became_of(end, &front)).expect("an end is said")
+            });
+            assert_ne!(en, de, "end {at}");
+            for words in [&en, &de] {
+                for never in ["Auto-Type", "keystroke", "unbalanced", "sequence", "\""] {
+                    assert!(!words.contains(never), "end {at} says {never:?}");
+                }
+            }
+            said.push(en);
+        }
+        said.sort();
+        said.dedup();
+        assert_eq!(said.len(), number, "each end has its own words");
+        let front = in_front("TextEdit", "Zq letter");
+        assert_eq!(what_became_of(&Outcome::Cancelled, &front), None);
     }
 }

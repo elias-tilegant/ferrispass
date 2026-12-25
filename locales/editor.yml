@@ -14,11 +14,11 @@ editor:
   # buttons that say which value stays.
   changed:
     title:
-      en: The title was changed elsewhere too.
-      de: Der Titel wurde inzwischen auch woanders geändert.
+      en: The name was changed elsewhere too.
+      de: Der Name wurde inzwischen auch woanders geändert.
     username:
-      en: The username was changed elsewhere too.
-      de: Der Benutzername wurde inzwischen auch woanders geändert.
+      en: The user name was changed elsewhere too.
+      de: Der Benutzer wurde inzwischen auch woanders geändert.
     password:
       en: The password was changed elsewhere too.
       de: Das Passwort wurde inzwischen auch woanders geändert.
@@ -32,21 +32,21 @@ editor:
       en: The one-time code was changed elsewhere too.
       de: Der Einmalcode wurde inzwischen auch woanders geändert.
     expires:
-      en: The expiry date was changed elsewhere too.
-      de: Das Ablaufdatum wurde inzwischen auch woanders geändert.
+      en: The date under “Valid until” was changed elsewhere too.
+      de: Das Datum unter „Gültig bis“ wurde inzwischen auch woanders geändert.
     folder:
       en: The folder was changed elsewhere too.
       de: Der Ordner wurde inzwischen auch woanders geändert.
     # An extra field, by its name.
     extra:
-      en: The field '%{field}' was changed elsewhere too.
-      de: Das Feld '%{field}' wurde inzwischen auch woanders geändert.
+      en: The field “%{field}” was changed elsewhere too.
+      de: Das Feld „%{field}“ wurde inzwischen auch woanders geändert.
     extra_gone:
-      en: Elsewhere the field '%{field}' was removed. You changed it.
-      de: Woanders wurde das Feld '%{field}' entfernt. Du hast es geändert.
+      en: Elsewhere the field “%{field}” was removed. You changed it.
+      de: Woanders wurde das Feld „%{field}“ entfernt. Du hast es geändert.
     extra_removed_here:
-      en: You removed the field '%{field}'. Elsewhere it was changed.
-      de: Du hast das Feld '%{field}' entfernt. Woanders wurde es geändert.
+      en: You removed the field “%{field}”. Elsewhere it was changed.
+      de: Du hast das Feld „%{field}“ entfernt. Woanders wurde es geändert.
     # Above the questions when there is more than one: how many are open.
     open_questions:
       one:
@@ -66,8 +66,8 @@ editor:
       en: Keep mine
       de: Meins behalten
     take_other:
-      en: Take the other one
-      de: Das andere übernehmen
+      en: Take the other version
+      de: Andere Fassung übernehmen
     # Instead of one of the two, where that side has removed the field.
     remove_field:
       en: Remove the field
@@ -101,7 +101,7 @@ editor:
       en: Portal
       de: Portal
     user:
-      en: User
+      en: User name
       de: Benutzer
     password:
       en: Password
@@ -137,6 +137,25 @@ editor:
     file:
       en: File
       de: Datei
+    # The name of a Wi-Fi network.
+    network:
+      en: Network
+      de: Netzwerk
+    # The next four are for a card with a number, to pay with or to show who
+    # is a member.
+    card_number:
+      en: Card number
+      de: Kartennummer
+    security_code:
+      en: Security code
+      de: Prüfnummer
+    pin:
+      en: PIN
+      de: PIN
+    holder:
+      en: Name on card
+      # In two lines "Karte" would stand alone.
+      de: "Name auf der\u00a0Karte"
   # Under a field that was changed, and in the line above all fields.
   check:
     system_number:
@@ -154,10 +173,21 @@ editor:
     launch_file:
       en: The launch file for SAP GUI cannot carry & and =. FerrisPass can type the password in instead.
       de: Die Startdatei für SAP GUI kann & und = nicht übernehmen. FerrisPass kann das Passwort stattdessen eintippen.
+    # The same in the server, the user and the like.
+    launch_value:
+      en: With & or = in it, SAP GUI can’t be opened from here.
+      de: Mit & oder = darin lässt sich SAP GUI von hier nicht öffnen.
+    # The month a card is valid until.
+    month:
+      en: Month and year, for example 11/29.
+      de: Monat und Jahr, zum Beispiel 11/29.
+    network_password:
+      en: Most Wi-Fi networks take 8 to 63 characters.
+      de: Die meisten WLANs nehmen 8 bis 63 Zeichen.
     # What an SAP system lacks. The fields are named by the words below, and
     # each of them is a button.
     missing:
-      en: "Still missing to sign in: %{fields}."
+      en: "To sign in, you still need: %{fields}."
       de: Zum Anmelden fehlen noch %{fields}.
     and:
       en: "%{before} and %{last}"
@@ -165,7 +195,7 @@ editor:
     # One that is missing alone. For the system number there is a standard
     # message.
     missing_one:
-      en: Only the %{field} is still missing to sign in.
+      en: To sign in, you still need the %{field}.
       de: Nur %{field} fehlt noch zum Anmelden.
     alone:
       server:
@@ -184,6 +214,21 @@ editor:
       password:
         en: password
         de: Passwort
+    all_there:
+      en: You have everything you need to sign in.
+      de: Alles da zum Anmelden.
+  # An entry that has expired got a new password. The date is still the old
+  # one, and two buttons offer to change that.
+  expired:
+    text:
+      en: Still counts as expired
+      de: Gilt noch als abgelaufen
+    new_date:
+      en: New date
+      de: Neues Datum
+    no_expiry:
+      en: Remove date
+      de: Datum entfernen
   # A new password was made for an entry that had one. It is new only in
   # FerrisPass: the website or the system still has the old one.
   step:
@@ -193,12 +238,16 @@ editor:
       de: Ändere es nach dem Sichern auch %{place}%{reason}.
     # The reason for an SAP system. Empty for every other entry.
     or_it_fails:
-      en: ", or it won't work there"
+      en: ", or it won’t work there"
       de: ", sonst gilt es dort nicht"
     place:
       website:
         en: on the website
         de: auf der Website
+      # For a Wi-Fi network.
+      router:
+        en: in the router
+        de: im Router
       # A server, by its name.
       host:
         en: on %{name}
@@ -207,12 +256,16 @@ editor:
       system:
         en: in %{name}
         de: in %{name}
+      # One without a name.
+      system_unnamed:
+        en: in the SAP system
+        de: im SAP-System
       unknown:
         en: where you sign in with it
         de: dort, wo du dich damit anmeldest
     kept:
-      en: The old one stays under Earlier versions.
-      de: Das bisherige bleibt unter Frühere Versionen.
+      en: The old one stays under “Earlier versions”.
+      de: Das bisherige bleibt unter „Frühere Versionen“.
     kept_short:
       en: The old one is kept.
       de: Das bisherige bleibt erhalten.
@@ -222,10 +275,13 @@ editor:
     # Next to the entry, after saving, until somebody marks it as done.
     after:
       en: The new password is saved. Now change it %{place} too.
-      de: Das neue Passwort ist gesichert. Ändere es jetzt auch %{place}.
+      de: Das neue Passwort ist gesichert. Ändere es auch %{place}.
     after_system:
       en: "%{system} does not know the new password yet. Change it there right away, or signing in fails."
       de: "%{system} kennt das neue Passwort noch nicht. Ändere es dort gleich, sonst scheitert das Anmelden."
+    after_system_unnamed:
+      en: The SAP system does not know the new password yet. Change it there right away, or signing in fails.
+      de: Das SAP-System kennt das neue Passwort noch nicht. Ändere es dort gleich, sonst scheitert das Anmelden.
     # Why the button that signs in to an SAP system has to wait.
     signing_in:
       en: Uses the new password, which is not valid there yet.
@@ -235,59 +291,59 @@ editor:
     # the place where they are then.
     kept:
       one:
-        en: The removed file stays under Earlier versions.
-        de: Die entfernte Datei bleibt unter Frühere Versionen.
+        en: The removed file stays under “Earlier versions”.
+        de: Die entfernte Datei bleibt unter „Frühere Versionen“.
       other:
-        en: The removed files stay under Earlier versions.
-        de: Die entfernten Dateien bleiben unter Frühere Versionen.
+        en: The removed files stay under “Earlier versions”.
+        de: Die entfernten Dateien bleiben unter „Frühere Versionen“.
     # Why a chosen file is not added to the entry.
     too_large:
-      en: "'%{name}' is too large. A file in an entry can have up to %{limit}."
-      de: "'%{name}' ist zu groß. Eine Datei in einem Eintrag darf höchstens %{limit} haben."
+      en: “%{name}” is too large. A file in an entry can be up to %{limit}.
+      de: „%{name}“ ist zu groß. Eine Datei in einem Eintrag darf höchstens %{limit} groß sein.
     not_a_file:
-      en: "'%{name}' is a folder. Compress it first, then add the file."
-      de: "'%{name}' ist ein Ordner. Komprimiere ihn zuerst und füge dann die Datei hinzu."
+      en: “%{name}” is a folder. Compress it first, then add the file.
+      de: „%{name}“ ist ein Ordner. Komprimiere ihn zuerst und füge dann die Datei hinzu.
     unreadable:
-      en: "FerrisPass can't read '%{name}'. It may be gone, or you may not be allowed to open it."
-      de: "FerrisPass kann '%{name}' nicht lesen. Vielleicht ist die Datei weg, oder du darfst sie nicht öffnen."
+      en: FerrisPass can’t read “%{name}”. It may be gone, or you may not be allowed to open it.
+      de: FerrisPass kann „%{name}“ nicht lesen. Vielleicht ist die Datei weg, oder du darfst sie nicht öffnen.
   # The entry was deleted while the editor was open. Nothing comes back
   # without a click.
   deleted:
     in_trash:
-      en: This entry was deleted in the meantime and is in the Trash. What you typed is still here.
-      de: Dieser Eintrag wurde inzwischen gelöscht und liegt im Papierkorb. Was du eingegeben hast, ist noch da.
+      en: This entry was deleted in the meantime and is in the trash. What you typed is still here.
+      de: Dieser Eintrag wurde inzwischen gelöscht und liegt im Papierkorb. Deine Eingabe ist noch da.
     put_back:
-      en: Put it back and save
-      de: Zurückholen und sichern
+      en: Restore and save
+      de: Wiederherstellen und sichern
     for_good:
-      en: The entry no longer exists, it was deleted for good. What you typed is still here.
-      de: Den Eintrag gibt es nicht mehr, er wurde endgültig gelöscht. Was du eingegeben hast, ist noch da.
+      en: The entry no longer exists. It was deleted forever. What you typed is still here.
+      de: Dieser Eintrag wurde endgültig gelöscht. Deine Eingabe ist noch da.
     save_as_new:
       en: Save as a new entry
       de: Als neuen Eintrag sichern
   # Notices after a save.
   saved:
     moved_elsewhere:
-      en: Saved. The entry was moved elsewhere and is in '%{folder}' now.
-      de: Gesichert. Der Eintrag wurde woanders verschoben und liegt jetzt in '%{folder}'.
+      en: Saved. The entry was moved in the meantime and is in “%{folder}” now.
+      de: Gesichert. Der Eintrag wurde inzwischen verschoben und liegt jetzt in „%{folder}“.
     back:
-      en: Saved. The entry is out of the Trash and in '%{folder}'.
-      de: Gesichert. Der Eintrag ist nicht mehr im Papierkorb und liegt in '%{folder}'.
+      en: Saved. The entry is out of the trash and in “%{folder}”.
+      de: Gesichert. Der Eintrag ist nicht mehr im Papierkorb und liegt in „%{folder}“.
     as_new:
-      en: Saved as a new entry in '%{folder}'.
-      de: Als neuer Eintrag in '%{folder}' gesichert.
+      en: Saved as a new entry in “%{folder}”.
+      de: Als neuer Eintrag in „%{folder}“ gesichert.
   # The name of an extra field, at the foot of the form.
   field_name:
     built_in:
-      en: Every entry already has a field called '%{field}'. Give the extra one another name.
-      de: Ein Feld namens '%{field}' hat jeder Eintrag schon. Gib dem eigenen einen anderen Namen.
+      en: Every entry already has a field called “%{field}”. Give the custom one another name.
+      de: Ein Feld namens „%{field}“ hat jeder Eintrag schon. Gib dem eigenen einen anderen Namen.
     twice:
-      en: Two extra fields are called '%{field}'. Give one of them another name.
-      de: Zwei eigene Felder heißen '%{field}'. Gib einem davon einen anderen Namen.
+      en: Two custom fields are called “%{field}”. Give one of them another name.
+      de: Zwei eigene Felder heißen „%{field}“. Gib einem davon einen anderen Namen.
   # In the dialog that renames a folder.
   folder_renamed:
-    en: This folder is called '%{folder}' by now. Save again to use your name.
-    de: Dieser Ordner heißt inzwischen '%{folder}'. Sichere noch einmal, um deinen Namen zu nehmen.
+    en: This folder is called “%{folder}” by now. Save again to use your name.
+    de: Dieser Ordner heißt inzwischen „%{folder}“. Sichere noch einmal, um deinen Namen zu nehmen.
   # Under the password field: how strong it is, how long, and what it is made
   # of. One that was typed or pasted is called weak or nothing, never strong.
   password:
@@ -347,3 +403,11 @@ editor:
       other:
         en: "%{count} characters."
         de: "%{count} Zeichen."
+  # After "Discard changes", when the entry could not go back into its folder.
+  discard:
+    folder_gone:
+      en: The entry stays in “%{folder}”, because the folder it was in is gone.
+      de: Der Eintrag bleibt in „%{folder}“, denn seinen früheren Ordner gibt es nicht mehr.
+    folder_gone_no_folder:
+      en: The entry is in no folder now, because the one it was in is gone.
+      de: Der Eintrag liegt jetzt in keinem Ordner, denn seinen früheren gibt es nicht mehr.

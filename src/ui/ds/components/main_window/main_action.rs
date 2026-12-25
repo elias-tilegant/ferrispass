@@ -27,7 +27,7 @@ use super::super::keycap::{Keycap, keys_text, parse_keys};
 use super::EntryShape;
 use super::axis::{Hairline, line, thirds};
 use super::control::{Press, QuietVerb, outside_ring};
-use super::name::{CutValue, tip, wrapped};
+use super::name::{CutValue, Fitting, tip, wrapped};
 use super::nodes::{announced, spoken};
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
 use crate::ui::ds::tokens::dimension;
@@ -43,7 +43,7 @@ const NARROW_ROOM: f32 = 40.;
 const NARROW_TOP: f32 = dimension::SPACE_6;
 
 /// How wide the button is in a tight entry, in points. The yes to a production
-/// system, "Ja, in NHP 100 anmelden", is longer than the label it takes the
+/// system, "Trotzdem in NHP 100 anmelden", is longer than the label it takes the
 /// place of, and it is not cut. "Abbrechen" still fits beside it.
 const TIGHT_WIDTH: f32 = 250.;
 
@@ -301,6 +301,7 @@ pub struct MainAction {
     press: Press,
     shape: EntryShape,
     keys: &'static str,
+    short: Option<SharedString>,
     calm: bool,
     why_not: Option<SharedString>,
     alone: bool,
@@ -319,6 +320,7 @@ impl MainAction {
             press: Press::new(id, label),
             shape,
             keys: "enter",
+            short: None,
             calm: false,
             why_not: None,
             alone: false,
@@ -330,6 +332,13 @@ impl MainAction {
     /// The keys on the cap, a GPUI key string. Return if nothing else is set.
     pub fn keys(mut self, keys: &'static str) -> Self {
         self.keys = keys;
+        self
+    }
+
+    /// Fewer words for where the label has no room. The tooltip and VoiceOver
+    /// have all of it.
+    pub fn short(mut self, words: impl Into<SharedString>) -> Self {
+        self.short = Some(words.into());
         self
     }
 
@@ -419,6 +428,11 @@ impl RenderOnce for MainAction {
         let edged = self.calm && matches!(ds.mode, Mode::Dark | Mode::DarkHc);
         let keys = parse_keys(self.keys);
         let label = self.press.name.clone();
+        let caps = || {
+            let keys = keys.iter().filter(|_| !self.calm);
+            let keys = keys.map(|key| Keycap::new(key).on_accent(true));
+            keys.collect::<Vec<_>>()
+        };
         let capsule = div()
             .debug_selector(|| "fp-main-action".into())
             .relative()
@@ -438,10 +452,25 @@ impl RenderOnce for MainAction {
             .text_style(TextStyle::Headline)
             .text_color(ink)
             .hover(move |style| style.bg(hover))
-            // The name of a system can be longer than the capsule.
-            .child(CutValue::at_end(label))
-            .when(!self.calm, |this| {
-                this.children(keys.iter().map(|key| Keycap::new(key).on_accent(true)))
+            .map(|this| match self.short {
+                // The name of a system can be longer than the capsule.
+                None => this.child(CutValue::at_end(label)).children(caps()),
+                Some(short) => {
+                    let wording = |(at, words): (usize, SharedString)| {
+                        div()
+                            .debug_selector(move || format!("fp-action-words-{at}"))
+                            .flex()
+                            .h(u(dimension::HEIGHT_CAPSULE))
+                            .items_center()
+                            .gap(u(dimension::SPACE_12))
+                            .whitespace_nowrap()
+                            .child(words)
+                            .children(caps())
+                    };
+                    let wordings = [label.clone(), short].into_iter().enumerate().map(wording);
+                    let height = u(dimension::HEIGHT_CAPSULE);
+                    this.child(Fitting::of(wordings, label, height).in_the_middle())
+                }
             })
             .when(edged, |this| {
                 this.child(
@@ -700,13 +729,36 @@ mod tests {
         assert!(crowded > room / 2., "{crowded:?} {room:?}");
     }
 
+    /// Where the label has no room there are fewer words, in the middle of the
+    /// button like the label. VoiceOver reads the label.
+    #[gpui::test]
+    fn a_long_label_has_fewer_words(cx: &mut TestAppContext) {
+        const LONG: &str = "Weiter mit Eigentümergemeinschaft Hafenstraße";
+        fn goes_on(shape: EntryShape) -> MainAction {
+            MainAction::new("act", shape, LONG).short("Weiter")
+        }
+        for (width, shown) in [(312., 1), (1200., 0)] {
+            let cx = drawn(cx, width, goes_on);
+            let words = ["fp-action-words-0", "fp-action-words-1"];
+            let words = words.map(|words| cx.debug_bounds(words));
+            assert!(words[1 - shown].is_none(), "{width}");
+            let words = words[shown].expect("the words");
+            let button = cx.debug_bounds("fp-main-action").expect("the button");
+            let off = words.center().x - button.center().x;
+            assert!(off.abs() < px(1.), "{width}: {off:?}");
+            assert!(words.left() > button.left(), "{width}");
+        }
+        let said = heard::of(cx, |_, _| goes_on(EntryShape::default()).into_any_element());
+        assert_eq!(heard::names(&said), [LONG]);
+    }
+
     /// The first word of the question stands where labels do, its sentence
     /// is there as a whole, and a long user name ends before the way out.
     #[gpui::test]
     fn the_question_has_its_room(cx: &mut TestAppContext) {
         for width in [312., 340., 360., 520., 521., 600., 628., 700.] {
             let cx = drawn(cx, width, |shape| {
-                MainAction::new("act", shape, "Ja, in NHP 100 anmelden")
+                MainAction::new("act", shape, "Trotzdem in NHP 100 anmelden")
                     .state(confirms())
                     .second(QuietVerb::new("no", "Abbrechen"))
             });

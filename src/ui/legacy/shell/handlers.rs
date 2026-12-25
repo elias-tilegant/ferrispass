@@ -2,11 +2,14 @@
 //! notices.
 
 use super::*;
+use crate::app::actions::run_in_the_main_window;
 use crate::app::start::purpose::Way;
+use crate::app::{SyncStatus, VaultStatus};
 use crate::platform::key_repeat;
 use crate::tr;
 use crate::ui::vm::lock::Stage;
-use crate::ui::windows::settings;
+use crate::ui::windows::connect;
+use crate::ui::windows::{about, settings};
 
 impl AppShell {
     pub(super) fn on_action_open_vault(
@@ -15,7 +18,7 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.stays_with_this_vault(cx) {
+        if self.stays_with_this_vault(|cx| run_in_the_main_window(&OpenVault, cx), cx) {
             return;
         }
         self.prompt_for_vault_path(window, cx);
@@ -29,7 +32,7 @@ impl AppShell {
     ) {
         // Opening the switcher replaces the entry editor, so the draft has
         // to be settled first.
-        if self.stays_with_this_vault(cx) {
+        if self.stays_with_this_vault(|cx| run_in_the_main_window(&OpenVaultSwitcher, cx), cx) {
             return;
         }
         // Toggle: ⌘O while the switcher is already open closes it. Same
@@ -53,7 +56,7 @@ impl AppShell {
     ) {
         // Every overlay replaces the entry editor, so a draft in it has to
         // be settled first.
-        if self.stays_with_this_vault(cx) {
+        if self.stays_with_this_vault(|cx| run_in_the_main_window(&OpenAddVault, cx), cx) {
             return;
         }
         self.state
@@ -245,12 +248,12 @@ impl AppShell {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.entry_draft_blocks_close(cx) {
-            lock_service::lock_waits(cx);
+        let lock = |cx: &mut App| lock_service::lock_all(LockReason::Key, cx);
+        if self.draft_holds_up_a_lock(lock, cx) {
             return;
         }
         self.note_vault_on_screen(cx);
-        lock_service::lock_all(LockReason::Key, cx);
+        lock(cx);
     }
 
     pub(super) fn on_action_focus_search(
@@ -308,15 +311,26 @@ impl AppShell {
         self.copy_one_time_code(window, cx);
     }
 
+    /// The window about the copy of the vault that is shown.
+    fn connect_the_shown_vault(&self, about: connect::About, cx: &mut Context<Self>) {
+        if let VaultStatus::Open { path, .. } = self.state.read(cx).vault_status() {
+            connect::open(about, path.clone(), cx);
+        }
+    }
+
     pub(super) fn on_action_open_connect(
         &mut self,
         _: &OpenConnect,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.has_the_new_window() {
+            self.connect_the_shown_vault(connect::About::Copy, cx);
+            return;
+        }
         // Every overlay replaces the entry editor, so a draft in it has to
         // be settled first.
-        if self.entry_draft_blocks_close(cx) {
+        if self.draft_keeps_the_vault(|cx| run_in_the_main_window(&OpenConnect, cx), cx) {
             return;
         }
         // The input entity outlives an individual Connect overlay. Clear its
@@ -336,9 +350,13 @@ impl AppShell {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.has_the_new_window() {
+            self.connect_the_shown_vault(connect::About::SignInAgain, cx);
+            return;
+        }
         // Every overlay replaces the entry editor, so a draft in it has to
         // be settled first.
-        if self.entry_draft_blocks_close(cx) {
+        if self.draft_keeps_the_vault(|cx| run_in_the_main_window(&OpenReconnect, cx), cx) {
             return;
         }
         // Token-only re-auth of the active synced vault - NOT the full
@@ -361,7 +379,7 @@ impl AppShell {
         }
         // Every overlay replaces the entry editor, so a draft in it has to
         // be settled first.
-        if self.stays_with_this_vault(cx) {
+        if self.stays_with_this_vault(|cx| run_in_the_main_window(&AddSharePointVault, cx), cx) {
             return;
         }
         self.picker_query_input
@@ -436,9 +454,12 @@ impl AppShell {
     pub(super) fn on_action_open_whats_new(
         &mut self,
         _: &OpenWhatsNew,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.main_view.is_some() {
+            return self.show_news(About::Running, window, cx);
+        }
         // Every overlay replaces the entry editor, so a draft in it has to
         // be settled first.
         if self.entry_draft_blocks_close(cx) {
@@ -453,6 +474,9 @@ impl AppShell {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if about::open_beside_the_new_window(cx) {
+            return;
+        }
         // Every overlay replaces the entry editor, so a draft in it has to
         // be settled first.
         if self.entry_draft_blocks_close(cx) {
@@ -473,6 +497,15 @@ impl AppShell {
         // needs four cases, while cloning `SyncStatus` deep-copies two
         // decrypted databases whenever a conflict is open.
         match self.state.read(cx).sync_activity() {
+            SyncActivity::Inactive
+                if self.has_the_new_window()
+                    && matches!(
+                        self.state.read(cx).sync_status(),
+                        SyncStatus::Reconnect { .. }
+                    ) =>
+            {
+                self.connect_the_shown_vault(connect::About::SignInAgain, cx);
+            }
             // Nothing to sync against - fall back to the Sync settings tab
             // so the user can connect or re-authenticate.
             SyncActivity::Inactive => {
@@ -506,6 +539,9 @@ impl AppShell {
             self.state.read(cx).vault_status(),
             crate::app::VaultStatus::Open { .. }
         );
+        if is_open && self.new_entry_in_the_view(false, window, cx) {
+            return;
+        }
         if is_open {
             // Cmd+N over an open editor resets it, so a draft in there has to
             // be settled first.
@@ -535,7 +571,8 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.entry_form_is_dirty(cx) {
+        let is_open = self.state.read(cx).vault_on_screen().1;
+        if is_open && self.new_entry_in_the_view(true, window, cx) || self.entry_form_is_dirty(cx) {
             return;
         }
         self.on_action_new_entry(&NewEntry, window, cx);
@@ -569,7 +606,8 @@ impl AppShell {
         let (next, text_size) = (settings.theme.next(), settings.text_size);
         crate::ui::ds::apply_choice(next, text_size, Some(window), cx);
         self.update_settings(|settings| settings.theme = next, cx);
-        window.push_notification(format!("Theme: {}", next.label()), cx);
+        let look = crate::ui::vm::settings::general::look_name(next);
+        window.push_notification(tr!("app_settings.look.now", look = look), cx);
     }
 
     pub(super) fn on_action_save_vault(
@@ -626,7 +664,11 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.begin_edit_selected_entry(window, cx);
+        // The new view has an editor of its own, and what lies over it now
+        // hides the entry this would mean.
+        if self.main_view.is_none() {
+            self.begin_edit_selected_entry(window, cx);
+        }
     }
 
     pub(super) fn on_action_delete_entry(
@@ -644,7 +686,9 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.duplicate_selected_entry(window, cx);
+        if self.main_view.is_none() {
+            self.duplicate_selected_entry(window, cx);
+        }
     }
 
     pub(super) fn on_action_move_entry_to_group(
@@ -653,6 +697,9 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.main_view.is_some() {
+            return;
+        }
         if self.selected_entry_in_trash(cx) {
             window.push_notification("Restore the entry before moving it.", cx);
             return;

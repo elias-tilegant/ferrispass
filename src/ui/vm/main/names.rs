@@ -9,7 +9,6 @@ use gpui::SharedString;
 
 use crate::app::kinds::{self, KEY_LINE, KEY_ROLE, KEY_SID};
 use crate::app::search::rank::identifier_view;
-use crate::app::search::start_of;
 use crate::domain::{CustomField, VaultEntry, web_address};
 use crate::launch::sap::{KEY_CLIENT, KEY_EXPERT, KEY_HOST, KEY_INSTANCE, KEY_LANG, KEY_USER};
 use crate::ui::shown::paragraphs;
@@ -644,12 +643,6 @@ fn is_a_command_with_a_password(text: &str) -> bool {
 fn is_a_route_with_a_password(text: &str) -> bool {
     let small = text.to_lowercase();
     small.contains("/h/") && ["/w/", "/p/"].iter().any(|part| small.contains(part))
-}
-
-/// The scheme of an address, `ssh` or `https`, in lower case.
-pub(super) fn scheme(url: &str) -> Option<String> {
-    let (scheme, _) = start_of(url).trim().split_once("://")?;
-    Some(scheme.to_ascii_lowercase())
 }
 
 #[cfg(test)]

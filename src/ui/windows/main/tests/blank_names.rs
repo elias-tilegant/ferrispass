@@ -9,7 +9,7 @@ use crate::ui::vm::main::SidebarItem;
 
 /// Nothing, a space, a mark that turns the writing direction with a control
 /// character, and a mark without a width.
-const BLANK: [&str; 4] = ["", " ", "\u{202e}\u{7}", "\u{200b}"];
+pub(in crate::ui::windows::main) const BLANK: [&str; 4] = ["", " ", "\u{202e}\u{7}", "\u{200b}"];
 
 #[gpui::test]
 fn a_field_without_a_name_does_not_end_the_app(cx: &mut TestAppContext) {
@@ -26,8 +26,8 @@ fn a_field_without_a_name_does_not_end_the_app(cx: &mut TestAppContext) {
 }
 
 /// Every name there is, one kind of blank after the other: of the vault, its
-/// folders, tags, entries and fields.
-fn nameless(blank: &str) -> VaultDocument {
+/// folders, tags, entries, fields and files.
+pub(in crate::ui::windows::main) fn nameless(blank: &str) -> VaultDocument {
     vault(|root| {
         for at in 0..2 {
             new(blank)
@@ -35,6 +35,7 @@ fn nameless(blank: &str) -> VaultDocument {
                 .url(blank)
                 .notes(blank)
                 .tag(blank)
+                .file(blank)
                 .field(blank, "417")
                 .secret(blank, "x")
                 .field("Room", blank)

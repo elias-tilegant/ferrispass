@@ -560,7 +560,7 @@ mod tests {
             assert_eq!(state.sync_overview().trouble, Some(SyncTrouble::Waits));
             let summary = state.summary();
             assert_eq!(summary.sync_tone, SyncTone::Waiting);
-            let word = crate::tr!("save.sync_waiting").to_string();
+            let word = crate::tr!("main.sync.waiting").to_string();
             assert_eq!(summary.synced_at, Some(word));
             assert_eq!(state.sync_every_vault_now(cx), SyncNeeds::Window);
             assert!(matches!(status_of(state, "one"), SyncStatus::Syncing));

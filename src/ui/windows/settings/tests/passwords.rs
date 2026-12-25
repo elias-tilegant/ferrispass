@@ -5,6 +5,7 @@ use gpui_component::input::Undo;
 
 use super::*;
 use crate::app::settings::AppSettings;
+use crate::i18n::{Language, shown_in};
 use crate::platform::key_repeat;
 
 /// Unfolds the field that turns Touch ID on for "Work" and types into it.
@@ -112,6 +113,29 @@ fn minimizing_takes_the_password_away(cx: &mut TestAppContext) {
         assert!(!app.keys.held(), "{what}");
         app.open(cx, Place::App(Page::General));
     }
+}
+
+/// AppKit is asked by the name of the window, which is another one after the
+/// language was changed in it.
+#[gpui::test]
+fn minimizing_takes_it_away_in_another_language(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    app.unlock(cx, "Work");
+    type_for_touch_id(&app, cx);
+    shown_in::with(Language::German, || {
+        said(cx);
+        cx.run_until_parked();
+        let name = see(cx).window_title();
+        assert_eq!(name.as_deref(), Some("Einstellungen"));
+        see(cx).simulate_visibility_change(WindowVisibility::Hidden);
+        minimized::fake::put(name.as_deref());
+        for pause in TO_THE_DOCK {
+            cx.run_until_parked();
+            cx.executor().advance_clock(pause);
+        }
+        cx.run_until_parked();
+        assert_eq!(typed(cx), "");
+    });
 }
 
 /// The Dock keeps the last picture of the window, so it does not go there in

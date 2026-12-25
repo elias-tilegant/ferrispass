@@ -3,7 +3,9 @@ use zeroize::Zeroizing;
 use super::super::testing::editor;
 use super::super::{Addition, FormField};
 use super::*;
+use crate::app::editor::EditKind;
 use crate::keepass::EntryDraft;
+use crate::keepass::EntryField;
 
 fn file(name: &str, contents: &str) -> EntryFile {
     let contents = Zeroizing::new(contents.as_bytes().to_vec());
@@ -73,6 +75,8 @@ fn a_file_with_a_name_that_is_there_replaces_nothing() {
 #[test]
 fn a_file_has_its_line_above_the_notes() {
     let mut editor = mail();
+    editor.set_text(EntryField::Username, "alice");
+    editor.set_kind(EditKind::Login);
     let lines = editor.lines();
     let slots: Vec<_> = lines.iter().flatten().collect();
     let fields: Vec<_> = slots.iter().map(|slot| &slot.field).collect();
@@ -100,6 +104,11 @@ fn a_size_reads_as_in_the_finder() {
         (1_450_000, "1.5 MB", "1,5 MB"),
         (10_000_000, "10 MB", "10 MB"),
         (1_234_500_000, "1,234.5 MB", "1.234,5 MB"),
+        (
+            u64::MAX,
+            "18,446,744,073,709.6 MB",
+            "18.446.744.073.709,6 MB",
+        ),
     ] {
         assert_eq!(size_in(bytes, Language::English), english);
         assert_eq!(size_in(bytes, Language::German), german);
@@ -111,20 +120,20 @@ fn the_error_names_the_file_and_the_limit() {
     let text = FileTrouble::TooLarge("Scan.pdf".into()).text();
     assert_eq!(
         text,
-        "'Scan.pdf' is too large. A file in an entry can have up to 10 MB."
+        "“Scan.pdf” is too large. A file in an entry can be up to 10 MB."
     );
     for trouble in [
         FileTrouble::NotAFile("Scan.pdf".into()),
         FileTrouble::Unreadable("Scan.pdf".into()),
     ] {
-        assert!(trouble.text().contains("'Scan.pdf'"));
+        assert!(trouble.text().contains("“Scan.pdf”"));
     }
 }
 
 #[test]
 fn a_change_of_a_file_does_not_print_its_name() {
     let text = format!("{:?}", on("contract-with-north.pdf"));
-    assert!(!text.contains("north"), "{text}");
+    assert!(!text.contains("north"));
 }
 
 /// Only what was saved before is in an earlier version, and only in a vault
@@ -138,17 +147,17 @@ fn a_removed_file_is_said_to_stay() {
     assert_eq!(editor.after_removal(true), None, "it was never saved");
 
     editor.remove_file("key.pem");
-    let one = "The removed file stays under Earlier versions.";
+    let one = "The removed file stays under “Earlier versions”.";
     assert_eq!(editor.after_removal(true).as_deref(), Some(one));
     assert_eq!(editor.after_removal(false), None);
     editor.add_file(file("key.pem", "another key"));
     let replaced = editor.after_removal(true);
     assert_eq!(replaced.as_deref(), Some(one), "the old one is meant");
     editor.remove_file("Contract.pdf");
-    let two = "The removed files stay under Earlier versions.";
+    let two = "The removed files stay under “Earlier versions”.";
     assert_eq!(editor.after_removal(true).as_deref(), Some(two));
     crate::i18n::shown_in::with(Language::German, || {
-        let two = "Die entfernten Dateien bleiben unter Frühere Versionen.";
+        let two = "Die entfernten Dateien bleiben unter „Frühere Versionen“.";
         assert_eq!(editor.after_removal(true).as_deref(), Some(two));
     });
 

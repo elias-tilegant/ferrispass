@@ -21,6 +21,13 @@ glossary:
     secure_note:
       en: Note
       de: Notiz
+    wifi:
+      en: Wi-Fi
+      de: WLAN
+    # Any card with a number, a bank card as well as one of a library.
+    card:
+      en: Card
+      de: Karte
   vault:
     personal:
       en: Personal vault
@@ -36,12 +43,6 @@ glossary:
     master:
       en: Master password
       de: Master-Passwort
-    team:
-      en: Team password
-      de: Team-Passwort
-    saved_team:
-      en: Saved team password
-      de: Gemerktes Team-Passwort
   favorite:
     en: Favorite
     de: Favorit

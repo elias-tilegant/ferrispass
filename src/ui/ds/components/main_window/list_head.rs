@@ -33,7 +33,7 @@ use super::control::{
     Press, QuietVerb, Tool, Underlay, VerbSize, VerbTone, inside_ring, keep_press, outside_ring,
 };
 use super::mark::VaultMark;
-use super::name::{CutValue, FadingName, Fitting, Yielding};
+use super::name::{CutValue, FadingName, Fitting, Yielding, wrapped};
 use super::nodes::{announced, spoken};
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
@@ -399,6 +399,13 @@ pub enum Voice {
     /// What happened, with what to do about it: "3 new since 9:10" and
     /// "Show". VoiceOver reads it out when it comes up and when it changes.
     News(SharedString, Option<Box<QuietVerb>>),
+    /// Why nothing happened. Nothing else says it, so all of `words` shows, in
+    /// as many lines as [`ListHead::lines_of`] counts. VoiceOver reads out
+    /// `says`, where a long name is not cut.
+    Refusal {
+        words: SharedString,
+        says: SharedString,
+    },
     /// What is wrong, in a few words, and stays so until somebody does
     /// something: "Not saved: disk full" and "What to do". Where that has no
     /// room it is the second wording, "Not saved".
@@ -410,10 +417,11 @@ pub enum Voice {
     },
     /// A copy that counts down, while its own line is not on the screen.
     Copied {
-        /// The time it has left: "Password copied, 7 s left".
-        words: SharedString,
+        /// The time it has left: "Password copied, 7 s left". Where that has
+        /// no room it is the second wording, "Copied, 7 s left".
+        words: [SharedString; 2],
         /// What VoiceOver reads out, the same for as long as the copy runs:
-        /// "Password copied, cleared in 10 seconds".
+        /// "Password copied, on the clipboard for 10 seconds".
         says: SharedString,
         /// "Clear now".
         clear: Box<QuietVerb>,
@@ -428,19 +436,33 @@ pub struct ListHead {
     title: Title,
     pick: Option<QuietVerb>,
     voice: Option<AnyElement>,
+    lines: usize,
     offers_more: bool,
 }
 
 impl ListHead {
-    /// How high it is, in points, with a second line or without. The rows
+    /// How many lines `words` take in a list `wide` pixels wide.
+    pub fn lines_of(words: &SharedString, wide: Pixels, window: &Window) -> usize {
+        let run = window.text_style().to_run(words.len());
+        let size = u(TextStyle::Callout.size()).to_pixels(window.rem_size());
+        let room = Some(wide - px(2. * TEXT_EDGE));
+        let text = window.text_system();
+        let lines = text.shape_text(words.clone(), size, &[run], room, None);
+        lines.map_or(1, |lines| {
+            lines.iter().map(|it| it.wrap_boundaries().len() + 1).sum()
+        })
+    }
+
+    /// How high it is, in points, with what it has to say in `lines`. The rows
     /// begin under it, in a view of their own. The head of a group brings the
     /// room over its rows with it. Rows without one (`grouped` is false) would
     /// stand right under the name of the list, so they begin a little lower.
-    pub fn height(voice: bool, grouped: bool) -> f32 {
-        match (voice, grouped) {
-            (true, _) => dimension::HEIGHT_LIST_HEAD,
-            (false, true) => dimension::HEIGHT_LIST_HEAD - LINE,
-            (false, false) => dimension::HEIGHT_LIST_HEAD - LINE + dimension::SPACE_8,
+    pub fn height(lines: usize, grouped: bool) -> f32 {
+        let one = dimension::HEIGHT_LIST_HEAD - LINE;
+        match (lines, grouped) {
+            (0, true) => one,
+            (0, false) => one + dimension::SPACE_8,
+            (lines, _) => one + voice_height(lines),
         }
     }
 
@@ -451,6 +473,7 @@ impl ListHead {
             title: Title::Named(name.into(), None),
             pick: None,
             voice: None,
+            lines: 0,
             offers_more: false,
         }
     }
@@ -470,6 +493,7 @@ impl ListHead {
             title: Title::Kinds(kinds.into_iter().collect(), Box::new(all)),
             pick: None,
             voice: None,
+            lines: 0,
             offers_more: false,
         }
     }
@@ -507,8 +531,20 @@ impl ListHead {
     /// a [`LiveLine`](super::LiveLine) around a [`VoiceLine`].
     pub fn voice_view(mut self, view: impl IntoElement) -> Self {
         self.voice = Some(view.into_any_element());
+        self.lines = self.lines.max(1);
         self
     }
+
+    /// How many lines a [`Voice::Refusal`] takes.
+    pub fn lines(mut self, lines: usize) -> Self {
+        self.lines = lines;
+        self
+    }
+}
+
+/// How high `lines` of the voice are, in points.
+fn voice_height(lines: usize) -> f32 {
+    LINE + lines.saturating_sub(1) as f32 * TextStyle::Callout.line_height()
 }
 
 /// The second line of the head on its own.
@@ -572,6 +608,14 @@ impl RenderOnce for VoiceLine {
                     .child(at_the_end(verb))
                     .into_any_element()
             }
+            Voice::Refusal { words, says } => {
+                let above = (LINE - TextStyle::Callout.line_height()) / 2.;
+                let drawn = wrapped(words)
+                    .debug_selector(|| "fp-list-refusal".into())
+                    .min_w(px(0.));
+                let line = line.h_auto().py(u(above)).whitespace_normal();
+                read_out(line, self.id, drawn, says, None).into_any_element()
+            }
             Voice::News(words, verb) => {
                 let drawn = FadingName::new(words.clone(), surface).fill();
                 read_out(line, self.id, drawn, words, verb).into_any_element()
@@ -586,7 +630,7 @@ impl RenderOnce for VoiceLine {
                 read_out(line, self.id, drawn, says, Some(verb)).into_any_element()
             }
             Voice::Copied { words, says, clear } => {
-                let drawn = FadingName::new(words, surface).fill();
+                let drawn = Fitting::new(words, u(TextStyle::Callout.line_height())).saying_less();
                 read_out(line, self.id, drawn, says, Some(clear)).into_any_element()
             }
         }
@@ -862,7 +906,7 @@ impl RenderOnce for ListHead {
             }
             Title::Kinds(kinds, all) => one.child(KindLine::new(kinds, *all, self.offers_more)),
         };
-        let height = Self::height(self.voice.is_some(), true);
+        let height = Self::height(self.lines, true);
         div()
             .debug_selector(|| "fp-list-head".into())
             .flex_none()
@@ -1176,8 +1220,9 @@ mod tests {
                 VoiceLine::new(
                     "voice",
                     Voice::Copied {
-                        words: format!("Password copied, {left} s left").into(),
-                        says: "Password copied, cleared in 10 seconds".into(),
+                        words: ["Password copied", "Copied"]
+                            .map(|copied| format!("{copied}, {left} s left").into()),
+                        says: "Password copied, on the clipboard for 10 seconds".into(),
                         clear: Box::new(QuietVerb::new("clear", "Clear now")),
                     },
                 )
@@ -1185,9 +1230,43 @@ mod tests {
             });
             assert_eq!(
                 heard::read_out(&said),
-                [("Password copied, cleared in 10 seconds", Live::Polite)]
+                [(
+                    "Password copied, on the clipboard for 10 seconds",
+                    Live::Polite
+                )]
             );
             assert_eq!(heard::names(&said), ["", "Clear now"]);
+        }
+    }
+
+    /// How long a copy is there is never cut: a long field gives way to it, and
+    /// stands in the tooltip.
+    #[gpui::test]
+    fn the_seconds_of_a_copy_have_room(cx: &mut TestAppContext) {
+        const LONG: &str = "Voriges Passwort kopiert, noch 12 s";
+        for (width, short) in [(500., false), (276., true)] {
+            let cx = probe::window(cx, move |window, _| {
+                window.set_rem_size(px(15.));
+                let voice = Voice::Copied {
+                    words: [LONG.into(), "Kopiert, noch 12 s".into()],
+                    says: "".into(),
+                    clear: Box::new(QuietVerb::new("clear", "Jetzt leeren")),
+                };
+                div()
+                    .w(px(width))
+                    .child(VoiceLine::new("voice", voice))
+                    .into_any_element()
+            });
+            let words = if short {
+                "fp-wording-last"
+            } else {
+                "fp-wording-0"
+            };
+            let words = cx.debug_bounds(words).expect("the words");
+            let verb = cx.debug_bounds("fp-quiet-verb").expect("the verb");
+            assert!(words.right() <= verb.left(), "{width}: {words:?} {verb:?}");
+            let tip = heard::tooltip_at(cx, words.center());
+            assert_eq!(tip.is_some(), short, "{width}");
         }
     }
 

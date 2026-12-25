@@ -46,6 +46,7 @@ mod steps;
 pub(crate) mod tests;
 mod vault;
 
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -72,9 +73,11 @@ use crate::ui::ds::components::main_window::WindowGround;
 use crate::ui::ds::components::settings::{NoteSign, OptionPage, RowNote};
 use crate::ui::ds::tokens::TEXT_SIZE_STANDARD;
 use crate::ui::ds::typography::u;
-use crate::ui::vm::settings::{self as vm, Choice, Note, Page, Tone, touch_id, vault as vault_vm};
+pub use crate::ui::vm::settings::Page;
+use crate::ui::vm::settings::{self as vm, Choice, Note, Tone, touch_id, vault as vault_vm};
 use crate::ui::windows::main::{buttons_at, moves_the_window, new_main_window, titlebar};
-use crate::ui::windows::{input, start};
+use crate::ui::windows::name::WindowName;
+use crate::ui::windows::{connect, input, start};
 
 use steps::{Fields, Step, Wrong};
 
@@ -245,6 +248,7 @@ fn room(display: Option<Rc<dyn PlatformDisplay>>) -> Option<Size<Pixels>> {
 pub struct SettingsView {
     state: Entity<AppState>,
     place: Place,
+    name: WindowName,
 
     /// The window itself, so that its keys work wherever the focus is.
     focus: FocusHandle,
@@ -323,13 +327,13 @@ impl Refused {
         }
     }
 
-    fn is_still_so(&self, state: &AppState) -> bool {
+    fn is_still_so(&self, state: &AppState, cx: &App) -> bool {
         match self {
             Self::TouchIdOff(vault) | Self::Remove(vault, RemovalRefused::TouchIdStays) => {
                 state.uses_touch_id(vault)
             }
             Self::Disconnect(vault) => state.connects_another(vault),
-            Self::Remove(vault, why) => state.what_holds_up_removal(vault) == Some(*why),
+            Self::Remove(vault, why) => state.what_holds_up_removal(vault, cx) == Some(*why),
         }
     }
 }
@@ -395,6 +399,7 @@ impl SettingsView {
         let view = Self {
             state,
             place,
+            name: WindowName::new(title),
             focus: cx.focus_handle(),
             places_focus: cx.focus_handle(),
             places_scroll: ScrollHandle::new(),
@@ -421,7 +426,7 @@ impl SettingsView {
 
     /// Whether the window is in the Dock. If it is, the passwords go.
     fn is_in_the_dock(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let is_there = minimized::is_minimized(&title());
+        let is_there = minimized::is_minimized(self.name.now());
         if is_there {
             self.put_passwords_away(window, cx);
         }
@@ -434,7 +439,8 @@ impl SettingsView {
         self.vault = None;
         self.touch_id = None;
         let state = self.state.read(cx);
-        self.refused.take_if(|refused| !refused.is_still_so(state));
+        self.refused
+            .take_if(|refused| !refused.is_still_so(state, cx));
         cx.notify();
         if !self.places(cx).contains(&self.place) {
             self.go_to(Place::App(Page::General), window, cx);
@@ -508,7 +514,8 @@ impl SettingsView {
             return None;
         };
         if self.vault.is_none() {
-            let facts = vault_vm::Facts::read(path, &self.state, cx);
+            let mut facts = vault_vm::Facts::read(path, &self.state, cx);
+            facts.is_being_set_up = connect::is_about(path, cx);
             self.vault = Some(Rc::new(facts));
         }
         self.vault.clone()
@@ -544,12 +551,13 @@ impl SettingsView {
         if std::mem::replace(&mut self.fits, text_size) == text_size {
             return;
         }
+        let name = self.name.now().clone();
         window.defer(cx, move |window, cx| {
             window.resize(size_for(text_size, room(window.display(cx))));
             window.set_traffic_light_position(buttons_at(true, text_size));
             // GPUI hands the size to macOS a moment later, in the order in
             // which such things were asked for.
-            cx.spawn(async |_| on_display::keep_on_display(&title()))
+            cx.spawn(async move |_| on_display::keep_on_display(&name))
                 .detach();
         });
     }
@@ -570,6 +578,7 @@ impl SettingsView {
 
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.name.follow_the_language(window, cx);
         self.fit(window, cx);
         let page = match self.place {
             Place::App(Page::General) => self.general(cx),
@@ -622,16 +631,26 @@ impl Render for SettingsView {
     }
 }
 
-/// Shows the main window and runs `then`, with nothing in the way there: an
-/// entry that is not saved holds it up, and the main window says so (rule 6).
-/// It opens beside the first start, whose window shows no vault. Not from
-/// inside a window, so a moment later.
+/// Shows the main window and runs `then`, which can show another vault there.
+/// An entry that is not saved holds it up, and the main window asks what to do
+/// with it. `then` runs once that has its answer (rule 6).
 fn show_in_the_main_window(cx: &mut App, then: impl FnOnce(&mut App) + 'static) {
     cx.defer(move |cx| {
         start::with_the_main_window(cx, move |cx| {
-            let held_up =
-                crate::app::with_shared_shell(cx, |shell, cx| shell.entry_draft_blocks_close(cx));
-            if held_up != Some(true) {
+            // Whichever of the two runs it: the editor after its answer, or this.
+            let then = Rc::new(Cell::new(Some(then)));
+            let later = then.clone();
+            let runs_it = move |cx: &mut App| {
+                if let Some(then) = later.take() {
+                    then(cx);
+                }
+            };
+            let held_up = crate::app::with_shared_shell(cx, |shell, cx| {
+                shell.draft_keeps_the_vault(runs_it, cx)
+            });
+            if held_up != Some(true)
+                && let Some(then) = then.take()
+            {
                 then(cx);
             }
         });
@@ -641,7 +660,11 @@ fn show_in_the_main_window(cx: &mut App, then: impl FnOnce(&mut App) + 'static) 
 /// The same with the vault at `path` in it, and `then` if it is unlocked. A
 /// locked one shows its lock screen, and that is all: it can have been locked
 /// since somebody pressed the button.
-fn with_the_vault_shown(path: &Path, cx: &mut App, then: impl FnOnce(&mut App) + 'static) {
+pub(super) fn with_the_vault_shown(
+    path: &Path,
+    cx: &mut App,
+    then: impl FnOnce(&mut App) + 'static,
+) {
     let path = path.to_path_buf();
     show_in_the_main_window(cx, move |cx| {
         let is_open = crate::app::with_shared_state(cx, |state, cx| {

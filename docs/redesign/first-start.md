@@ -55,7 +55,7 @@ It can be chosen, dropped on the window, or opened in the Finder: `.kdbx` is a d
 
 `incoming::open` decides whom a file belongs to. Until there is a vault, every file is for the window of the first start, also one of another kind. While the vault is made, a file waits and opens in the main window afterwards. From the emergency sheet on, files go to the main window. A vault that is still on its way here from iCloud Drive is not waited for any more as soon as somebody opens another file, goes back or closes the window.
 
-If the main window is open beside it and has an entry that is not saved, no other vault takes its place at the first try: the main window comes forward and says so. The second try goes through.
+If the main window is open beside it and has an entry that is not saved, no other vault takes its place before that is settled: the main window comes forward and asks. After "Save" or "Discard" the first start goes on by itself with the vault somebody wanted, unless they have gone to another page meanwhile. "Keep editing" leaves both windows as they are.
 
 A file in iCloud Drive is opened through a copy on this Mac. Opened directly, two Macs would write over each other. A vault that is on the list of recent vaults keeps the way it was opened before.
 
@@ -77,9 +77,10 @@ Somebody pastes a link to a file in SharePoint or OneDrive, signs in to Microsof
 
 | What stands in the way | Where it leads |
 |---|---|
-| the organization has to allow the app, or blocks codes | "The IT can help", with a text to copy: the organization, the app ID and the permissions |
+| the organization has to allow the app, or blocks codes | "IT can help here", with a text to copy: the organization, the app ID and the permissions |
 | Microsoft refuses, and nobody knows of an organization | what somebody can try: a new code, another account, asking whoever manages the account |
-| the account may not open the file, or not search for files | the account that was used, and another one to try |
+| the account may not open the file | the account that was used, and another one to try |
+| the account may not search for files | the link, which works without a search, or another account |
 | no vault behind the link | back to the link, with what kind it has to be |
 | a vault of the list is gone | the list, which can be asked for again |
 | the code ran out | the same page without the code and with a button for a new one. The button works before that as well, and the old code counts no more |

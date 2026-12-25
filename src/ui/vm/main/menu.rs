@@ -12,7 +12,7 @@ use gpui::SharedString;
 
 use super::detail::{DetailVm, Does, FieldId, FieldValue};
 use super::index::ListKind;
-use super::sidebar::{SidebarItem, SyncState};
+use super::sidebar::{EndSign, SidebarItem, SyncState};
 use super::{MainWindowVm, Page};
 use crate::app::SyncQuestion;
 use crate::app::read::VaultStanding;
@@ -33,6 +33,8 @@ pub enum Subject {
     Vault(PathBuf),
     /// A vault that is not in the list yet.
     NewVault,
+    /// The accounts somebody has to sign in with again.
+    Accounts,
 }
 
 /// A command in a menu.
@@ -136,13 +138,19 @@ impl MainWindowVm {
                     return Vec::new();
                 };
                 let mut rows = self.offered(Surface::VaultMenu, None);
-                rows.retain(|row| self.goes_with(row.id, standing));
+                let signs_in = self.is_signed_out(path);
+                rows.retain(|row| match row.id {
+                    CommandId::VAULT_SIGN_IN => signs_in,
+                    id => self.goes_with(id, standing),
+                });
                 if let Some(first) = rows.first_mut() {
                     first.apart = false;
                 }
                 rows
             }
             Subject::NewVault => self.offered(Surface::AddVaultMenu, None),
+            // The window has them.
+            Subject::Accounts => Vec::new(),
         }
     }
 
@@ -157,6 +165,7 @@ impl MainWindowVm {
             Subject::Folder(folder) => self.folder_name(folder),
             Subject::Vault(path) => self.vault_row(path).map(|(name, _)| name.clone()),
             Subject::NewVault => Some(tr!("main.sidebar.add_vault")),
+            Subject::Accounts => Some(tr!("main.accounts.which")),
         }
     }
 
@@ -174,6 +183,15 @@ impl MainWindowVm {
         self.vault_row(path).map(|(_, standing)| standing)
     }
 
+    fn is_signed_out(&self, path: &PathBuf) -> bool {
+        self.sidebar().is_some_and(|sidebar| {
+            sidebar.rows.iter().any(|row| {
+                row.end == Some(EndSign::SignIn)
+                    && matches!(&row.item, SidebarItem::Vault { path: own, .. } if own == path)
+            })
+        })
+    }
+
     /// Whether a command of the vault menu makes sense for a vault that
     /// stands like this. Only the vault that is shown is synced by hand, as
     /// at the foot of the sidebar, and a locked one is unlocked first.
@@ -188,6 +206,7 @@ impl MainWindowVm {
                         sync,
                         Some(
                             SyncState::UpToDate(_)
+                                | SyncState::Offline
                                 | SyncState::Failed
                                 | SyncState::Asks(SyncQuestion::OtherPassword)
                         )

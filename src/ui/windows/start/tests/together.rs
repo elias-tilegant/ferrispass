@@ -15,7 +15,7 @@ use crate::app::services::{activity, lock, shortcuts};
 use crate::app::settings::{AppSettings, TextSize};
 use crate::app::shortcuts::Combo;
 use crate::app::time::wall_clock_for_test;
-use crate::app::{Overlay, PasswordChange, with_shared_shell};
+use crate::app::{PasswordChange, with_shared_shell};
 use crate::autotype::hotkey::fake as refuses;
 use crate::biometric::{BiometricRegistry, memory::InMemoryBiometricStore};
 use crate::keepass::{EntryDraft, VaultDocument};
@@ -27,6 +27,8 @@ use crate::ui::ds::tokens::{TEXT_SIZE_LARGE, TEXT_SIZE_STANDARD};
 use crate::ui::vm::settings::Page;
 use crate::ui::vm::settings::vault::Act;
 use crate::ui::vm::start::sheet_page;
+use crate::ui::windows::connect;
+use crate::ui::windows::main::tests::unsaved;
 use crate::ui::windows::settings::{self, tests as options};
 
 pub(super) const TYPED: &str = "SENTINEL-TYPED";
@@ -273,6 +275,7 @@ fn minimize_reaches_the_first_start(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_picture_in_the_dock_has_no_password(cx: &mut TestAppContext) {
     const OWN: &str = "regen tuba blechdach sieben";
+    const TYPED: &str = "flussdiamant";
     // What is on the page is said only then.
     VOICEOVER.set(true);
     let state = with_all_windows(cx);
@@ -293,19 +296,22 @@ fn the_picture_in_the_dock_has_no_password(cx: &mut TestAppContext) {
     };
 
     let words = app.up_to_the_words(cx, "Im Dock");
-    let (first, _) = words.split_once(' ').unwrap();
-    app.type_text(cx, first);
-    assert!(says(cx, app.window, first), "a typed word");
+    app.type_text(cx, TYPED);
+    assert!(says(cx, app.window, TYPED), "a typed word");
     to_the_dock(cx);
-    assert!(!says(cx, app.window, first));
+    assert!(!says(cx, app.window, TYPED));
     and_back(cx);
-    assert!(says(cx, app.window, first));
+    assert!(says(cx, app.window, TYPED));
 
     to_the_dock(cx);
     app.with(cx, |view, _, cx| view.back(cx));
     assert!(says(cx, app.window, &words), "the words to read");
     to_the_dock(cx);
-    assert!(!says(cx, app.window, &words) && !says(cx, app.window, first));
+    // One of the words alone can also stand in a text of the page.
+    let all: Vec<&str> = words.split(' ').collect();
+    for two in all.windows(2) {
+        assert!(!says(cx, app.window, &two.join(" ")));
+    }
     and_back(cx);
     assert!(says(cx, app.window, &words));
 
@@ -581,11 +587,15 @@ fn the_settings_open_the_main_window_beside_the_first_start(cx: &mut TestAppCont
     app.with_a_vault(cx, "Von dort");
     let vault = file("Von dort");
     open_settings(cx, Some(&vault));
+    // The first copy has a window of its own, and that needs no main one.
     options::run(cx, Act::SetUpSync, &vault);
     let main = cx.update(|cx| actions::main_window(cx)).expect("a window");
+    assert_eq!(main, app.window);
+    let copies = cx.update(|cx| connect::shown_for_test(cx));
+    assert_eq!(copies, Some((connect::About::Copy, vault.clone())));
+    options::run(cx, Act::Unlock, &vault);
+    let main = cx.update(|cx| actions::main_window(cx)).expect("a window");
     assert!(app.is_there(cx) && main != app.window && is_in_front(cx, main));
-    let overlay = app.state.read_with(cx, |state, _| state.overlay().clone());
-    assert_eq!(overlay, Overlay::Connect);
 }
 
 /// There is no main window before there is a vault. Whatever asks for it gets
@@ -653,24 +663,19 @@ fn the_last_page_waits_for_an_entry_that_is_not_saved(cx: &mut TestAppContext) {
             unlock_another(cx, &app);
         }
         let main = open_main(cx);
-        options::begin_an_entry(cx, &app.state, main);
+        unsaved::begin(cx, main);
         to_the_front(cx, app.window);
         app.keys(cx, "enter");
         app.on(cx, Step::Reach);
-        let has_the_entry = |cx: &mut TestAppContext| {
-            app.state
-                .read_with(cx, |state, _| *state.overlay() == Overlay::AddEntry)
-        };
         app.keys(cx, "enter");
         cx.run_until_parked();
-        assert!(is_in_front(cx, main) && has_the_entry(cx));
+        assert!(is_in_front(cx, main) && unsaved::is_there(cx));
         assert_eq!(app.is_there(cx), of_another);
+        assert_eq!(unsaved::is_asked_about(cx), of_another);
         if of_another {
-            // Somebody has read that, and goes on.
-            to_the_front(cx, app.window);
-            app.keys(cx, "enter");
-            cx.run_until_parked();
-            assert!(!has_the_entry(cx));
+            // With the answer it goes on by itself.
+            unsaved::give_up(cx, main);
+            assert!(!unsaved::is_there(cx));
         }
         assert_eq!(cx.update(|cx| cx.windows()), [main]);
         let shown = app.state.read_with(cx, |state, _| state.vault_on_screen());
@@ -679,8 +684,43 @@ fn the_last_page_waits_for_an_entry_that_is_not_saved(cx: &mut TestAppContext) {
     }
 }
 
+/// Somebody goes back from the last page while the main window asks. The answer
+/// does not end what they are at, also when they are on the last page again.
+#[gpui::test]
+fn an_answer_ends_no_page_somebody_went_back_to(cx: &mut TestAppContext) {
+    for (name, comes_again) in [("Noch einmal", false), ("Und noch einmal", true)] {
+        let state = with_all_windows(cx);
+        let app = first_start(cx, state);
+        app.with_a_vault(cx, name);
+        app.with(cx, |view, _, cx| view.act(cx, FirstStart::sheet_done));
+        unlock_another(cx, &app);
+        let main = open_main(cx);
+        unsaved::begin(cx, main);
+        to_the_front(cx, app.window);
+        app.keys(cx, "enter");
+        app.on(cx, Step::Reach);
+        app.keys(cx, "enter");
+        assert!(unsaved::is_asked_about(cx));
+        app.with(cx, |view, _, cx| view.back(cx));
+        app.on(cx, Step::Ready);
+        if comes_again {
+            app.with(cx, |view, _, cx| view.act(cx, FirstStart::ready_done));
+        }
+        unsaved::give_up(cx, main);
+        assert!(!unsaved::is_there(cx) && app.is_there(cx));
+        let page = if comes_again {
+            Step::Reach
+        } else {
+            Step::Ready
+        };
+        app.on(cx, page);
+        close_all(cx);
+    }
+}
+
 /// The same for a file that somebody opens here, however it comes, and for a
-/// shared vault. The main window says so first, and nothing has changed yet.
+/// shared vault. The main window asks about it first, and nothing has changed
+/// yet. With the answer it goes on by itself.
 #[gpui::test]
 fn another_vault_waits_for_an_entry_that_is_not_saved(cx: &mut TestAppContext) {
     type Way = fn(&Start, &Path, &mut TestAppContext);
@@ -709,25 +749,47 @@ fn another_vault_waits_for_an_entry_that_is_not_saved(cx: &mut TestAppContext) {
         }
         unlock_another(cx, &app);
         let main = open_main(cx);
-        options::begin_an_entry(cx, &app.state, main);
-        let has_the_entry = |cx: &mut TestAppContext| {
-            app.state
-                .read_with(cx, |state, _| *state.overlay() == Overlay::AddEntry)
-        };
-        for goes_through in [false, true] {
+        unsaved::begin(cx, main);
+        let asks = |cx: &mut TestAppContext| {
             to_the_front(cx, app.window);
             go(&app, &file, cx);
             cx.run_until_parked();
-            let now = if goes_through { Step::Unlock } else { step };
-            assert_eq!(app.flow(cx, FirstStart::step), now, "{what}");
-            assert_eq!(has_the_entry(cx), !goes_through, "{what}");
-            if !goes_through {
-                assert!(is_in_front(cx, main), "{what}: it says so there");
-                assert_eq!(microsoft.asked_for("content"), 0, "{what}");
-            }
-        }
+            assert_eq!(app.flow(cx, FirstStart::step), step, "{what}");
+            assert!(unsaved::is_there(cx), "{what}");
+            assert!(is_in_front(cx, main), "{what}: it asks there");
+            assert_eq!(microsoft.asked_for("content"), 0, "{what}");
+        };
+        asks(cx);
+        unsaved::keep(cx, main);
+        assert_eq!(app.flow(cx, FirstStart::step), step, "{what}");
+        asks(cx);
+        unsaved::give_up(cx, main);
+        assert_eq!(app.flow(cx, FirstStart::step), Step::Unlock, "{what}");
+        assert!(!unsaved::is_there(cx), "{what}");
         close_all(cx);
     }
+}
+
+/// The main window asks about an entry, and somebody goes on with the pages for
+/// the shared vault instead. The answer does not take them back.
+#[gpui::test]
+fn an_answer_does_not_follow_whoever_has_gone_on(cx: &mut TestAppContext) {
+    let (microsoft, _keychain) = (microsoft("Doch nicht", 200), tokens::fake::empty());
+    let state = with_all_windows(cx);
+    let app = first_start(cx, state);
+    up_to_the_shared_vault(cx, &app);
+    unlock_another(cx, &app);
+    let main = open_main(cx);
+    unsaved::begin(cx, main);
+    to_the_front(cx, app.window);
+    app.keys(cx, "enter");
+    assert!(unsaved::is_asked_about(cx));
+    app.with(cx, |view, _, cx| view.back(cx));
+    let page = app.page(cx);
+    assert_ne!(page, super::Page::Join(JoinPage::Found));
+    unsaved::give_up(cx, main);
+    assert_eq!(app.page(cx), page);
+    assert_eq!(microsoft.asked_for("content"), 0);
 }
 
 /// A shared vault is on its way, and somebody begins with an entry in the main
@@ -741,10 +803,6 @@ fn a_vault_that_arrives_waits_for_an_entry_too(cx: &mut TestAppContext) {
     up_to_the_shared_vault(cx, &app);
     unlock_another(cx, &app);
     let main = open_main(cx);
-    let has_the_entry = |cx: &mut TestAppContext| {
-        app.state
-            .read_with(cx, |state, _| *state.overlay() == Overlay::AddEntry)
-    };
     to_the_front(cx, app.window);
     // Nothing is waited for here, so the vault is still on its way.
     app.window
@@ -752,16 +810,15 @@ fn a_vault_that_arrives_waits_for_an_entry_too(cx: &mut TestAppContext) {
             app.view.update(cx, |view, cx| view.go_on(window, cx));
         })
         .unwrap();
-    options::begin_an_entry(cx, &app.state, main);
+    unsaved::begin(cx, main);
     cx.run_until_parked();
-    assert!(is_in_front(cx, main) && has_the_entry(cx));
+    assert!(is_in_front(cx, main) && unsaved::is_there(cx));
     assert_eq!(app.page(cx), super::Page::Join(JoinPage::Found));
 
     assert_eq!(microsoft.asked_for("content"), 1);
-    to_the_front(cx, app.window);
-    app.keys(cx, "enter");
+    unsaved::give_up(cx, main);
     app.on(cx, Step::Unlock);
-    assert!(!has_the_entry(cx));
+    assert!(!unsaved::is_there(cx));
     assert_eq!(microsoft.asked_for("content"), 0);
 }
 
@@ -781,10 +838,6 @@ fn an_entry_ends_the_wait_for_a_file(cx: &mut TestAppContext) {
     unlock_another(cx, &app);
     let main = open_main(cx);
     app.with(cx, |view, _, cx| view.act(cx, FirstStart::existing_file));
-    let has_the_entry = |cx: &mut TestAppContext| {
-        app.state
-            .read_with(cx, |state, _| *state.overlay() == Overlay::AddEntry)
-    };
 
     to_the_front(cx, app.window);
     app.at_once(cx, |view, _, cx| view.take_file(vault.clone(), cx));
@@ -793,17 +846,16 @@ fn an_entry_ends_the_wait_for_a_file(cx: &mut TestAppContext) {
         let is_here = view.service.read(cx).is_here(cx);
         assert!(!is_here && !view.asks_for_password(window, cx), "not yet");
     });
-    options::begin_an_entry(cx, &app.state, main);
+    unsaved::begin(cx, main);
     cx.run_until_parked();
     app.on(cx, Step::Open);
-    assert!(has_the_entry(cx));
+    assert!(unsaved::is_there(cx));
 
-    // The same file once more, first with a word about the entry.
-    for step in [Step::Open, Step::Unlock] {
-        app.with(cx, |view, _, cx| view.take_file(vault.clone(), cx));
-        app.on(cx, step);
-        assert_eq!(has_the_entry(cx), step == Step::Open);
-    }
+    // The same file once more, first with a question about the entry.
+    app.with(cx, |view, _, cx| view.take_file(vault.clone(), cx));
+    app.on(cx, Step::Open);
+    unsaved::give_up(cx, main);
+    app.on(cx, Step::Unlock);
     let waits = app
         .state
         .read_with(cx, |state, _| state.pending_unlock_path());

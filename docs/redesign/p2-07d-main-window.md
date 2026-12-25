@@ -32,17 +32,18 @@ AppShell                 the root of the window: dialogs, the old screens, the l
 | `copy.rs`, `sign_in.rs` | Copying and showing a value; the main button and what changes an entry |
 | `menu.rs` | The menus: what the list can be narrowed to, what else can be done with an entry, and what can be done with the row under the pointer |
 | `folders.rs`, `drag.rs` | Making, renaming and deleting folders; taking an entry to one with the mouse |
+| `edit/` | The editor, in the place of the page, see [entry-editor.md](entry-editor.md) |
 | `on_screen.rs` | What a press can mean: what the last frame showed, and for how long |
 | `title.rs`, `switch.rs` | The title bar that is not drawn, the smallest size, the switch |
 
-`src/ui/legacy/shell/new_window.rs` puts the view into the old window. `MainView` never asks the shell for anything. What it needs of it, the lock, the editor and another vault, comes in as functions when it is made.
+`src/ui/legacy/shell/new_window.rs` puts the view into the old window. `MainView` never asks the shell for anything. What it needs of it, the lock, another vault and the dialog that chooses files, comes in as functions when it is made.
 
 ### Two selections, one that counts
 
-The old window keeps its selection in `AppState`, and its editor and Auto-Type act on that one. The new window has a selection of its own in the model. While both exist, the model's is the one people see, so it is the one every command means:
+The old window keeps its selection in `AppState`, and its Auto-Type acts on that one. The new window has a selection of its own in the model. While both exist, the model's is the one people see, so it is the one every command means:
 
-- What the view does itself (copy, show, star, delete, take back, duplicate, sign in) takes the entry by its key.
-- What the old code still does (edit, move, type into another window) takes the entry over first: `hand_over` sets the old selection to the entry that is shown, and only then the command goes on. An entry in the trash is not handed over, and the command ends there.
+- What the view does itself (copy, show, edit, move, star, delete, take back, duplicate, sign in) takes the entry by its key.
+- What the old code still does (type into another window) takes the entry over first: `hand_over` sets the old selection to the entry that is shown, and only then the command goes on. An entry in the trash is not handed over, and the command ends there.
 - A request from outside, "Show in FerrisPass" or an entry that was just made, arrives through `take_show_request`, once.
 
 Under a dialog the commands are the old window's again, and its selection is on an entry nobody sees. `src/ui/legacy/shell/commands.rs` puts every command on the root and says for each whether it is about an entry. Those that are end there with a word about the dialog. `no_command_acts_on_an_entry_under_a_dialog` runs whatever command the root has, so a new one has to follow the rule or give a reason in the test.
@@ -57,9 +58,11 @@ Under a dialog the commands are the old window's again, and its selection is on 
 
 ### A press means what was on the screen
 
-Every key, menu item and button about an entry has one of four ways in, in `on_screen.rs`: by the entry, by the two large buttons, by the one button of "Security", or by "Take back". A folder on the page counts as an entry. The sidebar and the menus have ways of their own: the keys that change a folder go by the folder the keyboard is on, an entry that is dropped goes by the rows of the sidebar, and a row of a menu by the rows it had and their words. In the sidebar no key deletes, edits, stars, duplicates or moves the entry on the page, whatever stands under the keyboard there. The keys that only read it, such as ⇧⌘C and ⌘Y, work from there. The page and the head of the list note with each frame what they showed: which entry of which vault, whether it was in the trash, what the buttons said and did, and whether a question was open. The way in brings the model up to date once and compares. When it is not the same any more, the press does nothing.
+Every key, menu item and button about an entry has one of four ways in, in `on_screen.rs`: by the entry, by the two large buttons, by the one button of "Security", or by "Take back". A folder on the page counts as an entry. The sidebar and the menus have ways of their own: the keys that change a folder go by the folder the keyboard is on, an entry that is dropped goes by the rows of the sidebar, and a row of a menu by the rows it had and their words. A menu that has other commands than when it was opened goes, and a press on a row runs what the row said, never what has come to its place. In the sidebar no key deletes, edits, stars, duplicates or moves the entry on the page, whatever stands under the keyboard there. The keys that only read it, such as ⇧⌘C and ⌘Y, work from there. The page and the head of the list note with each frame what they showed: which entry of which vault, whether it was in the trash, what the buttons said and did, and whether a question was open. The way in brings the model up to date once and compares. When it is not the same any more, the press does nothing.
 
 What somebody chose by hand takes a press at once. What came there by itself, by a sync or under a dialog, takes one after 300 ms. So do the buttons that come up under the mouse after a click on one: a double click on "Restore" puts one entry back and not the next one too. When a sync closes a menu, the keys that stood in it do nothing for 300 ms either, not to the entry and not to the folder the keyboard is on by then. `a_press_never_acts_on_what_nobody_has_seen` lets any change of the vault happen between two frames and then presses anything.
+
+While an entry is edited the page shows none, so no key and no menu item finds one: what is in the form is not what is saved.
 
 The lock screen fades for a moment over a vault that was just unlocked. The search, the letters and the arrows work at once, and no key uses an entry nobody can see yet.
 
@@ -75,7 +78,7 @@ The four panes stand side by side and are cached, so a tick of the copy thread, 
 
 The pointer over the list draws the rows on the screen again, since a row shows that it is under the pointer. The model builds nothing for it.
 
-The line that says what was copied elsewhere makes the head of the list higher. A list that is scrolled keeps its rows where they are, and a selected row on the screen stays clear of the edge. At the top the rows move down.
+The line that says what was copied elsewhere makes the head of the list higher, and so does a sentence about what cannot be done, by as many lines as it takes. A list that is scrolled keeps its rows where they are, and a selected row on the screen stays clear of the edge. At the top the rows move down.
 
 When the arrows scroll the list down it stops where a whole row, or the head of a group, stands at its upper edge. The rest of a row under the head that sticks looks like a mistake. After the head has grown over a scrolled list that rest can show until the next key, since the rows keep their place.
 
@@ -154,9 +157,9 @@ Tab stays in a dialog that lies over the window, whatever has the focus when it 
 | ↑ ↓ Home End | Move in the list, also from the search field |
 | any letter, ⌘F | Search |
 | ⏎ | The main button. On "Security" that is the one of the notice, and never "Sign in" |
-| Esc | Takes back one thing, the one opened last first: the wait for a code, a menu, a name, a question, then the search, or a step on "Security" |
+| Esc | Takes back one thing, the one opened last first: the wait for a code, a menu, a name, a question, the editor, then the search, or a step on "Security" |
 | ⌃⏎ | The menu of the row |
-| ⌘C, ⇧⌘C, ⌥⌘C | Copy the user, the password, the one-time code |
+| ⌘C, ⇧⌘C, ⌥⌘C | Copy the user, the password, the one-time code. A card and a network have their own in these places, see [entry-editor.md](entry-editor.md) |
 | ⌘Y | Show the password for 6 seconds |
 | ⌘N, ⌘E, ⌘D | New entry, edit, star |
 | ⇧⌘N | New folder |
@@ -184,18 +187,17 @@ The keys that copy, show, change or type an entry do nothing to one in the trash
 
 ## What it does not do yet
 
-These still have their old shape. The editor with its toasts lies over the new window, and "Move to folder" opens it. Settings, a sync conflict, the question about a file that another program has changed and connecting a team vault take its place, below a strip as high as a title bar that moves the window. Above the settings the strip has the color of the ground.
+These still have their old shape. Settings, a sync conflict, the question about a file that another program has changed and connecting a team vault take the place of the new window, below a strip as high as a title bar that moves the window. Above the settings the strip has the color of the ground.
 
 A window that was saved smaller than 900 x 600, which the old one allows, opens at that size and in its place.
 
 Not there, and therefore not drawn. The old window has these:
 
-- the tags of an entry on its page, and how strong a password is
+- the tags of an entry and how strong its password is, while it is not edited
 
 And these neither window has:
 
 - typing user and password into another program from a button, "Type in" and "Type there"; ⇧⌘T and the menu bar do it
-- the list of earlier versions; the page says how many there are
 - what a sync brought: "New" and "Changed" at a row, "3 new" in the head
 - a search through all unlocked vaults at once
 - which vault belongs to a team: every vault has the ring of one's own
@@ -205,5 +207,5 @@ Before it can replace the old window it also needs the old screens translated, s
 
 - the menu bar of the app (`install_app_menus` in `src/app/actions.rs`)
 - what an action says when it fails (`src/ui/errors.rs`, `src/app/state/`, `src/biometric/`, `src/sync/http.rs`), and why Auto-Type did nothing (`src/ui/legacy/shell/auto_type.rs`)
-- the editor, the settings, a sync conflict, SharePoint, About and What's New (`src/ui/legacy/screens/`)
+- the settings, a sync conflict, SharePoint, About and What's New (`src/ui/legacy/screens/`)
 - the button in the file dialog of macOS

@@ -6,6 +6,8 @@
 //! row + future menu-bar indicator - and they all need to stay in sync
 //! across `cx.notify()`.
 
+use std::path::Path;
+
 use super::info::{Trouble, UpdateInfo};
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -46,13 +48,18 @@ impl UpdateStatus {
     /// until FerrisPass starts again: another look or another try would take
     /// away the one place that says where the copy of the app is.
     pub fn is_unresolved(&self) -> bool {
-        matches!(
-            self,
+        self.kept().is_some()
+    }
+
+    /// Where that copy was put.
+    pub fn kept(&self) -> Option<&Path> {
+        match self {
             Self::InstallFailed {
-                trouble: Trouble::Unresolved { .. },
+                trouble: Trouble::Unresolved { kept },
                 ..
-            }
-        )
+            } => Some(kept),
+            _ => None,
+        }
     }
 
     /// Convenience for "should the welcome banner be shown right now".

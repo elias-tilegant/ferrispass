@@ -28,6 +28,8 @@ forbidden_starts = ["Fehler:", "Error:"]
 capitals = [
     "PRD", "QAS", "DEV", "SBX", "SID", "SAP", "GUI", "USB", "VPN", "RDP", "SSH",
     "PIN", "PDF", "IT", "ID", "OK", "CLI", "URL", "EWM", "S/4", "WLAN", "QR",
+    # Names of licenses.
+    "GPL", "ISC", "SIL",
 ]
 
 # German speaks to the reader with "du". The polite forms are wrong anywhere;
@@ -57,11 +59,12 @@ avoid_en = ["database", "KDBX"]
 allow_keys = ["msg.security_model", "start.existing.ending", "start.existing.not_keepass"]
 
 [[term]]
+# What unlocks a vault has one name, whoever else has the vault too.
 id = "passwords"
-de = ["Master-Passwort", "Team-Passwort", "Gemerktes Team-Passwort"]
-en = ["Master password", "Team password", "Saved team password"]
-avoid_de = ["AutoOpen"]
-avoid_en = ["AutoOpen"]
+de = ["Master-Passwort"]
+en = ["Master password"]
+avoid_de = ["AutoOpen", "Team-Passwort"]
+avoid_en = ["AutoOpen", "team password"]
 
 [[term]]
 # Opening is for websites and files; the phrase rules below catch an opened
@@ -72,8 +75,8 @@ en = ["Unlock", "Lock", "Open"]
 
 [[term]]
 id = "entry_types"
-de = ["SAP-System", "Fernzugang", "Login", "Server", "Notiz"]
-en = ["SAP system", "Remote access", "Login", "Server", "Note"]
+de = ["SAP-System", "Fernzugang", "Login", "Server", "WLAN", "Karte", "Notiz"]
+en = ["SAP system", "Remote access", "Login", "Server", "Wi-Fi", "Card", "Note"]
 
 [[term]]
 id = "order"
@@ -112,8 +115,27 @@ avoid_en = ["wizard"]
 id = "sync"
 de = ["Abgleich", "aktuell", "Entscheidung nötig", "zwei Fassungen"]
 en = ["Sync", "up to date", "Decision needed", "two versions"]
-avoid_de = ["Konflikt", "Merge"]
-avoid_en = ["conflict", "merge"]
+avoid_de = ["Konflikt", "Merge", "Synchronisier"]
+avoid_en = ["conflict", "merge", "synchroni"]
+
+[[term]]
+# A copy that somebody keeps somewhere else is a backup in both languages.
+id = "copies"
+de = ["Backup", "Kopie", "Erste Kopie"]
+en = ["Backup", "Copy", "First copy"]
+avoid_de = ["Sicherungskopie", "Sicherheitskopie"]
+avoid_en = ["back-up"]
+
+[[term]]
+# The parts of an entry. The screen that puts two versions side by side is the
+# one of the old window, and it names every part as the file does.
+id = "parts_of_an_entry"
+de = ["Name", "Benutzer", "Datei"]
+en = ["Name", "User name", "File"]
+avoid_de = ["Benutzername", "Anhang", "Anhäng", "angehängt"]
+avoid_en = ["username", "attach"]
+# What was said about a version that is out stays as it was.
+allow_keys = ["save.two_versions.field.*", "save.two_versions.value.*", "news.0.*"]
 
 [[term]]
 # The security model keeps its wording: "im lokalen Schlüsselbund".
@@ -152,11 +174,9 @@ avoid_en = ["tenant"]
 
 [[term]]
 id = "network"
-de = ["Erst verbinden", "Weg ins Netz"]
-en = ["Connect first", "Way into the network"]
+de = ["Erst verbinden", "Weg ins Netz", "Router"]
+en = ["Connect first", "Way into the network", "router"]
 avoid_de = ["Route"]
-# The router at home is a device and has no other name.
-allow_keys = ["main.password.*_router"]
 
 [[term]]
 id = "pending"
@@ -195,6 +215,56 @@ allow_keys = [
     "action.open_vault_file.*", "menubar.status.open.*",
     "app_settings.locking.*_about",
 ]
+
+[[phrase]]
+# A vault is "gesichert", as macOS says it. What Touch ID needs is not in the
+# vault: macOS stores the password in the keychain.
+lang = "de"
+forbid = ['(?i)\b(ab)?(ge)?speicher(e|n|st|t|te|ten|ter|tes|tem)?\b']
+allow_keys = ["lock.touch_id.stores", "lock.error.saved_password"]
+
+[[phrase]]
+# Passwords are changed: "ändern" and not "wechseln". The one exception is
+# about switching to another program.
+lang = "de"
+forbid = ['(?i)passw[^.?!]*\b(ge)?wechs', '(?i)\b(ge)?wechs[^.?!]*passw']
+allow_keys = ["news.1.0.0.things.0.text"]
+
+[[phrase]]
+# A button says what it does and does not answer first.
+lang = "de"
+forbid = ['(?im)^(Ja|Nein),']
+
+[[phrase]]
+lang = "en"
+forbid = ['(?im)^(Yes|No),']
+
+[[phrase]]
+# "Programm" in German and "app" in English. The letter to those who look
+# after an organization uses the word that Microsoft shows them.
+lang = "de"
+forbid = ['\bApps?\b']
+allow_keys = ["join.blocked.letter.*"]
+
+[[phrase]]
+# "Forever" says it, "for good" can be read in two ways. In a sentence it is
+# "the trash"; menus write their words with capitals. What was said about a
+# version that is out stays as it was.
+lang = "en"
+forbid = ['(?i)\bfor good\b', '\b(the|in|to|from) Trash\b']
+allow_keys = ["menu.*", "news.0.*"]
+
+[[phrase]]
+# Most people who read this have no company behind them. The one text that
+# names one is shown on a Mac whose permissions somebody else manages.
+lang = "de"
+forbid = ['(?i)\b(Firma|Firmen|Unternehmen)']
+allow_keys = ["msg.type_permission_managed"]
+
+[[phrase]]
+lang = "en"
+forbid = ['(?i)\b(company|companies|enterprise)\b']
+allow_keys = ["msg.type_permission_managed"]
 
 # ----------------------------------------------------------------- scoped --
 

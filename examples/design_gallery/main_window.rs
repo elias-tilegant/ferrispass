@@ -21,7 +21,8 @@ use ferrispass::ui::ds::components::main_window::{
     Facts, FieldLine, FirstStep, GroupHead, HangRoom, KindWord, ListHead, ListZone, MainAction,
     NoteText, Notice, NoticeTone, PlaceRow, PlaceZone, QuietVerb, RowName, RowWord, SearchCapsule,
     Sidebar, StateLine, SyncLine, SyncState, SystemLine, SystemRole, SystemStop, TileLetter, Tool,
-    Underlay, VaultMark, Voice, WindowGround, WindowThread, entry_width, list_width, sidebar_width,
+    Underlay, VaultMark, VerbSize, Voice, WindowGround, WindowThread, entry_width, list_width,
+    sidebar_width,
 };
 use ferrispass::ui::ds::components::{Chest, RowParts, ThreadState};
 use ferrispass::ui::ds::icons::{FpIcon, IconSize, glyph};
@@ -29,7 +30,8 @@ use ferrispass::ui::ds::tokens::dimension;
 use ferrispass::ui::ds::typography::{TextStyle, TextStyled as _, u};
 use gpui::{
     AnyElement, App, AppContext as _, Div, Entity, FocusHandle, Hsla, InteractiveElement as _,
-    IntoElement, ParentElement as _, ScrollHandle, SharedString, Styled as _, Window, div, px,
+    IntoElement, ParentElement as _, RenderOnce, ScrollHandle, SharedString, Styled as _, Window,
+    div, px,
 };
 use gpui_component::input::InputState;
 use zeroize::Zeroizing;
@@ -61,6 +63,7 @@ pub struct Samples {
     fields: editor::Fields,
     focus: [FocusHandle; 5],
     scroll: [ScrollHandle; 3],
+    lists: HangRoom,
     /// Whether a state of the editor shows a ring where the keyboard is in it.
     /// Not for somebody who goes through the window with Tab.
     pub rings: bool,
@@ -81,10 +84,17 @@ impl Samples {
             fields: editor::Fields::new(narrow, window, cx),
             focus: std::array::from_fn(|_| cx.focus_handle()),
             scroll: std::array::from_fn(|_| ScrollHandle::new()),
+            lists: HangRoom::default(),
             rings: true,
             icons: Site::ALL.map(|site| custom_icon::decode(&site_icon(site))),
             days: security::Days::new(cx),
         }
+    }
+
+    /// The input behind a field of the editor.
+    #[cfg(test)]
+    pub fn field(&self, key: &str) -> &Entity<InputState> {
+        self.fields.line(key)
     }
 
     fn website(&self, site: Site) -> EntryTile {
@@ -430,6 +440,11 @@ fn around(
     let ground = WindowGround::new(entry(samples, shape, cx))
         .list(list, entries)
         .sidebar(side, sidebar);
+    framed(ground, (width, height), cx)
+}
+
+/// A window of this size, with the buttons macOS puts there.
+pub fn framed(ground: WindowGround, (width, height): (f32, f32), cx: &App) -> Div {
     div()
         .flex_none()
         .relative()
@@ -504,6 +519,8 @@ struct Places {
     notices: bool,
     /// The sync, for a vault that has one.
     sync: Option<(SyncState, SharedString)>,
+    /// Whether the window shows a page that is no place of the vault.
+    elsewhere: bool,
 }
 
 fn up_to_date() -> Option<(SyncState, SharedString)> {
@@ -529,6 +546,24 @@ pub fn sidebar(samples: &Samples, scene: Scene, cx: &App) -> Sidebar {
         team: scene.is_work(),
         notices: true,
         sync: up_to_date().filter(|_| scene != Scene::NoFolders),
+        elsewhere: false,
+    };
+    sidebar_of(samples, places, cx)
+}
+
+/// The sidebar of a private person beside a page that is no place in the
+/// vault.
+pub fn sidebar_beside_a_page(samples: &Samples, cx: &App) -> Sidebar {
+    let places = Places {
+        folders: vec![
+            ("family", say("Familie", "Family")),
+            ("money", say("Finanzen", "Finances")),
+        ],
+        open: None,
+        team: false,
+        notices: true,
+        sync: up_to_date(),
+        elsewhere: true,
     };
     sidebar_of(samples, places, cx)
 }
@@ -578,7 +613,7 @@ fn sidebar_of(samples: &Samples, shown: Places, cx: &App) -> Sidebar {
             PlaceZone::new("top", say("Übersicht", "Overview"), top.clone()).rows([
                 place("all", say("Alle Einträge", "All entries"))
                     .glyph(FpIcon::AllEntries)
-                    .current(open.is_none()),
+                    .current(open.is_none() && !shown.elsewhere),
                 place("favorites", say("Favoriten", "Favorites")).glyph(FpIcon::Star),
                 place("recent", say("Zuletzt benutzt", "Recently used")).glyph(FpIcon::Clock),
             ]),
@@ -752,6 +787,18 @@ pub fn entries(samples: &Samples, scene: Scene, focused: bool, cx: &App) -> Div 
     list_of(samples, head, groups, focused)
 }
 
+/// The first row of a list with none selected. It has the ring while the
+/// keyboard is in the list, as in the app.
+#[derive(IntoElement)]
+struct FirstRow(EntryRow, FocusHandle);
+
+impl RenderOnce for FirstRow {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        let has_keys = self.1.is_focused(window) && window.last_input_was_keyboard();
+        self.0.ringed(has_keys)
+    }
+}
+
 /// A list of `groups` under `head`. A group without a name has no head.
 fn list_of(
     samples: &Samples,
@@ -760,6 +807,8 @@ fn list_of(
     focused: bool,
 ) -> Div {
     let count = groups.iter().map(|(_, rows)| rows.len()).sum();
+    let mut rows = groups.iter().flat_map(|(_, rows)| rows);
+    let none_selected = !rows.any(EntryRow::is_selected);
     let mut at = 0;
     let mut list = EntryList::new(
         "entries",
@@ -777,6 +826,11 @@ fn list_of(
                 row
             } else {
                 row.list_focused(false)
+            };
+            let row = if none_selected && at == 0 {
+                FirstRow(row, samples.focus[3].clone()).into_any_element()
+            } else {
+                row.into_any_element()
             };
             // Rows of two lines stand 2 apart.
             list = list.child(
@@ -937,6 +991,48 @@ fn sap_facts(id: &'static str, shape: EntryShape) -> Facts {
     )
 }
 
+/// Files as an entry shows them, one for each thing a row can say.
+fn files(id: &'static str, shape: EntryShape) -> Facts {
+    let save = |id: &'static str| {
+        QuietVerb::new(id, say("Sichern unter …", "Save As…"))
+            .size(VerbSize::Field)
+            .on_click(|_, _, _| {})
+    };
+    let long = say(
+        "Fotos und Rechnungen vom Fahrrad mit Gutachten der Werkstatt.pdf",
+        "Photos and receipts of the bicycle with the report of the workshop.pdf",
+    );
+    let not_saved = say(
+        "Nicht gesichert. Das ist ein Tresor.",
+        "Not saved. That is a vault.",
+    );
+    let saving = say("Wird gesichert …", "Saving…");
+    let saved = say("Gesichert", "Saved");
+    Facts::new(
+        id,
+        shape,
+        [
+            Fact::file(say("Dateien", "Files"), long).verb(save("save-long")),
+            Fact::file("", say("Liste.txt", "List.txt"))
+                .aside(say("leer", "empty"))
+                .verb(save("save-empty")),
+            Fact::file("", "Police 2026.pdf")
+                .verb(save("save-saving").always_short(saving).busy(true)),
+            Fact::file("", "Police 2025.pdf")
+                .done("saved", saved.clone(), saved)
+                .verb(save("save-saved")),
+            Fact::file("", "Police 2024.pdf")
+                .under(StateLine::asks("not-saved", not_saved))
+                .verb(save("save-refused")),
+            Fact::more(
+                QuietVerb::new("more-files", say("Noch 7 Dateien", "7 more files"))
+                    .size(VerbSize::Field)
+                    .on_click(|_, _, _| {}),
+            ),
+        ],
+    )
+}
+
 fn changed(id: &'static str, shape: EntryShape) -> Facts {
     Facts::new(
         id,
@@ -1051,7 +1147,7 @@ fn wifi_entry(samples: &Samples, shape: EntryShape, _: &App) -> EntryColumn {
         FieldLine::text(
             "network",
             shape,
-            ferrispass::tr!("main.edit.network"),
+            ferrispass::tr!("editor.label.network"),
             "Hausboot-5G",
         )
         .on_copy(say("Netzwerk kopieren", "Copy network"), |_, _, _| {}),
@@ -1121,6 +1217,15 @@ fn ground_part(name: &'static str, part: impl IntoElement, cx: &App) -> Div {
                 .child(name),
         )
         .child(part)
+}
+
+/// Lines of the sidebar under their captions, as wide as they are there.
+pub fn on_the_ground<const N: usize>(
+    lines: [(&'static str, impl IntoElement); N],
+    cx: &App,
+) -> Div {
+    on(cx.ds().colors.ground_bg.hsla, 224., 8.)
+        .children(lines.map(|(name, line)| ground_part(name, line, cx)))
 }
 
 /// Every part in every state.
@@ -1262,7 +1367,7 @@ fn place_parts(cx: &App) -> Div {
             "a vault that needs somebody",
             PlaceRow::new("p10", team())
                 .vault(team_mark(cx))
-                .attention(say("Anmelden nötig", "Sign-in needed")),
+                .attention(say("Anmeldung nötig", "Sign-in needed")),
         ),
         (
             "words and a count",
@@ -1332,7 +1437,7 @@ fn place_parts(cx: &App) -> Div {
                 sync(
                     "s3",
                     SyncState::SignInNeeded,
-                    say("Anmelden nötig", "Sign-in needed"),
+                    say("Anmeldung nötig", "Sign-in needed"),
                 )
                 .open(true),
             ),
@@ -1377,14 +1482,17 @@ fn news() -> Voice {
 /// What VoiceOver reads out when a password was copied.
 fn copied_says() -> SharedString {
     say(
-        "Passwort kopiert, wird in 10 Sekunden gelöscht",
-        "Password copied, cleared in 10 seconds",
+        "Passwort kopiert, noch 10 Sekunden in der Zwischenablage",
+        "Password copied, on the clipboard for 10 seconds",
     )
 }
 
 fn copy_runs() -> Voice {
     Voice::Copied {
-        words: say("Passwort kopiert, noch 7 s", "Password copied, 7 s left"),
+        words: [
+            say("Passwort kopiert, noch 7 s", "Password copied, 7 s left"),
+            say("Kopiert, noch 7 s", "Copied, 7 s left"),
+        ],
         says: copied_says(),
         clear: Box::new(
             QuietVerb::new("clear-copy", say("Jetzt leeren", "Clear now")).on_click(|_, _, _| {}),
@@ -1566,7 +1674,7 @@ fn head_parts(shape: EntryShape, samples: &Samples, cx: &App) -> Vec<Div> {
     let needs = |id: &'static str, words| StateLine::needs(id, words);
     let missing = say(
         "Zum Anmelden fehlt noch die Systemnummer.",
-        "The system number is still missing to sign in.",
+        "Signing in still needs the system number.",
     );
     let handed = say(
         "An SAP GUI übergeben, 10:44. Startdatei wird in 30 s gelöscht.",
@@ -1581,11 +1689,8 @@ fn head_parts(shape: EntryShape, samples: &Samples, cx: &App) -> Vec<Div> {
         "SAP GUI is not installed on this Mac.",
     );
     let change = || {
-        QuietVerb::new(
-            "change-password",
-            say("Passwort wechseln", "Change password"),
-        )
-        .on_click(|_, _, _| {})
+        QuietVerb::new("change-password", say("Passwort ändern", "Change password"))
+            .on_click(|_, _, _| {})
     };
     vec![
         part("title", sap_title("t1", shape, cx)),
@@ -1687,7 +1792,7 @@ fn head_parts(shape: EntryShape, samples: &Samples, cx: &App) -> Vec<Div> {
             MainAction::new(
                 "a3",
                 shape,
-                say("Ja, in NHP 100 anmelden", "Yes, sign in to NHP 100"),
+                say("Trotzdem in NHP 100 anmelden", "Sign in to NHP 100 anyway"),
             )
             .second(
                 QuietVerb::new("cancel-question", say("Abbrechen", "Cancel"))
@@ -1781,10 +1886,7 @@ fn value_parts(shape: EntryShape) -> Vec<Div> {
         ),
         part(
             "cleared",
-            password_line("v9", shape).cleared(
-                say("Gelöscht", "Cleared"),
-                say("Zwischenablage geleert", "Clipboard cleared"),
-            ),
+            password_line("v9", shape).cleared(say("Zwischenablage geleert", "Clipboard cleared")),
         ),
         part("a one-time code", code_line("v10", shape, 18)),
         part("its last seconds", code_line("v11", shape, 4)),
@@ -1843,6 +1945,7 @@ fn value_parts(shape: EntryShape) -> Vec<Div> {
             "a long host",
             Facts::new("v17", shape, [Fact::identifier("Server", long)]),
         ),
+        part("files", files("v21", shape)),
         part(
             "notes",
             NoteText::notes("v18", shape, say("Notizen", "Notes"), &notes()),

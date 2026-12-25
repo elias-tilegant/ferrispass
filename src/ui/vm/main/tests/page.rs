@@ -43,6 +43,82 @@ fn page_of(entry: New) -> Window {
 
 // ------------------------------------------------------------- actions --
 
+/// A network shows its name and a card its numbers under dots, in the order of
+/// the form, whatever the file says about them. What the kind has no line for
+/// keeps the name it has in the file.
+#[test]
+fn a_network_and_a_card_have_lines_of_their_own() {
+    let lines = |entry: New| -> Vec<(String, Option<String>)> {
+        let window = page_of(entry);
+        let fields = window.entry().fields.iter();
+        let line = |field: &FieldVm| {
+            let value = match &field.value {
+                FieldValue::Text(text) => Some(text.to_string()),
+                _ => None,
+            };
+            (field.label.to_string(), value)
+        };
+        fields.map(line).collect()
+    };
+    let open = |label: &str, value: &str| (label.to_string(), Some(value.to_string()));
+    let hidden = |label: &str| (label.to_string(), None);
+    in_german(|| {
+        let network = new("Zuhause")
+            .password("pw")
+            .field("SSID", "Gartenweg-7")
+            .field("Type", "WPA2");
+        assert_eq!(
+            lines(network),
+            [
+                open("Netzwerk", "Gartenweg-7"),
+                hidden("Passwort"),
+                open("Type", "WPA2"),
+            ]
+        );
+        let card = new("Kreditkarte")
+            .field("CVV", "123")
+            .field("Holder", "Nele Weiss")
+            .field("Number", "0000111122223333")
+            .field("PIN", "0815")
+            .field("Limit", "500");
+        assert_eq!(
+            lines(card),
+            [
+                hidden("Kartennummer"),
+                hidden("Prüfnummer"),
+                hidden("PIN"),
+                open("Name auf der\u{a0}Karte", "Nele Weiss"),
+                open("Limit", "500"),
+            ]
+        );
+    });
+}
+
+/// The page and the form in its place call the same things the same. A card is
+/// valid until a month, as it says itself.
+#[test]
+fn a_fact_reads_as_it_does_in_the_form() {
+    in_german(|| {
+        let fact = |entry: New, label: &str| {
+            let window = page_of(entry.expires(at(30, 12, 0)));
+            let facts = &window.entry().facts;
+            let fact = facts.iter().find(|fact| fact.label == label);
+            fact.expect("the fact").value.to_string()
+        };
+        let portal = || new("Portal").login("nora").tagged("Verein");
+        assert_eq!(fact(portal(), "Schlagwörter"), "Verein");
+        let day = fact(portal(), "Gültig bis");
+        let card = new("Karte").field("Number", "1").field("PIN", "2");
+        let month = fact(card, "Gültig bis");
+        assert!(
+            day.starts_with("30. ") && day.ends_with("ber 2026"),
+            "{day}"
+        );
+        assert_eq!(month.len(), 5, "{month}");
+        assert_eq!(month.as_bytes()[2], b'/');
+    });
+}
+
 #[test]
 fn the_main_action_goes_by_the_kind_of_the_entry() {
     let sap = || {
@@ -74,6 +150,13 @@ fn the_main_action_goes_by_the_kind_of_the_entry() {
                 .field("REMOTE_CLIENT", "Cisco"),
             Some(Does::CopyPassword),
             "Passwort kopieren",
+        ),
+        (
+            new("Kreditkarte")
+                .field("Number", "0000")
+                .field("PIN", "0815"),
+            Some(Does::CopyCardNumber),
+            "Kartennummer kopieren",
         ),
         (new("Notiz").notes("Text"), None, ""),
         (new("Nur ein Name").user("nora"), None, ""),
@@ -178,10 +261,13 @@ fn an_incomplete_system_names_what_is_missing() {
 fn a_system_whose_field_no_launch_takes_names_it() {
     let system = || new("NHQ 100").login("N.WEISS").server("nhq.example");
     let refused = |field: &str| {
-        format!("“{field}” has a sign in it that SAP GUI does not take: &, = or a line break.")
+        format!("“{field}” contains a character SAP GUI does not accept: &, = or a line break.")
     };
     for (entry, field) in [
-        (new("NHQ 100").login("N&W").server("nhq.example"), "User"),
+        (
+            new("NHQ 100").login("N&W").server("nhq.example"),
+            "User name",
+        ),
         (system().field("SAP_USER", "N=W"), "SAP user"),
         (system().secret("SAP_USER", "N=W"), "SAP user"),
         (new("NHQ 100").login("N.WEISS").server("host=nhq"), "Server"),
@@ -226,7 +312,7 @@ fn a_system_with_a_field_that_goes_on_out_of_sight_names_it() {
     for (entry, field) in [
         (
             new("NHQ 100").login(&far("N.WEISS")).server("nhq.example"),
-            "User",
+            "User name",
         ),
         (system().field("SAP_USER", &far("NWEISS")), "SAP user"),
         (system().secret("SAP_USER", &far("NWEISS")), "SAP user"),
@@ -249,7 +335,7 @@ fn a_system_with_a_field_that_goes_on_out_of_sight_names_it() {
     let title = format!("NHQ 100 {}", "x".repeat(10_000));
     let window = page_of(new(&title).login("N.WEISS").server("nhq.example"));
     let action = window.entry().action.as_ref().expect("an action");
-    assert_eq!(action.reason, Some(too_long("Title").into()));
+    assert_eq!(action.reason, Some(too_long("Name").into()));
 }
 
 /// A host in a protected field is there. The page says neither that it is
@@ -687,9 +773,9 @@ fn a_notice_says_when_the_password_expires_or_has_expired() {
         for (days, text) in [
             (15, None),
             (8, Some("Passwort läuft in 8 Tagen ab")),
-            (1, Some("Passwort läuft in 1 Tag ab")),
-            (0, Some("Passwort ist heute abgelaufen")),
-            (-1, Some("Passwort seit 1 Tag abgelaufen")),
+            (1, Some("Passwort läuft morgen ab")),
+            (0, Some("Passwort seit heute abgelaufen")),
+            (-1, Some("Passwort seit gestern abgelaufen")),
             (-3, Some("Passwort seit 3 Tagen abgelaufen")),
         ] {
             assert_eq!(notice(days).as_deref(), text, "{days}");
@@ -892,12 +978,12 @@ fn a_copy_gives_what_the_line_shows() {
     for (entry, said) in [
         (
             sap().field("SAP_USER", "NWEISS"),
-            &["SAP user, NWEISS", "User, nora.weiss@example.org"][..],
+            &["SAP user, NWEISS", "User name, nora.weiss@example.org"][..],
         ),
-        (sap(), &["User, nora.weiss@example.org"]),
+        (sap(), &["User name, nora.weiss@example.org"]),
         (
             sap().field("SAP_USER", " nora.weiss@example.org"),
-            &["User, nora.weiss@example.org"],
+            &["User name, nora.weiss@example.org"],
         ),
         (
             sap().user("").field("SAP_USER", "NWEISS"),
@@ -905,7 +991,7 @@ fn a_copy_gives_what_the_line_shows() {
         ),
         (
             sap().secret("SAP_USER", "NWEISS"),
-            &["SAP user, hidden", "User, nora.weiss@example.org"],
+            &["SAP user, hidden", "User name, nora.weiss@example.org"],
         ),
         (
             new("Portal")
@@ -914,7 +1000,7 @@ fn a_copy_gives_what_the_line_shows() {
                 .field("SAP_USER", "NWEISS")
                 .field("Raum", "4.12"),
             &[
-                "User, nora",
+                "User name, nora",
                 "Website, portal.example",
                 "Raum, 4.12",
                 "SAP_USER, NWEISS",
@@ -1052,15 +1138,137 @@ fn the_page_names_the_tags_and_files_of_an_entry() {
         });
     });
     window.refresh();
+    assert_eq!(facts(&window), ["Tags: Balkon and winter"]);
     assert_eq!(
-        facts(&window),
-        [
-            "Tags: Balkon and winter",
-            "Files: Foto.jpg, Rechnung.pdf and Untitled file"
-        ]
+        files(&window),
+        (vec!["Foto.jpg", "Rechnung.pdf", "Untitled file"], None)
     );
     let window = page_of(new("Fahrrad").starred());
     assert_eq!(facts(&window), [""; 0], "no empty row");
+    assert_eq!(files(&window), (vec![], None));
+}
+
+fn files(window: &Window) -> (Vec<&str>, Option<&str>) {
+    let files = &window.entry().files;
+    let names = files.lines.iter().map(|line| line.name.as_ref());
+    (names.collect(), files.more.as_deref())
+}
+
+/// An entry can have a thousand files. The first few have a line, and the
+/// others come with a press, a hundred at a time, until another entry is on
+/// the page.
+#[test]
+fn the_rest_of_the_files_comes_with_a_press() {
+    let mut window = open(vault(|root| {
+        new("Fahrrad").add(root);
+        new("Garten").add(root);
+    }));
+    window.change(|document| {
+        document.synced_for_test(|database| {
+            for number in 0..1_000 {
+                let mut root = database.root_mut();
+                let mut entry = root.entry_by_name_mut("Fahrrad").expect("the entry");
+                let file = ::keepass::db::Value::protected(vec![1; number % 2]);
+                entry.add_attachment(format!("{number:03}.txt"), file);
+            }
+        });
+    });
+    window.refresh();
+    window.pick("Fahrrad");
+    let first = ["000.txt", "001.txt", "002.txt", "003.txt", "004.txt"];
+    assert_eq!(files(&window), (first.to_vec(), Some("995 more files")));
+    let empty = window.entry().files.lines.iter().map(|line| line.is_empty);
+    assert_eq!(empty.collect::<Vec<_>>(), [true, false, true, false, true]);
+
+    for (count, left) in [(105, Some("895 more files")), (205, Some("795 more files"))] {
+        window.vm.more_files();
+        window.refresh();
+        let (names, more) = files(&window);
+        assert_eq!((names.len(), more), (count, left));
+    }
+    for _ in 0..8 {
+        window.vm.more_files();
+        window.refresh();
+    }
+    let (names, more) = files(&window);
+    assert_eq!((names.len(), more), (1_000, None));
+    let ids = window
+        .entry()
+        .files
+        .lines
+        .iter()
+        .map(|line| line.id.number());
+    assert_eq!(ids.collect::<HashSet<_>>().len(), 1_000);
+
+    window.pick("Garten");
+    window.pick("Fahrrad");
+    assert_eq!(files(&window).0.len(), 5);
+}
+
+/// A line is the same one when other files come before it, so what it says
+/// stays with it.
+#[test]
+fn a_file_keeps_its_number() {
+    let mut window = page_of(new("Fahrrad"));
+    let attach = |window: &mut Window, name: &str| {
+        window.change(|document| {
+            document.synced_for_test(|database| {
+                let id = database.iter_all_entries().next().map(|entry| entry.id());
+                let mut entry = database.entry_mut(id.expect("it")).expect("the entry");
+                entry.add_attachment(name, ::keepass::db::Value::protected(vec![1]));
+            });
+        });
+        window.refresh();
+    };
+    let of = |window: &Window, name: &str| {
+        let mut lines = window.entry().files.lines.iter();
+        let line = lines.find(|line| line.name == name).expect("its line");
+        (line.id.at, line.id.number())
+    };
+    attach(&mut window, "Vertrag.pdf");
+    let (at, number) = of(&window, "Vertrag.pdf");
+    attach(&mut window, "Foto.jpg");
+    assert_eq!(of(&window, "Vertrag.pdf"), (at + 1, number));
+    assert_ne!(of(&window, "Foto.jpg").1, number);
+}
+
+/// Of a very long name the page has only the start. It is cleaned before it says
+/// that it goes on. Two names that differ after the cut are two files.
+#[test]
+fn a_very_long_name_of_a_file_is_cut() {
+    let unseen = "\u{202e}".repeat(10_000);
+    // The cut comes before the bicycle, which has four bytes.
+    let long = |end| format!("{}\u{1f6b2}{end}", "x".repeat(9_997));
+    let names = [
+        format!("Bill{unseen}.pdf"),
+        long("a"),
+        long("b"),
+        unseen.clone(),
+    ];
+    let mut window = page_of(new("Fahrrad"));
+    window.change(|document| {
+        document.synced_for_test(|database| {
+            let id = database.iter_all_entries().next().map(|entry| entry.id());
+            let id = id.expect("the only entry");
+            let mut entry = database.entry_mut(id).expect("the entry");
+            for name in &names {
+                entry.add_attachment(name, ::keepass::db::Value::protected(vec![1]));
+            }
+        });
+    });
+    window.refresh();
+    let lines = &window.entry().files.lines;
+    let shown: Vec<&str> = lines.iter().map(|line| line.name.as_ref()).collect();
+    let cut = format!("{}\u{2026}", "x".repeat(200));
+    assert_eq!(shown, ["Bill\u{2026}", &cut, &cut, "Untitled file"]);
+    assert_eq!(file_name(&unseen), "Untitled file", "and so in the form");
+    let numbers = lines.iter().map(|line| line.id.number());
+    assert_eq!(numbers.collect::<HashSet<_>>().len(), names.len());
+    for (line, name) in lines.iter().zip(&names) {
+        assert!(line.id.is_of(name));
+        assert!(!line.id.is_of(&line.id.start), "that is another file");
+        assert!(!line.id.is_of(&line.name));
+    }
 }
 
 #[test]
@@ -1339,21 +1547,18 @@ fn an_entry_says_no_kind_it_does_not_have() {
                 "Nur ein Code, Privat"
             )
         );
-        for title in ["Reisepass", "Tresorfach", "Leer"] {
+        assert_eq!(
+            said("Leer"),
+            entry(ListKind::Other, None, None, "Leer, Privat")
+        );
+        // Something is written down, and nobody signs in with it.
+        for title in ["Reisepass", "Tresorfach", "Alarmanlage"] {
+            let name = format!("Notiz {title}, Privat");
             assert_eq!(
                 said(title),
-                entry(ListKind::Other, None, None, &format!("{title}, Privat"))
+                entry(ListKind::Note, Some("Notiz"), None, &name)
             );
         }
-        assert_eq!(
-            said("Alarmanlage"),
-            entry(
-                ListKind::Note,
-                Some("Notiz"),
-                None,
-                "Notiz Alarmanlage, Privat"
-            )
-        );
         assert_eq!(
             said("WLAN"),
             entry(
@@ -1382,12 +1587,12 @@ fn an_entry_says_no_kind_it_does_not_have() {
                 "WLAN",
                 "[Notizen]",
                 "Alarmanlage",
+                "Reisepass",
+                "Tresorfach",
                 "[Weitere]",
                 "Kundennummer Telekom",
                 "Leer",
                 "Nur ein Code",
-                "Reisepass",
-                "Tresorfach",
             ]
         );
     });
@@ -1409,16 +1614,16 @@ fn an_entry_without_a_title_says_so_in_the_language_of_the_window() {
         window.refresh();
         assert_eq!(
             window.titles(),
-            ["Ohne Titel", "Zug", "Ohne Titel"],
+            ["Ohne Namen", "Zug", "Ohne Namen"],
             "the index is the one that was built in English"
         );
         assert_eq!(window.vm.builds().index, 1);
         window.vm.pick_first();
         window.refresh();
-        assert_eq!(window.entry().title, "Ohne Titel");
+        assert_eq!(window.entry().title, "Ohne Namen");
         assert_eq!(
             labels(window.entry()).0.as_deref(),
-            Some("In Ohne Titel anmelden")
+            Some("In Ohne Namen anmelden")
         );
     });
 }
@@ -1463,7 +1668,7 @@ fn names_and_addresses_on_the_page_are_cleaned() {
     assert_eq!(
         fields(page),
         [
-            "User, noraweiss",
+            "User name, noraweiss",
             "Password, hidden",
             "Website, portal.example",
             "Raum, 4.12",

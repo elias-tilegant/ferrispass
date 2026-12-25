@@ -121,19 +121,8 @@ security:
   # Above the fields of an entry that needs care, and as the reason of the
   # first one on the overview.
   notice:
-    # The other days are "main.notice.expired_since" and its neighbors.
-    expired:
-      today:
-        en: Password expired today
-        de: Passwort seit heute abgelaufen
-      yesterday:
-        en: Password expired yesterday
-        de: Passwort seit gestern abgelaufen
-    expires:
-      tomorrow:
-        en: Password expires tomorrow
-        de: Passwort läuft morgen ab
-    # An entry without a password, a passport for example.
+    # An entry without a password, a passport for example. With one it is
+    # "main.notice.expired_since" and its neighbors.
     no_password:
       expired:
         today:
@@ -179,8 +168,8 @@ security:
           de: "%{count} weiteren"
     # Behind the reason, in a vault other people read as well.
     shared:
-      en: This affects everyone in %{vault}.
-      de: Das betrifft alle in %{vault}.
+      en: This affects everyone in “%{vault}”.
+      de: Das betrifft alle in „%{vault}“.
   number:
     two:
       en: two
@@ -236,6 +225,11 @@ security:
         en: Sign in
         de: Anmelden
     # An entry that does not say where.
+    # For a Wi-Fi network.
+    router:
+      title:
+        en: Change it in the router
+        de: Im Router ändern
     elsewhere:
       title:
         en: Change it where you sign in with it
@@ -251,6 +245,9 @@ security:
       the_website:
         en: the website
         de: die Website
+      the_router:
+        en: the router
+        de: der Router
       elsewhere:
         en: Save only after it has been accepted there.
         de: Erst sichern, wenn es dort angenommen wurde.
@@ -261,7 +258,7 @@ security:
   change:
     password:
       en: Change password
-      de: Passwort wechseln
+      de: Passwort ändern
     details:
       en: Enter the new details
       de: Neue Angaben eintragen
@@ -279,11 +276,15 @@ security:
       en: New password saved
       de: Neues Passwort gesichert
     old_one:
-      en: "If something goes wrong: the old one is under Earlier versions."
-      de: "Falls etwas nicht klappt: Das bisherige steht unter Frühere Versionen."
+      en: "If something goes wrong: the old one is under “Earlier versions”."
+      de: "Falls etwas nicht klappt: Das bisherige steht unter „Frühere Versionen“."
     next:
       en: Continue with %{entry}
       de: Weiter mit %{entry}
+    # The same where the name has no room.
+    next_short:
+      en: Continue
+      de: Weiter
   hidden:
     # The settings of this Mac or the entry could not be changed.
     not_kept:
@@ -319,10 +320,10 @@ security:
     count:
       one:
         en: "%{found} of %{count} entry, checked on this Mac only."
-        de: "%{found} von %{count} Eintrag, geprüft nur auf diesem Mac."
+        de: "%{found} von %{count} Eintrag, nur auf diesem Mac geprüft."
       other:
         en: "%{found} of %{count} entries, checked on this Mac only."
-        de: "%{found} von %{count} Einträgen, geprüft nur auf diesem Mac."
+        de: "%{found} von %{count} Einträgen, nur auf diesem Mac geprüft."
     first:
       en: First
       de: Zuerst
@@ -338,8 +339,8 @@ security:
       en: Whether passwords were stolen from a website. FerrisPass would have to look on the internet for that.
       de: Ob Passwörter bei einer Website gestohlen wurden. Dafür müsste FerrisPass im Internet nachsehen.
     locked:
-      en: "%{vault} is locked"
-      de: "%{vault} ist gesperrt"
+      en: “%{vault}” is locked
+      de: „%{vault}“ ist gesperrt
     locked_why:
       en: The entries in it have not been checked.
       de: Die Einträge darin sind nicht geprüft.

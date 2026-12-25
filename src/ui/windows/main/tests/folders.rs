@@ -105,7 +105,7 @@ impl App {
         self.with(cx, |view, window, cx| view.name_has_focus(window, cx))
     }
 
-    fn list_has_the_keys(&self, cx: &mut TestAppContext) -> bool {
+    pub(super) fn list_has_the_keys(&self, cx: &mut TestAppContext) -> bool {
         self.with(cx, |view, window, _| view.list_focus.is_focused(window))
     }
 
@@ -287,7 +287,7 @@ fn the_key_to_edit_renames_the_folder_it_is_on(cx: &mut TestAppContext) {
     app.with(cx, |view, window, cx| view.take_focus(window, cx));
     app.dispatch(cx, &EditEntry);
     assert_eq!(app.naming(cx), None);
-    assert_ne!(app.overlay(cx), Overlay::None, "the editor");
+    assert!(app.is_editing(cx));
 }
 
 /// What is written in the field is the field's: ⌘Z takes a letter back and

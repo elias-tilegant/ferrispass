@@ -34,9 +34,11 @@
 //! went by itself, by a sync, the view waits a moment before a press means the
 //! one that stands in its place.
 
+mod accounts;
 mod apart;
 mod clock;
 mod detail;
+mod files;
 mod folders;
 mod index;
 pub mod landscape;
@@ -54,13 +56,15 @@ mod words;
 #[cfg(test)]
 mod tests;
 
+pub use accounts::{SignedOut, signed_out};
 pub use apart::Apart;
 pub use clock::{Reveal, RevealBy, SHOWN_BY_BUTTON, SHOWN_BY_KEY, Step, UNDO, Undo};
 pub use detail::{
     DetailVm, Does, Fact, FieldId, FieldValue, FieldVm, FirstStep, Lacks, LineStop, LineSystem,
-    LineVm, MainAction, Notice, ProductionQuestion, SapGui, SecondAction, Unsaved,
+    LineVm, MainAction, Notice, ProductionQuestion, SapGui, SecondAction, Unsaved, field_name,
 };
-pub use folders::{FolderPage, FolderRow, Goal, Holds, Naming, ToDelete};
+pub use files::{FileId, FileLine, FileLines, file_name};
+pub use folders::{FolderPage, FolderRow, Goal, Holds, Naming, ToDelete, folder_name};
 pub use index::{ListKind, Narrow, SignInField};
 pub use landscape::SystemRole;
 pub use menu::{MenuCommand, Subject};
@@ -79,6 +83,7 @@ pub use versions::{
     BringsBack, NowLine, OneVersion, Shows, TheVersions, VersionLine, VersionList, VersionsPage,
     WayBack,
 };
+pub use words::role_word;
 
 /// A place of the window: everything, the favorites, a folder. The same type
 /// the old window has.
@@ -98,7 +103,9 @@ use crate::app::{AppState, SaveStatus};
 use crate::i18n::{Language, current_language};
 use crate::tr;
 use crate::ui::ds::components::{ListSelection, move_selection};
+use crate::ui::vm::news::NewsLine;
 use crate::ui::vm::question::Question;
+use crate::update::UpdateInfo;
 use apart::{Care, Listed};
 use index::{Index, Indexed};
 use sidebar::CareRow;
@@ -212,7 +219,7 @@ struct SidebarKey {
     naming: Option<Naming>,
     /// Folders that are unfolded only while something is carried over them.
     unfolded_for_a_drag: Vec<SharedString>,
-    update: Option<UpdateHint>,
+    news: Option<NewsLine>,
     care: CareRow,
 }
 
@@ -247,6 +254,7 @@ struct PageKey {
     unsaved: Option<Unsaved>,
     question: bool,
     versions: Option<versions::Shown>,
+    unfolded: Option<files::Unfolded>,
     several_vaults: bool,
     /// Only while no entry is shown.
     used: Option<u64>,
@@ -317,6 +325,8 @@ pub struct MainWindowVm {
     question: Option<Question<Asked>>,
     /// The earlier versions of the entry, while they are open.
     versions: Option<versions::Versions>,
+    /// The page that shows all of its files.
+    unfolded: Option<files::Unfolded>,
     /// The production systems somebody said yes to, here or in quick access,
     /// until the vault locks.
     confirmed: Confirmed,
@@ -324,6 +334,8 @@ pub struct MainWindowVm {
     said_evening: Option<NaiveDate>,
     /// "Security" and "When someone leaves".
     care: Care,
+    /// The update whose page is open in the place of the list and the entry.
+    offered: Option<UpdateInfo>,
 }
 
 impl Default for MainWindowVm {
@@ -349,9 +361,11 @@ impl Default for MainWindowVm {
             undo: None,
             question: None,
             versions: None,
+            unfolded: None,
             confirmed: Confirmed::default(),
             said_evening: None,
             care: Care::default(),
+            offered: None,
         }
     }
 }
@@ -1010,6 +1024,11 @@ impl MainWindowVm {
 
     // --------------------------------------------------------- building --
 
+    /// The page about this update is open, or none is.
+    pub fn offers(&mut self, update: Option<UpdateInfo>) {
+        self.offered = update;
+    }
+
     /// Brings the model up to the state of the app, and says which parts are
     /// new. Without a change it compares and builds nothing.
     pub fn refresh(&mut self, state: &AppState, around: &Surroundings) -> Refreshed {
@@ -1027,11 +1046,17 @@ impl MainWindowVm {
             trouble,
             trying: matches!(state.save_status(), SaveStatus::Saving),
         });
-        let sync = SyncState::of(unsaved.is_some(), state.sync_status());
+        let why = state.sync_failure();
+        let sync = SyncState::of(unsaved.is_some(), state.sync_status(), why);
         let language = current_language();
-        let update = UpdateHint::of(state.update_status());
+        let news = NewsLine::of(
+            state.update_status(),
+            state.greeting(),
+            state.is_greeted(),
+            self.offered.as_ref(),
+        );
         let care_changed = self.care.refresh(state, around);
-        let sidebar = self.refresh_sidebar(&index, language, &vaults, sync, update);
+        let sidebar = self.refresh_sidebar(&index, language, &vaults, sync, news);
         let name = self.sidebar().map(|sidebar| sidebar.vault.clone());
         let name = name.unwrap_or_default();
         let list = self.refresh_list(state, &index, &vault, name, language, around);
@@ -1123,7 +1148,7 @@ impl MainWindowVm {
         language: Language,
         vaults: &[KnownVault],
         sync: SyncState,
-        update: Option<UpdateHint>,
+        news: Option<NewsLine>,
     ) -> bool {
         let care = CareRow {
             count: self.care.count(),
@@ -1136,7 +1161,7 @@ impl MainWindowVm {
             && key.vaults == vaults
             && key.sync == sync
             && key.care == care
-            && key.update == update
+            && key.news == news
             && key.naming == self.naming
             && key.unfolded_for_a_drag == self.unfolded_for_a_drag
         {
@@ -1151,7 +1176,7 @@ impl MainWindowVm {
             self.naming.as_ref(),
             &self.unfolded_for_a_drag,
         );
-        sidebar.update.clone_from(&update);
+        sidebar.news.clone_from(&news);
         self.builds.sidebar += 1;
         let key = SidebarKey {
             snapshot: index.id,
@@ -1162,7 +1187,7 @@ impl MainWindowVm {
             care,
             naming: self.naming.clone(),
             unfolded_for_a_drag: self.unfolded_for_a_drag.clone(),
-            update,
+            news,
         };
         self.sidebar = Some((key, sidebar));
         true
@@ -1327,6 +1352,7 @@ impl MainWindowVm {
         if !same {
             self.reveal = None;
             self.versions = None;
+            self.unfolded = None;
         }
         if self.choice != choice {
             self.question = None;
@@ -1387,6 +1413,7 @@ impl MainWindowVm {
             unsaved,
             question: self.question.is_some(),
             versions: self.versions.as_ref().map(versions::Versions::shown),
+            unfolded: self.unfolded.clone(),
             several_vaults: vaults.len() > 1,
             used: idle.then(|| vault.use_mark()),
             vaults: if idle { vaults } else { Vec::new() },
@@ -1451,9 +1478,10 @@ impl MainWindowVm {
                 code_period: vault
                     .code_period(entry.key.as_str())
                     .filter(|_| whole.has_otp),
-                files: vault.file_names(entry.key.as_str()),
             },
         );
+        let (as_of, unfolded) = (entry.times.changed_at, self.unfolded.as_ref());
+        page.files = files::read(vault, &entry.key, None, as_of, unfolded);
         if self
             .question
             .as_ref()

@@ -33,7 +33,7 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 
-use crate::app::actions::{LockVault, START_CONTEXT};
+use crate::app::actions::{LockVault, START_CONTEXT, menus_follow_the_language};
 use crate::app::services::first_start::{self, FirstStartService, LastPage};
 use crate::app::services::join::JoinService;
 use crate::app::services::menubar;
@@ -68,8 +68,9 @@ use existing::Lock;
 use secret_keys::SecretKeys;
 use slots::Slots;
 pub(crate) use window::{
-    closed, cover, handle, is_in_front_of_the_main_one, is_wanted, open, open_another,
-    open_the_main_window, with_the_main_window,
+    closed, cover, fit_with_title, handle, is_in_front_of_the_main_one, is_wanted, open,
+    open_another, open_the_main_window, options_over_the_window_in_front, titlebar,
+    with_the_main_window,
 };
 
 /// How long the button says "Copied".
@@ -588,9 +589,21 @@ impl StartView {
     }
 
     /// To the vault. The main window can be open already, with an entry of
-    /// another one that is not saved. Then it says so, and this window stays.
+    /// another one that is not saved. Then it asks about that, and this window
+    /// stays until there is an answer.
     fn finish(&mut self, cx: &mut Context<Self>) {
-        if self.service.read(cx).leaves_another_vault(cx) && first_start::holds_an_entry(cx) {
+        let (view, visit) = (cx.weak_entity(), self.visit);
+        let again = move |cx: &mut App| {
+            let _ = view.update(cx, |view, cx| {
+                // Somebody who left the page and came back has not pressed
+                // anything there yet.
+                if view.visit == visit {
+                    view.finish(cx);
+                }
+            });
+        };
+        if self.service.read(cx).leaves_another_vault(cx) && first_start::holds_an_entry(again, cx)
+        {
             return;
         }
         self.service.update(cx, |service, cx| service.finish(cx));
@@ -777,6 +790,7 @@ impl Focusable for StartView {
 
 impl Render for StartView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        menus_follow_the_language(cx);
         // VoiceOver can come and go while the window is in front. GPUI draws
         // anew for that.
         self.assistive = voiceover_running();

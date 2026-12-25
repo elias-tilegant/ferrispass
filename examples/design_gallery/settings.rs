@@ -348,7 +348,7 @@ fn shortcuts() -> Vec<OptionRow> {
     );
     let again = say(
         "Es gilt weiter ⌃⌥⌘P. Esc bricht ab.",
-        "⌃⌥⌘P still applies. Esc cancels.",
+        "⌃⌥⌘P is still your shortcut. Esc cancels.",
     );
     let holds =
         recorder("r-holds", RecorderShows::Keys(whole.clone())).on_remove(remove(), |_, _, _| {});
@@ -463,7 +463,7 @@ fn states(samples: &Samples) -> Vec<OptionRow> {
             .under(cost),
         OptionRow::new("a5", say("Version 1.1 wird geladen", "Getting version 1.1"))
             .about(say("Du kannst weiterarbeiten.", "You can keep working."))
-            .doing("42 %"),
+            .doing(say("42 %", "42%")),
         OptionRow::new("a6", tr!("vault_settings.remove.name")).under(
             Question::new(
                 "gone",

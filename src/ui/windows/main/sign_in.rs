@@ -5,8 +5,9 @@ use std::time::{Duration, Instant};
 
 use gpui::{Action, ClickEvent, Context, Window};
 
+use super::edit::Begin;
 use super::{MainView, Told};
-use crate::app::actions::EditEntry;
+use crate::app::kinds::KEY_NUMBER;
 use crate::app::services::settings::SettingsStore;
 use crate::i18n::fmt;
 use crate::keepass::MutationError;
@@ -14,7 +15,7 @@ use crate::launch::{self, LaunchError};
 use crate::tr;
 use crate::ui::ds::components::FirstStar;
 use crate::ui::errors;
-use crate::ui::vm::main::{Does, EntryKey, FieldId, Page, Press, PressedBy, Step};
+use crate::ui::vm::main::{Does, EntryKey, FieldId, Lacks, Page, Press, PressedBy, Step};
 use crate::ui::vm::panel::{PanelError, web_url};
 use crate::ui::vm::question::Question;
 
@@ -127,7 +128,17 @@ impl MainView {
             Does::SignIn => self.sign_in(key, cx),
             Does::OpenWebsite => self.open_website(key, cx),
             Does::CopyPassword => self.copy(key, FieldId::Password, window, cx),
-            Does::Complete => self.hand_on(&EditEntry, window, cx),
+            Does::CopyCardNumber => {
+                self.copy(key, FieldId::Custom(KEY_NUMBER.into()), window, cx);
+            }
+            Does::Complete => {
+                let action = self.vm.page().and_then(Page::entry);
+                let action = action.and_then(|page| page.action.as_ref());
+                let lacks = action.and_then(|action| action.lacks.as_ref());
+                let field = lacks.and_then(Lacks::field);
+                let begin = field.map_or(Begin::Name, Begin::In);
+                self.edit_shown(begin, window, cx);
+            }
             Does::Restore => {
                 if self.restore(key, window, cx) {
                     self.leave_the_page(window, cx);
@@ -148,7 +159,7 @@ impl MainView {
     /// Runs a command as its key would, from the root of the window: there
     /// the entry is handed over to the old window's code (`commands.rs`).
     pub(super) fn hand_on(
-        &self,
+        &mut self,
         command: &dyn Action,
         window: &mut Window,
         cx: &mut Context<Self>,

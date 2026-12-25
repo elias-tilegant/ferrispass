@@ -1,0 +1,56 @@
+//! An entry in the main window that nobody has saved, for the tests of what it
+//! holds up in the other windows.
+
+use super::*;
+use crate::app::actions::NewEntry;
+use crate::app::with_shared_shell;
+
+fn view(cx: &mut TestAppContext) -> Entity<MainView> {
+    let view = cx.update(|cx| with_shared_shell(cx, |shell, _| shell.main_view_for_test()));
+    view.flatten().expect("the main window in its new shape")
+}
+
+/// Somebody begins a new entry and types its name. What waits in the
+/// background goes on waiting.
+pub(crate) fn begin(cx: &mut TestAppContext, main: AnyWindowHandle) {
+    main.update(cx, |_, window, cx| {
+        window.dispatch_action(Box::new(NewEntry), cx);
+    })
+    .expect("the main window");
+    let view = view(cx);
+    main.update(cx, |_, window, cx| {
+        view.update(cx, |view, cx| view.type_the_name("Router", window, cx));
+    })
+    .expect("the main window");
+    assert!(is_there(cx));
+}
+
+pub(crate) fn is_there(cx: &mut TestAppContext) -> bool {
+    view(cx).read_with(cx, |view, cx| view.has_unsaved_entry(cx))
+}
+
+/// Whether the main window asks what to do with it.
+pub(crate) fn is_asked_about(cx: &mut TestAppContext) -> bool {
+    view(cx).read_with(cx, |view, _| view.asks_to_save())
+}
+
+/// The answer "Discard".
+pub(crate) fn give_up(cx: &mut TestAppContext, main: AnyWindowHandle) {
+    answer(cx, main, "cmd-backspace");
+}
+
+/// The answer "Keep editing".
+pub(crate) fn keep(cx: &mut TestAppContext, main: AnyWindowHandle) {
+    answer(cx, main, "escape");
+    assert!(is_there(cx));
+}
+
+fn answer(cx: &mut TestAppContext, main: AnyWindowHandle, key: &str) {
+    assert!(is_asked_about(cx));
+    // As long as it takes to read the question.
+    cx.executor().advance_clock(QUESTION_RESTS);
+    cx.run_until_parked();
+    cx.simulate_keystrokes(main, key);
+    cx.run_until_parked();
+    assert!(!is_asked_about(cx));
+}

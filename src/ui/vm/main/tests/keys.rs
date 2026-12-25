@@ -420,7 +420,7 @@ fn return_after_a_search_asks_in_production() {
         assert_eq!(window.vm.press(PressedBy::Return, start), Press::Asked);
         window.refresh();
         let action = window.entry().action.clone().expect("an action");
-        assert_eq!(action.label, "Ja, in NHP 100 anmelden");
+        assert_eq!(action.label, "Trotzdem in NHP 100 anmelden");
         assert!(action.takes_return());
         window.vm.question_drawn(start);
         let soon = start + Duration::from_millis(299);
@@ -525,7 +525,7 @@ fn the_first_sign_in_to_a_production_system_is_asked_about() {
             })
         );
         let action = page.action.as_ref().expect("an action");
-        assert_eq!(action.label, "Ja, in NHP 100 anmelden");
+        assert_eq!(action.label, "Trotzdem in NHP 100 anmelden");
         let second = page.second.as_ref().expect("a second action");
         assert_eq!(
             (second.does, second.label.as_ref()),

@@ -145,7 +145,7 @@ impl SyncStatusView {
             SyncStatusKind::Synced => ("Synced", ChipTone::Green),
             SyncStatusKind::Syncing => ("Syncing", ChipTone::Blue),
             SyncStatusKind::Failed => ("Failed", ChipTone::Orange),
-            SyncStatusKind::Waiting => return (tr!("save.sync_waiting"), ChipTone::Gray),
+            SyncStatusKind::Waiting => return (tr!("main.sync.waiting"), ChipTone::Gray),
             SyncStatusKind::Conflict => ("Conflict", ChipTone::Orange),
             SyncStatusKind::Connecting | SyncStatusKind::Restoring => {
                 ("Connecting", ChipTone::Blue)
@@ -966,7 +966,7 @@ mod tests {
         let view = SyncStatusView::of(&SyncStatus::Waiting);
         assert_eq!(view.summary, tr!("save.sync_waits"));
         assert_eq!(view.detail, None, "nothing went wrong");
-        assert_eq!(view.chip().0, tr!("save.sync_waiting"));
+        assert_eq!(view.chip().0, tr!("main.sync.waiting"));
         assert!(matches!(view.chip().1, ChipTone::Gray));
         assert_eq!(sync_tab_mode(true, &view), SyncTabMode::Connected);
     }

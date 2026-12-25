@@ -55,8 +55,12 @@ versions:
     de: Mehr zeigen
   # A sync or a change of one's own while the list was on the screen.
   changed:
-    en: The entry has just changed. This is the new list.
-    de: Der Eintrag hat sich gerade geändert. Das ist die neue Liste.
+    en: The entry has just changed.
+    de: Der Eintrag hat sich gerade geändert.
+  # After it, where that was the list.
+  new_list:
+    en: This is the new list.
+    de: Das ist die neue Liste.
   # A field of an earlier version, for what is said of a copy elsewhere:
   # "Password (earlier) copied, 7 s left".
   from_before:
@@ -64,20 +68,17 @@ versions:
     de: "%{field} von früher"
   part:
     title:
-      en: Title
-      de: Titel
+      en: Name
+      de: Name
     passkey:
       en: Passkey
       de: Passkey
     expires:
-      en: Expiry date
-      de: Ablaufdatum
+      en: Valid until
+      de: Gültig bis
     files:
       en: Files
       de: Dateien
-    tags:
-      en: Tags
-      de: Tags
     star:
       en: Favorite
       de: Favorit
@@ -123,11 +124,11 @@ versions:
   # After that sentence: the vault keeps fewer versions than the entry has.
   older_go:
     one:
-      en: "%{count} older one goes, because this vault does not keep that many."
-      de: "%{count} ältere fällt weg, weil dieser Tresor nicht so viele aufhebt."
+      en: "%{count} older version is deleted, because this vault does not keep that many."
+      de: "%{count} ältere Version wird gelöscht, weil dieser Tresor nicht so viele aufhebt."
     other:
-      en: "%{count} older ones go, because this vault does not keep that many."
-      de: "%{count} ältere fallen weg, weil dieser Tresor nicht so viele aufhebt."
+      en: "%{count} older versions are deleted, because this vault does not keep that many."
+      de: "%{count} ältere Versionen werden gelöscht, weil dieser Tresor nicht so viele aufhebt."
   # The question, with one of the next two after it. "Bring back anyway" is
   # the yes.
   keeps_none:
@@ -147,12 +148,16 @@ versions:
     en: Bring back anyway
     de: Trotzdem zurückholen
   same:
-    en: The entry is like this now as well.
+    en: This version is the same as the entry now.
     de: Genau so ist der Eintrag auch jetzt.
   in_trash:
     en: The entry is in the trash. Restore it first, then a version can come back.
     de: Der Eintrag ist im Papierkorb. Stell ihn zuerst wieder her, dann kann eine Version zurückkommen.
+  # A save is on its way or has failed.
+  edit_waits:
+    en: Your last change to this entry is not saved yet. After that you can bring back an earlier version.
+    de: Deine letzte Änderung an diesem Eintrag ist noch nicht gesichert. Danach kannst du eine frühere Version zurückholen.
   # Under the large button of the entry, afterwards.
   brought_back:
-    en: Brought back. The entry as it was is now the newest earlier version.
-    de: Zurückgeholt. Der Stand davor ist jetzt die neueste frühere Version.
+    en: Brought back. What was there before is now the newest one under “Earlier versions”.
+    de: Zurückgeholt. Der Stand davor ist jetzt der neueste unter „Frühere Versionen“.

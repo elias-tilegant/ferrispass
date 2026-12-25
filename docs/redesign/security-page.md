@@ -86,7 +86,7 @@ The password of the vault gets a check mark when `MasterKeyChanged` is after tha
 
 The row "Security" stands at the foot of the sidebar, with the number of entries that need care and without one when there is none. Where the word after the number has no room beside the name, the number stands alone. The list, the arrow keys, the search and the page of an entry are those of every other place. What is different:
 
-**An entry has a notice.** It stands above the fields, in the place of the main button: what is wrong, what to do in two steps, and one button. "Change password" opens the editor. After a new password is in the file the entry stays in its place with a check mark, and the button leads to the next one.
+**An entry has a notice.** It stands above the fields, in the place of the main button: what is wrong, what to do in two steps, and one button. "Change password" opens the form of the entry with the cursor in the password, and "Enter the new details" in the date. After a new password is in the file the entry stays in its place with a check mark, and the button leads to the next one.
 
 **Return never signs in here,** whatever the entry is. It presses the button of the notice, or "Start here" on the overview. "Sign in" is a button of the first step and has no key. In production it asks as everywhere, under the notice, and the answer is a click there or a second one on "Sign in".
 
@@ -98,7 +98,7 @@ The row "Security" stands at the foot of the sidebar, with the number of entries
 
 "Hide notice" is in both menus of the entry, the "…" of the page and the one of the right mouse button, and only where the entry has a notice. A hidden one has a check mark there, and the same command shows it again. "Sign in" stands in the menu without a key here. When someone leaves, an entry with an old or unknown password has the same two steps under the name of its group, and one with a new password is an ordinary page.
 
-"Change…" at the step "Change the team password" opens the settings on the page of the vault, where the master password is changed. The step is done as soon as the file has the new one. The step "Take away access" has no button yet: FerrisPass does not know the address of the file in the browser. "Type in" beside "Sign in" waits for typing from a button.
+"Change…" at the step "Change the vault’s master password" opens the settings on the page of the vault, where the master password is changed. The step is done as soon as the file has the new one. The step "Take away access" has no button yet: FerrisPass does not know the address of the file in the browser. "Type in" beside "Sign in" waits for typing from a button.
 
 ## What is built when
 

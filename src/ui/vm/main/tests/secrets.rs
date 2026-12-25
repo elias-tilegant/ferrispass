@@ -9,6 +9,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use super::super::apart::{Advised, Leaving, Seen};
+use super::super::files::Unfolded;
 use super::super::folders::Deleted;
 use super::super::versions;
 use super::clock::{Reveal, Step, Undo};
@@ -73,14 +74,22 @@ impl Texts {
             undo,
             question,
             versions,
+            unfolded,
             confirmed,
             said_evening: _,
             care,
+            offered,
         } = vm;
+        // What a signed list of versions says of itself.
+        if let Some(update) = offered {
+            self.say(&update.version);
+        }
         self.care(care);
         if let Some(versions) = versions {
             self.versions(versions);
         }
+        // Which version, and how many of its files.
+        let _: &Option<Unfolded> = unfolded;
         self.place(place);
         self.say(query);
         self.narrow(filter);
@@ -106,10 +115,10 @@ impl Texts {
                 sync: _,
                 naming,
                 unfolded_for_a_drag,
-                update,
+                news,
                 care: _,
             } = key;
-            self.may_say(&update.as_ref().map(UpdateHint::words));
+            self.may_say(&news.as_ref().map(NewsLine::words));
             self.place(place);
             self.vaults(vaults);
             self.naming(naming);
@@ -129,6 +138,7 @@ impl Texts {
                 unsaved: _,
                 question: _,
                 versions: _,
+                unfolded,
                 several_vaults: _,
                 used: _,
                 vaults,
@@ -136,6 +146,7 @@ impl Texts {
                 says_evening: _,
             } = key;
             self.list_key(list);
+            let _: &Option<Unfolded> = unfolded;
             choice.iter().for_each(|choice| self.choice(choice));
             self.vaults(vaults);
             self.page(page);
@@ -201,7 +212,12 @@ impl Texts {
     }
 
     fn vaults(&mut self, vaults: &[KnownVault]) {
-        for KnownVault { path, standing: _ } in vaults {
+        for KnownVault {
+            path,
+            standing: _,
+            signed_out: _,
+        } in vaults
+        {
             self.say(path.to_string_lossy());
         }
     }
@@ -305,9 +321,9 @@ impl Texts {
             vault,
             sync: _,
             sync_text,
-            update,
+            news,
         } = sidebar;
-        self.may_say(&update.as_ref().map(UpdateHint::words));
+        self.may_say(&news.as_ref().map(NewsLine::words));
         self.say(vault);
         self.may_say(sync_text);
         for row in rows.iter() {
@@ -456,6 +472,7 @@ impl Texts {
             read,
             changed: _,
             asks: _,
+            edit_waits: _,
         } = versions;
         self.key(key);
         let read = read.iter().flat_map(|read| &read.list.list);
@@ -594,10 +611,32 @@ impl Texts {
             line,
             left_out,
             facts,
+            files,
             notes,
             changed,
             earlier_versions,
         } = entry;
+        let FileLines {
+            lines,
+            more,
+            as_of: _,
+        } = files;
+        self.may_say(more);
+        for line in lines {
+            let FileLine {
+                id:
+                    FileId {
+                        at: _,
+                        start: given,
+                        is_cut: _,
+                        number: _,
+                    },
+                name,
+                is_empty: _,
+            } = line;
+            self.say(given);
+            self.say(name);
+        }
         self.key(key);
         self.sid(sid);
         self.letter(letter);
@@ -1057,7 +1096,7 @@ fn title_user_address_and_notes_are_shown_also_when_the_vault_protects_them() {
     assert_eq!(
         names,
         [
-            "User, 4711",
+            "User name, 4711",
             "Password, hidden",
             "Website, depot.example",
             "PIN, hidden",

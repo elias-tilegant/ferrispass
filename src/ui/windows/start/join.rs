@@ -67,6 +67,7 @@ impl StartView {
                 Some(WayOn::Ask(letter)) => self.copy(letter.to_copy(), cx),
                 _ => self.join_act(cx, sign_in_anew),
             },
+            JoinPage::NoAccess if self.needs_a_link(cx) => self.join_act(cx, other_link),
             JoinPage::NoAccess | JoinPage::Looking => self.join_act(cx, Join::try_again),
         }
     }
@@ -476,7 +477,7 @@ impl StartView {
             .child(facts)
             .action(self.main_action(tr!("join.which.paste_link"), window, cx))
             .other(self.search_again(cx))
-            .other(self.account_verb(tr!("join.which.none.account"), cx));
+            .other(self.account_verb(tr!("join.no_access.use_another"), cx));
         StartFrame::new(Stage::Low, page)
     }
 
@@ -522,12 +523,22 @@ impl StartView {
         if let Some(organization) = refused.organization {
             facts = facts.fact(tr!("join.found.organization"), organization);
         }
-        let page = StartPage::new(tr!("join.no_access.title"))
+        let on = if refused.needs_a_link {
+            tr!("join.which.paste_link")
+        } else {
+            tr!("join.no_access.again")
+        };
+        let page = StartPage::new(refused.title)
             .lead(refused.text)
             .child(facts)
-            .action(self.main_action(tr!("join.no_access.again"), window, cx))
+            .action(self.main_action(on, window, cx))
             .other(self.account_verb(tr!("join.no_access.use_another"), cx));
         StartFrame::new(Stage::Low, page)
+    }
+
+    fn needs_a_link(&self, cx: &App) -> bool {
+        let refused = self.joins(cx).and_then(vm::no_access_page);
+        refused.is_some_and(|page| page.needs_a_link)
     }
 }
 

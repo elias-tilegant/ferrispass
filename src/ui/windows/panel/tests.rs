@@ -2678,7 +2678,8 @@ pub(crate) fn run_in_own_home(module: &str, test: &str) -> bool {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
         output.status.success() && stdout.contains("test result: ok. 1 passed"),
-        "{name} failed in a home of its own:\n{stdout}\n{}",
+        "{name} failed in a home of its own, {}:\n{stdout}\n{}",
+        output.status,
         String::from_utf8_lossy(&output.stderr)
     );
     false
@@ -3255,11 +3256,16 @@ fn the_panel_never_activates_the_app() {
     let mut found = Vec::new();
     let mut shown = 0;
     let mut key_again = 0;
-    // The settings and the first start are windows of the app: they come to the
-    // front with it, they close, and the first start makes room for the main
-    // window.
+    // The settings, the first start, "About FerrisPass" and the one that connects
+    // a vault are windows of the app: they come to the front with it, they close,
+    // and the first start makes room for the main window.
+    let own = [
+        "windows/start/window.rs",
+        "windows/about.rs",
+        "windows/connect/window.rs",
+    ];
     let panel = panel_sources().into_iter().filter(|(file, _)| {
-        !file.contains("/windows/settings/") && !file.ends_with("windows/start/window.rs")
+        !file.contains("/windows/settings/") && !own.iter().any(|own| file.ends_with(own))
     });
     for (file, code) in panel {
         let answered = code.find("fn take_key(").map(|start| {

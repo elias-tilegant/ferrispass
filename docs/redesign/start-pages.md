@@ -52,7 +52,7 @@ A file from the Finder goes to this window until there is a vault, and it opens 
 
 While a file is on its way from iCloud Drive or waits for its password here, somebody can go on in the main window. Another vault there, or an entry, which ends the download, stays. The page goes back to where a file is chosen, and does not wait for one that nobody fetches any more. It goes back as well if the file cannot be asked for right now, because a lock still waits for the save of another vault. A file that is open in the main window already goes on to the last pages. A sign-in or a download that fails in the main window changes nothing on the lock screen of a file that is on this Mac.
 
-Closing the last window locks. An entry in the main window that is not saved yet does not hold this one back. The button at the end does wait for it if it is in another vault, since that vault leaves the screen: the main window comes to the front and says so, and a second press goes on.
+Closing the last window locks. An entry in the main window that is not saved yet does not hold this one back. The button at the end does wait for it if it is in another vault, since that vault leaves the screen: the main window comes to the front and asks, and with the answer the first start goes on by itself.
 
 Questions of the main window, such as the one about a file that another program changed, do not open while this is the only window. If the last change of a vault could not be saved before a lock, the last page leads to the main window, which says so and helps.
 
@@ -70,7 +70,7 @@ What the pages are for is a value, `Purpose` in `src/app/start/purpose.rs`. It s
 - ⌘L locks everything from here as well. If the main window has an entry that is not saved, it comes forward and asks about it first. The pages do not wait for the answer: they are wiped and closed at once, wherever the lock was asked for.
 - ⌘, opens the settings in their own window. This window stays.
 - A second request brings the same window to the front. It changes to the other way only if nobody has typed or chosen anything.
-- Quitting and the restart for an update ask the main window. If that has an entry that is not saved, it comes forward and says so.
+- Quitting and the restart for an update ask the main window. If that has an entry that is not saved, it comes forward and asks about it, and does what was wanted after the answer.
 - A file belongs to the main window, wherever it is dropped, and what was typed here stays.
 - A new file never takes the place of another vault, also if no file is there. `Places` in `src/app/start/places.rs` answers that for all of them: a vault that is made, one that is joined, the copy on this Mac of one in iCloud Drive, and a file from iCloud Drive that is opened. An unlocked vault holds its place because its next save writes there. A connected one holds it because its connection is found by the path. One in iCloud Drive holds two places, the copy and the file there. A vault that was moved in iCloud Drive holds the old place until the next sync, because macOS looks there first.
 - Two paths are the same if macOS takes them for the same: capital and small letters, "ü" in one or in two characters, and folders that are reached through a link, also if the folder is not there at the moment.
@@ -91,7 +91,6 @@ The old window keeps its own screen for a shared vault. Signing in again and con
 ## Still open
 
 - After a vault was removed in the settings, the main window or the welcome comes up in front of them.
-- "Unlock with a key file" opens a dialog, but has no "…" at its end.
 - ⌘M covers the words and the passwords, but a copy that waits for the next one-time code goes on waiting.
 - Closing the main window hides the first start as well.
 - "Install Command ferrispass-cli…" in the menu says in the main window what came of it, so nobody sees that while this is the only window. The settings have a row for the command once it is installed, but do not say why it was not.

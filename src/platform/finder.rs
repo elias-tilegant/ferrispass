@@ -25,7 +25,19 @@ pub fn shown_name(_folder: &Path) -> Option<String> {
     None
 }
 
-/// Shows a file in Finder, selected in its folder.
+/// Whether there still is something to show.
+#[cfg(not(test))]
+pub fn can_show(file: &Path) -> bool {
+    file.exists()
+}
+
+#[cfg(test)]
+pub fn can_show(file: &Path) -> bool {
+    shown::THERE.with_borrow(|there| there.iter().any(|one| one == file))
+}
+
+/// Shows a file in Finder, selected in its folder. An app is a file as well and
+/// is not started.
 #[cfg(not(test))]
 pub fn show(file: &Path, cx: &App) {
     cx.reveal_path(file);
@@ -44,6 +56,12 @@ pub mod shown {
 
     thread_local! {
         pub(super) static SHOWN: RefCell<Vec<PathBuf>> = const { RefCell::new(Vec::new()) };
+        pub(super) static THERE: RefCell<Vec<PathBuf>> = const { RefCell::new(Vec::new()) };
+    }
+
+    /// The only files there are, for [`super::can_show`].
+    pub fn there_is(files: &[&str]) {
+        THERE.set(files.iter().map(PathBuf::from).collect());
     }
 
     /// The files shown on this thread since the last call.

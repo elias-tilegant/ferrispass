@@ -289,7 +289,7 @@ pub(in crate::ui::ds::components) fn ring_instead_of_edge(color: Hsla, radius: f
 }
 
 /// `name` and the keys that do the same, for a tooltip.
-fn with_keys(name: &SharedString, keys: Option<&SharedString>) -> SharedString {
+pub(super) fn with_keys(name: &SharedString, keys: Option<&SharedString>) -> SharedString {
     match keys {
         Some(keys) => format!("{name} {keys}").into(),
         None => name.clone(),
@@ -313,6 +313,15 @@ pub struct Tool {
     toggled: Option<bool>,
     expanded: Option<bool>,
     keys: Option<&'static str>,
+}
+
+/// A chevron is as small at the end of a field that is typed in as at the end
+/// of one that is only picked: the two stand side by side.
+fn glyph_size(icon: FpIcon) -> IconSize {
+    match icon {
+        FpIcon::ChevronDown => IconSize::Chip12,
+        _ => IconSize::Standard16,
+    }
 }
 
 impl Tool {
@@ -434,7 +443,7 @@ impl Tool {
             .rounded(px(dimension::RADIUS_MD))
             .hover(move |style| style.bg(hover))
             .child(match self.face {
-                Face::Glyph(icon) => glyph(icon, IconSize::Standard16)
+                Face::Glyph(icon) => glyph(icon, glyph_size(icon))
                     .text_color(ink)
                     .when(!self.done, |icon| {
                         icon.group_hover(GROUP, move |style| style.text_color(over))
@@ -498,9 +507,11 @@ pub struct QuietVerb {
     keys: Option<&'static str>,
     keys_unseen: bool,
     icon: Option<FpIcon>,
+    done: bool,
     chevron: Option<FpIcon>,
     expanded: Option<bool>,
     short: Option<SharedString>,
+    as_wide_as: Option<SharedString>,
     narrow: bool,
     wordless: bool,
     busy: bool,
@@ -523,9 +534,11 @@ impl QuietVerb {
             keys: None,
             keys_unseen: false,
             icon: None,
+            done: false,
             chevron: None,
             expanded: None,
             short: None,
+            as_wide_as: None,
             narrow: false,
             wordless: false,
             busy: false,
@@ -541,18 +554,30 @@ impl QuietVerb {
         self
     }
 
+    /// At least as wide as with `words`, which stand there at other times. So
+    /// nothing moves when they change.
+    pub fn as_wide_as(mut self, words: impl Into<SharedString>) -> Self {
+        self.as_wide_as = Some(words.into());
+        self
+    }
+
     /// The same words wherever it stands. The label is there for VoiceOver and
     /// in the tooltip.
-    pub fn always_short(mut self, words: impl Into<SharedString>) -> Self {
+    pub fn always_short(self, words: impl Into<SharedString>) -> Self {
+        self.short(words).in_few_words()
+    }
+
+    /// With the short words from the start, if it has any.
+    pub(super) fn in_few_words(mut self) -> Self {
         self.narrow = true;
-        self.short(words)
+        self
     }
 
     /// The verb as it stands in an entry of `shape`: with the short words
     /// where the entry is narrow, and in a field with its glyph alone. Every
     /// part of the entry sets it for the verbs it is given.
     pub(in crate::ui::ds::components) fn in_shape(mut self, shape: EntryShape) -> Self {
-        self.narrow = shape.narrow();
+        self.narrow |= shape.narrow();
         self.wordless = shape.narrow() && self.size == VerbSize::Field && self.icon.is_some();
         self
     }
@@ -603,6 +628,13 @@ impl QuietVerb {
     /// A glyph before the word.
     pub fn icon(mut self, icon: FpIcon) -> Self {
         self.icon = Some(icon);
+        self
+    }
+
+    /// A green check before the word, which then says what has been done.
+    pub fn done(mut self) -> Self {
+        self.icon = Some(FpIcon::Check);
+        self.done = true;
         self
     }
 
@@ -722,8 +754,28 @@ impl QuietVerb {
             .when(!busy, |this| {
                 this.hover(move |style| style.bg(hover).text_color(primary))
             })
-            .children(self.icon.map(|icon| drawn(icon, IconSize::Standard16)))
-            .children((!self.wordless).then(|| CutValue::at_end(label).or(fewer)))
+            .children(self.icon.map(|icon| {
+                if self.done {
+                    let ok = colors.status_ok_text.hsla;
+                    return glyph(icon, IconSize::Standard16).flex_none().text_color(ok);
+                }
+                drawn(icon, IconSize::Standard16)
+            }))
+            .children((!self.wordless).then(|| {
+                let words = CutValue::at_end(label).or(fewer).into_any_element();
+                let Some(others) = self.as_wide_as else {
+                    return words;
+                };
+                let others = div().h_0().overflow_hidden().invisible().child(others);
+                div()
+                    .flex()
+                    .flex_col()
+                    .min_w(px(0.))
+                    .items_center()
+                    .child(words)
+                    .child(others)
+                    .into_any_element()
+            }))
             // The chevron stands 2 closer than a word would, on both sides.
             // Its box is that much smaller: a negative margin would be left
             // out of the width the verb asks for.

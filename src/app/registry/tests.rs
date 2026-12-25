@@ -165,21 +165,114 @@ fn no_shortcut_takes_an_option_character() {
     }
 }
 
+/// Whatever is selected, a key shown on a surface runs one command there, and
+/// a command that shows no keys has none or lost them to one that is offered.
 #[test]
 fn no_keystroke_collision_per_surface() {
-    let mut taken: HashMap<(Surface, Keystroke), &str> = HashMap::new();
-    for spec in commands() {
-        for surface in spec.surfaces {
-            for key in spec.keys {
-                let keystroke = parsed(spec, key);
-                if let Some(other) = taken.insert((*surface, keystroke), id(spec)) {
-                    panic!(
-                        "`{key}` on {surface:?} is taken twice: {other} and {}",
-                        id(spec)
-                    );
+    for selection in every_selection() {
+        let kind = selection.map(|selection| selection.kind);
+        let ctx = ctx(false, false, selection);
+        for surface in [Surface::Panel, Surface::StatusMenu] {
+            let mut taken: HashMap<Keystroke, &str> = HashMap::new();
+            for (spec, _) in for_surface(surface, &ctx) {
+                for key in keys_on(spec, kind) {
+                    if let Some(other) = taken.insert(parsed(spec, key), id(spec)) {
+                        let name = id(spec);
+                        panic!("`{key}` on {surface:?} is taken twice: {other} and {name}");
+                    }
+                }
+            }
+            for (spec, _) in for_surface(surface, &ctx) {
+                for key in spec.keys {
+                    let key = parsed(spec, key);
+                    assert!(taken.contains_key(&key), "{}, {ctx:?}", id(spec));
                 }
             }
         }
+    }
+}
+
+/// Commands that share their keys are one another's stand-ins on some kind of
+/// entry, and no other two share any.
+#[test]
+fn only_the_copies_of_a_card_and_a_network_share_keys() {
+    let mut shared = BTreeSet::new();
+    let panel = |spec: &&CommandSpec| spec.surfaces.contains(&Surface::Panel);
+    for spec in commands().iter().filter(panel) {
+        for other in commands().iter().filter(panel) {
+            let shares = spec.keys.iter().any(|key| other.keys.contains(key));
+            if shares && id(spec) < id(other) {
+                shared.insert((id(spec), id(other)));
+            }
+        }
+    }
+    let expected = [
+        ("entry.copy_code", "entry.copy_security_code"),
+        ("entry.copy_network", "entry.copy_number"),
+        ("entry.copy_network", "entry.copy_username"),
+        ("entry.copy_number", "entry.copy_username"),
+        ("entry.copy_password", "entry.copy_pin"),
+    ];
+    assert_eq!(shared, BTreeSet::from(expected));
+}
+
+/// The keys of a card and of a network, and that a value without a key can
+/// still be copied from the list.
+#[test]
+fn a_card_and_a_network_have_their_own_copies_under_the_known_keys() {
+    let meant = |key: &str, kind: SelectedKind| -> &str {
+        let ctx = ctx(false, false, Some(full(kind)));
+        let mut offered = for_surface(Surface::Panel, &ctx);
+        let found = offered.find(|(spec, _)| keys_on(spec, Some(kind)).contains(&key));
+        found.map_or("-", |(spec, _)| id(spec))
+    };
+    let card = |pin, security_code| SelectedKind::Card { pin, security_code };
+    for (kind, user, password, code) in [
+        (
+            SelectedKind::Web,
+            "entry.copy_username",
+            "entry.copy_password",
+            "entry.copy_code",
+        ),
+        (
+            SelectedKind::Wifi,
+            "entry.copy_network",
+            "entry.copy_password",
+            "entry.copy_code",
+        ),
+        (
+            card(true, true),
+            "entry.copy_number",
+            "entry.copy_pin",
+            "entry.copy_security_code",
+        ),
+        // The key of a value the card has not got copies what it always does.
+        (
+            card(false, true),
+            "entry.copy_number",
+            "entry.copy_password",
+            "entry.copy_security_code",
+        ),
+        (
+            card(true, false),
+            "entry.copy_number",
+            "entry.copy_pin",
+            "entry.copy_code",
+        ),
+    ] {
+        assert_eq!(meant("cmd-c", kind), user, "{kind:?}");
+        assert_eq!(meant("cmd-shift-c", kind), password, "{kind:?}");
+        assert_eq!(meant("alt-cmd-c", kind), code, "{kind:?}");
+        for (command, meant) in [
+            (CommandId::ENTRY_COPY_USERNAME, user),
+            (CommandId::ENTRY_COPY_PASSWORD, password),
+            (CommandId::ENTRY_COPY_CODE, code),
+        ] {
+            assert_eq!(by_the_same_keys(command, kind).as_str(), meant, "{kind:?}");
+            let picked = ctx(false, false, Some(full(kind)));
+            assert_eq!(enablement(command, &picked), Enabled, "{kind:?}");
+        }
+        assert_eq!(meant("cmd-shift-l", kind), "entry.copy_url", "{kind:?}");
     }
 }
 
@@ -199,6 +292,11 @@ fn every_command_has_its_keys() {
         ("entry.copy_username", &["cmd-c"]),
         ("entry.copy_password", &["cmd-shift-c"]),
         ("entry.copy_code", &["alt-cmd-c"]),
+        // On a Wi-Fi network and on a card, in the place of those three.
+        ("entry.copy_network", &["cmd-c"]),
+        ("entry.copy_number", &["cmd-c"]),
+        ("entry.copy_pin", &["cmd-shift-c"]),
+        ("entry.copy_security_code", &["alt-cmd-c"]),
         ("entry.copy_url", &["cmd-shift-l"]),
         ("entry.open_url", &["alt-enter"]),
         ("entry.show_in_app", &["cmd-o"]),
@@ -218,6 +316,7 @@ fn every_command_has_its_keys() {
         ("folder.new_folder", &["cmd-shift-n"]),
         ("vault.show_vault", &[]),
         ("vault.unlock", &[]),
+        ("vault.sign_in_vault", &[]),
         ("vault.sync_vault", &["cmd-r"]),
         ("vault.new_vault", &[]),
         ("vault.open_vault_file", &[]),
@@ -285,6 +384,10 @@ fn exactly_these_commands_touch_a_secret() {
             "entry.sap_login",
             "entry.copy_password",
             "entry.copy_code",
+            // Not the name of a network, which every phone nearby lists.
+            "entry.copy_number",
+            "entry.copy_pin",
+            "entry.copy_security_code",
             "entry.type_elsewhere",
         ]
     );
@@ -305,12 +408,30 @@ fn exactly_these_commands_touch_a_secret() {
 
 // ---------------------------------------------------------- availability --
 
-const KINDS: [SelectedKind; 4] = [
+const KINDS: [SelectedKind; 9] = [
     SelectedKind::Sap { production: false },
     SelectedKind::Sap { production: true },
     SelectedKind::Remote,
+    SelectedKind::Wifi,
+    FULL_CARD,
+    SelectedKind::Card {
+        pin: true,
+        security_code: false,
+    },
+    SelectedKind::Card {
+        pin: false,
+        security_code: true,
+    },
+    SelectedKind::Card {
+        pin: false,
+        security_code: false,
+    },
     SelectedKind::Web,
 ];
+const FULL_CARD: SelectedKind = SelectedKind::Card {
+    pin: true,
+    security_code: true,
+};
 const URLS: [UrlKind; 3] = [UrlKind::Empty, UrlKind::Web, UrlKind::Other];
 const BOTH: [bool; 2] = [false, true];
 
@@ -424,6 +545,8 @@ fn primary_action_by_kind() {
         ),
         (SelectedKind::Web, CommandId::ENTRY_OPEN_WEBSITE),
         (SelectedKind::Remote, CommandId::ENTRY_COPY_PASSWORD),
+        (SelectedKind::Wifi, CommandId::ENTRY_COPY_PASSWORD),
+        (FULL_CARD, CommandId::ENTRY_COPY_NUMBER),
     ] {
         assert_eq!(primary_command(&full(kind)), main, "{kind:?}");
         assert_eq!(
@@ -451,8 +574,9 @@ fn primary_action_by_kind() {
 
 /// The main action promises only what the entry can do: signing in needs an
 /// SAP system with a connection and a password, opening the website a web
-/// login with an http or https address. Everything else copies the password,
-/// or shows the entry in FerrisPass when it has none.
+/// login with an http or https address. A card always has a number to copy.
+/// Everything else copies the password, or shows the entry in FerrisPass when
+/// it has none.
 #[test]
 fn the_main_action_follows_from_what_the_entry_has() {
     for selection in every_selection().into_iter().flatten() {
@@ -468,6 +592,7 @@ fn the_main_action_follows_from_what_the_entry_has() {
                 CommandId::ENTRY_SAP_LOGIN
             }
             SelectedKind::Web if url == UrlKind::Web => CommandId::ENTRY_OPEN_WEBSITE,
+            SelectedKind::Card { .. } => CommandId::ENTRY_COPY_NUMBER,
             _ if has_password => CommandId::ENTRY_COPY_PASSWORD,
             _ => CommandId::ENTRY_SHOW_IN_APP,
         };
@@ -519,6 +644,8 @@ fn primary_label_names_the_main_action() {
         ),
         (SelectedKind::Web, "action.open_website.label"),
         (SelectedKind::Remote, "action.copy_password.label"),
+        (SelectedKind::Wifi, "action.copy_password.label"),
+        (FULL_CARD, "action.copy_number.label"),
     ] {
         assert_eq!(
             Some(primary_label(&full(kind)).to_string()),
@@ -534,6 +661,16 @@ fn primary_label_names_the_main_action() {
         Some(primary_label(&bare).to_string()),
         catalogue_text(Language::English, "action.show_in_app.label"),
     );
+}
+
+/// Copy user name and Copy network are harmless, but people press their key
+/// without looking.
+fn on_the_key_nobody_looks_at(spec: &CommandSpec) -> bool {
+    [
+        CommandId::ENTRY_COPY_USERNAME,
+        CommandId::ENTRY_COPY_NETWORK,
+    ]
+    .contains(&spec.id)
 }
 
 /// Signing in to a production system asks, with and without a search and
@@ -558,14 +695,14 @@ fn signing_in_to_a_production_system_always_asks() {
 }
 
 /// From an empty search every command in the table that touches a secret,
-/// Copy user name and Return, whatever it does, ask before they act on a
+/// Copy user name, Copy network and Return, whatever it does, ask before they act on a
 /// production system nobody picked. A new command that touches a secret is in
 /// this loop without anyone adding it. The others never ask.
 #[test]
 fn every_secret_command_asks_on_a_production_system_nobody_picked() {
     let covered: Vec<&str> = commands()
         .iter()
-        .filter(|spec| spec.touches_secret || spec.id == CommandId::ENTRY_COPY_USERNAME)
+        .filter(|spec| spec.touches_secret || on_the_key_nobody_looks_at(spec))
         .map(id)
         .collect();
     assert_eq!(
@@ -576,6 +713,10 @@ fn every_secret_command_asks_on_a_production_system_nobody_picked() {
             "entry.copy_username",
             "entry.copy_password",
             "entry.copy_code",
+            "entry.copy_network",
+            "entry.copy_number",
+            "entry.copy_pin",
+            "entry.copy_security_code",
             "entry.type_elsewhere",
         ]
     );
@@ -650,7 +791,7 @@ fn the_same_commands_wait_for_the_row_to_be_in_view() {
     for spec in commands() {
         assert_eq!(
             spec.id.waits_for_the_row(),
-            spec.touches_secret || spec.id == CommandId::ENTRY_COPY_USERNAME,
+            spec.touches_secret || on_the_key_nobody_looks_at(spec),
             "{}",
             id(spec)
         );
@@ -952,6 +1093,10 @@ fn panel_more_lists_every_panel_command() {
             "entry.copy_username",
             "entry.copy_password",
             "entry.copy_code",
+            "entry.copy_network",
+            "entry.copy_number",
+            "entry.copy_pin",
+            "entry.copy_security_code",
             "entry.copy_url",
             "entry.open_url",
             "entry.show_in_app",
@@ -965,8 +1110,9 @@ fn panel_more_lists_every_panel_command() {
     );
     // For an entry that has everything, the panel's list of all commands
     // offers every one of them, picked or not, with or without a search. Only
-    // a new entry is left to the pages without one. None is ever disabled:
-    // the list of all commands has no word for why.
+    // a new entry is left to the pages without one, and the copies of a card
+    // and of a network to those. None is ever disabled: the list of all
+    // commands has no word for why.
     for kind in KINDS {
         for explicit in BOTH {
             for query_empty in BOTH {
@@ -980,7 +1126,22 @@ fn panel_more_lists_every_panel_command() {
                 let with_an_entry: Vec<&str> = panel
                     .iter()
                     .copied()
-                    .filter(|command_id| *command_id != "app.new_entry")
+                    .filter(|command_id| match *command_id {
+                        "app.new_entry" => false,
+                        "entry.copy_network" => kind == SelectedKind::Wifi,
+                        "entry.copy_number" => matches!(kind, SelectedKind::Card { .. }),
+                        "entry.copy_pin" => matches!(kind, SelectedKind::Card { pin: true, .. }),
+                        "entry.copy_security_code" => {
+                            matches!(
+                                kind,
+                                SelectedKind::Card {
+                                    security_code: true,
+                                    ..
+                                }
+                            )
+                        }
+                        _ => true,
+                    })
                     .collect();
                 assert_eq!(
                     ids, with_an_entry,

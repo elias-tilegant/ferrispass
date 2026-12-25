@@ -132,6 +132,7 @@ impl AppState {
         self.deferred_conflicts.clear();
         self.sync_history.clear();
         self.connect_operations.advance();
+        self.no_copy_begins_any_more();
         self.connect_flow = None;
         self.pending_sync = None;
         self.reconnect_target = None;
@@ -172,12 +173,14 @@ impl AppState {
         self.vault = VaultStatus::Empty;
         self.active_vault_session_id = None;
         self.overlay = Overlay::None;
+        self.greeting.page_left();
         self.drop_file_conflict();
         self.merged_files.clear();
         self.save_status = SaveStatus::Idle;
         self.sync = None;
         self.sync_status = SyncStatus::Disconnected;
         self.connect_operations.advance();
+        self.no_copy_begins_any_more();
         self.connect_flow = None;
         self.pending_sync = None;
         self.reconnect_target = None;

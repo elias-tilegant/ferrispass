@@ -297,7 +297,7 @@ fn a_copy_that_stays_shows_the_full_level_and_no_countdown(cx: &mut TestAppConte
     bench.copy(None, cx);
     let steps = fake::steps();
     assert_eq!(image(), (false, LEVELS));
-    assert_eq!(name(), "FerrisPass, copy on the clipboard");
+    assert_eq!(name(), "FerrisPass, something copied is on the clipboard");
     assert_eq!(value(), None);
     for _ in 0..600 {
         pass(SECOND, cx);
@@ -306,7 +306,7 @@ fn a_copy_that_stays_shows_the_full_level_and_no_countdown(cx: &mut TestAppConte
     let menu = menu_now(cx);
     assert_eq!(
         row(&menu, CommandId::APP_CLEAR_COPY).unwrap().label,
-        "Clear copy now"
+        "Clear clipboard now"
     );
 }
 
@@ -412,7 +412,7 @@ fn the_name_stays_while_the_seconds_are_the_value(cx: &mut TestAppContext) {
     let (last, counting) = names.split_last().unwrap();
     assert_eq!(counting.len(), 8);
     for name in counting {
-        assert_eq!(name, "FerrisPass, copy on the clipboard");
+        assert_eq!(name, "FerrisPass, something copied is on the clipboard");
     }
     assert_eq!(last, "FerrisPass, unlocked");
 
@@ -430,7 +430,7 @@ fn the_name_and_the_value_speak_german(cx: &mut TestAppContext) {
         let bench = bench(cx);
         assert_eq!(name(), "FerrisPass, entsperrt");
         bench.copy(Some(SECOND * 2), cx);
-        assert_eq!(name(), "FerrisPass, Kopie in der Zwischenablage");
+        assert_eq!(name(), "FerrisPass, Kopiertes in der Zwischenablage");
         assert_eq!(value().as_deref(), Some("noch 2 Sekunden"));
         pass(SECOND, cx);
         assert_eq!(value().as_deref(), Some("noch 1 Sekunde"));
@@ -468,7 +468,7 @@ fn the_menu_reads_from_top_to_bottom_in_both_languages() {
             vec!["Quick Access", "Open FerrisPass"],
             vec![
                 "Sync now",
-                "Clear copy now (7 seconds left)",
+                "Clear clipboard now (7 seconds left)",
                 "Lock everything"
             ],
             vec!["Settings", "Quit"],
@@ -490,7 +490,7 @@ fn the_menu_reads_from_top_to_bottom_in_both_languages() {
         let menu = menu::build(&facts, now, Local::now());
         assert_eq!(
             menu.status,
-            ["2 Tresore offen", "Abgeglichen vor 3 Minuten"]
+            ["2 Tresore offen", "Vor 3 Minuten abgeglichen"]
         );
         assert_eq!(
             labels(&menu),
@@ -498,7 +498,7 @@ fn the_menu_reads_from_top_to_bottom_in_both_languages() {
                 vec!["Schnellzugriff", "FerrisPass öffnen"],
                 vec![
                     "Jetzt abgleichen",
-                    "Kopie jetzt löschen (noch 7 Sekunden)",
+                    "Zwischenablage jetzt leeren (noch 7 Sekunden)",
                     "Alles sperren"
                 ],
                 vec!["Einstellungen", "Beenden"],
@@ -507,7 +507,7 @@ fn the_menu_reads_from_top_to_bottom_in_both_languages() {
         let menu = menu::build(&locked, now, Local::now());
         assert_eq!(
             menu.status,
-            ["Alle Tresore gesperrt", "Abgeglichen vor 3 Minuten"]
+            ["Alle Tresore gesperrt", "Vor 3 Minuten abgeglichen"]
         );
         let sync = row(&menu, CommandId::APP_SYNC_NOW).unwrap();
         assert!(!sync.enabled);
@@ -580,12 +580,12 @@ fn the_time_since_the_last_sync_is_given_in_its_largest_unit() {
         (-90, "Synced just now", "Gerade abgeglichen"),
         (0, "Synced just now", "Gerade abgeglichen"),
         (59, "Synced just now", "Gerade abgeglichen"),
-        (60, "Synced 1 minute ago", "Abgeglichen vor 1 Minute"),
-        (3_599, "Synced 59 minutes ago", "Abgeglichen vor 59 Minuten"),
-        (3_600, "Synced 1 hour ago", "Abgeglichen vor 1 Stunde"),
-        (86_399, "Synced 23 hours ago", "Abgeglichen vor 23 Stunden"),
-        (86_400, "Synced 1 day ago", "Abgeglichen vor 1 Tag"),
-        (259_200, "Synced 3 days ago", "Abgeglichen vor 3 Tagen"),
+        (60, "Synced 1 minute ago", "Vor 1 Minute abgeglichen"),
+        (3_599, "Synced 59 minutes ago", "Vor 59 Minuten abgeglichen"),
+        (3_600, "Synced 1 hour ago", "Vor 1 Stunde abgeglichen"),
+        (86_399, "Synced 23 hours ago", "Vor 23 Stunden abgeglichen"),
+        (86_400, "Synced 1 day ago", "Vor 1 Tag abgeglichen"),
+        (259_200, "Synced 3 days ago", "Vor 3 Tagen abgeglichen"),
     ] {
         assert_eq!(line(seconds), english);
         shown_in::with(Language::German, || assert_eq!(line(seconds), german));
@@ -675,12 +675,12 @@ fn the_menu_gives_the_seconds_left_at_the_moment_it_opens(cx: &mut TestAppContex
     assert_eq!(clear(cx), None);
     bench.copy(Some(SECOND * 10), cx);
     let set = fake::steps().len();
-    assert_eq!(clear(cx).unwrap(), "Clear copy now (10 seconds left)");
+    assert_eq!(clear(cx).unwrap(), "Clear clipboard now (10 seconds left)");
     // Between two looks as well, and without a new menu for each second.
     pass(SECOND * 27 / 10, cx);
-    assert_eq!(clear(cx).unwrap(), "Clear copy now (8 seconds left)");
+    assert_eq!(clear(cx).unwrap(), "Clear clipboard now (8 seconds left)");
     pass(SECOND * 64 / 10, cx);
-    assert_eq!(clear(cx).unwrap(), "Clear copy now (1 second left)");
+    assert_eq!(clear(cx).unwrap(), "Clear clipboard now (1 second left)");
     let menus = fake::steps()
         .split_off(set)
         .into_iter()

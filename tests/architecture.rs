@@ -1871,13 +1871,21 @@ const LOCK_CALL_SITES: &[(&str, &str, &str)] = &[
     // its row in the action list call the panel's function of the same name,
     // and that one calls the menu bar item's.
     ("src/app/services/menubar/mod.rs", "run", "lock_all"),
+    // The same, once the editor in the window has its answer.
+    (
+        "src/app/services/menubar/mod.rs",
+        "an_unsaved_entry_blocks_it",
+        "lock_all",
+    ),
     ("src/ui/windows/panel/view.rs", "on_lock_all", "lock_all"),
     ("src/ui/windows/panel/view.rs", "perform", "lock_all"),
     ("src/ui/windows/panel/view.rs", "lock_all", "lock_all"),
-    // Cmd+L in the settings and in the first start, which call the menu bar
-    // item's too.
+    // Cmd+L in the settings, in the first start and in "About FerrisPass",
+    // which call the menu bar item's too.
     ("src/ui/windows/settings/mod.rs", "on_lock", "lock_all"),
+    ("src/ui/windows/about.rs", "on_lock", "lock_all"),
     ("src/ui/windows/start/mod.rs", "on_lock", "lock_all"),
+    ("src/ui/windows/connect/mod.rs", "on_lock", "lock_all"),
     // The one place for each part of it.
     ("src/app/services/lock.rs", "lock_all", "lock_vault"),
     ("src/app/services/lock.rs", "wipe", "clear_owned"),
@@ -1886,7 +1894,7 @@ const LOCK_CALL_SITES: &[(&str, &str, &str)] = &[
     // Quitting waits a moment for it.
     ("src/app/services/lock.rs", "new", "stop_all"),
     ("src/app/services/launches.rs", "delete_all", "purge_all"),
-    // Clear copy now, in the menu bar item and in the quick access panel: the
+    // Clear clipboard now, in the menu bar item and in the quick access panel: the
     // user wants the copy gone and the vault open.
     ("src/app/services/menubar/mod.rs", "handle", "clear_owned"),
     ("src/app/services/copy_clock.rs", "clear_now", "clear_owned"),

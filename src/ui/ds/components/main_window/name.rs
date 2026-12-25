@@ -103,7 +103,7 @@ pub(super) fn joins(c: char) -> bool {
 
 /// Where each character of `text` starts, as somebody sees them. A family of
 /// four is one, and so is a letter with its accent.
-pub(super) fn starts(text: &str) -> impl Iterator<Item = usize> {
+pub(in crate::ui::ds::components) fn starts(text: &str) -> impl Iterator<Item = usize> {
     let mut joined = false;
     text.char_indices().filter_map(move |(at, c)| {
         let own = !joins(c) && !joined;
@@ -576,6 +576,16 @@ impl CutValue {
     }
 }
 
+/// `name` with at most `most` of its characters, for a sentence. The end stays,
+/// since that of a file says what kind it is.
+pub fn in_a_sentence(name: &SharedString, most: usize) -> SharedString {
+    if seen(name) <= most {
+        name.clone()
+    } else {
+        without_the_middle(name, most)
+    }
+}
+
 /// `value` with `keep` of its characters, as somebody sees them, and an
 /// ellipsis for the others in the middle. A dot, a hyphen, an underscore or a
 /// space next to the ellipsis goes as well: "sap-router ... .example" would
@@ -731,6 +741,8 @@ pub(super) struct Fitting {
     leaves_out: bool,
     /// Whether a shorter wording stands where the longest would end.
     at_the_end: bool,
+    /// Whether a wording stands in the middle of its room.
+    in_the_middle: bool,
     shown: Option<usize>,
 }
 
@@ -781,6 +793,7 @@ impl Fitting {
             after: None,
             leaves_out: false,
             at_the_end: false,
+            in_the_middle: false,
             shown: None,
         }
     }
@@ -809,6 +822,11 @@ impl Fitting {
     /// a line.
     pub fn at_the_end(mut self) -> Self {
         self.at_the_end = true;
+        self
+    }
+
+    pub fn in_the_middle(mut self) -> Self {
+        self.in_the_middle = true;
         self
     }
 
@@ -893,6 +911,9 @@ impl Element for Fitting {
             let mut origin = bounds.origin;
             if fits && self.at_the_end {
                 origin.x += bounds.size.width - wide;
+            }
+            if fits && self.in_the_middle {
+                origin.x += (bounds.size.width - wide) / 2.;
             }
             words.prepaint_at(origin, window, cx);
             if !fits || (self.leaves_out && at > 0) {
@@ -1037,6 +1058,13 @@ mod tests {
         let width = cx.update(|window, _| u(FADE).to_pixels(window.rem_size()));
         assert_eq!(fade.right(), px(120.), "at the end of the place");
         assert!((fade.size.width - width).abs() < px(0.5), "{fade:?}");
+    }
+
+    #[test]
+    fn a_name_in_a_sentence_is_whole_up_to_its_limit() {
+        let name: SharedString = "Rücksendeschein.pdf".into();
+        assert_eq!(in_a_sentence(&name, 19), name);
+        assert_eq!(in_a_sentence(&name, 18), "Rücksende\u{2026}chein.pdf");
     }
 
     /// The dot between two parts of a name goes with the part that is cut, and

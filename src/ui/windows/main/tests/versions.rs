@@ -7,11 +7,13 @@ use std::collections::{BTreeSet, HashSet};
 use gpui::{ElementId, MouseClickEvent, MouseDownEvent};
 
 use super::super::versions::line_id;
+use super::edit::tests::Saved;
 use super::unseen::Dice;
 use super::*;
-use crate::app::actions::{DuplicateEntry, EditEntry, MainPrimary, MoveEntryToGroup};
+use crate::app::actions::{DuplicateEntry, EditEntry, MainPrimary, MoveEntryToGroup, OpenWhatsNew};
 use crate::app::services::settings::change_in_memory;
-use crate::keepass::append_version;
+use crate::keepass::{BroughtBack, append_version};
+use crate::ui::ds::components::main_window::heard;
 use crate::ui::vm::main::{Place, Shows, WayBack};
 
 /// The passwords the entry has had, the first one first.
@@ -131,7 +133,7 @@ impl App {
         })
     }
 
-    fn eye(&self, cx: &mut TestAppContext) {
+    fn old_eye(&self, cx: &mut TestAppContext) {
         self.with(cx, |view, window, cx| {
             view.toggle_in_version(&ClickEvent::default(), FieldId::Password, window, cx);
         });
@@ -360,7 +362,7 @@ fn an_old_password_covers_itself_again(cx: &mut TestAppContext) {
     let shows = |cx: &mut TestAppContext| app.old_password_on_screen(cx);
     let drawn = |cx: &mut TestAppContext| app.at(cx, "fp-field-secret").is_some();
     assert!(shows(cx).is_none() && !drawn(cx), "covered at first");
-    app.eye(cx);
+    app.old_eye(cx);
     assert!(shows(cx).as_deref() == Some(PASSWORDS[0]) && drawn(cx));
     app.view.update(cx, |view, cx| {
         view.covered = true;
@@ -373,7 +375,7 @@ fn an_old_password_covers_itself_again(cx: &mut TestAppContext) {
     app.wait(cx, Duration::from_secs(2));
     assert!(shows(cx).is_none() && !drawn(cx), "after a minute");
 
-    app.eye(cx);
+    app.old_eye(cx);
     app.see(cx).deactivate_window();
     cx.run_until_parked();
     assert!(shows(cx).is_none(), "another app is in front");
@@ -383,14 +385,14 @@ fn an_old_password_covers_itself_again(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(shows(cx).is_none(), "and it does not come back");
 
-    app.eye(cx);
+    app.old_eye(cx);
     app.keys(cx, "escape");
     app.wait(cx, A_MOMENT);
     app.click_on(cx, "fp-version-2");
     assert!(shows(cx).is_none(), "nor on the way there again");
 
     app.wait(cx, A_MOMENT);
-    app.eye(cx);
+    app.old_eye(cx);
     app.lock(cx);
     assert!(shows(cx).is_none(), "nor after a lock");
 }
@@ -401,7 +403,7 @@ fn an_old_password_covers_itself_again(cx: &mut TestAppContext) {
 fn the_password_of_today_stays_covered_beside_an_old_one(cx: &mut TestAppContext) {
     let app = open(cx, with_versions());
     let key = app.open_a_version(cx, 0);
-    app.eye(cx);
+    app.old_eye(cx);
     assert!(app.old_password_on_screen(cx).is_some());
     app.view.read_with(cx, |view, cx| {
         let today = view.revealed_value(&key, &FieldId::Password, cx);
@@ -416,10 +418,10 @@ fn the_eye_of_a_version_waits_until_it_was_seen(cx: &mut TestAppContext) {
     let app = open(cx, with_versions());
     app.open_the_list(cx);
     app.click_on(cx, "fp-version-1");
-    app.eye(cx);
+    app.old_eye(cx);
     assert!(app.old_password_on_screen(cx).is_none());
     app.wait(cx, A_MOMENT);
-    app.eye(cx);
+    app.old_eye(cx);
     assert!(app.old_password_on_screen(cx).is_some());
 }
 
@@ -437,12 +439,118 @@ fn no_advice_is_followed_from_a_version(cx: &mut TestAppContext) {
     app.wait(cx, Duration::from_secs(2));
     assert_eq!(app.on_versions(cx), Some(None));
     app.with(cx, |view, window, cx| view.press_return_apart(window, cx));
-    assert_eq!(app.overlay(cx), Overlay::None);
+    assert!(!app.is_editing(cx));
     assert_eq!(app.on_versions(cx), Some(None));
     app.keys(cx, "escape");
     app.wait(cx, Duration::from_secs(2));
     app.with(cx, |view, window, cx| view.press_return_apart(window, cx));
-    assert_ne!(app.overlay(cx), Overlay::None, "and there it is again");
+    assert!(app.is_editing(cx), "and there it is again");
+}
+
+// ------------------------------------------------------------- the editor --
+
+/// The form stands in the place of the page that has the verb. No key and no
+/// command goes past it, and a press that comes too late is about nothing.
+#[gpui::test]
+fn nothing_leads_from_the_form_to_the_versions(cx: &mut TestAppContext) {
+    let app = open(cx, with_versions());
+    let key = app.pick(cx, "Bookshop");
+    app.wait(cx, A_MOMENT);
+    let says_it = |cx: &mut TestAppContext| {
+        let heard = heard::again(&mut app.see(cx));
+        let mut names = heard.iter().map(|it| it.name.as_str());
+        names.any(|name| name == "3 earlier versions")
+    };
+    assert!(says_it(cx), "on the page");
+    app.keys(cx, "cmd-e");
+    assert!(app.is_editing(cx) && !says_it(cx), "in the form");
+    app.wait(cx, A_MOMENT);
+    app.with(cx, |view, window, cx| {
+        view.open_versions(&by_key(), &key, window, cx);
+        let click = by_mouse(view, 1, cx);
+        view.open_versions(&click, &key, window, cx);
+    });
+    for keys in [
+        "cmd-c",
+        "cmd-y",
+        "cmd-d",
+        "cmd-e",
+        "cmd-z",
+        "shift-tab",
+        "tab",
+    ] {
+        app.keys(cx, keys);
+        assert_eq!(app.on_versions(cx), None, "{keys}");
+    }
+    assert!(app.is_editing(cx));
+    assert!(
+        !app.view
+            .read_with(cx, |view, _| view.vm.is_among_versions())
+    );
+}
+
+/// "+" makes a new entry from the page of a version as well. Whoever gives it
+/// up is back at that version, and whoever saves it sees the new entry.
+#[gpui::test]
+fn a_new_entry_begins_over_a_version(cx: &mut TestAppContext) {
+    let saved = Saved::open(cx, with_versions());
+    let app = &saved.app;
+    let key = app.open_a_version(cx, 1);
+    app.keys(cx, "cmd-n");
+    assert!(app.is_editing(cx));
+    app.wait(cx, A_MOMENT);
+    // The buttons of the version are not there, and no press means them.
+    app.with(cx, |view, window, cx| {
+        view.bring_back(&by_key(), window, cx)
+    });
+    app.old_eye(cx);
+    assert!(app.old_password_on_screen(cx).is_none());
+    assert!(app.password_of_today(cx, &key).as_deref() == Some(PASSWORDS[3]));
+    app.keys(cx, "escape");
+    assert!(!app.is_editing(cx));
+    assert_eq!(app.on_versions(cx), Some(Some(1)), "one thing at a time");
+
+    app.wait(cx, A_MOMENT);
+    app.keys(cx, "cmd-n");
+    app.with(cx, |view, window, cx| {
+        view.type_the_name("Library", window, cx)
+    });
+    app.keys(cx, "cmd-s");
+    let new = app.id(cx, "Library");
+    assert_eq!(app.shown(cx), Some(new));
+    assert_eq!(app.on_versions(cx), None);
+    assert!(
+        !app.view
+            .read_with(cx, |view, _| view.vm.is_among_versions())
+    );
+}
+
+/// Neither the form nor what it stands in for can say how long a copy has
+/// left, so the head of the list does.
+#[gpui::test]
+fn the_form_leaves_a_copy_to_the_head_of_the_list(cx: &mut TestAppContext) {
+    let app = open(cx, with_versions());
+    let in_the_head = |cx: &mut TestAppContext| {
+        app.view
+            .read_with(cx, |view, _| view.copy_elsewhere().is_some())
+    };
+    app.pick(cx, "Bookshop");
+    app.wait(cx, A_MOMENT);
+    app.keys(cx, "cmd-shift-c");
+    assert!(app.copied().as_deref() == Some(PASSWORDS[3]) && !in_the_head(cx));
+    app.keys(cx, "cmd-e");
+    assert!(app.is_editing(cx) && in_the_head(cx));
+    app.keys(cx, "escape");
+    assert!(!in_the_head(cx), "its line is there again");
+
+    app.open_a_version(cx, 1);
+    app.with(cx, |view, window, cx| {
+        let label = SharedString::from("Password");
+        view.copy_from_version(&by_key(), FieldId::Password, label, window, cx);
+    });
+    assert!(app.copied().as_deref() == Some(PASSWORDS[1]) && !in_the_head(cx));
+    app.keys(cx, "cmd-n");
+    assert!(app.is_editing(cx) && in_the_head(cx));
 }
 
 // ------------------------------------------------------- a sync meanwhile --
@@ -451,7 +559,7 @@ fn no_advice_is_followed_from_a_version(cx: &mut TestAppContext) {
 fn a_sync_shows_the_list_anew(cx: &mut TestAppContext) {
     let app = open(cx, with_versions());
     app.open_a_version(cx, 1);
-    app.eye(cx);
+    app.old_eye(cx);
     app.the_sync_does(cx, new_password);
     assert_eq!(app.on_versions(cx), Some(None), "back to the list");
     assert_eq!(app.list_len(cx), 4);
@@ -466,7 +574,7 @@ fn a_sync_shows_the_list_anew(cx: &mut TestAppContext) {
 fn a_sync_of_another_entry_leaves_the_version_open(cx: &mut TestAppContext) {
     let app = open(cx, with_versions());
     app.open_a_version(cx, 1);
-    app.eye(cx);
+    app.old_eye(cx);
     app.the_sync_does(cx, |database| {
         change_entry(database, "Alone", |mut entry| {
             entry.set_protected(fields::PASSWORD, "pw-other");
@@ -634,7 +742,7 @@ fn a_version_comes_back_and_goes_again(cx: &mut TestAppContext) {
 
     // What it was is on top of the list, and the same way leads to it.
     app.open_a_version(cx, 0);
-    app.eye(cx);
+    app.old_eye(cx);
     assert!(app.old_password_on_screen(cx).as_deref() == Some(PASSWORDS[3]));
     app.click_on(cx, "fp-main-action");
     assert!(app.password_of_today(cx, &key).as_deref() == Some(PASSWORDS[3]));
@@ -652,6 +760,57 @@ fn a_late_press_brings_nothing_back(cx: &mut TestAppContext) {
     });
     assert_eq!(app.on_versions(cx), Some(None), "the list, anew");
     assert!(app.password_of_today(cx, &key).as_deref() == Some("pw-of-another-mac"));
+}
+
+/// The page about a version of FerrisPass lies over one of the entry. What it
+/// showed is covered, a press that was on its way does nothing, and Escape
+/// leads back to where somebody was.
+#[gpui::test]
+fn the_page_about_the_app_leads_back_to_the_version(cx: &mut TestAppContext) {
+    let app = open(cx, with_versions());
+    app.the_sync_does(cx, keeps_no_versions);
+    let key = app.open_a_version(cx, 1);
+    app.old_eye(cx);
+    assert!(app.old_password_on_screen(cx).is_some());
+    let press = |cx: &mut TestAppContext| {
+        app.with(cx, |view, window, cx| {
+            view.bring_back(&ClickEvent::default(), window, cx);
+        });
+    };
+    press(cx);
+    assert!(app.asks(cx), "a question first");
+
+    app.dispatch(cx, &OpenWhatsNew);
+    assert!(app.at(cx, "fp-news").is_some());
+    assert!(!app.asks(cx), "it is gone");
+    app.wait(cx, A_MOMENT);
+    press(cx);
+    assert!(!app.asks(cx), "nobody sees what it means");
+    app.with(cx, |view, _, _| assert!(view.the_versions().is_none()));
+
+    app.keys(cx, "escape");
+    assert!(app.at(cx, "fp-news").is_none());
+    assert_eq!(app.on_versions(cx), Some(Some(1)), "the same version");
+    assert!(app.old_password_on_screen(cx).is_none(), "covered");
+
+    // It is on the screen again with the next frame, and not before.
+    let means = |cx: &mut TestAppContext, closes: bool| {
+        app.wait(cx, A_MOMENT);
+        app.with(cx, |view, window, cx| {
+            if closes {
+                view.close_news(window, cx);
+            }
+            let now = cx.background_executor().now();
+            view.means_the_versions(now, window, cx)
+        })
+    };
+    assert!(means(cx, false));
+    app.dispatch(cx, &OpenWhatsNew);
+    assert!(!means(cx, true));
+    assert!(means(cx, false));
+    app.keys(cx, "escape");
+    assert_eq!(app.on_versions(cx), Some(None), "and the list before it");
+    assert!(app.password_of_today(cx, &key).as_deref() == Some(PASSWORDS[3]));
 }
 
 /// The vault refuses, because the entry is another one than the page knows.
@@ -711,7 +870,7 @@ fn what_comes_back_is_what_was_on_the_page(cx: &mut TestAppContext) {
             view.open_version(&ClickEvent::default(), number, window, cx);
         });
         app.wait(cx, A_MOMENT);
-        app.eye(cx);
+        app.old_eye(cx);
         let read = app.old_password_on_screen(cx).expect("the password");
         let today = app.password_of_today(cx, &key).expect("a password");
         match dice.below(3) {
@@ -805,6 +964,60 @@ fn a_yes_does_not_outlive_a_sync(cx: &mut TestAppContext) {
     assert!(app.password_of_today(cx, &key).as_deref() == Some("pw-of-another-mac"));
 }
 
+/// The save of the last change did not get through. Until it does, the page of
+/// a version says so in the place of its button, and nothing comes back.
+#[gpui::test]
+fn nothing_comes_back_before_the_last_change_is_saved(cx: &mut TestAppContext) {
+    let saved = Saved::open(cx, with_versions());
+    let app = &saved.app;
+    let why = tr!("versions.edit_waits");
+    let says_why = |cx: &mut TestAppContext| {
+        let heard = heard::again(&mut app.see(cx));
+        heard.iter().any(|it| it.name == *why || it.value == *why)
+    };
+    let key = app.pick(cx, "Bookshop");
+    app.keys(cx, "cmd-e");
+    app.with(cx, |view, window, cx| {
+        view.type_the_name("Bookshop at the market", window, cx);
+    });
+    saved.disk_works(false);
+    app.keys(cx, "cmd-s");
+    app.wait(cx, A_MOMENT);
+    app.keys(cx, "escape");
+    assert!(!app.is_editing(cx), "the vault has the change");
+    app.wait(cx, A_MOMENT);
+    app.click_on(cx, "fp-quiet-verb");
+    app.wait(cx, A_MOMENT);
+    app.click_on(cx, "fp-version-2");
+    app.wait(cx, A_MOMENT);
+    assert_eq!(app.on_versions(cx), Some(Some(2)));
+    assert!(says_why(cx) && app.at(cx, "fp-main-action").is_none());
+    let generation = |cx: &mut TestAppContext| {
+        app.state
+            .update(cx, |state, _| state.document_for_test().generation())
+    };
+    let before = generation(cx);
+    app.with(cx, |view, window, cx| {
+        view.bring_back(&by_key(), window, cx)
+    });
+    app.state.update(cx, |state, cx| {
+        let seen = state.open_vault().expect("open").versions(key.as_str(), 0);
+        let seen = seen.expect("the entry").seen;
+        let came = state.bring_back_version(key.as_str(), 2, seen, true, cx);
+        assert_eq!(came.expect("the entry"), BroughtBack::EditWaits);
+    });
+    assert_eq!(generation(cx), before);
+    assert_eq!(app.on_versions(cx), Some(Some(2)), "it stays where it is");
+
+    saved.disk_works(true);
+    app.state.update(cx, |state, cx| state.save_on_request(cx));
+    cx.run_until_parked();
+    assert!(!says_why(cx));
+    app.wait(cx, A_MOMENT);
+    app.click_on(cx, "fp-main-action");
+    assert!(app.password_of_today(cx, &key).as_deref() == Some(PASSWORDS[1]));
+}
+
 /// An entry in the trash can be read, and no way back is offered.
 #[gpui::test]
 fn nothing_comes_back_in_the_trash(cx: &mut TestAppContext) {
@@ -828,7 +1041,7 @@ fn nothing_comes_back_in_the_trash(cx: &mut TestAppContext) {
         };
         assert!(matches!(one.back, WayBack::None(_)));
     });
-    app.eye(cx);
+    app.old_eye(cx);
     assert!(app.old_password_on_screen(cx).is_some());
     app.with(cx, |view, window, cx| {
         view.bring_back(&ClickEvent::default(), window, cx);

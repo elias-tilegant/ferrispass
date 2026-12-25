@@ -251,7 +251,7 @@ fn a_failed_undo_is_seen_and_can_be_tried_again(cx: &mut TestAppContext) {
     });
 }
 
-/// ⌘Z with the keyboard in the search field, after "Delete Entry" of the menu
+/// ⌘Z with the keyboard in the search field, after "Move Entry to Trash" of the menu
 /// bar. The field has an undo of its own, for what was typed after that.
 #[gpui::test]
 fn undo_takes_the_entry_back_from_the_search(cx: &mut TestAppContext) {

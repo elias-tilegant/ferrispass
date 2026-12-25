@@ -6,26 +6,41 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::io::Read as _;
+use std::io;
 use std::path::Path;
 use std::sync::Arc;
 
-use keepass::db::{EntryId, Value};
+use keepass::db::{AttachmentId, EntryId, EntryRef, Value};
 use zeroize::Zeroizing;
 
 use super::VaultDocument;
+use super::editing::Unsaved;
 use crate::keepass::limits::{MAX_FILES_OF_AN_ENTRY, MAX_NEW_FILE_BYTES};
 
+mod of_an_entry;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 /// A file of an entry. A clone shares the contents, and they are wiped when
 /// the last one is dropped.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct EntryFile {
     name: String,
     contents: Arc<Zeroizing<Vec<u8>>>,
+    /// Whether the vault keeps it as unreadable in memory as a password.
+    is_protected: bool,
 }
+
+/// Whether it is protected depends on the program that has added it, and nobody
+/// sees it. So it makes no other file of it for a person, see
+/// [`EntryFile::is_exactly`].
+impl PartialEq for EntryFile {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name && self.contents == other.contents
+    }
+}
+
+impl Eq for EntryFile {}
 
 /// The name is the person's own text, so only the size is printed.
 impl std::fmt::Debug for EntryFile {
@@ -62,29 +77,24 @@ impl EntryFile {
             return Err(FileTrouble::TooLarge(name.to_string()));
         }
         Ok(Self {
-            name: name.to_string(),
+            name: a_name(name),
             contents: Arc::new(contents),
+            is_protected: true,
         })
     }
 
     /// Reads a file somebody chose. It can be on a slow disk or a server, so
     /// this belongs on a background thread.
     pub fn read(path: &Path) -> Result<Self, FileTrouble> {
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
-        // The vault is XML, which has no way to write most of these.
-        let name = name.replace(char::is_control, "_");
+        let name = a_name(&path.file_name().unwrap_or_default().to_string_lossy());
         let unreadable = |_| FileTrouble::Unreadable(name.clone());
         // Asked before opening: opening a pipe waits for whoever writes to it.
         let about = fs::metadata(path).map_err(unreadable)?;
         if !about.is_file() {
             return Err(FileTrouble::NotAFile(name));
         }
-        let mut contents = Zeroizing::new(Vec::new());
-        // One byte more than fits is enough to know that it is too large.
-        fs::File::open(path)
-            .and_then(|file| file.take(MAX_NEW_FILE_BYTES + 1).read_to_end(&mut contents))
-            .map_err(unreadable)?;
-        Self::new(&name, contents)
+        let contents = fs::File::open(path).and_then(contents_of);
+        Self::new(&name, contents.map_err(unreadable)?)
     }
 
     pub fn name(&self) -> &str {
@@ -117,9 +127,45 @@ impl EntryFile {
         Self { name, ..self }
     }
 
-    /// For the vault, which keeps it as unreadable in memory as a password.
+    /// For the vault.
     pub(super) fn value(&self) -> Value<Vec<u8>> {
-        Value::protected(self.contents.to_vec())
+        let contents = self.contents.to_vec();
+        if self.is_protected {
+            Value::protected(contents)
+        } else {
+            Value::unprotected(contents)
+        }
+    }
+
+    /// Whether a vault with the one is the same as with the other. A merge
+    /// protects both if only one is protected.
+    pub(super) fn is_exactly(&self, other: &Self) -> bool {
+        self == other && self.is_protected == other.is_protected
+    }
+}
+
+/// The vault is XML, which has no way to write most of the signs replaced here.
+fn a_name(name: &str) -> String {
+    let is_none = |sign: char| sign.is_control() || matches!(sign, '\u{fffe}' | '\u{ffff}');
+    match name.replace(is_none, "_") {
+        name if name.is_empty() => "_".to_string(),
+        name => name,
+    }
+}
+
+/// Reads into memory that has room for all of it from the start. A list that
+/// grows is copied, and nobody wipes the memory it had before.
+fn contents_of(mut file: impl io::Read) -> io::Result<Zeroizing<Vec<u8>>> {
+    // One byte more than fits is enough to know that it is too large.
+    let mut room = Zeroizing::new(vec![0; MAX_NEW_FILE_BYTES as usize + 1]);
+    let mut size = 0;
+    loop {
+        match file.read(&mut room[size..]) {
+            Ok(0) => return Ok(Zeroizing::new(room[..size].to_vec())),
+            Ok(more) => size += more,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
     }
 }
 
@@ -162,10 +208,11 @@ impl FileWrites {
 }
 
 /// The files of one version of an entry by their names, which are all
-/// different.
-type ByName<'a> = HashMap<&'a str, &'a EntryFile>;
+/// different. An entry can have a hundred thousand, so nobody looks for one in
+/// the list.
+pub(super) type ByName<'a> = HashMap<&'a str, &'a EntryFile>;
 
-fn by_name(files: &[EntryFile]) -> ByName<'_> {
+pub(super) fn by_name(files: &[EntryFile]) -> ByName<'_> {
     files.iter().map(|file| (file.name(), file)).collect()
 }
 
@@ -228,9 +275,65 @@ pub(super) fn are_too_large(sizes: impl Iterator<Item = u64>) -> bool {
     sizes.fold(0, u64::saturating_add) > MAX_FILES_OF_AN_ENTRY
 }
 
+/// See [`EntryFile::is_exactly`].
+pub(super) fn are_exactly(files: &[EntryFile], others: &[EntryFile]) -> bool {
+    files.len() == others.len()
+        && files
+            .iter()
+            .zip(others)
+            .all(|(file, other)| file.is_exactly(other))
+}
+
 /// The vault has them in no order.
 pub(super) fn sort(files: &mut [EntryFile]) {
     files.sort_by(|one, other| one.name.cmp(&other.name));
+}
+
+/// Contents somebody holds already. A file is large, and all the versions of an
+/// entry can have the same one, so what is equal is in memory once.
+#[derive(Default)]
+pub(super) struct Contents(Vec<Arc<Zeroizing<Vec<u8>>>>);
+
+impl Contents {
+    pub(super) fn of<'a>(files: impl Iterator<Item = &'a EntryFile>) -> Self {
+        let mut contents = Self::default();
+        for file in files {
+            let is_there = contents.0.iter().any(|it| Arc::ptr_eq(it, &file.contents));
+            if !is_there {
+                contents.0.push(Arc::clone(&file.contents));
+            }
+        }
+        contents
+    }
+
+    /// The files of an entry or of an earlier version. `numbers` is what has
+    /// been read from this database so far: in another one, or after a change,
+    /// the same number can be another file.
+    pub(super) fn files_of(
+        &mut self,
+        entry: &EntryRef<'_>,
+        numbers: &mut HashMap<AttachmentId, Arc<Zeroizing<Vec<u8>>>>,
+    ) -> Vec<EntryFile> {
+        let files = entry.named_attachments().map(|(name, attachment)| {
+            let contents = numbers.entry(attachment.id()).or_insert_with(|| {
+                let read = attachment.data.get();
+                if let Some(known) = self.0.iter().find(|it| it.as_slice() == read.as_slice()) {
+                    return Arc::clone(known);
+                }
+                let contents = Arc::new(Zeroizing::new(read.clone()));
+                self.0.push(Arc::clone(&contents));
+                contents
+            });
+            EntryFile {
+                name: name.to_string(),
+                contents: Arc::clone(contents),
+                is_protected: attachment.data.is_protected(),
+            }
+        });
+        let mut files: Vec<EntryFile> = files.collect();
+        sort(&mut files);
+        files
+    }
 }
 
 impl VaultDocument {
@@ -240,19 +343,13 @@ impl VaultDocument {
         let Some(entry) = self.database.entry(entry_id) else {
             return Vec::new();
         };
-        let mut copies = HashMap::new();
-        let mut files: Vec<EntryFile> = entry
-            .named_attachments()
-            .map(|(name, attachment)| {
-                let copy = || Arc::new(Zeroizing::new(attachment.data.get().clone()));
-                let contents = copies.entry(attachment.id()).or_insert_with(copy);
-                EntryFile {
-                    name: name.to_string(),
-                    contents: Arc::clone(contents),
-                }
-            })
-            .collect();
-        sort(&mut files);
-        files
+        let mut contents = self.contents_of(&entry_id.to_string());
+        contents.files_of(&entry, &mut HashMap::new())
+    }
+
+    /// What an unsaved edit of the entry holds of its files.
+    pub(super) fn contents_of(&self, entry_id: &str) -> Contents {
+        let edit = self.unsaved.get(entry_id);
+        Contents::of(edit.into_iter().flat_map(Unsaved::files))
     }
 }

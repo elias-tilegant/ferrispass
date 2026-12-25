@@ -15,6 +15,9 @@ The parts are in the design system. Until the pages of the new main window are b
 | `FerrisMoment::star_is_taken(id)` | there are no favorites yet | a starfish on his head | the pointer on him: the star wobbles, 640 ms |
 | `FerrisMoment::welcome(id)` | the welcome of the first start, on the ground of its window | on his chest, with the key | half a second after the window has come to the front, once, and the pointer on him: two waves, 640 ms |
 | `FerrisMoment::glad(id)` | the last page of the first start, once there is a vault | both claws up, the key in one, eyes that laugh | a click that led to the page: he hops twice, 900 ms, once |
+| `FerrisMoment::moved_house(id)` | the page "New in version" when things have moved | on his own feet, his closed chest over his head | a click on him: he lifts it once, 640 ms |
+| `FerrisMoment::swept(id)` | the same page for a version with small corrections | a broom in his claw | a click on him: two strokes, 640 ms |
+| `FerrisMoment::at_home(id)` | the window "About FerrisPass", on its ground | on his chest, with the key | his eyes follow the pointer; a click on him turns the key once around his claw, 720 ms |
 | `FirstStar` | the star of an entry, the first time somebody makes a favorite | none: the star itself stands there before and after | that first star, by a click or by ⌘D: the starfish from his head wobbles in its place, 640 ms, once and never again |
 | `Ferris::breathing(id).after(&ride)` | the lock screen | asleep, as before | a click on a lock button: he rides the lid of the chest down, sits, shuts his eyes and sleeps, 640 ms |
 
@@ -33,6 +36,7 @@ He never appears
 
 - on the page of an entry of a production system. Whoever opens one has to see at once that it is production, and to read carefully;
 - next to a wrong password, a save or a sync that failed, a conflict, or a deletion. Someone who may have lost something does not want to be cheered up;
+- on the page about a version that closes a security hole or repairs a loss, or next to an update that failed. `Ferris` in `src/ui/vm/news.rs` decides that, and only for a head that says all is well;
 - on the Security page, and next to a sentence about copying or wiping. What FerrisPass says about safety is meant seriously, and a figure next to it makes it sound less so;
 - after a search without a result while a vault is locked. He has not looked everywhere then, and the picture would say he has;
 - twice in a view. Two figures compete, and neither is a character any more.
@@ -66,7 +70,7 @@ For this a lock leads to the lock screen of the vault that was on the screen. Un
 
 ## How the pictures are made
 
-Each picture is a list of sprites, bottom to top, on a canvas of 1000 by 800 units. There are 34 of them under `assets/brand/ferris/`, each in one color, which is a token: `brand.ferris.*` for him and his things, `text.secondary` for the Zzz and the moth. `brand.ferris.hollow` is new, the dark inside of the chest, for a lid that is open. Lid and base of the chest are two sprites now.
+Each picture is a list of sprites, bottom to top, on a canvas of 1000 by 800 units. There are 37 of them under `assets/brand/ferris/`, each in one color, which is a token: `brand.ferris.*` for him and his things, `text.secondary` for the Zzz, the moth and the stick of the broom. `brand.ferris.hollow` is new, the dark inside of the chest, for a lid that is open. Lid and base of the chest are two sprites now.
 
 - `ferris/sprites.rs` lists the sprites, says which token fills each, and paints a picture.
 - `ferris/poses.rs` has one function for each scene. It takes the time since the motion began, in milliseconds, and returns the picture. It knows no window and no clock.
