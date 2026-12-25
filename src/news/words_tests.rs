@@ -304,6 +304,33 @@ fn a_text_is_whole_and_visible_or_not_there() {
     assert!(too_long.headline.is_none() && too_long.rows.is_empty());
 }
 
+/// A German name is often the longer one. Whoever reads English does not lose
+/// the row for that.
+#[test]
+fn a_name_too_long_in_one_language_is_there_in_the_other() {
+    let name = json!({"de": "a".repeat(LONGEST_NAME + 1), "en": "Files"});
+    let text = json!({"de": "Dateien bleiben.", "en": "Files stay."});
+    let one = json!({"name": name, "label": name, "text": text});
+    let words = read(
+        json!({"version": "1.0.2", "headline": name, "rows": [one], "things": [one],
+        "security": {"title": name}}),
+    );
+    let [words] = &words[..] else {
+        panic!("{words:?}");
+    };
+    let names = [
+        words.headline.as_ref(),
+        words.rows.first().map(|row| &row.label),
+        words.things.first().map(|thing| &thing.name),
+        words.security.as_ref().and_then(|hole| hole.title.as_ref()),
+    ];
+    for (number, name) in names.into_iter().enumerate() {
+        let name = name.unwrap_or_else(|| panic!("name {number} is gone"));
+        assert_eq!(name.in_language(Language::English), Some("Files"));
+        assert_eq!(name.in_language(Language::German), None);
+    }
+}
+
 /// Any JSON, built from the names the reader looks for.
 fn anything() -> impl Strategy<Value = Value> {
     let leaf = prop_oneof![
