@@ -121,7 +121,7 @@ fn asking(
         code: &code,
         on_press: Rc::new(move |press, _, _, _| presses.borrow_mut().push(press)),
     };
-    waited.borrow_mut().push(asking.waits());
+    waited.borrow_mut().push(reading.holds_back(page));
     asking.draw()
 }
 
@@ -402,6 +402,30 @@ fn only_a_page_that_goes_on_waits(cx: &mut TestAppContext) {
         }
     }
     assert!(seen[0] > 10 && seen[1] > 10, "both were drawn: {seen:?}");
+}
+
+/// That there are more fields than the page shows has to be seen as well.
+#[gpui::test]
+fn what_is_left_out_has_to_be_seen(cx: &mut TestAppContext) {
+    let whole = page(&asked::all_different_without_versions(), &asked::around());
+    let mut seen = Vec::new();
+    for left_out in [0, 3] {
+        let mut asks = whole.clone();
+        asks.left_out = left_out;
+        let low = Look {
+            height: 400.,
+            ..LOOK
+        };
+        let mut page = drawn(cx, asks, low);
+        let names = page.heard().into_iter().map(|node| node.name);
+        let more = names.filter(|name| name.ends_with(" more details"));
+        let more: Vec<usize> = more
+            .filter_map(|name| name.split(' ').next()?.parse().ok())
+            .collect();
+        assert_eq!(more.len(), 1);
+        seen.extend(more);
+    }
+    assert_eq!(seen[1], seen[0] + 1);
 }
 
 /// Where nothing can be lost, nobody has to look at all of it first.

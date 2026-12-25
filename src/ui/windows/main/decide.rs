@@ -22,7 +22,7 @@ use zeroize::Zeroizing;
 
 use super::MainView;
 use super::at_once;
-use super::copy::Face;
+use super::copy::{Face, FromSide};
 use super::differences::{Asking, CodeLine, Press, Reading};
 use super::entry::{ALWAYS, PagePane, says_of_a_copy};
 use super::list::difference_tile;
@@ -96,6 +96,11 @@ impl Decides {
         self.codes.len()
     }
 
+    /// Whether the answers to `page` lead to the rest of it.
+    pub fn lead_on(&self, page: &DifferencePage) -> bool {
+        self.reading.holds_back(page)
+    }
+
     pub fn side_focus(&self, what: &What, side: Side) -> Option<&FocusHandle> {
         let mut stops = self.stops.iter();
         stops.find_map(|((of, at), focus)| ((of, *at) == (what, side)).then_some(focus))
@@ -155,7 +160,8 @@ impl PagePane {
         // Nothing counts down under a dialog.
         let counts = !view.covered;
         // What needs this view to change comes first.
-        let lines = lines_of(&page).map(|(what, side, _)| (what.clone(), side));
+        let lines = lines_of(&page).filter(|(what, side, _)| page.copies(what, *side));
+        let lines = lines.map(|(what, side, _)| (what.clone(), side));
         self.decides.is_about(number, lines.collect(), cx);
         let codes = lines_of(&page).filter(|(.., value)| **value == Value::Code);
         let codes: Vec<Side> = codes.map(|(_, side, _)| side).collect();
@@ -375,8 +381,9 @@ impl MainView {
         cx: &mut Context<Self>,
     ) {
         // The page can have ended by itself since the last frame, or have a
-        // form over it.
-        if self.the_question().is_none() {
+        // form over it. "Back" and "Later" stand in the same place.
+        let began = self.began(click, cx).at;
+        if !self.means_the_question(began, window, cx) {
             return;
         }
         self.go_back(window, cx);
@@ -489,13 +496,26 @@ impl MainView {
             .unwrap_or_default()
     }
 
+    /// The line of the page with this side as it is now, if it is one that
+    /// tells of a copy.
+    pub(super) fn line_of_side(&self, what: &What, side: Side) -> Option<FromSide> {
+        let page = self.vm.difference()?;
+        page.copies(what, side).then_some(())?;
+        Some(FromSide {
+            what: what.clone(),
+            side,
+            value: self.vm.fingerprint_of_side(what, side)?,
+        })
+    }
+
     /// What the copy of a side looks like at its line, and whether it was made
     /// this moment.
     pub(super) fn copy_of_side(&self, what: &What, side: Side) -> (Face, bool) {
         match &self.copied {
             Some(copied)
-                if Some(&copied.key) == self.vm.selected()
-                    && copied.side.as_ref() == Some(&(what.clone(), side)) =>
+                if copied.side.is_some()
+                    && Some(&copied.key) == self.vm.selected()
+                    && copied.side == self.line_of_side(what, side) =>
             {
                 (self.face, copied.flash)
             }

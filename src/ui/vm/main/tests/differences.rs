@@ -15,7 +15,7 @@ use super::*;
 use crate::i18n::fmt;
 use crate::keepass::append_version;
 use crate::keepass::merge::question::{
-    Both, Difference, Known, Question, Reason, Setting, Thing, What, Which, Why,
+    Both, Difference, Known, Question, Reason, Setting, Shown, Thing, What, Which, Why,
 };
 use crate::keepass::merge::{Side, compare};
 use crate::sync::config::SyncProvider;
@@ -196,6 +196,17 @@ fn read(value: &Value) -> String {
 pub(crate) fn two_passwords() -> Question {
     let mut copies = copies();
     copies.passwords(today());
+    copies.asked()
+}
+
+/// Only `side` still has a password. The other one has taken it out.
+pub(crate) fn one_password(side: Side) -> Question {
+    let mut copies = copies();
+    let has_it = if side == Side::Local { "here" } else { "there" };
+    copies.change(at_once(), |entry, side| {
+        let password = if side == has_it { SECRET } else { "" };
+        entry.set_protected(fields::PASSWORD, password);
+    });
     copies.asked()
 }
 
@@ -721,6 +732,27 @@ pub(crate) fn all_different_without_versions() -> Question {
     copies.asked()
 }
 
+/// Another secret for the other side, each as long as the one it had.
+pub(crate) const LATER_PASSWORD: (&str, &str) = (fields::PASSWORD, "s3cret-other");
+pub(crate) const LATER_CODE_KEY: (&str, &str) =
+    (fields::OTP, "otpauth://totp/x?secret=MFRGGZDFMZTWQ2LK");
+
+/// Everything is different and nothing would be kept, and the same question
+/// after the other side got one more new secret.
+pub(crate) fn a_secret_changes((field, value): (&str, &str)) -> [Question; 2] {
+    let mut copies = copies();
+    copies.here.meta.history_max_items = Some(0);
+    copies.there.meta.history_max_items = Some(0);
+    copies.change(at_once(), everything);
+    let before = copies.asked();
+    copies.change(at_once(), |entry, side| {
+        if side == "there" {
+            entry.set_protected(field, value);
+        }
+    });
+    [before, copies.asked()]
+}
+
 /// The names of up to four fields, and of more the first three.
 #[test]
 fn the_heading_names_what_differs() {
@@ -794,6 +826,39 @@ fn the_heading_names_what_differs() {
         }
         assert_eq!(line(&question, None, ICLOUD).what, short, "{count}");
     }
+}
+
+/// There are not two of something one side does not have. So the page speaks
+/// of what differs, and tells nobody to try one of them.
+#[test]
+fn one_password_is_not_two() {
+    let cannot_tell = "FerrisPass can't tell which is newer.";
+    for side in [Side::Local, Side::Remote] {
+        let question = one_password(side);
+        let page = page(&question, &around());
+        assert_eq!(page.what, "Different: Password");
+        assert!(all(&page.why).ends_with(cannot_tell));
+        assert_eq!(page.question, "What should stay?");
+        assert_eq!(page.answers[0].says, "Keep the details from this Mac");
+        assert!(page.doubt.is_none());
+        let covered = page.fields[0].sides.iter();
+        let covered = covered.filter(|it| it.value == Value::Secret);
+        assert!(covered.map(|it| it.side).eq([side]));
+    }
+    let mut unlimited = copies();
+    unlimited.here.meta.history_max_items = Some(10);
+    unlimited.there.meta.history_max_items = Some(-1);
+    let asks = page(&unlimited.asked(), &around());
+    assert_eq!(asks.what, "Different: Earlier versions per entry");
+    assert_eq!(asks.question, "What should stay?");
+    assert!(all(&asks.why).ends_with(cannot_tell));
+
+    let mut nameless = a_folder(|folder, side| folder.name = side.into());
+    assert_eq!(page(&nameless, &around()).what, "Two different names");
+    nameless.differences[0].values.there = Shown::NotSet;
+    let asks = page(&nameless, &around());
+    assert_eq!(asks.what, "Different: Name");
+    assert_eq!(asks.question, "What should stay?");
 }
 
 /// An own field can be called like a usual one. It still counts.
@@ -898,7 +963,7 @@ fn what_becomes_of_the_other_side_is_said_for_each_side() {
     let mut question = copies.asked();
     let few = "this vault keeps too few earlier versions.";
     let gone = format!("What you don't take is gone afterwards: {few}");
-    for (number, stays, answer, says, looks_first) in [
+    for (number, stays, answer, says, loses) in [
         (
             1,
             [true, true],
@@ -938,7 +1003,10 @@ fn what_becomes_of_the_other_side_is_said_for_each_side() {
         around.answer = answer;
         let page = page(&question, &around);
         assert_eq!(all(&page.fate), says, "case {number}");
-        assert_eq!(page.look_first.is_some(), looks_first, "case {number}");
+        assert_eq!(page.loses, loses, "case {number}");
+        // The other answer is still there to give.
+        let can_lose = stays != [true, true];
+        assert_eq!(page.look_first.is_some(), can_lose, "case {number}");
         let chosen = page.answers.each_ref().map(|answer| answer.chosen);
         let expected = [Side::Local, Side::Remote].map(|side| answer == Some(side));
         assert_eq!(chosen, expected, "case {number}");
@@ -998,6 +1066,8 @@ fn a_deleted_entry_shows_what_it_holds() {
         let [changed, _] = today();
         let mut question = deleted(deleted_there);
         let mut deletion = question.deleted.expect("it is about a deletion");
+        // Its own picture stands over the page.
+        question.settled.push((What::Icon, Shown::BuiltInIcon(7)));
         let [then, after] = [changed, at(23, 10, 20)].map(|at| fmt::time(&at));
         let asks = page(&question, &around());
         let (heading, why, short, keeps) = if deleted_there {
@@ -1515,7 +1585,8 @@ fn any_question_is_asked_in_whole_sentences() {
             Some(Side::Remote) => !stays[0],
             None => !(stays[0] && stays[1]),
         };
-        prop_assert_eq!(page.look_first.is_some(), is_lost);
+        prop_assert_eq!(page.loses, is_lost);
+        prop_assert_eq!(page.look_first.is_some(), !(stays[0] && stays[1]));
         Ok(())
     });
     if let Err(why) = ran {

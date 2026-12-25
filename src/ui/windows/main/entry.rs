@@ -18,7 +18,7 @@ use super::decide::Decides;
 use super::edit::Begin;
 use super::list::tile;
 use super::menu::{MenuKind, with_menu};
-use super::on_screen::{Drawn, TheAdvice, TheButtons, TheEntry};
+use super::on_screen::{Drawn, TheAdvice, TheAnswers, TheButtons, TheEntry};
 use super::sign_in::Button;
 use super::versions::Stops;
 use super::{MainView, Told, on};
@@ -78,7 +78,7 @@ pub(super) struct PagePane {
     pub shown_question: Drawn<TheQuestion>,
     /// The same for its two answers, which always have to stand there for a
     /// moment.
-    pub shown_answers: Drawn<TheQuestion>,
+    pub shown_answers: Drawn<TheAnswers>,
     #[cfg(test)]
     pub drawn: usize,
     /// The entry of the last frame.
@@ -127,6 +127,8 @@ impl PagePane {
         self.shown_buttons.waits_again(now);
         self.shown_advice.waits_again(now);
         self.shown_versions.waits_again(now);
+        self.shown_question.waits_again(now);
+        self.shown_answers.waits_again(now);
     }
 
     pub(super) fn scroll_handle(&self) -> &ScrollHandle {
@@ -199,7 +201,7 @@ impl PagePane {
     /// The stop of the line `copied` was made from, while that is on the page.
     pub fn copied_from(&self, copied: &Copied) -> Option<&FocusHandle> {
         match &copied.side {
-            Some((what, side)) => self.decides.side_focus(what, *side),
+            Some(from) => self.decides.side_focus(&from.what, from.side),
             None => self.line_focus(copied.field.as_ref()?),
         }
     }
@@ -952,15 +954,14 @@ impl Render for PagePane {
                 .shows(view.the_advice(), rests.advice, now);
             self.shown_versions
                 .shows(view.the_versions(), rests.versions, now);
-            let question = view.the_question();
             self.shown_question
-                .shows(question.clone(), rests.question, now);
-            self.shown_answers.shows(question, QUESTION_RESTS, now);
+                .shows(view.the_question(), rests.question, now);
         }
         let page = if form.is_some() {
             self.stop_ticking();
             form
         } else if let entry @ Some(_) = self.entry(&main, window, cx) {
+            self.decides = Decides::default();
             entry
         } else {
             self.code = None;
@@ -968,6 +969,13 @@ impl Render for PagePane {
                 .or_else(|| self.earlier_versions(&main, window, cx))
                 .or_else(|| super::empty::page(&main, &self.scroll, window, cx))
         };
+        // As they are drawn by now.
+        let view = main.read(cx);
+        if !view.covered {
+            let answers = view.the_answers(&self.decides);
+            let now = cx.background_executor().now();
+            self.shown_answers.shows(answers, QUESTION_RESTS, now);
+        }
         div().size_full().children(page)
     }
 }

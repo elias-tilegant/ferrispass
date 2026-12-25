@@ -104,8 +104,10 @@ impl Reading {
         self.0.get() == Read::GoesOn
     }
 
-    fn is_done(&self) -> bool {
-        self.0.get() == Read::All
+    /// Whether the answers to `page` do not count yet: one of them can lose
+    /// something, and a part of the page was not on the screen.
+    pub fn holds_back(&self, page: &DifferencePage) -> bool {
+        page.look_first.is_some() && self.goes_on()
     }
 }
 
@@ -176,12 +178,6 @@ pub(super) fn own_picture(thing: &Thing) -> Option<FpIcon> {
 }
 
 impl Asking<'_> {
-    /// Whether the answers do not count yet: one of them can lose something,
-    /// and a part of the page was not on the screen.
-    pub fn waits(&self) -> bool {
-        self.page.look_first.is_some() && self.reading.goes_on()
-    }
-
     fn title(&self) -> EntryTitle {
         let page = self.page;
         let own = own_picture(&page.thing);
@@ -233,7 +229,8 @@ impl Asking<'_> {
         };
         let left_out = (page.left_out > 0).then(|| {
             let words = tp!("save.two_versions.fields_left_out", page.left_out);
-            NoteText::notes("difference-left-out", shape, "\u{2026}", &words)
+            let note = NoteText::notes("difference-left-out", shape, "\u{2026}", &words);
+            edge.watches(div().child(note))
         });
         let more = MoreBelow::new(
             |count| {
@@ -314,7 +311,11 @@ impl Asking<'_> {
         let line = match &side.value {
             Value::Words(words) => FieldLine::text(id, self.shape, label, words.clone()),
             Value::Lines(lines) => {
-                return NoteText::notes(id, self.shape, label, lines).into_any_element();
+                let notes = NoteText::notes(id, self.shape, label, lines);
+                return match stands {
+                    Stands::Close => notes.close().into_any_element(),
+                    Stands::AsSide | Stands::AsField => notes.into_any_element(),
+                };
             }
             Value::Code => {
                 let copy = side.copy.clone();
@@ -392,9 +393,10 @@ impl Asking<'_> {
             }
             Value::Words(words) => {
                 let line = FieldLine::text(id, self.shape, label, words.clone());
-                match what {
-                    What::User | What::Website => line.by_its_button().on_copy(copy, copies),
-                    _ => line,
+                if self.page.copies(what, Side::Local) {
+                    line.by_its_button().on_copy(copy, copies)
+                } else {
+                    line
                 }
             }
             Value::Secret => {
@@ -460,7 +462,7 @@ impl Asking<'_> {
 
     fn answers(&self) -> Answers {
         let page = self.page;
-        let waits = self.waits();
+        let waits = self.reading.holds_back(page);
         let mut at = 0;
         let two = page.answers.each_ref().map(|answer| {
             let id = match answer.side {
@@ -469,7 +471,11 @@ impl Asking<'_> {
             };
             let drawn = Answer::new(id, answer.label.clone(), answer.says.clone())
                 .chosen(answer.chosen)
-                .on_click(self.answers_with(answer.side));
+                .on_click(self.on(if waits {
+                    Press::ToTheEnd
+                } else {
+                    Press::Answer(answer.side)
+                }));
             at += 1;
             // The answer that deletes stands beside the one that keeps
             // everything, and is quieter.
@@ -483,12 +489,12 @@ impl Asking<'_> {
         let saved = (!waits).then(|| page.saved.clone());
         let mut says = page.fate.clone();
         // Both are what somebody has to know before anything else.
-        if let (Some(look_first), Some(lost)) = (look_first, says.first_mut()) {
-            *lost = format!("{look_first} {lost}").into();
+        if let (Some(look_first), Some(first)) = (look_first, says.first_mut()) {
+            *first = format!("{look_first} {first}").into();
         }
         Answers::new("difference-answers", self.shape, page.question.clone(), two)
             .wait(waits)
-            .loses(page.look_first.is_some())
+            .loses(page.loses)
             .fate(says.into_iter().chain(saved))
     }
 
@@ -506,21 +512,5 @@ impl Asking<'_> {
             18.
         };
         Some(div().pt(u(above)).child(button))
-    }
-
-    /// Before all of a page was on the screen that can lose something, an
-    /// answer leads to the rest of it.
-    fn answers_with(&self, side: Side) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
-        let on_press = Rc::clone(&self.on_press);
-        let has_to_wait = self.page.look_first.is_some();
-        let reading = self.reading.clone();
-        move |click, window, cx| {
-            let press = if has_to_wait && !reading.is_done() {
-                Press::ToTheEnd
-            } else {
-                Press::Answer(side)
-            };
-            on_press(press, click, window, cx);
-        }
     }
 }

@@ -492,6 +492,11 @@ fn an_answer_waits_for_the_rest(cx: &mut TestAppContext) {
     app.click_on(cx, "fp-answer-1");
     assert_eq!(app.answer_on_the_page(cx), None);
     assert!(!goes_on(cx), "it leads to the end");
+    // The second half of a double click. The question has been there for long,
+    // but not its answers.
+    app.wait(cx, Duration::from_millis(200));
+    app.click_on(cx, "fp-answer-1");
+    assert_eq!(app.answer_on_the_page(cx), None, "nobody has read the end");
     app.wait(cx, A_MOMENT);
     app.click_on(cx, "fp-answer-1");
     assert_eq!(app.answer_on_the_page(cx), Some(Side::Remote));
@@ -500,6 +505,180 @@ fn an_answer_waits_for_the_rest(cx: &mut TestAppContext) {
     app.scroll_page(cx, -4_000.);
     app.click_on(cx, "fp-answer-0");
     assert_eq!(app.answer_on_the_page(cx), Some(Side::Local));
+}
+
+/// While somebody compares both passwords, a sync brings another one that is as
+/// long. The page looks the same with it, and nothing that was done there is
+/// about the new one: nothing shows, no line speaks of a copy, no code comes
+/// out of another key, and an answer that loses something waits again.
+#[gpui::test]
+fn another_password_begins_the_page_anew(cx: &mut TestAppContext) {
+    let [before, after] = asked::a_secret_changes(asked::LATER_PASSWORD);
+    let app = asks(cx, vec![before]);
+    app.scroll_page(cx, 4_000.);
+    app.wait(cx, A_MOMENT);
+    app.click_on(cx, "fp-answer-1");
+    assert_eq!(app.answer_on_the_page(cx), Some(Side::Remote));
+    app.keys(cx, "cmd-y");
+    app.shows_passwords(cx, true, true);
+    app.presses(cx, Press::Copy(What::Password, Side::Remote));
+    let face = |cx: &mut TestAppContext| {
+        app.view.read_with(cx, |view, _| {
+            let (at_the_line, _) = view.copy_of_side(&What::Password, Side::Remote);
+            (at_the_line, view.copy_elsewhere().map(|(_, face)| face))
+        })
+    };
+    let (running, elsewhere) = face(cx);
+    assert!(matches!(running, copy::Face::Running(_)) && elsewhere.is_none());
+
+    app.is_asked(cx, vec![after], HashMap::new());
+    app.shows_passwords(cx, false, false);
+    assert_eq!(face(cx), (copy::Face::Nothing, Some(running)));
+    app.wait(cx, A_MOMENT);
+    assert!(app.at(cx, "fp-more-below").is_some(), "it is at its top");
+    app.click_on(cx, "fp-answer-1");
+    assert_eq!(app.answer_on_the_page(cx), None, "not all of it was seen");
+}
+
+/// With an answer that loses nothing the other one can still lose something,
+/// so whoever comes back to it has to see all of it again.
+#[gpui::test]
+fn an_answer_that_was_given_does_not_spare_the_rest(cx: &mut TestAppContext) {
+    let mut question = asked::all_different_without_versions();
+    question.other_stays.here = true;
+    let app = asks(cx, vec![question, asked::settings(false)]);
+    app.scroll_page(cx, 4_000.);
+    app.wait(cx, A_MOMENT);
+    app.click_on(cx, "fp-answer-1");
+    assert_eq!(app.answer_on_the_page(cx), Some(Side::Remote));
+    app.keys(cx, "down up");
+    app.wait(cx, A_MOMENT);
+    app.click_on(cx, "fp-answer-0");
+    assert_eq!(app.answer_on_the_page(cx), Some(Side::Remote));
+    app.wait(cx, A_MOMENT);
+    app.click_on(cx, "fp-answer-0");
+    assert_eq!(app.answer_on_the_page(cx), Some(Side::Local));
+}
+
+/// A menu that goes by itself was over the page. The click that was on its way
+/// to it means neither the page nor its answers.
+#[gpui::test]
+fn a_click_was_for_what_lay_over_the_page(cx: &mut TestAppContext) {
+    let app = asks(cx, vec![asked::two_passwords()]);
+    app.with(cx, |view, window, cx| view.menu_goes(false, window, cx));
+    app.eye_of(cx, Side::Local);
+    app.shows_passwords(cx, false, false);
+    app.click_on(cx, "fp-answer-0");
+    assert_eq!(app.answer_on_the_page(cx), None);
+    app.wait(cx, A_MOMENT);
+    app.eye_of(cx, Side::Local);
+    app.shows_passwords(cx, true, false);
+    app.click_on(cx, "fp-answer-0");
+    assert_eq!(app.answer_on_the_page(cx), Some(Side::Local));
+}
+
+/// A sync can leave no line that tells about a copy: the other side has
+/// deleted the entry, or there are two users now and none has a button. Then
+/// the head of the list says it, with the way to clear it.
+#[gpui::test]
+fn a_copy_is_always_told_about(cx: &mut TestAppContext) {
+    let two = asked::two_passwords();
+    let mut one = asked::deleted(false);
+    let mut users = asked::all_different();
+    (one.thing, users.thing) = (two.thing.clone(), two.thing.clone());
+    let mut settled = one.settled.iter();
+    let there = settled
+        .any(|(what, shown)| *what == What::Password && *shown == two.differences[0].values.there);
+    assert!(there, "it holds the password of the other side");
+    let app = asks(cx, vec![two.clone()]);
+    let elsewhere = |cx: &mut TestAppContext| {
+        app.view
+            .read_with(cx, |view, _| view.copy_elsewhere().is_some())
+    };
+    for (number, (what, side, after)) in [
+        (What::Password, Side::Remote, one),
+        (What::User, Side::Local, users),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        app.is_asked(cx, vec![two.clone()], HashMap::new());
+        app.wait(cx, A_MOMENT);
+        app.presses(cx, Press::Copy(what, side));
+        assert!(app.copied().is_some());
+        assert!(!elsewhere(cx), "case {number}: its line says it");
+        app.is_asked(cx, vec![after], HashMap::new());
+        assert!(elsewhere(cx), "case {number}: the head of the list does");
+    }
+}
+
+/// The rings are those of the page. Behind that of an entry none goes on.
+#[gpui::test]
+fn no_ring_goes_on_behind_an_entry(cx: &mut TestAppContext) {
+    let app = asks(cx, vec![asked::all_different()]);
+    let rings = |cx: &mut TestAppContext| {
+        app.view
+            .read_with(cx, |view, cx| view.page_pane.read(cx).decides.rings())
+    };
+    assert_eq!(rings(cx), 2);
+    app.keys(cx, "cmd-f m a i l");
+    app.wait(cx, A_MOMENT);
+    assert!(app.shown(cx).is_some(), "an entry is on the page");
+    assert_eq!(rings(cx), 0);
+    app.keys(cx, "escape");
+    assert_eq!(rings(cx), 2);
+}
+
+/// Whoever comes to a question that is far down sees its row: the one they
+/// asked for, or the first that is open.
+#[gpui::test]
+fn the_row_of_the_question_is_in_view(cx: &mut TestAppContext) {
+    let (vault, _) = asked::one_of_each();
+    let app = open(cx, vault);
+    app.lock_screen_is_gone(cx);
+    let questions: Vec<Question> = (10..90)
+        .map(|number| {
+            let mut question = asked::two_passwords();
+            question.name = format!("Entry {number}");
+            question
+        })
+        .collect();
+    let last = questions.last().expect("many").thing.clone();
+    let answered = questions.iter().map(|one| (one.thing.clone(), Side::Local));
+    let mut answered: HashMap<_, _> = answered.collect();
+    answered.remove(&last);
+    for (at, answers) in [(Some(last.clone()), HashMap::new()), (None, answered)] {
+        app.is_asked(cx, questions.clone(), answers);
+        app.with(cx, |view, window, cx| {
+            view.open_differences(at.as_ref(), window, cx)
+        });
+        app.wait(cx, A_MOMENT);
+        assert!(
+            app.page_says(cx)
+                .is_some_and(|says| says.starts_with("Entry 89"))
+        );
+        let list = app.at(cx, "fp-entry-list").expect("the list");
+        let (top, bottom) = app.view.read_with(cx, |view, cx| {
+            view.rows_pane.read(cx).place_of(view.vm.selected())
+        });
+        assert!(list.top() <= top && bottom <= list.bottom());
+        app.keys(cx, "escape");
+        assert_eq!(app.apart(cx), None);
+    }
+}
+
+/// A copy that waits for the next code is of the key that was there.
+#[gpui::test]
+fn no_code_comes_out_of_another_key(cx: &mut TestAppContext) {
+    let [before, after] = asked::a_secret_changes(asked::LATER_CODE_KEY);
+    let app = asks(cx, vec![before]);
+    cx.update(|cx| test_clock::start_with(Duration::from_secs(4), cx));
+    app.presses(cx, Press::Copy(What::OneTimeKey, Side::Remote));
+    assert!(app.view.read_with(cx, |view, _| view.waits_for_code()));
+    app.is_asked(cx, vec![after], HashMap::new());
+    assert!(!app.view.read_with(cx, |view, _| view.waits_for_code()));
+    app.wait(cx, Duration::from_secs(6));
+    assert!(app.copied().is_none());
 }
 
 /// The next question begins at its top, whatever was done on the one before.

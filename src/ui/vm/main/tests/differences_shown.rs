@@ -7,10 +7,13 @@ use std::time::Instant;
 use proptest::prelude::*;
 
 use super::super::differences::{TheQuestion, Value};
-use super::differences::{all_different, one_of_each, settings, two_passwords, two_secrets};
+use super::differences::{
+    LATER_CODE_KEY, LATER_PASSWORD, a_secret_changes, all_different, deleted, one_of_each,
+    settings, two_passwords, two_secrets,
+};
 use super::*;
 use crate::keepass::merge::Side;
-use crate::keepass::merge::question::{Question, Thing, What};
+use crate::keepass::merge::question::{Question, Reason, Shown, Thing, What};
 
 const SIDES: [Side; 2] = [Side::Local, Side::Remote];
 
@@ -34,6 +37,13 @@ impl Window {
 
     fn shown_passwords(&self, now: Instant) -> [bool; 2] {
         SIDES.map(|side| self.vm.shows_side(&What::Password, side, now))
+    }
+
+    /// What tells whether a side still has the value it had.
+    fn values(&self) -> [Option<u64>; 4] {
+        let of = |what| SIDES.map(|side| self.vm.fingerprint_of_side(what, side));
+        let ([a, b], [c, d]) = (of(&What::Password), of(&What::OneTimeKey));
+        [a, b, c, d]
     }
 
     fn number(&self) -> u64 {
@@ -140,6 +150,130 @@ fn an_answer_is_no_other_question() {
     window.decide(|all| all.questions[0] = two_secrets());
     assert_ne!(window.number(), number, "a PIN differs as well");
     assert_eq!(window.shown_passwords(now), [false, false]);
+}
+
+/// A sync can bring another secret while its page is there. The page says the
+/// same as before, since both are covered, and nobody has seen the new one: it
+/// does not show, and all of it has to be read again. With the same secrets it
+/// stays the question it was.
+#[test]
+fn another_secret_is_another_question() {
+    for (case, secret) in [LATER_PASSWORD, LATER_CODE_KEY].into_iter().enumerate() {
+        let [before, after] = a_secret_changes(secret);
+        let mut window = asks(vec![before.clone()]);
+        let now = Instant::now();
+        window.vm.show_both_passwords(now);
+        assert_eq!(window.shown_passwords(now), [true, true]);
+        let page = window.vm.difference().expect("a page").clone();
+        let (number, held) = (window.number(), window.values());
+
+        window.decide(|all| all.questions[0] = before.clone());
+        assert_eq!(window.number(), number, "case {case}: nothing changed");
+        assert_eq!(window.shown_passwords(now), [true, true]);
+
+        let refreshed = window.decide(|all| all.questions[0] = after);
+        assert!(window.vm.difference() == Some(&page), "it says the same");
+        assert!(refreshed.page, "case {case}: and yet it is drawn");
+        assert_ne!(window.number(), number, "case {case}");
+        assert_ne!(window.values(), held, "case {case}");
+        assert_eq!(window.shown_passwords(now), [false, false], "case {case}");
+
+        window.decide(|all| all.questions[0] = before);
+        assert_eq!(window.values(), held, "case {case}");
+        assert_eq!(window.shown_passwords(now), [false, false], "case {case}");
+    }
+}
+
+/// What can be lost belongs to the question, also where both sides are what
+/// they were. What only stands beside it does not.
+#[test]
+fn what_can_be_lost_is_a_part_of_the_question() {
+    type Change = fn(&mut Question);
+    let another: [(&str, Question, Change); 5] = [
+        ("one side goes", two_passwords(), |question| {
+            question.other_stays.there = false;
+        }),
+        ("a folder as well", two_passwords(), |question| {
+            question.place = question.content;
+        }),
+        ("the other side deleted it", deleted(true), |question| {
+            question.deleted.as_mut().expect("it is deleted").on = Side::Local;
+        }),
+        ("there is more in it", deleted(true), |question| {
+            question.deleted.as_mut().expect("it is deleted").entries += 1;
+        }),
+        ("there is no trash", deleted(true), |question| {
+            question.deleted.as_mut().expect("it is deleted").to_trash = false;
+        }),
+    ];
+    let the_same: [(&str, Question, Change); 2] = [
+        ("a star", two_passwords(), |question| {
+            let star = (What::Tags, Shown::Names(vec!["Favorite".into()]));
+            question.settled.push(star);
+        }),
+        ("another reason", two_passwords(), |question| {
+            question.content.as_mut().expect("a reason").reason = Reason::StillOpen;
+        }),
+    ];
+    let now = Instant::now();
+    let all = another.into_iter().map(|case| (case, true));
+    let all = all.chain(the_same.into_iter().map(|case| (case, false)));
+    for ((case, question, change), is_another) in all {
+        let mut window = asks(vec![question]);
+        window.vm.show_both_passwords(now);
+        let (number, shown) = (window.number(), window.shown_passwords(now));
+        assert!(shown.contains(&true), "{case}");
+        window.decide(|all| change(&mut all.questions[0]));
+        assert_eq!(window.number() != number, is_another, "{case}");
+        let expected = if is_another { [false; 2] } else { shown };
+        assert_eq!(window.shown_passwords(now), expected, "{case}");
+    }
+}
+
+/// Of what there is only one of, no other side has a line. A copy that was
+/// made of the other side is one no line tells about.
+#[test]
+fn only_a_line_that_copies_tells_of_a_copy() {
+    let window = asks(vec![deleted(true)]);
+    let page = window.vm.difference().expect("a page");
+    let password = What::Password;
+    assert!(page.name_of(&password, Side::Local).is_some());
+    assert_eq!(page.name_of(&password, Side::Remote), None);
+    assert!(page.copies(&password, Side::Local));
+    assert!(!page.copies(&password, Side::Remote));
+
+    let window = asks(vec![two_passwords()]);
+    let page = window.vm.difference().expect("a page");
+    assert!(SIDES.iter().all(|side| page.copies(&password, *side)));
+    assert!(page.copies(&What::User, Side::Local));
+    assert!(page.copies(&What::Website, Side::Local));
+
+    // Two of them stand there to be compared, without a button.
+    let window = asks(vec![all_different()]);
+    let page = window.vm.difference().expect("a page");
+    for side in SIDES {
+        assert!(page.copies(&What::OneTimeKey, side));
+        assert!(!page.copies(&What::User, side));
+        assert!(!page.copies(&What::Notes, side));
+    }
+}
+
+/// Until the page is built again, nothing is handed out of a question that has
+/// changed.
+#[test]
+fn no_value_is_from_a_question_nobody_has_seen() {
+    let [before, after] = a_secret_changes(LATER_PASSWORD);
+    let mut window = asks(vec![before]);
+    assert!(window.is_value(&What::Password, Side::Remote, "s3cret-there"));
+    let (_, all) = window.vm.care.to_decide.as_mut().expect("the questions");
+    all.questions = vec![after];
+    all.stamp += 1;
+    for side in SIDES {
+        assert!(window.vm.value_of_side(&What::Password, side).is_none());
+        assert!(window.vm.code_of_side(side, seconds(5)).is_none());
+    }
+    window.refresh();
+    assert!(window.is_value(&What::Password, Side::Remote, LATER_PASSWORD.1));
 }
 
 /// Nothing is asked in a search, and what showed before it does not come back.

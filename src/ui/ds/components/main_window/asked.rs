@@ -9,7 +9,7 @@ use gpui::{
 };
 
 use super::EntryShape;
-use super::axis::{Hairline, label, line};
+use super::axis::{Hairline, UNDER_A_HAIRLINE, label, line};
 use super::control::{QuietVerb, VerbTone};
 use super::name::wrapped;
 use super::nodes::spoken;
@@ -155,7 +155,12 @@ impl RenderOnce for FieldName {
         .border_color(colors.entry_line.hsla)
         .text_style(TextStyle::Headline)
         .child(wrapped(self.words));
-        line(self.shape, None, 0., div().child(name), Hairline::None, cx)
+        // The label of the first side stands as far below the hairline as any
+        // other label.
+        let name = div()
+            .child(name)
+            .when(self.shape.stacked(), |this| this.pb(u(UNDER_A_HAIRLINE)));
+        line(self.shape, None, 0., name, Hairline::None, cx)
     }
 }
 
@@ -303,8 +308,8 @@ mod tests {
     use gpui::TestAppContext;
 
     use super::super::super::probe;
-    use super::super::EntryStep;
     use super::super::nodes::heard;
+    use super::super::{EntryStep, FieldLine, NoteText};
     use super::*;
 
     const WHY: [&str; 2] = [
@@ -372,6 +377,36 @@ mod tests {
             } else {
                 assert!((verb.right() - over - column.right()).abs() < px(0.6));
             }
+        }
+    }
+
+    /// Where labels stand over their values, that of the first side is as far
+    /// below the hairline as any other label, for notes too.
+    #[gpui::test]
+    fn the_first_side_keeps_its_distance(cx: &mut TestAppContext) {
+        for (text, is_notes) in [(13., false), (13., true), (15., false), (15., true)] {
+            let cx = probe::window(cx, move |window, _| {
+                window.set_rem_size(px(text));
+                let shape = EntryShape::of(EntryStep::Stacked);
+                let side = |name: &'static str| FieldLine::text(name, shape, name, "nora");
+                let first = if is_notes {
+                    let notes = NoteText::notes("Mac", shape, "Mac", "nora").close();
+                    notes.into_any_element()
+                } else {
+                    side("Mac").close().into_any_element()
+                };
+                let alone = div().debug_selector(|| "alone".into());
+                div()
+                    .child(FieldName::new("name", shape, "User"))
+                    .child(first)
+                    .child(alone.child(side("Website")))
+                    .into_any_element()
+            });
+            let mut bounds = |name| cx.debug_bounds(name).expect("it is drawn");
+            let below = bounds("fp-label Mac").top() - bounds("fp-field-name").bottom();
+            let hairline = px(1.);
+            let usual = bounds("fp-label Website").top() - bounds("alone").top() - hairline;
+            assert!((below - usual).abs() < px(0.1), "{below} and {usual}");
         }
     }
 

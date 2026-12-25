@@ -50,8 +50,13 @@ pub(super) fn page(
                 main.answer_all(side, click, window, cx)
             }))
     });
-    let question = tr!("differences.question.several");
-    let answers = Answers::new("differences-answers", shape, question, two);
+    let answers = Answers::new("differences-answers", shape, page.asks.clone(), two);
+    let fate = if shape.narrow() {
+        // One paragraph takes a line less than two.
+        vec![page.fate.join(" ").into()]
+    } else {
+        page.fate.to_vec()
+    };
     let edge = Edge::default();
     let column = EntryColumn::new("main-differences", tr!("differences.name"), shape)
         .verbs([back.into_any_element()])
@@ -60,7 +65,7 @@ pub(super) fn page(
         .child(head)
         .child(Tallies::new("differences-kinds", shape, kinds))
         .when_some(stays_open, |column, note| column.child(note))
-        .child(HeldBlock::new(&edge, shape).child(answers.fate(page.fate.iter().cloned())));
+        .child(HeldBlock::new(&edge, shape).child(answers.fate(fate)));
     Some(column.into_any_element())
 }
 
@@ -70,18 +75,16 @@ impl MainView {
         self.page_is_on_screen() && self.vm.all_at_once().is_some()
     }
 
-    /// The verb over the list. It answers nothing.
-    pub(super) fn ask_about_all(
-        &mut self,
-        click: &ClickEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let click = click.clone();
+    /// The verb over the list. It answers nothing, and does nothing more once
+    /// the page is there, so the keyboard goes on in the list.
+    pub(super) fn ask_about_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.asks_about_all() {
+            return;
+        }
         let opens = move |main: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
             main.vm.ask_about_all();
             main.acted(window, cx);
-            main.back_to_the_list(&click, window, cx);
+            main.focus_list(window, cx);
         };
         self.close_menu(window, cx);
         self.leave_then(opens, window, cx);

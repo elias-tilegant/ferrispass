@@ -25,9 +25,11 @@ use crate::sync::config::SyncProvider;
 use crate::{tp, tr};
 
 pub(super) use at_once::AskedAtOnce;
+#[cfg(test)]
+pub(super) use at_once::loses_nothing;
 pub use at_once::{AllAtOnce, Counted};
 pub use list::{DifferenceRow, DifferencesVm, Picture, ToDecide};
-pub use shown::TheQuestion;
+pub use shown::{Asks, TheQuestion};
 pub(super) use shown::{OnThePage, ShownSide};
 pub use values::Value;
 
@@ -122,9 +124,12 @@ pub struct DifferencePage {
     /// What becomes of the side nobody takes, where there is something to say
     /// about it.
     pub fate: Vec<SharedString>,
-    /// Something can be gone after an answer. It has a sign, and the answers
-    /// wait until all of the page was on the screen. Until then this sentence
-    /// stands before the others.
+    /// Something is gone after the answer that was given or, before there is
+    /// one, after one of them. The first sentence says it and has a sign.
+    pub loses: bool,
+    /// Something can be gone after an answer, whichever was given. The answers
+    /// wait until all of the page was on the screen, and until then this
+    /// sentence stands before the others.
     pub look_first: Option<SharedString>,
     /// When an answer is saved. It stands last, once one can be given.
     pub saved: SharedString,
@@ -452,6 +457,18 @@ fn is_only(question: &Question, what: &What) -> bool {
     question.deleted.is_none() && matches!(&question.differences[..], [one] if one.what == *what)
 }
 
+/// Whether each side has one, so that there are two of them to speak of.
+fn are_two(one: &Difference) -> bool {
+    let mut both = [&one.values.here, &one.values.there].into_iter();
+    both.all(|value| !matches!(value, Shown::NotSet | Shown::Unlimited))
+}
+
+/// Whether it is about two passwords, two names or two numbers and nothing
+/// else.
+fn is_only_two(question: &Question, what: &What) -> bool {
+    is_only(question, what) && question.differences.iter().all(are_two)
+}
+
 fn is_only_place(question: &Question) -> bool {
     is_only(question, &What::Folder)
 }
@@ -462,7 +479,8 @@ pub fn page(question: &Question, around: &Around) -> DifferencePage {
     let fields: Vec<TwoSides> = fields
         .map(|difference| two_sides(difference, question, around))
         .collect();
-    let (fate, lost) = fate(question, around);
+    let (says, loses) = fate(question, around.other, around.answer);
+    let (_, can_lose) = fate(question, around.other, None);
     DifferencePage {
         thing: question.thing.clone(),
         name: name_of(question),
@@ -476,8 +494,9 @@ pub fn page(question: &Question, around: &Around) -> DifferencePage {
         is_either_way: question.deleted.is_none(),
         question: asks(question),
         answers: answers(question, around),
-        fate,
-        look_first: lost.then(|| tr!("differences.fate.look_first")),
+        fate: says,
+        loses,
+        look_first: can_lose.then(|| tr!("differences.fate.look_first")),
         saved: saved(
             around.answer.is_some() || around.open > 1,
             around.all,
@@ -519,7 +538,7 @@ fn two_sides(difference: &Difference, question: &Question, around: &Around) -> T
 
 /// What somebody needs to try a password: the user and the website, where
 /// both answers leave them as they are. Of a deleted entry all it holds, apart
-/// from its title and its folder, which the head of the page has.
+/// from its title, its folder and its icon, which the head of the page has.
 fn once(question: &Question, now: DateTime<Local>) -> Vec<OnceVm> {
     if !matches!(question.thing, Thing::Entry(_)) || is_only_place(question) {
         return Vec::new();
@@ -527,7 +546,7 @@ fn once(question: &Question, now: DateTime<Local>) -> Vec<OnceVm> {
     let is_deleted = question.deleted.is_some();
     let is_meant = |what: &What| match what {
         What::User | What::Website => true,
-        What::Name | What::Folder => false,
+        What::Name | What::Folder | What::Icon => false,
         _ => is_deleted,
     };
     let settled = question.settled.iter();
@@ -542,15 +561,17 @@ fn once(question: &Question, now: DateTime<Local>) -> Vec<OnceVm> {
         .collect()
 }
 
-/// Trying one tells which password works. For an SAP system it is better to
-/// ask: a few wrong ones, and nobody signs in any more.
+/// Trying one of two passwords tells which works. For an SAP system it is
+/// better to ask: a few wrong ones, and nobody signs in any more.
 fn doubt(question: &Question, is_shared: bool) -> Option<DoubtVm> {
-    let mut differ = question.differences.iter().map(|one| &one.what);
     let is_entry = matches!(question.thing, Thing::Entry(_));
-    if !is_entry || !differ.clone().any(|what| *what == What::Password) {
+    let mut differences = question.differences.iter();
+    let has_two = differences.any(|one| one.what == What::Password && are_two(one));
+    if !is_entry || !has_two {
         return None;
     }
     let is_for_sap = |what: &What| matches!(what, What::Own(key) if names::is_read_for_sap(key));
+    let mut differ = question.differences.iter().map(|one| &one.what);
     let mut settled = question.settled.iter().map(|(what, _)| what);
     let word = tr!("differences.doubt.word");
     if settled.any(is_for_sap) || differ.any(is_for_sap) {
@@ -582,9 +603,9 @@ fn heading(question: &Question, other: Other) -> SharedString {
     match &question.differences[..] {
         [one] => match one.what {
             What::Folder => tr!("differences.what.folders"),
-            What::Password => tr!("differences.what.passwords"),
-            What::Name => tr!("differences.what.names"),
-            What::EarlierVersions => tr!("differences.what.numbers"),
+            What::Password if are_two(one) => tr!("differences.what.passwords"),
+            What::Name if are_two(one) => tr!("differences.what.names"),
+            What::EarlierVersions if are_two(one) => tr!("differences.what.numbers"),
             _ => tr!(
                 "differences.what.field",
                 field = values::name(&one.what, &question.thing)
@@ -681,9 +702,9 @@ fn times(question: &Question, why: Why, around: &Around) -> Vec<SharedString> {
     let Around { other, now, .. } = *around;
     let cannot_tell = if is_only_place(question) {
         tr!("differences.why.cannot_tell_folder")
-    } else if is_only(question, &What::Password) {
+    } else if is_only_two(question, &What::Password) {
         tr!("differences.why.cannot_tell_password")
-    } else if is_only(question, &What::EarlierVersions) {
+    } else if is_only_two(question, &What::EarlierVersions) {
         tr!("differences.why.cannot_tell_number")
     } else {
         tr!("differences.why.cannot_tell")
@@ -832,10 +853,10 @@ fn asks(question: &Question) -> SharedString {
         [one] => match one.what {
             What::Folder if is_folder => tr!("differences.question.folder_place"),
             What::Folder => tr!("differences.question.entry_place"),
-            What::Password => tr!("differences.question.password"),
-            What::Name => tr!("differences.question.name"),
+            What::Password if are_two(one) => tr!("differences.question.password"),
+            What::Name if are_two(one) => tr!("differences.question.name"),
             What::Attachments => tr!("differences.question.attachments"),
-            What::EarlierVersions => tr!("differences.question.number"),
+            What::EarlierVersions if are_two(one) => tr!("differences.question.number"),
             _ => tr!("differences.question.anything"),
         },
         _ if matches!(question.thing, Thing::Setting(_)) => {
@@ -887,7 +908,7 @@ fn answers(question: &Question, around: &Around) -> [AnswerVm; 2] {
         };
         let from = from(other, side);
         let says = match &question.differences[..] {
-            [one] if one.what == What::Password => {
+            [one] if one.what == What::Password && are_two(one) => {
                 tr!("differences.answer.says_password", from = from)
             }
             _ => tr!("differences.answer.says_details", from = from),
@@ -897,7 +918,7 @@ fn answers(question: &Question, around: &Around) -> [AnswerVm; 2] {
 }
 
 /// What becomes of the side nobody takes, and whether something is gone then.
-fn fate(question: &Question, around: &Around) -> (Vec<SharedString>, bool) {
+fn fate(question: &Question, other: Other, answer: Option<Side>) -> (Vec<SharedString>, bool) {
     if let Some(deletion) = &question.deleted {
         return if deletion.to_trash {
             (vec![tr!("differences.fate.from_the_trash")], false)
@@ -914,7 +935,7 @@ fn fate(question: &Question, around: &Around) -> (Vec<SharedString>, bool) {
             if question.place.is_some() && all_stay {
                 return (vec![tr!("differences.fate.stay_but_folder")], false);
             }
-            let (says, lost) = fate_of_an_entry(question, around);
+            let (says, lost) = fate_of_an_entry(question, other, answer);
             let place = question.place.map(|_| tr!("differences.fate.folder_goes"));
             ([says].into_iter().chain(place).collect(), lost)
         }
@@ -934,13 +955,17 @@ fn fate(question: &Question, around: &Around) -> (Vec<SharedString>, bool) {
     }
 }
 
-fn fate_of_an_entry(question: &Question, around: &Around) -> (SharedString, bool) {
+fn fate_of_an_entry(
+    question: &Question,
+    other: Other,
+    answer: Option<Side>,
+) -> (SharedString, bool) {
     let is_one = question.differences.len() == 1;
     let gone = || (tr!("differences.fate.gone_too_few"), true);
     let stays = |side: Side| *question.other_stays.on(side);
-    if let Some(taken) = around.answer {
+    if let Some(taken) = answer {
         let left = opposite(taken);
-        let from = from(around.other, left);
+        let from = from(other, left);
         return match (stays(left), is_one) {
             (true, true) => (tr!("differences.fate.stays_from", from = from), false),
             (true, false) => (tr!("differences.fate.stay_from", from = from), false),
@@ -953,7 +978,7 @@ fn fate_of_an_entry(question: &Question, around: &Around) -> (SharedString, bool
         [false, false] => gone(),
         [here, _] => {
             let goes = if here { Side::Remote } else { Side::Local };
-            let from = from(around.other, goes);
+            let from = from(other, goes);
             (tr!("differences.fate.gone_from_too_few", from = from), true)
         }
     }

@@ -43,7 +43,7 @@ pub(super) struct Copied {
     pub from: Option<FromVersion>,
     /// The side of a question it is from, if it is from one. `key` is that of
     /// the row then.
-    pub side: Option<(What, Side)>,
+    pub side: Option<FromSide>,
     /// The name of the field, for the sentence about it.
     pub label: SharedString,
     /// When the service clears it. `None` for a copy the settings keep: a
@@ -51,6 +51,16 @@ pub(super) struct Copied {
     pub clears_after: Option<Duration>,
     /// The moment right after the copy.
     pub flash: bool,
+}
+
+/// The side of a question a value was copied from.
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct FromSide {
+    pub what: What,
+    pub side: Side,
+    /// A number for the value. With another one there, its line says nothing of
+    /// the copy.
+    pub value: u64,
 }
 
 /// What a copy looks like now, without the share of the thread.
@@ -102,10 +112,9 @@ impl MainView {
         if self.is_editing() {
             return false;
         }
-        if let Some((what, side)) = &copied.side {
-            let page = self.vm.difference();
+        if let Some(from) = &copied.side {
             return self.vm.selected() == Some(&copied.key)
-                && page.is_some_and(|page| page.name_of(what, *side).is_some());
+                && self.line_of_side(&from.what, from.side).as_ref() == Some(from);
         }
         match (&copied.field, copied.from) {
             (None, _) => false,
@@ -445,7 +454,8 @@ impl MainView {
         clears_after: Option<Duration>,
         cx: &mut Context<Self>,
     ) {
-        let Some(key) = self.vm.selected().cloned() else {
+        let from = self.line_of_side(&what, side);
+        let Some((key, from)) = self.vm.selected().cloned().zip(from) else {
             return;
         };
         let label = self.name_of_side(&what, side);
@@ -453,7 +463,7 @@ impl MainView {
             key,
             field: None,
             from: None,
-            side: Some((what, side)),
+            side: Some(from),
             label: label.clone(),
             clears_after,
             flash: true,

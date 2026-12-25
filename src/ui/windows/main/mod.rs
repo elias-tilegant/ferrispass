@@ -97,10 +97,11 @@ use crate::keepass::HistorySeen;
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::main_window::{
-    ListHead, ListZone, WindowGround, list_width, sidebar_width,
+    ListFoot, ListHead, ListZone, WindowGround, list_width, sidebar_width,
 };
 use crate::ui::ds::components::{FirstStar, after_the_caret};
 use crate::ui::ds::typography::u;
+use crate::ui::vm::main::differences::Asks;
 use crate::ui::vm::main::{
     Apart, EntryKey, ListVm, MainWindowVm, Narrow, Page, Place, Refreshed, SapGui, Subject,
     Surroundings, ToDelete,
@@ -272,8 +273,8 @@ struct Settled {
     page: Option<EntryKey>,
     /// The earlier versions: which was open, and what the list was read from.
     versions: Option<(Option<usize>, HistorySeen)>,
-    /// The difference that is asked about.
-    question: Option<u64>,
+    /// The difference that is asked about, or that all of them are.
+    question: Option<Asks>,
     selected: Option<EntryKey>,
     /// Which list it was in: the page or the place, what it is narrowed to and
     /// the search.
@@ -680,7 +681,7 @@ impl MainView {
         let now = Settled {
             page: self.shown().cloned(),
             versions: self.vm.shown_versions(),
-            question: self.vm.difference_number(),
+            question: self.vm.asks_about(),
             selected: self.vm.selected().cloned(),
             list: Some((
                 self.vm.apart(),
@@ -1271,7 +1272,13 @@ impl Render for MainView {
             let grouped = self.vm.list().is_none_or(ListVm::is_grouped);
             let head = ListZone::HEIGHT + ListHead::height(self.lines_said(window, cx), grouped);
             let height = u(head).to_pixels(window.rem_size());
-            self.rows_pane.update(cx, |rows, _| rows.head_is(height));
+            let wide = list_width(window.viewport_size().width);
+            let foot = self.what_waits();
+            let foot = foot.map_or(px(0.), |words| ListFoot::height(&words, wide, window));
+            self.rows_pane.update(cx, |rows, _| {
+                rows.head_is(height);
+                rows.foot_is(foot);
+            });
             let above = StyleRefinement::default().flex_none().w_full().h(u(head));
             let below = StyleRefinement::default().flex_1().min_h(px(0.)).w_full();
             let list = div()
@@ -1280,7 +1287,7 @@ impl Render for MainView {
                 .flex_col()
                 .child(pane(&self.list_pane, above, window))
                 .child(pane(&self.rows_pane, below, window));
-            ground = ground.list(list_width(window.viewport_size().width), list);
+            ground = ground.list(wide, list);
         }
         if self.has_sidebar() {
             // Tab comes to the sidebar last, after the list and the entry.

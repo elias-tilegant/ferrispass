@@ -3,8 +3,10 @@
 
 use uuid::Uuid;
 
-use super::super::differences::{AllAtOnce, Other, ToDecide};
-use super::differences::{SECRET, a_folder, details, one_of_each, two_passwords, two_secrets};
+use super::super::differences::{AllAtOnce, Other, ToDecide, loses_nothing};
+use super::differences::{
+    SECRET, a_folder, details, one_of_each, one_password, two_passwords, two_secrets,
+};
 use super::differences_list::asked;
 use super::*;
 use crate::keepass::merge::Side;
@@ -79,11 +81,12 @@ fn the_page_says_what_one_answer_is_about() {
         page.about,
         "This is about the 3 entries that are marked in the list."
     );
+    assert_eq!(page.asks, "Which passwords should stay?");
     assert_eq!(
         page.stays_open.as_deref(),
         Some(
-            "Filme, Mail, Haushalt and 1 more. What you don't take there does not stay under \
-             Earlier versions, so FerrisPass asks separately."
+            "Filme, Mail, Haushalt and 1 more. Not everything you don't take there stays under \
+              Earlier versions, so FerrisPass asks separately."
         )
     );
     let answers = page.answers.each_ref();
@@ -96,6 +99,24 @@ fn the_page_says_what_one_answer_is_about() {
         "What you don't take stays with its entry under Earlier versions. It is saved after the \
          last answer. Until then you can change all of them."
     );
+}
+
+/// A folder, a setting, an entry that was deleted and one that lies in two
+/// folders are asked about one at a time, even if both sides of it stay.
+#[test]
+fn one_answer_is_never_about_these() {
+    let (_, mut each) = one_of_each();
+    let mut moved = two_passwords();
+    moved.place = moved.content;
+    assert!(moved.place.is_some());
+    each.push(moved);
+    for question in &mut each {
+        question.other_stays.here = true;
+        question.other_stays.there = true;
+    }
+    let is_meant: Vec<bool> = each.iter().map(loses_nothing).collect();
+    let passwords = [true, false, false, true, true];
+    assert_eq!(is_meant, [&passwords[..], &[false, false, false]].concat());
 }
 
 /// A folder that stays open has its reason. When nothing does, the answer is
@@ -113,8 +134,9 @@ fn the_last_answer_is_said_to_be_the_last() {
         "What you don't take stays with its entry under Earlier versions. With this answer \
          FerrisPass saves all 2."
     );
-    all.push(a_folder(|folder, side| folder.name = side.into()));
-    let mut window = window_with(all);
+    let mut folder = a_folder(|folder, side| folder.name = side.into());
+    all.push(folder.clone());
+    let mut window = window_with(all.clone());
     window.asks_about_all();
     let page = window.all().expect("the page");
     let why = page.stays_open.as_deref().expect("the folder");
@@ -122,6 +144,15 @@ fn the_last_answer_is_said_to_be_the_last() {
         why,
         "The folder here. Folders have no earlier versions, so FerrisPass asks about it on its own."
     );
+    // Of a folder one side has deleted something else is asked.
+    folder.deleted = one_of_each().1[1].deleted;
+    assert!(folder.deleted.is_some());
+    all[2] = folder;
+    let mut window = window_with(all);
+    window.asks_about_all();
+    let page = window.all().expect("the page");
+    let why = page.stays_open.as_deref().expect("the folder");
+    assert!(why.starts_with("here. Not everything you don't take"));
 }
 
 /// A password, another secret and everything else are counted apart, each
@@ -151,6 +182,12 @@ fn the_kinds_are_counted_apart() {
     );
     assert_eq!(of(&[&pin, &pin]), ["2 Secrets: PIN."]);
     assert_eq!(of(&[&user, &user]), ["2 Details: User."]);
+    // What most of them have comes first.
+    let notes = details(&["notes"]);
+    assert_eq!(
+        of(&[&user_and_notes, &notes]),
+        ["2 Details: Notes and User."]
+    );
     assert_eq!(
         of(&[&password, &user]),
         [
@@ -158,6 +195,30 @@ fn the_kinds_are_counted_apart() {
             "1 other detail: User.",
         ]
     );
+}
+
+/// The question speaks of passwords only while nothing else differs.
+#[test]
+fn it_is_asked_about_what_differs() {
+    let of = |questions: [Question; 2]| {
+        let all = questions.iter().map(|question| another(question, "One"));
+        let mut window = window_with(all.collect());
+        window.asks_about_all();
+        window.all().expect("the page").asks.clone()
+    };
+    let details = || details(&["user"]);
+    assert_eq!(
+        of([two_passwords(), two_passwords()]),
+        "Which passwords should stay?"
+    );
+    for others in [
+        [two_passwords(), details()],
+        [two_passwords(), two_secrets()],
+        [details(), details()],
+        [two_passwords(), one_password(Side::Local)],
+    ] {
+        assert_eq!(of(others), "Which details should stay?");
+    }
 }
 
 /// With one entry there is nothing to do at once, and one answer for many is
@@ -274,6 +335,9 @@ fn the_page_does_not_come_back_by_itself() {
             _ => {}
         }
         window.refresh();
+        if leaves != "the same place" {
+            assert!(window.vm.care.at_once.is_none(), "{leaves}: nothing of it");
+        }
         window.go_to_differences();
         assert!(window.all().is_none(), "{leaves}");
         assert!(window.vm.difference().is_some(), "{leaves}");
@@ -286,9 +350,13 @@ fn a_search_comes_back_to_the_page() {
     let mut window = asked();
     window.go_to_differences();
     window.asks_about_all();
-    window.search("nhp");
-    assert!(window.all().is_none());
-    assert!(!window.vm.offers_all_at_once());
+    for query in ["nhp", "no such entry"] {
+        window.search(query);
+        assert!(window.all().is_none() && window.vm.the_question().is_none());
+        assert!(!window.vm.offers_all_at_once());
+    }
+    window.vm.answer_all(Side::Local);
+    assert!(window.to_decide().answers.is_empty(), "it is not there");
     window.search("");
     assert!(window.all().is_some());
     assert_eq!(window.vm.selected(), None);
@@ -310,6 +378,12 @@ fn the_page_goes_by_what_is_open() {
         "a press meant the other"
     );
     assert!(!window.refresh().any(), "nothing is worked out twice");
+    let german = shown_in::with(Language::German, || {
+        assert!(window.refresh().any(), "another language is another page");
+        window.all().expect("the page").answers[1].label.clone()
+    });
+    assert_eq!(german, "Alle 3 aus der Datei");
+    window.refresh();
 
     let things: Vec<Thing> = window
         .to_decide()
@@ -340,10 +414,11 @@ fn the_page_says_no_secret() {
         about,
         kinds,
         stays_open,
+        asks,
         answers,
         fate,
     } = window.all().expect("the page");
-    let mut said = vec![about];
+    let mut said = vec![about, asks];
     said.extend(kinds.iter().flat_map(|kind| [&kind.name, &kind.why]));
     said.extend(stays_open);
     said.extend(

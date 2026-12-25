@@ -40,6 +40,7 @@ use std::time::{Duration, Instant};
 use gpui::{App, Context, SharedString, Window};
 
 use super::MainView;
+use super::decide::Decides;
 use super::menu::{MenuKind, Runs};
 use crate::ui::vm::main::differences::TheQuestion;
 use crate::ui::vm::main::{Does, EntryKey, Page, SidebarRow, Step, Subject, TheVersions};
@@ -110,6 +111,14 @@ pub(super) struct TheButtons {
     delete: bool,
     /// How much goes with a folder, which the question says.
     holds: Option<SharedString>,
+}
+
+/// The two answers to a question, and whether they led to the rest of its page
+/// in that frame. They have to stand there for a moment as answers.
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct TheAnswers {
+    question: TheQuestion,
+    lead_on: bool,
 }
 
 /// The open menu: what it is about and what its rows do.
@@ -277,6 +286,15 @@ impl MainView {
     /// The difference the page asks about.
     pub(super) fn the_question(&self) -> Option<TheQuestion> {
         self.vm.the_question().filter(|_| self.page_is_on_screen())
+    }
+
+    /// The answers to it, as `decides` has seen the page so far.
+    pub(super) fn the_answers(&self, decides: &Decides) -> Option<TheAnswers> {
+        let page = self.vm.difference();
+        Some(TheAnswers {
+            question: self.the_question()?,
+            lead_on: page.is_some_and(|page| decides.lead_on(page)),
+        })
     }
 
     /// What ⌘Z takes back. The head of the list says it.
@@ -480,8 +498,9 @@ impl MainView {
         cx: &mut Context<Self>,
     ) -> bool {
         self.catch_up(window, cx);
-        let drawn = &self.page_pane.read(cx).shown_answers;
-        self.sees_the_vault(cx) && drawn.is_meant(self.the_question().as_ref(), at)
+        let pane = self.page_pane.read(cx);
+        let answers = self.the_answers(&pane.decides);
+        self.sees_the_vault(cx) && pane.shown_answers.is_meant(answers.as_ref(), at)
     }
 
     /// The way in for ⌘Z, and for the verb in the head of the list.

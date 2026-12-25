@@ -515,6 +515,7 @@ pub struct QuietVerb {
     narrow: bool,
     wordless: bool,
     busy: bool,
+    chosen: bool,
     edged: bool,
     ringed: bool,
     rings_for_any_focus: bool,
@@ -543,6 +544,7 @@ impl QuietVerb {
             narrow: false,
             wordless: false,
             busy: false,
+            chosen: false,
             edged: false,
             ringed: false,
             rings_for_any_focus: false,
@@ -698,6 +700,13 @@ impl QuietVerb {
         self
     }
 
+    /// What the verb opens is on the screen already. It has the surface of a
+    /// selected row then and takes no press.
+    pub fn chosen(mut self, chosen: bool) -> Self {
+        self.chosen = chosen;
+        self
+    }
+
     /// The verb as it is drawn, with its node.
     pub(super) fn build(mut self, window: &mut Window, cx: &mut App) -> Stateful<Div> {
         let focused = self.press.focus_or_own(window, cx).is_focused(window);
@@ -709,10 +718,13 @@ impl QuietVerb {
             VerbTone::Secondary => secondary,
             VerbTone::Primary => primary,
         };
-        let busy = self.busy;
+        let (busy, chosen) = (self.busy, self.chosen);
         if busy {
-            self.press.handler = None;
             self.press.description = Some(tr!("a11y.in_progress"));
+        }
+        let rests = busy || chosen;
+        if rests {
+            self.press.handler = None;
         }
         let hover = self.on.hover(colors);
         let focus = self.on.focus(colors);
@@ -761,7 +773,8 @@ impl QuietVerb {
                 }
             })
             .text_color(ink)
-            .when(!busy, |this| {
+            .when(chosen, |this| this.bg(colors.row_selected_bg.hsla))
+            .when(!rests, |this| {
                 this.hover(move |style| style.bg(hover).text_color(primary))
             })
             .children(self.icon.map(|icon| {
@@ -819,9 +832,10 @@ impl QuietVerb {
         let (button, ringed) = self.press.make(body, window, cx);
         spoken(
             button
-                .when(!busy, |this| {
+                .when(!rests, |this| {
                     this.active(|style| style.opacity(PRESSED_OPACITY))
                 })
+                .when(chosen, |this| this.aria_toggled(accesskit::Toggled::True))
                 .when_some(
                     whole.filter(|_| self.expanded != Some(true)),
                     |this, whole| this.tooltip(tip(whole)),

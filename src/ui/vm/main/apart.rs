@@ -653,7 +653,8 @@ impl MainWindowVm {
         }
         if self.is_searching() {
             // The page has ended by itself behind the search, which stays. The
-            // rest is there when that is over.
+            // rest is there when that is over. There is one search, and the
+            // newer one counts: that of the place before goes with the page.
             self.before_search = before.before_search.or(before.choice);
             return;
         }

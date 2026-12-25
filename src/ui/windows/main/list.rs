@@ -90,6 +90,12 @@ impl MainView {
         list.head.scope.as_ref().map(Says::Scope)
     }
 
+    /// What is true for all rows of "Differences", which stands under them.
+    pub(super) fn what_waits(&self) -> Option<SharedString> {
+        let page = self.vm.differences()?;
+        Some(page.waits(&self.vault_name()))
+    }
+
     /// In how many lines it says that.
     pub(super) fn lines_said(&self, window: &Window, cx: &App) -> usize {
         match self.says(cx) {
@@ -185,8 +191,9 @@ impl MainView {
                 let short = list.map_or_else(|| words.clone(), |list| list.in_short.clone());
                 let verb = tr!("differences.at_once.verb");
                 let verb = QuietVerb::new("differences-at-once", verb)
-                    .on_click(on(this, |main, click: &ClickEvent, window, cx| {
-                        main.ask_about_all(click, window, cx)
+                    .chosen(self.asks_about_all())
+                    .on_click(on(this, |main, _: &ClickEvent, window, cx| {
+                        main.ask_about_all(window, cx)
                     }));
                 Voice::Leads([words.clone(), short], Box::new(verb))
             }
@@ -598,6 +605,9 @@ pub(super) struct RowsPane {
     /// How high the head above is, and how much it grew since the last frame.
     head: Option<Pixels>,
     grown: Pixels,
+    /// The same for the sentence under the rows. Without one it is nothing.
+    foot: Pixels,
+    foot_grown: Pixels,
     /// The rows behind the entries, as far as the list has any.
     ends: Vec<End>,
     #[cfg(test)]
@@ -643,6 +653,8 @@ impl RowsPane {
             back_at: None,
             head: None,
             grown: px(0.),
+            foot: px(0.),
+            foot_grown: px(0.),
             #[cfg(test)]
             built: Rc::default(),
         }
@@ -660,6 +672,13 @@ impl RowsPane {
         if let Some(before) = self.head.replace(height) {
             self.grown += height - before;
         }
+    }
+
+    /// The sentence under the rows has this height in the frame that is drawn
+    /// next. It takes its room from them at the lower edge.
+    pub fn foot_is(&mut self, height: Pixels) {
+        self.foot_grown += height - self.foot;
+        self.foot = height;
     }
 
     /// Scrolls back to the top. What comes is another list, in which nothing
@@ -685,6 +704,7 @@ impl RowsPane {
     /// The vault is gone, and what the rows said with it.
     pub fn forget(&mut self) {
         (self.head, self.grown) = (None, px(0.));
+        (self.foot, self.foot_grown) = (px(0.), px(0.));
         self.ends.clear();
         self.begin_again();
     }
@@ -734,6 +754,7 @@ impl RowsPane {
     fn follow_selection(&mut self, at: Option<usize>) {
         let before = self.scroll.bounds().size.height;
         let grown = std::mem::take(&mut self.grown);
+        let foot_grown = std::mem::take(&mut self.foot_grown);
         // Before the first frame nothing is known of the height.
         if before <= px(0.) {
             return;
@@ -741,13 +762,13 @@ impl RowsPane {
         let Some(measured) = &self.measured else {
             return;
         };
-        let (top, view) = (-self.scroll.offset().y, before - grown);
+        let (top, view) = (-self.scroll.offset().y, before - grown - foot_grown);
         let mut wanted = std::mem::take(&mut self.wanted);
         let mut to = top;
         if let Some(back) = self.back_at.take() {
             // It was that far down under the head it has now.
             to = back;
-        } else if grown != px(0.) {
+        } else if grown != px(0.) || foot_grown != px(0.) {
             wanted |= at.is_some_and(|at| measured.shows(at, top, before));
             if top > px(0.) {
                 to = (top + grown).max(px(0.));
@@ -942,9 +963,7 @@ impl Render for RowsPane {
         let selected = main.marked_row().and_then(|key| list.position(key));
         let focus = main.list_focus.clone();
         let empty = list.keys().next().is_none();
-        // What is true for all of them stands under the list.
-        let differences = main.vm.differences();
-        let waits = differences.map(|page| page.waits(&main.vault_name()));
+        let waits = main.what_waits();
         if let Some(measured) = measured {
             let was_at = main.marked_row().and_then(|key| self.seen_at(key));
             let is_at = selected.map(|at| measured.edges[at]);

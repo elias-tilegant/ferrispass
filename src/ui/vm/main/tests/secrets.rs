@@ -844,6 +844,8 @@ impl Texts {
             today: _,
             stamp: _,
             number: _,
+            // Numbers no secret can be read from, and reasons.
+            about: _,
             page,
         }) = asked
         {

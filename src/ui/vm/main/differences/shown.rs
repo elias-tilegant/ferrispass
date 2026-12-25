@@ -18,7 +18,7 @@ use super::{Around, DifferencePage, Next, ToDecide, Value, page};
 use crate::app::AppState;
 use crate::i18n::{Language, current_language};
 use crate::keepass::merge::Side;
-use crate::keepass::merge::question::{Question, Shown, Thing, What};
+use crate::keepass::merge::question::{Both, Deletion, Question, Shown, Thing, What, Why};
 use crate::keepass::{OtpDisplay, one_time_code_at, period_of_one_time_code};
 use crate::ui::vm::security::names::VaultNames;
 
@@ -32,7 +32,19 @@ pub(in super::super) struct OnThePage {
     pub(in super::super) stamp: u64,
     /// See [`MainWindowVm::difference_number`].
     pub(in super::super) number: u64,
+    pub(in super::super) about: About,
     pub(in super::super) page: Rc<DifferencePage>,
+}
+
+/// What a question is about and what can go with an answer, without a value.
+/// Once it is something else, nobody has read the page.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in super::super) struct About {
+    /// See [`Question::fingerprint`].
+    held: u64,
+    place: Option<Why>,
+    deleted: Option<Deletion>,
+    other_stays: Both<bool>,
 }
 
 /// A secret of one side that shows, and until when.
@@ -41,6 +53,15 @@ pub(in super::super) struct ShownSide {
     pub(in super::super) what: What,
     pub(in super::super) side: Side,
     pub(in super::super) until: Instant,
+}
+
+/// What the page asks about, to tell whether it is still the same.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Asks {
+    /// The question with this number.
+    About(u64),
+    /// All that can be answered at once.
+    AboutAll,
 }
 
 /// The question on the page, for a press that was on its way: it means what was
@@ -53,13 +74,6 @@ pub struct TheQuestion {
 }
 
 impl DifferencePage {
-    /// Whether the same is asked, with the same to look at. The answer that was
-    /// given can be another one.
-    fn asks_the_same(&self, other: &Self) -> bool {
-        (&self.thing, &self.fields, &self.once, self.left_out)
-            == (&other.thing, &other.fields, &other.once, other.left_out)
-    }
-
     /// The value of `side`, as the line of `what` has it. What there is only
     /// one value of is on this side.
     fn value(&self, what: &What, side: Side) -> Option<&Value> {
@@ -79,8 +93,21 @@ impl DifferencePage {
             let mut sides = field.sides.iter();
             return sides.find(|it| it.side == side).map(|it| it.name.clone());
         }
-        let one = self.once.iter().find(|one| one.what == *what)?;
+        let mut once = self.once.iter().filter(|_| side == Side::Local);
+        let one = once.find(|one| one.what == *what)?;
         Some(one.name.clone())
+    }
+
+    /// Whether the line of `what` has a button that copies it, and so says what
+    /// became of a copy.
+    pub fn copies(&self, what: &What, side: Side) -> bool {
+        match self.value(what, side) {
+            Some(Value::Secret | Value::Code) => true,
+            Some(Value::Words(_)) => {
+                self.has_one(what) && matches!(what, What::User | What::Website)
+            }
+            _ => false,
+        }
     }
 
     /// The sides whose password is covered.
@@ -101,6 +128,15 @@ impl DifferencePage {
 }
 
 impl Question {
+    fn about(&self) -> About {
+        About {
+            held: self.fingerprint(),
+            place: self.place,
+            deleted: self.deleted,
+            other_stays: self.other_stays,
+        }
+    }
+
     fn held(&self, what: &What, side: Side) -> Option<&Shown> {
         let differs = self.differences.iter().find(|one| one.what == *what);
         differs.map(|one| one.values.on(side)).or_else(|| {
@@ -124,9 +160,16 @@ impl MainWindowVm {
     }
 
     /// Another number for every question that comes up on the page, and when
-    /// something else differs in it than before. An answer is the same number.
+    /// one of its sides is not what it was, secrets too, or when something else
+    /// can go. With another answer, language or day it is the same number.
     pub fn difference_number(&self) -> Option<u64> {
         Some(self.care.asked.as_ref()?.number)
+    }
+
+    /// What is asked on the page, if it is about differences.
+    pub fn asks_about(&self) -> Option<Asks> {
+        let of_all = self.all_at_once().map(|_| Asks::AboutAll);
+        of_all.or_else(|| self.difference_number().map(Asks::About))
     }
 
     pub fn the_question(&self) -> Option<TheQuestion> {
@@ -170,13 +213,17 @@ impl MainWindowVm {
         let mut around = all.around(state, around, &thing);
         around.next = self.next_question(&thing);
         let page = Rc::new(page(question, &around));
-        let same = before.as_ref().filter(|before| before.key == key);
-        let same = same.filter(|before| before.page.asks_the_same(&page));
+        let about = question.about();
+        let is_that = |before: &&OnThePage| (&before.key, before.about) == (&key, about);
+        let same = before.as_ref().filter(is_that);
         let number = same.map_or_else(another_number, |before| before.number);
         if same.is_none() {
             self.sides.clear();
         }
-        let is_new = before.is_none_or(|before| before.key != key || before.page != page);
+        // Another password looks the same on the page while it is covered.
+        let is_new = before.is_none_or(|before| {
+            (&before.key, before.number, &before.page) != (&key, number, &page)
+        });
         self.care.asked = Some(OnThePage {
             stamp: all.stamp,
             key,
@@ -184,6 +231,7 @@ impl MainWindowVm {
             language,
             today,
             number,
+            about,
             page,
         });
         is_new
@@ -204,10 +252,12 @@ impl MainWindowVm {
         Some((row.key.clone(), row.line.thing.clone()))
     }
 
+    /// The question the page was built from, and nothing that came since.
     fn asked_about(&self) -> Option<&Question> {
         let asked = self.care.asked.as_ref()?;
         let (_, all) = self.care.to_decide.as_ref()?;
-        all.question(&asked.thing)
+        let is_that = all.stamp == asked.stamp;
+        is_that.then(|| all.question(&asked.thing)).flatten()
     }
 
     // ------------------------------------------------------------- values --
@@ -220,6 +270,12 @@ impl MainWindowVm {
         }
         let text = self.asked_about()?.text(what, side)?;
         Some(Zeroizing::new(text.to_string()))
+    }
+
+    /// A number for the value of `side`, a key too: whoever made a copy of it
+    /// can tell by that whether it is still there.
+    pub fn fingerprint_of_side(&self, what: &What, side: Side) -> Option<u64> {
+        Some(self.asked_about()?.held(what, side)?.fingerprint())
     }
 
     /// The one-time code of `side` at `now`.

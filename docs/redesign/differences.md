@@ -44,17 +44,17 @@ The key of a row is that of no entry, also where the row is about one. So no key
 
 On the right stands what differs, one side above the other: this Mac first, then where the vault comes from. The two answers come next, with what happens to the side nobody takes, and then what stays the same either way. When not everything fits, the answers and "Later" stay in view and the rest scrolls. `src/ui/vm/main/differences.rs` says what the page says, `src/ui/windows/main/differences.rs` how it looks and `src/ui/windows/main/decide.rs` what a press does.
 
-**Secrets.** Both sides are covered. Each has its own eye, so both can show at once, for 60 seconds like the password of an entry. A press reads the value out of the question for one frame or for one copy, and the page keeps none. Another question, a search, "Later", a dialog, another app in front and the lock cover both. A one-time code never shows its digits. It is covered with the ring beside it, a copy takes the code of the moment, and nothing on the page gives out its key.
+**Secrets.** Both sides are covered. Each has its own eye, so both can show at once, for 60 seconds like the password of an entry. A press reads the value out of the question for one frame or for one copy, and the page keeps none. Another question, a search, "Later", a dialog, another app in front and the lock cover both. So does a sync that brings another secret for one side. The page looks the same with it, and it is another question all the same: it begins at its top, all of it has to be seen again, no line speaks of the copy of the old value, and a copy that waits for the next one-time code ends. A question stays the same one while neither side has changed what is asked (`Question::fingerprint`) and the folder, the deletion and what can be lost are what they were. What only stands beside it, such as a star, makes no other question. A one-time code never shows its digits. It is covered with the ring beside it, a copy takes the code of the moment, and nothing on the page gives out its key.
 
 **Copying** works as on the page of an entry, with the same time until it is cleared. It is called after its side, "Password from iCloud Drive", because the head of the list can still say it when another question is on the page. It does not count as using the entry.
 
-**An answer** counts after the question has stood there for 300 ms, also when somebody chose it by hand. Nobody has read it before that, and the second half of a double click must not answer the next one. When a side changes meanwhile, a press that was on its way does nothing. Where the side nobody takes would be gone, the answers wait until all of the page was on the screen once, and a press on one leads to the rest. An answer can be changed. It is only marked for now, and nothing is written.
+**An answer** counts after the question has stood there for 300 ms, also when somebody chose it by hand. Nobody has read it before that, and the second half of a double click must not answer the next one. When a side changes meanwhile, a press that was on its way does nothing. Where one of the two sides would be gone, the answers wait until all of the page was on the screen once, and a press on one leads to the rest. The 300 ms begin again when they stop waiting, so a double click never answers. It makes no difference which answer was given before. An answer can be changed. It is only marked for now, and nothing is written.
 
 Below an answer that was given a button leads on to the next question without one, first down the list and then from its top. The keyboard is on the row of that question, so nobody presses an answer there without having looked. When every question has an answer the button is gone.
 
 A sentence warns of the other side only where it would be gone. A setting can be set again at any time, so nothing is said about its other value. If fewer earlier versions per entry would delete some, that is said, and so it is for data of another program, which nobody can type in again.
 
-**Leaving.** "Later" and Escape go back to where somebody came from, with the search and the entry they had. Another question begins at the top of its page. If the question on the page goes away by itself, by a sync for instance, the keyboard goes to the list and not to the next question's buttons.
+**Leaving.** "Later" and Escape go back to where somebody came from, with the search and the entry they had. A click on "Later" counts after 300 ms too, since "Back" of the page for all of them stands in the same place. Another question begins at the top of its page. If the question on the page goes away by itself, by a sync for instance, the keyboard goes to the list and not to the next question's buttons.
 
 | Key | Does |
 |---|---|
@@ -74,9 +74,17 @@ From two open entries on, "All at once…" stands over the list. It answers noth
 
 The page is only about open entries where the other side stays among the earlier versions, whichever side somebody takes. So it leaves out folders and settings, an entry that one side has deleted or that lies in two folders, and one whose vault keeps too few versions. It names what it leaves out, and those are asked about one by one. An answer that was given before stays.
 
-"Back", Escape and a row in the list lead back to the single questions. The page ends by itself when fewer than two entries are left for it, and it is never the first thing somebody sees: a lock, another place and a second visit begin with a question.
+"Back", Escape and a row in the list lead back to the single questions. While the page is there the verb is marked and does nothing. The page ends by itself when fewer than two entries are left for it, and it is never the first thing somebody sees: a lock, another place and a second visit begin with a question.
 
 Under the list stands what waits while something is open: until somebody decides, the vault does not sync.
+
+## Still missing for many entries
+
+After an old backup was brought back, or with a clock that is far off, hundreds of entries can differ. The list and the page for all of them work with that many, but nothing helps to find the few that matter. With 100 open entries and more this has to come before 1.0:
+
+- **A page the place begins with.** It says how many differ and how many of them somebody has to look at, "5,012 entries are different. You only have to look at 4 of them.", counts both kinds, and its verb "Look at the passwords" leads to the first of these.
+- **"Why so many"**, only if one reason is true for all of them, such as a copy whose times are all in the future.
+- **The rest at once.** If up to 20 of them have a different password, "All at once…" is not offered until these are answered. Then it is about everything else and leaves the answers to the passwords as they are. With more than 20 it is there from the start, and its page says how many passwords it is about.
 
 ## Limits
 
@@ -95,3 +103,4 @@ Under the list stands what waits while something is open: until somebody decides
 2. Change the password on one and the notes on the other. Nobody asks, and both Macs have both.
 3. Delete an entry for good on one Mac and change it on the other. The entry is there on both after a sync.
 4. Open such a vault in KeePassXC: the markers are listed in the plugin data of the database settings, and KeePassXC saves the vault without touching them.
+5. With two different passwords on the page and the keyboard in the list, press ⇧⌘C and ⌘E. Nothing is copied or opened, and both are gray in the menu bar. macOS may beep, as with any key whose command is gray.

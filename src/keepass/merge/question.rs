@@ -310,6 +310,17 @@ impl Question {
     pub fn changed_since(&self, earlier: &Self) -> Both<bool> {
         self.marks.changed_since(&earlier.marks)
     }
+
+    /// A number for what both sides hold of all that is asked about, secrets
+    /// too. It is another one as soon as one of them is, and says nothing
+    /// outside of this run of the program.
+    pub fn fingerprint(&self) -> u64 {
+        let Marks { sides, asked } = &self.marks;
+        let held = asked
+            .iter()
+            .map(|what| (what, sides.each_ref().map(|side| side.get(what))));
+        mark(held.collect::<Vec<_>>())
+    }
 }
 
 impl fmt::Debug for Question {
@@ -420,6 +431,14 @@ pub enum Shown {
     Color([u8; 3]),
     /// It is there, and nobody can read it.
     Present,
+}
+
+impl Shown {
+    /// A number for it, a secret too, which says nothing outside of this run
+    /// of the program.
+    pub fn fingerprint(&self) -> u64 {
+        mark(self)
+    }
 }
 
 /// Only what kind of value it is.

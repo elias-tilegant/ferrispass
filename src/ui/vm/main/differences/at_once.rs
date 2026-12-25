@@ -12,7 +12,7 @@ use gpui::SharedString;
 
 use super::super::named::enumerated;
 use super::super::{Apart, Choice, MainWindowVm};
-use super::{AnswerVm, SIDES, ToDecide, from, name_of, saved, values};
+use super::{AnswerVm, SIDES, ToDecide, from, is_only_two, name_of, saved, values};
 use crate::app::AppState;
 use crate::i18n::{Language, current_language, fmt};
 use crate::keepass::merge::Side;
@@ -33,8 +33,12 @@ pub struct AllAtOnce {
     pub kinds: Vec<Counted>,
     /// What it is not about, and why.
     pub stays_open: Option<SharedString>,
+    /// "Which passwords should stay?", or details if it is not only about
+    /// passwords.
+    pub asks: SharedString,
     pub answers: [AnswerVm; 2],
-    pub fate: Vec<SharedString>,
+    /// What becomes of the side nobody takes, and when it is saved.
+    pub fate: [SharedString; 2],
 }
 
 /// So many of the entries differ in this.
@@ -60,7 +64,7 @@ struct Built {
 }
 
 /// Whether one answer for many can be about it.
-fn loses_nothing(question: &Question) -> bool {
+pub(in super::super) fn loses_nothing(question: &Question) -> bool {
     matches!(question.thing, Thing::Entry(_))
         && question.deleted.is_none()
         && question.place.is_none()
@@ -90,14 +94,17 @@ impl ToDecide {
         }
         let count = || fmt::integer(meant.len() as u64, current_language());
         let left: Vec<&Question> = self.open().filter(|one| !loses_nothing(one)).collect();
-        let mut fate = vec![
-            tr!("differences.at_once.stays"),
-            saved(!left.is_empty(), self.questions.len(), shared.as_ref()),
-        ];
+        let mut saved = saved(!left.is_empty(), self.questions.len(), shared.as_ref());
         if !left.is_empty() {
-            fate.push(tr!("differences.at_once.until_then"));
+            saved = tr!("differences.at_once.until_then", saved = saved);
         }
+        let is_password = |question: &&Question| is_only_two(question, &What::Password);
         Some(AllAtOnce {
+            asks: if meant.iter().all(is_password) {
+                tr!("differences.question.passwords")
+            } else {
+                tr!("differences.question.several")
+            },
             about: tr!("differences.at_once.about", count = count()),
             kinds: kinds(&meant),
             stays_open: stays_open(&left),
@@ -111,7 +118,7 @@ impl ToDecide {
                     chosen: false,
                 }
             }),
-            fate,
+            fate: [tr!("differences.at_once.stays"), saved],
         })
     }
 }

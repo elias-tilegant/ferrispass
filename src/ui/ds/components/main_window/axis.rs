@@ -76,6 +76,10 @@ pub(in crate::ui::ds::components) fn label(
         .child(lines)
 }
 
+/// The room between a hairline and the label under it, where labels stand over
+/// their values, in points.
+pub(super) const UNDER_A_HAIRLINE: f32 = 10.;
+
 /// A label and its value on the axis. `before` is what [`label`] returns, or
 /// a tile or a glyph in its place. `top` is where the label starts below
 /// the top of the line, in points, so that its text stands level with the
@@ -98,7 +102,7 @@ pub(in crate::ui::ds::components) fn line(
             .when(lined, |this| {
                 this.border_t_1()
                     .border_color(colors.entry_line.hsla)
-                    .pt(u(10.))
+                    .pt(u(UNDER_A_HAIRLINE))
             })
             .children(before.map(|before| {
                 div()

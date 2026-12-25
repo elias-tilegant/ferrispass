@@ -3,14 +3,16 @@
 
 use std::collections::HashMap;
 
+use uuid::Uuid;
+
 use super::*;
 use crate::app::settings::{TextSize, ThemeChoice};
 use crate::i18n::{Language, shown_in};
 use crate::keepass::merge::Side;
-use crate::keepass::merge::question::Question;
+use crate::keepass::merge::question::{Question, Thing};
 use crate::ui::ds::components::main_window::heard;
 use crate::ui::ds::{self, A11yPrefs, Appearance};
-use crate::ui::vm::main::tests::differences::{one_of_each, two_passwords};
+use crate::ui::vm::main::tests::differences::{one_of_each, settings, two_passwords};
 use crate::ui::vm::main::{Apart, ListItem};
 
 /// Longer than an answer has to stand there.
@@ -103,25 +105,76 @@ fn the_verb_leads_to_the_page_and_escape_back(cx: &mut TestAppContext) {
             "{name}"
         );
     }
-    // The verb is still there and leads nowhere else.
+    // The verb over the list is still there. It is marked and does nothing.
+    let verb = |cx: &mut TestAppContext| {
+        let heard = heard::again(&mut app.see(cx)).into_iter();
+        let mut verbs = heard.filter(|node| node.name == "All at once…");
+        verbs.next().expect("the verb").toggled
+    };
+    assert_eq!(verb(cx), Some(gpui::accesskit::Toggled::True));
+    app.keys(cx, "tab");
+    assert!(!app.list_has_the_keys(cx));
     app.click_all_at_once(cx);
     assert!(app.asks_about_all(cx));
+    app.with(cx, |view, window, cx| {
+        // A press that began before the page was there.
+        view.ask_about_all(window, cx);
+    });
+    assert!(!app.list_has_the_keys(cx), "the page does not begin anew");
 
     app.keys(cx, "escape");
     assert!(!app.asks_about_all(cx));
+    assert_eq!(verb(cx), None);
     assert_eq!(app.selected_name(cx).as_deref(), Some("Filme"));
     assert!(app.list_has_the_keys(cx));
     app.keys(cx, "escape");
     assert_eq!(app.apart(cx), None, "what was there before the place");
 }
 
-/// "Back" does what Escape does, and an arrow key goes to a row.
+/// Whoever opens the page with the space bar has the keyboard in the list: the
+/// verb is marked then and takes no press.
+#[gpui::test]
+fn the_keyboard_does_not_stay_on_the_verb(cx: &mut TestAppContext) {
+    let app = asks(cx, one_of_each().1);
+    let keyboard = |cx: &mut TestAppContext| app.with(cx, |_, window, cx| window.focused(cx));
+    // The verb stands before the list, and something else before the verb.
+    app.keys(cx, "shift-tab");
+    let verb = keyboard(cx);
+    app.keys(cx, "shift-tab");
+    let before = keyboard(cx);
+    assert!(before.is_some() && before != verb);
+    app.keys(cx, "tab");
+    assert!(keyboard(cx) == verb && !app.list_has_the_keys(cx));
+    app.tap(cx, "space");
+    assert!(app.asks_about_all(cx));
+    assert!(app.list_has_the_keys(cx));
+    app.keys(cx, "shift-tab");
+    assert!(keyboard(cx) == before, "Tab passes it by");
+}
+
+/// "Back" does what Escape does, and an arrow key goes to a row. "Later" stands
+/// where "Back" was, and the second half of a double click does not mean it.
 #[gpui::test]
 fn there_are_other_ways_out(cx: &mut TestAppContext) {
     let app = asks(cx, one_of_each().1);
     app.click_all_at_once(cx);
-    app.click_on(cx, "fp-quiet-verb");
+    app.wait(cx, A_MOMENT);
+    let back = app.at(cx, "fp-quiet-verb").expect("the verb").center();
+    app.click(cx, back);
     assert!(!app.asks_about_all(cx));
+    assert_eq!(app.selected_name(cx).as_deref(), Some("Buchladen"));
+    app.wait(cx, Duration::from_millis(200));
+    app.click(cx, back);
+    assert_eq!(app.selected_name(cx).as_deref(), Some("Buchladen"));
+    app.wait(cx, A_MOMENT);
+    app.click(cx, back);
+    assert_eq!(app.apart(cx), None, "they stand in the same place");
+    app.with(cx, |view, window, cx| {
+        view.open_differences(None, window, cx)
+    });
+    // Escape is no click, and always means the page that is there.
+    app.click_all_at_once(cx);
+    app.keys(cx, "escape");
     assert_eq!(app.selected_name(cx).as_deref(), Some("Buchladen"));
     app.click_all_at_once(cx);
     app.keys(cx, "end");
@@ -143,8 +196,8 @@ fn one_answer_is_for_all_that_are_marked(cx: &mut TestAppContext) {
     assert!(app.asks_about_all(cx), "nobody has read it");
     assert_eq!(app.answered(cx), Vec::<String>::new());
     app.wait(cx, A_MOMENT);
-    let at = app.at(cx, "fp-answer-1").expect("the answer").center();
-    app.click(cx, at);
+    let back = app.at(cx, "fp-quiet-verb").expect("the verb").center();
+    app.click_on(cx, "fp-answer-1");
     let answered = [
         "Buchladen from iCloud Drive",
         "NHP 100 from iCloud Drive",
@@ -157,11 +210,39 @@ fn one_answer_is_for_all_that_are_marked(cx: &mut TestAppContext) {
     for answer in ["fp-answer-0", "fp-answer-1"] {
         app.click_on(cx, answer);
     }
+    // "Later" stands where "Back" was, and what is under the mouse is another
+    // page by now.
+    app.click(cx, back);
+    assert!(matches!(app.apart(cx), Some(Apart::Differences(_))));
     assert_eq!(app.answered(cx), answered);
-    let line = app
-        .view
-        .read_with(cx, |view, _| view.vm.offers_all_at_once());
-    assert!(!line, "and there is nothing left to do at once");
+    let mut heard = heard::again(&mut app.see(cx)).into_iter();
+    let verb = heard.any(|node| node.name == "All at once…");
+    assert!(!verb, "there is nothing left to do at once");
+    app.wait(cx, A_MOMENT);
+    app.click(cx, back);
+    assert_eq!(app.apart(cx), None);
+}
+
+/// What is asked next can stand far down the list. Its row is in view.
+#[gpui::test]
+fn the_next_one_is_in_view(cx: &mut TestAppContext) {
+    let entries = (10..60).map(|number| {
+        let mut question = two_passwords();
+        question.name = format!("Entry {number}");
+        question.thing = Thing::Entry(Uuid::from_u128(number));
+        question
+    });
+    let app = asks(cx, entries.chain([settings(true)]).collect());
+    app.click_all_at_once(cx);
+    app.wait(cx, A_MOMENT);
+    app.click_on(cx, "fp-answer-0");
+    assert_eq!(app.answered(cx).len(), 50);
+    assert_eq!(app.selected_name(cx).as_deref(), Some("Vault settings"));
+    let list = app.at(cx, "fp-entry-list").expect("the list");
+    let (top, bottom) = app.view.read_with(cx, |view, cx| {
+        view.rows_pane.read(cx).place_of(view.vm.selected())
+    });
+    assert!(list.top() <= top && bottom <= list.bottom());
 }
 
 /// With the keyboard the answer has the focus and goes with the page.
@@ -199,6 +280,20 @@ fn an_answer_is_not_for_what_came_since(cx: &mut TestAppContext) {
     assert!(!app.asks_about_all(cx));
     assert_eq!(app.selected_name(cx).as_deref(), Some("Buchladen"));
     assert!(app.list_has_the_keys(cx), "not on an answer that is gone");
+}
+
+/// A sync takes the last question away while the keyboard is on the page. It
+/// goes to the list and not with the button.
+#[gpui::test]
+fn the_keyboard_does_not_go_with_the_page(cx: &mut TestAppContext) {
+    let app = asks(cx, one_of_each().1);
+    app.click_all_at_once(cx);
+    app.keys(cx, "tab tab");
+    assert!(!app.list_has_the_keys(cx));
+    app.is_asked(cx, vec![], HashMap::new());
+    assert!(!app.asks_about_all(cx));
+    assert_eq!(app.selected_name(cx), None);
+    assert!(app.list_has_the_keys(cx));
 }
 
 /// The form for a new entry is over the page. Nothing is marked behind it, and
@@ -266,9 +361,7 @@ fn the_page_fits_the_smallest_window(cx: &mut TestAppContext) {
             cx.update(|cx| ds::apply(cx, look));
             shown_in::with(language, || {
                 app.is_asked(cx, one_of_each().1, HashMap::new());
-                app.with(cx, |view, window, cx| {
-                    view.ask_about_all(&ClickEvent::default(), window, cx)
-                });
+                app.with(cx, |view, window, cx| view.ask_about_all(window, cx));
                 let case = format!("{language:?}, {text:?}, {width}");
                 let at = |cx: &mut TestAppContext, part| app.at(cx, part).expect("it is drawn");
                 let head = at(cx, "fp-page-head");

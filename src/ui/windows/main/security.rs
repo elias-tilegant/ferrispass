@@ -129,7 +129,7 @@ impl MainView {
         let at = at.cloned();
         let opens = move |main: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
             main.goes_apart(|vm| vm.go_to_differences(vault, at.as_ref()), window, cx);
-            main.focus_list(window, cx);
+            main.bring_the_row_into_view(window, cx);
         };
         self.close_menu(window, cx);
         self.leave_then(opens, window, cx);
