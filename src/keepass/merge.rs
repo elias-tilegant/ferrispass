@@ -65,6 +65,7 @@ mod rules;
 pub mod words;
 
 use decide::{Judge, Plan};
+pub(crate) use parts::is_kept;
 pub use question::{
     Answers, Both, Deletion, Difference, Kind, Known, Open, Question, Reason, Shown, Text, Thing,
     What, Which, Why,
@@ -1455,11 +1456,8 @@ fn history_versions(entry: &EntryRef<'_>, contents: &mut Contents) -> BTreeSet<H
 /// whether the other copy could still be holding a version, never to drop
 /// one.
 fn history_version_bytes(version: &EntryRef<'_>) -> usize {
-    let fields: usize = version
-        .fields
-        .iter()
-        .map(|(key, value)| key.len() + value.get().len())
-        .sum();
+    let kept = version.fields.iter().filter(|(_, value)| is_kept(value));
+    let fields: usize = kept.map(|(key, value)| key.len() + value.get().len()).sum();
     let attachments: usize = version
         .named_attachments()
         .map(|(name, attachment)| name.len() + attachment.data.get().len())
@@ -1527,6 +1525,9 @@ impl Contents {
 /// same-second versions that differ there as two, and this has to agree with
 /// it.
 ///
+/// A field the file does not keep is not hashed: the copy that was read from it
+/// has the same version without that field.
+///
 /// Markers are not hashed. Two same-second versions that differ only there
 /// are still kept as two by the fork, but neither copy is ahead for it: the
 /// merged file holds both and sends them with its next upload, and a marker
@@ -1538,7 +1539,8 @@ pub(super) fn history_version_digest(version: &EntryRef<'_>, contents: &mut Cont
         hasher.update((bytes.len() as u64).to_le_bytes());
         hasher.update(bytes);
     };
-    let mut fields: Vec<(&String, &Value<String>)> = version.fields.iter().collect();
+    let kept = version.fields.iter().filter(|(_, value)| is_kept(value));
+    let mut fields: Vec<(&String, &Value<String>)> = kept.collect();
     fields.sort_by_key(|(key, _)| *key);
     for (key, value) in fields {
         note(key.as_bytes());

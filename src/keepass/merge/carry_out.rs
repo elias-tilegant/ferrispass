@@ -16,7 +16,7 @@ use super::answered::{Answer, Given};
 use super::common::told;
 use super::decide::{Content, FolderPlan, Moves, Place, Plan};
 use super::deleted::{self, Fate, Gone, Item, Record};
-use super::parts::{Mix, Part, has_a_cover_of_its_own, is_usual, part_of_field};
+use super::parts::{Mix, Part, has_a_cover_of_its_own, is_kept, is_usual, part_of_field};
 use super::question::{Answers, Thing};
 use super::{
     ApplyError, Contents, Side, archive_the_losing_version, force_group_winner, is_future_dated,
@@ -225,7 +225,7 @@ fn copy(entry: &mut EntryMut<'_>, other: &EntryRef<'_>, part: &Part<String>) {
             };
             // Whether it is hidden is a part of its own, unless it is new
             // here. The password is hidden whatever the other program wrote.
-            let is_hidden = match entry.fields.get(key) {
+            let is_hidden = match entry.fields.get(key).filter(|here| is_kept(here)) {
                 Some(here) if !is_usual(key) => here.is_protected(),
                 Some(here) => here.is_protected() || value.is_protected(),
                 None => value.is_protected(),

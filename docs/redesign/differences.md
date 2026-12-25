@@ -6,6 +6,8 @@ The rules under the page "Differences": what counts as a difference between two 
 
 **What only one side has changed is kept, field by field.** A new password on one Mac and a new note on the other end up in one entry. Both versions stay among the earlier ones, as far as the vault keeps any.
 
+**A field with nothing in it is no field.** A new entry has some in memory, and its file does not keep them. The same goes for a field that is not hidden and has only blanks.
+
 **Who changed what is read from the versions, not from the clocks.** For each field `common.rs` goes back from the current version of one copy to the last one the other copy has as well, by time and by content. The side that has gone on from there has the news. A trimmed list, equal times and an entry that went back to what it held before don't get in its way. If both lists have what the other side holds now, in another order, nothing says which was last: a secret is asked about, and everything else goes by its time.
 
 **A secret is never settled without a word if nobody can tell.** Secrets are the password, the one-time key, a passkey and every hidden field.
