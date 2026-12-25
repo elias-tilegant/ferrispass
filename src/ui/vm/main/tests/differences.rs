@@ -413,7 +413,7 @@ fn the_reason_says_what_is_known_about_the_time() {
     let mut question = copies.asked();
     let early = fmt::time(&at(23, 9, 15));
     let far = Local.with_ymd_and_hms(2031, 3, 3, 8, 0, 0).single();
-    let far_day = fmt::date(&far.expect("a time"));
+    let far_day = fmt::day_and_year(far.expect("a time").date_naive());
     let some = Some(at(23, 9, 15));
     let two = format!(
         "On this Mac it was changed yesterday at {early}, in iCloud Drive today at {early}. \
@@ -490,7 +490,13 @@ fn the_reason_says_what_is_known_about_the_time() {
     }
     // Before yesterday it is a date.
     question.content = Some(because(Reason::BothChanged, Some(at(20, 9, 15)), some));
-    let day = fmt::date(&at(20, 9, 15));
+    let day = fmt::day(at(20, 9, 15).date_naive());
+    let why = page(&question, &around()).why;
+    assert!(why[0].contains(&format!("changed on {day} at {early},")));
+    // The year is said once it is another one.
+    let last_year = Local.with_ymd_and_hms(2025, 12, 31, 9, 15, 0).single();
+    question.content = Some(because(Reason::BothChanged, last_year, some));
+    let day = fmt::day_and_year(last_year.expect("a time").date_naive());
     let why = page(&question, &around()).why;
     assert!(why[0].contains(&format!("changed on {day} at {early},")));
 }
@@ -516,25 +522,33 @@ fn a_new_change_and_the_way_on_come_first() {
     assert_eq!(page(&question, &around).why[0], first);
 }
 
+/// The one for the side a change is made on.
+pub(crate) fn one_of(side: &str, here: &'static str, there: &'static str) -> &'static str {
+    if side == "here" { here } else { there }
+}
+
 /// Everything an entry can have, another one on each side.
 fn everything(entry: &mut EntryMut<'_>, side: &str) {
-    entry.set_unprotected(fields::TITLE, format!("Buchladen {side}"));
-    entry.set_unprotected(fields::USERNAME, format!("nora {side}"));
-    entry.set_unprotected(fields::URL, format!("https://{side}.example/{SECRET}"));
-    entry.set_unprotected(fields::NOTES, format!("Erste Zeile\nZweite {side}"));
+    let title = one_of(side, "Buchladen am Markt", "Buchladen am Hafen");
+    let host = one_of(side, "buch.example", "laden.example");
+    let open = one_of(side, "Abholen bis 18 Uhr", "Abholen bis 20 Uhr");
+    entry.set_unprotected(fields::TITLE, title);
+    entry.set_unprotected(fields::USERNAME, one_of(side, "nora", "nora.lind"));
+    entry.set_unprotected(fields::URL, format!("https://{host}/{SECRET}"));
+    entry.set_unprotected(fields::NOTES, format!("Kundenkarte im Auto\n{open}"));
     entry.set_protected(fields::PASSWORD, format!("{SECRET}-{side}"));
     entry.set_protected(
         fields::OTP,
         format!("otpauth://totp/x?secret=JBSWY3DP{}", side.len()),
     );
     entry.set_protected("PIN", format!("{SECRET} {side}"));
-    entry.set_unprotected("Kundennummer", format!("47 {side}"));
+    entry.set_unprotected("Kundennummer", one_of(side, "47 110", "47 211"));
     entry.set_unprotected("API Token", format!("{SECRET}{side}"));
     entry.add_attachment(
         "Rechnung.pdf",
         Kept::unprotected(vec![1; 1_500 * side.len()]),
     );
-    entry.override_url = Some(format!("https://{side}.example/{SECRET}"));
+    entry.override_url = Some(format!("https://{host}/{SECRET}"));
     entry.foreground_color = Some(::keepass::db::Color {
         r: side.len() as u8,
         g: 0,
@@ -928,7 +942,9 @@ fn a_deleted_entry_shows_what_it_holds() {
 #[test]
 fn a_folder_says_whom_it_touches() {
     type Change = fn(&mut GroupMut<'_>, &str);
-    let name: Change = |folder, side| folder.name = format!("Haus {side}");
+    let name: Change = |folder, side| {
+        folder.name = one_of(side, "Haushalt", "Haus und Garten").into();
+    };
     let search: Change = |folder, side| folder.enable_searching = Some(side == "here");
     for (number, change, field, says) in [
         (
@@ -974,13 +990,54 @@ fn a_setting_is_called_by_its_name() {
     assert_eq!(
         all(&asks.fate[..3]),
         "The other one is gone then. Settings have no earlier versions. \
-         With 10, FerrisPass deletes the oldest where there are more."
+         With 10, FerrisPass deletes the oldest versions of an entry that has more."
     );
+    assert_eq!(asks.place, None);
+    in_german(|| {
+        let asks = page(&settings(false), &around());
+        let says = "Bei 10 löscht FerrisPass die ältesten Versionen, wenn ein Eintrag mehr hat.";
+        assert_eq!(asks.fate[2], says);
+    });
     let question = settings(true);
     let asks = page(&question, &around());
     assert_eq!(asks.name, "Vault settings");
+    assert_eq!(asks.what, "Two settings are different");
     assert_eq!(row(&asks, 1), ["1 day", "30 days"]);
     assert_eq!(asks.question, "Which settings should stay?");
+}
+
+/// The heading counts settings in letters, whose names would be a sentence of
+/// their own.
+#[test]
+fn a_heading_counts_the_settings() {
+    let mut question = settings(true);
+    let one = question.differences[0].clone();
+    let mut counted = |expected: [&str; 6]| {
+        for (count, number) in (2..).zip(expected) {
+            question.differences = vec![one.clone(); count];
+            let what = page(&question, &around()).what;
+            assert_eq!(what.split(' ').next(), Some(number), "{count}");
+            assert!(!what.contains("Earlier") && !what.contains("Frühere"));
+        }
+    };
+    counted(["Two", "Three", "Four", "Five", "Six", "Seven"]);
+    in_german(|| {
+        counted(["Zwei", "Drei", "Vier", "Fünf", "Sechs", "Sieben"]);
+        let heading = page(&settings(true), &around()).what;
+        assert_eq!(heading, "Zwei Einstellungen sind verschieden");
+    });
+}
+
+/// The head of the page names the folder something is in, but not where the
+/// folder is what somebody is asked about.
+#[test]
+fn the_folder_is_named_unless_it_is_in_question() {
+    let of = |question: &Question| page(question, &around()).place;
+    assert_eq!(of(&two_passwords()).as_deref(), Some("Haushalt"));
+    assert_eq!(of(&two_folders()), None);
+    assert_eq!(of(&settings(true)), None);
+    let folder = a_folder(|folder, side| folder.name = one_of(side, "Haus", "Garten").into());
+    assert_eq!(of(&folder), None, "it stands at the top");
 }
 
 /// What each side holds in the words of the page, and never a secret or a
@@ -1005,16 +1062,18 @@ fn the_values_are_said_without_a_secret() {
             "Password: ••• | •••".to_string(),
             "One-time code: 123456 | 123456".into(),
             "PIN: ••• | •••".into(),
-            "Title: Buchladen here | Buchladen there".into(),
-            "User: nora here | nora there".into(),
-            "Website: here.example | there.example".into(),
-            "Notes: Erste Zeile\nZweite here | Erste Zeile\nZweite there".into(),
+            "Title: Buchladen am Markt | Buchladen am Hafen".into(),
+            "User: nora | nora.lind".into(),
+            "Website: buch.example | laden.example".into(),
+            "Notes: Kundenkarte im Auto\nAbholen bis 18 Uhr | \
+             Kundenkarte im Auto\nAbholen bis 20 Uhr"
+                .into(),
             format!("Expiry date: {here} | {there}"),
             "API Token: ••• | •••".into(),
-            "Kundennummer: 47 here | 47 there".into(),
+            "Kundennummer: 47 110 | 47 211".into(),
             "Attachments: Rechnung.pdf (6 KB) | Rechnung.pdf (8 KB)".into(),
             "Text color: #0400FF | #0500FF".into(),
-            "Address to open instead: here.example | there.example".into(),
+            "Address to open instead: buch.example | laden.example".into(),
         ]
     );
     assert!(!format!("{asks:?}").contains(SECRET));

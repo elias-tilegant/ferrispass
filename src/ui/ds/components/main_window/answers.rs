@@ -26,7 +26,6 @@ use super::super::button::PRESSED_OPACITY;
 use super::EntryShape;
 use super::axis::{Hairline, line};
 use super::control::{Press, outside_ring};
-use super::held::MoreBelow;
 use super::name::{CutValue, wrapped};
 use super::nodes::spoken;
 use crate::tr;
@@ -41,6 +40,9 @@ const SMALL: f32 = 36.;
 /// The room at each side of a label, in points. With less, the two answers
 /// stand below each other.
 const SIDE: f32 = 13.;
+
+/// Between the check of the chosen answer and its label, in points.
+const CHECK_GAP: f32 = dimension::SPACE_4;
 
 /// Between two answers beside each other and below each other, in points.
 const GAP: (f32, f32) = (dimension::SPACE_8, dimension::SPACE_6);
@@ -104,7 +106,6 @@ pub struct Answers {
     id: ElementId,
     shape: EntryShape,
     question: SharedString,
-    more: Option<MoreBelow>,
     two: [Answer; 2],
     waits: bool,
     fate: Vec<SharedString>,
@@ -122,19 +123,11 @@ impl Answers {
             id: id.into(),
             shape,
             question: question.into(),
-            more: None,
             two,
             waits: false,
             fate: Vec::new(),
             lost: false,
         }
-    }
-
-    /// How much of what is asked about is hidden, at the end of the line with
-    /// the question.
-    pub fn more(mut self, more: MoreBelow) -> Self {
-        self.more = Some(more);
-        self
     }
 
     /// The answers do not count yet: something was not on the screen so far.
@@ -177,19 +170,11 @@ impl RenderOnce for Answers {
         let shape = self.shape;
         let small = shape.brief();
         let says = self.says();
-        let question = div()
-            .flex()
+        let question = wrapped(self.question.clone())
+            .debug_selector(|| "fp-question".into())
             .w_full()
-            .items_start()
-            .gap(u(dimension::SPACE_12))
             .pb(u(if small { dimension::SPACE_8 } else { 10. }))
-            .child(
-                wrapped(self.question.clone())
-                    .debug_selector(|| "fp-question".into())
-                    .min_w(px(0.))
-                    .text_style(TextStyle::Headline),
-            )
-            .children(self.more);
+            .text_style(TextStyle::Headline);
         let pair = Pair {
             id: self.id.clone(),
             question: self.question,
@@ -309,7 +294,9 @@ impl RenderOnce for Pair {
             })
             .fold(px(0.), |one, other| one.max(other));
         let half = self.shape.half(GAP.0, window.rem_size());
-        let least = widest + u(2. * SIDE).to_pixels(window.rem_size());
+        // With the room for a check, so that an answer moves nothing.
+        let check = IconSize::Standard16.points() + CHECK_GAP;
+        let least = widest + u(2. * SIDE + check).to_pixels(window.rem_size());
         let below = half.is_some_and(|half| least > half);
 
         let focus = self
@@ -408,6 +395,7 @@ fn capsule(
         .w_full()
         .items_center()
         .justify_center()
+        .gap(u(CHECK_GAP))
         .h(u(height))
         .px(u(dimension::SPACE_8))
         .rounded_full()
@@ -415,6 +403,12 @@ fn capsule(
         .when(word, |this| this.font_weight(MEDIUM))
         .when(!word && !flat, |this| this.bg(colors.bg_entry_hover.hsla))
         .when(!flat, |this| this.hover(move |style| style.bg(hover)))
+        .children(chosen.then(|| {
+            glyph(FpIcon::Check, IconSize::Standard16)
+                .debug_selector(|| "fp-answer-check".into())
+                .flex_none()
+                .text_color(ink)
+        }))
         .child(CutValue::at_end(label))
         .when(!word || chosen, |this| {
             this.child(
@@ -452,7 +446,6 @@ mod tests {
     use super::super::super::probe;
     use super::super::nodes::heard;
     use super::*;
-    use crate::ui::ds::components::main_window::{Edge, HeldBlock};
 
     const LABELS: [&str; 2] = ["From this Mac", "From iCloud Drive"];
     const FATE: [&str; 2] = [
@@ -610,6 +603,46 @@ mod tests {
         assert_eq!(*given.borrow(), [1, 0, 1]);
     }
 
+    /// The chosen answer has a check before its label, so that neither color
+    /// nor the width of a line says it alone. It moves neither answer, however
+    /// little room there is.
+    #[gpui::test]
+    fn the_chosen_answer_has_a_check(cx: &mut TestAppContext) {
+        type Look = (Option<usize>, fn(Answers) -> Answers);
+        for width in (300..=420).step_by(10).chain([628]) {
+            let look = (width as f32, 760., 13.);
+            let mut places = Vec::new();
+            let looks: [Look; 3] = [
+                (None, |answers| answers),
+                (Some(0), |mut answers| {
+                    answers.two[0].chosen = true;
+                    answers
+                }),
+                (Some(1), |mut answers| {
+                    answers.two[1].chosen = true;
+                    answers
+                }),
+            ];
+            for (chosen, chosen_so) in looks {
+                let (cx, _) = drawn(cx, look, LABELS, chosen_so);
+                let two = both(cx);
+                places.push(two);
+                let check = cx.debug_bounds("fp-answer-check");
+                assert_eq!(check.is_some(), chosen.is_some(), "{width} wide");
+                let (Some(check), Some(at)) = (check, chosen) else {
+                    continue;
+                };
+                // Its room is counted, so it takes none from the edge.
+                assert!(
+                    check.left() - two[at].left() >= px(SIDE - 0.5),
+                    "{width} wide"
+                );
+                assert!(check.right() < two[at].center().x, "{width} wide");
+            }
+            assert!(places.iter().all(|two| *two == places[0]), "{width} wide");
+        }
+    }
+
     /// The edges say how an answer stands: one line around each, a strong one
     /// around the chosen one, none around a word. No edge changes a size.
     #[gpui::test]
@@ -655,42 +688,5 @@ mod tests {
             assert_eq!(edges, expected, "{state}");
         }
         assert!(sizes.iter().all(|size| *size == sizes[0]));
-    }
-
-    /// In a block at the lower edge the question keeps its line with the
-    /// number of what is hidden, also in the narrowest entry.
-    #[gpui::test]
-    fn the_question_shares_its_line(cx: &mut TestAppContext) {
-        for width in [628., 360., 320.] {
-            let cx = probe::window(cx, move |_, _| {
-                let shape = EntryShape::for_width(px(width), px(13.));
-                let edge = Edge::default();
-                let more = MoreBelow::new(
-                    &edge,
-                    |more| {
-                        (
-                            format!("{more} more details").into(),
-                            format!("{more} more").into(),
-                        )
-                    },
-                    |_, _, _| {},
-                );
-                let given = Given::default();
-                let part = edge.watches(div().h(px(900.)));
-                let block = answers(shape, LABELS, &given).more(more);
-                div()
-                    .id("page")
-                    .w(px(width - 2. * shape.margin()))
-                    .h(px(400.))
-                    .overflow_y_scroll()
-                    .child(part)
-                    .child(HeldBlock::new(&edge, shape).child(block))
-                    .into_any_element()
-            });
-            let question = cx.debug_bounds("fp-question").expect("the question");
-            let more = cx.debug_bounds("fp-quiet-verb").expect("the number");
-            assert!(more.left() > question.right(), "at {width}");
-            assert_eq!(more.center().y, question.center().y, "at {width}");
-        }
     }
 }

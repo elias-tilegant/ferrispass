@@ -8,23 +8,23 @@
 //! room either way, so nothing moves.
 //!
 //! What has to be read before somebody answers reports to an [`Edge`], and
-//! the block says how much of it is still hidden: [`MoreBelow`] shows the
-//! number and leads there. All of this is known once the page is laid out and
-//! costs no second frame.
+//! the block says how much of it is still hidden: [`MoreBelow`] stands on the
+//! line over it, where the page fades, and leads there. All of this is known
+//! once the page is laid out and costs no second frame.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, ClickEvent, Display, Div, Element, ElementId,
-    GlobalElementId, InspectorElementId, InteractiveElement as _, IntoElement, LayoutId,
-    ParentElement as _, Pixels, RenderOnce, SharedString, Style, Styled as _, Window, canvas, div,
-    fill, point, px, size,
+    AnyElement, App, AvailableSpace, Bounds, ClickEvent, Div, Element, ElementId, GlobalElementId,
+    HitboxBehavior, Hsla, InspectorElementId, InteractiveElement as _, IntoElement, LayoutId,
+    ParentElement as _, Pixels, RenderOnce, SharedString, Styled as _, Window, canvas, div, fill,
+    point, px, size,
 };
 
 use super::EntryShape;
 use super::axis::REACH;
-use super::control::{QuietVerb, VerbTone};
+use super::control::{QuietVerb, VerbSize, VerbTone};
 use super::fold::FOLD;
 use super::name::fade_down;
 use crate::ui::ds::ActiveTokens as _;
@@ -87,6 +87,7 @@ pub struct HeldBlock {
     edge: Edge,
     shape: EntryShape,
     children: Vec<AnyElement>,
+    more: Option<MoreBelow>,
     seen: Option<Seen>,
 }
 
@@ -96,12 +97,19 @@ impl HeldBlock {
             edge: edge.clone(),
             shape,
             children: Vec::new(),
+            more: None,
             seen: None,
         }
     }
 
     pub fn child(mut self, child: impl IntoElement) -> Self {
         self.children.push(child.into_any_element());
+        self
+    }
+
+    /// Says how much is still hidden, on the line where the page fades.
+    pub fn more(mut self, more: MoreBelow) -> Self {
+        self.more = Some(more);
         self
     }
 
@@ -138,15 +146,14 @@ impl RenderOnce for HeldBlock {
                 dimension::SPACE_24
             }))
             .pb(u(if small { 14. } else { dimension::SPACE_20 }))
-            .bg(surface)
-            // What is behind it cannot be pressed, and the page still
-            // scrolls.
-            .block_mouse_except_scroll()
             .children(self.children);
         Held {
             edge: self.edge,
             block: block.into_any_element(),
+            more: self.more,
+            said: None,
             seen: self.seen,
+            ground: surface,
             over: move |block: Bounds<Pixels>, window: &mut Window| {
                 let fold = u(FOLD).to_pixels(window.rem_size());
                 let fade = Bounds::new(
@@ -169,7 +176,11 @@ impl RenderOnce for HeldBlock {
 struct Held<P> {
     edge: Edge,
     block: AnyElement,
+    more: Option<MoreBelow>,
+    /// What `more` says in this frame.
+    said: Option<AnyElement>,
     seen: Option<Seen>,
+    ground: Hsla,
     /// Draws what parts the block from the page behind it.
     over: P,
 }
@@ -217,6 +228,13 @@ impl<P: Fn(Bounds<Pixels>, &mut Window) + 'static> Element for Held<P> {
         let up = (page.bottom() - bounds.bottom()).min(px(0.));
         bounds.origin.y += up;
         self.edge.settle(bounds.top(), up < px(0.));
+        // What is behind the block cannot be pressed, and the page still
+        // scrolls.
+        window.insert_hitbox(bounds, HitboxBehavior::BlockMouseExceptScroll);
+        // Before the answers, for Tab and for VoiceOver.
+        let below = self.edge.0.below.get();
+        let more = self.more.take().filter(|_| below > 0);
+        self.said = more.map(|more| more.on_the_line(below, bounds, self.ground, window, cx));
         window.with_element_offset(point(px(0.), up), |window| self.block.prepaint(window, cx));
         bounds
     }
@@ -231,10 +249,14 @@ impl<P: Fn(Bounds<Pixels>, &mut Window) + 'static> Element for Held<P> {
         window: &mut Window,
         cx: &mut App,
     ) {
-        self.block.paint(window, cx);
+        window.paint_quad(fill(*block, self.ground));
         if self.edge.holds() {
             (self.over)(*block, window);
         }
+        if let Some(said) = &mut self.said {
+            said.paint(window, cx);
+        }
+        self.block.paint(window, cx);
         if let Some(seen) = &self.seen {
             seen(self.edge.0.below.get(), window, cx);
         }
@@ -244,140 +266,57 @@ impl<P: Fn(Bounds<Pixels>, &mut Window) + 'static> Element for Held<P> {
 /// The words for a number of parts that are hidden, and fewer of them.
 type Words = Box<dyn Fn(usize) -> (SharedString, SharedString)>;
 
-type Leads = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+type Leads = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 /// How much of what has to be read is hidden behind the block, as a verb that
-/// leads there: "3 more details". With nothing hidden it is not there. It
-/// stands in the block and takes the room that is left in its line.
+/// leads there: "3 more". VoiceOver reads all of the words. With nothing
+/// hidden it is not there.
 pub struct MoreBelow {
-    edge: Edge,
     words: Words,
     leads: Leads,
-    drawn: Option<AnyElement>,
 }
 
 impl MoreBelow {
     pub fn new(
-        edge: &Edge,
         words: impl Fn(usize) -> (SharedString, SharedString) + 'static,
         leads: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
         Self {
-            edge: edge.clone(),
             words: Box::new(words),
-            leads: Rc::new(leads),
-            drawn: None,
+            leads: Box::new(leads),
         }
     }
-}
 
-impl IntoElement for MoreBelow {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
-impl Element for MoreBelow {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
+    /// The verb over the upper edge of `block`, on the ground of the page. Its
+    /// arrow ends where the column does.
+    fn on_the_line(
+        self,
+        below: usize,
+        block: Bounds<Pixels>,
+        ground: Hsla,
         window: &mut Window,
         cx: &mut App,
-    ) -> (LayoutId, ()) {
-        let mut style = Style {
-            display: Display::Flex,
-            flex_grow: 1.,
-            flex_shrink: 1.,
-            flex_basis: px(0.).into(),
-            ..Style::default()
-        };
-        style.min_size.width = px(0.).into();
-        style.size.height = u(dimension::SPACE_16).into();
-        (window.request_layout(style, [], cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        let below = self.edge.0.below.get();
-        if below == 0 {
-            return;
-        }
+    ) -> AnyElement {
         let (words, short) = (self.words)(below);
-        let verb = || {
-            let leads = self.leads.clone();
-            QuietVerb::new("more-below", words.clone())
-                .tone(VerbTone::Primary)
-                .leads_down()
-                .on_click(move |event, window, cx| leads(event, window, cx))
-        };
-        let over = u(QuietVerb::PADDING).to_pixels(window.rem_size());
-        let free = size(AvailableSpace::MaxContent, AvailableSpace::MaxContent);
-        let mut fits = |verb: QuietVerb| {
-            let wide = verb.into_any_element().layout_as_root(free, window, cx);
-            wide.width <= bounds.size.width + over
-        };
-        // With fewer words it is as wide as those, or its arrow would stand
-        // apart from them. Without room for a word the number says enough.
-        let verb = if fits(verb()) {
-            verb()
-        } else if fits(verb().always_short(short.clone())) {
-            verb().always_short(short)
-        } else {
-            verb().always_short(below.to_string())
-        };
-        // The word ends where the line does. The box is higher than the line.
-        let mut verb = div()
+        let verb = QuietVerb::new("more-below", words)
+            .always_short(short)
+            .size(VerbSize::Head)
+            .tone(VerbTone::Primary)
+            .leads_down()
+            .on_click(self.leads);
+        let mut said = div()
+            .debug_selector(|| "fp-more-below".into())
             .flex()
-            .size_full()
-            .items_center()
-            .justify_end()
-            .child(div().flex().min_w(px(0.)).max_w_full().child(verb))
+            .occlude()
+            .bg(ground)
+            .child(verb)
             .into_any_element();
-        let mut room = bounds;
-        room.size.width += over;
-        let space = size(
-            AvailableSpace::Definite(room.size.width),
-            AvailableSpace::Definite(room.size.height),
-        );
-        verb.layout_as_root(space, window, cx);
-        verb.prepaint_at(room.origin, window, cx);
-        self.drawn = Some(verb);
-    }
-
-    fn paint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
-        _: &mut (),
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        if let Some(verb) = &mut self.drawn {
-            verb.paint(window, cx);
-        }
+        let free = size(AvailableSpace::MaxContent, AvailableSpace::MaxContent);
+        let size = said.layout_as_root(free, window, cx);
+        let end = block.right() - px(OVER) + u(QuietVerb::PADDING).to_pixels(window.rem_size());
+        let at = point(end - size.width, block.top() - (size.height / 2.).round());
+        said.prepaint_at(at, window, cx);
+        said
     }
 }
 
@@ -430,12 +369,15 @@ mod tests {
                 column = column.child(edge.watches(div().h(px(100.)).child(press)));
             }
             let more = MoreBelow::new(
-                &edge,
-                |more| (format!("{more} more details").into(), "more".into()),
+                |more| {
+                    let whole = format!("{more} more details");
+                    (whole.into(), format!("{more} more").into())
+                },
                 move |_, _, _| led.set(led.get() + 1),
             );
             let block = HeldBlock::new(&edge, shape)
-                .child(div().flex().w_full().child(div().size(px(40.))).child(more))
+                .child(div().w_full().h(px(40.)))
+                .more(more)
                 .on_seen(move |below, _, _| seen.borrow_mut().push(below));
             let after = div().debug_selector(|| "after".into()).h(px(60.));
             div()
@@ -520,8 +462,8 @@ mod tests {
         assert_eq!(counts.last(), Some(&0));
     }
 
-    /// Nothing behind the block can be pressed. The verb in it can, and ends
-    /// where the column does.
+    /// Nothing behind the block can be pressed. The count over it can, also in
+    /// its lower half, and ends where the column does.
     #[gpui::test]
     fn the_block_covers_what_is_behind_it(cx: &mut TestAppContext) {
         let (cx, shown) = page(cx, 6);
@@ -536,8 +478,10 @@ mod tests {
             Modifiers::default(),
         );
         assert_eq!(shown.behind.get(), 0);
-        cx.simulate_click(verb.center(), Modifiers::default());
-        assert_eq!((shown.behind.get(), shown.led.get()), (0, 1));
+        for (led, y) in [(1, verb.top() + px(2.)), (2, verb.bottom() - px(2.))] {
+            cx.simulate_click(point(verb.center().x, y), Modifiers::default());
+            assert_eq!((shown.behind.get(), shown.led.get()), (0, led));
+        }
         // It lets the page scroll all the same.
         cx.simulate_event(ScrollWheelEvent {
             position: block.center(),
@@ -547,31 +491,28 @@ mod tests {
         assert_eq!(shown.scroll.offset().y, px(-50.));
     }
 
-    /// Without room for all of its words the verb has fewer, and its arrow
-    /// stands right after those. It still ends where the column does.
+    /// The count stands on the line over the block, on the ground of the page,
+    /// and covers no word of the question under it.
     #[gpui::test]
-    fn fewer_words_keep_their_arrow(cx: &mut TestAppContext) {
-        const WHOLE: &str = "12 more details";
-        const FEWER: &str = "12 more";
-        let mut verb = |room: f32, words: &'static str| {
-            let cx = probe::window(cx, move |window, _| {
-                window.set_rem_size(px(13.));
-                let edge = Edge::default();
-                edge.0.below.set(12);
-                let more =
-                    MoreBelow::new(&edge, move |_| (words.into(), FEWER.into()), |_, _, _| {});
-                div().flex().w(px(room)).child(more).into_any_element()
-            });
-            let verb = at(cx, "fp-quiet-verb");
-            assert!((verb.right() - px(room + QuietVerb::PADDING)).abs() < px(0.5));
-            verb.size.width
-        };
-        let fewer = verb(300., FEWER);
-        assert!(verb(300., WHOLE) > fewer + px(20.));
-        assert_eq!(verb(90., WHOLE), fewer);
-        // Not even for those: the number, and never "1…".
-        let number = verb(40., WHOLE);
-        assert!(number < fewer - px(20.) && number > px(30.));
+    fn the_count_stands_on_the_line(cx: &mut TestAppContext) {
+        let (cx, shown) = page(cx, 6);
+        let (block, more) = (at(cx, "fp-held-block"), at(cx, "fp-more-below"));
+        assert!((more.center().y - block.top()).abs() <= px(0.5));
+        let pad = cx.update(|window, _| u(dimension::SPACE_16).to_pixels(window.rem_size()));
+        assert!(more.bottom() < block.top() + pad);
+        let grounds = cx.update(|window, _| {
+            let scale = window.scale_factor();
+            let quads = window.painted_quads();
+            let covers = |quad: &&gpui::Quad| {
+                let there = quad.bounds.map(|edge| px(edge.0 / scale));
+                there == more && !quad.background.is_transparent()
+            };
+            quads.iter().filter(covers).count()
+        });
+        assert_eq!(grounds, 1);
+        let all = f32::from(shown.scroll.max_offset().y);
+        scroll_to(cx, &shown, all);
+        assert!(cx.debug_bounds("fp-quiet-verb").is_none());
     }
 
     /// The fade is over the block, and never a second one at the edge.

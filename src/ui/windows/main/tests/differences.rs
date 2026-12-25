@@ -8,14 +8,13 @@ use std::rc::Rc;
 use gpui::{AnyElement, ScrollHandle, VisualTestContext};
 use zeroize::Zeroizing;
 
-use super::super::differences::{Asking, Press, Stands, id_of};
+use super::super::differences::{Asking, CodeLine, Press, Reading, id_of, own_picture};
 use super::*;
 use crate::app::settings::TextSize;
 use crate::keepass::merge::Side;
 use crate::keepass::merge::question::{Question, What};
-use crate::tp;
 use crate::ui::ds;
-use crate::ui::ds::components::main_window::{EntryShape, EntryTile, EntryTitle, FieldLine, heard};
+use crate::ui::ds::components::main_window::{EntryShape, EntryTile, heard};
 use crate::ui::ds::components::probe;
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::vm::main::differences::{DifferencePage, page};
@@ -29,7 +28,6 @@ type Presses = Rc<RefCell<Vec<Press>>>;
 struct Look {
     width: f32,
     height: f32,
-    waits: bool,
     /// Both sides show their secrets, which are not the same from the sixth
     /// character on.
     shows: bool,
@@ -38,7 +36,6 @@ struct Look {
 const LOOK: Look = Look {
     width: 628.,
     height: 1_400.,
-    waits: false,
     shows: false,
 };
 
@@ -49,29 +46,43 @@ fn text_size() -> Pixels {
 struct Drawn<'a> {
     cx: &'a mut VisualTestContext,
     presses: Presses,
-    hidden: Rc<Cell<Option<usize>>>,
+    scroll: ScrollHandle,
+    /// The height the page has from the next frame on.
+    height: Rc<Cell<f32>>,
+    /// Whether the answers waited, in each frame so far.
+    waited: Rc<RefCell<Vec<bool>>>,
 }
 
 fn drawn(cx: &mut TestAppContext, page: DifferencePage, look: Look) -> Drawn<'_> {
     let presses = Presses::default();
-    let hidden = Rc::new(Cell::new(None));
     let scroll = ScrollHandle::new();
+    let height = Rc::new(Cell::new(look.height));
+    let waited = Rc::new(RefCell::new(Vec::new()));
+    let reading = Reading::default();
     let cx = probe::window(cx, {
-        let (presses, hidden) = (presses.clone(), hidden.clone());
+        let (presses, scroll) = (presses.clone(), scroll.clone());
+        let (height, waited) = (height.clone(), waited.clone());
         move |window, _| {
             window.set_rem_size(text_size());
-            let (presses, hidden) = (presses.clone(), hidden.clone());
+            let look = Look {
+                height: height.get(),
+                ..look
+            };
+            let presses = presses.clone();
+            let asks = asking(&page, look, &scroll, &reading, presses, &waited);
             div()
                 .w(px(look.width))
                 .h(px(look.height))
-                .child(asking(&page, look, &scroll, presses, hidden))
+                .child(asks)
                 .into_any_element()
         }
     });
     Drawn {
         cx,
         presses,
-        hidden,
+        scroll,
+        height,
+        waited,
     }
 }
 
@@ -79,12 +90,12 @@ fn asking(
     page: &DifferencePage,
     look: Look,
     scroll: &ScrollHandle,
+    reading: &Reading,
     presses: Presses,
-    hidden: Rc<Cell<Option<usize>>>,
+    waited: &RefCell<Vec<bool>>,
 ) -> AnyElement {
     let shape = EntryShape::for_width(px(look.width), text_size());
     let shape = shape.in_height(px(look.height), text_size());
-    let tile = EntryTile::new(FpIcon::TypeWeb);
     let shown = |_: &What, side: Side| {
         let secret = match side {
             Side::Local => "Rabe-7",
@@ -92,26 +103,37 @@ fn asking(
         };
         look.shows.then(|| Zeroizing::new(secret.to_string()))
     };
-    let code = move |id, label, _: Side, stands: Stands| {
-        let line = FieldLine::text(id, shape, label, "123 456");
-        stands.on(line).into_any_element()
+    let code = |line: CodeLine| {
+        let [left, period] = [12, 30].map(Duration::from_secs);
+        line.draw(left, period).into_any_element()
     };
-    Asking {
+    let asking = Asking {
         page,
         shape,
         scroll,
         assistive: false,
-        waits: look.waits,
+        reading,
+        entry_tile: &|| EntryTile::new(FpIcon::TypeWeb),
         shown: &shown,
         says_copy: &|line, _, _| line,
         code: &code,
         on_press: Rc::new(move |press, _, _, _| presses.borrow_mut().push(press)),
-        on_seen: Rc::new(move |count, _, _| hidden.set(Some(count))),
-    }
-    .draw(EntryTitle::new("title", shape, tile, page.name.clone()))
+    };
+    waited.borrow_mut().push(asking.waits());
+    asking.draw()
 }
 
 impl Drawn<'_> {
+    /// Whether a part of the page is below what is on the screen.
+    fn hides_something(&mut self) -> bool {
+        self.cx.debug_bounds("fp-more-below").is_some()
+    }
+
+    fn draws_again(&mut self) {
+        self.cx.update(|window, _| window.refresh());
+        self.cx.run_until_parked();
+    }
+
     fn heard(&mut self) -> Vec<heard::Heard> {
         heard::again(self.cx)
     }
@@ -145,9 +167,15 @@ fn questions() -> Vec<Question> {
         asked::deleted(true),
         asked::deleted(false),
         asked::two_folders(),
-        asked::a_folder(|folder, side| folder.name = format!("Haus {side}")),
+        another_name(),
         asked::settings(true),
     ]
+}
+
+fn another_name() -> Question {
+    asked::a_folder(|folder, side| {
+        folder.name = asked::one_of(side, "Haushalt", "Haus und Garten").into();
+    })
 }
 
 /// The kind of a press, its side, and whether it is about the password.
@@ -215,8 +243,8 @@ fn every_question_is_drawn_whole(cx: &mut TestAppContext) {
             }
             assert!(!has(asked::SECRET), "question {number}: a secret");
             // Fourteen fields are more than the window has room for.
-            let hidden = drawn.hidden.get().expect("a frame has said it");
-            assert_eq!(hidden > 0, asks.fields.len() > 5, "question {number}");
+            let hides = drawn.hides_something();
+            assert_eq!(hides, asks.fields.len() > 5, "question {number}");
         }
     }
 }
@@ -322,36 +350,134 @@ fn every_side_has_an_id_of_its_own() {
     assert_eq!(ids.len(), all);
 }
 
-/// What is hidden below is counted and led to, and an answer that can lose
-/// something says first that all of it wants to be seen.
+/// An answer that can lose something waits exactly as long as a part of the
+/// page was never on the screen, at any height of the window. A page that fits
+/// does not wait in any frame, and a press on an answer that waits leads to
+/// the rest.
 #[gpui::test]
-fn what_is_hidden_is_said_before_an_answer(cx: &mut TestAppContext) {
-    let asks = page(&asked::all_different_without_versions(), &asked::around());
-    let look_first = asks.look_first.clone().expect("something can be lost");
-    for waits in [true, false] {
-        let look = Look {
-            height: 620.,
-            waits,
-            ..LOOK
-        };
-        let mut page = drawn(cx, asks.clone(), look);
-        let heard = page.heard();
-        let hidden = page.hidden.get().expect("a frame has said it");
-        assert!(hidden > 0);
-        let more = tp!("differences.more", hidden);
-        assert!(heard::names(&heard).contains(&&*more));
-        let fate = heard
-            .iter()
-            .find(|node| node.value.contains(&*asks.fate[0]));
-        let fate = &fate.expect("what becomes of the other side").value;
-        assert_eq!(fate.contains(&*look_first), waits);
-        assert!(fate.starts_with(&*tr!("a11y.attention")));
-        if waits {
-            assert!(fate.find(&*look_first) < fate.find(&*asks.fate[0]));
+fn only_a_page_that_goes_on_waits(cx: &mut TestAppContext) {
+    let around = asked::around();
+    let mut seen = [0, 0];
+    for (number, question) in [
+        another_name(),
+        asked::settings(false),
+        asked::settings(true),
+        asked::all_different_without_versions(),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let asks = page(question, &around);
+        let look_first = asks.look_first.clone().expect("something can be lost");
+        for (width, height) in (300..=700)
+            .step_by(40)
+            .flat_map(|height| [(628., height as f32), (360., height as f32)])
+        {
+            let at = format!("question {number}, {width} x {height}");
+            let look = Look {
+                width,
+                height,
+                ..LOOK
+            };
+            let mut page = drawn(cx, asks.clone(), look);
+            let hides = page.hides_something();
+            seen[usize::from(hides)] += 1;
+            let waited = page.waited.borrow().clone();
+            assert!(!waited[0], "{at}: the first frame knows nothing yet");
+            if hides {
+                assert_eq!(waited.last(), Some(&true), "{at}");
+            } else {
+                assert!(!waited.contains(&true), "{at}");
+            }
+            let heard = page.heard();
+            let says = heard.iter().any(|node| node.value.contains(&*look_first));
+            assert_eq!(says, hides, "{at}");
+            let presses = page.press_all();
+            let answers = presses.iter().filter(|press| said(press).0 == "answer");
+            assert_eq!(answers.count(), if hides { 0 } else { 2 }, "{at}");
+            assert_eq!(presses.contains(&Press::ToTheEnd), hides, "{at}");
         }
-        let presses = page.press_all();
-        assert!(presses.contains(&Press::ToTheEnd));
     }
+    assert!(seen[0] > 10 && seen[1] > 10, "both were drawn: {seen:?}");
+}
+
+/// Somebody who has scrolled to the end, or has made the window larger, has
+/// seen all of it. That stays so when the window gets smaller again.
+#[gpui::test]
+fn what_was_seen_once_does_not_wait_again(cx: &mut TestAppContext) {
+    let asks = page(&asked::settings(true), &asked::around());
+    let small = Look {
+        width: 360.,
+        height: 400.,
+        ..LOOK
+    };
+    for grows in [true, false] {
+        let mut page = drawn(cx, asks.clone(), small);
+        assert!(page.hides_something());
+        assert_eq!(page.waited.borrow().last(), Some(&true));
+        if grows {
+            page.height.set(700.);
+        } else {
+            let end = page.scroll.max_offset().y;
+            page.scroll.set_offset(gpui::point(px(0.), -end));
+        }
+        page.draws_again();
+        assert!(!page.hides_something(), "it grows: {grows}");
+        assert_eq!(page.waited.borrow().last(), Some(&false));
+        page.height.set(small.height);
+        page.scroll.set_offset(gpui::Point::default());
+        page.draws_again();
+        assert!(page.hides_something(), "it grows: {grows}");
+        assert_eq!(page.waited.borrow().last(), Some(&false));
+        let presses = page.press_all();
+        assert!(presses.contains(&Press::Answer(Side::Remote)));
+    }
+}
+
+/// While something is below, Tab reaches how much it is right before the
+/// answers.
+#[gpui::test]
+fn how_much_is_hidden_comes_before_the_answers(cx: &mut TestAppContext) {
+    let asks = page(&asked::all_different(), &asked::around());
+    let look = Look {
+        height: 620.,
+        ..LOOK
+    };
+    let mut page = drawn(cx, asks, look);
+    let heard = page.heard();
+    let names = heard::names(&heard);
+    assert!(names.iter().any(|name| name.ends_with(" more details")));
+    let presses = page.press_all();
+    let end = presses.iter().position(|press| *press == Press::ToTheEnd);
+    assert!(presses[end.expect("it leads there") + 1] == Press::Answer(Side::Local));
+}
+
+/// A one-time code is covered on both sides, with the time it has left, and
+/// each has a button that copies it.
+#[gpui::test]
+fn a_code_stands_as_in_the_entry(cx: &mut TestAppContext) {
+    let mut page = drawn(cx, page(&asked::all_different(), &asked::around()), LOOK);
+    let heard = page.heard();
+    for side in ["This Mac", "iCloud Drive"] {
+        let covered = format!("{side}, hidden, ");
+        let counts = |name: &&str| name.starts_with(&covered) && name.ends_with(" seconds left");
+        assert_eq!(heard::names(&heard).into_iter().filter(counts).count(), 1);
+    }
+    let copies = |side| Press::Copy(What::OneTimeKey, side);
+    let presses = page.press_all();
+    for side in [Side::Local, Side::Remote] {
+        let of_side = presses.iter().filter(|press| **press == copies(side));
+        assert_eq!(of_side.count(), 1);
+    }
+}
+
+/// Only an entry has the picture it has in the list.
+#[gpui::test]
+fn a_folder_and_the_vault_have_their_own_picture(_: &mut TestAppContext) {
+    let of = |question: Question| own_picture(&question.thing);
+    assert_eq!(of(asked::two_passwords()), None);
+    assert_eq!(of(another_name()), Some(FpIcon::Folder));
+    assert_eq!(of(asked::settings(false)), Some(FpIcon::VaultPersonal));
 }
 
 /// Of something deleted the answer that keeps it stands first, and the other

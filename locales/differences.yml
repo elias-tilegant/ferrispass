@@ -137,12 +137,35 @@ differences:
     several:
       en: "%{fields} are different"
       de: "%{fields} sind verschieden"
+    settings:
+      en: "%{count} settings are different"
+      de: "%{count} Einstellungen sind verschieden"
     deleted_there:
       en: Changed here, deleted %{on}
       de: Hier geändert, %{on} gelöscht
     deleted_here:
       en: Deleted here, changed %{on}
       de: Hier gelöscht, %{on} geändert
+  # The number at the start of "Two settings are different".
+  number:
+    two:
+      en: Two
+      de: Zwei
+    three:
+      en: Three
+      de: Drei
+    four:
+      en: Four
+      de: Vier
+    five:
+      en: Five
+      de: Fünf
+    six:
+      en: Six
+      de: Sechs
+    seven:
+      en: Seven
+      de: Sieben
   # Under it, why somebody is asked.
   why:
     edit_first:
@@ -429,8 +452,8 @@ differences:
       en: Settings have no earlier versions.
       de: Für Einstellungen gibt es keine frühere Version.
     oldest_go:
-      en: With %{count}, FerrisPass deletes the oldest where there are more.
-      de: Mit %{count} löscht FerrisPass die ältesten, wo es mehr sind.
+      en: With %{count}, FerrisPass deletes the oldest versions of an entry that has more.
+      de: Bei %{count} löscht FerrisPass die ältesten Versionen, wenn ein Eintrag mehr hat.
     can_move:
       en: You can move it at any time.
       de: Verschieben kannst du ihn jederzeit.

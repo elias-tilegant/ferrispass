@@ -4,8 +4,10 @@
 //! It only draws. What a press does is up to whoever shows the page, and a
 //! secret is handed over for the frame it is drawn in.
 
+use std::cell::Cell;
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, InteractiveElement as _, IntoElement,
@@ -16,11 +18,12 @@ use zeroize::Zeroizing;
 
 use super::entry::body;
 use crate::keepass::merge::Side;
-use crate::keepass::merge::question::What;
+use crate::keepass::merge::question::{Thing, What};
 use crate::ui::ds::components::main_window::{
-    Answer, Answers, Doubt, Edge, EitherWay, EntryColumn, EntryShape, EntryTitle, EntryTop,
-    FieldLine, FieldName, HeldBlock, MoreBelow, NoteText, QuietVerb, WhyAsked, differ_at,
+    Answer, Answers, Doubt, Edge, EitherWay, EntryColumn, EntryShape, EntryTile, EntryTitle,
+    EntryTop, FieldLine, FieldName, HeldBlock, MoreBelow, NoteText, QuietVerb, WhyAsked, differ_at,
 };
+use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::u;
 use crate::ui::vm::main::differences::{DifferencePage, DoubtVm, OnceVm, SideVm, TwoSides, Value};
@@ -41,7 +44,7 @@ pub(super) enum Press {
 
 /// How a line stands on the page.
 #[derive(Clone, Copy)]
-pub(super) enum Stands {
+enum Stands {
     /// One of the two sides the page is about.
     AsSide,
     /// Closer: under the name of its field, or below the answers.
@@ -51,7 +54,7 @@ pub(super) enum Stands {
 }
 
 impl Stands {
-    pub fn on(self, line: FieldLine) -> FieldLine {
+    fn on(self, line: FieldLine) -> FieldLine {
         match self {
             Self::AsSide => line.side(),
             Self::Close => line.close(),
@@ -62,7 +65,74 @@ impl Stands {
 
 type OnPress = Rc<dyn Fn(Press, &ClickEvent, &mut Window, &mut App)>;
 
-type OnSeen = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+/// Whether all of a page was on the screen, as its frames have said. Whoever
+/// shows the page keeps one for each question, and takes a new one when
+/// something in the question changes.
+#[derive(Clone, Default)]
+pub(super) struct Reading(Rc<Cell<Read>>);
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Read {
+    /// No frame has said anything yet. A page that fits never waits, so
+    /// neither does this one.
+    #[default]
+    NotDrawn,
+    /// The last frame had something hidden below that nobody has seen.
+    GoesOn,
+    All,
+}
+
+impl Reading {
+    /// After a frame with so many parts `hidden` below. Says whether the page
+    /// has to be drawn once more. What was on the screen once stays seen.
+    fn saw(&self, hidden: usize) -> bool {
+        let read = match (self.0.get(), hidden) {
+            (Read::All, _) | (_, 0) => Read::All,
+            _ => Read::GoesOn,
+        };
+        let waited = self.goes_on();
+        self.0.set(read);
+        waited != self.goes_on()
+    }
+
+    fn goes_on(&self) -> bool {
+        self.0.get() == Read::GoesOn
+    }
+
+    fn is_done(&self) -> bool {
+        self.0.get() == Read::All
+    }
+}
+
+/// The line of a one-time code. Whoever counts it down draws it with the time
+/// that is left, and adds what a running copy says.
+#[derive(Clone)]
+pub(super) struct CodeLine {
+    id: ElementId,
+    shape: EntryShape,
+    label: SharedString,
+    copy: SharedString,
+    pub what: What,
+    pub side: Side,
+    stands: Stands,
+    assistive: bool,
+    on_press: OnPress,
+}
+
+impl CodeLine {
+    /// Covered, with its ring, as in the entry.
+    pub fn draw(&self, left: Duration, period: Duration) -> FieldLine {
+        let (id, label) = (self.id.clone(), self.label.clone());
+        let line = FieldLine::code(id, self.shape, label, left, period)
+            .assistive(self.assistive)
+            .by_its_button()
+            .on_copy(self.copy.clone(), {
+                let (press, line) = (Press::Copy(self.what.clone(), self.side), self.clone());
+                move |click, window, cx| (line.on_press)(press.clone(), click, window, cx)
+            });
+        self.stands.on(line)
+    }
+}
 
 /// The page with what is around it in this frame.
 pub(super) struct Asking<'a> {
@@ -70,18 +140,17 @@ pub(super) struct Asking<'a> {
     pub shape: EntryShape,
     pub scroll: &'a ScrollHandle,
     pub assistive: bool,
-    /// A part of the page was not on the screen yet, and an answer can lose
-    /// something.
-    pub waits: bool,
+    pub reading: &'a Reading,
+    /// The picture of the entry in the list. A folder and the vault have
+    /// their own.
+    pub entry_tile: &'a dyn Fn() -> EntryTile,
     /// The secret of a side while it shows.
     pub shown: &'a dyn Fn(&What, Side) -> Option<Zeroizing<String>>,
     /// Adds what a running copy says to the line it was made from.
     pub says_copy: &'a dyn Fn(FieldLine, &What, Side) -> FieldLine,
-    /// The line of a one-time code, which counts down by itself.
-    pub code: &'a dyn Fn(ElementId, SharedString, Side, Stands) -> AnyElement,
+    /// Draws the line of a one-time code, which counts down by itself.
+    pub code: &'a dyn Fn(CodeLine) -> AnyElement,
     pub on_press: OnPress,
-    /// Runs with every frame, with how many parts are still hidden below.
-    pub on_seen: OnSeen,
 }
 
 /// An element by what it stands for. An own field can have any name, so the
@@ -92,16 +161,41 @@ pub(super) fn id_of(kind: &'static str, what: &What, side: Side) -> ElementId {
     (kind, hasher.finish()).into()
 }
 
+/// The picture of a folder and of the vault, whose settings have none.
+pub(super) fn own_picture(thing: &Thing) -> Option<FpIcon> {
+    match thing {
+        Thing::Entry(_) => None,
+        Thing::Folder(_) => Some(FpIcon::Folder),
+        Thing::Setting(_) => Some(FpIcon::VaultPersonal),
+    }
+}
+
 impl Asking<'_> {
-    /// The page of an entry with this `title`.
-    pub fn draw(&self, title: EntryTitle) -> AnyElement {
+    /// Whether the answers do not count yet: one of them can lose something,
+    /// and a part of the page was not on the screen.
+    pub fn waits(&self) -> bool {
+        self.page.look_first.is_some() && self.reading.goes_on()
+    }
+
+    fn title(&self) -> EntryTitle {
+        let page = self.page;
+        let own = own_picture(&page.thing);
+        let tile = own.map_or_else(self.entry_tile, EntryTile::new);
+        let title = EntryTitle::new("difference-title", self.shape, tile, page.name.clone());
+        match &page.place {
+            Some(place) => title.place(place.clone()),
+            None => title,
+        }
+    }
+
+    pub fn draw(&self) -> AnyElement {
         let (page, shape) = (self.page, self.shape);
         let edge = Edge::default();
         let later = QuietVerb::new("difference-later", tr!("save.two_versions.later"))
             .keys("escape")
             .edged()
             .on_click(self.on(Press::Later));
-        let top = EntryTop::new(title.small(shape.brief()));
+        let top = EntryTop::new(self.title().small(shape.brief()));
         let why = WhyAsked::new("difference-why", shape, page.what.clone(), page.why.clone());
         let is_one = page.fields.len() == 1 && page.left_out == 0;
         let by = |wide: f32, tight: f32| u(if shape.narrow() { tight } else { wide });
@@ -136,10 +230,22 @@ impl Asking<'_> {
             let words = tp!("save.two_versions.fields_left_out", page.left_out);
             NoteText::notes("difference-left-out", shape, "\u{2026}", &words)
         });
-        let seen = Rc::clone(&self.on_seen);
+        let more = MoreBelow::new(
+            |count| {
+                let all = tp!("differences.more", count);
+                (all, tr!("differences.more_in_short", count = count))
+            },
+            self.on(Press::ToTheEnd),
+        );
+        let reading = self.reading.clone();
         let asks = HeldBlock::new(&edge, shape)
-            .child(self.answers(&edge))
-            .on_seen(move |hidden, window, cx| seen(hidden, window, cx));
+            .child(self.answers())
+            .more(more)
+            .on_seen(move |hidden, window, cx| {
+                if reading.saw(hidden) {
+                    window.defer(cx, |window, _| window.refresh());
+                }
+            });
         let column = EntryColumn::new("main-difference", tr!("differences.name"), shape)
             .verbs([later.into_any_element()])
             .scroll(self.scroll)
@@ -201,7 +307,10 @@ impl Asking<'_> {
             Value::Lines(lines) => {
                 return NoteText::notes(id, self.shape, label, lines).into_any_element();
             }
-            Value::Code => return (self.code)(id, label, at, stands),
+            Value::Code => {
+                let copy = side.copy.clone();
+                return (self.code)(self.code_line(id, label, copy, (what, at), stands));
+            }
             Value::Secret => {
                 let says = differs.map(|(_, sign)| tr!("differences.differs_from", at = sign));
                 let toggles = if shown.is_some() {
@@ -253,7 +362,10 @@ impl Asking<'_> {
             Value::Lines(lines) => {
                 return div().child(NoteText::notes(id, self.shape, label, lines));
             }
-            Value::Code => return div().child((self.code)(id, label, Side::Local, stands)),
+            Value::Code => {
+                let line = self.code_line(id, label, copy, (what, Side::Local), stands);
+                return div().child((self.code)(line));
+            }
             Value::Words(words) => {
                 let line = FieldLine::text(id, self.shape, label, words.clone());
                 match what {
@@ -283,6 +395,27 @@ impl Asking<'_> {
         div().child(stands.on(line))
     }
 
+    fn code_line(
+        &self,
+        id: ElementId,
+        label: SharedString,
+        copy: SharedString,
+        (what, side): (&What, Side),
+        stands: Stands,
+    ) -> CodeLine {
+        CodeLine {
+            id,
+            shape: self.shape,
+            label,
+            copy,
+            what: what.clone(),
+            side,
+            stands,
+            assistive: self.assistive,
+            on_press: Rc::clone(&self.on_press),
+        }
+    }
+
     fn doubt(&self, doubt: &DoubtVm) -> Doubt {
         let drawn = Doubt::new(
             "difference-doubt",
@@ -301,8 +434,9 @@ impl Asking<'_> {
         )
     }
 
-    fn answers(&self, edge: &Edge) -> Answers {
+    fn answers(&self) -> Answers {
         let page = self.page;
+        let waits = self.waits();
         let mut at = 0;
         let two = page.answers.each_ref().map(|answer| {
             let id = match answer.side {
@@ -311,7 +445,7 @@ impl Asking<'_> {
             };
             let drawn = Answer::new(id, answer.label.clone(), answer.says.clone())
                 .chosen(answer.chosen)
-                .on_click(self.on(Press::Answer(answer.side)));
+                .on_click(self.answers_with(answer.side));
             at += 1;
             // The answer that deletes stands beside the one that keeps
             // everything, and is quieter.
@@ -321,19 +455,26 @@ impl Asking<'_> {
                 drawn
             }
         });
-        let more = MoreBelow::new(
-            edge,
-            |count| {
-                let all = tp!("differences.more", count);
-                (all, tr!("differences.more_in_short", count = count))
-            },
-            self.on(Press::ToTheEnd),
-        );
-        let look_first = page.look_first.clone().filter(|_| self.waits);
+        let look_first = page.look_first.clone().filter(|_| waits);
         Answers::new("difference-answers", self.shape, page.question.clone(), two)
-            .more(more)
-            .wait(self.waits)
+            .wait(waits)
             .loses(page.look_first.is_some())
             .fate(look_first.into_iter().chain(page.fate.iter().cloned()))
+    }
+
+    /// Before all of a page was on the screen that can lose something, an
+    /// answer leads to the rest of it.
+    fn answers_with(&self, side: Side) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+        let on_press = Rc::clone(&self.on_press);
+        let has_to_wait = self.page.look_first.is_some();
+        let reading = self.reading.clone();
+        move |click, window, cx| {
+            let press = if has_to_wait && !reading.is_done() {
+                Press::ToTheEnd
+            } else {
+                Press::Answer(side)
+            };
+            on_press(press, click, window, cx);
+        }
     }
 }

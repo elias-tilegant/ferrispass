@@ -8,7 +8,7 @@
 
 mod values;
 
-use chrono::{DateTime, Days, Local, NaiveDateTime};
+use chrono::{DateTime, Datelike as _, Days, Local, NaiveDate, NaiveDateTime};
 use gpui::SharedString;
 
 use super::named::enumerated;
@@ -83,6 +83,8 @@ pub struct DifferenceLine {
 pub struct DifferencePage {
     pub thing: Thing,
     pub name: SharedString,
+    /// The folder it is in, unless that is what differs.
+    pub place: Option<SharedString>,
     pub what: SharedString,
     /// Why somebody is asked, sentence by sentence.
     pub why: Vec<SharedString>,
@@ -217,7 +219,20 @@ fn when(at: NaiveDateTime, now: DateTime<Local>) -> SharedString {
     } else if Some(day) == today.checked_sub_days(Days::new(1)) {
         tr!("differences.when.yesterday", time = time)
     } else {
-        tr!("differences.when.day", date = fmt::date(&at), time = time)
+        tr!(
+            "differences.when.day",
+            date = in_words(day, today),
+            time = time
+        )
+    }
+}
+
+/// "20. Dezember", and with its year in another one.
+fn in_words(day: NaiveDate, today: NaiveDate) -> String {
+    if day.year() == today.year() {
+        fmt::day(day)
+    } else {
+        fmt::day_and_year(day)
     }
 }
 
@@ -354,6 +369,7 @@ pub fn page(question: &Question, around: &Around) -> DifferencePage {
     DifferencePage {
         thing: question.thing.clone(),
         name: name_of(question),
+        place: place(question),
         what: heading(question, other),
         why: why(question, around),
         left_out: question.differences.len() - fields.len(),
@@ -366,6 +382,14 @@ pub fn page(question: &Question, around: &Around) -> DifferencePage {
         fate,
         look_first: lost.then(|| tr!("differences.fate.look_first")),
     }
+}
+
+fn place(question: &Question) -> Option<SharedString> {
+    let differs = |one: &Difference| one.what == What::Folder;
+    if question.differences.iter().any(differs) {
+        return None;
+    }
+    names::some_name(question.folders.last()?)
 }
 
 fn two_sides(difference: &Difference, question: &Question, around: &Around) -> TwoSides {
@@ -462,6 +486,10 @@ fn heading(question: &Question, other: Other) -> SharedString {
                 field = values::name(&one.what, &question.thing)
             ),
         },
+        // Their names are whole sentences, and stand over the values.
+        all if matches!(question.thing, Thing::Setting(_)) => {
+            tr!("differences.what.settings", count = in_letters(all.len()))
+        }
         all => {
             let first = if all.len() > NAMED { NAMED - 1 } else { NAMED };
             tr!(
@@ -469,6 +497,20 @@ fn heading(question: &Question, other: Other) -> SharedString {
                 fields = names_of(question, first)
             )
         }
+    }
+}
+
+/// A number at the start of a heading. One question has seven settings at the
+/// most.
+fn in_letters(count: usize) -> SharedString {
+    match count {
+        2 => tr!("differences.number.two"),
+        3 => tr!("differences.number.three"),
+        4 => tr!("differences.number.four"),
+        5 => tr!("differences.number.five"),
+        6 => tr!("differences.number.six"),
+        7 => tr!("differences.number.seven"),
+        _ => fmt::integer(count as u64, current_language()).into(),
     }
 }
 
@@ -549,11 +591,14 @@ fn times(question: &Question, why: Why, around: &Around) -> Vec<SharedString> {
                 Some((side, at?))
             });
             match at {
-                Some((side, at)) => tr!(
-                    "differences.why.future",
-                    on_first = on_first(other, side),
-                    date = fmt::date(&at.and_utc().with_timezone(&now.timezone()))
-                ),
+                Some((side, at)) => {
+                    let day = at.and_utc().with_timezone(&now.timezone()).date_naive();
+                    tr!(
+                        "differences.why.future",
+                        on_first = on_first(other, side),
+                        date = in_words(day, now.date_naive())
+                    )
+                }
                 None => tr!("differences.why.both_future"),
             }
         }
