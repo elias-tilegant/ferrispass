@@ -2,7 +2,21 @@
 
 A file in an entry could be seen and not used: there was no way out of the vault. "Save As…" is that way, and the only one. FerrisPass opens no file and lets none be dragged out, because either would put a copy somewhere nobody chose.
 
-The code is in `src/app/services/save_file.rs`, the panel in `src/platform/save_panel.rs`. So far nothing in a window calls it.
+The code is in `src/app/services/save_file.rs`, the panel in `src/platform/save_panel.rs`, and the rows on the page in `src/ui/windows/main/files.rs`.
+
+## On the page
+
+Every file of an entry has a quiet row below the fields, with "Save As…" at its end. So has every file of an earlier version. The first five stand there, and "7 more files" shows the rest. An entry can have a thousand, and the page draws each row in every frame, so one press shows 100 at most: that takes 14 ms, and a thousand rows took 115. From about 500 rows on every frame takes longer than it should. If somebody ever has an entry like that, the page can draw only the rows that are on the screen. A file with nothing in it says "empty".
+
+- **A press means the file that was drawn.** The row keeps the place of the file and its name, and a version also what the page had seen of its entry. If a sync has put another file there, nothing is saved. The page begins again at its top, says there that the entry has just changed, and shows what is in it now. From a version it is the list of the versions that says so.
+- **On the page of the entry the name decides.** If a newer file has the same name by the time of the press, that one is saved. The page shows the entry as it is now, and the newer file is what somebody means there. For the same reason "Saving…" stays on the row of that name while the older one is still being written.
+- While the panel asks, the verb is gray and takes no second press, and a press on another row does nothing. While the file is written, the verb says "Saving…".
+- If macOS does not open the panel, the row says so. That happens when another app has come to the front in that moment, or when the window has a sheet already.
+- "Saved" stands before the verb until somebody goes to another page or the entry changes. A file with the same name that came later was not saved.
+- The reason for a refusal stands under the row until the next press. If another entry or the form is there by then, the head of the list says it, with the name of the file. The page about a version closes for that. There a long name is cut to 36 characters, so that the reason is what one reads. VoiceOver reads out all of it.
+- A lock forgets all of it.
+- A file is always one row. A long name is cut in the middle, and all of it is in a tooltip. In a narrow entry the German verb is shorter, and a check stands for "Saved".
+- Of a very long name the page looks at the first 10,000 bytes. If nobody can read anything there, the row says "Untitled file". The panel still gets the whole name.
 
 ## The panel
 
@@ -49,6 +63,7 @@ A file that is at its place already stays there. It was saved.
 3. Choose a vault as the place, answer "Replace": it is still there and opens, and the page says why nothing was saved.
 4. Lock with the menu bar item while the panel is open: it closes, no file is there, and the lock screen takes the keys. With an entry that is not saved, the panel closes and the question can be answered.
 5. Let the Mac lock itself while it is open: the same.
-6. Cancel with Escape: the keyboard is back where it was.
+6. Go to "Save As…" with Tab, press Return, and cancel the panel with Escape: the keyboard is back on the verb.
 7. Save a file called "report.sql": it has exactly that name, and not "report.sql.s".
 8. Save a `.command` file or an app in a zip file and open it in Finder: macOS asks first. A PDF opens as always, and a key file still opens its vault.
+9. With VoiceOver on: the row says the name, the verb says "Save “name” as…", and "“name” is saved" is read out once.

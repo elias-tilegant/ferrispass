@@ -1135,15 +1135,137 @@ fn the_page_names_the_tags_and_files_of_an_entry() {
         });
     });
     window.refresh();
+    assert_eq!(facts(&window), ["Tags: Balkon and winter"]);
     assert_eq!(
-        facts(&window),
-        [
-            "Tags: Balkon and winter",
-            "Files: Foto.jpg, Rechnung.pdf and Untitled file"
-        ]
+        files(&window),
+        (vec!["Foto.jpg", "Rechnung.pdf", "Untitled file"], None)
     );
     let window = page_of(new("Fahrrad").starred());
     assert_eq!(facts(&window), [""; 0], "no empty row");
+    assert_eq!(files(&window), (vec![], None));
+}
+
+fn files(window: &Window) -> (Vec<&str>, Option<&str>) {
+    let files = &window.entry().files;
+    let names = files.lines.iter().map(|line| line.name.as_ref());
+    (names.collect(), files.more.as_deref())
+}
+
+/// An entry can have a thousand files. The first few have a line, and the
+/// others come with a press, a hundred at a time, until another entry is on
+/// the page.
+#[test]
+fn the_rest_of_the_files_comes_with_a_press() {
+    let mut window = open(vault(|root| {
+        new("Fahrrad").add(root);
+        new("Garten").add(root);
+    }));
+    window.change(|document| {
+        document.synced_for_test(|database| {
+            for number in 0..1_000 {
+                let mut root = database.root_mut();
+                let mut entry = root.entry_by_name_mut("Fahrrad").expect("the entry");
+                let file = ::keepass::db::Value::protected(vec![1; number % 2]);
+                entry.add_attachment(format!("{number:03}.txt"), file);
+            }
+        });
+    });
+    window.refresh();
+    window.pick("Fahrrad");
+    let first = ["000.txt", "001.txt", "002.txt", "003.txt", "004.txt"];
+    assert_eq!(files(&window), (first.to_vec(), Some("995 more files")));
+    let empty = window.entry().files.lines.iter().map(|line| line.is_empty);
+    assert_eq!(empty.collect::<Vec<_>>(), [true, false, true, false, true]);
+
+    for (count, left) in [(105, Some("895 more files")), (205, Some("795 more files"))] {
+        window.vm.more_files();
+        window.refresh();
+        let (names, more) = files(&window);
+        assert_eq!((names.len(), more), (count, left));
+    }
+    for _ in 0..8 {
+        window.vm.more_files();
+        window.refresh();
+    }
+    let (names, more) = files(&window);
+    assert_eq!((names.len(), more), (1_000, None));
+    let ids = window
+        .entry()
+        .files
+        .lines
+        .iter()
+        .map(|line| line.id.number());
+    assert_eq!(ids.collect::<HashSet<_>>().len(), 1_000);
+
+    window.pick("Garten");
+    window.pick("Fahrrad");
+    assert_eq!(files(&window).0.len(), 5);
+}
+
+/// A line is the same one when other files come before it, so what it says
+/// stays with it.
+#[test]
+fn a_file_keeps_its_number() {
+    let mut window = page_of(new("Fahrrad"));
+    let attach = |window: &mut Window, name: &str| {
+        window.change(|document| {
+            document.synced_for_test(|database| {
+                let id = database.iter_all_entries().next().map(|entry| entry.id());
+                let mut entry = database.entry_mut(id.expect("it")).expect("the entry");
+                entry.add_attachment(name, ::keepass::db::Value::protected(vec![1]));
+            });
+        });
+        window.refresh();
+    };
+    let of = |window: &Window, name: &str| {
+        let mut lines = window.entry().files.lines.iter();
+        let line = lines.find(|line| line.name == name).expect("its line");
+        (line.id.at, line.id.number())
+    };
+    attach(&mut window, "Vertrag.pdf");
+    let (at, number) = of(&window, "Vertrag.pdf");
+    attach(&mut window, "Foto.jpg");
+    assert_eq!(of(&window, "Vertrag.pdf"), (at + 1, number));
+    assert_ne!(of(&window, "Foto.jpg").1, number);
+}
+
+/// Of a very long name the page has only the start. It is cleaned before it says
+/// that it goes on. Two names that differ after the cut are two files.
+#[test]
+fn a_very_long_name_of_a_file_is_cut() {
+    let unseen = "\u{202e}".repeat(10_000);
+    // The cut comes before the bicycle, which has four bytes.
+    let long = |end| format!("{}\u{1f6b2}{end}", "x".repeat(9_997));
+    let names = [
+        format!("Bill{unseen}.pdf"),
+        long("a"),
+        long("b"),
+        unseen.clone(),
+    ];
+    let mut window = page_of(new("Fahrrad"));
+    window.change(|document| {
+        document.synced_for_test(|database| {
+            let id = database.iter_all_entries().next().map(|entry| entry.id());
+            let id = id.expect("the only entry");
+            let mut entry = database.entry_mut(id).expect("the entry");
+            for name in &names {
+                entry.add_attachment(name, ::keepass::db::Value::protected(vec![1]));
+            }
+        });
+    });
+    window.refresh();
+    let lines = &window.entry().files.lines;
+    let shown: Vec<&str> = lines.iter().map(|line| line.name.as_ref()).collect();
+    let cut = format!("{}\u{2026}", "x".repeat(200));
+    assert_eq!(shown, ["Bill\u{2026}", &cut, &cut, "Untitled file"]);
+    assert_eq!(file_name(&unseen), "Untitled file", "and so in the form");
+    let numbers = lines.iter().map(|line| line.id.number());
+    assert_eq!(numbers.collect::<HashSet<_>>().len(), names.len());
+    for (line, name) in lines.iter().zip(&names) {
+        assert!(line.id.is_of(name));
+        assert!(!line.id.is_of(&line.id.start), "that is another file");
+        assert!(!line.id.is_of(&line.name));
+    }
 }
 
 #[test]

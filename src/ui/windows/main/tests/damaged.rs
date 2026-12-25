@@ -12,6 +12,7 @@ use rand::{Rng as _, rngs::StdRng, seq::IndexedRandom as _};
 
 use super::menu::MenuKind;
 use super::*;
+use crate::app::services::save_file::system::panel;
 use crate::keepass::damaged_files::{any_open_vault, for_every_seed};
 use crate::ui::vm::main::Zone;
 
@@ -53,6 +54,7 @@ impl App {
         if self.at(cx, "fp-sheet-entry").is_some() {
             self.scroll_page(cx, 50_000.);
         }
+        self.through_the_files(cx, rng);
         if rng.random_bool(0.1) {
             self.through_the_versions(cx, rng);
         }
@@ -60,6 +62,41 @@ impl App {
             let kinds = [MenuKind::Kinds, MenuKind::Entry, MenuKind::Row];
             let kind = *kinds.choose(rng).expect("a menu");
             self.through_a_menu(cx, kind);
+        }
+    }
+
+    /// Shows all the files of the entry or the version, and presses "Save As…"
+    /// at one of them.
+    fn through_the_files(&self, cx: &mut TestAppContext, rng: &mut StdRng) {
+        let press = ClickEvent::default();
+        let read = |cx: &mut TestAppContext| {
+            self.view.read_with(cx, |view, _| {
+                let versions = view.vm.versions().map(|page| &page.key);
+                let key = versions.or_else(|| view.shown())?.clone();
+                let files = &view.vm.page_with_files()?.files;
+                let lines = files.lines.iter().take(ENOUGH).cloned().collect();
+                Some((key, view.version_shown(), lines, files.more.is_some()))
+            })
+        };
+        let files: Option<(_, _, Vec<_>, _)> = read(cx);
+        let Some((key, version, lines, more)) = files else {
+            return;
+        };
+        let Some(line) = lines.choose(rng) else {
+            return;
+        };
+        self.wait(cx, Duration::from_millis(500));
+        self.with(cx, |view, window, cx| {
+            view.save_file(&press, &key, version, line, window, cx);
+        });
+        let panel = panel().expect("a press on what is there now");
+        assert!(!panel.name.is_empty());
+        panel.answer(None);
+        cx.run_until_parked();
+        if more && rng.random_bool(0.2) {
+            self.with(cx, |view, window, cx| {
+                view.more_files(&press, &key, version, window, cx);
+            });
         }
     }
 
@@ -93,6 +130,7 @@ impl App {
                     view.toggle_in_version(&press, field, window, cx);
                 });
             }
+            self.through_the_files(cx, rng);
             if rng.random_bool(0.2) {
                 for _ in 0..2 {
                     self.with(cx, |view, window, cx| view.bring_back(&press, window, cx));

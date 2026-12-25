@@ -55,6 +55,8 @@ pub enum Trouble {
     IsAVault,
     /// Nobody can say whether the file that is there is a vault.
     CannotLook,
+    /// macOS did not open the panel, so nobody was asked for a place.
+    NoPanel,
     Disk(SaveTrouble),
 }
 

@@ -399,9 +399,13 @@ pub enum Voice {
     /// What happened, with what to do about it: "3 new since 9:10" and
     /// "Show". VoiceOver reads it out when it comes up and when it changes.
     News(SharedString, Option<Box<QuietVerb>>),
-    /// Why nothing happened. Nothing else says it, so all of it shows, in as
-    /// many lines as [`ListHead::lines_of`] counts.
-    Refusal(SharedString),
+    /// Why nothing happened. Nothing else says it, so all of `words` shows, in
+    /// as many lines as [`ListHead::lines_of`] counts. VoiceOver reads out
+    /// `says`, where a long name is not cut.
+    Refusal {
+        words: SharedString,
+        says: SharedString,
+    },
     /// What is wrong, in a few words, and stays so until somebody does
     /// something: "Not saved: disk full" and "What to do". Where that has no
     /// room it is the second wording, "Not saved".
@@ -603,13 +607,13 @@ impl RenderOnce for VoiceLine {
                     .child(at_the_end(verb))
                     .into_any_element()
             }
-            Voice::Refusal(words) => {
+            Voice::Refusal { words, says } => {
                 let above = (LINE - TextStyle::Callout.line_height()) / 2.;
-                let drawn = wrapped(words.clone())
+                let drawn = wrapped(words)
                     .debug_selector(|| "fp-list-refusal".into())
                     .min_w(px(0.));
                 let line = line.h_auto().py(u(above)).whitespace_normal();
-                read_out(line, self.id, drawn, words, None).into_any_element()
+                read_out(line, self.id, drawn, says, None).into_any_element()
             }
             Voice::News(words, verb) => {
                 let drawn = FadingName::new(words.clone(), surface).fill();

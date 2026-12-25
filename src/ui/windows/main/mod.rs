@@ -54,6 +54,7 @@ mod drag;
 mod edit;
 mod empty;
 mod entry;
+mod files;
 mod folders;
 mod list;
 mod menu;
@@ -206,8 +207,11 @@ pub struct MainView {
     own_copies: usize,
     waiting: Option<WaitingCode>,
 
-    /// What became of the main action, under its button.
+    /// What became of the last press on the page: of the main action, under its
+    /// button, or that there was nothing to press any more.
     told: Option<(EntryKey, Told)>,
+    /// What becomes of the files somebody saves.
+    files: Vec<files::OnItsWay>,
     /// The very first favorite of all, while a starfish wobbles in the place
     /// of its star.
     first_star: Option<(EntryKey, FirstStar)>,
@@ -223,6 +227,9 @@ pub struct MainView {
     pressed_at: Option<Point<Pixels>>,
     /// What could not be done, in the head of the list.
     news: Option<SharedString>,
+    /// The same with less of a long name, where the head has other words for it
+    /// than VoiceOver.
+    news_in_short: Option<SharedString>,
     /// Something was typed into the search since an entry went to the trash,
     /// so ⌘Z there is about the typing.
     typed_since_deleting: bool,
@@ -277,6 +284,9 @@ enum Told {
     BroughtBack(SharedString),
     /// It did not work.
     Failed(SharedString),
+    /// The entry was another one than on the page by then, so nothing was done.
+    /// This stands in the notice at the top, as in the list of the versions.
+    HasChanged,
 }
 
 /// What is around the focus in the sidebar, also when that is on one of the
@@ -391,6 +401,7 @@ impl MainView {
             own_copies: 0,
             waiting: None,
             told: None,
+            files: Vec::new(),
             first_star: None,
             deleting: None,
             naming: None,
@@ -398,6 +409,7 @@ impl MainView {
             mouse_is_down: false,
             pressed_at: None,
             news: None,
+            news_in_short: None,
             typed_since_deleting: false,
             settled: Settled::default(),
             noticed: Noticed::default(),
@@ -546,6 +558,7 @@ impl MainView {
             own_copies,
             waiting,
             told,
+            files,
             first_star,
             deleting,
             naming,
@@ -553,6 +566,7 @@ impl MainView {
             mouse_is_down,
             pressed_at,
             news,
+            news_in_short,
             typed_since_deleting,
             settled,
             noticed,
@@ -576,7 +590,9 @@ impl MainView {
         (*cursors, *presses, *mouse_is_down, *pressed_at) = Default::default();
         (*menu, *row_menu, *shown_menu, *keys_wait) = Default::default();
         (*copied, *face, *own_copies, *waiting) = Default::default();
-        (*told, *first_star, *deleting, *news) = Default::default();
+        (*told, *first_star, *deleting) = Default::default();
+        (*news, *news_in_short) = Default::default();
+        files.clear();
         (*naming, *typed_since_deleting) = Default::default();
         (*led_by_a_key, *keys_came_to_the_list) = Default::default();
         (*settled, *noticed, *rested) = (Settled::default(), Noticed::default(), true);
@@ -676,6 +692,11 @@ impl MainView {
             }
             self.stop_waiting(cx);
             self.page_pane.update(cx, |pane, _| pane.begin_again());
+        }
+        if (&before.page, &before.versions) != (&self.settled.page, &self.settled.versions) {
+            self.files.retain(files::OnItsWay::goes_on);
+            // Another page can have a file of the same name.
+            self.page_pane.update(cx, |pane, _| pane.new_file.0 = None);
         }
         if before.versions != self.settled.versions && !by_hand {
             self.versions_went(window, cx);
@@ -783,8 +804,12 @@ impl MainView {
     /// The same, after somebody did something. What an earlier press led to
     /// is no longer the news.
     fn acted(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.news.take().is_some() {
-            self.draw_head(cx);
+        if self.news.is_some() {
+            self.set_news(None, None, cx);
+        }
+        let told = &mut self.told;
+        if told.take_if(|it| it.1 == Told::HasChanged).is_some() {
+            self.page_pane.update(cx, |_, cx| cx.notify());
         }
         self.settle(window, cx);
     }
@@ -815,10 +840,23 @@ impl MainView {
     }
 
     /// Says in the head of the list what could not be done. The text names
-    /// no value. A page in the place of the list makes room for it.
+    /// no value.
     fn say(&mut self, words: impl Into<SharedString>, cx: &mut Context<Self>) {
-        self.leave_news(cx);
-        self.news = Some(words.into());
+        self.set_news(Some(words.into()), None, cx);
+    }
+
+    /// The news and what is short for it come and go together. A page in the
+    /// place of the list makes room for them.
+    fn set_news(
+        &mut self,
+        news: Option<SharedString>,
+        in_short: Option<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        if news.is_some() {
+            self.leave_news(cx);
+        }
+        (self.news, self.news_in_short) = (news, in_short);
         self.draw_head(cx);
     }
 

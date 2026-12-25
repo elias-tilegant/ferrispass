@@ -16,6 +16,7 @@ use chrono::{DateTime, Days, Local, Utc};
 use gpui::SharedString;
 
 use super::detail::{self, DetailVm, Fact, FieldId, label_on, place_on};
+use super::files;
 use super::index::{Index, Indexed, ListKind};
 use super::named::enumerated;
 use super::{EntryKey, MainWindowVm, Page, Reveal, RevealBy, Surroundings};
@@ -436,7 +437,9 @@ impl MainWindowVm {
         let versions = self.versions.as_ref()?;
         let read = &versions.read.as_ref()?.list;
         let one = versions.open.and_then(|number| {
-            let (page, back) = one(index, vault, entry, &page, number, versions, around)?;
+            let (mut page, back) = one(index, vault, entry, &page, number, versions, around)?;
+            let unfolded = self.unfolded.as_ref();
+            page.files = files::read(vault, &versions.key, Some(number), None, unfolded);
             Some((page, Shows::One(OneVersion { number, back })))
         });
         let (page, shows) = one.unwrap_or_else(|| {
@@ -544,7 +547,6 @@ fn one(
             unsaved: None,
             vault: now.vault.clone(),
             code_period: None,
-            files: version.files,
         },
     );
     // A code of today from the key of then would be taken for one that works.

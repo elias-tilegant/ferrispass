@@ -17,6 +17,7 @@ use super::VaultDocument;
 use super::editing::Unsaved;
 use crate::keepass::limits::{MAX_FILES_OF_AN_ENTRY, MAX_NEW_FILE_BYTES};
 
+mod of_an_entry;
 #[cfg(test)]
 pub(super) mod tests;
 

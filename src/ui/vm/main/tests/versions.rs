@@ -282,14 +282,34 @@ fn a_version_names_its_tags_and_files() {
         .iter()
         .map(|fact| format!("{}: {}", fact.label, fact.value));
     let facts: Vec<_> = facts.collect();
+    assert_eq!(facts, ["One-time code: set up", "Tags: books and winter",]);
+    let first = [
+        "page 1.pdf",
+        "page 2.pdf",
+        "page 3.pdf",
+        "page 4.pdf",
+        "page 5.pdf",
+    ];
+    let files = |window: &Window| {
+        let files = &window.version().0.files;
+        let names = files.lines.iter().map(|line| line.name.to_string());
+        (names.collect::<Vec<_>>(), files.more.clone())
+    };
     assert_eq!(
-        facts,
-        [
-            "One-time code: set up",
-            "Tags: books and winter",
-            "Files: page 1.pdf, page 2.pdf, page 3.pdf, page 4.pdf, page 5.pdf and 2 more",
-        ]
+        files(&window),
+        (
+            first.map(String::from).to_vec(),
+            Some("2 more files".into())
+        )
     );
+    window.vm.more_files();
+    window.refresh();
+    let (names, more) = files(&window);
+    assert_eq!((names.len(), more), (7, None));
+    window.vm.leave_version();
+    window.refresh();
+    window.open_version(0);
+    assert_eq!(files(&window).0.len(), 7, "the same version");
 }
 
 /// Nothing of the entry of today is on the page of a version.
@@ -644,8 +664,7 @@ fn a_name_with_something_after_a_gap_says_so() {
     assert_eq!(window.versions().rows[0].what, "Raum\u{2026}");
     window.open_version(0);
     let (page, _) = window.version();
-    let files = page.facts.last().expect("the files");
-    assert_eq!(files.value, "Rechnung\u{2026}");
+    assert_eq!(page.files.lines[0].name, "Rechnung\u{2026}");
 }
 
 /// Texts of any length, and characters nobody sees.
