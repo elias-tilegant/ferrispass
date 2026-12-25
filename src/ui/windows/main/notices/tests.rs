@@ -169,6 +169,44 @@ fn other_words_are_another_notice(cx: &mut TestAppContext) {
     assert!(read_out(&app, cx, "and three"));
 }
 
+/// Each verb goes with what it was for. The keyboard does not stay on it, and
+/// it does not get onto the one that comes in its place.
+#[gpui::test]
+fn the_keyboard_on_a_verb_that_goes_is_on_the_cross(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    let is_on = |cx: &mut TestAppContext, which: fn(&Notices) -> &FocusHandle| {
+        app.with(cx, |view, window, cx| {
+            which(view.host.notices.read(cx)).is_focused(window)
+        })
+    };
+    let copy = || About::File(COPY.into());
+    for (first, next) in [
+        (copy(), About::Nothing),
+        (copy(), still_listed()),
+        (still_listed(), copy()),
+    ] {
+        leave(&app, cx, "one", first);
+        leave(&app, cx, "two", next);
+        tab_to_the_slip(&app, cx);
+        assert!(!is_on(cx, |it| &it.cross), "the verb comes first");
+        look(&app, cx);
+        app.keys(cx, "escape");
+        assert_eq!(says(&app, cx).as_deref(), Some("two"));
+        assert!(is_on(cx, |it| &it.cross));
+        look(&app, cx);
+        app.keys(cx, "escape");
+        assert_eq!(says(&app, cx), None);
+    }
+
+    // One that is there for the next one as well keeps it.
+    leave(&app, cx, "one", copy());
+    leave(&app, cx, "two", About::File("/nowhere/Other.kdbx".into()));
+    tab_to_the_slip(&app, cx);
+    look(&app, cx);
+    app.keys(cx, "escape");
+    assert!(is_on(cx, |it| &it.shows));
+}
+
 /// Its settings lead on from there. With the file that is in the way it can be
 /// shown.
 #[gpui::test]

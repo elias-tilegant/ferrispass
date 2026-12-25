@@ -38,6 +38,11 @@ pub(crate) struct Notices {
     state: Entity<AppState>,
     /// Tells whether the keyboard is on it. It is never given to it.
     focus: FocusHandle,
+    /// The keyboard on one of its buttons. Each verb has its own, so that it
+    /// never goes from one to the other by itself.
+    cross: FocusHandle,
+    shows: FocusHandle,
+    removes: FocusHandle,
     /// The number of the notice that is shown, and the screen it came on.
     came: Option<(u64, LiesOn)>,
     /// What the last slip said, and from when on a press means it.
@@ -82,6 +87,9 @@ impl Notices {
         Self {
             state,
             focus: cx.focus_handle(),
+            cross: cx.focus_handle(),
+            shows: cx.focus_handle(),
+            removes: cx.focus_handle(),
             came: None,
             drawn: Drawn::default(),
             has_slip: false,
@@ -160,17 +168,31 @@ impl Notices {
     }
 
     /// After every change of the state, while the window shows `on`. Whether
-    /// the keyboard was on a slip that is gone now, and needs another place.
-    pub(crate) fn follow(&mut self, on: LiesOn, window: &Window, cx: &mut Context<Self>) -> bool {
-        let number = self
-            .state
-            .read(cx)
-            .notice()
-            .map(|(notice, _)| notice.number);
+    /// the keyboard was on a slip that is gone now, and needs another place. On
+    /// a verb that the slip no longer has it goes to the cross.
+    pub(crate) fn follow(
+        &mut self,
+        on: LiesOn,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let notice = self.state.read(cx).notice().map(|(notice, _)| notice);
+        let number = notice.map(|notice| notice.number);
+        let does = notice.and_then(|notice| Does::about(&notice.about));
+        let shows = matches!(does, Some(Does::Show(_)));
+        let removes = matches!(does, Some(Does::Remove(_)));
         if self.came.map(|(number, _)| number) != number {
             self.came = number.map(|number| (number, on));
         }
-        number.is_none() && self.has_the_keyboard(window, cx)
+        if number.is_none() {
+            return self.has_the_keyboard(window, cx);
+        }
+        if (!shows && self.shows.is_focused(window))
+            || (!removes && self.removes.is_focused(window))
+        {
+            window.focus(&self.cross, cx);
+        }
+        false
     }
 
     pub(crate) fn has_the_keyboard(&self, window: &Window, cx: &App) -> bool {
@@ -206,13 +228,13 @@ impl Notices {
         let (notice, waiting) = notices.state.read(cx).notice()?;
         let number = notice.number;
         let (it, state) = (this.clone(), notices.state.clone());
-        let tool = Tool::new("notice-close", FpIcon::Close, tr!("notice.close")).on_click(
-            move |click, _, cx| {
+        let tool = Tool::new("notice-close", FpIcon::Close, tr!("notice.close"))
+            .focus_handle(notices.cross.clone())
+            .on_click(move |click, _, cx| {
                 if Self::means_it(&it, click, cx) {
                     state.update(cx, |state, cx| state.close_notice(number, cx));
                 }
-            },
-        );
+            });
         // By its number, so that VoiceOver reads the same words once more when
         // they are the answer to a press.
         let (id, name) = (("notice", number), tr!("notice.name"));
@@ -272,6 +294,7 @@ fn verb(this: &Entity<Notices>, about: &About, cx: &App) -> Option<QuietVerb> {
         Does::Show(file) => {
             let file = file.to_path_buf();
             QuietVerb::new("notice-show", tr!("vault_settings.file.show"))
+                .focus_handle(notices.shows.clone())
                 .on_click(move |click, window, cx| {
                     if Notices::means_it(&it, click, cx) {
                         show(&state, &file, window, cx);
@@ -281,6 +304,7 @@ fn verb(this: &Entity<Notices>, about: &About, cx: &App) -> Option<QuietVerb> {
         Does::Remove(vault) => {
             let vault = vault.to_path_buf();
             QuietVerb::new("notice-again", tr!("vault_settings.remove.again"))
+                .focus_handle(notices.removes.clone())
                 .on_click(move |click, _, cx| {
                     if Notices::means_it(&it, click, cx) {
                         remove_again(&state, &vault, cx);
