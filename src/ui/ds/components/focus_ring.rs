@@ -38,9 +38,9 @@ pub(super) fn focus_ring(outline: Outline, cx: &App) -> Div {
 }
 
 /// Part of every ring: tells the part of the page that scrolls where the
-/// keyboard is, with the line of the ring, so that Tab never leads to something out of sight. It does
-/// nothing where no page asks. The first start does, and every page of an
-/// entry, see `in_view.rs`.
+/// keyboard is, with the line of the ring, so that Tab never leads to
+/// something out of sight. It does nothing where no page asks. The first start
+/// does, and every page of an entry, see `in_view.rs`.
 pub(super) fn is_here() -> impl IntoElement {
     canvas(
         |bounds, window, _| window.request_autoscroll(bounds),
