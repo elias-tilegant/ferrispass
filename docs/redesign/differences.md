@@ -34,6 +34,12 @@ A deletion leaves only an id and a time in a KDBX file. So `deleted.rs` writes a
 
 No type prints a value or its length. Texts out of the vault are wiped when they are dropped, and hidden ones say that they are.
 
+## The list in the window
+
+"Differences" is a page of the main window that is no place, like "Security". The list is there and nothing leads to it yet (`src/ui/vm/main/differences/list.rs`). A row stands for an entry, a folder or a setting. An entry this Mac has deleted has a row too, and two of the same name say which folder they are in.
+
+The key of a row is that of no entry, also where the row is about one. So no key, no menu and no command of the menu bar does anything to an entry from here. One row is always selected: first the one nobody has answered, and when it goes away the one next to it. Without a question the page ends.
+
 ## Limits
 
 - `together` is a time on the clock of this Mac. A copy without earlier versions whose clock is wrong can lose a password without a question. So can one whose change was made before the last exchange and arrived after it. With the usual ten earlier versions the versions decide and not the time.

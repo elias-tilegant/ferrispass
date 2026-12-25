@@ -66,12 +66,14 @@ pub enum RowWord {
     Due(SharedString),
     /// The vault of an entry that is not in the one most of the list is in.
     Vault(VaultMark, SharedString),
+    /// The side somebody took: "from this Mac".
+    From(SharedString),
 }
 
 impl RowWord {
     fn text(&self) -> &SharedString {
         match self {
-            Self::News(word) | Self::Due(word) | Self::Vault(_, word) => word,
+            Self::News(word) | Self::Due(word) | Self::Vault(_, word) | Self::From(word) => word,
         }
     }
 }
@@ -395,6 +397,7 @@ impl RenderOnce for EntryRow {
                             .into_any_element(),
                     ),
                 ),
+                RowWord::From(_) => (colors.text_secondary.hsla, None),
                 RowWord::Vault(mark, _) => {
                     (colors.text_secondary.hsla, Some(mark.into_any_element()))
                 }

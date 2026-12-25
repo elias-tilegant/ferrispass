@@ -57,6 +57,7 @@ impl App {
                     format!("{}{}", row.title, if done { " +" } else { "" })
                 }
                 ListItem::Folder(row) => format!("{}/", row.name),
+                ListItem::Difference(row) => format!("{}: {}", row.line.name, row.line.what),
                 ListItem::End(end) => format!("> {}", end.words),
             };
             list.items.iter().map(line).collect()

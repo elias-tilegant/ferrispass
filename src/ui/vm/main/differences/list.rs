@@ -1,0 +1,196 @@
+//! "Differences" as a list of the window: one row for each question, in the
+//! order they are put.
+//!
+//! A row stands for a thing, which can be an entry, a folder or a setting of
+//! the vault, and an entry can be gone on this Mac. So the key of a row is
+//! that of no entry, also where the thing is one: whatever the window does
+//! with the entry that is selected finds nothing under it.
+
+use std::collections::HashMap;
+use std::hash::{BuildHasher as _, RandomState};
+use std::sync::LazyLock;
+
+use gpui::SharedString;
+
+use super::super::index::{Index, Indexed, ListKind};
+use super::super::rows::ListItem;
+use super::super::{EntryKey, names};
+use super::{DifferenceLine, Other, answered, between, line_in, order};
+use crate::app::kinds::Sid;
+use crate::app::read::VaultSession;
+use crate::domain::FaviconImage;
+use crate::keepass::merge::Side;
+use crate::keepass::merge::question::{Question, Shown, Thing, What};
+use crate::tr;
+use crate::ui::ds::components::main_window::TileLetter;
+
+/// What there is to decide in a vault.
+pub struct ToDecide {
+    pub questions: Vec<Question>,
+    pub answers: HashMap<Thing, Side>,
+    pub other: Other,
+    /// Another number after every change of these.
+    pub stamp: u64,
+}
+
+/// What the list says, worked out once for each state of the questions. The
+/// pictures are not in it: those of the entries are in the index of the vault.
+pub struct DifferencesVm {
+    /// Under the head of the list: between which two places, or how many are
+    /// answered.
+    pub line: SharedString,
+    rows: Vec<Asked>,
+    /// So many of the rows are about a secret and stand first, under a head of
+    /// their own.
+    secrets: Option<usize>,
+}
+
+struct Asked {
+    line: DifferenceLine,
+    /// The picture of an entry this vault does not have.
+    otherwise: Picture,
+}
+
+/// One row of the list.
+#[derive(Clone, PartialEq)]
+pub struct DifferenceRow {
+    pub key: EntryKey,
+    /// Of an entry. A folder and the vault have their own.
+    pub picture: Option<Picture>,
+    pub line: DifferenceLine,
+}
+
+/// What the tile of an entry shows.
+#[derive(Clone, PartialEq)]
+pub struct Picture {
+    pub kind: ListKind,
+    pub sid: Option<Sid>,
+    pub icon: Option<FaviconImage>,
+    pub letter: Option<TileLetter>,
+    pub production: bool,
+}
+
+impl Picture {
+    fn of(entry: &Indexed) -> Self {
+        Self {
+            kind: entry.kind,
+            sid: entry.sid.clone(),
+            icon: entry.icon.clone(),
+            letter: entry.letter(),
+            production: entry.production,
+        }
+    }
+
+    /// As far as the question knows the entry: a website has its letter.
+    fn of_what_is_asked(question: &Question) -> Self {
+        let mut settled = question.settled.iter();
+        let is_set =
+            |(what, shown): &(What, Shown)| *what == What::Website && *shown != Shown::NotSet;
+        let differs = question.differences.iter();
+        let has_website =
+            settled.any(is_set) || differs.map(|one| &one.what).any(|it| *it == What::Website);
+        let (kind, letter) = if has_website {
+            let name = names::some_name(&question.name);
+            (ListKind::Web, name.and_then(|name| TileLetter::of(&name)))
+        } else {
+            (ListKind::Password, None)
+        };
+        Self {
+            kind,
+            sid: None,
+            icon: None,
+            letter,
+            production: false,
+        }
+    }
+}
+
+impl EntryKey {
+    /// The key of the row about `thing`. A number stands in it, another one in
+    /// every run of the app: the name of a setting can be in the thing, and a
+    /// key gets printed.
+    pub fn of_a_thing(vault: VaultSession, thing: &Thing) -> Self {
+        static NUMBERS: LazyLock<RandomState> = LazyLock::new(RandomState::new);
+        Self::new(vault, &format!("asked-{:016x}", NUMBERS.hash_one(thing)))
+    }
+}
+
+impl DifferencesVm {
+    pub fn of(all: &ToDecide) -> Self {
+        let (order, secrets) = order(&all.questions);
+        let questions: Vec<&Question> = order.iter().map(|at| &all.questions[*at]).collect();
+        let mut named: HashMap<SharedString, usize> = HashMap::new();
+        for question in &questions {
+            *named.entry(super::name_of(question)).or_default() += 1;
+        }
+        let rows = questions.into_iter().map(|question| {
+            // Two customers can both have an NHP 100.
+            let is_one_of_many = named[&super::name_of(question)] > 1;
+            let place = is_one_of_many.then(|| way_to(question)).flatten();
+            let answer = all.answers.get(&question.thing).copied();
+            Asked {
+                line: line_in(question, answer, all.other, place),
+                otherwise: Picture::of_what_is_asked(question),
+            }
+        });
+        let rows: Vec<Asked> = rows.collect();
+        let open = rows.iter().filter(|row| row.line.from.is_none()).count();
+        Self {
+            line: match rows.len() {
+                1 => between(all.other),
+                many => answered(open, many),
+            },
+            rows,
+            secrets,
+        }
+    }
+
+    /// How many questions there are, answered or not.
+    pub fn count(&self) -> usize {
+        self.rows.len()
+    }
+
+    /// The row to begin with: the first one without an answer.
+    pub fn first(&self, vault: VaultSession) -> Option<EntryKey> {
+        let open = self.rows.iter().find(|row| row.line.from.is_none());
+        let first = open.or(self.rows.first())?;
+        Some(EntryKey::of_a_thing(vault, &first.line.thing))
+    }
+
+    /// `index` is the one of this vault.
+    pub(in super::super) fn items(&self, index: &Index) -> Vec<ListItem> {
+        let mut items = Vec::with_capacity(self.rows.len() + 2);
+        for (at, row) in self.rows.iter().enumerate() {
+            match self.secrets {
+                Some(_) if at == 0 => {
+                    items.push(ListItem::Head(tr!("differences.head.secrets")));
+                }
+                Some(secrets) if at == secrets => {
+                    items.push(ListItem::Head(tr!("differences.head.others")));
+                }
+                _ => {}
+            }
+            let line = row.line.clone();
+            let picture = match &line.thing {
+                Thing::Entry(id) => {
+                    let entry = index.get(&index.key(&id.to_string()));
+                    Some(entry.map_or_else(|| row.otherwise.clone(), Picture::of))
+                }
+                Thing::Folder(_) | Thing::Setting(_) => None,
+            };
+            items.push(ListItem::Difference(Box::new(DifferenceRow {
+                key: EntryKey::of_a_thing(index.id.session(), &line.thing),
+                picture,
+                line,
+            })));
+        }
+        items
+    }
+}
+
+/// The folders a thing is in on this Mac, from the top down.
+fn way_to(question: &Question) -> Option<SharedString> {
+    let folders = question.folders.iter();
+    let named: Vec<SharedString> = folders.filter_map(|name| names::some_name(name)).collect();
+    (!named.is_empty()).then(|| named.join(", ").into())
+}

@@ -272,8 +272,10 @@ pub(super) struct CareRow {
     /// How many entries need care. While none does, or nobody knows yet, the
     /// row says nothing of it.
     pub count: Option<usize>,
-    /// It is what the window shows, and no place is.
+    /// It is what the window shows.
     pub current: bool,
+    /// The window shows a page that is no place, this one or another.
+    pub apart: bool,
 }
 
 pub(super) fn build(
@@ -288,7 +290,7 @@ pub(super) fn build(
     let mut rows = Vec::new();
     let place_row = |zone, target: Place, name, count| {
         let mut row = SidebarRow::new(zone, SidebarItem::Place(target.clone()), name);
-        row.current = *place == target && !care.current;
+        row.current = *place == target && !care.apart;
         row.count = count;
         row
     };

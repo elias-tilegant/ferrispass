@@ -8,6 +8,7 @@ mod blank_names;
 mod commands;
 mod damaged;
 mod differences;
+mod differences_list;
 mod drag;
 mod drawing;
 mod first_star;

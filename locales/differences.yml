@@ -104,11 +104,25 @@ differences:
     day:
       en: on %{date} at %{time}
       de: am %{date} um %{time}
+  # The two groups of a list with a hundred entries or more.
+  head:
+    secrets:
+      en: Passwords and hidden fields
+      de: Passwörter und verborgene Felder
+    others:
+      en: Everything else
+      de: Alles andere
   # A row of the list, after the name of what differs.
   row:
     deleted:
       en: Deleted %{on}
       de: Gelöscht %{on}
+    folder:
+      en: Folder, %{what}
+      de: Ordner, %{what}
+    folder_deleted:
+      en: Folder, deleted %{on}
+      de: Ordner, gelöscht %{on}
     # For VoiceOver: "Bookshop, Password, open".
     open:
       en: "%{name}, %{what}, open"

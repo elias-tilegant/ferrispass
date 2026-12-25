@@ -7,6 +7,7 @@
 mod apart;
 mod builds;
 pub(crate) mod differences;
+mod differences_list;
 mod folders;
 mod keys;
 mod lines;
@@ -334,6 +335,7 @@ impl Window {
                 ListItem::Head(name) => format!("[{name}]"),
                 ListItem::Entry(row) => row.title.to_string(),
                 ListItem::Folder(row) => format!("{}/", row.name),
+                ListItem::Difference(row) => format!("{}: {}", row.line.name, row.line.what),
                 ListItem::End(end) => format!("> {}", end.words),
             })
             .collect()

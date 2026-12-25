@@ -1,13 +1,16 @@
-//! The two pages of the window that are no place of the vault: "Security" and
-//! "When someone leaves".
+//! The pages of the window that are no place of the vault: "Security", "When
+//! someone leaves" and "Differences".
 //!
-//! What stands in their list comes from `ui::vm::security` and
-//! `ui::vm::after_leave`. Here it becomes a list like any other, so that the
-//! arrow keys, the scrolling and the selection of the window work in it, and
-//! an entry of it has the page every entry has. A search leaves the page
-//! where it is: it goes through the vault, and clearing it comes back.
+//! What stands in their list comes from `ui::vm::security`,
+//! `ui::vm::after_leave` and `differences`. Here it becomes a list like any
+//! other, so that the arrow keys, the scrolling and the selection of the window
+//! work in it, and an entry of it has the page every entry has. A search leaves
+//! the page where it is: it goes through the vault, and clearing it comes back.
 //!
-//! Both go through all open vaults, while the window shows the entries of
+//! "Differences" is about the vault that is shown. Its rows are no entries, and
+//! one of them is always selected: there is nothing to say without one.
+//!
+//! The other two go through all open vaults, while the window shows the entries of
 //! one. An entry of another vault cannot be selected before that vault is
 //! shown, so [`MainWindowVm::pick`] only notes it: the view opens the vault
 //! ([`MainWindowVm::wants_vault`]), and the page is there again with the
@@ -21,6 +24,7 @@ use std::rc::Rc;
 use chrono::{DateTime, FixedOffset, Local, NaiveDate, Offset as _, Utc};
 use gpui::SharedString;
 
+use super::differences::{DifferencesVm, ToDecide};
 use super::index::{Index, Indexed};
 use super::rows::{self, ApartRow, EndDoes, EntryRow, ListEnd, ListHead, ListItem, ListVm};
 use super::{Choice, EntryKey, Follow, How, MainWindowVm, SapGui, Surroundings};
@@ -30,6 +34,8 @@ use crate::app::{
 };
 use crate::domain::VaultEntry;
 use crate::i18n::{Language, current_language};
+use crate::keepass::merge::question::Thing;
+use crate::tr;
 use crate::ui::vm::after_leave::{self, Abilities, AfterLeaveVm};
 use crate::ui::vm::security::names::VaultNames;
 use crate::ui::vm::security::{
@@ -44,12 +50,14 @@ const ABILITIES: Abilities = Abilities {
     change_team_password: true,
 };
 
-/// Which of the two pages is shown.
+/// Which of these pages is shown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Apart {
     Security,
     /// "When someone leaves", for this vault.
     Leaving(OpenVaultId),
+    /// What two copies of this vault do not agree about.
+    Differences(OpenVaultId),
 }
 
 impl From<EntryInVault> for EntryKey {
@@ -71,7 +79,7 @@ impl EntryKey {
     }
 }
 
-/// What the window keeps of the two pages. Nothing of it stays once no vault
+/// What the window keeps of these pages. Nothing of it stays once no vault
 /// is open.
 #[derive(Default)]
 pub(super) struct Care {
@@ -79,8 +87,20 @@ pub(super) struct Care {
     pub(super) security: SecurityPage,
     pub(super) leaving: Option<Leaving>,
     pub(super) advised: Advised,
+    pub(super) differences: Option<Differing>,
+    /// What there is to decide. The app does not keep it yet, so there is
+    /// nothing, and no way leads to the page.
+    pub(super) to_decide: Option<(OpenVaultId, ToDecide)>,
     /// Where to come back to once another vault is shown.
     pub(super) back_to: Option<(Apart, Option<EntryInVault>)>,
+}
+
+/// The page "Differences", and what it was built from.
+pub(super) struct Differing {
+    pub(super) vault: OpenVaultId,
+    pub(super) language: Language,
+    pub(super) stamp: u64,
+    pub(super) page: Rc<DifferencesVm>,
 }
 
 /// The page "When someone leaves", and what it was built from.
@@ -159,6 +179,7 @@ pub(super) struct Listed {
 enum Source {
     Security(Rc<SecurityVm>),
     Leaving(Rc<AfterLeaveVm>),
+    Differences(Rc<DifferencesVm>),
 }
 
 impl PartialEq for Listed {
@@ -173,6 +194,7 @@ impl PartialEq for Listed {
                         && one.line == other.line
                 }
                 (Source::Leaving(one), Source::Leaving(other)) => Rc::ptr_eq(one, other),
+                (Source::Differences(one), Source::Differences(other)) => Rc::ptr_eq(one, other),
                 _ => false,
             }
     }
@@ -181,6 +203,11 @@ impl PartialEq for Listed {
 impl Eq for Listed {}
 
 impl Care {
+    /// Whether somebody is at "Security", also on the page behind it.
+    pub fn is_a_visit(&self) -> bool {
+        matches!(self.shown, Some(Apart::Security | Apart::Leaving(_)))
+    }
+
     /// How many entries need care, in all open vaults.
     pub fn count(&self) -> Option<usize> {
         self.security.vm()?.count
@@ -188,8 +215,41 @@ impl Care {
 
     /// Brings the pages up to date. Returns whether one of them changed.
     pub fn refresh(&mut self, state: &AppState, around: &Surroundings) -> bool {
-        let changed = self.security.refresh(state, &what_is_around(around));
-        self.refresh_leaving(state, around) || changed
+        let mut changed = self.security.refresh(state, &what_is_around(around));
+        changed |= self.refresh_leaving(state, around);
+        changed | self.refresh_differences()
+    }
+
+    /// The one place that asks what there is to decide.
+    fn to_decide(&self, vault: OpenVaultId) -> Option<&ToDecide> {
+        let (of, all) = self.to_decide.as_ref()?;
+        (*of == vault && !all.questions.is_empty()).then_some(all)
+    }
+
+    fn refresh_differences(&mut self) -> bool {
+        let Some(Apart::Differences(vault)) = self.shown else {
+            return self.differences.take().is_some();
+        };
+        let language = current_language();
+        let Some(all) = self.to_decide(vault) else {
+            // All of it is decided, here or by what came from the other side.
+            self.shown = None;
+            self.differences = None;
+            return true;
+        };
+        let same = |built: &Differing| {
+            (built.vault, built.language, built.stamp) == (vault, language, all.stamp)
+        };
+        if self.differences.as_ref().is_some_and(same) {
+            return false;
+        }
+        self.differences = Some(Differing {
+            vault,
+            language,
+            stamp: all.stamp,
+            page: Rc::new(DifferencesVm::of(all)),
+        });
+        true
     }
 
     fn refresh_leaving(&mut self, state: &AppState, around: &Surroundings) -> bool {
@@ -275,6 +335,7 @@ impl Care {
     pub fn put_away(&mut self) {
         self.shown = None;
         self.leaving = None;
+        self.differences = None;
         self.advised = Advised::default();
         if self.back_to.is_none() {
             self.security.leave();
@@ -304,6 +365,10 @@ impl Care {
                 let page = &self.leaving.as_ref()?.page;
                 (Source::Leaving(Rc::clone(page)), is_elsewhere(&vault))
             }
+            Apart::Differences(_) => {
+                let page = &self.differences.as_ref()?.page;
+                (Source::Differences(Rc::clone(page)), false)
+            }
         };
         Some(Listed {
             others: others.then(|| state.health_stamp()),
@@ -326,6 +391,12 @@ impl Listed {
         match &self.from {
             Source::Security(page) => of_security(state, index, page),
             Source::Leaving(page) => of_leaving(state, index, page),
+            Source::Differences(page) => list(
+                tr!("differences.name"),
+                Some(page.count()),
+                page.line.clone(),
+                page.items(index),
+            ),
         }
     }
 }
@@ -408,7 +479,7 @@ fn list(
     ListVm {
         head: ListHead {
             name,
-            count: items.iter().filter_map(ListItem::entry).count(),
+            count: items.iter().filter_map(ListItem::key).count(),
             number,
             searching: false,
             scope: Some(line),
@@ -453,7 +524,7 @@ impl MainWindowVm {
     /// password before belongs to none. The way back from "When someone
     /// leaves" stays in the same one.
     pub fn go_to_security(&mut self) {
-        if self.care.shown.is_none() {
+        if !self.care.is_a_visit() {
             self.care.security.leave();
         }
         self.go_apart(Apart::Security);
@@ -462,6 +533,17 @@ impl MainWindowVm {
     /// Shows "When someone leaves" for an open vault other people read.
     pub fn go_to_leaving(&mut self, vault: OpenVaultId) {
         self.go_apart(Apart::Leaving(vault));
+    }
+
+    /// Shows "Differences" of the vault that is shown, with the row of `at`, or
+    /// else the first one nobody has answered.
+    pub fn go_to_differences(&mut self, vault: OpenVaultId, at: Option<&Thing>) {
+        self.go_apart(Apart::Differences(vault));
+        self.choice = at.map(|thing| Choice {
+            key: EntryKey::of_a_thing(vault.session(), thing),
+            how: How::Picked,
+            in_trash: false,
+        });
     }
 
     fn go_apart(&mut self, apart: Apart) {
@@ -478,6 +560,7 @@ impl MainWindowVm {
     /// someone leaves" to "Security". Returns whether there was a way back.
     pub fn go_back(&mut self) -> bool {
         match self.apart() {
+            Some(Apart::Differences(_)) => self.leave_apart(),
             Some(apart) if self.choice.is_some() => self.go_apart(apart),
             Some(Apart::Leaving(_)) => self.go_to_security(),
             Some(Apart::Security) | None => return false,
@@ -522,6 +605,7 @@ impl MainWindowVm {
                 let (key, ..) = self.care.advised.about.as_ref()?;
                 self.care.advised.notice.as_ref().filter(|_| key == shown)
             }
+            Apart::Differences(_) => None,
         }
     }
 
@@ -564,6 +648,18 @@ impl MainWindowVm {
     /// A vault is about to be unlocked from the page that is shown.
     pub fn unlocks_a_vault(&mut self) {
         self.care.back_to = self.apart().map(|apart| (apart, None));
+    }
+
+    /// What the app will keep for each open vault. Nobody but a test has any.
+    #[cfg(test)]
+    pub fn decide_for_test(&mut self, vault: OpenVaultId, all: ToDecide) {
+        self.care.to_decide = Some((vault, all));
+    }
+
+    /// The row the page "Differences" begins with.
+    pub(super) fn first_to_decide(&self) -> Option<EntryKey> {
+        let built = self.care.differences.as_ref()?;
+        built.page.first(built.vault.session())
     }
 
     /// Another vault is about to be shown for its own sake.

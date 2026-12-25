@@ -6,6 +6,7 @@
 //! person, and no time that is missing. A secret never comes here, only that
 //! there is one.
 
+mod list;
 mod values;
 
 use chrono::{DateTime, Datelike as _, Days, Local, NaiveDate, NaiveDateTime};
@@ -21,6 +22,7 @@ use crate::keepass::merge::question::{
 use crate::sync::config::SyncProvider;
 use crate::{tp, tr};
 
+pub use list::{DifferenceRow, DifferencesVm, Picture, ToDecide};
 pub use values::Value;
 
 /// So many fields are named in one heading. Of more the first three.
@@ -262,12 +264,19 @@ pub fn waits(other: Other, vault: &SharedString) -> SharedString {
 }
 
 /// The questions in the order of the list, by their place in `questions`: as
-/// they come, by name, with folders and settings after the entries. With many
-/// entries those with a secret come first, and the second number says how
-/// many they are.
+/// they come, by name, with folders and settings after the entries. Two of the
+/// same name stand in the order of their folders. With many entries those with
+/// a secret come first, and the second number says how many they are.
 pub fn order(questions: &[Question]) -> (Vec<usize>, Option<usize>) {
     let is_entry = |question: &&Question| matches!(question.thing, Thing::Entry(_));
     let mut order: Vec<usize> = (0..questions.len()).collect();
+    let kind = |at: &usize| std::mem::discriminant(&questions[*at].thing);
+    let of_one_name = |one: &usize, other: &usize| {
+        questions[*one].name == questions[*other].name && kind(one) == kind(other)
+    };
+    for same in order.chunk_by_mut(of_one_name) {
+        same.sort_by(|one, other| questions[*one].folders.cmp(&questions[*other].folders));
+    }
     if questions.iter().filter(is_entry).count() < SECRETS_FIRST {
         return (order, None);
     }
@@ -277,9 +286,23 @@ pub fn order(questions: &[Question]) -> (Vec<usize>, Option<usize>) {
     (order, Some(secrets).filter(|secrets| *secrets > 0))
 }
 
+#[cfg(test)]
 pub fn line(question: &Question, answer: Option<Side>, other: Other) -> DifferenceLine {
+    line_in(question, answer, other, None)
+}
+
+/// `place` is where the thing is, for one whose name others have as well.
+fn line_in(
+    question: &Question,
+    answer: Option<Side>,
+    other: Other,
+    place: Option<SharedString>,
+) -> DifferenceLine {
     let name = name_of(question);
-    let what = in_short(question, other);
+    let mut what = in_short(question, other);
+    if let Some(place) = place {
+        what = format!("{what} · {place}").into();
+    }
     let from = answer.map(|side| from(other, side));
     DifferenceLine {
         thing: question.thing.clone(),
@@ -328,14 +351,26 @@ fn name_of(question: &Question) -> SharedString {
 }
 
 fn in_short(question: &Question, other: Other) -> SharedString {
+    let is_folder = matches!(question.thing, Thing::Folder(_));
     if let Some(Deletion { on: side, .. }) = question.deleted {
-        return tr!("differences.row.deleted", on = on(other, side));
+        let on = on(other, side);
+        return if is_folder {
+            tr!("differences.row.folder_deleted", on = on)
+        } else {
+            tr!("differences.row.deleted", on = on)
+        };
     }
     if matches!(question.thing, Thing::Setting(_)) {
         return tr!("save.two_versions.settings");
     }
     let count = question.differences.len();
-    names_of(question, if count > 2 { 1 } else { 2 })
+    let what = names_of(question, if count > 2 { 1 } else { 2 });
+    if is_folder {
+        // An entry says "Folder" when it is the folder it is in that differs.
+        tr!("differences.row.folder", what = what)
+    } else {
+        what
+    }
 }
 
 /// The first of what differs by their names, and how many more there are.

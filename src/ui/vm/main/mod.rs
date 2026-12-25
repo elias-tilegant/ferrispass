@@ -503,8 +503,12 @@ impl MainWindowVm {
     /// waits until that is shown ([`Self::wants_vault`]). The key of a folder
     /// shows its page.
     pub fn pick(&mut self, key: &EntryKey) {
+        let is_asked_about = self
+            .list()
+            .is_some_and(|list| list.difference(key).is_some());
         let index = self.index.as_ref();
-        let Some(in_trash) = index.and_then(|index| index.is_in_trash(key)) else {
+        let in_trash = index.and_then(|index| index.is_in_trash(key));
+        let Some(in_trash) = in_trash.or(is_asked_about.then_some(false)) else {
             self.pick_elsewhere(key);
             return;
         };
@@ -1143,7 +1147,8 @@ impl MainWindowVm {
     ) -> bool {
         let care = CareRow {
             count: self.care.count(),
-            current: self.care.shown.is_some(),
+            current: self.care.is_a_visit(),
+            apart: self.care.shown.is_some(),
         };
         if let Some((key, _)) = &self.sidebar
             && key.snapshot == index.id
@@ -1283,8 +1288,27 @@ impl MainWindowVm {
         };
         let choice = self.choice.clone();
         let next = match follow {
-            // On a page that is no place an entry that left the list has no
-            // neighbor to go on with. The overview says what comes next.
+            // There is no page without a question, so one goes on with the
+            // next when its own is gone.
+            _ if matches!(self.apart(), Some(Apart::Differences(_))) => {
+                let listed = |choice: &Choice| list.difference(&choice.key).is_some();
+                let next = |how| {
+                    move |key| Choice {
+                        key,
+                        how,
+                        in_trash: false,
+                    }
+                };
+                let beside = |gone: &Choice| neighbor(before?, list, &gone.key);
+                let before_search = self.before_search.take();
+                let had = before_search.filter(|_| !choice.as_ref().is_some_and(listed));
+                let had = had.or(choice);
+                let beside = had.as_ref().and_then(beside).map(next(How::Neighbor));
+                let first = || self.first_to_decide().map(next(How::Suggested));
+                had.filter(listed).or(beside).or_else(first)
+            }
+            // On the others an entry that left the list has no neighbor to go
+            // on with. The overview says what comes next.
             _ if self.apart().is_some() => {
                 let listed = |choice: &Choice| lives(choice) && list.row(&choice.key).is_some();
                 let before = self.before_search.take().filter(listed);

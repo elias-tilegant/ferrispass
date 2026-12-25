@@ -23,6 +23,7 @@ use super::list::tile;
 use super::{MainView, on};
 use crate::app::actions::EditEntry;
 use crate::app::{EntryInVault, HideError, OpenVaultId};
+use crate::keepass::merge::question::Thing;
 use crate::tr;
 use crate::ui::ds::components::main_window::{
     EntryColumn, EntryShape, MainAction as MainButton, QuietVerb, VerbTone,
@@ -99,6 +100,24 @@ impl MainView {
     fn open_leaving(&mut self, vault: OpenVaultId, window: &mut Window, cx: &mut Context<Self>) {
         self.close_menu(window, cx);
         self.vm.go_to_leaving(vault);
+        self.another_page(window, cx);
+    }
+
+    /// Shows "Differences" of the vault that is shown, with the row of `at`, or
+    /// else the first one nobody has answered.
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub(super) fn open_differences(
+        &mut self,
+        at: Option<&Thing>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let shown = self.state.read(cx).open_vault().map(|vault| vault.id());
+        let Some(vault) = shown.and_then(|shown| OpenVaultId::of(shown.session())) else {
+            return;
+        };
+        self.close_menu(window, cx);
+        self.vm.go_to_differences(vault, at);
         self.another_page(window, cx);
     }
 
@@ -462,6 +481,8 @@ pub(super) fn page(
             Beside::Entry { .. } => return None,
         },
         Apart::Leaving(_) => leaving(main, this, main.vm.leaving()?, shape),
+        // Its page comes with the answers, which the app does not keep yet.
+        Apart::Differences(_) => return None,
     };
     let mut column = EntryColumn::new("main-page", tr!("main.region.entry"), shape).scroll(scroll);
     for child in children {

@@ -17,6 +17,7 @@ use gpui_component::input::InputState;
 use gpui_component::{VirtualListScrollHandle, v_virtual_list};
 
 use super::copy::{Copied, Face};
+use super::differences::own_picture;
 use super::menu::{MenuKind, hanging};
 use super::on_screen::Drawn;
 use super::{MainView, on, title};
@@ -28,6 +29,7 @@ use crate::app::settings::ListDensity;
 use crate::domain::FaviconImage;
 use crate::keepass::SaveTrouble;
 use crate::ui::ds::ActiveTokens as _;
+use crate::ui::ds::components::RowParts;
 use crate::ui::ds::components::main_window::{
     Announcement, ENTRY_ROW_GAP, EntryList, EntryRow, EntryTile, FOLD, GROUP_HEAD,
     GROUP_HEAD_STICKS, GroupHead, KindWord, ListHead, ListZone, QuietVerb, RowName, RowWord,
@@ -37,6 +39,7 @@ use crate::ui::ds::components::security::ListEnd;
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::tokens::{TEXT_SIZE_STANDARD, dimension};
 use crate::ui::ds::typography::u;
+use crate::ui::vm::main::differences::DifferenceRow;
 use crate::ui::vm::main::{
     Apart, EndDoes, EntryKey, EntryRow as RowVm, FolderRow, ListEnd as EndVm, ListItem, ListKind,
     Narrow, Step,
@@ -482,7 +485,7 @@ impl Measured {
             .min(last);
         let name = self.items[..=at].iter().rev().find_map(|item| match item {
             ListItem::Head(name) => Some(name),
-            ListItem::Entry(_) | ListItem::Folder(_) | ListItem::End(_) => None,
+            _ => None,
         })?;
         let end = top + unit * GROUP_HEAD.0;
         let pushed = (at + 1..=last)
@@ -529,7 +532,9 @@ impl Measured {
             let least = lower - view;
             (0..at)
                 .map(|first| match self.items[first] {
-                    ListItem::Entry(_) | ListItem::Folder(_) if headed => {
+                    ListItem::Entry(_) | ListItem::Folder(_) | ListItem::Difference(_)
+                        if headed =>
+                    {
                         self.edges[first] - px(HIDES * unit)
                     }
                     _ => self.edges[first],
@@ -727,6 +732,7 @@ impl RowsPane {
                 (&row.key, row_part(id, row, main.vault_name()))
             }
             Some(ListItem::Folder(row)) => (&row.key, folder_part(row, main.vault_name())),
+            Some(ListItem::Difference(row)) => (&row.key, difference_part(row)),
             // Its place. The row itself is drawn over it (`ends`).
             Some(ListItem::End(_)) | None => return div().into_any_element(),
         };
@@ -935,6 +941,35 @@ fn folder_part(row: &FolderRow, vault: SharedString) -> EntryRow {
     let holds = row.holds.words();
     let name = RowName::new(row.parts(&vault)).state(holds.clone());
     EntryRow::new(id, tile, row.name.clone(), name).second(holds)
+}
+
+/// The row of a thing two copies of the vault do not agree about: what differs
+/// under its name, and at the end which side somebody took.
+fn difference_part(row: &DifferenceRow) -> EntryRow {
+    let line = &row.line;
+    let name = RowName::new(RowParts::new(SharedString::default(), line.says.clone()));
+    let id = row_id("main-row", &row.key);
+    let drawn = EntryRow::new(id, difference_tile(row), line.name.clone(), name);
+    let drawn = drawn.second(line.what.clone());
+    match &line.from {
+        Some(from) => drawn.word(RowWord::From(from.clone())),
+        None => drawn,
+    }
+}
+
+/// The picture of an entry as everywhere, or that of a folder or the vault.
+pub(super) fn difference_tile(row: &DifferenceRow) -> EntryTile {
+    match (&row.picture, own_picture(&row.line.thing)) {
+        (_, Some(own)) => EntryTile::new(own),
+        (Some(of), None) => tile(
+            of.kind,
+            of.sid.as_ref(),
+            of.icon.clone(),
+            of.letter.clone(),
+            of.production,
+        ),
+        (None, None) => EntryTile::new(FpIcon::Key),
+    }
 }
 
 /// A row as the parts draw it, with what the model says of the entry.

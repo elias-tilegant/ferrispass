@@ -253,6 +253,64 @@ pub(crate) fn settings(two: bool) -> Question {
     copies.asked()
 }
 
+/// A question of every kind, and the vault of this Mac: an entry with two
+/// passwords, two systems of one name, an entry each side has deleted, a folder
+/// and a setting.
+pub(crate) fn one_of_each() -> (VaultDocument, Vec<Question>) {
+    let mut copies = copies();
+    let noon = at(20, 12, 0);
+    let site = |name: &str| new(name).url("https://seite.example").changed(noon);
+    let system = || new("NHP 100").server("nhp.example").changed(noon);
+    let added = [
+        ("Haushalt", system()),
+        ("Urlaub", system()),
+        ("Haushalt", site("Filme")),
+        ("Haushalt", site("Mail")),
+    ];
+    let added = added.map(|(folder, entry)| {
+        let folder = folder_named(&copies.here, folder);
+        let mut folder = copies.here.group_mut(folder).expect("the folder");
+        entry.password(SECRET).add(&mut folder)
+    });
+    copies.there = copies.here.clone();
+    let [one, two, films, mail] = added.map(|id| {
+        let mut entries = copies.here.iter_all_entries();
+        let entry = entries.find(|entry| entry.id().to_string() == id);
+        entry.expect("the entry").id()
+    });
+    let [changed, _] = today();
+    for (id, at) in [
+        (copies.shop, today()),
+        (one, today()),
+        (two, today()),
+        (films, [changed; 2]),
+        (mail, [changed; 2]),
+    ] {
+        copies.shop = id;
+        copies.passwords(at);
+    }
+    for (vault, id) in [(&mut copies.here, films), (&mut copies.there, mail)] {
+        vault.entry_mut(id).expect("the entry").remove();
+        let gone = &mut vault.deleted_objects;
+        gone.insert(id.uuid(), Some(utc(at(23, 10, 20))));
+    }
+    for (vault, name) in [
+        (&mut copies.here, "Haushalt"),
+        (&mut copies.there, "Daheim"),
+    ] {
+        let home = folder_named(vault, "Haushalt");
+        let mut home = vault.group_mut(home).expect("the folder");
+        home.name = name.into();
+        home.times.last_modification = Some(utc(at(23, 9, 15)));
+    }
+    copies.here.meta.history_max_items = Some(10);
+    copies.there.meta.history_max_items = Some(2_000);
+    let questions = copies.questions();
+    let snapshot = snapshot_from_database(&copies.here);
+    let vault = VaultDocument::new(copies.here, snapshot, "pw".to_string(), None);
+    (vault, questions)
+}
+
 const TODAY: [(u32, u32, u32); 2] = [(23, 10, 12), (23, 9, 15)];
 
 fn today() -> [DateTime<Local>; 2] {

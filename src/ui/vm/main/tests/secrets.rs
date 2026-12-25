@@ -8,7 +8,8 @@
 use std::rc::Rc;
 use std::time::Instant;
 
-use super::super::apart::{Advised, Leaving, Seen};
+use super::super::apart::{Advised, Differing, Leaving, Seen};
+use super::super::differences::{DifferenceLine, DifferenceRow, Picture};
 use super::super::folders::Deleted;
 use super::super::versions;
 use super::clock::{Reveal, Step, Undo};
@@ -400,6 +401,22 @@ impl Texts {
                     self.key(key);
                     self.say(name);
                 }
+                ListItem::Difference(row) => {
+                    let DifferenceRow { key, picture, line } = &**row;
+                    self.key(key);
+                    self.difference(line);
+                    if let Some(Picture {
+                        kind: _,
+                        sid,
+                        icon: _,
+                        letter,
+                        production: _,
+                    }) = picture
+                    {
+                        self.sid(sid);
+                        self.say(format!("{letter:?}"));
+                    }
+                }
                 ListItem::End(ListEnd {
                     does: _,
                     words,
@@ -411,6 +428,18 @@ impl Texts {
                 }
             }
         }
+    }
+
+    fn difference(&mut self, line: &DifferenceLine) {
+        let DifferenceLine {
+            thing: _,
+            name,
+            what,
+            from,
+            says,
+        } = line;
+        [name, what, says].into_iter().for_each(|it| self.say(it));
+        self.may_say(from);
     }
 
     fn row(&mut self, row: &EntryRow) {
@@ -692,13 +721,16 @@ impl Texts {
         }
     }
 
-    /// The pages "Security" and "When someone leaves".
+    /// The pages "Security", "When someone leaves" and "Differences".
     fn care(&mut self, care: &Care) {
         let Care {
             shown: _,
             security,
             leaving,
             advised,
+            differences,
+            // What the two files hold, which wipes itself. The app keeps it.
+            to_decide: _,
             back_to,
         } = care;
         let page = security.vm().into_iter();
@@ -724,6 +756,16 @@ impl Texts {
             {
                 self.say(name);
             }
+        }
+        if let Some(Differing {
+            vault: _,
+            language: _,
+            stamp: _,
+            page,
+        }) = differences
+        {
+            // The rows are in the list.
+            self.say(&page.line);
         }
         let Advised {
             about,
