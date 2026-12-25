@@ -41,6 +41,8 @@ mod previous;
 mod versions;
 
 pub(crate) use changed_file::{ChangedFile, Unmergeable};
+#[cfg(test)]
+pub(crate) use clock::stopped::Clock as StoppedClock;
 use editing::Unsaved;
 pub use editing::{Editing, GivenUp};
 pub use entry_edit::{

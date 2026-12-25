@@ -1365,11 +1365,15 @@ fn a_changed_entry_is_not_deleted_without_a_word() {
             entries: 1,
         })
     );
-    // The window up to 0.9 cannot ask that. It keeps the entry.
+    // The window up to 0.9 cannot ask that. It keeps the entry, and does not
+    // say that somebody has decided so.
     let report = diff(&ours, &base);
     assert!(!report.needs_a_decision());
     let merged = apply_picks(&ours, &base, &Resolutions::default(), &report);
-    assert_eq!(value(&merged.expect("it"), id, fields::PASSWORD), "new");
+    let merged = merged.expect("the merge");
+    assert_eq!(value(&merged, id, fields::PASSWORD), "new");
+    let entry = merged.entry(id).expect("the entry");
+    assert_eq!(entry.custom_data.keys().count(), 0);
 
     for (here, there, keep, delete) in [
         (&ours, &base, Side::Local, Side::Remote),

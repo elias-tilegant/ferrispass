@@ -1223,7 +1223,6 @@ impl AppState {
                     return None;
                 }
                 let inputs = state.snapshot_sync_inputs(&callback_path)?;
-                state.looks_at_the_copy(&callback_path, session.vault);
                 state
                     .syncs_in_flight
                     .insert(callback_path.clone(), QueuedSync::new(session));

@@ -1777,9 +1777,7 @@ pub fn apply(
         {
             let asked = [question.content.is_some(), question.place.is_some()];
             let folder = decide::FolderPlan { id, winner };
-            let is_from_somebody = answers.is_from_somebody(&question.thing);
-            let given = is_from_somebody.then_some(&mut given);
-            carry_out::folder([&mut merged, &mut source], folder, asked, given)?;
+            carry_out::folder([&mut merged, &mut source], folder, asked, Some(&mut given))?;
         }
     }
     for folder in &report.plan.folders {

@@ -31,6 +31,8 @@ use crate::{
 };
 
 mod sync_plan;
+#[cfg(all(test, target_os = "macos"))]
+mod sync_tests;
 
 const SCHEMA: &str = "ferrispass-cli/v1";
 

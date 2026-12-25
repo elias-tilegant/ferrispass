@@ -3,7 +3,7 @@
 //! Data only. Nothing here knows how it is drawn, no text is in a language,
 //! and nothing prints what a vault holds.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::hash::{BuildHasher as _, Hash, RandomState};
 use std::sync::{Arc, OnceLock};
@@ -572,26 +572,30 @@ impl fmt::Debug for Text {
 /// missing, and nothing is merged.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Answers {
-    given: HashMap<Thing, Side>,
-    /// Those that nobody has given.
-    settled: HashSet<Thing>,
+    given: HashMap<Thing, Given>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Given {
+    side: Side,
+    by_somebody: bool,
 }
 
 impl Answers {
     pub fn give(&mut self, thing: Thing, side: Side) {
-        self.settled.remove(&thing);
-        self.given.insert(thing, side);
+        let by_somebody = true;
+        self.given.insert(thing, Given { side, by_somebody });
     }
 
     /// The same by a rule, where nobody is there to answer. The vault does not
     /// say then that somebody has decided it.
     pub fn settle(&mut self, thing: Thing, side: Side) {
-        self.settled.insert(thing.clone());
-        self.given.insert(thing, side);
+        let by_somebody = false;
+        self.given.insert(thing, Given { side, by_somebody });
     }
 
     pub(super) fn is_from_somebody(&self, thing: &Thing) -> bool {
-        self.given.contains_key(thing) && !self.settled.contains(thing)
+        self.given.get(thing).is_some_and(|given| given.by_somebody)
     }
 
     pub fn take_back(&mut self, thing: &Thing) {
@@ -599,7 +603,7 @@ impl Answers {
     }
 
     pub fn of(&self, thing: &Thing) -> Option<Side> {
-        self.given.get(thing).copied()
+        self.given.get(thing).map(|given| given.side)
     }
 
     pub fn count(&self) -> usize {

@@ -4,6 +4,7 @@
 
 use super::in_the_window::{about, window};
 use super::*;
+use crate::keepass::StoppedClock;
 use crate::sync::config::{self, local_revision};
 use crate::sync::service;
 
@@ -91,40 +92,49 @@ fn what_only_one_side_has_changed_is_no_question(cx: &mut TestAppContext) {
     }
 }
 
-/// A push says when both were the same, and so does a pull: not later than the
-/// change that comes next. It is in the settings, so the next start knows it.
+/// A push says when both were the same, and so does a pull, whoever has asked
+/// for it: not later than the change that comes next. It is in the settings, so
+/// the next start knows it.
 #[gpui::test]
 fn every_sync_says_when_both_were_the_same(cx: &mut TestAppContext) {
     if !run_in_own_home(module_path!(), "every_sync_says_when_both_were_the_same") {
         return;
     }
+    let clock = StoppedClock::stop();
+    clock.goes_on(-86_400);
     let app = window(cx);
     let drive = tempfile::tempdir().expect("a folder for the cloud");
     let file = app.open("work.kdbx", cx);
     let cloud = app.connect(&file, drive.path(), cx);
     assert_eq!(app.known(&file, cx).together, None, "there was no sync yet");
-    for is_push in [true, false] {
+    let last_change = |cx: &mut TestAppContext| {
+        app.sync_once(&file, "now", cx);
         app.state.update(cx, |state, _| {
-            let binding = state.sync.as_mut().expect("a sync");
-            binding.config.last_exchange = LastExchange::default();
+            let papers = state.document_for_test().database().entry(file.papers);
+            papers.expect("the entry").times.last_modification
+        })
+    };
+    let first = last_change(cx).expect("a time");
+    assert_eq!(app.known(&file, cx).together, Some(first), "a push");
+    for (at, title) in [(1, "by the timer"), (2, "by hand")] {
+        clock.goes_on(60);
+        cloud.change(|theirs| {
+            add_entry(theirs, title);
         });
-        let before = Times::now();
-        if is_push {
-            app.sync_once(&file, "first", cx);
-        } else {
-            cloud.change(|theirs| {
-                add_entry(theirs, "Theirs");
-            });
+        if title == "by the timer" {
             app.look_again(cx);
-            app.is_synced(cx);
-            assert!(titles(&file.saved()).contains("Theirs"));
+        } else {
+            app.state.update(cx, |state, cx| state.sync_now(cx));
+            cx.run_until_parked();
         }
-        let together = app.known(&file, cx).together.expect("a time");
-        assert!(before <= together && together <= Times::now(), "{is_push}");
+        app.is_synced(cx);
+        assert!(titles(&file.saved()).contains(title));
+        let now = first + Duration::seconds(at * 60);
+        assert_eq!(app.known(&file, cx).together, Some(now), "{title}");
         let on_disk = config::load(&file.path).expect("the settings");
         let on_disk = on_disk.expect("a sync").last_exchange;
         assert_eq!(on_disk, app.last_exchange(cx));
-        assert_eq!(on_disk, LastExchange::at(Some(together)));
+        assert_eq!(on_disk, LastExchange::at(Some(now)));
     }
 }
 
@@ -150,6 +160,11 @@ fn a_new_copy_says_when_both_were_the_same(cx: &mut TestAppContext) {
             let _ = state.copy_came(copy, vault, made, cx);
             let known = state.known_about_the_cloud(&file.path, vault);
             assert_eq!(known.together.is_some(), is_known);
+            if is_known {
+                let on_disk = config::load(&file.path).expect("the settings");
+                let on_disk = on_disk.expect("a sync").last_exchange;
+                assert_eq!(on_disk.time(), known.together, "for the next start");
+            }
         });
         cx.run_until_parked();
     }
