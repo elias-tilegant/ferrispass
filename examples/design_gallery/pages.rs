@@ -1910,6 +1910,14 @@ fn ferris(samples: &Samples) -> Div {
                 OnASheet(FerrisMoment::star_is_taken("ferris-star"), 240.0),
             ),
             cell(
+                "a version that has moved things: click him",
+                OnASheet(FerrisMoment::moved_house("ferris-moved"), 240.0),
+            ),
+            cell(
+                "a version with small corrections: click him",
+                OnASheet(FerrisMoment::swept("ferris-swept"), 240.0),
+            ),
+            cell(
                 "a new vault: he waves once by himself, then point at him",
                 div()
                     .flex()

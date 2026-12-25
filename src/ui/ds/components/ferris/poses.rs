@@ -21,6 +21,12 @@ pub(super) const SHAKE_OUT: Duration = motion::figure_time(1200);
 pub(super) const WOBBLE: Duration = motion::figure_time(640);
 /// Two small hops, because it is done.
 pub(super) const HOPS: Duration = motion::figure_time(900);
+/// He lifts the chest over his head once.
+pub(super) const LIFT: Duration = motion::figure_time(640);
+/// Two strokes with the broom.
+pub(super) const SWEEP: Duration = motion::figure_time(640);
+/// The key goes round in his claw.
+pub(super) const TURN: Duration = motion::figure_time(720);
 /// He rides the lid down, sits and falls asleep.
 pub(super) const RIDE: Duration = motion::figure_time(640);
 
@@ -38,6 +44,13 @@ pub(super) const ALONE: View = View {
 pub(super) const WITH_HIS_THINGS: View = View {
     left: -680.0,
     width: 2600.0,
+    height: GROUND,
+};
+
+/// The same with the broom, which he holds out to the right.
+pub(super) const WITH_THE_BROOM: View = View {
+    left: 52.0,
+    width: 980.0,
     height: GROUND,
 };
 
@@ -263,6 +276,95 @@ pub(super) fn waiting(holds: Holds, look: Look, at: f32) -> Vec<Part> {
 
 /// Where he looks at the welcome: ahead, and a little down at the page.
 pub(super) const AT_THE_PAGE: Look = (0.1, 0.25);
+
+/// He sits on his chest and turns the key around his claw once.
+pub(super) fn turns_the_key(look: Look, at: f32) -> Vec<Part> {
+    let whole = TURN.as_millis() as f32;
+    let round = if at < whole {
+        360.0 * ease_in_out(between(at, 0.0, whole))
+    } else {
+        0.0
+    };
+    let (claw_x, claw_y) = turned(75.7, 162.0, -102.0);
+    let turning = Together {
+        turn: round,
+        around: (
+            SHOULDER_RIGHT.0 + claw_x,
+            SHOULDER_RIGHT.1 + UPRIGHT + claw_y,
+        ),
+        ..Together::REST
+    };
+    let mut picture = waiting(Holds::Key, look, 0.0);
+    if round > 0.0
+        && let Some(key) = picture
+            .iter_mut()
+            .find(|(sprite, _)| *sprite == Sprite::Key)
+    {
+        *key = turning.moves(vec![*key]).next().unwrap_or(*key);
+    }
+    picture
+}
+
+/// He has moved house and carries his chest over his head, the right way up.
+pub(super) fn moved_house(at: f32) -> Vec<Part> {
+    // He stretches, and the chest goes up a little more than he does.
+    let up = hop(at, 0.0, 440.0);
+    let settles = swing(at - 440.0, 1.0, LIFT.as_millis() as f32 - 440.0);
+    let body = -30.0 * up;
+    let small = Together {
+        y: -372.0 - 52.0 * up,
+        scale: 0.74,
+        around: (500.0, 600.0),
+        ..Together::REST
+    };
+    let steady = Together {
+        turn: 2.5 * settles,
+        around: (500.0, 330.0),
+        ..Together::REST
+    };
+    let mut picture = vec![
+        (Sprite::Legs, Place::lifted(FLOOR)),
+        (
+            Sprite::LegLeft,
+            Place::lifted(FLOOR + body * 0.5).turned(-LEGS_OUT),
+        ),
+        (
+            Sprite::LegRight,
+            Place::lifted(FLOOR + body * 0.5).turned(LEGS_OUT),
+        ),
+    ];
+    picture.extend(steady.moves(small.moves(CHEST.to_vec()).collect()));
+    picture.extend([
+        arm(Side::Left, 256.0, 520.0 + body, 130.0 + 7.0 * up),
+        arm(Side::Right, 744.0, 520.0 + body, -130.0 - 7.0 * up),
+    ]);
+    picture.extend(head(0.0, FLOOR + body, AHEAD));
+    picture
+}
+
+/// How far the broom leans to him.
+const LEANS: f32 = -13.0;
+
+/// He has swept, and looks at where.
+pub(super) fn sweeps(at: f32) -> Vec<Part> {
+    let stroke = 9.0 * swing(at, 2.0, SWEEP.as_millis() as f32);
+    let (x, y, turn) = (SHOULDER_RIGHT.0, 560.0, -96.0 + stroke);
+    let (claw_x, claw_y) = turned(75.7, 162.0, turn);
+    let (middle_x, middle_y) = Sprite::BroomStick.middle();
+    let broom = Place::at(x + claw_x - middle_x, y + claw_y - middle_y)
+        .turned(LEANS + 1.6 * stroke)
+        .scaled(0.88, 0.88);
+    let mut picture = standing().to_vec();
+    picture.extend([
+        arm(Side::Left, SHOULDER_LEFT.0, 571.0, 112.0),
+        (Sprite::BroomStick, broom),
+        (Sprite::BroomHead, broom),
+        (Sprite::BroomBand, broom),
+        arm(Side::Right, x, y, turn),
+    ]);
+    picture.extend(head(0.0, FLOOR, (0.75, 0.5)));
+    picture
+}
 
 /// How far up he is `at` milliseconds into a hop that lasts from `begins` to
 /// `ends`, from 0 to 1.
@@ -613,7 +715,10 @@ mod tests {
     type Motion = (&'static str, Duration, fn(f32) -> Vec<Part>);
 
     /// Every motion that begins and ends with the still picture.
-    const MOTIONS: [Motion; 7] = [
+    const MOTIONS: [Motion; 10] = [
+        ("moved house", LIFT, moved_house),
+        ("sweeps", SWEEP, sweeps),
+        ("turns the key", TURN, |at| turns_the_key(AT_THE_PAGE, at)),
         ("with a plug", WAVE, |at| waiting(Holds::Plug, AHEAD, at)),
         ("with a globe", WAVE, |at| waiting(Holds::Globe, AHEAD, at)),
         ("with a key", WAVE, |at| waiting(Holds::Key, AHEAD, at)),
@@ -760,6 +865,70 @@ mod tests {
             let grip = seen(part(&picture, thing), thing.middle());
             let away = apart(closes, grip);
             assert!((away - reach.abs()).abs() < 0.5, "{holds:?}: {away}");
+        }
+    }
+
+    /// The key goes round where the claw holds it.
+    #[test]
+    fn the_key_turns_around_the_claw() {
+        let grip = |at: f32| {
+            let picture = turns_the_key(AT_THE_PAGE, at);
+            let (middle_x, middle_y) = Sprite::Key.middle();
+            // The claw closes a little below the middle of the key.
+            seen(part(&picture, Sprite::Key), (middle_x, middle_y + 45.0))
+        };
+        let held = grip(0.0);
+        for at in 0..TURN.as_millis() as u32 {
+            let away = apart(grip(at as f32), held);
+            assert!(away < 0.1, "at {at}: {away}");
+        }
+        let half = turns_the_key(AT_THE_PAGE, TURN.as_millis() as f32 / 2.0);
+        let still = turns_the_key(AT_THE_PAGE, 0.0);
+        let turn = part(&half, Sprite::Key).1.turn - part(&still, Sprite::Key).1.turn;
+        assert!((turn - 180.0).abs() < 1.0, "{turn}");
+    }
+
+    /// The four parts of the chest stay one chest, the right way up, and it
+    /// never comes down on his eyes.
+    #[test]
+    fn he_carries_one_chest() {
+        for at in 0..LIFT.as_millis() as u32 {
+            let picture = moved_house(at as f32);
+            let base = part(&picture, Sprite::ChestBase).1;
+            assert!(base.turn.abs() < 3.0, "at {at}: {}", base.turn);
+            for sprite in [Sprite::MetalBase, Sprite::ChestLid, Sprite::MetalLid] {
+                assert_eq!(part(&picture, sprite).1, base, "{sprite:?} at {at}");
+            }
+            let (x, y) = seen(part(&picture, Sprite::ChestBase), (500.0, 778.0));
+            assert!((x - 500.0).abs() < 8.0, "at {at}: {x}");
+            let eyes = seen(part(&picture, Sprite::EyeOpenLeft), (370.0, 230.0)).1;
+            assert!(
+                y < eyes,
+                "at {at}: the chest ends at {y}, the eyes at {eyes}"
+            );
+        }
+    }
+
+    /// The broom is in his claw, and its bristles are on the floor while he
+    /// stands still.
+    #[test]
+    fn the_broom_is_in_the_claw_and_on_the_floor() {
+        for at in 0..SWEEP.as_millis() as u32 {
+            let picture = sweeps(at as f32);
+            let (middle_x, middle_y) = Sprite::ArmRight.middle();
+            let closes = (middle_x - 174.6 + 75.7, middle_y - 13.5 + 162.0);
+            let claw = seen(part(&picture, Sprite::ArmRight), closes);
+            let stick = part(&picture, Sprite::BroomStick);
+            let grip = seen(stick, Sprite::BroomStick.middle());
+            assert!(apart(claw, grip) < 0.1, "at {at}");
+            for sprite in [Sprite::BroomHead, Sprite::BroomBand] {
+                assert_eq!(part(&picture, sprite).1, stick.1, "{sprite:?} at {at}");
+            }
+        }
+        let bristles = part(&sweeps(0.0), Sprite::BroomHead);
+        for end in [(306.5, 742.0), (383.0, 759.5), (480.0, 782.0)] {
+            let (_, y) = seen(bristles, end);
+            assert!((y - GROUND).abs() < 10.0, "{end:?} ends at {y}");
         }
     }
 
