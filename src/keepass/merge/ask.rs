@@ -296,14 +296,7 @@ pub(super) fn about_entry(
         }
         marks.note(side, What::Folder, entry.parent().id().uuid());
     }
-    // Somebody can set a star or an icon while the question is open. It is not
-    // about them if there is anything else.
-    let is_only_looks = |part: &&Part<String>| matches!(part, Part::Tags | Part::Icon);
-    let has_more = !asked.iter().all(|part| is_only_looks(&part));
-    for part in asked
-        .iter()
-        .filter(|part| !(has_more && is_only_looks(part)))
-    {
+    for part in &asked {
         marks.ask(part);
     }
     if place.is_some() {
