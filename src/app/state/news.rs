@@ -5,7 +5,6 @@
 
 use super::*;
 use crate::app::kinds::{self, EntryKind};
-use crate::i18n::Language;
 use crate::keepass::history_cap;
 use crate::news::{self, About, Greeting, Reader, VaultFacts};
 
@@ -86,8 +85,11 @@ impl AppState {
     }
 
     /// What the open vaults say about the rows that are not for everybody. It
-    /// goes through their entries, so not for every frame.
+    /// goes through all their entries, so ask when a page opens and when the
+    /// open vaults change, not for every bit of a download.
     pub fn vault_facts(&self) -> Vec<VaultFacts> {
+        #[cfg(test)]
+        news::VAULTS_ASKED.set(news::VAULTS_ASKED.get() + 1);
         let open = self.open_documents().into_iter();
         open.map(|(_, path, document)| VaultFacts {
             trash: !document.trash_is_off(),
@@ -104,28 +106,13 @@ impl AppState {
     }
 
     /// The page about the version that runs.
-    pub fn news(&self, language: Language) -> news::Page {
-        let vaults = self.vault_facts();
-        let reader = Reader {
-            language,
-            vaults: &vaults,
-        };
+    pub fn news(&self, reader: Reader<'_>) -> news::Page {
         news::page(
             &news::running(),
             self.greeting.before(),
             &news::inside(),
             reader,
         )
-    }
-
-    /// What the version `offered` would bring to this one.
-    pub fn news_of(&self, offered: &UpdateInfo, language: Language) -> news::Brings {
-        let vaults = self.vault_facts();
-        let reader = Reader {
-            language,
-            vaults: &vaults,
-        };
-        offered.brings(reader)
     }
 
     /// Greets as after an update from `before`, for a test of what follows.

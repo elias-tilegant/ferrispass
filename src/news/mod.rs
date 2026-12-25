@@ -110,6 +110,9 @@ fn save(_: &Record) -> bool {
 #[cfg(test)]
 thread_local! {
     pub(crate) static DISK_IS_FULL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+
+    /// How often the open vaults were asked for their [`VaultFacts`].
+    pub(crate) static VAULTS_ASKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 fn save_in(dir: &Path, record: &Record) -> bool {

@@ -30,6 +30,7 @@ It goes by the last version a vault was unlocked with on this Mac.
 
 - What the head says follows from what the version has: a security hole, something to do, something that works differently, or none of it. Only the last one says "There is nothing for you to do."
 - A row can have conditions, such as a trash in one of the open vaults. While everything is locked nobody knows, so it is left out, and so are the buttons.
+- What the open vaults say takes a look at all their entries. They are asked when the page opens and when another vault opens or goes, not for each bit of a download.
 - What is on offer is described in the same way, from this version to the one on offer. Somebody who skipped a version learns that it closed a security hole too.
 
 ## The line

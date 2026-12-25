@@ -6,7 +6,7 @@ use crate::app::actions::OpenWhatsNew;
 use crate::app::time::wall_clock_for_test;
 use crate::i18n::{Language, shown_in};
 use crate::keepass::SaveTrouble;
-use crate::news::{About, Act, Found, RUNS, ThingId};
+use crate::news::{About, Act, Found, RUNS, ThingId, VAULTS_ASKED};
 use crate::platform::finder::shown;
 use crate::ui::ds::components::main_window::heard;
 use crate::ui::vm::main::{Does as VmDoes, Place, Zone};
@@ -909,6 +909,40 @@ fn its_rows_go_with_the_vault_they_are_about(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(app.shows_news(cx));
     assert!(!has_it(cx));
+}
+
+/// What the vaults say takes a look at all their entries. A download brings a
+/// new state for every bit of it, and asks none of them again. A vault that
+/// goes is a reason to ask.
+#[gpui::test]
+fn a_download_does_not_ask_the_vaults_again(cx: &mut TestAppContext) {
+    RUNS.set(Some((1, 0, 0)));
+    fake::reset();
+    let app = open(cx, consultant());
+    app.unlock_as_well(cx, "Other", folders::folders_without_a_trash());
+    let info = fake::info("1.0.1");
+    app.update_is(cx, UpdateStatus::Available(info.clone()));
+    VAULTS_ASKED.take();
+    app.ask(cx, offer("1.0.1"));
+    assert_eq!(VAULTS_ASKED.take(), 1, "when it opens");
+    let pane = app.news_pane(cx).expect("the page");
+    for percent in 1..=99_u8 {
+        let info = info.clone();
+        let progress = (f32::from(percent) + 0.5) / 100.;
+        app.update_is(cx, UpdateStatus::Downloading { info, progress });
+        let shown = pane.read_with(cx, |pane, _| pane.words().loads.as_ref()?.percent);
+        assert_eq!(shown, Some(percent), "and it follows");
+    }
+    app.update_is(cx, UpdateStatus::ReadyToRestart(info));
+    app.with(cx, |_, window, _| window.refresh());
+    assert_eq!(VAULTS_ASKED.take(), 0);
+
+    app.state.update(cx, |state, cx| {
+        state.remove_vault(&path("Work"), cx).expect("it goes");
+    });
+    cx.run_until_parked();
+    assert!(app.shows_news(cx));
+    assert_eq!(VAULTS_ASKED.take(), 1, "other vaults are open");
 }
 
 /// Settings and the menu ask for it from outside the window, also while

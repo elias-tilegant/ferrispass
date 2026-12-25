@@ -34,7 +34,7 @@ use crate::app::services::hotkeys::Shortcut;
 use crate::app::services::{join, shortcuts};
 use crate::app::{AppState, OpenVaultId};
 use crate::i18n::{Language, current_language};
-use crate::news::{About, Act, Offer, Open, ThingId};
+use crate::news::{About, Act, Offer, Open, Reader, ThingId, VaultFacts};
 use crate::platform::finder;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::main_window::{Announcement, EntryShape, FOLD};
@@ -139,6 +139,9 @@ pub(crate) struct NewsPane {
     older: Vec<FocusHandle>,
     page: Rc<NewsPage>,
     made_of: MadeOf,
+    /// What the open vaults say about the rows. A large vault takes a moment to
+    /// say it, so it is asked for only when other vaults are open.
+    facts: Vec<VaultFacts>,
     /// What VoiceOver reads out since the page is open: that a download is
     /// done, or a quarter of it.
     said: Option<SharedString>,
@@ -155,7 +158,8 @@ impl NewsPane {
         cx: &mut App,
     ) -> Option<Entity<Self>> {
         let made_of = made_of(&about, state.read(cx));
-        let (page, about) = page(&about, state.read(cx), made_of.language)?;
+        let facts = state.read(cx).vault_facts();
+        let (page, about) = page(&about, state.read(cx), made_of.language, &facts)?;
         if matches!(about, About::Running) {
             state.update(cx, |state, cx| state.news_opened(cx));
         }
@@ -179,6 +183,7 @@ impl NewsPane {
                 unfolded: None,
                 page: Rc::new(page),
                 made_of,
+                facts,
                 said: None,
                 _subscriptions: [follows, returns],
             }
@@ -240,7 +245,11 @@ impl NewsPane {
     /// Makes the words anew. Says no when there is nothing to say. The list of
     /// the earlier versions is always the same one, whatever it says.
     fn make(&mut self, made_of: MadeOf, cx: &mut App) -> bool {
-        let made = page(&self.about, self.state.read(cx), made_of.language);
+        let state = self.state.read(cx);
+        if made_of.vaults != self.made_of.vaults {
+            self.facts = state.vault_facts();
+        }
+        let made = page(&self.about, state, made_of.language, &self.facts);
         let Some((page, about)) = made else {
             return false;
         };
@@ -438,14 +447,20 @@ impl NewsPane {
 }
 
 /// The page about `about`, and about which version that is by now.
-fn page(about: &About, state: &AppState, language: Language) -> Option<(NewsPage, About)> {
+fn page(
+    about: &About,
+    state: &AppState,
+    language: Language,
+    vaults: &[VaultFacts],
+) -> Option<(NewsPage, About)> {
+    let reader = Reader { language, vaults };
     match about {
-        About::Running => Some((NewsPage::of(state.news(language)), About::Running)),
+        About::Running => Some((NewsPage::of(state.news(reader)), About::Running)),
         About::Update(shown) => {
             let status = state.update_status();
             let (now, _) = Offer::of(status, shown)?;
             let now = Box::new(now.clone());
-            let brings = |info: &UpdateInfo| state.news_of(info, language);
+            let brings = |info: &UpdateInfo| info.brings(reader);
             let page = NewsPage::about_an_update(status, shown, finder::can_show, brings)?;
             Some((page, About::Update(now)))
         }
