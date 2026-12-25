@@ -317,16 +317,21 @@ impl AppShell {
         }
     }
 
-    /// Remembers which vault this window is about. A lock leads back to it.
+    /// Remembers which vault this window is about. A lock leads back to it,
+    /// and nothing does to one that somebody has just removed.
     /// Runs with every change of the state, and once more before each lock,
     /// which can come in the same update as a change.
     pub(super) fn note_vault_on_screen(&mut self, cx: &App) {
-        self.lock_parts.on_screen = match self.state.read(cx).vault_status() {
+        let state = self.state.read(cx);
+        let before = &mut self.lock_parts.on_screen;
+        *before = match state.vault_status() {
             VaultStatus::Open { path, .. }
             | VaultStatus::Opening { path }
             | VaultStatus::AwaitingPassword { path, .. } => Some(path.clone()),
             // Everything is locked, or will be after the last save.
-            VaultStatus::Empty | VaultStatus::LockedPendingSave => return,
+            VaultStatus::Empty | VaultStatus::LockedPendingSave => {
+                before.take().filter(|path| !state.is_being_removed(path))
+            }
             VaultStatus::Error { .. } => None,
         };
     }
@@ -363,7 +368,6 @@ impl AppShell {
             return;
         }
         let before = self.lock_parts.on_screen.take();
-        let before = before.filter(|path| !state.is_being_removed(path));
         let next = || state.next_vault().filter(|_| self.has_the_new_window());
         let Some(path) = before.or_else(next) else {
             if self.has_the_new_window() {

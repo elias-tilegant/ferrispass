@@ -158,6 +158,34 @@ fn after_a_removal_the_next_vault_is_asked_for(cx: &mut TestAppContext) {
     }
 }
 
+/// Something comes over the window while the vault is being removed, and by the
+/// time it is closed the vault is off the list. Whoever typed its password then
+/// would have it back there.
+#[gpui::test]
+fn a_page_over_the_window_leads_to_no_removed_vault(cx: &mut TestAppContext) {
+    for over in [
+        Overlay::VaultSwitcher,
+        Overlay::News(crate::news::About::Running),
+    ] {
+        let main = main_window(cx, &["Entfernt", "Noch da"]);
+        main.state.update(cx, |state, cx| {
+            state.remove_vault(&file("Entfernt"), cx).expect("it goes");
+            state.open_overlay(over.clone(), cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(main.overlay(cx), over);
+        assert_eq!(main.listed(cx), [file("Noch da")], "{over:?}");
+        main.asked.borrow_mut().clear();
+        main.keys(cx, "escape");
+        assert_eq!(main.overlay(cx), Overlay::None);
+        assert_eq!(*main.asked.borrow(), [file("Noch da")], "{over:?}");
+        main.state.update(cx, |state, cx| {
+            state.remove_recent(&file("Noch da"), cx);
+        });
+        super::together::close_all(cx);
+    }
+}
+
 /// Without any vault everything begins anew. The settings, where somebody has
 /// removed the last one, stay in front.
 #[gpui::test]
