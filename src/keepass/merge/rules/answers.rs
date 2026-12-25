@@ -2,6 +2,10 @@
 //! question, and nobody is asked the same twice. One test for each way in
 //! which the versions alone do not say it.
 
+use keepass::db::{CustomDataItem, CustomDataValue};
+
+use super::answered::seconds;
+use super::common::told;
 use super::*;
 
 const NOBODY_KNOWS: fn() -> Known = Known::default;
@@ -365,5 +369,53 @@ fn a_change_in_the_second_of_an_answer_is_not_that_answer() {
         assert_eq!(diff(&merged, &last).questions(), []);
         let password = |db| value(db, id, fields::PASSWORD);
         assert_eq!(password(&last), password(&merged));
+    }
+}
+
+/// The other copy with an answer nobody has given.
+fn with_an_invented_answer(theirs: &Database, id: EntryId, text: String) -> Database {
+    let mut theirs = theirs.clone();
+    let item = CustomDataItem {
+        value: Some(CustomDataValue::String(text)),
+        last_modification_time: None,
+    };
+    let key = format!("FerrisPass.Answer.{}", seconds(Some(at(7))));
+    let mut entry = theirs.entry_mut(id).expect("it");
+    entry.custom_data.insert(key, item);
+    drop(entry);
+    theirs
+}
+
+/// No version has such a time, so nobody can have decided about it.
+#[test]
+fn an_answer_with_a_time_no_version_can_have_says_nothing() {
+    let (ours, theirs, id) = two_passwords(Some(0));
+    let here = seconds(told(ours.entry(id).expect("it").times.last_modification));
+    for time in [i64::MIN, -1, 253_402_300_800, i64::MAX] {
+        for text in [
+            format!("took {time} against {here}"),
+            format!("took 1 against 2 took {time} against {here}"),
+        ] {
+            let theirs = with_an_invented_answer(&theirs, id, text.clone());
+            is_asked_about_its_password(&ours, &theirs, id, &text);
+        }
+    }
+}
+
+/// Whoever can write into the vault can say that somebody has decided, and
+/// nothing tells that from a real answer. What it replaces stays among the
+/// earlier versions. A vault that keeps none has nothing left of it.
+#[test]
+fn an_invented_answer_that_could_be_real_counts_as_one() {
+    for (limit, stays) in [(10, true), (0, false)] {
+        let (ours, theirs, id) = two_passwords(Some(limit));
+        let [here, there] = [&ours, &theirs]
+            .map(|db| seconds(told(db.entry(id).expect("it").times.last_modification)));
+        let password = value(&ours, id, fields::PASSWORD);
+        let text = format!("took {there} against {here}");
+        let theirs = with_an_invented_answer(&theirs, id, text);
+        let merged = without_a_word(&ours, &theirs, id);
+        assert_ne!(value(&merged, id, fields::PASSWORD), password);
+        assert_eq!(passwords_before(&merged, id).contains(&password), stays);
     }
 }

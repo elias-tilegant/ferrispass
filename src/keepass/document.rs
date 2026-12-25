@@ -24,6 +24,8 @@ use std::{
 use thiserror::Error;
 use zeroize::Zeroizing;
 
+use super::merge::answered::drop_answers;
+
 mod changed_file;
 mod editing;
 mod entry_edit;
@@ -752,6 +754,8 @@ impl VaultDocument {
             .filter(|(key, _)| !GENERATED_CUSTOM_DATA.contains(&key.as_str()))
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect();
+        // Nobody was asked about the copy, and its times are its own.
+        drop_answers(&mut copy.custom_data);
         copy.foreground_color = template.foreground_color.clone();
         copy.background_color = template.background_color.clone();
         copy.override_url = template.override_url.clone();
@@ -4475,6 +4479,9 @@ mod tests {
                 "_LAST_MODIFIED",
                 "KPXC_RANDOM_SLUG",
                 "ExamplePlugin.Setting",
+                "FerrisPass.Answer.1766000000",
+                "FerrisPass.Stayed.1766000000",
+                "FerrisPass.Later",
             ] {
                 entry.custom_data.insert(
                     key.into(),
@@ -4575,6 +4582,12 @@ mod tests {
             Some(sequence)
         );
         assert!(copy_ref.custom_data.contains_key("ExamplePlugin.Setting"));
+        // What a later version says about the entry goes along. What somebody
+        // has answered about the source does not.
+        assert!(copy_ref.custom_data.contains_key("FerrisPass.Later"));
+        for answer in ["Answer", "Stayed"].map(|kind| format!("FerrisPass.{kind}.1766000000")) {
+            assert!(!copy_ref.custom_data.contains_key(&answer), "{answer}");
+        }
         for generated in GENERATED_CUSTOM_DATA {
             assert!(
                 !copy_ref.custom_data.contains_key(generated),

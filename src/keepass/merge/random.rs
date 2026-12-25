@@ -28,6 +28,7 @@ use chrono::{NaiveDateTime, TimeDelta};
 use keepass::db::{Database, Entry, EntryId, EntryMut, GroupId, Times, fields};
 use uuid::Uuid;
 
+use super::answered::seconds;
 use super::deleted::{self, Gone, Record};
 use super::*;
 use crate::keepass::document::{ensure_recycle_bin, group_is_within};
@@ -112,12 +113,19 @@ enum Rare {
     NeverAtRest,
     /// They have come to rest with two contents, until that day.
     NotTheSame,
+    /// Somebody has written answers into the file that nobody has given. They
+    /// put an older value in front or bring up a question.
+    Invented,
+    /// A secret is gone without a word by such an answer. It names the version
+    /// that was here, and the vault keeps two at most. Nothing tells it from a
+    /// real one.
+    LostByInvented,
     /// A secret that nobody has replaced or decided on is not there at the
     /// end, with few versions and nothing that tells who knew what.
     MissingAtTheEnd,
 }
 
-const RARE_ONES: [Rare; 16] = [
+const RARE_ONES: [Rare; 18] = [
     Rare::WrongClock,
     Rare::AskedByWrongClock,
     Rare::LostByWrongClock,
@@ -133,6 +141,8 @@ const RARE_ONES: [Rare; 16] = [
     Rare::AskedLater,
     Rare::NeverAtRest,
     Rare::NotTheSame,
+    Rare::Invented,
+    Rare::LostByInvented,
     Rare::MissingAtTheEnd,
 ];
 
@@ -222,6 +232,10 @@ struct Setup {
     has_a_cloud: bool,
     /// Some of the merges are done by 0.9.5.
     with_0_9_5: bool,
+    /// Whether somebody brings earlier versions back, as the window does it.
+    brings_back: bool,
+    /// Whether somebody writes answers into the file that nobody has given.
+    invents: bool,
 }
 
 /// What one merge has asked about.
@@ -462,6 +476,84 @@ impl World {
         self.copies[mac].heads.insert((id, field), [change].into());
     }
 
+    /// Into one copy, with the times of all versions there are and with some no
+    /// calendar has.
+    fn invent_answers(&mut self, id: EntryId) {
+        let mut times: BTreeSet<i64> = [i64::MIN, -1, 0, 1, i64::MAX].into();
+        for copy in &self.copies {
+            for version in copy.db.entry(id).iter().flat_map(super::common::line_of) {
+                let of = &version.times;
+                times.extend([of.last_modification, of.location_changed].map(seconds));
+            }
+            let deleted = copy.db.deleted_objects.get(&id.uuid());
+            times.extend(deleted.map(|at| seconds(*at)));
+        }
+        let times: Vec<i64> = times.into_iter().collect();
+        let holders = self.copies.iter().enumerate();
+        let holders = holders.filter(|(_, copy)| copy.db.entry(id).is_some());
+        let holders: Vec<usize> = holders.map(|(at, _)| at).collect();
+        let holder = self.dice.one_of(&holders).expect("a copy with it");
+        for _ in 0..[1, 2, 6, 1_000][self.dice.roll(4)] {
+            let mut time = || self.dice.one_of(&times).expect("a time");
+            let (at, one, other) = (time(), time(), time());
+            let (key, text) = match self.dice.roll(6) {
+                0 => ("Stayed", "in the trash".to_string()),
+                1 => ("Answer", format!("kept {one} gone {other}")),
+                2 => (
+                    "Answer",
+                    format!("folder-took {one} folder-against {other}"),
+                ),
+                _ => ("Answer", format!("took {one} against {other}")),
+            };
+            let item = CustomDataItem {
+                value: Some(CustomDataValue::String(text)),
+                last_modification_time: None,
+            };
+            let mut entry = self.copies[holder].db.entry_mut(id).expect("the entry");
+            let key = format!("FerrisPass.{key}.{at}");
+            entry.custom_data.insert(key, item);
+        }
+        self.log
+            .push(format!("answers nobody has given on {holder} about {id:?}"));
+    }
+
+    /// One of its earlier versions, by the way the vault does it. Not one that
+    /// costs what the entry holds now: somebody has to agree to that.
+    fn bring_back(&mut self, mac: usize, id: EntryId) {
+        let entry = self.copies[mac].db.entry(id).expect("the entry");
+        let every = history::newest_first(&entry).count();
+        let number = self.dice.roll(every.max(1));
+        let Some(version) = history::place_of(&entry, number).and_then(|at| entry.historical(at))
+        else {
+            return;
+        };
+        if history::lost_by_bringing_back(&entry, number).0 {
+            return;
+        }
+        let version = Entry::clone(&version);
+        let held = |entry: &Entry, field: &str| entry.get(field).unwrap_or_default().to_string();
+        let is_another = |field: &&str| held(&version, field) != held(&entry, field);
+        let changed: Vec<&'static str> = FIELDS.iter().copied().filter(is_another).collect();
+        if changed.is_empty() && version.tags == entry.tags {
+            return;
+        }
+        let now = self.stamp(mac, [entry.times.last_modification, None]);
+        let mut entry = self.copies[mac].db.entry_mut(id).expect("the entry");
+        history::archive_before_bringing_back(&mut entry, number);
+        entry.times.last_modification = Some(now);
+        entry.fields = version.fields.clone();
+        entry.tags = version.tags.clone();
+        self.log.push(format!(
+            "{mac} brings back version {number} of {id:?} at {now}"
+        ));
+        // One change of all fields at once: none of them knows of another one.
+        for field in changed {
+            let value = held(&version, field);
+            let change = self.happened(mac, id, Happened::Set { field, value });
+            self.copies[mac].heads.insert((id, field), [change].into());
+        }
+    }
+
     /// Something that is no field of these three.
     fn tag(&mut self, mac: usize, id: EntryId) {
         let entry = self.copies[mac].db.entry(id).expect("the entry");
@@ -601,6 +693,16 @@ impl World {
         let number = self.events.len();
         let bin = self.copies[mac].db.recycle_bin().expect("a trash").id();
         match self.dice.roll(25) {
+            16 | 17 if self.setup.invents => {
+                if let Some(id) = self.dice.one_of(&[live, thrown].concat()) {
+                    self.invent_answers(id);
+                }
+            }
+            5 | 16 if self.setup.brings_back => {
+                if let Some(id) = self.dice.one_of(&live) {
+                    self.bring_back(mac, id);
+                }
+            }
             0..=4 => {
                 if let Some(id) = self.dice.one_of(&live) {
                     let field = SECRETS[self.dice.roll(2)];
@@ -730,12 +832,13 @@ impl World {
         setup.limit < 0 || (believes_all && setup.knows_together && !setup.has_a_cloud)
     }
 
-    /// A single case is told whatever the reason is, or only for the one that
+    /// A single case is told whatever the reason is, or only for those that
     /// `FERRISPASS_RANDOM_STOP` names.
     fn is_rare(&self, why: Rare, is_it: bool) -> bool {
         let is_excused = || {
             let stop = std::env::var("FERRISPASS_RANDOM_STOP");
-            stop.is_ok_and(|stop| stop != format!("{why:?}"))
+            let why = format!("{why:?}");
+            stop.is_ok_and(|stop| stop.split(',').all(|stop| stop != why))
         };
         let is_one = is_it && (!self.is_told || is_excused());
         if is_one && self.excused.borrow_mut().insert(why) {
@@ -781,7 +884,8 @@ impl World {
         let is_wrong =
             is_short && self.is_exchange_wrong && self.have_a_wrong_time.contains(&id.uuid());
         let is_misled = is_short && setup.knows_together && setup.has_a_cloud;
-        let is_lost = self.is_rare(Rare::LostByWrongClock, is_wrong)
+        let is_lost = self.is_rare(Rare::LostByInvented, is_short && setup.invents)
+            || self.is_rare(Rare::LostByWrongClock, is_wrong)
             || self.is_rare(Rare::LostByAThird, is_misled);
         if is_lost {
             self.are_lost.borrow_mut().insert(id.uuid());
@@ -1073,6 +1177,7 @@ impl World {
                                     self.are_wrongly_dated.contains(&id.uuid()),
                                 )
                                 || self.is_hidden([mac, other], [here, there])
+                                || self.is_rare(Rare::Invented, self.setup.invents)
                                 || self.is_rare(Rare::InBetween, true),
                             "needless: {}",
                             about()
@@ -1087,6 +1192,7 @@ impl World {
                                     || self.is_out_of_order([mac, other], two)
                             } else {
                                 self.is_hidden([mac, other], two)
+                                    || self.is_rare(Rare::Invented, self.setup.invents)
                             }
                         };
                         assert!(
@@ -1117,6 +1223,7 @@ impl World {
                         assert!(
                             !is_live
                                 || self.is_hidden([mac, other], [here, there])
+                                || self.is_rare(Rare::Invented, self.setup.invents)
                                 || self.is_rare(Rare::NobodyWasAsked, !keeps_all),
                             "nobody was asked: {}",
                             about()
@@ -1246,6 +1353,7 @@ impl World {
                     let mut before = report.questions().iter();
                     let was_asked = before.any(|before| before.thing == question.thing);
                     said_so(question)
+                        || self.is_rare(Rare::Invented, self.setup.invents)
                         || self.is_rare(Rare::AskedAgain, is_short && was_asked)
                         || self.is_rare(Rare::AskedLater, is_short && !was_asked)
                 };
@@ -1564,7 +1672,9 @@ impl World {
                         && !self.replaced(at, id, field)
                 });
                 assert!(
-                    stands || self.setup.with_0_9_5,
+                    stands
+                        || self.setup.with_0_9_5
+                        || self.is_rare(Rare::Invented, self.setup.invents),
                     "an older {field} of {id:?} is back\n{}",
                     story()
                 );
@@ -1760,6 +1870,9 @@ fn run(seed: u64, is_told: bool) {
         knows_together: dice.roll(2) == 0,
         has_a_cloud,
         with_0_9_5: dice.roll(5) == 0,
+        // Without the dice, so that the other cases stay what they were.
+        brings_back: seed % 4 == 3,
+        invents: seed % 16 == 13,
     };
     let steps = 8 + dice.roll(40);
     let mut world = World::new(seed, setup, dice, is_told);
@@ -1823,9 +1936,10 @@ fn nothing_is_lost_whatever_the_macs_do() {
         // The first cases are few, and the time of day has a say in them. A
         // question too many is a nuisance. A secret that is gone is not.
         let most = match why {
-            Rare::LostByWrongClock | Rare::LostByAThird => 1 + cases / 2000,
+            Rare::LostByWrongClock | Rare::LostByAThird | Rare::LostByInvented => 1 + cases / 2000,
             Rare::LostWith095 => 1 + cases / 1000,
             Rare::AskedLater => 10 + cases / 30,
+            Rare::Invented => 5 + cases / 16,
             _ => 5 + cases / 100,
         };
         assert!(count <= most, "{count} times {why:?}");

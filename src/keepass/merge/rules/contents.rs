@@ -314,3 +314,59 @@ fn a_password_that_only_reads_alike_goes_by_the_last_exchange() {
         assert_eq!(report.questions().is_empty(), is_left, "{limit}, {moves}");
     }
 }
+
+/// A file can hold the years 1 to 9999. Whatever has the first or the last
+/// second of that, both devices can go on, and what comes out fits into a file
+/// again.
+#[test]
+fn the_first_and_the_last_time_a_file_can_hold() {
+    let time = |text: &str| text.parse::<NaiveDateTime>().ok();
+    let (first, last) = (time("0001-01-01T00:00:00"), time("9999-12-31T23:59:59"));
+    let every = [first, last, None, Some(at(5))];
+    for ours_at in every {
+        for theirs_at in every {
+            for (is_deleted, together) in [(false, first), (false, last), (true, first)] {
+                let (base, id) = vault();
+                let root = base.root().id();
+                let (mut ours, mut theirs) = (base.clone(), base);
+                for (db, time, password) in [
+                    (&mut ours, ours_at, "ours"),
+                    (&mut theirs, theirs_at, "theirs"),
+                ] {
+                    relocate(db, id, 5, root);
+                    set(db, id, 6, fields::PASSWORD, password);
+                    let mut entry = db.entry_mut(id).expect("it");
+                    entry.times.last_modification = time;
+                    entry.times.location_changed = time;
+                }
+                if is_deleted {
+                    let entry = theirs.entry(id).expect("it");
+                    let at = theirs_at.unwrap_or(at(9));
+                    let record = deleted::Record::of_entry(&entry, at);
+                    delete_elsewhere(&mut theirs, id, 9);
+                    theirs.deleted_objects.insert(id.uuid(), Some(at));
+                    deleted::note(&mut theirs, [(id.uuid(), record)]);
+                }
+                let known = Known::new(together, [(Thing::Entry(id.uuid()), CONTENT)]);
+                for (here, there) in [(&ours, &theirs), (&theirs, &ours)] {
+                    for side in [Side::Local, Side::Remote] {
+                        let merged = answered(here, there, &known, side);
+                        let again = answered(&merged, there, &known, side);
+                        let entry = again.entry(id);
+                        let versions = entry.iter().flat_map(common::line_of);
+                        let times = versions.flat_map(|version| {
+                            [
+                                version.times.last_modification,
+                                version.times.location_changed,
+                            ]
+                        });
+                        let deletions = again.deleted_objects.values().copied();
+                        for time in times.collect::<Vec<_>>().into_iter().chain(deletions) {
+                            assert!(time.is_none() || (first..=last).contains(&time), "{time:?}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -13,9 +13,11 @@
 //! takes it out of the versions it archives. KeePassXC leaves it there when it
 //! brings two files together, so it is read from them as well.
 //!
-//! The file can come from somebody else. What a marker says is held against
-//! the versions themselves, and a secret that would be nowhere afterwards is
-//! asked about whatever it says.
+//! A damaged marker says nothing. One that somebody has made up on purpose, with
+//! times that could be real, counts like an answer. Whoever can write it has
+//! opened the vault with its password, and can replace the passwords in it as
+//! well. In a vault that keeps no earlier versions nothing is left of what such
+//! a marker decides against.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -33,10 +35,13 @@ const STAYED: &str = "FerrisPass.Stayed.";
 /// How many answers stay with one entry. KeePassXC shows a line for each.
 const MOST: usize = 5;
 
+/// The last second a file can hold, at the end of the year 9999.
+const LAST_SECOND: i64 = 253_402_300_799;
+
 /// How many words of a marker are read. This app writes fewer.
 const WORDS: usize = 100;
 
-pub(super) type PluginData = HashMap<String, CustomDataItem>;
+pub(in crate::keepass) type PluginData = HashMap<String, CustomDataItem>;
 
 /// A time as the file has it, with 0 for one that says nothing.
 pub(super) fn seconds(time: Option<NaiveDateTime>) -> i64 {
@@ -170,7 +175,11 @@ impl Answered {
             if let Some(at) = named(key, KEY)
                 && let Some(CustomDataValue::String(text)) = &item.value
             {
-                self.given.entry(at).or_default().extend(read(text));
+                let answers = read(text);
+                // One that says nothing would take the place of another one.
+                if !answers.is_empty() {
+                    self.given.entry(at).or_default().extend(answers);
+                }
             }
         }
     }
@@ -319,7 +328,7 @@ impl Answered {
     }
 
     fn write(&self, data: &mut PluginData) {
-        data.retain(|key, _| !is_answer(key));
+        drop_answers(data);
         let mut say = |kind: &str, at: i64, text: String| {
             let time = DateTime::from_timestamp(at, 0);
             let item = CustomDataItem {
@@ -343,8 +352,16 @@ pub(in crate::keepass) fn is_answer(key: &str) -> bool {
     key.starts_with(KEY) || key.starts_with(STAYED)
 }
 
+/// For whoever copies the plugin data of an entry: into a version of it, or
+/// into another entry with the same contents. Nobody was asked about those.
+pub(in crate::keepass) fn drop_answers(data: &mut PluginData) {
+    data.retain(|key, _| !is_answer(key));
+}
+
 /// Words this version does not know are left out, so that a later one can add
 /// some. What repeats begins another answer: two were given in one second.
+///
+/// If it names a version with a time none can have, nobody has answered this.
 fn read(text: &str) -> Vec<Answer> {
     let mut answers = vec![Answer::default()];
     let mut name = "";
@@ -353,6 +370,9 @@ fn read(text: &str) -> Vec<Answer> {
             name = word;
             continue;
         };
+        if matches!(name, "took" | "against") && !(0..=LAST_SECOND).contains(&time) {
+            return Vec::new();
+        }
         let is_next = {
             let last = answers.last().expect("one from the start");
             match name {
@@ -526,7 +546,10 @@ mod tests {
             item("took 99999999999999999999"),
         );
         data.insert(format!("{KEY}never"), item("took 1 against 2"));
-        data.insert(format!("{KEY}7"), item("against 3 kept yes later 5 took"));
+        for says_nothing in ["against 3 kept yes later 5 took", ""] {
+            let at = 6_000 + says_nothing.len();
+            data.insert(format!("{KEY}{at}"), item(says_nothing));
+        }
         let mut answered = Answered::default();
         answered.read(&data);
         answered.keep_the_latest();

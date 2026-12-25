@@ -21,7 +21,7 @@ use keepass::db::{
 use sha2::{Digest as _, Sha256};
 
 use super::document::history_cap;
-use super::merge::answered::is_answer;
+use super::merge::answered::{drop_answers, is_answer};
 use super::merge::{Contents, Side, history_version_digest};
 
 /// A history with these versions, given from the oldest to the newest.
@@ -171,7 +171,7 @@ pub(super) fn without_answers(entry: &mut EntryMut<'_>) {
     }
     let mut versions = earlier.get_entries().clone();
     for version in &mut versions {
-        version.custom_data.retain(|key, _| !is_answer(key));
+        drop_answers(&mut version.custom_data);
     }
     entry.history = Some(history_of(versions));
 }
