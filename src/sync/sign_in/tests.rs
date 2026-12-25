@@ -696,7 +696,7 @@ fn nobody_asks_microsoft_for_ever() {
     for number in 1..10 {
         app.runs_out("work", number);
     }
-    let (keychain, count, name) = (app.keychain.clone(), refused.clone(), work);
+    let (keychain, count, name) = (app.keychain.clone(), refused.clone(), work.clone());
     *app.microsoft.before_it_refuses.borrow_mut() = Box::new(move || {
         count.set(count.get() + 1);
         keychain.put(&name, &format!("{name}-{}", count.get() + 1));
@@ -707,6 +707,16 @@ fn nobody_asks_microsoft_for_ever() {
         "{error}"
     );
     assert_eq!(refused.get(), 3);
+
+    // What 0.9.6 has left helps out, and does not take the place of a sign-in
+    // that nobody has tried yet.
+    refused.set(0);
+    app.put(&work, "work", 1);
+    app.put(&app.me(), "work", 20);
+    assert_eq!(app.unlock("vault").unwrap(), work);
+    assert_eq!(refused.get(), 3);
+    let of = |number| app.sign_in("work", number);
+    app.entries([(app.me(), of(20)), (work, of(4))]);
     service::disconnect(&app.path("vault")).unwrap();
 }
 
@@ -798,12 +808,22 @@ fn a_guest_finds_back_to_the_organization() {
     assert_eq!(now.tenant.as_deref(), Some(ORGANIZATION));
     assert_eq!(now.account_id, AccountId::new("at-nordhafen"));
     assert_eq!(app.unlock("vault").unwrap(), "at-nordhafen");
+    assert_eq!(where_to_sign_in(&now).as_deref(), Some(ORGANIZATION));
+
+    // Settings with an id say what is so. Nobody guesses then: the account has
+    // got to the file from home, and has another id at the organization.
+    let at_home = SyncConfig {
+        tenant: None,
+        ..now
+    };
+    assert_eq!(where_to_sign_in(&at_home), None);
 
     // Signing in again asks at no organization either, if the settings name
     // none.
     old::sign_in_again(&app, "vault", "guest", 2);
     let config = app.on_disk("vault").unwrap();
     assert_eq!(config.tenant, None);
+    assert_eq!(where_to_sign_in(&config).as_deref(), Some(ORGANIZATION));
     let now = app
         .sign_in_again(&config, app.new_token("guest", 3))
         .unwrap();
