@@ -265,8 +265,8 @@ connect:
       de: Später
   not_signed_in:
     title:
-      en: Sign in again
-      de: Erneut anmelden
+      en: One more sign-in
+      de: Noch eine Anmeldung
     then:
       en: For the first sync, Microsoft asks for your account once more.
       de: Für den ersten Abgleich fragt Microsoft noch einmal nach deinem Konto.
