@@ -17,9 +17,9 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, ClickEvent, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
-    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    accesskit::Live, div, prelude::FluentBuilder as _, px, relative,
+    App, ClickEvent, ElementId, FontFeatures, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, accesskit::Live, div, prelude::FluentBuilder as _, px, relative,
 };
 
 use super::EntryShape;
@@ -172,7 +172,8 @@ impl RenderOnce for EntryTitle {
                 .map(|place| wrapped(place).debug_selector(|| "fp-entry-place".into())),
         ];
         let style = TextStyle::Body;
-        let gap = 2. * u(SPACE).to_pixels(window.rem_size()) + width_in(&DOT.into(), style, window);
+        let sign = width_in(&DOT.into(), style, FontFeatures::default(), window);
+        let gap = 2. * u(SPACE).to_pixels(window.rem_size()) + sign;
         let what = (!says.is_empty()).then(|| {
             spoken(
                 div()
