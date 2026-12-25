@@ -4,6 +4,7 @@ use super::*;
 use crate::domain::VaultGroup;
 use crate::keepass::FAVORITE_TAG;
 use crate::keepass::repository::{find_entry_id, snapshot_from_database};
+use crate::keepass::{BroughtBack, VersionPart};
 use gpui::TestAppContext;
 use keepass::db::{GroupMut, fields};
 
@@ -41,6 +42,26 @@ impl AppState {
     }
 
     /// Sets the open vault aside, still unlocked.
+    /// Makes a small vault file at `path`. Returns its revision.
+    pub(crate) fn make_file_for_test(path: &Path) -> String {
+        let database = keepass::Database::with_config(keepass::config::DatabaseConfig {
+            kdf_config: keepass::config::KdfConfig::Aes { rounds: 1_000 },
+            ..Default::default()
+        });
+        let key = keepass::DatabaseKey::new().with_password("pw");
+        let mut bytes = Vec::new();
+        database.save(&mut bytes, key).expect("its bytes");
+        std::fs::write(path, &bytes).expect("the vault file");
+        crate::sync::config::local_revision(&bytes)
+    }
+
+    /// Opens it in front of the others. It can be synced.
+    pub(crate) fn open_file_for_test(&mut self, path: &Path) {
+        let document = crate::keepass::KeePassRepository::open_with_password(path, "pw");
+        self.park_active();
+        self.open_for_test(path.to_path_buf(), document.expect("it opens"));
+    }
+
     pub(crate) fn park_for_test(&mut self) {
         self.park_active();
     }
@@ -332,8 +353,9 @@ fn reading_moves_nothing_in_the_old_window(cx: &mut TestAppContext) {
         vault.entry_times();
         vault.use_mark();
         state.known_vaults();
-        let (seen, _) = state.versions(&id).expect("open");
-        state.version_secret(&id, 0, seen);
+        vault.versions(&id, usize::MAX);
+        vault.version(&id, 0);
+        state.version_secret(&id, 0, VersionPart::Password, vault.id());
 
         assert_eq!(footprint(state), before);
         assert!(state.selection_is_explicit(), "the pick is still a pick");
@@ -385,11 +407,11 @@ fn an_earlier_password_is_read_only_from_the_list_it_was_pointed_at_in() {
             .expect("changed");
     };
     change(&mut state, "second-pw");
-    let (seen, versions) = state.versions(&id).expect("open");
-    assert_eq!(versions.len(), 1);
+    let vault = |state: &AppState| state.open_vault().expect("open").id();
+    let seen = vault(&state);
     let read = |state: &AppState, seen| {
         state
-            .version_secret(&id, 0, seen)
+            .version_secret(&id, 0, VersionPart::Password, seen)
             .map(|password| password.to_string())
     };
     assert_eq!(read(&state, seen).as_deref(), Some("first-pw"));
@@ -398,13 +420,46 @@ fn an_earlier_password_is_read_only_from_the_list_it_was_pointed_at_in() {
     // is another password from here on.
     change(&mut state, "third-pw");
     assert_eq!(read(&state, seen), None, "the list is out of date");
-    let (seen, _) = state.versions(&id).expect("open");
+    let seen = vault(&state);
     assert_eq!(read(&state, seen).as_deref(), Some("second-pw"));
 
     // The same file, unlocked again.
     let document = document(state.document_for_test().database().clone());
     state.open_for_test(PathBuf::from(VAULT), document);
     assert_eq!(read(&state, seen), None, "another session");
+}
+
+/// A version that came back is saved like every change. When nothing was
+/// written, nothing is saved.
+#[gpui::test]
+fn a_version_that_came_back_is_saved(cx: &mut TestAppContext) {
+    let state = cx.new(|_| open(mixed_vault()));
+    state.update(cx, |state, cx| {
+        let id = id_of(state.document_for_test(), "NHD 100");
+        let password = |state: &AppState| {
+            let password = state.password_for_entry(&id);
+            password.map(|password| password.to_string())
+        };
+        let first = password(state);
+        let change = |draft: &mut EntryDraft| draft.password = Zeroizing::new("new-pw".into());
+        let changed = state.document_for_test().change_entry(&id, change);
+        changed.expect("changed");
+        let seen = |state: &AppState| {
+            let vault = state.open_vault().expect("open");
+            vault.versions(&id, 1).expect("versions").seen
+        };
+        let old = seen(state);
+        let star = state.document_for_test().toggle_starred(&id);
+        star.expect("a star");
+        let came = state.bring_back_version(&id, 1, old, false, cx);
+        assert_eq!(came.expect("there"), BroughtBack::Changed);
+        assert!(matches!(state.save_status, SaveStatus::Idle));
+
+        let came = state.bring_back_version(&id, 1, seen(state), false, cx);
+        assert_eq!(came.expect("there"), BroughtBack::Done);
+        assert!(password(state) == first);
+        assert!(!matches!(state.save_status, SaveStatus::Idle), "a save");
+    });
 }
 
 #[test]

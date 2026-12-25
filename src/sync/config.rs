@@ -204,7 +204,7 @@ impl SyncConfig {
             && now().unwrap_or_else(|| PathBuf::from(&self.remote_url)) == file
     }
 
-    fn is_of_remote_file(&self, drive_id: &str, item_id: &str) -> bool {
+    pub(super) fn is_of_remote_file(&self, drive_id: &str, item_id: &str) -> bool {
         self.provider == SyncProvider::SharePoint
             && self.drive_id == drive_id
             && self.item_id == item_id
@@ -362,17 +362,27 @@ pub fn on_record() -> Vec<SyncConfig> {
 /// through, also one whose file is gone. A vault that was moved or renamed
 /// there is found by its bookmark.
 pub fn copies_of_icloud_file(file: &Path) -> Vec<PathBuf> {
-    copies(|config| config.is_of_icloud_file(file, now_at))
+    vaults(|config| config.is_of_icloud_file(file, now_at))
 }
 
 /// The same for a vault in SharePoint or OneDrive.
 pub fn copies_of_remote_file(drive_id: &str, item_id: &str) -> Vec<PathBuf> {
-    copies(|config| config.is_of_remote_file(drive_id, item_id))
+    vaults(|config| config.is_of_remote_file(drive_id, item_id))
 }
 
-fn copies(are_of_it: impl Fn(&SyncConfig) -> bool) -> Vec<PathBuf> {
-    let copies = on_record().into_iter().filter(are_of_it);
-    copies.map(|config| config.local_path).collect()
+/// Where the other vaults are that sync with the same account. None if nobody
+/// has noted which one it is: another account can have the same address.
+pub fn others_of_the_account(config: &SyncConfig) -> Vec<PathBuf> {
+    vaults(|it| {
+        it.account_id.is_some()
+            && it.account_id == config.account_id
+            && it.local_path != config.local_path
+    })
+}
+
+fn vaults(which: impl Fn(&SyncConfig) -> bool) -> Vec<PathBuf> {
+    let vaults = on_record().into_iter().filter(which);
+    vaults.map(|config| config.local_path).collect()
 }
 
 /// Where the file of a bookmark is now.

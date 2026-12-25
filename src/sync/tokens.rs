@@ -142,6 +142,8 @@ pub(crate) mod fake {
         is_denied: bool,
         /// How often a secret was read. macOS can ask for each of them.
         reads: Cell<usize>,
+        /// Happens once, while macOS is asked to store something.
+        meanwhile: RefCell<Option<Box<dyn FnOnce()>>>,
     }
 
     thread_local! {
@@ -213,7 +215,14 @@ pub(crate) mod fake {
             Ok(self.tokens.borrow().get(name).cloned())
         }
 
+        pub fn before_it_answers(&self, meanwhile: impl FnOnce() + 'static) {
+            self.meanwhile.replace(Some(Box::new(meanwhile)));
+        }
+
         pub(super) fn write(&self, name: &str, token: &str) -> Result<(), TokenError> {
+            if let Some(meanwhile) = self.meanwhile.take() {
+                meanwhile();
+            }
             self.changes(name)?;
             self.put(name, token);
             Ok(())

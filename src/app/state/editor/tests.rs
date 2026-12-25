@@ -289,6 +289,8 @@ fn an_edit_is_never_saved_into_another_vault(cx: &mut TestAppContext) {
 /// A merge writes the whole vault, and the edit with it.
 #[gpui::test]
 fn a_merge_brings_the_edit_into_the_file(cx: &mut TestAppContext) {
+    // The upload after it gets no answer.
+    let _server = crate::sync::http::fake::serve(|_| (0, String::new()));
     let mut bench = bench(cx);
     bench.save(cx);
     cx.run_until_parked();

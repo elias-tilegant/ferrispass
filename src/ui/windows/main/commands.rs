@@ -398,6 +398,9 @@ impl MainView {
             question: self.vm.asks() || self.deleting.is_some(),
             editing: false,
             changed: false,
+            versions: self.vm.is_among_versions()
+                && !self.search_has_focus(window, cx)
+                && !self.in_the_sidebar(window),
             searching: self.vm.is_searching(),
             in_list: self.keys_are_free(window) || self.start_focus.is_focused(window),
         });
@@ -412,6 +415,7 @@ impl MainView {
                 self.acted(window, cx);
                 self.leave_the_page(window, cx);
             }
+            EscStep::LeaveVersions => self.leave_versions(None, window, cx),
             EscStep::ClearSearch => {
                 self.clear_search(window, cx);
                 self.focus_list(window, cx);

@@ -19,9 +19,10 @@ use crate::keepass::{
     DecodedDatabase, Deleted, EditDone, EditOutcome, EntryDraft, KeyNumber, MutationError,
     OpenedEntry, OtpDisplay, PublishedBytes, SavePayload, StrengthReport, VaultDocument,
 };
-use crate::sync::auth::{AccessToken, DeviceCodeChallenge};
+use crate::sync::auth::{AccessToken, AuthError, DeviceCodeChallenge};
 use crate::sync::config::SyncConfig;
 use crate::sync::graph::DriveItemHit;
+use crate::sync::service::ServiceError;
 use crate::update::{LastLook, UpdateInfo, UpdateStatus};
 use chrono::{DateTime, Local};
 use gpui::{AppContext as _, Context};
@@ -70,6 +71,7 @@ mod sync_question;
 mod touch_id;
 mod updates;
 mod vault_page;
+mod versions;
 
 pub use changed_file::FileConflict;
 pub use editor::{EditorSave, EditorState, PreviousCopy};
@@ -332,6 +334,8 @@ pub struct AppState {
     /// another's: a shared counter stranded a parked vault's push as
     /// `Syncing` forever, and automatic sync then skipped it as busy.
     sync_binding_generations: HashMap<PathBuf, u64>,
+    /// How often somebody has signed in again. See `was_refused_before`.
+    sign_ins: u64,
     /// User-facing sync state. Drives the status pill, the SyncSettings card
     /// content, and whether the Conflict overlay opens.
     sync_status: SyncStatus,
@@ -783,6 +787,7 @@ impl Default for AppState {
             save_status: SaveStatus::default(),
             sync: None,
             sync_binding_generations: HashMap::new(),
+            sign_ins: 0,
             sync_status: SyncStatus::default(),
             last_synced: HashMap::new(),
             sync_history: Vec::new(),

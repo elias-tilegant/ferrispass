@@ -33,6 +33,7 @@ mod health;
 mod master_key;
 mod open_steps;
 mod previous;
+mod versions;
 
 pub(crate) use changed_file::{ChangedFile, Unmergeable};
 pub use editing::Editing;
@@ -48,6 +49,10 @@ pub use health::{
 };
 pub(crate) use master_key::{KeyNumber, NewKey, is_wrong_key, open_with_one_of};
 pub(crate) use open_steps::OpenSince;
+pub use versions::{
+    BroughtBack, Costs, Difference, EntryVersion, EntryVersions, FileNames, HistorySeen,
+    VersionPart, WholeVersion,
+};
 
 /// Tag we use to mark favourites. Compared case-insensitively on read so
 /// vaults that already use "favorite" / "FAVORITE" / etc. just work.
@@ -162,22 +167,6 @@ pub struct EntryTimes {
     /// date into every entry and say in a second field whether it counts.
     pub expires_at: Option<DateTime<Utc>>,
     pub earlier_versions: usize,
-}
-
-/// An earlier version of an entry, without any of its values. The password
-/// it had is read by its number, and only for a button somebody presses
-/// ([`VaultDocument::version_secret`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct EntryVersion {
-    /// 0 is the version the last change replaced, whichever program wrote the
-    /// file (`keepass::history`). The number holds only until the entry
-    /// changes: every edit puts a new version on top.
-    pub number: usize,
-    pub changed_at: Option<DateTime<Utc>>,
-    pub has_password: bool,
-    /// The version after this one has another password, so this is where a
-    /// password that is gone today can be found.
-    pub password_replaced: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -483,49 +472,6 @@ impl VaultDocument {
                 (entry.id().to_string(), times)
             })
             .collect()
-    }
-
-    /// The earlier versions of an entry, newest first. Empty for an entry
-    /// that never changed and for an unknown id. It says which versions had
-    /// a password and which password was replaced, and holds none of them.
-    pub fn versions(&self, entry_id: &str) -> Vec<EntryVersion> {
-        let Some(entry) = self
-            .database
-            .iter_all_entries()
-            .find(|e| e.id().to_string() == entry_id)
-        else {
-            return Vec::new();
-        };
-        let mut newer = entry.get_password().unwrap_or_default();
-        history::newest_first(&entry)
-            .enumerate()
-            .map(|(number, version)| {
-                let password = version.get_password().unwrap_or_default();
-                let replaced = !password.is_empty() && password != newer;
-                newer = password;
-                EntryVersion {
-                    number,
-                    changed_at: version.times.last_modification.map(|at| at.and_utc()),
-                    has_password: !password.is_empty(),
-                    password_replaced: replaced,
-                }
-            })
-            .collect()
-    }
-
-    /// The password an earlier version of an entry had, by the number
-    /// [`Self::versions`] gave it. For a button somebody presses: nothing
-    /// calls it to fill a list or a name. `None` for an unknown id or number
-    /// and for a version without a password. Wiped on drop, like the
-    /// password of today.
-    pub fn version_secret(&self, entry_id: &str, number: usize) -> Option<Zeroizing<String>> {
-        let entry = self
-            .database
-            .iter_all_entries()
-            .find(|e| e.id().to_string() == entry_id)?;
-        let version = history::newest_first(&entry).nth(number)?;
-        let password = version.get_password()?;
-        (!password.is_empty()).then(|| Zeroizing::new(password.to_owned()))
     }
 
     /// Raw `otp` field of an entry - `otpauth://...` URL or bare secret.
@@ -1294,6 +1240,12 @@ impl VaultDocument {
         self.refresh_snapshot();
     }
 
+    /// Stands for one that nobody has heard of yet.
+    #[cfg(test)]
+    pub(crate) fn changed_unheard_for_test(&mut self, change: impl FnOnce(&mut Database)) {
+        change(&mut self.database);
+    }
+
     fn refresh_snapshot(&mut self) {
         // After every edit: an image whose last history version was just
         // trimmed away is now unreferenced, and every mutation path ends here.
@@ -1425,7 +1377,7 @@ const _: fn(&VaultDocument) = |document| {
     wipes_on_drop(document.password_for_entry(""));
     wipes_on_drop(document.custom_field_value("", ""));
     wipes_on_drop(document.otp_url_for_entry(""));
-    wipes_on_drop(document.version_secret("", 0));
+    wipes_on_drop(document.version_secret("", 0, VersionPart::Password));
 };
 
 /// When something with these times expires, for an entry that is set to.
@@ -5798,10 +5750,11 @@ mod tests {
 
     /// The passwords of the earlier versions by the numbers they are read by.
     fn passwords_by_number(doc: &VaultDocument, id: &str) -> Vec<String> {
-        doc.versions(id)
+        let versions = doc.versions(id, usize::MAX).expect("an entry").list;
+        versions
             .iter()
             .map(|version| {
-                doc.version_secret(id, version.number)
+                doc.version_secret(id, version.number, VersionPart::Password)
                     .expect("a password")
                     .to_string()
             })
@@ -5827,17 +5780,17 @@ mod tests {
     #[test]
     fn earlier_versions_are_listed_newest_first_and_without_their_values() {
         let (doc, id) = doc_with_three_passwords();
-        let versions = doc.versions(&id);
+        let versions = doc.versions(&id, usize::MAX).expect("an entry").list;
         assert_eq!(
             versions
                 .iter()
-                .map(|version| (
-                    version.number,
-                    version.has_password,
-                    version.password_replaced
-                ))
+                .map(|version| (version.number, version.changed_after.parts.clone()))
                 .collect::<Vec<_>>(),
-            [(0, true, false), (1, true, true), (2, true, true)],
+            [
+                (0, vec![VersionPart::Star]),
+                (1, vec![VersionPart::Password]),
+                (2, vec![VersionPart::Password]),
+            ],
             "the star left the password alone, the two edits replaced it"
         );
         assert!(versions.iter().all(|version| version.changed_at.is_some()));
@@ -5852,15 +5805,15 @@ mod tests {
     fn the_password_of_an_earlier_version_is_read_by_its_number() {
         let (doc, id) = doc_with_three_passwords();
         let read = |number| {
-            doc.version_secret(&id, number)
+            doc.version_secret(&id, number, VersionPart::Password)
                 .map(|password| password.to_string())
         };
         assert_eq!(read(0).as_deref(), Some("third-pw"), "before the star");
         assert_eq!(read(1).as_deref(), Some("second-pw"));
         assert_eq!(read(2).as_deref(), Some("first-pw"));
         assert_eq!(read(3), None);
-        assert_eq!(doc.version_secret("nobody", 0), None);
-        assert!(doc.versions("nobody").is_empty());
+        assert_eq!(doc.version_secret("nobody", 0, VersionPart::Password), None);
+        assert_eq!(doc.versions("nobody", 1), None);
     }
 
     /// The first one listed is the one the last change replaced, whichever
@@ -5890,9 +5843,11 @@ mod tests {
         let (_tmp, path) = written(&db);
         assert_eq!(
             open(&path)
-                .versions(&id)
+                .versions(&id, usize::MAX)
+                .expect("an entry")
+                .list
                 .iter()
-                .map(|version| version.password_replaced)
+                .map(|version| version.changed_after.parts.contains(&VersionPart::Password))
                 .collect::<Vec<_>>(),
             [false, true, false],
             "the change of day 3 replaced the password of day 2"

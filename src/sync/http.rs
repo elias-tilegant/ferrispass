@@ -95,10 +95,14 @@ pub enum TransferError {
 impl TransferError {
     /// Classify a raw reqwest failure. Public so callers that drive reqwest
     /// directly, like the vault download, classify it the same way.
+    ///
+    /// Without the address. Microsoft sends a download or an upload on to one
+    /// that works for whoever has it, and this text ends up on the screen and in
+    /// reports.
     pub fn transport(error: reqwest::Error) -> Self {
         Self::Transport {
             kind: NetworkErrorKind::of(&error),
-            detail: error.to_string(),
+            detail: error.without_url().to_string(),
         }
     }
 
@@ -111,6 +115,22 @@ impl TransferError {
             Self::Setup(_) | Self::Status { .. } | Self::TooLarge { .. } => None,
         }
     }
+}
+
+/// What an error keeps of an answer that cannot be read: what is wrong with it,
+/// and where. serde quotes values, and an answer can have a token in it or an
+/// address that opens a file.
+pub(super) fn unreadable(error: &serde_json::Error) -> String {
+    let (kind, line, column) = (error.classify(), error.line(), error.column());
+    format!("{kind:?} error at line {line}, column {column}")
+}
+
+/// What a server calls an error, if that is one short word. Whoever answers, also
+/// a proxy on the way, can put anything there, such as what it was sent.
+pub(super) fn name_of_error(said: &str) -> Option<&str> {
+    let is_word = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-');
+    let is_one = (1..=64).contains(&said.len()) && said.bytes().all(is_word);
+    is_one.then_some(said)
 }
 
 /// Bodies larger than this from a metadata endpoint are a bug or an attack,

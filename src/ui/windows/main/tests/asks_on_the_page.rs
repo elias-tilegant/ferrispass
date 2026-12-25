@@ -124,7 +124,9 @@ impl App {
     fn has_both_answers_in_view(&self, cx: &mut TestAppContext) -> bool {
         let page = self.at(cx, "fp-entry-column").expect("the page");
         let fade = self.with(cx, |_, window, _| u(FOLD).to_pixels(window.rem_size()));
-        ["fp-main-action", "fp-quiet-verb"].iter().all(|answer| {
+        // The second answer is beside the first or in the room under it. The
+        // page has other quiet verbs further down.
+        ["fp-main-action", "fp-action-room"].iter().all(|answer| {
             let answer = self.at(cx, answer).expect("an answer");
             answer.top() >= page.top() && answer.bottom() <= page.bottom() - fade
         })

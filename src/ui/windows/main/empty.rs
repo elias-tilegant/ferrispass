@@ -40,7 +40,7 @@ pub(super) fn page(
     let covered = main.covered || main.menu.is_some();
     let quiet = main.vm.unsaved().is_some();
     let children = match main.vm.page()? {
-        Page::Entry(_) => return None,
+        Page::Entry(_) | Page::Versions(_) => return None,
         Page::Folder(page) => return Some(super::folders::page(main, this, page, shape, scroll)),
         Page::Apart => return super::security::page(main, this, shape, scroll),
         Page::NewVault => return Some(new_vault(main, shape, covered, quiet)),
