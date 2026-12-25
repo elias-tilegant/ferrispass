@@ -843,6 +843,54 @@ fn return_means_a_button_that_has_been_there_for_a_moment(cx: &mut TestAppContex
     assert_eq!(fake::installed().len(), 1);
 }
 
+/// Somebody was in the settings meanwhile, and Return comes twice on "What's
+/// new" there. The page was open before, and the second one still means nothing
+/// on it.
+#[gpui::test]
+fn return_waits_again_after_another_window(cx: &mut TestAppContext) {
+    RUNS.set(Some((1, 0, 0)));
+    fake::reset();
+    let app = open(cx, consultant());
+    app.update_is(cx, UpdateStatus::Available(fake::info("1.0.1")));
+    app.ask(cx, offer("1.0.1"));
+    app.wait(cx, QUESTION_RESTS);
+    app.with(cx, |_, window, _| window.activate_window());
+    cx.run_until_parked();
+    let other = cx.add_empty_window();
+    other.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    app.wait(cx, QUESTION_RESTS);
+    app.ask(cx, offer("1.0.1"));
+    app.with(cx, |_, window, _| window.activate_window());
+    cx.run_until_parked();
+    app.tap(cx, "enter");
+    assert_eq!(fake::installed().len(), 0);
+    app.wait(cx, QUESTION_RESTS);
+    app.tap(cx, "enter");
+    assert_eq!(fake::installed().len(), 1);
+}
+
+/// The same with something that lay over the page and went with a Return.
+#[gpui::test]
+fn return_waits_again_after_a_dialog(cx: &mut TestAppContext) {
+    RUNS.set(Some((1, 0, 0)));
+    fake::reset();
+    let app = open(cx, consultant());
+    app.update_is(cx, UpdateStatus::Available(fake::info("1.0.1")));
+    app.ask(cx, offer("1.0.1"));
+    app.wait(cx, QUESTION_RESTS);
+    app.open_dialog(cx);
+    assert!(app.shows_news(cx), "under the dialog");
+    app.wait(cx, QUESTION_RESTS);
+    app.close_dialog(cx);
+    assert!(app.news_have_the_keys(cx));
+    app.tap(cx, "enter");
+    assert_eq!(fake::installed().len(), 0);
+    app.wait(cx, QUESTION_RESTS);
+    app.tap(cx, "enter");
+    assert_eq!(fake::installed().len(), 1);
+}
+
 /// Return on another button is for that button.
 #[gpui::test]
 fn return_on_back_goes_back(cx: &mut TestAppContext) {

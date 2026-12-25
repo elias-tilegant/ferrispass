@@ -147,7 +147,8 @@ pub(crate) struct NewsPane {
     /// say it, so it is asked for only when other vaults are open.
     facts: Vec<VaultFacts>,
     /// What Return installs, and since when that is on the screen. The key that
-    /// opened the page can come twice, so it waits on a new page as well.
+    /// opened the page can come twice, so it waits on a new page as well, and
+    /// again when another window or something over the page is gone.
     for_return: Drawn<String>,
     /// What VoiceOver reads out since the page is open: that a download is
     /// done, or a quarter of it.
@@ -176,6 +177,8 @@ impl NewsPane {
             });
             let returns = cx.observe_window_activation(window, |pane: &mut Self, window, cx| {
                 if window.is_window_active() {
+                    // The key that brought the window back can come twice too.
+                    pane.for_return.waits_again(cx.background_executor().now());
                     pane.look_again(cx);
                 }
             });
@@ -525,8 +528,9 @@ impl Render for NewsPane {
         let pane = cx.weak_entity();
         let drawn = self.offered().map(|info| info.version.clone());
         let now = cx.background_executor().now();
-        self.for_return
-            .shows(self.return_installs(), QUESTION_RESTS, now);
+        let covered = (self.host.covered)(cx);
+        let installs = self.return_installs().filter(|_| !covered);
+        self.for_return.shows(installs, QUESTION_RESTS, now);
         let sheet = NewsSheet::new(
             self.page.clone(),
             shape,
@@ -537,7 +541,7 @@ impl Render for NewsPane {
             },
         )
         .alone(self.host.alone)
-        .covered((self.host.covered)(cx))
+        .covered(covered)
         .title_focus(&self.title)
         .older(self.unfolded.clone(), self.older.clone())
         .keys(Self::keys(cx));
