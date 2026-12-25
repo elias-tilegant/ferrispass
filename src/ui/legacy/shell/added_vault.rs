@@ -33,7 +33,7 @@ impl AppShell {
     /// Opens the same window for `file` if that has to come from iCloud Drive
     /// first. This one goes to the vault once it is unlocked there.
     pub(super) fn fetches(&mut self, file: &Path, cx: &mut Context<Self>) -> bool {
-        if !self.has_the_new_window() || !self.state.read(cx).has_to_be_fetched(file) {
+        if !self.has_the_new_window() || self.state.read(cx).opens_through(file).is_some() {
             return false;
         }
         self.state.update(cx, |state, cx| {

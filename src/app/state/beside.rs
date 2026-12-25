@@ -133,7 +133,7 @@ impl AppState {
     ) -> (PathBuf, Fetching, Task<Fetched>) {
         let before = match self.way_into(&file) {
             WayInto::NotHereYet { before } => before,
-            WayInto::File | WayInto::Copy(_) => Vec::new(),
+            WayInto::Through(_) => Vec::new(),
         };
         let gate = ConnectOperationGate::default();
         let generation = gate.advance();

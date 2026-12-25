@@ -163,6 +163,34 @@ fn after_one_that_does_not_come_another_can_be_chosen(cx: &mut TestAppContext) {
     assert_eq!(app.to_show(cx), Some(local));
 }
 
+/// One that was opened before has its copy here already, and that is what the
+/// main window goes to. The file in iCloud Drive on the list of vaults would be
+/// opened there from then on, also by another Mac at the same time.
+#[gpui::test]
+fn one_that_has_a_copy_here_goes_on_with_the_copy(cx: &mut TestAppContext) {
+    let drive = drive("Drive mit Kopie");
+    // As the Finder spells it. A bookmark leads to that.
+    let vault = in_the_cloud(&drive, "Schon einmal da");
+    let vault = vault.canonicalize().expect("it is there");
+    let copy = file("Schon einmal da");
+    let app = beside(Way::File, cx);
+    fetch(&app, &vault, cx);
+    cx.run_until_parked();
+    assert!(copy.exists() && app.knows(&copy, cx));
+    cx.update(end);
+
+    let app = beside(Way::File, cx);
+    fetch(&app, &drive.join("Gibt es nicht.kdbx"), cx);
+    cx.run_until_parked();
+    assert_eq!(app.step(cx), Step::Open);
+    let took = app.act(cx, |service, cx| service.take_file(vault.clone(), cx));
+    cx.run_until_parked();
+    assert!(took && app.step(cx) == Step::Over);
+    assert_eq!(app.to_show(cx), Some(copy.clone()));
+    assert!(app.knows(&copy, cx) && !app.knows(&vault, cx));
+    app.front_is_as_it_was(cx);
+}
+
 /// The pages of something else stay as they are.
 #[gpui::test]
 fn it_takes_no_page_from_anything_else(cx: &mut TestAppContext) {

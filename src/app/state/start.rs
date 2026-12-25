@@ -39,13 +39,12 @@ impl Held {
 
 /// How a vault file is opened that somebody has chosen.
 pub(super) enum WayInto {
-    File,
-    /// Through the copy on this Mac.
-    Copy(PathBuf),
+    /// Through this file. For one in iCloud Drive that is its copy on this
+    /// Mac: opened directly there, two Macs would write over each other instead
+    /// of bringing their changes together.
+    Through(PathBuf),
     /// Through a copy that has to come first. `before` is where one was.
-    NotHereYet {
-        before: Vec<PathBuf>,
-    },
+    NotHereYet { before: Vec<PathBuf> },
 }
 
 impl AppState {
@@ -144,20 +143,23 @@ impl AppState {
         open
     }
 
-    /// Whether a copy of `file` has to come from iCloud Drive before anybody
-    /// can be asked for its password.
-    pub(crate) fn has_to_be_fetched(&self, file: &Path) -> bool {
-        matches!(self.way_into(file), WayInto::NotHereYet { .. })
+    /// The file that is opened for `file`, or none if a copy has to come from
+    /// iCloud Drive before anybody can be asked for its password.
+    pub(crate) fn opens_through(&self, file: &Path) -> Option<PathBuf> {
+        match self.way_into(file) {
+            WayInto::Through(vault) => Some(vault),
+            WayInto::NotHereYet { .. } => None,
+        }
     }
 
     pub(super) fn way_into(&self, file: &Path) -> WayInto {
         let known = self.recents.iter().any(|recent| recent.path == file);
         if known || !crate::sync::icloud::is_icloud_item(file) {
-            return WayInto::File;
+            return WayInto::Through(file.to_path_buf());
         }
         let before = crate::sync::config::copies_of_icloud_file(file);
         match self.places().copy_among(&before) {
-            Some(copy) => WayInto::Copy(copy),
+            Some(copy) => WayInto::Through(copy),
             None => WayInto::NotHereYet { before },
         }
     }
@@ -166,9 +168,8 @@ impl AppState {
     /// opened in the Finder, and says which file the lock screen is for.
     ///
     /// One in iCloud Drive is opened through a copy on this Mac, in the folder
-    /// `copies`. Opened directly there, two Macs would write over each other
-    /// instead of bringing their changes together. A file that is on the list
-    /// of recent vaults keeps the way it was opened before.
+    /// `copies`. A file that is on the list of recent vaults keeps the way it
+    /// was opened before.
     pub(crate) fn open_vault_file(
         &mut self,
         file: PathBuf,
@@ -177,13 +178,9 @@ impl AppState {
     ) -> PathBuf {
         self.stop_waiting_for_a_vault();
         let before = match self.way_into(&file) {
-            WayInto::File => {
-                self.request_password(file.clone(), cx);
-                return file;
-            }
-            WayInto::Copy(copy) => {
-                self.request_password(copy.clone(), cx);
-                return copy;
+            WayInto::Through(vault) => {
+                self.request_password(vault.clone(), cx);
+                return vault;
             }
             WayInto::NotHereYet { before } => before,
         };
@@ -440,9 +437,9 @@ mod tests {
         std::fs::write(&file, "a vault").unwrap();
         let state = cx.new(|_| AppState::default());
         state.update(cx, |state, _| {
-            assert!(state.has_to_be_fetched(&file));
+            assert_eq!(state.opens_through(&file), None);
             state.remember_for_test(&file);
-            assert!(!state.has_to_be_fetched(&file));
+            assert_eq!(state.opens_through(&file), Some(file));
         });
     }
 

@@ -64,13 +64,12 @@ impl FirstStartService {
         }
         if !is_keepass(file) {
             self.act(cx, |flow| flow.is_no_vault(file));
-        } else if self.state.read(cx).has_to_be_fetched(file) {
-            self.fetch(file.to_path_buf(), cx);
-        } else {
-            let file = file.to_path_buf();
+        } else if let Some(vault) = self.state.read(cx).opens_through(file) {
             self.state
-                .update(cx, |state, cx| state.list_behind(file.clone(), cx));
-            self.goes_on_with(file, cx);
+                .update(cx, |state, cx| state.list_behind(vault.clone(), cx));
+            self.goes_on_with(vault, cx);
+        } else {
+            self.fetch(file.to_path_buf(), cx);
         }
         true
     }
