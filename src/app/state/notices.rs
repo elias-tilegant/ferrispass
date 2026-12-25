@@ -158,8 +158,10 @@ impl AppState {
 
     /// Somebody has changed another setting. If the file still cannot be
     /// written, that is said anew.
-    pub(crate) fn settings_are_written_again(&mut self) {
-        self.notices.drop_where(|about| *about == About::Settings);
+    pub(crate) fn settings_are_written_again(&mut self, cx: &mut Context<Self>) {
+        if self.notices.drop_where(|about| *about == About::Settings) {
+            cx.notify();
+        }
     }
 
     /// Looks whether the files that notices are about are still there. Somebody

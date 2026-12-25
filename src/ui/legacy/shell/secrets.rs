@@ -319,7 +319,7 @@ impl AppShell {
                 self.sync_auto_type_listener(cx);
                 // They are written once more, and this may work.
                 self.state
-                    .update(cx, |state, _| state.settings_are_written_again());
+                    .update(cx, |state, cx| state.settings_are_written_again(cx));
                 cx.notify();
             }
             // A failed write used to be invisible, so a preference the UI

@@ -439,11 +439,13 @@ fn settings_that_are_not_saved_are_a_notice(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let said = tr!("notice.settings_not_saved");
     assert_eq!(says(&app, cx).as_deref(), Some(&*said));
+    tab_to_the_slip(&app, cx);
     store.update(cx, |store, cx| {
         store.update(|settings| settings.theme = settings.theme.next(), cx);
     });
     cx.run_until_parked();
     assert_eq!(says(&app, cx), None);
+    assert!(app.keyboard_is_on_something(cx));
 }
 
 /// What answers a press comes in place and takes no slip: the head of the
