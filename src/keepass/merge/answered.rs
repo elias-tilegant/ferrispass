@@ -189,6 +189,12 @@ impl Answered {
         answers.filter_map(|answer| answer.content.as_ref())
     }
 
+    /// Whether somebody has decided here about the version of this time.
+    pub(super) fn is_about(&self, time: i64) -> bool {
+        let mut choices = self.all().filter_map(|answer| answer.content.as_ref());
+        choices.any(|choice| choice.names(time))
+    }
+
     /// Every version somebody has decided about, and what came out of it. The
     /// latest is last.
     pub(super) fn times(&self) -> BTreeSet<i64> {
@@ -308,6 +314,11 @@ impl Answered {
         kept.any(|deletion| {
             agreed(other, deletion) && !agreed(self, deletion) && !other.has_kept(deletion)
         })
+    }
+
+    /// Whether somebody has agreed here to a deletion.
+    pub(super) fn has_let_go(&self) -> bool {
+        self.all().any(|answer| answer.gone.is_some())
     }
 
     fn write(&self, data: &mut PluginData) {

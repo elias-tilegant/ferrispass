@@ -665,6 +665,76 @@ fn an_answer_that_waits_does_not_go_over_another_one(cx: &mut TestAppContext) {
     assert!(file.read() == elsewhere, "somebody has decided that");
 }
 
+/// The same for what the versions would settle. Bank is answered here, Mail is
+/// not, and both are decided on another Mac. That counts for Mail.
+#[gpui::test]
+fn an_answer_about_an_entry_does_not_go_over_one_that_waits(cx: &mut TestAppContext) {
+    let app = window(cx);
+    let file = app.open("work.kdbx", cx);
+    app.change_two(&file, &file, cx);
+    let ours = app
+        .state
+        .update(cx, |state, _| state.document_for_test().database().clone());
+    app.save(cx);
+    let bank = about(file.bank);
+    app.decide(&bank, Side::Local, cx);
+    let elsewhere = file.write(&file.answered(&ours, Side::Local));
+    app.save(cx);
+    let page = app.page(cx).expect("the question again");
+    assert_eq!(page.answers, [None]);
+    assert_eq!(app.again(&bank, cx), THERE);
+    assert!(file.read() == elsewhere, "somebody has decided that");
+
+    app.decide(&bank, Side::Local, cx);
+    cx.run_until_parked();
+    app.is_saved(&file, cx);
+    let saved = file.saved();
+    assert_eq!(username(&saved, file.bank).as_deref(), Some("ours"));
+    assert_eq!(username(&saved, file.mail).as_deref(), Some("theirs"));
+}
+
+/// Somebody wants to edit Mail and has decided about it and about Bank. The
+/// save meets another answer about Bank, so that one is open once more. Mail
+/// is decided, and its editor opens when all of it is in the file. Something
+/// else that is changed here meanwhile does not take that away.
+#[gpui::test]
+fn a_wish_stays_when_its_entry_is_decided(cx: &mut TestAppContext) {
+    let app = window(cx);
+    let file = app.open("work.kdbx", cx);
+    let vault = app.vault(cx);
+    let mut other = file.saved();
+    app.change_two(&file, &file, cx);
+    let at = app.state.update(cx, |state, _| {
+        let ours = state.document_for_test().database();
+        let bank = ours.entry(file.bank).expect("the entry");
+        bank.times.last_modification.expect("a time")
+    });
+    rename_user(&mut other, file.bank, "ours", at);
+    app.save(cx);
+    let [bank, mail] = [file.bank, file.mail].map(about);
+    let entry = EntryInVault {
+        vault,
+        id: file.mail.to_string().into(),
+    };
+    let waits = app
+        .state
+        .update(cx, |state, cx| state.decide_first(&entry, Then::Edit, cx));
+    assert!(waits);
+    app.decide(&mail, Side::Local, cx);
+    assert_eq!(app.decide(&bank, Side::Local, cx), Answered::Saves);
+    file.write(&file.answered(&other, Side::Local));
+    cx.run_until_parked();
+
+    assert_eq!(app.page(cx).expect("the question again").answers, [None]);
+    assert_eq!(app.again(&bank, cx), THERE);
+    app.change_here(file.papers, "changed meanwhile", cx);
+    app.decide(&bank, Side::Local, cx);
+    cx.run_until_parked();
+    app.is_saved(&file, cx);
+    let ready = app.state.update(cx, |state, _| state.take_ready(vault));
+    assert_eq!(ready, Some((mail, Then::Edit)));
+}
+
 /// An automatic merge has settled it, and is still on its way into the file.
 /// The page goes at once: whatever somebody presses there does nothing.
 #[gpui::test]

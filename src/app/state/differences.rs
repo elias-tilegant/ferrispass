@@ -31,6 +31,7 @@
 //! [`AppState::ask_in_the_window`]. Without that a question opens the conflict
 //! screen as before, and nothing is held here.
 
+use super::sync::merge_blocked;
 use super::*;
 use crate::keepass::merge::question::{Both, Question, Thing};
 use crate::keepass::merge::{Answers, ApplyError, Known, apply, can_be_merged, compare};
@@ -157,10 +158,11 @@ impl Asked {
         self.answers.give(thing, side);
     }
 
-    /// What is known for the next time: the same, and what is asked now.
+    /// What is known for the next time: the same, what is asked now and what
+    /// was answered to that.
     fn known_next(&self) -> Known {
         let mut known = self.known.clone();
-        known.keep(&self.report);
+        known.keep(&self.report, &self.answers);
         known
     }
 
@@ -580,7 +582,7 @@ impl AppState {
         };
         // The next save or sync compares again, and somebody can answer
         // something else then.
-        let message = format!("Merge blocked: {error}");
+        let message = merge_blocked(&error);
         match &*held.theirs {
             Theirs::Cloud { session, .. } => {
                 let status = SyncStatus::Failed(message);
@@ -734,7 +736,7 @@ impl AppState {
             return;
         };
         if let Err(error) = can_be_merged(document.database(), &theirs) {
-            let status = SyncStatus::Failed(format!("Merge blocked: {error}"));
+            let status = SyncStatus::Failed(merge_blocked(&error));
             self.nobody_asks(session.vault, true, cx);
             self.apply_sync_status_for_session(target, session, status, cx);
             return;
@@ -783,8 +785,12 @@ impl AppState {
             asked.follow(&before.asked, before.way != Way::Asking);
             let is_like = before.way == Way::Asking && asked.is_like(&before.asked);
             stamp = is_like.then_some(before.stamp);
-            // Nobody is asked about it any more, and nobody has decided it.
-            wish = before.wish.filter(|(thing, _)| asked.is_about(thing));
+            // Not if nobody is asked about it any more, and nobody here has
+            // decided it.
+            wish = before.wish.filter(|(thing, _)| {
+                let was_open = before.way == Way::Asking && before.asked.is_about(thing);
+                asked.is_about(thing) || !was_open
+            });
         }
         if stamp.is_none() {
             cx.notify();
