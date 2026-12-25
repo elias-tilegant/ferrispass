@@ -232,7 +232,7 @@ fn a_dialog_lies_over_the_window(cx: &mut TestAppContext) {
     assert_eq!(app.in_trash(cx, &key), Some(false), "no key below");
     app.close_dialog(cx);
     app.state
-        .update(cx, |state, cx| state.open_overlay(Overlay::Connect, cx));
+        .update(cx, |state, cx| state.open_overlay(Overlay::Conflict, cx));
     cx.run_until_parked();
     assert!(app.at(cx, "fp-main-window").is_none());
     assert!(app.at(cx, "shell-strip").is_some());

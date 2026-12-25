@@ -249,11 +249,12 @@ fn the_form_in_the_main_window_holds_it_up(cx: &mut TestAppContext) {
     assert!(asks_for, "it goes on to the vault somebody wanted");
 }
 
-/// The dialog stays while a vault gets its first copy, whichever vault the
-/// settings bring to the front. It says which one it is about then.
+/// The dialog of the old window stays while a vault gets its first copy,
+/// whichever vault comes to the front. It says which one it is about then.
 #[gpui::test]
 fn the_connect_dialog_names_a_vault_that_is_not_in_front(cx: &mut TestAppContext) {
-    let app = both(cx);
+    let app = bench(cx);
+    app.unlock(cx, "Work");
     app.unlock(cx, "Home");
     let names_it = |cx: &mut TestAppContext| {
         let line = app.main(cx).debug_bounds("connects-another-vault");
@@ -274,8 +275,9 @@ fn the_connect_dialog_names_a_vault_that_is_not_in_front(cx: &mut TestAppContext
     assert!(names_it(cx));
 }
 
-/// A sign-in that did not work is tried again for the same vault, at the same
-/// place at Microsoft. Only a new vault goes back to the providers.
+/// A sign-in in the old window that did not work is tried again for the same
+/// vault, at the same place at Microsoft. Only a new vault goes back to the
+/// providers.
 #[gpui::test]
 fn a_new_sign_in_is_tried_again_for_its_own_vault(cx: &mut TestAppContext) {
     let asked = Rc::new(Cell::new(0));
@@ -285,7 +287,7 @@ fn a_new_sign_in_is_tried_again_for_its_own_vault(cx: &mut TestAppContext) {
         hears.set(hears.get() + if is_its_own { 1 } else { 100 });
         (400, r#"{"error": "temporarily_unavailable"}"#.into())
     });
-    let app = both(cx);
+    let app = bench(cx);
     let vault = path("Meldet sich neu an");
     app.unlock(cx, "Meldet sich neu an");
     let none = String::new();

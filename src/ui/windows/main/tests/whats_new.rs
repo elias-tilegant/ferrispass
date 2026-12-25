@@ -1306,12 +1306,12 @@ fn ferris_keeps_still_under_a_dialog(cx: &mut TestAppContext) {
 
 // ---------------------------------------------------- what is in the way --
 
-/// Nothing goes for the page: a draft in the editor, a decision, a sign-in.
+/// Nothing goes for the page: a draft in the editor, a decision.
 #[gpui::test]
 fn nothing_is_lost_for_the_page(cx: &mut TestAppContext) {
     let app = open(cx, consultant());
     app.lock_screen_is_gone(cx);
-    for overlay in [Overlay::NotSaved, Overlay::Connect, Overlay::Conflict] {
+    for overlay in [Overlay::NotSaved, Overlay::FileConflict, Overlay::Conflict] {
         app.state
             .update(cx, |state, cx| state.open_overlay(overlay.clone(), cx));
         cx.run_until_parked();

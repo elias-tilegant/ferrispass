@@ -8,8 +8,7 @@ use crate::app::actions;
 const NAME: EntryField = EntryField::Title;
 
 /// What can lie over the form.
-const EVERY_OVERLAY: [Overlay; 5] = [
-    Overlay::Connect,
+const EVERY_OVERLAY: [Overlay; 4] = [
     Overlay::Conflict,
     Overlay::FileConflict,
     Overlay::NotSaved,
@@ -79,7 +78,7 @@ fn no_key_answers_what_nobody_sees(cx: &mut TestAppContext) {
         assert_eq!(app.value(cx, NAME), "MailboxX", "{what}");
         assert_eq!(app.titles(cx), ["Alarm", "Mailbox", "Savings"], "{what}");
     };
-    for overlay in [Overlay::Connect, Overlay::NotSaved] {
+    for overlay in [Overlay::Conflict, Overlay::NotSaved] {
         for keys in ["cmd-backspace", "cmd-s", "enter", "space", "escape"] {
             app.open_over(cx, &overlay);
             app.wait(cx, QUESTION_RESTS);

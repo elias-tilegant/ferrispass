@@ -270,6 +270,9 @@ impl AppState {
                     state.being_disconnected.remove(at);
                 }
                 state.a_doubt_is_over(&target, cx);
+                // Whoever shows where the copy is has read the settings while
+                // they were still there.
+                cx.notify();
             });
             stays
         })

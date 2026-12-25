@@ -163,6 +163,20 @@ fn it_is_read_out_where_it_came(cx: &mut TestAppContext) {
     assert!(read_out(&app, cx, "two"), "it comes up here");
 }
 
+/// It is the only word somebody gets of a copy, a disconnect or a lock that has
+/// ended, so it stays until they close it, also while another window is in
+/// front.
+#[gpui::test]
+fn it_stays_until_somebody_closes_it(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    leave(&app, cx, "The new copy is still there.", About::Nothing);
+    app.wait(cx, std::time::Duration::from_secs(600));
+    assert_eq!(
+        says(&app, cx).as_deref(),
+        Some("The new copy is still there.")
+    );
+}
+
 /// Other words are another thing to read, on whichever screen they come. The
 /// second half of a double click does not mean them, nor what moved with them.
 #[gpui::test]

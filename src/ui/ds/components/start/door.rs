@@ -8,8 +8,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, ClickEvent, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    App, ClickEvent, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
+    RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
 
@@ -156,7 +156,11 @@ pub struct Way {
     title: SharedString,
     text: Option<SharedString>,
     handler: ClickHandler,
+    focus: Option<FocusHandle>,
+    on_hover: Option<HoverHandler>,
 }
+
+type HoverHandler = Box<dyn Fn(&bool, &mut Window, &mut App)>;
 
 impl Way {
     pub fn new(
@@ -169,11 +173,25 @@ impl Way {
             title: title.into(),
             text: None,
             handler: Rc::new(handler),
+            focus: None,
+            on_hover: None,
         }
     }
 
     pub fn text(mut self, text: impl Into<SharedString>) -> Self {
         self.text = Some(text.into());
+        self
+    }
+
+    /// For a window whose arrows go through the ways.
+    pub fn focus(mut self, focus: &FocusHandle) -> Self {
+        self.focus = Some(focus.clone());
+        self
+    }
+
+    /// Runs when the pointer comes and when it leaves.
+    pub fn on_hover(mut self, handler: impl Fn(&bool, &mut Window, &mut App) + 'static) -> Self {
+        self.on_hover = Some(Box::new(handler));
         self
     }
 }
@@ -244,7 +262,9 @@ impl RenderOnce for Ways {
                     );
                 let (row, ringed) = Press::new(("start-way", key as usize), named)
                     .handler(Some(way.handler))
+                    .focus(way.focus)
                     .make(row, window, cx);
+                let row = row.when_some(way.on_hover, |row, handler| row.on_hover(handler));
                 let row = spoken(
                     row.active(|style| style.opacity(PRESSED_OPACITY))
                         .aria_keyshortcuts(key.to_string()),

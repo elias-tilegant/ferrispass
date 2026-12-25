@@ -340,8 +340,9 @@ impl JoinService {
     }
 }
 
-/// Copies the code for Microsoft's page, or the text for an IT. Neither is a
-/// secret, so it stays on the clipboard like anything else.
+/// Copies the code for Microsoft's page, the text for an IT or the link to a
+/// vault. None of them is a secret, so it stays on the clipboard like anything
+/// else.
 pub(crate) fn copy(text: String, cx: &mut App) {
     cx.write_to_clipboard(ClipboardItem::new_string(text));
 }

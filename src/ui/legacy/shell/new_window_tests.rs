@@ -14,7 +14,7 @@ use crate::ui::vm::start::no_vault;
 use crate::ui::windows::main::tests::{consultant, open};
 
 /// Each has a page of its own that is on its way.
-const STILL_THERE: [&str; 3] = ["conflict", "connect", "file_conflict"];
+const STILL_THERE: [&str; 2] = ["conflict", "file_conflict"];
 
 const OLD: [&str; 12] = [
     "about",

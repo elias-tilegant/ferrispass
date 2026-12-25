@@ -172,7 +172,7 @@ join:
     nobody:
       title:
         en: Microsoft refused the sign-in
-        de: Microsoft hat die Anmeldung abgelehnt
+        de: Microsoft lehnt die Anmeldung ab
       text:
         en: Only the browser says why. This is what you can try.
         de: Warum, steht nur im Browser. Das kannst du versuchen.

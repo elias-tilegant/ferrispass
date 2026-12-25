@@ -4,9 +4,11 @@
 use super::*;
 use crate::app::actions::run_in_the_main_window;
 use crate::app::start::purpose::Way;
+use crate::app::{SyncStatus, VaultStatus};
 use crate::platform::key_repeat;
 use crate::tr;
 use crate::ui::vm::lock::Stage;
+use crate::ui::windows::connect;
 use crate::ui::windows::{about, settings};
 
 impl AppShell {
@@ -317,12 +319,23 @@ impl AppShell {
         self.copy_one_time_code(window, cx);
     }
 
+    /// The window about the copy of the vault that is shown.
+    fn connect_the_shown_vault(&self, about: connect::About, cx: &mut Context<Self>) {
+        if let VaultStatus::Open { path, .. } = self.state.read(cx).vault_status() {
+            connect::open(about, path.clone(), cx);
+        }
+    }
+
     pub(super) fn on_action_open_connect(
         &mut self,
         _: &OpenConnect,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.has_the_new_window() {
+            self.connect_the_shown_vault(connect::About::Copy, cx);
+            return;
+        }
         // Every overlay replaces the entry editor, so a draft in it has to
         // be settled first.
         if self.draft_keeps_the_vault(|cx| run_in_the_main_window(&OpenConnect, cx), cx) {
@@ -345,6 +358,10 @@ impl AppShell {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.has_the_new_window() {
+            self.connect_the_shown_vault(connect::About::SignInAgain, cx);
+            return;
+        }
         // Every overlay replaces the entry editor, so a draft in it has to
         // be settled first.
         if self.draft_keeps_the_vault(|cx| run_in_the_main_window(&OpenReconnect, cx), cx) {
@@ -493,6 +510,15 @@ impl AppShell {
         // needs four cases, while cloning `SyncStatus` deep-copies two
         // decrypted databases whenever a conflict is open.
         match self.state.read(cx).sync_activity() {
+            SyncActivity::Inactive
+                if self.has_the_new_window()
+                    && matches!(
+                        self.state.read(cx).sync_status(),
+                        SyncStatus::Reconnect { .. }
+                    ) =>
+            {
+                self.connect_the_shown_vault(connect::About::SignInAgain, cx);
+            }
             // Nothing to sync against - fall back to the Sync settings tab
             // so the user can connect or re-authenticate.
             SyncActivity::Inactive => {

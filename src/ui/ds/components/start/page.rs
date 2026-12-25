@@ -37,6 +37,9 @@ const ABOVE: f32 = 28.;
 const ABOVE_LARGE: f32 = 26.;
 const LEAD_ABOVE: f32 = dimension::SPACE_6;
 const CONTENT_ABOVE: f32 = 22.;
+/// Facts have air of their own, and the first of many steps begins higher.
+const FACTS_ABOVE: f32 = 10.;
+const STEPS_ABOVE: f32 = 16.;
 /// Between the lead and a line that belongs to it.
 const LINE_ABOVE: f32 = 14.;
 
@@ -45,6 +48,9 @@ const FOOT: f32 = dimension::HEIGHT_CAPSULE + dimension::SPACE_8 + dimension::HE
 
 /// Between the end of what scrolls and the main action.
 const CONTENT_BELOW: f32 = dimension::SPACE_8;
+
+/// Under the last line of a page that ends with its words.
+const END: f32 = 30. - CONTENT_BELOW;
 
 /// The least a list gets that scrolls on its own, with what stands above and
 /// below it: the search, three rows and a sentence.
@@ -91,8 +97,10 @@ pub struct StartPage {
     centered: bool,
     line: Option<Hint>,
     content: Vec<AnyElement>,
+    above: f32,
     in_the_middle: bool,
     has_a_list: bool,
+    ends_with_its_words: bool,
     wrong: Option<SharedString>,
     action: Option<MainAction>,
     others: Vec<QuietVerb>,
@@ -209,8 +217,10 @@ impl StartPage {
             centered: false,
             line: None,
             content: Vec::new(),
+            above: CONTENT_ABOVE,
             in_the_middle: false,
             has_a_list: false,
+            ends_with_its_words: false,
             wrong: None,
             action: None,
             others: Vec::new(),
@@ -253,6 +263,25 @@ impl StartPage {
     /// action.
     pub fn in_the_middle(mut self) -> Self {
         self.in_the_middle = true;
+        self
+    }
+
+    /// The content begins with facts.
+    pub fn with_facts(mut self) -> Self {
+        self.above = FACTS_ABOVE;
+        self
+    }
+
+    /// The content is steps, more of them than anything else has lines.
+    pub fn with_steps(mut self) -> Self {
+        self.above = STEPS_ABOVE;
+        self
+    }
+
+    /// The page is as high as what is on it, for
+    /// [`Stage::Rest`](super::Stage::Rest). It has no foot.
+    pub fn ends_with_its_words(mut self) -> Self {
+        self.ends_with_its_words = true;
         self
     }
 
@@ -375,7 +404,11 @@ impl RenderOnce for StartPage {
         });
         div()
             .debug_selector(|| "fp-start-page".into())
-            .size_full()
+            .w_full()
+            .map(|page| match self.ends_with_its_words {
+                true => page.min_h(px(0.)).pb(u(END)),
+                false => page.h_full(),
+            })
             .flex()
             .flex_col()
             .pt(u(if centered { ABOVE_LARGE } else { ABOVE }))
@@ -393,14 +426,18 @@ impl RenderOnce for StartPage {
                 div()
                     .debug_selector(|| "fp-start-middle".into())
                     .relative()
-                    .flex_1()
                     .min_h(px(0.))
+                    .flex()
+                    .flex_col()
+                    .when(!self.ends_with_its_words, |middle| middle.flex_1())
                     .child(
                         // As wide as the sheet: a part that scrolls cuts off
                         // what is beside it, such as the ring of a field.
                         div()
                             .id("start-scroll")
-                            .size_full()
+                            .w_full()
+                            .min_h(px(0.))
+                            .when(!self.ends_with_its_words, |all| all.flex_1())
                             .overflow_y_scroll()
                             .track_scroll(&scroll)
                             .px(u(SIDE))
@@ -420,13 +457,16 @@ impl RenderOnce for StartPage {
                                 // At least as high as what is in it.
                                 div()
                                     .debug_selector(|| "fp-start-content".into())
-                                    .flex_1()
+                                    .map(|content| match self.ends_with_its_words {
+                                        true => content.flex_none(),
+                                        false => content.flex_1(),
+                                    })
                                     .when(self.has_a_list, |content| content.min_h(u(LIST)))
                                     .flex()
                                     .flex_col()
                                     .map(|content| match self.in_the_middle {
                                         true => content.justify_center(),
-                                        false => content.pt(u(CONTENT_ABOVE)).pb(u(CONTENT_BELOW)),
+                                        false => content.pt(u(self.above)).pb(u(CONTENT_BELOW)),
                                     })
                                     .children(self.content),
                             ),

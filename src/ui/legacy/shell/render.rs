@@ -21,7 +21,7 @@ impl AppShell {
         if matches!(overlay, Overlay::Settings) {
             return crate::ui::screens::settings::render(self, cx);
         }
-        if matches!(overlay, Overlay::Connect) {
+        if matches!(overlay, Overlay::Connect) && !self.has_the_new_window() {
             return crate::ui::screens::connect::render(self, cx);
         }
         if let Some(screen) = self.lock_screen(window, cx) {

@@ -53,6 +53,15 @@ impl CopyService {
         }
     }
 
+    /// Any page, for the tests of how it looks.
+    #[cfg(test)]
+    pub(crate) fn show_for_test(&mut self, copy: FirstCopy, cx: &mut Context<Self>) {
+        let account = copy.account();
+        self.token = account.map(|_| AccessToken::provider_placeholder());
+        self.copy = copy;
+        cx.notify();
+    }
+
     pub fn copy(&self) -> &FirstCopy {
         &self.copy
     }
@@ -344,4 +353,4 @@ fn say_late(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

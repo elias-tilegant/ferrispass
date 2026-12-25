@@ -3,9 +3,9 @@
 //! While the switch for it is on (`ui::windows::main`), the shell draws
 //! [`MainView`] in the place of the old list and entry. Everything else is
 //! still drawn by the shell. Dialogs lie over the view, and the editor of an
-//! entry is the view's own. A conflict, connecting and the lock screen take
-//! its place. They know nothing of a window without a title bar, so they stand
-//! below a strip that is as high as one.
+//! entry is the view's own. A conflict and the lock screen take its place. They
+//! know nothing of a window without a title bar, so they stand below a strip
+//! that is as high as one.
 
 use std::rc::Rc;
 
@@ -14,21 +14,19 @@ use gpui_component::FocusTrapElement as _;
 
 use super::*;
 use crate::app::VaultStatus;
+use crate::app::services::first_start;
 use crate::ui::ds::typography::u;
 use crate::ui::windows::main::{Host, MainView, STRIP, moves_the_window};
 
 /// Whether an old screen stands in the place of the vault. Everything else
-/// lies over it. Each has its name here, so that a new one does not compile
-/// until somebody says which it is: a screen nobody draws is a question
-/// nobody sees.
+/// lies over it, but for connecting, which has a window of its own. Each has
+/// its name here, so that a new one does not compile until somebody says which
+/// it is: a screen nobody draws is a question nobody sees.
 fn takes_its_place(overlay: &Overlay) -> bool {
     match overlay {
-        Overlay::Settings
-        | Overlay::Connect
-        | Overlay::Conflict
-        | Overlay::FileConflict
-        | Overlay::News(_) => true,
+        Overlay::Settings | Overlay::Conflict | Overlay::FileConflict | Overlay::News(_) => true,
         Overlay::None
+        | Overlay::Connect
         | Overlay::AddEntry
         | Overlay::EditEntry { .. }
         | Overlay::AddGroup { .. }
@@ -103,9 +101,15 @@ impl AppShell {
         if !self.has_the_new_window() {
             return;
         }
-        match self.state.read(cx).overlay() {
+        let state = self.state.read(cx);
+        let is_connecting = state.connect_flow().is_some();
+        match state.overlay() {
             Overlay::AddVault => self.open_vault_switcher(window, cx),
+            // The pages of the first start wait for a file from iCloud Drive
+            // with it, and say so. They close it as well.
+            Overlay::Connect if is_connecting && first_start::running(cx).is_some() => {}
             Overlay::Settings
+            | Overlay::Connect
             | Overlay::AddEntry
             | Overlay::EditEntry { .. }
             | Overlay::AddGroup { .. }
@@ -115,7 +119,6 @@ impl AppShell {
                 self.state.update(cx, |state, cx| state.close_overlay(cx));
             }
             Overlay::None
-            | Overlay::Connect
             | Overlay::Conflict
             | Overlay::FileConflict
             | Overlay::NotSaved
