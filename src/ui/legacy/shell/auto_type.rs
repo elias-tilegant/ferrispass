@@ -1,7 +1,9 @@
 //! The Auto-Type actions and the typing run behind them.
 
 use super::*;
+use crate::ui::vm::hud::{Said, Why};
 use crate::ui::widgets::line;
+use crate::ui::windows::hud;
 use crate::{tp, tr};
 
 /// The longest window title a notification shows.
@@ -64,12 +66,16 @@ impl AppShell {
     /// ends: then `perform_auto_type` says why nothing was typed.
     fn auto_type_after_countdown(&mut self, entry_id: String, cx: &mut Context<Self>) {
         let cancellation = self.state.read(cx).auto_type_cancellation();
+        let lasts = Duration::from_secs(AUTO_TYPE_COUNTDOWN_SECS);
+        let run = hud::count_down(lasts, cancellation.clone(), cx);
         cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_secs(AUTO_TYPE_COUNTDOWN_SECS))
-                .await;
+            cx.background_executor().timer(lasts).await;
             let _ = this.update_in(cx, |shell, window, cx| {
-                shell.perform_auto_type(Some(entry_id.clone()), cancellation.clone(), window, cx);
+                // Somebody may have called it off, or typed something else.
+                if hud::is_newest(run, cx) {
+                    let entry_id = Some(entry_id.clone());
+                    shell.perform_auto_type(entry_id, cancellation.clone(), window, cx);
+                }
             });
         })
         .detach();
@@ -130,8 +136,10 @@ impl AppShell {
             say_the_panel_is_open(window, cx);
             return;
         }
+        let run = hud::begin(cx);
         let Some(foreground) = autotype::window::foreground() else {
-            window.push_notification(tr!("typing.no_window"), cx);
+            let said = Said::Not(Why::NoWindow);
+            tell(run, tr!("typing.no_window"), said, window, cx);
             return;
         };
 
@@ -161,7 +169,7 @@ impl AppShell {
         let plan = match prepared {
             Ok(plan) => plan,
             Err(outcome) => {
-                self.notify_auto_type_outcome(outcome, &foreground, window, cx);
+                self.notify_auto_type_outcome(run, outcome, &foreground, window, cx);
                 return;
             }
         };
@@ -185,7 +193,8 @@ impl AppShell {
                 if completion_cancellation.is_cancelled() {
                     return;
                 }
-                shell.notify_auto_type_outcome(outcome, &foreground_for_callback, window, cx);
+                let foreground = &foreground_for_callback;
+                shell.notify_auto_type_outcome(run, outcome, foreground, window, cx);
             });
         })
         .detach();
@@ -198,18 +207,31 @@ impl AppShell {
     /// typer error.
     fn notify_auto_type_outcome(
         &mut self,
+        run: hud::Run,
         outcome: autotype::Outcome,
         foreground: &autotype::ForegroundInfo,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(words) = what_became_of(&outcome, foreground) {
-            window.push_notification(words, cx);
+        let words = what_became_of(&outcome, foreground);
+        if let Some((words, said)) = words.zip(Said::of(&outcome, foreground)) {
+            tell(run, words, said, window, cx);
         }
         // The old settings say what is wrong with it.
         if let autotype::Outcome::BadSequence(error) = outcome {
             self.auto_type_sequence_error = Some(error);
         }
+    }
+}
+
+/// Says what became of a run where somebody looks: in the main window if that
+/// is in front, and otherwise in the small display over the app that is. That
+/// one has words of its own, without the name of an entry or a window.
+fn tell(run: hud::Run, words: SharedString, said: Said, window: &mut Window, cx: &mut gpui::App) {
+    if window.is_window_active() {
+        window.push_notification(words, cx);
+    } else {
+        hud::say(run, said, cx);
     }
 }
 
@@ -242,12 +264,12 @@ fn what_became_of(
     })
 }
 
-/// Tells the main window that Auto-Type typed nothing because the quick
-/// access panel is open.
+/// Says that Auto-Type typed nothing because the quick access panel is open.
 fn say_the_panel_is_open(window: &mut Window, cx: &mut gpui::App) {
     #[cfg(test)]
     tests::note_held_back();
-    window.push_notification(tr!("typing.quick_access_is_open"), cx);
+    let (run, said) = (hud::begin(cx), Said::Not(Why::QuickAccessIsOpen));
+    tell(run, tr!("typing.quick_access_is_open"), said, window, cx);
 }
 
 /// The window in front as the sentences name it, and whether it has a title.
@@ -513,9 +535,10 @@ mod tests {
 
     /// Shift-Command-T types after a countdown. When quick access opens
     /// meanwhile, the run stops: the countdown ends without typing, and the
-    /// main window says why. A run that reaches the main window while the
-    /// panel is open, as the Auto-Type shortcut's would if its loop let it
-    /// through, types nothing either and says so.
+    /// display says why, because the main window is not in front. A run that
+    /// reaches the main window while the panel is open, as the Auto-Type
+    /// shortcut's would if its loop let it through, types nothing either and
+    /// says so.
     #[gpui::test]
     fn the_countdown_types_nothing_when_the_panel_opened_meanwhile(cx: &mut TestAppContext) {
         use crate::ui::windows::panel;
@@ -549,14 +572,17 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(runs(), vec![main_window], "the countdown did not end");
         assert_eq!(held_back(), 1, "the countdown went on into the panel");
-        assert_eq!(notices(cx), before + 1, "the main window does not say why");
+        let why = Some(Said::Not(Why::QuickAccessIsOpen));
+        assert_eq!(cx.update(|cx| hud::said_for_test(cx)), why);
         assert!(cx.update(|cx| panel::is_open(cx)));
 
+        cx.update(|cx| hud::close(cx));
         cx.update(|cx| AppShell::dispatch_global_auto_type(shell.clone(), cx));
         cx.run_until_parked();
         assert_eq!(runs().len(), 2);
         assert_eq!(held_back(), 2, "a run went on while the panel was open");
-        assert_eq!(notices(cx), before + 2);
+        assert_eq!(cx.update(|cx| hud::said_for_test(cx)), why);
+        assert_eq!(notices(cx), before, "it is said once");
     }
 
     /// Opening quick access stops an Auto-Type run that is still typing,
@@ -607,6 +633,118 @@ mod tests {
             !later.is_cancelled(),
             "a run that starts later is stopped too"
         );
+    }
+
+    /// What became of typing is said where somebody looks: in the main
+    /// window while that is in front, and in the display otherwise.
+    #[gpui::test]
+    fn it_is_said_in_the_window_that_is_in_front(cx: &mut TestAppContext) {
+        use crate::ui::windows::panel;
+
+        let app = panel::tests::open_app(cx, &[panel::tests::entry("Zq panel fixture")]);
+        let shell = cx
+            .update(|cx| crate::app::with_shared_shell(cx, |_, cx| cx.entity()))
+            .expect("the main window's shell");
+        let type_now = |cx: &mut TestAppContext| {
+            cx.update(|cx| AppShell::dispatch_global_auto_type(shell.clone(), cx));
+            cx.run_until_parked();
+            let notices = app
+                .main
+                .update(cx, |_, window, cx| window.notifications(cx).len())
+                .expect("the main window");
+            let said = cx.update(|cx| hud::said_for_test(cx));
+            (notices, said.is_some())
+        };
+        let to_the_front = |cx: &mut TestAppContext| {
+            let front = app.main.update(cx, |_, window, _| window.activate_window());
+            front.expect("the main window");
+            cx.run_until_parked();
+        };
+        to_the_front(cx);
+        assert_eq!(type_now(cx), (1, false));
+        gpui::VisualTestContext::from_window(app.main, cx).deactivate_window();
+        assert_eq!(type_now(cx), (1, true), "the main window says it as well");
+        to_the_front(cx);
+        assert_eq!(type_now(cx), (2, false), "the display is still there");
+    }
+
+    /// The button "Cancel" ends a countdown without a word, whatever is open
+    /// by its end. The next countdown takes its place, and so does the
+    /// shortcut: a second password would go into the same window.
+    #[gpui::test]
+    fn a_countdown_can_be_called_off(cx: &mut TestAppContext) {
+        use crate::ui::windows::hud::Press;
+        use crate::ui::windows::panel;
+
+        let app = panel::tests::open_app(cx, &[panel::tests::entry("Zq panel fixture")]);
+        gpui::VisualTestContext::from_window(app.main, cx).deactivate_window();
+        RUNS.with(|runs| runs.borrow_mut().clear());
+        let shell = cx
+            .update(|cx| crate::app::with_shared_shell(cx, |_, cx| cx.entity()))
+            .expect("the main window's shell");
+        let count = |cx: &mut TestAppContext| {
+            shell.update(cx, |shell, cx| {
+                shell.auto_type_after_countdown("not-in-the-vault".to_string(), cx);
+            });
+        };
+        let wait = |cx: &mut TestAppContext, seconds: u64| {
+            for _ in 0..seconds * 10 {
+                cx.executor().advance_clock(Duration::from_millis(100));
+                cx.run_until_parked();
+            }
+        };
+        let said = |cx: &mut TestAppContext| cx.update(|cx| hud::said_for_test(cx));
+        count(cx);
+        wait(cx, 1);
+        assert_eq!(said(cx), Some(Said::Starts(2)));
+        cx.update(|cx| hud::press_for_test(Press::Cancel, cx));
+        app.open_panel(cx)
+            .update(cx, |_, window, _| window.activate_window())
+            .expect("the panel");
+        wait(cx, 3);
+        assert_eq!((said(cx), runs()), (None, Vec::new()));
+        cx.update(panel::close);
+
+        count(cx);
+        wait(cx, 1);
+        count(cx);
+        wait(cx, 2);
+        assert_eq!(said(cx), Some(Said::Starts(1)), "the first one ended it");
+        wait(cx, 1);
+        assert!(matches!(said(cx), Some(Said::Not(_))), "the second one ran");
+        assert_eq!(runs().len(), 1);
+
+        count(cx);
+        wait(cx, 1);
+        cx.update(|cx| AppShell::dispatch_global_auto_type(shell.clone(), cx));
+        wait(cx, 3);
+        assert_eq!(runs().len(), 2, "the countdown went on behind the shortcut");
+    }
+
+    /// The shortcut is heard as well where there is no main window yet, and
+    /// while the panel is open.
+    #[gpui::test]
+    fn the_shortcut_never_ends_without_a_word(cx: &mut TestAppContext) {
+        use crate::ui::windows::panel;
+
+        let _state = panel::tests::open_app_without_a_window(cx, &[]);
+        cx.update(|cx| {
+            change_in_memory(cx, |settings| settings.auto_type_enabled = true);
+            let settings = crate::app::services::settings::SettingsStore::handle(cx);
+            let settings = settings.read(cx).get().clone();
+            hotkeys::reconcile(&settings, cx);
+        });
+        let auto_type = cx.update(|cx| hotkeys::registered(cx)).auto_type;
+        let press = |cx: &mut TestAppContext| {
+            fake::send(pressed(auto_type.expect("Auto-Type registered")));
+            cx.executor().advance_clock(Duration::from_millis(100));
+            cx.run_until_parked();
+            cx.update(|cx| hud::said_for_test(cx))
+        };
+        assert_eq!(press(cx), Some(Said::Not(Why::NotSetUp)));
+        cx.update(panel::open);
+        cx.run_until_parked();
+        assert_eq!(press(cx), Some(Said::Not(Why::QuickAccessIsOpen)));
     }
 
     fn in_front(app_name: &str, window_title: &str) -> autotype::ForegroundInfo {

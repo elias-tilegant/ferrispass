@@ -170,6 +170,13 @@ pub(crate) fn close(cx: &mut App) {
     cx.default_global::<Display>().newest += 1;
 }
 
+/// A click on a button of the display, for the tests of whoever uses it.
+#[cfg(test)]
+pub(crate) fn press_for_test(press: Press, cx: &mut App) {
+    let run = Run(cx.default_global::<Display>().newest);
+    carry_out(run, press, cx);
+}
+
 /// What the display says, for the tests of whoever has it say something.
 #[cfg(test)]
 pub(crate) fn said_for_test(cx: &App) -> Option<Said> {

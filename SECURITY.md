@@ -203,7 +203,12 @@ Accessibility, and uses it for three things: sending the keystrokes, reading
 the title of the window in front when an attempt starts, and asking which app
 has the keyboard before it types. FerrisPass does not use Screen Recording and
 never asks for it. The title is compared in memory, may be shown in a
-notification, and is not stored or logged.
+notification of the main window, and is not stored or logged.
+
+While another app is in front, a small display over it says what became of the
+typing. Somebody may be sharing that screen, so it names no entry, no user name
+and no title of a window, only the app that came to the front if that ended the
+typing. It never has the keyboard, and a lock takes it away.
 
 What the hotkey (⌃⌥⌘V by default) may type:
 
@@ -222,7 +227,9 @@ What the hotkey (⌃⌥⌘V by default) may type:
 
 With ⌘⇧T you select the entry and have three seconds to click the place where it
 shall go. FerrisPass types into whatever has the keyboard then, also into a
-panel, for example the login window of an app in the menu bar.
+panel, for example the login window of an app in the menu bar. The display
+counts the seconds and has a button that calls it off. Once the typing has
+begun, that button is gone.
 
 FerrisPass never types into itself. Before each step of the sequence it checks
 that the same running app is still in front and that the keyboard has not moved
