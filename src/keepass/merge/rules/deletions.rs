@@ -444,7 +444,16 @@ fn what_the_deletion_knew_is_not_asked_about() {
     entry.move_to(trash(&base)).expect("the trash");
     entry.times.location_changed = Some(at(5));
     delete_for_good(&mut gone, id, 8);
-    assert!(without_a_word(&base, &gone, id).entry(id).is_none());
+    // So nothing says there where it was before, but the last exchange does.
+    assert!(asked(&base, &gone, &NOBODY_KNOWS()).deleted.is_some());
+    let known = Known {
+        together: Some(at(3)),
+        ..Known::default()
+    };
+    let report = compare(&base, &gone, &known);
+    assert_eq!(report.questions(), []);
+    let merged = apply(&base, &gone, &Answers::default(), &report).expect("the merge");
+    assert!(merged.entry(id).is_none());
 }
 
 /// The other device had both passwords, took one and deleted the entry then. It
@@ -562,4 +571,90 @@ fn to_keep_a_folder_and_to_delete_it_are_asked_about() {
     let _clock = At::minute(40);
     let question = asked(&kept, &went, &Known::default());
     assert_eq!(question.thing, Thing::Folder(work.uuid()));
+}
+
+/// Not the same as something the deletion knew, only because the last version
+/// before it holds the same. That one can have been made here as well.
+#[test]
+fn an_entry_without_a_time_is_never_one_the_deletion_knew() {
+    let (mut base, id) = vault();
+    base.entry_mut(id).expect("it").times.last_modification = None;
+    let (mut ours, mut theirs) = (base.clone(), base);
+    set(&mut ours, id, 5, fields::PASSWORD, "second");
+    for _ in 0..2 {
+        change(&mut ours, id, 6, |_| {});
+        ours.entry_mut(id).expect("it").times.last_modification = None;
+    }
+    delete_for_good(&mut theirs, id, 10);
+    assert!(diff(&ours, &theirs).questions()[0].deleted.is_some());
+}
+
+/// Nobody believes the time of the deletion, and nobody knows when the two were
+/// last the same. So nothing says that the new password was known there.
+#[test]
+fn a_deletion_with_a_time_far_ahead_and_no_record_is_asked_about() {
+    let _clock = At::minute(20);
+    let (base, id) = vault();
+    let (mut ours, mut theirs) = (base.clone(), base);
+    set(&mut ours, id, 5, fields::PASSWORD, "second");
+    delete_elsewhere(&mut theirs, id, 40);
+    assert!(asked(&ours, &theirs, &NOBODY_KNOWS()).deleted.is_some());
+
+    let known = |minute| Known {
+        together: Some(at(minute)),
+        ..Known::default()
+    };
+    assert!(asked(&ours, &theirs, &known(4)).deleted.is_some());
+    let report = compare(&ours, &theirs, &known(6));
+    assert_eq!(report.questions(), []);
+    let merged = apply(&ours, &theirs, &Answers::default(), &report).expect("the merge");
+    assert!(merged.entry(id).is_none(), "it was known at the exchange");
+}
+
+/// As KeePassXC does it: only the move has a time.
+fn only_move(db: &mut Database, id: EntryId, minute: i64, to: GroupId) {
+    let mut entry = db.entry_mut(id).expect("the entry");
+    entry.move_to(to).expect("a folder");
+    entry.times.location_changed = Some(at(minute));
+}
+
+/// The deletion knew a move of that second and no change, or the other way
+/// round.
+#[test]
+fn a_change_in_the_second_of_a_move_there_is_not_known() {
+    let (base, id) = vault();
+    let (mut ours, mut theirs) = (base.clone(), base.clone());
+    set(&mut ours, id, 5, fields::PASSWORD, "second");
+    let bin = trash(&theirs);
+    only_move(&mut theirs, id, 5, bin);
+    delete_for_good(&mut theirs, id, 10);
+    assert!(asked(&ours, &theirs, &NOBODY_KNOWS()).deleted.is_some());
+
+    let (mut ours, mut theirs) = (base.clone(), base);
+    let root = ours.root().id();
+    only_move(&mut ours, id, 5, root);
+    set(&mut theirs, id, 5, fields::PASSWORD, "second");
+    delete_for_good(&mut theirs, id, 10);
+    assert!(asked(&ours, &theirs, &NOBODY_KNOWS()).deleted.is_some());
+}
+
+/// The clock that made the version both had was two minutes ahead. Put in order
+/// by time, the password from here stands before it.
+#[test]
+fn a_password_that_stands_before_what_the_deletion_knew_counts() {
+    for has_earlier in [false, true] {
+        let (mut base, id) = vault();
+        if has_earlier {
+            set(&mut base, id, 2, fields::PASSWORD, "both");
+        } else {
+            base.entry_mut(id).expect("it").times.last_modification = Some(at(2));
+        }
+        let both = value(&base, id, fields::PASSWORD);
+        let (mut ours, mut theirs) = (base.clone(), base);
+        set(&mut ours, id, 1, fields::PASSWORD, "only here");
+        set(&mut ours, id, 3, fields::PASSWORD, &both);
+        delete_for_good(&mut theirs, id, 4);
+        let is_asked = !diff(&ours, &theirs).questions().is_empty();
+        assert!(is_asked, "has an earlier version: {has_earlier}");
+    }
 }

@@ -8,8 +8,6 @@ use super::answered::seconds;
 use super::common::told;
 use super::*;
 
-const NOBODY_KNOWS: fn() -> Known = Known::default;
-
 /// "ours" at 5, "theirs" at 6.
 fn two_passwords(limit: Option<isize>) -> (Database, Database, EntryId) {
     let (mut base, id) = vault();

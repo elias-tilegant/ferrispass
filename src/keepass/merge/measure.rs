@@ -1,10 +1,13 @@
 //! What comparing and merging a large vault takes. Not a check: the times
 //! belong to a release build and to the Mac it runs on.
 
+use std::cell::Cell;
 use std::time::{Duration, Instant};
 
 use chrono::{NaiveDateTime, TimeDelta};
-use keepass::db::{Database, Entry, EntryId, History, Times, Value, fields};
+use keepass::db::{
+    CustomDataItem, CustomDataValue, Database, Entry, EntryId, History, Times, Value, fields,
+};
 
 use super::{Answers, Resolutions, Side, apply, apply_picks, diff};
 
@@ -116,7 +119,8 @@ fn with_versions(many: usize, kind: Versions) -> [Database; 2] {
             let password = match kind {
                 Versions::WithoutATime | Versions::NeverTheSameTime => 0,
                 Versions::InCommon => number,
-                Versions::AllOfOneTime => 2 * number + side,
+                Versions::AllOfOneTime | Versions::Answered => 2 * number + side,
+                Versions::AnsweredAllTheSame => side,
             };
             version.set_protected(fields::PASSWORD, format!("not-a-secret-{password}"));
             let minutes = (2 * number + side) as i64;
@@ -124,7 +128,7 @@ fn with_versions(many: usize, kind: Versions) -> [Database; 2] {
                 Versions::WithoutATime => None,
                 Versions::NeverTheSameTime => Some(start + TimeDelta::minutes(minutes)),
                 Versions::InCommon => Some(start + TimeDelta::minutes(number as i64)),
-                Versions::AllOfOneTime => Some(start),
+                _ => Some(start),
             };
             version
         });
@@ -135,6 +139,20 @@ fn with_versions(many: usize, kind: Versions) -> [Database; 2] {
         entry.history = Some(history);
         entry.set_unprotected(fields::TITLE, "An entry");
         entry.set_protected(fields::PASSWORD, format!("not-a-secret-now-{side}"));
+        if let Versions::Answered | Versions::AnsweredAllTheSame = kind {
+            let time = start.and_utc().timestamp();
+            let item = CustomDataItem {
+                value: Some(CustomDataValue::String(format!(
+                    "took {time} against {time}"
+                ))),
+                last_modification_time: None,
+            };
+            let key = format!("FerrisPass.Answer.{time}");
+            entry.custom_data.insert(key, item);
+        }
+        if let Versions::AnsweredAllTheSame = kind {
+            entry.set_protected(fields::PASSWORD, format!("not-a-secret-{side}"));
+        }
         entry.times.last_modification = Some(start + TimeDelta::days(100 + side as i64));
         db
     })
@@ -146,7 +164,19 @@ enum Versions {
     WithoutATime,
     NeverTheSameTime,
     AllOfOneTime,
+    /// The same, and somebody has written an answer about that time.
+    Answered,
+    AnsweredAllTheSame,
 }
+
+const EVERY: [Versions; 6] = [
+    Versions::InCommon,
+    Versions::WithoutATime,
+    Versions::NeverTheSameTime,
+    Versions::AllOfOneTime,
+    Versions::Answered,
+    Versions::AnsweredAllTheSame,
+];
 
 /// The shortest of three runs, so that something else on this Mac does not
 /// count.
@@ -180,16 +210,35 @@ fn time_for(many: usize, kind: Versions) -> [Duration; 2] {
 /// has changed every day for years stops the app.
 #[test]
 fn many_versions_take_as_long_as_they_are_many() {
-    for kind in [
-        Versions::InCommon,
-        Versions::WithoutATime,
-        Versions::NeverTheSameTime,
-        Versions::AllOfOneTime,
-    ] {
+    for kind in EVERY {
         let [few, many] = [200, 2_000].map(|many| time_for(many, kind));
         eprintln!("{kind:?}: {few:?} and {many:?}");
         for (few, many) in few.into_iter().zip(many) {
             assert!(many < few * 40, "{kind:?}: {few:?} and {many:?}");
         }
+    }
+}
+
+thread_local! {
+    static LOOKED: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Each time a part of a version is looked at.
+pub(super) fn looked() {
+    LOOKED.set(LOOKED.get() + 1);
+}
+
+/// The same, counted. No other program on this Mac can change that.
+#[test]
+fn no_version_is_looked_at_once_for_each_other_one() {
+    let looks = |many, kind| {
+        let [ours, theirs] = with_versions(many, kind);
+        LOOKED.set(0);
+        diff(&ours, &theirs);
+        LOOKED.get()
+    };
+    for kind in EVERY {
+        let [few, many] = [100, 1_000].map(|many| looks(many, kind));
+        assert!(few > 0 && many < few * 12, "{kind:?}: {few} and {many}");
     }
 }

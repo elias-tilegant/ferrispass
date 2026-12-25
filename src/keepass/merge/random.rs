@@ -107,9 +107,6 @@ enum Rare {
     WrongClock,
     /// One question more than there would be with a clock that is right.
     AskedByWrongClock,
-    /// An entry was taken out of the trash and is deleted all the same. If the
-    /// time of that were believed, it would stay, or somebody would be asked.
-    GoneByWrongClock,
     /// A secret is gone without a word. The vault keeps two versions at most,
     /// and a change that is older than the last exchange has come from a third
     /// device after it. Without the time of that exchange somebody would have
@@ -184,42 +181,41 @@ enum Rare {
 /// How often each of them comes up in the usual run, and in the first 14,000
 /// cases. A seed tells the same story every time, so these are counted and not
 /// guessed. More than that is a failure, and in the usual run none at all as well.
-const RARE_ONES: [(Rare, u64, u64); 23] = [
-    (Rare::WrongClock, 1, 15),
-    (Rare::AskedByWrongClock, 2, 84),
-    (Rare::GoneByWrongClock, 1, 1),
+const RARE_ONES: [(Rare, u64, u64); 22] = [
+    (Rare::WrongClock, 1, 32),
+    (Rare::AskedByWrongClock, 3, 114),
     (Rare::LostByAThird, 1, 2),
     (Rare::LostInOneSecond, 1, 17),
     (Rare::LostWith095, 1, 30),
     (Rare::LostBy095, 1, 14),
-    (Rare::SettledBy095, 1, 68),
-    (Rare::NewTime, 10, 292),
-    (Rare::BroughtBack, 1, 41),
-    (Rare::OneSecond, 1, 77),
-    (Rare::InBetween, 1, 57),
+    (Rare::SettledBy095, 1, 58),
+    (Rare::NewTime, 10, 299),
+    (Rare::BroughtBack, 1, 38),
+    (Rare::OneSecond, 1, 80),
+    (Rare::InBetween, 1, 56),
     (Rare::AskedAgain, 1, 3),
-    (Rare::AskedAsItSaid, 4, 237),
+    (Rare::AskedAsItSaid, 4, 239),
     (Rare::SixthAnswer, 1, 11),
     (Rare::AskedLater, 14, 443),
-    (Rare::NeverAtRest, 1, 39),
+    (Rare::NeverAtRest, 1, 38),
     (Rare::NotTheSame, 1, 9),
     (Rare::NoteByTime, 22, 1190),
-    (Rare::InTheTrash, 44, 2360),
-    (Rare::PushedOut, 1, 77),
-    (Rare::Invented, 1, 19),
+    (Rare::InTheTrash, 41, 2186),
+    (Rare::PushedOut, 1, 67),
+    (Rare::Invented, 1, 20),
     (Rare::LostByInvented, 1, 10),
 ];
 
 /// Cases that ask once more than they have to, with a clock a day ahead, and
 /// nobody has found out by which of these reasons. Nothing is lost in them.
-const NOT_UNDERSTOOD: [u64; 3] = [4597, 7733, 13218];
+const NOT_UNDERSTOOD: [u64; 2] = [7733, 13218];
 
 /// Part of the usual run next to the first 300. Each kind that does not come up
 /// there has a story here, so that its reason is shown every time. Without the
 /// rule about a deletion that knows of another folder 3056 fails, and 3092
 /// without the one that two versions made of the same are one.
-const ALSO: [u64; 14] = [
-    346, 427, 507, 659, 765, 1265, 1277, 1600, 3056, 3092, 3341, 4597, 8125, 10109,
+const ALSO: [u64; 13] = [
+    346, 415, 427, 507, 659, 765, 1265, 1277, 1600, 3056, 3092, 3341, 8125,
 ];
 
 const PIN: &str = "PIN";
@@ -397,9 +393,6 @@ struct World {
     /// The entries that had a time nobody believes, or were put together when
     /// the time of the last exchange was one.
     are_wrongly_dated: BTreeSet<Uuid>,
-    /// Entries that were taken out of the trash and are gone, for a reason that
-    /// was proven.
-    gone_is_known: RefCell<HashSet<EntryId>>,
     /// Those that had such a time themselves.
     have_a_wrong_time: BTreeSet<Uuid>,
     /// Whether the time of the last exchange between the two copies that are
@@ -531,7 +524,6 @@ impl World {
             just_answered: BTreeMap::new(),
             forget_together: HashSet::new(),
             are_wrongly_dated: BTreeSet::new(),
-            gone_is_known: RefCell::default(),
             have_a_wrong_time: BTreeSet::new(),
             is_exchange_wrong: false,
             gone_from_the_trash: HashSet::new(),
@@ -1097,24 +1089,7 @@ impl World {
                 if is_asked(report) || !self.is_live(copy, id) || !self.was_taken_back(copy, id) {
                     continue;
                 }
-                let stays = |known: &Known| {
-                    let [local, remote] = before.sides;
-                    let report = compare(local, remote, known);
-                    let mut answers = Answers::default();
-                    for question in report.questions() {
-                        answers.give(question.thing.clone(), Side::Local);
-                    }
-                    let merged = apply(local, remote, &answers, &report).expect("all answered");
-                    is_asked(&report) || merged.entry(id).is_some()
-                };
-                let mut right = self.known_by_a_right_clock(before).into_iter();
-                let is_known = right.any(|known| with_times_believed(|| stays(&known)));
-                assert!(
-                    self.is_rare(Rare::GoneByWrongClock, is_known),
-                    "{id:?} was taken back and goes\n{}",
-                    self.story()
-                );
-                self.gone_is_known.borrow_mut().insert(id);
+                panic!("{id:?} was taken back and goes\n{}", self.story());
             }
         }
     }
@@ -1415,23 +1390,52 @@ impl World {
         if !self.are_wrongly_dated.contains(&id.uuid()) {
             return false;
         }
-        let outcome = |known: &Known| {
-            let (is_asked, merged) = verdict(before.sides, known, id, field);
+        let outcome = |sides: [&Database; 2], known: &Known| {
+            let (is_asked, merged) = verdict(sides, known, id, field);
             let held = merged
                 .entry(id)
                 .and_then(|it| it.get(field).map(str::to_string));
             (is_asked, held)
         };
-        let now = outcome(before.known);
-        let mut right = self.known_by_a_right_clock(before).into_iter();
-        right.any(|known| is_it(&with_times_believed(|| outcome(&known)), &now))
-            || self.with_one_time(before.sides).is_some_and(|sides| {
-                let (is_asked, merged) = verdict([&sides[0], &sides[1]], before.known, id, field);
-                let held = merged
-                    .entry(id)
-                    .and_then(|it| it.get(field).map(str::to_string));
-                is_it(&(is_asked, held), &now)
+        let now = outcome(before.sides, before.known);
+        self.is_other_by_a_right_clock(before, before.sides, |sides, known| {
+            is_it(&outcome(sides, known), &now)
+        })
+    }
+
+    /// Whether `is_other` says so with each time that a right clock would have
+    /// given: as if the day had come, or without what was ahead.
+    fn is_other_by_a_right_clock(
+        &self,
+        before: &Before<'_>,
+        sides: [&Database; 2],
+        is_other: impl Fn([&Database; 2], &Known) -> bool,
+    ) -> bool {
+        let known = self.known_by_a_right_clock(before);
+        let mut believed = known.iter();
+        if believed.any(|known| with_times_believed(|| is_other(sides, known))) {
+            return true;
+        }
+        let right = [self.with_one_time(sides), self.with_right_times(sides)];
+        right.iter().flatten().any(|[local, remote]| {
+            let mut known = known.iter();
+            known.any(|known| is_other([local, remote], known))
+        })
+    }
+
+    /// The two copies, if no clock had been a day ahead. Each version stands
+    /// where it was made then.
+    fn with_right_times(&self, sides: [&Database; 2]) -> Option<[Database; 2]> {
+        let believed = self.now + super::MAX_CLOCK_SKEW;
+        let mut is_wrong = false;
+        let sides = sides.map(|db| {
+            with_times(db, |_, time| {
+                let ahead = time.filter(|time| *time > believed);
+                is_wrong |= ahead.is_some();
+                ahead.map(|time| time - TimeDelta::days(1)).or(time)
             })
+        });
+        is_wrong.then_some(sides)
     }
 
     /// Two devices have settled the same thing, each on its own, and only one of
@@ -1457,32 +1461,14 @@ impl World {
         });
         let mut is_one = false;
         let sides = [0, 1].map(|side| {
-            let mut db = sides[side].clone();
-            for entry in sides[side].iter_all_entries() {
-                let mut contents = Contents::default();
-                let id = entry.id();
-                let mut every: Vec<Option<NaiveDateTime>> = Vec::new();
-                for version in super::common::line_of(&entry) {
-                    let own = version.times.last_modification;
-                    let digest = history_version_digest(&version, &mut contents);
-                    let there = times[1 - side].get(&(id, digest)).filter(|_| is_wrong(own));
-                    is_one |= there.is_some();
-                    every.push(there.copied().unwrap_or(own));
-                }
-                let mut entry = db.entry_mut(id).expect("the same entry");
-                entry.times.last_modification = every.pop().expect("the one of now");
-                if entry.history.is_some() {
-                    let mut versions: Vec<Entry> = history::oldest_first(&entry.as_ref())
-                        .iter()
-                        .map(|version| Entry::clone(version))
-                        .collect();
-                    for (version, time) in versions.iter_mut().zip(every) {
-                        version.times.last_modification = time;
-                    }
-                    entry.history = Some(history::history_of(versions));
-                }
-            }
-            db
+            let mut contents = Contents::default();
+            with_times(sides[side], |version, own| {
+                let digest = history_version_digest(version, &mut contents);
+                let there = times[1 - side].get(&(version.id(), digest));
+                let there = there.filter(|_| is_wrong(own));
+                is_one |= there.is_some();
+                there.copied().unwrap_or(own)
+            })
         });
         is_one.then_some(sides)
     }
@@ -2112,15 +2098,11 @@ impl World {
                         Rare::AskedLater
                     };
                     let is_by_a_wrong_clock = || {
-                        let sides = [&local, &remote].map(Database::clone);
-                        let mut right = self.known_by_a_right_clock(&before).into_iter();
-                        let is_asked = |known: &Known| {
-                            self.is_asked_again(&sides, known, &answers, &question.thing)
+                        let is_other = |sides: [&Database; 2], known: &Known| {
+                            let sides = sides.map(Database::clone);
+                            !self.is_asked_again(&sides, known, &answers, &question.thing)
                         };
-                        right.any(|known| with_times_believed(|| !is_asked(&known)))
-                            || self.with_one_time([&local, &remote]).is_some_and(|sides| {
-                                !self.is_asked_again(&sides, &known, &answers, &question.thing)
-                            })
+                        self.is_other_by_a_right_clock(&before, [&local, &remote], is_other)
                     };
                     self.is_rare(Rare::AskedAsItSaid, said_so(question))
                         || self.is_rare(why, is_by_the_limit())
@@ -2514,7 +2496,6 @@ impl World {
                 }
                 Happened::Restored => {
                     let is_fine = db.entry(id).is_some()
-                        || self.gone_is_known.borrow().contains(&id)
                         || self.is_rare(Rare::SettledBy095, self.settled_by_0_9_5.contains(&id));
                     assert!(is_fine, "{id:?} was taken back\n{}", story());
                 }
@@ -2603,6 +2584,31 @@ fn field_of(one: &Difference) -> Option<&'static str> {
         What::Notes => Some(fields::NOTES),
         _ => None,
     }
+}
+
+/// The same copy with other times of its versions, in the order of those.
+fn with_times(
+    db: &Database,
+    mut time: impl FnMut(&EntryRef<'_>, Option<NaiveDateTime>) -> Option<NaiveDateTime>,
+) -> Database {
+    let mut changed = db.clone();
+    for entry in db.iter_all_entries() {
+        let mut versions: Vec<Entry> = Vec::new();
+        for version in super::common::line_of(&entry) {
+            let time = time(&version, version.times.last_modification);
+            let mut version = Entry::clone(&version);
+            version.times.last_modification = time;
+            versions.push(version);
+        }
+        let mut entry = changed.entry_mut(entry.id()).expect("the same entry");
+        let now = versions.pop().expect("the one of now");
+        entry.times.last_modification = now.times.last_modification;
+        if entry.history.is_some() {
+            versions.sort_by_key(|version| version.times.last_modification);
+            entry.history = Some(history::history_of(versions));
+        }
+    }
+    changed
 }
 
 /// As if the day had come that a clock was ahead by.

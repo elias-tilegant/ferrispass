@@ -6,7 +6,7 @@ The rules under the page "Differences": what counts as a difference between two 
 
 **What only one side has changed is kept, field by field.** A new password on one Mac and a new note on the other end up in one entry. Both versions stay among the earlier ones, as far as the vault keeps any.
 
-**Who changed what is read from the versions, not from the clocks.** For each field `common.rs` goes back from the current version of one copy to the last one the other copy has as well, by time and by content. The side that has gone on from there has the news. Another order of the earlier versions, a trimmed list, equal times and an entry that went back to what it held before don't get in its way.
+**Who changed what is read from the versions, not from the clocks.** For each field `common.rs` goes back from the current version of one copy to the last one the other copy has as well, by time and by content. The side that has gone on from there has the news. A trimmed list, equal times and an entry that went back to what it held before don't get in its way. If both lists have what the other side holds now, in another order, nothing says which was last: a secret is asked about, and everything else goes by its time.
 
 **A secret is never settled without a word if nobody can tell.** Secrets are the password, the one-time key, a passkey and every hidden field.
 
@@ -30,7 +30,9 @@ The rules under the page "Differences": what counts as a difference between two 
 | in the trash, nothing new | is deleted |
 | a question about it is still open | asked |
 
-In the trash nobody is asked, as long as the version that loses stays among the earlier ones. There is one exception: somebody has kept an entry in spite of a deletion, and somebody else has agreed to that deletion and has it in the trash. Those are two opposite answers, so it is asked about.
+If an entry ends up in the trash, nobody is asked about it as long as the version that loses stays among the earlier ones. If somebody has taken it out again, or its folder is asked about, it is asked about like any other. There is one exception: somebody has kept an entry in spite of a deletion, and somebody else has agreed to that deletion and has it in the trash. Those are two opposite answers, so it is asked about.
+
+An entry without a time is never one the deletion knew. A change in the second of a move does not count as that move, and the other way round.
 
 What somebody sees of this: an entry that was deleted for good elsewhere can still be in the trash here, because this Mac had a version the other one had never seen.
 
@@ -62,7 +64,7 @@ The random test (`src/keepass/merge/random.rs`) lets two or three Macs change on
 
 ### A password can go without a question
 
-**What helps: keep more versions, and update every Mac.** In a merge by these rules a password is lost only in vaults that keep two earlier versions or fewer. With the ten that KeePass and KeePassXC set by themselves it is still among them. The other three ways come at the end.
+**What helps: keep more versions, and update every Mac.** In a merge by these rules a password is lost only in vaults that keep two earlier versions or fewer. With the ten that KeePass and KeePassXC set by themselves it is still among them. The other two ways come at the end.
 
 - **Two changes in one second** (17 stories, among them 427, 2340 and 8258). Times in a KDBX file have no fractions. If one password is changed on two Macs in the same second, an answer about one of the two counts for the other one as well.
 - **A Mac that was offline** (2: 8125 and 10540). Somebody changes a password at 10:05 on a Mac without a connection. The other two sync at 10:10, and the first one gets there at 10:20. By its time that change is older than the last exchange, so it looks known. No version is left that says something else.
@@ -70,7 +72,6 @@ The random test (`src/keepass/merge/random.rs`) lets two or three Macs change on
 - **An answer nobody has given** (10, among them 3341 and 5981). Damaged markers count for nothing. One with times that could be real counts as an answer. Whoever can write that has opened the vault with its password. They could replace the passwords in it as well, and in an entry without versions the old one would be gone too, in every KeePass program.
 - **Pushed out later** (77, 3 of them with ten versions, among them 612, 735 and 2026). Nobody is asked in the trash as long as the other password stays among the earlier versions. To another Mac that looks like somebody's decision. What comes later can then push that version out. The same can happen after one of the reasons above. Told once more in a vault that keeps all versions, the password is there in every one of these stories.
 - **FerrisPass up to 0.9 loses it itself** (14, among them 961, 1265 and 1908). It throws a version away that does not fit any more, and follows a deletion although the entry was changed since. These rules can't bring that back.
-- **An entry taken out of the trash, with a clock a day ahead** (10109). A program that writes no record has deleted it for good elsewhere. If the clock of that Mac was a day ahead at the last exchange, everything done since looks older than that, and the entry goes.
 
 ### Somebody is asked once too often
 
@@ -78,7 +79,8 @@ The random test (`src/keepass/merge/random.rs`) lets two or three Macs change on
 - An entry keeps its latest five answers. Two Macs that go on answering one question in two ways get asked again.
 - A merge that was settled without a person can get two times on two Macs, if one of them does not believe the clock of the other. Then nothing says that it is one version. A time that did not depend on that would either hand on a date years ahead, or make the later change look like the older one.
 - The first sync after an update from 0.9 asks about a password if the versions do not say who has changed it. Nobody has written down before when the last exchange was.
-- In 3 of the 14,000 stories (4597, 7733 and 13218), all with a clock a day ahead, nobody has found out which of these reasons it is.
+- If a clock a day ahead has put the versions of one of the two lists into another order, the lists contradict each other (992, 3952, 12496).
+- In 2 of the 14,000 stories (7733 and 13218), both with a clock a day ahead, the test could not prove which of these reasons it is.
 
 ### Something else than the latest can be on top
 
@@ -93,7 +95,7 @@ Nothing is lost by these. The other one is among the earlier versions, as far as
 
 ### What the files cannot say
 
-- A deletion by KeePassXC or by FerrisPass up to 0.9 leaves no record of what was known. It is asked about if the entry was changed after the deletion or after `together`. Else it goes by the time.
+- A deletion by KeePassXC or by FerrisPass up to 0.9 leaves no record of what was known. It is asked about if the entry was changed after the deletion or after `together`, or if nobody believes the time of the deletion and nobody knows when the last exchange was. Else it goes.
 - A program that drops plugin data drops the markers too. Then an answer is a change like any other.
 - Two deletions of one entry in one second leave one record.
 

@@ -477,3 +477,42 @@ fn a_hidden_field_only_one_side_has_is_asked_about_with_its_cover() {
     let merged = answered(&ours, &theirs, &Known::default(), Side::Remote);
     assert!(merged.entry(id).expect("it").get("PIN").is_none());
 }
+
+/// The clock of the first Mac is two minutes ahead. The second one has replaced
+/// its password, and another program has gone by the times there: the password
+/// that was replaced is the current one. Nothing says which is right.
+#[test]
+fn two_lists_in_another_order_are_asked_about() {
+    let (base, id) = vault();
+    let (mut ours, mut theirs) = (base.clone(), base);
+    set(&mut ours, id, 2, fields::PASSWORD, "replaced");
+    set(&mut ours, id, 1, fields::PASSWORD, "new");
+    set(&mut theirs, id, 1, fields::PASSWORD, "new");
+    set(&mut theirs, id, 2, fields::PASSWORD, "replaced");
+    let question = asked(&ours, &theirs, &NOBODY_KNOWS());
+    assert_eq!(whats(&question), [What::Password]);
+}
+
+/// It was thrown away there, and moved here after that. So it ends up where
+/// everybody can see it, and the password is asked about as anywhere else.
+#[test]
+fn a_password_is_asked_about_if_the_entry_leaves_the_trash() {
+    let (base, id) = vault();
+    let (mut ours, mut theirs) = (base.clone(), base);
+    let (bin, root) = (trash(&ours), ours.root().id());
+    set(&mut ours, id, 5, fields::PASSWORD, "ours");
+    set(&mut theirs, id, 10, fields::PASSWORD, "theirs");
+    let move_to = |db: &mut Database, minute, to| {
+        let mut entry = db.entry_mut(id).expect("it");
+        entry.move_to(to).expect("a folder");
+        entry.times.location_changed = Some(at(minute));
+    };
+    move_to(&mut theirs, 10, bin);
+    move_to(&mut ours, 12, root);
+    let question = asked(&ours, &theirs, &NOBODY_KNOWS());
+    assert_eq!(whats(&question), [What::Password]);
+
+    // Thrown away after that: nobody is asked.
+    move_to(&mut theirs, 14, bin);
+    assert_eq!(diff(&ours, &theirs).questions(), []);
+}

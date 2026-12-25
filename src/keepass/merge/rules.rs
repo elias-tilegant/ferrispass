@@ -103,6 +103,8 @@ fn delete_for_good(db: &mut Database, id: EntryId, minute: i64) {
     deleted::note(db, [(id.uuid(), record)]);
 }
 
+const NOBODY_KNOWS: fn() -> Known = Known::default;
+
 /// What a question was about that nobody has answered.
 const CONTENT: Open = Open {
     content: true,
@@ -787,7 +789,8 @@ fn what_was_entered_and_taken_back_is_not_deleted_without_a_word() {
 
 /// The clock of the other Mac is a day ahead. Its list has the first version
 /// behind the second one, because of its time. This side went back to the first
-/// password and not to that version.
+/// password and not to that version. If that Mac has put the two together, its
+/// list contradicts the one here, and somebody is asked about the password.
 #[test]
 fn an_old_version_with_a_time_far_ahead_is_not_an_answer() {
     let ahead = 60 * 24 * 4;
@@ -810,7 +813,13 @@ fn an_old_version_with_a_time_far_ahead_is_not_an_answer() {
         let theirs = without_a_word(&theirs, &ours, id);
         CLOCK.set(None);
         set(&mut ours, id, 20, fields::PASSWORD, "first");
-        let merged = without_a_word(&ours, &theirs, id);
+        let questions = diff(&ours, &theirs);
+        let is_sorted_by_it = usize::from(clock.is_some());
+        assert_eq!(questions.questions().len(), is_sorted_by_it, "{is_moved}");
+        for question in questions.questions() {
+            assert_eq!(whats(question), [What::Password], "{is_moved}");
+        }
+        let merged = answered(&ours, &theirs, &NOBODY_KNOWS(), Side::Local);
         assert_eq!(value(&merged, id, fields::PASSWORD), "first", "{is_moved}");
         assert_eq!(value(&merged, id, fields::NOTES), "a note", "{is_moved}");
     }

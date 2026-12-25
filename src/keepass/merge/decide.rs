@@ -130,9 +130,9 @@ pub(super) struct Judge<'k> {
 }
 
 impl Judge<'_> {
-    /// `is_live` is false on a side that has the entry in its trash. If one
-    /// has, nobody is asked about it as long as what loses stays among the
-    /// earlier versions.
+    /// `is_live` is false on a side that has the entry in its trash. If that is
+    /// where it is going to be, nobody is asked about it as long as what loses
+    /// stays among the earlier versions.
     pub(super) fn entry(
         &mut self,
         ours: &EntryRef<'_>,
@@ -147,9 +147,10 @@ impl Judge<'_> {
         } else {
             place(ours, theirs, is_live, known.open_about(&thing).place)
         };
+        let is_live = !ends_in_trash(ours, theirs, is_live, place.as_ref());
         EntryPlan {
             id: ours.id(),
-            content: self.content(ours, theirs, is_live == [true; 2], place.is_some()),
+            content: self.content(ours, theirs, is_live, place.is_some()),
             place,
             covers: [covers_more(ours, theirs), covers_more(theirs, ours)],
         }
@@ -542,6 +543,31 @@ fn settled_time(
 
 fn folder_differs(ours: &EntryRef<'_>, theirs: &EntryRef<'_>) -> bool {
     ours.parent().id() != theirs.parent().id()
+}
+
+/// Whether an entry is in the trash after the merge. Not while somebody still
+/// has to say where it belongs. And not if it is in a folder only one side has
+/// thrown away: that one can come back.
+fn ends_in_trash(
+    ours: &EntryRef<'_>,
+    theirs: &EntryRef<'_>,
+    is_live: [bool; 2],
+    place: Option<&Place>,
+) -> bool {
+    let winner = match place {
+        Some(Place::Asked(_)) => return false,
+        Some(Place::Settled { winner, .. }) => Some(*winner),
+        // The library goes by the later move.
+        None if folder_differs(ours, theirs) => {
+            claimed_later([ours, theirs].map(|entry| told(entry.times.location_changed)))
+        }
+        _ => None,
+    };
+    match winner {
+        Some(Side::Local) => !is_live[0],
+        Some(Side::Remote) => !is_live[1],
+        None => is_live == [false; 2],
+    }
 }
 
 /// Where the entry is, by the clock of its own that a move has.
