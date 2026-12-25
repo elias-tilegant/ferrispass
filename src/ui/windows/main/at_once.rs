@@ -114,8 +114,6 @@ impl MainView {
         }
         self.acted(window, cx);
         self.bring_the_row_into_view(window, cx);
-        if matches!(click, ClickEvent::Mouse(_)) {
-            self.noticed.rests.for_another_page();
-        }
+        self.another_page_came(click);
     }
 }

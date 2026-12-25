@@ -7,7 +7,7 @@ use super::menu::MenuKind;
 use super::*;
 use crate::app::actions::{
     CopyCode, CopyPassword, CopyUrl, CopyUsername, DeleteEntry, DuplicateEntry, EditEntry,
-    MoveEntryToGroup, OpenWhatsNew, PerformAutoTypeForSelected,
+    MainToggleStar, MoveEntryToGroup, OpenWhatsNew, PerformAutoTypeForSelected,
 };
 use crate::app::registry::CommandId;
 use crate::ui::vm::main::{Place, Zone};
@@ -17,13 +17,13 @@ const ANYWHERE: [&str; 5] = ["user", "password", "code", "address", "type"];
 /// What a key means that is there for a folder too.
 const EITHER: [&str; 2] = ["edit", "delete"];
 /// What it means only for the entry.
-const FROM_THE_LIST: [&str; 2] = ["duplicate", "move"];
+const FROM_THE_LIST: [&str; 3] = ["star", "duplicate", "move"];
 /// ⌘C on the page about a version is there for the text somebody selects.
 const TEXT: [&str; 1] = ["user"];
 
 impl App {
     fn offered(&self, cx: &mut TestAppContext) -> Vec<&'static str> {
-        let commands: [(&'static str, &dyn gpui::Action); 9] = [
+        let commands: [(&'static str, &dyn gpui::Action); 10] = [
             ("user", &CopyUsername),
             ("password", &CopyPassword),
             ("code", &CopyCode),
@@ -31,6 +31,7 @@ impl App {
             ("type", &PerformAutoTypeForSelected),
             ("edit", &EditEntry),
             ("delete", &DeleteEntry),
+            ("star", &MainToggleStar),
             ("duplicate", &DuplicateEntry),
             ("move", &MoveEntryToGroup),
         ];
@@ -99,6 +100,20 @@ fn a_folder_has_what_its_keys_do(cx: &mut TestAppContext) {
         &[&EITHER],
         "on a folder beside the page about a version",
     );
+
+    // One of the trash is a row of its list, and has a page.
+    app.keys(cx, "escape");
+    app.keys_to_folder(cx, "Work");
+    app.keys(cx, "cmd-backspace");
+    app.with(cx, |view, window, cx| {
+        view.go_to(Place::Trash, window, cx);
+        view.take_focus(window, cx);
+    });
+    app.keys(cx, "home");
+    app.view.read_with(cx, |view, _| {
+        assert!(view.vm.page().and_then(Page::folder).is_some());
+    });
+    app.has(cx, &[&EITHER], "with a folder of the trash on the page");
 }
 
 /// It goes with the entry, also when nobody here has taken it away.

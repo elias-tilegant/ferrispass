@@ -425,24 +425,14 @@ impl MainView {
             let undecided = entry.and_then(|page| page.undecided.as_ref());
             if let Some(thing) = undecided.map(|undecided| undecided.thing.clone()) {
                 main.open_differences(Some(&thing), window, cx);
+                main.another_page_came(click);
             }
         });
     }
 
-    /// "Look at it" in the notice that nothing is saved.
-    pub(super) fn look_at_the_failed_save(
-        &mut self,
-        click: &ClickEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.verb_above_the_buttons(click, window, cx, Self::about_the_failed_save);
-    }
-
-    /// Such a line comes up by itself, so a click counts once it has stood there
-    /// for a moment. The page it leads to comes up under the mouse, where the
-    /// second half of a double click means nothing.
-    fn verb_above_the_buttons(
+    /// Such a line comes up by itself, so a press counts once it has stood there
+    /// for a moment.
+    pub(super) fn verb_above_the_buttons(
         &mut self,
         click: &ClickEvent,
         window: &mut Window,
@@ -450,12 +440,8 @@ impl MainView {
         goes: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>),
     ) {
         let began = self.began(click, cx).at;
-        if !self.means_the_buttons(began, window, cx) {
-            return;
-        }
-        goes(self, window, cx);
-        if matches!(click, ClickEvent::Mouse(_)) {
-            self.noticed.rests.for_another_page();
+        if self.means_the_buttons(began, window, cx) {
+            goes(self, window, cx);
         }
     }
 
@@ -481,7 +467,8 @@ impl MainView {
     /// and the file has none.
     fn go_on_deciding(&mut self, click: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.vm.all_decided().is_some() {
-            return self.go_on_from_all_decided(window, cx);
+            self.go_on_from_all_decided(window, cx);
+            return self.another_page_came(click);
         }
         let Some(page) = self.vm.difference().cloned() else {
             return;
@@ -506,9 +493,7 @@ impl MainView {
             return;
         };
         self.go_on_with_row(&next.key, window, cx);
-        if matches!(click, ClickEvent::Mouse(_)) {
-            self.noticed.rests.for_another_page();
-        }
+        self.another_page_came(click);
     }
 
     /// "Later" decides nothing and goes back to where somebody came from. So
@@ -526,9 +511,13 @@ impl MainView {
             return;
         }
         self.go_back(window, cx);
+        self.another_page_came(click);
+    }
+
+    /// The second half of a double click does not mean what is under the mouse
+    /// now.
+    pub(super) fn another_page_came(&mut self, click: &ClickEvent) {
         if matches!(click, ClickEvent::Mouse(_)) {
-            // The second half of a double click does not mean what is under
-            // the mouse now.
             self.noticed.rests.for_another_page();
         }
     }

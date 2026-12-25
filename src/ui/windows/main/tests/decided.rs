@@ -5,7 +5,7 @@ use super::asked::both_changed;
 use super::decide::{A_MOMENT, asks};
 use super::list::Says;
 use super::*;
-use crate::app::actions::{MoveEntryToGroup, OpenWhatsNew};
+use crate::app::actions::{MainNewFolder, MoveEntryToGroup, OpenWhatsNew};
 use crate::app::differences::made_up::MadeUp;
 use crate::app::differences::{Phase, Then};
 use crate::keepass::merge::Side;
@@ -251,6 +251,35 @@ fn all_decided_leads_on(cx: &mut TestAppContext) {
         assert!(app.is_on_the_list(cx));
         begin(cx);
     }
+    // A press before the frame that has no button there any more.
+    let (_, nowhere) = rows
+        .iter()
+        .find(|(behind, _)| behind.is_none())
+        .expect("one");
+    app.with(cx, |view, window, cx| view.click_row(nowhere, window, cx));
+    assert!(app.is_all_decided(cx).is_some() && app.shown(cx).is_none());
+}
+
+/// The second half of a double click on the button presses nothing on the page
+/// of the entry.
+#[gpui::test]
+fn a_double_click_on_the_way_on_goes_one_step(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    app.lock_screen_is_gone(cx);
+    let system = app.pick(cx, "NHD 200");
+    let question = about(asked_about::two_passwords(), &system);
+    app.has_to_decide(cx, answered(vec![question]));
+    app.goes_to_the_differences(cx);
+    app.made_up_is_saved(cx);
+    app.wait(cx, QUESTION_RESTS);
+    app.click_on(cx, "fp-main-action");
+    assert_eq!(app.shown(cx), Some(system));
+    app.wait(cx, Duration::from_millis(200));
+    app.click_on(cx, "fp-main-action");
+    assert_eq!(launches().len(), 0);
+    app.wait(cx, QUESTION_RESTS);
+    app.click_on(cx, "fp-main-action");
+    assert_eq!(launches().len(), 1);
 }
 
 /// "To the entry" leads there also when the answer has given it another folder
@@ -425,13 +454,18 @@ fn the_form_waits_for_the_dialog(cx: &mut TestAppContext) {
     assert_eq!(app.edited(cx), Some(entry));
 }
 
-/// Whoever searches while the answers are saved, or reads what is new, is
-/// somewhere else. No form opens over that, and the page says it once somebody
-/// is back.
+/// Whoever searches while the answers are saved, writes the name of a folder or
+/// reads what is new, is somewhere else. No form opens over that, and the page
+/// says it once somebody is back.
 #[gpui::test]
 fn nothing_opens_somewhere_else(cx: &mut TestAppContext) {
     type Goes = fn(&App, &mut TestAppContext);
-    let ways: [(&str, Goes); 2] = [
+    let ways: [(&str, Goes); 4] = [
+        ("the empty search field", |app, cx| app.keys(cx, "cmd-f")),
+        ("the name of a folder", |app, cx| {
+            app.dispatch(cx, &MainNewFolder);
+            assert!(app.view.read_with(cx, |view, _| view.naming.is_some()));
+        }),
         ("a search", |app, cx| {
             app.keys(cx, "cmd-f");
             app.see(cx).simulate_input("mail");
@@ -460,10 +494,11 @@ fn nothing_opens_somewhere_else(cx: &mut TestAppContext) {
             app.goes_to_the_differences(cx);
             goes(&app, cx);
             let there = |cx: &mut TestAppContext| {
-                let shown = app.shown(cx);
                 app.with(cx, |view, window, cx| {
-                    let keys = window.focused(cx);
-                    (shown, view.vm.query().to_string(), view.shows_news(), keys)
+                    let (names, news) = (view.naming.is_some(), view.shows_news());
+                    let found = view.shown().filter(|_| view.vm.is_searching());
+                    let query = view.vm.query().to_string();
+                    (names, news, found.cloned(), query, window.focused(cx))
                 })
             };
             let before = there(cx);

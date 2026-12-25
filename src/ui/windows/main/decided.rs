@@ -109,12 +109,15 @@ impl MainView {
 
     /// The question is decided and the answer is in the file: what somebody
     /// wanted to do with the entry opens by itself, as the page has said. Not
-    /// if the answer took the entry away.
+    /// if the answer took the entry away, or if somebody writes something else.
     pub(super) fn go_on_with_the_wish(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((key, then)) = self.wish.take() else {
             return;
         };
-        if self.is_editing() || !self.vm.is_live(&key) {
+        // A form would take what somebody types into the name of a folder or is
+        // about to search for. "All decided" leads to the entry as well.
+        let writes = self.naming.is_some() || self.search_has_focus(window, cx);
+        if writes || self.is_editing() || !self.vm.is_live(&key) {
             return;
         }
         self.back_to_the_entry(&key, window, cx);

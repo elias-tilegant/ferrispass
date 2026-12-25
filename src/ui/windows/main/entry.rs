@@ -352,10 +352,17 @@ impl On<'_> {
         let verb = QuietVerb::new("main-notice-verb", verb);
         line.verb(match notice {
             Notice::NotSaved(unsaved) => match InTheBar::of(unsaved.trouble) {
-                InTheBar::Choose => verb.on_click(on(self.this, MainView::look_at_the_failed_save)),
+                InTheBar::Choose => verb.on_click(on(self.this, |main, click, window, cx| {
+                    main.verb_above_the_buttons(click, window, cx, |main, window, cx| {
+                        main.about_the_failed_save(window, cx);
+                        main.another_page_came(click);
+                    });
+                })),
                 InTheBar::WhatToDo => verb.on_click(on(self.this, |main, click, window, cx| {
-                    window.dispatch_action(Box::new(SaveVault), cx);
-                    main.back_to_the_list(click, window, cx);
+                    main.verb_above_the_buttons(click, window, cx, |main, window, cx| {
+                        window.dispatch_action(Box::new(SaveVault), cx);
+                        main.back_to_the_list(click, window, cx);
+                    });
                 })),
             }
             .busy(unsaved.trying),

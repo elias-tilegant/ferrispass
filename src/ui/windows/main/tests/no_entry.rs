@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 
 use gpui::KeyBinding;
+use gpui_component::input::Copy;
 
 use super::super::commands::{commands, is_a_key_of};
 use super::menu::MenuKind;
@@ -284,6 +285,8 @@ fn a_folder_that_has_just_come_up_is_silent(cx: &mut TestAppContext) {
         assert_eq!(said(&app, cx), None, "{key}");
     }
     app.wait(cx, QUESTION_RESTS);
+    assert!(!app.uses_up(cx, "cmd-d"), "a folder has no star");
+    assert_eq!(said(&app, cx), None);
     app.keys(cx, "cmd-e");
     assert_eq!(said(&app, cx), Some(tr!("main.folder.restore_first")));
 }
@@ -327,6 +330,11 @@ fn what_is_left_out_is_what_says_it(cx: &mut TestAppContext) {
                     says.insert(key.unparse());
                 }
                 let action = binding.action();
+                // The Kit listens for ⌘C in every window, for selected text.
+                // Without any it lets the key go on.
+                if action.as_any().is::<Copy>() {
+                    continue;
+                }
                 let is_of_it = is_a_key_of(&[action.as_any().type_id()], key, window, cx);
                 if is_of_it && window.is_action_available(action, cx) {
                     offered.insert(key.unparse());
@@ -346,23 +354,24 @@ fn what_is_left_out_is_what_says_it(cx: &mut TestAppContext) {
     assert_eq!(says, expected);
     assert!(deletes, "it is left out as well");
     assert!(offered.contains("cmd-f"), "the search is there");
-    assert!(says.is_disjoint(&offered));
+    let both: Vec<_> = says.intersection(&offered).collect();
+    assert!(both.is_empty(), "{both:?}");
 
     // In the sidebar two of them are about no entry in any case.
     app.keys_on(cx, Zone::Top, "Favorites");
     let (says, ..) = of_the_window(cx);
     let silent = ["cmd-d", "cmd-e"].map(|key| Keystroke::parse(key).expect("a key").unparse());
-    let left: BTreeSet<_> = expected
-        .iter()
-        .cloned()
-        .filter(|key| !silent.contains(key))
-        .collect();
+    let left = expected.iter().filter(|key| !silent.contains(key));
+    let left: BTreeSet<_> = left.cloned().collect();
     assert_eq!(says, left);
 
     app.pick(cx, "Garden");
+    app.with(cx, |view, window, cx| view.take_focus(window, cx));
+    assert!(app.is_on_the_list(cx));
     let (says, offered, deletes) = of_the_window(cx);
     assert_eq!(says, BTreeSet::new());
-    assert!(!deletes && offered.is_superset(&expected));
+    let missing: Vec<_> = expected.difference(&offered).collect();
+    assert!(missing.is_empty() && !deletes, "{missing:?}");
 }
 
 /// macOS beeps for a key that is not used up and that the menu bar has gray.
@@ -400,7 +409,7 @@ fn a_silent_key_goes_on(cx: &mut TestAppContext) {
 /// It is a command like the others: a menu that is open goes.
 #[gpui::test]
 fn a_key_that_says_it_closes_a_menu(cx: &mut TestAppContext) {
-    let app = open(cx, household());
+    let app = open(cx, consultant());
     app.open_menu(cx, MenuKind::Kinds);
     app.wait(cx, QUESTION_RESTS);
     app.keys(cx, "cmd-shift-c");

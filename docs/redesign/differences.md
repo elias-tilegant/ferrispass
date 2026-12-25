@@ -116,7 +116,7 @@ Below an answer that was given a button leads on to the next question without on
 
 **"All decided"** says that the file has the answers, with a row for each of them (`src/ui/vm/main/differences/decided.rs`). A row leads to its entry or folder. One of a setting, or of something that is deleted, leads nowhere, so nothing happens under the pointer there. The button leads to the only entry, wherever the answer has put it, or to all of them, and Escape to where somebody came from. During a search nothing comes up, and the page is there afterwards. The page comes up by itself, so a press counts after 300 ms here too.
 
-**Editing an entry in question.** ⌘E and "Change password" lead to the question first, and the page says so. Once every question has an answer and the file has them, the form opens by itself, where they wanted to begin. "Later", Escape and another place take that back. If somebody searches at that moment or reads what is new, no form opens. The star, the folder, the icon and the trash ask nothing.
+**Editing an entry in question.** ⌘E and "Change password" lead to the question first, and the page says so. Once every question has an answer and the file has them, the form opens by itself, where they wanted to begin. "Later", Escape and another place take that back. If somebody searches at that moment, writes the name of a folder or reads what is new, no form opens. The star, the folder, the icon and the trash ask nothing.
 
 A sentence warns of the other side only where it would be gone. A setting can be set again at any time, so nothing is said about its other value. If fewer earlier versions per entry would delete some, that is said, and so it is for data of another program, which nobody can type in again.
 

@@ -121,14 +121,16 @@ impl Frame {
     }
 
     /// Whether `A` means something where the keyboard is. A folder has a name
-    /// to edit and can be deleted, and that is all. In the form an entry can
-    /// go to another folder.
+    /// to edit and can be deleted, and that is all, also for one of the trash
+    /// on the page. In the form an entry can go to another folder.
     fn at_the_keys<A: Action>(&self) -> bool {
-        let of_a_folder = [TypeId::of::<EditEntry>(), TypeId::of::<DeleteEntry>()];
-        let of_the_form = TypeId::of::<MoveEntryToGroup>();
+        let command = TypeId::of::<A>();
+        let of_a_folder =
+            [TypeId::of::<EditEntry>(), TypeId::of::<DeleteEntry>()].contains(&command);
+        let of_the_form = command == TypeId::of::<MoveEntryToGroup>();
         match self.keys {
-            TheKeys::Entry => self.page || self.form && TypeId::of::<A>() == of_the_form,
-            TheKeys::Folder(_) => of_a_folder.contains(&TypeId::of::<A>()),
+            TheKeys::Entry => self.entry || self.page && of_a_folder || self.form && of_the_form,
+            TheKeys::Folder(_) => of_a_folder,
             TheKeys::Place | TheKeys::Nothing => false,
         }
     }
