@@ -275,6 +275,7 @@ fn minimize_reaches_the_first_start(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_picture_in_the_dock_has_no_password(cx: &mut TestAppContext) {
     const OWN: &str = "regen tuba blechdach sieben";
+    const TYPED: &str = "flussdiamant";
     // What is on the page is said only then.
     VOICEOVER.set(true);
     let state = with_all_windows(cx);
@@ -295,19 +296,22 @@ fn the_picture_in_the_dock_has_no_password(cx: &mut TestAppContext) {
     };
 
     let words = app.up_to_the_words(cx, "Im Dock");
-    let (first, _) = words.split_once(' ').unwrap();
-    app.type_text(cx, first);
-    assert!(says(cx, app.window, first), "a typed word");
+    app.type_text(cx, TYPED);
+    assert!(says(cx, app.window, TYPED), "a typed word");
     to_the_dock(cx);
-    assert!(!says(cx, app.window, first));
+    assert!(!says(cx, app.window, TYPED));
     and_back(cx);
-    assert!(says(cx, app.window, first));
+    assert!(says(cx, app.window, TYPED));
 
     to_the_dock(cx);
     app.with(cx, |view, _, cx| view.back(cx));
     assert!(says(cx, app.window, &words), "the words to read");
     to_the_dock(cx);
-    assert!(!says(cx, app.window, &words) && !says(cx, app.window, first));
+    // One of the words alone can also stand in a text of the page.
+    let all: Vec<&str> = words.split(' ').collect();
+    for two in all.windows(2) {
+        assert!(!says(cx, app.window, &two.join(" ")));
+    }
     and_back(cx);
     assert!(says(cx, app.window, &words));
 
