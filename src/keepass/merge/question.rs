@@ -298,6 +298,26 @@ impl Question {
         super::timestamp_winner(why.times.here, why.times.there)
     }
 
+    /// The side that still has it, if the question is about a deletion.
+    pub fn who_has_it(&self) -> Option<Side> {
+        let deletion = self.deleted?;
+        Some(match deletion.on {
+            Side::Local => Side::Remote,
+            Side::Remote => Side::Local,
+        })
+    }
+
+    /// Whether nothing is gone with either answer: only what is in an entry
+    /// differs, and the version of the side that is not taken stays among the
+    /// earlier ones.
+    pub fn loses_nothing(&self) -> bool {
+        matches!(self.thing, Thing::Entry(_))
+            && self.deleted.is_none()
+            && self.place.is_none()
+            && self.other_stays.here
+            && self.other_stays.there
+    }
+
     /// Which side is another one now than it was in this earlier question
     /// about the same thing. An answer to that one still counts if neither is.
     pub fn changed_since(&self, earlier: &Self) -> Both<bool> {
@@ -514,6 +534,10 @@ impl Answers {
 
     pub fn of(&self, thing: &Thing) -> Option<Side> {
         self.given.get(thing).copied()
+    }
+
+    pub fn count(&self) -> usize {
+        self.given.len()
     }
 
     /// What is still to be answered, in the order of the questions.

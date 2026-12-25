@@ -1107,7 +1107,13 @@ impl World {
                 }
             };
             let icons = self.vault.known_icons();
-            let answered = self.vault.answered(merged, &theirs, &picks, icons);
+            let answered = self.vault.answered(
+                merged,
+                &theirs,
+                &picks.answers(&report),
+                &Default::default(),
+                icons,
+            );
             let plain = merges_into(&self.plain);
             if Times::now() == second {
                 break (answered, plain);

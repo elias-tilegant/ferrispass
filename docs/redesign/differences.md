@@ -1,6 +1,6 @@
 # What two copies of a vault ask
 
-The rules under the page "Differences": what counts as a difference between two copies of a vault, what FerrisPass settles by itself and what a person has to answer. The page and the ways to it are there, but nobody sees them yet: the app does not keep the questions, so only a test puts some in. Until then the old conflict screen asks, and it and the command line work on the same rules. The code is in `src/keepass/merge/`.
+The rules under the page "Differences": what counts as a difference between two copies of a vault, what FerrisPass settles by itself and what a person has to answer. The old conflict screen and the command line work on the same rules. The code is in `src/keepass/merge/`, and what waits for an answer is in `src/app/state/differences.rs`. The page and the ways to it are there, but nobody sees them yet: the main window does not ask the app for the questions, so the old conflict screen still asks.
 
 ## The rules
 
@@ -59,6 +59,21 @@ No marker holds a title, a value or a digest of a value. Versions of FerrisPass 
 | `Answers` | one side per question. `missing` says what is still open |
 | `apply(local, remote, &Answers, &report)` | merges, or refuses with `Unanswered` while an answer is missing. Neither copy is touched then |
 | `diff`, `apply_picks` | the same for the old conflict screen, whose rows hold only what the answer decides. It cannot show a deletion, so the entry stays |
+
+What the page works with, all on the state of the app:
+
+| Name | What it is for |
+|---|---|
+| `ask_in_the_window()` | the main window has a page for questions. From then on they wait, and nothing opens by itself. Without this call the old conflict screen asks as before |
+| `differences(vault)` | the questions with their answers, how many are open, whether they are about the file or the cloud, and how far the save is |
+| `answer_difference`, `answer_differences`, `take_back_answer` | one answer, one for several, none after all. The last answer saves. With a `stamp` from before the latest change, an answer does nothing |
+| `look_at_differences(vault)` | the page comes up: the two copies are compared once more if the vault has changed |
+| `decide_first(entry, then)` | somebody wants to edit an entry in question. `then()` says so on the page, `take_ready` hands it out once everything is decided, `forget_then` drops it |
+| `retry_differences`, `take_settled` | another try if the save fails, and what has been decided since the last time |
+
+An answer to several leaves out what one of the two answers would take away for good, such as a folder's name or a deletion. Those are asked about one by one.
+
+While a question about the cloud is open, saves go on, and each one compares again. An answer stays if neither side has anything else in what it decides. The timer sends nothing, and looks only at a copy that is another one than before. A question about the file comes first: a vault that cannot be saved has nothing to send.
 
 No type prints a value or its length. Texts out of the vault are wiped when they are dropped, and hidden ones say that they are.
 

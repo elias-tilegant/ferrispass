@@ -67,6 +67,7 @@ impl AppState {
         self.show_request = None;
         self.discard_deferred_armed = false;
         self.health = health::Health::default();
+        self.decisions.forget();
     }
 
     /// Revoke all user access immediately while retaining only documents that

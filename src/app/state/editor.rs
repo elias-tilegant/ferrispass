@@ -352,6 +352,8 @@ impl AppState {
                 cx.notify();
             }
             self.nothing_new_to_save(before, was_in_file, cx);
+            // What was given up can be what somebody is asked about.
+            self.compare_again(editor.vault(), cx);
         }
         Ok(given_up)
     }

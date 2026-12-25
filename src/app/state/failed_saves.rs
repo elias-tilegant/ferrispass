@@ -223,11 +223,11 @@ impl AppState {
 
     /// A save is in the file for good, so whatever failed before it is over,
     /// also if a later change is still on its way. Returns whether something
-    /// had failed.
+    /// had failed, or somebody has waited for it.
     pub(super) fn save_worked(&mut self, session_id: VaultSessionId) -> bool {
         let had_failed = self.failed_saves.remove(&session_id).is_some();
         self.drop_outdated_advice();
-        had_failed
+        self.answers_are_saved(session_id) || had_failed
     }
 
     /// Whether a save that failed was to be followed by a push to the cloud.

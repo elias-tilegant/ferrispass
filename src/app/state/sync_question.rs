@@ -92,11 +92,12 @@ impl AppState {
         }
     }
 
-    /// The copy in the cloud that the sync of `target` has a question about.
+    /// The copy in the cloud that somebody is asked about: before the sync of
+    /// `target` can open it, or because the two differ.
     pub(super) fn questioned_revision(&self, target: &Path) -> Option<&str> {
         match self.sync_status_for(target)? {
             SyncStatus::Question { revision, .. } => Some(revision),
-            _ => None,
+            _ => self.revision_in_question(target),
         }
     }
 

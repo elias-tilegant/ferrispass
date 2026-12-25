@@ -1171,7 +1171,10 @@ impl AppState {
         let picks = asked.map(|it| (it.id.clone(), Side::Remote)).collect();
         let picks = Resolutions::for_entries(picks);
         let merged = merge::apply_picks(ours, theirs, &picks, &report).expect("a merge");
-        let merged = document.answered(merged, theirs, &picks, document.known_icons());
+        let merged = {
+            let (answers, icons) = (picks.answers(&report), document.known_icons());
+            document.answered(merged, theirs, &answers, &Default::default(), icons)
+        };
         let (path, session) = (path.clone(), self.active_vault_session_id);
         let session = session.expect("an open vault");
         self.mark_vault_session_unpersisted(session);
