@@ -24,7 +24,9 @@ use gpui_component::{Icon, IconName};
 
 use super::super::main_window::nodes::{announced, spoken};
 use super::super::main_window::prose::in_company;
-use super::super::main_window::{Announcement, FOLD, MainAction, QuietVerb, fold, more_below};
+use super::super::main_window::{
+    Announcement, FOLD, GONE_ROWS, MainAction, QuietVerb, fold, fold_above, gone_above, more_below,
+};
 use super::BLEED;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::{FpIcon, IconSize};
@@ -149,7 +151,7 @@ impl Middle {
         keyboard: Option<WeakFocusHandle>,
         ring: Option<Bounds<Pixels>>,
         room: Bounds<Pixels>,
-        fold: Pixels,
+        fades: [Pixels; 2],
     ) -> bool {
         let is_another = self.keyboard != keyboard;
         self.keyboard = keyboard;
@@ -160,13 +162,15 @@ impl Middle {
         let place = ring.top() - room.top() - self.scroll.offset().y;
         let before = self.ring.replace(place);
         let has_moved = before.is_none_or(|before| (place - before).abs() > px(1.));
-        (is_another || has_moved) && !has_news && self.show(ring, room, fold)
+        (is_another || has_moved) && !has_news && self.show(ring, room, fades)
     }
 
-    /// Scrolls until `what` is in `room`, and says whether that is a change.
-    fn show(&self, what: Bounds<Pixels>, room: Bounds<Pixels>, fold: Pixels) -> bool {
-        let up = room.top() - what.top();
-        let down = room.bottom() - fold - what.bottom();
+    /// Scrolls until `what` is in `room`, clear of the `fades` at its edges, and
+    /// says whether that is a change.
+    fn show(&self, what: Bounds<Pixels>, room: Bounds<Pixels>, fades: [Pixels; 2]) -> bool {
+        let [above, below] = fades;
+        let up = room.top() + above - what.top();
+        let down = room.bottom() - below - what.bottom();
         let by = if up > px(0.) {
             up
         } else if down < px(0.) {
@@ -188,8 +192,8 @@ fn follows_the_keyboard(middle: Entity<Middle>) -> impl IntoElement {
         move |room, window, cx| {
             let ring = window.take_autoscroll();
             let keyboard = window.focused(cx).map(|focus| focus.downgrade());
-            let fold = u(FOLD).to_pixels(window.rem_size());
-            let scrolls = middle.update(cx, |middle, _| middle.follow(keyboard, ring, room, fold));
+            let fades = [GONE_ROWS, FOLD].map(|high| u(high).to_pixels(window.rem_size()));
+            let scrolls = middle.update(cx, |middle, _| middle.follow(keyboard, ring, room, fades));
             if scrolls {
                 window.request_animation_frame();
             }
@@ -350,6 +354,7 @@ impl RenderOnce for StartPage {
             middle.note(self.wrong);
             middle.scroll.clone()
         });
+        let above = scroll.clone();
         let centered = self.centered;
         let secondary = colors.text_secondary.hsla;
         // The window stays the same one, so VoiceOver would not notice that
@@ -481,6 +486,9 @@ impl RenderOnce for StartPage {
                             ),
                     )
                     .child(follows_the_keyboard(middle))
+                    .child(fold_above(colors.bg_entry.hsla, GONE_ROWS, move || {
+                        gone_above(&above)
+                    }))
                     .child(
                         // Not over the round corners of the sheet.
                         div()

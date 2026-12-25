@@ -17,7 +17,7 @@ use crate::tr;
 use crate::ui::ds::components::main_window::SearchCapsule;
 use crate::ui::ds::components::start::{
     CodeKeys, Hint, LargeField, Letter, Stage, StartFacts, StartFrame, StartPage, VaultRow,
-    VaultRows, WaitingLine,
+    VaultRows, WaitingLine, show_vault,
 };
 use crate::ui::ds::typography::u;
 use crate::ui::vm::join::{self as vm, CodeIs, LinkSays, WayOn};
@@ -138,7 +138,7 @@ impl StartView {
             join.choose(n);
             None
         });
-        self.vaults.scroll_to_item(n);
+        show_vault(&self.vaults, n);
     }
 
     pub(super) fn joining(

@@ -33,7 +33,7 @@ mod steps;
 mod tests;
 mod words;
 
-pub use choice::{Choices, VaultRow, VaultRows};
+pub use choice::{Choices, VaultRow, VaultRows, show_vault};
 pub use door::{Door, DoorSign, Way, Ways};
 pub use drop_area::DropArea;
 pub use facts::{Letter, StartFacts};

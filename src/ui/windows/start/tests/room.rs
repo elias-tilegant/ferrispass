@@ -16,6 +16,8 @@ use crate::keepass::create::CreateError;
 use crate::sync::graph::DriveItemHit;
 use crate::sync::shared_vault::{Account, OneDrive, Stop};
 use crate::ui::ds;
+use crate::ui::ds::components::main_window::{FOLD, GONE_ROWS};
+use crate::ui::ds::tokens::{TEXT_SIZE_LARGE, TEXT_SIZE_STANDARD};
 
 /// Longer than anything a page shows of a name.
 const LONG: &str = "Zugänge für den Umbau Nordhafen, Halle sieben bis elf, mit allen Baustellen";
@@ -300,6 +302,20 @@ fn a_shared_vault_has_room(cx: &mut TestAppContext) {
         let list = app.see(cx).debug_bounds("fp-vault-rows").expect("the list");
         let middle = app.see(cx).debug_bounds("fp-start-middle").unwrap();
         assert!(list.bottom() <= middle.bottom(), "the list scrolls itself");
+        let [above, below] =
+            [GONE_ROWS, FOLD].map(|high| px(high * TEXT_SIZE_LARGE / TEXT_SIZE_STANDARD));
+        // The arrows go down to the last vault and back, and the chosen one is
+        // never under the fade that says there is more.
+        let there = (1..12).map(|n| (1, n));
+        let back = (0..11).rev().map(|n| (-1, n));
+        for (by, n) in there.chain(back) {
+            app.with(cx, |view, _, cx| assert!(view.move_vault(by, cx)));
+            cx.run_until_parked();
+            let row = app.see(cx).debug_bounds(format!("fp-vault-{n}").leak());
+            let row = row.expect("the chosen vault");
+            assert!(n == 0 || row.top() >= list.top() + above, "{n}");
+            assert!(n == 11 || row.bottom() <= list.bottom() - below, "{n}");
+        }
         let page = join(cx, &|join| join.listed(Vec::new()));
         assert_eq!(page, Page::Join(JoinPage::Nothing));
         has_room(&app, cx, "an empty list");
