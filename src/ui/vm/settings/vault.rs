@@ -651,15 +651,14 @@ impl Facts {
         let ahead = (sync.ahead && self.file_is_there && !is_moving)
             .then(|| tr!("vault_settings.sync.ahead"));
         let not_synced = || tr!("vault_settings.sync.failed");
-        // Neither has a button: it is somebody else who can change that.
+        // Somebody else can change that, and then another try works at once.
         let refused = |what, ask| {
-            let then = self.file_is_there;
-            let then = then.then(|| tr!("vault_settings.sync.then_it_goes_on"));
+            let then = tr!("vault_settings.sync.then_again");
             (
                 not_synced(),
                 Sign::Attention,
-                vec![Some(what), Some(ask), then],
-                None,
+                vec![Some(what), Some(ask), Some(then)],
+                Some(Act::SyncNow),
             )
         };
         let decision = || tr!("vault_settings.sync.decision");

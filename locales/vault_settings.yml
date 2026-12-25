@@ -233,9 +233,9 @@ vault_settings:
       en: Whoever owns it can let you edit it.
       de: Die Person, der sie gehört, kann sie dir zum Bearbeiten freigeben.
     # After it, and after the same about the access.
-    then_it_goes_on:
-      en: After that, sync goes on with the next save.
-      de: Danach geht der Abgleich beim nächsten Sichern weiter.
+    then_again:
+      en: Then sync again.
+      de: Gleiche danach noch einmal ab.
     no_room:
       en: "%{place} is full."
       de: "%{place} ist voll."

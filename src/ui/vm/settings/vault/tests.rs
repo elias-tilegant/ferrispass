@@ -512,8 +512,6 @@ fn each_state_of_the_sync_has_the_button_that_helps() {
     let helps = |stage| match stage {
         SyncStage::Connecting | SyncStage::Running => None,
         SyncStage::Failed(SyncFailure::FileGone) | SyncStage::Waiting => None,
-        // Somebody else has to allow it first.
-        SyncStage::Failed(SyncFailure::NoAccess | SyncFailure::MayNotChange) => None,
         SyncStage::SignInNeeded => Some(Act::SignIn),
         SyncStage::Conflict => Some(Act::LookAtVersions),
         SyncStage::Question(SyncQuestion::Cost { .. }) => Some(Act::LookAtCost),
@@ -600,7 +598,7 @@ fn the_state_of_the_sync_reads_like_the_design() {
             "Nicht abgeglichen",
             "anna@example.invalid kommt an die Datei in SharePoint nicht heran. \
              Gehört sie jemand anderem, bitte dort um Zugriff. \
-             Danach geht der Abgleich beim nächsten Sichern weiter.",
+             Gleiche danach noch einmal ab.",
         ),
         (
             SharePoint,
@@ -608,7 +606,7 @@ fn the_state_of_the_sync_reads_like_the_design() {
             "Nicht abgeglichen",
             "anna@example.invalid darf die Datei in SharePoint nicht ändern. \
              Die Person, der sie gehört, kann sie dir zum Bearbeiten freigeben. \
-             Danach geht der Abgleich beim nächsten Sichern weiter.",
+             Gleiche danach noch einmal ab.",
         ),
         (
             SharePoint,
@@ -639,18 +637,6 @@ fn a_copy_that_is_gone_is_not_the_vault() {
         format!("{gone} Your vault is still on this Mac. Disconnect, then set sync up again.")
     );
     assert_eq!(said(false), gone);
-}
-
-/// Without a file nothing is saved, and then no sync follows it.
-#[test]
-fn nobody_is_told_to_wait_for_a_save_without_a_file() {
-    for why in [SyncFailure::NoAccess, SyncFailure::MayNotChange] {
-        let mut facts = synced(SyncProvider::SharePoint, SyncStage::Failed(why));
-        let promised = |facts: &Facts| about(&sync_row(facts)).contains("next save");
-        assert!(promised(&facts), "{why:?}");
-        facts.file_is_there = false;
-        assert!(!promised(&facts), "{why:?}");
-    }
 }
 
 /// "They then only arrive when you save or sync yourself" is no promise for a sync
