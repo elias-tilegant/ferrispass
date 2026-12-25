@@ -1,6 +1,6 @@
 # What two copies of a vault ask
 
-The rules under the page "Differences": what counts as a difference between two copies of a vault, what FerrisPass settles by itself and what a person has to answer. There is no page yet. The old conflict screen and the command line work on the same rules. The code is in `src/keepass/merge/`.
+The rules under the page "Differences": what counts as a difference between two copies of a vault, what FerrisPass settles by itself and what a person has to answer. The page is there and nothing leads to it yet: the app does not keep the questions, so only a test puts some in. Until then the old conflict screen asks, and it and the command line work on the same rules. The code is in `src/keepass/merge/`.
 
 ## The rules
 
@@ -36,9 +36,32 @@ No type prints a value or its length. Texts out of the vault are wiped when they
 
 ## The list in the window
 
-"Differences" is a page of the main window that is no place, like "Security". The list is there and nothing leads to it yet (`src/ui/vm/main/differences/list.rs`). A row stands for an entry, a folder or a setting. An entry this Mac has deleted has a row too, and two of the same name say which folder they are in.
+"Differences" is a page of the main window that is no place, like "Security" (`src/ui/vm/main/differences/list.rs`). A row stands for an entry, a folder or a setting. An entry this Mac has deleted has a row too, and two of the same name say which folder they are in.
 
 The key of a row is that of no entry, also where the row is about one. So no key, no menu and no command of the menu bar does anything to an entry from here. One row is always selected: first the one nobody has answered, and when it goes away the one next to it. Without a question the page ends.
+
+## The page about one question
+
+On the right stands what differs, one side above the other: this Mac first, then where the vault comes from. The two answers come next, with what happens to the side nobody takes, and then what stays the same either way. When not everything fits, the answers and "Later" stay in view and the rest scrolls. `src/ui/vm/main/differences.rs` says what the page says, `src/ui/windows/main/differences.rs` how it looks and `src/ui/windows/main/decide.rs` what a press does.
+
+**Secrets.** Both sides are covered. Each has its own eye, so both can show at once, for 60 seconds like the password of an entry. A press reads the value out of the question for one frame or for one copy, and the page keeps none. Another question, a search, "Later", a dialog, another app in front and the lock cover both. A one-time code never shows its digits. It is covered with the ring beside it, a copy takes the code of the moment, and nothing on the page gives out its key.
+
+**Copying** works as on the page of an entry, with the same time until it is cleared. It is called after its side, "Password from iCloud Drive", because the head of the list can still say it when another question is on the page. It does not count as using the entry.
+
+**An answer** counts after the question has stood there for 300 ms, also when somebody chose it by hand. Nobody has read it before that, and the second half of a double click must not answer the next one. When a side changes meanwhile, a press that was on its way does nothing. Where the side nobody takes would be gone, the answers wait until all of the page was on the screen once, and a press on one leads to the rest. An answer can be changed. It is only marked for now, and nothing is written.
+
+**Leaving.** "Later" and Escape go back to where somebody came from, with the search and the entry they had. Another question begins at the top of its page. If the question on the page goes away by itself, by a sync for instance, the keyboard goes to the list and not to the next question's buttons.
+
+| Key | Does |
+|---|---|
+| ↑ ↓ | The next question. The keyboard is in the list |
+| Tab | Through the buttons of the page |
+| ⌘Y | Shows both passwords for 6 seconds |
+| ⌘C | Copies the user, if there is only one |
+| ⇧⌘C | Copies the password whose buttons have the keyboard. While none has it, the command is gray, since nothing says which side is meant. With only one password, as of a deleted entry, it copies that one |
+| Esc | Later |
+
+Return answers nothing. ⌘E, ⌘⌫ and the other keys for an entry do nothing here, and the menu bar shows them gray.
 
 ## Limits
 

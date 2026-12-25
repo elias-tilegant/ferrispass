@@ -61,6 +61,7 @@ pub use detail::{
     DetailVm, Does, Fact, FieldId, FieldValue, FieldVm, FirstStep, Lacks, LineStop, LineSystem,
     LineVm, MainAction, Notice, ProductionQuestion, SapGui, SecondAction, Unsaved,
 };
+use differences::ShownSide;
 pub use folders::{FolderPage, FolderRow, Goal, Holds, Naming, ToDelete};
 pub use index::{ListKind, Narrow, SignInField};
 pub use landscape::SystemRole;
@@ -320,6 +321,8 @@ pub struct MainWindowVm {
     builds: Builds,
 
     reveal: Option<Reveal>,
+    /// The secrets of the question on the page that show. Both sides can.
+    sides: Vec<ShownSide>,
     undo: Option<Undo>,
     question: Option<Question<Asked>>,
     /// The earlier versions of the entry, while they are open.
@@ -355,6 +358,7 @@ impl Default for MainWindowVm {
             page: None,
             builds: Builds::default(),
             reveal: None,
+            sides: Vec::new(),
             undo: None,
             question: None,
             versions: None,
@@ -845,6 +849,7 @@ impl MainWindowVm {
     /// over the window. Another selection and a lock hide it by themselves.
     pub fn hide_secret(&mut self) {
         self.reveal = None;
+        self.sides.clear();
     }
 
     /// Somebody has just taken the entry `key` out of the list here: to the
@@ -1011,15 +1016,18 @@ impl MainWindowVm {
     pub fn next_end(&self) -> Option<Instant> {
         let reveal = self.reveal.as_ref().map(|reveal| reveal.until);
         let undo = self.undo.as_ref().map(|undo| undo.until);
-        reveal.into_iter().chain(undo).min()
+        let sides = self.sides.iter().map(|shown| shown.until);
+        reveal.into_iter().chain(undo).chain(sides).min()
     }
 
     /// Lets go of what has ended by `now`. Returns whether something did.
     pub fn end(&mut self, now: Instant) -> bool {
-        let before = (self.reveal.is_some(), self.undo.is_some());
+        let left = |vm: &Self| (vm.reveal.is_some(), vm.undo.is_some(), vm.sides.len());
+        let before = left(self);
         self.reveal.take_if(|reveal| now >= reveal.until);
         self.undo.take_if(|undo| now >= undo.until);
-        before != (self.reveal.is_some(), self.undo.is_some())
+        self.sides.retain(|shown| now < shown.until);
+        before != left(self)
     }
 
     // --------------------------------------------------------- building --

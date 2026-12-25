@@ -19,6 +19,8 @@ use crate::app::services::clipboard::ClipboardService;
 use crate::app::services::one_time_code::{self, Copying, Waiting};
 use crate::app::services::settings::SettingsStore;
 use crate::domain::VaultEntry;
+use crate::keepass::merge::Side;
+use crate::keepass::merge::question::What;
 use crate::launch::sap::KEY_USER;
 use crate::tr;
 use crate::ui::ds::components::ThreadState;
@@ -29,9 +31,13 @@ use crate::ui::vm::panel::{PanelError, Value};
 /// A copy this window made, until it is gone from the clipboard.
 pub(super) struct Copied {
     pub key: EntryKey,
-    pub field: FieldId,
+    /// Where on the page the value stands. `None` for the side of a question.
+    pub field: Option<FieldId>,
     /// The earlier version it is from, if it is from one.
     pub from: Option<FromVersion>,
+    /// The side of a question it is from, if it is from one. `key` is that of
+    /// the row then.
+    pub side: Option<(What, Side)>,
     /// The name of the field, for the sentence about it.
     pub label: SharedString,
     /// When the service clears it. `None` for a copy the settings keep: a
@@ -73,7 +79,11 @@ impl MainView {
         from: Option<FromVersion>,
     ) -> (Face, bool) {
         match &self.copied {
-            Some(copied) if copied.key == *key && copied.field == *field && copied.from == from => {
+            Some(copied)
+                if copied.key == *key
+                    && copied.field.as_ref() == Some(field)
+                    && copied.from == from =>
+            {
                 (self.face, copied.flash)
             }
             _ => (Face::Nothing, false),
@@ -82,6 +92,11 @@ impl MainView {
 
     /// Whether the line it was copied from is on the page and says it.
     fn is_at_its_field(&self, copied: &Copied) -> bool {
+        if let Some((what, side)) = &copied.side {
+            let page = self.vm.difference();
+            return self.vm.selected() == Some(&copied.key)
+                && page.is_some_and(|page| page.name_of(what, *side).is_some());
+        }
         match copied.from {
             None => self.vm.copy_shown(&copied.key) == CopyShown::AtTheField,
             from => {
@@ -150,7 +165,7 @@ impl MainView {
             .copied
             .as_ref()
             .filter(|copied| self.is_at_its_field(copied))
-            .and_then(|copied| self.page_pane.read(cx).line_focus(&copied.field).cloned());
+            .and_then(|copied| self.page_pane.read(cx).copied_from(copied).cloned());
         self.clock.update(cx, |clock, cx| clock.clear_now(cx));
         match line {
             Some(line) if window.last_input_was_keyboard() => window.focus(&line, cx),
@@ -230,13 +245,28 @@ impl MainView {
     /// five seconds: it would arrive too late. Escape, another entry, a
     /// dialog, a lock and any other copy, also in another app, end the wait.
     fn copy_code(&mut self, key: &EntryKey, cx: &mut Context<Self>) {
-        let Some(starts_in) = self.copy_code_now(key, cx) else {
+        let of = key.clone();
+        self.copy_or_wait(
+            key.as_str(),
+            move |view, cx| view.copy_code_now(&of, cx),
+            cx,
+        );
+    }
+
+    /// Runs `copies`, which copies a code or says when the next one starts, and
+    /// once more then. `id` says whose code it is.
+    pub(super) fn copy_or_wait(
+        &mut self,
+        id: &str,
+        copies: impl Fn(&mut Self, &mut Context<Self>) -> Option<Duration> + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(starts_in) = copies(self, cx) else {
             return;
         };
         // What was copied before stays on the clipboard until then, and its
         // countdown on the screen.
-        let waiting = Waiting::new(key.as_str(), cx);
-        let key = key.clone();
+        let waiting = Waiting::new(id, cx);
         let task = cx.spawn(async move |view, cx| {
             let mut wait = starts_in;
             loop {
@@ -248,7 +278,7 @@ impl MainView {
                         view.stop_waiting(cx);
                         return None;
                     }
-                    let rest = view.copy_code_now(&key, cx);
+                    let rest = copies(view, cx);
                     if rest.is_none() {
                         view.stop_waiting(cx);
                     }
@@ -294,7 +324,7 @@ impl MainView {
     }
 
     /// After how long the settings clear a copy; `None` is never.
-    fn clear_after(cx: &mut Context<Self>) -> Option<Duration> {
+    pub(super) fn clear_after(cx: &mut Context<Self>) -> Option<Duration> {
         SettingsStore::handle(cx)
             .read(cx)
             .get()
@@ -313,8 +343,9 @@ impl MainView {
     ) {
         let copied = Copied {
             key: key.clone(),
-            field: field.clone(),
+            field: Some(field.clone()),
             from: None,
+            side: None,
             label: self.label_of(key, &field),
             clears_after,
             flash: true,
@@ -340,11 +371,39 @@ impl MainView {
     ) {
         let copied = Copied {
             key: key.clone(),
-            field,
+            field: Some(field),
             from: Some(from),
+            side: None,
             // For the head of the list, beside the entry of today.
             label: tr!("versions.from_before", field = label),
             clears_after: Self::clear_after(cx),
+            flash: true,
+        };
+        if !self.start_copy(value, copied, cx) {
+            self.say(tr!("main.field.copy_failed", field = label), cx);
+        }
+    }
+
+    /// Copies `value` of one side of the question on the page.
+    pub(super) fn write_side(
+        &mut self,
+        what: What,
+        side: Side,
+        value: Zeroizing<String>,
+        clears_after: Option<Duration>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(key) = self.vm.selected().cloned() else {
+            return;
+        };
+        let label = self.name_of_side(&what, side);
+        let copied = Copied {
+            key,
+            field: None,
+            from: None,
+            side: Some((what, side)),
+            label: label.clone(),
+            clears_after,
             flash: true,
         };
         if !self.start_copy(value, copied, cx) {

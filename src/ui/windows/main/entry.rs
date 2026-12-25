@@ -13,7 +13,8 @@ use gpui::{
     Window, div, point, px,
 };
 
-use super::copy::Face;
+use super::copy::{Copied, Face};
+use super::decide::Decides;
 use super::list::tile;
 use super::menu::{MenuKind, with_menu};
 use super::on_screen::{Drawn, TheAdvice, TheButtons, TheEntry};
@@ -33,15 +34,17 @@ use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::u;
 use crate::ui::vm;
+use crate::ui::vm::main::differences::TheQuestion;
 use crate::ui::vm::main::{
     DetailVm, Does, EntryKey, FieldId, FieldValue, FieldVm, LineVm, ListKind, Notice, Page,
     ProductionQuestion, SystemRole, TheVersions,
 };
+use crate::ui::vm::question::QUESTION_RESTS;
 use crate::{tp, tr};
 
 /// How long the line of a one-time code goes on drawing itself. The code has
 /// no end, only a next one, so this is longer than any window stays open.
-const ALWAYS: Duration = Duration::from_secs(60 * 60 * 24 * 365);
+pub(super) const ALWAYS: Duration = Duration::from_secs(60 * 60 * 24 * 365);
 
 /// The room under the words of a question: in a narrow entry "Cancel" stands
 /// there, and the lower edge fades while more follows.
@@ -49,7 +52,7 @@ const UNDER_A_QUESTION: f32 = dimension::SPACE_40 + FOLD;
 
 /// Whatever the right side of the window shows.
 pub(super) struct PagePane {
-    main: WeakEntity<MainView>,
+    pub(super) main: WeakEntity<MainView>,
     scroll: ScrollHandle,
     /// A question was asked, and the page has not gone to it yet.
     goes_to_the_question: bool,
@@ -59,11 +62,17 @@ pub(super) struct PagePane {
     /// line a copy was made from.
     lines: Vec<(FieldId, FocusHandle)>,
     pub versions: Stops,
+    /// Of the page about a difference.
+    pub decides: Decides,
     /// What the keys and the buttons did in the last frame.
     pub shown_entry: Drawn<TheEntry>,
     pub shown_buttons: Drawn<TheButtons>,
     pub shown_advice: Drawn<TheAdvice>,
     pub shown_versions: Drawn<TheVersions>,
+    pub shown_question: Drawn<TheQuestion>,
+    /// The same for its two answers, which always have to stand there for a
+    /// moment.
+    pub shown_answers: Drawn<TheQuestion>,
     #[cfg(test)]
     pub drawn: usize,
     /// The entry of the last frame.
@@ -83,10 +92,13 @@ impl PagePane {
             code: None,
             lines: Vec::new(),
             versions: Stops::new(cx),
+            decides: Decides::default(),
             shown_entry: Drawn::default(),
             shown_buttons: Drawn::default(),
             shown_advice: Drawn::default(),
             shown_versions: Drawn::default(),
+            shown_question: Drawn::default(),
+            shown_answers: Drawn::default(),
             #[cfg(test)]
             drawn: 0,
             #[cfg(test)]
@@ -134,6 +146,7 @@ impl PagePane {
     /// frame, at the rate the window needs by then.
     pub fn stop_ticking(&mut self) {
         self.code = None;
+        self.decides.stop_ticking();
     }
 
     /// The vault is gone, and what was drawn of it goes as well.
@@ -145,6 +158,9 @@ impl PagePane {
         self.shown_buttons = Drawn::default();
         self.shown_advice = Drawn::default();
         self.shown_versions = Drawn::default();
+        self.shown_question = Drawn::default();
+        self.shown_answers = Drawn::default();
+        self.decides = Decides::default();
         self.goes_to_the_question = false;
         self.begin_again();
     }
@@ -160,6 +176,14 @@ impl PagePane {
                 .entry(id.clone())
                 .or_insert_with(|| cx.focus_handle());
             self.lines.push((id.clone(), focus.clone()));
+        }
+    }
+
+    /// The stop of the line `copied` was made from, while that is on the page.
+    pub fn copied_from(&self, copied: &Copied) -> Option<&FocusHandle> {
+        match &copied.side {
+            Some((what, side)) => self.decides.side_focus(what, *side),
+            None => self.line_focus(copied.field.as_ref()?),
         }
     }
 
@@ -435,37 +459,7 @@ impl On<'_> {
 
     /// The line with what it says of a copy of its value.
     pub(super) fn copy_says(&self, line: FieldLine, label: &SharedString, face: Face) -> FieldLine {
-        match face {
-            Face::Nothing => line,
-            Face::Running(seconds) => {
-                let after = self
-                    .main
-                    .copied
-                    .as_ref()
-                    .and_then(|copied| copied.clears_after)
-                    .map_or(seconds, |time| time.as_secs());
-                line.copied(
-                    tr!("main.head.copied", seconds = seconds),
-                    tr!("main.head.copied_short", seconds = seconds),
-                    tp!(
-                        "main.head.copied_says",
-                        usize::try_from(after).unwrap_or(usize::MAX),
-                        field = label
-                    ),
-                )
-                .on_clear(
-                    tr!("main.tools.clear_now"),
-                    on(self.this, |main, _: &ClickEvent, window, cx| {
-                        main.clear_copy(window, cx);
-                    }),
-                )
-            }
-            Face::Kept => {
-                let words = tr!("main.head.copied_kept", field = label);
-                line.copied(words.clone(), words.clone(), words)
-            }
-            Face::Cleared => line.cleared(tr!("main.head.cleared"), tr!("quick.footer.cleared")),
-        }
+        says_of_a_copy(self.main, self.this, line, label, face)
     }
 
     fn field(&self, at: usize, focus: Option<&FocusHandle>, cx: &App) -> Option<FieldLine> {
@@ -646,6 +640,46 @@ pub(super) fn answers_for_good<F: Fn(&ClickEvent, &mut Window, &mut App) + 'stat
     .state(heard(this, StateLine::asks("main-asks", question)))
 }
 
+/// `line` with what it says of a copy of its value, which is called `label`.
+pub(super) fn says_of_a_copy(
+    main: &MainView,
+    this: &WeakEntity<MainView>,
+    line: FieldLine,
+    label: &SharedString,
+    face: Face,
+) -> FieldLine {
+    match face {
+        Face::Nothing => line,
+        Face::Running(seconds) => {
+            let after = main
+                .copied
+                .as_ref()
+                .and_then(|copied| copied.clears_after)
+                .map_or(seconds, |time| time.as_secs());
+            line.copied(
+                tr!("main.head.copied", seconds = seconds),
+                tr!("main.head.copied_short", seconds = seconds),
+                tp!(
+                    "main.head.copied_says",
+                    usize::try_from(after).unwrap_or(usize::MAX),
+                    field = label
+                ),
+            )
+            .on_clear(
+                tr!("main.tools.clear_now"),
+                on(this, |main, _: &ClickEvent, window, cx| {
+                    main.clear_copy(window, cx);
+                }),
+            )
+        }
+        Face::Kept => {
+            let words = tr!("main.head.copied_kept", field = label);
+            line.copied(words.clone(), words.clone(), words)
+        }
+        Face::Cleared => line.cleared(tr!("main.head.cleared"), tr!("quick.footer.cleared")),
+    }
+}
+
 /// The place of the one-time code among the fields of a page.
 fn code_at(page: &DetailVm) -> Option<usize> {
     let code = |field: &FieldVm| field.id == FieldId::Code;
@@ -818,10 +852,15 @@ impl Render for PagePane {
                 .shows(view.the_advice(), rests.advice, now);
             self.shown_versions
                 .shows(view.vm.the_versions(), rests.versions, now);
+            let question = view.the_question();
+            self.shown_question
+                .shows(question.clone(), rests.question, now);
+            self.shown_answers.shows(question, QUESTION_RESTS, now);
         }
         let page = self.entry(&main, window, cx).or_else(|| {
-            self.stop_ticking();
-            self.earlier_versions(&main, window, cx)
+            self.code = None;
+            self.difference(&main, window, cx)
+                .or_else(|| self.earlier_versions(&main, window, cx))
                 .or_else(|| super::empty::page(&main, &self.scroll, window, cx))
         });
         div().size_full().children(page)

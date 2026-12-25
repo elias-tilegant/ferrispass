@@ -7,7 +7,9 @@
 //! ([`MainView::means_the_entry`]), one for the two buttons of its page
 //! ([`MainView::means_the_buttons`]), one for the large button of the page
 //! "Security" ([`MainView::means_the_advice`]), one for the earlier versions
-//! ([`MainView::means_the_versions`]), and one for ⌘Z
+//! ([`MainView::means_the_versions`]), one for the page about a difference
+//! ([`MainView::means_the_question`]) with one more for its two answers
+//! ([`MainView::means_the_answers`]), and one for ⌘Z
 //! ([`MainView::means_the_undo`]). The sidebar and the menus have theirs: for
 //! the row something is let go over ([`MainView::means_the_places`]) and for
 //! the row of a menu ([`MainView::means_the_menu`]). Each brings the view up
@@ -39,6 +41,7 @@ use gpui::{App, Context, SharedString, Window};
 
 use super::MainView;
 use super::menu::{MenuKind, Runs};
+use crate::ui::vm::main::differences::TheQuestion;
 use crate::ui::vm::main::{Does, EntryKey, Page, SidebarRow, Step, Subject, TheVersions};
 use crate::ui::vm::question::QUESTION_RESTS;
 use crate::ui::vm::security::MainAction;
@@ -166,6 +169,7 @@ pub(super) struct Rests {
     pub buttons: Duration,
     pub advice: Duration,
     pub versions: Duration,
+    pub question: Duration,
     pub undo: Duration,
     pub places: Duration,
 }
@@ -180,6 +184,7 @@ impl Rests {
     pub fn for_another_page(&mut self) {
         self.for_the_mouse();
         (self.entry, self.versions) = (QUESTION_RESTS, QUESTION_RESTS);
+        self.question = QUESTION_RESTS;
     }
 }
 
@@ -190,6 +195,7 @@ pub(super) struct Noticed {
     buttons: Option<TheButtons>,
     advice: Option<TheAdvice>,
     versions: Option<TheVersions>,
+    question: Option<TheQuestion>,
     undo: Option<Step>,
     places: Option<ThePlaces>,
     pub rests: Rests,
@@ -265,6 +271,11 @@ impl MainView {
         self.vm.the_versions().filter(|_| self.page_is_on_screen())
     }
 
+    /// The difference the page asks about.
+    pub(super) fn the_question(&self) -> Option<TheQuestion> {
+        self.vm.the_question().filter(|_| self.page_is_on_screen())
+    }
+
     /// What ⌘Z takes back. The head of the list says it.
     pub(super) fn the_undo(&self, cx: &App) -> Option<Step> {
         if !self.list_is_on_screen() {
@@ -333,6 +344,7 @@ impl MainView {
         let (entry, buttons, undo) = (self.the_entry(), self.the_buttons(), self.the_undo(cx));
         let places = self.the_places();
         let (advice, versions) = (self.the_advice(), self.the_versions());
+        let question = self.the_question();
         let before = &mut self.noticed;
         let rests = |at_once| {
             if at_once {
@@ -358,6 +370,10 @@ impl MainView {
             before.rests.versions = rests(by_hand);
             page = true;
         }
+        if before.question != question {
+            before.rests.question = rests(by_hand);
+            page = true;
+        }
         if before.undo != undo {
             before.rests.undo = rests(by_hand);
             self.list_pane.update(cx, |_, cx| cx.notify());
@@ -368,6 +384,7 @@ impl MainView {
         (before.entry, before.buttons) = (entry, buttons);
         (before.undo, before.places) = (undo, places);
         (before.advice, before.versions) = (advice, versions);
+        before.question = question;
         if page {
             self.page_pane.update(cx, |_, cx| cx.notify());
         }
@@ -436,6 +453,32 @@ impl MainView {
         self.catch_up(window, cx);
         let drawn = &self.page_pane.read(cx).shown_versions;
         self.sees_the_vault(cx) && drawn.is_meant(self.the_versions().as_ref(), at)
+    }
+
+    /// The way in for the page about a difference and for its keys, apart from
+    /// the answers.
+    pub(super) fn means_the_question(
+        &mut self,
+        at: Instant,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.catch_up(window, cx);
+        let drawn = &self.page_pane.read(cx).shown_question;
+        self.sees_the_vault(cx) && drawn.is_meant(self.the_question().as_ref(), at)
+    }
+
+    /// The way in for the two answers. Nobody has read a question that has just
+    /// come up, whoever brought it up.
+    pub(super) fn means_the_answers(
+        &mut self,
+        at: Instant,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.catch_up(window, cx);
+        let drawn = &self.page_pane.read(cx).shown_answers;
+        self.sees_the_vault(cx) && drawn.is_meant(self.the_question().as_ref(), at)
     }
 
     /// The way in for ⌘Z, and for the verb in the head of the list.

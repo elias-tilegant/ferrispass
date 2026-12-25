@@ -8,6 +8,7 @@ mod apart;
 mod builds;
 pub(crate) mod differences;
 mod differences_list;
+mod differences_shown;
 mod folders;
 mod keys;
 mod lines;

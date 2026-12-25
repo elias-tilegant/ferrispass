@@ -27,7 +27,7 @@ use std::rc::Rc;
 use chrono::{DateTime, FixedOffset, Local, NaiveDate, Offset as _, Utc};
 use gpui::SharedString;
 
-use super::differences::{DifferencesVm, ToDecide};
+use super::differences::{DifferencesVm, OnThePage, ToDecide};
 use super::index::{Index, Indexed};
 use super::rows::{self, ApartRow, EndDoes, EntryRow, ListEnd, ListHead, ListItem, ListVm};
 use super::{Choice, EntryKey, Follow, How, ListKey, MainWindowVm, Narrow, SapGui, Surroundings};
@@ -116,6 +116,8 @@ pub(super) struct Care {
     /// What there is to decide. The app does not keep it yet, so there is
     /// nothing, and no way leads to the page.
     pub(super) to_decide: Option<(OpenVaultId, ToDecide)>,
+    /// The question on the page.
+    pub(super) asked: Option<OnThePage>,
     /// The way back, from the place on. It is as long as there are pages at
     /// most: one that is on it already is where it goes back to.
     pub(super) before: Vec<Before>,
@@ -376,6 +378,7 @@ impl Care {
         self.shown = None;
         self.leaving = None;
         self.differences = None;
+        self.asked = None;
         self.advised = Advised::default();
         self.before.clear();
         self.came_back = None;
@@ -797,8 +800,10 @@ impl MainWindowVm {
     pub(super) fn choose_apart(&mut self, state: &AppState, around: &Surroundings) -> bool {
         let shown = self.apart();
         let chosen = self.choice.as_ref().map(|choice| &choice.key);
-        self.care
-            .choose(state, around, shown, chosen.filter(|_| shown.is_some()))
+        let changed = self
+            .care
+            .choose(state, around, shown, chosen.filter(|_| shown.is_some()));
+        self.choose_question(state, around) || changed
     }
 }
 

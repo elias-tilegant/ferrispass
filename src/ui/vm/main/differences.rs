@@ -7,6 +7,7 @@
 //! there is one.
 
 mod list;
+mod shown;
 mod values;
 
 use chrono::{DateTime, Datelike as _, Days, Local, NaiveDate, NaiveDateTime};
@@ -23,6 +24,8 @@ use crate::sync::config::SyncProvider;
 use crate::{tp, tr};
 
 pub use list::{DifferenceRow, DifferencesVm, Picture, ToDecide};
+pub use shown::TheQuestion;
+pub(super) use shown::{OnThePage, ShownSide};
 pub use values::Value;
 
 /// So many fields are named in one heading. Of more the first three.
@@ -140,6 +143,8 @@ pub struct OnceVm {
 pub struct SideVm {
     pub side: Side,
     pub label: SharedString,
+    /// "Password from this Mac", where it stands without the other side.
+    pub name: SharedString,
     pub value: Value,
     pub show: SharedString,
     pub hide: SharedString,
@@ -435,6 +440,7 @@ fn two_sides(difference: &Difference, question: &Question, around: &Around) -> T
         SideVm {
             side: at,
             label: side(around.other, at),
+            name: tr!("differences.of_a_side", field = name, from = from),
             value: values.on(at).clone(),
             show: tr!("differences.show", field = name, from = from),
             hide: tr!("differences.hide", field = name, from = from),

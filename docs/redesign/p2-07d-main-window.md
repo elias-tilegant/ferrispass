@@ -184,6 +184,10 @@ The keys that copy, show, change or type an entry do nothing to one in the trash
 - A lock, or a change to another vault, takes along what was typed into the search, the messages, the menus and where the lists were scrolled to. `forget` names every field of the view, so a new one does not compile until somebody says whether it is about the vault. The place comes back with its vault as long as the app runs, a folder by its id. A tag does not, since its name is what somebody wrote.
 - A field nobody has marked as protected is hidden like a password when it is called one or looks like one: "API Key (Prod)", "Netzwerkschlüssel", a token of GitHub or Slack, a long number in hex. Hosts, numbers of customers and words stay readable. `a_key_is_hidden_and_a_host_a_number_and_a_word_are_not` has both lists.
 
+## To check on a Mac
+
+1. Press ⌘E and ⇧⌘C with nothing selected. Nothing happens, and both are gray in the menu bar. macOS may beep, as with any key whose command is gray.
+
 ## What it does not do yet
 
 These still have their old shape. The editor with its toasts lies over the new window, and "Move to folder" opens it. Settings, a sync conflict, the question about a file that another program has changed and connecting a team vault take its place, below a strip as high as a title bar that moves the window. Above the settings the strip has the color of the ground.

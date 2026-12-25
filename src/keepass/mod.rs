@@ -20,7 +20,7 @@ pub use document::{
     KnownStrength, MutationError, OneTimeKey, OpenedEntry, OtpDisplay, PasswordStamp,
     PasswordState, PasswordToEstimate, PublishedBytes, SaveAbortHandle, SaveError, SavePayload,
     SaveReceipt, StrengthReport, VaultDocument, VersionPart, WholeVersion, check_one_time_key,
-    is_reference, merge_edit,
+    is_reference, merge_edit, one_time_code_at, period_of_one_time_code,
 };
 pub(crate) use document::{
     ChangedFile, DecodedDatabase, KeyNumber, NewKey, OpenSince, Unmergeable, history_cap,

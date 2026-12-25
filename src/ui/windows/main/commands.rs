@@ -35,6 +35,7 @@ use crate::app::actions::{
     MainToggleSidebar, MainToggleStar, MainUndo, MoveEntryToGroup, NewEntry,
     PerformAutoTypeForSelected,
 };
+use crate::keepass::merge::question::What;
 use crate::platform::key_repeat;
 use crate::tr;
 use crate::ui::vm::main::{EntryKey, EscState, EscStep, FieldId, Page, Place, PressedBy, esc};
@@ -68,6 +69,8 @@ struct Frame {
     entry: bool,
     /// An entry or a folder is.
     page: bool,
+    /// What a key can mean on the page about a difference.
+    asks: Option<Asks>,
     keys: TheKeys,
     left_out: RefCell<LeftOut>,
 }
@@ -76,10 +79,17 @@ impl Frame {
     fn now(view: &Entity<MainView>, window: &Window, cx: &App) -> Self {
         let main = view.read(cx);
         let page = main.the_entry().is_some();
+        let asks = main.the_question().and_then(|_| main.vm.difference());
+        let asks = asks.map(|page| Asks {
+            shows_a_password: page.has_a_password(),
+            has_one_user: page.has_one(&What::User),
+            has_one_password: page.has_one(&What::Password),
+        });
         Self {
             main: view.clone(),
             entry: page && main.vm.page().and_then(Page::entry).is_some(),
             page,
+            asks,
             keys: match main.naming {
                 // The name somebody writes is about neither.
                 Some(_) => TheKeys::Place,
@@ -181,13 +191,18 @@ pub fn commands(root: Div, view: &Entity<MainView>, window: &Window, cx: &App) -
         if selected && main.search_has_focus(window, cx) {
             return Then::GoesOn;
         }
-        main.copy_by_key(FieldId::User, window, cx);
+        if main.the_question().is_some() {
+            main.copy_the_only(What::User, window, cx);
+        } else {
+            main.copy_by_key(FieldId::User, window, cx);
+        }
         Then::Done
     });
     let root = on_the_entry(root, view, |main, _: &MainShowPassword, window, cx| {
         main.show_password(window, cx);
         Then::Done
     });
+    let root = on_the_question(root, view);
 
     let root = on_the_keys::<MainToggleStar>(root, view, |main, keys, window, cx| {
         if keys == TheKeys::Entry
@@ -317,6 +332,49 @@ fn on_the_entry<A: Action>(
         return root;
     }
     on(root, view, run)
+}
+
+/// What a key can mean on the page about a difference.
+struct Asks {
+    shows_a_password: bool,
+    has_one_user: bool,
+    has_one_password: bool,
+}
+
+/// The commands that mean something on the page about a difference as well. Of
+/// two passwords the one to copy is said by the line that has the keyboard, and
+/// the command is there.
+fn on_the_question(root: Div, view: &Frame) -> Div {
+    let Some(asks) = &view.asks else {
+        return root;
+    };
+    let root = if asks.shows_a_password {
+        on(root, view, |main, _: &MainShowPassword, window, cx| {
+            main.show_both_passwords(window, cx);
+            Then::Done
+        })
+    } else {
+        root
+    };
+    let root = if asks.has_one_password {
+        on(root, view, |main, _: &CopyPassword, window, cx| {
+            main.copy_the_only(What::Password, window, cx);
+            Then::Done
+        })
+    } else {
+        root
+    };
+    if !asks.has_one_user {
+        return root;
+    }
+    let root = on(root, view, |main, _: &CopyUsername, window, cx| {
+        main.copy_the_only(What::User, window, cx);
+        Then::Done
+    });
+    on(root, view, |main, _: &CopyUsernameFormerKey, window, cx| {
+        main.copy_the_only(What::User, window, cx);
+        Then::Done
+    })
 }
 
 /// A command that means a folder or the entry, by where the keyboard is. That

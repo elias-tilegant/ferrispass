@@ -67,6 +67,10 @@ differences:
     file:
       en: from the file
       de: aus der Datei
+  # What was copied: "Password from this Mac".
+  of_a_side:
+    en: "%{field} %{from}"
+    de: "%{field} %{from}"
   "on":
     mac:
       en: on this Mac

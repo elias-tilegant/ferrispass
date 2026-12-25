@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use super::super::apart::{Advised, Before, Differing, Leaving, Seen};
-use super::super::differences::{DifferenceLine, DifferenceRow, Picture};
+use super::super::differences::{DifferenceLine, DifferenceRow, OnThePage, Picture, ShownSide};
 use super::super::folders::Deleted;
 use super::super::versions;
 use super::clock::{Reveal, Step, Undo};
@@ -71,6 +71,7 @@ impl Texts {
             page,
             builds: _,
             reveal,
+            sides,
             undo,
             question,
             versions,
@@ -84,6 +85,14 @@ impl Texts {
             self.say(&update.version);
         }
         self.care(care);
+        for ShownSide {
+            what,
+            side: _,
+            until: _,
+        } in sides
+        {
+            self.say(format!("{what:?}"));
+        }
         if let Some(versions) = versions {
             self.versions(versions);
         }
@@ -731,6 +740,7 @@ impl Texts {
             differences,
             // What the two files hold, which wipes itself. The app keeps it.
             to_decide: _,
+            asked,
             before,
             came_back: _,
             back_to,
@@ -787,6 +797,23 @@ impl Texts {
         {
             // The rows are in the list.
             self.say(&page.line);
+        }
+        if let Some(OnThePage {
+            key,
+            // Ids, and the name of a setting another program has made up. The
+            // question has the same.
+            thing: _,
+            language: _,
+            today: _,
+            stamp: _,
+            number: _,
+            page,
+        }) = asked
+        {
+            self.key(key);
+            for said in super::differences::everything_said(page) {
+                self.say(&said);
+            }
         }
         let Advised {
             about,

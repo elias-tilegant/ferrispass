@@ -600,6 +600,12 @@ pub(crate) fn one_of(side: &str, here: &'static str, there: &'static str) -> &'s
     if side == "here" { here } else { there }
 }
 
+/// The key of the one-time code on each side.
+pub(crate) const CODE_KEYS: [&str; 2] = [
+    "otpauth://totp/x?secret=JBSWY3DPEHPK3PXP",
+    "otpauth://totp/x?secret=KRSXG5CTMVRXEZLU",
+];
+
 /// Everything an entry can have, another one on each side.
 fn everything(entry: &mut EntryMut<'_>, side: &str) {
     let title = one_of(side, "Buchladen am Markt", "Buchladen am Hafen");
@@ -610,10 +616,8 @@ fn everything(entry: &mut EntryMut<'_>, side: &str) {
     entry.set_unprotected(fields::URL, format!("https://{host}/{SECRET}"));
     entry.set_unprotected(fields::NOTES, format!("Kundenkarte im Auto\n{open}"));
     entry.set_protected(fields::PASSWORD, format!("{SECRET}-{side}"));
-    entry.set_protected(
-        fields::OTP,
-        format!("otpauth://totp/x?secret=JBSWY3DP{}", side.len()),
-    );
+    let [here, there] = CODE_KEYS;
+    entry.set_protected(fields::OTP, one_of(side, here, there));
     entry.set_protected("PIN", format!("{SECRET} {side}"));
     entry.set_unprotected("Kundennummer", one_of(side, "47 110", "47 211"));
     entry.set_unprotected("API Token", format!("{SECRET}{side}"));
@@ -1299,7 +1303,7 @@ fn a_page_does_not_grow_without_end() {
 }
 
 /// All the page says, for VoiceOver too.
-fn everything_said(page: &DifferencePage) -> Vec<SharedString> {
+pub(super) fn everything_said(page: &DifferencePage) -> Vec<SharedString> {
     let side = |side: &SideVm| {
         let value = read(&side.value).into();
         let [label, show] = [&side.label, &side.show].map(Clone::clone);

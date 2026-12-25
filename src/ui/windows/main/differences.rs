@@ -11,14 +11,16 @@ use std::time::Duration;
 
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, InteractiveElement as _, IntoElement,
-    ParentElement as _, ScrollHandle, SharedString, Styled as _, Window, div,
+    KeyboardClickEvent, ParentElement as _, ScrollHandle, SharedString, Styled as _, Window, div,
     prelude::FluentBuilder as _,
 };
 use zeroize::Zeroizing;
 
 use super::entry::body;
+use crate::app::actions::CopyPassword;
 use crate::keepass::merge::Side;
 use crate::keepass::merge::question::{Thing, What};
+use crate::platform::key_repeat;
 use crate::ui::ds::components::main_window::{
     Answer, Answers, Doubt, Edge, EitherWay, EntryColumn, EntryShape, EntryTile, EntryTitle,
     EntryTop, FieldLine, FieldName, HeldBlock, MoreBelow, NoteText, QuietVerb, WhyAsked, differ_at,
@@ -332,7 +334,22 @@ impl Asking<'_> {
                 (self.says_copy)(line, what, at)
             }
         };
-        stands.on(line).into_any_element()
+        let line = stands.on(line);
+        if *what != What::Password {
+            return line.into_any_element();
+        }
+        // The key means the password whose buttons have the keyboard.
+        let on_press = Rc::clone(&self.on_press);
+        div()
+            .w_full()
+            .on_action(move |_: &CopyPassword, window, cx| {
+                if !key_repeat::is_a_repeat() {
+                    let click = ClickEvent::Keyboard(KeyboardClickEvent::default());
+                    on_press(Press::Copy(What::Password, at), &click, window, cx);
+                }
+            })
+            .child(line)
+            .into_any_element()
     }
 
     /// What holds whichever side somebody takes.

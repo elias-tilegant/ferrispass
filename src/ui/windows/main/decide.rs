@@ -1,0 +1,459 @@
+//! "Differences" on the right side of the window: the page about the question
+//! that is selected in the list, and what a press on it does.
+//!
+//! How the page looks is in `differences.rs`, and what it says in
+//! `ui::vm::main::differences`. The row of a question is no entry, so nothing
+//! that works on an entry does anything here. The page has a few keys of its
+//! own: ⌘Y shows both passwords, and ⌘C and ⇧⌘C copy the user and the password
+//! where there is only one. Of two passwords, ⇧⌘C copies the one whose buttons
+//! have the keyboard.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::Duration;
+
+use gpui::{
+    AnyElement, App, ClickEvent, Context, Entity, FocusHandle, InteractiveElement as _,
+    IntoElement as _, ParentElement as _, SharedString, Styled as _, WeakEntity, Window, div, px,
+};
+use zeroize::Zeroizing;
+
+use super::MainView;
+use super::copy::Face;
+use super::differences::{Asking, CodeLine, Press, Reading};
+use super::entry::{ALWAYS, PagePane, says_of_a_copy};
+use super::list::difference_tile;
+use crate::app::services::one_time_code::{self, Copying};
+use crate::keepass::merge::Side;
+use crate::keepass::merge::question::What;
+use crate::tr;
+use crate::ui::ds::ActiveTokens as _;
+use crate::ui::ds::components::main_window::{EntryTile, FieldLine, LiveLine};
+use crate::ui::ds::icons::FpIcon;
+use crate::ui::vm::main::Apart;
+use crate::ui::vm::main::differences::{DifferencePage, Value};
+use crate::ui::vm::panel::{PanelError, web_url};
+
+/// What is around the focus on the page.
+const QUESTION: &str = "MainQuestion";
+
+/// How long a code of a key nobody can read would hold. Its ring stands still.
+const USUAL: Duration = Duration::from_secs(30);
+
+/// What the view of the page keeps for the question it shows.
+#[derive(Default)]
+pub(super) struct Decides {
+    /// Which question the rest is about.
+    number: Option<u64>,
+    reading: Reading,
+    codes: Vec<Code>,
+    /// The stops for Tab of the copy buttons, so that the keyboard can come
+    /// back to the one a copy was made with.
+    stops: Vec<((What, Side), FocusHandle)>,
+}
+
+/// The line of a one-time code, which draws itself while it counts.
+struct Code {
+    side: Side,
+    /// How the page wants it in its last frame. The line draws itself from this
+    /// in between.
+    wanted: Rc<RefCell<Option<Wanted>>>,
+    line: Entity<LiveLine>,
+}
+
+#[derive(Clone)]
+struct Wanted {
+    line: CodeLine,
+    /// How long a code holds, or `None` for a key nobody can read.
+    holds: Option<Duration>,
+    stop: Option<FocusHandle>,
+}
+
+impl Wanted {
+    /// The line as it is now.
+    fn draw(&self, main: &MainView, this: &WeakEntity<MainView>, cx: &App) -> FieldLine {
+        let line = &self.line;
+        let now = one_time_code::now(cx);
+        let left = self.holds;
+        let left = left.map_or(Duration::ZERO, |holds| one_time_code::left(holds, now));
+        let drawn = line.draw(left, self.holds.unwrap_or(USUAL));
+        let stop = self.stop.as_ref();
+        main.with_its_copy(this, drawn, stop, &line.what, line.side)
+    }
+}
+
+impl Decides {
+    /// The rings begin anew with the next frame, at the rate the window needs
+    /// by then.
+    pub fn stop_ticking(&mut self) {
+        self.codes.clear();
+    }
+
+    #[cfg(test)]
+    pub fn rings(&self) -> usize {
+        self.codes.len()
+    }
+
+    pub fn side_focus(&self, what: &What, side: Side) -> Option<&FocusHandle> {
+        let mut stops = self.stops.iter();
+        stops.find_map(|((of, at), focus)| ((of, *at) == (what, side)).then_some(focus))
+    }
+
+    /// This is the question on the page now, and these of its lines have a
+    /// button that copies. What was seen of another one says nothing about it.
+    fn is_about(&mut self, number: u64, lines: Vec<(What, Side)>, cx: &mut Context<PagePane>) {
+        if self.number != Some(number) {
+            *self = Self {
+                number: Some(number),
+                ..Self::default()
+            };
+        }
+        self.stops.retain(|(line, _)| lines.contains(line));
+        for line in lines {
+            if self.side_focus(&line.0, line.1).is_none() {
+                self.stops.push((line, cx.focus_handle()));
+            }
+        }
+    }
+}
+
+/// The lines of the page with the value of a side, or with the one there is.
+fn lines_of(page: &DifferencePage) -> impl Iterator<Item = (&What, Side, &Value)> {
+    let sides = page.fields.iter().flat_map(|field| {
+        let sides = field.sides.iter();
+        sides.map(|side| (&field.what, side.side, &side.value))
+    });
+    let once = page.once.iter();
+    sides.chain(once.map(|one| (&one.what, Side::Local, &one.value)))
+}
+
+impl PagePane {
+    /// The page about a question, while one is selected.
+    pub(super) fn difference(
+        &mut self,
+        main: &Entity<MainView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let view = main.read(cx);
+        let asked = view.vm.difference().cloned();
+        let Some((page, number)) = asked.zip(view.vm.difference_number()) else {
+            self.decides = Decides::default();
+            return None;
+        };
+        // Nothing counts down under a dialog.
+        let counts = !view.covered;
+        // What needs this view to change comes first.
+        let lines = lines_of(&page).map(|(what, side, _)| (what.clone(), side));
+        self.decides.is_about(number, lines.collect(), cx);
+        let codes = lines_of(&page).filter(|(.., value)| **value == Value::Code);
+        let codes: Vec<Side> = codes.map(|(_, side, _)| side).collect();
+        self.has_codes(if counts { &codes } else { &[] }, window, cx);
+
+        let view = main.read(cx);
+        let this = &self.main;
+        let shown = |what: &What, side| view.side_that_shows(what, side, cx);
+        let code = |line: CodeLine| {
+            let stop = self.decides.side_focus(&line.what, line.side);
+            let wanted = Wanted {
+                holds: view.vm.period_of_side(line.side),
+                stop: stop.cloned(),
+                line,
+            };
+            let mut ticking = self.decides.codes.iter();
+            match ticking.find(|code| code.side == wanted.line.side) {
+                Some(code) => {
+                    code.wanted.replace(Some(wanted));
+                    code.line.clone().into_any_element()
+                }
+                None => wanted.draw(view, this, cx).into_any_element(),
+            }
+        };
+        let row = view
+            .vm
+            .selected()
+            .and_then(|key| view.vm.list()?.difference(key));
+        let pressed = this.clone();
+        let text_size = px(cx.ds().text_size);
+        let shape = view.shape(window, cx);
+        let asking = Asking {
+            page: &page,
+            shape: shape.in_height(window.viewport_size().height, text_size),
+            scroll: self.scroll_handle(),
+            assistive: view.assistive,
+            reading: &self.decides.reading,
+            entry_tile: &|| row.map_or_else(|| EntryTile::new(FpIcon::Key), difference_tile),
+            shown: &shown,
+            says_copy: &|line, what, side| {
+                let stop = self.decides.side_focus(what, side);
+                view.with_its_copy(this, line, stop, what, side)
+            },
+            code: &code,
+            on_press: Rc::new(move |press, click, window, cx| {
+                let _ = pressed.update(cx, |main, cx| {
+                    main.press_in_question(press, click, window, cx);
+                });
+            }),
+        };
+        Some(
+            div()
+                .size_full()
+                .key_context(QUESTION)
+                .child(asking.draw())
+                .into_any_element(),
+        )
+    }
+
+    /// Each side with a one-time code has a line that draws itself.
+    fn has_codes(&mut self, sides: &[Side], window: &Window, cx: &mut Context<Self>) {
+        self.decides.codes.retain(|code| sides.contains(&code.side));
+        for side in sides {
+            if self.decides.codes.iter().any(|code| code.side == *side) {
+                continue;
+            }
+            let wanted: Rc<RefCell<Option<Wanted>>> = Rc::default();
+            let (this, drawn) = (self.main.clone(), Rc::clone(&wanted));
+            let draw = move |_: Duration, _: &mut Window, cx: &mut App| {
+                let main = this.upgrade();
+                let line = main
+                    .zip(drawn.borrow().as_ref())
+                    .map(|(main, wanted)| wanted.draw(main.read(cx), &this, cx));
+                line.map_or_else(|| div().into_any_element(), |line| line.into_any_element())
+            };
+            let until = cx.background_executor().now() + ALWAYS;
+            // The ring moves in front of somebody. Behind another window the
+            // seconds are enough.
+            let line = if window.is_window_active() {
+                LiveLine::ring(until, draw, cx)
+            } else {
+                LiveLine::seconds(until, draw, cx)
+            };
+            self.decides.codes.push(Code {
+                side: *side,
+                wanted,
+                line,
+            });
+        }
+    }
+}
+
+impl MainView {
+    /// Another question is on the page, or none is any more. It begins at its
+    /// top. When nobody here led to it, the keyboard does not stay on a button
+    /// that is gone.
+    pub(super) fn another_question(
+        &mut self,
+        by_hand: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.stop_waiting(cx);
+        self.page_pane.update(cx, |pane, _| pane.begin_again());
+        let around = window.context_stack();
+        let was_here = around.iter().any(|context| context.contains(QUESTION));
+        if !by_hand && was_here {
+            self.take_focus(window, cx);
+        }
+    }
+
+    /// The secret of a side that shows, for the frame that is drawn.
+    pub(super) fn side_that_shows(
+        &self,
+        what: &What,
+        side: Side,
+        cx: &App,
+    ) -> Option<Zeroizing<String>> {
+        let now = cx.background_executor().now();
+        let shows = self.is_shown() && self.vm.shows_side(what, side, now);
+        shows.then(|| self.vm.value_of_side(what, side)).flatten()
+    }
+
+    /// `line` with what it says of a copy of its value, and the stop of its
+    /// button.
+    fn with_its_copy(
+        &self,
+        this: &WeakEntity<Self>,
+        line: FieldLine,
+        stop: Option<&FocusHandle>,
+        what: &What,
+        side: Side,
+    ) -> FieldLine {
+        let line = match stop {
+            Some(stop) => line.focus_handle(stop.clone()),
+            None => line,
+        };
+        let (face, flash) = self.copy_of_side(what, side);
+        let name = self
+            .vm
+            .difference()
+            .and_then(|page| page.name_of(what, side));
+        let name = name.unwrap_or_default();
+        says_of_a_copy(self, this, line.flash(flash), &name, face)
+    }
+
+    // ------------------------------------------------------------ presses --
+
+    pub(super) fn press_in_question(
+        &mut self,
+        press: Press,
+        click: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if press == Press::Later {
+            return self.decide_later(click, window, cx);
+        }
+        let began = self.began(click, cx).at;
+        let is_meant = match press {
+            Press::Answer(_) => self.means_the_answers(began, window, cx),
+            _ => self.means_the_question(began, window, cx),
+        };
+        if !is_meant {
+            return;
+        }
+        match press {
+            Press::Show(what, side) => {
+                let now = cx.background_executor().now();
+                self.vm.toggle_side(&what, side, now);
+                self.acted(window, cx);
+                self.page_pane.update(cx, |_, cx| cx.notify());
+            }
+            Press::Copy(what, side) => self.copy_side(what, side, window, cx),
+            Press::Answer(side) => {
+                self.vm.answer_question(side);
+                self.acted(window, cx);
+            }
+            Press::OpenWebsite => self.open_website_in_question(window, cx),
+            Press::ToTheEnd => self.page_pane.update(cx, |pane, cx| {
+                pane.scroll_handle().scroll_to_bottom();
+                cx.notify();
+            }),
+            Press::Later => {}
+        }
+        self.back_to_the_list(click, window, cx);
+    }
+
+    /// "Later" decides nothing and goes back to where somebody came from.
+    fn decide_later(&mut self, click: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // The page can have ended by itself since the last frame.
+        if !matches!(self.vm.apart(), Some(Apart::Differences(_))) {
+            return;
+        }
+        self.go_back(window, cx);
+        if matches!(click, ClickEvent::Mouse(_)) {
+            // The second half of a double click does not mean what is under
+            // the mouse now.
+            self.noticed.rests.for_another_page();
+        }
+    }
+
+    fn open_website_in_question(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.acted(window, cx);
+        let website = self.vm.value_of_side(&What::Website, Side::Local);
+        match website.and_then(|website| web_url(&website)) {
+            Some(url) => cx.open_url(&url),
+            None => self.say(PanelError::WebsiteFailed.text(), cx),
+        }
+    }
+
+    /// ⌘Y: a look at both passwords.
+    pub(super) fn show_both_passwords(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        if self.means_the_question(now, window, cx) {
+            self.vm.show_both_passwords(now);
+            self.acted(window, cx);
+            self.page_pane.update(cx, |_, cx| cx.notify());
+        }
+    }
+
+    /// ⌘C copies the user and ⇧⌘C the password, as on the page of an entry.
+    /// They do so only where there is one of it.
+    pub(super) fn copy_the_only(
+        &mut self,
+        what: What,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let now = cx.background_executor().now();
+        let has_one = |page: &Rc<DifferencePage>| page.has_one(&what);
+        if self.means_the_question(now, window, cx) && self.vm.difference().is_some_and(has_one) {
+            self.copy_side(what, Side::Local, window, cx);
+        }
+    }
+
+    // ------------------------------------------------------------ copying --
+
+    /// Copies what `side` holds. That is no use of the entry: nobody knows yet
+    /// whether it is what the entry is going to have.
+    fn copy_side(&mut self, what: What, side: Side, window: &mut Window, cx: &mut Context<Self>) {
+        self.acted(window, cx);
+        self.stop_waiting(cx);
+        if what == What::OneTimeKey {
+            let number = self.vm.difference_number();
+            let of = self.vm.selected().map(|key| key.as_str().to_string());
+            self.copy_or_wait(
+                &of.unwrap_or_default(),
+                move |main, cx| {
+                    let is_there = main.vm.difference_number() == number;
+                    is_there.then(|| main.copy_code_of_side(side, cx)).flatten()
+                },
+                cx,
+            );
+            return;
+        }
+        let value = self.vm.value_of_side(&what, side);
+        match value.filter(|value| !value.trim().is_empty()) {
+            Some(value) => {
+                let clears_after = Self::clear_after(cx);
+                self.write_side(what, side, value, clears_after, cx);
+            }
+            None => self.nothing_to_copy(&what, side, cx),
+        }
+    }
+
+    /// Copies the code of `side` now, or says how long it is until the next one
+    /// starts.
+    fn copy_code_of_side(&mut self, side: Side, cx: &mut Context<Self>) -> Option<Duration> {
+        let now = one_time_code::now(cx);
+        let Some(otp) = self.vm.code_of_side(side, now) else {
+            self.nothing_to_copy(&What::OneTimeKey, side, cx);
+            return None;
+        };
+        match one_time_code::copying(&otp) {
+            Copying::WhenNextStarts { starts_in } => Some(starts_in),
+            Copying::Now { code, ends_in } => {
+                let clears_after = one_time_code::clear_after(Self::clear_after(cx), ends_in);
+                self.write_side(What::OneTimeKey, side, code, Some(clears_after), cx);
+                None
+            }
+        }
+    }
+
+    fn nothing_to_copy(&mut self, what: &What, side: Side, cx: &mut Context<Self>) {
+        let words = tr!(
+            "main.field.nothing_to_copy",
+            field = self.name_of_side(what, side)
+        );
+        self.say(words, cx);
+    }
+
+    pub(super) fn name_of_side(&self, what: &What, side: Side) -> SharedString {
+        let page = self.vm.difference();
+        page.and_then(|page| page.name_of(what, side))
+            .unwrap_or_default()
+    }
+
+    /// What the copy of a side looks like at its line, and whether it was made
+    /// this moment.
+    pub(super) fn copy_of_side(&self, what: &What, side: Side) -> (Face, bool) {
+        match &self.copied {
+            Some(copied)
+                if Some(&copied.key) == self.vm.selected()
+                    && copied.side.as_ref() == Some(&(what.clone(), side)) =>
+            {
+                (self.face, copied.flash)
+            }
+            _ => (Face::Nothing, false),
+        }
+    }
+}

@@ -126,6 +126,7 @@ impl MainView {
             return;
         };
         self.go_apart(|vm| vm.go_to_differences(vault, at), window, cx);
+        self.focus_list(window, cx);
     }
 
     /// The one way in. It keeps how the window is now for the way back.
@@ -529,7 +530,7 @@ pub(super) fn page(
             Beside::Entry { .. } => return None,
         },
         Apart::Leaving(_) => leaving(main, this, main.vm.leaving()?, shape),
-        // Its page comes with the answers, which the app does not keep yet.
+        // One of its questions is always selected (`decide.rs`).
         Apart::Differences(_) => return None,
     };
     let mut column = EntryColumn::new("main-page", tr!("main.region.entry"), shape).scroll(scroll);

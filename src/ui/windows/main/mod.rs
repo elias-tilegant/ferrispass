@@ -46,8 +46,7 @@
 
 mod commands;
 mod copy;
-// Nothing opens the page before the app knows what differs.
-#[cfg_attr(not(test), expect(dead_code))]
+mod decide;
 mod differences;
 mod drag;
 mod empty;
@@ -248,6 +247,8 @@ struct Settled {
     page: Option<EntryKey>,
     /// The earlier versions: which was open, and what the list was read from.
     versions: Option<(Option<usize>, HistorySeen)>,
+    /// The difference that is asked about.
+    question: Option<u64>,
     selected: Option<EntryKey>,
     /// Which list it was in: the page or the place, what it is narrowed to and
     /// the search.
@@ -619,6 +620,7 @@ impl MainView {
         let now = Settled {
             page: self.shown().cloned(),
             versions: self.vm.shown_versions(),
+            question: self.vm.difference_number(),
             selected: self.vm.selected().cloned(),
             list: Some((
                 self.vm.apart(),
@@ -641,6 +643,9 @@ impl MainView {
         }
         if before.versions != self.settled.versions && !by_hand {
             self.versions_went(window, cx);
+        }
+        if before.question != self.settled.question {
+            self.another_question(by_hand, window, cx);
         }
         // The folder or the vault it was about is gone, or there is nothing to
         // choose from any more.

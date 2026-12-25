@@ -2,12 +2,13 @@
 //! key, no menu and no mouse takes one for an entry.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::super::list::difference_tile;
 use super::*;
 use crate::app::actions::{
-    CopyCode, CopyPassword, CopyUrl, CopyUsername, DeleteEntry, DuplicateEntry, EditEntry,
-    MoveEntryToGroup, PerformAutoTypeForSelected,
+    CopyCode, CopyUrl, DeleteEntry, DuplicateEntry, EditEntry, MoveEntryToGroup,
+    PerformAutoTypeForSelected,
 };
 use crate::app::services::settings::change_in_memory;
 use crate::app::settings::ListDensity;
@@ -19,6 +20,19 @@ use crate::ui::vm::main::differences::{Other, ToDecide};
 use crate::ui::vm::main::tests::differences::one_of_each;
 use crate::ui::vm::main::{Apart, ListItem};
 
+/// These questions with these answers. No two calls have the same stamp, as
+/// with the state behind it.
+pub(super) fn to_decide(questions: Vec<Question>, answers: HashMap<Thing, Side>) -> ToDecide {
+    static STAMP: AtomicU64 = AtomicU64::new(0);
+    ToDecide {
+        questions,
+        answers,
+        other: Other::Cloud(SyncProvider::ICloudDrive),
+        // An answer on the page counts on from it.
+        stamp: STAMP.fetch_add(1_000, Ordering::Relaxed),
+    }
+}
+
 impl App {
     /// These are the questions about the vault that is shown.
     pub(super) fn is_asked(
@@ -28,12 +42,7 @@ impl App {
         answers: HashMap<Thing, Side>,
     ) {
         let vault = self.vault_id(cx);
-        let all = ToDecide {
-            questions,
-            stamp: answers.len() as u64,
-            answers,
-            other: Other::Cloud(SyncProvider::ICloudDrive),
-        };
+        let all = to_decide(questions, answers);
         self.with(cx, |view, window, cx| {
             view.vm.decide_for_test(vault, all);
             view.catch_up(window, cx);
@@ -155,15 +164,14 @@ fn the_keys_and_the_mouse_go_through_the_questions(cx: &mut TestAppContext) {
     assert_eq!(app.shown(cx), None, "and no folder is shown");
 }
 
-/// Each row is about something in the vault, and two of them about an entry
-/// that could be copied from. What a key would do to it, it does to none.
+/// Each row is about something in the vault, and some of them about an entry
+/// that could be edited. What a key would do to it, it does to none. The keys
+/// the page has are in `decide.rs`.
 #[gpui::test]
 fn nothing_here_is_done_to_an_entry(cx: &mut TestAppContext) {
     let (app, _) = asked(cx);
     let entries = app.vault_entries(cx);
-    let commands: [&dyn gpui::Action; 9] = [
-        &CopyUsername,
-        &CopyPassword,
+    let commands: [&dyn gpui::Action; 7] = [
         &CopyCode,
         &CopyUrl,
         &PerformAutoTypeForSelected,
@@ -179,10 +187,7 @@ fn nothing_here_is_done_to_an_entry(cx: &mut TestAppContext) {
             assert!(!is_offered, "{} in row {row}", command.name());
             app.dispatch(cx, command);
         }
-        app.keys(
-            cx,
-            "enter cmd-c cmd-shift-c cmd-y cmd-d cmd-e cmd-backspace",
-        );
+        app.keys(cx, "enter cmd-d cmd-e cmd-backspace");
         assert!(app.copied().is_none());
         assert_eq!(app.overlay(cx), Overlay::None);
         assert_eq!(app.asks_about(cx), about);
@@ -193,7 +198,10 @@ fn nothing_here_is_done_to_an_entry(cx: &mut TestAppContext) {
 
 impl App {
     /// Every entry of the vault, with whether it is in the trash.
-    fn vault_entries(&self, cx: &mut TestAppContext) -> Vec<(String, bool, Vec<String>)> {
+    pub(super) fn vault_entries(
+        &self,
+        cx: &mut TestAppContext,
+    ) -> Vec<(String, bool, Vec<String>)> {
         self.state.read_with(cx, |state, _| {
             let vault = state.open_vault().expect("a vault");
             let live = vault.snapshot().live_entries().into_iter();
