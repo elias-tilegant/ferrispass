@@ -635,10 +635,10 @@ impl VaultDocument {
             self.unsaved.is_empty() || without.is_some(),
             "a merge that knows nothing of the edits"
         );
-        *self.database = database;
+        let before = std::mem::replace(&mut *self.database, database);
         self.icons = icons;
         if let Some(without) = without {
-            self.follow_the_merge(without);
+            self.follow_the_merge(without, &before);
         }
         self.refresh_snapshot();
     }

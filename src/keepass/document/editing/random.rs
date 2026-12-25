@@ -165,6 +165,9 @@ struct World {
     since: Vec<(Change, String, NaiveDateTime)>,
     /// The vault without the edits, before the entry was deleted for good.
     before_it_went: Option<(String, Database)>,
+    /// What an entry was without an edit before another device deleted it for
+    /// good, and whether it was in the Trash then.
+    gone_elsewhere: BTreeMap<String, (bool, EntryState)>,
     /// The unsaved edits there were since the file was written.
     edits: BTreeSet<u64>,
     folders_were_moved: bool,
@@ -263,7 +266,7 @@ fn all_texts(database: &Database) -> BTreeSet<String> {
 
 /// One state of an entry, with its files by their contents: the number a file
 /// has can differ between two vaults.
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 pub(super) struct Look {
     written: Written,
     times: Times,
@@ -355,11 +358,14 @@ pub(super) fn looks(document: &VaultDocument, entry: &str) -> Vec<Look> {
     looks
 }
 
+/// The folder of an entry, the one it was in before, and what [`looks`] says.
+type EntryState = (GroupId, Option<GroupId>, Vec<Look>);
+
 /// All that a file would have of a vault but for its settings.
 #[derive(PartialEq)]
 struct State {
     /// With the folder each is in and the one it was in before.
-    entries: BTreeMap<String, (GroupId, Option<GroupId>, Vec<Look>)>,
+    entries: BTreeMap<String, EntryState>,
     folders: BTreeMap<String, (Option<GroupId>, Option<GroupId>, Times)>,
     deleted: BTreeMap<String, Option<chrono::NaiveDateTime>>,
 }
@@ -601,16 +607,22 @@ pub(super) fn assert_same(one: &Held, other: &Held, what: &str) {
 }
 
 /// A merge of a vault without an edit. What nobody was asked goes to the other
-/// side. `None` if no merge takes the two.
+/// side, and an answer only counts for the entry as it was `asked` about.
+/// `None` if no merge takes the two.
 fn merged_without_a_question(
     vault: &VaultDocument,
     theirs: &Database,
     picks: &merge::Resolutions,
+    asked: &BTreeMap<String, Held>,
 ) -> Option<DecodedDatabase> {
     let report = merge::diff(&vault.database, theirs);
     let mut picks = picks.clone();
     for conflict in &report.conflicts {
         let id = conflict.id.clone();
+        let is = vault.held(&id).expect("the entry");
+        if asked.get(&id).is_none_or(|asked| !is.is_same_as(asked)) {
+            picks.entries.remove(&id);
+        }
         picks.entries.entry(id).or_insert(Side::Remote);
     }
     let merged = merge::apply_picks(&vault.database, theirs, &picks, &report);
@@ -686,6 +698,7 @@ impl World {
             pending: None,
             since: Vec::new(),
             before_it_went: None,
+            gone_elsewhere: BTreeMap::new(),
             edits: BTreeSet::new(),
             folders_were_moved: false,
             has_copies,
@@ -1055,9 +1068,15 @@ impl World {
         let report = merge::diff(&self.vault.database, &theirs);
         let picks = picks(&report, side);
         self.was_merged = true;
+        let asked = report.conflicts.iter().map(|conflict| conflict.id.clone());
+        let asked = asked.map(|id| {
+            let held = self.vault.held(&id).expect("the entry");
+            (id, held)
+        });
+        let asked: BTreeMap<String, Held> = asked.collect();
         let merges_into = {
             let (picks, theirs) = (picks.clone(), theirs.clone());
-            move |vault: &VaultDocument| merged_without_a_question(vault, &theirs, &picks)
+            move |vault: &VaultDocument| merged_without_a_question(vault, &theirs, &picks, &asked)
         };
         // An answer is dated by the real clock, and the plain vault has to get
         // the same time.
@@ -1105,9 +1124,18 @@ impl World {
                 vault.replace_database(merged);
             }
         };
+        let had_plain = State::of(&self.plain).entries.into_iter();
+        let had_plain = had_plain.map(|(id, state)| {
+            let was_in_trash = self.plain.is_in_trash(state.0);
+            (id, (was_in_trash, state))
+        });
+        let had_plain: Vec<_> = had_plain.collect();
         if let Some(plain) = plain {
             self.plain.replace_database(plain);
         }
+        let is_gone = |(id, _): &(String, (bool, EntryState))| self.plain.entry_id(id).is_none();
+        let gone = had_plain.into_iter().filter(is_gone);
+        self.gone_elsewhere.extend(gone);
         self.since
             .push((Rc::new(change), entry.clone(), clock::now()));
         if fails {
@@ -1683,7 +1711,9 @@ impl World {
         let is_ours = edit.is_some();
         let is_touched = edit.is_some_and(|edit| edit.is_touched);
         let was_new = edit.is_some_and(|edit| edit.without.is_none());
-        let was_there_before = edit.is_some_and(|edit| edit.was_there);
+        let gone = entry.as_ref().and_then(|id| self.gone_elsewhere.get(id));
+        let gone = gone.filter(|_| edit.is_some_and(|edit| edit.deleted.is_some()));
+        let gone = gone.cloned();
         let stays: BTreeSet<String> = match edit.and_then(|edit| edit.without.as_ref()) {
             Some(without) => {
                 let now = without.written.fields.values().map(|it| it.get().clone());
@@ -1728,7 +1758,18 @@ impl World {
             if self.vault.entry_id(&entry).is_some() {
                 // In the Trash, because something else changed it, or because it
                 // is only gone elsewhere.
-                assert!(is_touched || was_there_before);
+                assert!(is_touched || gone.is_some());
+                if let Some((was_in_trash, (group, came_from, before))) = &gone {
+                    // It lies there as it was before the edit.
+                    let (_, goes_back_to, looks) = &State::of(&self.vault).entries[&entry];
+                    let from = (!was_in_trash).then_some(*group).or(*came_from);
+                    assert_eq!(*goes_back_to, from, "where it goes back to");
+                    let content = |looks: &[Look]| looks[0].clone().without_times();
+                    let differs = content(looks).differs_in(&content(before));
+                    assert_eq!(differs, [""; 0], "it is not as it was");
+                    let has_all = are_among(&before[1..], &looks[1..]);
+                    assert!(has_all || self.was_full, "a version has gone");
+                }
                 // If it was there before the edit, it still has its past.
                 let versions = passwords(&self.vault, &entry);
                 let is_saved = |it: &String| it.is_empty() || self.saved.contains(it);

@@ -19,7 +19,7 @@ fn named(title: &str, password: &str) -> EntryDraft {
 
 pub(super) struct Bench {
     pub(super) doc: VaultDocument,
-    folder: String,
+    pub(super) folder: String,
     pub(super) entry: String,
     /// Where its file is, once it has one.
     disk: tempfile::TempDir,
@@ -704,6 +704,30 @@ fn a_file_waits_for_the_try_that_works() {
     assert_eq!(bench.files(), both, "the file still has both");
     bench.through_the_file();
     assert_eq!(bench.files(), both);
+}
+
+/// The same file is removed here and by another device. It is gone there, so
+/// giving up does not bring it back.
+#[test]
+fn a_file_that_went_elsewhere_too_stays_away() {
+    for side in [Side::Local, Side::Remote] {
+        let mut bench = bench();
+        let [contract, key, mine] =
+            ["Contract.pdf", "key.pem", "mine.txt"].map(|name| file(name, name));
+        let mut editing = bench.doc.edit_entry(&bench.entry).expect("the entry");
+        bench.save_files(&mut editing, &[contract, key.clone()]);
+        bench.settle(&mut editing);
+        let mut theirs = bench.doc.copy_without_unsaved_edits();
+        theirs.change_entry_later(&bench.entry, |it| {
+            it.files.remove(0);
+        });
+        bench.save_files(&mut editing, &[key.clone(), mine]);
+        let ours = bench.doc.database();
+        let is_asked = merge::diff(ours, theirs.database()).needs_a_decision();
+        merge_with(&mut bench.doc, theirs.database(), is_asked.then_some(side));
+        bench.give_up(&mut editing);
+        assert_eq!(names(&bench.files()), ["key.pem"]);
+    }
 }
 
 /// Contents go with the last entry that has them. So when another entry is

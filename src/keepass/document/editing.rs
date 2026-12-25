@@ -347,7 +347,7 @@ impl VaultDocument {
     ///
     /// A new entry goes away, or into the Trash if something else changed it.
     /// Into the Trash goes one as well that was deleted for good elsewhere, and
-    /// is only here because of the edit.
+    /// is only here because of the edit. There it is as it was before that.
     ///
     /// Has to wait for a running save as [`Self::save_editing`] does, as long as
     /// the editor says that its edit is not in the file yet.
@@ -387,10 +387,11 @@ impl VaultDocument {
         let is_new = edit.without.is_none();
         let mut given_up = GivenUp::All;
         match &edit.without {
-            None if edit.is_touched || edit.was_there => {
+            None if edit.is_touched || edit.deleted.is_some() => {
                 self.delete_entry(&id)?;
                 if let Some(now) = self.held(&id) {
-                    self.put(&id, &now, edit.earlier());
+                    let (held, versions) = edit.in_the_trash(now);
+                    self.put(&id, &held, &versions);
                 }
             }
             None => self.remove_entry(&id),

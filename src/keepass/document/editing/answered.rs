@@ -29,7 +29,8 @@ impl VaultDocument {
     /// Nobody was asked what only the merge without the edits has to ask. One
     /// rule for that: `theirs` stands, and ours is an earlier version. The
     /// edit was the only reason to leave theirs out, and it is only without
-    /// the edit that this counts.
+    /// the edit that this counts. An answer that was given about the edit is
+    /// none about what the entry is without it.
     ///
     /// The second merge can fail where the first works, for two changes of one
     /// second in the Trash for one. Then the entry without the edit is worked
@@ -60,6 +61,10 @@ impl VaultDocument {
         let report = diff(&ours.database, theirs);
         let mut picks = picks.clone();
         for conflict in &report.conflicts {
+            let edit = self.unsaved.get(&conflict.id);
+            if edit.is_some_and(|edit| !edit.is_gone()) {
+                picks.entries.remove(&conflict.id);
+            }
             let id = conflict.id.clone();
             picks.entries.entry(id).or_insert(Side::Remote);
         }
@@ -89,28 +94,36 @@ impl VaultDocument {
 
     /// The edits that wait for the file learn from the merge that has just
     /// been put in place what their entries are without them. `without` is what
-    /// it has made of the vault without the edits.
+    /// it has made of the vault without the edits, and `before` is the vault as
+    /// it was.
     pub(in crate::keepass::document) fn follow_the_merge(
         &mut self,
         without: Result<Database, ApplyError>,
+        before: &Database,
     ) {
         let without = without.map(Self::to_look_at).ok();
         let mut unsaved = std::mem::take(&mut self.unsaved);
         for (id, edit) in &mut unsaved {
             let mut contents = Contents::of(edit.files());
             let now = self.look_at(id, &mut contents);
-            let Some(without) = &without else {
-                edit.follow_a_merge_alone(now, self);
-                continue;
-            };
-            let mut entry = without.look_at(id, &mut contents);
-            if let Some((held, versions)) = &mut entry {
+            let result = without.as_ref();
+            let mut entry = result.and_then(|it| it.look_at(id, &mut contents));
+            if let Some(((held, versions), without)) = entry.as_mut().zip(result) {
                 let icons = versions.iter_mut().map(|version| &mut version.icon);
                 for icon in icons.chain([&mut held.rest.icon]) {
                     *icon = self.icon_from(&without.database, icon.take());
                 }
+            } else {
+                // The merge drops a picture that only the edit still has.
+                for icon in edit.icons() {
+                    *icon = self.icon_from(before, icon.take());
+                }
             }
-            edit.follow_a_merge(now, entry, self.next_generation());
+            if without.is_some() {
+                edit.follow_a_merge(now, entry, self.next_generation());
+            } else {
+                edit.follow_a_merge_alone(now, self);
+            }
         }
         self.unsaved = unsaved;
     }
