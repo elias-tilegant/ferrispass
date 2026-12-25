@@ -2,6 +2,9 @@
 //! bring another vault to the front meanwhile, and what is said and closed at
 //! the end is never about that one.
 
+use std::cell::Cell;
+use std::task::{Poll, Waker};
+
 use ::keepass::Database;
 use gpui::{Entity, TestAppContext};
 
@@ -490,10 +493,13 @@ fn a_new_sign_in_arrives_in_the_vault(cx: &mut TestAppContext) {
     use crate::sync::{config, tokens};
     let keychain = tokens::fake::empty();
     let _microsoft = fake::serve(|asked| {
-        let is_me = asked.url.contains("/me?");
-        let me = r#"{"id": "arrives", "mail": "arrives@example.invalid"}"#;
-        let file = r#"{"id": "file", "eTag": "e", "name": "vault.kdbx"}"#;
-        (200, if is_me { me } else { file }.into())
+        let path = asked.url.split('?').next().unwrap_or_default();
+        let answer = match path.rsplit('/').next() {
+            Some("me") => r#"{"id": "arrives", "mail": "arrives@example.invalid"}"#,
+            Some("token") => r#"{"access_token": "a", "refresh_token": "new", "expires_in": 3600}"#,
+            _ => r#"{"id": "file", "eTag": "e", "name": "vault.kdbx"}"#,
+        };
+        (200, answer.into())
     });
     let state = cx.new(|_| AppState::default());
     let vault = path("a new sign-in arrives");
@@ -519,4 +525,468 @@ fn a_new_sign_in_arrives_in_the_vault(cx: &mut TestAppContext) {
     });
     assert_eq!(keychain.entries(), [("arrives".into(), "new".into())]);
     crate::sync::service::disconnect(&vault).unwrap();
+}
+
+/// One sign-in is enough for all vaults of an account, wherever they are. One of
+/// another account still asks for its own, and one that syncs is left alone.
+#[gpui::test]
+fn a_new_sign_in_is_good_for_every_vault_of_the_account(cx: &mut TestAppContext) {
+    use crate::sync::{config, tokens};
+    tokens::fake::empty().put("one-for-all", "new");
+    let asked = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let log = asked.clone();
+    let _microsoft = fake::serve(move |asked| {
+        let address = asked.url.split('?').next().unwrap();
+        if address.ends_with("/token") {
+            assert!(asked.body.contains("refresh_token=new"), "the new one");
+            let token = r#"{"access_token": "a", "refresh_token": "new", "expires_in": 3600}"#;
+            return (200, token.into());
+        }
+        let file = address.split("/items/").nth(1).expect("a file");
+        let file = file.trim_end_matches("/content").to_owned();
+        log.borrow_mut().push(file.clone());
+        (
+            200,
+            format!(r#"{{"id": "{file}", "eTag": "same", "name": "v.kdbx"}}"#),
+        )
+    });
+    let folder = tempfile::tempdir().expect("a folder");
+    let vault = |name: &str| folder.path().join(format!("{name}.kdbx"));
+    let settings = |name: &str, account| {
+        let settings = SyncConfig {
+            provider: SyncProvider::SharePoint,
+            account_id: config::AccountId::new(account),
+            account_email: "one@for-all.invalid".into(),
+            drive_id: "drive".into(),
+            item_id: name.into(),
+            // Nothing is new, here or there.
+            last_etag: "same".into(),
+            uploaded_local_revision: Some(AppState::make_file_for_test(&vault(name))),
+            remote_bookmark: None,
+            ..sign_in(vault(name))
+        };
+        config::save(&settings).unwrap();
+        settings
+    };
+    let mine = settings("mine", "one-for-all");
+    // Of the same account, and not open.
+    settings("closed", "one-for-all");
+    let needed = || SyncStatus::Reconnect { detail: None };
+    let state = cx.new(|_| AppState::default());
+    state.update(cx, |state, cx| {
+        for (name, account, status, is_bound) in [
+            ("mine", "one-for-all", needed(), false),
+            // Its sign-in ran out while it was open, and before that.
+            ("was bound", "one-for-all", needed(), true),
+            ("never bound", "one-for-all", needed(), false),
+            ("syncs", "one-for-all", SyncStatus::Idle, true),
+            // Somebody is connecting it with something else.
+            ("connects", "one-for-all", SyncStatus::Connecting, false),
+            ("another", "not-this-one", needed(), true),
+        ] {
+            let config = match name {
+                "mine" => mine.clone(),
+                _ => settings(name, account),
+            };
+            state.open_file_for_test(&vault(name));
+            state.sync = is_bound.then(|| SyncBinding {
+                config,
+                access_token: AccessToken {
+                    expires_at: std::time::SystemTime::UNIX_EPOCH,
+                    ..AccessToken::provider_placeholder()
+                },
+            });
+            state.sync_status = status;
+        }
+        assert!(state.is_active_vault(&vault("another")));
+        let token = AccessToken::provider_placeholder();
+        state.signed_in_again(mine, token, cx);
+    });
+    cx.run_until_parked();
+    state.read_with(cx, |state, _| {
+        let has_synced = |name| {
+            let status = state.sync_status_for(&vault(name));
+            matches!(status, Some(SyncStatus::Synced { .. }))
+        };
+        let status = |name| format!("{:?}", state.sync_status_for(&vault(name)).unwrap());
+        for name in ["mine", "was bound", "never bound"] {
+            assert!(has_synced(name), "{name}: {}", status(name));
+        }
+        assert_eq!(status("syncs"), "Idle");
+        assert_eq!(status("connects"), CONNECTING);
+        assert_eq!(status("another"), SIGN_IN_NEEDED);
+        assert!(state.sync_status_for(&vault("closed")).is_none());
+        assert!(state.is_active_vault(&vault("another")), "still in front");
+    });
+    let mut asked = asked.take();
+    asked.sort_unstable();
+    asked.dedup();
+    assert_eq!(asked, ["mine", "never%20bound", "was%20bound"]);
+}
+
+/// Somebody disconnects the vault while the new sign-in is being stored, or
+/// connects it with another file. The one from before does not come back.
+#[gpui::test]
+fn a_new_sign_in_is_only_good_for_the_file_it_was_for(cx: &mut TestAppContext) {
+    use crate::sync::config;
+    let _server = fake::serve(|asked| panic!("{} {}", asked.method, asked.url));
+    let file = |item: &str| SyncConfig {
+        provider: SyncProvider::SharePoint,
+        item_id: item.into(),
+        remote_bookmark: None,
+        ..sign_in(path("Mine"))
+    };
+    let failed = SyncStatus::Failed("no network".into());
+    let has_failed = format!("{failed:?}");
+    for (expected, next) in [
+        (DISCONNECTED, None),
+        (CONNECTING, None),
+        ("Idle", Some((file("next"), SyncStatus::Idle))),
+        (&has_failed, Some((file("next"), failed))),
+    ] {
+        let state = mine_behind_another(cx);
+        state.update(cx, |state, cx| {
+            bind(state, file("before"));
+            state.route_sync_status(&path("Mine"), SyncStatus::Reconnect { detail: None });
+            assert!(state.unbind(&path("Mine")));
+            if expected == CONNECTING {
+                publish(state, path("Mine"));
+            }
+            if let Some((next, status)) = &next {
+                bind(state, next.clone());
+                state.route_sync_status(&path("Mine"), status.clone());
+            }
+            let token = AccessToken::provider_placeholder();
+            let signed_in = SyncConfig {
+                authenticated_at: Some(7),
+                ..file("before")
+            };
+            state.signed_in_again(signed_in, token, cx);
+        });
+        cx.run_until_parked();
+        state.update(cx, |state, _| {
+            assert_eq!(status(state, "Mine"), expected);
+            assert_eq!(settings(state, "Mine"), next.map(|(next, _)| next));
+            assert_eq!(status(state, "Other"), FAILED);
+        });
+        assert_eq!(config::load(&path("Mine")).unwrap(), None);
+    }
+}
+
+/// A vault from 0.9.6 has no id in its settings, and its entry in the keychain
+/// goes with the new sign-in. So the ones in memory have to change, whatever the
+/// vault does at that moment, or the next upload writes the old ones again.
+#[gpui::test]
+fn a_new_sign_in_is_known_to_a_vault_that_does_not_wait_for_it(cx: &mut TestAppContext) {
+    use crate::sync::config::AccountId;
+    let before = SyncConfig {
+        provider: SyncProvider::SharePoint,
+        account_email: "me@before.invalid".into(),
+        item_id: "file".into(),
+        remote_bookmark: None,
+        last_etag: "newer than on disk".into(),
+        ..sign_in(path("Mine"))
+    };
+    let signed_in = SyncConfig {
+        account_id: AccountId::new("me"),
+        tenant: Some("nordhafen.onmicrosoft.com".into()),
+        authenticated_at: Some(7),
+        last_etag: "older".into(),
+        ..before.clone()
+    };
+    let now = SyncConfig {
+        last_etag: before.last_etag.clone(),
+        ..signed_in.clone()
+    };
+    // The account has got a new address meanwhile, which only the id says.
+    let had_another_address = SyncConfig {
+        account_id: signed_in.account_id.clone(),
+        account_email: "me@long-ago.invalid".into(),
+        ..before.clone()
+    };
+    let another = SyncConfig {
+        account_id: AccountId::new("another"),
+        ..before.clone()
+    };
+    let perhaps_another = SyncConfig {
+        account_email: "somebody@before.invalid".into(),
+        ..before.clone()
+    };
+    for (known, expected) in [
+        (&before, now.clone()),
+        (&had_another_address, now),
+        (&another, another.clone()),
+        (&perhaps_another, perhaps_another.clone()),
+    ] {
+        let state = mine_behind_another(cx);
+        state.update(cx, |state, cx| {
+            bind(state, known.clone());
+            state.route_sync_status(&path("Mine"), SyncStatus::Syncing);
+            let token = AccessToken::provider_placeholder();
+            state.signed_in_again(signed_in.clone(), token, cx);
+            assert_eq!(settings(state, "Mine"), Some(expected));
+            assert_eq!(status(state, "Mine"), "Syncing");
+        });
+    }
+}
+
+/// Its last sync has failed for another reason, and nothing would tell somebody
+/// that the vault is still not in step. A question to somebody stays.
+#[gpui::test]
+fn a_new_sign_in_tries_again_what_has_failed(cx: &mut TestAppContext) {
+    let vault = Synced::new("failed-before");
+    for (is_deferred, expected) in [(false, "Synced"), (true, "Failed")] {
+        let state = vault.open(SyncStatus::Failed("no network".into()), cx);
+        state.update(cx, |state, cx| {
+            if is_deferred {
+                let revision = "of the other side".to_owned();
+                (state.deferred_conflicts).insert(vault.settings.local_path.clone(), revision);
+            }
+            state.signed_in_again(vault.settings.clone(), run_out(), cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(vault.status(&state, cx), expected);
+    }
+}
+
+/// Microsoft has refused the old sign-in, and before anybody hears of it somebody
+/// has signed in again. The page says "done", so nobody may be asked once more.
+/// Either of the two can be heard first, so it runs several times.
+#[gpui::test(iterations = 8)]
+fn a_refusal_that_was_on_its_way_counts_for_nothing(cx: &mut TestAppContext) {
+    type Begin = fn(&mut AppState, &Synced, &mut Context<AppState>);
+    let work: [Begin; 4] = [
+        |state, vault, cx| {
+            state.unbind(&vault.settings.local_path);
+            state.try_restore_sync_binding(vault.settings.local_path.clone(), cx);
+        },
+        |state, vault, cx| {
+            state.sync_now_for_path(&vault.settings.local_path, cx);
+        },
+        |state, _, cx| state.auto_sync_all(cx),
+        // The upload after both versions came together.
+        |state, vault, cx| {
+            let target = &vault.settings.local_path;
+            let session = state.sync_session_for(target).expect("open");
+            let (theirs, etag) = (vault.from_before.clone(), "same".to_owned());
+            state.handle_remote_conflict_for(target, session, theirs, etag, true, cx);
+        },
+    ];
+    for (number, begin) in work.into_iter().enumerate() {
+        for signs_in in [true, false] {
+            let vault = Synced::new(&format!("on-its-way-{number}-{signs_in}"));
+            let state = vault.open(SyncStatus::Idle, cx);
+            vault.microsoft.refuses.set(true);
+            let (microsoft, settings) = (vault.microsoft.clone(), vault.settings.clone());
+            state.update(cx, |_, cx| {
+                cx.spawn(async move |state, cx| {
+                    std::future::poll_fn(|cx| microsoft.has_refused(cx)).await;
+                    if signs_in {
+                        let _ = state.update(cx, |state, cx| {
+                            state.signed_in_again(settings, run_out(), cx);
+                        });
+                    }
+                })
+                .detach();
+            });
+            // It waits before anything else begins, so it hears of it first.
+            cx.run_until_parked();
+            state.update(cx, |state, cx| begin(state, &vault, cx));
+            cx.run_until_parked();
+            let status = vault.status(&state, cx);
+            // One that is only restored has not looked at any file yet.
+            let is_ready = status == "Synced" || number == 0 && status == "Idle";
+            assert_eq!(is_ready, signs_in, "{number}: {status}");
+            assert!(is_ready || status == "Reconnect", "{number}: {status}");
+        }
+    }
+}
+
+/// The merged vault is written before it is sent, and somebody signs in again
+/// while that takes its time. What is sent then goes with the new sign-in, and
+/// nobody asks with the old one.
+#[gpui::test(iterations = 8)]
+fn a_new_sign_in_counts_while_a_merge_is_written(cx: &mut TestAppContext) {
+    let vault = Synced::new("while-it-is-written");
+    let state = vault.open(SyncStatus::Idle, cx);
+    let place = &vault.settings.local_path;
+    vault.microsoft.refuses.set(true);
+    state.update(cx, |state, cx| {
+        let session = state.sync_session_for(place).expect("open");
+        let (theirs, etag) = (vault.from_before.clone(), "same".to_owned());
+        state.handle_remote_conflict_for(place, session, theirs, etag, true, cx);
+    });
+    let is_written = |cx: &TestAppContext| {
+        state.read_with(cx, |state, _| state.saves_in_flight.contains_key(place))
+    };
+    while !is_written(cx) {
+        assert!(cx.executor().tick(), "nothing was written");
+    }
+    state.update(cx, |state, cx| {
+        let token = AccessToken {
+            expires_at: std::time::SystemTime::now() + std::time::Duration::from_secs(3600),
+            ..run_out()
+        };
+        state.signed_in_again(vault.settings.clone(), token, cx);
+    });
+    assert!(is_written(cx), "somebody signs in before that is done");
+    cx.run_until_parked();
+    assert_eq!(vault.status(&state, cx), "Synced");
+    assert!(vault.microsoft.refuses.get(), "it was not asked");
+}
+
+/// Somebody disconnects the vault from Terminal while it is being restored, and
+/// signs in again for another one. It does not go on being restored for ever.
+#[gpui::test]
+fn a_vault_without_settings_is_not_restored_for_ever(cx: &mut TestAppContext) {
+    let vault = Synced::new("not-for-ever");
+    let state = vault.open(SyncStatus::Idle, cx);
+    let place = &vault.settings.local_path;
+    state.update(cx, |state, cx| {
+        state.unbind(place);
+        state.try_restore_sync_binding(place.clone(), cx);
+        crate::sync::config::delete(place).expect("gone");
+        state.sign_ins += 1;
+    });
+    assert_eq!(vault.status(&state, cx), "Restoring");
+    cx.run_until_parked();
+    assert_eq!(vault.status(&state, cx), "Disconnected");
+}
+
+/// A token that is only good for asking for the next one.
+fn run_out() -> AccessToken {
+    AccessToken {
+        expires_at: std::time::SystemTime::UNIX_EPOCH,
+        ..AccessToken::provider_placeholder()
+    }
+}
+
+fn bind(state: &mut AppState, config: SyncConfig) {
+    let vault = config.local_path.clone();
+    let session = state.sync_session_for(&vault).expect("unlocked");
+    let binding = SyncBinding {
+        config,
+        access_token: run_out(),
+    };
+    assert!(state.rebind_sync_for_session(&vault, session, binding));
+}
+
+/// The settings of its sync in memory.
+fn settings(state: &AppState, name: &str) -> Option<SyncConfig> {
+    let (settings, _) = state.snapshot_sync_inputs(&path(name))?;
+    Some(settings)
+}
+
+/// A vault that syncs with Microsoft, and nothing is new there.
+struct Synced {
+    settings: SyncConfig,
+    /// The vault without its last entry.
+    from_before: Vec<u8>,
+    microsoft: Rc<Microsoft>,
+    _folder: tempfile::TempDir,
+    _server: fake::Serving,
+}
+
+#[derive(Default)]
+struct Microsoft {
+    /// Refuses the next sign-in.
+    refuses: Cell<bool>,
+    has_refused: Cell<bool>,
+    waits_for_that: Cell<Option<Waker>>,
+}
+
+impl Microsoft {
+    fn answer(&self, asked: &fake::Asked) -> (u16, String) {
+        if !asked.url.ends_with("/token") {
+            let file = r#"{"id": "file", "eTag": "same", "name": "v.kdbx"}"#;
+            return (200, file.into());
+        }
+        if self.refuses.take() {
+            self.has_refused.set(true);
+            self.waits_for_that.take().expect("somebody waits").wake();
+            return (400, r#"{"error": "invalid_grant"}"#.into());
+        }
+        let token = r#"{"access_token": "a", "refresh_token": "same", "expires_in": 3600}"#;
+        (200, token.into())
+    }
+
+    fn has_refused(&self, cx: &std::task::Context<'_>) -> Poll<()> {
+        self.waits_for_that.set(Some(cx.waker().clone()));
+        match self.has_refused.get() {
+            true => Poll::Ready(()),
+            false => Poll::Pending,
+        }
+    }
+}
+
+impl Synced {
+    /// `account` is for this test alone. All of a process have one folder.
+    fn new(account: &str) -> Self {
+        use crate::sync::{config, tokens};
+        tokens::fake::empty().put(account, "same");
+        let microsoft = Rc::new(Microsoft::default());
+        let here = microsoft.clone();
+        let server = fake::serve(move |asked| here.answer(asked));
+        let folder = tempfile::tempdir().expect("a folder");
+        let vault = folder.path().join("v.kdbx");
+        let mut database = Database::with_config(::keepass::config::DatabaseConfig {
+            kdf_config: ::keepass::config::KdfConfig::Aes { rounds: 1_000 },
+            ..Default::default()
+        });
+        let bytes_of = |database: &Database| {
+            let mut bytes = Vec::new();
+            let key = DatabaseKey::new().with_password("pw");
+            database.save(&mut bytes, key).expect("its bytes");
+            bytes
+        };
+        let from_before = bytes_of(&database);
+        database.root_mut().add_entry();
+        let bytes = bytes_of(&database);
+        std::fs::write(&vault, &bytes).expect("the vault file");
+        let settings = SyncConfig {
+            provider: SyncProvider::SharePoint,
+            account_id: config::AccountId::new(account),
+            drive_id: "drive".into(),
+            item_id: "file".into(),
+            last_etag: "same".into(),
+            uploaded_local_revision: Some(config::local_revision(&bytes)),
+            remote_bookmark: None,
+            ..sign_in(vault)
+        };
+        config::save(&settings).expect("its settings");
+        Self {
+            settings,
+            from_before,
+            microsoft,
+            _folder: folder,
+            _server: server,
+        }
+    }
+
+    /// Opens it with a token that has run out.
+    fn open(&self, status: SyncStatus, cx: &mut TestAppContext) -> Entity<AppState> {
+        let state = cx.new(|_| AppState::default());
+        state.update(cx, |state, _| {
+            state.open_file_for_test(&self.settings.local_path);
+            bind(state, self.settings.clone());
+            state.sync_status = status;
+        });
+        state
+    }
+
+    /// Without what it says besides.
+    fn status(&self, state: &Entity<AppState>, cx: &mut TestAppContext) -> String {
+        state.read_with(cx, |state, _| {
+            let status = state.sync_status_for(&self.settings.local_path);
+            let status = format!("{:?}", status.expect("unlocked"));
+            let name = status.split([' ', '(']).next();
+            name.unwrap_or_default().to_owned()
+        })
+    }
+}
+
+impl Drop for Synced {
+    fn drop(&mut self) {
+        let _ = crate::sync::config::delete(&self.settings.local_path);
+    }
 }

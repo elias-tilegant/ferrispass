@@ -28,6 +28,20 @@ So a vault that was connected or signed in again with 1.0 needs a new sign-in in
 
 A vault without an id still writes the entry, because it has no other one. The version after 1.0 stops that. Reading it stays longer than writing it, for whoever goes from 0.9.6 straight to a later version.
 
+## Signing in again
+
+One new sign-in is enough for all vaults of an account. The one it was started for and every other open one that waits for it, or whose last sync has failed, sync at once. A locked one finds the sign-in in the keychain when it is unlocked.
+
+A vault whose settings have no id is left out, because another account can have the same address. It asks for a sign-in of its own.
+
+It needs only the settings of the sync and nothing from inside the vault. So it also works for a vault that is behind another one or locked, and a lock does not end it: whoever is in the browser while the Mac locks does not have to begin again. The page then says that it is done. It ends when its window is closed, when the code has run out after a quarter of an hour, and when FerrisPass quits. Once somebody has signed in, closing the window comes too late, and the sign-in is stored and used. The steps are in `src/app/connect/again.rs`, and `src/app/services/sign_in_again.rs` asks Microsoft. The window for it comes later, and until then the old one signs in again.
+
+Somebody who was invited to an organization has to sign in there and not at home. The settings name the organization. 0.9.6 drops it together with the id, so for settings without an id the address of the file names it. Settings with an id and no organization are of an account that gets to the file from home. A private OneDrive has none in its address, and there any account can sign in. If Microsoft does not know the name, the code is for any account as well, and the settings name no organization afterwards.
+
+What was signed in for has to be what the vault has now. If it was disconnected meanwhile, or connected with another file, it is left alone.
+
+A sync can have asked with the old sign-in just before the new one is there. So before it says that a sign-in has run out, it looks into the keychain again, up to three sign-ins for one sync. If the entry of 0.9.6 helps out after that, it takes the place only of the sign-in that was refused last. If the refusal arrives only after somebody has signed in, it is about the old sign-in, and the sync begins once more.
+
 ## What goes, and when
 
 An entry goes with the last vault that needs it:
