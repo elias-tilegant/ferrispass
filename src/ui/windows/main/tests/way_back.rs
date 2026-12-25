@@ -143,6 +143,83 @@ fn the_keyboard_is_where_it_was(cx: &mut TestAppContext) {
     assert!(app.list_has_the_keys(cx));
 }
 
+/// From an entry of the page to its overview nobody goes back to where they
+/// came from: the keyboard stays in the list.
+#[gpui::test]
+fn the_overview_is_no_way_back_for_the_keyboard(cx: &mut TestAppContext) {
+    let app = open(cx, many());
+    app.lock_screen_is_gone(cx);
+    app.keys_on(cx, Zone::Foot, "Security");
+    app.keys(cx, "enter");
+    app.with(cx, |view, window, cx| view.focus_list(window, cx));
+    app.keys(cx, "down");
+    assert!(app.shown(cx).is_some());
+    app.keys(cx, "escape");
+    assert_eq!(
+        (app.apart(cx), app.shown(cx)),
+        (Some(Apart::Security), None)
+    );
+    assert!(app.list_has_the_keys(cx));
+    app.keys(cx, "escape");
+    assert!(app.keys_are_in_the_sidebar(cx));
+}
+
+/// Several steps between two frames. Each list is as far down as it was the
+/// last time it was there, and one that is new begins at its top.
+#[gpui::test]
+fn every_list_has_its_own_place(cx: &mut TestAppContext) {
+    let app = open(cx, many());
+    app.lock_screen_is_gone(cx);
+    app.rows_go_down(cx, 900.);
+    app.go_to_security(cx);
+    app.with(cx, |view, window, cx| {
+        let place = SidebarItem::Place(Place::AllItems);
+        view.open_row(&place, &ClickEvent::default(), window, cx);
+        view.open_security(window, cx);
+    });
+    app.keys(cx, "escape");
+    assert_eq!(app.apart(cx), None);
+    assert_eq!(app.rows_are_down(cx), px(0.), "the place began anew");
+
+    app.rows_go_down(cx, 900.);
+    app.go_to_security(cx);
+    app.with(cx, |view, window, cx| {
+        view.go_back(window, cx);
+        view.catch_up(window, cx);
+        view.open_security(window, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(app.apart(cx), Some(Apart::Security));
+    assert_eq!(app.rows_are_down(cx), px(0.), "and so does the page");
+}
+
+/// There are fewer rows by then than it was scrolled down. The last ones are on
+/// the screen, and not the room below them.
+#[gpui::test]
+fn a_shorter_list_ends_at_its_last_row(cx: &mut TestAppContext) {
+    let app = open(cx, many());
+    app.lock_screen_is_gone(cx);
+    app.pick(cx, "Entry 002");
+    app.rows_go_down(cx, 9_000.);
+    app.go_to_security(cx);
+    app.the_sync_does(cx, |database| {
+        for number in 40..120 {
+            change_entry(database, &format!("Entry {number:03}"), |entry| {
+                entry.remove();
+            });
+        }
+    });
+    app.keys(cx, "escape");
+    assert_eq!(app.title(cx).as_deref(), Some("Entry 002"));
+    let list = app.at(cx, "fp-entry-list").expect("the list");
+    let last = app.id(cx, "Entry 039");
+    let (top, bottom) = app
+        .view
+        .read_with(cx, |view, cx| view.rows_pane.read(cx).place_of(Some(&last)));
+    assert!(list.top() < top && bottom <= list.bottom());
+    assert!(bottom > list.bottom() - px(40.), "and nothing below it");
+}
+
 /// What was there before the page about a version is behind it, and what it
 /// leads to leads back there.
 #[gpui::test]

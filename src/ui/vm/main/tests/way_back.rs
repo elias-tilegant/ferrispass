@@ -3,7 +3,7 @@
 
 use proptest::prelude::*;
 
-use super::apart::{one_vault, two_vaults};
+use super::apart::{database, one_vault, two_vaults};
 use super::differences::one_of_each;
 use super::*;
 use crate::app::OpenVaultId;
@@ -202,6 +202,54 @@ fn another_vault_has_a_way_of_its_own() {
     window.state.lock_for_test();
     window.refresh();
     assert_eq!(window.vm.steps_back(), 0, "a lock keeps nothing of it");
+}
+
+/// "When someone leaves" can be about a vault the window does not show. An entry
+/// of it brings that vault, and the way back still goes over "Security".
+#[test]
+fn leaving_leads_back_to_security_in_another_vault_too() {
+    let (mut window, shared) = one_vault("way-leaving", &TITLES);
+    let other = PathBuf::from("/nonexistent/ferrispass-window-tests/way-other.kdbx");
+    let other_vault = database(|root| {
+        new("Lamp").login("nora").add(root);
+    });
+    window.state.open_in_front_for_test(&other, other_vault);
+    window.refresh();
+    window.go_to_security();
+    window.go_to_leaving(shared);
+    window.pick_listed("Shop");
+    assert_eq!(window.vm.steps_back(), 0);
+    assert!(window.go_back(), "to the overview");
+    assert_eq!(window.vm.apart(), Some(Apart::Leaving(shared)));
+    assert!(window.go_back());
+    assert_eq!(window.vm.apart(), Some(Apart::Security));
+    assert!(window.go_back());
+    assert_eq!(window.vm.apart(), None);
+}
+
+/// A way back that ends with a lock brings nothing back.
+#[test]
+fn a_lock_right_after_the_way_back_says_nothing_of_it() {
+    let (mut window, _) = one_vault("way-lock", &TITLES);
+    window.go_to_security();
+    assert!(window.vm.go_back());
+    window.state.lock_for_test();
+    assert_eq!(window.refresh().came_back, None);
+}
+
+/// "Differences" behind "Security" is on the way of the same visit, so what was
+/// done there is still said.
+#[test]
+fn the_visit_goes_on_behind_another_page() {
+    let (mut window, _) = one_vault("way-visit", &TITLES);
+    window.go_to_security();
+    window.give_a_password("Shop");
+    let before = window.lines();
+    window.is_asked(one_of_each().1);
+    window.go_to_differences();
+    assert_ne!(window.lines(), before);
+    window.go_to_security();
+    assert_eq!(window.lines(), before);
 }
 
 /// A page to go to, and what somebody does on it.

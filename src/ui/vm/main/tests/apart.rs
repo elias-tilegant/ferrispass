@@ -15,7 +15,7 @@ const STRONG: &str = "kGx7#pQ!v2Lm9Rt";
 
 /// Fills a new vault. Its entries are older than every day in these tests:
 /// a new one has the time of the Mac, which is not [`now`].
-fn database(fill: impl FnOnce(&mut GroupMut<'_>)) -> Database {
+pub(super) fn database(fill: impl FnOnce(&mut GroupMut<'_>)) -> Database {
     let mut database = Database::new();
     fill(&mut database.root_mut());
     let long_ago = Some((now() - Duration::days(900)).naive_utc());
@@ -122,7 +122,7 @@ impl Window {
 
     /// Saves a good password for an entry of the vault on screen, as the
     /// editor does, and waits for its estimate.
-    fn give_a_password(&mut self, title: &str) {
+    pub(super) fn give_a_password(&mut self, title: &str) {
         let key = self.key(title);
         self.vm.password_saved(&key, now());
         let password = format!("{STRONG}{title}");
