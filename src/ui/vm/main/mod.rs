@@ -34,6 +34,7 @@
 //! went by itself, by a sync, the view waits a moment before a press means the
 //! one that stands in its place.
 
+mod accounts;
 mod apart;
 mod clock;
 mod detail;
@@ -55,6 +56,7 @@ mod words;
 #[cfg(test)]
 mod tests;
 
+pub use accounts::{SignedOut, signed_out};
 pub use apart::Apart;
 pub use clock::{Reveal, RevealBy, SHOWN_BY_BUTTON, SHOWN_BY_KEY, Step, UNDO, Undo};
 pub use detail::{

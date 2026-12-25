@@ -69,11 +69,14 @@ pub(crate) fn handle(cx: &App) -> Option<AnyWindowHandle> {
     cx.try_global::<StartWindow>().map(|window| window.0)
 }
 
-/// In the middle of the main window, and wholly on the display that is on. Not
-/// from inside an update of the main window.
 fn over_the_main_window(size: Size<Pixels>, cx: &mut App) -> Option<Bounds<Pixels>> {
-    let main = actions::main_window(cx)?;
-    let middle = main
+    over(actions::main_window(cx)?, size, cx)
+}
+
+/// In the middle of `window`, and wholly on the display that is on. Not from
+/// inside an update of it.
+fn over(window: AnyWindowHandle, size: Size<Pixels>, cx: &mut App) -> Option<Bounds<Pixels>> {
+    let middle = window
         .update(cx, |_, window, _| window.bounds().center())
         .ok()?;
     let displays = cx.displays();
@@ -118,6 +121,19 @@ fn options(over: Option<Bounds<Pixels>>, cx: &App) -> WindowOptions {
     }
 }
 
+/// The same for a window called `title` that looks like this one and opens
+/// over the one in front.
+pub(crate) fn options_over_the_window_in_front(title: SharedString, cx: &mut App) -> WindowOptions {
+    let size = points_of_the_window(cx);
+    let front = cx.active_window().or_else(|| actions::main_window(cx));
+    let bounds = front.and_then(|front| over(front, size, cx));
+    let mut options = options(bounds, cx);
+    if let Some(bar) = &mut options.titlebar {
+        bar.title = Some(title);
+    }
+    options
+}
+
 fn points_of_the_window(cx: &App) -> Size<Pixels> {
     let scale = cx.ds().text_size / TEXT_SIZE_STANDARD;
     size(
@@ -129,6 +145,28 @@ fn points_of_the_window(cx: &App) -> Size<Pixels> {
 /// Gives the window the size of another text size, which the settings can
 /// change beside it. It stays on its display.
 pub(super) fn fit(window: &mut Window, cx: &mut App) {
+    size_to_the_text(window, cx);
+    // It is found by its title, which the main window has as well. That one
+    // stays where somebody has put it.
+    if is_the_only_one(cx) {
+        keep_on_display(TITLE.into(), cx);
+    }
+}
+
+/// The same for a window from [`options_over_the_window_in_front`].
+pub(crate) fn fit_with_title(window: &mut Window, title: SharedString, cx: &mut App) {
+    size_to_the_text(window, cx);
+    keep_on_display(title, cx);
+}
+
+/// GPUI hands the size to macOS a moment later, in the order in which such
+/// things were asked for.
+fn keep_on_display(title: SharedString, cx: &App) {
+    cx.spawn(async move |_| on_display::keep_on_display(&title))
+        .detach();
+}
+
+fn size_to_the_text(window: &mut Window, cx: &App) {
     let options = options(None, cx);
     if let Some(bounds) = options.window_bounds {
         window.resize(bounds.get_bounds().size);
@@ -136,14 +174,6 @@ pub(super) fn fit(window: &mut Window, cx: &mut App) {
     let buttons = options.titlebar.and_then(|bar| bar.traffic_light_position);
     if let Some(at) = buttons {
         window.set_traffic_light_position(at);
-    }
-    // It is found by its title, which the main window has as well. That one
-    // stays where somebody has put it.
-    if is_the_only_one(cx) {
-        // GPUI hands the size to macOS a moment later, in the order in which
-        // such things were asked for.
-        cx.spawn(async |_| on_display::keep_on_display(TITLE))
-            .detach();
     }
 }
 

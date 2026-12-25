@@ -27,6 +27,7 @@ const MANY: f32 = 7.;
 struct Line {
     name: SharedString,
     fact: SharedString,
+    is_a_file: bool,
     second: Option<(SharedString, bool)>,
     verb: Option<AnyElement>,
 }
@@ -47,9 +48,18 @@ impl StartFacts {
         self.lines.push(Line {
             name: name.into(),
             fact: fact.into(),
+            is_a_file: false,
             second: None,
             verb: None,
         });
+        self
+    }
+
+    /// The last fact is the name of a file, which is set like all of them.
+    pub fn is_a_file(mut self) -> Self {
+        if let Some(line) = self.lines.last_mut() {
+            line.is_a_file = true;
+        }
         self
     }
 
@@ -128,7 +138,13 @@ impl RenderOnce for StartFacts {
                             this.border_t_1().border_color(colors.entry_line.hsla)
                         })
                         .text_style(TextStyle::Body)
-                        .child(line.fact)
+                        .child(
+                            div()
+                                .when(line.is_a_file, |fact| {
+                                    fact.text_style(TextStyle::Identifier)
+                                })
+                                .child(line.fact),
+                        )
                         .children(line.second.map(|(second, looks_twice)| {
                             div()
                                 .flex()

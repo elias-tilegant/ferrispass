@@ -68,8 +68,9 @@ use existing::Lock;
 use secret_keys::SecretKeys;
 use slots::Slots;
 pub(crate) use window::{
-    closed, cover, handle, is_in_front_of_the_main_one, is_wanted, open, open_another,
-    open_the_main_window, titlebar, with_the_main_window,
+    closed, cover, fit_with_title, handle, is_in_front_of_the_main_one, is_wanted, open,
+    open_another, open_the_main_window, options_over_the_window_in_front, titlebar,
+    with_the_main_window,
 };
 
 /// How long the button says "Copied".

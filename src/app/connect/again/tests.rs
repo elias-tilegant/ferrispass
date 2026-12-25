@@ -20,6 +20,53 @@ fn code() -> Code {
     }
 }
 
+/// Signing in again at every page. The account is called `account`.
+pub(crate) fn every_page(account: &str) -> Vec<Again> {
+    let mut all = vec![Again::new("/v.kdbx".into())];
+    let mut at = |what: &dyn Fn(&mut Again)| {
+        let mut again = Again::new("/v.kdbx".into());
+        let settings = SyncConfig {
+            account_email: account.into(),
+            ..settings()
+        };
+        again.found(Some(settings), vec!["/w.kdbx".into()]);
+        again.code_came(code());
+        what(&mut again);
+        all.push(again);
+    };
+    at(&|_| {});
+    at(&|again| {
+        again.to_the_browser();
+    });
+    at(&|again| {
+        again.to_the_browser();
+        again.browser_says_no();
+    });
+    for stop in [
+        Stop::CodeExpired,
+        Stop::Offline,
+        Stop::Blocked,
+        Stop::NoAccess,
+        Stop::Other,
+    ] {
+        at(&|again| {
+            let _ = again.failed(stop);
+        });
+    }
+    let mismatch = ServiceError::AccountMismatch {
+        expected: account.into(),
+        got: format!("privat.{account}"),
+    };
+    let same = ServiceError::AccountOfTheSameAddress(account.into());
+    for why in [mismatch, same, ServiceError::SettingsChanged] {
+        at(&|again| {
+            let _ = again.not_stored(&why);
+        });
+    }
+    at(&|again| again.stored());
+    all
+}
+
 fn at_the_code() -> Again {
     let mut again = Again::new("/v.kdbx".into());
     assert!(again.found(Some(settings()), vec!["/w.kdbx".into()]));

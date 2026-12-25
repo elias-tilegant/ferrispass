@@ -16,6 +16,7 @@ use crate::ui::ds::components::main_window::heard;
 use crate::ui::ds::typography::TextStyle;
 use crate::ui::vm::main::{EndDoes, Place};
 use crate::ui::vm::switcher::Stop;
+use crate::ui::windows::connect::{self, About};
 use crate::ui::windows::main::tests::change_entry;
 use crate::{tp, tr};
 
@@ -73,14 +74,32 @@ fn another_vault_waits_for_the_answer(cx: &mut TestAppContext) {
     let app = open(cx, family());
     app.edit_entry(cx, "Mailbox");
     app.typed(cx, "X");
-    let commands: [&dyn gpui::Action; 4] =
-        [&OpenVault, &OpenAddVault, &OpenConnect, &OpenReconnect];
+    let commands: [&dyn gpui::Action; 2] = [&OpenVault, &OpenAddVault];
     for command in commands {
         app.dispatch(cx, command);
         assert!(app.asks_to_save(cx), "{}", command.name());
         assert_eq!(app.overlay(cx), Overlay::None);
         app.answers(cx, "escape");
         assert!(app.is_editing(cx) && !app.asks_to_save(cx));
+    }
+}
+
+/// The window for the sync stands beside this one, and the form stays as it is.
+#[gpui::test]
+fn the_window_for_the_sync_leaves_the_form_alone(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    app.edit_entry(cx, "Mailbox");
+    app.typed(cx, "X");
+    for (command, about) in [
+        (&OpenConnect as &dyn gpui::Action, About::Copy),
+        (&OpenReconnect, About::SignInAgain),
+    ] {
+        app.dispatch(cx, command);
+        let shown = cx.update(|cx| connect::shown_for_test(cx));
+        assert_eq!(shown.map(|(about, _)| about), Some(about));
+        assert!(app.is_editing(cx) && !app.asks_to_save(cx));
+        cx.update(crate::app::actions::close_main_window);
+        cx.run_until_parked();
     }
 }
 

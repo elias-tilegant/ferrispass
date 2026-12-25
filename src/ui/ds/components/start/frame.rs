@@ -12,14 +12,15 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, BoxShadow, ClickEvent, InteractiveElement as _, IntoElement,
+    AnyElement, App, BoxShadow, ClickEvent, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Pixels, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div, point, prelude::FluentBuilder as _, px,
+    Styled as _, Window, canvas, div, point, prelude::FluentBuilder as _, px,
 };
 
-use super::super::main_window::GROUND_MARGIN;
 use super::super::main_window::control::{Press, outside_ring};
+use super::super::main_window::mark::MarkOn;
 use super::super::main_window::nodes::spoken;
+use super::super::main_window::{GROUND_MARGIN, VaultMark};
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
 use crate::ui::ds::motion::{self, Token, between, ease_out};
@@ -60,6 +61,14 @@ pub enum Stage {
     Asleep,
     /// Ferris glad, with his claws up.
     Glad,
+    /// The way of a file, [`Route`](super::Route).
+    Way,
+    /// The same on a page without a foot, [`StartPage::ends_with_its_words`].
+    /// The sheet is as high as that, and the way stands in the middle of the
+    /// rest.
+    ///
+    /// [`StartPage::ends_with_its_words`]: super::StartPage::ends_with_its_words
+    Rest,
     /// Ferris on his chest in the smaller window "About FerrisPass".
     About,
 }
@@ -72,6 +81,7 @@ impl Stage {
             Self::High => 212.,
             Self::Asleep => 264.,
             Self::Glad => 268.,
+            Self::Way | Self::Rest => 156.,
             Self::About => 196.,
         }
     }
@@ -92,6 +102,8 @@ impl Stage {
             Self::High => 14.,
             Self::Asleep => 70.,
             Self::Glad => 28.,
+            // The way has 18 below it and what the first line leaves above.
+            Self::Way | Self::Rest => 12.,
             Self::About => 8.,
         }
     }
@@ -142,6 +154,11 @@ impl Slide {
         }
     }
 
+    /// The sheet is as high as what is on it, and its edge is here.
+    fn lies(&mut self, at: f32) {
+        *self = Self::resting(at);
+    }
+
     /// The edge at `now`, and whether it still moves.
     fn at(&self, now: Instant) -> (f32, bool) {
         let elapsed = self.began.map(|began| now.saturating_duration_since(began));
@@ -185,7 +202,16 @@ pub struct StartFrame {
     instead: Option<AnyElement>,
     still: bool,
     step: Option<(usize, SharedString)>,
-    back: Option<(SharedString, Handler)>,
+    about: Option<(VaultMark, SharedString)>,
+    back: Option<WayBack>,
+}
+
+/// What leads away from a page.
+struct WayBack {
+    label: SharedString,
+    handler: Handler,
+    /// It leads to the page before this one.
+    has_chevron: bool,
 }
 
 impl StartFrame {
@@ -200,6 +226,7 @@ impl StartFrame {
             instead: None,
             still: false,
             step: None,
+            about: None,
             back: None,
         }
     }
@@ -254,7 +281,30 @@ impl StartFrame {
         label: impl Into<SharedString>,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        self.back = Some((label.into(), Rc::new(handler)));
+        self.back = Some(WayBack {
+            label: label.into(),
+            handler: Rc::new(handler),
+            has_chevron: true,
+        });
+        self
+    }
+
+    /// The same place for what ends it all.
+    pub fn cancel(
+        self,
+        label: impl Into<SharedString>,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        let mut frame = self.back(label, handler);
+        if let Some(back) = &mut frame.back {
+            back.has_chevron = false;
+        }
+        frame
+    }
+
+    /// The vault it is all about, at the end of the first line.
+    pub fn about(mut self, mark: VaultMark, vault: impl Into<SharedString>) -> Self {
+        self.about = Some((mark, vault.into()));
         self
     }
 }
@@ -301,13 +351,38 @@ fn dots(now: usize, says: SharedString, cx: &App) -> impl IntoElement {
     )
 }
 
-fn way_back(
-    label: SharedString,
-    handler: Handler,
-    window: &mut Window,
-    cx: &mut App,
-) -> impl IntoElement {
+/// How much of the first line the name of a vault can take, in points.
+const NAME: f32 = 200.;
+
+fn vault_name(mark: VaultMark, name: SharedString, cx: &App) -> impl IntoElement {
+    spoken(
+        div()
+            .id("start-about")
+            .debug_selector(|| "fp-start-about".into())
+            .role(Role::Label)
+            .aria_value(name.clone())
+            .absolute()
+            .top_0()
+            .right(u(DOTS_RIGHT))
+            .max_w(u(NAME))
+            .h(u(BAR))
+            .flex()
+            .items_center()
+            .gap(u(dimension::SPACE_8))
+            .text_style(TextStyle::Callout)
+            .text_color(cx.ds().colors.ground_text_secondary.hsla)
+            .child(mark.on(MarkOn::Ground))
+            .child(div().min_w(px(0.)).truncate().child(name)),
+    )
+}
+
+fn way_back(back: WayBack, window: &mut Window, cx: &mut App) -> impl IntoElement {
     const GROUP: &str = "fp-start-back";
+    let WayBack {
+        label,
+        handler,
+        has_chevron,
+    } = back;
     let colors = cx.ds().colors;
     let button = div()
         .debug_selector(|| BACK.into())
@@ -326,11 +401,11 @@ fn way_back(
                 .bg(colors.ground_hover.hsla)
                 .text_color(colors.ground_text.hsla)
         })
-        .child(
+        .children(has_chevron.then(|| {
             glyph(FpIcon::ChevronLeft, IconSize::Chip12)
                 .text_color(colors.ground_text_secondary.hsla)
-                .group_hover(GROUP, |style| style.text_color(colors.ground_text.hsla)),
-        )
+                .group_hover(GROUP, |style| style.text_color(colors.ground_text.hsla))
+        }))
         .child(label.clone());
     let (button, ringed) =
         (Press::new("start-back", label).handler(Some(handler))).make(button, window, cx);
@@ -346,6 +421,19 @@ fn way_back(
         ))
 }
 
+/// The next page slides from where this sheet began.
+fn notes_its_edge(slide: Entity<Slide>) -> impl IntoElement {
+    canvas(
+        move |sheet, window, cx| {
+            let edge = sheet.top() / u(1.).to_pixels(window.rem_size());
+            slide.update(cx, |slide, _| slide.lies(edge));
+        },
+        |_, (), _, _| {},
+    )
+    .absolute()
+    .inset_0()
+}
+
 impl RenderOnce for StartFrame {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.ds().colors;
@@ -354,18 +442,37 @@ impl RenderOnce for StartFrame {
         let slide = window.use_keyed_state("fp-start-slide", cx, |_, _| Slide::resting(to));
         let may_move = !self.still && motion::may_move(window, cx);
         let now = cx.background_executor().now();
-        let (edge, moves) = slide.update(cx, |slide, _| slide.follow(to, may_move, now));
+        // Where the sheet has a height of its own, it ends below and is never
+        // higher than on a page with a foot. Its edge is known once it is drawn.
+        let rests = self.stage == Stage::Rest;
+        let (edge, moves) = match rests {
+            true => (to, false),
+            false => slide.update(cx, |slide, _| slide.follow(to, may_move, now)),
+        };
         if moves {
             window.request_animation_frame();
         }
         let margin = px(GROUND_MARGIN);
+        let highest = window.viewport_size().height - u(edge).to_pixels(window.rem_size()) - margin;
         let sheet = div()
             .debug_selector(|| "fp-start-sheet".into())
-            .absolute()
-            .top(u(edge))
-            .left(margin)
-            .right(margin)
-            .bottom(margin)
+            .map(|sheet| match rests {
+                true => sheet
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .flex_none()
+                    .mx(margin)
+                    .mb(margin)
+                    .max_h(highest)
+                    .child(notes_its_edge(slide.clone())),
+                false => sheet
+                    .absolute()
+                    .top(u(edge))
+                    .left(margin)
+                    .right(margin)
+                    .bottom(margin),
+            })
             .rounded(self.radius)
             .bg(colors.bg_entry.hsla)
             .when(self.lies_over, |sheet| {
@@ -396,25 +503,29 @@ impl RenderOnce for StartFrame {
                 (self.behind)
                     .map(|behind| div().absolute().top_0().left_0().w_full().child(behind)),
             )
+            .when(rests, |frame| frame.flex().flex_col())
             .children(self.scene.map(|scene| {
-                div()
+                let scene = div()
                     .debug_selector(|| "fp-start-scene".into())
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .w_full()
-                    .h(u(edge + self.stage.sinks_in(height)))
                     .flex()
                     .flex_col()
                     .items_center()
-                    .justify_end()
-                    .child(scene)
+                    .child(scene);
+                match rests {
+                    // In the middle of what is below the first line.
+                    true => scene.flex_1().min_h(px(0.)).pt(u(BAR)).justify_center(),
+                    false => scene
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .w_full()
+                        .h(u(edge + self.stage.sinks_in(height)))
+                        .justify_end(),
+                }
             }))
             .child(sheet)
             .children(self.step.map(|(now, says)| dots(now, says, cx)))
-            .children(
-                self.back
-                    .map(|(label, handler)| way_back(label, handler, window, cx)),
-            )
+            .children(self.about.map(|(mark, name)| vault_name(mark, name, cx)))
+            .children(self.back.map(|back| way_back(back, window, cx)))
     }
 }

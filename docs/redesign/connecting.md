@@ -1,6 +1,29 @@
 # Connecting a vault
 
-How a vault that is open on this Mac gets a copy somewhere else. The window for it comes later. This page describes what lies under it.
+How a vault that is open on this Mac gets a copy somewhere else, how somebody signs in again for one that has a copy, and how another Mac gets to it. One window does all three. It opens in a debug build with `FERRISPASS_NEW_WINDOW=1`, together with the new main window. The old window makes copies in iCloud Drive only, and it goes the same way under it.
+
+## The window
+
+| Where | What |
+|---|---|
+| `src/ui/windows/connect/` | the window: the keys, the browser, and when it goes |
+| `src/ui/vm/connect/` | what each page says, in both languages |
+| `src/app/connect/` | which page comes next |
+| `src/app/services/first_copy.rs`, `sign_in_again.rs` | what the pages ask for |
+
+It looks like the window of the first start and is made of the same parts. The name of the vault stands at the end of its bar.
+
+- There is one. Asked for again it comes to the front. It is about something else only if nothing on it would be lost: somebody who is signing in for one vault does not lose that because they press "Sign in" at another.
+- It opens over the window in front, and whatever led to it stays open behind it.
+- Closing it is "Cancel" where that stands on the page. ⌘W, Escape and the red button do the same. None of them locks anything.
+- A lock closes it, except while somebody signs in again. That needs nothing of the vault.
+- The last pages say where the copy is. They go when that is no longer so: the vault was disconnected or has another copy by now. A copy that was moved in iCloud Drive is still the same. For a vault that leaves the list the window closes too. A step that goes on, such as a sign-in, ends first.
+- Some pages come by themselves, such as the one after the browser, and "Create the copy" then stands where "Copy the code" was. So nothing that is pressed in the first 0.3 seconds of such a page counts. A page is also a new one when its main button does something else.
+- Return presses the button with the keycap. It waits these 0.3 seconds on every page, also on one that a press led to: whoever presses it twice has not read the second page. Where the choice is somebody's own, no button has the keycap. The digits and the arrows choose.
+- The browser opens once for each press that says so, and only for an https address. The code is on the clipboard by then, and ⌘C copies it again. It is no secret: it is good for a few minutes, and only together with an account.
+- While FerrisPass asks Microsoft whether an account is still signed in, the page before stays for 0.3 seconds. The one that says so would only flash up.
+
+It opens from the row about the sync in the settings, from "Sign-in needed" at the foot of the sidebar, from the menu of a vault that is signed out, and with ⌘R while the sign-in is missing. If vaults of several accounts are signed out, the foot asks which one is meant. That list goes when there are other accounts to sign in with than when it was opened. A vault that is not in front has the sign as well.
 
 ## The steps
 
@@ -45,7 +68,7 @@ If the last part was sent and no answer comes, or an odd one, the file can be th
 | the settings | The copy is there, and the vault is tied to it |
 | `NameIsTaken` | The file with that name is as it was |
 | `NoRoom` | OneDrive is full, and nothing was made |
-| `FolderIsTaken` | "FerrisPass" is a file there, or a shortcut to a folder of somebody else. Nothing was made, and trying again does not help |
+| `FolderIsTaken` | "FerrisPass" is a file there, or a shortcut to a folder of somebody else. Nothing was made. Trying again helps once what is there has another name |
 | `NameNotAllowed`, `NoContent` | OneDrive takes no such name, or the vault file is empty. Nothing was sent |
 | `Nothing` | Nothing was made |
 | `NobodyKnows` | The last part was sent, no answer came and nobody could look. The page has to say that the file may be in OneDrive. If it is, the next try finds the name taken |
@@ -73,3 +96,9 @@ With iCloud Drive:
 
 4. Make a copy: it is in the folder "FerrisPass" there, and a second Mac opens it.
 5. Disconnect the vault, delete the copy, make another one and cancel at once: the folder is empty afterwards, on the other Mac too, and the vault has no sync.
+
+In the window:
+
+6. Switch iCloud Drive off and choose it: "Open System Settings" goes to the page of the Apple Account, and the steps on the page have the names of the switches there. Switch it on and come back: the page goes on by itself.
+7. Copy the link of a vault in your own OneDrive and use it on another Mac with the same account.
+8. With VoiceOver: each page says its heading and what changed, and the code is read letter by letter.

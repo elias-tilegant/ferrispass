@@ -1,0 +1,577 @@
+_version: 2
+# The window that connects a vault with its copy: setting that up, signing in
+# again, and how another Mac gets to the vault. Signing in for the first time,
+# the code and a refusal have most of their words from "join".
+connect:
+  # What VoiceOver calls the window.
+  window:
+    sync:
+      en: Sync %{vault}
+      de: "%{vault} abgleichen"
+    sign_in:
+      en: Sign in for %{vault}
+      de: Für %{vault} anmelden
+    elsewhere:
+      en: Open %{vault} on another Mac
+      de: "%{vault} auf einem anderen Mac öffnen"
+  cancel:
+    en: Cancel
+    de: Abbrechen
+  # The way of the file, above the pages.
+  route:
+    this_mac:
+      en: This Mac
+      de: Dieser Mac
+    other_macs:
+      en: Other Macs
+      de: Andere Macs
+    # For VoiceOver, as long as nobody has chosen a place.
+    somewhere:
+      en: a place in between
+      de: ein Ort dazwischen
+    open:
+      en: not connected yet
+      de: noch nicht verbunden
+    runs:
+      en: being connected
+      de: wird verbunden
+    connected:
+      en: connected
+      de: verbunden
+    interrupted:
+      en: interrupted
+      de: unterbrochen
+  # In front of what is so on this Mac, and in the cloud.
+  here:
+    en: Here
+    de: Hier
+  there:
+    en: There
+    de: Dort
+  where:
+    title:
+      en: On your other Macs too
+      de: Auch auf deinen anderen Macs
+    text:
+      en: For that, an encrypted copy is kept where all your Macs can reach it. FerrisPass keeps it and the file on this Mac the same.
+      de: Dafür liegt eine verschlüsselte Kopie an einem Ort, den alle deine Macs erreichen. FerrisPass hält sie und die Datei auf diesem Mac gleich.
+    asks:
+      en: Where should the copy be kept?
+      de: Wo soll die Kopie liegen?
+    icloud:
+      en: With your Apple Account. Everything is ready here.
+      de: Mit deinem Apple-Account. Hier ist schon alles bereit.
+    icloud_off:
+      en: Turned off on this Mac. This is how to turn it on.
+      de: Auf diesem Mac ausgeschaltet. So schaltest du es ein.
+    onedrive:
+      en: With your Microsoft account.
+      de: Mit deinem Microsoft-Konto.
+    nothing_yet:
+      en: This does not create or upload anything yet.
+      de: Damit wird noch nichts angelegt oder hochgeladen.
+  # iCloud Drive is turned off.
+  "off":
+    title:
+      en: iCloud Drive is turned off
+      de: iCloud Drive ist ausgeschaltet
+    text:
+      en: This is how to turn it on. Nothing has been created yet.
+      de: So schaltest du es ein. Angelegt ist noch nichts.
+    settings:
+      en: Open System Settings and click your name at the top.
+      de: Öffne die Systemeinstellungen und klick oben auf deinen Namen.
+    switch:
+      en: Click “iCloud”, then “Drive”, and turn it on.
+      de: Klick auf „iCloud“, dann auf „Drive“, und schalte es ein.
+    back:
+      en: Come back here. FerrisPass notices by itself.
+      de: Komm hierher zurück. FerrisPass merkt es von selbst.
+    open:
+      en: Open System Settings
+      de: Systemeinstellungen öffnen
+    other_place:
+      en: Choose another place
+      de: Anderen Ort wählen
+  # Somebody has signed in before, for another vault. FerrisPass looks whether
+  # that still counts.
+  known:
+    title:
+      en: A look at your sign-in
+      de: Ein Blick auf deine Anmeldung
+    text:
+      en: FerrisPass already knows a Microsoft account of yours.
+      de: Ein Microsoft-Konto von dir kennt FerrisPass schon.
+    asks:
+      en: Asking Microsoft whether you are still signed in
+      de: Bei Microsoft nachfragen, ob du noch angemeldet bist
+  sign_in:
+    text:
+      en: The copy goes to your OneDrive. FerrisPass needs your account for it.
+      de: Die Kopie kommt in dein OneDrive. FerrisPass braucht dafür dein Konto.
+  # The code is on its way.
+  wait:
+    title:
+      en: The code is on its way
+      de: Der Code kommt gleich
+    text:
+      en: Microsoft is about to send it. You then type it in your browser.
+      de: FerrisPass holt ihn bei Microsoft. Du tippst ihn dann im Browser ein.
+  code:
+    copy_and_open:
+      en: Copy code and open browser
+      de: Code kopieren und Browser öffnen
+    # After "Microsoft asks for your account".
+    with_account:
+      en: Use “%{account}”.
+      de: Nimm „%{account}“.
+  # What happens to the file, before it does.
+  plan:
+    icloud:
+      title:
+        en: A copy in iCloud Drive
+        de: Eine Kopie in iCloud Drive
+    onedrive:
+      title:
+        en: A copy in your OneDrive
+        de: Eine Kopie in deinem OneDrive
+    # `company` is Apple or Microsoft.
+    encrypted:
+      en: It is encrypted like the file here. Not even %{company} can read what is in it.
+      de: Sie ist so verschlüsselt wie die Datei hier. Auch %{company} kann nicht lesen, was darin steht.
+    here:
+      en: Your file stays where it is. You can use it offline too.
+      de: Deine Datei bleibt, wo sie ist. Du kommst auch offline an alles.
+    in_icloud:
+      en: In the folder “%{folder}” in iCloud Drive
+      de: Im Ordner „%{folder}“ in iCloud Drive
+    at_the_top:
+      en: At the top of iCloud Drive
+      de: Ganz oben in iCloud Drive
+    in_onedrive:
+      en: In the folder “FerrisPass” in the OneDrive of “%{account}”
+      de: Im Ordner „FerrisPass“ im OneDrive von „%{account}“
+    # What the other Macs need. A key file never goes along by itself.
+    needs:
+      icloud:
+        password:
+          en: Need the same Apple Account, FerrisPass and your master password.
+          de: Brauchen denselben Apple-Account, FerrisPass und dein Master-Passwort.
+        both:
+          en: Need the same Apple Account, FerrisPass, your master password and your key file. You take the key file there yourself.
+          de: Brauchen denselben Apple-Account, FerrisPass, dein Master-Passwort und deine Schlüsseldatei. Die bringst du selbst hin.
+        key_file:
+          en: Need the same Apple Account, FerrisPass and your key file. You take the key file there yourself.
+          de: Brauchen denselben Apple-Account, FerrisPass und deine Schlüsseldatei. Die bringst du selbst hin.
+      onedrive:
+        password:
+          en: Need the same Microsoft account, FerrisPass and your master password.
+          de: Brauchen dasselbe Microsoft-Konto, FerrisPass und dein Master-Passwort.
+        both:
+          en: Need the same Microsoft account, FerrisPass, your master password and your key file. You take the key file there yourself.
+          de: Brauchen dasselbe Microsoft-Konto, FerrisPass, dein Master-Passwort und deine Schlüsseldatei. Die bringst du selbst hin.
+        key_file:
+          en: Need the same Microsoft account, FerrisPass and your key file. You take the key file there yourself.
+          de: Brauchen dasselbe Microsoft-Konto, FerrisPass und deine Schlüsseldatei. Die bringst du selbst hin.
+    outside:
+      en: This folder is not in iCloud Drive.
+      de: In iCloud Drive liegt dieser Ordner nicht.
+    create:
+      en: Create the copy
+      de: Kopie anlegen
+    other_folder:
+      en: Another folder…
+      de: Anderer Ordner …
+  # A file of that name is there. The new copy gets another one.
+  second:
+    title:
+      en: A second copy
+      de: Eine zweite Kopie
+    text:
+      en: The file that is there already stays as it is. FerrisPass only keeps the new one the same as this Mac.
+      de: Die Datei, die schon dort liegt, bleibt, wie sie ist. FerrisPass gleicht nur die neue mit diesem Mac ab.
+    others:
+      en: Take this file there. Whatever is written to the other one does not arrive here.
+      de: Nehmen dort diese Datei. Was in die andere geschrieben wird, kommt hier nicht an.
+  taken:
+    title:
+      en: The name is taken
+      de: Der Name ist schon vergeben
+    text:
+      en: A file called “%{file}” is already in %{place}. FerrisPass has not changed anything.
+      de: In %{place} liegt schon eine Datei „%{file}“. FerrisPass hat nichts geändert.
+    second:
+      en: Create a second copy…
+      de: Zweite Kopie anlegen …
+    called:
+      en: It is called “%{name}”. The other one stays as it is.
+      de: Sie heißt „%{name}“. Die andere bleibt, wie sie ist.
+    elsewhere:
+      en: The copy gets the same name there.
+      de: Dort bekommt die Kopie denselben Namen.
+  # While it is made. The two steps are read out one after the other.
+  doing:
+    title:
+      en: Creating the copy
+      de: Die Kopie entsteht
+    a_moment:
+      en: This usually takes only a moment.
+      de: Das dauert meist nur einen Augenblick.
+    depends:
+      en: How long it takes depends on your connection.
+      de: Wie lange es dauert, hängt von deiner Verbindung ab.
+    copy:
+      en: Putting an encrypted copy in %{place}
+      de: Verschlüsselte Kopie in %{place} legen
+    sync:
+      en: Syncing for the first time
+      de: Zum ersten Mal abgleichen
+    cancel:
+      en: If you cancel, FerrisPass removes the new copy again. The file on this Mac stays as it is.
+      de: Brichst du ab, räumt FerrisPass die neue Kopie wieder weg. Die Datei auf diesem Mac bleibt, wie sie ist.
+    goes_on:
+      en: You can close the window. FerrisPass finishes this all the same.
+      de: Du kannst das Fenster schließen. FerrisPass macht das trotzdem fertig.
+  done:
+    icloud:
+      title:
+        en: It is in iCloud Drive
+        de: Liegt in iCloud Drive
+      text:
+        en: macOS uploads the copy as soon as your Mac is online. From now on FerrisPass keeps both files the same, also when you delete something. So this is not a backup.
+        de: macOS lädt die Kopie hoch, sobald dein Mac online ist. Ab jetzt hält FerrisPass beide Dateien gleich, auch wenn du etwas löschst. Ein Backup ist das also nicht.
+    onedrive:
+      en: Synced at %{time}. From now on, what you save here goes to OneDrive right away.
+      de: Abgeglichen um %{time}. Was du hier sicherst, geht ab jetzt sofort zu OneDrive.
+    close:
+      en: Done
+      de: Fertig
+  # The copy is there, and the first sync has not worked.
+  late:
+    title:
+      en: The first sync did not work
+      de: Der erste Abgleich hat nicht geklappt
+    text:
+      en: The copy is there, and sync is set up. %{then}
+      de: Die Kopie ist da und der Abgleich eingerichtet. %{then}
+    by_itself:
+      en: FerrisPass tries again by itself.
+      de: FerrisPass versucht es von selbst wieder.
+    here:
+      en: Your vault works as always. What you change is in the file on this Mac.
+      de: Dein Tresor funktioniert wie immer. Was du änderst, steht in der Datei auf diesem Mac.
+    later:
+      en: Later
+      de: Später
+  not_signed_in:
+    title:
+      en: One more sign-in
+      de: Noch eine Anmeldung
+    then:
+      en: For the first sync, Microsoft asks for your account once more.
+      de: Für den ersten Abgleich fragt Microsoft noch einmal nach deinem Konto.
+  # Nothing was made.
+  nothing:
+    made:
+      en: The copy could not be created. Your vault is unchanged, and nothing is synced yet.
+      de: Die Kopie ließ sich nicht anlegen. Dein Tresor ist unverändert, und abgeglichen wird noch nichts.
+  no_room:
+    mac:
+      en: Not enough space on this Mac
+      de: Auf diesem Mac fehlt Platz
+    onedrive:
+      en: Not enough space in your OneDrive
+      de: In deinem OneDrive fehlt Platz
+    needed:
+      en: Needed
+      de: Nötig
+    size:
+      en: "%{size} for the copy"
+      de: "%{size} für die Kopie"
+    free:
+      en: Free up space
+      de: Platz schaffen
+    trash:
+      en: Empty the trash in Finder, for example, and try again.
+      de: Leer zum Beispiel im Finder den Papierkorb und versuch es noch einmal.
+    trash_there:
+      en: Empty the recycle bin of your OneDrive, for example, and try again.
+      de: Leer zum Beispiel den Papierkorb in deinem OneDrive und versuch es noch einmal.
+  # Something else has the name of the folder: a file, or a shortcut to a
+  # folder of somebody else.
+  folder_taken:
+    title:
+      en: FerrisPass needs its folder
+      de: FerrisPass braucht seinen Ordner
+    text:
+      en: "Something else in your OneDrive is already called “FerrisPass”. Nothing has been created. This is how it works:"
+      de: "In deinem OneDrive heißt schon etwas anderes „FerrisPass“. Angelegt ist noch nichts. So geht es:"
+    open:
+      en: Open your OneDrive in the browser.
+      de: Öffne dein OneDrive im Browser.
+    rename:
+      en: Give what is called “FerrisPass” there another name.
+      de: Gib dem, was dort „FerrisPass“ heißt, einen anderen Namen.
+    back:
+      en: Come back here and try again.
+      de: Komm hierher zurück und versuch es noch einmal.
+  no_access:
+    text:
+      en: This account isn’t allowed to create files in OneDrive. Nothing has been created.
+      de: Dieses Konto darf in OneDrive keine Datei anlegen. Angelegt ist noch nichts.
+    vault:
+      en: The sign-in worked, but this account cannot get to the file. The sign-in has not been saved.
+      de: Angemeldet bist du, aber dieses Konto kommt an die Datei nicht heran. Die Anmeldung wurde nicht übernommen.
+    ask:
+      en: If it belongs to somebody else, ask them for access.
+      de: Gehört sie jemand anderem, bitte dort um Zugriff.
+    file:
+      en: File
+      de: Datei
+  offline:
+    title:
+      en: Microsoft cannot be reached
+      de: Microsoft ist nicht erreichbar
+    text:
+      en: Check your connection and try again.
+      de: Prüf deine Verbindung und versuch es noch einmal.
+    here:
+      en: Nothing has been changed. Your vault works as always.
+      de: Geändert wurde nichts. Dein Tresor funktioniert wie immer.
+    # After the next sentence, once somebody has signed in.
+    signed_in:
+      en: You stay signed in while this window is open.
+      de: Angemeldet bleibst du, solange dieses Fenster offen ist.
+    not_set_up:
+      en: Is not set up yet.
+      de: Ist noch nicht eingerichtet.
+  failed:
+    title:
+      en: That did not work
+      de: Das hat nicht geklappt
+    sign_in:
+      en: The sign-in has not been saved. Your vault works as always.
+      de: Die Anmeldung wurde nicht übernommen. Dein Tresor funktioniert wie immer.
+  # The last part was sent, and no answer came. Or a copy that is not wanted
+  # any more could not be removed.
+  maybe_there:
+    title:
+      en: The copy may be there
+      de: Die Kopie ist vielleicht schon da
+    text:
+      en: FerrisPass sent the file but got no answer. Your vault is unchanged, and nothing is synced yet.
+      de: FerrisPass hat die Datei geschickt, aber keine Antwort bekommen. Dein Tresor ist unverändert, und abgeglichen wird noch nichts.
+    left:
+      en: The copy is still there
+      de: Die Kopie liegt noch da
+    left_text:
+      en: Removing it again did not work. Your vault is unchanged, and nothing is synced yet.
+      de: FerrisPass konnte sie nicht wieder wegräumen. Dein Tresor ist unverändert, und abgeglichen wird noch nichts.
+    in_onedrive:
+      en: In your OneDrive, in the folder “FerrisPass”
+      de: In deinem OneDrive, im Ordner „FerrisPass“
+    then:
+      en: What helps
+      de: Was hilft
+    delete:
+      en: Look there first. If you find it, delete it. Then try again.
+      de: Sieh erst dort nach. Findest du sie, lösch sie. Dann versuch es noch einmal.
+  # Signing in again for a vault that syncs.
+  again:
+    title:
+      en: Sign in again
+      de: Erneut anmelden
+    text:
+      en: Microsoft asks now and then. Type this code in your browser and use the same account as before.
+      de: Microsoft fragt ab und zu nach. Tipp im Browser diesen Code ein und nimm dein Konto von bisher.
+    account:
+      en: Account
+      de: Konto
+    until_then:
+      en: Until then
+      de: Bis dahin
+    # What is on this Mac only, in the form that fits.
+    safe:
+      changes:
+        en: Your data is safe. Until you sign in, what you change is on this Mac only.
+        de: Deine Daten sind sicher. Was du bis zur Anmeldung änderst, liegt nur auf diesem Mac.
+      ahead:
+        en: Your data is safe. Your latest changes are on this Mac only.
+        de: Deine Daten sind sicher. Deine letzten Änderungen liegen nur auf diesem Mac.
+      ahead_since:
+        en: "Your data is safe. Last sync: %{when}. What you have changed since then is on this Mac only."
+        de: "Deine Daten sind sicher. Letzter Abgleich: %{when}. Was du seitdem geändert hast, liegt nur auf diesem Mac."
+    # One of the names in the next sentence.
+    name:
+      en: “%{vault}”
+      de: „%{vault}“
+    others:
+      en: Also applies to %{names}.
+      de: Gilt auch für %{names}.
+    other:
+      title:
+        en: That was a different account
+        de: Das war ein anderes Konto
+      text:
+        en: "“%{vault}” belongs to the account you used before. Nothing has been synced, and the new sign-in has not been saved."
+        de: "„%{vault}“ hängt an deinem Konto von bisher. Abgeglichen wurde nichts, und die neue Anmeldung wurde nicht übernommen."
+      before:
+        en: Before
+        de: Bisher
+      just_now:
+        en: Just now
+        de: Gerade
+      browser:
+        en: The browser remembers the last account. Choose “Use another account” there.
+        de: Der Browser merkt sich das letzte Konto. Wähl dort „Anderes Konto verwenden“.
+      # One from work or school and a private one can have the same address.
+      same_address:
+        en: Both have the same address, one from work or school and one of your own. Choose the other one in the browser.
+        de: Beide haben dieselbe Adresse, eins von Arbeit oder Schule und ein eigenes. Nimm im Browser das andere.
+    signing_in:
+      en: Signing in
+      de: Anmelden
+    syncing:
+      en: Syncing
+      de: Abgleichen
+    goes_on:
+      en: It goes on in a moment.
+      de: Gleich geht es weiter.
+    up_to_date:
+      title:
+        en: Up to date again
+        de: Wieder aktuell
+      text:
+        en: Synced at %{time}.
+        de: Abgeglichen um %{time}.
+      with_changes:
+        en: Synced at %{time}. Your latest changes are now in %{place} too.
+        de: Abgeglichen um %{time}. Deine letzten Änderungen liegen jetzt auch in %{place}.
+    # The sign-in is good, and the sync after it is not.
+    worked:
+      not_synced:
+        en: Only the sync has not worked yet.
+        de: Nur der Abgleich hat noch nicht geklappt.
+      # `then` says what it can wait for.
+      waiting:
+        en: The sync goes on with the next save. %{then}
+        de: Der Abgleich geht beim nächsten Sichern weiter. %{then}
+      offline:
+        en: For the sync, Microsoft cannot be reached right now.
+        de: Für den Abgleich ist Microsoft gerade nicht erreichbar.
+      main_window:
+        en: The sync needs a decision from you.
+        de: Für den Abgleich braucht FerrisPass deine Entscheidung.
+      # A password, a key file or both. The settings of the vault know which.
+      other_password:
+        en: The copy has another password or key file than the vault here. The settings of the vault say what helps.
+        de: Die Kopie hat ein anderes Passwort oder eine andere Schlüsseldatei als der Tresor hier. Was hilft, steht in den Einstellungen des Tresors.
+      file_gone:
+        en: The copy is no longer there. The settings of the vault say what helps.
+        de: Die Kopie liegt nicht mehr dort. Was hilft, steht in den Einstellungen des Tresors.
+      # Here the title is about the lock.
+      locked:
+        en: "The sign-in worked.\nUnlock the vault to go on here."
+        de: "Die Anmeldung hat geklappt.\nEntsperr den Tresor, dann geht es hier weiter."
+    # Their page for this vault, in a window of its own.
+    settings:
+      en: Show settings…
+      de: Einstellungen zeigen …
+    # The question of the sync is asked there.
+    main_window:
+      en: Decide in the main window
+      de: Im Hauptfenster entscheiden
+    refused:
+      en: Microsoft has turned the new sign-in down again.
+      de: Microsoft hat die neue Anmeldung gleich wieder abgelehnt.
+    locked:
+      title:
+        en: Locked in the meantime
+        de: Inzwischen gesperrt
+    # Disconnected, or tied to something else, while somebody was signing in.
+    nothing_to_do:
+      title:
+        en: No sign-in needed any more
+        de: Keine Anmeldung mehr nötig
+      text:
+        en: The sync of “%{vault}” has been disconnected or changed in the meantime. The sign-in has not been saved.
+        de: Der Abgleich von „%{vault}“ wurde inzwischen getrennt oder geändert. Die Anmeldung wurde nicht übernommen.
+  # How the vault gets to another Mac.
+  elsewhere:
+    title:
+      en: On another Mac
+      de: Auf einem anderen Mac
+    text:
+      en: It gets a copy of its own. What you change on one Mac reaches the other with the next sync.
+      de: Er bekommt seine eigene Kopie. Was du auf einem Mac änderst, kommt beim nächsten Abgleich auf den anderen.
+    # FerrisPass syncs nothing itself there.
+    itself:
+      en: macOS takes the file there, because it is in iCloud Drive itself. What changes there shows up here after you next save or unlock.
+      de: macOS bringt die Datei hin, denn sie liegt selbst in iCloud Drive. Was sich dort ändert, siehst du hier nach dem nächsten Sichern oder Entsperren.
+    heading:
+      en: How the vault gets to another Mac
+      de: So kommt der Tresor auf einen anderen Mac
+    apple_account:
+      en: Sign in there with the same Apple Account.
+      de: Melde dich dort mit demselben Apple-Account an.
+    key_file:
+      en: Take your key file “%{file}” there.
+      de: Bring deine Schlüsseldatei „%{file}“ dorthin.
+    airdrop:
+      en: AirDrop works well. Do not keep it next to the copy.
+      de: Am besten mit AirDrop. Neben die Kopie gehört sie nicht.
+    open:
+      en: Open FerrisPass and choose “%{title}”.
+      de: Öffne FerrisPass und wähl „%{title}“.
+    open_beside:
+      en: Or “%{title}” if there already is a vault.
+      de: Oder „%{title}“, wenn dort schon einer ist.
+    take:
+      in_a_folder:
+        en: In iCloud Drive, take the file “%{file}” from the folder “%{folder}”.
+        de: Nimm in iCloud Drive aus dem Ordner „%{folder}“ die Datei „%{file}“.
+      at_the_top:
+        en: In iCloud Drive, take the file “%{file}”.
+        de: Nimm in iCloud Drive die Datei „%{file}“.
+    password:
+      en: Type the same master password as here.
+      de: Tipp dasselbe Master-Passwort ein wie hier.
+    # It was changed here, and no sync has taken that along yet.
+    old_password:
+      en: The copy has the one from before until the next sync.
+      de: Die Kopie hat bis zum nächsten Abgleich noch das bisherige.
+    # It was changed there, and FerrisPass asks for it here.
+    its_password:
+      en: Type the master password of the copy. It is a different one there.
+      de: Tipp das Master-Passwort der Kopie ein. Dort ist es ein anderes.
+    with_key_file:
+      en: Click “%{verb}” there too.
+      de: Klick dort auch auf „%{verb}“.
+    key_file_alone:
+      en: Click “%{verb}” and take that file. The vault has no password.
+      de: Klick auf „%{verb}“ und nimm diese Datei. Ein Passwort hat der Tresor nicht.
+    link:
+      en: Copy the link to the file here.
+      de: Kopier hier den Link zur Datei.
+    send:
+      en: Send it to yourself, by mail for example.
+      de: Schick ihn dir, zum Beispiel per Mail.
+    copy_link:
+      en: Copy link
+      de: Link kopieren
+    join:
+      en: Open FerrisPass there and choose “%{title}”.
+      de: Öffne dort FerrisPass und wähl „%{title}“.
+    join_own:
+      en: This is also right for a vault that is only yours.
+      de: Das passt auch, wenn er nur dir gehört.
+    paste:
+      en: Paste the link and sign in with the same account.
+      de: Füg dort den Link ein und melde dich mit demselben Konto an.
+    # For a copy whose address FerrisPass cannot use as a link.
+    without_link:
+      en: Choose “%{verb}” and sign in with the same account.
+      de: Wähl „%{verb}“ und melde dich mit demselben Konto an.
+    choose:
+      en: It is in the list that comes then.
+      de: Der Tresor steht in der Liste, die dann kommt.

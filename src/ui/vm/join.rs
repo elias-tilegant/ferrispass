@@ -73,7 +73,7 @@ pub fn link_page(join: &Join) -> LinkPage {
     }
 }
 
-fn keeper_name(keeper: Keeper) -> SharedString {
+pub(super) fn keeper_name(keeper: Keeper) -> SharedString {
     match keeper {
         Keeper::SharePoint => "SharePoint".into(),
         Keeper::OneDrive => "OneDrive".into(),
@@ -138,14 +138,14 @@ pub fn code_page(join: &Join, now: SystemTime) -> Option<CodePage> {
 }
 
 /// Begun minutes, so that the last one is not called none.
-fn minutes_left(code: &Code, now: SystemTime) -> Option<usize> {
+pub(super) fn minutes_left(code: &Code, now: SystemTime) -> Option<usize> {
     let left = code.valid_until.duration_since(now).ok()?.as_secs();
     (left > 0).then(|| left.div_ceil(60) as usize)
 }
 
 /// `https://microsoft.com/devicelogin` as the browser opens it, without what
 /// nobody types.
-fn page_name(address: &str) -> SharedString {
+pub(super) fn page_name(address: &str) -> SharedString {
     let opens = web_url(address);
     let address = opens.as_deref().unwrap_or(address);
     let name = address.strip_prefix("https://").unwrap_or(address);
@@ -204,47 +204,50 @@ impl Letter {
     }
 }
 
-/// The organizations that can have refused, each with what is known about it:
-/// where the vault is kept, and where the account belongs. Microsoft does not
-/// tell FerrisPass which one it was.
-fn organizations(join: &Join) -> Vec<(SharedString, SharedString)> {
+pub fn blocked_page(join: &Join) -> BlockedPage {
     let of_the_link = join.link_in_use().and_then(|link| link.organization());
     let one_drive = join
         .account()
         .and_then(|account| account.one_drive.as_ref());
-    let of_the_account = one_drive.map(|one_drive| &one_drive.organization);
-    let kept_in = of_the_link
-        .iter()
-        .map(|host| (tr!("join.found.kept_in"), display_untrusted(host)));
-    let belongs_to = of_the_account
-        .into_iter()
-        .map(|host| (tr!("join.found.organization"), display_untrusted(host)));
-    kept_in.chain(belongs_to).collect()
+    let of_the_account = one_drive.map(|one_drive| one_drive.organization.as_str());
+    let is_managed = join.refusal() == Some(Refusal::ForTheAdministrator);
+    blocked(of_the_link.as_deref(), of_the_account, is_managed, true)
 }
 
-pub fn blocked_page(join: &Join) -> BlockedPage {
-    let organizations = organizations(join);
-    let link = join.link_in_use();
-    let is_kept_by_one = link.and_then(|link| link.organization()).is_some();
-    let is_managed = join.refusal() == Some(Refusal::ForTheAdministrator);
+/// `kept_by` and `belongs_to` are the organizations that can have refused:
+/// where the vault is kept, and where the account belongs. Microsoft does not
+/// tell FerrisPass which one it was. `is_managed` if there has to be one, and
+/// `has_a_vault` if there is one already that the account needs access to.
+pub(super) fn blocked(
+    kept_by: Option<&str>,
+    belongs_to: Option<&str>,
+    is_managed: bool,
+    has_a_vault: bool,
+) -> BlockedPage {
+    let is_kept_by_one = kept_by.is_some();
+    let kept_by = kept_by.map(|host| (tr!("join.found.kept_in"), display_untrusted(host)));
+    let belongs_to =
+        belongs_to.map(|host| (tr!("join.found.organization"), display_untrusted(host)));
+    let organizations: Vec<_> = kept_by.into_iter().chain(belongs_to).collect();
     if organizations.is_empty() && !is_managed {
+        let code = (
+            tr!("join.blocked.nobody.code.title"),
+            tr!("join.blocked.nobody.code.text"),
+        );
+        let account = (
+            tr!("join.blocked.nobody.account.title"),
+            tr!("join.blocked.nobody.account.text"),
+        );
+        let managed = (
+            tr!("join.blocked.nobody.managed.title"),
+            tr!("join.blocked.nobody.managed.text"),
+        );
+        let ways = [code].into_iter();
+        let ways = ways.chain(has_a_vault.then_some(account));
         return BlockedPage {
             title: tr!("join.blocked.nobody.title"),
             text: tr!("join.blocked.nobody.text"),
-            way: WayOn::Try(vec![
-                (
-                    tr!("join.blocked.nobody.code.title"),
-                    tr!("join.blocked.nobody.code.text"),
-                ),
-                (
-                    tr!("join.blocked.nobody.account.title"),
-                    tr!("join.blocked.nobody.account.text"),
-                ),
-                (
-                    tr!("join.blocked.nobody.managed.title"),
-                    tr!("join.blocked.nobody.managed.text"),
-                ),
-            ]),
+            way: WayOn::Try(ways.chain([managed]).collect()),
         };
     }
     let app = (

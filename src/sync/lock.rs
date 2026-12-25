@@ -69,7 +69,7 @@ thread_local! {
 /// How often this test has taken the lock so far. What has to be one operation
 /// takes it once.
 #[cfg(test)]
-pub(super) fn holds() -> usize {
+pub(crate) fn holds() -> usize {
     HOLDS.get()
 }
 

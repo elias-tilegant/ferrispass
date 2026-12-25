@@ -1814,7 +1814,7 @@ const STANDARD_MESSAGES: [&str; 24] = [
 ];
 
 /// Texts that open alike on purpose.
-const MEANT_ALIKE: [&[&str]; 28] = [
+const MEANT_ALIKE: [&[&str]; 31] = [
     // Quick access and the main window name the same step, each with what its
     // keys can do: the panel's bar has room for the user and offers ⌘1, the
     // window's button and its line do not. After a question it is "anyway".
@@ -1841,7 +1841,11 @@ const MEANT_ALIKE: [&[&str]; 28] = [
     // One vault from a link, or all there are.
     &["join.looking.for_the_link", "join.looking.for_the_list"],
     // What the account may not do.
-    &["join.no_access.file", "join.no_access.may_not_search"],
+    &[
+        "connect.no_access.text",
+        "join.no_access.file",
+        "join.no_access.may_not_search",
+    ],
     // What is missing in an entry: a value to copy, a page to open.
     &["quick.error.nothing_to_copy", "quick.error.website_failed"],
     // FerrisPass did not type, or stopped, each with its own reason.
@@ -1858,7 +1862,11 @@ const MEANT_ALIKE: [&[&str]; 28] = [
         "vault_settings.touch_id.turned_on",
     ],
     // A place inside a sentence, and a line of its own.
-    &["start.where", "vault_settings.file.folder"],
+    &[
+        "connect.plan.in_icloud",
+        "start.where",
+        "vault_settings.file.folder",
+    ],
     // A password that was changed elsewhere too is kept, any other value not.
     &["main.edit.yours_applies", "main.edit.yours_applies_field"],
     // A row that asks for a name next, and the field that asks for it.
@@ -1895,6 +1903,11 @@ const MEANT_ALIKE: [&[&str]; 28] = [
         "vault_settings.disconnect.sign_in_stays",
         "vault_settings.disconnect.unreadable",
     ],
+    // The title of a page, and a line that says all of it.
+    &["connect.offline.title", "join.trouble.offline"],
+    &["connect.failed.title", "join.trouble.unknown"],
+    // What the settings lead to, and the page that says how.
+    &["connect.elsewhere.title", "vault_settings.elsewhere.name"],
 ];
 
 /// How many words two texts may share at their start before they count as
@@ -1903,7 +1916,11 @@ const SAME_OPENING: usize = 4;
 
 /// One message in several forms, of which a page shows the one that fits. To
 /// the rule they are one text, as the two forms of a plural are.
-const FORMS: [&str; 6] = [
+const FORMS: [&str; 10] = [
+    "connect.again.safe",
+    "connect.again.worked",
+    "connect.elsewhere.take",
+    "connect.plan.needs",
     "quick.error.nothing_to_copy",
     "refused.top_level",
     "refused.trash",
