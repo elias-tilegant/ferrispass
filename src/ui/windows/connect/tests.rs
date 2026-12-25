@@ -376,12 +376,13 @@ fn no_browser_opens_after_a_failure(cx: &mut TestAppContext) {
 #[gpui::test]
 fn only_a_safe_address_opens(cx: &mut TestAppContext) {
     let app = haus("address", cx);
-    for (address, opens) in [
+    let addresses = [
         (DEVICE_LOGIN, true),
         ("http://microsoft.com/devicelogin", false),
         ("file:///etc/hosts", false),
         ("x-apple.systempreferences:", false),
-    ] {
+    ];
+    for (number, (address, opens)) in addresses.into_iter().enumerate() {
         cx.update(|cx| cx.open_url(""));
         with(cx, |view, _, cx| {
             let mut copy = FirstCopy::new(app.vault());
@@ -404,7 +405,7 @@ fn only_a_safe_address_opens(cx: &mut TestAppContext) {
             view.run(Act::ToTheBrowser, window, cx);
         });
         let opened = cx.opened_url().filter(|address| !address.is_empty());
-        assert_eq!(opened.is_some(), opens, "{address}");
+        assert_eq!(opened.is_some(), opens, "{number}");
     }
     app.end();
 }

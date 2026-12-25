@@ -55,16 +55,17 @@ mod tests {
             who_syncs(home.path(), &file)
         };
         assert_eq!(who("Documents/Haus.kdbx"), None);
-        for (folder, name) in [
+        let known = [
             ("Dropbox", "Dropbox"),
             ("Dropbox-Nordhafen", "Dropbox"),
             ("GoogleDrive-anna@example.invalid/My Drive", "Google Drive"),
             ("OneDrive-Personal", "OneDrive"),
             ("OneDrive-SharedLibraries-Nordhafen/Team", "OneDrive"),
             ("Box-Box", "Box"),
-        ] {
+        ];
+        for (number, (folder, name)) in known.into_iter().enumerate() {
             let file = format!("Library/CloudStorage/{folder}/Haus.kdbx");
-            assert_eq!(who(&file), Some(OtherSync::Of(name)), "{folder}");
+            assert_eq!(who(&file), Some(OtherSync::Of(name)), "{number}");
         }
         for folder in ["Boxer", "Wolke-Anna", "onedrive"] {
             let file = format!("Library/CloudStorage/{folder}/Haus.kdbx");

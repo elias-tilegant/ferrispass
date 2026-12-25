@@ -205,10 +205,10 @@ fn the_foot_closes_the_list_it_has_opened(cx: &mut TestAppContext) {
     app.state
         .update(cx, |state, cx| state.open_overlay(Overlay::About, cx));
     cx.run_until_parked();
-    for account in ["office", "nora"] {
+    for (number, account) in ["office", "nora"].into_iter().enumerate() {
         belongs_to("Work", Some(account));
         voiceover(cx);
-        assert!(!app.menu_is_open(cx) && shown(cx).is_none(), "{account}");
+        assert!(!app.menu_is_open(cx) && shown(cx).is_none(), "{number}");
     }
 }
 
