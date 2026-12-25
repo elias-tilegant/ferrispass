@@ -196,14 +196,17 @@ impl AppShell {
     /// through the same wording table, which makes copy-edits a
     /// one-place change and stops the UI from claiming success on a
     /// typer error.
-    fn notify_auto_type_outcome(
+    pub(super) fn notify_auto_type_outcome(
         &mut self,
         outcome: autotype::Outcome,
         foreground: &autotype::ForegroundInfo,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(words) = what_became_of(&outcome, foreground) {
+        // Whoever watched it type needs no word that it did.
+        let is_seen =
+            self.has_the_new_window() && matches!(outcome, autotype::Outcome::Typed { .. });
+        if let Some(words) = what_became_of(&outcome, foreground).filter(|_| !is_seen) {
             window.push_notification(words, cx);
         }
         // The old settings say what is wrong with it.

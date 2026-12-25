@@ -1504,7 +1504,7 @@ pub struct EditNote {
 }
 
 impl EditNote {
-    /// What there is to know about the value: "Strong, 20 characters, mixed."
+    /// What there is to know about the value: "Hard to guess, 20 characters."
     /// VoiceOver reads it out when it comes up and when it changes.
     pub fn new(id: impl Into<ElementId>, words: impl Into<SharedString>) -> Self {
         Self::of(id, NoteKind::Plain, words)

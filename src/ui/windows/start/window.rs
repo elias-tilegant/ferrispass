@@ -10,7 +10,7 @@
 //! it is for everything else. A second request brings the same window to the
 //! front.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gpui::{
@@ -197,9 +197,28 @@ pub(crate) fn open_another(state: Entity<AppState>, way: Way, cx: &mut App) {
     );
 }
 
+/// Opens it in front of the main window, for `file`, which has to come from
+/// iCloud Drive first. Whoever is in the middle of another vault there finds
+/// that one.
+pub(crate) fn open_file(state: Entity<AppState>, file: PathBuf, cx: &mut App) {
+    let purpose = Purpose::Another(Way::File);
+    let last_page = super::last_page::from_the_settings();
+    open_for(state, purpose, Some(file), last_page, cx);
+}
+
 pub(super) fn open_with(
     state: Entity<AppState>,
     purpose: Purpose,
+    last_page: Rc<dyn LastPage>,
+    cx: &mut App,
+) {
+    open_for(state, purpose, None, last_page, cx);
+}
+
+fn open_for(
+    state: Entity<AppState>,
+    purpose: Purpose,
+    file: Option<PathBuf>,
     last_page: Rc<dyn LastPage>,
     cx: &mut App,
 ) {
@@ -214,48 +233,115 @@ pub(super) fn open_with(
             );
             purpose.is_another() && (waits || lock::locks(cx) != locks)
         });
-        if too_late {
-            return;
+        if !too_late {
+            cx.update(|cx| come(state, purpose, file, last_page, true, cx));
         }
-        // Somebody may ask twice before the window is there.
-        let there = cx.update(|cx| handle(cx).filter(|window| cx.windows().contains(window)));
-        if let Some(there) = there {
-            if let Purpose::Another(way) = purpose
-                && let Some(running) = cx.update(|cx| first_start::running(cx))
-            {
-                running.update(cx, |running, cx| running.ask_for(way, cx));
-            }
-            let _ = there.update(cx, |_, window, cx| {
-                // Whoever wanted the main window gets this one, and may have
-                // taken the way to it.
-                if purpose == Purpose::First && actions::main_window(cx).is_none() {
-                    cx.set_global(actions::MainWindow(there));
-                }
-                window.activate_window();
-            });
-            return;
-        }
-        let options = cx.update(|cx| {
-            let size = points_of_the_window(cx);
-            let over = purpose
-                .is_another()
-                .then(|| over_the_main_window(size, cx))
-                .flatten();
-            options(over, cx)
-        });
-        cx.open_window(options, |window, cx| {
-            window.on_window_should_close(cx, actions::request_window_close);
-            cx.set_global(StartWindow(window.window_handle()));
-            if purpose == Purpose::First {
-                cx.set_global(actions::MainWindow(window.window_handle()));
-            }
-            let view = cx.new(|cx| StartView::new(state, purpose, last_page, window, cx));
-            let ground = cx.ds().colors.ground_bg.hsla;
-            cx.new(|cx| Root::new(view, window, cx).bg(ground))
-        })
-        .expect("failed to open the window of the first start");
     })
     .detach();
+}
+
+/// Comes in the place of `main`, which has no vault to show any more, or goes
+/// on there if it is open already. `main` goes after that, so that FerrisPass
+/// never has no window at all. The keyboard comes only from `main`: whoever
+/// has removed the last vault did that in the settings.
+pub(crate) fn takes_the_place_of(main: AnyWindowHandle, state: &Entity<AppState>, cx: &mut App) {
+    if !is_wanted(state, cx) {
+        return;
+    }
+    let state = state.clone();
+    cx.spawn(async move |cx| {
+        cx.update(|cx| {
+            // It is asked for with every change of the state, and by now there
+            // can be a vault.
+            if !cx.windows().contains(&main) || !is_wanted(&state, cx) {
+                return;
+            }
+            let keyboard = main.update(cx, |_, window, _| window.is_window_active());
+            let last_page = super::last_page::from_the_settings();
+            come(
+                state,
+                Purpose::First,
+                None,
+                last_page,
+                keyboard.unwrap_or(false),
+                cx,
+            );
+            if let Some(start) = handle(cx) {
+                cx.set_global(actions::MainWindow(start));
+            }
+            let _ = main.update(cx, |_, window, _| window.remove_window());
+        });
+    })
+    .detach();
+}
+
+/// The pages are busy with something else, and stay where they are. Somebody
+/// has asked for `file` in the main window, which is in front and says why
+/// nothing came.
+fn file_did_not_come(file: &Path, cx: &mut App) {
+    let Some(main) = actions::main_window(cx) else {
+        return;
+    };
+    let _ = main.update(cx, |_, window, cx| {
+        with_shared_shell(cx, |shell, cx| shell.file_did_not_come(file, window, cx));
+    });
+}
+
+/// Opens the window or brings it to the front, with the keyboard or without.
+fn come(
+    state: Entity<AppState>,
+    purpose: Purpose,
+    file: Option<PathBuf>,
+    last_page: Rc<dyn LastPage>,
+    keyboard: bool,
+    cx: &mut App,
+) {
+    // Somebody may ask twice before the window is there.
+    let there = handle(cx).filter(|window| cx.windows().contains(window));
+    if there.is_some()
+        && let Some(running) = first_start::running(cx)
+    {
+        running.update(cx, |running, cx| match purpose {
+            Purpose::First => running.becomes_the_first(cx),
+            Purpose::Another(way) => running.ask_for(way, cx),
+        });
+    }
+    if let Some(file) = file {
+        // The first picture of the window has the right page already.
+        let pages = first_start::begin(&state, purpose, last_page.clone(), cx);
+        if !pages.update(cx, |pages, cx| pages.fetch(file.clone(), cx)) {
+            return file_did_not_come(&file, cx);
+        }
+    }
+    if let Some(there) = there {
+        let _ = there.update(cx, |_, window, cx| {
+            // Whoever wanted the main window gets this one, and may have
+            // taken the way to it.
+            if purpose == Purpose::First && actions::main_window(cx).is_none() {
+                cx.set_global(actions::MainWindow(there));
+            }
+            if keyboard {
+                window.activate_window();
+            }
+        });
+        return;
+    }
+    let over = over_the_main_window(points_of_the_window(cx), cx);
+    let options = WindowOptions {
+        focus: keyboard,
+        ..options(over, cx)
+    };
+    cx.open_window(options, |window, cx| {
+        window.on_window_should_close(cx, actions::request_window_close);
+        cx.set_global(StartWindow(window.window_handle()));
+        if purpose == Purpose::First {
+            cx.set_global(actions::MainWindow(window.window_handle()));
+        }
+        let view = cx.new(|cx| StartView::new(state, purpose, last_page, window, cx));
+        let ground = cx.ds().colors.ground_bg.hsla;
+        cx.new(|cx| Root::new(view, window, cx).bg(ground))
+    })
+    .expect("failed to open the window of the first start");
 }
 
 /// The red button, Cmd+W, and Close in the menu. The window goes, and with it

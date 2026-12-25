@@ -196,8 +196,9 @@ fn no_day_is_picked_under_a_dialog(cx: &mut TestAppContext) {
     app.open_calendar(cx);
     let today = chrono::Local::now().date_naive();
     app.with(cx, |view, _, cx| {
-        view.state
-            .update(cx, |state, cx| state.open_overlay(Overlay::About, cx));
+        view.state.update(cx, |state, cx| {
+            state.open_overlay(Overlay::VaultSwitcher, cx)
+        });
         view.security
             .day
             .update(cx, |_, cx| cx.emit(DayPicked(Some(today))));

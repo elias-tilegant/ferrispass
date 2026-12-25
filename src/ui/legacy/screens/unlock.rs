@@ -21,7 +21,7 @@
 use gpui::{
     AnyElement, ClickEvent, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
     Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::InputContentType;
 
@@ -33,6 +33,7 @@ use crate::keepass::limits::{Argon2Variant, KdfCost};
 use crate::tr;
 use crate::ui::app_shell::{AppShell, LockScreen};
 use crate::ui::ds::ActiveTokens as _;
+use crate::ui::ds::components::main_window::GROUND_MARGIN;
 use crate::ui::ds::components::{
     Button, CapsuleField, Ferris, LOCK_SCREEN_WIDTH, NoteTone, Switch, TextField, WakeUp,
     field_note, field_with_notes,
@@ -43,6 +44,7 @@ use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
 use crate::ui::vm::lock::{Ask, CostQuestion, KeyFile, PasswordField, Stage, Way};
 use crate::ui::widgets::interaction::Labelled as _;
 use crate::ui::widgets::secret_input::SecretInput;
+use crate::ui::windows::main::Laid;
 
 /// How wide the content is, in points at text size 13.
 const CONTENT_WIDTH: f32 = 440.0;
@@ -75,7 +77,8 @@ pub fn render(
     window: &mut Window,
     cx: &mut Context<AppShell>,
 ) -> AnyElement {
-    let place = place(window);
+    let notice = shell.notice_on_the_lock_screen(window, cx);
+    let place = place(notice.as_ref(), window);
     let figure = if screen.uncovered {
         Ferris::breathing("lock-ferris")
     } else {
@@ -113,6 +116,13 @@ pub fn render(
         .bg(cx.ds().colors.bg_window.hsla)
         .child(content)
         .child(footer)
+        .children(notice.map(|notice| {
+            div()
+                .flex_none()
+                .px(px(GROUND_MARGIN))
+                .pb(px(GROUND_MARGIN))
+                .child(notice.into_element())
+        }))
         .into_any_element()
 }
 
@@ -121,14 +131,18 @@ pub fn render(
 pub fn leaving(
     wake_up: &WakeUp,
     vault: &SharedString,
+    shell: &AppShell,
     window: &Window,
     cx: &Context<AppShell>,
 ) -> AnyElement {
-    let place = place(window);
+    let notice = shell.notice_on_the_lock_screen(window, cx);
+    let place = place(notice.as_ref(), window);
     let heading = wake_up.text(heading(title(cx), Some(name(vault, false, cx))), cx);
     let scene = frame()
         .child(content(&place, wake_up.figure(place.figure, cx), heading))
-        .child(strip());
+        .child(strip())
+        // The slip lies under the sheet by now.
+        .children(notice.map(|notice| div().flex_none().h(notice.height())));
     wake_up.over(cx.ds().colors.bg_window.hsla, scene, window, cx)
 }
 
@@ -144,9 +158,11 @@ pub(super) struct Place {
     pub(super) figure: f32,
 }
 
-/// The place of the figure in this window, the same for every state.
-pub(super) fn place(window: &Window) -> Place {
-    place_in(window.viewport_size().height / u(1.0).to_pixels(window.rem_size()))
+/// The place of the figure in this window, the same for every state. A notice
+/// at the foot takes its room from the window.
+pub(super) fn place(notice: Option<&Laid>, window: &Window) -> Place {
+    let height = window.viewport_size().height - notice.map_or(px(0.), Laid::height);
+    place_in(height / u(1.0).to_pixels(window.rem_size()))
 }
 
 /// The same for a window that is this high.
@@ -406,7 +422,11 @@ fn notes(ask: &Ask, field: &PasswordField, width: f32, cx: &Context<AppShell>) -
     let caps_lock = field.caps_lock.then(|| {
         field_note("lock-caps", NoteTone::Attention, tr!("lock.caps_lock"), cx).into_any_element()
     });
-    let notes: Vec<AnyElement> = [caps_lock, error, written_down]
+    let others_can_read = field.others_can_read.then(|| {
+        let says = tr!("lock.secure_input_refused");
+        field_note("lock-shield", NoteTone::Attention, says, cx).into_any_element()
+    });
+    let notes: Vec<AnyElement> = [others_can_read, caps_lock, error, written_down]
         .into_iter()
         .flatten()
         .collect();

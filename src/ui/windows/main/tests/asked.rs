@@ -8,6 +8,7 @@ use ::keepass::db::EntryId;
 use super::*;
 use crate::app::{SaveStatus, SyncQuestion, SyncStatus};
 use crate::keepass::{KeePassRepository, SaveTrouble};
+use crate::ui::windows::settings::{Place, tests as settings};
 
 /// A vault in a file of its own, unlocked, whose entry has just been changed
 /// here and by another program. Nothing says which is newer.
@@ -150,11 +151,10 @@ fn what_lies_over_a_vault_goes_with_it(cx: &mut TestAppContext) {
     assert_eq!(app.overlay(cx), Overlay::None);
     assert!(app.at(cx, "fp-main-window").is_some());
 
-    // The editor for a new entry, with nothing in it so far.
     app.state
-        .update(cx, |state, cx| state.open_overlay(Overlay::AddEntry, cx));
+        .update(cx, |state, cx| state.open_overlay(Overlay::NotSaved, cx));
     cx.run_until_parked();
-    assert_eq!(app.overlay(cx), Overlay::AddEntry);
+    assert_eq!(app.overlay(cx), Overlay::NotSaved);
     bring(cx, &work);
     assert_eq!(app.overlay(cx), Overlay::None);
     assert!(app.at(cx, "fp-main-window").is_some());
@@ -177,7 +177,12 @@ fn a_sync_that_asks_or_waits_leads_to_the_settings(cx: &mut TestAppContext) {
         });
         cx.run_until_parked();
         app.click_on(cx, "fp-sync-line");
-        assert_eq!(app.overlay(cx), Overlay::Settings, "{said}");
-        app.close_dialog(cx);
+        assert!(settings::is_open(cx), "{said}");
+        let vault = app.vault_shown(cx).expect("a vault");
+        assert_eq!(settings::place(cx), Place::Vault(vault), "{said}");
+        settings::handle(cx)
+            .update(cx, |_, window, _| window.remove_window())
+            .unwrap();
+        cx.run_until_parked();
     }
 }

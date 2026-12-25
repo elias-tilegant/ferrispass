@@ -50,6 +50,8 @@ pub struct ICloudRead {
     pub bytes: Vec<u8>,
     pub revision: String,
     pub refreshed_bookmark: String,
+    /// The folder, if it was made for this file just now.
+    pub new_folder: Option<PathBuf>,
 }
 
 /// Redacted by hand: `bytes` is the whole KDBX file and `refreshed_bookmark`
@@ -150,6 +152,17 @@ pub fn is_icloud_item(path: &Path) -> bool {
     platform::is_icloud_item(path)
 }
 
+/// Whether macOS could not bring the file at `path` to iCloud because the storage
+/// of the account is full. It says so some time after the file was written. The
+/// file on this Mac is there all the same.
+pub fn has_no_room(path: &Path) -> bool {
+    #[cfg(test)]
+    if fake_drive::has(path) {
+        return fake_drive::is_full();
+    }
+    platform::has_no_room(path)
+}
+
 fn request_download(path: &Path) -> Result<(), ICloudError> {
     #[cfg(test)]
     if fake_drive::has(path) {
@@ -172,6 +185,16 @@ pub(crate) mod fake_drive {
 
     thread_local! {
         static MEANWHILE: Cell<Option<Meanwhile>> = const { Cell::new(None) };
+        static FULL: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// The storage behind it is full from now on, for this test.
+    pub(crate) fn fills_up() {
+        FULL.set(true);
+    }
+
+    pub(super) fn is_full() -> bool {
+        FULL.get()
     }
 
     /// Runs `meanwhile` with the next new file, before anybody has looked at it.
@@ -222,6 +245,7 @@ pub fn read(bookmark: &str) -> Result<ICloudRead, ICloudError> {
         revision: revision(&bytes),
         bytes,
         refreshed_bookmark,
+        new_folder: None,
     })
 }
 
@@ -291,10 +315,19 @@ pub fn create_remote(path: &Path, bytes: &[u8]) -> Result<ICloudRead, ICloudErro
     };
     let created = create_in(folder, path, bytes);
     if created.is_err() && is_new {
-        // Only while it is empty.
-        let _ = fs::remove_dir(folder);
+        remove_if_empty(folder);
     }
-    created
+    created.map(|file| ICloudRead {
+        new_folder: is_new.then(|| folder.to_path_buf()),
+        ..file
+    })
+}
+
+/// For a folder that was made for a file which is gone again. Somebody can have put
+/// something else there by then, and it stays.
+pub fn remove_if_empty(folder: &Path) {
+    // macOS deletes no other one this way.
+    let _ = fs::remove_dir(folder);
 }
 
 fn create_in(folder: &Path, path: &Path, bytes: &[u8]) -> Result<ICloudRead, ICloudError> {
@@ -411,10 +444,10 @@ mod platform {
     use block2::RcBlock;
     use objc2::runtime::Bool;
     use objc2_foundation::{
-        NSData, NSError, NSFileCoordinator, NSFileCoordinatorReadingOptions,
+        NSArray, NSData, NSError, NSFileCoordinator, NSFileCoordinatorReadingOptions,
         NSFileCoordinatorWritingOptions, NSFileManager, NSFileNoSuchFileError,
         NSFileReadNoSuchFileError, NSString, NSURL, NSURLBookmarkCreationOptions,
-        NSURLBookmarkResolutionOptions,
+        NSURLBookmarkResolutionOptions, NSUbiquitousFileNotUploadedDueToQuotaError,
     };
 
     use super::{ICloudError, revision};
@@ -472,6 +505,21 @@ mod platform {
 
     pub(super) fn is_icloud_item(path: &Path) -> bool {
         NSFileManager::defaultManager().isUbiquitousItemAtURL(&url(path))
+    }
+
+    pub(super) fn has_no_room(path: &Path) -> bool {
+        // What the constant of this name holds. Reading that takes `unsafe`. If
+        // macOS ever has another one, there is no answer.
+        let key = NSString::from_str("NSURLUbiquitousItemUploadingErrorKey");
+        let values = url(path).resourceValuesForKeys_error(&NSArray::from_slice(&[&*key]));
+        let error = values.ok().and_then(|values| values.objectForKey(&key));
+        let error = error.and_then(|error| error.downcast::<NSError>().ok());
+        error.is_some_and(|error| is_about_the_room(&error))
+    }
+
+    pub(super) fn is_about_the_room(error: &NSError) -> bool {
+        error.domain().to_string() == "NSCocoaErrorDomain"
+            && error.code() == NSUbiquitousFileNotUploadedDueToQuotaError
     }
 
     pub(super) fn request_download(path: &Path) -> Result<(), ICloudError> {
@@ -627,6 +675,10 @@ mod platform {
         false
     }
 
+    pub(super) fn has_no_room(_path: &Path) -> bool {
+        false
+    }
+
     pub(super) fn request_download(_path: &Path) -> Result<(), ICloudError> {
         Err(ICloudError::Unsupported)
     }
@@ -659,6 +711,33 @@ mod tests {
     fn revisions_are_content_addressed() {
         assert_eq!(revision(b"same"), revision(b"same"));
         assert_ne!(revision(b"same"), revision(b"different"));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn only_a_full_storage_is_one() {
+        use objc2_foundation::{
+            NSError, NSString, NSUbiquitousFileNotUploadedDueToQuotaError as QUOTA,
+            NSUbiquitousFileUbiquityServerNotAvailable as NO_SERVER,
+        };
+        for (domain, code, is_full) in [
+            ("NSCocoaErrorDomain", QUOTA, true),
+            ("NSCocoaErrorDomain", NO_SERVER, false),
+            ("NSPOSIXErrorDomain", QUOTA, false),
+        ] {
+            let error = NSError::new(code, &NSString::from_str(domain));
+            assert_eq!(
+                platform::is_about_the_room(&error),
+                is_full,
+                "{domain} {code}"
+            );
+        }
+        // macOS has no error for a file that is not in iCloud Drive.
+        let mac = tempfile::tempdir().expect("a folder");
+        let file = mac.path().join("Haus.kdbx");
+        assert!(!has_no_room(&file));
+        fs::write(&file, "").expect("a file");
+        assert!(!has_no_room(&file));
     }
 
     /// A folder of this test stands for iCloud Drive.
@@ -807,6 +886,7 @@ mod tests {
             bytes: bytes.to_vec(),
             revision: revision(bytes),
             refreshed_bookmark: "bookmark".into(),
+            new_folder: None,
         };
 
         let ok = published_or_conflict(ours, read_back(ours)).expect("our own write");
@@ -825,6 +905,7 @@ mod tests {
             bytes: b"KDBX-ciphertext-marker".to_vec(),
             revision: "rev-1".into(),
             refreshed_bookmark: "bookmark-secret-marker".into(),
+            new_folder: None,
         };
 
         let rendered = format!("{read:?}");

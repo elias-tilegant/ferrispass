@@ -56,7 +56,7 @@ mod words;
 #[cfg(test)]
 mod tests;
 
-pub use accounts::{SignedOut, signed_out};
+pub use accounts::{SignedOut, asks_for_an_account, name_of_the_list, signed_out};
 pub use apart::Apart;
 pub use clock::{Reveal, RevealBy, SHOWN_BY_BUTTON, SHOWN_BY_KEY, Step, UNDO, Undo};
 pub use detail::{
@@ -1493,6 +1493,9 @@ impl MainWindowVm {
         let versions = self.versions.as_ref();
         if versions.is_some_and(|versions| versions.key == entry.key) {
             return self.versions_page(index, vault, entry, page, around);
+        }
+        if let Some(guess) = vault.guess(whole).filter(|_| !entry.in_trash) {
+            page.facts.insert(0, detail::Fact::strength(guess));
         }
         Some(Page::Entry(Box::new(page)))
     }

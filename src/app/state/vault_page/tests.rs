@@ -165,6 +165,82 @@ fn a_file_that_was_not_sent_like_this_is_ahead(cx: &mut TestAppContext) {
     }
 }
 
+/// What Microsoft answers decides, and which of the two it was asked: to change
+/// the file or to read it. The answers are those of its lists of errors.
+#[test]
+fn the_reason_is_in_the_answer() {
+    use crate::sync::service::{download_remote, refresh_check, upload_after_save};
+    use SyncFailure::{FileGone, MayNotChange, NoAccess, NoRoom, Other};
+    let mut config = binding(Path::new("/v.kdbx"), None).config;
+    config.provider = SyncProvider::SharePoint;
+    config.drive_id = "drive".into();
+    config.item_id = "item".into();
+    let token = AccessToken::provider_placeholder();
+    let error = |codes: [&str; 2]| {
+        let [code, inner] = codes;
+        let inner = serde_json::json!({"code": inner});
+        serde_json::json!({"error": {"code": code, "message": "", "innerError": inner}}).to_string()
+    };
+    // The answer, then why it could not be sent, and why it could not be read.
+    let cases = [
+        (403, error(["accessDenied", ""]), MayNotChange, NoAccess),
+        (
+            403,
+            error(["accessDenied", "accessRestricted"]),
+            MayNotChange,
+            NoAccess,
+        ),
+        (403, error(["accessRestricted", ""]), MayNotChange, NoAccess),
+        (507, error(["quotaLimitReached", ""]), NoRoom, NoRoom),
+        (507, String::new(), NoRoom, NoRoom),
+        (400, error(["quotaLimitReached", ""]), NoRoom, NoRoom),
+        (
+            403,
+            error(["accessDenied", "quotaLimitReached"]),
+            NoRoom,
+            NoRoom,
+        ),
+        // They say nothing about the account.
+        (
+            403,
+            error(["accessDenied", "serviceReadOnly"]),
+            Other,
+            Other,
+        ),
+        // A permission would not help.
+        (
+            403,
+            error(["accessDenied", "malwareDetected"]),
+            Other,
+            Other,
+        ),
+        (
+            403,
+            error(["accessDenied", "newInTheService"]),
+            Other,
+            Other,
+        ),
+        (403, error(["notAllowed", ""]), Other, Other),
+        (403, error(["insufficient_claims", ""]), Other, Other),
+        (403, String::new(), Other, Other),
+        (401, error(["accessDenied", ""]), Other, Other),
+        (423, error(["resourceLocked", ""]), Other, Other),
+        (404, error(["itemNotFound", ""]), FileGone, FileGone),
+    ];
+    for (status, body, sent, read) in cases {
+        let answer = body.clone();
+        let _server = crate::sync::http::fake::serve(move |_| (status, answer.clone()));
+        let bytes = Arc::new(b"ours".to_vec());
+        let why = |error: ServiceError| SyncFailure::of(&error);
+        let upload = upload_after_save(&config, &token, &bytes).map(drop);
+        assert_eq!(upload.map_err(why), Err(sent), "{status} {body}");
+        let look = refresh_check(&config, &token).map(drop);
+        assert_eq!(look.map_err(why), Err(read), "{status} {body}");
+        let download = download_remote(&config, &token).map(drop);
+        assert_eq!(download.map_err(why), Err(read), "{status} {body}");
+    }
+}
+
 #[gpui::test]
 fn why_it_failed_lasts_as_long_as_the_failure(cx: &mut TestAppContext) {
     let folder = tempfile::tempdir().expect("a folder");

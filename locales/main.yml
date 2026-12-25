@@ -394,6 +394,10 @@ main:
     enough:
       en: Signing in once is enough for all vaults of that account.
       de: Eine Anmeldung gilt für alle Tresore dieses Kontos.
+    # Below the name of a vault. Nobody knows its account then.
+    unreadable:
+      en: Sync settings cannot be read
+      de: Angaben zum Abgleich nicht lesbar
   menu:
     # What VoiceOver reads for the menu of a row: an entry, a folder or a
     # vault by its name.
@@ -560,6 +564,10 @@ main:
       en: shown
       de: geöffnet
   facts:
+    # How hard the password is to guess, in front of "Hard to guess".
+    strength:
+      en: Strength
+      de: Stärke
     window:
       en: Window
       de: Fenster

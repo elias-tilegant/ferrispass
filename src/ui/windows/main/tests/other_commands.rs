@@ -9,6 +9,7 @@ use crate::app::{SaveStatus, SyncStatus};
 use crate::sync::config;
 use crate::sync::http::fake::{self, Serving};
 use crate::ui::windows::panel::tests::run_in_own_home;
+use crate::ui::windows::settings::{self, Place};
 
 impl App {
     fn menu_of_home(&self, cx: &mut TestAppContext) {
@@ -130,7 +131,7 @@ fn two_addresses_that_are_alike_are_two_accounts(cx: &mut TestAppContext) {
     belongs_to("Work", None);
     let accounts = (app.state).read_with(cx, |state, _| crate::ui::vm::main::signed_out(state));
     assert_eq!(accounts.len(), 2);
-    assert_eq!(accounts[0].account, accounts[1].account);
+    assert_eq!(accounts[0].name, accounts[1].name);
 }
 
 #[gpui::test]
@@ -201,13 +202,14 @@ fn the_foot_closes_the_list_it_has_opened(cx: &mut TestAppContext) {
         assert_eq!(app.row_menu_is_open(cx), is_open);
     }
     // Under a dialog it does nothing, with one account as with two.
-    app.state
-        .update(cx, |state, cx| state.open_overlay(Overlay::About, cx));
+    app.state.update(cx, |state, cx| {
+        state.open_overlay(Overlay::VaultSwitcher, cx)
+    });
     cx.run_until_parked();
-    for account in ["office", "nora"] {
+    for (number, account) in ["office", "nora"].into_iter().enumerate() {
         belongs_to("Work", Some(account));
         voiceover(cx);
-        assert!(!app.menu_is_open(cx) && shown(cx).is_none(), "{account}");
+        assert!(!app.menu_is_open(cx) && shown(cx).is_none(), "{number}");
     }
 }
 
@@ -226,6 +228,56 @@ fn once_is_enough_only_if_every_account_is_known(cx: &mut TestAppContext) {
     app.click_on(cx, "fp-sync-line");
     assert!(app.at(cx, "fp-accounts-head").is_some());
     assert!(app.at(cx, "fp-accounts-foot").is_none());
+}
+
+/// Nobody can read whose vault "Work" is. Signing in does not help it, and its page
+/// in the settings says what does.
+#[gpui::test]
+fn a_vault_with_unreadable_settings_is_on_the_list(cx: &mut TestAppContext) {
+    let name = "a_vault_with_unreadable_settings_is_on_the_list";
+    let Some((app, _microsoft)) = two_accounts(name, cx) else {
+        return;
+    };
+    let cannot_be_read = |name: &str| {
+        let settings = config::config_path_for(&path(name)).unwrap();
+        std::fs::write(settings, "{").unwrap();
+    };
+    app.keys(cx, "escape");
+    cannot_be_read("Work");
+    let accounts = (app.state).read_with(cx, |state, _| crate::ui::vm::main::signed_out(state));
+    let says: Vec<_> = accounts.iter().map(|it| (&*it.name, &*it.about)).collect();
+    let work = ("Work", "Sync settings cannot be read");
+    assert_eq!(says, [("nora@example.invalid", "Home"), work]);
+    app.wait(cx, Duration::from_secs(1));
+    app.click_on(cx, "fp-sync-line");
+    assert!(app.at(cx, "fp-accounts-head").is_some());
+    assert!(app.at(cx, "fp-accounts-foot").is_none());
+    app.keys(cx, "down down enter");
+    assert!(shown(cx).is_none());
+    assert_eq!(settings::tests::place(cx), Place::Vault(path("Work")));
+
+    // With nobody to sign in for nothing is about accounts any more.
+    let name = |app: &App, cx: &mut TestAppContext| {
+        let state = app.state.clone();
+        let rows = state.read_with(cx, |state, _| crate::ui::vm::main::signed_out(state));
+        crate::ui::vm::main::name_of_the_list(&rows)
+    };
+    assert_eq!(name(&app, cx), "With which account?");
+    cannot_be_read("Home");
+    assert_eq!(name(&app, cx), "Which vault?");
+    app.wait(cx, Duration::from_secs(1));
+    app.click_on(cx, "fp-sync-line");
+    assert!(app.menu_is_open(cx));
+    assert!(app.at(cx, "fp-accounts-head").is_none());
+    assert!(app.at(cx, "fp-accounts-foot").is_none());
+    app.keys(cx, "escape");
+
+    // And with one of them there is nothing to choose.
+    config::delete(&path("Work")).unwrap();
+    app.wait(cx, Duration::from_secs(1));
+    app.click_on(cx, "fp-sync-line");
+    assert!(!app.menu_is_open(cx) && shown(cx).is_none());
+    assert_eq!(settings::tests::place(cx), Place::Vault(path("Home")));
 }
 
 /// The question and the sentence stay where they are. What has no room between

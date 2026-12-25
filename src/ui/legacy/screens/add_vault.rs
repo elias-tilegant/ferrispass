@@ -15,6 +15,8 @@ use crate::ui::palette;
 use crate::ui::widgets::command_row::{RowTone, command_row};
 
 pub fn render(cx: &mut Context<AppShell>) -> AnyElement {
+    #[cfg(test)]
+    super::drawn::note("add_vault");
     div()
         .id("add-vault-backdrop")
         .absolute()

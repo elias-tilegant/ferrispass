@@ -74,6 +74,12 @@ pub enum SyncFailure {
     Offline,
     /// The copy is not there any more.
     FileGone,
+    /// The account does not get to the copy.
+    NoAccess,
+    /// The account is not allowed to change the copy. Perhaps it can read it.
+    MayNotChange,
+    /// The storage with the copy is full.
+    NoRoom,
     Other,
 }
 
@@ -87,6 +93,9 @@ impl SyncFailure {
         match error {
             ServiceError::ICloud(ICloudError::Missing)
             | ServiceError::Graph(GraphError::Status { status: 404, .. }) => Self::FileGone,
+            ServiceError::MayNotChange(_) => Self::MayNotChange,
+            ServiceError::Graph(error) if error.is_no_permission() => Self::NoAccess,
+            ServiceError::Graph(error) if error.is_no_room() => Self::NoRoom,
             _ => Self::Other,
         }
     }

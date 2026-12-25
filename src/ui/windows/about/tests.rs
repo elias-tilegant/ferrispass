@@ -307,9 +307,6 @@ fn an_entry_that_is_being_written_stays(cx: &mut TestAppContext) {
     let mut main = app.main(cx);
     main.dispatch_action(crate::app::actions::OpenAbout);
     cx.run_until_parked();
-    // Without the switch for the new window this is the dialog of the old one,
-    // and the form stays under it.
-    open_it(cx);
     assert!(is_open(cx));
     let is_there = main.update(|_, cx| {
         crate::app::with_shared_shell(cx, |shell, cx| {

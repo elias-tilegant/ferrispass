@@ -19,10 +19,12 @@ use gpui::{App, ScrollHandle};
 use super::*;
 use crate::app::unlock::failure::UnlockFailure;
 use crate::app::{BiometricAttempt, VaultStatus};
+use crate::tr;
 use crate::ui::ds::components::{BreathPhase, Ride, WakeUp};
 use crate::ui::ds::motion::{self, Input, Shake};
 use crate::ui::vm::lock::{Ask, CostOnScreen, Facts, Progress, Sensor, Stage, shown_name};
 use crate::ui::vm::panel::vault_name;
+use crate::ui::windows::start;
 
 /// What the lock screen keeps for as long as the window lives.
 pub(super) struct LockParts {
@@ -134,9 +136,12 @@ pub(super) struct LockVisit {
     failure: Option<UnlockFailure>,
     /// Touch ID gave a password that no longer fits.
     saved_password_outdated: bool,
-    /// "Forget Touch ID" was pressed, and the keychain still has the
-    /// password.
-    touch_id_kept: bool,
+    /// What became of something other than a try to unlock.
+    answer: Option<SharedString>,
+    /// The prompt of macOS came by itself.
+    pub(super) asked_by_itself: bool,
+    /// macOS did not shield the password field when the caret came into it.
+    pub(super) shield_refused: bool,
     /// The key file that lay next to the vault. Its path in the field is
     /// not something the person typed.
     key_file_found: Option<PathBuf>,
@@ -182,7 +187,7 @@ impl AppShell {
             password_focused: facts.password_focused,
             enrolled: facts.enrolled,
             enrolment_pending: state.pending_biometric_enrollment(),
-            uncovered: !state.overlay().is_active(),
+            uncovered: !self.is_covered(cx),
         })
     }
 
@@ -238,7 +243,7 @@ impl AppShell {
             cost: prompt.as_ref().and_then(|prompt| prompt.kdf_confirmation),
             failure: prompt.as_ref().and_then(|prompt| prompt.error),
             touch_id_failure: state.biometric_failure().cloned(),
-            touch_id_kept: self.visit.touch_id_kept,
+            answer: self.visit.answer.clone(),
             saved_password_outdated: self.visit.saved_password_outdated,
             vault: self
                 .visit
@@ -253,6 +258,7 @@ impl AppShell {
                 || enrolment.is_some_and(|enrolment| enrolment.keyfile.is_some()),
             password_focused,
             caps_lock: window.capslock().on,
+            shield_refused: self.visit.shield_refused,
         }
     }
 
@@ -313,16 +319,21 @@ impl AppShell {
         }
     }
 
-    /// Remembers which vault this window is about. A lock leads back to it.
+    /// Remembers which vault this window is about. A lock leads back to it,
+    /// and nothing does to one that somebody has just removed.
     /// Runs with every change of the state, and once more before each lock,
     /// which can come in the same update as a change.
     pub(super) fn note_vault_on_screen(&mut self, cx: &App) {
-        self.lock_parts.on_screen = match self.state.read(cx).vault_status() {
+        let state = self.state.read(cx);
+        let before = &mut self.lock_parts.on_screen;
+        *before = match state.vault_status() {
             VaultStatus::Open { path, .. }
             | VaultStatus::Opening { path }
             | VaultStatus::AwaitingPassword { path, .. } => Some(path.clone()),
             // Everything is locked, or will be after the last save.
-            VaultStatus::Empty | VaultStatus::LockedPendingSave => return,
+            VaultStatus::Empty | VaultStatus::LockedPendingSave => {
+                before.take().filter(|path| !state.is_being_removed(path))
+            }
             VaultStatus::Error { .. } => None,
         };
     }
@@ -342,14 +353,29 @@ impl AppShell {
     /// Runs when the lock service says that everything is locked, and with
     /// every change of the state: after a lock that had to wait for a save,
     /// and once a dialog that opened over the lock is closed.
+    ///
+    /// Nothing leads back to a vault that somebody has removed. The new window
+    /// goes on to the next one then, and has no page for no vault at all: the
+    /// first start takes its place.
     pub(super) fn show_what_was_locked(&mut self, cx: &mut Context<Self>) {
         self.note_vault_on_screen(cx);
         let state = self.state.read(cx);
         // A dialog that is open already would go with the request.
-        if !matches!(state.vault_status(), VaultStatus::Empty) || state.overlay().is_active() {
+        let shows_nothing = match state.vault_status() {
+            VaultStatus::Empty => true,
+            VaultStatus::Error { .. } => self.has_the_new_window(),
+            _ => false,
+        };
+        // So would the wait for a file that has another window.
+        if !shows_nothing || state.overlay().is_active() {
             return;
         }
-        let Some(path) = self.lock_parts.on_screen.take() else {
+        let before = self.lock_parts.on_screen.take();
+        let next = || state.next_vault().filter(|_| self.has_the_new_window());
+        let Some(path) = before.or_else(next) else {
+            if self.has_the_new_window() {
+                start::takes_the_place_of(self.window_handle, &self.state, cx);
+            }
             return;
         };
         self.visit = LockVisit::default();
@@ -366,7 +392,7 @@ impl AppShell {
         let state = self.state.read(cx);
         let cost = state
             .kdf_confirmation_for_pending()
-            .filter(|_| !state.overlay().is_active());
+            .filter(|_| !self.is_covered(cx));
         let typing = !self.password_input.read(cx).value().is_empty();
         let now = cx.background_executor().now();
         self.visit.cost = CostOnScreen::next(self.visit.cost, cost, typing, now);
@@ -419,8 +445,12 @@ impl AppShell {
             self.leaving = None;
             if left.vault.is_some() && left.vault == open {
                 self.wake_ferris(&left, window, cx);
+                // It came while the vault was opening already.
+                if let (Some(words), Some(view)) = (left.answer, &self.main_view) {
+                    view.update(cx, |view, cx| view.say(words, cx));
+                }
             }
-            if !self.state.read(cx).overlay().is_active() {
+            if !self.is_covered(cx) {
                 window.focus(&self.focus_handle, cx);
             }
             self.visit.vault = vault;
@@ -433,7 +463,13 @@ impl AppShell {
         if self.unlock_form_paused(cx) {
             // What opens the vault now is the answer to the dialog.
             self.visit.sent_by = None;
-            self.visit.touch_id_kept = false;
+            // Nobody has read the sentence yet if the dialog came by itself,
+            // such as when a file brings the window to the front.
+            if !self.visit.asked_by_itself {
+                self.visit.answer = None;
+            }
+        } else {
+            self.visit.asked_by_itself = false;
         }
         let failure = {
             let state = self.state.read(cx);
@@ -441,6 +477,9 @@ impl AppShell {
         };
         if self.visit.failure != failure {
             self.visit.failure = failure;
+            if failure.is_some() {
+                self.visit.answer = None;
+            }
             match failure {
                 Some(UnlockFailure::FileMissing) => {
                     self.visit.file = Some(VaultFile::Missing);
@@ -478,7 +517,7 @@ impl AppShell {
         if locked_vault(state).is_none() {
             return Shown::Nothing;
         }
-        if state.overlay().is_active() {
+        if self.is_covered(cx) {
             return Shown::Covered;
         }
         let facts = self.lock_facts(window, cx);
@@ -544,6 +583,15 @@ impl AppShell {
         }
         if !self.focus_is_in_a_field(window, cx) {
             self.focus_password(window, cx);
+        }
+    }
+
+    /// What had the keyboard on this screen is gone. The password field gets
+    /// it, if there is one.
+    pub(super) fn caret_comes_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.shown(window, cx).has_field() {
+            self.visit.caret_due = true;
+            self.put_caret_into_password(window, cx);
         }
     }
 
@@ -686,7 +734,7 @@ impl AppShell {
         self.visit.password_wanted = true;
         self.visit.sent_by = Some(motion::last_input(cx));
         self.visit.shake = None;
-        self.visit.touch_id_kept = false;
+        self.visit.answer = None;
     }
 
     /// The typed password did not fit the vault on the screen.
@@ -699,8 +747,41 @@ impl AppShell {
     /// The answer to "Forget Touch ID": whether the password is gone from
     /// the keychain.
     pub(super) fn note_forgetting_touch_id(&mut self, gone: bool, cx: &mut Context<Self>) {
-        self.visit.touch_id_kept = !gone;
+        self.visit.answer = (!gone).then(|| tr!("lock.error.touch_id_kept"));
         cx.notify();
+    }
+
+    /// What somebody types next is about the password again.
+    pub(super) fn password_changed(&mut self, cx: &mut Context<Self>) {
+        let is_typed = !self.password_input.read(cx).value().is_empty();
+        if is_typed && self.visit.answer.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// Says what became of something that somebody has just done in this
+    /// window: in the head of the list, or on the lock screen below the
+    /// field. It stays there until the next thing is done.
+    pub(super) fn answer(
+        &mut self,
+        words: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let is_open = matches!(self.state.read(cx).vault_status(), VaultStatus::Open { .. });
+        match &self.main_view {
+            None => Self::notify_error(window, words, cx),
+            Some(view) if is_open => view.update(cx, |view, cx| view.say(words, cx)),
+            Some(_) => {
+                self.visit.answer = Some(words);
+                cx.notify();
+            }
+        }
+    }
+
+    /// What was answered last on this screen, for the one of a lock that waits.
+    pub(crate) fn answer_on_the_lock_screen(&self) -> Option<SharedString> {
+        self.visit.answer.clone()
     }
 
     /// Whether Return belongs to an element that has focus, such as a quiet
@@ -744,7 +825,7 @@ impl AppShell {
         let (Some(path), true) = (&left.vault, window.is_window_active()) else {
             return;
         };
-        if self.state.read(cx).overlay().is_active() {
+        if self.is_covered(cx) {
             return;
         }
         let input = left.sent_by.unwrap_or(Input::System);

@@ -49,7 +49,7 @@ It opens from the row about the sync in the settings, from "Sign-in needed" at t
 
 `service::publish_icloud_binding` puts the file into iCloud Drive and ties both together. It never replaces a file. If the last folder of the path is missing, it makes it. If something goes wrong after that, the copy goes again, and so does the folder if FerrisPass has made it and it is still empty. If the copy cannot be removed, the error says where it is.
 
-`service::take_back_from_icloud` does the same for somebody who cancels. It deletes the copy only while it is byte for byte what this vault has sent. Otherwise another Mac has used it by then: it stays, the vault goes on syncing with it, and a notice says so. The folder stays in any case. The settings go first and come back if the copy cannot go. If they cannot come back either, or the vault has others by then, the notice says where the copy is.
+`service::take_back_from_icloud` does the same for somebody who cancels. It deletes the copy only while it is byte for byte what this vault has sent. Otherwise another Mac has used it by then: it stays, the vault goes on syncing with it, and a notice says so. The folder goes with the copy if FerrisPass has made it for this very copy and nothing else is in it. The settings go first and come back if the copy cannot go. If they cannot come back either, or the vault has others by then, the notice says where the copy is.
 
 ## A new copy in OneDrive
 
@@ -95,7 +95,7 @@ Nothing here was tried with a real account. With a work account:
 With iCloud Drive:
 
 4. Make a copy: it is in the folder "FerrisPass" there, and a second Mac opens it.
-5. Disconnect the vault, delete the copy, make another one and cancel at once: the folder is empty afterwards, on the other Mac too, and the vault has no sync.
+5. Disconnect the vault, delete the copy, make another one and cancel at once: the folder is empty afterwards, on the other Mac too, and the vault has no sync. Delete the folder as well and do the same: it is gone again afterwards.
 
 In the window:
 

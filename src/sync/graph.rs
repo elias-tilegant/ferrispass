@@ -60,7 +60,7 @@ pub enum GraphError {
         kind: crate::sync::http::NetworkErrorKind,
         detail: String,
     },
-    /// `code` is what Graph calls it, if it does. See [`refused`].
+    /// `code` is what Graph calls it, if it does. See [`name_of`].
     #[error("graph returned HTTP {status}{}", match .code { Some(code) => format!(" ({code})"), None => String::new() })]
     Status { status: u16, code: Option<String> },
     /// Graph asked us to slow down (429, or 503 with a `Retry-After`).
@@ -81,6 +81,39 @@ pub enum GraphError {
     MissingField(&'static str),
     #[error("no drive on this site matches library name '{0}'")]
     DriveNotFound(String),
+}
+
+/// From the list of errors that Microsoft keeps for OneDrive and SharePoint.
+/// "The caller doesn't have permission to perform the action", and "Access
+/// restricted to the item's owner".
+const NO_PERMISSION: [&str; 2] = ["accessDenied", "accessRestricted"];
+const NO_ROOM: &str = "quotaLimitReached";
+/// "Resource is temporarily read-only." It says nothing about the account.
+const READ_ONLY_FOR_NOW: &str = "serviceReadOnly";
+
+impl GraphError {
+    /// The storage is full.
+    pub fn is_no_room(&self) -> bool {
+        match self {
+            Self::Status { status: 507, .. } => true,
+            Self::Status { code, .. } => code.as_deref() == Some(NO_ROOM),
+            _ => false,
+        }
+    }
+
+    /// The account lacks the permission for what was asked, and nothing in the
+    /// answer says anything else. A 403 alone does not say that: a rule about the
+    /// device or the network has one as well, and so has a file with a virus.
+    pub fn is_no_permission(&self) -> bool {
+        let Self::Status {
+            status: 403,
+            code: Some(code),
+        } = self
+        else {
+            return false;
+        };
+        NO_PERMISSION.contains(&code.as_str())
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -483,9 +516,26 @@ async fn reqwest_success(response: reqwest::Response) -> Result<reqwest::Respons
 /// storage behind such an address, and an upload session is one.
 fn refused(status: u16, body: &str) -> GraphError {
     let said: Value = serde_json::from_str(body).unwrap_or_default();
-    let code = said["error"]["code"].as_str().and_then(http::name_of_error);
-    let code = code.map(str::to_owned);
+    let code = name_of(&said["error"]).map(str::to_owned);
     GraphError::Status { status, code }
+}
+
+/// Errors lie in each other, and the inner ones say more. Microsoft asks for the
+/// innermost that an app knows. Without one it is the outermost that is about
+/// something else than a permission. So one about a permission is left only if
+/// every code is about that.
+fn name_of(error: &Value) -> Option<&str> {
+    fn inner<'a>(error: &&'a Value) -> Option<&'a Value> {
+        error.get("innererror").or(error.get("innerError"))
+    }
+    let errors = std::iter::successors(Some(error), inner);
+    let codes = errors.filter_map(|error| error["code"].as_str());
+    let codes: Vec<&str> = codes.filter(|code| !code.is_empty()).collect();
+    let is_known = |code: &&&str| [NO_ROOM, READ_ONLY_FOR_NOW].contains(*code);
+    let is_another = |code: &&&str| !NO_PERMISSION.contains(*code);
+    let innermost = codes.iter().rev().find(is_known);
+    let code = innermost.or(codes.iter().find(is_another));
+    http::name_of_error(code.or(codes.first())?)
 }
 
 fn map_reqwest_error(error: reqwest::Error) -> GraphError {
@@ -1000,6 +1050,79 @@ mod tests {
         ] {
             assert_eq!(refused(403, odd).to_string(), without, "{odd}");
         }
+    }
+
+    /// The body of an error with the codes of [`refused`], from the outside in.
+    fn nested(spelling: &str, codes: &[&str]) -> String {
+        let nest = |inner, code: &&str| serde_json::json!({"code": code, spelling: inner});
+        let error = codes.iter().rev().fold(Value::Null, nest);
+        serde_json::json!({ "error": error }).to_string()
+    }
+
+    /// "Apps should loop through all the nested error codes that are available
+    /// and use the most detailed one that they understand."
+    #[test]
+    fn the_innermost_code_that_is_known_counts() {
+        for spelling in ["innererror", "innerError"] {
+            let code = |codes: &[&str]| match refused(403, &nested(spelling, codes)) {
+                GraphError::Status { code, .. } => code.unwrap_or_default(),
+                _ => panic!("another error"),
+            };
+            assert_eq!(code(&["accessDenied"]), "accessDenied");
+            assert_eq!(code(&["accessDenied", "accessRestricted"]), "accessDenied");
+            assert_eq!(code(&["notAllowed", "newInTheService"]), "notAllowed");
+            assert_eq!(code(&["notAllowed", "quotaLimitReached"]), NO_ROOM);
+            let read_only = ["accessDenied", "somethingElse", "serviceReadOnly"];
+            assert_eq!(code(&read_only), READ_ONLY_FOR_NOW);
+            assert_eq!(code(&["", "accessDenied"]), "accessDenied");
+            assert_eq!(
+                code(&["accessDenied", "malwareDetected"]),
+                "malwareDetected"
+            );
+            assert_eq!(code(&["accessDenied", "no name"]), "");
+        }
+    }
+
+    /// Another permission helps only if that is all there is to it. FerrisPass
+    /// does not have to know the other code for that.
+    #[test]
+    fn a_permission_is_missing_only_if_every_code_says_so() {
+        let is_missing = |status, codes: &[&str]| {
+            let error = refused(status, &nested("innerError", codes));
+            error.is_no_permission()
+        };
+        let (denied, restricted) = ("accessDenied", "accessRestricted");
+        for codes in [
+            &[denied][..],
+            &[restricted],
+            &[denied, restricted],
+            &[denied, "", restricted],
+        ] {
+            assert!(is_missing(403, codes), "{codes:?}");
+            assert!(!is_missing(401, codes), "{codes:?}");
+        }
+        for other in [
+            "malwareDetected",
+            "virusSuspicious",
+            "provisioningNotAllowed",
+            "serviceReadOnly",
+            "quotaLimitReached",
+            "no name",
+        ] {
+            for codes in [
+                &[denied, other][..],
+                &[other, denied],
+                &[denied, other, restricted],
+                &[denied, restricted, other],
+            ] {
+                assert!(!is_missing(403, codes), "{codes:?}");
+            }
+        }
+        assert!(!is_missing(403, &[]));
+        // What the service adds to every error is no code.
+        let more = r#"{"error": {"code": "accessDenied", "message": "Access denied",
+            "innerError": {"date": "2026-12-25T10:00:00", "request-id": "1"}}}"#;
+        assert!(refused(403, more).is_no_permission());
     }
 
     #[test]

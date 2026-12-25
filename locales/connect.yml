@@ -469,6 +469,15 @@ connect:
       file_gone:
         en: The copy is no longer there. The settings of the vault say what helps.
         de: Die Kopie liegt nicht mehr dort. Was hilft, steht in den Einstellungen des Tresors.
+      no_access:
+        en: This account cannot get to the file. The settings of the vault say what helps.
+        de: Dieses Konto kommt an die Datei nicht heran. Was hilft, steht in den Einstellungen des Tresors.
+      may_not_change:
+        en: With this account you aren’t allowed to change the file. The settings of the vault say what helps.
+        de: Mit diesem Konto darfst du die Datei nicht ändern. Was hilft, steht in den Einstellungen des Tresors.
+      no_room:
+        en: The storage with the copy is full. The settings of the vault say what helps.
+        de: Dort, wo die Kopie liegt, ist kein Platz mehr. Was hilft, steht in den Einstellungen des Tresors.
       # Here the title is about the lock.
       locked:
         en: "The sign-in worked.\nUnlock the vault to go on here."

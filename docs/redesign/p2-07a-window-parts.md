@@ -15,6 +15,7 @@ One sheet of paper lies on a colored ground. The sidebar stands on the ground; t
 | `PlaceZone` | Rows that belong together, with one stop for Tab. The middle one scrolls, brings the row the keys come to into view and keeps it clear of the fade | Rows on paper: its colors are made for the ground |
 | `PlaceRow` | One place: a glyph or a vault mark, the name, and at the end a count, words or a sign. Of words with a number, such as "10 notices", the number stands alone before the name is cut. It folds, and takes what is dropped on it | An entry, for which there is `EntryRow` |
 | `SyncLine` | How the sync stands, in the foot. Each state has a glyph of its own | A message about one entry, for which there is `Notice` |
+| `Slip` | Something that came by itself and that somebody has to know, on a slip of paper under the sheet or at the foot of the lock screen. It stays until it is closed. One lies there at a time | The answer to something somebody has just done. That stands where it was done |
 | `VaultMark` | Which vault: a dot in the color of a team, a ring for one's own, a dashed ring for any other | A status. The colors mean a vault and nothing else |
 
 GPUI clips to plain rectangles, so a row at the edge of the sheet would stick out at its round corners. The two tones are square, and the ground lies over them as a frame that is round inside. What is drawn on the sheet ends under the frame, and no part has to know a corner.

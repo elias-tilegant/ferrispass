@@ -362,6 +362,11 @@ fn a_sync_without_a_network_is_no_fault() {
                 "Nicht abgeglichen",
             ),
             (
+                Some(SyncFailure::MayNotChange),
+                SyncState::Failed,
+                "Nicht abgeglichen",
+            ),
+            (
                 Some(SyncFailure::Other),
                 SyncState::Failed,
                 "Nicht abgeglichen",
