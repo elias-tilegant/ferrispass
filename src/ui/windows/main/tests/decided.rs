@@ -1,0 +1,374 @@
+//! After the last answer: the page while the file does not have it yet, what
+//! it says once it does, and what somebody wanted to do before that.
+
+use super::asked::both_changed;
+use super::decide::{A_MOMENT, asks};
+use super::*;
+use crate::app::actions::MoveEntryToGroup;
+use crate::app::differences::made_up::MadeUp;
+use crate::app::differences::{Phase, Then};
+use crate::keepass::merge::Side;
+use crate::keepass::merge::question::{Question, Thing};
+use crate::keepass::{EntryField, KeePassRepository, SaveTrouble};
+use crate::ui::ds::components::main_window::heard;
+use crate::ui::vm::main::Apart;
+use crate::ui::vm::main::tests::differences as asked_about;
+use crate::ui::vm::question::QUESTION_RESTS;
+use crate::ui::windows::main::differences::Press;
+
+impl App {
+    /// How many buttons have this name.
+    fn buttons(&self, cx: &mut TestAppContext, name: &str) -> usize {
+        let heard = heard::again(&mut self.see(cx)).into_iter();
+        heard
+            .filter(|node| node.pressable && node.name == name)
+            .count()
+    }
+
+    /// The title of the page that says that all is decided, and what leads on.
+    fn is_all_decided(&self, cx: &mut TestAppContext) -> Option<[String; 2]> {
+        self.view.read_with(cx, |view, _| {
+            let page = view.vm.all_decided()?;
+            Some([page.says.to_string(), page.goes_on.to_string()])
+        })
+    }
+
+    /// The answers get into the file.
+    fn made_up_is_saved(&self, cx: &mut TestAppContext) {
+        let vault = self.vault_id(cx);
+        self.state.update(cx, |state, cx| {
+            state.made_up_is_saved(vault);
+            cx.notify();
+        });
+        cx.run_until_parked();
+    }
+
+    fn save_fails(&self, cx: &mut TestAppContext, trouble: SaveTrouble) {
+        self.state.update(cx, |state, cx| {
+            state.fail_save_for_test(trouble);
+            cx.notify();
+        });
+        cx.run_until_parked();
+    }
+
+    /// The window asks from now on, and the save meets the other change.
+    #[track_caller]
+    fn asks_in_the_window(&self, cx: &mut TestAppContext) {
+        let vault = self.vault_id(cx);
+        self.state.update(cx, |state, cx| {
+            state.ask_in_the_window();
+            state.save_on_request(cx);
+        });
+        cx.run_until_parked();
+        let asks = |state: &AppState, _: &gpui::App| state.differences(vault).is_some();
+        assert!(self.state.read_with(cx, asks));
+    }
+
+    /// Puts the keyboard on the first answer, as Tab does.
+    fn focus_the_answers(&self, cx: &mut TestAppContext) {
+        self.keys(cx, "tab");
+        self.with(cx, |view, window, cx| {
+            let first = view.page_pane.read(cx).decides.stops().first_answer.clone();
+            window.focus(&first, cx);
+        });
+    }
+
+    fn goes_to_the_differences(&self, cx: &mut TestAppContext) {
+        self.with(cx, |view, window, cx| {
+            view.open_differences(None, window, cx)
+        });
+        self.wait(cx, A_MOMENT);
+    }
+
+    /// Why the page asks, in all its sentences.
+    fn why_it_asks(&self, cx: &mut TestAppContext) -> String {
+        self.view.read_with(cx, |view, _| {
+            let page = view.vm.difference().expect("a question");
+            page.why.join(" ")
+        })
+    }
+}
+
+/// These questions with their answers, on their way to the file.
+fn answered(questions: Vec<Question>) -> MadeUp {
+    let things = questions.iter().map(|one| one.thing.clone());
+    MadeUp {
+        answers: things.map(|thing| (thing, Side::Local)).collect(),
+        phase: Phase::Saving,
+        ..MadeUp::new(questions)
+    }
+}
+
+/// `question` about this entry of the vault.
+fn about(mut question: Question, entry: &EntryKey) -> Question {
+    question.thing = Thing::Entry(uuid::Uuid::parse_str(entry.as_str()).expect("an id"));
+    question
+}
+
+/// All is answered and the file has none of it. Until it does there is no
+/// "Later" and nothing to press. Once that has failed, Return and the button
+/// try again, and no answer can be changed.
+#[gpui::test]
+fn what_is_not_saved_can_be_tried_again(cx: &mut TestAppContext) {
+    let app = asks(cx, vec![asked_about::two_passwords()]);
+    let first = app.page_says(cx);
+    app.has_to_decide(cx, answered(vec![asked_about::two_passwords()]));
+    app.wait(cx, A_MOMENT);
+    assert_eq!(app.buttons(cx, "Later"), 0);
+    assert!(app.at(cx, "fp-main-action").is_none() && app.at(cx, "fp-notice").is_none());
+    let trouble =
+        |cx: &mut TestAppContext| app.state.read_with(cx, |state, _| state.save_trouble());
+
+    let presses: [fn(&App, &mut TestAppContext); 2] = [
+        |app, cx| app.keys(cx, "enter"),
+        |app, cx| app.click_on(cx, "fp-main-action"),
+    ];
+    for tries_again in presses {
+        app.save_fails(cx, SaveTrouble::NoRoom);
+        assert!(app.at(cx, "fp-notice").is_some());
+        assert_eq!(app.buttons(cx, "Later"), 1);
+        assert_eq!(app.buttons(cx, "Save again"), 1);
+        tries_again(&app, cx);
+        assert_eq!(trouble(cx), Some(SaveTrouble::NoRoom), "too soon");
+        app.wait(cx, QUESTION_RESTS);
+        app.presses(cx, Press::Answer(Side::Remote));
+        assert_eq!(app.answer_on_the_page(cx), Some(Side::Local));
+        assert_eq!(app.page_says(cx), first);
+        tries_again(&app, cx);
+        assert_ne!(trouble(cx), Some(SaveTrouble::NoRoom), "it was tried");
+    }
+
+    // The same save can never work, so nothing offers it.
+    app.save_fails(cx, SaveTrouble::ChangedElsewhere);
+    assert!(app.at(cx, "fp-notice").is_some() && app.at(cx, "fp-main-action").is_none());
+    app.wait(cx, QUESTION_RESTS);
+    app.keys(cx, "enter");
+    assert_eq!(app.page_says(cx), first);
+    assert_eq!(trouble(cx), Some(SaveTrouble::ChangedElsewhere));
+}
+
+/// With a real file: the page says that it is saved once the file has the
+/// answer, and Return goes on with the entry. It does so only after a moment,
+/// because the page came up by itself.
+#[gpui::test]
+fn the_page_says_that_the_file_has_it(cx: &mut TestAppContext) {
+    let (app, folder) = both_changed(cx);
+    app.lock_screen_is_gone(cx);
+    app.asks_in_the_window(cx);
+    let entry = app.id(cx, "Mailbox");
+    app.goes_to_the_differences(cx);
+    app.focus_the_answers(cx);
+    app.presses(cx, Press::Answer(Side::Remote));
+    let saved = || {
+        let path = folder.path().join("Work.kdbx");
+        let document = KeePassRepository::open_with_password(&path, "pw").expect("it opens");
+        let entries = document.snapshot().live_entries();
+        entries.first().expect("the entry").username.clone()
+    };
+    assert_eq!(saved(), "theirs");
+    let says = ["Your answer is saved.", "To the entry"].map(str::to_string);
+    assert_eq!(app.is_all_decided(cx), Some(says));
+    assert!(app.is_on_the_list(cx), "the answers are gone");
+    assert_eq!(
+        app.state.read_with(cx, |state, _| state.save_trouble()),
+        None
+    );
+    app.keys(cx, "enter");
+    assert!(app.is_all_decided(cx).is_some(), "too soon");
+    app.wait(cx, QUESTION_RESTS);
+    app.keys(cx, "enter");
+    assert_eq!(app.shown(cx), Some(entry));
+    assert_eq!(app.apart(cx), None);
+    assert!(app.is_on_the_list(cx));
+}
+
+/// Of several the button leads to all entries, and a row to its entry. Escape
+/// goes back to where somebody was.
+#[gpui::test]
+fn all_decided_leads_on(cx: &mut TestAppContext) {
+    let (vault, questions) = asked_about::one_of_each();
+    let app = open(cx, vault);
+    app.lock_screen_is_gone(cx);
+    let films = app.pick(cx, "Buchladen");
+    let begin = |cx: &mut TestAppContext| {
+        app.has_to_decide(cx, answered(questions.clone()));
+        app.goes_to_the_differences(cx);
+        assert!(app.is_all_decided(cx).is_none());
+        app.made_up_is_saved(cx);
+        let says = ["Your 7 answers are saved.", "To all entries"].map(str::to_string);
+        assert_eq!(app.is_all_decided(cx), Some(says));
+        app.wait(cx, QUESTION_RESTS);
+    };
+    begin(cx);
+    app.click_on(cx, "fp-main-action");
+    let place = |cx: &mut TestAppContext| {
+        let shown = app.view.read_with(cx, |view, _| view.vm.place().clone());
+        (app.apart(cx), shown)
+    };
+    assert_eq!(place(cx), (None, Place::AllItems));
+    assert!(app.is_on_the_list(cx));
+
+    app.with(cx, |view, window, cx| view.show_entry(&films, window, cx));
+    begin(cx);
+    app.keys(cx, "escape");
+    assert_eq!(app.shown(cx), Some(films.clone()));
+    assert_eq!(app.apart(cx), None);
+
+    // Neither a key nor a row without an entry asks about it again.
+    begin(cx);
+    app.keys(cx, "down");
+    assert!(app.is_all_decided(cx).is_some());
+    let row = app.view.read_with(cx, |view, _| {
+        let mut rows = view.vm.list().expect("a list").keys().cloned();
+        rows.find(|row| view.vm.entry_of_a_decided_row(row) == Some(films.clone()))
+    });
+    let row = row.expect("the row of the entry");
+    app.with(cx, |view, window, cx| view.click_row(&row, window, cx));
+    assert_eq!(app.shown(cx), Some(films));
+    assert_eq!(app.apart(cx), None);
+}
+
+/// The entry of the vault is in question, and somebody wants to begin with its
+/// form. Without a field it is the key that edits.
+#[track_caller]
+fn wants_to_edit(cx: &mut TestAppContext, field: Option<EntryField>) -> (App, tempfile::TempDir) {
+    let (app, folder) = both_changed(cx);
+    app.lock_screen_is_gone(cx);
+    app.asks_in_the_window(cx);
+    app.pick(cx, "Mailbox");
+    app.wait(cx, A_MOMENT);
+    match field {
+        None => app.keys(cx, "cmd-e"),
+        Some(field) => app.with(cx, |view, window, cx| {
+            view.edit_shown(edit::Begin::In(field), window, cx);
+        }),
+    }
+    assert!(!app.is_editing(cx));
+    assert!(matches!(app.apart(cx), Some(Apart::Differences(_))));
+    app.wait(cx, A_MOMENT);
+    (app, folder)
+}
+
+/// Whoever wants to edit an entry in question decides first. Then the form
+/// opens by itself, where they wanted to begin.
+#[track_caller]
+fn opens_after_the_answer(cx: &mut TestAppContext, field: Option<EntryField>, why: &str) {
+    let (app, _folder) = wants_to_edit(cx, field.clone());
+    let entry = app.id(cx, "Mailbox");
+    assert!(app.why_it_asks(cx).starts_with(why));
+    app.presses(cx, Press::Answer(Side::Remote));
+    assert_eq!(app.is_all_decided(cx), None);
+    assert_eq!(app.edited(cx), Some(entry));
+    assert_eq!(app.apart(cx), None);
+    let begins = field.unwrap_or(EntryField::Title);
+    assert!(app.field_with_the_cursor(cx) == Some(begins));
+}
+
+#[gpui::test]
+fn the_form_opens_after_the_answer(cx: &mut TestAppContext) {
+    let why = "Decide this first. Editing opens right after.";
+    opens_after_the_answer(cx, None, why);
+}
+
+#[gpui::test]
+fn the_password_can_be_changed_after_the_answer(cx: &mut TestAppContext) {
+    let why = "Decide this first. Then you can change the password.";
+    opens_after_the_answer(cx, Some(EntryField::Password), why);
+}
+
+/// Whoever leaves the page has other things to do: a later answer opens no
+/// form.
+#[track_caller]
+fn takes_the_wish_back(cx: &mut TestAppContext, leaves: impl FnOnce(&App, &mut TestAppContext)) {
+    let (app, _folder) = wants_to_edit(cx, None);
+    leaves(&app, cx);
+    assert_eq!(app.apart(cx), None);
+    app.goes_to_the_differences(cx);
+    assert!(!app.why_it_asks(cx).contains("Decide this first"));
+    app.presses(cx, Press::Answer(Side::Remote));
+    assert!(app.is_all_decided(cx).is_some() && !app.is_editing(cx));
+}
+
+#[gpui::test]
+fn later_takes_the_wish_back(cx: &mut TestAppContext) {
+    takes_the_wish_back(cx, |app, cx| app.presses(cx, Press::Later));
+}
+
+#[gpui::test]
+fn escape_takes_the_wish_back(cx: &mut TestAppContext) {
+    takes_the_wish_back(cx, |app, cx| app.keys(cx, "escape"));
+}
+
+#[gpui::test]
+fn another_place_takes_the_wish_back(cx: &mut TestAppContext) {
+    takes_the_wish_back(cx, |app, cx| {
+        app.with(cx, |view, window, cx| {
+            view.go_to(Place::Favorites, window, cx);
+        });
+    });
+}
+
+/// A search is over the page and not another place: the wish is still there.
+#[gpui::test]
+fn a_search_keeps_the_wish(cx: &mut TestAppContext) {
+    let (app, _folder) = wants_to_edit(cx, None);
+    app.keys(cx, "cmd-f");
+    app.see(cx).simulate_input("mail");
+    cx.run_until_parked();
+    assert_eq!(app.apart(cx), None);
+    app.keys(cx, "escape");
+    assert!(app.why_it_asks(cx).starts_with("Decide this first."));
+}
+
+/// The form does not open under a dialog. It is there once that closes.
+#[gpui::test]
+fn the_form_waits_for_the_dialog(cx: &mut TestAppContext) {
+    let (vault, _) = asked_about::one_of_each();
+    let app = open(cx, vault);
+    app.lock_screen_is_gone(cx);
+    let entry = app.pick(cx, "Buchladen");
+    let question = about(asked_about::two_passwords(), &entry);
+    let thing = question.thing.clone();
+    let all = MadeUp {
+        then: Some((thing, Then::Edit)),
+        ..answered(vec![question])
+    };
+    app.has_to_decide(cx, all);
+    app.goes_to_the_differences(cx);
+    app.open_dialog(cx);
+    app.made_up_is_saved(cx);
+    assert!(!app.is_editing(cx));
+    app.close_dialog(cx);
+    assert_eq!(app.edited(cx), Some(entry));
+}
+
+/// The answer took the entry away. There is nothing to edit, and the page says
+/// what has become of the answers.
+#[gpui::test]
+fn no_form_opens_for_what_is_gone(cx: &mut TestAppContext) {
+    let gone = asked_about::deleted(false);
+    let thing = gone.thing.clone();
+    let app = asks(cx, vec![gone.clone()]);
+    let all = MadeUp {
+        then: Some((thing, Then::Edit)),
+        ..answered(vec![gone])
+    };
+    app.has_to_decide(cx, all);
+    app.made_up_is_saved(cx);
+    assert!(!app.is_editing(cx) && app.is_all_decided(cx).is_some());
+}
+
+/// Which folder an entry is in has nothing to do with the question.
+#[gpui::test]
+fn moving_an_entry_asks_nothing(cx: &mut TestAppContext) {
+    let (vault, _) = asked_about::one_of_each();
+    let app = open(cx, vault);
+    app.lock_screen_is_gone(cx);
+    let entry = app.pick(cx, "Buchladen");
+    let question = about(asked_about::two_passwords(), &entry);
+    app.has_to_decide(cx, MadeUp::new(vec![question]));
+    app.wait(cx, A_MOMENT);
+    app.dispatch(cx, &MoveEntryToGroup);
+    assert_eq!(app.apart(cx), None);
+    assert_eq!(app.edited(cx), Some(entry));
+}

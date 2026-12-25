@@ -24,7 +24,7 @@ use crate::{tp, tr};
 const AT_LEAST: usize = 2;
 
 /// So many things have their name in a sentence. Of more there is a number.
-const NAMED: usize = 3;
+pub(super) const NAMED: usize = 3;
 
 /// The page that asks for one answer.
 #[derive(PartialEq, Eq)]

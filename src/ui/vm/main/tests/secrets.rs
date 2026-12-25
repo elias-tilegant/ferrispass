@@ -431,6 +431,7 @@ impl Texts {
                         picture,
                         line,
                         is_meant: _,
+                        is_saved: _,
                     } = &**row;
                     self.key(key);
                     self.difference(line);
@@ -794,6 +795,8 @@ impl Texts {
             asked,
             // `differences_at_once` looks through its page.
             at_once: _,
+            // So does `differences_decided`.
+            decided: _,
             before,
             came_back: _,
             back_to,

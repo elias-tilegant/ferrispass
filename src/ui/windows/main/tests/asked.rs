@@ -11,7 +11,7 @@ use crate::keepass::{KeePassRepository, SaveTrouble};
 
 /// A vault in a file of its own, unlocked, whose entry has just been changed
 /// here and by another program. Nothing says which is newer.
-fn both_changed(cx: &mut TestAppContext) -> (App, tempfile::TempDir) {
+pub(super) fn both_changed(cx: &mut TestAppContext) -> (App, tempfile::TempDir) {
     let folder = tempfile::tempdir().expect("a folder");
     let path = folder.path().join("Work.kdbx");
     let write = |database: &Database| {

@@ -16,6 +16,7 @@ use super::super::index::{Index, Indexed, ListKind};
 use super::super::rows::ListItem;
 use super::super::{EntryKey, names};
 use super::at_once::meant_at_once;
+use super::decided::LeftBehind;
 use super::{DifferenceLine, Next, answered, between, line_in, order, waits};
 use crate::app::differences::{Differences, Other, Phase};
 use crate::app::kinds::Sid;
@@ -42,8 +43,13 @@ pub struct DifferencesVm {
     is_asking: bool,
 }
 
+#[derive(Clone)]
 struct Asked {
     line: DifferenceLine,
+    /// Its answer is in the file.
+    is_saved: bool,
+    /// The side the answer leaves, if the entry keeps it.
+    left: Option<LeftBehind>,
     /// One answer for all is about it as well.
     is_meant: bool,
     /// The picture of an entry this vault does not have.
@@ -59,6 +65,8 @@ pub struct DifferenceRow {
     pub line: DifferenceLine,
     /// It is marked while somebody is asked about all at once.
     pub is_meant: bool,
+    /// Its answer is in the file.
+    pub is_saved: bool,
 }
 
 /// What the tile of an entry shows.
@@ -130,8 +138,11 @@ impl DifferencesVm {
             // Two customers can both have an NHP 100.
             let is_one_of_many = named[&super::name_of(question)] > 1;
             let place = is_one_of_many.then(|| way_to(question)).flatten();
+            let answer = all.answer(&question.thing);
             Asked {
-                line: line_in(question, all.answer(&question.thing), all.other(), place),
+                line: line_in(question, answer, all.other(), place),
+                is_saved: false,
+                left: LeftBehind::of(question, answer, all.other()),
                 is_meant: meant.contains(&question.thing),
                 otherwise: Picture::of_what_is_asked(question),
             }
@@ -153,6 +164,53 @@ impl DifferencesVm {
             other: all.other(),
             is_asking: all.phase() == Phase::Asking,
         }
+    }
+
+    /// The same list once the answers are in the file: all of them, if each row
+    /// has one and it is among `things`.
+    pub(super) fn all_saved(&self, things: &[Thing]) -> Option<Self> {
+        let is_saved = |row: &Asked| row.line.from.is_some() && things.contains(&row.line.thing);
+        if !self.rows.iter().all(is_saved) {
+            return None;
+        }
+        let rows = self.rows.iter().map(|row| {
+            let mut row = row.clone();
+            let line = &mut row.line;
+            line.says = tr!(
+                "differences.row.saved",
+                name = line.name,
+                what = line.what,
+                from = line.from.clone().unwrap_or_default()
+            );
+            row.is_saved = true;
+            row
+        });
+        Some(Self {
+            line: self.line.clone(),
+            in_short: self.line.clone(),
+            rows: rows.collect(),
+            secrets: self.secrets,
+            other: self.other,
+            is_asking: false,
+        })
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    pub(super) fn only_one(&self) -> Option<&Thing> {
+        match &self.rows[..] {
+            [one] => Some(&one.line.thing),
+            _ => None,
+        }
+    }
+
+    pub(super) fn left_behind(&self) -> Vec<&LeftBehind> {
+        self.rows
+            .iter()
+            .filter_map(|row| row.left.as_ref())
+            .collect()
     }
 
     /// How many there are, for the head of the list. Of one it says nothing.
@@ -222,6 +280,7 @@ impl DifferencesVm {
                 picture,
                 line,
                 is_meant: row.is_meant,
+                is_saved: row.is_saved,
             })));
         }
         items

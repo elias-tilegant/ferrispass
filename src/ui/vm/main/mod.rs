@@ -1093,7 +1093,7 @@ impl MainWindowVm {
         let name = name.unwrap_or_default();
         let list = self.refresh_list(state, &index, &vault, name, language, around);
         // Only now it is sure which entry is selected.
-        let beside_changed = self.choose_apart(state, around) || care_changed;
+        let beside_changed = self.choose_apart(state, &index, around) || care_changed;
         let page = self.refresh_page(state, &index, &vault, vaults, unsaved, around);
         Refreshed {
             sidebar,
@@ -1187,6 +1187,7 @@ impl MainWindowVm {
     ) -> bool {
         let care = CareRows {
             open,
+            decided: self.care.decided.is_some(),
             count: self.care.count(),
             shown: self.care.shown,
         };
@@ -1349,9 +1350,9 @@ impl MainWindowVm {
                 }
                 let beside = had.as_ref().and_then(beside).map(next(How::Neighbor));
                 let first = || self.first_to_decide().map(next(How::Suggested));
-                match self.care.at_once {
-                    Some(_) => None,
-                    None => had.filter(listed).or(beside).or_else(first),
+                match (&self.care.at_once, &self.care.decided) {
+                    (None, None) => had.filter(listed).or(beside).or_else(first),
+                    _ => None,
                 }
             }
             // On the others an entry that left the list has no neighbor to go
@@ -1561,6 +1562,11 @@ impl MainWindowVm {
             return self.versions_page(index, vault, entry, page, around);
         }
         Some(Page::Entry(Box::new(page)))
+    }
+
+    /// Whether the vault has this entry and it is not in the trash.
+    pub fn is_live(&self, key: &EntryKey) -> bool {
+        self.indexed(key).is_some_and(|entry| !entry.in_trash)
     }
 
     fn indexed(&self, key: &EntryKey) -> Option<&Indexed> {

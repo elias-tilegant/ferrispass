@@ -677,7 +677,7 @@ fn a_new_change_and_the_way_on_come_first() {
     assert_eq!(why[0], "Decide this first. Editing opens right after.");
     assert_eq!(why[1], says);
     around.then = Some(Then::ChangePassword);
-    let first = "Decide this first. The page for the new password opens right after.";
+    let first = "Decide this first. Then you can change the password.";
     assert_eq!(page(&question, &around).why[0], first);
 }
 

@@ -365,6 +365,16 @@ fn place_row(main: &MainView, this: &WeakEntity<MainView>, row: &SidebarRow, cx:
         (Some(EndSign::ShutChest), _) => drawn.sign(shut_chest(cx), tr!("main.place.vault_locked")),
         (Some(EndSign::Attention), _) => drawn.attention(tr!("main.place.vault_attention")),
         (Some(EndSign::SignIn), _) => drawn.attention(tr!("main.sync.sign_in_needed")),
+        (Some(EndSign::Decided), _) => {
+            let colors = cx.ds().colors;
+            let ink = if row.current && main.list_is_on_screen() {
+                colors.status_ok_text
+            } else {
+                colors.ground_text_secondary
+            };
+            let check = glyph(FpIcon::Check, IconSize::Chip12).text_color(ink.hsla);
+            drawn.sign(check, tr!("differences.decided.title"))
+        }
         (
             Some(sign @ (EndSign::Folded | EndSign::Unfolded)),
             SidebarItem::Place(Place::Group(folder)),

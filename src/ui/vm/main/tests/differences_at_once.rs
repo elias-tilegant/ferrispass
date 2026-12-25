@@ -14,14 +14,14 @@ use crate::keepass::merge::Side;
 use crate::keepass::merge::question::{Question, Thing};
 
 /// The same question about another entry.
-fn another(question: &Question, name: &str) -> Question {
+pub(super) fn another(question: &Question, name: &str) -> Question {
     let mut question = question.clone();
     question.thing = Thing::Entry(Uuid::new_v4());
     question.name = name.into();
     question
 }
 
-fn window_with(questions: Vec<Question>) -> Window {
+pub(super) fn window_with(questions: Vec<Question>) -> Window {
     let (document, _) = one_of_each();
     let mut window = open(document);
     window.is_asked(questions);

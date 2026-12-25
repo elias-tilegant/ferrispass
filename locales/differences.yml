@@ -211,6 +211,9 @@ differences:
     answered:
       en: "%{name}, %{what}, %{from}, not saved yet"
       de: "%{name}, %{what}, %{from}, noch nicht gesichert"
+    saved:
+      en: "%{name}, %{what}, %{from}, saved"
+      de: "%{name}, %{what}, %{from}, gesichert"
   # What differs, as a heading.
   what:
     passwords:
@@ -284,8 +287,8 @@ differences:
       en: Decide this first. Editing opens right after.
       de: Entscheide das zuerst. Danach öffnet sich das Bearbeiten.
     password_first:
-      en: Decide this first. The page for the new password opens right after.
-      de: Entscheide das zuerst. Danach öffnet sich die Seite für das neue Passwort.
+      en: Decide this first. Then you can change the password.
+      de: Entscheide das zuerst. Danach kannst du das Passwort ändern.
     # The answer was about something that is another one by now.
     again:
       en: "%{on_first} it has changed once more. Your answer was for what was there before."
@@ -625,6 +628,37 @@ differences:
   not_merged:
     en: Not saved. FerrisPass couldn’t combine the two versions. Your vault is as it was.
     de: Nicht gesichert. FerrisPass konnte die beiden Fassungen nicht zusammenführen. Dein Tresor ist, wie er war.
+  # Every answer is in the file.
+  decided:
+    title:
+      en: All decided
+      de: Alles entschieden
+    says:
+      one:
+        en: Your answer is saved.
+        de: Deine Antwort ist gesichert.
+      other:
+        en: Your %{count} answers are saved.
+        de: Deine %{count} Antworten sind gesichert.
+    to_all:
+      en: To all entries
+      de: Zu allen Einträgen
+    to_the_entry:
+      en: To the entry
+      de: Zum Eintrag
+    look_up:
+      en: To look up
+      de: Zum Nachsehen
+    # About one password.
+    if_it_fails:
+      en: "If it doesn’t work: the one %{from} is under “Earlier versions”."
+      de: "Falls es nicht klappt: Das %{from} steht unter „Frühere Versionen“."
+    others:
+      en: For %{names} the other one is under “Earlier versions”.
+      de: Bei %{names} steht das andere unter „Frühere Versionen“.
+    many_others:
+      en: For %{count} entries the other one is under “Earlier versions”.
+      de: Bei %{count} Einträgen steht das andere unter „Frühere Versionen“.
   # One answer for all entries that are still open.
   at_once:
     verb:

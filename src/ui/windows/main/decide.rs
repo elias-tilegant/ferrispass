@@ -23,6 +23,7 @@ use zeroize::Zeroizing;
 use super::MainView;
 use super::at_once;
 use super::copy::{Face, FromSide};
+use super::decided;
 use super::differences::{Asking, CodeLine, Press, Reading, Stops};
 use super::entry::{ALWAYS, PagePane, says_of_a_copy};
 use super::list::difference_tile;
@@ -150,7 +151,8 @@ fn in_question(page: AnyElement) -> AnyElement {
 }
 
 impl PagePane {
-    /// The page about a question, or about all of them at once.
+    /// The page about a question or about all of them at once, or the one that
+    /// says that all is decided.
     pub(super) fn difference(
         &mut self,
         main: &Entity<MainView>,
@@ -164,7 +166,10 @@ impl PagePane {
         let shape = shape.in_height(window.viewport_size().height, text_size);
         let Some((page, number)) = asked.zip(view.vm.difference_number()) else {
             self.decides = Decides::default();
-            return at_once::page(view, &self.main, shape, self.scroll_handle()).map(in_question);
+            let (this, scroll) = (&self.main, self.scroll_handle());
+            let page = at_once::page(view, this, shape, scroll);
+            let page = page.or_else(|| decided::page(view, this, shape, scroll));
+            return page.map(in_question);
         };
         // Nothing counts down under a dialog.
         let counts = !view.covered;
@@ -435,6 +440,9 @@ impl MainView {
     /// never on one of its answers. Or one more try, if all of them have one
     /// and the file has none.
     fn go_on_deciding(&mut self, click: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.vm.all_decided().is_some() {
+            return self.go_on_from_all_decided(window, cx);
+        }
         let Some(page) = self.vm.difference().cloned() else {
             return;
         };

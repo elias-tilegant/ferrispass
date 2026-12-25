@@ -61,7 +61,7 @@ pub(in super::super) struct ShownSide {
 /// on the screen, and nothing once an answer or a side is another one.
 #[derive(Clone, PartialEq, Eq)]
 pub struct TheQuestion {
-    /// `None` while all are asked about at once.
+    /// `None` while all are asked about at once, and once all are decided.
     key: Option<EntryKey>,
     mark: Mark,
 }
@@ -170,6 +170,10 @@ impl MainWindowVm {
 
     pub fn the_question(&self) -> Option<TheQuestion> {
         if let Some(mark) = self.mark_of_all() {
+            return Some(TheQuestion { key: None, mark });
+        }
+        if self.all_decided().is_some() {
+            let mark = self.care.differences.as_ref()?.mark;
             return Some(TheQuestion { key: None, mark });
         }
         let asked = self.care.asked.as_ref()?;

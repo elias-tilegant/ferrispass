@@ -270,7 +270,11 @@ impl MainView {
         cx: &mut Context<Self>,
     ) {
         self.close_menu(window, cx);
-        self.pick(key, window, cx);
+        // There is nothing left to ask about it.
+        match self.vm.entry_of_a_decided_row(key) {
+            Some(entry) => self.show_entry(&entry, window, cx),
+            None => self.pick(key, window, cx),
+        }
         self.focus_list(window, cx);
         self.draw_rows(cx);
     }
@@ -1030,7 +1034,7 @@ fn difference_part(row: &DifferenceRow) -> EntryRow {
     let name = RowName::new(RowParts::new(SharedString::default(), line.says.clone()));
     let id = row_id("main-row", &row.key);
     let drawn = EntryRow::new(id, difference_tile(row), line.name.clone(), name);
-    let drawn = drawn.second(line.what.clone());
+    let drawn = drawn.second(line.what.clone()).done(row.is_saved);
     match &line.from {
         Some(from) => drawn.word(RowWord::From(from.clone())),
         None => drawn,

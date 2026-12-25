@@ -64,7 +64,7 @@ fn the_sidebar_counts_what_is_open() {
 }
 
 /// The same question about this entry.
-fn about(question: &Question, entry: &EntryKey) -> Question {
+pub(super) fn about(question: &Question, entry: &EntryKey) -> Question {
     let mut question = question.clone();
     question.thing = Thing::Entry(Uuid::parse_str(entry.as_str()).expect("an id"));
     question

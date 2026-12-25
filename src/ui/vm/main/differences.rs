@@ -8,6 +8,7 @@
 
 mod at_once;
 mod at_the_entry;
+mod decided;
 mod list;
 mod shown;
 mod values;
@@ -35,6 +36,8 @@ pub use at_the_entry::Undecided;
 pub(super) use at_the_entry::{
     are_being_saved, mark_of_the_questions, open_differences, undecided,
 };
+pub use decided::AllDecided;
+pub(super) use decided::Decided;
 pub use list::{DifferenceRow, DifferencesVm, Picture};
 pub use shown::{Answering, TheQuestion};
 pub(super) use shown::{OnThePage, ShownSide};

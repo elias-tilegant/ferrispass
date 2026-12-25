@@ -52,6 +52,7 @@ mod at_once;
 mod commands;
 mod copy;
 mod decide;
+mod decided;
 mod differences;
 mod drag;
 mod edit;
@@ -89,11 +90,12 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 
-use crate::app::AppState;
 use crate::app::actions::menus_follow_the_language;
+use crate::app::differences::Then;
 use crate::app::read::SnapshotId;
 use crate::app::services::clipboard::{ClipboardEvent, ClipboardService};
 use crate::app::services::copy_clock::CopyClock;
+use crate::app::{AppState, OpenVaultId};
 use crate::keepass::HistorySeen;
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
@@ -243,6 +245,9 @@ pub struct MainView {
     /// The entry that was shown and the one that was selected when the view
     /// was last brought up to date. The model moves on its own in between.
     settled: Settled,
+    /// What somebody wanted to do with an entry before they had to decide about
+    /// it. It is possible now and happens with this change of the app.
+    wish: Option<(EntryKey, Then)>,
     /// What a press would act on then, and how long it has to stand there.
     noticed: Noticed,
     /// The vault that is shown, from its unlocking on. `None` while none is
@@ -279,6 +284,8 @@ struct Settled {
     /// them has none, and there one is always asked about before and after it.
     question: Option<u64>,
     selected: Option<EntryKey>,
+    /// The vault whose differences somebody was deciding.
+    decides_on: Option<OpenVaultId>,
     /// Which list it was in: the page or the place, what it is narrowed to and
     /// the search.
     list: Option<(Option<Apart>, Place, Option<Narrow>, String)>,
@@ -422,6 +429,7 @@ impl MainView {
             news_in_short: None,
             typed_since_deleting: false,
             settled: Settled::default(),
+            wish: None,
             noticed: Noticed::default(),
             session: None,
             covered: false,
@@ -505,6 +513,7 @@ impl MainView {
         if asked.is_some() || covered != was_covered {
             self.draw_all(cx);
         }
+        self.go_on_with_the_wish(window, cx);
         if !covered && (!same || was_covered) {
             match &self.naming {
                 // It waited for the dialog to close.
@@ -580,6 +589,7 @@ impl MainView {
             news_in_short,
             typed_since_deleting,
             settled,
+            wish,
             noticed,
             session: _,
             covered: _,
@@ -608,6 +618,7 @@ impl MainView {
         (*naming, *typed_since_deleting) = Default::default();
         (*led_by_a_key, *keys_came_to_the_list) = Default::default();
         (*settled, *noticed, *rested) = (Settled::default(), Noticed::default(), true);
+        *wish = None;
         (*flash, *ends, *told_ends, *rest) = Default::default();
         security.ends = None;
         security.ways.clear();
@@ -682,6 +693,7 @@ impl MainView {
         let open = self.whats_new.as_ref();
         self.vm
             .offers(open.and_then(|open| open.pane.read(cx).offered().cloned()));
+        self.hear_what_is_settled(cx);
         let refreshed = self.vm.refresh(self.state.read(cx), &Self::surroundings());
         self.follow_the_way(refreshed.came_back, window, cx);
         let now = Settled {
@@ -689,6 +701,7 @@ impl MainView {
             versions: self.vm.shown_versions(),
             question: self.vm.difference_number(),
             selected: self.vm.selected().cloned(),
+            decides_on: self.vm.decides_on(),
             list: Some((
                 self.vm.apart(),
                 self.vm.place().clone(),
@@ -698,6 +711,11 @@ impl MainView {
         };
         self.heads_follow(window, cx);
         let before = std::mem::replace(&mut self.settled, now);
+        let left = before.decides_on;
+        if let Some(left) = left.filter(|_| left != self.settled.decides_on) {
+            // Whatever they wanted to do first, they are somewhere else now.
+            self.state.update(cx, |state, _| state.forget_then(left));
+        }
         let moved = before.selected != self.settled.selected;
         self.keys_came_to_the_list &= self.settled.selected.is_none();
         if before.page != self.settled.page {

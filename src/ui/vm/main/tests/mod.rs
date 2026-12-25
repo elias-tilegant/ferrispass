@@ -8,6 +8,7 @@ mod apart;
 mod builds;
 pub(crate) mod differences;
 mod differences_at_once;
+mod differences_decided;
 mod differences_elsewhere;
 mod differences_list;
 mod differences_shown;
