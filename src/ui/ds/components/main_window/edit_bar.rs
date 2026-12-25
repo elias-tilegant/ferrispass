@@ -295,7 +295,8 @@ impl RenderOnce for EditBar {
             }
         }
         // Three long answers are more than a row holds before the entry is
-        // narrow, so the button keeps its words and the others give way.
+        // narrow, so the button keeps its words and its keys, and the others
+        // give way.
         let button_says_more = self.save.as_ref().is_some_and(SaveButton::says_more);
         let gives_way = shape.tight() && button_says_more && matches!(self.says, Says::Asks(_));
         let verbs: Vec<_> = verbs
@@ -303,7 +304,7 @@ impl RenderOnce for EditBar {
             .map(|verb| {
                 let verb = verb.in_shape(shape);
                 let verb = if gives_way { verb.in_few_words() } else { verb };
-                if shape.narrow() {
+                if gives_way || shape.narrow() {
                     verb.keys_unseen()
                 } else {
                     verb
@@ -659,9 +660,10 @@ mod tests {
             (600., 13., true),
             (602., 15., true),
             (628., 15., true),
-            (601., 13., false),
+            // The letters of the tests are wider than those of macOS, so the
+            // first width with the long words is not one of these.
             (628., 13., false),
-            (694., 15., false),
+            (725., 15., false),
         ] {
             let (beside_many, _) = row(width, points, LONG, true);
             let (beside_few, _) = row(width, points, "Sichern", true);
@@ -671,8 +673,8 @@ mod tests {
             let keyed = row(width, points, LONG, true);
             assert_eq!(keyed, row(width, points, LONG, false), "{width}");
         }
-        let (_, keyed) = row(521., 13., LONG, true);
-        assert!(keyed > row(521., 13., LONG, false).1, "there is room");
+        let (_, keyed) = row(521., 13., "Sichern", true);
+        assert!(keyed > row(521., 13., "Sichern", false).1, "there is room");
     }
 
     /// A narrow entry says "Save" on a button that takes the entry out of the
