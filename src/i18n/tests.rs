@@ -1814,7 +1814,7 @@ const STANDARD_MESSAGES: [&str; 24] = [
 ];
 
 /// Texts that open alike on purpose.
-const MEANT_ALIKE: [&[&str]; 27] = [
+const MEANT_ALIKE: [&[&str]; 28] = [
     // Quick access and the main window name the same step, each with what its
     // keys can do: the panel's bar has room for the user and offers ⌘1, the
     // window's button and its line do not. After a question it is "anyway".
@@ -1830,6 +1830,8 @@ const MEANT_ALIKE: [&[&str]; 27] = [
     &["editor.check.missing", "editor.check.missing_one"],
     // The name that is there twice, where there is room for it.
     &["editor.field_name.twice", "refused.same_name_twice"],
+    // What macOS does not allow yet: to write there, and to type into others.
+    &["save.why.not_allowed", "typing.needs_permission"],
     // What was copied, to see and to hear.
     &["main.head.copied_field", "main.head.copied_says"],
     // The folder to change is in the trash, or the one to put something into.

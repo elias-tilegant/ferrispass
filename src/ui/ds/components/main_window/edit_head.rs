@@ -168,8 +168,8 @@ impl EditSays {
         }
     }
 
-    /// What there is to know: "Once saved, this applies to all in Team
-    /// Beratung."
+    /// What there is to know: "Once saved, this applies to everyone in
+    /// “Team Beratung”."
     pub fn note(self, words: impl Into<SharedString>) -> Self {
         self.of(Tone::Soft, words)
     }

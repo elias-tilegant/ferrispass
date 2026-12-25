@@ -159,8 +159,8 @@ quick:
   # The page in the place of the results: a title, a sentence and buttons.
   empty:
     text:
-      en: There is no entry in %{vault} yet
-      de: In %{vault} ist noch kein Eintrag
+      en: There is no entry in “%{vault}” yet
+      de: In „%{vault}“ ist noch kein Eintrag
     hint:
       en: Entries you save show up here.
       de: Einträge, die du sicherst, erscheinen hier.

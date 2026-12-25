@@ -202,8 +202,8 @@ main:
         en: Sync of %{vault}
         de: Abgleich von %{vault}
       title:
-        en: "%{vault} is not syncing"
-        de: "%{vault} wird nicht abgeglichen"
+        en: “%{vault}” is not syncing
+        de: „%{vault}“ wird nicht abgeglichen
       last:
         en: Last synced %{when}.
         de: "Zuletzt abgeglichen: %{when}."
@@ -912,7 +912,7 @@ main:
       en: Go to %{field}
       de: Zum Feld %{field}
     applies_to:
-      en: Once saved, this applies to all in “%{vault}”.
+      en: Once saved, this applies to everyone in “%{vault}”.
       de: Gilt nach dem Sichern für alle in „%{vault}“.
     # Something is not what is saved, and the way back.
     changed:

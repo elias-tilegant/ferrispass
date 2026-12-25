@@ -195,7 +195,7 @@ editor:
     # One that is missing alone. For the system number there is a standard
     # message.
     missing_one:
-      en: To sign in, you only need the %{field}.
+      en: To sign in, you still need the %{field}.
       de: Nur %{field} fehlt noch zum Anmelden.
     alone:
       server:
@@ -316,7 +316,7 @@ editor:
       en: Restore and save
       de: Wiederherstellen und sichern
     for_good:
-      en: This entry was deleted forever. What you typed is still here.
+      en: The entry no longer exists. It was deleted forever. What you typed is still here.
       de: Dieser Eintrag wurde endgültig gelöscht. Deine Eingabe ist noch da.
     save_as_new:
       en: Save as a new entry

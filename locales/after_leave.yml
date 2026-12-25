@@ -65,11 +65,11 @@ after_leave:
       en: Still the old password
       de: Noch das alte Passwort
     unknown:
-      en: Can’t tell if new
-      de: Nicht bekannt, ob neu
+      en: Can’t tell if changed
+      de: Nicht bekannt, ob geändert
     new:
-      en: New since %{day}
-      de: Neu seit dem %{day}
+      en: Changed since %{day}
+      de: Geändert seit dem %{day}
   step:
     access:
       title:
@@ -103,19 +103,19 @@ after_leave:
         de: Wähl den letzten Tag. Dann steht links, was seitdem noch gleich ist.
       progress:
         one:
-          en: "%{count} of %{all} is new since then. The list shows what is left."
-          de: "%{count} von %{all} ist seitdem neu. Links steht, was noch fehlt."
+          en: "%{count} of %{all} has been changed since then. The list shows what is left."
+          de: "%{count} von %{all} wurde seitdem geändert. Links steht, was noch fehlt."
         other:
-          en: "%{count} of %{all} are new since then. The list shows what is left."
-          de: "%{count} von %{all} sind seitdem neu. Links steht, was noch fehlt."
+          en: "%{count} of %{all} have been changed since then. The list shows what is left."
+          de: "%{count} von %{all} wurden seitdem geändert. Links steht, was noch fehlt."
       none:
         en: No entry in this vault has a password of its own.
         de: Kein Eintrag in diesem Tresor hat ein eigenes Passwort.
       # In a vault that keeps no earlier versions. "group" is the heading that
       # the entries with a change stand under.
       no_versions:
-        en: "FerrisPass can’t tell which are new, because this vault keeps no earlier versions. What was changed since then is under “%{group}”."
-        de: "Welche neu sind, kann FerrisPass nicht sehen, denn dieser Tresor behält keine früheren Versionen. Was seitdem geändert wurde, steht unter „%{group}“."
+        en: "FerrisPass can’t tell which passwords were changed, because this vault keeps no earlier versions. Entries with any change since then are under “%{group}”."
+        de: "Welche Passwörter geändert wurden, kann FerrisPass nicht sehen, denn dieser Tresor behält keine früheren Versionen. Einträge, an denen seitdem etwas geändert wurde, stehen unter „%{group}“."
       # What VoiceOver reads for the bar.
       bar:
         en: "%{new} of %{all}"
@@ -123,10 +123,10 @@ after_leave:
       done:
         one:
           en: The one password has been changed since %{day}.
-          de: Das eine Passwort ist seit dem %{day} neu.
+          de: Das eine Passwort wurde seit dem %{day} geändert.
         other:
           en: All %{count} passwords have been changed since %{day}.
-          de: Alle %{count} Passwörter sind seit dem %{day} neu.
+          de: Alle %{count} Passwörter wurden seit dem %{day} geändert.
     versions:
       title:
         en: Version history in SharePoint

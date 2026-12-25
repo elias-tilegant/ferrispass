@@ -1674,7 +1674,7 @@ fn head_parts(shape: EntryShape, samples: &Samples, cx: &App) -> Vec<Div> {
     let needs = |id: &'static str, words| StateLine::needs(id, words);
     let missing = say(
         "Zum Anmelden fehlt noch die Systemnummer.",
-        "To sign in, you only need the system number.",
+        "Signing in still needs the system number.",
     );
     let handed = say(
         "An SAP GUI übergeben, 10:44. Startdatei wird in 30 s gelöscht.",

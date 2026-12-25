@@ -154,8 +154,8 @@ start:
       en: Your master password
       de: Dein Master-Passwort
     text:
-      en: These five words together are your password. It gets you to all the others. Make up a little story with them and they will stick.
-      de: Diese fünf Wörter zusammen sind dein Passwort. Damit kommst du an alle anderen. Denk dir eine kleine Geschichte dazu aus, dann bleiben sie hängen.
+      en: These five words together are your password. It gets you to all the others. Make up a little story with the five words and they will stick.
+      de: Diese fünf Wörter zusammen sind dein Passwort. Damit kommst du an alle anderen. Denk dir aus den fünf Wörtern eine kleine Geschichte aus, dann bleiben sie hängen.
     roll:
       en: Roll again
       de: Neu würfeln
@@ -506,8 +506,8 @@ start:
     # Under "That password doesn't match", for a file that was never unlocked
     # here. The file itself does not say whether it needs one.
     yubikey:
-      en: Does this vault also need a YubiKey? FerrisPass can’t unlock those yet.
-      de: Braucht dieser Tresor auch einen YubiKey? Solche kann FerrisPass noch nicht entsperren.
+      en: Does this vault also need a YubiKey? FerrisPass can’t unlock vaults with a YubiKey yet.
+      de: Braucht dieser Tresor auch einen YubiKey? Tresore mit YubiKey kann FerrisPass noch nicht entsperren.
   elsewhere:
     title:
       en: Where is your file?
@@ -624,8 +624,8 @@ start:
       en: Always at hand
       de: Immer griffbereit
     try_it:
-      en: "Quick Access finds your passwords from any app.\nHold down %{held} and press %{key}."
-      de: "Der Schnellzugriff findet Passwörter aus jedem Programm.\nHalt %{held} gedrückt und tipp %{key}."
+      en: "Quick Access gets you to your passwords from any app.\nHold down %{held} and press %{key}."
+      de: "Per Schnellzugriff kommst du überall an deine Passwörter.\nHalt %{held} gedrückt und tipp %{key}."
     # "Control, Option and Command"
     list:
       en: "%{keys} and %{last}"
@@ -637,7 +637,7 @@ start:
       en: "This works in every app\nwhile FerrisPass is running."
       de: "Das klappt in jedem Programm,\nsolange FerrisPass läuft."
     not_set_up:
-      en: The shortcut could not be set up, another app may have it. A click on the chest in the menu bar works as well.
+      en: The shortcut could not be set up. Another app may have it. A click on the chest in the menu bar works as well.
       de: Das Kürzel ließ sich nicht einrichten, vielleicht hat es ein anderes Programm. Mit einem Klick auf die Truhe in der Menüleiste geht es auch.
     # It was switched off in the settings, or the chest was and there is none.
     no_shortcut:
@@ -683,11 +683,11 @@ start:
   # The one hint, next to the first entry of a new vault.
   first_entry:
     saved:
-      en: Saved. Press %{keys} to find it from any app.
-      de: Gesichert. Mit %{keys} findest du den Eintrag aus jedem Programm.
+      en: Saved. Press %{keys} to get to it from any app.
+      de: Gesichert. Mit %{keys} kommst du aus jedem Programm an den Eintrag.
     saved_without_shortcut:
-      en: Saved. The chest in the menu bar finds it from any app.
-      de: Gesichert. Über die Truhe in der Menüleiste findest du den Eintrag aus jedem Programm.
+      en: Saved. The chest in the menu bar gets you to it from any app.
+      de: Gesichert. Über die Truhe in der Menüleiste kommst du aus jedem Programm an den Eintrag.
     got_it:
       en: Got it
       de: Verstanden

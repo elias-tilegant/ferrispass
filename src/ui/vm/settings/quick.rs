@@ -807,7 +807,7 @@ mod tests {
         let good = sequence::DEFAULT_SEQUENCE;
         let later = vec![(
             Tone::Plain,
-            "It doesn’t type anything yet. See below what is missing.".to_owned(),
+            "FerrisPass doesn’t type anything yet. What is missing is shown below.".to_owned(),
         )];
         for field in [Field::Set(keys), Field::Fresh(keys), Field::Worked(keys)] {
             assert_eq!(notes(field.clone(), false, good), later);

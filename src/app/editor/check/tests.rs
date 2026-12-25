@@ -316,12 +316,12 @@ fn what_is_missing_to_sign_in_is_named_and_leads_there() {
         ),
         (
             extra(KEY_HOST),
-            "To sign in, you only need the server.",
+            "To sign in, you still need the server.",
             "server",
         ),
         (
             EntryField::Password,
-            "To sign in, you only need the password.",
+            "To sign in, you still need the password.",
             "password",
         ),
     ];

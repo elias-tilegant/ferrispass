@@ -411,7 +411,7 @@ fn the_keys_are_spelled_out_and_named_only_if_they_are_set_up() {
     };
     assert_eq!(
         german(|| reach_page(&shortcut(false), true)).said,
-        "Der Schnellzugriff findet Passwörter aus jedem Programm.\n\
+        "Per Schnellzugriff kommst du überall an deine Passwörter.\n\
          Halt Control, Option und Command gedrückt und tipp P."
     );
     let page = german(|| reach_page(&shortcut(true), true));

@@ -351,7 +351,7 @@ fn the_overview_says_what_comes_first() {
             "Things to take care of",
             "7 of 9 entries, checked on this Mac only.",
             "First: NHP 100 / Password expired 3 days ago > Start here",
-            "Attic is locked. The entries in it have not been checked. > Unlock…",
+            "“Attic” is locked. The entries in it have not been checked. > Unlock…",
             "2 Expired. The date in the entry has passed.",
             "1 Expires soon. Within the next 14 days.",
             "3 Reused. If one gets out, it opens the others too.",
@@ -365,7 +365,7 @@ fn the_overview_says_what_comes_first() {
                 "Darum solltest du dich kümmern",
                 "7 von 9 Einträgen, nur auf diesem Mac geprüft.",
                 "Zuerst: NHP 100 / Passwort seit 3 Tagen abgelaufen > Damit anfangen",
-                "Attic ist gesperrt. Die Einträge darin sind nicht geprüft. > Entsperren …",
+                "„Attic“ ist gesperrt. Die Einträge darin sind nicht geprüft. > Entsperren …",
                 "2 Abgelaufen. Das Datum im Eintrag ist vorbei.",
                 "1 Läuft bald ab. In den nächsten 14 Tagen.",
                 "3 Mehrfach benutzt. Wird eins davon bekannt, passt es auch anderswo.",
@@ -665,7 +665,7 @@ fn with_a_locked_vault_it_is_nothing_else() {
     state.remember_for_test(vault("Attic"));
     let lines = overview(&page(&state));
     assert_eq!(lines[0], "Nothing else to do");
-    assert!(lines[2].starts_with("Attic is locked."), "{lines:?}");
+    assert!(lines[2].starts_with("“Attic” is locked."), "{lines:?}");
 }
 
 #[test]

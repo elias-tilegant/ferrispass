@@ -171,8 +171,8 @@ lock:
     # somebody has changed the password or the key file of the file in the
     # meantime.
     only_the_file:
-      en: This matches the file, but unsaved changes are still waiting here. Unlock with the earlier password or key file, or discard them.
-      de: Das passt zur Datei, aber hier warten noch nicht gesicherte Änderungen. Entsperre mit dem bisherigen Passwort oder der bisherigen Schlüsseldatei, oder verwirf sie.
+      en: This matches the file, but unsaved changes are still waiting here. Unlock with the earlier password or key file, or discard the changes.
+      de: Das passt zur Datei, aber hier warten noch nicht gesicherte Änderungen. Entsperre mit dem bisherigen Passwort oder der bisherigen Schlüsseldatei, oder verwirf die Änderungen.
     key_file:
       en: The key file can’t be read. Check that it is still in its place and that it is the right one.
       de: Die Schlüsseldatei lässt sich nicht lesen. Prüf, ob sie noch an ihrem Platz liegt und ob es die richtige ist.

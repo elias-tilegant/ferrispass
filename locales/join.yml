@@ -222,14 +222,14 @@ join:
   no_access:
     # The same page for an account that may not search. It leads to the link.
     may_not_search:
-      en: This account may not search
+      en: This account isn’t allowed to search
       de: Dieses Konto darf nicht suchen
     title:
       en: You have no access here
       de: Hier fehlt dir der Zugriff
     # Without the name of a site. With one it is "msg.no_access_read".
     file:
-      en: This account may not open the file. Ask its owner to share it with you.
+      en: This account isn’t allowed to open the file. Ask its owner to share it with you.
       de: Dieses Konto darf die Datei nicht öffnen. Bitte die Person, der sie gehört, sie für dich freizugeben.
     # Without a link, when the account may not even look for files.
     search:

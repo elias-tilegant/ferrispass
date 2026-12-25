@@ -9,14 +9,14 @@ typing:
     en: Unlock the vault first.
     de: Entsperr zuerst den Tresor.
   needs_permission:
-    en: FerrisPass may not type into other apps yet. You can allow it in the settings.
+    en: FerrisPass isn’t allowed to type into other apps yet. You can allow it in the settings.
     de: FerrisPass darf noch nicht in andere Programme tippen. Erlauben kannst du es in den Einstellungen.
   starts:
     one:
-      en: FerrisPass types in %{count} second. Switch to the right window now.
+      en: FerrisPass starts typing in %{count} second. Switch to the right window now.
       de: FerrisPass tippt in %{count} Sekunde. Wechsle jetzt in das richtige Fenster.
     other:
-      en: FerrisPass types in %{count} seconds. Switch to the right window now.
+      en: FerrisPass starts typing in %{count} seconds. Switch to the right window now.
       de: FerrisPass tippt in %{count} Sekunden. Wechsle jetzt in das richtige Fenster.
   done:
     en: Typed the sign-in details of “%{entry}”.

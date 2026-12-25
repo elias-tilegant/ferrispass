@@ -168,9 +168,9 @@ fn with_a_day_it_says_what_is_left() {
             "NHP 100 / me",
             "Mail / me",
             "Printer / me",
-            "[Can’t tell if new]",
+            "[Can’t tell if changed]",
             "Door / me",
-            "[New since 11-30]",
+            "[Changed since 11-30]",
             "Wiki / 12-10",
             "Shop / 12-01",
         ]
@@ -180,7 +180,7 @@ fn with_a_day_it_says_what_is_left() {
     assert_eq!(
         steps(&vm)[2],
         "3 Change the passwords of the entries. \
-         2 of 6 are new since then. The list shows what is left. (2 of 6)"
+         2 of 6 have been changed since then. The list shows what is left. (2 of 6)"
     );
     shown_in::with(Language::German, || {
         let vm = show(&state, id);
@@ -192,9 +192,9 @@ fn with_a_day_it_says_what_is_left() {
                 "NHP 100 / me",
                 "Mail / me",
                 "Printer / me",
-                "[Nicht bekannt, ob neu]",
+                "[Nicht bekannt, ob geändert]",
                 "Door / me",
-                "[Neu seit dem 11-30]",
+                "[Geändert seit dem 11-30]",
                 "Wiki / 12-10",
                 "Shop / 12-01",
             ]
@@ -202,7 +202,7 @@ fn with_a_day_it_says_what_is_left() {
         assert_eq!(
             steps(&vm)[2],
             "3 Passwörter der Einträge ändern. \
-             2 von 6 sind seitdem neu. Links steht, was noch fehlt. (2 von 6)"
+             2 von 6 wurden seitdem geändert. Links steht, was noch fehlt. (2 von 6)"
         );
     });
 }
@@ -373,7 +373,7 @@ fn a_vault_without_versions_says_that_it_cannot_tell() {
             "NHP 100 / me",
             "Mail / me",
             "Printer / me",
-            "[Can’t tell if new]",
+            "[Can’t tell if changed]",
             "Door / me",
             "Shop / me",
             "Wiki / me",
@@ -381,9 +381,9 @@ fn a_vault_without_versions_says_that_it_cannot_tell() {
     );
     assert_eq!(
         steps(&vm)[2],
-        "3 Change the passwords of the entries. FerrisPass can\u{2019}t tell which are new, \
-         because this vault keeps no earlier versions. What was changed since then is under \
-         \u{201c}Can’t tell if new\u{201d}."
+        "3 Change the passwords of the entries. FerrisPass can’t tell which passwords \
+         were changed, because this vault keeps no earlier versions. Entries with any change \
+         since then are under “Can’t tell if changed”."
     );
 }
 
@@ -400,7 +400,7 @@ fn another_year_is_named() {
     let (state, id) = opened_with("year", some_entries(), long_ago);
     let vm = show(&state, id);
     let groups: Vec<&str> = vm.groups.iter().map(|group| &*group.title).collect();
-    assert!(groups.contains(&"New since 2025-02-01"), "{groups:?}");
+    assert!(groups.contains(&"Changed since 2025-02-01"), "{groups:?}");
 }
 
 #[test]
