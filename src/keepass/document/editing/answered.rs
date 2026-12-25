@@ -73,7 +73,7 @@ impl VaultDocument {
             let is_about_the_edit =
                 question.deleted.is_none() && edit.is_some_and(|edit| !edit.is_gone());
             if is_about_the_edit || answers.of(&question.thing).is_none() {
-                answers.give(question.thing.clone(), Side::Remote);
+                answers.settle(question.thing.clone(), Side::Remote);
             }
         }
         apply(&ours.database, theirs, &answers, &report)

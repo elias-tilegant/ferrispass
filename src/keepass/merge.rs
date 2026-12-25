@@ -261,7 +261,9 @@ impl Resolutions {
                 Thing::Folder(id) => self.groups.get(&id.to_string()).copied(),
                 Thing::Setting(_) => self.metadata,
             };
-            if let Some(side) = question.who_has_it().or_else(picked) {
+            if let Some(side) = question.who_has_it() {
+                answers.settle(question.thing.clone(), side);
+            } else if let Some(side) = picked() {
                 answers.give(question.thing.clone(), side);
             }
         }
@@ -1775,7 +1777,9 @@ pub fn apply(
         {
             let asked = [question.content.is_some(), question.place.is_some()];
             let folder = decide::FolderPlan { id, winner };
-            carry_out::folder([&mut merged, &mut source], folder, asked, Some(&mut given))?;
+            let is_from_somebody = answers.is_from_somebody(&question.thing);
+            let given = is_from_somebody.then_some(&mut given);
+            carry_out::folder([&mut merged, &mut source], folder, asked, given)?;
         }
     }
     for folder in &report.plan.folders {

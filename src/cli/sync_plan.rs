@@ -152,13 +152,15 @@ impl<'r> Plan<'r> {
                 };
                 let conflicts = &self.report.conflicts;
                 let conflict = conflicts.iter().find(|conflict| conflict.id == id);
-                let reason = match question.deleted {
-                    Some(deletion) => match deletion.on {
-                        Side::Local => "changed remotely, deleted locally",
-                        Side::Remote => "changed locally, deleted remotely",
+                let reason = question.deleted.map_or(
+                    "changed in both copies, the later one is taken",
+                    |deletion| match (deletion.on, deletion.is_moved && !deletion.is_changed) {
+                        (Side::Local, false) => "changed remotely, deleted locally",
+                        (Side::Local, true) => "moved remotely, deleted locally",
+                        (Side::Remote, false) => "changed locally, deleted remotely",
+                        (Side::Remote, true) => "moved locally, deleted remotely",
                     },
-                    None => "changed in both copies, the later one is taken",
-                };
+                );
                 let other = match kept {
                     Side::Local => question.other_stays.there,
                     Side::Remote => question.other_stays.here,
@@ -194,7 +196,8 @@ impl<'r> Plan<'r> {
     }
 
     /// The input together with what is settled. An answer that is missing in
-    /// both stays missing, and the merge refuses.
+    /// both stays missing, and the merge refuses. Only the input is what
+    /// somebody has decided, and the vault keeps that apart.
     pub(super) fn answers(&self, input: &Resolutions) -> Answers {
         let mut answers = Answers::default();
         for question in self.report.questions() {
@@ -207,7 +210,9 @@ impl<'r> Plan<'r> {
                 Thing::Folder(id) => input.groups.get(&id.to_string()).copied(),
                 Thing::Setting(_) => input.metadata,
             };
-            if let Some(side) = settled.map(|(_, side)| *side).or(given) {
+            if let Some((_, side)) = settled {
+                answers.settle(question.thing.clone(), *side);
+            } else if let Some(side) = given {
                 answers.give(question.thing.clone(), side);
             }
         }
@@ -218,7 +223,7 @@ impl<'r> Plan<'r> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::keepass::merge::{apply, diff};
+    use crate::keepass::merge::{Known, apply, compare, diff};
     use chrono::{NaiveDateTime, TimeDelta};
     use keepass::db::{Database, EntryId, Times, fields};
 
@@ -253,6 +258,12 @@ mod tests {
         entry.get(fields::PASSWORD).map(str::to_string)
     }
 
+    fn says_that_somebody_decided(db: &Database, id: EntryId) -> bool {
+        let entry = db.entry(id).expect("the entry");
+        let mut keys = entry.custom_data.keys();
+        keys.any(|key| key.starts_with("FerrisPass.Answer."))
+    }
+
     /// This went through without a question up to 0.9. It still does, and now
     /// it says what it has done.
     #[test]
@@ -277,6 +288,7 @@ mod tests {
         let answers = plan.answers(&Resolutions::default());
         let merged = apply(&ours, &theirs, &answers, &report).expect("the merge");
         assert_eq!(password(&merged, id).as_deref(), Some("theirs"));
+        assert!(!says_that_somebody_decided(&merged, id));
 
         let mut gone = base.clone();
         gone.entry_mut(id).expect("it").remove();
@@ -289,6 +301,60 @@ mod tests {
         let answers = plan.answers(&Resolutions::default());
         let merged = apply(&ours, &gone, &answers, &report).expect("the merge");
         assert_eq!(password(&merged, id).as_deref(), Some("ours"));
+        assert!(!says_that_somebody_decided(&merged, id));
+    }
+
+    /// The vault keeps no earlier version, so the one that is not taken is gone
+    /// although the entry lies in the trash. The result says so.
+    #[test]
+    fn a_password_that_is_gone_in_the_trash_is_listed() {
+        let (mut base, id) = vault();
+        base.meta.history_max_items = Some(0);
+        let bin = base.root_mut().add_group().id();
+        base.meta.recyclebin_enabled = Some(true);
+        base.meta.recyclebin_uuid = Some(bin.uuid());
+        let mut ours = with(&base, id, 5, "ours");
+        let mut theirs = with(&base, id, 6, "theirs");
+        for db in [&mut ours, &mut theirs] {
+            let mut entry = db.entry_mut(id).expect("the entry");
+            entry.history = None;
+            entry.move_to(bin).expect("the trash");
+            entry.times.location_changed = Some(at(7));
+        }
+        let report = diff(&ours, &theirs);
+        let plan = Plan::of(&report, false);
+        assert!(!plan.is_undecided());
+        let settled = plan.settled();
+        assert_eq!(settled.len(), 1);
+        assert_eq!(settled[0]["entry_id"], id.uuid().to_string());
+        assert_eq!(settled[0]["fields"], json!(["Password"]));
+        assert_eq!(settled[0]["other_in_history"], false);
+    }
+
+    /// It has the same in it as when both copies were last the same, and lies
+    /// somewhere else.
+    #[test]
+    fn a_moved_entry_is_not_called_changed() {
+        let (mut base, id) = vault();
+        let folder = base.root_mut().add_group().id();
+        let mut moved = base.clone();
+        let mut entry = moved.entry_mut(id).expect("the entry");
+        entry.move_to(folder).expect("a folder");
+        entry.times.location_changed = Some(at(65));
+        let mut gone = base;
+        gone.entry_mut(id).expect("it").remove();
+        gone.deleted_objects.insert(id.uuid(), Some(at(64)));
+        for (ours, theirs, reason) in [
+            (&moved, &gone, "moved locally, deleted remotely"),
+            (&gone, &moved, "moved remotely, deleted locally"),
+        ] {
+            let mut known = Known::default();
+            known.together = Some(at(60));
+            let report = compare(ours, theirs, &known);
+            let settled = Plan::of(&report, false).settled();
+            assert_eq!(settled.len(), 1);
+            assert_eq!(settled[0]["reason"], reason);
+        }
     }
 
     #[test]
@@ -308,6 +374,7 @@ mod tests {
         let id = ours.iter_all_entries().next().expect("one").id();
         let merged = merged.expect("the merge");
         assert_eq!(password(&merged, id).as_deref(), Some("ours"));
+        assert!(says_that_somebody_decided(&merged, id));
     }
 
     /// What no time can rank needed an answer before, and still does.

@@ -45,9 +45,12 @@ pub(super) fn entries(
     let mut done = HashSet::new();
     for entry in &plan.entries {
         let id = entry.id;
-        let answer = || {
-            let thing = Thing::Entry(id.uuid());
-            answers.of(&thing).ok_or_else(|| unanswered(thing))
+        let thing = Thing::Entry(id.uuid());
+        let answer = || answers.of(&thing).ok_or_else(|| unanswered(thing.clone()));
+        let mut write_down = |at, answer| {
+            if answers.is_from_somebody(&thing) {
+                given.push((id.uuid(), at, answer));
+            }
         };
         let times =
             |ours: &Database, theirs: &Database, of: fn(&Times) -> Option<NaiveDateTime>| {
@@ -58,7 +61,7 @@ pub(super) fn entries(
                 let side = answer()?;
                 let moved = times(ours, theirs, |times| times.location_changed);
                 let at = resolution_time(moved);
-                given.push((id.uuid(), at, Answer::about_folders(moved, side)));
+                write_down(at, Answer::about_folders(moved, side));
                 Some((side, at))
             }
             Some(Place::Settled { winner, at }) => {
@@ -96,7 +99,7 @@ pub(super) fn entries(
                     .extend(parts.iter().map(|part| (part.clone(), side)));
                 let at = resolution_time(times(ours, theirs, |times| times.last_modification));
                 write(ours, theirs, id, (&mix, *lead), at, contents)?;
-                given.push((id.uuid(), at, Answer::about_versions(*versions, side)));
+                write_down(at, Answer::about_versions(*versions, side));
                 done.insert(id);
             }
         }
@@ -414,7 +417,7 @@ pub(super) fn gone<'p>(
         }
         let goes = gone.is_asked() && answered(gone, answers)? == gone.on;
         deleted::keep([&mut *ours, &mut *theirs], gone, gone.is_asked() && !goes);
-        if gone.is_asked() {
+        if gone.is_asked() && answers.is_from_somebody(&gone.thing()) {
             gone.answer(goes, given);
         }
         if goes {
