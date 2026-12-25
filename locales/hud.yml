@@ -1,0 +1,153 @@
+_version: 2
+# The small display that floats over another app and says what became of typing
+# into it. Somebody may be sharing the screen, so no sentence here takes the
+# name of an entry or the title of a window. The longer ones of the main
+# window are in typing.yml.
+hud:
+  open_quick_access:
+    en: Open Quick Access
+    de: Schnellzugriff öffnen
+  open_settings:
+    en: Open Settings
+    de: Einstellungen öffnen
+  ok:
+    en: OK
+    de: OK
+
+  # One line with a check, gone after a moment.
+  typed:
+    en: Sign-in details typed
+    de: Zugangsdaten eingetippt
+
+  # It counts down where it stands.
+  starts:
+    one:
+      en: FerrisPass starts typing in %{count} second.
+      de: FerrisPass tippt in %{count} Sekunde.
+    other:
+      en: FerrisPass starts typing in %{count} seconds.
+      de: FerrisPass tippt in %{count} Sekunden.
+  starts_helps:
+    en: Switch to the right window now.
+    de: Wechsle jetzt in das richtige Fenster.
+
+  # What helps in more than one of the cases below.
+  switch_window:
+    en: Switch to the window you want to fill in and try again.
+    de: Wechsle in das richtige Fenster und versuch es noch einmal.
+  search:
+    en: Search for the entry in Quick Access and copy what you need.
+    de: Such den Eintrag im Schnellzugriff und kopier, was du brauchst.
+  check_address:
+    en: Check the address, then copy what you need in Quick Access.
+    de: Prüf die Adresse und kopier dann im Schnellzugriff, was du brauchst.
+
+  # Why nothing was typed, or not all of it: what happened, and what helps. The
+  # names are those of the longer sentences in typing.yml.
+  needs_permission:
+    what:
+      en: FerrisPass isn’t allowed to type into other apps yet.
+      de: FerrisPass darf noch nicht in andere Programme tippen.
+    helps:
+      en: You can allow it in the settings.
+      de: Erlauben kannst du es in den Einstellungen.
+  no_window:
+    what:
+      en: No window is in front.
+      de: Vorn ist kein Fenster.
+  own_window:
+    what:
+      en: FerrisPass itself is in front.
+      de: FerrisPass ist selbst vorn.
+  quick_access_is_open:
+    what:
+      en: Nothing was typed, because Quick Access was open.
+      de: Es wurde nichts getippt, weil der Schnellzugriff offen war.
+    helps:
+      en: Close it and try again.
+      de: Schließ ihn und versuch es noch einmal.
+  locked:
+    what:
+      en: Nothing was typed, because the vault was locked.
+      de: Es wurde nichts getippt, weil der Tresor gesperrt war.
+    helps:
+      en: Unlock it in Quick Access and try again.
+      de: Entsperr ihn im Schnellzugriff und versuch es noch einmal.
+  # The window of the first start is there and no vault yet.
+  not_set_up:
+    what:
+      en: FerrisPass isn’t set up yet.
+      de: FerrisPass ist noch nicht eingerichtet.
+    helps:
+      en: Finish setting it up and try again.
+      de: Schließ die Einrichtung ab und versuch es noch einmal.
+  none_fits:
+    what:
+      en: No entry fits this window.
+      de: Zu diesem Fenster passt kein Eintrag.
+  # Without a title FerrisPass has nothing to compare.
+  no_title:
+    what:
+      en: This window has no title that FerrisPass can read.
+      de: Dieses Fenster hat keinen Titel, den FerrisPass lesen kann.
+  in_a_browser:
+    what:
+      en: In a browser, FerrisPass does not choose an entry itself.
+      de: Im Browser sucht FerrisPass keinen Eintrag aus.
+  # The same where an entry was set up for this title in KeePassXC.
+  not_used_in_a_browser:
+    what:
+      en: In a browser, FerrisPass does not use the entry set up for this.
+      de: Im Browser nimmt FerrisPass den eingerichteten Eintrag nicht.
+  several_fit:
+    what:
+      en: More than one entry fits this window.
+      de: Mehrere Einträge passen zu diesem Fenster.
+    helps:
+      en: Find the right one in Quick Access and copy what you need.
+      de: Such den richtigen im Schnellzugriff und kopier, was du brauchst.
+  entry_gone:
+    what:
+      en: The entry was deleted in the meantime.
+      de: Der Eintrag wurde inzwischen gelöscht.
+    helps:
+      en: Look for another one in Quick Access.
+      de: Such im Schnellzugriff nach einem anderen.
+  no_password:
+    what:
+      en: The entry that fits has no password.
+      de: Der passende Eintrag hat kein Passwort.
+    helps:
+      en: In Quick Access you can look at it.
+      de: Im Schnellzugriff kannst du ihn ansehen.
+  turned_off:
+    what:
+      en: Typing is turned off for this entry.
+      de: Für diesen Eintrag ist das Eintippen ausgeschaltet.
+    helps:
+      en: Copy what you need in Quick Access.
+      de: Kopier im Schnellzugriff, was du brauchst.
+  order_not_understood:
+    what:
+      en: FerrisPass does not understand the order you set for typing.
+      de: Deine Reihenfolge zum Eintippen versteht FerrisPass nicht.
+    helps:
+      en: You can correct it in the settings.
+      de: Berichtigen kannst du sie in den Einstellungen.
+  # macOS did not take a key, perhaps after others.
+  failed:
+    what:
+      en: macOS did not let FerrisPass finish typing.
+      de: macOS hat FerrisPass nicht zu Ende tippen lassen.
+    helps:
+      en: Check what is in the window and try again.
+      de: Sieh nach, was im Fenster steht, und versuch es noch einmal.
+  stopped_by:
+    en: Typing stopped, because “%{app}” came to the front.
+    de: Eintippen abgebrochen, weil „%{app}“ nach vorn kam.
+  stopped:
+    en: Typing stopped, because the window changed.
+    de: Eintippen abgebrochen, weil das Fenster gewechselt hat.
+  stopped_helps:
+    en: Check the window you want to fill in and try again.
+    de: Prüf das Zielfenster und versuch es noch einmal.

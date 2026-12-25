@@ -1814,7 +1814,7 @@ const STANDARD_MESSAGES: [&str; 24] = [
 ];
 
 /// Texts that open alike on purpose.
-const MEANT_ALIKE: [&[&str]; 28] = [
+const MEANT_ALIKE: [&[&str]; 31] = [
     // Quick access and the main window name the same step, each with what its
     // keys can do: the panel's bar has room for the user and offers ⌘1, the
     // window's button and its line do not. After a question it is "anyway".
@@ -1845,7 +1845,20 @@ const MEANT_ALIKE: [&[&str]; 28] = [
     // What is missing in an entry: a value to copy, a page to open.
     &["quick.error.nothing_to_copy", "quick.error.website_failed"],
     // FerrisPass did not type, or stopped, each with its own reason.
-    &["typing.order_not_understood", "typing.quick_access_is_open"],
+    &[
+        "hud.locked.what",
+        "typing.order_not_understood",
+        "typing.quick_access_is_open",
+    ],
+    // A sentence over another app, and the title of quick access.
+    &["hud.not_set_up.what", "quick.locked.not_set_up"],
+    // In a browser none is looked for, and one that is set up is not used.
+    &["typing.in_a_browser", "typing.not_used_in_a_browser"],
+    // Under the field in the settings, and as the reason why nothing is typed.
+    &[
+        "app_settings.typing.own_not_understood",
+        "typing.order_not_understood",
+    ],
     &["typing.stopped", "typing.stopped_by"],
     // What a vault loses that is no longer shown, one thing or two.
     &[
@@ -1912,6 +1925,17 @@ const FORMS: [&str; 6] = [
     "start.where",
 ];
 
+/// What the display over another app says is a message of the main window in
+/// short, under the same name. To the rule the two are one text.
+fn long_form<'a>(key: &str, texts: &'a BTreeMap<String, String>) -> Option<&'a str> {
+    let name = key.strip_prefix("hud.")?;
+    let name = name.strip_suffix(".what").unwrap_or(name);
+    texts
+        .keys()
+        .map(|long| long.strip_suffix(".other").unwrap_or(long))
+        .find(|long| long.strip_prefix("typing.") == Some(name))
+}
+
 /// The first words of `text`, lower case, placeholders as `%`. `None` for a
 /// text too short to compare.
 fn opening(text: &str) -> Option<String> {
@@ -1944,6 +1968,7 @@ fn near_duplicates(texts: &BTreeMap<String, String>) -> Vec<String> {
                     })
                 })
                 .unwrap_or(key);
+            let message = long_form(message, texts).unwrap_or(message);
             by_opening.entry(opening).or_default().insert(message);
         }
     }

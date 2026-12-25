@@ -3,6 +3,7 @@
 //! view model in `ui::vm` and the building blocks in `ui::ds`.
 
 pub mod about;
+pub mod hud;
 pub(crate) mod input;
 pub mod main;
 mod name;
