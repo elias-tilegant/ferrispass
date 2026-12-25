@@ -174,6 +174,12 @@ impl AppState {
         self.reconnect_target = None;
         // Holds published vault ciphertext; it must not outlive the lock.
         self.pushes_awaiting_restore.clear();
+        // The same for what waits behind a push. The push itself is on its way
+        // and keeps its turn, so that nothing goes out beside it after the
+        // next unlock.
+        for push in self.syncs_in_flight.values_mut() {
+            push.pending = None;
+        }
         // A run belonging to the vault being locked. Leaving it Running made
         // `start_favicon_download` early-return for the next vault opened.
         self.favicon_status = FaviconDownloadStatus::Idle;

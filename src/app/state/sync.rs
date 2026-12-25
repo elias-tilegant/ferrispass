@@ -5,6 +5,12 @@ use super::changed_file::all_picks;
 use super::merge_save::{MergeSave, MergeSaved, save_merge};
 use super::*;
 
+/// Whether a push that has come back may ask something: if it was allowed to,
+/// or if the request that waited for it is.
+fn asks(interactive: bool, pending: Option<&QueuedSyncRequest>, session: SyncSession) -> bool {
+    interactive || pending.is_some_and(|it| it.session == session && it.interactive)
+}
+
 impl AppState {
     /// Push the active vault's local file to SharePoint. Used as the
     /// manual SyncSettings → Sync now button. No-op when no vault is
@@ -112,10 +118,7 @@ impl AppState {
                 let Some(pending) = state.push_came_back(&callback_path, session, cx) else {
                     return;
                 };
-                let conflict_interactive = interactive
-                    || pending
-                        .as_ref()
-                        .is_some_and(|pending| pending.session == session && pending.interactive);
+                let conflict_interactive = asks(interactive, pending.as_ref(), session);
                 match result {
                     Ok((outcome, fresh_token, uploaded_revision, key)) => {
                         state.with_sync_binding_mut_for_session(
@@ -138,15 +141,7 @@ impl AppState {
                                 ) {
                                     let _ = crate::sync::config::save(&config);
                                 }
-                                state.apply_sync_status_for_session(
-                                    &callback_path,
-                                    session,
-                                    SyncStatus::Synced {
-                                        at: chrono::Local::now(),
-                                        auto_merged: 0,
-                                    },
-                                    cx,
-                                );
+                                state.is_synced(&callback_path, session, 0, cx);
                                 // Saves that completed while this push ran
                                 // queued behind it - run the one follow-up
                                 // push that carries their bytes.
@@ -198,10 +193,32 @@ impl AppState {
         .detach();
     }
 
+    /// The vault and the cloud have the same. If the question about them is
+    /// still on the screen, it has been answered: the answer can also get
+    /// there with a push that was not its own.
+    fn is_synced(
+        &mut self,
+        target: &Path,
+        session: SyncSession,
+        auto_merged: usize,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.sync_session_is_current(target, session) {
+            return;
+        }
+        let at = chrono::Local::now();
+        self.apply_sync_status(target, SyncStatus::Synced { at, auto_merged }, cx);
+        // Only the vault in front has one.
+        if self.is_active_vault(target) && self.overlay == Overlay::Conflict {
+            self.overlay = Overlay::None;
+            cx.notify();
+        }
+    }
+
     /// Ends the push that `session` had on its way for `target`, and gives
     /// back the request that waited for it. `None` when what comes back is
     /// nobody's business any more.
-    fn push_came_back(
+    pub(super) fn push_came_back(
         &mut self,
         target: &Path,
         session: SyncSession,
@@ -648,6 +665,7 @@ impl AppState {
                         needs_upload,
                         history_entries,
                         base_generation,
+                        interactive,
                         cx,
                     );
                     return;
@@ -855,6 +873,7 @@ impl AppState {
             true,
             history_entries,
             base_generation,
+            true,
             cx,
         );
     }
@@ -887,6 +906,10 @@ impl AppState {
     /// commit aborts and instead schedules a save + sync of the *latest*
     /// state - the resulting 412 re-runs the whole download → diff →
     /// merge cycle against that state, so neither side's changes are lost.
+    ///
+    /// `interactive` is whether a question that comes up while the merge goes
+    /// out may open, as in [`Self::handle_remote_conflict_for`]. After a merge
+    /// in the background it waits.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn commit_merged_for(
         &mut self,
@@ -898,6 +921,7 @@ impl AppState {
         needs_upload: bool,
         history_entries: Vec<SyncHistoryEntry>,
         base_generation: u64,
+        interactive: bool,
         cx: &mut Context<Self>,
     ) {
         if !self.sync_session_is_current(target, session) {
@@ -1119,15 +1143,7 @@ impl AppState {
                         // re-detects the difference and uploads once.
                         let _ = crate::sync::config::save(&config);
                     }
-                    state.apply_sync_status_for_session(
-                        &callback_path,
-                        session,
-                        SyncStatus::Synced {
-                            at: chrono::Local::now(),
-                            auto_merged,
-                        },
-                        cx,
-                    );
+                    state.is_synced(&callback_path, session, auto_merged, cx);
                 });
                 return;
             }
@@ -1154,7 +1170,8 @@ impl AppState {
                         bytes: published_bytes,
                         key,
                     };
-                    state.sync_now_for_path_inner(&callback_path, session, true, Some(merged), cx);
+                    let merged = Some(merged);
+                    state.sync_now_for_path_inner(&callback_path, session, interactive, merged, cx);
                     return None;
                 }
                 let inputs = state.snapshot_sync_inputs(&callback_path)?;
@@ -1188,91 +1205,71 @@ impl AppState {
                 let Some(pending) = state.push_came_back(&callback_path, session, cx) else {
                     return;
                 };
+                let interactive = asks(interactive, pending.as_ref(), session);
                 match result {
-                Ok((outcome, fresh_token, uploaded_revision)) => {
-                    state.with_sync_binding_mut_for_session(
-                        &callback_path,
-                        session,
-                        |b| b.access_token = fresh_token,
-                    );
-                    use crate::sync::service::UploadAfterSave;
-                    match outcome {
-                        UploadAfterSave::Synced { new_etag, .. } => {
-                            if let Some(config) = state.record_upload_baseline(
-                                &callback_path,
-                                session,
-                                new_etag,
-                                uploaded_revision,
-                                key,
-                            ) {
-                                let _ = crate::sync::config::save(&config);
+                    Ok((outcome, fresh_token, uploaded_revision)) => {
+                        state.with_sync_binding_mut_for_session(&callback_path, session, |b| {
+                            b.access_token = fresh_token
+                        });
+                        use crate::sync::service::UploadAfterSave;
+                        match outcome {
+                            UploadAfterSave::Synced { new_etag, .. } => {
+                                if let Some(config) = state.record_upload_baseline(
+                                    &callback_path,
+                                    session,
+                                    new_etag,
+                                    uploaded_revision,
+                                    key,
+                                ) {
+                                    let _ = crate::sync::config::save(&config);
+                                }
+                                state.is_synced(&callback_path, session, auto_merged, cx);
+                                if let Some(pending) = pending {
+                                    state.start_queued_sync(&callback_path, pending, cx);
+                                }
                             }
-                            state.apply_sync_status_for_session(
-                                &callback_path,
-                                session,
-                                SyncStatus::Synced {
-                                    at: chrono::Local::now(),
-                                    auto_merged,
-                                },
-                                cx,
-                            );
-                            // Conflict overlay (when one was open) is bound
-                            // to the active vault only; close it if the
-                            // resolved vault is still active. Parked-vault
-                            // merges never opened an overlay, so no-op.
-                            if matches!(
-                                &state.vault,
-                                VaultStatus::Open { path, .. } if path.as_path() == callback_path
-                            ) && matches!(state.overlay, Overlay::Conflict)
-                            {
-                                state.overlay = Overlay::None;
-                                cx.notify();
-                            }
-                            if let Some(pending) = pending {
-                                state.start_queued_sync(&callback_path, pending, cx);
-                            }
-                        }
-                        UploadAfterSave::Conflict {
-                            remote_bytes,
-                            remote_etag,
-                        } => {
-                            // Third device wrote during resolution. Re-trigger
-                            // the conflict flow against the freshly merged
-                            // local + the new remote - for the same vault.
-                            state.apply_sync_status_for_session(
-                                &callback_path,
-                                session,
-                                SyncStatus::Syncing,
-                                cx,
-                            );
-                            state.handle_remote_conflict_for(
-                                &callback_path,
-                                session,
+                            UploadAfterSave::Conflict {
                                 remote_bytes,
                                 remote_etag,
-                                true,
-                                cx,
-                            );
+                            } => {
+                                // Third device wrote during resolution. Re-trigger
+                                // the conflict flow against the freshly merged
+                                // local + the new remote - for the same vault.
+                                state.apply_sync_status_for_session(
+                                    &callback_path,
+                                    session,
+                                    SyncStatus::Syncing,
+                                    cx,
+                                );
+                                state.handle_remote_conflict_for(
+                                    &callback_path,
+                                    session,
+                                    remote_bytes,
+                                    remote_etag,
+                                    interactive,
+                                    cx,
+                                );
+                            }
                         }
                     }
+                    Err(e) if state.was_refused_before(&e, sign_ins) => {
+                        state.sync_now_for_path_inner(
+                            &callback_path,
+                            session,
+                            interactive,
+                            None,
+                            cx,
+                        );
+                    }
+                    Err(e) => {
+                        // A refresh token that died mid-merge must surface as
+                        // Reconnect (with the Azure reason), same as the plain
+                        // sync paths - otherwise the user loses the one-click
+                        // reconnect affordance and just sees a generic failure.
+                        let status = state.note_sync_failure(&callback_path, e);
+                        state.apply_sync_status_for_session(&callback_path, session, status, cx);
+                    }
                 }
-                Err(e) if state.was_refused_before(&e, sign_ins) => {
-                    state.sync_now_for_path_inner(&callback_path, session, true, None, cx);
-                }
-                Err(e) => {
-                    // A refresh token that died mid-merge must surface as
-                    // Reconnect (with the Azure reason), same as the plain
-                    // sync paths - otherwise the user loses the one-click
-                    // reconnect affordance and just sees a generic failure.
-                    let status = state.note_sync_failure(&callback_path, e);
-                    state.apply_sync_status_for_session(
-                        &callback_path,
-                        session,
-                        status,
-                        cx,
-                    );
-                }
-            }
             });
         })
         .detach();
