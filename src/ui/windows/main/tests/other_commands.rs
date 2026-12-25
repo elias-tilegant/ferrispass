@@ -2,7 +2,7 @@
 //! never runs what stands in the place of the row it was for.
 
 use super::menu::{MenuKind, Runs};
-use super::signed_out::{belongs_to, both_signed_out, shown};
+use super::signed_out::{OUT, belongs_to, both_signed_out, shown};
 use super::*;
 use crate::app::registry::CommandId;
 use crate::app::{SaveStatus, SyncStatus};
@@ -165,6 +165,19 @@ fn the_list_of_accounts_goes_with_the_accounts(cx: &mut TestAppContext) {
     app.has_signed_in(cx);
     assert!(!app.menu_is_open(cx));
     assert!(shown(cx).is_none());
+    // A failed save comes first there, and the accounts are still the same.
+    for (save, is_open) in [
+        (SaveStatus::Idle, true),
+        (SaveStatus::Failed(String::new()), false),
+    ] {
+        (app.state).update(cx, |state, _| state.set_status_for_test(save, OUT));
+        tells(cx);
+        if is_open {
+            app.wait(cx, Duration::from_millis(400));
+            app.click_on(cx, "fp-sync-line");
+        }
+        assert_eq!(app.menu_is_open(cx), is_open);
+    }
 }
 
 /// A press on the foot opens the list, and another one closes it. VoiceOver
