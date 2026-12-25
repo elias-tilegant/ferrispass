@@ -169,10 +169,7 @@ fn a_file_that_was_not_sent_like_this_is_ahead(cx: &mut TestAppContext) {
 fn why_it_failed_lasts_as_long_as_the_failure(cx: &mut TestAppContext) {
     let folder = tempfile::tempdir().expect("a folder");
     let (state, path) = unlocked(folder.path(), cx);
-    let status = |status: u16| {
-        let body = String::new();
-        ServiceError::Graph(GraphError::Status { status, body })
-    };
+    let status = |status: u16| ServiceError::Graph(GraphError::Status { status, code: None });
     let network = |kind| {
         let detail = String::new();
         ServiceError::Graph(GraphError::Network { kind, detail })

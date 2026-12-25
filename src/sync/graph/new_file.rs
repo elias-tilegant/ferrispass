@@ -119,7 +119,7 @@ pub fn make(name: &str, bytes: &Arc<Vec<u8>>, token: &AccessToken) -> Result<New
     let session = place.begin(name).map_err(not_made)?;
     let (is_all_sent, why) = match send(&session, bytes) {
         Ok(made) => return Ok(place.file(made, true)),
-        Err((is_all_sent, error)) => (is_all_sent, without_text(not_made(error))),
+        Err((is_all_sent, error)) => (is_all_sent, not_made(error)),
     };
     let is_over = end(&session);
     match why {
@@ -153,31 +153,12 @@ pub fn take_back(file: &NewFile, token: &AccessToken) -> Result<(), GraphError> 
 fn not_made(error: GraphError) -> NotMade {
     match &error {
         GraphError::Status { status: 507, .. } => NotMade::NoRoom,
-        GraphError::Status { status: 409, body } if code(body) == "nameAlreadyExists" => {
-            NotMade::NameIsTaken
-        }
+        GraphError::Status {
+            status: 409,
+            code: Some(code),
+        } if code == "nameAlreadyExists" => NotMade::NameIsTaken,
         _ => NotMade::Nothing(error),
     }
-}
-
-/// For an answer from the address of a [`Session`]. Whoever answers there, also a
-/// proxy on the way, can repeat the address in it. So only the code stays.
-fn without_text(why: NotMade) -> NotMade {
-    match why {
-        NotMade::Nothing(GraphError::Status { status, body }) => {
-            let body = code(&body);
-            NotMade::Nothing(GraphError::Status { status, body })
-        }
-        why => why,
-    }
-}
-
-/// What Microsoft calls the error. That is one word.
-fn code(body: &str) -> String {
-    let said: Value = serde_json::from_str(body).unwrap_or_default();
-    let code = said["error"]["code"].as_str();
-    let is_word = |code: &&str| code.bytes().all(|byte| byte.is_ascii_alphanumeric());
-    code.filter(is_word).unwrap_or_default().into()
 }
 
 #[derive(Deserialize)]

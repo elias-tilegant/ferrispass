@@ -42,6 +42,26 @@ impl AppState {
     }
 
     /// Sets the open vault aside, still unlocked.
+    /// Makes a small vault file at `path`. Returns its revision.
+    pub(crate) fn make_file_for_test(path: &Path) -> String {
+        let database = keepass::Database::with_config(keepass::config::DatabaseConfig {
+            kdf_config: keepass::config::KdfConfig::Aes { rounds: 1_000 },
+            ..Default::default()
+        });
+        let key = keepass::DatabaseKey::new().with_password("pw");
+        let mut bytes = Vec::new();
+        database.save(&mut bytes, key).expect("its bytes");
+        std::fs::write(path, &bytes).expect("the vault file");
+        crate::sync::config::local_revision(&bytes)
+    }
+
+    /// Opens it in front of the others. It can be synced.
+    pub(crate) fn open_file_for_test(&mut self, path: &Path) {
+        let document = crate::keepass::KeePassRepository::open_with_password(path, "pw");
+        self.park_active();
+        self.open_for_test(path.to_path_buf(), document.expect("it opens"));
+    }
+
     pub(crate) fn park_for_test(&mut self) {
         self.park_active();
     }

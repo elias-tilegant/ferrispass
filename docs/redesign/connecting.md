@@ -30,7 +30,7 @@ The folder stays, also if there is no file in it afterwards. If "FerrisPass" is 
 
 The version of the copy comes with the answer to the upload. FerrisPass never asks for it later, because somebody can have changed the file by then, and the next save would overwrite that change. If it has to look for the copy, it asks for the version first and for the bytes after that. Without a version the first sync compares both files.
 
-The address of an upload session works for whoever has it, without a sign-in. The address behind a download does too. So the errors of `sync::http` name no address. An answer that nobody understands is not repeated in an error, and of one from the address of a session only the status and the code are kept, because a proxy can put the address into it.
+The address of an upload session works for whoever has it, without a sign-in. The address behind a download does too. So the errors of `sync::http` name no address. An answer that nobody understands is not repeated in an error either, and of a refusal only the status and the code are kept, because the storage behind such an address, or a proxy on the way, can put it into its text.
 
 `new_file::is_name_allowed` knows the names that [OneDrive refuses](https://support.microsoft.com/office/64883a5d-228e-48f5-b3d2-eb39e07630fa). It also refuses control characters, a dot at the end and names like `NUL.kdbx`, which Windows cannot open. `#` and `%` are allowed: an [older page](https://learn.microsoft.com/graph/onedrive-addressing-driveitems) forbids them for work accounts, the current one does not. If an organization still does, nothing is made.
 

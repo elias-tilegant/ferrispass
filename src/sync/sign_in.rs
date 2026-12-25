@@ -102,31 +102,44 @@ pub(super) fn ensure_fresh(
     }
 }
 
+/// How many sign-ins [`refresh`] tries: the one it finds, and up to two that
+/// take its place while Microsoft is asked.
+const TRIES: usize = 3;
+
 /// A new access token with the sign-in from the keychain. On `InvalidGrant`
 /// somebody has to sign in again.
 pub(super) fn refresh(config: &SyncConfig) -> Result<AccessToken, ServiceError> {
     let name = its_entry(config).ok_or_else(no_sign_in)?;
-    let own = held(|| Ok(read(name)?))?;
-    let why = match &own {
-        None => no_sign_in(),
-        Some(own) => match auth::refresh(own, config.tenant.as_deref()) {
+    let mut refused = None;
+    let mut why = no_sign_in();
+    for _ in 0..TRIES {
+        // After a refusal once more: somebody can have signed in again
+        // meanwhile, for this vault or for another one of the account.
+        let Some(own) = held(|| Ok(read(name)?))? else {
+            (refused, why) = (None, no_sign_in());
+            break;
+        };
+        if refused.as_ref() == Some(&own) {
+            break;
+        }
+        why = match auth::refresh(&own, config.tenant.as_deref()) {
             Ok(token) => {
-                keep(name, own, &token.refresh_token)?;
+                keep(name, &own, &token.refresh_token)?;
                 return Ok(token);
             }
-            Err(why) => why,
-        },
-    };
-    if matches!(why, AuthError::InvalidGrant(_))
-        && let Some(token) = refresh_by_address(config, own.as_ref())?
-    {
-        if let Some(own) = &own {
-            // If macOS does not take it, the next time comes here again.
-            let _ = keep(name, own, &token.refresh_token);
-        }
-        return Ok(token);
+            Err(why @ AuthError::InvalidGrant(_)) => why,
+            Err(why) => return Err(why.into()),
+        };
+        refused = Some(own);
     }
-    Err(why.into())
+    let token = refresh_by_address(config, refused.as_ref())?.ok_or(why)?;
+    if let Some(refused) = &refused {
+        // Only over the one that was refused last, and not over one that nobody
+        // has tried yet. If macOS does not take it, the next time comes here
+        // again.
+        let _ = keep(name, refused, &token.refresh_token);
+    }
+    Ok(token)
 }
 
 /// The same with the entry under the address, once `own` is of no use any more:
@@ -176,6 +189,21 @@ fn keep(name: &str, was: &Secret, new: &str) -> Result<(), ServiceError> {
     })
 }
 
+/// The organization somebody signs in at for this vault: the one in its settings,
+/// or else the one that the address of the file names. `None` for a private
+/// OneDrive.
+///
+/// The second one is a guess for settings that 0.9.6 has written, which drops
+/// the organization together with the id of the account. If Microsoft does not
+/// know it, the code is for any account, see [`auth::request_device_code`].
+/// Settings with an id say what is so, also that there is no organization.
+pub fn where_to_sign_in(config: &SyncConfig) -> Option<String> {
+    let of_the_file = || FileLink::from_pasted(&config.remote_url)?.tenant();
+    let is_from_0_9_6 = config.account_id.is_none();
+    let guess = || is_from_0_9_6.then(of_the_file).flatten();
+    config.tenant.clone().or_else(guess)
+}
+
 /// What gets to the file of a vault.
 pub(super) struct Opener {
     pub token: AccessToken,
@@ -197,9 +225,7 @@ pub(super) fn what_opens_the_file(
             tenant: config.tenant.clone(),
         }));
     }
-    let link = FileLink::from_pasted(&config.remote_url);
-    let organization = link.and_then(|link| link.tenant());
-    let Some(tenant) = organization.filter(|_| config.tenant.is_none()) else {
+    let Some(tenant) = where_to_sign_in(config).filter(|_| config.tenant.is_none()) else {
         return Ok(None);
     };
     let token = match auth::refresh(&token.refresh_token, Some(&tenant)) {
