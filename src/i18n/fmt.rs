@@ -26,6 +26,25 @@ pub fn integer(n: u64, language: Language) -> String {
     out
 }
 
+/// The size of a file the way Finder counts it, a thousand at a time: "312 KB"
+/// or "4.2 MB".
+pub fn file_size(bytes: u64, language: Language) -> String {
+    let thousands = bytes.div_ceil(1000);
+    if thousands < 1000 {
+        return format!("{thousands} KB");
+    }
+    let tenths = bytes.div_ceil(100_000);
+    let point = match language {
+        Language::English => '.',
+        Language::German => ',',
+    };
+    let whole = integer(tenths / 10, language);
+    match tenths % 10 {
+        0 => format!("{whole} MB"),
+        tenth => format!("{whole}{point}{tenth} MB"),
+    }
+}
+
 /// The time of day, short: "13:40", or "1:40 PM" with the 12-hour clock.
 pub fn time<Tz: TimeZone>(at: &DateTime<Tz>) -> String {
     format(at, Style::Time)
@@ -209,6 +228,22 @@ mod tests {
         assert_eq!(written_date(date, Language::German), "1. März 2026");
         let date = NaiveDate::from_ymd_opt(2026, 12, 23).unwrap();
         assert_eq!(written_date(date, Language::German), "23. Dezember 2026");
+    }
+
+    #[test]
+    fn a_file_is_as_large_as_finder_says() {
+        for (bytes, english, german) in [
+            (0, "0 KB", "0 KB"),
+            (1, "1 KB", "1 KB"),
+            (311_200, "312 KB", "312 KB"),
+            (999_000, "999 KB", "999 KB"),
+            (999_001, "1 MB", "1 MB"),
+            (4_150_000, "4.2 MB", "4,2 MB"),
+            (250_000_000, "250 MB", "250 MB"),
+        ] {
+            assert_eq!(file_size(bytes, Language::English), english);
+            assert_eq!(file_size(bytes, Language::German), german);
+        }
     }
 
     #[test]

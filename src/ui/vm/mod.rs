@@ -5,6 +5,7 @@
 //! rules can be tested without a window.
 
 pub mod after_leave;
+pub mod connect;
 pub mod join;
 pub mod lock;
 pub mod lock_waits;

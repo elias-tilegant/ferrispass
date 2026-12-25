@@ -830,17 +830,22 @@ impl Facts {
     }
 
     fn when(&self, at: &DateTime<Local>) -> SharedString {
-        let time = fmt::time(at);
-        let days = (self.now.date_naive() - at.date_naive()).num_days();
-        match days {
-            0 => tr!("vault_settings.when.today", time = time),
-            1 => tr!("vault_settings.when.yesterday", time = time),
-            _ => tr!(
-                "vault_settings.when.on_day",
-                date = fmt::date(at),
-                time = time
-            ),
-        }
+        when(at, &self.now)
+    }
+}
+
+/// "today at 10:42", in a sentence that is read at `now`.
+pub fn when(at: &DateTime<Local>, now: &DateTime<Local>) -> SharedString {
+    let time = fmt::time(at);
+    let days = (now.date_naive() - at.date_naive()).num_days();
+    match days {
+        0 => tr!("vault_settings.when.today", time = time),
+        1 => tr!("vault_settings.when.yesterday", time = time),
+        _ => tr!(
+            "vault_settings.when.on_day",
+            date = fmt::date(at),
+            time = time
+        ),
     }
 }
 

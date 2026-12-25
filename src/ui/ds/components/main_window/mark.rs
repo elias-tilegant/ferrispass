@@ -29,7 +29,7 @@ const EDGE: f32 = 1.;
 /// What a mark lies on, which sets the color of a ring and whether a dot
 /// needs an edge.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum MarkOn {
+pub(in crate::ui::ds::components) enum MarkOn {
     #[default]
     Paper,
     Ground,
@@ -76,7 +76,7 @@ impl VaultMark {
     }
 
     /// What the mark lies on. The part it stands in sets it.
-    pub(super) fn on(mut self, on: MarkOn) -> Self {
+    pub(in crate::ui::ds::components) fn on(mut self, on: MarkOn) -> Self {
         self.on = on;
         self
     }
