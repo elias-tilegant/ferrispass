@@ -6,7 +6,7 @@ The code is in `src/app/services/save_file.rs`, the panel in `src/platform/save_
 
 ## On the page
 
-Every file of an entry has a quiet row below the fields, with "Save As…" at its end. So has every file of an earlier version. The first five stand there, and "7 more files" shows the rest. An entry can have a thousand, and the page draws each row in every frame, so one press shows 100 at most: that takes 14 ms, and a thousand rows took 115. A file with nothing in it says "empty".
+Every file of an entry has a quiet row below the fields, with "Save As…" at its end. So has every file of an earlier version. The first five stand there, and "7 more files" shows the rest. An entry can have a thousand, and the page draws each row in every frame, so one press shows 100 at most: that takes 14 ms, and a thousand rows took 115. From about 500 rows on every frame takes longer than it should. If somebody ever has an entry like that, the page can draw only the rows that are on the screen. A file with nothing in it says "empty".
 
 - **A press means the file that was drawn.** The row keeps the place of the file and its name, and a version also what the page had seen of its entry. If a sync has put another file there, nothing is saved. The page begins again at its top, says there that the entry has just changed, and shows what is in it now. From a version it is the list of the versions that says so.
 - While the panel asks, the verb is gray and takes no second press. While the file is written, it says "Saving…".
