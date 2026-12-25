@@ -146,11 +146,7 @@ impl Facts {
                 choices: choices(
                     [ThemeChoice::System, ThemeChoice::Light, ThemeChoice::Dark],
                     self.theme,
-                    |theme| match theme {
-                        ThemeChoice::System => tr!("app_settings.look.system"),
-                        ThemeChoice::Light => tr!("app_settings.look.light"),
-                        ThemeChoice::Dark => tr!("app_settings.look.dark"),
-                    },
+                    look_name,
                 ),
             },
             text_size: Options {
@@ -407,6 +403,14 @@ pub fn choose_list(list: ListDensity, cx: &mut App) {
 
 pub fn switch_look_at_launch(on: bool, cx: &mut App) {
     change(cx, |settings| settings.auto_update_check_enabled = on);
+}
+
+pub(crate) fn look_name(look: ThemeChoice) -> SharedString {
+    match look {
+        ThemeChoice::System => tr!("app_settings.look.system"),
+        ThemeChoice::Light => tr!("app_settings.look.light"),
+        ThemeChoice::Dark => tr!("app_settings.look.dark"),
+    }
 }
 
 #[cfg(test)]

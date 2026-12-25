@@ -1,0 +1,82 @@
+_version: 2
+# What FerrisPass says about typing into another app: why it did not, or that it
+# did. The settings of it are in app_settings.yml.
+typing:
+  select_first:
+    en: Select an entry first.
+    de: Wähl zuerst einen Eintrag aus.
+  unlock_first:
+    en: Unlock the vault first.
+    de: Entsperr zuerst den Tresor.
+  needs_permission:
+    en: FerrisPass may not type into other apps yet. You can allow it in the settings.
+    de: FerrisPass darf noch nicht in andere Programme tippen. Erlauben kannst du es in den Einstellungen.
+  starts:
+    one:
+      en: FerrisPass types in %{count} second. Switch to the right window now.
+      de: FerrisPass tippt in %{count} Sekunde. Wechsle jetzt in das richtige Fenster.
+    other:
+      en: FerrisPass types in %{count} seconds. Switch to the right window now.
+      de: FerrisPass tippt in %{count} Sekunden. Wechsle jetzt in das richtige Fenster.
+  done:
+    en: Typed the sign-in details of “%{entry}”.
+    de: Zugangsdaten von „%{entry}“ eingetippt.
+  no_window:
+    en: No window is in front. Switch to the one you want to fill in and try again.
+    de: Vorn ist kein Fenster. Wechsle in das, das du ausfüllen möchtest, und versuch es noch einmal.
+  own_window:
+    en: FerrisPass itself is in front. Switch to the window you want to fill in and try again.
+    de: FerrisPass ist selbst vorn. Wechsle in das Fenster, das du ausfüllen möchtest, und versuch es noch einmal.
+  quick_access_is_open:
+    en: Nothing was typed, because Quick Access is open.
+    de: Es wurde nichts getippt, weil der Schnellzugriff offen ist.
+  entry_gone:
+    en: The entry was deleted in the meantime, so nothing was typed.
+    de: Der Eintrag wurde inzwischen gelöscht. Deshalb wurde nichts getippt.
+  no_password:
+    en: The entry that fits has no password, so nothing was typed.
+    de: Der passende Eintrag hat kein Passwort. Deshalb wurde nichts getippt.
+  # KeePass has a switch for it in every entry and every folder.
+  turned_off:
+    en: Typing is turned off for “%{entry}”. You can change that in KeePassXC.
+    de: Für „%{entry}“ ist das Eintippen ausgeschaltet. Ändern kannst du das in KeePassXC.
+  order_not_understood:
+    en: Nothing was typed, because FerrisPass does not understand the order you set. You can correct it in the settings.
+    de: Es wurde nichts getippt, denn deine Reihenfolge versteht FerrisPass nicht. Berichtigen kannst du sie in den Einstellungen.
+  # macOS did not take a key, perhaps after others.
+  failed:
+    en: macOS did not let FerrisPass finish typing. Check what is in the window.
+    de: macOS hat FerrisPass nicht zu Ende tippen lassen. Sieh nach, was im Fenster steht.
+  stopped_by:
+    en: FerrisPass stopped typing, because “%{app}” came to the front.
+    de: FerrisPass hat das Eintippen abgebrochen, weil „%{app}“ nach vorn kam.
+  stopped:
+    en: FerrisPass stopped typing, because another window came to the front.
+    de: FerrisPass hat das Eintippen abgebrochen, weil ein anderes Fenster nach vorn kam.
+  # Goes into the sentences below as %{window}. In German it follows "zu" and
+  # "bei".
+  window:
+    titled:
+      en: “%{title}” in %{app}
+      de: „%{title}“ in %{app}
+    # The app has no name.
+    unnamed:
+      en: the app in front
+      de: dem vorderen Programm
+  several_fit:
+    en: More than one entry fits %{window}. Select the right one in FerrisPass and press ⇧⌘T.
+    de: Zu %{window} passt mehr als ein Eintrag. Wähl den richtigen in FerrisPass aus und drück ⇧⌘T.
+  none_fits:
+    en: No entry fits %{window}. Select one in FerrisPass and press ⇧⌘T, or set the entry up for this window in KeePassXC.
+    de: Zu %{window} passt kein Eintrag. Wähl einen in FerrisPass aus und drück ⇧⌘T, oder richte ihn in KeePassXC für dieses Fenster ein.
+  # Without a title nothing can be set up for the window.
+  no_title:
+    en: FerrisPass finds no entry for %{window}, because its window has no title it can read. Select the entry in FerrisPass and press ⇧⌘T.
+    de: Zu %{window} findet FerrisPass keinen Eintrag, denn das Fenster hat keinen lesbaren Titel. Wähl den Eintrag in FerrisPass aus und drück ⇧⌘T.
+  in_a_browser:
+    en: FerrisPass does not choose an entry for %{window}, because every web page can give itself any title. Check the address, select the entry in FerrisPass and press ⇧⌘T.
+    de: Bei %{window} sucht FerrisPass keinen Eintrag aus, denn jede Webseite kann sich einen beliebigen Titel geben. Prüf die Adresse, wähl den Eintrag in FerrisPass aus und drück ⇧⌘T.
+  # The same where an entry was set up for this title in KeePassXC.
+  not_used_in_a_browser:
+    en: An entry is set up for %{window}, but FerrisPass does not use that in a browser, because every web page can give itself any title. Check the address, select the entry in FerrisPass and press ⇧⌘T.
+    de: Zu %{window} ist ein Eintrag eingerichtet. Im Browser nimmt FerrisPass ihn nicht, denn jede Webseite kann sich einen beliebigen Titel geben. Prüf die Adresse, wähl den Eintrag in FerrisPass aus und drück ⇧⌘T.

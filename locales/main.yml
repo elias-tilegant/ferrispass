@@ -1023,3 +1023,8 @@ entry:
     server_empty:
       en: Application server or address
       de: Anwendungsserver oder Adresse
+  # A command for an entry that a dialog lies over.
+  covered:
+    nothing_copied:
+      en: Nothing copied. Close this first.
+      de: Nichts kopiert. Schließ das hier zuerst.

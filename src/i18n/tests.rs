@@ -1681,7 +1681,7 @@ const STANDARD_MESSAGES: [&str; 24] = [
 ];
 
 /// Texts that open alike on purpose.
-const MEANT_ALIKE: [&[&str]; 25] = [
+const MEANT_ALIKE: [&[&str]; 27] = [
     // Quick access and the main window name the same step, each with what its
     // keys can do: the panel's bar has room for the user and offers ⌘1, the
     // window's button and its line do not. After a question it is "anyway".
@@ -1709,6 +1709,9 @@ const MEANT_ALIKE: [&[&str]; 25] = [
     &["join.no_access.file", "join.no_access.may_not_search"],
     // What is missing in an entry: a value to copy, a page to open.
     &["quick.error.nothing_to_copy", "quick.error.website_failed"],
+    // FerrisPass did not type, or stopped, each with its own reason.
+    &["typing.order_not_understood", "typing.quick_access_is_open"],
+    &["typing.stopped", "typing.stopped_by"],
     // What a vault loses that is no longer shown, one thing or two.
     &[
         "vault_settings.remove.both",

@@ -200,6 +200,7 @@ const CATALOGUES: &[(&str, &str)] = &[
     ),
     ("start.yml", include_str!("../../locales/start.yml")),
     ("switcher.yml", include_str!("../../locales/switcher.yml")),
+    ("typing.yml", include_str!("../../locales/typing.yml")),
     ("versions.yml", include_str!("../../locales/versions.yml")),
 ];
 
