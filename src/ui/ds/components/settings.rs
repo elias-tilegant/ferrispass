@@ -48,7 +48,7 @@ mod choices;
 mod dots;
 mod keys;
 mod looks;
-mod meter;
+pub(super) mod meter;
 mod moving;
 mod note;
 mod page;

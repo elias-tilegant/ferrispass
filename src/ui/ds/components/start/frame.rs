@@ -69,6 +69,8 @@ pub enum Stage {
     ///
     /// [`StartPage::ends_with_its_words`]: super::StartPage::ends_with_its_words
     Rest,
+    /// Ferris on his chest in the smaller window "About FerrisPass".
+    About,
 }
 
 impl Stage {
@@ -80,6 +82,15 @@ impl Stage {
             Self::Asleep => 264.,
             Self::Glad => 268.,
             Self::Way | Self::Rest => 156.,
+            Self::About => 196.,
+        }
+    }
+
+    /// How high the window is that it was drawn for.
+    const fn window(self) -> f32 {
+        match self {
+            Self::About => super::super::about::WINDOW.1,
+            _ => WINDOW.1,
         }
     }
 
@@ -93,6 +104,7 @@ impl Stage {
             Self::Glad => 28.,
             // The way has 18 below it and what the first line leaves above.
             Self::Way | Self::Rest => 12.,
+            Self::About => 8.,
         }
     }
 
@@ -101,13 +113,14 @@ impl Stage {
     const fn hides(self) -> f32 {
         match self {
             Self::Glad => 50.,
+            Self::About => 56.,
             _ => 0.,
         }
     }
 
     /// The height in a window that is `window` points high.
     pub(super) fn height_in(self, window: f32) -> f32 {
-        self.height() - (WINDOW.1 - window).clamp(0., self.air() + self.hides())
+        self.height() - (self.window() - window).clamp(0., self.air() + self.hides())
     }
 
     /// How far what stands on the sheet reaches behind it in such a window.
@@ -116,6 +129,8 @@ impl Stage {
         let hidden = (self.height() - self.air() - self.height_in(window)).max(0.);
         match self {
             Self::Asleep => 5. + hidden,
+            // His chest stands behind the sheet by its lowest line.
+            Self::About => 4. + hidden,
             _ => hidden,
         }
     }

@@ -54,6 +54,8 @@ Each page has the component's name and its source file at the top, then the stat
 | Main window, many folders, a private vault, no folders | The same window around other vaults: with more folders than the sidebar has room for, a private person's, and one without any folder. |
 | Main window, the editor | The same window while the entry is edited. |
 | Main window, long names | The parts with words that are too long, missing, or written from right to left, in four widths of the entry. |
+| What's new | The line in the sidebar in its states, and the page about a version: 1.0 after 0.9, as the first version and while everything is locked, then made-up versions with something that could be lost, a security hole, small corrections and several at once. |
+| An update | The page about a version that is not installed: it is there, it loads, it waits for the restart, it could not be installed. |
 | Security | The parts of the pages "Security" and "When someone leaves", put together as the pages are: what to do first, a notice with its steps in each of its tones, a page with nothing to do, and the steps after somebody has left, whose calendar opens. In the full entry, the narrow one and the one with labels above their values. `p2-10-security-parts.md` says what each part is for. |
 | glyphs | Every glyph in `icons::all()` at 12, 16 and 20 points, with its name under it. |
 | status shapes | The four status glyphs side by side at 64 points in the text color, so the shape alone tells them apart, and at 20 points in the color of each status. |

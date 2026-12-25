@@ -1,0 +1,248 @@
+//! From the press to the file, with a panel that is none.
+
+use std::cell::RefCell;
+use std::fs;
+use std::path::Path;
+use std::rc::Rc;
+
+use gpui::{TestAppContext, VisualTestContext};
+use tempfile::TempDir;
+use zeroize::Zeroizing;
+
+use super::system::{one_came_up, panel, while_it_opens};
+use super::*;
+use crate::app::services::lock::lock_waits;
+
+/// What `then` has heard so far.
+type Heard = Rc<RefCell<Vec<Ended>>>;
+
+/// A file that is half written to `folder`.
+pub(crate) fn half_written(folder: &Path, cx: &mut App) {
+    let contents = Zeroizing::new(b"in the vault".to_vec());
+    let file = EntryFile::new("Vertrag.pdf", contents).expect("it is small enough");
+    let file = Leaving::new(file);
+    let begun = file.begin(&folder.join("Vertrag.pdf"));
+    begun.expect("a disk").expect("nobody has stopped it");
+    cx.default_global::<AllOnTheirWay>().writing.push(file);
+}
+
+struct Bench<'a> {
+    cx: &'a mut VisualTestContext,
+    folder: TempDir,
+}
+
+/// A window in front, and an empty folder.
+fn bench(cx: &mut TestAppContext) -> Bench<'_> {
+    let cx = cx.add_empty_window();
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    let folder = tempfile::tempdir().expect("a folder");
+    Bench { cx, folder }
+}
+
+impl Bench<'_> {
+    /// Presses "Save As…" at a file called `name`. The panel comes up with the
+    /// next turn of the app.
+    fn press(&mut self, name: &str) -> Heard {
+        let heard = Heard::default();
+        let hears = heard.clone();
+        let file = EntryFile::new(name, Zeroizing::new(b"in the vault".to_vec()));
+        let file = file.expect("it is small enough");
+        self.cx.update(|window, cx| {
+            let then = move |ended, _: &mut App| hears.borrow_mut().push(ended);
+            save_as(file, window.window_handle(), then, cx);
+        });
+        heard
+    }
+
+    fn lock(&mut self) {
+        self.cx.update(|_, cx| stop_all(cx).detach());
+    }
+
+    fn files(&self) -> usize {
+        fs::read_dir(self.folder.path())
+            .expect("the folder")
+            .count()
+    }
+
+    fn on_their_way(&mut self) -> usize {
+        self.cx.update(|_, cx| {
+            let all = cx.default_global::<AllOnTheirWay>();
+            all.writing.len() + usize::from(all.asking.is_some())
+        })
+    }
+}
+
+#[gpui::test]
+fn the_panel_asks_and_the_file_is_there(cx: &mut TestAppContext) {
+    let mut app = bench(cx);
+    let heard = app.press("../Vertrag: neu.pdf");
+    app.cx.run_until_parked();
+    let asks = panel().expect("the panel");
+    assert_eq!(asks.name, "-Vertrag- neu.pdf");
+    let says = "The vault does not protect the saved file any more.";
+    assert_eq!(asks.message, says);
+    assert!(heard.borrow().is_empty());
+    let place = app.folder.path().join("Mein Vertrag.pdf");
+    asks.answer(Some(place.clone()));
+    app.cx.run_until_parked();
+    assert_eq!(*heard.borrow(), [Ended::Saved(place.clone())]);
+    assert_eq!(fs::read(place).expect("it is there"), b"in the vault");
+    assert_eq!((app.files(), app.on_their_way()), (1, 0));
+}
+
+#[gpui::test]
+fn somebody_can_change_their_mind(cx: &mut TestAppContext) {
+    let mut app = bench(cx);
+    let heard = app.press("Vertrag.pdf");
+    app.cx.run_until_parked();
+    let asks = panel().expect("the panel");
+    assert_eq!(asks.name, "Vertrag.pdf");
+    asks.answer(None);
+    app.cx.run_until_parked();
+    assert_eq!(*heard.borrow(), [Ended::Stopped]);
+    assert_eq!((app.files(), app.on_their_way()), (0, 0));
+}
+
+/// There is one panel in the whole app, also when somebody presses twice
+/// before it is there, or in another window.
+#[gpui::test]
+fn a_second_panel_does_not_come_up(cx: &mut TestAppContext) {
+    let mut app = bench(cx);
+    let first = app.press("Vertrag.pdf");
+    let second = app.press("Rechnung.pdf");
+    app.cx.run_until_parked();
+    let third = app.press("Rechnung.pdf");
+    app.cx.run_until_parked();
+    assert_eq!(*second.borrow(), [Ended::Stopped]);
+    assert_eq!(*third.borrow(), [Ended::Stopped]);
+    let asks = panel().expect("the first panel");
+    assert_eq!(asks.name, "Vertrag.pdf");
+    let place = app.folder.path().join("Vertrag.pdf");
+    asks.answer(Some(place.clone()));
+    app.cx.run_until_parked();
+    assert_eq!(*first.borrow(), [Ended::Saved(place)]);
+    // And the next one asks again.
+    app.press("Rechnung.pdf");
+    app.cx.run_until_parked();
+    assert_eq!(panel().expect("the next panel").name, "Rechnung.pdf");
+}
+
+/// The question about an unsaved entry is behind the panel. A file that is
+/// being written goes on until the lock is there.
+#[gpui::test]
+fn a_lock_that_waits_closes_only_the_panel(cx: &mut TestAppContext) {
+    let mut app = bench(cx);
+    let folder = app.folder.path().to_path_buf();
+    app.cx.update(|_, cx| half_written(&folder, cx));
+    let waits = |app: &mut Bench<'_>| {
+        app.cx.update(|_, cx| lock_waits(cx));
+        app.cx.run_until_parked();
+    };
+    // Before the panel is there, and while it asks.
+    let before = app.press("Vertrag.pdf");
+    waits(&mut app);
+    assert!(panel().is_none());
+    let open = app.press("Vertrag.pdf");
+    app.cx.run_until_parked();
+    assert!(panel().is_some());
+    waits(&mut app);
+    assert!(panel().is_none(), "it stays open over the question");
+    assert_eq!(*before.borrow(), [Ended::Stopped]);
+    assert_eq!(*open.borrow(), [Ended::Stopped]);
+    assert_eq!((app.files(), app.on_their_way()), (1, 1));
+    app.lock();
+    app.cx.run_until_parked();
+    assert_eq!((app.files(), app.on_their_way()), (0, 0));
+}
+
+/// While macOS opens the panel, it tells the app that its window is no longer
+/// in front, and whoever hears that can lock.
+#[gpui::test]
+fn a_lock_while_the_panel_opens_closes_it(cx: &mut TestAppContext) {
+    let mut app = bench(cx);
+    let context = app.cx.to_async();
+    while_it_opens(move || context.update(|cx| stop_all(cx).detach()));
+    let heard = app.press("Vertrag.pdf");
+    app.cx.run_until_parked();
+    assert!(panel().is_none(), "it stays open over the lock screen");
+    assert_eq!(*heard.borrow(), [Ended::Stopped]);
+    assert_eq!(app.on_their_way(), 0);
+}
+
+/// A lock closes the panel, and nothing is written whatever somebody has
+/// pressed in it at that moment.
+#[gpui::test]
+fn a_lock_ends_it_at_any_time(cx: &mut TestAppContext) {
+    let mut app = bench(cx);
+    // Before the panel is there.
+    let heard = app.press("Vertrag.pdf");
+    app.lock();
+    app.cx.run_until_parked();
+    assert!(!one_came_up(), "it shows for a moment over the lock screen");
+    assert_eq!(*heard.borrow(), [Ended::Stopped]);
+    // While it asks.
+    let heard = app.press("Vertrag.pdf");
+    app.cx.run_until_parked();
+    assert!(panel().is_some());
+    app.lock();
+    app.cx.run_until_parked();
+    assert!(panel().is_none(), "it stays open over the lock screen");
+    assert_eq!(*heard.borrow(), [Ended::Stopped]);
+    // Right after "Save", and before anything is written.
+    let heard = app.press("Vertrag.pdf");
+    app.cx.run_until_parked();
+    let place = app.folder.path().join("Vertrag.pdf");
+    panel().expect("the panel").answer(Some(place.clone()));
+    app.lock();
+    app.cx.run_until_parked();
+    assert_eq!(*heard.borrow(), [Ended::Stopped]);
+    // Once it is on its way to the disk.
+    let heard = app.press("Vertrag.pdf");
+    app.cx.run_until_parked();
+    panel().expect("the panel").answer(Some(place));
+    let is_written = |cx: &mut App| !cx.default_global::<AllOnTheirWay>().writing.is_empty();
+    while !app.cx.update(|_, cx| is_written(cx)) {
+        assert!(app.cx.executor().tick(), "nobody writes it");
+    }
+    app.lock();
+    app.cx.run_until_parked();
+    assert_eq!(*heard.borrow(), [Ended::Stopped]);
+    assert_eq!((app.files(), app.on_their_way()), (0, 0));
+}
+
+/// Another app can be in front by the time the panel would come up.
+#[gpui::test]
+fn no_panel_comes_up_behind_another_app(cx: &mut TestAppContext) {
+    let mut app = bench(cx);
+    app.cx.deactivate_window();
+    let heard = app.press("Vertrag.pdf");
+    app.cx.run_until_parked();
+    assert!(panel().is_none());
+    assert_eq!(*heard.borrow(), [Ended::Stopped]);
+}
+
+/// Whoever wanted the file hears why there is none.
+#[gpui::test]
+fn a_failure_is_said(cx: &mut TestAppContext) {
+    let mut app = bench(cx);
+    let vault = app.folder.path().join("Haushalt.kdbx");
+    fs::write(&vault, [0x03, 0xD9, 0xA2, 0x9A, 0x67]).expect("written");
+    let missing = app.folder.path().join("Gibt es nicht/Vertrag.pdf");
+    let not_written = "The file could not be written.";
+    let is_a_vault = "That is a vault, and FerrisPass does not replace it. Choose another name.";
+    for (place, expected) in [(&vault, is_a_vault), (&missing, not_written)] {
+        let heard = app.press("Vertrag.pdf");
+        app.cx.run_until_parked();
+        panel()
+            .expect("the panel")
+            .answer(Some(Path::to_path_buf(place)));
+        app.cx.run_until_parked();
+        let heard = heard.borrow();
+        let [Ended::Failed(trouble)] = heard[..] else {
+            panic!("it has not failed");
+        };
+        assert_eq!(trouble.says(), expected);
+    }
+    assert_eq!((app.files(), app.on_their_way()), (1, 0));
+}

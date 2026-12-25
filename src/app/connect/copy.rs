@@ -90,9 +90,10 @@ pub enum Ask {
     Code,
     /// The copy, with [`FirstCopy::name`], and in iCloud Drive in
     /// [`FirstCopy::folder`]. The answer is [`FirstCopy::made`] or
-    /// [`FirstCopy::not_made`].
+    /// [`FirstCopy::not_made`]. The first sync comes right after it, and that
+    /// one's answer is [`FirstCopy::synced`].
     Make,
-    /// The first sync. The answer is [`FirstCopy::synced`].
+    /// The first sync once more, after one that has not worked.
     Sync,
 }
 
@@ -116,6 +117,8 @@ pub struct FirstCopy {
     code: Option<Code>,
     refusal: Option<Refusal>,
     left_at: Option<String>,
+    /// Another Mac has changed the copy, so it stays. On [`Page::Syncing`].
+    is_in_use: bool,
     /// Counts the questions. The answers to all but the last are late.
     question: u64,
 }
@@ -136,6 +139,7 @@ impl FirstCopy {
             code: None,
             refusal: None,
             left_at: None,
+            is_in_use: false,
             question: 0,
         }
     }
@@ -210,11 +214,12 @@ impl FirstCopy {
     }
 
     /// Whether "Cancel" stands on the page and closing the window means the
-    /// same. A copy in iCloud Drive is taken away again then. One that is on its
-    /// way to OneDrive gets there without the window.
+    /// same. A copy in iCloud Drive is taken away again then, but not once another
+    /// Mac has changed it. One that is on its way to OneDrive gets there without
+    /// the window.
     pub fn can_cancel(&self) -> bool {
         let is_under_way = matches!(self.page, Page::Making | Page::Syncing);
-        !is_under_way || self.cloud == Cloud::ICloudDrive
+        !is_under_way || self.cloud == Cloud::ICloudDrive && !self.is_in_use
     }
 
     fn go(&mut self, page: Page) {
@@ -225,6 +230,7 @@ impl FirstCopy {
         self.is_outside = false;
         self.second = None;
         self.left_at = None;
+        self.is_in_use = false;
     }
 
     fn ask(&mut self, page: Page, ask: Ask) -> Option<Ask> {
@@ -382,8 +388,10 @@ impl FirstCopy {
     }
 
     /// The copy is there, and the vault is tied to it.
-    pub fn made(&mut self) -> Option<Ask> {
-        self.ask(Page::Syncing, Ask::Sync)
+    pub fn made(&mut self) {
+        if self.page == Page::Making {
+            self.go(Page::Syncing);
+        }
     }
 
     /// `free` is a name that is free, if this one is not and the caller can look.
@@ -414,6 +422,11 @@ impl FirstCopy {
         }
     }
 
+    /// Another Mac has changed the copy before the first sync has worked.
+    pub fn in_use(&mut self) {
+        self.is_in_use = true;
+    }
+
     pub fn synced(&mut self, has_worked: bool) {
         self.go(if has_worked { Page::Done } else { Page::Late });
     }
@@ -439,8 +452,7 @@ impl FirstCopy {
         true
     }
 
-    /// It could not even begin: the vault has a sync by now, or another one is
-    /// being connected.
+    /// It could not even begin: the vault is locked, or has a sync by now.
     pub fn not_begun(&mut self) {
         self.go(Page::Failed);
     }
@@ -459,7 +471,7 @@ impl FirstCopy {
 }
 
 /// What to say about `why`.
-pub fn page_for(why: &NotCopied) -> Page {
+fn page_for(why: &NotCopied) -> Page {
     let stopped = |stop| match stop {
         Stop::Offline => Page::Offline,
         Stop::NoAccess | Stop::NoVault | Stop::Blocked => Page::NoAccess,
@@ -467,7 +479,7 @@ pub fn page_for(why: &NotCopied) -> Page {
     };
     match why {
         NotCopied::CopyStays { .. } | NotCopied::NotMade(NotMade::NobodyKnows) => Page::MayBeThere,
-        NotCopied::WithoutSignIn(_) => Page::NotSignedIn,
+        NotCopied::WithoutSignIn { .. } => Page::NotSignedIn,
         NotCopied::NotMade(NotMade::NameIsTaken) => Page::Taken,
         NotCopied::NotMade(NotMade::NoRoom) => Page::NoRoom,
         NotCopied::NotMade(NotMade::FolderIsTaken) => Page::FolderTaken,

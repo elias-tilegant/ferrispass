@@ -165,7 +165,7 @@ impl OneDrive {
                 let id = path.rsplit('/').nth(1).unwrap().replace("%20", " ");
                 (200, self.files.borrow()[&id].clone())
             }
-            _ => panic!("nobody asks for {} {path}", asked.method),
+            _ => panic!("nobody asks for this with {}", asked.method),
         }
     }
 
@@ -350,7 +350,7 @@ fn whatever_goes_wrong_nobody_hears_something_untrue() {
         let result = makes("ours");
         let file = there.file();
         let is_ours = file.as_deref() == Some("ours");
-        let case = format!("{at} {odd:?} {then:?} {meanwhile:?} {result:?}");
+        let case = format!("{at} {odd:?} {then:?} {meanwhile:?}");
         assert_eq!(there.files.borrow()["Anderer.kdbx"], "another one");
         assert!(is_ours || file.is_none_or(|file| file == THEIRS), "{case}");
         let what = match result {
@@ -359,7 +359,7 @@ fn whatever_goes_wrong_nobody_hears_something_untrue() {
             Err(NotMade::NameIsTaken) => "taken",
             Err(NotMade::NoRoom) => "no room",
             Err(NotMade::Nothing(_)) => "nothing",
-            Err(odd) => panic!("{odd}"),
+            Err(_) => panic!("{case}"),
         };
         if what != "nobody knows" {
             assert_eq!(is_ours, what == "made", "{case}");
@@ -390,14 +390,14 @@ fn whoever_gets_no_answer_at_the_end_looks() {
     assert!(asked.ends_with("PUT 0-3/4, DELETE, GET look, GET content"));
     // It is not, and it can't come any more.
     let (made, _) = makes_with(&[(4, Odd::Refused(0))]);
-    assert!(matches!(made, Err(NotMade::Nothing(_))), "{made:?}");
+    assert!(matches!(made, Err(NotMade::Nothing(_))));
     // It can, or nobody could look.
     for at in [5, 6] {
         let (made, _) = makes_with(&[(4, Odd::Refused(0)), (at, Odd::Refused(500))]);
-        assert!(matches!(made, Err(NotMade::NobodyKnows)), "{made:?}");
+        assert!(matches!(made, Err(NotMade::NobodyKnows)), "{at}");
     }
     let (made, _) = makes_with(&[(4, Odd::Unanswered(0)), (7, Odd::Refused(0))]);
-    assert!(matches!(made, Err(NotMade::NobodyKnows)), "{made:?}");
+    assert!(matches!(made, Err(NotMade::NobodyKnows)));
 }
 
 /// Something else has the name by then: a folder, or a file that nobody wants to
@@ -443,12 +443,12 @@ fn a_name_that_is_none_and_a_vault_without_content_are_not_sent() {
         "a_VTI_b.kdbx",
         &long(256),
     ];
-    for name in odd {
-        assert!(!is_name_allowed(name), "{name:?}");
+    for (at, name) in odd.into_iter().enumerate() {
+        assert!(!is_name_allowed(name), "{at}");
         let made = make(name, &Arc::new(b"ours".to_vec()), &token());
-        assert!(matches!(made, Err(NotMade::NameNotAllowed)), "{name:?}");
+        assert!(matches!(made, Err(NotMade::NameNotAllowed)), "{at}");
     }
-    for name in [
+    let fine = [
         NAME,
         "a.b.kdbx",
         ".haus.kdbx",
@@ -460,8 +460,9 @@ fn a_name_that_is_none_and_a_vault_without_content_are_not_sent() {
         "lock",
         "a~b.kdbx",
         &long(255),
-    ] {
-        assert!(is_name_allowed(name), "{name:?}");
+    ];
+    for (at, name) in fine.into_iter().enumerate() {
+        assert!(is_name_allowed(name), "{at}");
     }
     assert!(matches!(makes(""), Err(NotMade::NoContent)));
 }
@@ -531,7 +532,7 @@ fn no_error_has_the_address_of_the_session() {
         there.is_odd(at, Odd::Refused(status));
         let error = makes("ours").unwrap_err();
         for text in [format!("{error}"), format!("{error:?}")] {
-            assert!(!text.contains("up.example"), "{text}");
+            assert!(!text.contains("up.example"), "{at} {status}");
         }
     }
     let _server = fake::serve(|asked| match asked.url.contains("createUploadSession") {
@@ -540,7 +541,7 @@ fn no_error_has_the_address_of_the_session() {
         false => (200, r#"{"id": "drive", "folder": {}}"#.into()),
     });
     let text = format!("{:?}", makes("ours").unwrap_err());
-    assert!(!text.contains("up.example"), "{text}");
+    assert!(!text.contains("up.example"));
 
     // A proxy says no and repeats what it was asked for.
     for code in ["accessDenied", SESSION] {
@@ -552,11 +553,8 @@ fn no_error_has_the_address_of_the_session() {
             _ => there.serve(asked),
         });
         let text = format!("{:?}", makes("ours").unwrap_err());
-        assert!(
-            text.contains("403") && !text.contains("up.example"),
-            "{text}"
-        );
-        assert_eq!(text.contains("accessDenied"), code != SESSION, "{text}");
+        assert!(text.contains("403") && !text.contains("up.example"));
+        assert_eq!(text.contains("accessDenied"), code != SESSION);
     }
 }
 
@@ -564,21 +562,22 @@ fn no_error_has_the_address_of_the_session() {
 /// sign-in.
 #[test]
 fn an_answer_that_nobody_understands_is_not_repeated() {
-    for odd in [
+    let answers = [
         r#"{"id": 5, "@microsoft.graph.downloadUrl": "https://down.example"}"#,
         r#"{"@microsoft.graph.downloadUrl": "https://down.example"}"#,
         r#"{"id": "f", "size": "https://down.example"}"#,
         r#""https://down.example""#,
         r#"{"id": "https://down.example"#,
-    ] {
+    ];
+    for (at, odd) in answers.into_iter().enumerate() {
         let _server = fake::serve(move |asked| match asked.url.contains("Haus") {
             true => (200, odd.into()),
             false => (200, r#"{"id": "drive", "folder": {}}"#.into()),
         });
         let error = makes("ours").unwrap_err();
         for text in [format!("{error}"), format!("{error:?}")] {
-            assert!(text.contains("error at line 1, column "), "{text}");
-            assert!(!text.contains("down.example"), "{text}");
+            assert!(text.contains("error at line 1, column "), "{at}");
+            assert!(!text.contains("down.example"), "{at}");
         }
     }
 }
@@ -605,7 +604,7 @@ fn the_vault_and_its_copy_are_tied() {
     // It has one now.
     there.asked();
     let again = local.copies().unwrap_err();
-    assert!(matches!(again, NotCopied::Before(_)), "{again}");
+    assert!(matches!(again, NotCopied::Before(_)));
     assert_eq!(there.asked(), "");
 }
 
@@ -632,7 +631,7 @@ fn a_copy_that_nothing_leads_to_goes_again() {
             there.is_odd(6, odd);
         }
         let error = local.copies().unwrap_err();
-        assert_eq!(matches!(error, NotCopied::Before(_)), is_known, "{error}");
+        assert_eq!(matches!(error, NotCopied::Before(_)), is_known);
         if let NotCopied::CopyStays { place, .. } = &error {
             assert_eq!(place, "https://web");
             assert!(error.to_string().contains("can still be there"));
@@ -655,7 +654,7 @@ fn a_copy_that_nothing_leads_to_goes_again() {
         _ => there_too.serve(asked),
     });
     let error = local.copies().unwrap_err();
-    assert!(matches!(error, NotCopied::Before(_)), "{error}");
+    assert!(matches!(error, NotCopied::Before(_)));
 }
 
 /// Two of the same vault are sent at the same time, and the second one finds the
@@ -671,7 +670,7 @@ fn the_same_bytes_can_be_the_copy_of_somebody_else() {
         there.meanwhile.set(Some((5, "ours")));
         there.is_odd(5, Odd::Refused(status));
         let error = local.copies().unwrap_err();
-        assert!(matches!(error, NotCopied::CopyStays { .. }), "{error}");
+        assert!(matches!(error, NotCopied::CopyStays { .. }), "{status}");
         assert_eq!(there.file().unwrap(), "ours", "{status}");
         assert!(there.asked().ends_with("GET look, GET content"));
         assert_eq!(local.settings(), None);
@@ -696,7 +695,7 @@ fn the_same_bytes_can_be_the_copy_of_somebody_else() {
             there_too.serve(asked)
         });
         let error = local.copies().unwrap_err();
-        assert!(matches!(error, NotCopied::Before(_)), "{error}");
+        assert!(matches!(error, NotCopied::Before(_)), "{status}");
         assert_eq!(there.file().unwrap(), "ours", "{status}");
         assert_eq!(local.settings(), Some(theirs));
         assert!(keychain.entries().is_empty());
@@ -722,7 +721,7 @@ fn a_copy_that_settings_lead_to_stays() {
     keychain.before_it_answers(move || folder_is(true));
     let error = local.copies().unwrap_err();
     folder_is(false);
-    assert!(matches!(error, NotCopied::WithoutSignIn(_)), "{error}");
+    assert!(matches!(error, NotCopied::WithoutSignIn { .. }));
     assert_eq!(local.settings().unwrap().item_id, NAME);
     assert_eq!(there.file().unwrap(), "ours");
 }

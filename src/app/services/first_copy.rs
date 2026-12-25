@@ -2,6 +2,8 @@
 //! the app. [`FirstCopy`] decides which page comes next. This does what it asks
 //! for, drops late answers, and holds the token of the sign-in.
 //!
+//! - [`AppState`] knows how far the copy is and whether somebody still wants it,
+//!   and starts the first sync. This looks at it and turns the page.
 //! - Closing the window is "Cancel", see [`CopyService::cancel`]. A copy in
 //!   iCloud Drive goes again then. One that is on its way to OneDrive gets there.
 //! - A lock ends the pages and the sign-in, and is no "Cancel": a copy that is
@@ -15,11 +17,11 @@ use gpui::{AppContext as _, Context, Entity, Subscription};
 use super::device_code::{self, Step};
 use super::lock::{self, LockWaits, Locked};
 use crate::app::AppState;
-use crate::app::connect::copy::{Ask, Cloud, FirstCopy, Page, page_for};
+use crate::app::connect::copy::{Ask, Cloud, FirstCopy, Page};
+use crate::app::start::places::Places;
 use crate::app::start::{Folders, Place};
-use crate::app::state::{Copied, FirstSync};
+use crate::app::state::{Copied, CopyNumber, FirstSync};
 use crate::sync::auth::AccessToken;
-use crate::sync::config::SyncConfig;
 use crate::sync::graph::new_file::NotMade;
 use crate::sync::service::NotCopied;
 use crate::sync::{icloud, service, shared_vault};
@@ -30,8 +32,8 @@ pub struct CopyService {
     /// Of the account that is signed in. The vault is open as long as this is
     /// here, so the clock of the lock runs.
     token: Option<AccessToken>,
-    /// The settings of the copy while the first sync is under way.
-    made: Option<SyncConfig>,
+    /// The copy this has asked for last.
+    number: Option<CopyNumber>,
     _subscriptions: [Subscription; 3],
 }
 
@@ -41,11 +43,11 @@ impl CopyService {
         Self {
             copy: FirstCopy::new(vault),
             token: None,
-            made: None,
+            number: None,
             _subscriptions: [
                 cx.subscribe(&locks, |service, _, _: &Locked, cx| service.forget(cx)),
                 cx.subscribe(&locks, |service, _, _: &LockWaits, cx| service.forget(cx)),
-                cx.observe(&state, |service, _, cx| service.look_at_the_sync(cx)),
+                cx.observe(&state, |service, _, cx| service.look(cx)),
             ],
             state,
         }
@@ -101,17 +103,17 @@ impl CopyService {
     /// "Cancel", and closing the window.
     pub fn cancel(&mut self, cx: &mut Context<Self>) {
         let is_under_way = matches!(self.copy.page(), Page::Making | Page::Syncing);
-        if is_under_way && self.copy.can_cancel() {
-            let vault = self.copy.vault().to_path_buf();
-            let made = self.made.take();
+        if is_under_way
+            && self.copy.can_cancel()
+            && let Some(number) = self.number
+        {
             self.state
-                .update(cx, |state, cx| state.cancel_the_copy(&vault, made, cx));
+                .update(cx, |state, cx| state.cancel_the_copy(number, cx));
         }
         self.forget(cx);
     }
 
     fn forget(&mut self, cx: &mut Context<Self>) {
-        self.made = None;
         self.act(cx, |copy| {
             copy.forget();
             None
@@ -174,13 +176,14 @@ impl CopyService {
         let begun = match (self.copy.cloud(), self.copy.folder(), &self.token) {
             (Cloud::ICloudDrive, Some(folder), _) => {
                 let there = folder.join(name);
-                // Also the place of a copy that is only gone for now.
-                if self.state.read(cx).places().is_free(&there).is_err() {
-                    self.not_made(&NotMade::NameIsTaken.into(), cx);
-                    return;
-                }
                 self.state.update(cx, |state, cx| {
+                    let open = state.open_files();
                     let make = move |vault: &Path, bytes: &_| {
+                        // Also the place of a copy that is only gone for now.
+                        // Asked here, once the one before this has gone again.
+                        if Places::beside(&open).is_free(&there).is_err() {
+                            return Err(NotMade::NameIsTaken.into());
+                        }
                         let made = service::publish_icloud_binding(vault, &there, bytes)?;
                         Ok((made, AccessToken::provider_placeholder()))
                     };
@@ -200,10 +203,11 @@ impl CopyService {
             }
             _ => None,
         };
-        let Some(begun) = begun else {
+        let Some((number, begun)) = begun else {
             self.copy.not_begun();
             return;
         };
+        self.number = Some(number);
         let question = self.copy.question();
         let cloud = self.copy.cloud();
         let state = self.state.downgrade();
@@ -217,8 +221,8 @@ impl CopyService {
                 }
             });
             // The window is closed.
-            if let Some(Copied::Not(why)) = copied {
-                let _ = state.update(cx, |state, cx| say_late(state, &vault, cloud, &why, cx));
+            if let Some(copied) = copied {
+                let _ = state.update(cx, |state, cx| say_late(state, &vault, cloud, copied, cx));
             }
         })
         .detach();
@@ -226,12 +230,10 @@ impl CopyService {
 
     fn copied(&mut self, copied: Copied, cx: &mut Context<Self>) {
         match copied {
-            Copied::Tied(made) => {
-                self.made = Some(made);
-                self.act(cx, FirstCopy::made);
-            }
+            // See `look`, which has heard of it before.
+            Copied::Tied => {}
             Copied::Not(why) => self.not_made(&why, cx),
-            Copied::TooLate(_) | Copied::Nothing => self.act(cx, |copy| {
+            Copied::LockedBefore | Copied::Nothing => self.act(cx, |copy| {
                 copy.given_up();
                 None
             }),
@@ -256,16 +258,36 @@ impl CopyService {
         Some(free.file_name()?.to_string_lossy().into_owned())
     }
 
-    /// The check comes after the first sync, and not before it.
-    fn look_at_the_sync(&mut self, cx: &mut Context<Self>) {
-        if self.copy.page() != Page::Syncing {
+    /// How far the copy is, as [`AppState`] says. The check comes after the first
+    /// sync, and not before it.
+    fn look(&mut self, cx: &mut Context<Self>) {
+        let is_tied = |number| (self.state.read(cx)).is_tied_to_the_new(number);
+        let is_tied = self.number.is_some_and(is_tied);
+        if self.copy.page() == Page::Making && is_tied {
+            self.act(cx, |copy| {
+                copy.made();
+                None
+            });
+        }
+        let page = self.copy.page();
+        if !matches!(page, Page::Syncing | Page::Late) {
             return;
         }
-        let sync = self.state.read(cx).first_sync_of(self.copy.vault());
-        if sync == FirstSync::Runs {
-            return;
+        let is_in_use = |number| self.state.read(cx).is_in_use(number);
+        let could_cancel = page == Page::Syncing && self.copy.can_cancel();
+        if could_cancel && self.number.is_some_and(is_in_use) {
+            self.act(cx, |copy| {
+                copy.in_use();
+                None
+            });
         }
-        self.made = None;
+        let sync = match self.state.read(cx).first_sync_of(self.copy.vault()) {
+            FirstSync::Runs if is_tied => return,
+            FirstSync::HasNotWorked if page == Page::Late => return,
+            // It has worked, and by now the next one runs.
+            FirstSync::Runs => FirstSync::Worked,
+            sync => sync,
+        };
         self.act(cx, |copy| {
             match sync {
                 FirstSync::Ended => copy.given_up(),
@@ -276,12 +298,13 @@ impl CopyService {
     }
 }
 
-/// What went wrong with the copy of `vault` after its window was closed.
+/// What became of the copy of `vault` after its window was closed, if somebody
+/// has to know.
 fn say_late(
     state: &mut AppState,
     vault: &Path,
     cloud: Cloud,
-    why: &NotCopied,
+    copied: Copied,
     cx: &mut Context<AppState>,
 ) {
     let name = state.name_in_the_list(vault);
@@ -289,21 +312,28 @@ fn say_late(
         Cloud::ICloudDrive => "iCloud Drive",
         Cloud::OneDrive => "OneDrive",
     };
-    let says = match page_for(why) {
-        // The vault says so itself.
-        Page::NotSignedIn => return,
-        Page::MayBeThere => {
-            crate::tr!(
-                "vault_settings.connect.maybe_there",
-                vault = name,
-                cloud = cloud
-            )
+    let says = match copied {
+        Copied::Not(NotCopied::CopyStays { place, .. }) => {
+            crate::tr!("vault_settings.connect.left", vault = name, place = place)
         }
-        _ => crate::tr!(
+        Copied::Not(NotCopied::NotMade(NotMade::NobodyKnows)) => crate::tr!(
+            "vault_settings.connect.maybe_there",
+            vault = name,
+            cloud = cloud
+        ),
+        // The vault says so itself.
+        Copied::Not(NotCopied::WithoutSignIn { .. }) | Copied::Tied | Copied::Nothing => return,
+        _ if state.has_another_copy(vault) => return,
+        Copied::Not(_) => crate::tr!(
             "vault_settings.connect.no_copy",
             vault = name,
             cloud = cloud
         ),
+        Copied::LockedBefore => {
+            state.say_that_a_lock_came_first(vault, cloud);
+            cx.notify();
+            return;
+        }
     };
     state.leave_pending_notice(says);
     cx.notify();

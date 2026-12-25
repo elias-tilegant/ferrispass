@@ -243,7 +243,8 @@ fn a_vault_behind_another_one_signs_in_for_all_of_its_account(cx: &mut TestAppCo
 }
 
 /// Somebody who was invited to an organization has to sign in there. 0.9.6 does
-/// not write down which one it is, but the address of the file names it.
+/// not write down which one it is, nor the id of the account, but the address of
+/// the file names it. With an id the settings say what is so.
 #[gpui::test]
 fn it_signs_in_where_the_file_is(cx: &mut TestAppContext) {
     let app = bench("where", cx);
@@ -251,19 +252,23 @@ fn it_signs_in_where_the_file_is(cx: &mut TestAppContext) {
     let renamed = "https://renamed.sharepoint.com/sites/Team/v.kdbx";
     let private = "https://onedrive.live.com/?id=v.kdbx";
     let unknown = Some("renamed.onmicrosoft.com");
-    for (tenant, address, expected) in [
-        (None, FILE, Some(ORGANIZATION)),
-        (None, own, Some(ORGANIZATION)),
-        (Some(ORGANIZATION), renamed, Some(ORGANIZATION)),
-        (None, private, None),
+    let ways = [
+        (false, None, FILE, Some(ORGANIZATION)),
+        (false, None, own, Some(ORGANIZATION)),
+        (true, None, FILE, None),
+        (true, Some(ORGANIZATION), renamed, Some(ORGANIZATION)),
+        (false, None, private, None),
         // Microsoft does not know the name, and every sync would fail with it.
-        (None, renamed, None),
-        (unknown, FILE, None),
-    ] {
+        (false, None, renamed, None),
+        (true, unknown, FILE, None),
+    ];
+    for (way, (has_id, tenant, address, expected)) in ways.into_iter().enumerate() {
+        let settings = app.settings("mine");
         let settings = SyncConfig {
             tenant: tenant.map(str::to_owned),
             remote_url: address.into(),
-            ..app.settings("mine")
+            account_id: settings.account_id.clone().filter(|_| has_id),
+            ..settings
         };
         config::save(&settings).unwrap();
         app.microsoft.at.take();
@@ -271,9 +276,9 @@ fn it_signs_in_where_the_file_is(cx: &mut TestAppContext) {
         let service = app.start("mine", cx);
         app.signs_in(&app.me);
         wait(cx);
-        assert_eq!(page(&service, cx), Page::Done, "{tenant:?} {address}");
+        assert_eq!(page(&service, cx), Page::Done, "{way}");
         let now = config::load(&settings.local_path).unwrap().unwrap();
-        assert_eq!(now.tenant.as_deref(), expected, "{tenant:?} {address}");
+        assert_eq!(now.tenant.as_deref(), expected, "{way}");
         let last = app.microsoft.at.borrow().last().cloned();
         assert_eq!(last.as_deref(), Some(expected.unwrap_or("common")));
         config::delete(&settings.local_path).unwrap();
@@ -284,14 +289,16 @@ fn it_signs_in_where_the_file_is(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_old_window_signs_in_there_too(cx: &mut TestAppContext) {
     let app = bench("legacy-window", cx);
-    for (tenant, expected) in [
-        (None, Some(ORGANIZATION)),
-        (Some("renamed.onmicrosoft.com"), None),
+    for (has_id, tenant, expected) in [
+        (false, None, Some(ORGANIZATION)),
+        (true, Some("renamed.onmicrosoft.com"), None),
     ] {
+        let settings = app.settings("mine");
         let settings = SyncConfig {
             tenant: tenant.map(str::to_owned),
             remote_url: FILE.into(),
-            ..app.settings("mine")
+            account_id: settings.account_id.clone().filter(|_| has_id),
+            ..settings
         };
         config::save(&settings).unwrap();
         app.signs_in(&app.me);
@@ -302,7 +309,7 @@ fn the_old_window_signs_in_there_too(cx: &mut TestAppContext) {
         cx.run_until_parked();
         wait(cx);
         let now = config::load(&settings.local_path).unwrap().unwrap();
-        assert_eq!(now.tenant.as_deref(), expected, "{tenant:?}");
+        assert_eq!(now.tenant.as_deref(), expected, "{has_id}");
         assert_eq!(app.stages(cx)[0], SyncStage::UpToDate);
         config::delete(&settings.local_path).unwrap();
     }
@@ -493,6 +500,6 @@ fn whoever_goes_on_is_not_called_back(cx: &mut TestAppContext) {
         });
         says_no(cx);
         cx.run_until_parked();
-        assert_eq!(page(&service, cx), expected, "{who}");
+        assert_eq!(page(&service, cx), expected);
     }
 }

@@ -501,6 +501,14 @@ vault_settings:
     left:
       en: The new copy of “%{vault}” could not be removed. It is at %{place}, and the vault does not sync with it.
       de: Die neue Kopie von „%{vault}“ ließ sich nicht wieder wegräumen. Sie liegt unter %{place}, und der Tresor wird nicht mit ihr abgeglichen.
+    # Somebody disconnected the vault while its copy was being made.
+    arrived:
+      en: “%{vault}” is disconnected, but its new copy was already on its way. It is at %{place}.
+      de: „%{vault}“ ist getrennt, aber die neue Kopie war schon unterwegs. Sie liegt unter %{place}.
+    # Its turn had not come yet.
+    locked_before:
+      en: FerrisPass was locked before “%{vault}” was copied to %{cloud}. The vault is as it was.
+      de: FerrisPass wurde gesperrt, bevor „%{vault}“ nach %{cloud} kopiert war. Der Tresor ist, wie er war.
     # It was fetched while somebody edited an entry.
     is_here:
       en: “%{vault}” is on this Mac now. You find it in the list of your vaults.

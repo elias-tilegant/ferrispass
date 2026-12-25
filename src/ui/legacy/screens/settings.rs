@@ -1152,6 +1152,7 @@ mod tests {
                 notes: String::new(),
                 pub_date: None,
                 candidate_id: None,
+                news: Vec::new(),
             },
             trouble: Trouble::NotReached,
             reason: "no answer".into(),

@@ -69,7 +69,7 @@ impl Microsoft {
                 format!(r#"{{"id": "{id}", "mail": "{name}@{test}.invalid"}}"#),
             );
         }
-        assert!(address.ends_with("/drives/drive/items/file"), "{address}");
+        assert!(address.ends_with("/drives/drive/items/file"));
         if self.lets_in.borrow().contains(id) {
             (
                 200,
@@ -410,10 +410,8 @@ fn a_newer_sign_in_under_the_address_counts_for_its_own_account() {
     app.runs_out("work", 1);
     let has_run_out = |answer: Result<String, ServiceError>| {
         let error = answer.expect_err("somebody has to sign in");
-        assert!(
-            matches!(error, ServiceError::Auth(AuthError::InvalidGrant(_))),
-            "{error}"
-        );
+        let has_run_out = matches!(error, ServiceError::Auth(AuthError::InvalidGrant(_)));
+        assert!(has_run_out);
     };
     has_run_out(app.unlock("vault"));
 
@@ -431,7 +429,7 @@ fn a_newer_sign_in_under_the_address_counts_for_its_own_account() {
     has_run_out(app.unlock("vault"));
     app.microsoft.is_down.set(Some(("me", 0)));
     let error = app.unlock("vault").unwrap_err();
-    assert!(error.is_network(), "{error}");
+    assert!(error.is_network());
     app.microsoft.is_down.set(None);
 
     old::sign_in_again(&app, "vault", "work", 5);
@@ -675,9 +673,9 @@ fn a_sync_that_began_with_the_old_sign_in_takes_the_new_one() {
     let before = app.keychain.reads();
     let error = app.unlock("vault").unwrap_err();
     let ServiceError::Auth(AuthError::InvalidGrant(Some(why))) = error else {
-        panic!("{error}");
+        panic!("it is something else");
     };
-    assert!(why.contains("no stored refresh token"), "{why}");
+    assert!(why.contains("no stored refresh token"));
     // Its own entry before and after, and the one under the address.
     assert_eq!(app.keychain.reads() - before, 3);
     app.entries([]);
@@ -696,17 +694,25 @@ fn nobody_asks_microsoft_for_ever() {
     for number in 1..10 {
         app.runs_out("work", number);
     }
-    let (keychain, count, name) = (app.keychain.clone(), refused.clone(), work);
+    let (keychain, count, name) = (app.keychain.clone(), refused.clone(), work.clone());
     *app.microsoft.before_it_refuses.borrow_mut() = Box::new(move || {
         count.set(count.get() + 1);
         keychain.put(&name, &format!("{name}-{}", count.get() + 1));
     });
     let error = app.unlock("vault").unwrap_err();
-    assert!(
-        matches!(error, ServiceError::Auth(AuthError::InvalidGrant(_))),
-        "{error}"
-    );
+    let has_run_out = matches!(error, ServiceError::Auth(AuthError::InvalidGrant(_)));
+    assert!(has_run_out);
     assert_eq!(refused.get(), 3);
+
+    // What 0.9.6 has left helps out, and does not take the place of a sign-in
+    // that nobody has tried yet.
+    refused.set(0);
+    app.put(&work, "work", 1);
+    app.put(&app.me(), "work", 20);
+    assert_eq!(app.unlock("vault").unwrap(), work);
+    assert_eq!(refused.get(), 3);
+    let of = |number| app.sign_in("work", number);
+    app.entries([(app.me(), of(20)), (work, of(4))]);
     service::disconnect(&app.path("vault")).unwrap();
 }
 
@@ -749,7 +755,7 @@ fn a_new_sign_in_goes_into_the_settings_as_they_are_then() {
     let has_changed = |again| {
         let before = (app.keychain.entries(), app.on_disk("vault"));
         let error = service::persist_reconnect_rebind(again).unwrap_err();
-        assert!(matches!(error, ServiceError::SettingsChanged), "{error}");
+        assert!(matches!(error, ServiceError::SettingsChanged));
         assert_eq!((app.keychain.entries(), app.on_disk("vault")), before);
     };
     service::disconnect(&config.local_path).unwrap();
@@ -798,12 +804,22 @@ fn a_guest_finds_back_to_the_organization() {
     assert_eq!(now.tenant.as_deref(), Some(ORGANIZATION));
     assert_eq!(now.account_id, AccountId::new("at-nordhafen"));
     assert_eq!(app.unlock("vault").unwrap(), "at-nordhafen");
+    assert_eq!(where_to_sign_in(&now).as_deref(), Some(ORGANIZATION));
+
+    // Settings with an id say what is so. Nobody guesses then: the account has
+    // got to the file from home, and has another id at the organization.
+    let at_home = SyncConfig {
+        tenant: None,
+        ..now
+    };
+    assert_eq!(where_to_sign_in(&at_home), None);
 
     // Signing in again asks at no organization either, if the settings name
     // none.
     old::sign_in_again(&app, "vault", "guest", 2);
     let config = app.on_disk("vault").unwrap();
     assert_eq!(config.tenant, None);
+    assert_eq!(where_to_sign_in(&config).as_deref(), Some(ORGANIZATION));
     let now = app
         .sign_in_again(&config, app.new_token("guest", 3))
         .unwrap();
@@ -859,7 +875,7 @@ fn disconnecting_can_be_repeated() {
             app.keychain.set_odd(refuses, Some(odd));
             let error = service::disconnect(&vault).unwrap_err();
             let sign_in_stays = matches!(error, StillConnected::SignInStays(_));
-            assert!(sign_in_stays, "{error}");
+            assert!(sign_in_stays, "{odd:?}");
             assert_eq!(app.on_disk("vault"), Some(settings));
             assert_eq!(app.keychain.read(&work).unwrap(), Some(of(1)));
             assert_eq!(app.unlock("vault").unwrap(), work, "it goes on syncing");
@@ -908,7 +924,7 @@ fn nothing_is_deleted_as_long_as_nobody_knows_who_needs_it() {
     std::fs::create_dir(&unread).unwrap();
     let as_before = || {
         let error = service::disconnect(&app.path("vault")).unwrap_err();
-        assert!(matches!(error, StillConnected::AsBefore(_)), "{error}");
+        assert!(matches!(error, StillConnected::AsBefore(_)));
         assert_eq!(app.keychain.entries().len(), 1);
     };
     as_before();
@@ -1065,7 +1081,7 @@ fn whatever_the_two_programs_do() {
         let leads_nowhere = names.filter(|name| !settings.iter().any(|it| leads_to(it, name)));
         let now: HashSet<_> = leads_nowhere.collect();
         // 0.9.6 forgets the id, and nobody searches for the entry.
-        assert!(is_old || now.is_subset(&left_behind), "{step}: {now:?}");
+        assert!(is_old || now.is_subset(&left_behind), "{step}");
         left_behind = now;
     }
     assert!(noted_ones > 40, "{noted_ones}");

@@ -23,8 +23,8 @@ fn a_new_version_takes_one_line_over_the_foot(cx: &mut TestAppContext) {
             .update(cx, |state, cx| state.pretend_the_update_is(status, cx));
         cx.run_until_parked();
         app.view.read_with(cx, |view, _| {
-            let update = &view.vm.sidebar().expect("the sidebar").update;
-            update.as_ref().map(|update| update.words().to_string())
+            let line = &view.vm.sidebar().expect("the sidebar").news;
+            line.as_ref().map(|line| line.words().to_string())
         })
     };
     let before = trash(cx);
@@ -40,7 +40,14 @@ fn a_new_version_takes_one_line_over_the_foot(cx: &mut TestAppContext) {
         assert_eq!(hint(cx), None);
     }
     let words = becomes(cx, UpdateStatus::Available(info()));
-    assert_eq!(words.as_deref(), Some("Install version 1.1.0"));
+    assert_eq!(words.as_deref(), Some("Install version 1.1"));
+    let hole = serde_json::json!([{"version": "1.1.0", "security": {}}]);
+    let secure = UpdateInfo {
+        news: crate::news::from_manifest(hole),
+        ..info()
+    };
+    let words = becomes(cx, UpdateStatus::Available(secure));
+    assert_eq!(words.as_deref(), Some("Install security update"));
     let line = hint(cx).expect("the line");
     assert!(line.bottom() < before.y);
     assert_eq!(trash(cx), before, "the foot does not move");
@@ -52,33 +59,8 @@ fn a_new_version_takes_one_line_over_the_foot(cx: &mut TestAppContext) {
             progress: 0.4,
         },
     );
-    assert_eq!(words.as_deref(), Some("Downloading version 1.1.0"));
+    assert_eq!(words.as_deref(), Some("Downloading version 1.1"));
     assert_eq!(hint(cx), Some(line), "it stays where it is");
     let words = becomes(cx, UpdateStatus::ReadyToRestart(info()));
-    assert_eq!(words.as_deref(), Some("Restart for version 1.1.0"));
-}
-
-/// What failed after somebody asked for it does not go without a word. Why it
-/// did stands in the settings, and a press leads there.
-#[gpui::test]
-fn a_version_that_was_not_installed_leads_to_the_settings(cx: &mut TestAppContext) {
-    let app = open(cx, consultant());
-    app.state.update(cx, |state, cx| {
-        let failed = UpdateStatus::InstallFailed {
-            info: info(),
-            trouble: Trouble::WrongPlace,
-            reason: "/Volumes/geheim".into(),
-            release_changed: false,
-        };
-        state.pretend_the_update_is(failed, cx);
-    });
-    cx.run_until_parked();
-    app.view.read_with(cx, |view, _| {
-        let update = &view.vm.sidebar().expect("the sidebar").update;
-        let words = update.as_ref().map(|update| update.words().to_string());
-        assert_eq!(words.as_deref(), Some("Version 1.1.0 not installed"));
-    });
-    let line = app.at(cx, "fp-hint-line").expect("the line");
-    app.click(cx, line.center());
-    assert_eq!(app.overlay(cx), Overlay::Settings);
+    assert_eq!(words.as_deref(), Some("Restart for version 1.1"));
 }

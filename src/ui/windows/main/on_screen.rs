@@ -38,7 +38,7 @@ use crate::ui::vm::question::QUESTION_RESTS;
 use crate::ui::vm::security::MainAction;
 
 /// What the last frame showed, and from when on a press means it.
-pub(super) struct Drawn<T> {
+pub(crate) struct Drawn<T> {
     what: Option<T>,
     counts_from: Option<Instant>,
 }
@@ -71,7 +71,7 @@ impl<T: PartialEq> Drawn<T> {
     }
 
     /// Whether a press that began at `at` means `now`, what is there by now.
-    fn is_meant(&self, now: Option<&T>, at: Instant) -> bool {
+    pub fn is_meant(&self, now: Option<&T>, at: Instant) -> bool {
         now.is_some()
             && self.what.as_ref() == now
             && self.counts_from.is_some_and(|from| at >= from)
@@ -194,6 +194,9 @@ pub(super) struct Noticed {
 
 impl MainView {
     pub(super) fn the_entry(&self) -> Option<TheEntry> {
+        if self.shows_news() {
+            return None;
+        }
         let (key, in_trash, starred) = match self.vm.page()? {
             Page::Entry(page) => (&page.key, page.in_trash, page.starred),
             Page::Folder(page) => (&page.key, page.in_trash, false),
@@ -226,7 +229,7 @@ impl MainView {
 
     /// A question has its answers where that button is.
     pub(super) fn the_advice(&self) -> Option<TheAdvice> {
-        if self.vm.asks() || self.deleting.is_some() {
+        if self.vm.asks() || self.deleting.is_some() || self.shows_news() {
             return None;
         }
         Some(TheAdvice {
@@ -235,8 +238,15 @@ impl MainView {
         })
     }
 
-    /// What ⌘Z takes back.
+    pub(super) fn the_versions(&self) -> Option<TheVersions> {
+        self.vm.the_versions().filter(|_| !self.shows_news())
+    }
+
+    /// What ⌘Z takes back. The head of the list says it.
     pub(super) fn the_undo(&self, cx: &App) -> Option<Step> {
+        if self.shows_news() {
+            return None;
+        }
         let now = cx.background_executor().now();
         self.vm.undo_step(now).cloned()
     }
@@ -299,7 +309,7 @@ impl MainView {
     pub(super) fn notice(&mut self, by_hand: bool, cx: &mut Context<Self>) {
         let (entry, buttons, undo) = (self.the_entry(), self.the_buttons(), self.the_undo(cx));
         let places = self.the_places();
-        let (advice, versions) = (self.the_advice(), self.vm.the_versions());
+        let (advice, versions) = (self.the_advice(), self.the_versions());
         let before = &mut self.noticed;
         let rests = |at_once| {
             if at_once {
@@ -402,7 +412,7 @@ impl MainView {
     ) -> bool {
         self.catch_up(window, cx);
         let drawn = &self.page_pane.read(cx).shown_versions;
-        self.sees_the_vault(cx) && drawn.is_meant(self.vm.the_versions().as_ref(), at)
+        self.sees_the_vault(cx) && drawn.is_meant(self.the_versions().as_ref(), at)
     }
 
     /// The way in for ⌘Z, and for the verb in the head of the list.

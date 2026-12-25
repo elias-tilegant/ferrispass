@@ -175,6 +175,7 @@ fn tab_stays_in_the_dialog(cx: &mut TestAppContext) {
                 notes: "- A new window".into(),
                 pub_date: None,
                 candidate_id: None,
+                news: Vec::new(),
             },
         },
     ] {

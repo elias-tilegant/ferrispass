@@ -436,6 +436,20 @@ mod tests {
         });
     }
 
+    /// The open vault at `vault` is syncing, so a push waits there and does not go
+    /// out.
+    fn a_sync_is_under_way(state: &mut AppState, vault: &Path) {
+        let none = String::new();
+        state.sync = Some(SyncBinding {
+            config: SyncConfig::new_icloud(vault.into(), vault.into(), none.clone(), none),
+            access_token: AccessToken::provider_placeholder(),
+        });
+        state.sync_status = SyncStatus::Syncing;
+        let owner = state.sync_session_for(vault).expect("its sync session");
+        let sync = QueuedSync::new(owner);
+        state.syncs_in_flight.insert(vault.to_path_buf(), sync);
+    }
+
     /// The failed save was to be followed by a push. The one that works brings
     /// it along, also if it is a save that has none of its own. Nobody asked
     /// for it just then, so it must not open a question over other work.
@@ -457,12 +471,7 @@ mod tests {
                 panic!("the vault is open");
             };
             path.clone_from(&there);
-            // A sync is under way, so the push waits here instead of going out.
-            state.sync_status = SyncStatus::Syncing;
-            let owner = state.sync_session_for(&there).expect("its sync session");
-            state
-                .syncs_in_flight
-                .insert(there.clone(), QueuedSync::new(owner));
+            a_sync_is_under_way(state, &there);
             state.save_async_local_only(cx);
         });
         cx.run_until_parked();
@@ -541,11 +550,7 @@ mod tests {
                 panic!("the vault is open");
             };
             path.clone_from(&there);
-            state.sync_status = SyncStatus::Syncing;
-            let owner = state.sync_session_for(&there).expect("its sync session");
-            state
-                .syncs_in_flight
-                .insert(there.clone(), QueuedSync::new(owner));
+            a_sync_is_under_way(state, &there);
         });
         (state, there, session)
     }
@@ -650,6 +655,7 @@ mod tests {
             true,
             Vec::new(),
             generation,
+            true,
             cx,
         );
     }

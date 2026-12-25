@@ -22,7 +22,7 @@ mod bar;
 mod calendar;
 mod day_field;
 mod first;
-mod hang;
+pub(super) mod hang;
 mod list_end;
 mod page;
 mod row;
