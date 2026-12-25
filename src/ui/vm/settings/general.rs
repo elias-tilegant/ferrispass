@@ -685,5 +685,18 @@ mod tests {
         cx.run_until_parked();
         let command = page(cx).command.expect("it is still there");
         assert_eq!(command.about.tone, Tone::Bad);
+
+        // What to do with the copy of the app is there while the copy is.
+        let kept = "/Applications/.FerrisPass-old";
+        state.update(cx, |state, cx| {
+            let unresolved = Trouble::Unresolved { kept: kept.into() };
+            state.pretend_the_update_is(failed(unresolved), cx);
+        });
+        let put_back = tr!("app_settings.updates.put_back");
+        for (files, has_copy) in [(&[kept][..], true), (&[], false)] {
+            finder::shown::there_is(files);
+            let about = page(cx).updates.about.text;
+            assert_eq!(about.contains(put_back.as_ref()), has_copy);
+        }
     }
 }
