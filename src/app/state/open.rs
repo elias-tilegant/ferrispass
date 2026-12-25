@@ -247,6 +247,7 @@ impl AppState {
             // Remember the vault for next launch's auto-resume + the
             // Welcome screen's Recents list.
             self.push_recent(opened.clone(), cx);
+            self.greet();
             self.note_unlocked_with_the_new_password(&opened);
             // They unlocked it to get its changes saved, so whatever has to
             // be decided for that comes up now.

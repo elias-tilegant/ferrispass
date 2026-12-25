@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::app::actions;
-use crate::update::UpdateInfo;
+use crate::update::fake;
 
 const NAME: EntryField = EntryField::Title;
 
@@ -21,12 +21,7 @@ fn every_overlay() -> [Overlay; 11] {
         Overlay::AddVault,
         Overlay::About,
         Overlay::WhatsNew {
-            info: UpdateInfo {
-                version: "0.9.5".into(),
-                notes: String::new(),
-                pub_date: None,
-                candidate_id: None,
-            },
+            info: fake::info("0.9.5"),
         },
         Overlay::AddGroup {
             parent_group_id: group_id.clone(),

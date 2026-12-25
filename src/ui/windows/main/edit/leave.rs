@@ -40,7 +40,11 @@ impl MainView {
         self.leave_then(Self::back_to_reading, window, cx);
     }
 
-    pub(super) fn back_to_reading(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::ui::windows::main) fn back_to_reading(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.take_focus(window, cx);
     }
 

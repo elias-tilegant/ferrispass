@@ -10,6 +10,9 @@
 //! | no favorites | balances a starfish on his head | the pointer on him: it wobbles |
 //! | the welcome | sits on his chest with the key | once by himself, then the pointer on him: he waves |
 //! | a vault was made or opened | laughs, both claws up | once by himself: he hops twice |
+//! | a version that has moved things | carries his chest over his head | a click: he lifts it |
+//! | a version with small corrections | holds a broom | a click: he sweeps |
+//! | "About FerrisPass" | sits on his chest with the key | his eyes follow the pointer, a click turns the key |
 //!
 //! Every moment has a still picture, and that is what stands there almost
 //! all the time. Nothing is drawn while nothing moves: he watches the
@@ -53,12 +56,16 @@ enum Scene {
     StarIsTaken,
     Welcome,
     Glad,
+    MovedHouse,
+    Swept,
+    AtHome,
 }
 
 impl Scene {
     fn view(self) -> View {
         match self {
             Self::MadeRoom => poses::WITH_HIS_THINGS,
+            Self::Swept => poses::WITH_THE_BROOM,
             _ => poses::ALONE,
         }
     }
@@ -67,10 +74,11 @@ impl Scene {
     fn width(self) -> f32 {
         match self {
             Self::Waiting | Self::Sleeping => 90.0,
-            Self::UpsideDown => 108.0,
+            Self::UpsideDown | Self::MovedHouse => 108.0,
+            Self::Swept => 116.0,
             Self::MadeRoom => 286.0,
             Self::StarIsTaken => 140.0,
-            Self::Welcome => 180.0,
+            Self::Welcome | Self::AtHome => 180.0,
             Self::Glad => 220.0,
         }
     }
@@ -83,7 +91,28 @@ impl Scene {
             Self::UpsideDown => poses::SHAKE_OUT,
             Self::StarIsTaken => poses::WOBBLE,
             Self::Glad => poses::HOPS,
+            Self::MovedHouse => poses::LIFT,
+            Self::Swept => poses::SWEEP,
+            Self::AtHome => poses::TURN,
         }
+    }
+
+    /// Where he looks while nobody points anywhere, if his eyes can turn.
+    fn looks(self) -> Look {
+        match self {
+            Self::AtHome => poses::AT_THE_PAGE,
+            _ => AHEAD,
+        }
+    }
+
+    /// Whether his eyes follow the pointer.
+    fn watches(self) -> bool {
+        matches!(self, Self::Waiting | Self::AtHome)
+    }
+
+    /// Whether a click on him sets him off, and not the pointer alone.
+    fn wants_a_click(self) -> bool {
+        self.watches() || matches!(self, Self::MovedHouse | Self::Swept)
     }
 
     fn picture(self, holds: Holds, look: Look, peek: Option<Peek>, at: Duration) -> Vec<Part> {
@@ -96,13 +125,17 @@ impl Scene {
             Self::StarIsTaken => poses::star_is_taken(at),
             Self::Welcome => poses::waiting(Holds::Key, poses::AT_THE_PAGE, at),
             Self::Glad => poses::glad(at),
+            Self::MovedHouse => poses::moved_house(at),
+            Self::Swept => poses::sweeps(at),
+            Self::AtHome => poses::turns_the_key(look, at),
         }
     }
 
-    /// The first start has him on the ground of its window.
+    /// The first start and "About FerrisPass" have him on the ground of their
+    /// window.
     fn before(self) -> Before {
         match self {
-            Self::Welcome | Self::Glad => Before::Ground,
+            Self::Welcome | Self::Glad | Self::AtHome => Before::Ground,
             _ => Before::Page,
         }
     }
@@ -196,6 +229,30 @@ impl FerrisMoment {
         Self::new(id, Scene::Glad)
     }
 
+    /// The page about a version that has moved things, for somebody who has
+    /// nothing to do and has lost nothing.
+    pub fn moved_house(id: impl Into<ElementId>) -> Self {
+        Self::new(id, Scene::MovedHouse)
+    }
+
+    /// The page about a version with small corrections, on the same terms.
+    pub fn swept(id: impl Into<ElementId>) -> Self {
+        Self::new(id, Scene::Swept)
+    }
+
+    /// "About FerrisPass", on the ground of its window. He does nothing by
+    /// himself.
+    pub fn at_home(id: impl Into<ElementId>) -> Self {
+        Self::new(id, Scene::AtHome)
+    }
+
+    /// Whether he was drawn last as this moment has him at rest.
+    #[cfg(test)]
+    pub(crate) fn rests_there(&self) -> bool {
+        let still = (self.scene).picture(self.holds, self.scene.looks(), None, Duration::ZERO);
+        super::drawings::last() == still
+    }
+
     /// The width in points at text size 13.
     pub fn width(mut self, points: f32) -> Self {
         self.width = points;
@@ -240,11 +297,13 @@ struct Gaze {
 }
 
 impl Gaze {
-    const AHEAD: Self = Self {
-        from: AHEAD,
-        to: AHEAD,
-        began: None,
-    };
+    const fn resting(look: Look) -> Self {
+        Self {
+            from: look,
+            to: look,
+            began: None,
+        }
+    }
 
     /// Where he looks at `now`, and whether his eyes still move.
     fn at(&self, now: Instant) -> (Look, bool) {
@@ -327,7 +386,7 @@ impl Play {
             scene,
             holds,
             began: None,
-            gaze: Gaze::AHEAD,
+            gaze: Gaze::resting(scene.looks()),
             peek: None,
             rests_until: None,
             greets,
@@ -341,7 +400,7 @@ impl Play {
     /// Back to the still picture, without a way there.
     fn settle(&mut self) {
         self.began = None;
-        self.gaze = Gaze::AHEAD;
+        self.gaze = Gaze::resting(self.scene.looks());
         self.peek = None;
         self.greets_at = None;
         self.later = None;
@@ -432,8 +491,9 @@ impl Play {
         }
         let now = cx.background_executor().now();
         match self.scene {
-            Scene::Waiting => {
-                let look = at.and_then(|at| at.watched).unwrap_or(AHEAD);
+            Scene::Waiting | Scene::AtHome => {
+                let look = at.and_then(|at| at.watched);
+                let look = look.unwrap_or(self.scene.looks());
                 if self.gaze.turn_to(look, now) {
                     cx.notify();
                 }
@@ -451,8 +511,8 @@ impl Play {
                     self.set_off(now, cx);
                 }
             }
-            // Once is enough.
-            Scene::Glad => {}
+            // Once is enough, or a click is what he waits for.
+            Scene::Glad | Scene::MovedHouse | Scene::Swept => {}
         }
     }
 }
@@ -551,7 +611,7 @@ fn listen(play: &Entity<Play>, him: gpui::Hitbox, covered: bool, window: &mut Wi
             let clicked = him.is_hovered(window) && may_move(covered, window, cx);
             play.update(cx, |play, cx| {
                 let clicked = std::mem::take(&mut play.pressed) && clicked;
-                if clicked && play.scene == Scene::Waiting {
+                if clicked && play.scene.wants_a_click() {
                     let now = cx.background_executor().now();
                     play.set_off(now, cx);
                 }
@@ -568,7 +628,7 @@ impl RenderOnce for FerrisMoment {
             let peek = peeking(elapsed)
                 .filter(|open| *open > 0.0)
                 .map(|open| looks_out(look.unwrap_or(poses::PEEKS_AT), open));
-            let picture = scene.picture(holds, look.unwrap_or(AHEAD), peek, elapsed);
+            let picture = scene.picture(holds, look.unwrap_or(scene.looks()), peek, elapsed);
             return super::figure(picture, view, scene.before(), self.width);
         }
 
@@ -797,10 +857,25 @@ mod tests {
         FerrisMoment::glad("him")
     }
 
+    fn moved_house() -> FerrisMoment {
+        FerrisMoment::moved_house("him")
+    }
+
+    fn swept() -> FerrisMoment {
+        FerrisMoment::swept("him")
+    }
+
+    fn at_home() -> FerrisMoment {
+        FerrisMoment::at_home("him")
+    }
+
     /// Every moment with a motion, how it is set off, and its still picture.
     type SetOff = (fn() -> FerrisMoment, fn(&mut Stage), Scene);
-    const SET_OFF: [SetOff; 5] = [
+    const SET_OFF: [SetOff; 8] = [
         (waiting, |stage| stage.click_him(), Scene::Waiting),
+        (moved_house, |stage| stage.click_him(), Scene::MovedHouse),
+        (swept, |stage| stage.click_him(), Scene::Swept),
+        (at_home, |stage| stage.click_him(), Scene::AtHome),
         (upside_down, |stage| stage.point_at_him(), Scene::UpsideDown),
         (made_room, |stage| stage.point_at_him(), Scene::MadeRoom),
         (
@@ -812,11 +887,17 @@ mod tests {
     ];
 
     fn still(scene: Scene) -> Vec<Part> {
-        scene.picture(Holds::Plug, AHEAD, None, Duration::ZERO)
+        scene.picture(Holds::Plug, scene.looks(), None, Duration::ZERO)
     }
 
     fn at(scene: Scene, look: Look, ms: u64) -> Vec<Part> {
         scene.picture(Holds::Plug, look, None, Duration::from_millis(ms))
+    }
+
+    /// "About FerrisPass" has the Ferris of the first start.
+    #[test]
+    fn at_home_he_looks_as_he_did_at_first() {
+        assert_eq!(still(Scene::AtHome), still(Scene::Welcome));
     }
 
     /// Where his eyes are in the picture drawn last, to the right.
@@ -884,7 +965,7 @@ mod tests {
             stage.point_away();
             set_off(&mut stage);
             stage.next_frame(100);
-            if scene != Scene::Waiting {
+            if !scene.watches() {
                 let now = drawings::last();
                 assert_eq!(now, at(scene, AHEAD, 400), "{scene:?} began again");
             }
@@ -1165,7 +1246,8 @@ mod tests {
     #[gpui::test]
     fn no_moment_has_a_node(cx: &mut TestAppContext) {
         let window = [waiting, turned_in, upside_down, made_room, star_is_taken];
-        for moment in window.into_iter().chain([welcome, glad]) {
+        let others = [welcome, glad, moved_house, swept, at_home];
+        for moment in window.into_iter().chain(others) {
             let (id, role) = probe::in_frame(cx, move |window, cx| {
                 let figure = RenderOnce::render(moment(), window, cx).into_element();
                 (gpui::Element::id(&figure), probe::node_of(&figure).0)

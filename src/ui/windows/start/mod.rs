@@ -69,7 +69,7 @@ use secret_keys::SecretKeys;
 use slots::Slots;
 pub(crate) use window::{
     closed, cover, handle, is_in_front_of_the_main_one, is_wanted, open, open_another,
-    open_the_main_window, with_the_main_window,
+    open_the_main_window, titlebar, with_the_main_window,
 };
 
 /// How long the button says "Copied".

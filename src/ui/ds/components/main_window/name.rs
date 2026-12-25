@@ -103,7 +103,7 @@ pub(super) fn joins(c: char) -> bool {
 
 /// Where each character of `text` starts, as somebody sees them. A family of
 /// four is one, and so is a letter with its accent.
-pub(super) fn starts(text: &str) -> impl Iterator<Item = usize> {
+pub(in crate::ui::ds::components) fn starts(text: &str) -> impl Iterator<Item = usize> {
     let mut joined = false;
     text.char_indices().filter_map(move |(at, c)| {
         let own = !joins(c) && !joined;

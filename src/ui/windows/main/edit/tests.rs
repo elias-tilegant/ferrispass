@@ -14,6 +14,7 @@ mod kept;
 mod kinds;
 mod leaving;
 mod lists;
+mod news;
 mod random;
 mod room;
 mod saving;

@@ -364,6 +364,8 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The head of the list says how to take it back.
+        self.leave_news(cx);
         self.acted(window, cx);
         let Some(key) = self.vm.folder_key(folder) else {
             return;

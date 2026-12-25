@@ -75,6 +75,7 @@ impl AppState {
         self.parked_order.insert(0, path.clone());
         self.count_typed_unlock(&path, cx);
         self.list_behind(path.clone(), cx);
+        self.greet();
         self.try_restore_sync_binding(path, cx);
         cx.notify();
         true

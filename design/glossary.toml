@@ -28,6 +28,8 @@ forbidden_starts = ["Fehler:", "Error:"]
 capitals = [
     "PRD", "QAS", "DEV", "SBX", "SID", "SAP", "GUI", "USB", "VPN", "RDP", "SSH",
     "PIN", "PDF", "IT", "ID", "OK", "CLI", "URL", "EWM", "S/4", "WLAN", "QR",
+    # Names of licenses.
+    "GPL", "ISC", "SIL",
 ]
 
 # German speaks to the reader with "du". The polite forms are wrong anywhere;

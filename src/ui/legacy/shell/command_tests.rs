@@ -114,6 +114,11 @@ fn no_command_acts_on_an_entry_under_a_dialog(cx: &mut TestAppContext) {
             "{name}"
         );
         app.leave_the_editor(cx);
+        if name == "OpenWhatsNew" {
+            // The dialog made room for its page. That hides the entry too, and
+            // the commands after it are to meet the dialog alone.
+            app.keys(cx, "escape");
+        }
         ran.insert(name.to_string());
     }
     for name in [
@@ -189,6 +194,7 @@ fn every_overlay(app: &Opened, cx: &mut TestAppContext) -> Vec<Overlay> {
                 notes: String::new(),
                 pub_date: None,
                 candidate_id: None,
+                news: Vec::new(),
             },
         },
         Overlay::About,

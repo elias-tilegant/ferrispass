@@ -51,8 +51,10 @@ use gpui_component::Icon;
 use gpui_component::input::InputState;
 use zeroize::Zeroizing;
 
+use crate::about;
 use crate::main_window::editor::Moment as Editing;
 use crate::main_window::{self, Scene};
+use crate::news;
 use crate::settings;
 use crate::start;
 
@@ -107,6 +109,8 @@ pub enum Page {
     MainWindowNoFolders,
     MainWindowEditor,
     MainWindowHardCases,
+    WhatsNew,
+    AnUpdate,
     Security,
     Settings,
     /// The editor of an entry in one of its states, in both sizes of the
@@ -114,6 +118,7 @@ pub enum Page {
     Editor(Editing),
     FirstStart,
     FirstStartShared,
+    About,
     Glyphs,
     StatusShapes,
     KitGlyphs,
@@ -167,12 +172,15 @@ impl Page {
         Page::MainWindowEditor,
     ];
 
-    const LAST: [Page; 8] = [
+    const LAST: [Page; 11] = [
         Page::MainWindowHardCases,
+        Page::WhatsNew,
+        Page::AnUpdate,
         Page::Security,
         Page::Settings,
         Page::FirstStart,
         Page::FirstStartShared,
+        Page::About,
         Page::Glyphs,
         Page::StatusShapes,
         Page::KitGlyphs,
@@ -207,10 +215,13 @@ impl Page {
             Page::MainWindowEditor => "Editor parts",
             Page::Editor(moment) => moment.named().0,
             Page::MainWindowHardCases => "Main window, long names",
+            Page::WhatsNew => "What's new",
+            Page::AnUpdate => "An update",
             Page::Security => "Security",
             Page::Settings => "Settings parts",
             Page::FirstStart => "First start, a vault of one's own",
             Page::FirstStartShared => "First start, a shared vault",
+            Page::About => "About FerrisPass",
             Page::Glyphs => "glyphs",
             Page::StatusShapes => "status shapes",
             Page::KitGlyphs => "Kit glyphs",
@@ -246,9 +257,11 @@ impl Page {
             | Page::MainWindowEditor
             | Page::Editor(_)
             | Page::MainWindowHardCases => &["main_window"],
+            Page::WhatsNew | Page::AnUpdate => &["news"],
             Page::Security => &["security"],
             Page::Settings => &["settings"],
             Page::FirstStart | Page::FirstStartShared => &["start"],
+            Page::About => &["about"],
             Page::Glyphs | Page::StatusShapes | Page::KitGlyphs => &[],
         }
     }
@@ -298,10 +311,13 @@ impl Page {
             Page::MainWindowEditor => "gallery-main-window-editor",
             Page::Editor(moment) => moment.named().1,
             Page::MainWindowHardCases => "gallery-main-window-hard-cases",
+            Page::WhatsNew => "gallery-whats-new",
+            Page::AnUpdate => "gallery-an-update",
             Page::Security => "gallery-security",
             Page::Settings => "gallery-settings",
             Page::FirstStart => "gallery-first-start",
             Page::FirstStartShared => "gallery-first-start-shared",
+            Page::About => "gallery-about",
             Page::Glyphs => "gallery-glyphs",
             Page::StatusShapes => "gallery-status-shapes",
             Page::KitGlyphs => "gallery-kit-glyphs",
@@ -339,9 +355,11 @@ pub struct Samples {
     /// window beside the first one does.
     pub window: main_window::Samples,
     pub small_window: main_window::Samples,
+    pub news: news::Samples,
     settings: settings::Samples,
     /// The same for the pages of the first start.
     pub start: start::Samples,
+    about: about::Samples,
     /// What the lock screen on the page "Ferris" shows, and how many vaults
     /// were made there.
     night: Night,
@@ -378,8 +396,10 @@ impl Samples {
             kit_glyphs: kit_glyphs(),
             window: main_window::Samples::new(false, window, cx),
             small_window: main_window::Samples::new(true, window, cx),
+            news: news::Samples::new(),
             settings: settings::Samples::new(cx),
             start: start::Samples::new(window, cx),
+            about: about::Samples::new(),
             night: Night::default(),
             new_vaults: Rc::default(),
         };
@@ -465,10 +485,13 @@ pub fn page(page: Page, samples: &Samples, cx: &App) -> AnyElement {
         }
         Page::Editor(moment) => editor_windows(samples, moment, cx),
         Page::MainWindowHardCases => main_window::hard_cases::page(&samples.window, cx),
+        Page::WhatsNew => news::page(&samples.news, &samples.window, news::RUNNING, cx),
+        Page::AnUpdate => news::page(&samples.news, &samples.window, news::OFFERED, cx),
         Page::Security => main_window::security::page(&samples.window, cx),
         Page::Settings => settings::page(&samples.settings, cx),
         Page::FirstStart => start::page(&samples.start, start::MAKE, cx),
         Page::FirstStartShared => start::page(&samples.start, start::JOIN, cx),
+        Page::About => about::page(&samples.about),
         Page::Glyphs => glyphs(cx),
         Page::StatusShapes => status_shapes(cx),
         Page::KitGlyphs => kit_glyph_page(samples, cx),
@@ -1933,6 +1956,14 @@ fn ferris(samples: &Samples) -> Div {
             cell(
                 "no favorites: point at him",
                 OnASheet(FerrisMoment::star_is_taken("ferris-star"), 240.0),
+            ),
+            cell(
+                "a version that has moved things: click him",
+                OnASheet(FerrisMoment::moved_house("ferris-moved"), 240.0),
+            ),
+            cell(
+                "a version with small corrections: click him",
+                OnASheet(FerrisMoment::swept("ferris-swept"), 240.0),
             ),
             cell(
                 "a new vault: he waves once by himself, then point at him",

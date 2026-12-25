@@ -10,7 +10,7 @@ use super::super::versions::line_id;
 use super::edit::tests::Saved;
 use super::unseen::Dice;
 use super::*;
-use crate::app::actions::{DuplicateEntry, EditEntry, MainPrimary, MoveEntryToGroup};
+use crate::app::actions::{DuplicateEntry, EditEntry, MainPrimary, MoveEntryToGroup, OpenWhatsNew};
 use crate::app::services::settings::change_in_memory;
 use crate::keepass::{BroughtBack, append_version};
 use crate::ui::ds::components::main_window::heard;
@@ -760,6 +760,57 @@ fn a_late_press_brings_nothing_back(cx: &mut TestAppContext) {
     });
     assert_eq!(app.on_versions(cx), Some(None), "the list, anew");
     assert!(app.password_of_today(cx, &key).as_deref() == Some("pw-of-another-mac"));
+}
+
+/// The page about a version of FerrisPass lies over one of the entry. What it
+/// showed is covered, a press that was on its way does nothing, and Escape
+/// leads back to where somebody was.
+#[gpui::test]
+fn the_page_about_the_app_leads_back_to_the_version(cx: &mut TestAppContext) {
+    let app = open(cx, with_versions());
+    app.the_sync_does(cx, keeps_no_versions);
+    let key = app.open_a_version(cx, 1);
+    app.old_eye(cx);
+    assert!(app.old_password_on_screen(cx).is_some());
+    let press = |cx: &mut TestAppContext| {
+        app.with(cx, |view, window, cx| {
+            view.bring_back(&ClickEvent::default(), window, cx);
+        });
+    };
+    press(cx);
+    assert!(app.asks(cx), "a question first");
+
+    app.dispatch(cx, &OpenWhatsNew);
+    assert!(app.at(cx, "fp-news").is_some());
+    assert!(!app.asks(cx), "it is gone");
+    app.wait(cx, A_MOMENT);
+    press(cx);
+    assert!(!app.asks(cx), "nobody sees what it means");
+    app.with(cx, |view, _, _| assert!(view.the_versions().is_none()));
+
+    app.keys(cx, "escape");
+    assert!(app.at(cx, "fp-news").is_none());
+    assert_eq!(app.on_versions(cx), Some(Some(1)), "the same version");
+    assert!(app.old_password_on_screen(cx).is_none(), "covered");
+
+    // It is on the screen again with the next frame, and not before.
+    let means = |cx: &mut TestAppContext, closes: bool| {
+        app.wait(cx, A_MOMENT);
+        app.with(cx, |view, window, cx| {
+            if closes {
+                view.close_news(window, cx);
+            }
+            let now = cx.background_executor().now();
+            view.means_the_versions(now, window, cx)
+        })
+    };
+    assert!(means(cx, false));
+    app.dispatch(cx, &OpenWhatsNew);
+    assert!(!means(cx, true));
+    assert!(means(cx, false));
+    app.keys(cx, "escape");
+    assert_eq!(app.on_versions(cx), Some(None), "and the list before it");
+    assert!(app.password_of_today(cx, &key).as_deref() == Some(PASSWORDS[3]));
 }
 
 /// The vault refuses, because the entry is another one than the page knows.

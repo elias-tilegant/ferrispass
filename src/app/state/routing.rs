@@ -175,6 +175,7 @@ impl AppState {
             | Overlay::VaultSwitcher
             | Overlay::AddVault
             | Overlay::WhatsNew { .. }
+            | Overlay::News(_)
             | Overlay::About => false,
         };
         if goes_along {

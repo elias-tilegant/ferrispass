@@ -713,6 +713,8 @@ impl MainView {
 
     fn begin(&mut self, mut session: EditSession, window: &mut Window, cx: &mut Context<Self>) {
         self.close_menu(window, cx);
+        // It would stand where the form is drawn.
+        self.leave_news(cx);
         self.hide_secrets(cx);
         self.told = None;
         self.deleting = None;
