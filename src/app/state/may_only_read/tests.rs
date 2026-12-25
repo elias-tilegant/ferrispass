@@ -1068,6 +1068,39 @@ fn an_own_entry_is_no_question(cx: &mut TestAppContext) {
 }
 
 /// What an entry has in its fields, if there is anything.
+/// The same next to another program that writes the file on this Mac.
+#[gpui::test]
+fn an_own_entry_is_no_question_after_another_program(cx: &mut TestAppContext) {
+    at_home!("an_own_entry_is_no_question_after_another_program");
+    let all = All::new(2, cx);
+    let reader = &all.reader;
+    all.onedrive.may_write.set(true);
+    reader.add("Mine", cx);
+    reader.edit("Entry 00", "mine", cx);
+    let merged =
+        |cx: &mut TestAppContext| (reader.state).update(cx, |it, _| it.take_merged_files());
+    for (round, brings_something) in [true, false].into_iter().enumerate() {
+        let mut db = Database::parse(&fs::read(&reader.vault).unwrap(), key()).unwrap();
+        if brings_something {
+            let mut top = db.root_mut();
+            top.add_entry().set_unprotected(fields::TITLE, "Theirs");
+        }
+        fs::write(&reader.vault, bytes_of(&db)).unwrap();
+        reader.add(&format!("Mine {round}"), cx);
+        let saved = reader
+            .state
+            .read_with(cx, |state, _| state.save_status().clone());
+        assert_eq!(saved, SaveStatus::Saved, "round {round}");
+        assert_eq!(merged(cx).len(), usize::from(brings_something));
+        let file = Database::parse(&fs::read(&reader.vault).unwrap(), key()).unwrap();
+        let in_the_file = titles(&file);
+        for title in ["Mine", "Theirs", &format!("Mine {round}")] {
+            assert!(in_the_file.contains(title), "round {round}");
+        }
+        assert!(reader.is_up_to_date(cx), "round {round}");
+    }
+}
+
 fn fields_of(db: &Database, title: &str) -> BTreeSet<(String, String)> {
     let entry = db.entry(entry_called(db, title)).unwrap();
     let all = entry.fields.iter();

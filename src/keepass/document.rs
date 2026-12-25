@@ -436,6 +436,12 @@ impl VaultDocument {
         &self.database
     }
 
+    /// The vault as it would be read from its file again, to compare it with
+    /// another file.
+    pub(crate) fn database_as_saved(&self) -> Database {
+        super::merge::as_saved(self.database.clone())
+    }
+
     /// Cheap O(1) clone of the snapshot - used by hot render paths to avoid the
     /// expensive deep-clone of the group tree + every entry. `Arc` (not `Rc`) so
     /// the document can be built on a background thread before being handed to UI.
