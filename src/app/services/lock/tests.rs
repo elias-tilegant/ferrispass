@@ -199,6 +199,28 @@ fn a_quit_that_asked_nobody_wipes_too(cx: &mut TestAppContext) {
     assert_eq!(app.pasteboard.ledger().text, None);
 }
 
+/// A file of an entry that is being saved to a disk when the vault locks, and
+/// when the app ends. Then too only the hook runs, and it waits for the disk.
+#[gpui::test]
+fn a_file_that_is_half_saved_goes(cx: &mut TestAppContext) {
+    if !run_in_own_home(module_path!(), "a_file_that_is_half_saved_goes") {
+        return;
+    }
+    let app = bench(cx);
+    let folder = tempfile::tempdir().expect("a folder");
+    let files = || std::fs::read_dir(folder.path()).expect("it").count();
+    app.unlock("Work", cx);
+    cx.update(|cx| save_file::tests::half_written(folder.path(), cx));
+    assert_eq!(files(), 1);
+    app.session.lock();
+    cx.run_until_parked();
+    assert_eq!(files(), 0, "a lock leaves a part of it");
+    cx.update(|cx| save_file::tests::half_written(folder.path(), cx));
+    assert_eq!(files(), 1);
+    cx.quit();
+    assert_eq!(files(), 0, "quitting leaves a part of it");
+}
+
 fn set_clear_time(secs: u64, cx: &mut App) {
     SettingsStore::handle(cx).update(cx, |store, cx| {
         store.update(|settings| settings.clipboard_clear_secs = Some(secs), cx);
