@@ -248,9 +248,22 @@ vault_settings:
       en: With sync you have it on your other Macs as well.
       de: Mit einem Abgleich hast du ihn auch auf deinen anderen Macs.
     # A vault whose own file is there, without a sync of FerrisPass.
+    by_icloud:
+      en: iCloud Drive syncs this vault
+      de: iCloud Drive gleicht diesen Tresor ab
     in_icloud:
-      en: The file itself is in iCloud Drive. macOS brings it to your other devices.
-      de: Die Datei selbst liegt in iCloud Drive. macOS bringt sie auf deine anderen Geräte.
+      en: The file itself is there. macOS brings it to your other devices.
+      de: Die Datei selbst liegt dort. macOS bringt sie auf deine anderen Geräte.
+    # The window for it is open.
+    being_set_up:
+      en: Being set up
+      de: Wird gerade eingerichtet
+    nothing_yet:
+      en: Nothing is synced yet.
+      de: Noch gleicht FerrisPass nichts ab.
+    show_the_window:
+      en: Show the window
+      de: Fenster zeigen
     set_up:
       en: Set up…
       de: Einrichten …
@@ -340,16 +353,23 @@ vault_settings:
       de: nie
     at_once:
       en: What you save here goes to %{place} right away.
-      de: Was du hier sicherst, geht gleich zu %{place}.
+      de: Was du hier sicherst, geht sofort zu %{place}.
     only_by_hand:
       en: They then only arrive when you save or sync yourself.
       de: Dann kommen sie erst, wenn du sicherst oder selbst abgleichst.
     sign_in_ends:
-      en: For SharePoint you have to sign in more often.
-      de: Für SharePoint musst du dich öfter neu anmelden.
+      en: You then have to sign in to Microsoft more often.
+      de: Bei Microsoft musst du dich dann öfter neu anmelden.
     every_vault:
       en: Applies to all vaults.
       de: Gilt für alle Tresore.
+  elsewhere:
+    name:
+      en: Open it on another Mac
+      de: Auf einem anderen Mac öffnen
+    how:
+      en: How to…
+      de: So geht es …
   file:
     show:
       en: Show in Finder
@@ -489,26 +509,26 @@ vault_settings:
       de: „%{vault}“ wurde nicht nach iCloud Drive kopiert. %{why}
     # The window for it is closed by then.
     no_copy:
-      en: “%{vault}” has no copy in %{cloud}, because something went wrong. The vault is as it was.
-      de: „%{vault}“ hat keine Kopie in %{cloud}, weil etwas schiefging. Der Tresor ist, wie er war.
+      en: “%{vault}” has no copy in %{cloud}, because something went wrong. The vault is as it was. You can try again in the settings.
+      de: „%{vault}“ hat keine Kopie in %{cloud}, weil etwas schiefging. Der Tresor ist, wie er war. In den Einstellungen kannst du es noch einmal versuchen.
     maybe_there:
-      en: There may be a new copy of “%{vault}” in %{cloud}, but the vault does not sync with it.
-      de: In %{cloud} liegt vielleicht eine neue Kopie von „%{vault}“, aber der Tresor wird nicht mit ihr abgeglichen.
+      en: There may be a new copy of “%{vault}” in %{cloud}, but the vault does not sync with it. If you find it there, you can delete it.
+      de: In %{cloud} liegt vielleicht eine neue Kopie von „%{vault}“, aber der Tresor wird nicht mit ihr abgeglichen. Findest du sie dort, kannst du sie löschen.
     # Somebody cancelled, and the copy cannot be taken away again.
     stays:
-      en: “%{vault}” stays connected with its new copy in iCloud Drive, because the copy could not be removed.
-      de: „%{vault}“ bleibt mit der neuen Kopie in iCloud Drive verbunden, denn sie ließ sich nicht wieder wegräumen.
+      en: “%{vault}” stays connected with its new copy in iCloud Drive, because the copy could not be removed. You can disconnect it in the settings.
+      de: „%{vault}“ bleibt mit der neuen Kopie in iCloud Drive verbunden, denn sie ließ sich nicht wieder wegräumen. In den Einstellungen kannst du ihn trennen.
     left:
-      en: The new copy of “%{vault}” could not be removed. It is at %{place}, and the vault does not sync with it.
-      de: Die neue Kopie von „%{vault}“ ließ sich nicht wieder wegräumen. Sie liegt unter %{place}, und der Tresor wird nicht mit ihr abgeglichen.
+      en: The new copy of “%{vault}” could not be removed. The vault does not sync with it, so you can delete it. It is at “%{place}”.
+      de: Die neue Kopie von „%{vault}“ ließ sich nicht wieder wegräumen. Der Tresor wird nicht mit ihr abgeglichen, du kannst sie also löschen. Sie liegt unter „%{place}“.
     # Somebody disconnected the vault while its copy was being made.
     arrived:
-      en: “%{vault}” is disconnected, but its new copy was already on its way. It is at %{place}.
-      de: „%{vault}“ ist getrennt, aber die neue Kopie war schon unterwegs. Sie liegt unter %{place}.
+      en: “%{vault}” is disconnected, but its new copy was already on its way. If you do not need it, you can delete it. It is at “%{place}”.
+      de: „%{vault}“ ist getrennt, aber die neue Kopie war schon unterwegs. Brauchst du sie nicht, kannst du sie löschen. Sie liegt unter „%{place}“.
     # Its turn had not come yet.
     locked_before:
-      en: FerrisPass was locked before “%{vault}” was copied to %{cloud}. The vault is as it was.
-      de: FerrisPass wurde gesperrt, bevor „%{vault}“ nach %{cloud} kopiert war. Der Tresor ist, wie er war.
+      en: FerrisPass was locked before “%{vault}” was copied to %{cloud}. The vault is as it was. You can try again in the settings.
+      de: FerrisPass wurde gesperrt, bevor „%{vault}“ nach %{cloud} kopiert war. Der Tresor ist, wie er war. In den Einstellungen kannst du es noch einmal versuchen.
     # It was fetched while somebody edited an entry.
     is_here:
       en: “%{vault}” is on this Mac now. You find it in the list of your vaults.

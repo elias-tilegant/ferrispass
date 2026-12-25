@@ -57,6 +57,8 @@ fn private() -> Facts {
         touch_id_is_outdated: false,
         sensor: true,
         place: None,
+        in_onedrive: false,
+        is_being_set_up: false,
         sign_in: SignIn::Unsaid,
         often: Some(900),
         synced_vaults: Some(0),
@@ -242,9 +244,75 @@ fn a_file_in_icloud_drive_is_already_on_the_other_macs() {
         in_icloud: true,
         ..private()
     };
-    let row = sync_row(&facts);
-    assert!(row.acts.is_empty());
-    assert!(about(&row).contains("in iCloud Drive"), "{row:?}");
+    let row = shown_in::with(Language::German, || sync_row(&facts));
+    assert_eq!(row.name, "iCloud Drive gleicht diesen Tresor ab");
+    assert_eq!(
+        about(&row),
+        "Die Datei selbst liegt dort. macOS bringt sie auf deine anderen Geräte."
+    );
+    assert_eq!(row.acts, [Act::HowElsewhere]);
+    // One that is gone is nowhere.
+    let gone = Facts {
+        file_is_there: false,
+        ..facts
+    };
+    let row = sync_row(&gone);
+    assert_eq!(row.name, "FerrisPass does not sync this vault");
+    assert_eq!(row.acts, []);
+}
+
+/// The window for it can lie behind this one.
+#[test]
+fn a_vault_that_is_being_set_up_leads_to_its_window() {
+    let facts = Facts {
+        is_being_set_up: true,
+        ..private()
+    };
+    let row = shown_in::with(Language::German, || sync_row(&facts));
+    assert_eq!(row.name, "Wird gerade eingerichtet");
+    assert_eq!(about(&row), "Noch gleicht FerrisPass nichts ab.");
+    assert_eq!(row.acts, [Act::ShowTheWindow]);
+    // Once it syncs, the row says how.
+    let mut facts = synced(SyncProvider::ICloudDrive, SyncStage::UpToDate);
+    facts.is_being_set_up = true;
+    assert_eq!(sync_row(&facts).acts, [Act::Disconnect, Act::SyncNow]);
+}
+
+/// The steps for another Mac begin with a copy that opens with what opens the
+/// vault here.
+#[test]
+fn another_mac_gets_to_a_vault_that_has_a_copy() {
+    let row = |facts: &Facts| shown_in::with(Language::German, || facts.page().elsewhere);
+    for place in PLACES {
+        let shown = row(&synced(place, SyncStage::UpToDate)).expect("a row");
+        assert_eq!(shown.name, "Auf einem anderen Mac öffnen");
+        assert_eq!(shown.acts, [Act::HowElsewhere]);
+        for stage in [
+            SyncStage::Connecting,
+            SyncStage::Failed(SyncFailure::FileGone),
+            SyncStage::Question(SyncQuestion::OtherPassword),
+        ] {
+            assert_eq!(row(&synced(place, stage)), None, "{stage:?}");
+        }
+    }
+    assert_eq!(row(&private()), None);
+}
+
+/// Whoever has it in their own OneDrive never reads of SharePoint.
+#[test]
+fn a_vault_in_onedrive_says_onedrive() {
+    for stage in stages() {
+        let mut facts = synced(SyncProvider::SharePoint, stage);
+        facts.in_onedrive = true;
+        for often in [Some(900), None] {
+            facts.often = often;
+            for language in [Language::German, Language::English] {
+                let words = shown_in::with(language, || all_words(&facts, &facts.page()));
+                let odd = words.iter().any(|words| words.contains("SharePoint"));
+                assert!(!odd, "{stage:?} {often:?} {language:?}");
+            }
+        }
+    }
 }
 
 #[test]
@@ -396,7 +464,7 @@ fn the_state_of_the_sync_reads_like_the_design() {
             SharePoint,
             SyncStage::SignInNeeded,
             "Anmelden nötig",
-            "Bitte melde dich erneut bei Microsoft an. Deine Daten auf diesem Mac sind sicher.",
+            "Zuletzt abgeglichen heute, 10:42.",
         ),
         (
             SharePoint,
@@ -502,7 +570,7 @@ fn how_often_says_what_follows_from_it() {
     assert_eq!(often.name, "Änderungen anderer Geräte holen");
     assert_eq!(
         about(&facts),
-        "Was du hier sicherst, geht gleich zu iCloud Drive."
+        "Was du hier sicherst, geht sofort zu iCloud Drive."
     );
     let names: Vec<&str> = often.choices.iter().map(|it| &*it.name).collect();
     assert_eq!(
@@ -525,7 +593,7 @@ fn how_often_says_what_follows_from_it() {
     facts.often = None;
     assert_eq!(current(&shown(&facts)), [None]);
     let by_hand = "Dann kommen sie erst, wenn du sicherst oder selbst abgleichst.";
-    let microsoft = "Für SharePoint musst du dich öfter neu anmelden.";
+    let microsoft = "Bei Microsoft musst du dich dann öfter neu anmelden.";
     assert_eq!(about(&facts), by_hand);
     let mut facts = synced(SharePoint, SyncStage::UpToDate);
     facts.often = None;
@@ -940,6 +1008,8 @@ fn every_vault(mut look: impl FnMut(&Facts)) {
                                     touch_id_is_outdated,
                                     sensor: pick(number, &BOTH),
                                     place,
+                                    in_onedrive: in_sharepoint && pick(number, &BOTH),
+                                    is_being_set_up: pick(number, &BOTH),
                                     sign_in: pick(
                                         number,
                                         &sign_ins[..if in_sharepoint { 4 } else { 1 }],
@@ -992,7 +1062,16 @@ fn leads_somewhere(act: Act, facts: &Facts) -> bool {
         Act::PrintSheet => open.is_none_or(|open| open.has_password),
         Act::ShowKeyFile => facts.key_file_is_there,
         Act::ShowFile => facts.file_is_there,
-        Act::SetUpSync => sync.is_none() && facts.file_is_there && !facts.in_icloud,
+        Act::SetUpSync => {
+            let is_free = sync.is_none() && !facts.in_icloud && !facts.is_being_set_up;
+            is_free && facts.file_is_there
+        }
+        // Also if the file is gone by now: the window says so.
+        Act::ShowTheWindow => sync.is_none() && !facts.in_icloud && facts.is_being_set_up,
+        Act::HowElsewhere => {
+            let is_there = facts.in_icloud && facts.file_is_there;
+            facts.place.is_some() || (sync.is_none() && is_there)
+        }
         Act::SyncNow => facts.place.is_some() && stage != Some(gone),
         Act::SignIn => stage == Some(SyncStage::SignInNeeded),
         Act::LookAtVersions => stage == Some(SyncStage::Conflict),
@@ -1148,6 +1227,9 @@ fn check(facts: &Facts) {
     // Nobody hears of a cloud that no vault is in.
     let microsoft = facts.any_in_sharepoint;
     must(!has("SharePoint") || microsoft, "no vault is in SharePoint");
+    let in_sharepoint = facts.place == Some(SyncProvider::SharePoint) && !facts.in_onedrive;
+    must(!has("SharePoint") || in_sharepoint, "this one is not there");
+    must(!has("OneDrive") || facts.in_onedrive, "not in OneDrive");
     must(!has("Microsoft") || microsoft, "no vault needs Microsoft");
     let icloud = facts.place == Some(SyncProvider::ICloudDrive) || (facts.in_icloud && file);
     must(!has("iCloud") || icloud, "nothing is in iCloud Drive");

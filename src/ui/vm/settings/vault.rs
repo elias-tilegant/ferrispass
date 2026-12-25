@@ -37,6 +37,7 @@ use crate::app::{
 use crate::i18n::fmt;
 use crate::keepass::limits::KdfCost;
 use crate::sync::config::SyncProvider;
+use crate::ui::vm::connect::{ICLOUD, ONEDRIVE, place_of};
 use crate::ui::vm::lock::cost_settings;
 use crate::ui::vm::panel::{display_untrusted, vault_name};
 use crate::{tp, tr};
@@ -74,6 +75,11 @@ pub struct Facts {
     /// Where the copy is, for a locked vault as well. `None` without a sync,
     /// and when nobody can read where.
     pub place: Option<SyncProvider>,
+    /// It is in somebody's OneDrive and not in a library of SharePoint.
+    pub in_onedrive: bool,
+    /// The window that sets the sync up is there for it. Whoever reads the
+    /// facts knows that.
+    pub is_being_set_up: bool,
     /// What disconnecting would do with the Microsoft sign-in, with the names
     /// of the vaults that need it.
     pub sign_in: SignIn,
@@ -106,6 +112,8 @@ pub struct Page {
     pub key_file: Option<Row>,
     pub sync: Option<Row>,
     pub often: Option<Often>,
+    /// How another Mac gets to it.
+    pub elsewhere: Option<Row>,
     pub file: Row,
     pub icons: Option<Row>,
     pub end: Row,
@@ -120,6 +128,7 @@ impl Page {
             self.sheet.as_ref(),
             self.key_file.as_ref(),
             self.sync.as_ref(),
+            self.elsewhere.as_ref(),
             Some(&self.file),
             self.icons.as_ref(),
             Some(&self.end),
@@ -188,11 +197,15 @@ pub enum Act {
     PrintSheet,
     ShowKeyFile,
     ShowFile,
-    /// The choice of a place, in the main window with this vault in front.
+    /// The window that makes the first copy.
     SetUpSync,
+    /// The same window, which is there already.
+    ShowTheWindow,
+    /// The page that says how another Mac gets to the vault.
+    HowElsewhere,
     /// `AppState::sync_now_for_path`.
     SyncNow,
-    /// `AppState::start_sharepoint_reconnect`, with this vault in front.
+    /// The window that signs in again.
     SignIn,
     /// The conflict in the main window: `AppState::sync_now_for_path`, with
     /// this vault in front.
@@ -216,6 +229,8 @@ impl Act {
             Self::PrintSheet => tr!("start.sheet.print"),
             Self::ShowKeyFile | Self::ShowFile => tr!("vault_settings.file.show"),
             Self::SetUpSync => tr!("vault_settings.sync.set_up"),
+            Self::ShowTheWindow => tr!("vault_settings.sync.show_the_window"),
+            Self::HowElsewhere => tr!("vault_settings.elsewhere.how"),
             Self::SyncNow => tr!("vault_settings.sync.now"),
             Self::SignIn => tr!("vault_settings.sync.sign_in"),
             Self::LookAtVersions | Self::LookAtCost => tr!("vault_settings.sync.look"),
@@ -339,6 +354,8 @@ impl Facts {
             touch_id_is_outdated: state.touch_id_is_outdated(path),
             sensor: touch_id::has_sensor(state),
             place,
+            in_onedrive: place == Some(SyncProvider::SharePoint) && is_in_onedrive(path),
+            is_being_set_up: false,
             stored: state.stored_for(path),
             sign_in: match state.sign_in_after_disconnect(path) {
                 SignInAfterwards::NotUsed | SignInAfterwards::Unknown => SignIn::Unsaid,
@@ -387,6 +404,7 @@ impl Facts {
                 let (place, _) = sync.place.as_ref()?;
                 Some(self.often(*place, sync.stage))
             }),
+            elsewhere: self.elsewhere(),
             file: self.file(),
             icons: open.map(|open| icons(&open.icons)),
             end: Row::new(tr!("vault_settings.remove.name"), &[Act::Remove]).about(
@@ -404,7 +422,8 @@ impl Facts {
     fn copy(&self) -> Option<&'static str> {
         let gone = SyncStage::Failed(SyncFailure::FileGone);
         let is_gone = self.sync().is_some_and(|sync| sync.stage == gone);
-        self.place.filter(|_| !is_gone).map(place_name)
+        let place = self.place.filter(|_| !is_gone);
+        place.map(|place| self.place_name(place))
     }
 
     /// The copy, unless it has a password of its own. That one got it on
@@ -536,11 +555,17 @@ impl Facts {
 
     fn not_synced(&self) -> Row {
         let name = tr!("vault_settings.sync.none");
+        if self.is_in_icloud_drive() {
+            return Row::new(tr!("vault_settings.sync.by_icloud"), &[Act::HowElsewhere])
+                .about([tr!("vault_settings.sync.in_icloud")]);
+        }
         if self.in_icloud {
-            return Row::new(name, &[]).about(
-                self.is_in_icloud_drive()
-                    .then(|| tr!("vault_settings.sync.in_icloud")),
-            );
+            return Row::new(name, &[]);
+        }
+        if self.is_being_set_up {
+            let name = tr!("vault_settings.sync.being_set_up");
+            return Row::new(name, &[Act::ShowTheWindow])
+                .about([tr!("vault_settings.sync.nothing_yet")]);
         }
         let acts: &[Act] = if self.file_is_there {
             &[Act::SetUpSync]
@@ -548,6 +573,25 @@ impl Facts {
             &[]
         };
         Row::new(name, acts).about([tr!("vault_settings.sync.why_sync")])
+    }
+
+    /// Only while the copy opens with what opens the vault here, since the
+    /// steps say so.
+    fn elsewhere(&self) -> Option<Row> {
+        let sync = self.sync()?;
+        let is_there = sync.place.is_some() && sync.stage != SyncStage::Connecting;
+        (is_there && self.copy_that_follows().is_some())
+            .then(|| Row::new(tr!("vault_settings.elsewhere.name"), &[Act::HowElsewhere]))
+    }
+
+    /// "OneDrive" for a file in somebody's OneDrive, and "SharePoint" for one
+    /// in a library.
+    fn place_name(&self, place: SyncProvider) -> &'static str {
+        match place {
+            SyncProvider::SharePoint if self.in_onedrive => ONEDRIVE,
+            SyncProvider::SharePoint => "SharePoint",
+            SyncProvider::ICloudDrive => ICLOUD,
+        }
     }
 
     fn synced(&self, sync: &VaultSync) -> Row {
@@ -564,11 +608,11 @@ impl Facts {
             SyncProvider::ICloudDrive => tr!("vault_settings.sync.icloud"),
             SyncProvider::SharePoint => tr!(
                 "vault_settings.sync.with_account",
-                place = place_name(*place),
+                place = self.place_name(*place),
                 account = display_untrusted(account),
             ),
         };
-        let place = place_name(*place);
+        let place = self.place_name(*place);
         let last = sync
             .last
             .map(|at| tr!("vault_settings.sync.last", when = self.when(&at)));
@@ -599,7 +643,7 @@ impl Facts {
             SyncStage::SignInNeeded => (
                 tr!("vault_settings.sync.sign_in_needed"),
                 Sign::Attention,
-                vec![Some(tr!("msg.signin_expired"))],
+                vec![last.or_else(|| Some(tr!("msg.signin_expired")))],
                 Some(Act::SignIn),
             ),
             SyncStage::Conflict => (
@@ -725,8 +769,12 @@ impl Facts {
                 | SyncStage::Failed(SyncFailure::FileGone)
         );
         let what_follows = match self.often {
-            Some(_) => (works && self.file_is_there)
-                .then(|| tr!("vault_settings.often.at_once", place = place_name(place))),
+            Some(_) => (works && self.file_is_there).then(|| {
+                tr!(
+                    "vault_settings.often.at_once",
+                    place = self.place_name(place)
+                )
+            }),
             None => (!waits_for_somebody).then(|| tr!("vault_settings.often.only_by_hand")),
         };
         let is_for_all = self.synced_vaults.is_none_or(|vaults| vaults > 1);
@@ -804,7 +852,7 @@ impl Facts {
             return None;
         };
         let (place, _) = sync.place.as_ref()?;
-        let place = place_name(*place);
+        let place = self.place_name(*place);
         let long = match there.estimated_seconds() {
             seconds @ ..60 => tp!("vault_settings.cost.seconds", seconds as usize),
             60 => tr!("vault_settings.cost.a_minute"),
@@ -917,11 +965,9 @@ fn icons(icons: &VaultIcons) -> Row {
     row.result(result)
 }
 
-fn place_name(place: SyncProvider) -> &'static str {
-    match place {
-        SyncProvider::SharePoint => "SharePoint",
-        SyncProvider::ICloudDrive => "iCloud Drive",
-    }
+fn is_in_onedrive(vault: &Path) -> bool {
+    let settings = crate::sync::config::load(vault).ok().flatten();
+    settings.is_some_and(|settings| place_of(&settings) == ONEDRIVE)
 }
 
 fn file_name(path: &Path) -> SharedString {

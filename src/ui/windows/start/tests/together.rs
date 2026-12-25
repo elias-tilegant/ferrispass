@@ -27,6 +27,7 @@ use crate::ui::ds::tokens::{TEXT_SIZE_LARGE, TEXT_SIZE_STANDARD};
 use crate::ui::vm::settings::Page;
 use crate::ui::vm::settings::vault::Act;
 use crate::ui::vm::start::sheet_page;
+use crate::ui::windows::connect;
 use crate::ui::windows::settings::{self, tests as options};
 
 pub(super) const TYPED: &str = "SENTINEL-TYPED";
@@ -581,11 +582,15 @@ fn the_settings_open_the_main_window_beside_the_first_start(cx: &mut TestAppCont
     app.with_a_vault(cx, "Von dort");
     let vault = file("Von dort");
     open_settings(cx, Some(&vault));
+    // The first copy has a window of its own, and that needs no main one.
     options::run(cx, Act::SetUpSync, &vault);
     let main = cx.update(|cx| actions::main_window(cx)).expect("a window");
+    assert_eq!(main, app.window);
+    let copies = cx.update(|cx| connect::shown_for_test(cx));
+    assert_eq!(copies, Some((connect::About::Copy, vault.clone())));
+    options::run(cx, Act::Unlock, &vault);
+    let main = cx.update(|cx| actions::main_window(cx)).expect("a window");
     assert!(app.is_there(cx) && main != app.window && is_in_front(cx, main));
-    let overlay = app.state.read_with(cx, |state, _| state.overlay().clone());
-    assert_eq!(overlay, Overlay::Connect);
 }
 
 /// There is no main window before there is a vault. Whatever asks for it gets

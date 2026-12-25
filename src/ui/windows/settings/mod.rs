@@ -76,7 +76,7 @@ pub use crate::ui::vm::settings::Page;
 use crate::ui::vm::settings::{self as vm, Choice, Note, Tone, touch_id, vault as vault_vm};
 use crate::ui::windows::main::{buttons_at, moves_the_window, new_main_window, titlebar};
 use crate::ui::windows::name::WindowName;
-use crate::ui::windows::{input, start};
+use crate::ui::windows::{connect, input, start};
 
 use steps::{Fields, Step, Wrong};
 
@@ -512,7 +512,8 @@ impl SettingsView {
             return None;
         };
         if self.vault.is_none() {
-            let facts = vault_vm::Facts::read(path, &self.state, cx);
+            let mut facts = vault_vm::Facts::read(path, &self.state, cx);
+            facts.is_being_set_up = connect::is_about(path, cx);
             self.vault = Some(Rc::new(facts));
         }
         self.vault.clone()
