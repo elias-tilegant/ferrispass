@@ -1738,7 +1738,7 @@ fn nothing_selected_lists_the_last_six_entries_by_day() {
         assert!(page.fresh && page.offers.is_empty());
         assert_eq!(page.holds, None);
         assert_eq!(
-            page.hint, "Such mit ⌘F oder wähl einen Eintrag aus der Liste.",
+            page.hint, "Such mit ⌘F oder wähl einen Eintrag.",
             "there is nothing to go on with yet"
         );
 

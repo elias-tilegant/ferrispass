@@ -166,8 +166,8 @@ quick:
       de: Einträge, die du sicherst, erscheinen hier.
   no_match:
     text:
-      en: No match in %{vault}
-      de: Kein Treffer in %{vault}
+      en: No match in “%{vault}”
+      de: Kein Treffer in „%{vault}“
     hint:
       en: Esc clears the search.
       de: Esc leert die Suche.

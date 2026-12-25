@@ -632,8 +632,8 @@ main:
       en: What are you looking for?
       de: Wonach suchst du?
     fresh_hint:
-      en: Search with ⌘F or pick an entry from the list.
-      de: Such mit ⌘F oder wähl einen Eintrag aus der Liste.
+      en: Search with ⌘F or pick an entry.
+      de: Such mit ⌘F oder wähl einen Eintrag.
     today:
       en: Today
       de: Heute
