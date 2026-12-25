@@ -51,6 +51,8 @@ pub(crate) struct Notices {
     /// screen it came on. None after it has made room for an answer: it is
     /// not new when it is back.
     came: Option<(u64, Option<LiesOn>)>,
+    /// The number of the last of those that a frame has shown.
+    read: Option<u64>,
     /// The answer to what somebody has just done, before every notice.
     answer: Option<Notice>,
     answers: u64,
@@ -100,6 +102,7 @@ impl Notices {
             shows: cx.focus_handle(),
             removes: cx.focus_handle(),
             came: None,
+            read: None,
             answer: None,
             answers: 0,
             drawn: Drawn::default(),
@@ -143,12 +146,10 @@ impl Notices {
         if words.is_none() && self.answer.is_none() {
             return;
         }
-        if self.answer.is_none() {
-            let lies_there = self.on_the_screen().map(|notice| notice.number);
-            let was_read = self.came.map(|(number, _)| number);
-            let was_read = was_read.filter(|number| lies_there == Some(*number));
-            self.came = was_read.map(|number| (number, None));
-        }
+        self.forget_the_answer();
+        // What was read stays read, whatever lies on the screen by now.
+        let was_read = self.came.filter(|(number, _)| self.read == Some(*number));
+        self.came = was_read.map(|(number, _)| (number, None));
         self.answer = words.map(|text| {
             self.answers += 1;
             Notice {
@@ -158,6 +159,15 @@ impl Notices {
             }
         });
         self.changed(cx);
+    }
+
+    /// What the last frame showed of it goes as well: it can name something
+    /// out of the vault. A press that is on its way then means nothing.
+    fn forget_the_answer(&mut self) {
+        let answer = self.answer.take();
+        if answer.is_some() && self.drawn.what() == answer.as_ref() {
+            self.drawn = Drawn::default();
+        }
     }
 
     pub(super) fn has_an_answer(&self) -> bool {
@@ -179,7 +189,8 @@ impl Notices {
 
     /// Somebody has read it.
     fn close(&mut self, number: u64, cx: &mut Context<Self>) {
-        if self.answer.take_if(|it| it.number == number).is_some() {
+        if self.answer.as_ref().is_some_and(|it| it.number == number) {
+            self.forget_the_answer();
             return self.changed(cx);
         }
         self.state
@@ -269,6 +280,9 @@ impl Notices {
             this.update(cx, |notices, cx| {
                 if !notices.had_slip {
                     notices.drawn = Drawn::default();
+                }
+                if notices.answer.as_ref() != Some(&notice) {
+                    notices.read = Some(notice.number);
                 }
                 let now = cx.background_executor().now();
                 notices.drawn.shows(Some(notice), QUESTION_RESTS, now);
