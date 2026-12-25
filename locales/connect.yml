@@ -528,10 +528,10 @@ connect:
       de: Oder „%{title}“, wenn dort schon einer ist.
     take:
       in_a_folder:
-        en: In iCloud Drive, take the file “%{file}” from the folder “%{folder}”.
+        en: Take the file “%{file}” from the folder “%{folder}” in iCloud Drive.
         de: Nimm in iCloud Drive aus dem Ordner „%{folder}“ die Datei „%{file}“.
       at_the_top:
-        en: In iCloud Drive, take the file “%{file}”.
+        en: Take the file “%{file}” from iCloud Drive.
         de: Nimm in iCloud Drive die Datei „%{file}“.
     password:
       en: Type the same master password as here.
