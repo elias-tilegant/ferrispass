@@ -18,7 +18,7 @@ use std::ops::Range;
 use gpui::{
     AnyElement, App, Bounds, Div, ElementId, Entity, FontWeight, HighlightStyle,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, RenderOnce, Role,
-    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, StyledText,
+    ScrollHandle, SharedString, Size, StatefulInteractiveElement as _, Styled as _, StyledText,
     WeakFocusHandle, Window, accesskit::Live, canvas, div, point, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName};
@@ -31,7 +31,7 @@ use super::super::main_window::{
 use super::BLEED;
 use super::air::{air, least};
 use super::facts::StartFacts;
-use super::frame::{VERY_LOW, height_of};
+use super::frame::{VERY_LOW, size_of};
 use super::steps::Steps;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::{FpIcon, IconSize};
@@ -139,8 +139,8 @@ struct Middle {
     /// How far below the beginning of the page the last ring was. An arrow
     /// moves it from choice to choice, and the group keeps the keyboard.
     ring: Option<Pixels>,
-    /// And what it said went wrong, in a window of what height.
-    wrong: Option<(SharedString, f32)>,
+    /// And what it said went wrong, in a window of what size, in points.
+    wrong: Option<(SharedString, Size<f32>)>,
     /// Something else went wrong since then. That comes first, wherever the
     /// keyboard goes at the same moment.
     has_news: bool,
@@ -150,10 +150,10 @@ struct Middle {
 
 impl Middle {
     /// Notes what went wrong. Another one has to come into view, and the same
-    /// one again in a window of another height. The end of the page is there at
+    /// one again in a window of another size. The end of the page is there at
     /// once, and a line above it once somebody knows where it is.
-    fn note(&mut self, wrong: Option<SharedString>, is_in_the_line: bool, height: f32) {
-        let wrong = wrong.map(|says| (says, height));
+    fn note(&mut self, wrong: Option<SharedString>, is_in_the_line: bool, window: Size<f32>) {
+        let wrong = wrong.map(|says| (says, window));
         self.has_news = wrong.is_some() && wrong != self.wrong;
         if self.has_news && !is_in_the_line {
             self.scroll.scroll_to_bottom();
@@ -504,13 +504,13 @@ impl RenderOnce for StartPage {
             cx,
             |_, _| Middle::default(),
         );
-        let height = height_of(window);
+        let size = size_of(window);
         let in_the_line = self.line.as_ref().and_then(Hint::wrong);
         let in_the_line = in_the_line.filter(|_| self.wrong.is_none());
         let is_in_the_line = in_the_line.is_some();
         let wrong = self.wrong.or(in_the_line);
         let scroll = middle.update(cx, |middle, _| {
-            middle.note(wrong, is_in_the_line, height);
+            middle.note(wrong, is_in_the_line, size);
             middle.scroll.clone()
         });
         let line = self.line.map(|line| {
@@ -591,7 +591,7 @@ impl RenderOnce for StartPage {
         };
         let parts = fills.with(self.parts, self.above);
         let above_title = if centered { ABOVE_LARGE } else { ABOVE };
-        let stays = self.keeps_its_title && height < VERY_LOW;
+        let stays = self.keeps_its_title && size.height < VERY_LOW;
         let above_title = air(above_title, if stays { above_title } else { ABOVE_LEAST });
         div()
             .debug_selector(|| "fp-start-page".into())

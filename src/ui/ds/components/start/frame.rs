@@ -16,8 +16,9 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, App, BoxShadow, ClickEvent, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, canvas, div, point, prelude::FluentBuilder as _, px,
+    ParentElement as _, Pixels, RenderOnce, Role, SharedString, Size,
+    StatefulInteractiveElement as _, Styled as _, Window, canvas, div, point,
+    prelude::FluentBuilder as _, px,
 };
 
 use super::super::main_window::control::{Press, outside_ring};
@@ -411,9 +412,14 @@ impl Stage {
     }
 }
 
-/// How high `window` is, in points.
+/// How large `window` is, in points.
+pub(super) fn size_of(window: &Window) -> Size<f32> {
+    let point = u(1.).to_pixels(window.rem_size());
+    window.viewport_size().map(|side| side / point)
+}
+
 pub(super) fn height_of(window: &Window) -> f32 {
-    window.viewport_size().height / u(1.).to_pixels(window.rem_size())
+    size_of(window).height
 }
 
 /// One picture for VoiceOver: what is done, where one is, what comes.

@@ -167,7 +167,8 @@ fn a_new_vault_has_room(cx: &mut TestAppContext) {
 }
 
 /// A PDF that could not be saved is said in the middle of the page. It can be
-/// read as a whole, wherever somebody has scrolled to before.
+/// read as a whole, wherever somebody has scrolled to before, and when the
+/// window gets another width.
 #[gpui::test]
 fn what_went_wrong_with_the_sheet_is_clear_of_the_fades(cx: &mut TestAppContext) {
     let app = start(cx);
@@ -196,21 +197,33 @@ fn what_went_wrong_with_the_sheet_is_clear_of_the_fades(cx: &mut TestAppContext)
                 app.with(cx, |view, _, cx| {
                     view.act(cx, |flow| flow.pdf_saved(false));
                 });
-                let mut window = app.see(cx);
-                let [middle, says, end] = ["fp-start-middle", "fp-start-hint", "fp-start-end"]
-                    .map(|part| window.debug_bounds(part).expect(part));
-                let rem = window.update(|window, _| window.rem_size());
-                let [gone, more] = [GONE_ROWS, FOLD].map(|high| u(high).to_pixels(rem));
-                // There is no fade at an end of the page.
-                let is_at_the_end = end.bottom() <= middle.bottom() + px(1.);
-                let more = if is_at_the_end { px(0.) } else { more };
-                let about = format!("{shows}, {wheel} in a window of {width} by {height}");
-                let about = format!("{about}: {says:?} in {middle:?}");
-                assert!(says.top() + px(1.) >= middle.top() + gone, "{about}");
-                assert!(says.bottom() <= middle.bottom() - more + px(1.), "{about}");
+                // A wider window has fewer lines above it.
+                for wide in [width, width + 71.] {
+                    app.see(cx).simulate_resize(size(px(wide), px(height)));
+                    let about = format!("{shows}, {wheel} in a window of {wide} by {height}");
+                    the_error_is_clear_of_the_fades(&app, cx, &about);
+                }
+                app.see(cx).simulate_resize(size(px(width), px(height)));
             }
         }
     }
+}
+
+#[track_caller]
+fn the_error_is_clear_of_the_fades(app: &Start, cx: &mut TestAppContext, about: &str) {
+    // The first frame knows where the line is, the next one shows it.
+    app.with(cx, |_, window, cx| window.simulate_next_frame(cx));
+    let mut window = app.see(cx);
+    let [middle, says, end] = ["fp-start-middle", "fp-start-hint", "fp-start-end"]
+        .map(|part| window.debug_bounds(part).expect(part));
+    let rem = window.update(|window, _| window.rem_size());
+    let [gone, more] = [GONE_ROWS, FOLD].map(|high| u(high).to_pixels(rem));
+    // There is no fade at an end of the page.
+    let is_at_the_end = end.bottom() <= middle.bottom() + px(1.);
+    let more = if is_at_the_end { px(0.) } else { more };
+    let about = format!("{about}: {says:?} in {middle:?}");
+    assert!(says.top() + px(1.) >= middle.top() + gone, "{about}");
+    assert!(says.bottom() <= middle.bottom() - more + px(1.), "{about}");
 }
 
 #[gpui::test]
