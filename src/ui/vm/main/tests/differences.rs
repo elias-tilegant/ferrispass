@@ -1193,8 +1193,8 @@ fn a_deleted_entry_says_what_is_new_about_it() {
             false,
             true,
             [
-                "Moved here, deleted in iCloud Drive",
-                "Deleted here, moved in iCloud Drive",
+                "Moved to another place here, deleted in iCloud Drive",
+                "Deleted here, moved to another place in iCloud Drive",
             ],
             ["Moved", &second],
         ),
@@ -1202,8 +1202,8 @@ fn a_deleted_entry_says_what_is_new_about_it() {
             true,
             true,
             [
-                "Changed and moved here, deleted in iCloud Drive",
-                "Deleted here, changed and moved in iCloud Drive",
+                "Changed here, deleted in iCloud Drive",
+                "Deleted here, changed in iCloud Drive",
             ],
             ["Changed", &first],
         ),
@@ -1244,7 +1244,10 @@ fn a_deleted_entry_says_what_is_new_about_it() {
     }
     in_german(|| {
         let of = page(&asked(true, false, true), &around());
-        assert_eq!(of.what, "Hier verschoben, in iCloud Drive gelöscht");
+        assert_eq!(
+            of.what,
+            "Hier an einen anderen Ort verschoben, in iCloud Drive gelöscht"
+        );
         assert_eq!(
             all(&of.why),
             format!(

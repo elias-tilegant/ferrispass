@@ -235,16 +235,15 @@ differences:
     settings:
       en: "%{count} settings are different"
       de: "%{count} Einstellungen sind verschieden"
+    # "Place" and not "folder": it can also be out of the trash again, in the
+    # folder it was in before.
     deleted_there:
       changed:
         en: Changed here, deleted %{on}
         de: Hier geändert, %{on} gelöscht
       moved:
-        en: Moved here, deleted %{on}
-        de: Hier verschoben, %{on} gelöscht
-      both:
-        en: Changed and moved here, deleted %{on}
-        de: Hier geändert und verschoben, %{on} gelöscht
+        en: Moved to another place here, deleted %{on}
+        de: Hier an einen anderen Ort verschoben, %{on} gelöscht
       # Nothing is new about it: somebody has kept it before.
       kept:
         en: Still here, deleted %{on}
@@ -254,11 +253,8 @@ differences:
         en: Deleted here, changed %{on}
         de: Hier gelöscht, %{on} geändert
       moved:
-        en: Deleted here, moved %{on}
-        de: Hier gelöscht, %{on} verschoben
-      both:
-        en: Deleted here, changed and moved %{on}
-        de: Hier gelöscht, %{on} geändert und verschoben
+        en: Deleted here, moved to another place %{on}
+        de: Hier gelöscht, %{on} an einen anderen Ort verschoben
       kept:
         en: Deleted here, still %{on}
         de: Hier gelöscht, %{on} noch da

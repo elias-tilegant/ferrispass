@@ -1814,7 +1814,7 @@ const STANDARD_MESSAGES: [&str; 24] = [
 ];
 
 /// Texts that open alike on purpose.
-const MEANT_ALIKE: [&[&str]; 40] = [
+const MEANT_ALIKE: [&[&str]; 39] = [
     // Quick access and the main window name the same step, each with what its
     // keys can do: the panel's bar has room for the user and offers ⌘1, the
     // window's button and its line do not. After a question it is "anyway".
@@ -1901,12 +1901,6 @@ const MEANT_ALIKE: [&[&str]; 40] = [
     // Another password there, which somebody decides about, and one that a
     // sign-in was refused with.
     &["differences.entry.cloud.password", "main.action.refused"],
-    // What the other side has done with something deleted here. "And moved"
-    // is one thing more.
-    &[
-        "differences.what.deleted_here.both",
-        "differences.what.deleted_here.changed",
-    ],
     // What is in the file by now: another password, or another copy of the
     // vault.
     &["differences.entry.file.password", "save.why.second_name"],

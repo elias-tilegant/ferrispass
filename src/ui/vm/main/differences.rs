@@ -597,17 +597,14 @@ fn doubt(question: &Question, is_shared: bool) -> Option<DoubtVm> {
 fn heading(question: &Question, other: Other) -> SharedString {
     if let Some(deletion) = &question.deleted {
         let on = on(other, Side::Remote);
+        // What is in it counts for more than where it is.
         let is_new = (deletion.is_changed, deletion.is_moved);
         return match (deletion.on, is_new) {
-            (Side::Remote, (true, false)) => {
-                tr!("differences.what.deleted_there.changed", on = on)
-            }
+            (Side::Remote, (true, _)) => tr!("differences.what.deleted_there.changed", on = on),
             (Side::Remote, (false, true)) => tr!("differences.what.deleted_there.moved", on = on),
-            (Side::Remote, (true, true)) => tr!("differences.what.deleted_there.both", on = on),
             (Side::Remote, (false, false)) => tr!("differences.what.deleted_there.kept", on = on),
-            (Side::Local, (true, false)) => tr!("differences.what.deleted_here.changed", on = on),
+            (Side::Local, (true, _)) => tr!("differences.what.deleted_here.changed", on = on),
             (Side::Local, (false, true)) => tr!("differences.what.deleted_here.moved", on = on),
-            (Side::Local, (true, true)) => tr!("differences.what.deleted_here.both", on = on),
             (Side::Local, (false, false)) => tr!("differences.what.deleted_here.kept", on = on),
         };
     }
