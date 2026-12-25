@@ -9,21 +9,25 @@ use gpui::{
 use super::super::main_window::QuietVerb;
 use super::super::main_window::nodes::{announced, spoken};
 use super::super::main_window::prose::{in_company, with_its_place};
-use super::page::{find, in_one_line};
+use super::page::{Part, find, in_one_line};
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{Family, MEDIUM, TextStyle, TextStyled as _, u};
 
+#[derive(IntoElement)]
 struct Step {
+    /// Counted from the first one.
+    place: usize,
     says: SharedString,
     file: Option<SharedString>,
     second: Option<SharedString>,
     verb: Option<QuietVerb>,
 }
 
-/// What somebody does, one after the other, with a number each.
-#[derive(IntoElement, Default)]
+/// What somebody does, one after the other, with a number each, for
+/// [`StartPage::steps`](super::StartPage::steps).
+#[derive(Default)]
 pub struct Steps(Vec<Step>);
 
 impl Steps {
@@ -33,6 +37,7 @@ impl Steps {
 
     pub fn step(mut self, says: impl Into<SharedString>) -> Self {
         self.0.push(Step {
+            place: self.0.len(),
             says: says.into(),
             file: None,
             second: None,
@@ -64,76 +69,79 @@ impl Steps {
         }
         self
     }
+
+    /// The steps with the air between them.
+    pub(super) fn parts(self) -> Vec<Part> {
+        let mut parts = Vec::new();
+        for step in self.0 {
+            if step.place > 0 {
+                parts.push(Part::Air(dimension::SPACE_8));
+            }
+            parts.push(Part::Whole(step.into_any_element()));
+        }
+        parts
+    }
 }
 
 const NUMBER: f32 = 12.;
 
-impl RenderOnce for Steps {
+impl RenderOnce for Step {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.ds().colors;
-        let steps = (self.0.into_iter().enumerate()).map(|(n, step)| {
-            let number = (n + 1).to_string();
-            let mut says = in_one_line(&step.says).to_string();
-            if let Some(second) = &step.second {
-                says = format!("{says} {second}");
-            }
-            let file = step.file.and_then(|file| find(&step.says, &file));
-            let mono: SharedString = Family::Mono.name().into();
-            let (words, file) = with_its_place(&step.says, file);
-            let words =
-                StyledText::new(words).with_font_family_overrides(file.map(|file| (file, mono)));
-            div()
-                .debug_selector(move || format!("fp-step-{n}"))
-                .flex()
-                .gap(u(dimension::SPACE_12))
-                .child(
-                    div()
-                        .flex_none()
-                        .w(u(NUMBER))
-                        .text_right()
-                        .font_weight(MEDIUM)
-                        .text_color(colors.text_tertiary.hsla)
-                        .child(number.clone()),
-                )
-                .child(
-                    spoken(
-                        div()
-                            .id(("start-step-of", n))
-                            .role(Role::Label)
-                            .aria_label(number)
-                            .aria_value(says),
-                    )
-                    .flex_1()
-                    .min_w(px(0.))
-                    .child(words)
-                    .children(step.second.map(|second| {
-                        div()
-                            .text_style(TextStyle::Callout)
-                            .text_color(colors.text_secondary.hsla)
-                            .child(in_company(&second))
-                    })),
-                )
-                .children(step.verb.map(|verb| {
-                    // Its word ends where the column does, and its surface does
-                    // not make the line higher.
-                    div()
-                        .flex_none()
-                        .mr(u(-QuietVerb::PADDING))
-                        .my(u((TextStyle::Body.line_height()
-                            - dimension::HEIGHT_CONTROL)
-                            / 2.))
-                        .child(verb)
-                }))
-        });
+        let (n, step) = (self.place, self);
+        let number = (n + 1).to_string();
+        let mut says = in_one_line(&step.says).to_string();
+        if let Some(second) = &step.second {
+            says = format!("{says} {second}");
+        }
+        let file = step.file.and_then(|file| find(&step.says, &file));
+        let mono: SharedString = Family::Mono.name().into();
+        let (words, file) = with_its_place(&step.says, file);
+        let words =
+            StyledText::new(words).with_font_family_overrides(file.map(|file| (file, mono)));
         div()
-            .debug_selector(|| "fp-steps".into())
-            .flex_none()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(u(dimension::SPACE_8))
+            .debug_selector(move || format!("fp-step-{n}"))
             .text_style(TextStyle::Body)
-            .children(steps)
+            .flex()
+            .gap(u(dimension::SPACE_12))
+            .child(
+                div()
+                    .flex_none()
+                    .w(u(NUMBER))
+                    .text_right()
+                    .font_weight(MEDIUM)
+                    .text_color(colors.text_tertiary.hsla)
+                    .child(number.clone()),
+            )
+            .child(
+                spoken(
+                    div()
+                        .id(("start-step-of", n))
+                        .role(Role::Label)
+                        .aria_label(number)
+                        .aria_value(says),
+                )
+                .flex_1()
+                .min_w(px(0.))
+                .child(words)
+                .children(step.second.map(|second| {
+                    div()
+                        .text_style(TextStyle::Callout)
+                        .text_color(colors.text_secondary.hsla)
+                        .child(in_company(&second))
+                })),
+            )
+            .children(step.verb.map(|verb| {
+                // Its word ends where the column does, and its surface does
+                // not make the line higher.
+                div()
+                    .flex_none()
+                    .mr(u(-QuietVerb::PADDING))
+                    .my(u((TextStyle::Body.line_height()
+                        - dimension::HEIGHT_CONTROL)
+                        / 2.))
+                    .child(verb)
+            }))
     }
 }
 

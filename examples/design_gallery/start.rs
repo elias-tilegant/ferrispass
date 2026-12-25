@@ -299,7 +299,7 @@ fn sheet_page(to_copy: Option<SharedString>, shown: bool) -> StartPage {
             tr!("start.sheet.not_printed"),
         ))
         .children(cleared)
-        .child(div().flex_1())
+        .child_that_fills(div())
         .children(to_copy.map(|to_copy| {
             StartRow::verb(
                 icon,
@@ -427,7 +427,7 @@ fn found(organization: &'static str, own: bool) -> StartPage {
     };
     StartPage::new(tr!("join.found.title"))
         .lead(tr!("join.found.text"))
-        .child(facts)
+        .facts(facts)
         .child(
             div()
                 .flex_none()
@@ -471,7 +471,7 @@ pub fn window(samples: &Samples, moment: Moment, cx: &App) -> AnyElement {
                 )])));
             let held = (moment == Moment::Held)
                 .then(|| DropArea::new(tr!("start.let_go"), Some("Passwörter.kdbx")).held());
-            StartFrame::new(Stage::High, page)
+            StartFrame::new(Stage::Welcome, page)
                 .scene(FerrisMoment::welcome("start-ferris"))
                 .instead(held)
         }
@@ -606,7 +606,7 @@ pub fn window(samples: &Samples, moment: Moment, cx: &App) -> AnyElement {
         }
         Moment::Sheet | Moment::SheetCleared => {
             let to_copy = (moment == Moment::Sheet).then(|| tr!("start.sheet.words"));
-            StartFrame::new(Stage::High, sheet_page(to_copy, false))
+            StartFrame::new(Stage::Slip, sheet_page(to_copy, false))
                 .scene(slip())
                 .over_the_scene()
                 .step(4, tr!("start.step", n = 4))
@@ -616,16 +616,19 @@ pub fn window(samples: &Samples, moment: Moment, cx: &App) -> AnyElement {
             let tiles = WordTiles::new(tr!("start.words.title"), words(), how).on_the_ground();
             StartFrame::new(
                 Stage::High,
-                sheet_page(Some(tr!("start.sheet.words")), true),
+                sheet_page(Some(tr!("start.sheet.words")), true).keeps_its_title(),
             )
             .scene(tiles)
             .step(4, tr!("start.step", n = 4))
         }
         Moment::SheetOwn => {
             let own = Zeroizing::new(OWN.to_string());
-            StartFrame::new(Stage::High, sheet_page(Some(tr!("start.sheet.own")), true))
-                .scene(WrittenPassword::new(tr!("glossary.password.master"), own))
-                .step(4, tr!("start.step", n = 4))
+            StartFrame::new(
+                Stage::High,
+                sheet_page(Some(tr!("start.sheet.own")), true).keeps_its_title(),
+            )
+            .scene(WrittenPassword::new(tr!("glossary.password.master"), own))
+            .step(4, tr!("start.step", n = 4))
         }
         Moment::Open => {
             let page = StartPage::new(tr!("start.existing.title"))
@@ -657,7 +660,7 @@ pub fn window(samples: &Samples, moment: Moment, cx: &App) -> AnyElement {
                 );
             let page = StartPage::new(tr!("start.elsewhere.title"))
                 .lead(tr!("start.elsewhere.text"))
-                .child(facts)
+                .facts(facts)
                 .action(main_action(tr!("start.existing.choose")));
             StartFrame::new(Stage::Low, page)
         }
@@ -701,19 +704,19 @@ pub fn window(samples: &Samples, moment: Moment, cx: &App) -> AnyElement {
                     key = "P"
                 ),
             );
-            StartFrame::new(Stage::High, page).scene(big_keys())
+            StartFrame::new(Stage::Keys, page).scene(big_keys())
         }
         Moment::Worked => {
             let page = reach(
                 tr!("start.reach.worked"),
                 tr!("start.reach.works_everywhere"),
             );
-            StartFrame::new(Stage::High, page).scene(big_keys().worked(true))
+            StartFrame::new(Stage::Keys, page).scene(big_keys().worked(true))
         }
         Moment::Taken => {
             let page = reach(tr!("start.reach.title"), tr!("start.reach.not_set_up"))
                 .other(verb("start-shortcut", tr!("start.reach.other_shortcut")));
-            StartFrame::new(Stage::High, page).scene(BigChest)
+            StartFrame::new(Stage::Keys, page).scene(BigChest)
         }
         Moment::Link | Moment::LinkOdd => {
             let odd = moment == Moment::LinkOdd;
@@ -754,7 +757,7 @@ pub fn window(samples: &Samples, moment: Moment, cx: &App) -> AnyElement {
                 );
             let page = StartPage::new(tr!("join.sign_in.title"))
                 .lead(tr!("join.sign_in.text", keeper = "SharePoint"))
-                .child(facts)
+                .facts(facts)
                 .action(main_action(tr!("join.sign_in.button")));
             StartFrame::new(Stage::Low, page)
         }
@@ -783,7 +786,7 @@ pub fn window(samples: &Samples, moment: Moment, cx: &App) -> AnyElement {
                 }))
                 .others((!over).then(|| verb("start-again", tr!("join.code.open_again"))))
                 .other(verb("start-no", tr!("join.code.says_no")));
-            StartFrame::new(Stage::High, page).scene(CodeKeys::new(
+            StartFrame::new(Stage::Code, page).scene(CodeKeys::new(
                 tr!("join.code.name"),
                 if over { "" } else { "H7KM2QWP" },
             ))
@@ -858,7 +861,7 @@ pub fn window(samples: &Samples, moment: Moment, cx: &App) -> AnyElement {
                 );
             let page = StartPage::new(tr!("join.which.none.title"))
                 .lead(tr!("join.which.none.text", account = ACCOUNT))
-                .child(facts)
+                .facts(facts)
                 .action(main_action(tr!("join.which.paste_link")))
                 .other(verb("start-again", tr!("join.which.none.again")))
                 .other(verb("start-account", tr!("join.no_access.use_another")));
@@ -911,7 +914,7 @@ pub fn window(samples: &Samples, moment: Moment, cx: &App) -> AnyElement {
                 );
             let page = StartPage::new(tr!("join.blocked.nobody.title"))
                 .lead(tr!("join.blocked.nobody.text"))
-                .child(facts)
+                .facts(facts)
                 .action(main_action(tr!("join.blocked.sign_in_again")));
             StartFrame::new(Stage::Low, page)
         }
@@ -925,7 +928,7 @@ pub fn window(samples: &Samples, moment: Moment, cx: &App) -> AnyElement {
                 );
             let page = StartPage::new(tr!("join.no_access.title"))
                 .lead(tr!("msg.no_access_read", site = "Beratung"))
-                .child(facts)
+                .facts(facts)
                 .action(main_action(tr!("join.no_access.again")))
                 .other(verb("start-account", tr!("join.no_access.use_another")));
             StartFrame::new(Stage::Low, page)

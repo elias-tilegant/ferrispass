@@ -25,6 +25,7 @@ use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::tokens::{TEXT_SIZE_LARGE, TEXT_SIZE_STANDARD};
 use crate::ui::ds::typography::TextStyle;
 
+mod gives_way;
 mod room;
 
 const WORDS: [&str; 5] = ["ofen", "kurve", "anker", "fahne", "tal"];
@@ -560,10 +561,12 @@ fn rows_and_lines_say_what_they_are(cx: &mut TestAppContext) {
             ))
             .child(WaitingLine::new("Waiting for you", "14 minutes left"))
             .child(
-                StartFacts::new()
-                    .fact("iCloud Drive\nDropbox", "Both show up in Finder.")
-                    .fact("Organization", "nordhafen.example")
-                    .attention("Not yours"),
+                StartPage::new("Title").facts(
+                    StartFacts::new()
+                        .fact("iCloud Drive\nDropbox", "Both show up in Finder.")
+                        .fact("Organization", "nordhafen.example")
+                        .attention("Not yours"),
+                ),
             )
             .into_any_element()
     });
@@ -580,7 +583,8 @@ fn rows_and_lines_say_what_they_are(cx: &mut TestAppContext) {
     ] {
         assert!(said.contains(&line), "{line:?} in {said:?}");
     }
-    assert_eq!(read_out(&heard), [("Waiting for you", Live::Polite)]);
+    let read = [("Waiting for you", Live::Polite), ("Title", Live::Polite)];
+    assert_eq!(read_out(&heard), read);
 }
 
 /// Nothing on a page leaves it: a long name is cut, a long sentence breaks.
@@ -635,7 +639,11 @@ fn long_names_stay_on_the_page(cx: &mut TestAppContext) {
 fn a_low_window_takes_the_air_away() {
     for (stage, least) in [
         (Stage::Low, 44.),
+        (Stage::Welcome, 198.),
+        (Stage::Slip, 198.),
         (Stage::High, 198.),
+        (Stage::Keys, 198.),
+        (Stage::Code, 198.),
         (Stage::Asleep, 194.),
         (Stage::Glad, 190.),
     ] {
@@ -712,19 +720,24 @@ fn the_last_word_of_a_step_and_of_a_fact_is_not_alone(cx: &mut TestAppContext) {
     // Room for twelve letters. In tests each is as wide as 0.6 of the size.
     let room = 12.1 * 0.6 * TextStyle::Body.size();
     let lines = |cx: &mut TestAppContext, says: &'static str, of_a_step: bool| {
-        let (name, beside, air) = match of_a_step {
-            true => ("fp-step-0", 12. + 12., 0.),
-            false => ("fp-start-fact-0", 96. + 16., 2. * 11.),
+        let (name, beside) = match of_a_step {
+            true => ("fp-step-0", 12. + 12.),
+            false => ("fp-start-fact-0", 96. + 16.),
         };
         let cx = probe::window(cx, move |window, _| {
             window.set_rem_size(px(TEXT_SIZE_STANDARD));
-            let what = match of_a_step {
-                true => Steps::new().step(says).into_any_element(),
-                false => StartFacts::new().fact("Here", says).into_any_element(),
+            let page = StartPage::new("Title");
+            let page = match of_a_step {
+                true => page.steps(Steps::new().step(says)),
+                false => page.facts(StartFacts::new().fact("Here", says)),
             };
-            div().w(px(beside + room)).child(what).into_any_element()
+            let sides = 2. * 32.;
+            div()
+                .w(px(sides + beside + room))
+                .child(page)
+                .into_any_element()
         });
-        let height = cx.debug_bounds(name).expect(name).size.height - px(air);
+        let height = cx.debug_bounds(name).expect(name).size.height;
         (height / px(TextStyle::Body.line_height())).round()
     };
     let sentence = "Move 3 plants into their place.";

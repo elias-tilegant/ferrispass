@@ -7,10 +7,11 @@
 //! content: the welcome, and the one that asks for a password, whose button
 //! stands in the field.
 //!
-//! What is between the title and the foot scrolls where it has no room: on a
-//! small display, or with a long name in it. So nothing ever lies behind the
-//! main action or below the window. Tab scrolls to where it leads, and what
-//! went wrong scrolls into view.
+//! Where a page has no room, on a small display or with a long name in it, its
+//! air gives way, see [`air`](super::air). If that is not enough, what is between
+//! the title and the foot scrolls. So nothing ever lies behind the main action
+//! or below the window. Tab scrolls to where it leads, and what went wrong
+//! scrolls into view.
 
 use std::ops::Range;
 
@@ -28,6 +29,10 @@ use super::super::main_window::{
     Announcement, FOLD, GONE_ROWS, MainAction, QuietVerb, fold, fold_above, gone_above, more_below,
 };
 use super::BLEED;
+use super::air::{air, least};
+use super::facts::StartFacts;
+use super::frame::{VERY_LOW, height_of};
+use super::steps::Steps;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::{FpIcon, IconSize};
 use crate::ui::ds::tokens::dimension;
@@ -38,6 +43,8 @@ const SIDE: f32 = dimension::SPACE_32;
 const ABOVE: f32 = 28.;
 /// Under Ferris the title is larger and has more room in its own line.
 const ABOVE_LARGE: f32 = 26.;
+/// What is left of it over a page that is higher than its room.
+const ABOVE_LEAST: f32 = 14.;
 const LEAD_ABOVE: f32 = dimension::SPACE_6;
 const CONTENT_ABOVE: f32 = 22.;
 /// Facts have air of their own, and the first of many steps begins higher.
@@ -56,8 +63,8 @@ const CONTENT_BELOW: f32 = dimension::SPACE_8;
 const END: f32 = 30. - CONTENT_BELOW;
 
 /// The least a list gets that scrolls on its own, with what stands above and
-/// below it: the search, three rows and a sentence.
-const LIST: f32 = 224. + CONTENT_BELOW;
+/// below it: the search, two rows and a half, and a sentence.
+const LIST: f32 = 190. + CONTENT_BELOW;
 
 /// A text on a page, which VoiceOver reads as one, without the breaks that
 /// only the eye needs.
@@ -91,6 +98,18 @@ fn with_strong(text: SharedString, strong: Option<Range<usize>>, cx: &App) -> St
     }))
 }
 
+/// What stands on a page below its words.
+pub(super) enum Part {
+    /// Stays as high as it is.
+    Whole(AnyElement),
+    /// Gets lower by itself where the page has no room.
+    Gives(AnyElement),
+    /// Takes the room that is left.
+    Fills(AnyElement),
+    /// Above the next one.
+    Air(f32),
+}
+
 /// One page.
 #[derive(IntoElement)]
 pub struct StartPage {
@@ -100,11 +119,12 @@ pub struct StartPage {
     second: Option<SharedString>,
     centered: bool,
     line: Option<Hint>,
-    content: Vec<AnyElement>,
+    parts: Vec<Part>,
     above: f32,
     in_the_middle: bool,
     has_a_list: bool,
     ends_with_its_words: bool,
+    keeps_its_title: bool,
     wrong: Option<SharedString>,
     action: Option<MainAction>,
     others: Vec<QuietVerb>,
@@ -222,11 +242,12 @@ impl StartPage {
             second: None,
             centered: false,
             line: None,
-            content: Vec::new(),
+            parts: Vec::new(),
             above: CONTENT_ABOVE,
             in_the_middle: false,
             has_a_list: false,
             ends_with_its_words: false,
+            keeps_its_title: false,
             wrong: None,
             action: None,
             others: Vec::new(),
@@ -291,6 +312,14 @@ impl StartPage {
         self
     }
 
+    /// In a very low window the edge of what scrolls would be between two parts
+    /// of this page. The title stays where it is there, so that the edge cuts a
+    /// line and somebody sees that more follows.
+    pub fn keeps_its_title(mut self) -> Self {
+        self.keeps_its_title = true;
+        self
+    }
+
     /// The content has a list that scrolls on its own, and gets the room there
     /// is.
     pub fn with_a_list(mut self) -> Self {
@@ -299,7 +328,47 @@ impl StartPage {
     }
 
     pub fn child(mut self, content: impl IntoElement) -> Self {
-        self.content.push(content.into_any_element());
+        self.parts.push(Part::Whole(content.into_any_element()));
+        self
+    }
+
+    /// The same with air above it, in points, which gives way.
+    pub fn below(mut self, above: f32, content: impl IntoElement) -> Self {
+        self.parts.push(Part::Air(above));
+        self.child(content)
+    }
+
+    /// The same for something that is not always there.
+    pub fn maybe_below(self, above: f32, content: Option<impl IntoElement>) -> Self {
+        match content {
+            Some(content) => self.below(above, content),
+            None => self,
+        }
+    }
+
+    /// Names and what they stand for, a line each.
+    pub fn facts(mut self, facts: StartFacts) -> Self {
+        self.parts.extend(facts.parts());
+        self
+    }
+
+    /// What somebody does, one after the other.
+    pub fn steps(mut self, steps: Steps) -> Self {
+        self.parts.extend(steps.parts());
+        self
+    }
+
+    /// Something that takes the room that is left, with what comes after it at
+    /// the end of the page.
+    pub fn child_that_fills(mut self, content: impl IntoElement) -> Self {
+        self.parts.push(Part::Fills(content.into_any_element()));
+        self
+    }
+
+    /// Something that gets lower by itself where the page has no room, such as
+    /// [`WordTiles`](super::WordTiles).
+    pub fn child_that_gives(mut self, content: impl IntoElement) -> Self {
+        self.parts.push(Part::Gives(content.into_any_element()));
         self
     }
 
@@ -311,8 +380,9 @@ impl StartPage {
     }
 
     pub fn children(mut self, content: impl IntoIterator<Item = impl IntoElement>) -> Self {
-        self.content
-            .extend(content.into_iter().map(IntoElement::into_any_element));
+        for content in content {
+            self = self.child(content);
+        }
         self
     }
 
@@ -331,6 +401,72 @@ impl StartPage {
     pub fn others(mut self, verbs: impl IntoIterator<Item = QuietVerb>) -> Self {
         self.others.extend(verbs);
         self
+    }
+}
+
+/// How the parts of a page fill the room below its words.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Fills {
+    FromAbove,
+    /// One line, in the middle between the words and the main action.
+    InTheMiddle,
+    /// A list in it scrolls on its own and takes what is left.
+    WithAList,
+}
+
+impl Fills {
+    /// The `parts` in the column that scrolls, the first one `above` points
+    /// below the words.
+    fn with(self, parts: Vec<Part>, above: f32) -> Vec<AnyElement> {
+        let first = air(above, least(above)).into_any_element();
+        if self == Self::FromAbove {
+            let first = (!parts.is_empty()).then_some(first);
+            let parts = parts.into_iter().enumerate().map(|(n, part)| match part {
+                Part::Whole(part) => div()
+                    .debug_selector(move || format!("fp-start-part-{n}"))
+                    .flex_none()
+                    .w_full()
+                    .child(part)
+                    .into_any_element(),
+                Part::Gives(part) => part,
+                Part::Fills(part) => {
+                    let rest = div().flex_1().flex().flex_col().child(part);
+                    rest.into_any_element()
+                }
+                Part::Air(above) => air(above, least(above)).into_any_element(),
+            });
+            let end = div()
+                .debug_selector(|| "fp-start-end".into())
+                .flex_none()
+                .h(u(CONTENT_BELOW))
+                .into_any_element();
+            return first.into_iter().chain(parts).chain([end]).collect();
+        }
+        let parts = parts.into_iter().map(|part| match part {
+            Part::Whole(part) | Part::Gives(part) | Part::Fills(part) => part,
+            Part::Air(above) => div().flex_none().h(u(above)).into_any_element(),
+        });
+        let rest = div()
+            .debug_selector(|| "fp-start-end".into())
+            .flex_1()
+            .flex()
+            .flex_col();
+        if self == Self::InTheMiddle {
+            let rest = rest.justify_center().children(parts);
+            return vec![rest.into_any_element()];
+        }
+        // The page counts with the least a list needs and not with all of its
+        // rows, or its air would always be gone.
+        let rest = rest.relative().min_h(u(LIST)).child(
+            div()
+                .absolute()
+                .inset_0()
+                .pb(u(CONTENT_BELOW))
+                .flex()
+                .flex_col()
+                .children(parts),
+        );
+        vec![first, rest.into_any_element()]
     }
 }
 
@@ -409,6 +545,15 @@ impl RenderOnce for StartPage {
                         .children(self.others),
                 )
         });
+        let fills = match (self.in_the_middle, self.has_a_list) {
+            (true, _) => Fills::InTheMiddle,
+            (_, true) => Fills::WithAList,
+            _ => Fills::FromAbove,
+        };
+        let parts = fills.with(self.parts, self.above);
+        let above_title = if centered { ABOVE_LARGE } else { ABOVE };
+        let stays = self.keeps_its_title && height_of(window) < VERY_LOW;
+        let above_title = air(above_title, if stays { above_title } else { ABOVE_LEAST });
         div()
             .debug_selector(|| "fp-start-page".into())
             .w_full()
@@ -418,8 +563,8 @@ impl RenderOnce for StartPage {
             })
             .flex()
             .flex_col()
-            .pt(u(if centered { ABOVE_LARGE } else { ABOVE }))
             .child(has_come)
+            .child(above_title)
             .child(
                 div()
                     .flex_none()
@@ -436,7 +581,7 @@ impl RenderOnce for StartPage {
                     .min_h(px(0.))
                     .flex()
                     .flex_col()
-                    .when(!self.ends_with_its_words, |middle| middle.flex_1())
+                    .when(!self.ends_with_its_words, |middle| middle.flex_auto())
                     .child(
                         // As wide as the sheet: a part that scrolls cuts off
                         // what is beside it, such as the ring of a field.
@@ -444,7 +589,7 @@ impl RenderOnce for StartPage {
                             .id("start-scroll")
                             .w_full()
                             .min_h(px(0.))
-                            .when(!self.ends_with_its_words, |all| all.flex_1())
+                            .when(!self.ends_with_its_words, |all| all.flex_auto())
                             .overflow_y_scroll()
                             .track_scroll(&scroll)
                             .px(u(SIDE))
@@ -460,23 +605,7 @@ impl RenderOnce for StartPage {
                                         self.line.map(|line| div().pt(u(LINE_ABOVE)).child(line)),
                                     ),
                             )
-                            .child(
-                                // At least as high as what is in it.
-                                div()
-                                    .debug_selector(|| "fp-start-content".into())
-                                    .map(|content| match self.ends_with_its_words {
-                                        true => content.flex_none(),
-                                        false => content.flex_1(),
-                                    })
-                                    .when(self.has_a_list, |content| content.min_h(u(LIST)))
-                                    .flex()
-                                    .flex_col()
-                                    .map(|content| match self.in_the_middle {
-                                        true => content.justify_center(),
-                                        false => content.pt(u(self.above)).pb(u(CONTENT_BELOW)),
-                                    })
-                                    .children(self.content),
-                            ),
+                            .children(parts),
                     )
                     .child(follows_the_keyboard(middle))
                     .child(fold_above(colors.bg_entry.hsla, GONE_ROWS, move || {

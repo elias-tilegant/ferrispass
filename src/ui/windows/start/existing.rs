@@ -15,7 +15,7 @@ use gpui::{
 use gpui_component::input::{InputContentType, InputState};
 use zeroize::Zeroizing;
 
-use super::{Page, StartView, below, empty, file_name};
+use super::{Page, StartView, empty, file_name};
 use crate::app::services::first_start::FirstStartService;
 use crate::app::start::flow::{FirstStart, Step};
 use crate::app::unlock::failure::UnlockFailure;
@@ -131,25 +131,28 @@ impl StartView {
 
     pub(super) fn open(&mut self, window: &Window, cx: &mut Context<Self>) -> StartFrame {
         let trouble = vm::file_trouble(self.flow(cx));
-        let page =
-            StartPage::new(tr!("start.existing.title"))
-                .lead(tr!("start.existing.text"))
-                .child(DropArea::new(
-                    tr!("start.existing.drag"),
-                    Some(tr!("start.existing.ending")),
-                ))
-                .children(trouble.clone().map(|trouble| {
-                    below(12., Hint::attention("start-trouble", trouble)).pb(u(12.))
-                }))
-                .child(div().flex_none().h(u(24.)))
-                .went_wrong(trouble)
-                .action(self.main_action(tr!("start.existing.choose"), window, cx))
-                .other(self.verb(
-                    "start-not-here",
-                    tr!("start.existing.not_here"),
-                    |view, _, cx| view.act(cx, FirstStart::not_here),
-                    cx,
-                ));
+        let page = StartPage::new(tr!("start.existing.title"))
+            .lead(tr!("start.existing.text"))
+            .child_that_fills(DropArea::new(
+                tr!("start.existing.drag"),
+                Some(tr!("start.existing.ending")),
+            ))
+            .maybe_below(
+                12.,
+                trouble.clone().map(|trouble| {
+                    let hint = Hint::attention("start-trouble", trouble);
+                    div().pb(u(12.)).child(hint)
+                }),
+            )
+            .child(div().flex_none().h(u(24.)))
+            .went_wrong(trouble)
+            .action(self.main_action(tr!("start.existing.choose"), window, cx))
+            .other(self.verb(
+                "start-not-here",
+                tr!("start.existing.not_here"),
+                |view, _, cx| view.act(cx, FirstStart::not_here),
+                cx,
+            ));
         StartFrame::new(FrameStage::Low, page)
     }
 
@@ -176,7 +179,7 @@ impl StartView {
             .verb(paste);
         let page = StartPage::new(tr!("start.elsewhere.title"))
             .lead(tr!("start.elsewhere.text"))
-            .child(facts)
+            .facts(facts)
             .action(self.main_action(tr!("start.existing.choose"), window, cx));
         StartFrame::new(FrameStage::Low, page)
     }

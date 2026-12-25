@@ -26,10 +26,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, DispatchPhase, Div, Entity, ExternalPaths,
-    FileDropEvent, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent,
-    ParentElement as _, Render, ScrollHandle, SharedString, Styled as _, Subscription, Task,
-    Window, canvas, div,
+    AnyElement, App, AppContext as _, Context, DispatchPhase, Entity, ExternalPaths, FileDropEvent,
+    FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
+    Render, ScrollHandle, SharedString, Styled as _, Subscription, Task, Window, canvas, div,
 };
 use gpui_component::input::{InputEvent, InputState};
 
@@ -772,14 +771,6 @@ fn empty(field: &Entity<InputState>, window: &mut Window, cx: &mut App) {
 /// Whether VoiceOver runs, as macOS says.
 fn voiceover_running() -> bool {
     a11y_prefs::read().voiceover
-}
-
-/// Room between two things on a page, in points.
-fn below(points: f32, what: impl IntoElement) -> Div {
-    div()
-        .flex_none()
-        .pt(crate::ui::ds::typography::u(points))
-        .child(what)
 }
 
 impl Focusable for StartView {

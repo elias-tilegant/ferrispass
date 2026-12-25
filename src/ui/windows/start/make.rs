@@ -7,7 +7,7 @@ use gpui::{
 use gpui_component::input::InputContentType;
 use zeroize::Zeroizing;
 
-use super::{StartView, below, two_lines};
+use super::{StartView, two_lines};
 use crate::app::services::first_start::FirstStartService;
 use crate::app::start::Place;
 use crate::app::start::flow::{FirstStart, ToCopy};
@@ -51,8 +51,8 @@ impl StartView {
             .under_ferris()
             .lead(tr!("start.welcome.text"))
             .child(doors)
-            .child(below(14., ways));
-        StartFrame::new(Stage::High, page).scene(FerrisMoment::welcome("start-ferris"))
+            .below(14., ways);
+        StartFrame::new(Stage::Welcome, page).scene(FerrisMoment::welcome("start-ferris"))
     }
 
     // ----------------------------------------------------- the place --
@@ -100,8 +100,8 @@ impl StartView {
                 &self.name,
                 tr!("start.place.name"),
             ))
-            .child(below(18., places))
-            .children(line.map(|line| below(12., line)))
+            .below(18., places)
+            .maybe_below(12., line)
             .went_wrong(wrong)
             .action(self.main_action(page.button, window, cx).why_not(why_not));
         self.dotted(StartFrame::new(Stage::Low, page), cx)
@@ -204,12 +204,14 @@ impl StartView {
         );
         let page = StartPage::new(tr!("start.words.title"))
             .lead(tr!("start.words.text"))
-            .child(WordTiles::new(tr!("start.words.title"), words, roll).assistive(self.assistive))
-            .child(below(
+            .child_that_gives(
+                WordTiles::new(tr!("start.words.title"), words, roll).assistive(self.assistive),
+            )
+            .below(
                 14.,
                 Hint::plain("start-how", tr!("start.words.how"))
                     .then(tr!("start.password.nobody_resets")),
-            ))
+            )
             .action(self.main_action(tr!("start.words.keep"), window, cx))
             .others(previous)
             .other(own);
@@ -250,12 +252,12 @@ impl StartView {
         let page = StartPage::new(tr!("start.own.title"))
             .lead(tr!("start.own.text"))
             .child(self.password_field(&self.own, InputContentType::NewPassword, window, cx))
-            .children(self.others_may_listen())
-            .children(hint.map(|hint| below(14., hint)))
-            .child(below(
+            .maybe_below(14., self.others_may_listen())
+            .maybe_below(14., hint)
+            .below(
                 14.,
                 Hint::plain("start-no-reset", tr!("start.password.nobody_resets")),
-            ))
+            )
             .action(
                 self.main_action(tr!("start.go_on"), window, cx)
                     .why_not(page.why_not),
@@ -290,8 +292,8 @@ impl StartView {
             sheet.child(self.slots(&page, cx))
         };
         let sheet = sheet
-            .children(self.others_may_listen())
-            .children(hint.map(|hint| below(14., hint)))
+            .maybe_below(14., self.others_may_listen())
+            .maybe_below(14., hint)
             .went_wrong(page.wrong)
             .action(
                 self.main_action(page.button, window, cx)
@@ -405,12 +407,17 @@ impl StartView {
             .lead(page.text)
             .line(line)
             .children(cleared)
-            .child(div().flex_1())
+            // The row stands at the end.
+            .child_that_fills(div())
             .children(row)
             .action(self.main_action(label, window, cx))
             .other(save)
             .other(second);
-        let frame = StartFrame::new(Stage::High, sheet);
+        let (stage, sheet) = match shown {
+            true => (Stage::High, sheet.keeps_its_title()),
+            false => (Stage::Slip, sheet),
+        };
+        let frame = StartFrame::new(stage, sheet);
         let frame = match secret {
             Some((true, words)) => {
                 let how = SideCell::words(tr!("start.sheet.words_how"));

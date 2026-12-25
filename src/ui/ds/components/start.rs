@@ -17,12 +17,15 @@
 //! wiped once the part is drawn. `docs/redesign/start-pages.md` says what
 //! each part is for.
 
+mod air;
 mod choice;
 mod door;
 mod drop_area;
 mod facts;
 mod field;
 mod frame;
+#[cfg(test)]
+pub(crate) mod goes_on;
 pub(super) mod keys;
 mod page;
 mod route;

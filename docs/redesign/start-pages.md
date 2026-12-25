@@ -6,7 +6,11 @@ The window that comes up while FerrisPass knows no vault. It draws what [first-s
 
 A ground in the green of the app with one sheet of paper that comes up from below. What a page is about stands on the ground: Ferris, the emergency sheet, the code for the browser, the keys of the shortcut. A page that asks for work has none of that, and its sheet reaches nearly to the top. The main action is at the same height on every page, with the quiet verbs under it.
 
-The window is 460 by 580 points at text size 13, grows with the text size, and cannot be resized. On a display with less room between the menu bar and the Dock it is as high as that room. Then the air above a picture goes first, and Ferris' chest goes down behind the sheet. It closes like any other. Closing it wipes what was typed, and the next one begins at the welcome.
+The window is 460 by 580 points at text size 13, grows with the text size, and cannot be resized. On a display with less room between the menu bar and the Dock it is as high as that room. Then the air above a picture goes first, and Ferris' chest goes down behind the sheet.
+
+A page that needs more room than it has gives away in this order, all in one layout: the green part, as far as what stands on it stays whole; the air over the title; the air between the parts, around each fact and each step too; the height of the five tiles. Only then does it scroll. On the welcome Ferris goes up with the page, and the page about the emergency sheet goes up over that sheet. Whoever sees such a page sees that it goes on: its lower edge cuts a line. Where it would be between two parts in a very low window, the page keeps the air over its title. The words to write down, the sizes of the text and the main action stay as they are. The error under a field takes its room the same way, so the field moves up by that air and no more, unless the page has to scroll to show the error.
+
+The window closes like any other. Closing it wipes what was typed, and the next one begins at the welcome.
 
 | Part | What it is for |
 |---|---|

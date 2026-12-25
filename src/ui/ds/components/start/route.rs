@@ -30,7 +30,6 @@ const PLACE: f32 = 96.;
 const GAP: f32 = 9.;
 const TWO_LINES: f32 = 84.;
 const ONE_LINE: f32 = 122.;
-const BELOW: f32 = 18.;
 
 /// The dashes, in pixels: 2 thick, 4 long, with gaps of 5.
 const THICK: f32 = 2.;
@@ -248,7 +247,6 @@ impl RenderOnce for Route {
             .debug_selector(|| "fp-route".into())
             .flex()
             .flex_none()
-            .mb(u(BELOW))
             .child(square(
                 self.from,
                 Some(FpIcon::Mac),

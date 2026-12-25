@@ -5,6 +5,13 @@
 //!
 //! Letters are wider in a test than in the app, so a line breaks earlier here
 //! and a page is longer.
+//!
+//! Where a page scrolls, somebody has to see it: a line that follows shows
+//! through the fade above the main action. By chance the edge can fall between
+//! two parts all the same. Each such page is named here, so that no other joins
+//! them unseen.
+
+use std::cell::RefCell;
 
 use super::*;
 use crate::app::settings::{TextSize, ThemeChoice};
@@ -17,6 +24,7 @@ use crate::sync::graph::DriveItemHit;
 use crate::sync::shared_vault::{Account, OneDrive, Stop};
 use crate::ui::ds;
 use crate::ui::ds::components::main_window::{FOLD, GONE_ROWS};
+use crate::ui::ds::components::start::goes_on;
 use crate::ui::ds::tokens::{TEXT_SIZE_LARGE, TEXT_SIZE_STANDARD};
 
 /// Longer than anything a page shows of a name.
@@ -31,6 +39,18 @@ const WINDOWS: [(TextSize, f32, f32); 4] = [
     (TextSize::Large, 531., 530.),
 ];
 
+thread_local! {
+    /// The pages that go on below without a sign of it.
+    static WITHOUT_A_SIGN: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Every page but these shows that it goes on. They do not in the wide letters
+/// of a test. In the letters of the app each of them cuts a line.
+#[track_caller]
+fn all_tell_that_they_go_on_but(these: &[&str]) {
+    assert_eq!(WITHOUT_A_SIGN.take(), these);
+}
+
 /// The page has its title and its main action, whatever is between them.
 #[track_caller]
 fn has_room(app: &Start, cx: &mut TestAppContext, what: &str) {
@@ -40,6 +60,13 @@ fn has_room(app: &Start, cx: &mut TestAppContext, what: &str) {
         cx.simulate_resize(size(px(width), px(height)));
         cx.run_until_parked();
         let about = format!("{what} in a window of {width} by {height}");
+        if goes_on::is_not_to_be_seen(&mut cx) {
+            WITHOUT_A_SIGN.with_borrow_mut(|pages| {
+                if !pages.contains(&about) {
+                    pages.push(about.clone());
+                }
+            });
+        }
         let mut bounds = |part: &'static str| cx.debug_bounds(part);
         let sheet = bounds("fp-start-sheet").expect("the sheet");
         let title = bounds("fp-start-title").expect("the title");
@@ -132,6 +159,10 @@ fn a_new_vault_has_room(cx: &mut TestAppContext) {
         has_room(&app, cx, "the new vault");
         app.with(cx, |view, _, cx| view.act(cx, FirstStart::ready_done));
         has_room(&app, cx, "the shortcut");
+        all_tell_that_they_go_on_but(&[
+            "the sheet in a window of 531 by 530",
+            "the sheet with the words in a window of 531 by 530",
+        ]);
     });
 }
 
@@ -186,6 +217,7 @@ fn a_place_that_does_not_work_has_room(cx: &mut TestAppContext) {
             assert!(middle.contains(&says.center()), "{width} by {height}");
             assert!(says.bottom() <= middle.bottom() + px(1.));
         }
+        all_tell_that_they_go_on_but(&[]);
     });
 }
 
@@ -221,6 +253,83 @@ fn a_file_that_is_there_has_room(cx: &mut TestAppContext) {
             });
         });
         has_room(&app, cx, "a key file that does not fit");
+        all_tell_that_they_go_on_but(&[]);
+    });
+}
+
+/// An error comes in under the field somebody has just typed in. The field goes
+/// up by the air the page gives away and, if that is not enough, by what the
+/// page scrolls to show the error. It never goes out of view.
+#[gpui::test]
+fn a_field_stays_in_view_beside_an_error(cx: &mut TestAppContext) {
+    /// What the page gives away at most above a field, in points: over the
+    /// title, and between the words and the field.
+    const GIVES: f32 = 14. + 9.9;
+    let where_is = |app: &Start, cx: &mut TestAppContext, field: &'static str| {
+        let mut cx = app.see(cx);
+        cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        let [field, lead, middle] = [field, "fp-start-lead", "fp-start-middle"]
+            .map(|part| cx.debug_bounds(part).unwrap_or_else(|| panic!("{part}")));
+        assert!(field.top() >= middle.top() && field.bottom() <= middle.bottom());
+        (field.top(), middle.top() - lead.top())
+    };
+    let stays = |app: &Start,
+                 cx: &mut TestAppContext,
+                 field: &'static str,
+                 types: &dyn Fn(&mut TestAppContext),
+                 is_wrong: &dyn Fn(&mut TestAppContext)| {
+        for (text, width, height) in WINDOWS {
+            cx.update(|cx| ds::apply_choice(ThemeChoice::Light, text, None, cx));
+            app.see(cx).simulate_resize(size(px(width), px(height)));
+            types(cx);
+            let (before, _) = where_is(app, cx, field);
+            is_wrong(cx);
+            let (after, scrolled) = where_is(app, cx, field);
+            let gives = px(GIVES * width / 460. + 0.5);
+            let about = format!("{field} in a window of {width} by {height}");
+            let up = before - after;
+            assert!(up >= px(-0.5), "{about}: {before} to {after}");
+            assert!(up <= gives + scrolled, "{about}: {up}, {scrolled} scrolled");
+        }
+    };
+    in_german(|| {
+        let app = start(cx);
+        app.keys(cx, "1");
+        fs::create_dir_all(file("Vergeben").parent().unwrap()).unwrap();
+        fs::write(file("Vergeben"), "another one").unwrap();
+        stays(
+            &app,
+            cx,
+            "fp-start-part-0",
+            &|cx| {
+                app.type_name(cx, "Vergeben");
+                assert_eq!(app.flow(cx, FirstStart::failure), None);
+            },
+            &|cx| {
+                app.keys(cx, "enter");
+                assert!(app.flow(cx, FirstStart::failure).is_some());
+            },
+        );
+
+        let vault = home().join("Haushalt.kdbx");
+        fs::write(&vault, b"some vault").unwrap();
+        cx.update(|cx| incoming::open(vault, cx));
+        cx.run_until_parked();
+        app.on(cx, Step::Unlock);
+        let says = |cx: &mut TestAppContext, wrong: Option<UnlockFailure>| {
+            app.with(cx, |view, _, cx| {
+                view.state.update(cx, |state, cx| match wrong {
+                    Some(wrong) => state.set_unlock_error(wrong, cx),
+                    None => state.clear_unlock_error(cx),
+                });
+            });
+        };
+        stays(&app, cx, "fp-capsule-field", &|cx| says(cx, None), &|cx| {
+            says(cx, Some(UnlockFailure::WrongPassword { key_file: true }))
+        });
     });
 }
 
@@ -319,5 +428,6 @@ fn a_shared_vault_has_room(cx: &mut TestAppContext) {
         let page = join(cx, &|join| join.listed(Vec::new()));
         assert_eq!(page, Page::Join(JoinPage::Nothing));
         has_room(&app, cx, "an empty list");
+        all_tell_that_they_go_on_but(&[]);
     });
 }
