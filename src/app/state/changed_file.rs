@@ -170,7 +170,7 @@ impl AppState {
         let file = match file {
             Ok(file) => file,
             Err(why) => {
-                self.nobody_asks(merge.vault, false);
+                self.nobody_asks(merge.vault, false, cx);
                 return self.leave_the_file(merge, why.trouble, why.message, cx);
             }
         };
@@ -220,7 +220,7 @@ impl AppState {
             );
             match merged {
                 Ok(merged) => {
-                    self.nobody_asks(merge.vault, false);
+                    self.nobody_asks(merge.vault, false, cx);
                     self.write_over_the_file(merge, &file, merged, base_generation, cx);
                 }
                 Err(error) => self.merge_is_blocked(merge, &error, cx),
@@ -252,7 +252,7 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         let message = format!("Merge blocked: {error}");
-        self.nobody_asks(merge.vault, false);
+        self.nobody_asks(merge.vault, false, cx);
         self.leave_the_file(merge, SaveTrouble::ChangedElsewhere, message, cx);
     }
 

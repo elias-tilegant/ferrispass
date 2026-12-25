@@ -2,10 +2,13 @@
 //! it: nothing opens, the questions wait with their answers, and the last
 //! answer saves.
 
+use std::cell::RefCell;
+
 use super::*;
 use crate::app::differences::{Answered, Other, Phase, Then};
 use crate::app::{EntryInVault, OpenVaultId, PasswordChange};
 use crate::keepass::merge::question::{Both, Setting, Thing};
+use crate::keepass::merge::{Answers, Known, apply, compare};
 use crate::sync::config::SyncProvider;
 
 pub(super) fn about(entry: EntryId) -> Thing {
@@ -127,6 +130,21 @@ impl Bench {
     pub(super) fn sync_status(&self, cx: &mut TestAppContext) -> SyncStatus {
         self.state
             .read_with(cx, |state, _| state.sync_status.clone())
+    }
+}
+
+impl File {
+    /// What somebody makes of this file who has `other` as well, and takes one
+    /// side of everything that is asked. `Local` is this file.
+    fn answered(&self, other: &Database, side: Side) -> Vec<u8> {
+        let this = self.saved();
+        let report = compare(&this, other, &Known::default());
+        let mut answers = Answers::default();
+        for question in report.questions() {
+            answers.give(question.thing.clone(), side);
+        }
+        let merged = apply(&this, other, &answers, &report).expect("the merge");
+        bytes_of(&merged, PASSWORD)
     }
 }
 
@@ -488,26 +506,26 @@ fn a_wish_can_be_taken_back(cx: &mut TestAppContext) {
 }
 
 /// The other program has taken over one of the two changes and goes on from
-/// there. Nobody has to decide about that entry any more, but the vault gets
-/// its new version only with the other answer. It can be edited after that, or
-/// the edit would be the later one of the two.
+/// there. Nobody has to decide about that entry any more, so no editor opens
+/// for it with the answer to something else. Whoever wants to edit it gets to
+/// it at once.
 #[gpui::test]
-fn an_edit_waits_for_the_version_it_is_about(cx: &mut TestAppContext) {
+fn a_wish_goes_with_the_question_it_waits_for(cx: &mut TestAppContext) {
     let app = window(cx);
     let file = app.open("work.kdbx", cx);
     let vault = app.vault(cx);
     app.change_two(&file, &file, cx);
     app.save(cx);
-    let [bank, mail] = [file.bank, file.mail].map(about);
+    let bank = about(file.bank);
     let entry = EntryInVault {
         vault,
         id: file.mail.to_string().into(),
     };
-    let waits = app
-        .state
-        .update(cx, |state, cx| state.decide_first(&entry, Then::Edit, cx));
-    assert!(waits);
-    let ready = |cx: &mut TestAppContext| app.state.update(cx, |state, _| state.take_ready(vault));
+    let waits = |cx: &mut TestAppContext| {
+        app.state
+            .update(cx, |state, cx| state.decide_first(&entry, Then::Edit, cx))
+    };
+    assert!(waits(cx));
 
     let bank_of_theirs = file.saved();
     let ours = app.state.update(cx, |state, _| {
@@ -523,13 +541,157 @@ fn an_edit_waits_for_the_version_it_is_about(cx: &mut TestAppContext) {
     });
     app.save(cx);
     assert_eq!(app.page(cx).expect("the other question").answers, [None]);
-    assert_eq!(ready(cx), None);
     app.decide(&bank, Side::Local, cx);
     cx.run_until_parked();
     app.is_saved(&file, cx);
-    assert_eq!(ready(cx), Some((mail, Then::Edit)));
+    let ready = app.state.update(cx, |state, _| state.take_ready(vault));
+    assert_eq!(ready, None);
+    assert!(!waits(cx));
     let saved = file.saved();
     assert_eq!(username(&saved, file.mail).as_deref(), Some("from there"));
+}
+
+/// Something here has settled the question since it was put, and nobody has
+/// looked at it again. The edit begins at once then: a page would have nothing
+/// to ask.
+#[gpui::test]
+fn an_edit_does_not_wait_for_a_question_that_is_over(cx: &mut TestAppContext) {
+    let app = window(cx);
+    for has_another_one in [false, true] {
+        let file = app.open(&format!("{has_another_one}.kdbx"), cx);
+        if has_another_one {
+            app.change_two(&file, &file, cx);
+        } else {
+            app.change_the_same_thing(&file, cx);
+        }
+        app.save(cx);
+        let vault = app.vault(cx);
+        let entry = EntryInVault {
+            vault,
+            id: file.bank.to_string().into(),
+        };
+        app.change_here(file.bank, "theirs", cx);
+        let waits = app
+            .state
+            .update(cx, |state, cx| state.decide_first(&entry, Then::Edit, cx));
+        assert!(!waits, "{has_another_one}");
+        app.state.read_with(cx, |state, _| {
+            assert!(!state.is_in_question(&entry));
+        });
+        cx.run_until_parked();
+        if has_another_one {
+            app.state.read_with(cx, |state, _| {
+                let left = state.differences(vault).expect("one is left");
+                assert_eq!(left.then(), None);
+            });
+            assert_eq!(app.page(cx).expect("one is left").open, 1);
+        } else {
+            app.is_saved(&file, cx);
+        }
+        let ready = app.state.update(cx, |state, _| state.take_ready(vault));
+        assert_eq!(ready, None);
+    }
+}
+
+/// Somebody has answered the same question on another Mac, the other way
+/// round, and that gets into the file before the answer from here. Both hold
+/// what they held. Still nobody's answer goes over the other one without a
+/// word.
+#[gpui::test]
+fn two_people_who_answer_are_asked_once_more(cx: &mut TestAppContext) {
+    let app = window(cx);
+    let file = app.open("work.kdbx", cx);
+    let ours = app.state.update(cx, |state, _| {
+        let document = state.document_for_test();
+        document
+            .change_entry(&file.bank.to_string(), |draft| {
+                draft.password = zeroize::Zeroizing::new("ours".into());
+            })
+            .expect("the entry is there");
+        document.database().clone()
+    });
+    file.change(|theirs| {
+        let mut entry = theirs.entry_mut(file.bank).expect("the entry");
+        crate::keepass::archive(&mut entry);
+        entry.set_protected(fields::PASSWORD, "theirs");
+        entry.times.last_modification = Some(an_hour_ago());
+    });
+    let elsewhere = file.answered(&ours, Side::Local);
+    app.save(cx);
+    let bank = about(file.bank);
+    assert_eq!(app.decide(&bank, Side::Local, cx), Answered::Saves);
+    file.write(&elsewhere);
+    cx.run_until_parked();
+
+    let page = app.page(cx).expect("the question again");
+    assert_eq!((page.open, page.phase), (1, Phase::Asking));
+    assert_eq!(app.again(&bank, cx), THERE);
+    assert!(file.read() == elsewhere, "somebody has decided that");
+    // This answer knows the other one.
+    app.decide(&bank, Side::Local, cx);
+    cx.run_until_parked();
+    app.is_saved(&file, cx);
+    let saved = file.saved();
+    let entry = saved.entry(file.bank).expect("the entry");
+    assert_eq!(entry.get_password(), Some("ours"));
+}
+
+/// The same while another question is still open here, about names nothing
+/// else can settle.
+#[gpui::test]
+fn an_answer_that_waits_does_not_go_over_another_one(cx: &mut TestAppContext) {
+    let app = window(cx);
+    let file = app.open("work.kdbx", cx);
+    app.change_three_things(&file, cx);
+    let ours = app
+        .state
+        .update(cx, |state, _| state.document_for_test().database().clone());
+    app.save(cx);
+    let names = [
+        Thing::Folder(file.old_folder.uuid()),
+        Thing::Setting(Setting::Name),
+    ];
+    for name in &names {
+        app.decide(name, Side::Local, cx);
+    }
+    assert_eq!(app.page(cx).expect("one is left").open, 1);
+    let elsewhere = file.write(&file.answered(&ours, Side::Local));
+    app.save(cx);
+    let page = app.page(cx).expect("two questions");
+    assert_eq!(page.answers, [None, None]);
+    for name in &names {
+        assert_eq!(app.again(name, cx), THERE);
+    }
+    assert!(file.read() == elsewhere, "somebody has decided that");
+}
+
+/// An automatic merge has settled it, and is still on its way into the file.
+/// The page goes at once: whatever somebody presses there does nothing.
+#[gpui::test]
+fn the_end_of_a_question_is_told_at_once(cx: &mut TestAppContext) {
+    let app = window(cx);
+    let file = app.open("work.kdbx", cx);
+    let at = app.change_the_same_thing(&file, cx);
+    app.save(cx);
+    let vault = app.vault(cx);
+    file.change(|theirs| {
+        rename_user(theirs, file.bank, "ours", at);
+        let next = at + Duration::seconds(1);
+        rename_user(theirs, file.bank, "from there", next);
+    });
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let _watch = cx.update(|cx| {
+        let seen = Rc::clone(&seen);
+        cx.observe(&app.state, move |state, cx| {
+            let state = state.read(cx);
+            let is_asking = state.differences(vault).is_some();
+            let is_saving = state.save_status() == &SaveStatus::Saving;
+            seen.borrow_mut().push((is_asking, is_saving));
+        })
+    });
+    app.save(cx);
+    app.is_saved(&file, cx);
+    assert!(seen.borrow().contains(&(false, true)), "{seen:?}");
 }
 
 /// The other program takes its change back, or it has gone on from ours. There
