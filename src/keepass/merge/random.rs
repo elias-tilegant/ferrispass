@@ -132,7 +132,8 @@ enum Rare {
     /// its place would have kept it, or somebody would have been asked.
     LostBy095,
     /// 0.9.5 has settled this entry in another way than these rules would have,
-    /// or without them somebody would have been asked.
+    /// or without them somebody would have been asked. Told once more with
+    /// these rules in its place, nothing in the story is out of order.
     SettledBy095,
     /// What wins without a question gets a new time if the other side has a
     /// later one. Then nothing says any more that it is the same version. So
@@ -189,24 +190,30 @@ enum Rare {
 /// guessed. More than that is a failure, and in the usual run none at all as well.
 const RARE_ONES: [(Rare, u64, u64); 22] = [
     (Rare::WrongClock, 1, 38),
-    (Rare::AskedByWrongClock, 4, 151),
+    (Rare::AskedByWrongClock, 4, 154),
     (Rare::LostByAThird, 1, 2),
-    (Rare::LostInOneSecond, 1, 17),
-    (Rare::LostWith095, 1, 28),
+    (Rare::LostInOneSecond, 1, 16),
+    (Rare::LostWith095, 1, 29),
     (Rare::LostBy095, 1, 14),
-    (Rare::SettledBy095, 1, 68),
-    (Rare::NewTime, 15, 417),
-    (Rare::BroughtBack, 1, 48),
-    (Rare::OneSecond, 1, 98),
-    (Rare::InBetween, 1, 59),
+    // 68 as long as all copies stayed in memory. Every third story reads them
+    // from files, which leave empty fields out, and next to its own file 0.9.5
+    // gives an entry a new time that nobody has changed. By that 1494, 1566,
+    // 2187, 4341, 7794, 10017 and 10062 have come, and 1530, 2736 and 8067 have
+    // gone. `run` tells each of the 72 once more without 0.9.5.
+    (Rare::SettledBy095, 1, 72),
+    // 417 before, for the same reason.
+    (Rare::NewTime, 15, 508),
+    (Rare::BroughtBack, 1, 50),
+    (Rare::OneSecond, 1, 101),
+    (Rare::InBetween, 1, 63),
     (Rare::AskedAgain, 1, 2),
-    (Rare::AskedAsItSaid, 2, 245),
-    (Rare::SixthAnswer, 1, 14),
-    (Rare::AskedLater, 14, 446),
-    (Rare::NeverAtRest, 1, 36),
+    (Rare::AskedAsItSaid, 2, 243),
+    (Rare::SixthAnswer, 1, 13),
+    (Rare::AskedLater, 14, 438),
+    (Rare::NeverAtRest, 1, 35),
     (Rare::NotTheSame, 1, 10),
-    (Rare::NoteByTime, 26, 1522),
-    (Rare::InTheTrash, 22, 1046),
+    (Rare::NoteByTime, 26, 1534),
+    (Rare::InTheTrash, 22, 1037),
     (Rare::PushedOut, 1, 18),
     (Rare::Invented, 1, 24),
     (Rare::LostByInvented, 1, 9),
@@ -365,6 +372,8 @@ struct World {
     told: Told,
     /// This story is told once more.
     again: Option<Told>,
+    /// Then nobody uses 0.9.5 in it.
+    has_these_rules: bool,
     /// How many merges there were, and the secrets that came out of each if the
     /// story is told once more.
     merges: usize,
@@ -524,6 +533,7 @@ impl World {
             has_0_9_5_lost: false,
             told: Told::default(),
             again: None,
+            has_these_rules: false,
             merges: 0,
             came_out: Vec::new(),
             pushed_out: RefCell::default(),
@@ -888,13 +898,25 @@ impl World {
     /// This story once more, and every version is kept. Nothing, if it comes to
     /// something these rules do not allow.
     fn told_with_all_versions(&self) -> Option<World> {
-        let told = Told {
-            rolls: self.dice.steps.clone(),
-            ..self.told.clone()
-        };
         let setup = Setup {
             limit: -1,
             ..self.setup
+        };
+        self.told_again(setup, false)
+    }
+
+    /// Whether everything is as it has to be if these rules put the copies
+    /// together wherever 0.9.5 has done it. Else that is not the reason.
+    fn holds_without_0_9_5(&self) -> bool {
+        let again = self.told_again(self.setup, true);
+        let check = || again.expect("a story").check();
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(check)).is_ok()
+    }
+
+    fn told_again(&self, setup: Setup, has_these_rules: bool) -> Option<World> {
+        let told = Told {
+            rolls: self.dice.steps.clone(),
+            ..self.told.clone()
         };
         let (seed, is_told) = (self.seed, self.is_told);
         let tell = move || {
@@ -903,6 +925,7 @@ impl World {
             let mut world = World::new(seed, setup, dice, is_told);
             let steps = told.numbers.len();
             world.again = Some(told);
+            world.has_these_rules = has_these_rules;
             for _ in 0..steps {
                 world.step();
             }
@@ -2091,7 +2114,8 @@ impl World {
         if self.is_told {
             self.tell_versions(&local, &remote);
         }
-        if self.setup.with_0_9_5 && !self.is_resting && self.dice.roll(3) == 0 {
+        let is_old = self.setup.with_0_9_5 && !self.is_resting && self.dice.roll(3) == 0;
+        if is_old && !self.has_these_rules {
             let (merged, unwritten) = by_0_9_5(&local, &remote);
             self.just_answered.insert(mac, unwritten);
             self.log.push(format!("{mac} takes in {other} with 0.9.5"));
@@ -3032,6 +3056,12 @@ fn run(seed: u64, is_told: bool) {
     stories.fetch_add(1, Relaxed);
     asking.fetch_add(u64::from(world.has_asked), Relaxed);
     world.check();
+    let is_by_0_9_5 = world.excused.borrow().contains(&Rare::SettledBy095);
+    assert!(
+        !is_by_0_9_5 || world.holds_without_0_9_5(),
+        "the same goes wrong without 0.9.5\n{}",
+        world.story()
+    );
     if is_told {
         eprintln!("{}", world.story());
     }
@@ -3079,8 +3109,8 @@ fn nothing_is_lost_whatever_the_macs_do() {
     }
     let rare = RARE_ONES.map(|(why, usual, many)| {
         let cases = RARE[why as usize].lock().expect("nobody panicked");
-        let few: Vec<&u64> = cases.iter().take(40).collect();
-        eprintln!("{} times {why:?}: {few:?}", cases.len());
+        // A longer run tells all of them, to be held against another one.
+        eprintln!("{} times {why:?}: {cases:?}", cases.len());
         (why, cases.len() as u64, usual, many)
     });
     failed.sort_unstable();
