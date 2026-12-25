@@ -128,6 +128,27 @@ fn a_button_is_there_only_if_it_helps() {
     }
 }
 
+/// After ⇧⌘T nothing was compared: somebody picked the entry. What can come of
+/// that as well does not speak of one that fits.
+#[test]
+fn a_picked_entry_is_not_called_one_that_fits() {
+    for (language, fits) in [
+        (Language::English, &["fits", "matches"][..]),
+        (Language::German, &["passt", "passend"][..]),
+    ] {
+        shown_in::with(language, || {
+            let mut all = [Why::NoPassword, Why::TurnedOff, Why::EntryGone]
+                .map(|why| Said::Not(why).whole())
+                .to_vec();
+            all.push(tr!("typing.no_password"));
+            all.push(tr!("typing.entry_gone"));
+            for words in all {
+                assert!(!fits.iter().any(|fits| words.contains(fits)), "{words}");
+            }
+        });
+    }
+}
+
 #[test]
 fn the_name_of_an_app_is_one_short_line() {
     let name = |name: &str| AppName::of(name).map(|name| name.0.to_string());

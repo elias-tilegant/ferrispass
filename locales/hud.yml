@@ -120,8 +120,8 @@ hud:
       de: Such im Schnellzugriff nach einem anderen.
   no_password:
     what:
-      en: The entry that fits has no password.
-      de: Der passende Eintrag hat kein Passwort.
+      en: The entry has no password.
+      de: Der Eintrag hat kein Passwort.
     helps:
       en: In Quick Access you can look at it.
       de: Im Schnellzugriff kannst du ihn ansehen.
