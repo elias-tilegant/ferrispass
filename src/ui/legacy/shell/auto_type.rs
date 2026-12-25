@@ -1,5 +1,7 @@
 //! The Auto-Type actions and the typing run behind them.
 
+use std::sync::{Arc, Weak};
+
 use super::*;
 use crate::ui::vm::hud::{Said, Why};
 use crate::ui::widgets::line;
@@ -8,6 +10,18 @@ use crate::{tp, tr};
 
 /// The longest window title a notification shows.
 const AUTO_TYPE_TITLE_CHARS: usize = 80;
+
+/// One run is typing for as long as this is alive. It goes with the task that
+/// types, however that ends, so it can never stay behind and stop the next one.
+#[derive(Default)]
+struct TypesNow(Weak<()>);
+
+impl gpui::Global for TypesNow {}
+
+fn is_typing(cx: &gpui::App) -> bool {
+    cx.try_global::<TypesNow>()
+        .is_some_and(|now| now.0.strong_count() > 0)
+}
 
 impl AppShell {
     /// Global-hotkey route. Reads the window in front, finds the one entry
@@ -29,14 +43,18 @@ impl AppShell {
     /// Every press of ⌘⇧T comes here first, also one that a dialog, the lock
     /// screen or the entry on the screen turns away. It ends the countdown
     /// from before: an entry somebody picked earlier is not typed after they
-    /// were told why nothing is.
+    /// were told why nothing is. While a run types, it does nothing.
     pub(super) fn before_auto_type_for_selected(
         &mut self,
         _: &PerformAutoTypeForSelected,
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        hud::close(cx);
+        if is_typing(cx) {
+            cx.stop_propagation();
+        } else {
+            hud::close(cx);
+        }
     }
 
     /// In-app ⌘⇧T route: types the *currently-selected* entry after a
@@ -149,6 +167,12 @@ impl AppShell {
             say_the_panel_is_open(window, cx);
             return;
         }
+        // Two at once would type into each other: a password into the field for
+        // the user name, and a Return behind it. Nothing is said here, because
+        // what became of the first one is said at its end.
+        if is_typing(cx) {
+            return;
+        }
         let run = hud::begin(cx);
         let Some(foreground) = autotype::window::foreground() else {
             let said = Said::Not(Why::NoWindow);
@@ -198,10 +222,12 @@ impl AppShell {
         // - and the cleartext password it carries inside its TypeOps
         // - is moved into the task and dropped when the task ends.
         let completion_cancellation = plan.cancellation.clone();
-        let task = cx.background_spawn(async move { autotype::execute(plan) });
+        let types = Arc::new(());
+        cx.set_global(TypesNow(Arc::downgrade(&types)));
+        let task = cx.background_spawn(async move { (autotype::execute(plan), types) });
         let foreground_for_callback = foreground;
         cx.spawn_in(window, async move |this, cx| {
-            let outcome = task.await;
+            let (outcome, _types) = task.await;
             let _ = this.update_in(cx, |shell, window, cx| {
                 if completion_cancellation.is_cancelled() {
                     return;
@@ -732,6 +758,78 @@ mod tests {
         cx.update(|cx| AppShell::dispatch_global_auto_type(shell.clone(), cx));
         wait(cx, 3);
         assert_eq!(runs().len(), 2, "the countdown went on behind the shortcut");
+    }
+
+    /// Somebody who presses the shortcut twice wants one login typed. Two runs
+    /// at once would type into each other, and the password could stand in the
+    /// field for the user name, for everybody to read. Any other press while a
+    /// run types does nothing, and what became of that run is still said. The
+    /// next one after it types, whatever ended the one before.
+    #[gpui::test]
+    fn nothing_else_is_typed_while_a_run_types(cx: &mut TestAppContext) {
+        use crate::autotype::typer::fake::take_typed;
+        use crate::ui::windows::main::tests::{consultant, open};
+
+        const LOGIN: &str = "NWEISS_TEST\tpw-nhq\n";
+        let app = open(cx, consultant());
+        app.pick(cx, "Mailbox");
+        gpui::VisualTestContext::from_window(app.window, cx).deactivate_window();
+        let shell = cx
+            .update(|cx| crate::app::with_shared_shell(cx, |_, cx| cx.entity()))
+            .expect("the main window's shell");
+        let id = app.id(cx, "NHQ 100").as_str().to_string();
+        let type_it = |cx: &mut gpui::App| {
+            let typing = app.window.update(cx, |_, window, cx| {
+                shell.update(cx, |shell, cx| {
+                    let cancellation = shell.state.read(cx).auto_type_cancellation();
+                    shell.perform_auto_type(Some(id.clone()), cancellation, window, cx);
+                });
+            });
+            typing.expect("the main window");
+        };
+        let selected = |cx: &mut gpui::App| {
+            let pressed = app.window.update(cx, |_, window, cx| {
+                window.dispatch_action(Box::new(PerformAutoTypeForSelected), cx);
+            });
+            pressed.expect("the main window");
+        };
+        let said = |cx: &mut TestAppContext| cx.update(|cx| hud::said_for_test(cx));
+        take_typed();
+        // The first one types only after all of this: a task of the test's
+        // executor runs once the app is done.
+        cx.update(|cx| {
+            type_it(cx);
+            type_it(cx);
+            AppShell::dispatch_global_auto_type(shell.clone(), cx);
+            selected(cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(take_typed(), LOGIN);
+        assert_eq!(said(cx), Some(Said::Typed), "the end of the first one");
+        app.wait(cx, Duration::from_secs(4));
+        assert_eq!(take_typed(), "", "no countdown began");
+
+        cx.update(type_it);
+        cx.run_until_parked();
+        assert_eq!(take_typed(), LOGIN);
+        // What a lock does to a run.
+        cx.update(|cx| {
+            type_it(cx);
+            app.state
+                .update(cx, |state, _| state.rotate_auto_type_context());
+        });
+        cx.run_until_parked();
+        assert_eq!(take_typed(), "");
+        cx.update(type_it);
+        cx.run_until_parked();
+        assert_eq!(take_typed(), LOGIN);
+        // One that finds nothing to type.
+        cx.update(|cx| {
+            AppShell::dispatch_global_auto_type(shell.clone(), cx);
+            type_it(cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(take_typed(), LOGIN);
     }
 
     /// The shortcut is heard as well where there is no main window yet, and

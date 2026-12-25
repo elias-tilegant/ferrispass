@@ -232,6 +232,10 @@ counts the seconds and has a button that calls it off. Once the typing has
 begun, that button is gone. Another press of ⌘⇧T ends the countdown before it,
 also when nothing can be typed then.
 
+While FerrisPass types, another press of either shortcut does nothing. Two
+logins at once would run into each other, and a password could end up in the
+field for the user name.
+
 FerrisPass never types into itself. Before each step of the sequence it checks
 that the same running app is still in front and that the keyboard has not moved
 to another app, and stops if it has. If a panel closes on the way, the app
