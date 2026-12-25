@@ -36,11 +36,19 @@ enum Disk {
     IsSilent,
 }
 
+#[derive(Default)]
+struct Shown {
+    here: String,
+    in_the_other: String,
+}
+
 struct World {
     dice: Dice,
     bench: Bench,
     /// Another editor of the same entry.
     other: Option<EditSession>,
+    /// The password the vault had when each of the two last read the entry.
+    shown: Shown,
     disk: Disk,
     /// The file has a state that macOS has not confirmed.
     waits: bool,
@@ -57,6 +65,9 @@ struct World {
     /// Those a merge was put over while the file did not have them. They are
     /// earlier versions, and go with the edit they came from.
     lost_to_a_merge: BTreeSet<String>,
+    /// Those of them that stay for good: an editor that had never shown them
+    /// went on with the entry, and nothing else has them.
+    left_behind: BTreeSet<String>,
     done: Vec<String>,
 }
 
@@ -78,6 +89,7 @@ impl World {
             dice: Dice(run),
             bench,
             other: None,
+            shown: Shown::default(),
             disk: Disk::Works,
             waits: false,
             asked_in_vain: false,
@@ -85,8 +97,10 @@ impl World {
             is_current: true,
             were_in_file: BTreeSet::from(["in the file".to_string()]),
             lost_to_a_merge: BTreeSet::new(),
+            left_behind: BTreeSet::new(),
             done: Vec::new(),
         };
+        world.shown.here = world.bench.password(cx);
         world.nothing_is_missing_without_a_word(cx);
         world
     }
@@ -121,8 +135,13 @@ impl World {
                 self.type_and_save(Some(in_file), cx);
             }
             5 | 6 => {
+                let versions = self.bench.earlier_passwords(cx);
                 let is_done = self.bench.discard(cx);
                 assert!(is_done || self.is_running(cx), "no save is on its way");
+                if is_done {
+                    let shown = std::mem::take(&mut self.shown.here);
+                    self.shown.here = self.goes_on(&shown, &versions, cx);
+                }
                 self.is_as_saved = true;
                 self.is_current |= is_done;
             }
@@ -168,6 +187,19 @@ impl World {
         }
     }
 
+    /// An editor that had last read the password `shown` has saved the entry or
+    /// given it up. It has cleared nothing away that it never showed. Returns
+    /// what it shows now.
+    fn goes_on(&mut self, shown: &str, before: &[String], cx: &mut TestAppContext) -> String {
+        let versions = self.bench.earlier_passwords(cx);
+        for lost in self.lost_to_a_merge.iter().filter(|it| *it != shown) {
+            let is_left = !before.contains(lost) || versions.contains(lost);
+            assert!(is_left, "nobody has shown it, and it is gone");
+            self.left_behind.insert(lost.clone());
+        }
+        self.bench.password(cx)
+    }
+
     fn is_running(&self, cx: &mut TestAppContext) -> bool {
         let state = &self.bench.state;
         state.read_with(cx, |state, _| !state.saves_in_flight.is_empty())
@@ -179,14 +211,22 @@ impl World {
         let Some(mut other) = self.other.take() else {
             let state = &self.bench.state;
             self.other = state.read_with(cx, |state, _| state.open_editor(&self.bench.entry));
+            self.shown.in_the_other = self.bench.password(cx);
             return;
         };
         let state = self.bench.state.clone();
+        let shown = std::mem::take(&mut self.shown.in_the_other);
+        let versions = self.bench.earlier_passwords(cx);
         if self.dice.below(4) == 0 {
             let discarded = state.update(cx, |state, cx| state.discard_editor(&mut other, cx));
-            self.is_current &= discarded.expect("it works") == EditorDiscard::StillSaving;
+            let is_done = discarded.expect("it works") == EditorDiscard::Done;
+            self.is_current &= !is_done;
+            if is_done {
+                self.goes_on(&shown, &versions, cx);
+            }
             return;
         }
+        self.shown.in_the_other.clone_from(&shown);
         let in_file = other.fields_in_file().password.to_string();
         let password = match self.dice.below(3) {
             0 => in_file.clone(),
@@ -213,6 +253,7 @@ impl World {
                 saved => {
                     assert!(matches!(saved, EditorSave::Done(_)), "{saved:?}");
                     self.is_current = false;
+                    self.shown.in_the_other = self.goes_on(&shown, &versions, cx);
                     break;
                 }
             }
@@ -224,6 +265,7 @@ impl World {
         if let Some(password) = password {
             self.bench.editor.set_text(EntryField::Password, &password);
         }
+        let versions = self.bench.earlier_passwords(cx);
         for _ in 0..5 {
             match self.bench.save(cx) {
                 EditorSave::Ask(questions) => {
@@ -242,6 +284,8 @@ impl World {
                     assert!(matches!(saved, EditorSave::Done(_)), "{saved:?}");
                     self.is_as_saved = true;
                     self.is_current = true;
+                    let shown = std::mem::take(&mut self.shown.here);
+                    self.shown.here = self.goes_on(&shown, &versions, cx);
                     return;
                 }
             }
@@ -298,15 +342,16 @@ impl World {
             // Those of the other device were in the file there.
             let has_lost = self.lost_to_a_merge.contains(password);
             let is_theirs = password.starts_with("theirs");
+            let is_left = self.left_behind.contains(password);
             let was_in_file = self.were_in_file.contains(password);
             assert!(
-                was_in_file || is_theirs || has_lost,
+                was_in_file || is_theirs || has_lost || is_left,
                 "a version no file ever had"
             );
             self.were_in_file.insert(password.to_string());
         }
         // Without an edit that waits the vault has nothing else either: it was
-        // saved, or somebody has given it up.
+        // saved, or somebody has given it up who had shown it.
         let waits = self.bench.state.update(cx, |state, _| {
             let document = state.document_for_test();
             document.has_unsaved_edit(&self.bench.entry)
@@ -316,7 +361,11 @@ impl World {
             for password in self.bench.earlier_passwords(cx) {
                 let is_known = self.were_in_file.contains(&password);
                 let is_theirs = password.starts_with("theirs");
-                assert!(is_known || is_theirs, "a version of what was given up");
+                let is_left = self.left_behind.contains(&password);
+                assert!(
+                    is_known || is_theirs || is_left,
+                    "a version of what was given up"
+                );
             }
         }
 

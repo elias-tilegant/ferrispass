@@ -69,6 +69,15 @@ enum May {
     BringBack(String),
 }
 
+/// What was saved of an entry and is not in the file.
+struct Saved {
+    look: Look,
+    /// A sync was put over it, and the form with this number had it on show,
+    /// if there was one. For any other form it is an earlier version that
+    /// nobody has asked to clear away.
+    covered: Option<Option<usize>>,
+}
+
 struct Run {
     app: App,
     dice: Dice,
@@ -76,6 +85,10 @@ struct Run {
     /// sync has brought counts as if it was in the file.
     in_file: BTreeMap<String, Look>,
     versions_in_file: BTreeMap<String, Vec<Look>>,
+    saved: BTreeMap<String, Saved>,
+    /// What stays an earlier version for good, although no file had it: a form
+    /// that had never shown it went on with the entry.
+    left_behind: BTreeMap<String, Vec<Look>>,
     done: Vec<String>,
     dialog: bool,
     /// The form as it was opened, and whether a sync came since.
@@ -140,6 +153,43 @@ impl Run {
         })
     }
 
+    fn generation(&self, cx: &mut TestAppContext) -> u64 {
+        let state = &self.app.state;
+        state.update(cx, |state, _| state.document_for_test().generation())
+    }
+
+    /// The form with this number has saved the entry or given it up. It clears
+    /// nothing away that it never showed.
+    fn goes_on(&mut self, id: &str, form: Option<usize>, versions: [&Vec<Look>; 2]) {
+        let Some(saved) = self.saved.remove(id) else {
+            return;
+        };
+        if saved.covered.is_none_or(|shown| shown == form) {
+            return;
+        }
+        let [before, after] = versions;
+        let is_left = !before.contains(&saved.look) || after.contains(&saved.look);
+        assert!(is_left, "nobody has shown it: {:?}", self.done);
+        let left = self.left_behind.entry(id.to_string());
+        left.or_default().push(saved.look);
+    }
+
+    /// Whether these are the versions of the file, and what has to stay.
+    fn has_no_others(&self, id: &str, versions: &[Look]) -> bool {
+        let mut there = self.versions_in_file[id].iter().peekable();
+        let left = self.left_behind.get(id);
+        let mut others = versions.iter().filter(|look| {
+            let is_next = there.peek() == Some(look);
+            if is_next {
+                there.next();
+            }
+            !is_next
+        });
+        let all_left = others.all(|look| left.is_some_and(|left| left.contains(look)));
+        drop(others);
+        all_left && there.next().is_none()
+    }
+
     fn shows_news(&self, cx: &mut TestAppContext) -> bool {
         self.app
             .view
@@ -197,10 +247,25 @@ impl Run {
     }
 
     /// Nothing can save such a field, so it goes only when somebody says so.
-    fn has_a_value_without_a_name(&self, cx: &mut TestAppContext) -> bool {
+    fn values_without_a_name(&self, cx: &mut TestAppContext) -> Vec<String> {
         self.app.form(cx, |form| {
-            let mut own = form.session.fields().custom_fields.iter();
-            own.any(|field| field.key.trim().is_empty() && !field.value.is_empty())
+            let own = form.session.fields().custom_fields.iter();
+            let nameless = own.filter(|field| field.key.trim().is_empty());
+            let values = nameless.map(|field| field.value.to_string());
+            values.filter(|value| !value.is_empty()).collect()
+        })
+    }
+
+    /// How many fields of the vault have one of these values.
+    fn values_like(&self, values: &[String], cx: &mut TestAppContext) -> usize {
+        self.app.state.update(cx, |state, _| {
+            let database = state.document_for_test().database();
+            let entries = database.iter_all_entries();
+            let count = |entry: ::keepass::db::EntryRef<'_>| {
+                let fields = entry.fields.values();
+                fields.filter(|it| values.contains(it.get())).count()
+            };
+            entries.map(count).sum()
         })
     }
 
@@ -696,6 +761,8 @@ fn nothing_is_lost_whatever_somebody_does(cx: &mut TestAppContext) {
         dice: Dice(0),
         in_file: BTreeMap::new(),
         versions_in_file: BTreeMap::new(),
+        saved: BTreeMap::new(),
+        left_behind: BTreeMap::new(),
         done: Vec::new(),
         dialog: false,
         opened: Look::new(),
@@ -727,15 +794,22 @@ fn nothing_is_lost_whatever_somebody_does(cx: &mut TestAppContext) {
         run.done = vec![format!("run {number}")];
         run.in_file = run.stored(cx);
         run.versions_in_file = run.versions(cx);
+        run.saved.clear();
+        run.left_behind.clear();
         for _ in 0..STEPS {
             let before = run.stored(cx);
+            let generation = run.generation(cx);
             let versions_before = run.versions(cx);
             let was_editing = run.app.is_editing(cx);
             let form = run.form(cx);
             let look = was_editing.then(|| run.form_look(cx));
             let half = run.half_typed(cx);
             let could_lose = was_editing && run.would_lose(cx);
-            let nameless = was_editing && run.has_a_value_without_a_name(cx);
+            let nameless = match was_editing {
+                true => run.values_without_a_name(cx),
+                false => Vec::new(),
+            };
+            let there_before = run.values_like(&nameless, cx);
             let entry = was_editing.then(|| run.app.form(cx, |form| form.entry.clone()));
             let place =
                 was_editing.then(|| run.app.form(cx, |form| form.session.folder().to_string()));
@@ -766,11 +840,15 @@ fn nothing_is_lost_whatever_somebody_does(cx: &mut TestAppContext) {
                     }
                 };
                 assert!(!could_lose || is_over, "it is lost: {done:?}");
+                // Half a letter can have been the name of one. Then the vault
+                // has the value under it.
                 let is_given_up = matches!(may, May::Discard | May::GiveUp);
-                assert!(!nameless || is_given_up, "a value is lost: {done:?}");
+                let is_there = run.values_like(&nameless, cx) >= there_before + nameless.len();
+                assert!(is_given_up || is_there, "a value is lost: {done:?}");
             }
             let opened = (form_now.is_some() && form_now != form).then(|| run.form_look(cx));
             let is_a_save = may == May::Save;
+            let (edited, versions_then) = (entry.clone().flatten(), versions_before.clone());
             let is_saved = is_a_save && after != before;
             match may {
                 // What was saved stays, in the file or not.
@@ -784,6 +862,11 @@ fn nothing_is_lost_whatever_somebody_does(cx: &mut TestAppContext) {
                     assert!(after == wanted, "it is not what came: {done:?}");
                     run.after_a_sync(&id, look.clone(), &before, cx);
                     run.synced = true;
+                    let is_its_form = entry.iter().flatten().any(|entry| entry.as_str() == id);
+                    if let Some(saved) = run.saved.get_mut(&id) {
+                        let shown = form.filter(|_| is_its_form);
+                        saved.covered.get_or_insert(shown);
+                    }
                 }
                 May::BringBack(id) => {
                     let mut wanted = before.clone();
@@ -798,9 +881,15 @@ fn nothing_is_lost_whatever_somebody_does(cx: &mut TestAppContext) {
                         let id = entry.as_str().to_string();
                         match run.in_file.get(&id) {
                             Some(look) => {
-                                let there = run.versions_in_file[&id].clone();
-                                versions.insert(id.clone(), there);
-                                wanted.insert(id, look.clone());
+                                wanted.insert(id.clone(), look.clone());
+                                let now = &versions_after[&id];
+                                run.goes_on(&id, form, [&versions[&id], now]);
+                                let same = run.has_no_others(&id, now);
+                                assert!(same, "other versions than before: {:?}", run.done);
+                                versions.insert(id.clone(), now.clone());
+                                // The next edit is made on top of these.
+                                run.versions_in_file.insert(id.clone(), now.clone());
+                                run.left_behind.remove(&id);
                             }
                             None => {
                                 versions.remove(&id);
@@ -808,9 +897,10 @@ fn nothing_is_lost_whatever_somebody_does(cx: &mut TestAppContext) {
                             }
                         }
                     }
+                    let done = &run.done;
                     assert!(after == wanted, "it is not as it was: {done:?}");
                     let same = versions_after == versions;
-                    assert!(same, "other versions than before: {done:?}");
+                    assert!(same, "versions of another entry: {done:?}");
                 }
                 May::Save if after != before => {
                     saves += 1;
@@ -836,9 +926,22 @@ fn nothing_is_lost_whatever_somebody_does(cx: &mut TestAppContext) {
                 }
                 May::Save => {}
             }
+            if is_a_save && run.generation(cx) != generation {
+                let id = edited.as_ref().map(|entry| entry.as_str());
+                if let Some(id) = id.filter(|id| run.in_file.contains_key(*id)) {
+                    run.goes_on(id, form, [&versions_then[id], &versions_after[id]]);
+                    let saved = Saved {
+                        look: after[id].clone(),
+                        covered: None,
+                    };
+                    run.saved.insert(id.to_string(), saved);
+                }
+            }
             if there.exists() {
                 run.in_file = run.stored(cx);
                 run.versions_in_file = run.versions(cx);
+                run.saved.clear();
+                run.left_behind.clear();
             }
             // The form goes on from what the vault has after a save. That can
             // be more than it had saved: what a sync has brought before.
