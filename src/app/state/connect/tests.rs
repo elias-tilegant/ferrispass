@@ -9,6 +9,7 @@ use ::keepass::Database;
 use gpui::{Entity, TestAppContext};
 
 use super::*;
+use crate::i18n::{Language, shown_in};
 use crate::sync::config::SyncProvider;
 use crate::sync::http::fake;
 use crate::sync::icloud::fake_drive;
@@ -543,6 +544,46 @@ fn a_place_that_cannot_be_ends_no_other_connection(cx: &mut TestAppContext) {
             state.connect_icloud_existing("/nowhere/New.kdbx".into(), place.clone(), cx);
             assert!(matches!(state.connect_flow, Some(ConnectFlow::Failed(_))));
             assert_eq!(notice(state), "");
+        });
+    }
+}
+
+/// Somebody opens a file in iCloud Drive and asks for another vault before it
+/// has come. If it goes away meanwhile, no page waits for it, so a notice says
+/// what became of it, in words and not with the error.
+#[gpui::test]
+fn a_file_that_nobody_waits_for_any_more_is_named(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("a folder");
+    let drive = folder.path().join("drive");
+    std::fs::create_dir(&drive).expect("a folder");
+    fake_drive::add(&drive);
+    for (language, says) in [
+        (
+            Language::English,
+            "“Gone.kdbx” did not arrive from iCloud Drive. Try again.",
+        ),
+        (
+            Language::German,
+            "„Gone.kdbx“ kam nicht aus iCloud Drive an. Versuch es noch einmal.",
+        ),
+    ] {
+        let state = mine_behind_another(cx);
+        let file = drive.join("Gone.kdbx");
+        std::fs::write(&file, "a vault").expect("a file");
+        shown_in::with(language, || {
+            state.update(cx, |state, cx| {
+                state.open_vault_file(file.clone(), &folder.path().join("copies"), cx);
+                assert!(state.is_fetching());
+                std::fs::remove_file(&file).expect("it was there");
+                state.request_password(path("New"), cx);
+                assert_eq!(notice(state), "");
+            });
+            cx.run_until_parked();
+        });
+        state.update(cx, |state, _| {
+            assert_eq!(notice(state), says);
+            assert!(state.connect_flow.is_none());
+            assert_eq!(state.pending_unlock_path(), Some(path("New")));
         });
     }
 }
