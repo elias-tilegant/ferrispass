@@ -166,6 +166,7 @@ pub fn init() {
 #[cfg_attr(not(test), allow(dead_code))]
 const CATALOGUES: &[(&str, &str)] = &[
     ("a11y.yml", include_str!("../../locales/a11y.yml")),
+    ("about.yml", include_str!("../../locales/about.yml")),
     ("action.yml", include_str!("../../locales/action.yml")),
     (
         "after_leave.yml",
@@ -190,8 +191,10 @@ const CATALOGUES: &[(&str, &str)] = &[
     ("main.yml", include_str!("../../locales/main.yml")),
     ("menubar.yml", include_str!("../../locales/menubar.yml")),
     ("msg.yml", include_str!("../../locales/msg.yml")),
+    ("news.yml", include_str!("../../locales/news.yml")),
     ("quick.yml", include_str!("../../locales/quick.yml")),
     ("save.yml", include_str!("../../locales/save.yml")),
+    ("save_file.yml", include_str!("../../locales/save_file.yml")),
     ("security.yml", include_str!("../../locales/security.yml")),
     (
         "vault_settings.yml",

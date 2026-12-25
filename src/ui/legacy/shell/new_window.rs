@@ -24,7 +24,11 @@ use crate::ui::windows::main::{Host, MainView, STRIP, moves_the_window};
 /// nobody sees.
 fn takes_its_place(overlay: &Overlay) -> bool {
     match overlay {
-        Overlay::Settings | Overlay::Connect | Overlay::Conflict | Overlay::FileConflict => true,
+        Overlay::Settings
+        | Overlay::Connect
+        | Overlay::Conflict
+        | Overlay::FileConflict
+        | Overlay::News(_) => true,
         Overlay::None
         | Overlay::AddEntry
         | Overlay::EditEntry { .. }
@@ -70,6 +74,13 @@ impl AppShell {
             }),
         };
         let state = self.state.clone();
+        state.update(cx, |state, cx| {
+            // The dialog of the old window opens by itself after an update. In
+            // this one a line in the sidebar says it.
+            if matches!(state.overlay(), Overlay::WhatsNew { .. }) {
+                state.close_overlay(cx);
+            }
+        });
         let view = cx.new(|cx| MainView::new(state, host, window, cx));
         self.main_view = Some(view.clone());
         self.vault_switcher

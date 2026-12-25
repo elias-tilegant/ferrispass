@@ -40,6 +40,10 @@ src/
 │               the title is half a second at most. A worker thread then finds
 │               out who has the keyboard (`target.rs`), types, and checks before
 │               each step that the focus has not moved to another app.
+├── news/       What FerrisPass says about its own versions: the words of each
+│               version from `news/*.json` and from the signed manifest, which
+│               of them one person gets, and when the line after an update is
+│               there. No GPUI.
 ├── platform/   One file per macOS API without a safe wrapper. New `unsafe`
 │               code goes here (`tests/architecture.rs` keeps the list).
 ├── ui/         GPUI views, screens, widgets. AppShell is the top-level
@@ -68,6 +72,7 @@ bundle/
 
 scripts/
 ├── build-mac.sh         9-stage release pipeline (build → sign → notarize → manifest).
+├── news-for-update.sh   The words of the last versions, for the signed manifest.
 └── setup-minisign.sh    One-time keypair generation for update signing.
 
 examples/
@@ -170,6 +175,7 @@ What has to work without a window lives in `src/app/services/`, one global for e
 │   - settings.json    plain JSON, no secrets             │
 │   - recent.json      paths only, no passwords           │
 │   - last-update-look.json  a time and a version         │
+│   - version-seen.json  versions that ran here, a time   │
 │   - sync/<hash>.json site/drive/item ids, no tokens     │
 └─────────────────────────────────────────────────────────┘
               │ Security framework (keyring crate)

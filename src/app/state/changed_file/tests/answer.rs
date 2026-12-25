@@ -165,7 +165,6 @@ fn an_answer_about_a_time_to_come_is_the_last_word(cx: &mut TestAppContext) {
 #[gpui::test]
 fn an_answer_is_written_or_discarded_behind_the_lock(cx: &mut TestAppContext) {
     let app = bench(cx);
-    let mut discarded = 0;
     for (discard, step) in [false, true]
         .into_iter()
         .flat_map(|discard| (0..STEPS).map(move |step| (discard, step)))
@@ -187,8 +186,10 @@ fn an_answer_is_written_or_discarded_behind_the_lock(cx: &mut TestAppContext) {
             assert!(state.saves_in_flight.is_empty(), "{when}");
             assert!(state.deferred_lock_sessions.is_empty(), "{when}");
         });
+        // Later on it depends on the order of the tasks whether the write has
+        // begun, but before the first of them it has not.
+        assert!(gone || !discard || step > 0, "nothing to discard: {when}");
         if gone {
-            discarded += 1;
             assert_eq!(file.read(), theirs, "{when}");
         } else {
             assert_ne!(file.read(), theirs, "{when}");
@@ -196,7 +197,6 @@ fn an_answer_is_written_or_discarded_behind_the_lock(cx: &mut TestAppContext) {
         file.has_the_answer(Side::Remote, &when);
         assert!(titles(&file.saved()).contains("Papers"), "{when}");
     }
-    assert!(discarded > 1, "there was nothing to discard");
 }
 
 /// The other program writes the file again while the question is up, and now
@@ -373,6 +373,251 @@ fn an_edit_right_after_an_answer_to_the_sync_keeps_it(cx: &mut TestAppContext) {
             }
         }
         app.state.update(cx, |state, _| state.sync_history.clear());
+    }
+}
+
+/// The answer is in the file and on its way into the cloud when somebody saves
+/// something else. That goes out after it, and not beside it, where it would
+/// meet the cloud as it was before the answer.
+#[cfg(target_os = "macos")]
+#[gpui::test(iterations = 5)]
+fn what_is_saved_while_an_answer_goes_out_follows_it(cx: &mut TestAppContext) {
+    if !run_in_own_home(
+        module_path!(),
+        "what_is_saved_while_an_answer_goes_out_follows_it",
+    ) {
+        return;
+    }
+    let app = bench(cx);
+    let drive = tempfile::tempdir().expect("a folder for the cloud");
+    let file = app.open("vault.kdbx", cx);
+    let cloud = app.connect(&file, drive.path(), cx);
+    app.change_three_things(&cloud, cx);
+    app.save(cx);
+    app.state.update(cx, |state, cx| {
+        state.set_all_conflict_picks(Side::Remote, cx);
+        state.apply_conflict_resolution(cx);
+        assert!(!state.saves_in_flight.is_empty(), "it is not written yet");
+    });
+    while app
+        .state
+        .read_with(cx, |state, _| !state.saves_in_flight.is_empty())
+    {
+        assert!(cx.executor().tick(), "the save never ended");
+    }
+    app.state.read_with(cx, |state, _| {
+        assert!(state.syncs_in_flight.contains_key(&file.path));
+    });
+    app.edit(file.mail, "later", cx);
+    app.is_saved(&file, cx);
+    app.state.read_with(cx, |state, _| {
+        assert_eq!(state.overlay(), &Overlay::None, "asked again");
+        assert!(matches!(state.sync_status, SyncStatus::Synced { .. }));
+        assert!(state.syncs_in_flight.is_empty());
+    });
+    for copy in [&file, &cloud] {
+        copy.has_the_answer(Side::Remote, "after the edit");
+        assert_eq!(username(&copy.saved(), file.mail).as_deref(), Some("later"));
+    }
+}
+
+/// The other way round: something else is on its way into the cloud when the
+/// answer has been written. The question goes from the screen when the answer
+/// is in the cloud, whichever way it gets there.
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn an_answer_waits_for_what_is_on_its_way(cx: &mut TestAppContext) {
+    if !run_in_own_home(module_path!(), "an_answer_waits_for_what_is_on_its_way") {
+        return;
+    }
+    let app = bench(cx);
+    let drive = tempfile::tempdir().expect("a folder for the cloud");
+    for (side, knows_the_cloud) in [Side::Local, Side::Remote]
+        .into_iter()
+        .flat_map(|side| [false, true].map(|knows| (side, knows)))
+    {
+        let when = format!("{side:?}, knows the cloud: {knows_the_cloud}");
+        let file = app.open(&format!("{side:?} {knows_the_cloud}.kdbx"), cx);
+        let cloud = app.connect(&file, drive.path(), cx);
+        app.change_three_things(&cloud, cx);
+        app.save(cx);
+        let theirs = cloud.read();
+        let owner = app.state.update(cx, |state, cx| {
+            assert_eq!(state.overlay(), &Overlay::Conflict, "{when}");
+            let owner = state.sync_session_for(&file.path).expect("it is synced");
+            let first = QueuedSync::new(owner);
+            state.syncs_in_flight.insert(file.path.clone(), first);
+            state.set_all_conflict_picks(side, cx);
+            state.apply_conflict_resolution(cx);
+            owner
+        });
+        cx.run_until_parked();
+        assert_eq!(cloud.read(), theirs, "it went out beside the other: {when}");
+        app.state.update(cx, |state, cx| {
+            if knows_the_cloud {
+                let binding = state.sync.as_mut().expect("it is synced");
+                binding.config.last_etag = crate::sync::icloud::revision(&theirs);
+            }
+            let first = state.push_came_back(&file.path, owner, cx);
+            let waiting = first.expect("it is on its way").expect("the answer waits");
+            state.start_queued_sync(&file.path, waiting, cx);
+        });
+        cx.run_until_parked();
+        app.is_saved(&file, cx);
+        app.state.read_with(cx, |state, _| {
+            assert_eq!(state.overlay(), &Overlay::None, "still asks: {when}");
+            let status = &state.sync_status;
+            assert!(matches!(status, SyncStatus::Synced { .. }), "{when}");
+            assert!(state.syncs_in_flight.is_empty(), "{when}");
+        });
+        for copy in [&file, &cloud] {
+            copy.has_the_answer(side, &when);
+        }
+    }
+}
+
+/// Whoever takes what the cloud has leaves nothing to send. The question goes
+/// from the screen then as well, also if the answer had to wait first.
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn an_answer_with_nothing_to_send_ends_the_question(cx: &mut TestAppContext) {
+    if !run_in_own_home(
+        module_path!(),
+        "an_answer_with_nothing_to_send_ends_the_question",
+    ) {
+        return;
+    }
+    let app = bench(cx);
+    let drive = tempfile::tempdir().expect("a folder for the cloud");
+    let file = app.open("vault.kdbx", cx);
+    let cloud = app.connect(&file, drive.path(), cx);
+    // Only the name of the vault: an entry would bring its earlier version.
+    let at = Times::now();
+    let rename = |database: &mut Database, name: &str| {
+        database.meta.database_name = Some(name.to_string());
+        database.meta.database_name_changed = Some(at);
+    };
+    let theirs = cloud.change(|theirs| rename(theirs, "theirs"));
+    app.state.update(cx, |state, _| {
+        let document = state.document_for_test();
+        let mut ours = document.database().clone();
+        rename(&mut ours, "ours");
+        let ours = DecodedDatabase::new(ours, document.known_icons());
+        document.replace_database(ours);
+    });
+    app.save(cx);
+    let owner = app.state.update(cx, |state, cx| {
+        assert_eq!(state.overlay(), &Overlay::Conflict);
+        let owner = state.sync_session_for(&file.path).expect("it is synced");
+        let first = QueuedSync::new(owner);
+        state.syncs_in_flight.insert(file.path.clone(), first);
+        state.set_all_conflict_picks(Side::Remote, cx);
+        state.apply_conflict_resolution(cx);
+        owner
+    });
+    cx.run_until_parked();
+    app.state.update(cx, |state, cx| {
+        let first = state.push_came_back(&file.path, owner, cx);
+        let waiting = first.expect("it is on its way").expect("the answer waits");
+        state.start_queued_sync(&file.path, waiting, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(cloud.read(), theirs, "there was nothing to send");
+    let name = file.saved().meta.database_name.clone();
+    assert_eq!(name.as_deref(), Some("theirs"));
+    app.state.read_with(cx, |state, _| {
+        assert_eq!(state.overlay(), &Overlay::None, "still asks");
+        assert!(matches!(state.sync_status, SyncStatus::Synced { .. }));
+    });
+}
+
+/// A merge in the background asks nothing, also when a third Mac was faster
+/// and left something that only a person can decide. Somebody may be in the
+/// middle of something else.
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn a_merge_in_the_background_leaves_the_question_for_later(cx: &mut TestAppContext) {
+    if !run_in_own_home(
+        module_path!(),
+        "a_merge_in_the_background_leaves_the_question_for_later",
+    ) {
+        return;
+    }
+    let app = bench(cx);
+    let drive = tempfile::tempdir().expect("a folder for the cloud");
+    for behind_another in [false, true] {
+        let file = app.open(&format!("{behind_another}.kdbx"), cx);
+        let cloud = app.connect(&file, drive.path(), cx);
+        let before = cloud.read();
+        app.change_three_things(&cloud, cx);
+        app.state.update(cx, |state, cx| {
+            let owner = state.sync_session_for(&file.path).expect("it is synced");
+            if behind_another {
+                let first = QueuedSync::new(owner);
+                state.syncs_in_flight.insert(file.path.clone(), first);
+            }
+            // What the background has fetched, a moment before the third Mac.
+            let revision = crate::sync::icloud::revision(&before);
+            state.handle_remote_conflict_for(&file.path, owner, before, revision, false, cx);
+        });
+        cx.run_until_parked();
+        app.is_saved(&file, cx);
+        if behind_another {
+            app.state.update(cx, |state, cx| {
+                let owner = state.sync_session_for(&file.path).expect("it is synced");
+                let first = state.push_came_back(&file.path, owner, cx);
+                let waiting = first.expect("it is on its way").expect("the merge waits");
+                state.start_queued_sync(&file.path, waiting, cx);
+            });
+            cx.run_until_parked();
+        }
+        app.state.read_with(cx, |state, _| {
+            assert_eq!(state.overlay(), &Overlay::None, "{behind_another}");
+            assert!(matches!(state.sync_status, SyncStatus::Failed(_)));
+            assert!(state.deferred_conflicts.contains_key(&file.path));
+        });
+    }
+}
+
+/// What waits behind a push holds the bytes of the vault, and a lock takes
+/// them away, also one that waits for a save. The push keeps its turn.
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn a_lock_drops_what_waits_behind_a_push(cx: &mut TestAppContext) {
+    if !run_in_own_home(module_path!(), "a_lock_drops_what_waits_behind_a_push") {
+        return;
+    }
+    let app = bench(cx);
+    let drive = tempfile::tempdir().expect("a folder for the cloud");
+    for saves in [false, true] {
+        let file = app.open(&format!("{saves}.kdbx"), cx);
+        let _cloud = app.connect(&file, drive.path(), cx);
+        app.state.update(cx, |state, _| {
+            let owner = state.sync_session_for(&file.path).expect("it is synced");
+            let first = QueuedSync::new(owner);
+            state.syncs_in_flight.insert(file.path.clone(), first);
+        });
+        app.edit(file.mail, "later", cx);
+        app.state.read_with(cx, |state, _| {
+            let first = &state.syncs_in_flight[&file.path];
+            assert!(first.pending.is_some(), "the edit waits for its turn");
+            // Nothing else may bring the cloud into the vault now.
+            assert!(matches!(state.sync_status, SyncStatus::Syncing));
+        });
+        if saves {
+            app.start_edit(file.mail, "last", cx);
+        }
+        cx.update(|cx| lock_all(LockReason::Key, cx));
+        app.state.read_with(cx, |state, _| {
+            assert_eq!(state.has_unpersisted_save_work(), saves);
+            let first = &state.syncs_in_flight[&file.path];
+            assert!(first.pending.is_none(), "it is still there");
+        });
+        cx.run_until_parked();
+        app.state.read_with(cx, |state, _| {
+            let first = &state.syncs_in_flight[&file.path];
+            assert!(first.pending.is_none(), "the save brought it back");
+        });
     }
 }
 

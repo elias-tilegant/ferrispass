@@ -42,7 +42,7 @@ pub const MEDIUM: FontWeight = FontWeight(530.0);
 /// for its SemiBold, which the app does not bundle.
 pub const MONO_MEDIUM: FontWeight = FontWeight(500.0);
 
-const REGULAR: FontWeight = FontWeight::NORMAL;
+pub const REGULAR: FontWeight = FontWeight::NORMAL;
 const SEMIBOLD: FontWeight = FontWeight::SEMIBOLD;
 
 /// The family a text style is set in.

@@ -105,7 +105,7 @@ impl App {
         self.with(cx, |view, window, cx| view.name_has_focus(window, cx))
     }
 
-    fn list_has_the_keys(&self, cx: &mut TestAppContext) -> bool {
+    pub(super) fn list_has_the_keys(&self, cx: &mut TestAppContext) -> bool {
         self.with(cx, |view, window, _| view.list_focus.is_focused(window))
     }
 

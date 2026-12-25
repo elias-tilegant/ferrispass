@@ -6,9 +6,12 @@
 //! into this `Clone + Send + Sync` struct so it can live inside `AppState`
 //! enum variants and survive the round-trip through GPUI subscriptions.
 
+use semver::Version;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use thiserror::Error;
+
+use crate::news::{self, Brings, Reader, Release};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct UpdateInfo {
@@ -25,6 +28,33 @@ pub struct UpdateInfo {
     /// metadata, where it no longer has a security purpose.
     #[serde(skip)]
     pub(crate) candidate_id: Option<String>,
+    /// What the signed manifest says for people, about this version and the
+    /// ones before it. Not kept either: once it is installed, the version has
+    /// its words inside.
+    #[serde(skip)]
+    pub news: Vec<Release>,
+}
+
+impl UpdateInfo {
+    /// What it would bring to the version that runs.
+    pub fn brings(&self, reader: Reader<'_>) -> Brings {
+        self.for_the_running_one(|running, offered| {
+            news::brings(running, offered, &self.news, reader)
+        })
+    }
+
+    /// Whether the signed manifest says that it closes a security hole of the
+    /// version that runs.
+    pub fn closes_a_hole(&self) -> bool {
+        self.for_the_running_one(|running, offered| {
+            news::closes_a_hole(running, offered, &self.news)
+        })
+    }
+
+    fn for_the_running_one<R: Default>(&self, ask: impl FnOnce(&Version, &Version) -> R) -> R {
+        let offered = Version::parse(&self.version);
+        offered.map_or_else(|_| R::default(), |offered| ask(&news::running(), &offered))
+    }
 }
 
 #[derive(Debug, Error)]

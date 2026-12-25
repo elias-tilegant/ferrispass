@@ -155,6 +155,13 @@ names, `update.json` and the download URL keep the full version, and the
 updater compares the version compiled into the binary, not the bundle's.
 Without a suffix, as for every 0.9.x, both keys carry the version unchanged.
 
+A release needs its words first: `news/X.Y.Z.json`, in English and German, is
+what the app says about the version, and `news/README.md` says how to write
+it. They are inside the app and in the signed `update.json`, so they cannot be
+added after the tag. Without them the test `a_release_has_its_words` fails and
+`scripts/build-mac.sh` stops. A test build, a version with a hyphen, may be
+without.
+
 ```sh
 # Patch (bug fixes only):     0.2.0 → 0.2.1
 # Minor (new features):       0.2.x → 0.3.0
@@ -348,7 +355,7 @@ Stages, with rough timing:
 | 6 | Codesign the DMG | <5 s | same as step 4 |
 | 7 | Notarize via `xcrun notarytool submit --wait` | 1-5 min | Apple's queue. Rejection = read the notarization log carefully |
 | 8 | Staple notarization ticket | <5 s | - |
-| 9 | Generate `.app.tar.gz` + unsigned `update.json` with exact payload size | <10 s | `jq` missing or archive creation fails |
+| 9 | Generate `.app.tar.gz` + unsigned `update.json` with exact payload size and the words from `news/` | <10 s | `jq` missing or archive creation fails. A release without words stops before stage 1 |
 | Sign | Check the disk image's notarization ticket, inject notes, sign payload, then the complete manifest, then the disk image; write `SHA256SUMS` | <10 s | disk image without a valid ticket; minisign key missing, malformed, or payload size mismatch |
 | End | `softprops/action-gh-release@v2` publishes a pre-release with the files | <30 s | `permissions: contents: write` not granted; a file missing from `signed-release` (the step stops before creating the release); an upload failing after the release is created (see above) |
 | Channel | Point `pre-release-channel` at the highest release with a manifest, one run at a time | <30 s | `pre-release-channel` missing, not a pre-release, or holding anything but the manifest and its signature (see above) |
@@ -460,7 +467,15 @@ file cargo wrote next to it (`ferrispass.d`, `ferrispass-cli.d`) is missing,
 names no file in this checkout, or names a file that no longer exists or is
 newer than the binary.
 The dep-info lists what cargo compiled into the binary, so a change to a test
-module or a license text alone does not stop the build.
+module alone does not stop the build.
+
+Before cargo builds anything, `scripts/library-list.py` lists the Rust libraries
+that a release links, with the texts of their licenses, for the window "About
+FerrisPass". It needs `python3`, which comes with Xcode, and stops the build when
+it finds no text for a license or cannot read what a crate says about it. A crate
+without a text for the MIT or the Apache license gets ours, and the log has a line
+for each. If a new one is there, look into the crate: it may have a license that
+the script does not find.
 
 `--skip-notarize` leaves out notarization, stapling and the final Gatekeeper
 check, and still builds the updater artefacts: `.app.tar.gz`, the CLI archive

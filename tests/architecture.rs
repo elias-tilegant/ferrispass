@@ -56,6 +56,7 @@ const PLATFORM_MODULES: &[&str] = &[
     "src/platform/keyboard.rs",
     "src/platform/login_item.rs",
     "src/platform/paper.rs",
+    "src/platform/save_panel.rs",
     "src/platform/secret_fd.rs",
     "src/platform/secure_input.rs",
     "src/platform/status_item.rs",
@@ -1873,14 +1874,18 @@ const LOCK_CALL_SITES: &[(&str, &str, &str)] = &[
     ("src/ui/windows/panel/view.rs", "on_lock_all", "lock_all"),
     ("src/ui/windows/panel/view.rs", "perform", "lock_all"),
     ("src/ui/windows/panel/view.rs", "lock_all", "lock_all"),
-    // Cmd+L in the settings and in the first start, which call the menu bar
-    // item's too.
+    // Cmd+L in the settings, in the first start and in "About FerrisPass",
+    // which call the menu bar item's too.
     ("src/ui/windows/settings/mod.rs", "on_lock", "lock_all"),
+    ("src/ui/windows/about.rs", "on_lock", "lock_all"),
     ("src/ui/windows/start/mod.rs", "on_lock", "lock_all"),
     // The one place for each part of it.
     ("src/app/services/lock.rs", "lock_all", "lock_vault"),
     ("src/app/services/lock.rs", "wipe", "clear_owned"),
     ("src/app/services/lock.rs", "wipe", "delete_all"),
+    ("src/app/services/lock.rs", "wipe", "stop_all"),
+    // Quitting waits a moment for it.
+    ("src/app/services/lock.rs", "new", "stop_all"),
     ("src/app/services/launches.rs", "delete_all", "purge_all"),
     // Clear copy now, in the menu bar item and in the quick access panel: the
     // user wants the copy gone and the vault open.
@@ -1917,6 +1922,7 @@ const LOCK_ENTRIES: &[&str] = &[
     "clear_owned",
     "purge_all",
     "delete_all",
+    "stop_all",
 ];
 
 #[test]

@@ -145,6 +145,17 @@ impl EntryShape {
         }
     }
 
+    /// The same with the column in the middle however wide that is: for a page
+    /// without a list beside it.
+    pub fn in_the_middle(width: Pixels, text_size: Pixels) -> Self {
+        let scale = f32::from(text_size) / TEXT_SIZE_STANDARD;
+        let spare = (f32::from(width) - COLUMN * scale - 2. * dimension::SPACE_32) / 2.;
+        Self {
+            left: px(spare.max(0.)),
+            ..Self::for_width(width, text_size)
+        }
+    }
+
     /// The shape on `step`, with the column at the left edge.
     pub fn of(step: EntryStep) -> Self {
         Self {
@@ -204,23 +215,23 @@ impl EntryShape {
 
     /// The widest the column gets, both side margins included, in points and
     /// pixels: the points grow with the text, the pixels do not.
-    pub(super) fn column_max(self) -> (f32, f32) {
+    pub(in crate::ui::ds::components) fn column_max(self) -> (f32, f32) {
         (COLUMN, 2. * dimension::SPACE_32)
     }
 
     /// Where labels end, in points from the start of the column.
-    pub(super) fn label(self) -> f32 {
+    pub(in crate::ui::ds::components) fn label(self) -> f32 {
         if self.narrow() { 88. } else { 100. }
     }
 
     /// Between a label and its value, in points.
-    pub(super) fn gap(self) -> f32 {
+    pub(in crate::ui::ds::components) fn gap(self) -> f32 {
         if self.narrow() { 12. } else { 20. }
     }
 
     /// The room a value has at least, in points, for a line that is set in
     /// another way where it does not fit.
-    pub(super) fn value_room(self) -> f32 {
+    pub(in crate::ui::ds::components) fn value_room(self) -> f32 {
         // Without a width it is the narrowest entry of the step.
         let width = self.width.unwrap_or_else(|| {
             let mut borders = EntryStep::BORDERS.into_iter();

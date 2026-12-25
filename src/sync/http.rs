@@ -117,6 +117,22 @@ impl TransferError {
     }
 }
 
+/// What an error keeps of an answer that cannot be read: what is wrong with it,
+/// and where. serde quotes values, and an answer can have a token in it or an
+/// address that opens a file.
+pub(super) fn unreadable(error: &serde_json::Error) -> String {
+    let (kind, line, column) = (error.classify(), error.line(), error.column());
+    format!("{kind:?} error at line {line}, column {column}")
+}
+
+/// What a server calls an error, if that is one short word. Whoever answers, also
+/// a proxy on the way, can put anything there, such as what it was sent.
+pub(super) fn name_of_error(said: &str) -> Option<&str> {
+    let is_word = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-');
+    let is_one = (1..=64).contains(&said.len()) && said.bytes().all(is_word);
+    is_one.then_some(said)
+}
+
 /// Bodies larger than this from a metadata endpoint are a bug or an attack,
 /// not a response we need. Graph error envelopes are a few KB.
 const MAX_METADATA_BODY_BYTES: usize = 1024 * 1024;
