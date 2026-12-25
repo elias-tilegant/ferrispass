@@ -9,7 +9,7 @@ use super::services::settings::SettingsStore;
 use super::services::terminal_command;
 use super::state::QuitWaits;
 use crate::i18n::{Language, current_language};
-use crate::platform::{activation, minimized, windows_menu};
+use crate::platform::{activation, minimized, named_menus};
 use crate::tr;
 use crate::ui::windows::start;
 
@@ -862,6 +862,8 @@ impl Global for MenusIn {}
 pub fn menus_follow_the_language(cx: &mut App) {
     let shown = cx.try_global::<MenusIn>().map(|menus| menus.0);
     if shown.is_some_and(|shown| shown != current_language()) {
+        // Noted before they are up: every open window asks in the same frame.
+        cx.set_global(MenusIn(current_language()));
         cx.defer(install_app_menus);
     }
 }
@@ -879,6 +881,7 @@ fn install_app_menus(cx: &mut App) {
     let new_folder = crate::ui::windows::main::new_main_window()
         .then(|| MenuItem::action(tr!("menu.edit.new_folder"), MainNewFolder));
     let windows = tr!("menu.window.title");
+    let help = tr!("menu.help.title");
     cx.set_menus([
         app_menu,
         Menu::new(tr!("menu.file.title")).items([
@@ -937,10 +940,9 @@ fn install_app_menus(cx: &mut App) {
             MenuItem::action(tr!("menu.window.open_app"), ShowWindow),
             MenuItem::action(tr!("menu.window.quick_access"), OpenQuickAccess),
         ]),
-        Menu::new(tr!("menu.help.title"))
-            .items([MenuItem::action(tr!("menu.help.whats_new"), OpenWhatsNew)]),
+        Menu::new(help.clone()).items([MenuItem::action(tr!("menu.help.whats_new"), OpenWhatsNew)]),
     ]);
-    windows_menu::is_called(&windows);
+    named_menus::are_called(&windows, &help);
 }
 
 /// The menu with the name of the app. The command for Terminal is on it until
@@ -1015,7 +1017,7 @@ mod tests {
             menu_titles(cx),
             ["FerrisPass", "File", "Edit", "View", "Window", "Help"]
         );
-        assert_eq!(windows_menu::fake::name(), "Window");
+        assert_eq!(named_menus::fake::names(), ["Window", "Help"]);
 
         shown_in::with(Language::German, || {
             cx.update(menus_follow_the_language);
@@ -1031,7 +1033,7 @@ mod tests {
                     "Hilfe"
                 ]
             );
-            assert_eq!(windows_menu::fake::name(), "Fenster");
+            assert_eq!(named_menus::fake::names(), ["Fenster", "Hilfe"]);
             assert_eq!(
                 german[0].1,
                 [
@@ -1065,16 +1067,25 @@ mod tests {
         assert!(menus(cx) == english, "and back again");
     }
 
-    /// The menus are put up once for a language and not in every frame.
+    /// The menus are put up once for a language and not in every frame, however
+    /// many windows ask in the one where the language changes.
     #[gpui::test]
     fn a_frame_in_the_same_language_leaves_the_menus_alone(cx: &mut TestAppContext) {
         terminal::reset(Disk::Free);
         cx.update(menus_follow_the_language);
         assert!(menus(cx).is_empty(), "none before the app has any");
         cx.update(init);
-        let before = windows_menu::fake::times();
+        let before = named_menus::fake::times();
         cx.update(menus_follow_the_language);
-        assert_eq!(windows_menu::fake::times(), before);
+        assert_eq!(named_menus::fake::times(), before);
+        shown_in::with(Language::German, || {
+            cx.update(|cx| {
+                for _window in 0..3 {
+                    menus_follow_the_language(cx);
+                }
+            });
+            assert_eq!(named_menus::fake::times(), before + 1);
+        });
     }
 
     #[gpui::test]
