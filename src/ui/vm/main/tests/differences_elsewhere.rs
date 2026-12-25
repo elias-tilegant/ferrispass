@@ -7,6 +7,7 @@ use super::super::differences::Other;
 use super::differences::{details, one_of_each, one_password, two_passwords};
 use super::differences_list::asked;
 use super::*;
+use crate::app::differences::Phase;
 use crate::keepass::merge::Side;
 use crate::keepass::merge::question::{Question, Thing, What};
 use crate::sync::config::SyncProvider;
@@ -54,9 +55,11 @@ fn the_sidebar_counts_what_is_open() {
             .iter()
             .map(|one| (one.thing.clone(), Side::Local));
         all.answers = things.collect();
+        all.phase = Phase::Saving;
     });
     assert_eq!(foot(&window)[0], "Differences *", "until it is saved");
-    window.decide(|all| all.questions.clear());
+    window.state.made_up_is_saved(window.shown_vault());
+    window.refresh();
     assert_eq!(foot(&window), before);
 }
 

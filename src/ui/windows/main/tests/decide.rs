@@ -6,9 +6,9 @@ use std::collections::HashMap;
 use zeroize::Zeroizing;
 
 use super::super::differences::{Press, Stops};
-use super::differences_list::to_decide;
 use super::*;
 use crate::app::actions::{CopyPassword, CopyUsername, MainShowPassword};
+use crate::app::differences::made_up::MadeUp;
 use crate::app::services::one_time_code::{self, test_clock};
 use crate::app::settings::{TextSize, ThemeChoice};
 use crate::i18n::{Language, shown_in};
@@ -232,8 +232,9 @@ fn nothing_shows_under_a_cover(cx: &mut TestAppContext) {
     app.lock(cx);
     let shown = app.passwords_that_show(cx);
     assert!(shown.iter().all(Option::is_none));
-    let left = app.view.read_with(cx, |view, _| {
-        view.vm.value_of_side(&What::Password, Side::Local)
+    let left = app.view.read_with(cx, |view, cx| {
+        let state = view.state.read(cx);
+        view.vm.value_of_side(state, &What::Password, Side::Local)
     });
     assert!(left.is_none(), "nothing is left of the question");
 }
@@ -286,15 +287,15 @@ fn a_copy_is_from_its_side(cx: &mut TestAppContext) {
         assert!(app.copied().as_deref() == Some(secret));
         assert!(app.is_on_the_list(cx), "after a click");
         let other = SIDES.into_iter().find(|other| *other != side);
-        app.view.read_with(cx, |view, _| {
-            let face = |side| view.copy_of_side(&What::Password, side).0;
+        app.view.read_with(cx, |view, cx| {
+            let face = |side| view.copy_of_side(&What::Password, side, cx).0;
             assert!(matches!(face(side), copy::Face::Running(_)));
             assert_eq!(face(other.expect("two")), copy::Face::Nothing);
-            assert!(view.copy_elsewhere().is_none(), "its line says it");
+            assert!(view.copy_elsewhere(cx).is_none(), "its line says it");
         });
         app.keys(cx, "down");
-        let said = app.view.read_with(cx, |view, _| {
-            let (copied, _) = view.copy_elsewhere().expect("the head says it");
+        let said = app.view.read_with(cx, |view, cx| {
+            let (copied, _) = view.copy_elsewhere(cx).expect("the head says it");
             copied.label.clone()
         });
         assert_eq!(said, name);
@@ -390,9 +391,10 @@ fn a_code_is_copied_and_never_its_key(cx: &mut TestAppContext) {
     for (side, key) in SIDES.into_iter().zip(keys) {
         app.presses(cx, Press::Copy(What::OneTimeKey, side));
         assert!(app.copied() == Some(of(cx, key)));
-        let key = app
-            .view
-            .read_with(cx, |view, _| view.vm.value_of_side(&What::OneTimeKey, side));
+        let key = app.view.read_with(cx, |view, cx| {
+            let state = view.state.read(cx);
+            view.vm.value_of_side(state, &What::OneTimeKey, side)
+        });
         assert!(key.is_none());
     }
     app.presses(cx, Press::Show(What::OneTimeKey, Side::Local));
@@ -485,9 +487,10 @@ fn an_answer_is_not_for_what_came_since(cx: &mut TestAppContext) {
     let app = asks(cx, vec![asked::two_passwords()]);
     let vault = app.vault_id(cx);
     app.with(cx, |view, window, cx| {
-        let all = to_decide(vec![asked::two_passwords()], HashMap::new());
         // Nobody has drawn it yet.
-        view.vm.decide_for_test(vault, all);
+        view.state.update(cx, |state, _| {
+            state.make_up(vault, MadeUp::new(vec![asked::two_passwords()]));
+        });
         let click = ClickEvent::default();
         for press in [
             Press::Answer(Side::Remote),
@@ -507,7 +510,8 @@ fn an_answer_is_not_for_what_came_since(cx: &mut TestAppContext) {
 /// screen. A click on it leads on, and another question begins anew.
 #[gpui::test]
 fn an_answer_waits_for_the_rest(cx: &mut TestAppContext) {
-    let app = asks(cx, vec![asked::all_different_without_versions()]);
+    let long = asked::all_different_without_versions();
+    let app = asks(cx, vec![long, asked::settings(true)]);
     app.in_a_small_window(cx);
     let goes_on = |cx: &mut TestAppContext| app.at(cx, "fp-more-below").is_some();
     let mut presses = 0;
@@ -603,9 +607,9 @@ fn another_password_begins_the_page_anew(cx: &mut TestAppContext) {
     app.shows_passwords(cx, true, true);
     app.presses(cx, Press::Copy(What::Password, Side::Remote));
     let face = |cx: &mut TestAppContext| {
-        app.view.read_with(cx, |view, _| {
-            let (at_the_line, _) = view.copy_of_side(&What::Password, Side::Remote);
-            (at_the_line, view.copy_elsewhere().map(|(_, face)| face))
+        app.view.read_with(cx, |view, cx| {
+            let (at_the_line, _) = view.copy_of_side(&What::Password, Side::Remote, cx);
+            (at_the_line, view.copy_elsewhere(cx).map(|(_, face)| face))
         })
     };
     let (running, elsewhere) = face(cx);
@@ -679,7 +683,7 @@ fn a_copy_is_always_told_about(cx: &mut TestAppContext) {
     let app = asks(cx, vec![two.clone()]);
     let elsewhere = |cx: &mut TestAppContext| {
         app.view
-            .read_with(cx, |view, _| view.copy_elsewhere().is_some())
+            .read_with(cx, |view, cx| view.copy_elsewhere(cx).is_some())
     };
     for (number, (what, side, after)) in [
         (What::Password, Side::Remote, one),
@@ -945,15 +949,15 @@ fn a_form_is_over_the_question(cx: &mut TestAppContext) {
     let app = asks(cx, vec![asked::two_passwords(), asked::settings(false)]);
     app.presses(cx, Press::Copy(What::Password, Side::Local));
     app.view
-        .read_with(cx, |view, _| assert!(view.copy_elsewhere().is_none()));
+        .read_with(cx, |view, cx| assert!(view.copy_elsewhere(cx).is_none()));
     app.presses(cx, Press::Answer(Side::Local));
     app.wait(cx, A_MOMENT);
     let first = app.page_says(cx);
     app.keys(cx, "cmd-n");
     assert!(app.is_editing(cx));
-    app.view.read_with(cx, |view, _| {
+    app.view.read_with(cx, |view, cx| {
         assert!(view.the_question().is_none());
-        assert!(view.copy_elsewhere().is_some());
+        assert!(view.copy_elsewhere(cx).is_some());
     });
     for press in [
         Press::Answer(Side::Remote),

@@ -793,4 +793,6 @@ impl AppState {
 }
 
 #[cfg(test)]
+pub(crate) mod made_up;
+#[cfg(test)]
 mod tests;

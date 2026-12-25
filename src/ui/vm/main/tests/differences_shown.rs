@@ -32,7 +32,7 @@ fn asks(questions: Vec<Question>) -> Window {
 
 impl Window {
     fn is_value(&self, what: &What, side: Side, value: &str) -> bool {
-        let held = self.vm.value_of_side(what, side);
+        let held = self.vm.value_of_side(&self.state, what, side);
         held.is_some_and(|held| *held == value)
     }
 
@@ -42,7 +42,7 @@ impl Window {
 
     /// What tells whether a side still has the value it had.
     fn values(&self) -> [Option<u64>; 4] {
-        let of = |what| SIDES.map(|side| self.vm.fingerprint_of_side(what, side));
+        let of = |what| SIDES.map(|side| self.vm.fingerprint_of_side(&self.state, what, side));
         let ([a, b], [c, d]) = (of(&What::Password), of(&What::OneTimeKey));
         [a, b, c, d]
     }
@@ -62,12 +62,14 @@ fn a_copy_gets_the_value_of_its_side() {
     assert!(window.is_value(&What::User, Side::Local, "nora"));
     assert!(window.is_value(&What::User, Side::Remote, "nora.lind"));
     for side in SIDES {
-        let key = window.vm.value_of_side(&What::OneTimeKey, side);
+        let key = window
+            .vm
+            .value_of_side(&window.state, &What::OneTimeKey, side);
         assert!(key.is_none());
-        let period = window.vm.period_of_side(side);
+        let period = window.vm.period_of_side(&window.state, side);
         assert_eq!(period, Some(seconds(30)));
     }
-    let codes = SIDES.map(|side| window.vm.code_of_side(side, seconds(5)));
+    let codes = SIDES.map(|side| window.vm.code_of_side(&window.state, side, seconds(5)));
     let [Some(here), Some(there)] = codes else {
         panic!("a code on each side");
     };
@@ -109,9 +111,7 @@ fn a_page_has_the_values_of_its_own_question() {
     window.refresh();
     assert_eq!(password(&window), [false, true]);
 
-    let (_, all) = window.vm.care.to_decide.as_mut().expect("the questions");
-    all.questions.remove(0);
-    all.stamp += 1;
+    window.changes(|all| drop(all.questions.remove(0)));
     assert_eq!(password(&window), [false, false], "it is not built yet");
     window.refresh();
     assert_eq!(password(&window), [false, true]);
@@ -163,7 +163,7 @@ fn an_answer_is_no_other_question() {
     window.vm.toggle_side(&What::Password, Side::Local, now);
     let (number, seen) = (window.number(), window.vm.the_question());
     let refreshed = {
-        window.vm.answer_question(Side::Remote);
+        window.answers(Side::Remote);
         window.refresh()
     };
     assert!(refreshed.any(), "it is drawn");
@@ -171,7 +171,7 @@ fn an_answer_is_no_other_question() {
     assert_eq!(window.shown_passwords(now), [true, false]);
     assert!(window.vm.the_question() != seen);
     let again = window.vm.the_question();
-    window.vm.answer_question(Side::Remote);
+    window.answers(Side::Remote);
     assert!(!window.refresh().any(), "the same answer is none");
     assert!(window.vm.the_question() == again);
 
@@ -293,12 +293,20 @@ fn no_value_is_from_a_question_nobody_has_seen() {
     let [before, after] = a_secret_changes(LATER_PASSWORD);
     let mut window = asks(vec![before]);
     assert!(window.is_value(&What::Password, Side::Remote, "s3cret-there"));
-    let (_, all) = window.vm.care.to_decide.as_mut().expect("the questions");
-    all.questions = vec![after];
-    all.stamp += 1;
+    window.changes(|all| all.questions = vec![after]);
     for side in SIDES {
-        assert!(window.vm.value_of_side(&What::Password, side).is_none());
-        assert!(window.vm.code_of_side(side, seconds(5)).is_none());
+        assert!(
+            window
+                .vm
+                .value_of_side(&window.state, &What::Password, side)
+                .is_none()
+        );
+        assert!(
+            window
+                .vm
+                .code_of_side(&window.state, side, seconds(5))
+                .is_none()
+        );
     }
     window.refresh();
     assert!(window.is_value(&What::Password, Side::Remote, LATER_PASSWORD.1));
@@ -313,7 +321,7 @@ fn a_search_asks_nothing() {
     window.search("mail");
     assert!(window.vm.difference().is_none() && window.vm.the_question().is_none());
     assert_eq!(window.vm.next_end(), None);
-    window.vm.answer_question(Side::Local);
+    window.answers(Side::Local);
     window.search("");
     let page = window.vm.difference().expect("it is there again");
     assert!(page.answers.iter().all(|answer| !answer.chosen));
@@ -405,7 +413,7 @@ proptest! {
                     }
                 }
                 Turn::Answer(at) => {
-                    window.vm.answer_question(SIDES[*at]);
+                    window.answers(SIDES[*at]);
                     if let Some(page) = &page {
                         is_the_same = answers.insert(page.thing.clone(), SIDES[*at]) == Some(SIDES[*at]);
                     }
@@ -418,8 +426,7 @@ proptest! {
                 Turn::Back => { window.vm.go_back(); }
                 Turn::Opens => window.go_to_differences(),
                 Turn::Changes(at) => {
-                    let has_it = window.vm.care.to_decide.as_ref()
-                        .is_some_and(|(_, all)| *at < all.questions.len());
+                    let has_it = *at < window.to_decide().questions.len();
                     if has_it {
                         window.decide(|all| {
                             let thing = all.questions[*at].thing.clone();
@@ -430,8 +437,7 @@ proptest! {
                     }
                 }
                 Turn::Goes(at) => {
-                    let has_it = window.vm.care.to_decide.as_ref()
-                        .is_some_and(|(_, all)| *at < all.questions.len());
+                    let has_it = *at < window.to_decide().questions.len();
                     if has_it {
                         window.decide(|all| {
                             let gone = all.questions.remove(*at);
@@ -479,8 +485,7 @@ proptest! {
                 prop_assert!(now_seen != seen, "after {:?}", turn);
             }
             seen = now_seen;
-            let (_, all) = window.vm.care.to_decide.as_ref().expect("the questions");
-            prop_assert!(all.answers == answers);
+            prop_assert!(window.to_decide().answers == answers);
             if let Some(page) = &page {
                 let chosen = page.answers.iter().find(|answer| answer.chosen);
                 let chosen = chosen.map(|answer| answer.side);

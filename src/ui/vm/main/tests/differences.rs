@@ -8,8 +8,7 @@ use proptest::prelude::*;
 use uuid::Uuid;
 
 use super::super::differences::{
-    After, Around, DifferencePage, Other, SideVm, Value, answered, between, line, order, page,
-    waits,
+    Around, DifferencePage, Other, SideVm, Then, Value, answered, between, line, order, page, waits,
 };
 use super::*;
 use crate::i18n::fmt;
@@ -169,7 +168,7 @@ pub(crate) fn around() -> Around {
             here: false,
             there: false,
         },
-        after: None,
+        then: None,
         open: 1,
         all: 1,
         shared: None,
@@ -672,11 +671,11 @@ fn a_new_change_and_the_way_on_come_first() {
     let says =
         "In iCloud Drive it has changed once more. Your answer was for what was there before.";
     assert_eq!(page(&question, &around).why[0], says);
-    around.after = Some(After::Edit);
+    around.then = Some(Then::Edit);
     let why = page(&question, &around).why;
     assert_eq!(why[0], "Decide this first. Editing opens right after.");
     assert_eq!(why[1], says);
-    around.after = Some(After::ChangePassword);
+    around.then = Some(Then::ChangePassword);
     let first = "Decide this first. The page for the new password opens right after.";
     assert_eq!(page(&question, &around).why[0], first);
 }

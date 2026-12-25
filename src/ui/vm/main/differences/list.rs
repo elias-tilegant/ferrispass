@@ -15,23 +15,15 @@ use gpui::SharedString;
 use super::super::index::{Index, Indexed, ListKind};
 use super::super::rows::ListItem;
 use super::super::{EntryKey, names};
-use super::{DifferenceLine, Next, Other, answered, between, line_in, order, waits};
+use super::at_once::meant_at_once;
+use super::{DifferenceLine, Next, answered, between, line_in, order, waits};
+use crate::app::differences::{Differences, Other};
 use crate::app::kinds::Sid;
 use crate::app::read::VaultSession;
 use crate::domain::FaviconImage;
-use crate::keepass::merge::Side;
 use crate::keepass::merge::question::{Question, Shown, Thing, What};
 use crate::tr;
 use crate::ui::ds::components::main_window::TileLetter;
-
-/// What there is to decide in a vault.
-pub struct ToDecide {
-    pub questions: Vec<Question>,
-    pub answers: HashMap<Thing, Side>,
-    pub other: Other,
-    /// Another number after every change of these.
-    pub stamp: u64,
-}
 
 /// What the list says, worked out once for each state of the questions. The
 /// pictures are not in it: those of the entries are in the index of the vault.
@@ -123,22 +115,21 @@ impl EntryKey {
 }
 
 impl DifferencesVm {
-    pub fn of(all: &ToDecide) -> Self {
-        let (order, secrets) = order(&all.questions);
-        let questions: Vec<&Question> = order.iter().map(|at| &all.questions[*at]).collect();
+    pub fn of(all: Differences<'_>) -> Self {
+        let (order, secrets) = order(all.questions());
+        let questions: Vec<&Question> = order.iter().map(|at| &all.questions()[*at]).collect();
         let mut named: HashMap<SharedString, usize> = HashMap::new();
         for question in &questions {
             *named.entry(super::name_of(question)).or_default() += 1;
         }
-        let meant = all.meant_at_once();
+        let meant = meant_at_once(all);
         let meant: HashSet<&Thing> = meant.iter().map(|question| &question.thing).collect();
         let rows = questions.into_iter().map(|question| {
             // Two customers can both have an NHP 100.
             let is_one_of_many = named[&super::name_of(question)] > 1;
             let place = is_one_of_many.then(|| way_to(question)).flatten();
-            let answer = all.answers.get(&question.thing).copied();
             Asked {
-                line: line_in(question, answer, all.other, place),
+                line: line_in(question, all.answer(&question.thing), all.other(), place),
                 is_meant: meant.contains(&question.thing),
                 otherwise: Picture::of_what_is_asked(question),
             }
@@ -146,7 +137,7 @@ impl DifferencesVm {
         let rows: Vec<Asked> = rows.collect();
         let open = rows.iter().filter(|row| row.line.from.is_none()).count();
         let line = match rows.len() {
-            1 => between(all.other),
+            1 => between(all.other()),
             many => answered(open, many),
         };
         Self {
@@ -157,7 +148,7 @@ impl DifferencesVm {
             line,
             rows,
             secrets,
-            other: all.other,
+            other: all.other(),
         }
     }
 
@@ -168,6 +159,12 @@ impl DifferencesVm {
 
     pub fn offers_all_at_once(&self) -> bool {
         self.rows.iter().any(|row| row.is_meant)
+    }
+
+    /// What one answer for all is about.
+    pub(super) fn meant_at_once(&self) -> Vec<Thing> {
+        let meant = self.rows.iter().filter(|row| row.is_meant);
+        meant.map(|row| row.line.thing.clone()).collect()
     }
 
     /// The sentence under the list of the vault called `vault`.

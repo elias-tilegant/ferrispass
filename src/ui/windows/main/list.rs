@@ -77,7 +77,7 @@ impl MainView {
         if self.waits_for_code() {
             return Some(Says::WaitsForCode);
         }
-        if let Some((copied, face)) = self.copy_elsewhere()
+        if let Some((copied, face)) = self.copy_elsewhere(cx)
             && face != Face::Nothing
         {
             return Some(Says::Copied(copied, face));

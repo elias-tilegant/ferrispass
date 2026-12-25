@@ -5,13 +5,13 @@ use std::collections::HashSet;
 
 use uuid::Uuid;
 
-use super::super::differences::{Other, ToDecide, order};
+use super::super::differences::order;
 use super::differences::{SECRET, one_of_each};
 use super::*;
 use crate::app::OpenVaultId;
+use crate::app::differences::made_up::MadeUp;
 use crate::keepass::merge::Side;
 use crate::keepass::merge::question::{Kind, Question, Thing};
-use crate::sync::config::SyncProvider;
 
 /// The vault with one of each, and everything still to decide.
 pub(super) fn asked() -> Window {
@@ -23,26 +23,47 @@ pub(super) fn asked() -> Window {
 
 impl Window {
     pub(super) fn is_asked(&mut self, questions: Vec<Question>) {
-        let all = ToDecide {
-            questions,
-            answers: HashMap::new(),
-            other: Other::Cloud(SyncProvider::ICloudDrive),
-            stamp: 0,
-        };
-        self.vm.care.to_decide = Some((self.shown_vault(), all));
+        self.state
+            .make_up(self.shown_vault(), MadeUp::new(questions));
     }
 
-    fn shown_vault(&self) -> OpenVaultId {
+    /// What there is to decide now.
+    pub(super) fn to_decide(&self) -> MadeUp {
+        let all = self.state.made_up(self.shown_vault());
+        all.unwrap_or_else(|| MadeUp::new(Vec::new()))
+    }
+
+    pub(super) fn shown_vault(&self) -> OpenVaultId {
         let shown = self.state.open_vault().expect("open").id();
         OpenVaultId::of(shown.session()).expect("a vault")
     }
 
     /// Something in the questions changes, here or on the other side.
-    pub(super) fn decide(&mut self, change: impl FnOnce(&mut ToDecide)) -> Refreshed {
-        let (_, all) = self.vm.care.to_decide.as_mut().expect("the questions");
-        change(all);
-        all.stamp += 1;
+    pub(super) fn decide(&mut self, change: impl FnOnce(&mut MadeUp)) -> Refreshed {
+        self.changes(change);
         self.refresh()
+    }
+
+    /// The same before the window has looked at it.
+    pub(super) fn changes(&mut self, change: impl FnOnce(&mut MadeUp)) {
+        let mut all = self.to_decide();
+        change(&mut all);
+        self.state.make_up(self.shown_vault(), all);
+    }
+
+    /// Somebody presses this answer, on the page about one question or about
+    /// all of them.
+    pub(super) fn answers(&mut self, side: Side) {
+        let all = self.vm.answering_all();
+        let is_for_all = all.is_some();
+        let Some(asked) = all.or_else(|| self.vm.answering(side)) else {
+            return;
+        };
+        self.state
+            .answer_for_test(asked.vault, &asked.things, side, asked.stamp);
+        if is_for_all {
+            self.vm.all_are_answered();
+        }
     }
 
     pub(super) fn go_to_differences(&mut self) {
@@ -161,7 +182,7 @@ fn one_question_is_always_selected() {
     let mut window = asked();
     window.go_to_differences();
     assert_eq!(window.at().as_deref(), Some(ROWS[0]));
-    let (_, all) = window.vm.care.to_decide.as_ref().expect("the questions");
+    let all = window.to_decide();
     let first = all.questions[0].thing.clone();
     let mut in_folders = all.questions.iter();
     let twin = in_folders.find(|one| one.folders == ["Urlaub"]);

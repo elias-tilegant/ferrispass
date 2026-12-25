@@ -346,8 +346,8 @@ fn a_rolled_password_leaves_a_step_open(cx: &mut TestAppContext) {
     assert!(step(cx).is_some_and(|step| step.has_previous));
     app.with(cx, |view, window, cx| view.copy_previous(&key, window, cx));
     assert_eq!(app.copied().as_deref(), Some("pw-mail"));
-    app.view.read_with(cx, |view, _| {
-        let (copied, _) = view.copy_elsewhere().expect("the head says so");
+    app.view.read_with(cx, |view, cx| {
+        let (copied, _) = view.copy_elsewhere(cx).expect("the head says so");
         assert_eq!(copied.label, crate::tr!("main.password.previous"));
         let at_the_line = view.copy_at(&key, &crate::ui::vm::main::FieldId::Password, None);
         assert!(!at_the_line.1, "the new one was not copied");

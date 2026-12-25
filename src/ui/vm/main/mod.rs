@@ -259,7 +259,7 @@ struct PageKey {
     typing: bool,
     unsaved: Option<Unsaved>,
     /// Which state of the questions about the vault an entry is shown with.
-    asked: Option<u64>,
+    asked: Option<differences::Mark>,
     question: bool,
     versions: Option<versions::Shown>,
     unfolded: Option<files::Unfolded>,
@@ -1081,13 +1081,14 @@ impl MainWindowVm {
             care_changed = true;
         }
         let came_back = self.care.came_back.take();
-        let sidebar = self.refresh_sidebar(&index, language, &vaults, sync, news);
+        let open = differences::open_differences(state, index.id);
+        let sidebar = self.refresh_sidebar(&index, language, &vaults, sync, open, news);
         let name = self.sidebar().map(|sidebar| sidebar.vault.clone());
         let name = name.unwrap_or_default();
         let list = self.refresh_list(state, &index, &vault, name, language, around);
         // Only now it is sure which entry is selected.
         let beside_changed = self.choose_apart(state, around) || care_changed;
-        let page = self.refresh_page(&index, &vault, vaults, unsaved, around);
+        let page = self.refresh_page(state, &index, &vault, vaults, unsaved, around);
         Refreshed {
             sidebar,
             list: list || came_back.is_some(),
@@ -1175,10 +1176,11 @@ impl MainWindowVm {
         language: Language,
         vaults: &[KnownVault],
         sync: SyncState,
+        open: Option<usize>,
         news: Option<NewsLine>,
     ) -> bool {
         let care = CareRows {
-            open: self.care.open_differences(index.id),
+            open,
             count: self.care.count(),
             shown: self.care.shown,
         };
@@ -1416,6 +1418,7 @@ impl MainWindowVm {
 
     fn refresh_page(
         &mut self,
+        state: &AppState,
         index: &Index,
         vault: &OpenVault<'_>,
         vaults: Vec<KnownVault>,
@@ -1465,7 +1468,7 @@ impl MainWindowVm {
             sap_gui: around.sap_gui,
             typing: around.typing,
             unsaved,
-            asked: entry.and_then(|_| self.care.stamp_of_the_questions(index.id)),
+            asked: entry.and_then(|_| differences::mark_of_the_questions(state, index.id)),
             question: self.question.is_some(),
             versions: self.versions.as_ref().map(versions::Versions::shown),
             unfolded: self.unfolded.clone(),
@@ -1479,7 +1482,7 @@ impl MainWindowVm {
             return false;
         }
         let page = match entry {
-            Some(entry) => self.entry_page(index, vault, entry, around, &key),
+            Some(entry) => self.entry_page(state, index, vault, entry, around, &key),
             None => folder.map(|folder| Page::Folder(Box::new(folder))),
         };
         let page = page.unwrap_or_else(|| {
@@ -1513,6 +1516,7 @@ impl MainWindowVm {
 
     fn entry_page(
         &self,
+        state: &AppState,
         index: &Index,
         vault: &OpenVault<'_>,
         entry: &Indexed,
@@ -1529,7 +1533,7 @@ impl MainWindowVm {
                 sap_gui: around.sap_gui,
                 typing: around.typing,
                 unsaved: key.unsaved,
-                undecided: self.undecided(index.id, entry.key.as_str()),
+                undecided: differences::undecided(state, index.id, entry.key.as_str()),
                 vault: key.list.vault.clone(),
                 code_period: vault
                     .code_period(entry.key.as_str())

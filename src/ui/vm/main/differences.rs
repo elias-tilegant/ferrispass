@@ -17,21 +17,22 @@ use gpui::SharedString;
 
 use super::named::enumerated;
 use super::{EntryKey, names};
+use crate::app::differences::{Differences, Phase};
+pub use crate::app::differences::{Other, Then};
+use crate::app::{AppState, SaveStatus};
 use crate::i18n::{current_language, fmt};
 use crate::keepass::merge::Side;
 use crate::keepass::merge::question::{
     Both, Deletion, Difference, Kind, Question, Reason, Setting, Shown, Thing, What, Which, Why,
 };
-use crate::sync::config::SyncProvider;
 use crate::{tp, tr};
 
 pub(super) use at_once::AskedAtOnce;
-#[cfg(test)]
-pub(super) use at_once::loses_nothing;
 pub use at_once::{AllAtOnce, Counted};
 pub use at_the_entry::Undecided;
-pub use list::{DifferenceRow, DifferencesVm, Picture, ToDecide};
-pub use shown::TheQuestion;
+pub(super) use at_the_entry::{mark_of_the_questions, open_differences, undecided};
+pub use list::{DifferenceRow, DifferencesVm, Picture};
+pub use shown::{Answering, TheQuestion};
 pub(super) use shown::{OnThePage, ShownSide};
 pub use values::Value;
 
@@ -46,19 +47,26 @@ const MOST_ROWS: usize = 200;
 /// come first.
 const SECRETS_FIRST: usize = 100;
 
-/// Where the other copy is.
+/// Tells one state of the questions from the next. The stamp of the app is the
+/// same before the answers are saved, while they are and after that has failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Other {
-    /// The file of the vault, which another program has changed.
-    File,
-    Cloud(SyncProvider),
+pub(super) struct Mark {
+    stamp: u64,
+    phase: Phase,
+    /// It has failed, and is tried once more.
+    trying: bool,
 }
 
-/// What somebody wanted to do with the entry, which goes on after the answer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum After {
-    Edit,
-    ChangePassword,
+impl Mark {
+    pub(super) fn of(state: &AppState, all: Differences<'_>) -> Self {
+        let phase = all.phase();
+        let is_saving = matches!(state.save_status(), SaveStatus::Saving);
+        Self {
+            stamp: all.stamp(),
+            phase,
+            trying: is_saving && matches!(phase, Phase::Failed(_)),
+        }
+    }
 }
 
 /// What a page says besides what the question holds.
@@ -69,7 +77,9 @@ pub struct Around {
     pub answer: Option<Side>,
     /// The side that is another one now than when somebody answered.
     pub again: Both<bool>,
-    pub after: Option<After>,
+    /// What somebody wanted to do with the entry, which goes on after the
+    /// answer.
+    pub then: Option<Then>,
     /// How many questions have no answer yet, and how many there are.
     pub open: usize,
     pub all: usize,
@@ -651,9 +661,9 @@ fn in_letters(count: usize) -> SharedString {
 /// how much one answer decides.
 fn why(question: &Question, around: &Around) -> Vec<SharedString> {
     let mut says = Vec::new();
-    says.extend(around.after.map(|after| match after {
-        After::Edit => tr!("differences.why.edit_first"),
-        After::ChangePassword => tr!("differences.why.password_first"),
+    says.extend(around.then.map(|then| match then {
+        Then::Edit => tr!("differences.why.edit_first"),
+        Then::ChangePassword => tr!("differences.why.password_first"),
     }));
     let changed = SIDES.into_iter().find(|side| *around.again.on(*side));
     says.extend(changed.map(|side| {

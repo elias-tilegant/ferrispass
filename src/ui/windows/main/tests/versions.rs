@@ -552,7 +552,7 @@ fn the_form_leaves_a_copy_to_the_head_of_the_list(cx: &mut TestAppContext) {
     let app = open(cx, with_versions());
     let in_the_head = |cx: &mut TestAppContext| {
         app.view
-            .read_with(cx, |view, _| view.copy_elsewhere().is_some())
+            .read_with(cx, |view, cx| view.copy_elsewhere(cx).is_some())
     };
     app.pick(cx, "Bookshop");
     app.wait(cx, A_MOMENT);

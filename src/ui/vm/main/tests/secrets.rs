@@ -791,8 +791,6 @@ impl Texts {
             leaving,
             advised,
             differences,
-            // What the two files hold, which wipes itself. The app keeps it.
-            to_decide: _,
             asked,
             // `differences_at_once` looks through its page.
             at_once: _,
@@ -846,7 +844,7 @@ impl Texts {
         if let Some(Differing {
             vault: _,
             language: _,
-            stamp: _,
+            mark: _,
             page,
         }) = differences
         {
@@ -855,14 +853,14 @@ impl Texts {
             self.say(&page.in_short);
         }
         if let Some(OnThePage {
+            vault: _,
             key,
             // Ids, and the name of a setting another program has made up. The
             // question has the same.
             thing: _,
-            at: _,
             language: _,
             today: _,
-            stamp: _,
+            mark: _,
             number: _,
             // Numbers no secret can be read from, and reasons.
             about: _,

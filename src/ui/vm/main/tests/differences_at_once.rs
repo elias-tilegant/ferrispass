@@ -3,12 +3,13 @@
 
 use uuid::Uuid;
 
-use super::super::differences::{AllAtOnce, Other, ToDecide, loses_nothing};
+use super::super::differences::{AllAtOnce, Other};
 use super::differences::{
     SECRET, a_folder, details, one_of_each, one_password, two_passwords, two_secrets,
 };
 use super::differences_list::asked;
 use super::*;
+use crate::app::differences::Phase;
 use crate::keepass::merge::Side;
 use crate::keepass::merge::question::{Question, Thing};
 
@@ -29,10 +30,6 @@ fn window_with(questions: Vec<Question>) -> Window {
 }
 
 impl Window {
-    fn to_decide(&self) -> &ToDecide {
-        &self.vm.care.to_decide.as_ref().expect("the questions").1
-    }
-
     fn asks_about_all(&mut self) {
         self.vm.ask_about_all();
         self.refresh();
@@ -114,7 +111,7 @@ fn one_answer_is_never_about_these() {
         question.other_stays.here = true;
         question.other_stays.there = true;
     }
-    let is_meant: Vec<bool> = each.iter().map(loses_nothing).collect();
+    let is_meant: Vec<bool> = each.iter().map(Question::loses_nothing).collect();
     let passwords = [true, false, false, true, true];
     assert_eq!(is_meant, [&passwords[..], &[false, false, false]].concat());
 }
@@ -293,11 +290,16 @@ fn an_answer_for_all_changes_no_other() {
                 before.insert(question.thing.clone(), Side::Local);
             }
         }
-        window.decide(|all| all.answers = before.clone());
+        window.decide(|all| {
+            all.answers = before.clone();
+            all.phase = Phase::Asking;
+        });
         window.vm.pick_first();
         window.refresh();
         window.asks_about_all();
-        window.vm.answer_all(Side::Remote);
+        if window.all().is_some() {
+            window.answers(Side::Remote);
+        }
         window.refresh();
         let open = questions
             .iter()
@@ -306,8 +308,8 @@ fn an_answer_for_all_changes_no_other() {
         if open.clone().count() > 1 {
             expected.extend(open.map(|question| (question.thing.clone(), Side::Remote)));
         }
-        let after = &window.to_decide().answers;
-        assert!(*after == expected, "{answered:b}");
+        let after = window.to_decide().answers;
+        assert!(after == expected, "{answered:b}");
         assert!(window.all().is_none());
         let next = window.vm.difference().expect("a question is on the page");
         let is_open = !expected.contains_key(&next.thing);
@@ -402,7 +404,7 @@ fn a_search_comes_back_to_the_page() {
         assert!(window.all().is_none() && window.vm.the_question().is_none());
         assert!(!window.vm.offers_all_at_once());
     }
-    window.vm.answer_all(Side::Local);
+    window.answers(Side::Local);
     assert!(window.to_decide().answers.is_empty(), "it is not there");
     window.search("");
     assert!(window.all().is_some());

@@ -84,7 +84,7 @@ impl Wanted {
         let left = left.map_or(Duration::ZERO, |holds| one_time_code::left(holds, now));
         let drawn = line.draw(left, self.holds.unwrap_or(USUAL));
         let stop = self.stop.as_ref();
-        main.with_its_copy(this, drawn, stop, &line.what, line.side)
+        main.with_its_copy(this, drawn, stop, (&line.what, line.side), cx)
     }
 }
 
@@ -188,7 +188,7 @@ impl PagePane {
         let code = |line: CodeLine| {
             let stop = self.decides.side_focus(&line.what, line.side);
             let wanted = Wanted {
-                holds: view.vm.period_of_side(line.side),
+                holds: view.vm.period_of_side(view.state.read(cx), line.side),
                 stop: stop.cloned(),
                 line,
             };
@@ -218,7 +218,7 @@ impl PagePane {
             shown: &shown,
             says_copy: &|line, what, side| {
                 let stop = self.decides.side_focus(what, side);
-                view.with_its_copy(this, line, stop, what, side)
+                view.with_its_copy(this, line, stop, (what, side), cx)
             },
             code: &code,
             on_press: Rc::new(move |press, click, window, cx| {
@@ -298,7 +298,9 @@ impl MainView {
     ) -> Option<Zeroizing<String>> {
         let now = cx.background_executor().now();
         let shows = self.is_shown() && self.vm.shows_side(what, side, now);
-        shows.then(|| self.vm.value_of_side(what, side)).flatten()
+        shows
+            .then(|| self.vm.value_of_side(self.state.read(cx), what, side))
+            .flatten()
     }
 
     /// `line` with what it says of a copy of its value, and the stop of its
@@ -308,14 +310,14 @@ impl MainView {
         this: &WeakEntity<Self>,
         line: FieldLine,
         stop: Option<&FocusHandle>,
-        what: &What,
-        side: Side,
+        (what, side): (&What, Side),
+        cx: &App,
     ) -> FieldLine {
         let line = match stop {
             Some(stop) => line.focus_handle(stop.clone()),
             None => line,
         };
-        let (face, flash) = self.copy_of_side(what, side);
+        let (face, flash) = self.copy_of_side(what, side, cx);
         let name = self
             .vm
             .difference()
@@ -359,7 +361,7 @@ impl MainView {
             }
             Press::Copy(what, side) => self.copy_side(what, side, window, cx),
             Press::Answer(side) => {
-                self.vm.answer_question(side);
+                self.give_the_answer(side, cx);
                 self.acted(window, cx);
             }
             Press::OpenWebsite => self.open_website_in_question(window, cx),
@@ -371,6 +373,19 @@ impl MainView {
             Press::Later => {}
         }
         self.back_to_the_list(click, window, cx);
+    }
+
+    /// The app notes it for what was on the screen, and nothing if that has
+    /// changed since. The last one saves.
+    fn give_the_answer(&mut self, side: Side, cx: &mut Context<Self>) {
+        let Some(asked) = self.vm.answering(side) else {
+            return;
+        };
+        self.state.update(cx, |state, cx| {
+            for thing in &asked.things {
+                state.answer_difference(asked.vault, thing, side, asked.stamp, cx);
+            }
+        });
     }
 
     /// The verb that led on is gone, and the keyboard was on it. It goes to the
@@ -453,7 +468,8 @@ impl MainView {
 
     fn open_website_in_question(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.acted(window, cx);
-        let website = self.vm.value_of_side(&What::Website, Side::Local);
+        let state = self.state.read(cx);
+        let website = self.vm.value_of_side(state, &What::Website, Side::Local);
         match website.and_then(|website| web_url(&website)) {
             Some(url) => cx.open_url(&url),
             None => self.say(PanelError::WebsiteFailed.text(), cx),
@@ -511,7 +527,7 @@ impl MainView {
             );
             return;
         }
-        let value = self.vm.value_of_side(&what, side);
+        let value = self.vm.value_of_side(self.state.read(cx), &what, side);
         match value.filter(|value| !value.trim().is_empty()) {
             Some(value) => {
                 let clears_after = Self::clear_after(cx);
@@ -525,7 +541,7 @@ impl MainView {
     /// starts.
     fn copy_code_of_side(&mut self, side: Side, cx: &mut Context<Self>) -> Option<Duration> {
         let now = one_time_code::now(cx);
-        let Some(otp) = self.vm.code_of_side(side, now) else {
+        let Some(otp) = self.vm.code_of_side(self.state.read(cx), side, now) else {
             self.nothing_to_copy(&What::OneTimeKey, side, cx);
             return None;
         };
@@ -555,26 +571,28 @@ impl MainView {
 
     /// The line of the page with this side as it is now, if it is one that
     /// tells of a copy.
-    pub(super) fn line_of_side(&self, what: &What, side: Side) -> Option<FromSide> {
+    pub(super) fn line_of_side(&self, what: &What, side: Side, cx: &App) -> Option<FromSide> {
         let page = self.vm.difference()?;
         page.copies(what, side).then_some(())?;
         Some(FromSide {
             what: what.clone(),
             side,
-            value: self.vm.fingerprint_of_side(what, side)?,
+            value: self
+                .vm
+                .fingerprint_of_side(self.state.read(cx), what, side)?,
         })
     }
 
     /// What the copy of a side looks like at its line, and whether it was made
     /// this moment.
-    pub(super) fn copy_of_side(&self, what: &What, side: Side) -> (Face, bool) {
+    pub(super) fn copy_of_side(&self, what: &What, side: Side, cx: &App) -> (Face, bool) {
         // Every line asks this in every frame, and only one can be it.
         let is_of_it = |from: &FromSide| (&from.what, from.side) == (what, side);
         match &self.copied {
             Some(copied)
                 if copied.side.as_ref().is_some_and(is_of_it)
                     && Some(&copied.key) == self.vm.selected()
-                    && copied.side == self.line_of_side(what, side) =>
+                    && copied.side == self.line_of_side(what, side, cx) =>
             {
                 (self.face, copied.flash)
             }

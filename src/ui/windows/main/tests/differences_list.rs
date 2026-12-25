@@ -2,7 +2,6 @@
 //! key, no menu and no mouse takes one for an entry.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::super::list::difference_tile;
 use super::*;
@@ -10,28 +9,14 @@ use crate::app::actions::{
     CopyCode, CopyUrl, DeleteEntry, DuplicateEntry, EditEntry, MoveEntryToGroup,
     PerformAutoTypeForSelected,
 };
+use crate::app::differences::made_up::MadeUp;
 use crate::app::services::settings::change_in_memory;
 use crate::app::settings::ListDensity;
 use crate::keepass::merge::Side;
 use crate::keepass::merge::question::{Question, Thing};
-use crate::sync::config::SyncProvider;
 use crate::ui::ds::components::main_window::heard;
-use crate::ui::vm::main::differences::{Other, ToDecide};
 use crate::ui::vm::main::tests::differences::one_of_each;
 use crate::ui::vm::main::{Apart, ListItem};
-
-/// These questions with these answers. No two calls have the same stamp, as
-/// with the state behind it.
-pub(super) fn to_decide(questions: Vec<Question>, answers: HashMap<Thing, Side>) -> ToDecide {
-    static STAMP: AtomicU64 = AtomicU64::new(0);
-    ToDecide {
-        questions,
-        answers,
-        other: Other::Cloud(SyncProvider::ICloudDrive),
-        // An answer on the page counts on from it.
-        stamp: STAMP.fetch_add(1_000, Ordering::Relaxed),
-    }
-}
 
 impl App {
     /// These are the questions about the vault that is shown.
@@ -41,11 +26,19 @@ impl App {
         questions: Vec<Question>,
         answers: HashMap<Thing, Side>,
     ) {
+        let all = MadeUp {
+            answers,
+            ..MadeUp::new(questions)
+        };
+        self.has_to_decide(cx, all);
+    }
+
+    /// This is what there is to decide in the vault that is shown.
+    pub(super) fn has_to_decide(&self, cx: &mut TestAppContext, all: MadeUp) {
         let vault = self.vault_id(cx);
-        let all = to_decide(questions, answers);
-        self.with(cx, |view, window, cx| {
-            view.vm.decide_for_test(vault, all);
-            view.catch_up(window, cx);
+        self.state.update(cx, |state, cx| {
+            state.make_up(vault, all);
+            cx.notify();
         });
         cx.run_until_parked();
     }

@@ -12,10 +12,11 @@ use gpui::SharedString;
 
 use super::super::named::enumerated;
 use super::super::{Apart, Choice, MainWindowVm};
-use super::{AnswerVm, SIDES, ToDecide, are_two, from, is_only_two, name_of, saved, values};
+use super::shown::{Answering, shared_as};
+use super::{AnswerVm, Mark, SIDES, are_two, from, is_only_two, name_of, saved, values};
 use crate::app::AppState;
+use crate::app::differences::Differences;
 use crate::i18n::{Language, current_language, fmt};
-use crate::keepass::merge::Side;
 use crate::keepass::merge::question::{Kind, Question, Thing, What};
 use crate::{tp, tr};
 
@@ -58,69 +59,58 @@ pub(in super::super) struct AskedAtOnce {
 }
 
 struct Built {
-    stamp: u64,
+    mark: Mark,
     language: Language,
     page: Rc<AllAtOnce>,
 }
 
-/// Whether one answer for many can be about it.
-pub(in super::super) fn loses_nothing(question: &Question) -> bool {
-    matches!(question.thing, Thing::Entry(_))
-        && question.deleted.is_none()
-        && question.place.is_none()
-        && question.other_stays.here
-        && question.other_stays.there
+fn open(all: Differences<'_>) -> impl Iterator<Item = &Question> {
+    let questions = all.questions().iter();
+    questions.filter(move |question| all.answer(&question.thing).is_none())
 }
 
-impl ToDecide {
-    pub(super) fn open(&self) -> impl Iterator<Item = &Question> {
-        let all = self.questions.iter();
-        all.filter(|question| !self.answers.contains_key(&question.thing))
+/// What one answer for all would be about. Nothing where it is not offered.
+pub(super) fn meant_at_once(all: Differences<'_>) -> Vec<&Question> {
+    let meant: Vec<&Question> = open(all).filter(|one| one.loses_nothing()).collect();
+    if meant.len() < AT_LEAST {
+        return Vec::new();
     }
+    meant
+}
 
-    /// What one answer for all would be about. Nothing where it is not offered.
-    pub(super) fn meant_at_once(&self) -> Vec<&Question> {
-        let meant: Vec<&Question> = self.open().filter(|one| loses_nothing(one)).collect();
-        if meant.len() < AT_LEAST {
-            return Vec::new();
-        }
-        meant
+fn page(all: Differences<'_>, shared: Option<SharedString>) -> Option<AllAtOnce> {
+    let meant = meant_at_once(all);
+    if meant.is_empty() {
+        return None;
     }
-
-    fn all_at_once(&self, shared: Option<SharedString>) -> Option<AllAtOnce> {
-        let meant = self.meant_at_once();
-        if meant.is_empty() {
-            return None;
-        }
-        let count = || fmt::integer(meant.len() as u64, current_language());
-        let left: Vec<&Question> = self.open().filter(|one| !loses_nothing(one)).collect();
-        let mut saved = saved(!left.is_empty(), self.questions.len(), shared.as_ref());
-        if !left.is_empty() {
-            saved = tr!("differences.at_once.until_then", saved = saved);
-        }
-        let is_password = |question: &&Question| is_only_two(question, &What::Password);
-        Some(AllAtOnce {
-            asks: if meant.iter().all(is_password) {
-                tr!("differences.question.passwords")
-            } else {
-                tr!("differences.question.several")
-            },
-            about: tr!("differences.at_once.about", count = count()),
-            kinds: kinds(&meant),
-            stays_open: stays_open(&left),
-            answers: SIDES.map(|side| {
-                let from = from(self.other, side);
-                let label = tr!("differences.at_once.answer", count = count(), from = from);
-                AnswerVm {
-                    side,
-                    says: label.clone(),
-                    label,
-                    chosen: false,
-                }
-            }),
-            fate: [tr!("differences.at_once.stays"), saved],
-        })
+    let count = || fmt::integer(meant.len() as u64, current_language());
+    let left: Vec<&Question> = open(all).filter(|one| !one.loses_nothing()).collect();
+    let mut saved = saved(!left.is_empty(), all.questions().len(), shared.as_ref());
+    if !left.is_empty() {
+        saved = tr!("differences.at_once.until_then", saved = saved);
     }
+    let is_password = |question: &&Question| is_only_two(question, &What::Password);
+    Some(AllAtOnce {
+        asks: if meant.iter().all(is_password) {
+            tr!("differences.question.passwords")
+        } else {
+            tr!("differences.question.several")
+        },
+        about: tr!("differences.at_once.about", count = count()),
+        kinds: kinds(&meant),
+        stays_open: stays_open(&left),
+        answers: SIDES.map(|side| {
+            let from = from(all.other(), side);
+            let label = tr!("differences.at_once.answer", count = count(), from = from);
+            AnswerVm {
+                side,
+                says: label.clone(),
+                label,
+                chosen: false,
+            }
+        }),
+        fate: [tr!("differences.at_once.stays"), saved],
+    })
 }
 
 /// The entries by what an answer means for them: two passwords of which one
@@ -235,8 +225,8 @@ impl MainWindowVm {
         })
     }
 
-    pub(super) fn stamp_of_all(&self) -> Option<u64> {
-        Some(self.asked_at_once()?.stamp)
+    pub(super) fn mark_of_all(&self) -> Option<Mark> {
+        Some(self.asked_at_once()?.mark)
     }
 
     /// Back to the question that was selected before. Returns whether the page
@@ -251,38 +241,41 @@ impl MainWindowVm {
 
     /// Brings the page up to date. Returns whether it is another one.
     pub(in super::super) fn build_all_at_once(&mut self, state: &AppState) -> bool {
-        let (Some(asked), Some((_, all))) = (&mut self.care.at_once, &self.care.to_decide) else {
+        let Some(vault) = self.care.vault_in_question() else {
             return false;
         };
-        let language = current_language();
-        let is_built = |built: &Built| (built.stamp, built.language) == (all.stamp, language);
+        let (Some(asked), Some(all)) = (&mut self.care.at_once, state.differences(vault)) else {
+            return false;
+        };
+        let (language, mark) = (current_language(), Mark::of(state, all));
+        let is_built = |built: &Built| (built.mark, built.language) == (mark, language);
         if asked.built.as_ref().is_some_and(is_built) {
             return false;
         }
-        let page = all.all_at_once(all.shared_as(state));
+        let page = page(all, shared_as(state));
         let is_new = asked.built.as_ref().map(|built| &*built.page) != page.as_ref();
         asked.built = page.map(|page| Built {
-            stamp: all.stamp,
+            mark,
             language,
             page: Rc::new(page),
         });
         is_new
     }
 
-    /// The answer for all the page is about. What stays open is asked next. As
-    /// with one answer, nothing is written yet.
-    pub fn answer_all(&mut self, side: Side) {
-        if self.all_at_once().is_none() {
-            return;
-        }
+    /// What an answer for all is about, while the page asks for one.
+    pub fn answering_all(&self) -> Option<Answering> {
+        let mark = self.mark_of_all()?;
+        let list = self.care.differences.as_ref()?;
+        Some(Answering {
+            vault: list.vault,
+            things: list.page.meant_at_once(),
+            stamp: mark.stamp,
+        })
+    }
+
+    /// The answer for all has been taken. What stays open is asked next.
+    pub fn all_are_answered(&mut self) {
         self.care.at_once = None;
-        if let Some((_, all)) = &mut self.care.to_decide {
-            let meant = all.meant_at_once();
-            let meant: Vec<Thing> = meant.iter().map(|one| one.thing.clone()).collect();
-            all.answers
-                .extend(meant.into_iter().map(|thing| (thing, side)));
-            all.stamp += 1;
-        }
     }
 }
 
