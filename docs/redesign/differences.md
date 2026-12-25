@@ -1,6 +1,6 @@
 # What two copies of a vault ask
 
-The rules under the page "Differences": what counts as a difference between two copies of a vault, what FerrisPass settles by itself and what a person has to answer. The old conflict screen and the command line work on the same rules. The code is in `src/keepass/merge/`, and what waits for an answer is in `src/app/state/differences.rs`. The page and the ways to it are there, but nobody sees them yet: the main window does not ask the app for the questions, so the old conflict screen still asks.
+The rules under the page "Differences": what counts as a difference between two copies of a vault, what FerrisPass settles by itself and what a person has to answer. The old conflict screen and the command line work on the same rules. The code is in `src/keepass/merge/`, and what waits for an answer is in `src/app/state/differences.rs`. The new main window has the page. The old one asks on its conflict screen.
 
 ## The rules
 
@@ -92,7 +92,13 @@ The key of a row is that of no entry, also where the row is about one. So no key
 - "Differences" in the sidebar, above "Security", with how many are open. The row is there only while there is a question, and stays without a number until the answers are saved. It leads to the first open one.
 - A line on the page of an entry that is one of them. It says what the other side has and that the page shows the values of this side, and "Look at it" leads to that question. Once there is an answer it says that nothing is saved yet. The line takes the place of the date of a password and of what a new password has left to do. A save that failed comes before it, unless both sides having changed is the reason. The words are in `src/ui/vm/main/differences/at_the_entry.rs`.
 
-Nothing opens the page by itself.
+- Whatever says that nothing is saved because both sides have changed the same: the line above the list, the foot of the sidebar, the page of another entry and the bar of the form. On the page itself that line is gone, since the page says why. The form saves what was typed since then first.
+- The foot of the sidebar while the sync waits for the answers. It says "Sync is waiting", and nothing is wrong.
+- The settings and the window that connects a vault. They bring the vault to the front and its questions with it. In the sidebar a vault behind the one that is shown has the sign that somebody has to do something.
+
+Nothing opens the page by itself. So every text that says what to do about it names the page as the sidebar does, in the settings and on the lock screen too.
+
+A new master password does not wait for an answer. That change fails, and the settings say where to decide first.
 
 ## The page about one question
 
@@ -102,9 +108,15 @@ On the right stands what differs, one side above the other: this Mac first, then
 
 **Copying** works as on the page of an entry, with the same time until it is cleared. It is called after its side, "Password from iCloud Drive", because the head of the list can still say it when another question is on the page. It does not count as using the entry.
 
-**An answer** counts after the question has stood there for 300 ms, also when somebody chose it by hand. Nobody has read it before that, and the second half of a double click must not answer the next one. When a side changes meanwhile, a press that was on its way does nothing. Where one of the two sides would be gone, the answers wait until the end of the page was on the screen once. "3 more" above them and a press on an answer that waits go on by what can be read above the answers, less a line, so nothing on the way is left out. Whoever scrolls past something without reading it has decided so. The 300 ms begin again when the answers stop waiting, so a double click never answers. When "3 more" goes while the keyboard is on it, the first answer has the keyboard, and the 300 ms begin again there too: a second press of the space bar was still for "3 more". It makes no difference which answer was given before. An answer can be changed. It is only marked for now, and nothing is written.
+**An answer** counts after the question has stood there for 300 ms, also when somebody chose it by hand. Nobody has read it before that, and the second half of a double click must not answer the next one. When a side changes meanwhile, a press that was on its way does nothing. Where one of the two sides would be gone, the answers wait until the end of the page was on the screen once. "3 more" above them and a press on an answer that waits go on by what can be read above the answers, less a line, so nothing on the way is left out. Whoever scrolls past something without reading it has decided so. The 300 ms begin again when the answers stop waiting, so a double click never answers. When "3 more" goes while the keyboard is on it, the first answer has the keyboard, and the 300 ms begin again there too: a second press of the space bar was still for "3 more". It makes no difference which answer was given before. An answer can be changed until the last one is given. Up to then it is only marked, and nothing is written.
 
 Below an answer that was given a button leads on to the next question without one, first down the list and then from its top. The keyboard is on the row of that question, so nobody presses an answer there without having looked. When every question has an answer the button is gone.
+
+**The last answer saves.** Until the file has all of them the page stays, and nothing on it can be answered. If that fails, the reason stands above the question, with "Save again" where one more try can help. If the two copies can't be put together after all, the questions go, and the window says what the save or the sync says.
+
+**"All decided"** says that the file has the answers, with a row for each of them (`src/ui/vm/main/differences/decided.rs`). A row leads to its entry, the button to the only entry or to all of them, and Escape to where somebody came from. The page comes up by itself, so a press counts after 300 ms here too.
+
+**Editing an entry in question.** ⌘E and "Change password" lead to the question first, and the page says so. Once the file has the answer the form opens by itself, where they wanted to begin. "Later", Escape and another place take that back. The star, the folder, the icon and the trash ask nothing.
 
 A sentence warns of the other side only where it would be gone. A setting can be set again at any time, so nothing is said about its other value. If fewer earlier versions per entry would delete some, that is said, and so it is for data of another program, which nobody can type in again.
 
@@ -195,4 +207,6 @@ Nothing is lost by these. The other one is among the earlier versions, as far as
 2. Change the password on one and the notes on the other. Nobody asks, and both Macs have both.
 3. Delete an entry for good on one Mac and change it on the other. The entry is there on both after a sync.
 4. Open such a vault in KeePassXC: the markers are listed in the plugin data of the database settings, and KeePassXC saves the vault without touching them.
-5. With two different passwords on the page and the keyboard in the list, press ⇧⌘C and ⌘E. Nothing is copied or opened, and both are gray in the menu bar. macOS may beep, as with any key whose command is gray.
+5. Let KeePassXC change the password of an entry while its form is open here, change it here too and save. The form says that it is not saved, "Choose…" leads to "Differences", and after the answer KeePassXC shows what was taken.
+6. Do the same with another vault in front, and with the settings in front. Nothing opens by itself, and "Choose…" in the settings brings the main window forward with the question.
+7. With two different passwords on the page and the keyboard in the list, press ⇧⌘C and ⌘E. Nothing is copied or opened, and both are gray in the menu bar. macOS may beep, as with any key whose command is gray.

@@ -215,7 +215,7 @@ The keys that copy, show, change or type an entry do nothing to one in the trash
 
 ## What it does not do yet
 
-These still have their old shape. A sync conflict and the question about a file that another program has changed take the place of the new window, below a strip as high as a title bar that moves the window. `the_new_window_draws_nothing_of_the_old_one` holds that nothing else of the old window shows.
+Nothing of the old window shows in the new one. `the_new_window_draws_nothing_of_the_old_one` holds that.
 
 A window that was saved smaller than 900 x 600, which the old one allows, opens at that size and in its place.
 
@@ -230,4 +230,4 @@ Neither window has these:
 Before it can replace the old window it also needs the old screens translated, since German is off until then. What a person can still see in English with the new window:
 
 - what some actions say when they fail (`src/app/state/`, `src/biometric/`, `src/sync/http.rs`)
-- a sync conflict and SharePoint (`src/ui/legacy/screens/`)
+- SharePoint (`src/ui/legacy/screens/`)
