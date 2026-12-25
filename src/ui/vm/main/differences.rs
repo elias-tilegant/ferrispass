@@ -6,6 +6,7 @@
 //! person, and no time that is missing. A secret never comes here, only that
 //! there is one.
 
+mod at_once;
 mod list;
 mod shown;
 mod values;
@@ -23,6 +24,8 @@ use crate::keepass::merge::question::{
 use crate::sync::config::SyncProvider;
 use crate::{tp, tr};
 
+pub(super) use at_once::AskedAtOnce;
+pub use at_once::{AllAtOnce, Counted};
 pub use list::{DifferenceRow, DifferencesVm, Picture, ToDecide};
 pub use shown::TheQuestion;
 pub(super) use shown::{OnThePage, ShownSide};
@@ -475,7 +478,11 @@ pub fn page(question: &Question, around: &Around) -> DifferencePage {
         answers: answers(question, around),
         fate,
         look_first: lost.then(|| tr!("differences.fate.look_first")),
-        saved: saved(around),
+        saved: saved(
+            around.answer.is_some() || around.open > 1,
+            around.all,
+            around.shared.as_ref(),
+        ),
         next: around.next.clone().filter(|_| around.answer.is_some()),
     }
 }
@@ -966,13 +973,14 @@ fn oldest_go(question: &Question) -> Option<SharedString> {
     Some(tr!("differences.fate.oldest_go", count = count))
 }
 
-/// When an answer goes into the file.
-fn saved(around: &Around) -> SharedString {
-    if around.answer.is_some() || around.open > 1 {
+/// When an answer goes into the file: at once, unless something `is_left` of
+/// the questions, `all` of them.
+fn saved(is_left: bool, all: usize, shared: Option<&SharedString>) -> SharedString {
+    if is_left {
         return tr!("differences.saved.after_the_last");
     }
-    let count = || fmt::integer(around.all as u64, current_language());
-    match (&around.shared, around.all > 1) {
+    let count = || fmt::integer(all as u64, current_language());
+    match (shared, all > 1) {
         (None, false) => tr!("differences.saved.at_once"),
         (Some(vault), false) => tr!("differences.saved.at_once_for", vault = vault),
         (None, true) => tr!("differences.saved.all", count = count()),

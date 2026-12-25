@@ -418,6 +418,11 @@ impl MainView {
         cx: &mut Context<Self>,
     ) {
         self.pick(next, window, cx);
+        self.bring_the_row_into_view(window, cx);
+    }
+
+    /// The row that is selected by now, with the keyboard on it.
+    pub(super) fn bring_the_row_into_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.rows_pane.update(cx, |rows, cx| {
             rows.bring_into_view();
             cx.notify();

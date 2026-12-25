@@ -209,6 +209,21 @@ pub(crate) fn two_secrets() -> Question {
     copies.asked()
 }
 
+/// Only what is no secret: "user", "notes" or both.
+pub(crate) fn details(what: &[&str]) -> Question {
+    let mut copies = copies();
+    copies.change(at_once(), |entry, side| {
+        for what in what {
+            let field = match *what {
+                "user" => fields::USERNAME,
+                _ => fields::NOTES,
+            };
+            entry.set_unprotected(field, side);
+        }
+    });
+    copies.asked()
+}
+
 /// An entry with a new password that one side has deleted.
 pub(crate) fn deleted(there: bool) -> Question {
     let mut copies = copies();

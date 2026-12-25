@@ -32,8 +32,9 @@ use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::RowParts;
 use crate::ui::ds::components::main_window::{
     Announcement, ENTRY_ROW_GAP, EntryList, EntryRow, EntryTile, FOLD, GROUP_HEAD,
-    GROUP_HEAD_STICKS, GroupHead, KindWord, ListHead, ListZone, QuietVerb, RowName, RowWord,
-    SearchCapsule, TileLetter, Tool, VaultMark, Voice, WindowThread, list_width, more_below,
+    GROUP_HEAD_STICKS, GroupHead, KindWord, ListFoot, ListHead, ListZone, QuietVerb, RowName,
+    RowWord, SearchCapsule, TileLetter, Tool, VaultMark, Voice, WindowThread, list_width,
+    more_below,
 };
 use crate::ui::ds::components::security::ListEnd;
 use crate::ui::ds::icons::FpIcon;
@@ -168,7 +169,7 @@ impl MainView {
             }
             Says::Scope(words) if matches!(self.vm.apart(), Some(Apart::Leaving(_))) => {
                 Voice::Leads(
-                    words.clone(),
+                    [words.clone(), words.clone()],
                     Box::new(
                         QuietVerb::new("main-back", tr!("after_leave.back"))
                             .keys("escape")
@@ -178,6 +179,16 @@ impl MainView {
                             })),
                     ),
                 )
+            }
+            Says::Scope(words) if self.vm.offers_all_at_once() => {
+                let list = self.vm.differences();
+                let short = list.map_or_else(|| words.clone(), |list| list.in_short.clone());
+                let verb = tr!("differences.at_once.verb");
+                let verb = QuietVerb::new("differences-at-once", verb)
+                    .on_click(on(this, |main, click: &ClickEvent, window, cx| {
+                        main.ask_about_all(click, window, cx)
+                    }));
+                Voice::Leads([words.clone(), short], Box::new(verb))
             }
             Says::Scope(words) => Voice::Words(words.clone()),
         })
@@ -759,6 +770,7 @@ impl RowsPane {
         };
         let compact = measured.density == ListDensity::Compact;
         let main = main.read(cx);
+        let mut is_meant = false;
         let (key, drawn) = match measured.items.get(at) {
             Some(ListItem::Head(name)) => {
                 return GroupHead::new(name.clone())
@@ -770,7 +782,10 @@ impl RowsPane {
                 (&row.key, row_part(id, row, main.vault_name()))
             }
             Some(ListItem::Folder(row)) => (&row.key, folder_part(row, main.vault_name())),
-            Some(ListItem::Difference(row)) => (&row.key, difference_part(row)),
+            Some(ListItem::Difference(row)) => {
+                is_meant = row.is_meant && main.asks_about_all();
+                (&row.key, difference_part(row))
+            }
             // Its place. The row itself is drawn over it (`ends`).
             Some(ListItem::End(_)) | None => return div().into_any_element(),
         };
@@ -784,7 +799,7 @@ impl RowsPane {
         };
         let drawn = drawn
             .compact(compact)
-            .selected(main.marked_row() == Some(key))
+            .selected(is_meant || main.marked_row() == Some(key))
             .ringed(main.rings(key, window))
             .list_focused(main.list_has_focus(window, cx))
             .in_list(&main.list_focus)
@@ -927,6 +942,9 @@ impl Render for RowsPane {
         let selected = main.marked_row().and_then(|key| list.position(key));
         let focus = main.list_focus.clone();
         let empty = list.keys().next().is_none();
+        // What is true for all of them stands under the list.
+        let differences = main.vm.differences();
+        let waits = differences.map(|page| page.waits(&main.vault_name()));
         if let Some(measured) = measured {
             let was_at = main.marked_row().and_then(|key| self.seen_at(key));
             let is_at = selected.map(|at| measured.edges[at]);
@@ -953,14 +971,16 @@ impl Render for RowsPane {
         )
         .pb(u(ROOM))
         .track_scroll(&self.scroll);
-        around.child(
-            EntryList::new("main-entries", tr!("main.region.entries"), focus)
-                .more(move || more_below(&follows))
-                .sticky(head)
-                .empty(empty)
-                .child(rows)
-                .child(self.ends(measured)),
-        )
+        around
+            .child(
+                EntryList::new("main-entries", tr!("main.region.entries"), focus)
+                    .more(move || more_below(&follows))
+                    .sticky(head)
+                    .empty(empty)
+                    .child(rows)
+                    .child(self.ends(measured)),
+            )
+            .children(waits.map(|words| ListFoot::new("main-list-foot", words)))
     }
 }
 

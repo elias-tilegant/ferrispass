@@ -1681,7 +1681,7 @@ const STANDARD_MESSAGES: [&str; 24] = [
 ];
 
 /// Texts that open alike on purpose.
-const MEANT_ALIKE: [&[&str]; 13] = [
+const MEANT_ALIKE: [&[&str]; 16] = [
     // Quick access and the main window name the same step, each with what its
     // keys can do: the panel's bar has room for the user and offers ⌘1, the
     // window's button and its line do not.
@@ -1712,6 +1712,15 @@ const MEANT_ALIKE: [&[&str]; 13] = [
     // A shared vault is joined under one name everywhere, and in a menu an
     // ellipsis follows it.
     &["action.add_sharepoint.label", "join.link.title"],
+    // Which of two values is newer, and which password works.
+    &["differences.at_once.which_works", "differences.why"],
+    // What becomes of one entry, and that each of many keeps its own.
+    &["differences.at_once.stays", "differences.fate"],
+    // How many entries, and which vault.
+    &[
+        "differences.at_once.about",
+        "vault_settings.connect.for_vault",
+    ],
     // First what is still so, then why.
     &[
         "vault_settings.remove.sign_in_stays",

@@ -48,6 +48,7 @@
 //!    changes an entry goes through one way in, which compares the two
 //!    (`on_screen.rs`).
 
+mod at_once;
 mod commands;
 mod copy;
 mod decide;

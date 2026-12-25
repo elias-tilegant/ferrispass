@@ -394,8 +394,9 @@ pub enum Voice {
     /// A sentence, such as "In all open vaults".
     Words(SharedString),
     /// A sentence with a way from here: "115 old, 42 new" and "Back". It is
-    /// not news, so VoiceOver does not read it out by itself.
-    Leads(SharedString, Box<QuietVerb>),
+    /// not news, so VoiceOver does not read it out by itself. Where the first
+    /// wording has no room beside the verb it is the second.
+    Leads([SharedString; 2], Box<QuietVerb>),
     /// What happened, with what to do about it: "3 new since 9:10" and
     /// "Show". VoiceOver reads it out when it comes up and when it changes.
     News(SharedString, Option<Box<QuietVerb>>),
@@ -595,14 +596,15 @@ impl RenderOnce for VoiceLine {
                     .into_any_element()
             }
             Voice::Leads(words, verb) => {
+                let high = u(TextStyle::Callout.line_height());
                 let sentence = div()
                     .id(self.id)
                     .role(Role::Label)
-                    .aria_value(words.clone())
+                    .aria_value(words[0].clone())
                     .flex()
                     .flex_1()
                     .min_w(px(0.))
-                    .child(FadingName::new(words, surface).fill());
+                    .child(Fitting::new(words, high).saying_less());
                 line.child(spoken(sentence))
                     .child(at_the_end(verb))
                     .into_any_element()
@@ -1104,7 +1106,7 @@ mod tests {
                 .child(VoiceLine::new(
                     "leads",
                     Voice::Leads(
-                        "13 old, 3 new".into(),
+                        ["13 old, 3 new".into(), "13 old".into()],
                         Box::new(QuietVerb::new("back", "Back")),
                     ),
                 ))

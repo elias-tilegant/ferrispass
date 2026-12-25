@@ -1330,9 +1330,16 @@ impl MainWindowVm {
                 let before_search = self.before_search.take();
                 let had = before_search.filter(|_| !choice.as_ref().is_some_and(listed));
                 let had = had.or(choice);
+                let is_picked = had.as_ref().is_some_and(listed);
+                if is_picked {
+                    self.care.at_once = None;
+                }
                 let beside = had.as_ref().and_then(beside).map(next(How::Neighbor));
                 let first = || self.first_to_decide().map(next(How::Suggested));
-                had.filter(listed).or(beside).or_else(first)
+                match self.care.at_once {
+                    Some(_) => None,
+                    None => had.filter(listed).or(beside).or_else(first),
+                }
             }
             // On the others an entry that left the list has no neighbor to go
             // on with. The overview says what comes next.

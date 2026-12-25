@@ -6,7 +6,7 @@
 //! that of no entry, also where the thing is one: whatever the window does
 //! with the entry that is selected finds nothing under it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher as _, RandomState};
 use std::sync::LazyLock;
 
@@ -15,7 +15,7 @@ use gpui::SharedString;
 use super::super::index::{Index, Indexed, ListKind};
 use super::super::rows::ListItem;
 use super::super::{EntryKey, names};
-use super::{DifferenceLine, Next, Other, answered, between, line_in, order};
+use super::{DifferenceLine, Next, Other, answered, between, line_in, order, waits};
 use crate::app::kinds::Sid;
 use crate::app::read::VaultSession;
 use crate::domain::FaviconImage;
@@ -39,14 +39,19 @@ pub struct DifferencesVm {
     /// Under the head of the list: between which two places, or how many are
     /// answered.
     pub line: SharedString,
+    /// The same where a verb beside it needs the room.
+    pub in_short: SharedString,
     rows: Vec<Asked>,
     /// So many of the rows are about a secret and stand first, under a head of
     /// their own.
     secrets: Option<usize>,
+    other: Other,
 }
 
 struct Asked {
     line: DifferenceLine,
+    /// One answer for all is about it as well.
+    is_meant: bool,
     /// The picture of an entry this vault does not have.
     otherwise: Picture,
 }
@@ -58,6 +63,8 @@ pub struct DifferenceRow {
     /// Of an entry. A folder and the vault have their own.
     pub picture: Option<Picture>,
     pub line: DifferenceLine,
+    /// It is marked while somebody is asked about all at once.
+    pub is_meant: bool,
 }
 
 /// What the tile of an entry shows.
@@ -123,6 +130,8 @@ impl DifferencesVm {
         for question in &questions {
             *named.entry(super::name_of(question)).or_default() += 1;
         }
+        let meant = all.meant_at_once();
+        let meant: HashSet<&Thing> = meant.iter().map(|question| &question.thing).collect();
         let rows = questions.into_iter().map(|question| {
             // Two customers can both have an NHP 100.
             let is_one_of_many = named[&super::name_of(question)] > 1;
@@ -130,24 +139,40 @@ impl DifferencesVm {
             let answer = all.answers.get(&question.thing).copied();
             Asked {
                 line: line_in(question, answer, all.other, place),
+                is_meant: meant.contains(&question.thing),
                 otherwise: Picture::of_what_is_asked(question),
             }
         });
         let rows: Vec<Asked> = rows.collect();
         let open = rows.iter().filter(|row| row.line.from.is_none()).count();
+        let line = match rows.len() {
+            1 => between(all.other),
+            many => answered(open, many),
+        };
         Self {
-            line: match rows.len() {
-                1 => between(all.other),
-                many => answered(open, many),
+            in_short: match rows.len() - open {
+                0 => line.clone(),
+                answered => tr!("differences.answered.in_short", answered = answered),
             },
+            line,
             rows,
             secrets,
+            other: all.other,
         }
     }
 
-    /// How many questions there are, answered or not.
-    pub fn count(&self) -> usize {
-        self.rows.len()
+    /// How many there are, for the head of the list. Of one it says nothing.
+    pub fn number(&self) -> Option<usize> {
+        Some(self.rows.len()).filter(|rows| *rows > 1)
+    }
+
+    pub fn offers_all_at_once(&self) -> bool {
+        self.rows.iter().any(|row| row.is_meant)
+    }
+
+    /// The sentence under the list of the vault called `vault`.
+    pub fn waits(&self, vault: &SharedString) -> SharedString {
+        waits(self.other, vault)
     }
 
     /// The row to begin with: the first one without an answer.
@@ -195,6 +220,7 @@ impl DifferencesVm {
                 key: EntryKey::of_a_thing(index.id.session(), &line.thing),
                 picture,
                 line,
+                is_meant: row.is_meant,
             })));
         }
         items

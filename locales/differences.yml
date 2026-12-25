@@ -34,6 +34,10 @@ differences:
     all:
       en: All answered
       de: Alle beantwortet
+    # Beside a verb that needs the room.
+    in_short:
+      en: "%{answered} answered"
+      de: "%{answered} beantwortet"
   # Under the list.
   waits:
     cloud:
@@ -517,3 +521,78 @@ differences:
     all_for:
       en: With this answer FerrisPass saves all %{count}, for everyone in %{vault}.
       de: Mit dieser Antwort sichert FerrisPass alle %{count}, für alle in %{vault}.
+  # One answer for all entries that are still open.
+  at_once:
+    verb:
+      en: All at once…
+      de: Alle auf einmal …
+    title:
+      en: Answer all at once
+      de: Alle auf einmal beantworten
+    about:
+      en: This is about the %{count} entries that are marked in the list.
+      de: Es geht um die %{count} Einträge, die in der Liste markiert sind.
+    # The number stands before these.
+    passwords:
+      one:
+        en: Password
+        de: Passwort
+      other:
+        en: Passwords
+        de: Passwörter
+    which_works:
+      one:
+        en: FerrisPass can't tell which one works.
+        de: Welches davon funktioniert, weiß FerrisPass nicht.
+      other:
+        en: FerrisPass can't tell which ones work.
+        de: Welche davon funktionieren, weiß FerrisPass nicht.
+    secrets:
+      one:
+        en: Secret
+        de: Geheimnis
+      other:
+        en: Secrets
+        de: Geheimnisse
+    other_secrets:
+      one:
+        en: other secret
+        de: anderes Geheimnis
+      other:
+        en: other secrets
+        de: andere Geheimnisse
+    details:
+      one:
+        en: Detail
+        de: Angabe
+      other:
+        en: Details
+        de: Angaben
+    other_details:
+      one:
+        en: other detail
+        de: andere Angabe
+      other:
+        en: other details
+        de: andere Angaben
+    what:
+      en: "%{names}."
+      de: "%{names}."
+    open:
+      en: Stays open
+      de: Bleibt offen
+    folder_open:
+      en: The folder %{name}. Folders have no earlier versions, so FerrisPass asks about it on its own.
+      de: Der Ordner %{name}. Für Ordner gibt es keine frühere Version, deshalb fragt FerrisPass ihn einzeln.
+    others_open:
+      en: "%{names}. What you don't take there does not stay under Earlier versions, so FerrisPass asks separately."
+      de: "%{names}. Was du dort nicht nimmst, bleibt nicht unter Frühere Versionen, deshalb fragt FerrisPass einzeln."
+    answer:
+      en: All %{count} %{from}
+      de: Alle %{count} %{from}
+    stays:
+      en: What you don't take stays with its entry under Earlier versions.
+      de: Was du nicht nimmst, bleibt beim Eintrag unter Frühere Versionen.
+    until_then:
+      en: Until then you can change all of them.
+      de: Bis dahin kannst du alles ändern.

@@ -21,6 +21,7 @@ use gpui::{
 use zeroize::Zeroizing;
 
 use super::MainView;
+use super::at_once;
 use super::copy::Face;
 use super::differences::{Asking, CodeLine, Press, Reading};
 use super::entry::{ALWAYS, PagePane, says_of_a_copy};
@@ -128,8 +129,14 @@ fn lines_of(page: &DifferencePage) -> impl Iterator<Item = (&What, Side, &Value)
     sides.chain(once.map(|one| (&one.what, Side::Local, &one.value)))
 }
 
+/// The page around the keyboard.
+fn in_question(page: AnyElement) -> AnyElement {
+    let around = div().size_full().key_context(QUESTION);
+    around.child(page).into_any_element()
+}
+
 impl PagePane {
-    /// The page about a question, while one is selected.
+    /// The page about a question, or about all of them at once.
     pub(super) fn difference(
         &mut self,
         main: &Entity<MainView>,
@@ -138,9 +145,12 @@ impl PagePane {
     ) -> Option<AnyElement> {
         let view = main.read(cx);
         let asked = view.vm.difference().cloned();
+        let shape = view.shape(window, cx);
+        let text_size = px(cx.ds().text_size);
+        let shape = shape.in_height(window.viewport_size().height, text_size);
         let Some((page, number)) = asked.zip(view.vm.difference_number()) else {
             self.decides = Decides::default();
-            return None;
+            return at_once::page(view, &self.main, shape, self.scroll_handle()).map(in_question);
         };
         // Nothing counts down under a dialog.
         let counts = !view.covered;
@@ -175,11 +185,9 @@ impl PagePane {
             .selected()
             .and_then(|key| view.vm.list()?.difference(key));
         let pressed = this.clone();
-        let text_size = px(cx.ds().text_size);
-        let shape = view.shape(window, cx);
         let asking = Asking {
             page: &page,
-            shape: shape.in_height(window.viewport_size().height, text_size),
+            shape,
             scroll: self.scroll_handle(),
             assistive: view.assistive,
             reading: &self.decides.reading,
@@ -196,13 +204,7 @@ impl PagePane {
                 });
             }),
         };
-        Some(
-            div()
-                .size_full()
-                .key_context(QUESTION)
-                .child(asking.draw())
-                .into_any_element(),
-        )
+        Some(in_question(asking.draw()))
     }
 
     /// Each side with a one-time code has a line that draws itself.
@@ -364,8 +366,14 @@ impl MainView {
         }
     }
 
-    /// "Later" decides nothing and goes back to where somebody came from.
-    fn decide_later(&mut self, click: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+    /// "Later" decides nothing and goes back to where somebody came from. So
+    /// does "Back" on the page about all of them.
+    pub(super) fn decide_later(
+        &mut self,
+        click: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // The page can have ended by itself since the last frame, or have a
         // form over it.
         if self.the_question().is_none() {

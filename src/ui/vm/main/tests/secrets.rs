@@ -417,7 +417,12 @@ impl Texts {
                     self.say(name);
                 }
                 ListItem::Difference(row) => {
-                    let DifferenceRow { key, picture, line } = &**row;
+                    let DifferenceRow {
+                        key,
+                        picture,
+                        line,
+                        is_meant: _,
+                    } = &**row;
                     self.key(key);
                     self.difference(line);
                     if let Some(Picture {
@@ -770,6 +775,8 @@ impl Texts {
             // What the two files hold, which wipes itself. The app keeps it.
             to_decide: _,
             asked,
+            // `differences_at_once` looks through its page.
+            at_once: _,
             before,
             came_back: _,
             back_to,
@@ -826,6 +833,7 @@ impl Texts {
         {
             // The rows are in the list.
             self.say(&page.line);
+            self.say(&page.in_short);
         }
         if let Some(OnThePage {
             key,

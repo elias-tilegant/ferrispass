@@ -47,7 +47,8 @@ pub(in super::super) struct ShownSide {
 /// on the screen, and nothing once an answer or a side is another one.
 #[derive(Clone, PartialEq, Eq)]
 pub struct TheQuestion {
-    key: EntryKey,
+    /// `None` while all are asked about at once.
+    key: Option<EntryKey>,
     stamp: u64,
 }
 
@@ -129,9 +130,12 @@ impl MainWindowVm {
     }
 
     pub fn the_question(&self) -> Option<TheQuestion> {
+        if let Some(stamp) = self.stamp_of_all() {
+            return Some(TheQuestion { key: None, stamp });
+        }
         let asked = self.care.asked.as_ref()?;
         Some(TheQuestion {
-            key: asked.key.clone(),
+            key: Some(asked.key.clone()),
             stamp: asked.stamp,
         })
     }
@@ -297,10 +301,15 @@ impl ToDecide {
         questions.find(|question| question.thing == *thing)
     }
 
+    /// What the vault is called, if others read it as well.
+    pub(super) fn shared_as(&self, state: &AppState) -> Option<SharedString> {
+        let vault = state.open_vault()?;
+        let is_shared = state.is_shared(vault.path());
+        is_shared.then(|| VaultNames::of(state).name(vault.path()))
+    }
+
     fn around(&self, state: &AppState, around: &Surroundings, thing: &Thing) -> Around {
         let is_open = |question: &&Question| !self.answers.contains_key(&question.thing);
-        let vault = state.open_vault();
-        let shared = vault.filter(|vault| state.is_shared(vault.path()));
         Around {
             other: self.other,
             now: around.now,
@@ -310,7 +319,7 @@ impl ToDecide {
             after: None,
             open: self.questions.iter().filter(is_open).count(),
             all: self.questions.len(),
-            shared: shared.map(|vault| VaultNames::of(state).name(vault.path())),
+            shared: self.shared_as(state),
             next: None,
         }
     }

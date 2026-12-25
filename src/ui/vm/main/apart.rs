@@ -27,7 +27,7 @@ use std::rc::Rc;
 use chrono::{DateTime, FixedOffset, Local, NaiveDate, Offset as _, Utc};
 use gpui::SharedString;
 
-use super::differences::{DifferencesVm, OnThePage, ToDecide};
+use super::differences::{AskedAtOnce, DifferencesVm, OnThePage, ToDecide};
 use super::index::{Index, Indexed};
 use super::rows::{self, ApartRow, EndDoes, EntryRow, ListEnd, ListHead, ListItem, ListVm};
 use super::{Choice, EntryKey, Follow, How, ListKey, MainWindowVm, Narrow, SapGui, Surroundings};
@@ -118,6 +118,8 @@ pub(super) struct Care {
     pub(super) to_decide: Option<(OpenVaultId, ToDecide)>,
     /// The question on the page.
     pub(super) asked: Option<OnThePage>,
+    /// Somebody is asked about all entries at once, in the place of one.
+    pub(super) at_once: Option<AskedAtOnce>,
     /// The way back, from the place on. It is as long as there are pages at
     /// most: one that is on it already is where it goes back to.
     pub(super) before: Vec<Before>,
@@ -272,6 +274,7 @@ impl Care {
 
     fn refresh_differences(&mut self) -> bool {
         let Some(Apart::Differences(vault)) = self.shown else {
+            self.at_once = None;
             return self.differences.take().is_some();
         };
         let language = current_language();
@@ -286,11 +289,16 @@ impl Care {
         if self.differences.as_ref().is_some_and(same) {
             return false;
         }
+        let page = DifferencesVm::of(all);
+        let stamp = all.stamp;
+        if !page.offers_all_at_once() {
+            self.at_once = None;
+        }
         self.differences = Some(Differing {
             vault,
             language,
-            stamp: all.stamp,
-            page: Rc::new(DifferencesVm::of(all)),
+            stamp,
+            page: Rc::new(page),
         });
         true
     }
@@ -379,6 +387,7 @@ impl Care {
         self.leaving = None;
         self.differences = None;
         self.asked = None;
+        self.at_once = None;
         self.advised = Advised::default();
         self.before.clear();
         self.came_back = None;
@@ -438,7 +447,7 @@ impl Listed {
             Source::Leaving(page) => of_leaving(state, index, page),
             Source::Differences(page) => list(
                 tr!("differences.name"),
-                Some(page.count()),
+                page.number(),
                 page.line.clone(),
                 page.items(index),
             ),
@@ -599,6 +608,7 @@ impl MainWindowVm {
         self.follow = Follow::default();
         self.care.shown = Some(apart);
         self.care.back_to = None;
+        self.care.at_once = None;
         self.select(None);
     }
 
@@ -657,10 +667,11 @@ impl MainWindowVm {
     }
 
     /// Escape: from an entry of "Security" or "When someone leaves" to the
-    /// overview, and from a page to what was there before it. Returns whether
-    /// there was a way back.
+    /// overview, from one answer for all differences to one of them, and from a
+    /// page to what was there before it. Returns whether there was a way back.
     pub fn go_back(&mut self) -> bool {
         match self.apart() {
+            Some(Apart::Differences(_)) if self.leave_all_at_once() => {}
             Some(apart) if apart.is_care() && self.choice.is_some() => self.go_apart(apart),
             Some(_) => self.step_back(),
             None => return false,
@@ -685,6 +696,12 @@ impl MainWindowVm {
                 Beside::Overview(overview) => overview.unsaved.iter().any(|it| it.verb.is_some()),
                 Beside::Entry { .. } => false,
             })
+    }
+
+    /// "Differences" as a list, while the window shows it.
+    pub fn differences(&self) -> Option<&Rc<DifferencesVm>> {
+        let built = self.care.differences.as_ref()?;
+        matches!(self.apart(), Some(Apart::Differences(_))).then_some(&built.page)
     }
 
     pub fn leaving(&self) -> Option<&Rc<AfterLeaveVm>> {
@@ -803,7 +820,8 @@ impl MainWindowVm {
         let changed = self
             .care
             .choose(state, around, shown, chosen.filter(|_| shown.is_some()));
-        self.choose_question(state, around) || changed
+        let asks = self.choose_question(state, around);
+        self.build_all_at_once(state) || asks || changed
     }
 }
 

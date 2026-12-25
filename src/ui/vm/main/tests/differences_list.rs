@@ -14,7 +14,7 @@ use crate::keepass::merge::question::{Kind, Question, Thing};
 use crate::sync::config::SyncProvider;
 
 /// The vault with one of each, and everything still to decide.
-fn asked() -> Window {
+pub(super) fn asked() -> Window {
     let (document, questions) = one_of_each();
     let mut window = open(document);
     window.is_asked(questions);
@@ -264,17 +264,20 @@ fn the_head_says_how_far_somebody_is() {
         let scope = head.scope.as_ref().map(ToString::to_string);
         (head.name.to_string(), head.number, scope)
     };
-    let says = |line: &str, count| ("Differences".to_string(), Some(count), Some(line.into()));
-    assert_eq!(head(&window), says("All open", 7));
+    let says = |line: &str, count| ("Differences".to_string(), count, Some(line.into()));
+    assert_eq!(head(&window), says("All open", Some(7)));
     let current = window.vm.sidebar().expect("a sidebar").rows.iter();
     assert_eq!(current.filter(|row| row.current).count(), 0);
     window.decide(|all| {
         let first = all.questions[0].thing.clone();
         all.answers.insert(first, Side::Local);
     });
-    assert_eq!(head(&window), says("1 of 7 answered", 7));
+    assert_eq!(head(&window), says("1 of 7 answered", Some(7)));
     window.decide(|all| all.questions.truncate(1));
-    assert_eq!(head(&window), says("Between this Mac and iCloud Drive", 1));
+    assert_eq!(
+        head(&window),
+        says("Between this Mac and iCloud Drive", None)
+    );
     assert!(!window.refresh().any(), "nothing is worked out twice");
 }
 
