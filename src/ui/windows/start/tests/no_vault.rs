@@ -7,6 +7,7 @@ use super::together::{
     with_all_windows,
 };
 use super::*;
+use crate::app::start::purpose::Way;
 use crate::app::{Held, Overlay};
 
 const NAMES: [&str; 3] = ["Haushalt", "Verein", "Reisen"];
@@ -231,6 +232,53 @@ fn the_first_start_that_is_there_already_goes_on(cx: &mut TestAppContext) {
     assert!(is_in_front(cx, settings), "whoever is at work there stays");
 }
 
+/// So does the window for one more vault, with what somebody has typed there.
+/// It is the only one left then: the way back leads to the welcome, and a file
+/// from the Finder opens in it.
+#[gpui::test]
+fn the_window_for_one_more_vault_becomes_the_first_start(cx: &mut TestAppContext) {
+    for way in [Way::New, Way::Join] {
+        let main = main_window(cx, &["Bisher der einzige"]);
+        main.unlock(cx, "Bisher der einzige");
+        let settings = Rc::new(Settings::default());
+        cx.update(|cx| {
+            let purpose = Purpose::Another(way);
+            window::open_with(main.state.clone(), purpose, settings.clone(), cx);
+        });
+        cx.run_until_parked();
+        let app = the_window(cx, main.state.clone(), settings);
+        let typed = |cx: &mut TestAppContext| {
+            app.view.read_with(cx, |view, cx| {
+                [&view.name, &view.link].map(|field| field.read(cx).value().to_string())
+            })
+        };
+        match way {
+            Way::New => app.type_name(cx, "Angefangen"),
+            _ => app.type_text(cx, "https://example.com/angefangen"),
+        }
+        assert!(app.with(cx, |view, _, cx| view.leads_out(cx)));
+        let (page, before) = (app.page(cx), typed(cx));
+        assert!(before.iter().any(|field| field.ends_with("ngefangen")));
+
+        main.remove(cx, "Bisher der einzige");
+        assert_eq!(cx.update(|cx| cx.windows()), [app.window], "{way:?}");
+        assert_eq!(cx.update(|cx| actions::main_window(cx)), Some(app.window));
+        assert_eq!((app.page(cx), typed(cx)), (page, before), "{way:?}");
+        assert!(!app.with(cx, |view, _, cx| view.leads_out(cx)), "{way:?}");
+        app.with(cx, |view, _, cx| view.back(cx));
+        app.on(cx, Step::Welcome);
+        assert_eq!(cx.update(|cx| cx.windows()), [app.window], "{way:?}");
+
+        let vault = file("Aus dem Finder");
+        fs::write(&vault, "a vault").unwrap();
+        cx.update(|cx| incoming::open(vault.clone(), cx));
+        cx.run_until_parked();
+        app.on(cx, Step::Unlock);
+        assert_eq!(main.asks_for(cx), Some(vault), "{way:?}");
+        super::together::close_all(cx);
+    }
+}
+
 /// The old window has a page that says so. This one has the lock screen of a
 /// vault that opens.
 #[gpui::test]
@@ -244,9 +292,10 @@ fn one_that_cannot_be_chosen_leads_back_to_the_list(cx: &mut TestAppContext) {
 }
 
 /// Whatever somebody does with a few vaults, in whichever order: a window is
-/// always there, and it is the first start exactly when there is no vault. The
-/// main one is on a vault of the list, and it never asks for one that somebody
-/// has removed, not even for a moment.
+/// always there, and it is the first start exactly when there is no vault, also
+/// if it was there for one more until then. The main one is on a vault of the
+/// list, and it never asks for one that somebody has removed, not even for a
+/// moment or when what lay over it is closed.
 #[gpui::test]
 fn there_is_always_a_vault_or_the_first_start(cx: &mut TestAppContext) {
     let (mut starts, mut removals) = (0, 0);
@@ -255,13 +304,14 @@ fn there_is_always_a_vault_or_the_first_start(cx: &mut TestAppContext) {
         let known = dice.random_range(1..=NAMES.len());
         let main = main_window(cx, &NAMES[..known]);
         let mut done = vec![format!("run {number}, {known} vaults")];
+        let mut gone: Vec<PathBuf> = Vec::new();
         for _ in 0..10 {
             let listed: Vec<PathBuf> = main.listed(cx);
             let name = NAMES[dice.random_range(0..NAMES.len())];
             let vault = file(name);
             let is_listed = listed.contains(&vault);
             main.asked.borrow_mut().clear();
-            let removed = match dice.random_range(0..8) {
+            let removed = match dice.random_range(0..9) {
                 0..=2 if is_listed => {
                     done.push(format!("{name} goes"));
                     main.remove(cx, name);
@@ -270,6 +320,7 @@ fn there_is_always_a_vault_or_the_first_start(cx: &mut TestAppContext) {
                 }
                 3 => {
                     done.push(format!("{name} opens"));
+                    gone.retain(|it| *it != vault);
                     main.unlock(cx, name);
                     (main.state).update(cx, |state, _| {
                         if !is_listed {
@@ -281,7 +332,8 @@ fn there_is_always_a_vault_or_the_first_start(cx: &mut TestAppContext) {
                 4 => {
                     done.push(format!("{name} comes from outside"));
                     fs::write(&vault, "a vault").unwrap();
-                    cx.update(|cx| crate::app::services::incoming::open(vault, cx));
+                    gone.retain(|it| *it != vault);
+                    cx.update(|cx| incoming::open(vault, cx));
                     None
                 }
                 5 => {
@@ -294,6 +346,13 @@ fn there_is_always_a_vault_or_the_first_start(cx: &mut TestAppContext) {
                     cx.update(|cx| lock_all(LockReason::Menu, cx));
                     None
                 }
+                7 => {
+                    done.push("one more vault".into());
+                    let settings = Rc::new(Settings::default());
+                    let purpose = Purpose::Another(Way::New);
+                    cx.update(|cx| window::open_with(main.state.clone(), purpose, settings, cx));
+                    None
+                }
                 _ => {
                     done.push("down enter".into());
                     main.keys(cx, "down enter");
@@ -301,8 +360,9 @@ fn there_is_always_a_vault_or_the_first_start(cx: &mut TestAppContext) {
                 }
             };
             cx.run_until_parked();
+            gone.extend(removed.clone());
             let asked = main.asked.borrow().clone();
-            let is_gone = |it: &PathBuf| removed.as_ref() == Some(it);
+            let is_gone = |it: &PathBuf| gone.contains(it);
             assert!(!asked.iter().any(is_gone), "for a removed one: {done:?}");
 
             // The window for one more vault may be there beside the main one.
@@ -319,6 +379,10 @@ fn there_is_always_a_vault_or_the_first_start(cx: &mut TestAppContext) {
             assert_eq!(on_screen.is_some(), has_main, "{done:?}");
             if !has_main {
                 assert!(main.listed(cx).is_empty(), "{done:?}");
+                assert_eq!(cx.update(|cx| actions::main_window(cx)), start, "{done:?}");
+                let pages = cx.update(|cx| first_start::running(cx)).expect("the pages");
+                let purpose = pages.read_with(cx, |pages, _| pages.flow().purpose());
+                assert_eq!(purpose, Purpose::First, "{done:?}");
                 starts += 1;
                 break;
             }

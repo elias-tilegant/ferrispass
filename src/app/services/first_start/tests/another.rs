@@ -55,7 +55,7 @@ impl Bench {
     }
 
     /// The main window begins with no vault, and has none on its lock screen.
-    fn has_nothing_open(&self, cx: &mut TestAppContext) {
+    pub(super) fn has_nothing_open(&self, cx: &mut TestAppContext) {
         self.state.update(cx, |state, cx| {
             state.lock_for_test();
             state.leave_lock_screen(cx);
@@ -235,6 +235,29 @@ fn a_shared_vault_that_nobody_waits_for_does_not_come(cx: &mut TestAppContext) {
             app.front_is_as_it_was(cx);
         }
     }
+}
+
+/// The last vault is removed, and the main window goes. What is on its way then
+/// comes to the lock screen of the app, for there is no other one any more.
+#[gpui::test]
+fn a_shared_vault_on_its_way_is_the_first_one_then(cx: &mut TestAppContext) {
+    let _keychain = crate::sync::tokens::fake::empty();
+    let _microsoft = microsoft("Der erste geteilte", 200);
+    let app = beside(Way::Join, cx);
+    let join = with_a_shared_vault(&app, cx);
+    app.has_nothing_open(cx);
+    join.update(cx, |join, cx| assert!(join.act(cx, Join::take)));
+    app.act(cx, FirstStartService::becomes_the_first);
+    cx.run_until_parked();
+    let copy = file("Der erste geteilte");
+    assert_eq!(app.step(cx), Step::Unlock);
+    let asks_for = app
+        .state
+        .read_with(cx, |state, _| state.pending_unlock_path());
+    assert_eq!(asks_for, Some(copy.clone()));
+    assert!(app.knows(&copy, cx));
+    assert!(app.act(cx, FirstStartService::back));
+    assert_eq!(app.step(cx), Step::Join);
 }
 
 /// A download that fails is said on the page and nowhere else.

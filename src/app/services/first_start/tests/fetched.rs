@@ -191,6 +191,28 @@ fn one_that_has_a_copy_here_goes_on_with_the_copy(cx: &mut TestAppContext) {
     app.front_is_as_it_was(cx);
 }
 
+/// The last vault is removed while the file is on its way, and the main window
+/// goes. The file comes to the lock screen of the app, and only once.
+#[gpui::test]
+fn one_on_its_way_is_the_first_one_then(cx: &mut TestAppContext) {
+    let drive = drive("Drive ohne Fenster");
+    let vault = in_the_cloud(&drive, "Der erste geholt nun");
+    let copy = file("Der erste geholt nun");
+    let app = beside(Way::File, cx);
+    app.has_nothing_open(cx);
+    fetch(&app, &vault, cx);
+    app.act(cx, FirstStartService::becomes_the_first);
+    cx.run_until_parked();
+    assert_eq!(app.step(cx), Step::Unlock);
+    app.state.read_with(cx, |state, _| {
+        assert_eq!(state.pending_unlock_path(), Some(copy.clone()));
+    });
+    assert!(is_here(&app, cx) && copy.exists());
+    assert!(!file("Der erste geholt nun 2").exists());
+    assert!(app.act(cx, FirstStartService::back));
+    assert_eq!(app.step(cx), Step::Open, "as in every first start");
+}
+
 /// The pages of something else stay as they are.
 #[gpui::test]
 fn it_takes_no_page_from_anything_else(cx: &mut TestAppContext) {

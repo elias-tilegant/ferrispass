@@ -269,10 +269,12 @@ fn come(
     // Somebody may ask twice before the window is there.
     let there = handle(cx).filter(|window| cx.windows().contains(window));
     if there.is_some()
-        && let Purpose::Another(way) = purpose
         && let Some(running) = first_start::running(cx)
     {
-        running.update(cx, |running, cx| running.ask_for(way, cx));
+        running.update(cx, |running, cx| match purpose {
+            Purpose::First => running.becomes_the_first(cx),
+            Purpose::Another(way) => running.ask_for(way, cx),
+        });
     }
     if let Some(file) = file {
         // The first picture of the window has the right page already.

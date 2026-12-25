@@ -295,6 +295,14 @@ impl FirstStart {
         self.purpose
     }
 
+    /// The main window is gone, since no vault is left. What is on these pages
+    /// is for the first one now.
+    pub(crate) fn becomes_the_first(&mut self) {
+        if self.step != Step::Over {
+            self.purpose = Purpose::First;
+        }
+    }
+
     pub fn folders(&self) -> &Folders {
         &self.folders
     }

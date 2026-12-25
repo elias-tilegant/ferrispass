@@ -114,6 +114,30 @@ mod tests {
     }
 
     #[test]
+    fn without_a_vault_beside_it_the_pages_are_those_of_the_first_start() {
+        for way in [Way::New, Way::Join, Way::File] {
+            let mut start = another(way);
+            let page = start.step();
+            start.becomes_the_first();
+            assert_eq!(start.step(), page);
+            assert!(start.files_are_for_it());
+            assert!(start.back());
+            assert_eq!(start.step(), Step::Welcome);
+        }
+        let (mut start, create) = up_to_the_vault();
+        start.becomes_the_first();
+        assert!(start.made(&create.path, Ok(())));
+        start.sheet_done();
+        assert_eq!(start.step(), Step::Ready);
+
+        // Its window is closing.
+        let mut start = another(Way::New);
+        start.back();
+        start.becomes_the_first();
+        assert!(start.purpose().is_another());
+    }
+
+    #[test]
     fn a_lock_ends_it_and_the_vault_that_is_made_stays_locked() {
         let (mut start, create) = up_to_the_vault();
         start.lock();

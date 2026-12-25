@@ -64,6 +64,25 @@ impl FirstStartService {
         }
     }
 
+    /// Somebody has removed the last vault meanwhile, and the main window goes.
+    /// These are the pages of the first start then, with what was typed so far.
+    pub fn becomes_the_first(&mut self, cx: &mut Context<Self>) {
+        if !self.flow.purpose().is_another() {
+            return;
+        }
+        // A file on its way goes to the lock screen of the app, which is free
+        // now. What was begun for it ends here.
+        let on_its_way = self.beside.take();
+        let file = on_its_way.and_then(|_| self.flow.chosen().map(Path::to_path_buf));
+        self.act(cx, FirstStart::becomes_the_first);
+        if let Some((join, _)) = &self.join {
+            join.update(cx, |join, _| join.becomes_the_first());
+        }
+        if let Some(file) = file {
+            self.take_file(file, cx);
+        }
+    }
+
     /// The pages of a shared vault come first for somebody who has asked for
     /// them.
     pub(super) fn begins(&mut self, cx: &mut Context<Self>) {
