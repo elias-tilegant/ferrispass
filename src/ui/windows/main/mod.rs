@@ -58,6 +58,7 @@ mod files;
 mod folders;
 mod list;
 mod menu;
+mod notices;
 mod on_screen;
 mod security;
 mod sidebar;
@@ -70,6 +71,7 @@ mod versions;
 mod whats_new;
 
 pub use commands::commands;
+pub(crate) use notices::{Laid, Notices};
 pub(crate) use on_screen::Drawn;
 pub use switch::new_main_window;
 pub use title::{LEAST_SIZE, STRIP, buttons_at, moves_the_window, titlebar};
@@ -145,6 +147,8 @@ pub struct Host {
     pub choose_files: ChooseFiles,
     /// The focus of the window itself, which it has when nothing in it does.
     pub focus: FocusHandle,
+    /// What came by itself. The lock screen shows it as well.
+    pub(crate) notices: Entity<Notices>,
     /// Whether the lock screen still fades over the vault. Nobody can read an
     /// entry through it, so none is used or changed.
     pub veiled: Rc<dyn Fn(&App) -> bool>,
@@ -1283,6 +1287,7 @@ impl Render for MainView {
                     .child(pane(&self.sidebar_pane, full, window)),
             );
         }
+        let below = self.slip(window, cx).map(Laid::into_element);
         div()
             .id("main-window")
             .debug_selector(|| "fp-main-window".into())
@@ -1295,7 +1300,7 @@ impl Render for MainView {
                     .top_0()
                     .left_0(),
             )
-            .child(ground)
+            .child(ground.below(below))
             .children(self.row_menu(&cx.weak_entity(), window, cx))
     }
 }

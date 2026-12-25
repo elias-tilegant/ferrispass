@@ -18,11 +18,11 @@ use ferrispass::domain::FaviconImage;
 use ferrispass::ui::ds::ActiveTokens as _;
 use ferrispass::ui::ds::components::main_window::{
     EntryColumn, EntryList, EntryRow, EntryShape, EntryStep, EntryTile, EntryTitle, EntryTop, Fact,
-    Facts, FieldLine, FirstStep, GroupHead, HangRoom, KindWord, ListHead, ListZone, MainAction,
-    NoteText, Notice, NoticeTone, PlaceRow, PlaceZone, QuietVerb, RowName, RowWord, SearchCapsule,
-    Sidebar, StateLine, SyncLine, SyncState, SystemLine, SystemRole, SystemStop, TileLetter, Tool,
-    Underlay, VaultMark, VerbSize, Voice, WindowGround, WindowThread, entry_width, list_width,
-    sidebar_width,
+    Facts, FieldLine, FirstStep, GroupHead, HangRoom, KindWord, LiesOn, ListHead, ListZone,
+    MainAction, NoteText, Notice, NoticeTone, PlaceRow, PlaceZone, QuietVerb, RowName, RowWord,
+    SearchCapsule, Sidebar, Slip, StateLine, SyncLine, SyncState, SystemLine, SystemRole,
+    SystemStop, TileLetter, Tool, Underlay, VaultMark, VerbSize, Voice, WindowGround, WindowThread,
+    entry_width, list_width, sidebar_width,
 };
 use ferrispass::ui::ds::components::{Chest, RowParts, ThreadState};
 use ferrispass::ui::ds::icons::{FpIcon, IconSize, glyph};
@@ -1313,6 +1313,40 @@ fn sheet_parts(cx: &App) -> Div {
             WindowGround::new(word("entry")).list(px(140.), list()),
         ))
         .child(cell("one tone", WindowGround::new(word("entry"))))
+        .child(part(
+            "a notice under the sheet",
+            div().w_full().h(px(220.)).child(
+                WindowGround::new(word("entry"))
+                    .list(px(140.), list())
+                    .below(Some(slip("notice-ground", LiesOn::Ground))),
+            ),
+        ))
+        .child(part(
+            "and on the lock screen",
+            slip("notice-paper", LiesOn::Paper),
+        ))
+}
+
+fn slip(id: &'static str, on: LiesOn) -> Slip {
+    let text = say(
+        "Die neue Kopie von „Haushalt“ ließ sich nicht löschen. Sie liegt in iCloud Drive im \
+         Ordner „FerrisPass“ und wird nicht abgeglichen.",
+        "The new copy of “Household” could not be deleted. It is in the folder “FerrisPass” in \
+         iCloud Drive and does not sync.",
+    );
+    let close = say("Hinweis schließen", "Close notice");
+    let shows = say("Im Finder zeigen", "Show in Finder");
+    Slip::new(
+        id,
+        on,
+        say("Hinweis", "Notice"),
+        text,
+        Tool::new((id, 0_usize), FpIcon::Close, close).on_click(|_, _, _| {}),
+    )
+    .verb(Some(
+        QuietVerb::new((id, 1_usize), shows).on_click(|_, _, _| {}),
+    ))
+    .count(Some(say("1 von 2", "1 of 2")))
 }
 
 fn place_parts(cx: &App) -> Div {

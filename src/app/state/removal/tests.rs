@@ -271,17 +271,14 @@ fn notes_that_stay_keep_the_vault(cx: &mut TestAppContext) {
         said.contains("“one”") && !said.contains("Touch ID"),
         "{said}"
     );
-    assert!(!said.contains("syncs"), "{said}");
+    assert!(!said.contains("Sync"), "{said}");
     // It is a vault like the others again.
     let next = (app.state).read_with(cx, |state, _| state.next_vault());
     assert_eq!(next.as_ref(), Some(&path));
     app.store_everything("one", cx);
     assert_eq!(app.remove("one", cx), Ok(()));
     let said = notice(cx);
-    assert!(
-        said.contains("Touch ID") && said.contains("syncs"),
-        "{said}"
-    );
+    assert!(said.contains("Touch ID") && said.contains("Sync"), "{said}");
     assert_eq!(app.stored("one", cx), NOTHING);
     std::fs::remove_dir_all(&file).expect("out of the way");
 
@@ -402,24 +399,35 @@ fn sync_settings_that_stay_keep_the_vault(cx: &mut TestAppContext) {
         assert_eq!(ended, Ok(()));
         cx.run_until_parked();
         assert!(app.stored("one", cx).sync);
-        take_notice(cx)
     };
     written_for_good();
-    let notice = disconnect(cx);
+    disconnect(cx);
+    let notice = take_notice(cx);
     assert!(notice.contains("not fully disconnected"), "{notice}");
     folder_is(false);
     std::fs::remove_file(&settings).unwrap();
 
-    // Nobody can read them. Nothing was deleted then, and nobody says so.
+    // Nobody can read them. Nothing was deleted then, and nobody says so. The
+    // file is for the button and in no sentence.
     std::fs::create_dir(&settings).unwrap();
-    let names_it = |notice: &str, begins: &str| {
+    let names_it = |begins: &str, cx: &mut TestAppContext| {
+        let about = app.state.read_with(cx, |state, _| {
+            state.notice().map(|(notice, _)| notice.about.clone())
+        });
+        let notice = take_notice(cx);
         assert!(notice.contains(begins), "{notice}");
-        let file = settings.display().to_string();
-        assert!(notice.contains(&file), "{notice}");
+        assert!(!notice.contains('/'), "{notice}");
+        about.expect("it is about something")
     };
-    names_it(&disconnect(cx), "is still connected.");
+    disconnect(cx);
+    let about = names_it("is still connected.", cx);
+    assert_eq!(about, About::File(settings.clone()));
     assert_eq!(app.remove("one", cx), Ok(()));
-    names_it(&take_notice(cx), "is still in the list.");
+    let still = About::StillListed {
+        vault: one.clone(),
+        file: Some(settings.clone()),
+    };
+    assert_eq!(names_it("is still in the list.", cx), still);
     assert_eq!(app.listed(cx).len(), 2);
     std::fs::remove_dir(&settings).unwrap();
 
@@ -463,7 +471,7 @@ fn whoever_unlocks_it_again_meanwhile_keeps_it(cx: &mut TestAppContext) {
     assert_eq!(
         take_notice(cx).expect("it says what is off"),
         "The vault “one” was unlocked again and stays in the list. \
-         It no longer syncs. Touch ID is already off for it."
+         Sync is disconnected, and Touch ID is turned off."
     );
 
     // Nothing was stored for it, so nothing is off.
@@ -500,7 +508,7 @@ fn a_vault_that_is_just_being_unlocked_stays(cx: &mut TestAppContext) {
     assert_eq!(
         notice,
         "The vault “one” is being unlocked again and stays in the list. \
-         It no longer syncs. Touch ID is already off for it."
+         Sync is disconnected, and Touch ID is turned off."
     );
 }
 
@@ -1409,10 +1417,11 @@ fn a_sign_in_that_stays_keeps_the_vault_connected(cx: &mut TestAppContext) {
     assert_eq!(app.remove("behind", cx), Ok(()));
     let says = notice(cx);
     assert!(
-        says.contains("“behind” is still in the list and still connected."),
+        says.contains("“behind” could not be removed")
+            && says.contains("still in the list and still connected."),
         "{says}"
     );
-    assert!(says.contains("Touch ID is already off"), "{says}");
+    assert!(says.contains("Touch ID is turned off"), "{says}");
     assert_eq!(app.listed(cx).len(), 3);
     assert!(app.stored("behind", cx).sync);
 
@@ -1427,4 +1436,53 @@ fn a_sign_in_that_stays_keeps_the_vault_connected(cx: &mut TestAppContext) {
     }
     assert_eq!(notice(cx), "");
     assert_eq!(keychain.entries(), []);
+}
+
+/// What was said about a vault that is still in the list goes at once when
+/// somebody removes it again, takes it from the list or unlocks it. One that
+/// only waited behind another is told of no more once it is on the screen.
+#[gpui::test]
+fn no_word_about_a_vault_outlives_its_reason(cx: &mut TestAppContext) {
+    let app = bench(&["Work", "Home"], cx);
+    let still = |name| About::StillListed {
+        vault: app.path(name),
+        file: None,
+    };
+    let is_left = |cx: &mut TestAppContext, about: About| {
+        app.state.update(cx, |state, _| {
+            state.leave_notice("a word about it", about);
+        });
+    };
+    let says = |cx: &TestAppContext| app.state.read_with(cx, |state, _| state.notice().is_some());
+
+    is_left(cx, still("Work"));
+    app.state.update(cx, |state, cx| {
+        state.request_password(app.path("Work"), cx);
+    });
+    assert!(says(cx), "it is still in the list");
+    app.state.update(cx, |state, cx| {
+        state.remove_recent(&app.path("Work"), cx);
+    });
+    assert!(!says(cx), "taken from the list");
+
+    is_left(cx, still("Home"));
+    app.start("Home", cx).expect("it is removed");
+    assert!(!says(cx), "before the background has done anything");
+    cx.run_until_parked();
+
+    is_left(cx, still("Work"));
+    app.state.update(cx, |state, cx| {
+        state.push_recent(app.path("Work"), cx);
+    });
+    assert!(!says(cx), "unlocked");
+
+    is_left(cx, About::Waits(app.path("Work")));
+    app.state.update(cx, |state, cx| {
+        state.request_password(app.path("Home"), cx);
+    });
+    assert!(says(cx), "another one is on the screen");
+    app.state.update(cx, |state, cx| {
+        state.request_password(app.path("Work"), cx);
+    });
+    assert!(!says(cx), "it is on the screen");
 }

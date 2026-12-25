@@ -462,7 +462,7 @@ fn an_automatic_lock_reports_a_move_that_was_not_saved(cx: &mut TestAppContext) 
     cx.run_until_parked();
     let notice = take_error_notice().expect("the user has to be told");
     assert!(
-        notice.contains("unsaved changes were discarded"),
+        notice.contains("What was not saved in it is lost."),
         "{notice}"
     );
 }

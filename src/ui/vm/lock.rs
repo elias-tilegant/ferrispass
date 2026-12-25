@@ -110,6 +110,8 @@ pub struct Facts {
     pub key_file_known: bool,
     pub password_focused: bool,
     pub caps_lock: bool,
+    /// macOS did not shield the password field from other programs.
+    pub shield_refused: bool,
 }
 
 /// What the screen shows below the vault's name.
@@ -158,6 +160,8 @@ pub struct PasswordField {
     /// shows nothing of it.
     pub key_file_wrong: bool,
     pub caps_lock: bool,
+    /// Other programs could read what is typed here.
+    pub others_can_read: bool,
     /// Several wrong passwords in a row.
     pub written_down: bool,
     pub key_file: KeyFile,
@@ -306,6 +310,7 @@ impl Facts {
                 wrong: about_password && !answers,
                 key_file_wrong: about_key_file && !answers,
                 caps_lock: self.caps_lock && self.password_focused,
+                others_can_read: self.shield_refused && self.password_focused,
                 written_down: self.wrong_passwords >= WRONG_PASSWORDS_BEFORE_HINT
                     && self.failure.is_some_and(UnlockFailure::is_wrong_password),
                 key_file: if self.key_file_known || self.key_file_wanted || about_key_file {
@@ -536,6 +541,7 @@ pub(crate) mod tests {
             key_file_known: false,
             password_focused: false,
             caps_lock: false,
+            shield_refused: false,
         }
     }
 
@@ -1140,19 +1146,22 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn caps_lock_shows_while_the_password_has_the_focus() {
-        for (caps_lock, focused, shows) in [
+    fn caps_lock_and_a_refused_shield_show_while_the_password_has_the_focus() {
+        for (is_so, focused, shows) in [
             (true, true, true),
             (true, false, false),
             (false, true, false),
         ] {
-            let facts = Facts {
+            let facts = |caps_lock, shield_refused| Facts {
                 caps_lock,
+                shield_refused,
                 password_focused: focused,
                 password_wanted: true,
                 ..facts()
             };
-            assert_eq!(field(&facts).caps_lock, shows);
+            let (caps, shield) = (field(&facts(is_so, false)), field(&facts(false, is_so)));
+            assert_eq!((caps.caps_lock, caps.others_can_read), (shows, false));
+            assert_eq!((shield.caps_lock, shield.others_can_read), (false, shows));
         }
     }
 

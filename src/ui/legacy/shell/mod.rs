@@ -75,6 +75,7 @@ mod lock_screen;
 mod lock_waits;
 mod new_window;
 mod news;
+mod notices;
 mod render;
 mod secrets;
 mod tasks;
@@ -168,6 +169,9 @@ pub struct AppShell {
     /// dialog that was when the state last changed.
     dialog_focus: FocusHandle,
     dialog_seen: Option<std::mem::Discriminant<Overlay>>,
+    /// The slip with what came by itself, for the new view and for its lock
+    /// screen.
+    notices: Entity<crate::ui::windows::main::Notices>,
     /// The focus while the sheet about a failed save is open.
     save_advice_focus: FocusHandle,
     /// Held debounce task for the search input. Replacing it cancels the prior task
@@ -359,6 +363,7 @@ impl AppShell {
         });
 
         let focus_handle = cx.focus_handle();
+        let notices = cx.new(|cx| crate::ui::windows::main::Notices::new(state.clone(), cx));
         // Grab focus immediately so cmd-f / cmd-l / cmd-, fire on the very first
         // keystroke. Without this the window has no focused element until the
         // user clicks something, and key dispatch has no path to walk.
@@ -425,7 +430,7 @@ impl AppShell {
                 shell.sync_kdf_check(cx);
                 shell.sync_lock_visit(window, cx);
                 shell.schedule_automatic_biometric_unlock(window, cx);
-                shell.show_pending_notice(window, cx);
+                shell.show_what_is_to_be_said(window, cx);
                 let other_vault = shell.vault_seen != vault;
                 let editor_closed = shell.entry_editor_was_open && !editor_is_open;
                 shell.vault_seen = vault;
@@ -572,6 +577,9 @@ impl AppShell {
                 }
                 shell.schedule_automatic_biometric_unlock(window, cx);
                 shell.lock_screen_is_back(window, cx);
+                // Somebody may come from Finder, where a copy went into the
+                // trash.
+                (shell.state).update(cx, |state, cx| state.look_after_notices(cx));
                 // Last, since the caret may have come into the field just now.
                 if password_focus.is_focused(window) {
                     shell.hold_secure_input(window, cx);
@@ -651,6 +659,7 @@ impl AppShell {
             focus_handle,
             dialog_focus: cx.focus_handle(),
             dialog_seen: None,
+            notices,
             save_advice_focus: cx.focus_handle(),
             search_debounce: None,
             pending_perma_delete: None,
@@ -705,27 +714,12 @@ impl AppShell {
             shell.sync_kdf_check(cx);
             shell.sync_lock_visit(window, cx);
             shell.schedule_automatic_biometric_unlock(window, cx);
-            shell.show_pending_notice(window, cx);
+            shell.show_what_is_to_be_said(window, cx);
         });
         // Reachable from the app-level Cmd+W and Cmd+Q handlers and the lock,
         // which have to ask the editor whether it holds an unsaved draft.
         crate::app::share_shell(cx.weak_entity(), cx);
         shell
-    }
-
-    /// Failures raised where no window was in hand park a message on the
-    /// state. Shows it, once.
-    fn show_pending_notice(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let notice = self
-            .state
-            .update(cx, |state, _| state.take_pending_notice());
-        if let Some(message) = notice {
-            Self::notify_error(window, message, cx);
-        }
-        let merged = self.state.update(cx, |state, _| state.take_merged_files());
-        for vault in merged {
-            window.push_notification(crate::tr!("save.merged", vault = vault), cx);
-        }
     }
 
     pub fn settings_tab(&self) -> SettingsTab {

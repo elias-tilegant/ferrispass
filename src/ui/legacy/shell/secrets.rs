@@ -2,6 +2,8 @@
 //! password, and the settings.
 
 use super::*;
+use crate::app::About;
+use crate::tr;
 
 impl AppShell {
     pub fn copy_selected_value(
@@ -315,12 +317,21 @@ impl AppShell {
             SettingsEvent::Changed { .. } => {
                 self.sync_auto_sync_task(cx);
                 self.sync_auto_type_listener(cx);
+                // They are written once more, and this may work.
+                self.state
+                    .update(cx, |state, _| state.settings_are_written_again());
                 cx.notify();
             }
             // A failed write used to be invisible, so a preference the UI
             // said was saved silently reverted on the next launch. The notice
             // goes to the main window, also when the quick access panel is in
             // front: it never lands in the panel.
+            SettingsEvent::NotSaved { .. } if self.has_the_new_window() => {
+                self.state.update(cx, |state, cx| {
+                    state.leave_notice(tr!("notice.settings_not_saved"), About::Settings);
+                    cx.notify();
+                });
+            }
             SettingsEvent::NotSaved { error } => {
                 let _ = self.window_handle.update(cx, |_root, window, cx| {
                     Self::notify_error(

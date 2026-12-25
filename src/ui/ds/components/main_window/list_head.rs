@@ -33,6 +33,7 @@ use super::control::{
     Press, QuietVerb, Tool, Underlay, VerbSize, VerbTone, inside_ring, keep_press, outside_ring,
 };
 use super::mark::VaultMark;
+use super::measure::lines_in;
 use super::name::{CutValue, FadingName, Fitting, Yielding, wrapped};
 use super::nodes::{announced, spoken};
 use crate::ui::ds::ActiveTokens as _;
@@ -442,14 +443,8 @@ pub struct ListHead {
 impl ListHead {
     /// How many lines `words` take in a list `wide` pixels wide.
     pub fn lines_of(words: &SharedString, wide: Pixels, window: &Window) -> usize {
-        let run = window.text_style().to_run(words.len());
-        let size = u(TextStyle::Callout.size()).to_pixels(window.rem_size());
-        let room = Some(wide - px(2. * TEXT_EDGE));
-        let text = window.text_system();
-        let lines = text.shape_text(words.clone(), size, &[run], room, None);
-        lines.map_or(1, |lines| {
-            lines.iter().map(|it| it.wrap_boundaries().len() + 1).sum()
-        })
+        let room = wide - px(2. * TEXT_EDGE);
+        lines_in(words, TextStyle::Callout, room, window)
     }
 
     /// How high it is, in points, with what it has to say in `lines`. The rows

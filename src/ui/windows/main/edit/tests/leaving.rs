@@ -432,17 +432,13 @@ fn a_lock_by_itself_does_not_ask(cx: &mut TestAppContext) {
     let app = open(cx, family());
     app.edit_entry(cx, "Mailbox");
     app.typed(cx, "X");
-    let notices = |cx: &mut TestAppContext| {
-        use gpui_component::WindowExt as _;
-        app.window
-            .update(cx, |_, window, cx| window.notifications(cx).len())
-            .expect("the window")
-    };
-    let before = notices(cx);
     cx.update(|cx| lock_all(LockReason::Idle, cx));
     cx.run_until_parked();
     assert!(!app.is_open(cx) && !app.is_editing(cx));
-    assert_eq!(notices(cx), before + 1);
+    app.state.read_with(cx, |state, _| {
+        let (notice, _) = state.notice().expect("it says so");
+        assert_eq!(notice.text, tr!("notice.lost_draft"));
+    });
 }
 
 /// Typing into the search does not leave the form, and Escape there belongs to

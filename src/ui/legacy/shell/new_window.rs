@@ -74,6 +74,7 @@ impl AppShell {
                 let _ = advises.update(cx, |shell, cx| shell.show_save_advice(window, cx));
             }),
             focus: self.focus_handle.clone(),
+            notices: self.notices.clone(),
             veiled: Rc::new(move |cx| {
                 let shell = shell.upgrade();
                 shell.is_some_and(|shell| shell.read(cx).lock_screen_fades())

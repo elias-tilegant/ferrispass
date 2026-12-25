@@ -138,6 +138,8 @@ pub(super) struct LockVisit {
     saved_password_outdated: bool,
     /// What became of something other than a try to unlock.
     answer: Option<SharedString>,
+    /// macOS did not shield the password field when the caret came into it.
+    pub(super) shield_refused: bool,
     /// The key file that lay next to the vault. Its path in the field is
     /// not something the person typed.
     key_file_found: Option<PathBuf>,
@@ -254,6 +256,7 @@ impl AppShell {
                 || enrolment.is_some_and(|enrolment| enrolment.keyfile.is_some()),
             password_focused,
             caps_lock: window.capslock().on,
+            shield_refused: self.visit.shield_refused,
         }
     }
 
@@ -570,6 +573,15 @@ impl AppShell {
         }
     }
 
+    /// What had the keyboard on this screen is gone. The password field gets
+    /// it, if there is one.
+    pub(super) fn caret_comes_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.shown(window, cx).has_field() {
+            self.visit.caret_due = true;
+            self.put_caret_into_password(window, cx);
+        }
+    }
+
     /// The file is gone, so the fields are of no use, unless something is
     /// typed into one: sending that finds out about the file as well.
     fn take_empty_fields_away(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -752,6 +764,11 @@ impl AppShell {
                 cx.notify();
             }
         }
+    }
+
+    /// What was answered last on this screen, for the one of a lock that waits.
+    pub(crate) fn answer_on_the_lock_screen(&self) -> Option<SharedString> {
+        self.visit.answer.clone()
     }
 
     /// Whether Return belongs to an element that has focus, such as a quiet

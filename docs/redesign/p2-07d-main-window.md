@@ -132,6 +132,16 @@ A lock with a change that is not saved keeps the vault in memory and shows nothi
 
 The menu in the head of the list has the kinds, then the entries with a one-time code, then the tags. Each choice is there only if it tells the entries of the place apart, so somebody without tags and codes sees nothing new. The one that is chosen stays there and in the head while anything has it, so it can always be taken back. Outside a search it is over once nothing has it any more. The tag that makes the star is not among them.
 
+### Where the window says something
+
+Three kinds of sentences have three places, and nothing comes up in the corner of the window.
+
+- The answer to something somebody has just done stands where it was done: in the head of the list, or below the password field. `AppShell::answer` finds the place.
+- What comes by itself or later is a notice: a copy that could not be deleted, a vault that is still in the list, what a lock took away. It lies on a slip of paper under the sheet, and at the foot of the lock screen, until somebody closes it or its reason is gone. The state keeps the notices (`src/app/state/notices.rs`), so a lock and a window that closes lose none. The oldest shows first and says how many there are. Two about the same matter are one. The slip never takes the keyboard, and Escape closes it only while the keyboard is on it.
+- What Auto-Type did, or why it did nothing, still comes up in the corner. Somebody has pressed a key in another program then.
+
+`no_command_leaves_a_toast` runs the commands of the window and holds that the corner stays empty.
+
 ### A failed save is said once
 
 One place says it in words: the page of the entry, or the line over the list while no entry is shown, or the foot of the sidebar while that line says something else. The page and the line lead to the sheet with the reason and the way out. The sign beside the vault stays, because it says which vault it is.

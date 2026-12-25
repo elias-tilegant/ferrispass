@@ -48,8 +48,10 @@ A vault that does not open leaves an `UnlockFailure` (`src/app/unlock/failure.rs
 - That the changes behind the lock were saved while the password was checked is good news, so it stands there as a hint and the field keeps its edge.
 - When "Forget Touch ID" cannot delete the password, the screen says that it is still in the keychain.
 - Caps Lock is named below the field while the field has the focus.
+- That macOS refused secure input stands there too, for as long as the field has the focus and is open to other programs.
+- The answer to something else that was done here, such as a file that is no vault, takes the place of what the last attempt said. If the vault is open by then, as when Touch ID could not be enabled, the main window says it in the head of its list.
 
-Two notices still come as notifications, because the screen they are about is gone or the sentence belongs to no attempt: Touch ID could not be enabled (the vault is open by then), and macOS refused secure input for the field.
+What came by itself lies on a slip of paper at the foot of the screen, the same as under the sheet of the main window (`p2-07d-main-window.md`). The old window shows all of this as notifications.
 
 When the keychain refuses to store or to delete the password, the reason goes to stderr as one line, with the status code of macOS and without the vault's name or path (`biometric::note_failure`). The screen keeps its plain sentence.
 

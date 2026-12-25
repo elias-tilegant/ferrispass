@@ -47,14 +47,11 @@ pub(super) async fn fetch(
 }
 
 /// The notice about a vault that was to be disconnected and is not.
-fn says(why: &StillConnected, vault: &str) -> gpui::SharedString {
-    match why {
+fn says(why: &StillConnected, vault: &str) -> (gpui::SharedString, About) {
+    let about = why.unreadable().map(About::File);
+    let says = match why {
         StillConnected::AsBefore(_) => match why.unreadable() {
-            Some(file) => crate::tr!(
-                "vault_settings.disconnect.unreadable",
-                vault = vault,
-                file = file.display()
-            ),
+            Some(_) => crate::tr!("vault_settings.disconnect.unreadable", vault = vault),
             None => crate::tr!("vault_settings.as_before", vault = vault),
         },
         StillConnected::SignInStays(_) => {
@@ -63,7 +60,8 @@ fn says(why: &StillConnected, vault: &str) -> gpui::SharedString {
         StillConnected::SettingsStay(_) => {
             crate::tr!("vault_settings.disconnect.data_stays", vault = vault)
         }
-    }
+    };
+    (says, about.unwrap_or_default())
 }
 
 impl AppState {
@@ -221,12 +219,12 @@ impl AppState {
         cx.spawn(async move |this, cx| {
             let stays = ended.await;
             let notice = match stays {
-                Some(why) => Some(says(&why, &vault).into()),
-                None => when_done.map(str::to_owned),
+                Some(why) => Some(says(&why, &vault)),
+                None => when_done.map(|done| (done.into(), About::Nothing)),
             };
-            if let Some(notice) = notice {
+            if let Some((says, about)) = notice {
                 let _ = this.update(cx, |state, cx| {
-                    state.leave_pending_notice(notice);
+                    state.leave_notice(says, about);
                     cx.notify();
                 });
             }

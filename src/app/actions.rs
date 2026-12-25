@@ -298,12 +298,22 @@ pub(crate) fn notify_main_window(
 ) {
     let message = message.into();
     if let Some(window) = window {
-        window.push_notification(message, cx);
+        tell(window, message, cx);
     } else if let Some(main) = main_window(cx) {
-        let _ = main.update(cx, |_root, window, cx| {
-            window.push_notification(message, cx);
-        });
+        let _ = main.update(cx, |_root, window, cx| tell(window, message, cx));
     }
+}
+
+/// Once whoever is at work with the main window's shell is done: it is the one
+/// that knows where its window says something.
+fn tell(window: &mut Window, message: SharedString, cx: &mut App) {
+    window.defer(cx, move |window, cx| {
+        let words = message.clone();
+        let told = super::with_shared_shell(cx, |shell, cx| shell.tell(words, window, cx));
+        if told.is_none() {
+            window.push_notification(message, cx);
+        }
+    });
 }
 
 /// Says why nobody can quit or close `window` yet, in the main window. That one
@@ -322,7 +332,7 @@ fn say_what_holds_it_back(
         window.activate_window();
         activation::come_forward(cx);
         if let Some(message) = message {
-            window.push_notification(message, cx);
+            tell(window, message, cx);
         }
         return;
     }

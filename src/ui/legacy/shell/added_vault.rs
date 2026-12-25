@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use super::*;
+use crate::app::About;
 use crate::app::start::purpose::Way;
 use crate::tr;
 use crate::ui::windows::start;
@@ -56,7 +57,10 @@ impl AppShell {
     ) {
         if self.is_in_the_middle_of_something(cx) {
             if let Some(notice) = self.how_to_get_to(&vault, cx) {
-                window.push_notification(notice, cx);
+                self.state.update(cx, |state, cx| {
+                    state.leave_notice(notice, About::Waits(vault));
+                    cx.notify();
+                });
             }
             return;
         }

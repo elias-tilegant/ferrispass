@@ -59,6 +59,7 @@ mod master_password;
 mod merge_save;
 mod mutate;
 mod news;
+mod notices;
 mod open;
 mod present;
 pub mod read;
@@ -85,6 +86,8 @@ pub use health::{
     VaultToCheck,
 };
 pub use master_password::{PasswordChange, PasswordRefused, TouchIdAfterwards};
+pub use notices::About;
+pub(crate) use notices::{about_the_copy, where_it_is};
 pub use removal::{AnotherConnects, RemovalRefused, SignInAfterwards, StoredForVault};
 pub use sync_all::{SyncNeeds, SyncOverview, SyncTrouble};
 pub use sync_question::SyncQuestion;
@@ -354,6 +357,7 @@ pub struct AppState {
     /// a bad selection can never replace an unlocked document and discard its
     /// in-memory state.
     vault_selection_error: Option<String>,
+    notices: notices::Notices,
     /// Background-save lifecycle of the open vault. Drives the status indicator
     /// and gates retry / explicit-save UX.
     save_status: SaveStatus,
@@ -829,6 +833,7 @@ impl Default for AppState {
             auto_type_cancellation: CancellationToken::new(),
             overlay: Overlay::default(),
             vault_selection_error: None,
+            notices: notices::Notices::default(),
             save_status: SaveStatus::default(),
             sync: None,
             sync_binding_generations: HashMap::new(),

@@ -345,6 +345,7 @@ impl StartView {
             key_file_known: self.key_file(cx).is_some(),
             password_focused: focused,
             caps_lock: window.capslock().on,
+            shield_refused: false,
         }
         .stage()
     }

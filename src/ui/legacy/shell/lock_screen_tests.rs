@@ -1903,6 +1903,58 @@ impl Lock {
     }
 }
 
+/// Closing the slip at the foot with a key leaves the keyboard on nothing, so
+/// the field gets it back, with what was typed.
+#[gpui::test]
+fn the_field_has_the_keyboard_again_after_the_slip(cx: &mut TestAppContext) {
+    app(cx);
+    let lock = Lock::in_the_new_window(cx, TouchId::NoSensor);
+    cx.simulate_input(lock.handle(), "half");
+    lock.state.update(cx, |state, cx| {
+        state.leave_pending_notice("one");
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let on_the_slip = |cx: &mut TestAppContext| {
+        lock.in_window(cx, |shell, window, cx| {
+            shell.notices.read(cx).has_the_keyboard(window, cx)
+        })
+    };
+    let comes_to_it = (0..12).any(|_| {
+        cx.simulate_keystrokes(lock.handle(), "tab");
+        cx.run_until_parked();
+        on_the_slip(cx)
+    });
+    assert!(comes_to_it);
+    lock.key(cx, "escape");
+    cx.run_until_parked();
+    assert!(lock.view(cx).debug_bounds("fp-slip").is_none());
+    assert!(lock.password_has_focus(cx));
+    cx.simulate_input(lock.handle(), "way");
+    assert_eq!(lock.typed(cx), 7);
+}
+
+/// macOS may refuse to shield the field and do it the next time the caret
+/// comes into it.
+#[gpui::test]
+fn what_others_can_read_is_said_for_as_long_as_it_is_so(cx: &mut TestAppContext) {
+    app(cx);
+    let shield = cx.update(|cx| secure_input::fake::install(cx, FakeApi::new()));
+    shield.api.refuse_enables(secure_input::OsStatus(-50));
+    let lock = Lock::in_the_new_window(cx, TouchId::NoSensor);
+    let is_said_after_the_caret_comes = |cx: &mut TestAppContext| {
+        lock.in_window(cx, |_, window, cx| window.blur(cx));
+        cx.run_until_parked();
+        lock.in_window(cx, |shell, window, cx| shell.caret_comes_back(window, cx));
+        cx.run_until_parked();
+        let field = lock.ask(cx).password.expect("the field");
+        field.others_can_read
+    };
+    assert!(is_said_after_the_caret_comes(cx));
+    shield.api.allow_enables();
+    assert!(!is_said_after_the_caret_comes(cx));
+}
+
 /// A file that cannot be a vault takes nothing away from the lock screen, and
 /// is no reason to call the password wrong. The next letter is about the
 /// password again.

@@ -113,16 +113,7 @@ impl Another {
     }
 
     fn notices(&self, cx: &mut TestAppContext) -> usize {
-        self.notices_in(self.main.window, cx)
-    }
-
-    fn notices_in(&self, window: AnyWindowHandle, cx: &mut TestAppContext) -> usize {
-        window
-            .update(cx, |_, window, cx| {
-                use gpui_component::WindowExt as _;
-                window.notifications(cx).len()
-            })
-            .unwrap()
+        (self.main.state).read_with(cx, |state, _| state.notice().map_or(0, |(_, all)| all))
     }
 }
 

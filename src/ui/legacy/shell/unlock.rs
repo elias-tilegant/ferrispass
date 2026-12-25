@@ -54,14 +54,23 @@ impl AppShell {
             return;
         }
         match secure_input::hold(cx) {
-            Ok(guard) => self.secure_input = Some(guard),
+            Ok(guard) => {
+                self.secure_input = Some(guard);
+                self.visit.shield_refused = false;
+            }
             // There is nothing to turn on on this platform. The log said so
             // once at launch; a notice at every focus would only be noise.
             Err(HoldError::Unsupported) => self.secure_input = None,
             // `hold` has already logged the OSStatus.
             Err(_) => {
                 self.secure_input = None;
-                Self::notify_error(window, crate::tr!("lock.secure_input_refused"), cx);
+                if self.has_the_new_window() {
+                    // Under the field, for as long as it is so.
+                    self.visit.shield_refused = true;
+                    cx.notify();
+                } else {
+                    Self::notify_error(window, crate::tr!("lock.secure_input_refused"), cx);
+                }
             }
         }
     }
@@ -157,8 +166,8 @@ impl AppShell {
                         "the password was not stored for Touch ID",
                         &error,
                     );
-                    let _ = this.update_in(cx, |_shell, window, cx| {
-                        window.push_notification(crate::tr!("lock.touch_id.enable_failed"), cx);
+                    let _ = this.update_in(cx, |shell, window, cx| {
+                        shell.tell(crate::tr!("lock.touch_id.enable_failed"), window, cx);
                     });
                 }
             }

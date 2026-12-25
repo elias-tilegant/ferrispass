@@ -7,7 +7,7 @@
 //! because that is where Touch ID can be turned off. The notes come last, once
 //! nothing else can keep the vault here.
 
-use gpui::App;
+use gpui::{App, SharedString};
 
 use super::read::VaultSession;
 use super::*;
@@ -22,6 +22,21 @@ pub struct StoredForVault {
     pub sync: bool,
     /// Which notices of the page Security are hidden on this Mac.
     pub hidden_notices: bool,
+}
+
+/// What a removal has ended of a vault that is still in the list.
+fn what_is_off(sync: bool, touch_id: bool) -> Option<SharedString> {
+    match (sync, touch_id) {
+        (true, true) => Some(crate::tr!("vault_settings.remove.both_are_off")),
+        (true, false) => Some(crate::tr!("vault_settings.remove.sync_is_off")),
+        (false, true) => Some(crate::tr!("vault_settings.remove.touch_id_is_off")),
+        (false, false) => None,
+    }
+}
+
+fn in_a_row(sentences: [Option<SharedString>; 2]) -> String {
+    let there: Vec<SharedString> = sentences.into_iter().flatten().collect();
+    there.join(" ")
 }
 
 type AsksTheForm = dyn Fn(&App) -> Option<VaultSession>;
@@ -99,7 +114,7 @@ impl AppState {
     ///
     /// The settings of a sync go in the background, and the vault leaves the
     /// list with them. If they or the notes about it stay, so does the vault,
-    /// and [`Self::take_pending_notice`] has the sentence.
+    /// and a notice says so.
     pub fn remove_vault(
         &mut self,
         target: &Path,
@@ -117,6 +132,7 @@ impl AppState {
         // locked while its connection was being written.
         let sync_data_is_gone = self.end_sync_of(target, cx);
         self.being_removed.push(target.to_path_buf());
+        self.vault_is_settled(target);
         self.close_vault(target);
         self.password_changes.remove(target);
         cx.notify();
@@ -131,15 +147,14 @@ impl AppState {
                 );
                 if let Some(why) = failure {
                     let vault = state.name_in_the_list(&target);
+                    let file = why.unreadable();
                     let stays = match why {
-                        StillConnected::AsBefore(_) => match why.unreadable() {
-                            Some(file) => crate::tr!(
-                                "vault_settings.remove.unreadable",
-                                vault = vault,
-                                file = file.display()
-                            ),
-                            None => crate::tr!("vault_settings.as_before", vault = vault),
-                        },
+                        StillConnected::AsBefore(_) if file.is_some() => {
+                            crate::tr!("vault_settings.remove.unreadable", vault = vault)
+                        }
+                        StillConnected::AsBefore(_) => {
+                            crate::tr!("vault_settings.remove.not_now", vault = vault)
+                        }
                         StillConnected::SignInStays(_) => {
                             crate::tr!("vault_settings.remove.sign_in_stays", vault = vault)
                         }
@@ -147,13 +162,10 @@ impl AppState {
                             crate::tr!("vault_settings.remove.sync_stays", vault = vault)
                         }
                     };
-                    let notice = if used_touch_id {
-                        let off = crate::tr!("vault_settings.remove.touch_id_is_off");
-                        format!("{stays} {off}")
-                    } else {
-                        stays.into()
-                    };
-                    state.leave_pending_notice(notice);
+                    let off = what_is_off(false, used_touch_id);
+                    let vault = target.clone();
+                    let says = in_a_row([Some(stays), off]);
+                    state.leave_notice(says, About::StillListed { vault, file });
                 } else if !is_opening && state.vault_session_id_for(&target).is_none() {
                     if state.forget_notes_about(&target).is_ok() {
                         state.remove_recent(&target, cx);
@@ -161,14 +173,10 @@ impl AppState {
                     } else {
                         let vault = state.name_in_the_list(&target);
                         let stays = crate::tr!("vault_settings.remove.notes_stay", vault = vault);
-                        let mut says = vec![stays];
-                        if was_synced {
-                            says.push(crate::tr!("vault_settings.remove.sync_is_off"));
-                        }
-                        if used_touch_id {
-                            says.push(crate::tr!("vault_settings.remove.touch_id_is_off"));
-                        }
-                        state.leave_pending_notice(says.join(" "));
+                        let off = what_is_off(was_synced, used_touch_id);
+                        let vault = target.clone();
+                        let says = in_a_row([Some(stays), off]);
+                        state.leave_notice(says, About::StillListed { vault, file: None });
                     }
                 } else {
                     // Unlocked again meanwhile, or about to be, it stays:
@@ -185,18 +193,13 @@ impl AppState {
                     let touch_id_is_off = used_touch_id && !state.uses_touch_id(&target);
                     if sync_is_off || touch_id_is_off {
                         let vault = state.name_in_the_list(&target);
-                        let mut says = vec![if is_opening {
+                        let stays = if is_opening {
                             crate::tr!("vault_settings.remove.being_unlocked", vault = vault)
                         } else {
                             crate::tr!("vault_settings.remove.unlocked_again", vault = vault)
-                        }];
-                        if sync_is_off {
-                            says.push(crate::tr!("vault_settings.remove.sync_is_off"));
-                        }
-                        if touch_id_is_off {
-                            says.push(crate::tr!("vault_settings.remove.touch_id_is_off"));
-                        }
-                        state.leave_pending_notice(says.join(" "));
+                        };
+                        let off = what_is_off(sync_is_off, touch_id_is_off);
+                        state.leave_pending_notice(in_a_row([Some(stays), off]));
                     }
                 }
                 cx.notify();

@@ -592,7 +592,7 @@ impl MainView {
         self.editor.as_ref()?.entry.clone()
     }
 
-    pub(super) fn is_editing(&self) -> bool {
+    pub(crate) fn is_editing(&self) -> bool {
         self.editor.is_some()
     }
 

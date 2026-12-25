@@ -56,7 +56,7 @@ fn name_of_the_file(file: &Path) -> SharedString {
 
 /// The folder `file` is in, for the middle of a sentence: "in the folder
 /// “Documents”".
-fn where_it_is(file: &Path, folders: &Folders) -> SharedString {
+pub fn where_it_is(file: &Path, folders: &Folders) -> SharedString {
     let (start, names) = folders.way_to(file);
     let Some(name) = names.last() else {
         return match start {

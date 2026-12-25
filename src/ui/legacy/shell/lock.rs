@@ -40,7 +40,8 @@ impl AppShell {
     /// in this view sees to both itself.
     pub(crate) fn before_lock(&mut self, cx: &App) -> bool {
         self.note_vault_on_screen(cx);
-        self.has_an_unsaved_entry(cx)
+        let view = self.main_view.as_ref();
+        self.entry_form_is_dirty(cx) || view.is_some_and(|view| view.read(cx).loses_at_a_lock(cx))
     }
 
     /// The lock service has locked and wiped everything. This is what is left:
@@ -74,11 +75,10 @@ impl AppShell {
         // An idle or screen lock doesn't wait for an answer, so the user is
         // told, rather than finding an empty editor and guessing.
         if event.lost_draft {
-            Self::notify_error(
-                window,
-                "The vault locked while an entry was open. Its unsaved changes were discarded.",
-                cx,
-            );
+            self.state.update(cx, |state, cx| {
+                state.leave_pending_notice(crate::tr!("notice.lost_draft"));
+                cx.notify();
+            });
         }
     }
 

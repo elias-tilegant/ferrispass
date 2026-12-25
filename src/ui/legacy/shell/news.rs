@@ -48,7 +48,7 @@ impl AppShell {
         // A lock takes a draft with it.
         let writes = is_open && self.entry_form_is_dirty(cx);
         if writes || holds_something(state.overlay()) {
-            window.push_notification(tr!("news.close_this_first"), cx);
+            self.tell(tr!("news.close_this_first"), window, cx);
             return;
         }
         let Some(view) = self.main_view.clone().filter(|_| is_open) else {

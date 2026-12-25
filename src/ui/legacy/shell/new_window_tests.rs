@@ -4,11 +4,13 @@ use std::collections::BTreeSet;
 
 use gpui::TestAppContext;
 
-use super::command_tests::overlays;
+use super::command_tests::{LEFT_OUT, overlays};
 use super::lock_tests::{bench, document, lock_over_a_save_that_fails, shell, vault};
 use super::*;
 use crate::app::VaultStatus;
+use crate::tr;
 use crate::ui::screens::drawn;
+use crate::ui::windows::main::tests::{consultant, open};
 
 /// Each has a page of its own that is on its way.
 const STILL_THERE: [&str; 3] = ["conflict", "connect", "file_conflict"];
@@ -156,4 +158,97 @@ fn the_new_window_draws_nothing_of_the_old_one(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_old_window_draws_all_of_it(cx: &mut TestAppContext) {
     assert_eq!(old_screens(false, cx), BTreeSet::from(OLD));
+}
+
+/// What still says something in the corner of the window: Auto-Type, which
+/// somebody has started in another program.
+const IN_THE_CORNER: [&str; 1] = ["PerformAutoTypeForSelected"];
+
+/// The new window says in place what became of a command, or keeps it on the
+/// slip. Nothing comes up in its corner.
+#[gpui::test]
+fn no_command_leaves_a_toast(cx: &mut TestAppContext) {
+    cx.update(crate::app::services::settings::keep_in_memory);
+    let app = open(cx, consultant());
+    let mut in_the_corner = BTreeSet::new();
+    for state in ["nothing selected", "an entry", "under a dialog", "locked"] {
+        let begin = |cx: &mut TestAppContext| {
+            app.close_dialog(cx);
+            app.leave_the_editor(cx);
+            match state {
+                "an entry" => {
+                    // One of the commands has put it into the trash.
+                    app.state.update(cx, |state, cx| {
+                        let snapshot = state.open_vault().expect("an open vault").snapshot();
+                        let mut trashed = snapshot.trashed_entries().into_iter();
+                        let entry = trashed.find(|entry| entry.title == "Mailbox");
+                        if let Some(id) = entry.map(|entry| entry.id.clone()) {
+                            state.restore_entry(&id, cx).expect("it comes back");
+                        }
+                    });
+                    app.pick(cx, "Mailbox");
+                }
+                "under a dialog" => app.open_dialog(cx),
+                _ => {}
+            }
+        };
+        if state == "locked" {
+            app.close_dialog(cx);
+            cx.dispatch_action(app.window, LockVault);
+            cx.run_until_parked();
+        }
+        begin(cx);
+        let commands = (app.window)
+            .update(cx, |_, window, cx| window.available_actions(cx))
+            .expect("the window");
+        for command in commands {
+            let Some(name) = command.name().strip_prefix("ferrispass::") else {
+                continue;
+            };
+            if LEFT_OUT.iter().any(|(left_out, _)| *left_out == name) {
+                continue;
+            }
+            begin(cx);
+            app.dispatch(cx, &*command);
+            let toasts = (app.window)
+                .update(cx, |_, window, cx| {
+                    let there = window.notifications(cx).len();
+                    window.clear_notifications(cx);
+                    there
+                })
+                .unwrap();
+            if IN_THE_CORNER.contains(&name) {
+                // It counts down first, and says once more what became of it.
+                app.wait(cx, Duration::from_secs(10));
+                app.see(cx)
+                    .update(|window, cx| window.clear_notifications(cx));
+                in_the_corner.extend((toasts > 0).then(|| name.to_owned()));
+            } else {
+                assert_eq!(toasts, 0, "{name} with {state}");
+            }
+        }
+    }
+    assert_eq!(
+        in_the_corner,
+        BTreeSet::from(IN_THE_CORNER.map(String::from))
+    );
+}
+
+/// The menu bar has these commands on the lock screen as well.
+#[gpui::test]
+fn a_command_for_an_entry_says_that_the_vault_is_locked(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    cx.dispatch_action(app.window, LockVault);
+    cx.run_until_parked();
+    let commands: [&dyn gpui::Action; 3] = [&CopyCode, &DeleteEntry, &PerformAutoTypeForSelected];
+    for command in commands {
+        shell(app.window, cx, |shell, window, cx| {
+            shell.tell("something else", window, cx)
+        });
+        app.dispatch(cx, command);
+        let said = shell(app.window, cx, |shell, _, _| {
+            shell.answer_on_the_lock_screen()
+        });
+        assert_eq!(said, Some(tr!("notice.unlock_first")), "{command:?}");
+    }
 }
