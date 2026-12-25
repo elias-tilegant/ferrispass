@@ -27,8 +27,10 @@ impl AppState {
             // No push can happen, so none is held.
             self.pushes_awaiting_restore.remove(&path);
             // What failed was a first connection, or the config has gone
-            // since.
-            if self.sync_activity_for(&path) == Some(SyncActivity::Failed) {
+            // since, also while it was being read.
+            let has_failed = self.sync_activity_for(&path) == Some(SyncActivity::Failed);
+            let was_read = matches!(self.sync_status_for(&path), Some(SyncStatus::Restoring));
+            if has_failed || was_read {
                 self.apply_sync_status_for_session(&path, session, SyncStatus::Disconnected, cx);
             }
             return;
@@ -196,6 +198,7 @@ impl AppState {
         use crate::sync::config;
         self.sign_ins += 1;
         let vault = signed_in.local_path.clone();
+        let mut has_another_file = false;
         // Whatever it does at this moment: the next upload writes the settings
         // that are in memory, and the sign-in under the address can be gone.
         self.with_sync_binding_mut_for(&vault, |binding| {
@@ -205,7 +208,8 @@ impl AppState {
                 account_email: known.account_email.clone(),
                 ..signed_in.clone()
             };
-            if config::same_relationship(known, &with_its_address) {
+            has_another_file = !config::same_relationship(known, &with_its_address);
+            if !has_another_file {
                 // What a sync has noted since then stays.
                 known.account_id.clone_from(&signed_in.account_id);
                 known.account_email.clone_from(&signed_in.account_email);
@@ -214,7 +218,8 @@ impl AppState {
                 binding.access_token = access_token;
             }
         });
-        if let Some(session) = self.waits_for_a_sign_in(&vault) {
+        let waits = self.waits_for_a_sign_in(&vault);
+        if let Some(session) = waits.filter(|_| !has_another_file) {
             self.sync_now_for_path_inner(&vault, session, true, None, cx);
         }
         let others = cx.background_spawn(async move { config::others_of_the_account(&signed_in) });

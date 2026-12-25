@@ -897,6 +897,8 @@ impl AppState {
             Some(inputs) => inputs,
             None => return,
         };
+        // Somebody can sign in again while the merged vault is being written.
+        let sign_ins = self.sign_ins;
 
         let local_path = target.to_path_buf();
 
@@ -1128,13 +1130,14 @@ impl AppState {
             // them in memory would leave the two disagreeing. Sending them is
             // a different matter, and the relationship they belong to may
             // have ended while the save was running.
-            let sign_ins = this.update(cx, |state, _| {
-                let still_bound = state.sync_session_is_current(&callback_path, session);
-                still_bound.then_some(state.sign_ins)
-            });
-            let Ok(Some(sign_ins)) = sign_ins else {
+            let still_bound = this
+                .update(cx, |state, _| {
+                    state.sync_session_is_current(&callback_path, session)
+                })
+                .unwrap_or(false);
+            if !still_bound {
                 return;
-            };
+            }
 
             // Phase 2: token refresh + upload. If anything in here fails,
             // the in-memory state is already aligned with disk (from phase
