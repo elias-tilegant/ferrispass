@@ -225,9 +225,11 @@ const NOT_UNDERSTOOD: [u64; 2] = [7733, 13218];
 
 /// Part of the usual run next to the first 300. Each kind that does not come up
 /// there has a story here, so that its reason is shown every time. Without the
-/// rule about a deletion that knows of another folder 3056 fails.
-const ALSO: [u64; 11] = [
-    415, 427, 659, 765, 1265, 1277, 1600, 3056, 3341, 8125, 10308,
+/// rule about a deletion that knows of another folder 3056 fails. 3092 shows
+/// that an answer about a version with something else in it is none about this
+/// one, and 4852 what stays when the earlier versions stand in another order.
+const ALSO: [u64; 13] = [
+    415, 427, 659, 765, 1265, 1277, 1600, 3056, 3092, 3341, 4852, 8125, 10308,
 ];
 
 const PIN: &str = "PIN";

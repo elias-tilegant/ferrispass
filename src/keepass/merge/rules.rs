@@ -878,32 +878,38 @@ fn a_folder_was_kept(is_marked: bool) {
 }
 
 /// It was deleted together with its folder. Before that a program that does
-/// not date a move has put it somewhere else here.
+/// not date a move has put it somewhere else here. It can have been without
+/// that time from the start.
 #[test]
 fn an_entry_taken_out_of_a_deleted_folder_is_asked_about() {
-    let (mut base, id) = vault();
-    let (bin, work) = (trash(&base), folder(&base, "Work"));
-    base.group_mut(work).expect("it").move_to(bin).expect("it");
-    let mut gone = base.clone();
-    delete_for_good(&mut gone, id, 8);
-    let record = deleted::Record::of_folder(&gone.group(work).expect("it"), at(8));
-    gone.group_mut(work).expect("it").remove();
-    gone.deleted_objects.insert(work.uuid(), Some(at(8)));
-    deleted::note(&mut gone, [(work.uuid(), record)]);
-    // Here the folder has not gone yet: nothing to ask.
-    let mut ours = base.clone();
-    let root = ours.root().id();
-    ours.group_mut(work).expect("it").move_to(root).expect("it");
-    let about_it = |question: &Question| question.thing == Thing::Entry(id.uuid());
-    assert!(!diff(&ours, &gone).questions().iter().any(about_it));
-    // Or it was kept there afterwards, for something else that is in it.
-    let mut kept = gone.clone();
-    kept.deleted_objects.remove(&work.uuid());
-    assert!(!diff(&ours, &kept).questions().iter().any(about_it));
+    for has_a_time in [true, false] {
+        let (mut base, id) = vault();
+        if !has_a_time {
+            base.entry_mut(id).expect("it").times.location_changed = None;
+        }
+        let (bin, work) = (trash(&base), folder(&base, "Work"));
+        base.group_mut(work).expect("it").move_to(bin).expect("it");
+        let mut gone = base.clone();
+        delete_for_good(&mut gone, id, 8);
+        let record = deleted::Record::of_folder(&gone.group(work).expect("it"), at(8));
+        gone.group_mut(work).expect("it").remove();
+        gone.deleted_objects.insert(work.uuid(), Some(at(8)));
+        deleted::note(&mut gone, [(work.uuid(), record)]);
+        // Here the folder has not gone yet: nothing to ask.
+        let mut ours = base.clone();
+        let root = ours.root().id();
+        ours.group_mut(work).expect("it").move_to(root).expect("it");
+        let about_it = |question: &Question| question.thing == Thing::Entry(id.uuid());
+        assert!(!diff(&ours, &gone).questions().iter().any(about_it));
+        // Or it was kept there afterwards, for something else that is in it.
+        let mut kept = gone.clone();
+        kept.deleted_objects.remove(&work.uuid());
+        assert!(!diff(&ours, &kept).questions().iter().any(about_it));
 
-    let mut ours = base;
-    ours.entry_mut(id).expect("it").move_to(root).expect("it");
-    assert!(asked(&ours, &gone, &Known::default()).deleted.is_some());
+        let mut ours = base;
+        ours.entry_mut(id).expect("it").move_to(root).expect("it");
+        assert!(asked(&ours, &gone, &Known::default()).deleted.is_some());
+    }
 }
 
 /// Somebody has put it into another folder, and somebody else has deleted it

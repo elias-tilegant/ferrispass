@@ -34,10 +34,10 @@ pub(super) struct Line<'l, 'c> {
     /// Where the versions of a time stand.
     by_time: HashMap<i64, Vec<usize>>,
     /// Versions somebody has decided about, and that are gone here, by their
-    /// time. What wins gets a new time, and is not kept under the old one. So
-    /// it stands where the answer is, or where its time puts it. Those that are
-    /// older than all there are the limit of the vault has taken away, and
-    /// others with them. They have no place.
+    /// time, with the place where that puts them. What wins gets a new time, and
+    /// is not kept under the old one. Those that are older than all there are
+    /// the limit of the vault has taken away, and others with them. They have no
+    /// place.
     gone: BTreeMap<i64, Option<usize>>,
     parts: Vec<Option<Parts<'l>>>,
     contents: &'c mut Contents,
@@ -58,17 +58,10 @@ impl<'l, 'c> Line<'l, 'c> {
             place.filter(|at| times[..*at].iter().any(|kept| *kept != 0))
         };
         let gone = answered.times().into_iter();
-        let mut gone: BTreeMap<i64, Option<usize>> = gone
+        let gone: BTreeMap<i64, Option<usize>> = gone
             .filter(|time| by_time.get(time).map_or(0, Vec::len) < answered.made_in(*time))
             .map(|time| (time, place(time)))
             .collect();
-        for (at, time) in times.iter().enumerate() {
-            for choice in answered.choices(*time) {
-                if let Some(place) = gone.get_mut(&choice.took) {
-                    *place = Some(at);
-                }
-            }
-        }
         Self {
             versions,
             answered,
@@ -271,28 +264,19 @@ struct Told<'l> {
 }
 
 impl Told<'_> {
-    /// Whether nothing is missing in between that could say something else.
-    fn is_newer_than(&self, other: &Self) -> bool {
-        let Some(had) = &self.had else {
-            return false;
-        };
-        match self.news {
-            // The other side can have had it since, and has it no more. Or it
-            // comes from an answer, and that one is gone here.
-            News::Changed => {
-                had.there.is_some() && (had.here.is_some() || other.news != News::Decided)
-            }
-            _ => true,
-        }
+    /// Whether nothing is missing in between that could say something else. The
+    /// other side can have had it since, and has it no more.
+    fn is_sure(&self) -> bool {
+        let had = self.had.as_ref();
+        had.is_some_and(|had| self.news != News::Changed || had.there.is_some())
     }
 }
 
 /// The last version the other side has too.
 struct Had<'l> {
     held: Option<Held<'l>>,
-    /// Where it stands in both lists. Nothing where the limit of the vault has
-    /// taken it away.
-    here: Option<usize>,
+    /// Where it stands in the list of the other side. Nothing, if the limit of
+    /// the vault has taken it away.
     there: Option<usize>,
 }
 
@@ -329,7 +313,7 @@ fn told_by<'l>(
                     None => News::Named,
                 };
                 let held = held.clone();
-                Some((news, Had { held, here, there }))
+                Some((news, Had { held, there }))
             };
             let wanted = held.as_ref().unwrap_or(&now);
             let is_answer = |line: &mut Line<'l, '_>, there: &Line<'l, '_>, time| {
@@ -452,8 +436,8 @@ impl<'l> Lines<'l, '_> {
         // order. By the clocks or by where they stand would each time bring one
         // of the two back that somebody has replaced.
         let is_sure = match ahead {
-            Some(Side::Local) => here.is_newer_than(&there),
-            Some(Side::Remote) => there.is_newer_than(&here),
+            Some(Side::Local) => here.is_sure(),
+            Some(Side::Remote) => there.is_sure(),
             None => true,
         };
         if is_secret && !is_sure {

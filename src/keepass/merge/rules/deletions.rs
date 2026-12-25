@@ -287,6 +287,26 @@ fn a_folder_that_was_taken_out_does_not_go_when_the_trash_is_emptied() {
     }
 }
 
+/// A clock that is far ahead has thrown a folder away there, and somebody here
+/// has said that it stays where it is. An entry that was deleted there together
+/// with the folder is in one that stays, also once that time has come.
+#[test]
+fn an_entry_in_a_folder_somebody_has_kept_is_asked_about() {
+    let (ours, id) = vault();
+    let (work, bin) = (folder(&ours, "Work"), trash(&ours));
+    let mut gone = ours.clone();
+    relocate_folder(&mut gone, work, FAR_AHEAD, bin);
+    let kept = {
+        let _clock = At::minute(10);
+        answered(&ours, &gone, &NOBODY_KNOWS(), Side::Local)
+    };
+    let record = deleted::Record::of_entry(&gone.entry(id).expect("it"), at(20));
+    delete_elsewhere(&mut gone, id, 20);
+    deleted::note(&mut gone, [(id.uuid(), record.with_its_folder())]);
+    let _clock = At::minute(2 * FAR_AHEAD);
+    assert!(asked(&kept, &gone, &NOBODY_KNOWS()).deleted.is_some());
+}
+
 /// Taken out of a folder by a program that does not date a move. The folder was
 /// deleted for good without the trash. Or it was thrown away and taken out
 /// again as well, and there is nothing in the trash any more.
