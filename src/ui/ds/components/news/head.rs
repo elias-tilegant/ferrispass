@@ -22,7 +22,7 @@ const LONGEST_PAIR: usize = 24;
 
 /// `text` with its last two words kept together, so that none of them stands
 /// alone on the last line.
-pub(super) fn in_company(text: &SharedString) -> SharedString {
+pub(in crate::ui::ds::components) fn in_company(text: &SharedString) -> SharedString {
     let Some((before, last)) = text.rsplit_once(' ') else {
         return text.clone();
     };

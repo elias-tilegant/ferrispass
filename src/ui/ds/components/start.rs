@@ -38,6 +38,7 @@ pub use facts::{Letter, StartFacts};
 pub use field::LargeField;
 pub use frame::{BACK, STEPS, Stage, StartFrame, WINDOW};
 pub use keys::{BigChest, BigKeys, CodeKeys};
+pub(super) use page::in_one_line;
 pub use page::{Hint, StartPage};
 pub use row::{StartRow, WaitingLine};
 pub use slip::Slip;

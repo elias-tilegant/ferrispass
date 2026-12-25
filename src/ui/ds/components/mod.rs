@@ -48,6 +48,7 @@
 //! name; the sentence below a field is a node of its own. Ferris is
 //! decoration and writes no node at all.
 
+pub mod about;
 mod accessibility_id;
 pub mod action_bar;
 pub mod action_list;
