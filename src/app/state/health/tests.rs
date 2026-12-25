@@ -640,10 +640,10 @@ fn a_notice_is_hidden_in_the_vault_or_on_this_mac(cx: &mut TestAppContext) {
     }
 }
 
-/// Somebody else has hidden it in the shared vault. Showing it here changes
-/// nothing for them.
+/// Somebody has marked it in the shared vault, or before it was shared. That
+/// decides nothing for the others.
 #[gpui::test]
-fn what_others_hid_in_a_shared_vault_can_be_shown_here(cx: &mut TestAppContext) {
+fn what_others_hid_in_a_shared_vault_is_shown_here(cx: &mut TestAppContext) {
     let path = vault("hidden-by-others");
     let state = cx.new(|_| {
         let mut state = AppState::default();
@@ -655,11 +655,12 @@ fn what_others_hid_in_a_shared_vault_can_be_shown_here(cx: &mut TestAppContext) 
         let one = key(state, "One");
         let document = state.document_for_test();
         document.set_left_out(&one.id, true).expect("left out");
+        assert_eq!(titles(state, |entry| entry.hidden), [""; 0]);
+        state.hide_notice(&one, true, cx).expect("hidden here");
         assert_eq!(titles(state, |entry| entry.hidden), ["One"]);
         state.hide_notice(&one, false, cx).expect("shown");
         assert_eq!(titles(state, |entry| entry.hidden), [""; 0]);
         assert_eq!(titles(state, |entry| entry.held.left_out()), ["One"]);
-        state.hide_notice(&one, true, cx).expect("hidden again");
         assert_eq!(notes::load(&path).expect("notes"), VaultNotes::default());
         // Not for an entry or a vault that is gone.
         let gone = EntryInVault {

@@ -25,6 +25,7 @@ macro_rules! at_home {
     };
 }
 
+mod only_mine;
 mod story;
 mod what_was_sent;
 
@@ -59,6 +60,14 @@ struct OneDrive {
     /// Whether it says who may write before it says which file is there.
     asks_who_first: Cell<bool>,
     done: RefCell<Vec<Done>>,
+    /// The account whose OneDrive it is.
+    whose: Cell<&'static str>,
+    /// The answer with everybody who gets to the file.
+    list: RefCell<(u16, String)>,
+    /// The file says that it was shared.
+    is_shared: Cell<bool>,
+    /// What the reader asked about that.
+    asked_who: RefCell<Vec<&'static str>>,
 }
 
 impl OneDrive {
@@ -95,6 +104,26 @@ impl OneDrive {
                 self.done.borrow_mut().push(what);
             }
         };
+        let ask_who = |what| {
+            if is_reader {
+                self.asked_who.borrow_mut().push(what);
+            }
+        };
+        if address.ends_with("/me/drive") {
+            ask_who("the drive");
+            let bearer = asked.headers["authorization"].to_str().unwrap();
+            let who = bearer.trim_start_matches("Bearer ");
+            let drive = match who == self.whose.get() {
+                true => "drive",
+                false => "another",
+            };
+            let owner = format!(r#"{{"user": {{"id": "{who}"}}}}"#);
+            return (200, format!(r#"{{"id": "{drive}", "owner": {owner}}}"#));
+        }
+        if address.ends_with("/permissions") {
+            ask_who("the list");
+            return self.list.borrow().clone();
+        }
         let is_upload = asked.method == "PUT";
         let denied = r#"{"error": {"code": "accessDenied"}}"#;
         if is_reader && !self.may_read.get() {
@@ -110,7 +139,11 @@ impl OneDrive {
         }
         let item = || {
             let etag = self.etag();
-            format!(r#"{{"id": "file", "eTag": "{etag}", "name": "Haus.kdbx"}}"#)
+            let shared = match self.is_shared.get() {
+                true => r#", "shared": {"scope": "users"}"#,
+                false => "",
+            };
+            format!(r#"{{"id": "file", "eTag": "{etag}", "name": "Haus.kdbx"{shared}}}"#)
         };
         if !is_upload {
             if address.ends_with("/content") {
@@ -395,6 +428,10 @@ impl All {
             is_offline: Cell::new(false),
             asks_who_first: Cell::new(true),
             done: RefCell::default(),
+            whose: Cell::new(OTHER),
+            list: RefCell::new((403, String::new())),
+            is_shared: Cell::new(false),
+            asked_who: RefCell::default(),
         });
         let server = onedrive.clone();
         let server = fake::serve(move |asked| server.answer(asked));
