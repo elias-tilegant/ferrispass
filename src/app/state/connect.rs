@@ -12,7 +12,7 @@ mod copy;
 
 pub use copy::CopyNumber;
 pub(super) use copy::CopyOnItsWay;
-pub(crate) use copy::{Copied, FirstSync};
+pub(crate) use copy::{Copied, FirstSync, Made};
 
 /// How [`AppState::fetch_shared_vault`] ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

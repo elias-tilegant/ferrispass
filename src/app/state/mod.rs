@@ -48,7 +48,7 @@ mod connect;
 pub(crate) use beside::Fetching;
 pub use connect::CopyNumber;
 use connect::CopyOnItsWay;
-pub(crate) use connect::{Copied, Fetched, FirstSync};
+pub(crate) use connect::{Copied, Fetched, FirstSync, Made};
 mod editor;
 mod failed_saves;
 mod health;

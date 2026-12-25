@@ -33,7 +33,9 @@ pub(crate) fn make(create: Create, copies: &Path, places: &Places) -> Result<Mad
     // macOS can also keep the Desktop and the Documents there.
     let in_icloud = create.in_icloud || create.path.parent().is_some_and(icloud::is_icloud_item);
     if in_icloud {
-        make_in_icloud(create, copies, places, service::publish_icloud_binding)
+        make_in_icloud(create, copies, places, |vault, there, bytes| {
+            service::publish_icloud_binding(vault, there, bytes).map(|(settings, _)| settings)
+        })
     } else {
         let Create {
             path,
