@@ -8,6 +8,7 @@ use keepass::db::{
 };
 use uuid::Uuid;
 
+use super::answered::Answered;
 use super::common::{Line, line_of, told};
 use super::decide::{Content, EntryPlan, Place, other_side, stays};
 use super::deleted::{Fate, Gone, Item};
@@ -447,10 +448,23 @@ pub(super) fn about_deleted(
     let has_it = other_side(gone.on);
     marks.note(gone.on, "deleted", gone.at);
     marks.ask("deleted");
+    let (above, answered) = match gone.item {
+        Item::Folder(id) => {
+            let folder = holder.group(id)?;
+            (folder.parent()?.id(), Answered::of_folder(&folder))
+        }
+        Item::Entry(id) => {
+            let entry = holder.entry(id)?;
+            (entry.parent().id(), Answered::of_entry(&entry))
+        }
+    };
+    marks.note(has_it, What::Folder, above.uuid());
+    if has_it == Side::Remote {
+        marks.note_decided_there("deleted", answered.given);
+    }
     let (name, folders, settled, deleted) = match gone.item {
         Item::Folder(id) => {
             let folder = holder.group(id)?;
-            let above = folder.parent()?.id();
             let entries = entries_below(&folder, contents);
             marks.note(has_it, "entries", &entries);
             marks.ask("entries");
@@ -468,8 +482,7 @@ pub(super) fn about_deleted(
                 marks.ask(part);
             }
             let held = parts(&entry, contents);
-            let folder = entry.parent().id();
-            let mut settled = vec![(What::Folder, Shown::Folder(way_to(holder, folder)))];
+            let mut settled = vec![(What::Folder, Shown::Folder(way_to(holder, above)))];
             settled.extend(rows(held.keys().map(|part| part.owned())).into_iter().map(
                 |(what, parts)| {
                     let shown = entry_row(&entry, &what, &parts);
@@ -479,7 +492,7 @@ pub(super) fn about_deleted(
             settled.sort_by(|one, other| one.0.cmp(&other.0));
             (
                 entry.get(fields::TITLE).unwrap_or_default().to_string(),
-                way_to(holder, folder),
+                way_to(holder, above),
                 settled,
                 deletion(&entry.times, 1),
             )

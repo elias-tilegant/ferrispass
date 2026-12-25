@@ -239,8 +239,10 @@ fn copy(entry: &mut EntryMut<'_>, other: &EntryRef<'_>, part: &Part<String>) {
             entry.fields.insert(key.clone(), value);
         }
         Part::Hidden(key) => {
-            let here = entry.fields.get(key).filter(|value| is_kept(value));
-            if let (Some(here), Some(there)) = (here, other.fields.get(key)) {
+            // One with nothing in it says nothing about that.
+            let [here, there] = [&entry.fields, &other.fields]
+                .map(|fields| fields.get(key).filter(|value| is_kept(value)));
+            if let (Some(here), Some(there)) = (here, there) {
                 let value = with_cover(here.get(), there.is_protected());
                 entry.fields.insert(key.clone(), value);
             }

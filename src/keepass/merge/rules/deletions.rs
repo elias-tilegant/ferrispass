@@ -242,7 +242,7 @@ fn what_was_taken_out_before_the_last_exchange_and_sent_after_it_is_asked_about(
 }
 
 /// A folder with everything in it, as the vault does it.
-fn delete_folder_for_good(db: &mut Database, id: GroupId, minute: i64) {
+pub(super) fn delete_folder_for_good(db: &mut Database, id: GroupId, minute: i64) {
     let folder = db.group(id).expect("the folder");
     let mut records = vec![(id.uuid(), deleted::Record::of_folder(&folder, at(minute)))];
     let entries: Vec<EntryId> = folder.entries().map(|entry| entry.id()).collect();
@@ -536,7 +536,7 @@ fn what_is_open_here_is_asked_about_although_the_deletion_names_it() {
     set(&mut ours, id, 5, fields::PASSWORD, "ours");
     set(&mut theirs, id, 6, fields::PASSWORD, "theirs");
     let mut known = Known::default();
-    known.keep(&compare(&ours, &theirs, &known));
+    known.keep(&compare(&ours, &theirs, &known), &Answers::default());
     let mut gone = answered(&theirs, &ours, &Known::default(), Side::Local);
     delete_for_good(&mut gone, id, 30);
     assert_eq!(diff(&ours, &gone).questions(), []);

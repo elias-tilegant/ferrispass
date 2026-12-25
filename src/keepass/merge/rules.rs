@@ -18,6 +18,7 @@ mod deletions;
 mod settled;
 mod together;
 mod trash;
+mod waiting;
 
 fn at(minute: i64) -> NaiveDateTime {
     static START: std::sync::OnceLock<NaiveDateTime> = std::sync::OnceLock::new();
@@ -120,16 +121,19 @@ const CONTENT: Open = Open {
     content: true,
     place: false,
     deletion: false,
+    said: None,
 };
 const PLACE: Open = Open {
     content: false,
     place: true,
     deletion: false,
+    said: None,
 };
 const DELETION: Open = Open {
     content: false,
     place: false,
     deletion: true,
+    said: None,
 };
 
 /// As another program does it.
@@ -1759,7 +1763,7 @@ fn nothing_prints_a_name_out_of_a_vault() {
     assert_eq!(setting.thing, Thing::Setting(thing));
     let mut answers = Answers::default();
     let mut known = Known::default();
-    known.keep(&report);
+    known.keep(&report, &Answers::default());
     let mut printed = String::new();
     for one in [entry, setting] {
         answers.give(one.thing.clone(), Side::Local);

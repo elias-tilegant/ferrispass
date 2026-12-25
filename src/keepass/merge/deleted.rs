@@ -25,7 +25,7 @@ use super::answered::{Answer, Answered, Given, seconds};
 use super::common::told;
 use super::decide::who_has_the_place;
 use super::parts::parts;
-use super::question::{Known, Thing};
+use super::question::{Known, Open, Said, Thing};
 use super::{Contents, MAX_CLOCK_SKEW, Side, is_future_dated};
 use crate::keepass::document::group_is_within;
 use crate::keepass::history;
@@ -278,6 +278,18 @@ pub(super) enum Fate {
     Goes,
 }
 
+impl Fate {
+    /// Somebody has decided to keep it. An answer that waits here can say the
+    /// opposite.
+    fn kept(open: Open, is_live: bool) -> Self {
+        if is_live && open.said == Some(Said::Deletes) {
+            Self::Asked(News::default())
+        } else {
+            Self::Kept
+        }
+    }
+}
+
 /// What a deletion did not know. Neither, if somebody has decided to keep it
 /// and somebody else that it goes, or if it was asked about before.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -458,11 +470,13 @@ impl Search<'_> {
         let id = folder.id().uuid();
         let answered = Answered::of_folder(folder);
         let deletion = seconds(Some(at));
-        if answered.has_kept(deletion) {
-            return Some(Fate::Kept);
-        }
+        let open = self.known.open_about(&Thing::Folder(id));
         let above = folder.parent()?.id();
-        if thrown_away(self.holder, above).is_some() {
+        let is_live = thrown_away(self.holder, above).is_none();
+        if answered.has_kept(deletion) {
+            return Some(Fate::kept(open, is_live));
+        }
+        if !is_live {
             return None;
         }
         let moved = told(folder.times.location_changed);
@@ -478,7 +492,7 @@ impl Search<'_> {
                 None => self.is_since(moved),
             },
         };
-        let is_open = self.known.open_about(&Thing::Folder(id)).is_any();
+        let is_open = open.is_any();
         let is_against = |records: &Records<'_>| records.are_against(&answered);
         if news.is_any() || is_open || records.as_ref().is_some_and(is_against) {
             return Some(Fate::Asked(news));
@@ -498,11 +512,12 @@ impl Search<'_> {
         let id = entry.id().uuid();
         let answered = Answered::of_entry(entry);
         let deletion = seconds(Some(at));
-        if answered.has_kept(deletion) {
-            return Some(Fate::Kept);
-        }
+        let open = self.known.open_about(&Thing::Entry(id));
         let above = entry.parent().id();
         let is_live = thrown_away(self.holder, above).is_none();
+        if answered.has_kept(deletion) {
+            return Some(Fate::kept(open, is_live));
+        }
         let changed = told(entry.times.last_modification);
         let moved = told(entry.times.location_changed);
         let records = self.records(id, &answered, deletion);
@@ -528,14 +543,15 @@ impl Search<'_> {
         };
         if !is_live {
             // Nobody is asked about something in the trash. It was going to
-            // stay there, and does.
-            if news.version || answered.has_stayed(deletion) {
+            // stay there, and does. So does what somebody wants to keep.
+            let is_wanted = open.said == Some(Said::Keeps);
+            if news.version || is_wanted || answered.has_stayed(deletion) {
                 return Some(Fate::Stays);
             }
         } else {
             // Also if the deletion names this version. It names a time, and two
             // versions that are asked about can have been made in one second.
-            let is_open = self.known.open_about(&Thing::Entry(id)).is_any();
+            let is_open = open.is_any();
             let is_against = |records: &Records<'_>| records.are_against(&answered);
             if news.is_any() || is_open || records.as_ref().is_some_and(is_against) {
                 return Some(Fate::Asked(news));
@@ -668,7 +684,7 @@ impl Search<'_> {
                 Side::Local => [&there, &here],
             };
             let open = self.known.open_about(&Thing::Folder(here.id().uuid()));
-            if above(&there) != next && who_has_the_place(sides, open.place) != Some(self.on) {
+            if above(&there) != next && who_has_the_place(sides, open) != Some(self.on) {
                 return true;
             }
         }
