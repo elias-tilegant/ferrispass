@@ -93,8 +93,8 @@ menu:
       en: Find in Vault
       de: Im Tresor suchen
     light_or_dark:
-      en: Switch Between Light and Dark
-      de: Zwischen Hell und Dunkel wechseln
+      en: Change Appearance
+      de: Darstellung wechseln
     sync_settings:
       en: Sync Settings…
       de: Abgleich einstellen …
