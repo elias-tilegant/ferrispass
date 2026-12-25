@@ -8,14 +8,14 @@ The window is in `src/ui/windows/hud.rs`, what it says in `src/ui/vm/hud.rs` and
 
 - **It never takes the keyboard.** It is a panel that does not activate its app, and AppKit is told to give it the keyboard only if something in it needs typing. Nothing does. It has no shortcuts, and Escape stays with the app in front. If AppKit does not know the window as such a panel, it is closed before anybody sees it.
 - **There is one at a time.** Each typing gets a number. The next one takes the display away, and what an older one still has to say is dropped. The timer of an older one does nothing. AppKit goes on listing a window for a while after it was closed, so a display gives up its title as it goes and cannot come back in the place of the next.
-- **A success goes after 1.5 seconds.** Everything else stays until a click, the next typing or a lock, or until quick access opens, by whatever way. A lock takes it away before it returns.
+- **A success goes after 1.5 seconds.** Everything else stays until a click, the next typing or a lock, or until somebody does what it asks for: quick access opens, by whatever way, or a window of FerrisPass comes to the front. A lock takes it away before it returns.
 - **It says nothing out of a vault.** Somebody may be sharing the screen. Its words are picked from a list, and the only text from outside that fits in is the name of the app that came to the front, on one line and cut after 32 characters. No entry, no user name and no title of a window.
 - **Every way typing can end has its words.** The list is a `match` without a catch-all, so a new one does not compile without a sentence. Only a run that was called off ends silently, as before.
 - **A click means what was on the screen.** The press has to begin 300 ms after the words came up. An earlier one was meant for the app below.
 - **A countdown can be called off.** ⇧⌘T by mistake types a password into whatever is in front three seconds later, so the countdown has "Cancel". After it nothing is typed and nothing is said. A click that comes once the typing has begun does nothing, because half a password in a field is worse than all of it. The next typing, by either shortcut, takes the place of a countdown as well, so no second password follows it. A press of ⇧⌘T that types nothing, because no entry is selected or a dialog lies over it, ends the countdown before it too.
 - **One login is typed at a time.** While FerrisPass types, another press of either shortcut does nothing. Two runs would type into each other, and the password could stand in the field for the user name. What became of the first one is said at its end.
 - **A button is there only if it helps.** "Open Quick Access" opens the panel, and leaves it open if it is open. If the permission is missing or the order is not understood, the button leads to the settings. If a window has to come to the front first, there is only "OK".
-- **The main window speaks for itself.** While it is in front, it says what became of typing, and there is no display. After ⇧⌘T it says first how long is left. As soon as another app is in front, the display goes on counting.
+- **The main window speaks for itself.** While it is in front, it says what became of typing, and there is no display. After ⇧⌘T it says first how long is left. As soon as another app is in front, the display goes on counting. It counts beside the other windows of FerrisPass as well, because they say nothing about it.
 
 It works without a main window as well. That is so only during the first start, and then it says that FerrisPass is not set up yet.
 
@@ -50,3 +50,4 @@ AppKit can also be asked for an announcement directly. That call is `unsafe` in 
 15. The menu "Window" has no item for the display, neither while it is there nor afterwards.
 16. Press the shortcut twice in a row where no entry fits: there is one display, and its buttons work. Then open quick access with its own shortcut: the display goes.
 17. Press the shortcut twice quickly over a form an entry fits: user name and password stand in their fields once, and the display says so once.
+18. While a failure is on the screen, click the icon of FerrisPass in the Dock, and another time come back to its settings: the display goes at once.

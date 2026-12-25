@@ -394,7 +394,7 @@ impl SettingsView {
             // A button can go while it has the keyboard. The keys of the
             // window would have nobody then.
             cx.on_focus_lost(window, |view, window, cx| window.focus(&view.focus, cx)),
-            input::count_key_presses(window, cx),
+            input::follow(window, cx),
         ]);
         let view = Self {
             state,

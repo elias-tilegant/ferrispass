@@ -369,6 +369,39 @@ fn a_countdown_is_where_somebody_looks(cx: &mut TestAppContext) {
     assert_eq!(said(cx), None, "the time is up");
 }
 
+/// Whoever goes to a window of FerrisPass does what the display asks for, and
+/// it would lie over that window until a click. The run is not over by that. A
+/// countdown stays beside a window that says nothing about it.
+#[gpui::test]
+fn it_goes_when_a_window_of_ferrispass_comes_to_the_front(cx: &mut TestAppContext) {
+    let app = open_app(cx, &[entry("Zq entry")]);
+    let before = cx.update(|cx| cx.windows());
+    cx.update(|cx| settings::open(None, cx));
+    cx.run_until_parked();
+    let after = cx.update(|cx| cx.windows()).into_iter();
+    let new = after.filter(|window| !before.contains(window));
+    let [settings] = new.collect::<Vec<_>>()[..] else {
+        panic!("one window of the settings");
+    };
+    for front in [app.main, settings] {
+        put_in_front(cx, None);
+        let run = told(cx, NONE_FITS);
+        assert_eq!(said(cx), Some(NONE_FITS));
+        put_in_front(cx, Some(front));
+        assert_eq!(said(cx), None);
+        assert!(cx.update(|cx| is_newest(run, cx)));
+    }
+    put_in_front(cx, None);
+    cx.update(|cx| count_down(Duration::from_secs(3), CancellationToken::new(), cx));
+    cx.run_until_parked();
+    let first = window(cx);
+    put_in_front(cx, Some(settings));
+    assert_eq!((said(cx), window(cx)), (Some(Said::Starts(3)), first));
+    // At once, and not with the next tick.
+    put_in_front(cx, Some(app.main));
+    assert_eq!(said(cx), None);
+}
+
 /// ⇧⌘T by mistake can be stopped. Nothing of that run is typed, the next one
 /// can be, and the app in front stays there. The button is where it was with
 /// each second.

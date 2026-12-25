@@ -10,8 +10,9 @@
 //!    the display says about the one before, and what an older run still has to
 //!    say is not shown any more. A timer of an older one changes nothing.
 //! 3. A success goes by itself. A failure stays until a click or the next
-//!    typing, until quick access opens, which is what most of them ask for
-//!    ([`put_away`]), or until a lock, which takes it away at once ([`close`]).
+//!    typing, until quick access opens or a window of FerrisPass comes to the
+//!    front, which is what most of them ask for ([`put_away`]), or until a
+//!    lock, which takes it away at once ([`close`]).
 //! 4. A click counts only if the press began [`QUESTION_RESTS`] after the words
 //!    were on the screen. Before that it was meant for the app below.
 //! 5. A countdown types only while it is the newest run ([`is_newest`]). So its
@@ -203,6 +204,18 @@ pub fn is_newest(run: Run, cx: &App) -> bool {
 pub(crate) fn put_away(cx: &mut App) {
     if let Some(shown) = cx.default_global::<Display>().shown.take() {
         remove(shown.window, cx);
+    }
+}
+
+/// Somebody went to a window of FerrisPass: to do what the display asks for, or
+/// they see there what it says. Only a countdown stays beside a window that
+/// tells nothing about it, with its button.
+pub(crate) fn a_window_came_to_the_front(cx: &mut App) {
+    let shown = cx.default_global::<Display>().shown.as_ref();
+    let view = shown.and_then(|shown| shown.view.upgrade());
+    let counts = view.is_some_and(|view| matches!(view.read(cx).said, Said::Starts(_)));
+    if !counts || the_main_window_is_in_front(cx) {
+        put_away(cx);
     }
 }
 
