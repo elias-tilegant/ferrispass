@@ -37,6 +37,7 @@ pub struct WindowGround {
     list: Option<(Pixels, AnyElement)>,
     entry: AnyElement,
     below: Option<AnyElement>,
+    over: Option<AnyElement>,
     radius: Pixels,
 }
 
@@ -48,6 +49,7 @@ impl WindowGround {
             list: None,
             entry: entry.into_any_element(),
             below: None,
+            over: None,
             radius: px(dimension::RADIUS_LG),
         }
     }
@@ -71,6 +73,13 @@ impl WindowGround {
     /// [`Slip`](super::Slip). The sheet makes room for it.
     pub fn below(mut self, below: Option<impl IntoElement>) -> Self {
         self.below = below.map(IntoElement::into_any_element);
+        self
+    }
+
+    /// Something that covers the whole sheet, up to its edges, such as the
+    /// area for a file that is held over the window.
+    pub fn over(mut self, over: Option<impl IntoElement>) -> Self {
+        self.over = over.map(IntoElement::into_any_element);
         self
     }
 
@@ -122,7 +131,8 @@ impl RenderOnce for WindowGround {
                     .bg(colors.bg_entry.hsla)
                     .child(self.entry),
             )
-            .child(frame);
+            .child(frame)
+            .children(self.over.map(|over| div().absolute().inset_0().child(over)));
         let beside = div()
             .flex_1()
             .min_w(px(0.))

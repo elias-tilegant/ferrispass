@@ -20,8 +20,10 @@ use crate::ui::ds::components::BreathPhase;
 use crate::ui::ds::components::ferris::drawings;
 use crate::ui::ds::components::main_window::heard::{self, Heard};
 use crate::ui::ds::motion::{self, Input};
+use crate::ui::ds::typography::u;
 use crate::ui::vm::lock::{Ask, KeyFile, Stage, Way};
 use crate::ui::vm::start::no_vault;
+use crate::ui::windows::main::STRIP;
 use gpui::{Bounds, Modifiers, Pixels, TestAppContext, VisualTestContext, WindowHandle};
 use gpui_base::test_support::ElementSnapshot;
 use gpui_component::Root;
@@ -1900,6 +1902,56 @@ impl Lock {
             }
         }
         cx.run_until_parked();
+    }
+}
+
+/// The area lies in the place of the lock screen, with the margin of the
+/// window around it, and what somebody has typed is still there afterwards.
+#[gpui::test]
+fn a_held_file_covers_the_lock_screen(cx: &mut TestAppContext) {
+    app(cx);
+    for (is_new, file) in [
+        (true, "Reisen.kdbx"),
+        (true, "Foto.png"),
+        (false, "Reisen.kdbx"),
+    ] {
+        let lock = match is_new {
+            true => Lock::in_the_new_window(cx, TouchId::NoSensor),
+            false => lock(cx, TouchId::NoSensor, true),
+        };
+        cx.simulate_input(lock.handle(), "half");
+        let position = gpui::point(px(400.), px(300.));
+        let paths = gpui::ExternalPaths(
+            [PathBuf::from("/nonexistent").join(file)]
+                .into_iter()
+                .collect(),
+        );
+        let mut view = lock.view(cx);
+        view.simulate_event(gpui::FileDropEvent::Entered { position, paths });
+        view.simulate_event(gpui::FileDropEvent::Pending { position });
+        view.run_until_parked();
+        let area = view.debug_bounds("fp-drop-area");
+        assert_eq!(area.is_some(), is_new, "{file}");
+        if let Some(area) = area {
+            let window = view.update(|window, _| window.viewport_size());
+            assert_eq!(area.left(), px(8.));
+            assert_eq!(
+                (area.right(), area.bottom()),
+                (window.width - px(8.), window.height - px(8.))
+            );
+            assert_eq!(
+                area.top(),
+                u(STRIP).to_pixels(view.update(|window, _| window.rem_size()))
+            );
+        }
+        view.simulate_event(gpui::FileDropEvent::Exited);
+        view.run_until_parked();
+        assert!(view.debug_bounds("fp-drop-area").is_none());
+        cx.simulate_input(lock.handle(), "way");
+        let typed = lock.in_window(cx, |shell, _, cx| {
+            shell.password_input.read(cx).value() == "halfway"
+        });
+        assert!(typed, "{file}");
     }
 }
 

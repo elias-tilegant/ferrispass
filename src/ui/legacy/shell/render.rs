@@ -1,8 +1,6 @@
 //! Rendering: the body for the current state, the modal overlays, and the
 //! clipboard pill.
 
-use gpui::ExternalPaths;
-
 use super::*;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::windows::input;
@@ -129,8 +127,14 @@ impl Render for AppShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
         let new_view = self.drawn_main_view(window, cx);
         let in_new_view = new_view.is_some();
+        let held = self.file_in_the_air(window, cx);
+        let over_the_lock_screen = (held.as_ref().filter(|_| !in_new_view))
+            .map(|held| Self::over_the_lock_screen(held, cx));
         let body = match new_view {
-            Some(view) => view.into_any_element(),
+            Some(view) => {
+                view.update(cx, |view, _| view.is_under(held));
+                view.into_any_element()
+            }
             None => match self.news_on_the_window(window, cx) {
                 Some(page) => page,
                 None => AppShell::render_body(self, window, cx),
@@ -154,13 +158,8 @@ impl Render for AppShell {
             Some(view) => crate::ui::windows::main::commands(div(), &view),
             None => div().key_context(APP_CONTEXT),
         };
-        Self::with_commands(root, cx)
+        Self::with_held_files(Self::with_commands(root, cx), cx)
             .track_focus(&self.focus_handle)
-            .on_drop(cx.listener(|shell, dropped: &ExternalPaths, window, cx| {
-                if let Some(file) = dropped.paths().first() {
-                    shell.open_vault_from_outside(file.clone(), window, cx);
-                }
-            }))
             .size_full()
             .relative()
             .overflow_hidden()
@@ -170,8 +169,10 @@ impl Render for AppShell {
                 shell.note_modifiers(window, cx);
             }))
             .child(input::pointer_activity())
+            .child(Self::note_files_leaving(cx.entity()))
             .child(body)
             .children(leaving)
+            .children(over_the_lock_screen)
             .children(modal_overlay)
             .children(clipboard_pill)
     }

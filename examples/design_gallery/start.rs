@@ -19,6 +19,7 @@ use ferrispass::ui::ds::components::{
 };
 use ferrispass::ui::ds::icons::FpIcon;
 use ferrispass::ui::ds::typography::u;
+use ferrispass::ui::vm::start::no_vault;
 use ferrispass::ui::widgets::secret_input::SecretInput;
 use gpui::{
     AnyElement, App, AppContext as _, Div, Entity, FocusHandle, InteractiveElement as _,
@@ -58,6 +59,7 @@ macro_rules! moments {
 moments! {
     Welcome => "welcome",
     Held => "drop",
+    HeldRefused => "drop-refused",
     Place => "place",
     PlaceTaken => "place-taken",
     Words => "words",
@@ -99,6 +101,7 @@ moments! {
 pub const MAKE: &[Moment] = &[
     Moment::Welcome,
     Moment::Held,
+    Moment::HeldRefused,
     Moment::Place,
     Moment::PlaceTaken,
     Moment::Words,
@@ -441,7 +444,7 @@ fn found(organization: &'static str, own: bool) -> StartPage {
 /// The window at `moment`. It fills the room it gets.
 pub fn window(samples: &Samples, moment: Moment, cx: &App) -> AnyElement {
     let mut frame = match moment {
-        Moment::Welcome | Moment::Held => {
+        Moment::Welcome | Moment::Held | Moment::HeldRefused => {
             let page = StartPage::new(tr!("start.welcome.title"))
                 .under_ferris()
                 .lead(tr!("start.welcome.text"))
@@ -469,8 +472,13 @@ pub fn window(samples: &Samples, moment: Moment, cx: &App) -> AnyElement {
                     tr!("join.link.title"),
                     |_, _, _| {},
                 )])));
-            let held = (moment == Moment::Held)
-                .then(|| DropArea::new(tr!("start.let_go"), Some("Passwörter.kdbx")).held());
+            let held = match moment {
+                Moment::Held => {
+                    Some(DropArea::new(tr!("start.let_go"), Some("Passwörter.kdbx")).held())
+                }
+                Moment::HeldRefused => Some(DropArea::refuses(no_vault("Urlaub.jpg"))),
+                _ => None,
+            };
             StartFrame::new(Stage::High, page)
                 .scene(FerrisMoment::welcome("start-ferris"))
                 .instead(held)
@@ -935,6 +943,7 @@ pub fn window(samples: &Samples, moment: Moment, cx: &App) -> AnyElement {
         moment,
         Moment::Welcome
             | Moment::Held
+            | Moment::HeldRefused
             | Moment::Sheet
             | Moment::SheetWords
             | Moment::SheetOwn

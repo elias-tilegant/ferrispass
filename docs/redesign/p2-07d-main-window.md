@@ -124,6 +124,8 @@ A file that is no vault changes nothing, whether it was chosen, dropped or opene
 
 A file in iCloud Drive needs a copy on this Mac first. The window for one more vault waits for it and asks for the password, and this one stays as it is until then.
 
+While a file is held over the window an area covers the sheet, or the lock screen, and says what letting go does. A file that cannot be a vault gets the reason there and no copper. There is no area under a dialog and beside the form of an entry, where letting go asks something first.
+
 ### A lock that waits for a save
 
 A lock with a change that is not saved keeps the vault in memory and shows nothing of it but its name and what is missing. When several vaults wait it names all of them, says whose save failed, and the question whether to give the changes up is about all of them. Return presses the one button. One that was held down as the lock came presses nothing.

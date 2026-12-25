@@ -3,6 +3,7 @@
 //! submodules.
 
 use crate::news::About;
+use crate::ui::windows::held_file::HeldFile;
 use crate::ui::windows::news::NewsPane;
 use crate::{
     app::{
@@ -69,6 +70,7 @@ mod commands;
 pub mod entry_edit;
 mod forms;
 mod handlers;
+mod held_file;
 mod inputs;
 mod lock;
 mod lock_screen;
@@ -105,6 +107,8 @@ pub struct AppShell {
     state: Entity<AppState>,
     /// The vault in its new shape, while the switch for it is on.
     main_view: Option<Entity<MainView>>,
+    /// A file from the Finder is over the window.
+    held_file: Option<HeldFile>,
     /// The page about a version, while no vault shows that it could be in.
     news_alone: Option<(About, Entity<NewsPane>)>,
     password_input: Entity<InputState>,
@@ -636,6 +640,7 @@ impl AppShell {
         let mut shell = Self {
             state,
             main_view: None,
+            held_file: None,
             news_alone: None,
             password_input,
             password_to_enroll: None,

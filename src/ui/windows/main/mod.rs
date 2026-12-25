@@ -106,6 +106,7 @@ use crate::ui::vm::main::{
 };
 use crate::ui::vm::question::Question;
 
+use super::held_file::HeldFile;
 use super::press::{Began, Presses};
 use copy::{Copied, Face, WaitingCode};
 use edit::Editor;
@@ -159,6 +160,8 @@ pub struct MainView {
     state: Entity<AppState>,
     host: Host,
     vm: MainWindowVm,
+    /// What the shell says is held over the window.
+    held_file: Option<HeldFile>,
     search: Entity<InputState>,
     window: AnyWindowHandle,
 
@@ -377,6 +380,7 @@ impl MainView {
             state,
             host,
             vm: MainWindowVm::default(),
+            held_file: None,
             search,
             window: this_window,
             editor: None,
@@ -534,6 +538,7 @@ impl MainView {
             state: _,
             host: _,
             vm,
+            held_file: _,
             search,
             window: _,
             editor,
@@ -841,6 +846,12 @@ impl MainView {
 
     fn draw_rows(&self, cx: &mut Context<Self>) {
         self.rows_pane.update(cx, |_, cx| cx.notify());
+    }
+
+    /// A file is held over the window, or none any more. The shell says so in
+    /// every frame it draws, with this view in it.
+    pub(crate) fn is_under(&mut self, held: Option<HeldFile>) {
+        self.held_file = held;
     }
 
     /// Says in the head of the list what could not be done. The text names
@@ -1288,6 +1299,7 @@ impl Render for MainView {
             );
         }
         let below = self.slip(window, cx).map(Laid::into_element);
+        let held = self.held_file.as_ref().map(HeldFile::area);
         div()
             .id("main-window")
             .debug_selector(|| "fp-main-window".into())
@@ -1300,7 +1312,7 @@ impl Render for MainView {
                     .top_0()
                     .left_0(),
             )
-            .child(ground.below(below))
+            .child(ground.below(below).over(held))
             .children(self.row_menu(&cx.weak_entity(), window, cx))
     }
 }
