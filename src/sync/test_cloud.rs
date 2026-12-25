@@ -72,6 +72,7 @@ fn answer(held: &Held) -> Result<ICloudRead, ICloudError> {
         revision: revision(&held.copy),
         bytes: held.copy.clone(),
         refreshed_bookmark: "not a bookmark".into(),
+        new_folder: None,
     })
 }
 

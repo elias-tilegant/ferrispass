@@ -8,6 +8,7 @@ use crate::app::actions::{
     PerformAutoTypeForSelected,
 };
 use crate::autotype::typer::fake::take_typed;
+use crate::tp;
 
 /// Where the focus can be while a vault shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -209,6 +210,90 @@ const CASES: [Case; 12] = [
         },
     },
 ];
+
+/// ⇧⌘T that types nothing says why, and then nothing is typed: also not the
+/// entry whose countdown was still running, wherever the press is turned away.
+#[gpui::test]
+fn a_press_that_types_nothing_ends_the_countdown_before_it(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    take_typed();
+    type GetThere = fn(&App, &mut TestAppContext);
+    let turned_away: [(&str, GetThere); 3] = [
+        ("a dialog lies over it", |app, cx| app.open_dialog(cx)),
+        ("no entry is shown", |app, cx| {
+            app.with(cx, |view, window, cx| view.go_to(Place::Trash, window, cx));
+            assert_eq!(app.shown(cx), None);
+        }),
+        ("the vault is locked", |app, cx| app.lock(cx)),
+    ];
+    for (name, get_there) in turned_away {
+        for again in [false, true] {
+            app.close_dialog(cx);
+            app.with(cx, |view, window, cx| {
+                view.go_to(Place::AllItems, window, cx)
+            });
+            app.pick(cx, "NHQ 100");
+            app.dispatch(cx, &PerformAutoTypeForSelected);
+            app.wait(cx, Duration::from_secs(1));
+            get_there(&app, cx);
+            if again {
+                app.dispatch(cx, &PerformAutoTypeForSelected);
+            }
+            let types = !again && app.is_open(cx);
+            app.wait(cx, Duration::from_secs(4));
+            let typed = if types { "NWEISS_TEST\tpw-nhq\n" } else { "" };
+            assert_eq!(take_typed(), typed, "{name}, pressed again: {again}");
+            if !app.is_open(cx) {
+                return;
+            }
+        }
+    }
+}
+
+/// "FerrisPass starts typing in 3 seconds" stands where every answer does, and
+/// an answer stays until the next thing is done. This one is not true for that
+/// long. That it typed needs no word, and that it did not stands there again.
+#[gpui::test]
+fn the_words_about_a_countdown_go_with_it(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    app.pick(cx, "NHQ 100");
+    let says = |cx: &mut TestAppContext| app.view.read_with(cx, |view, _| view.news.clone());
+    let press = |cx: &mut TestAppContext| app.dispatch(cx, &PerformAutoTypeForSelected);
+    let two = Duration::from_secs(2);
+    let starts = Some(tp!("typing.starts", 3));
+    press(cx);
+    assert_eq!(says(cx), starts);
+    app.wait(cx, two);
+    assert_eq!(says(cx), starts);
+    app.wait(cx, two);
+    assert_eq!(says(cx), None);
+    // The same words about the next countdown outlive the first one's end.
+    press(cx);
+    app.wait(cx, two);
+    press(cx);
+    app.wait(cx, two);
+    assert_eq!(says(cx), starts);
+    app.wait(cx, two);
+    assert_eq!(says(cx), None);
+    // Something newer in their place stays.
+    press(cx);
+    let newer = SharedString::from("Zq newer");
+    app.view.update(cx, |view, cx| view.say(newer.clone(), cx));
+    app.wait(cx, two * 2);
+    assert_eq!(says(cx), Some(newer));
+
+    // The entry has no password any more by the end.
+    press(cx);
+    app.the_sync_brings(cx, |database| {
+        change_entry(database, "NHQ 100", |mut entry| {
+            entry.set_protected(fields::PASSWORD, "");
+        });
+    });
+    take_typed();
+    app.wait(cx, two * 2);
+    assert_eq!(says(cx), Some(tr!("typing.no_password")));
+    assert_eq!(take_typed(), "");
+}
 
 /// Wherever the keyboard is, a command means the entry that is shown and no
 /// other one. Only in the sidebar what changes an entry does not mean it.

@@ -1,23 +1,38 @@
 //! What a window tells about its input: that somebody is there, for the
 //! auto-lock, and whether it was a key or the pointer, because nothing moves
-//! after a key press.
+//! after a key press. And that it came to the front, for the display after
+//! typing.
 //!
 //! Nothing here calls `cx.notify`: only the auto-lock task reads the clock, on
 //! its own schedule, and motion reads the kind when something is about to move.
 
 use gpui::{
-    App, DispatchPhase, InputEvent as _, IntoElement, MouseDownEvent, MouseMoveEvent,
+    App, Context, DispatchPhase, InputEvent as _, IntoElement, MouseDownEvent, MouseMoveEvent,
     ScrollWheelEvent, Styled as _, Subscription, Window, canvas,
 };
 
 use crate::app::services::activity::{self, ActivitySource};
 use crate::ui::ds::motion::{self, Input};
+use crate::ui::windows::hud;
+
+/// Every window of FerrisPass calls this as it is made: its key presses count
+/// ([`count_key_presses`]), and the display after typing goes when somebody
+/// comes to it. Quick access has its own way for both.
+pub fn follow<T: 'static>(window: &mut Window, cx: &mut Context<T>) -> Subscription {
+    let front = cx.observe_window_activation(window, |_, window, cx| {
+        if window.is_window_active() {
+            // The display looks at the main window, and this may be it.
+            cx.defer(hud::a_window_came_to_the_front);
+        }
+    });
+    Subscription::join(count_key_presses(window, cx), front)
+}
 
 /// Every key press in `window`, typed text and shortcuts alike. The
 /// interceptor sees a key before key bindings and text input do; a key
 /// listener on an element only gets the keys no action took, so it missed
 /// Cmd+C, the arrow keys and Return.
-pub fn count_key_presses(window: &Window, cx: &mut App) -> Subscription {
+fn count_key_presses(window: &Window, cx: &mut App) -> Subscription {
     let this_window = window.window_handle();
     cx.intercept_keystrokes(move |_, window, cx| {
         if window.window_handle() == this_window {

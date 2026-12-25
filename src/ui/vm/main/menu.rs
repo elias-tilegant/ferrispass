@@ -165,7 +165,8 @@ impl MainWindowVm {
             Subject::Folder(folder) => self.folder_name(folder),
             Subject::Vault(path) => self.vault_row(path).map(|(name, _)| name.clone()),
             Subject::NewVault => Some(tr!("main.sidebar.add_vault")),
-            Subject::Accounts => Some(tr!("main.accounts.which")),
+            // The window knows the rows, and `name_of_the_list` goes by them.
+            Subject::Accounts => None,
         }
     }
 

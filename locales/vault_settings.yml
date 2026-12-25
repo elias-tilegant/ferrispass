@@ -221,6 +221,27 @@ vault_settings:
     start_over:
       en: Your vault is still on this Mac. Disconnect, then set sync up again.
       de: Dein Tresor ist noch auf diesem Mac. Trenne den Abgleich und richte ihn dann neu ein.
+    # Microsoft refuses it to this account. Trying again does not help before
+    # somebody has changed that.
+    no_access:
+      en: "%{account} cannot get to the file in %{place}."
+      de: "%{account} kommt an die Datei in %{place} nicht heran."
+    may_not_change:
+      en: "%{account} isn’t allowed to change the file in %{place}."
+      de: "%{account} darf die Datei in %{place} nicht ändern."
+    ask_to_edit:
+      en: Whoever owns it can let you edit it.
+      de: Die Person, der sie gehört, kann sie dir zum Bearbeiten freigeben.
+    # After it, and after the same about the access.
+    then_again:
+      en: Then sync again.
+      de: Gleiche danach noch einmal ab.
+    no_room:
+      en: "%{place} is full."
+      de: "%{place} ist voll."
+    make_room:
+      en: Free up space there, for example by emptying the recycle bin, and sync again.
+      de: Schaff dort Platz, leer zum Beispiel den Papierkorb, und gleiche dann noch einmal ab.
     # The copy does not open with what opens the vault here: a password, both,
     # or a key file alone.
     other_password:
@@ -258,6 +279,24 @@ vault_settings:
     in_icloud:
       en: The file itself is there. macOS brings it to your other devices.
       de: Die Datei selbst liegt dort. macOS bringt sie auf deine anderen Geräte.
+    # Either the vault itself or its copy is in iCloud Drive on this Mac.
+    icloud_full:
+      en: There is no space left in iCloud, so the vault does not get to your other devices.
+      de: In iCloud ist kein Platz mehr, darum kommt der Tresor nicht auf deine anderen Geräte.
+    icloud_room:
+      en: Once you have freed up space, macOS uploads it.
+      de: Schaff dort Platz, dann lädt macOS ihn hoch.
+    # The file is in the folder of Dropbox, for example.
+    by_another:
+      en: "%{name} syncs this vault"
+      de: "%{name} gleicht diesen Tresor ab"
+    # FerrisPass does not know its name.
+    by_a_program:
+      en: Another program syncs this vault
+      de: Ein anderes Programm gleicht diesen Tresor ab
+    in_its_folder:
+      en: The file is in a folder that this program syncs. There is nothing to set up here.
+      de: Die Datei liegt in einem Ordner, den dieses Programm abgleicht. Hier musst du nichts einrichten.
     # The window for it is open.
     being_set_up:
       en: Being set up

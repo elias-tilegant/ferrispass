@@ -29,6 +29,13 @@ impl Commands<'_, '_> {
         self
     }
 
+    /// What a command does before anything that covers the entry, or the entry
+    /// itself, may turn it away.
+    fn first<A: Action>(mut self, run: Run<A>) -> Self {
+        self.root = self.root.capture_action(self.cx.listener(run));
+        self
+    }
+
     /// A command that copies a value of the entry that is selected.
     fn copies_from_the_entry<A: Action>(self, run: Run<A>) -> Self {
         self.while_seen(|| tr!("entry.covered.nothing_copied"), run)
@@ -100,6 +107,7 @@ impl AppShell {
             .acts_on_the_entry(Self::on_action_delete_entry)
             .acts_on_the_entry(Self::on_action_duplicate_entry)
             .acts_on_the_entry(Self::on_action_move_entry_to_group)
+            .first(Self::before_auto_type_for_selected)
             .acts_on_the_entry(Self::on_action_perform_auto_type_for_selected)
             .root
     }
