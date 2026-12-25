@@ -325,17 +325,24 @@ fn the_page_leads_back_to_where_somebody_was() {
 #[test]
 fn the_page_does_not_come_back_by_itself() {
     let mut window = asked();
-    for leaves in ["another place", "the same place", "a lock"] {
+    for leaves in ["another page", "a place", "the same page", "a lock"] {
         window.go_to_differences();
         window.asks_about_all();
         assert!(window.all().is_some(), "{leaves}");
         match leaves {
-            "another place" => window.vm.go_to_security(),
-            "a lock" => _ = window.vm.close(),
+            "another page" => window.vm.go_to_security(),
+            "a place" => window.vm.go_to(Place::Favorites),
+            "a lock" => {
+                window.vm.close();
+                assert!(
+                    window.vm.care.at_once.is_none(),
+                    "it has words of the vault"
+                );
+            }
             _ => {}
         }
         window.refresh();
-        if leaves != "the same place" {
+        if leaves != "the same page" {
             assert!(window.vm.care.at_once.is_none(), "{leaves}: nothing of it");
         }
         window.go_to_differences();
