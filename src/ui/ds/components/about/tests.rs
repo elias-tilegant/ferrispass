@@ -2,7 +2,7 @@
 
 use gpui::{
     AnyElement, App, Bounds, IntoElement as _, ParentElement as _, Pixels, Role, ScrollHandle,
-    SharedString, Styled as _, TestAppContext, VisualTestContext, div, px,
+    SharedString, Styled as _, TestAppContext, UniformListScrollHandle, VisualTestContext, div, px,
 };
 
 use super::super::main_window::nodes::heard;
@@ -14,7 +14,7 @@ use crate::ui::ds::typography::u;
 
 type Page = fn(bool, &App) -> AnyElement;
 
-fn first_page(copied: bool, cx: &App) -> AnyElement {
+fn first_page(copied: bool, _: &App) -> AnyElement {
     let version = VersionButton::new("version", "Version 1.0", "Copies it")
         .copied(copied.then(|| "Copied".into()))
         .on_click(|_, _, _| {});
@@ -27,12 +27,12 @@ fn first_page(copied: bool, cx: &App) -> AnyElement {
     AboutPage::new("page", "FerrisPass", &ScrollHandle::new())
         .under_ferris(version)
         .lead("Your passwords in an encrypted\nfile.")
-        .child(div().children(between_hairlines(rows, cx)))
+        .rows(rows)
         .foot("Free software")
         .into_any_element()
 }
 
-fn report(copied: bool, cx: &App) -> AnyElement {
+fn report(copied: bool, _: &App) -> AnyElement {
     let line = VersionLine::new("line", "FerrisPass 1.0, macOS 27.2", "Helps.", "Copy")
         .copied(copied.then(|| "Copied".into()))
         .on_click(|_, _, _| {});
@@ -43,7 +43,7 @@ fn report(copied: bool, cx: &App) -> AnyElement {
     AboutPage::new("page", "Report a problem", &ScrollHandle::new())
         .lead("Nothing is sent by itself.")
         .child(line)
-        .child(div().children(between_hairlines([way], cx)))
+        .rows([way])
         .child(row.on_click(|_, _, _| {}))
         .into_any_element()
 }
@@ -168,23 +168,61 @@ fn nothing_moves_when_it_is_copied(cx: &mut TestAppContext) {
     }
 }
 
+fn libraries(count: usize) -> LibraryList {
+    let row = |at: usize| {
+        let row = AboutRow::new(("row", at), format!("lib-{at}")).under("0.9.3, MIT");
+        row.on_click(|_, _, _| {})
+    };
+    let scroll = UniformListScrollHandle::new();
+    LibraryList::new("list", "Libraries", count, row, &scroll)
+}
+
 /// The rows of the long list are equally high, and the line is over a row and
 /// not on it, where it would cut the ring.
 #[gpui::test]
 fn the_line_lies_beside_a_library(cx: &mut TestAppContext) {
-    let [first, next] = [false, true].map(|line| {
+    let [one, two] = [1, 2].map(|count| {
         let cx = probe::window(cx, move |_, _| {
-            let row = AboutRow::new("row", "aes").under("0.9.3, MIT");
-            let row = LibraryRow::new(row.on_click(|_, _, _| {}), line);
-            div().w(px(380.)).child(row).into_any_element()
+            let sheet = div().w(px(380.)).h(px(400.)).child(libraries(count));
+            sheet.into_any_element()
         });
         let over = cx.debug_bounds("fp-about-hairline");
         (at(cx, "fp-about-row"), over)
     });
-    assert_eq!(first.0, next.0);
-    assert_eq!(first.1, None, "nothing over the first");
-    let line = next.1.expect("a line");
-    assert_eq!(line.bottom(), next.0.top());
+    assert_eq!(one.1, None, "nothing over the first");
+    let line = two.1.expect("a line");
+    assert_eq!(line.bottom(), two.0.top());
+    assert_eq!(line.top(), one.0.bottom());
+    assert_eq!(one.0.size, two.0.size);
+}
+
+/// VoiceOver reads how many there are, and which one the keys are for.
+#[gpui::test]
+fn a_library_is_one_of_many(cx: &mut TestAppContext) {
+    let said = heard::of(cx, |_, cx| {
+        let list = libraries(120).keys(&cx.focus_handle(), 1, |_, _, _| {});
+        div().w(px(380.)).h(px(200.)).child(list).into_any_element()
+    });
+    let list = said.iter().find(|one| one.role == Role::ListBox);
+    assert_eq!(list.expect("the list").name, "Libraries");
+    let rows = said.iter().filter(|one| one.role == Role::ListBoxOption);
+    let mut places = Vec::new();
+    for row in rows {
+        let (place, count) = row.place.expect("its place");
+        assert_eq!((count, row.pressable), (120, true));
+        assert_eq!(row.name, format!("lib-{}, 0.9.3, MIT", place - 1));
+        assert_eq!(row.selected, Some(place == 2));
+        places.push(place);
+    }
+    // GPUI makes the first one more often, to measure it.
+    places.dedup();
+    assert!(
+        places.is_sorted() && (4..12).contains(&places.len()),
+        "{places:?}"
+    );
+    // GPUI keeps to itself who says so.
+    let says_so = ".when(listed.is_meant, |row| row.aria_active_descendant())";
+    assert!(include_str!("row.rs").contains(says_so));
 }
 
 /// There is nothing the window wants from anybody.

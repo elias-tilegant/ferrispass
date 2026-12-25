@@ -8,11 +8,12 @@
 //! On the sheet lies an [`AboutPage`]: a title, a sentence, and rows between
 //! hairlines. A row leads on ([`AboutRow`]) or out to the browser
 //! ([`ReportWay`]). The surface of a row stands out on both sides, so that its
-//! words begin where the title does. A license is a [`LicenseText`], which
-//! scrolls and can be selected.
+//! words begin where the title does. The libraries are a [`LibraryList`], and a
+//! license is a [`LicenseText`], which scrolls and can be selected.
 //!
 //! Nothing here is copper: there is nothing the window wants from anybody.
 
+mod list;
 mod page;
 mod row;
 mod text;
@@ -21,8 +22,9 @@ mod version;
 #[cfg(test)]
 mod tests;
 
+pub use list::LibraryList;
 pub use page::AboutPage;
-pub use row::{AboutRow, LibraryRow, ReportWay, between_hairlines};
+pub use row::{AboutRow, ReportWay};
 pub use text::LicenseText;
 pub use version::{VersionButton, VersionLine};
 

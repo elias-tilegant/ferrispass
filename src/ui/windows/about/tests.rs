@@ -144,9 +144,36 @@ fn page(cx: &mut TestAppContext) -> Page {
 
 /// The row with the keyboard.
 fn row(cx: &mut TestAppContext) -> Option<usize> {
-    with(cx, |view, window, _| {
-        view.rows.iter().position(|row| row.is_focused(window))
+    with(cx, |view, window, _| view.row_with_the_keys(window))
+}
+
+/// Turns the wheel over the page.
+fn wheel(cx: &mut TestAppContext, by: f32) {
+    let mut own = see(cx);
+    let page = own.debug_bounds("fp-about-page").expect("the page");
+    own.simulate_event(gpui::ScrollWheelEvent {
+        position: page.center(),
+        delta: gpui::ScrollDelta::Pixels(at(px(0.), px(by))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+}
+
+/// Whether what has the keyboard is drawn. Nothing else gets a key.
+fn has_the_keys_and_is_drawn(cx: &mut TestAppContext) -> bool {
+    with(cx, |view, window, cx| {
+        view.focus.contains_focused(window, cx)
     })
+}
+
+/// Whether the row the keys are for is drawn, and not under an end of the page.
+/// A page that comes along does so with the next frame.
+fn shows_the_ring(cx: &mut TestAppContext) -> bool {
+    said(cx);
+    let mut own = see(cx);
+    let ring = own.debug_bounds("fp-focus-ring-inside");
+    let page = own.debug_bounds("fp-about-page").expect("the page");
+    ring.is_some_and(|ring| ring.top() >= page.top() && ring.bottom() <= page.bottom())
 }
 
 /// Goes to a page with the keys alone.
@@ -300,6 +327,7 @@ fn the_keyboard_comes_back_to_the_row(cx: &mut TestAppContext) {
     let _app = bench(cx);
     libraries::put(Some(LIST));
     open_it(cx);
+    assert!(with(cx, |view, window, _| view.title.is_focused(window)));
     go(cx, &[3]);
     assert_eq!(page(cx), Page::Licenses);
     assert!(with(cx, |view, window, _| view.title.is_focused(window)));
@@ -383,6 +411,188 @@ fn the_arrows_go_from_row_to_row(cx: &mut TestAppContext) {
     press(cx, "escape");
     assert_eq!(row(cx), Some(39));
     assert_eq!(with(cx, |view, _, _| view.scrolls().offset().y), scrolled);
+}
+
+/// The wheel takes the row of the keyboard out of sight, and a list draws only
+/// the rows that show. All keys go on, and the arrows from where they were.
+#[gpui::test]
+fn the_wheel_takes_no_key_away(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    libraries::put(Some(&a_long_list()));
+    open_it(cx);
+    go(cx, &[3, 4]);
+    press(cx, "down");
+    press(cx, "down");
+    assert!(shows_the_ring(cx));
+    wheel(cx, -3000.);
+    assert!(!shows_the_ring(cx) && has_the_keys_and_is_drawn(cx));
+    press(cx, "cmd-l");
+    assert!(!app.is_unlocked(cx));
+    press(cx, "down");
+    assert_eq!(row(cx), Some(2));
+    assert!(shows_the_ring(cx));
+    // A click beside the list, and the next arrow is there again.
+    let title = see(cx).debug_bounds("fp-about-title").expect("the title");
+    see(cx).simulate_click(title.center(), Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(row(cx), None);
+    press(cx, "down");
+    assert_eq!(row(cx), Some(2));
+    wheel(cx, -3000.);
+    press(cx, "escape");
+    assert_eq!((page(cx), row(cx)), (Page::Licenses, Some(4)));
+
+    // Tab comes to the row as well, wherever the list is.
+    press(cx, "enter");
+    wheel(cx, -3000.);
+    press(cx, "tab");
+    assert_eq!(row(cx), Some(0));
+    assert!(shows_the_ring(cx));
+}
+
+/// A row of the long list opens with a click, with Return and with Space. A
+/// Return that is held down since the page before opens none.
+#[gpui::test]
+fn a_library_opens(cx: &mut TestAppContext) {
+    let _app = bench(cx);
+    libraries::put(Some(&a_long_list()));
+    open_it(cx);
+    go(cx, &[3, 4]);
+    press(cx, "down");
+    let held = KeyDownEvent {
+        keystroke: Keystroke::parse("enter").expect("a key"),
+        is_held: true,
+        prefer_character_input: false,
+    };
+    see(cx).simulate_event(held);
+    cx.run_until_parked();
+    assert_eq!(page(cx), Page::Libraries);
+    for key in ["enter", "space"] {
+        press(cx, key);
+        assert_eq!(page(cx), Page::Library(0), "{key}");
+        press(cx, "escape");
+    }
+    // The last one that is drawn, just below its upper edge.
+    let last = see(cx).debug_bounds("fp-about-row").expect("a row");
+    let place = last.origin + at(px(20.), px(2.));
+    see(cx).simulate_click(place, Modifiers::default());
+    cx.run_until_parked();
+    let opened = match page(cx) {
+        Page::Library(at) => at,
+        other => panic!("{other:?}"),
+    };
+    assert!((5..15).contains(&opened), "{opened}");
+    press(cx, "escape");
+    assert_eq!((page(cx), row(cx)), (Page::Libraries, Some(opened)));
+    assert!(shows_the_ring(cx));
+}
+
+/// Another text size makes the rows higher. The same ones show, also on the
+/// page somebody comes back to.
+#[gpui::test]
+fn the_row_stays_with_another_text_size(cx: &mut TestAppContext) {
+    let _app = bench(cx);
+    libraries::put(Some(&a_long_list()));
+    open_it(cx);
+    go(cx, &[3, 4]);
+    for _ in 0..80 {
+        press(cx, "down");
+    }
+    for text_size in [TextSize::Large, TextSize::Standard] {
+        settings::tests::make_the_text(cx, text_size);
+        cx.run_until_parked();
+        assert!(has_the_keys_and_is_drawn(cx));
+        press(cx, "enter");
+        assert_eq!(page(cx), Page::Library(79));
+        let other = match text_size {
+            TextSize::Large => TextSize::Standard,
+            _ => TextSize::Large,
+        };
+        settings::tests::make_the_text(cx, other);
+        cx.run_until_parked();
+        press(cx, "escape");
+        assert_eq!(row(cx), Some(79));
+        assert!(shows_the_ring(cx));
+        press(cx, "up");
+        press(cx, "down");
+        assert_eq!(row(cx), Some(79));
+    }
+}
+
+/// The part of the page that showed does so with another text size, also when
+/// somebody goes by the mouse.
+#[gpui::test]
+fn a_page_stays_where_it_is_with_another_text_size(cx: &mut TestAppContext) {
+    let _app = bench(cx);
+    libraries::put(Some(&a_long_list()));
+    open_it(cx);
+    go(cx, &[3, 4]);
+    wheel(cx, -2000.);
+    // The list measures its very first row wherever it is, so that one says
+    // nothing.
+    let first = |cx: &mut TestAppContext| {
+        let said = said(cx);
+        let rows = said.iter().filter(|one| one.name.starts_with("lib-"));
+        let places = rows.filter_map(|one| one.place).map(|(at, _)| at);
+        places.filter(|at| *at > 1).min().expect("a row")
+    };
+    let before = first(cx);
+    assert!(before > 20, "{before}");
+    settings::tests::make_the_text(cx, TextSize::Large);
+    cx.run_until_parked();
+    assert!(before.abs_diff(first(cx)) <= 1);
+    // Not the topmost one: "Back" shows the row wherever it is, and that would
+    // hide a page at the wrong place.
+    let opened = before + 4;
+    with(cx, |view, window, cx| {
+        view.does(
+            Does::Leads(opened, Leads::To(Page::Library(opened))),
+            window,
+            cx,
+        );
+    });
+    settings::tests::make_the_text(cx, TextSize::Standard);
+    cx.run_until_parked();
+    let back = see(cx).debug_bounds("fp-start-back").expect("the way back");
+    see(cx).simulate_click(back.center(), Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(page(cx), Page::Libraries);
+    assert!(before.abs_diff(first(cx)) <= 1);
+    assert_eq!(row(cx), Some(opened));
+    assert!(!shows_the_ring(cx), "no key was pressed");
+}
+
+/// On a small display the rows can be under the edge. The page comes along with
+/// the arrows, in both directions.
+#[gpui::test]
+fn the_page_comes_along_with_the_arrows(cx: &mut TestAppContext) {
+    let _app = bench(cx);
+    libraries::put(Some(LIST));
+    for (rows, count) in [(&[][..], 4), (&[1], 2), (&[3], 5)] {
+        open_it(cx);
+        go(cx, rows);
+        see(cx).simulate_resize(size(px(380.), px(330.)));
+        cx.run_until_parked();
+        assert!(with(cx, |view, _, _| view.scroll.max_offset().y > px(50.)));
+        let down = std::iter::repeat_n("down", count);
+        for (step, key) in down.chain(std::iter::repeat_n("up", count - 1)).enumerate() {
+            press(cx, key);
+            assert!(shows_the_ring(cx), "{rows:?}, step {step}");
+        }
+        // Before the first row is the version, under the name and on the line
+        // for a report.
+        if page(cx) != Page::Licenses {
+            wheel(cx, -3000.);
+            press(cx, "shift-tab");
+            said(cx);
+            let mut own = see(cx);
+            let ring = own.debug_bounds("fp-focus-ring").expect("its ring");
+            let page = own.debug_bounds("fp-about-page").expect("the page");
+            assert!(ring.top() >= page.top(), "{rows:?}");
+        }
+        cx.update(close_in_front);
+        cx.run_until_parked();
+    }
 }
 
 #[gpui::test]
@@ -653,6 +863,9 @@ fn it_goes_on_in_another_language(cx: &mut TestAppContext) {
 #[derive(Clone, Copy, Debug)]
 enum Step {
     Key(&'static str),
+    Wheel(f32),
+    Text(TextSize),
+    Language(Language),
     Lock,
     Unlock,
     Wait,
@@ -678,6 +891,10 @@ fn steps() -> impl Strategy<Value = Vec<Step>> {
     ]);
     let step = prop_oneof![
         12 => key.prop_map(Step::Key),
+        3 => prop::sample::select(vec![-3000., -200., 200., 3000.]).prop_map(Step::Wheel),
+        1 => prop::sample::select(SIZES.map(|(size, _)| size).to_vec()).prop_map(Step::Text),
+        1 => prop::sample::select(vec![Language::English, Language::German])
+            .prop_map(Step::Language),
         1 => Just(Step::Lock),
         1 => Just(Step::Unlock),
         2 => Just(Step::Wait),
@@ -685,13 +902,13 @@ fn steps() -> impl Strategy<Value = Vec<Step>> {
     prop::collection::vec(step, 1..40)
 }
 
-/// Whatever is pressed, somebody always has the keyboard, "Back" leads to the
-/// first page in the end, nothing about a vault is said, and nothing here locks
-/// or unlocks one.
+/// Whatever is done, what has the keyboard is drawn, "Back" leads to the first
+/// page in the end, nothing about a vault is said, and nothing here locks or
+/// unlocks one.
 #[gpui::test]
 fn whatever_is_pressed_it_keeps_its_promises(cx: &mut TestAppContext) {
     let app = bench(cx);
-    libraries::put(Some(LIST));
+    libraries::put(Some(&a_long_list()));
     let mut runner = proptest::test_runner::TestRunner::new(ProptestConfig {
         cases: 24,
         failure_persistence: None,
@@ -703,45 +920,28 @@ fn whatever_is_pressed_it_keeps_its_promises(cx: &mut TestAppContext) {
         all.push(proptest::strategy::ValueTree::current(&tree));
     }
     for (case, steps) in all.into_iter().enumerate() {
+        settings::tests::make_the_text(cx, TextSize::Standard);
         open_it(cx);
+        // The long list is far away for keys that are pressed at random.
+        if case % 2 == 1 {
+            go(cx, &[3, 4]);
+        }
         let mut unlocked = app.is_unlocked(cx);
+        let mut language = Language::English;
         for step in steps {
-            if !is_open(cx) {
-                open_it(cx);
+            if let Step::Language(another) = step {
+                language = another;
             }
-            match step {
-                Step::Key(key) => press(cx, key),
-                Step::Lock => {
-                    cx.update(|cx| {
-                        menubar::lock_all(cx);
-                    });
-                    unlocked = false;
+            shown_in::with(language, || {
+                if !is_open(cx) {
+                    open_it(cx);
                 }
-                Step::Unlock if !unlocked => {
-                    app.unlock(cx);
-                    unlocked = true;
+                do_it(&app, cx, step, &mut unlocked);
+                assert_eq!(app.is_unlocked(cx), unlocked, "case {case}, {step:?}");
+                if is_open(cx) {
+                    keeps_its_promises(cx, &format!("case {case}, {step:?}"));
                 }
-                Step::Unlock => {}
-                Step::Wait => cx.executor().advance_clock(COPIED),
-            }
-            cx.run_until_parked();
-            assert_eq!(app.is_unlocked(cx), unlocked, "case {case}, {step:?}");
-            if !is_open(cx) {
-                continue;
-            }
-            let (pages, somebody) = with(cx, |view, window, cx| {
-                let somebody = view.focus.contains_focused(window, cx);
-                (view.before.len(), somebody)
             });
-            assert!(somebody, "case {case}, {step:?}");
-            let expected = match page(cx) {
-                Page::About => 0..=0,
-                Page::Report | Page::Licenses => 1..=1,
-                Page::License(_) | Page::Libraries => 2..=2,
-                Page::Library(_) => 3..=3,
-            };
-            assert!(expected.contains(&pages), "case {case}, {step:?}");
-            assert!(!says(cx, "Work"), "case {case}, {step:?}");
         }
         cx.update(|cx| {
             let own = cx.try_global::<AboutWindow>().map(|open| open.0);
@@ -751,6 +951,43 @@ fn whatever_is_pressed_it_keeps_its_promises(cx: &mut TestAppContext) {
         });
         cx.run_until_parked();
     }
+}
+
+fn do_it(app: &Bench, cx: &mut TestAppContext, step: Step, unlocked: &mut bool) {
+    match step {
+        Step::Key(key) => press(cx, key),
+        Step::Wheel(by) => wheel(cx, by),
+        Step::Text(text_size) => settings::tests::make_the_text(cx, text_size),
+        Step::Language(_) => drop(said(cx)),
+        Step::Lock => {
+            cx.update(|cx| {
+                menubar::lock_all(cx);
+            });
+            *unlocked = false;
+        }
+        Step::Unlock if !*unlocked => {
+            app.unlock(cx);
+            *unlocked = true;
+        }
+        Step::Unlock => {}
+        Step::Wait => cx.executor().advance_clock(COPIED),
+    }
+    cx.run_until_parked();
+}
+
+fn keeps_its_promises(cx: &mut TestAppContext, when: &str) {
+    assert!(has_the_keys_and_is_drawn(cx), "{when}");
+    let pages = with(cx, |view, _, _| view.before.len());
+    let expected = match page(cx) {
+        Page::About => 0,
+        Page::Report | Page::Licenses => 1,
+        Page::License(_) | Page::Libraries => 2,
+        Page::Library(_) => 3,
+    };
+    assert_eq!(pages, expected, "{when}");
+    assert!(!says(cx, "Work"), "{when}");
+    let name = with(cx, |view, _, _| view.name.now().clone());
+    assert_eq!(name, title(), "{when}");
 }
 
 /// He looks at the pointer and turns his key after a click. In the first start

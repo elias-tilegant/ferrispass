@@ -4,18 +4,18 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, FocusHandle, IntoElement, ParentElement as _, RenderOnce, ScrollHandle, SharedString,
-    Styled as _, UniformListScrollHandle, Window, div, prelude::FluentBuilder as _, uniform_list,
+    App, FocusHandle, IntoElement, RenderOnce, ScrollHandle, SharedString, Styled as _,
+    UniformListScrollHandle, Window, div, prelude::FluentBuilder as _,
 };
 
 use crate::about::{Libraries, Part, paragraphs};
 use crate::tr;
 use crate::ui::ds::components::FerrisMoment;
 use crate::ui::ds::components::about::{
-    AboutPage, AboutRow, LibraryRow, LicenseText, ReportWay, VersionButton, VersionLine,
-    between_hairlines,
+    AboutPage, AboutRow, LibraryList, LicenseText, ReportWay, VersionButton, VersionLine,
 };
 use crate::ui::ds::components::start::{Stage, StartFrame};
+use crate::ui::ds::typography::u;
 use crate::ui::vm::about::{self as vm, Leads, Page, Row};
 
 /// What somebody can press.
@@ -114,6 +114,8 @@ pub struct AboutSheet {
     list: UniformListScrollHandle,
     title: Option<FocusHandle>,
     rows: Vec<FocusHandle>,
+    /// What has the keyboard in the long list, and the row it is for.
+    library: Option<(FocusHandle, usize)>,
     behind: Option<gpui::AnyElement>,
     does: Doing,
 }
@@ -135,6 +137,7 @@ impl AboutSheet {
             list: UniformListScrollHandle::new(),
             title: None,
             rows: Vec::new(),
+            library: None,
             behind: None,
             does: Rc::new(does),
         }
@@ -158,6 +161,13 @@ impl AboutSheet {
         self
     }
 
+    /// The same in the long list: it has the keyboard for the row with this
+    /// number.
+    pub fn library(mut self, list: &FocusHandle, meant: usize) -> Self {
+        self.library = Some((list.clone(), meant));
+        self
+    }
+
     /// What lies behind everything, such as the strip that moves the window.
     pub fn behind(mut self, behind: impl IntoElement) -> Self {
         self.behind = Some(behind.into_any_element());
@@ -178,7 +188,7 @@ fn row(at: usize, row: &Row, focus: Option<&FocusHandle>, does: &Doing) -> About
 }
 
 impl RenderOnce for AboutSheet {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let (content, does) = (self.content, self.does);
         let copied = self.copied.then(|| tr!("about.copied"));
         let copies = {
@@ -190,13 +200,11 @@ impl RenderOnce for AboutSheet {
         let list = self.list.0.borrow().base_handle.clone();
         let is_the_list = content.page == Page::Libraries;
         let scroll = if is_the_list { &list } else { &self.scroll };
-        let mut page = AboutPage::new("about", content.title, scroll);
+        let mut page = AboutPage::new("about", content.title.clone(), scroll);
         if let Some(lead) = content.lead {
             page = page.lead(lead);
         }
-        if let Some(title) = &self.title
-            && content.page != Page::About
-        {
+        if let Some(title) = &self.title {
             page = page.title_focus(title);
         }
         let focus = |at: usize| self.rows.get(at);
@@ -209,7 +217,7 @@ impl RenderOnce for AboutSheet {
                 let version =
                     VersionButton::new("about-version", self.version, tr!("about.version_copies"));
                 page.under_ferris(version.copied(copied).on_click(copies))
-                    .child(div().children(between_hairlines(rows(), cx)))
+                    .rows(rows())
                     .foot(tr!("about.whose"))
             }
             Page::Report => {
@@ -228,24 +236,22 @@ impl RenderOnce for AboutSheet {
                         .when_some(focus(at), |way, focus| way.focus_handle(focus))
                         .on_click(move |_, window, cx| does(Does::Leads(at, way.leads), window, cx))
                 });
-                page.child(line.copied(copied).on_click(copies))
-                    .child(div().children(between_hairlines(ways, cx)))
+                page.child(line.copied(copied).on_click(copies)).rows(ways)
             }
-            Page::Licenses => {
-                let rows = between_hairlines(rows(), cx);
-                page.child(div().pt(crate::ui::ds::typography::u(14.)).children(rows))
-            }
+            Page::Licenses => page.child(div().h(u(14.))).rows(rows()),
             Page::Libraries => {
-                let (all, stops) = (content.rows.clone(), self.rows);
+                let (all, opens) = (content.rows.clone(), content.rows.clone());
+                let clicks = does.clone();
+                let one = move |at: usize| row(at, &all[at], None, &clicks);
+                let count = content.rows.len();
+                let list =
+                    LibraryList::new("about-libraries", content.title, count, one, &self.list);
                 let does = does.clone();
-                let rows = uniform_list("about-libraries", all.len(), move |shown, _, _| {
-                    let rows = shown.filter_map(|at| {
-                        let row = row(at, all.get(at)?, stops.get(at), &does);
-                        Some(LibraryRow::new(row, at > 0))
-                    });
-                    rows.collect()
-                });
-                page.scrolls(rows.size_full().track_scroll(&self.list))
+                page.scrolls(list.when_some(self.library, |list, (focus, meant)| {
+                    list.keys(&focus, meant, move |at, window, cx| {
+                        does(Does::Leads(at, opens[at].leads), window, cx)
+                    })
+                }))
             }
             Page::License(_) | Page::Library(_) => {
                 page.scrolls(LicenseText::new("about-text", content.text, &self.scroll))

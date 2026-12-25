@@ -4,15 +4,17 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Div, ElementId, FocusHandle, Hsla, InteractiveElement as _,
-    IntoElement, ParentElement as _, RenderOnce, Role, SharedString, Styled as _, Window, div, px,
+    App, ClickEvent, Div, ElementId, FocusHandle, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, accesskit, div, prelude::FluentBuilder as _, px,
 };
 
-use super::super::button::ClickHandler;
+use super::super::button::{ClickHandler, voiceover_press};
 use super::super::main_window::control::{Press, inside_ring};
 use super::super::main_window::nodes::spoken;
 use super::super::news::in_company;
-use super::{BLEED, SIDE};
+use super::BLEED;
+use super::list::Listed;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
 use crate::ui::ds::tokens::dimension;
@@ -21,22 +23,6 @@ use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
 /// The height of a row with one line, and with a second one under it.
 const ONE_LINE: f32 = 38.;
 const TWO_LINES: f32 = 50.;
-
-/// `rows` with a hairline between each two.
-pub fn between_hairlines<E: IntoElement>(
-    rows: impl IntoIterator<Item = E>,
-    cx: &App,
-) -> Vec<AnyElement> {
-    let line = cx.ds().colors.entry_line.hsla;
-    let mut all = Vec::new();
-    for (at, row) in rows.into_iter().enumerate() {
-        if at > 0 {
-            all.push(hairline(line).into_any_element());
-        }
-        all.push(row.into_any_element());
-    }
-    all
-}
 
 pub(super) fn hairline(color: Hsla) -> Div {
     div()
@@ -65,6 +51,7 @@ pub struct AboutRow {
     under: Option<SharedString>,
     end: End,
     focus: Option<FocusHandle>,
+    listed: Option<Listed>,
     handler: Option<ClickHandler>,
 }
 
@@ -78,6 +65,7 @@ impl AboutRow {
             under: None,
             end: End::On,
             focus: None,
+            listed: None,
             handler: None,
         }
     }
@@ -97,6 +85,12 @@ impl AboutRow {
     /// A second line, such as the license of what the first one names.
     pub fn under(mut self, words: impl Into<SharedString>) -> Self {
         self.under = Some(words.into());
+        self
+    }
+
+    /// It is a row of the long list, which has the keyboard for all of them.
+    pub(super) fn listed(mut self, listed: Listed) -> Self {
+        self.listed = Some(listed);
         self
     }
 
@@ -173,14 +167,35 @@ impl RenderOnce for AboutRow {
                     .child(words)
             }))
             .child(leads(sign, colors.text_tertiary.hsla));
-        let mut press = Press::new(self.id, name)
-            .focus(self.focus)
-            .handler(self.handler);
-        if let End::Out(says) = self.end {
-            press = press.acts_as(Role::Link);
-            press.description = Some(says);
-        }
-        let (row, ringed) = press.make(row, window, cx);
+        let (row, ringed) = match self.listed {
+            Some(listed) => {
+                let row = row
+                    .id(self.id)
+                    .role(Role::ListBoxOption)
+                    .aria_label(name)
+                    .aria_selected(listed.is_meant)
+                    .aria_position_in_set(listed.at + 1)
+                    .aria_size_of_set(listed.count)
+                    .when(listed.is_meant, |row| row.aria_active_descendant())
+                    .when_some(self.handler, |row, handler| {
+                        let presses = voiceover_press(handler.clone());
+                        row.cursor_pointer()
+                            .on_a11y_action(accesskit::Action::Click, presses)
+                            .on_click(move |click, window, cx| handler(click, window, cx))
+                    });
+                (row, listed.ringed)
+            }
+            None => {
+                let mut press = Press::new(self.id, name)
+                    .focus(self.focus)
+                    .handler(self.handler);
+                if let End::Out(says) = self.end {
+                    press = press.acts_as(Role::Link);
+                    press.description = Some(says);
+                }
+                press.make(row, window, cx)
+            }
+        };
         let ring = colors.focus_ring.hsla;
         spoken(row).children(ringed.then(|| inside_ring(ring, Some(dimension::RADIUS_MD))))
     }
@@ -306,34 +321,5 @@ impl RenderOnce for ReportWay {
         let (row, ringed) = press.make(row, window, cx);
         let ring = colors.focus_ring.hsla;
         spoken(row).children(ringed.then(|| inside_ring(ring, Some(dimension::RADIUS_MD))))
-    }
-}
-
-/// A row of the long list, with the line over it. All of them are equally high,
-/// as a list needs it that draws only what shows.
-#[derive(IntoElement)]
-pub struct LibraryRow {
-    row: AboutRow,
-    line: bool,
-}
-
-impl LibraryRow {
-    /// `line` is false for the first one.
-    pub fn new(row: AboutRow, line: bool) -> Self {
-        Self { row, line }
-    }
-}
-
-impl RenderOnce for LibraryRow {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let line = cx.ds().colors.entry_line.hsla;
-        // Room of its own, also over the first one: a row is as high as the
-        // others, and its ring lies beside the line and not under it.
-        let over = div().h(px(1.));
-        div()
-            .w_full()
-            .px(u(SIDE))
-            .child(over.children(self.line.then(|| hairline(line))))
-            .child(self.row)
     }
 }

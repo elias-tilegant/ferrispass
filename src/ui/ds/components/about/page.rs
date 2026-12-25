@@ -10,8 +10,10 @@ use super::super::main_window::control::outside_ring;
 use super::super::main_window::nodes::spoken;
 use super::super::main_window::{fold, more_below};
 use super::super::news::in_company;
+use super::super::settings::InView;
 use super::super::start::in_one_line;
 use super::SIDE;
+use super::row::hairline;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{REGULAR, TextStyle, TextStyled as _, u};
@@ -32,7 +34,8 @@ pub struct AboutPage {
     lead: Option<SharedString>,
     centered: bool,
     scroll: ScrollHandle,
-    content: Vec<AnyElement>,
+    /// Each with whether a hairline is over it.
+    content: Vec<(bool, AnyElement)>,
     scrolls_itself: Option<AnyElement>,
     foot: Option<SharedString>,
 }
@@ -82,8 +85,18 @@ impl AboutPage {
         self
     }
 
+    /// Something under the words. The page comes along when the keyboard goes
+    /// there.
     pub fn child(mut self, child: impl IntoElement) -> Self {
-        self.content.push(child.into_any_element());
+        self.content.push((false, child.into_any_element()));
+        self
+    }
+
+    /// Rows with a hairline between each two, which the page follows as well.
+    pub fn rows<E: IntoElement>(mut self, rows: impl IntoIterator<Item = E>) -> Self {
+        for (at, row) in rows.into_iter().enumerate() {
+            self.content.push((at > 0, row.into_any_element()));
+        }
         self
     }
 
@@ -162,10 +175,10 @@ impl RenderOnce for AboutPage {
                     .when(centered, |line| line.justify_center())
                     .child(title),
             )
-            .children(
-                self.version
-                    .map(|version| div().flex().justify_center().pt(u(3.)).child(version)),
-            )
+            .children(self.version.map(|version| {
+                let version = InView::new((self.id.clone(), "version"), &self.scroll, version);
+                div().flex().justify_center().pt(u(3.)).child(version)
+            }))
             .children(lead);
         let foot = self.foot.map(|foot| {
             spoken(
@@ -206,6 +219,13 @@ impl RenderOnce for AboutPage {
             );
         }
         let below = self.scroll.clone();
+        let line = colors.entry_line.hsla;
+        let mut content = Vec::new();
+        for (at, (has_a_line, part)) in self.content.into_iter().enumerate() {
+            content.extend(has_a_line.then(|| hairline(line).into_any_element()));
+            let id = (self.id.clone(), format!("part-{at}"));
+            content.push(InView::new(id, &self.scroll, part).into_any_element());
+        }
         page.child(
             div()
                 .id((self.id, "scroll"))
@@ -219,7 +239,7 @@ impl RenderOnce for AboutPage {
                     // The rows lie at the end, with some air in any case.
                     page.child(div().flex_1().min_h(u(dimension::SPACE_12)))
                 })
-                .child(div().flex_none().px(u(SIDE)).children(self.content))
+                .child(div().flex_none().px(u(SIDE)).children(content))
                 .children(foot),
         )
         .child(over_the_edge(surface, below))

@@ -13,6 +13,8 @@
 //!    the browser opens, and somebody writes there or not.
 //! 5. A page that opens has the keyboard on its title, and "Back" gives it to
 //!    the row that led there. Escape goes back, and closes the first page.
+//! 6. What has the keyboard is drawn, or no key would do anything. The long
+//!    list draws only the rows that show, so it has the keyboard itself.
 
 use std::rc::Rc;
 use std::time::Duration;
@@ -207,18 +209,28 @@ struct AboutView {
     focus: FocusHandle,
     title: FocusHandle,
     rows: Vec<FocusHandle>,
+    /// The long list, and which of its rows the keys are for.
+    libraries_focus: FocusHandle,
+    library: usize,
     scroll: ScrollHandle,
     list: UniformListScrollHandle,
     /// It says "Copied" while this runs.
     copied: Option<Task<()>>,
     /// The text size that the window has room for.
     fits: f32,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
 impl AboutView {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let libraries_focus = cx.focus_handle();
         let subscriptions = [
+            // With Tab it can come to a list that is scrolled away from its row.
+            cx.on_focus(&libraries_focus, window, |view, window, cx| {
+                if window.last_input_was_keyboard() {
+                    view.show_the_library(cx);
+                }
+            }),
             cx.observe_global_in::<DsTokens>(window, |view, window, cx| view.fit(window, cx)),
             input::count_key_presses(window, cx),
         ];
@@ -232,6 +244,8 @@ impl AboutView {
             focus: cx.focus_handle(),
             title: cx.focus_handle(),
             rows: Vec::new(),
+            libraries_focus,
+            library: 0,
             scroll: ScrollHandle::new(),
             list: UniformListScrollHandle::new(),
             copied: None,
@@ -239,7 +253,7 @@ impl AboutView {
             _subscriptions: subscriptions,
         };
         view.rows = view.stops(cx);
-        window.focus(&view.focus, cx);
+        window.focus(&view.title, cx);
         view
     }
 
@@ -247,8 +261,16 @@ impl AboutView {
     /// change beside it. It stays on its display.
     fn fit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text_size = cx.ds().text_size;
-        if std::mem::replace(&mut self.fits, text_size) == text_size {
+        let before = std::mem::replace(&mut self.fits, text_size);
+        if before == text_size {
             return;
+        }
+        // Everything grows alike, so this is the same part of each page.
+        let grows = text_size / before;
+        let scroll = self.scrolls();
+        scroll.set_offset(scroll.offset() * grows);
+        for page in &mut self.before {
+            page.scrolled *= grows;
         }
         let name = self.name.now().clone();
         window.defer(cx, move |window, cx| {
@@ -268,10 +290,11 @@ impl AboutView {
 
     // -------------------------------------------------------- the pages --
 
+    /// What the rows have the keyboard with, but for the long list.
     fn stops(&self, cx: &mut Context<Self>) -> Vec<FocusHandle> {
-        (0..self.content.stops())
-            .map(|_| cx.focus_handle())
-            .collect()
+        let has_a_list = self.content.page == Page::Libraries;
+        let rows = if has_a_list { 0 } else { self.content.stops() };
+        (0..rows).map(|_| cx.focus_handle()).collect()
     }
 
     /// Shows `page`, and returns whether there is one.
@@ -285,6 +308,7 @@ impl AboutView {
         };
         self.content = content;
         self.rows = self.stops(cx);
+        self.library = 0;
         self.scroll = ScrollHandle::new();
         self.list = UniformListScrollHandle::new();
         self.copied = None;
@@ -313,8 +337,7 @@ impl AboutView {
         };
         self.show(before.page, window, cx);
         self.scrolls().set_offset(before.scrolled);
-        let focus = self.rows.get(before.row).unwrap_or(&self.focus);
-        window.focus(focus, cx);
+        self.give_the_row_the_keys(before.row, window, cx);
     }
 
     /// What scrolls on this page.
@@ -370,23 +393,38 @@ impl AboutView {
             let line = u(LINE).to_pixels(window.rem_size());
             return self.scroll_by(line * by as f32, cx);
         }
-        let at = self.rows.iter().position(|row| row.is_focused(window));
-        let to = match at {
-            Some(at) => at.saturating_add_signed(by).min(self.rows.len() - 1),
-            None if by > 0 => 0,
+        let to = match self.row_with_the_keys(window) {
+            Some(at) => at.saturating_add_signed(by),
+            // Of the long list the row it had before.
+            None if by > 0 => self.library,
             None => return,
         };
-        self.go_to_row(to, window, cx);
+        let last = self.content.stops().saturating_sub(1);
+        self.give_the_row_the_keys(to.min(last), window, cx);
     }
 
-    fn go_to_row(&mut self, to: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(row) = self.rows.get(to) else {
-            return;
-        };
-        window.focus(row, cx);
-        if self.content.page == Page::Libraries {
-            self.list.scroll_to_item(to, ScrollStrategy::Nearest);
+    fn row_with_the_keys(&self, window: &Window) -> Option<usize> {
+        if self.libraries_focus.is_focused(window) {
+            return Some(self.library);
         }
+        self.rows.iter().position(|row| row.is_focused(window))
+    }
+
+    /// The page comes along.
+    fn give_the_row_the_keys(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.content.page == Page::Libraries {
+            self.library = row;
+            window.focus(&self.libraries_focus, cx);
+            self.show_the_library(cx);
+        } else if let Some(row) = self.rows.get(row) {
+            window.focus(row, cx);
+        }
+        cx.notify();
+    }
+
+    fn show_the_library(&mut self, cx: &mut Context<Self>) {
+        self.list
+            .scroll_to_item(self.library, ScrollStrategy::Nearest);
         cx.notify();
     }
 
@@ -454,6 +492,7 @@ impl Render for AboutView {
         .copied(copied)
         .scroll(&self.scroll, &self.list)
         .focus(&self.title, &self.rows)
+        .library(&self.libraries_focus, self.library)
         .behind(moves_the_window("about-strip", window, cx));
         div()
             .id("about-window")
