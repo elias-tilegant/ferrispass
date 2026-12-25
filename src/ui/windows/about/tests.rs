@@ -13,11 +13,11 @@ use proptest::prelude::*;
 
 use super::*;
 use crate::about::{NEW_ADVISORY, NEW_ISSUE, Part, SOURCE_CODE, fake as libraries};
+use crate::app::AppState;
 use crate::app::actions;
 use crate::app::services::clipboard::ClipboardService;
 use crate::app::services::settings::keep_in_memory;
 use crate::app::settings::TextSize;
-use crate::app::{AppState, Overlay};
 use crate::clipboard::{AccessBehavior, fake::FakePasteboard};
 use crate::i18n::shown_in;
 use crate::keepass::VaultDocument;
@@ -301,22 +301,23 @@ fn the_settings_open_from_here(cx: &mut TestAppContext) {
 #[gpui::test]
 fn an_entry_that_is_being_written_stays(cx: &mut TestAppContext) {
     let app = bench(cx);
-    settings::tests::begin_an_entry(cx, &app.state, app.main);
+    cx.dispatch_action(app.main, actions::NewEntry);
+    cx.simulate_input(app.main, "Router");
+    cx.run_until_parked();
     let mut main = app.main(cx);
     main.dispatch_action(crate::app::actions::OpenAbout);
     cx.run_until_parked();
     // Without the switch for the new window this is the dialog of the old one,
-    // which would lie over the editor.
+    // and the form stays under it.
     open_it(cx);
     assert!(is_open(cx));
-    let overlay = app.state.read_with(cx, |state, _| state.overlay().clone());
-    assert!(matches!(overlay, Overlay::AddEntry));
-    let title = main.update(|_, cx| {
+    let is_there = main.update(|_, cx| {
         crate::app::with_shared_shell(cx, |shell, cx| {
-            shell.new_entry_title_input().read(cx).value()
+            let view = shell.main_view_for_test().expect("the new window");
+            view.read(cx).has_unsaved_entry(cx)
         })
     });
-    assert_eq!(title.as_deref(), Some("Router"), "it is still there");
+    assert_eq!(is_there, Some(true), "it is still there");
 }
 
 // ------------------------------------------------------------ the pages --

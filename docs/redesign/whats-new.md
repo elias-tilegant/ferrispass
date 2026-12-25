@@ -48,10 +48,10 @@ It goes by the last version a vault was unlocked with on this Mac.
 
 - It takes the place of the list and the entry. The sidebar stays, and the line is the chosen place. Opened from the menu without a line, no place is.
 - It changes nothing of what was there. "Back" and Escape show the place, the entry, the search and the position again, and the keyboard is where it was. Escape ends whatever lies over the page first.
-- An entry is still selected behind it, and nobody sees that. So no key means the entry: nothing is copied, signed in to, deleted or taken back. ⌘N starts an entry that takes neither folder nor title from behind the page.
+- An entry is still selected behind it, and nobody sees that. So no key means the entry: nothing is copied, signed in to, deleted or taken back. ⌘N starts an entry that takes neither folder nor title from behind the page. Its form takes the place of the page, and "Cancel" leads to what was behind.
 - What leads into the vault closes it: a place, the search, a link, Security, and a word in the head of the list, such as why something could not be done. That a vault is not saved stands in the foot of the sidebar meanwhile.
 - While everything is locked the page stands alone in the window, without the buttons that need a vault, and "Back" leads to the lock screen. If a vault opens meanwhile, the page moves into it. Locking closes the page.
-- Nothing typed goes for it. An editor with a draft and a dialog that holds something stay, and the window says that they have to be closed first. While a lock waits for a save, nothing opens.
+- Nothing typed goes for it. The form of an entry asks "Save first?", and the page opens once that is answered. A dialog that holds something stays, and the window says that it has to be closed first. While a lock waits for a save, nothing opens.
 - It can be asked for from any window and while the main window is hidden.
 
 The column has the measures of an entry, with the sentences on its axis and the labels before it, and stands in the middle of the room that the list and the entry had. The one copper surface is the button for an update that can be installed or started. A version that is running has none. A security hole has a sign and words, never red. The picture of Quick Access shows the shortcut that is set, and none without one. The picture of Security shows made-up entries.

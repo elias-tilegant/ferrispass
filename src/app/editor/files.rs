@@ -82,7 +82,7 @@ impl FileTrouble {
 
 /// "182 KB" or "1.4 MB", counted as the Finder does.
 pub fn size_text(bytes: u64) -> String {
-    size_in(bytes, crate::i18n::ui_language())
+    size_in(bytes, crate::i18n::current_language())
 }
 
 fn size_in(bytes: u64, language: Language) -> String {
@@ -90,7 +90,8 @@ fn size_in(bytes: u64, language: Language) -> String {
     if kilobytes < 1_000 {
         return format!("{kilobytes} KB");
     }
-    let tenths = (bytes + MEGABYTE / 20) / (MEGABYTE / 10);
+    let tenth = MEGABYTE / 10;
+    let tenths = bytes / tenth + u64::from(bytes % tenth >= tenth / 2);
     let (whole, tenth) = (tenths / 10, tenths % 10);
     let whole = crate::i18n::fmt::integer(whole, language);
     let comma = match language {

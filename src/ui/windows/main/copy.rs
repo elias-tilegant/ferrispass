@@ -15,6 +15,9 @@ use zeroize::Zeroizing;
 
 use super::MainView;
 use super::versions::FromVersion;
+use crate::app::PreviousCopy;
+use crate::app::kinds::{KEY_CVV, KEY_NUMBER, KEY_PIN, KEY_SSID};
+use crate::app::registry::{self, CommandId, SelectedKind};
 use crate::app::services::clipboard::ClipboardService;
 use crate::app::services::one_time_code::{self, Copying, Waiting};
 use crate::app::services::settings::SettingsStore;
@@ -25,13 +28,16 @@ use crate::launch::sap::KEY_USER;
 use crate::tr;
 use crate::ui::ds::components::ThreadState;
 use crate::ui::ds::motion;
-use crate::ui::vm::main::{CopyShown, EntryKey, FieldId, Page, RevealBy};
+use crate::ui::vm::main::{CopyShown, EntryKey, FieldId, ListKind, Page, RevealBy};
 use crate::ui::vm::panel::{PanelError, Value};
 
 /// A copy this window made, until it is gone from the clipboard.
 pub(super) struct Copied {
     pub key: EntryKey,
-    /// Where on the page the value stands. `None` for the side of a question.
+    /// Where on the page the value stands. `None` for one that is not on it,
+    /// the password an entry had before: the head of the list speaks of that
+    /// one, or the line of the new password would claim to be copied. `None`
+    /// also for the side of a question.
     pub field: Option<FieldId>,
     /// The earlier version it is from, if it is from one.
     pub from: Option<FromVersion>,
@@ -90,24 +96,29 @@ impl MainView {
         }
     }
 
-    /// Whether the line it was copied from is on the page and says it.
+    /// Whether the line it was copied from is on the page and says it. The
+    /// form has the page to itself.
     fn is_at_its_field(&self, copied: &Copied) -> bool {
+        if self.is_editing() {
+            return false;
+        }
         if let Some((what, side)) = &copied.side {
             let page = self.vm.difference();
             return self.vm.selected() == Some(&copied.key)
                 && page.is_some_and(|page| page.name_of(what, *side).is_some());
         }
-        match copied.from {
-            None => self.vm.copy_shown(&copied.key) == CopyShown::AtTheField,
-            from => {
+        match (&copied.field, copied.from) {
+            (None, _) => false,
+            (_, None) => self.vm.copy_shown(&copied.key) == CopyShown::AtTheField,
+            (_, from) => {
                 let key = self.vm.versions().map(|page| &page.key);
                 from == self.version_shown() && key == Some(&copied.key)
             }
         }
     }
 
-    /// The copy the head of the list speaks about: one of an entry or of a
-    /// version that is not shown any more.
+    /// The copy the head of the list speaks about: one that no line of the
+    /// page can tell about.
     pub(super) fn copy_elsewhere(&self) -> Option<(&Copied, Face)> {
         let copied = self.copied.as_ref()?;
         (!self.is_at_its_field(copied)).then_some((copied, self.face))
@@ -187,18 +198,50 @@ impl MainView {
         let Some(key) = self.live_or_say(window, cx) else {
             return;
         };
+        let field = self.meant_by_keys(field);
         // An SAP system can have its user in a field of its own only.
         let sap_user = FieldId::Custom(KEY_USER.into());
-        let shows = |id: &FieldId| {
-            let page = self.vm.page().and_then(Page::entry);
-            page.is_some_and(|page| page.fields.iter().any(|line| line.id == *id))
-        };
-        let field = if field == FieldId::User && !shows(&field) && shows(&sap_user) {
+        let field = if field == FieldId::User && !self.shows(&field) && self.shows(&sap_user) {
             sap_user
         } else {
             field
         };
         self.copy(&key, field, window, cx);
+    }
+
+    /// Whether the page that is shown has a line for `field`.
+    fn shows(&self, field: &FieldId) -> bool {
+        let page = self.vm.page().and_then(Page::entry);
+        page.is_some_and(|page| page.fields.iter().any(|line| line.id == *field))
+    }
+
+    /// What the keys for `field` stand for on this page: a card has its
+    /// numbers under them, and a network its name, see
+    /// [`registry::by_the_same_keys`].
+    fn meant_by_keys(&self, field: FieldId) -> FieldId {
+        let shows = |key: &str| self.shows(&FieldId::Custom(key.into()));
+        let kind = match self.vm.page().and_then(Page::entry).map(|page| page.kind) {
+            Some(ListKind::Wifi) => SelectedKind::Wifi,
+            Some(ListKind::Card) => SelectedKind::Card {
+                pin: shows(KEY_PIN),
+                security_code: shows(KEY_CVV),
+            },
+            _ => return field,
+        };
+        let command = match field {
+            FieldId::User => CommandId::ENTRY_COPY_USERNAME,
+            FieldId::Password => CommandId::ENTRY_COPY_PASSWORD,
+            FieldId::Code => CommandId::ENTRY_COPY_CODE,
+            FieldId::Address | FieldId::Custom(_) => return field,
+        };
+        let key = match registry::by_the_same_keys(command, kind) {
+            CommandId::ENTRY_COPY_NETWORK => KEY_SSID,
+            CommandId::ENTRY_COPY_NUMBER => KEY_NUMBER,
+            CommandId::ENTRY_COPY_PIN => KEY_PIN,
+            CommandId::ENTRY_COPY_SECURITY_CODE => KEY_CVV,
+            _ => return field,
+        };
+        FieldId::Custom(key.into())
     }
 
     /// Copies `field` of the entry `key`: from its button, which names what
@@ -242,8 +285,9 @@ impl MainView {
     }
 
     /// Copies the code that shows, or the next one when this one ends within
-    /// five seconds: it would arrive too late. Escape, another entry, a
-    /// dialog, a lock and any other copy, also in another app, end the wait.
+    /// five seconds: it would arrive too late. Escape, another entry, the
+    /// editor, a dialog, a lock and any other copy, also in another app, end
+    /// the wait.
     fn copy_code(&mut self, key: &EntryKey, cx: &mut Context<Self>) {
         let of = key.clone();
         self.copy_or_wait(
@@ -332,7 +376,8 @@ impl MainView {
             .map(Duration::from_secs)
     }
 
-    /// Copies `value`. A password or a user copied counts as using the entry.
+    /// Copies `value`. A password, a user, the name of a network or a number of
+    /// a card copied counts as using the entry.
     fn write(
         &mut self,
         key: &EntryKey,
@@ -350,9 +395,16 @@ impl MainView {
             clears_after,
             flash: true,
         };
+        let is_used = match &field {
+            FieldId::Password | FieldId::User => true,
+            FieldId::Custom(name) => {
+                [KEY_SSID, KEY_NUMBER, KEY_PIN, KEY_CVV].contains(&name.as_str())
+            }
+            FieldId::Address | FieldId::Code => false,
+        };
         if !self.start_copy(value, copied, cx) {
             self.fail_to_copy(key, None, &field, cx);
-        } else if matches!(field, FieldId::Password | FieldId::User) {
+        } else if is_used {
             self.state
                 .update(cx, |state, _| state.mark_entry_used(key.as_str()));
         }
@@ -426,8 +478,48 @@ impl MainView {
         if written.is_err() {
             return false;
         }
+        self.was_copied(copied, cx);
+        true
+    }
+
+    /// Copies the password `key` had before the one it has now.
+    pub(super) fn copy_previous(
+        &mut self,
+        key: &EntryKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.acted(window, cx);
+        self.stop_waiting(cx);
+        let done = self.state.update(cx, |state, cx| {
+            state.copy_previous_password(key.as_str(), cx)
+        });
+        match done {
+            PreviousCopy::Copied { clear_after } => {
+                let copied = Copied {
+                    key: key.clone(),
+                    field: None,
+                    from: None,
+                    side: None,
+                    label: tr!("main.password.previous"),
+                    clears_after: clear_after,
+                    flash: true,
+                };
+                self.was_copied(copied, cx);
+            }
+            PreviousCopy::NothingToCopy => {
+                self.say(PanelError::NothingToCopy(Value::Password).text(), cx);
+            }
+            PreviousCopy::Failed => {
+                self.say(PanelError::CopyFailed(Value::Password).text(), cx);
+            }
+        }
+    }
+
+    /// The clipboard has it, and the window says so until it is cleared.
+    fn was_copied(&mut self, copied: Copied, cx: &mut Context<Self>) {
         self.own_copies += 1;
-        self.face = match clears_after {
+        self.face = match copied.clears_after {
             Some(time) => Face::Running(time.as_secs() + u64::from(time.subsec_nanos() > 0)),
             None => Face::Kept,
         };
@@ -455,7 +547,6 @@ impl MainView {
                 }
             });
         }));
-        true
     }
 
     /// The name of a field as the page shows it.
@@ -468,9 +559,9 @@ impl MainView {
             .and_then(|page| page.fields.iter().find(|line| line.id == *field));
         match (shown, field) {
             (Some(line), _) => line.label.clone(),
-            (None, FieldId::User) => tr!("main.field.user"),
-            (None, FieldId::Password) => tr!("main.field.password"),
-            (None, FieldId::Address) => tr!("main.field.address"),
+            (None, FieldId::User) => tr!("editor.label.user"),
+            (None, FieldId::Password) => tr!("editor.label.password"),
+            (None, FieldId::Address) => tr!("editor.label.address"),
             (None, FieldId::Code) => tr!("glossary.one_time_code"),
             (None, FieldId::Custom(name)) => name.label(),
         }
@@ -557,13 +648,14 @@ impl MainView {
         self.page_pane.update(cx, |_, cx| cx.notify());
     }
 
-    /// ⌘Y: a look at the password.
+    /// ⌘Y: a look at the password, or at the PIN of a card.
     pub(super) fn show_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.live_or_say(window, cx).is_none() {
             return;
         }
         let now = cx.background_executor().now();
-        self.vm.reveal(FieldId::Password, RevealBy::Key, now);
+        let field = self.meant_by_keys(FieldId::Password);
+        self.vm.reveal(field, RevealBy::Key, now);
         self.acted(window, cx);
         self.page_pane.update(cx, |_, cx| cx.notify());
     }
@@ -598,7 +690,7 @@ impl MainView {
     /// and not with the button that was clicked. Somebody who came with Tab
     /// stays where they are.
     pub(super) fn back_to_the_list(
-        &self,
+        &mut self,
         click: &ClickEvent,
         window: &mut Window,
         cx: &mut Context<Self>,

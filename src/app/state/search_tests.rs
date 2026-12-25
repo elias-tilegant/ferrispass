@@ -563,7 +563,7 @@ fn every_implicit_selection_site_rebuilds_the_list() {
         "clear_search",
         "create_entry",
         "create_group",
-        "run_entry_mutation",
+        "show_without_entry",
         "run_group_mutation",
         "replace_database_for_session",
         // `FirstLook::at`, for a vault that was just unlocked.

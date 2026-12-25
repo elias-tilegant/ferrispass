@@ -315,6 +315,15 @@ pub struct Tool {
     keys: Option<&'static str>,
 }
 
+/// A chevron is as small at the end of a field that is typed in as at the end
+/// of one that is only picked: the two stand side by side.
+fn glyph_size(icon: FpIcon) -> IconSize {
+    match icon {
+        FpIcon::ChevronDown => IconSize::Chip12,
+        _ => IconSize::Standard16,
+    }
+}
+
 impl Tool {
     /// `name` says what the tool does and to what, such as "Copy password".
     /// VoiceOver reads it, and the tooltip shows it.
@@ -434,7 +443,7 @@ impl Tool {
             .rounded(px(dimension::RADIUS_MD))
             .hover(move |style| style.bg(hover))
             .child(match self.face {
-                Face::Glyph(icon) => glyph(icon, IconSize::Standard16)
+                Face::Glyph(icon) => glyph(icon, glyph_size(icon))
                     .text_color(ink)
                     .when(!self.done, |icon| {
                         icon.group_hover(GROUP, move |style| style.text_color(over))
@@ -502,6 +511,7 @@ pub struct QuietVerb {
     chevron: Option<FpIcon>,
     expanded: Option<bool>,
     short: Option<SharedString>,
+    as_wide_as: Option<SharedString>,
     narrow: bool,
     wordless: bool,
     busy: bool,
@@ -529,6 +539,7 @@ impl QuietVerb {
             chevron: None,
             expanded: None,
             short: None,
+            as_wide_as: None,
             narrow: false,
             wordless: false,
             busy: false,
@@ -545,6 +556,13 @@ impl QuietVerb {
         self
     }
 
+    /// At least as wide as with `words`, which stand there at other times. So
+    /// nothing moves when they change.
+    pub fn as_wide_as(mut self, words: impl Into<SharedString>) -> Self {
+        self.as_wide_as = Some(words.into());
+        self
+    }
+
     /// The same words wherever it stands. The label is there for VoiceOver and
     /// in the tooltip.
     pub fn always_short(mut self, words: impl Into<SharedString>) -> Self {
@@ -556,7 +574,7 @@ impl QuietVerb {
     /// where the entry is narrow, and in a field with its glyph alone. Every
     /// part of the entry sets it for the verbs it is given.
     pub(in crate::ui::ds::components) fn in_shape(mut self, shape: EntryShape) -> Self {
-        self.narrow = shape.narrow();
+        self.narrow |= shape.narrow();
         self.wordless = shape.narrow() && self.size == VerbSize::Field && self.icon.is_some();
         self
     }
@@ -753,7 +771,21 @@ impl QuietVerb {
                 }
                 drawn(icon, IconSize::Standard16)
             }))
-            .children((!self.wordless).then(|| CutValue::at_end(label).or(fewer)))
+            .children((!self.wordless).then(|| {
+                let words = CutValue::at_end(label).or(fewer).into_any_element();
+                let Some(others) = self.as_wide_as else {
+                    return words;
+                };
+                let others = div().h_0().overflow_hidden().invisible().child(others);
+                div()
+                    .flex()
+                    .flex_col()
+                    .min_w(px(0.))
+                    .items_center()
+                    .child(words)
+                    .child(others)
+                    .into_any_element()
+            }))
             // The chevron stands 2 closer than a word would, on both sides.
             // Its box is that much smaller: a negative margin would be left
             // out of the width the verb asks for.

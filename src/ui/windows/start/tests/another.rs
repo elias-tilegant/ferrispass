@@ -9,7 +9,7 @@ use crate::app::services::activity;
 use crate::app::start::purpose::Way;
 use crate::app::{Overlay, SaveStatus};
 use crate::keepass::create::{CreateError, create_vault};
-use crate::ui::windows::main::tests::{App as Main, consultant, open as open_main};
+use crate::ui::windows::main::tests::{App as Main, consultant, open as open_main, unsaved};
 use crate::ui::windows::panel;
 use crate::ui::windows::settings::tests as options;
 
@@ -332,7 +332,7 @@ fn command_l_locks_from_this_window_as_well(cx: &mut TestAppContext) {
         }
         app.start
             .name_it_up_to_the_words(cx, &format!("Mit der Taste {n}"));
-        write_an_entry(&app, cx);
+        unsaved::begin(cx, app.main.window);
         bring_forward(app.start.window, cx);
         let service = cx.update(|cx| first_start::running(cx)).unwrap();
         lock(&app, cx);
@@ -340,10 +340,9 @@ fn command_l_locks_from_this_window_as_well(cx: &mut TestAppContext) {
         app.is_over(cx);
         assert!(!service.read_with(cx, |service, _| service.flow().holds_a_secret()));
         assert!(app.is_unlocked(cx, Path::new(WORK)), "way {n} asks first");
-        assert!(has_a_draft(&app, cx));
+        assert!(unsaved::is_there(cx));
 
-        cx.simulate_keystrokes(app.main.window, "cmd-l");
-        cx.run_until_parked();
+        unsaved::give_up(cx, app.main.window);
         assert!(!app.is_unlocked(cx, Path::new(WORK)));
     }
 }
@@ -386,7 +385,7 @@ fn a_lock_that_asks_first_keeps_it_away_as_well(cx: &mut TestAppContext) {
     let app = another(Way::New, cx);
     app.start.keys(cx, "escape");
     app.is_over(cx);
-    write_an_entry(&app, cx);
+    unsaved::begin(cx, app.main.window);
     cx.update(|cx| {
         window::open_another(app.main.state.clone(), Way::New, cx);
         menubar::lock_all(cx);
@@ -394,7 +393,7 @@ fn a_lock_that_asks_first_keeps_it_away_as_well(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(cx.update(|cx| handle(cx)).is_none());
     assert!(cx.update(|cx| first_start::running(cx)).is_none());
-    assert!(has_a_draft(&app, cx) && app.is_unlocked(cx, Path::new(WORK)));
+    assert!(unsaved::is_there(cx) && app.is_unlocked(cx, Path::new(WORK)));
 }
 
 /// Closing the main window hides FerrisPass. It does not come back because this
@@ -613,37 +612,17 @@ fn a_name_that_is_taken_is_refused(cx: &mut TestAppContext) {
 
 // -------------------------------------- the main window goes on meanwhile --
 
-/// Types into a new entry and leaves it there.
-fn write_an_entry(app: &Another, cx: &mut TestAppContext) {
-    app.main.dispatch(cx, &NewEntry);
-    cx.run_until_parked();
-    cx.simulate_input(app.main.window, "Halb fertig");
-    cx.run_until_parked();
-    assert!(has_a_draft(app, cx));
-}
-
-fn has_a_draft(app: &Another, cx: &mut TestAppContext) -> bool {
-    app.main
-        .window
-        .update(cx, |_, _, cx| {
-            crate::app::with_shared_shell(cx, |shell, cx| shell.entry_form_is_dirty(cx))
-        })
-        .unwrap()
-        .unwrap()
-}
-
 /// An entry that is not saved yet, or a question that waits for an answer,
 /// stays on screen. The new vault waits behind it, and a notice says so.
 #[gpui::test]
 fn what_somebody_is_doing_there_stays(cx: &mut TestAppContext) {
     let app = another(Way::New, cx);
-    write_an_entry(&app, cx);
+    unsaved::begin(cx, app.main.window);
     app.with_a_vault(cx, "Wartet dahinter");
     app.start.with(cx, |view, _, cx| view.sheet_done(cx));
     app.is_over(cx);
     assert_eq!(app.on_screen(cx), (Some(WORK.into()), true));
-    assert_eq!(app.main.overlay(cx), Overlay::AddEntry);
-    assert!(has_a_draft(&app, cx));
+    assert!(unsaved::is_there(cx));
     assert!(app.is_unlocked(cx, &file("Wartet dahinter")));
     assert_eq!(app.notices(cx), 1);
     let ready = app.how_to_get_to(cx, &file("Wartet dahinter"));
@@ -660,11 +639,11 @@ fn a_notice_says_no_more_than_what_is_so(cx: &mut TestAppContext) {
     let _microsoft = microsoft("Schon hier", 500);
     let copy = joined_before("Schon hier");
     let app = another(Way::Join, cx);
-    write_an_entry(&app, cx);
+    unsaved::begin(cx, app.main.window);
     bring_forward(app.start.window, cx);
     up_to_the_password(&app, cx);
     app.is_over(cx);
-    assert!(has_a_draft(&app, cx));
+    assert!(unsaved::is_there(cx));
     assert_eq!(app.notices(cx), 1);
     let listed = app.main.state.read_with(cx, |state, _| {
         let mut listed = state.recents().iter();
@@ -700,11 +679,11 @@ fn the_vault_in_front_needs_no_notice(cx: &mut TestAppContext) {
         state.open_for_test(copy.clone(), consultant());
         cx.notify();
     });
-    write_an_entry(&app, cx);
+    unsaved::begin(cx, app.main.window);
     bring_forward(app.start.window, cx);
     up_to_the_password(&app, cx);
     app.is_over(cx);
-    assert!(has_a_draft(&app, cx));
+    assert!(unsaved::is_there(cx));
     assert_eq!(app.on_screen(cx), (Some(copy), true));
     assert_eq!(app.notices(cx), 0);
     assert!(app.how_to_get_to(cx, Path::new(WORK)).is_some());
@@ -742,12 +721,12 @@ fn an_open_page_of_the_main_window_makes_room(cx: &mut TestAppContext) {
     // Somebody has begun an entry there and written nothing yet.
     app.main.dispatch(cx, &NewEntry);
     cx.run_until_parked();
-    assert_eq!(app.main.overlay(cx), Overlay::AddEntry);
+    assert!(app.main.at(cx, "fp-edit-bar").is_some());
     app.start.on(cx, Step::Sheet);
     bring_forward(app.start.window, cx);
     app.start.with(cx, |view, _, cx| view.sheet_done(cx));
     app.is_over(cx);
-    assert_eq!(app.main.overlay(cx), Overlay::None);
+    assert!(app.main.at(cx, "fp-edit-bar").is_none());
     assert_eq!(app.on_screen(cx), (Some(file("Macht Platz")), true));
 }
 
@@ -766,8 +745,8 @@ fn closing_the_sheet_leads_to_the_vault_as_well(cx: &mut TestAppContext) {
 fn quitting_waits_for_an_entry_in_the_main_window(cx: &mut TestAppContext) {
     let app = another(Way::New, cx);
     app.start.name_it_up_to_the_words(cx, "Beenden");
+    unsaved::begin(cx, app.main.window);
     for (key, action) in [("cmd-q", false), ("", true)] {
-        write_an_entry(&app, cx);
         bring_forward(app.start.window, cx);
         if action {
             cx.update(|cx| cx.dispatch_action(&actions::RestartToUpdate));
@@ -777,25 +756,8 @@ fn quitting_waits_for_an_entry_in_the_main_window(cx: &mut TestAppContext) {
         cx.run_until_parked();
         let active = cx.update(|cx| cx.active_window());
         assert_eq!(active, Some(app.main.window));
-        assert!(app.notices(cx) > 0);
-        assert_eq!(
-            app.notices_in(app.start.window, cx),
-            0,
-            "nobody sees it there"
-        );
-        assert!(has_a_draft(&app, cx));
         app.start.on(cx, Step::Confirm);
-        // Settled for the next round.
-        app.main
-            .window
-            .update(cx, |_, window, cx| {
-                crate::app::with_shared_shell(cx, |shell, cx| shell.clear_entry_form(window, cx))
-            })
-            .unwrap();
-        app.main.state.update(cx, |state, cx| {
-            state.close_overlay(cx);
-        });
-        cx.run_until_parked();
+        unsaved::keep(cx, app.main.window);
     }
 }
 

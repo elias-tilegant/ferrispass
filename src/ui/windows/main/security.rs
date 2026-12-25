@@ -19,11 +19,12 @@ use gpui::{
     WeakEntity, Window, px,
 };
 
+use super::edit::Begin;
 use super::entry::On;
 use super::list::tile;
 use super::{MainView, on};
-use crate::app::actions::EditEntry;
 use crate::app::{EntryInVault, HideError, OpenVaultId};
+use crate::keepass::EntryField;
 use crate::keepass::merge::question::Thing;
 use crate::tr;
 use crate::ui::ds::components::main_window::{
@@ -109,7 +110,7 @@ impl MainView {
     }
 
     fn open_leaving(&mut self, vault: OpenVaultId, window: &mut Window, cx: &mut Context<Self>) {
-        self.go_apart(|vm| vm.go_to_leaving(vault), window, cx);
+        self.go_apart(move |vm| vm.go_to_leaving(vault), window, cx);
     }
 
     /// Shows "Differences" of the vault that is shown, with the row of `at`, or
@@ -125,18 +126,36 @@ impl MainView {
         let Some(vault) = shown.and_then(|shown| OpenVaultId::of(shown.session())) else {
             return;
         };
-        self.go_apart(|vm| vm.go_to_differences(vault, at), window, cx);
-        self.focus_list(window, cx);
+        let at = at.cloned();
+        let opens = move |main: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            main.goes_apart(|vm| vm.go_to_differences(vault, at.as_ref()), window, cx);
+            main.focus_list(window, cx);
+        };
+        self.close_menu(window, cx);
+        self.leave_then(opens, window, cx);
     }
 
-    /// The one way in. It keeps how the window is now for the way back.
     fn go_apart(
+        &mut self,
+        goes: impl FnOnce(&mut MainWindowVm) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_menu(window, cx);
+        let opens = |main: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            main.goes_apart(goes, window, cx);
+        };
+        self.leave_then(opens, window, cx);
+    }
+
+    /// The one way in, once the form is closed. It keeps how the window is now
+    /// for the way back.
+    fn goes_apart(
         &mut self,
         goes: impl FnOnce(&mut MainWindowVm),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.close_menu(window, cx);
         // What was there before the page about a version is behind it.
         let keys = match self.leave_news(cx) {
             Some(open) => open.came_from,
@@ -193,6 +212,21 @@ impl MainView {
         self.acted(window, cx);
         self.give_back(keys.as_ref(), window, cx);
         true
+    }
+
+    /// The page leads to the lock screen of a vault that is locked, and is there
+    /// again once that is open.
+    pub(super) fn unlock_a_vault(
+        &mut self,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let opens = |main: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            main.vm.unlocks_a_vault();
+            main.open_vault_at(path, window, cx);
+        };
+        self.leave_then(opens, window, cx);
     }
 
     /// Shows the vault of the entry that was picked, when that is another one
@@ -359,9 +393,12 @@ impl MainView {
 
     fn run_advice(&mut self, action: MainAction, window: &mut Window, cx: &mut Context<Self>) {
         match action {
-            // The old window's editor, which begins in the title.
-            MainAction::ChangePassword | MainAction::EnterDetails => {
-                self.hand_on(&EditEntry, window, cx);
+            MainAction::ChangePassword => {
+                self.edit_shown(Begin::In(EntryField::Password), window, cx);
+            }
+            // Nothing but the day is over.
+            MainAction::EnterDetails => {
+                self.edit_shown(Begin::In(EntryField::Expires), window, cx);
             }
             MainAction::GoOn(next) => self.go_on_with(&next, window, cx),
         }
@@ -490,25 +527,30 @@ impl On<'_> {
             }
             advice = advice.step(drawn);
         }
+        match self.advice_action(notice) {
+            Some(action) => advice.action(action),
+            None => advice,
+        }
+    }
+
+    /// The large button of the notice.
+    pub(super) fn advice_action(&self, notice: &Notice) -> Option<MainButton> {
         // A question has its answers where the large button is. What became
         // of a press stands under that button too, so without one of its own
         // the notice has the button of the entry then.
         if self.asks() || (notice.main.is_none() && self.told().is_some()) {
-            return match self.action() {
-                Some(action) => advice.action(action),
-                None => advice,
-            };
+            return self.action();
         }
-        let Some(main) = &notice.main else {
-            return advice;
-        };
-        let button = MainButton::new("main-advice-action", shape, main.word.clone()).on_click(on(
-            this,
-            |main, click: &ClickEvent, window, cx| {
+        let main = notice.main.as_ref()?;
+        let mut button = MainButton::new("main-advice-action", self.shape, main.word.clone())
+            .on_click(on(self.this, |main, click: &ClickEvent, window, cx| {
                 main.press_advice(click, window, cx);
-            },
-        ));
-        advice.action(match self.told() {
+            }));
+        if matches!(main.action, MainAction::GoOn(_)) {
+            // The list has the mark on it, so half a name says no more.
+            button = button.short(tr!("security.saved.next_short"));
+        }
+        Some(match self.told() {
             Some(line) => button.state(line),
             None => button,
         })
@@ -608,8 +650,7 @@ fn overview(
         let unlock = QuietVerb::new(id("main-security-unlock"), vault.verb.clone())
             .description(vault.title.clone())
             .on_click(on(this, move |main, _: &ClickEvent, window, cx| {
-                main.vm.unlocks_a_vault();
-                main.open_vault_at(path.clone(), window, cx);
+                main.unlock_a_vault(path.clone(), window, cx);
             }));
         parts.push(
             MarkedRow::new(

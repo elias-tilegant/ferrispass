@@ -303,7 +303,7 @@ fn a_menu_that_goes_leaves_return_to_nothing_on_security(cx: &mut TestAppContext
     app.left_alone(cx, &mail, "enter");
     app.wait(cx, READ);
     app.keys(cx, "enter");
-    assert!(matches!(app.overlay(cx), Overlay::EditEntry { .. }));
+    assert_eq!(app.edited(cx), app.shown(cx));
 }
 
 /// The same with the keyboard in the sidebar. Once the menu is gone it is on

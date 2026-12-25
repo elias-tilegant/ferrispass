@@ -53,10 +53,21 @@ impl AppState {
             return;
         }
 
+        // Whoever ends this doubt sends what is saved by then. What waited here
+        // would go out later than that, and be older.
+        if self.settings_are_in_doubt(target) {
+            return;
+        }
+
         // One push per vault at a time - see `syncs_in_flight`. Queue a
         // follow-up instead of racing; it runs once the in-flight push
-        // completes and uses the newest request's exact session + bytes.
-        if let Some(queued) = self.syncs_in_flight.get_mut(target) {
+        // completes and uses the newest request's exact session + bytes. A
+        // vault that was disconnected meanwhile has nothing to wait for.
+        let may_sync = self.has_sync_binding_for(target)
+            || !known_to_have_no_sync_config(crate::sync::config::config_path_for(target));
+        if let Some(queued) = self.syncs_in_flight.get_mut(target)
+            && may_sync
+        {
             queued.queue(QueuedSyncRequest {
                 session,
                 interactive,
@@ -530,6 +541,7 @@ impl AppState {
         else {
             return;
         };
+        self.their_change_comes(target, cx);
 
         let Some(keys) = self.keys_of_the_cloud_copy(target, session.vault) else {
             // Vault was locked between issuing the upload and the 412
@@ -621,7 +633,7 @@ impl AppState {
                 let editing = matches!(
                     self.overlay,
                     Overlay::AddEntry | Overlay::EditEntry { .. } | Overlay::AddGroup { .. }
-                );
+                ) || self.has_an_unsaved_form_of(session.vault, cx);
                 let plan = RemoteMergePlan::of(&report, target_is_active, interactive, editing);
                 if plan == RemoteMergePlan::AutoMerge {
                     let auto_merged_count = report.remote_only.len() + report.auto_resolved.len();
@@ -850,12 +862,14 @@ impl AppState {
 
         // An answer counts only for the vault it was given for. If that has
         // changed since, `commit_merged_for` saves it and asks again.
-        if let Some(document) = self.document_for_session(&target, session.vault)
+        if let SyncStatus::Conflict(state) = &self.sync_status
+            && let Some(document) = self.document_for_session(&target, session.vault)
             && document.generation() == base_generation
         {
             // New icons show as none for as long as the save takes, which
             // decodes them in the background and puts them in place.
-            let answered = DecodedDatabase::of_known(merged.clone(), document.known_icons());
+            let icons = document.known_icons();
+            let answered = document.answered(merged.clone(), &state.remote_db, &state.picks, icons);
             self.replace_database_for_session(&target, session.vault, answered, cx);
             if let Some(answered) = self.document_generation_for_session(&target, session.vault) {
                 base_generation = answered;

@@ -213,11 +213,12 @@ impl MainView {
 
     /// Whether the page of the model is ([`MainWindowVm::page`]): the entry, or
     /// what stands there without one. Whatever else takes that place says so
-    /// here.
+    /// here. The form is one of them, and its verbs have a way of their own
+    /// (`edit/answer.rs`): what is in it is not what is saved.
     ///
     /// [`MainWindowVm::page`]: crate::ui::vm::main::MainWindowVm::page
     pub(super) fn page_is_on_screen(&self) -> bool {
-        self.list_is_on_screen()
+        self.list_is_on_screen() && !self.is_editing()
     }
 
     /// The entry on the screen, or the folder. The keys, the menus and the menu
@@ -237,6 +238,12 @@ impl MainView {
             starred,
             trash_is_off: self.vm.trash_is_off(),
         })
+    }
+
+    /// The page of the versions, unless a new entry or the page about a version
+    /// has its place.
+    pub(super) fn the_versions(&self) -> Option<TheVersions> {
+        self.vm.the_versions().filter(|_| self.page_is_on_screen())
     }
 
     pub(super) fn the_buttons(&self) -> Option<TheButtons> {
@@ -265,10 +272,6 @@ impl MainView {
             entry: self.the_entry(),
             does: self.advised()?,
         })
-    }
-
-    pub(super) fn the_versions(&self) -> Option<TheVersions> {
-        self.vm.the_versions().filter(|_| self.page_is_on_screen())
     }
 
     /// The difference the page asks about.

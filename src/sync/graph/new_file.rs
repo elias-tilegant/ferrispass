@@ -62,6 +62,10 @@ pub enum NotMade {
     NameIsTaken,
     #[error("there is no room left in OneDrive")]
     NoRoom,
+    /// Something else has the name of the folder: a file, or a shortcut to a
+    /// folder of somebody else. Trying again does not help.
+    #[error("OneDrive has something else that is called {FOLDER}")]
+    FolderIsTaken,
     #[error("no file was made: {0}")]
     Nothing(#[from] GraphError),
     /// The last part was sent, no answer came, and nobody could look then. Whoever
@@ -103,7 +107,7 @@ pub fn make(name: &str, bytes: &Arc<Vec<u8>>, token: &AccessToken) -> Result<New
         &format!("{GRAPH_BASE}/me/drive?$select=id"),
         token,
     )?)?;
-    let folder = folder(&drive.id, token).map_err(not_made)?;
+    let folder = folder(&drive.id, token)?;
     let place = Place {
         address: format!(
             "{GRAPH_BASE}/drives/{}/items/{folder}:/{}:",
@@ -176,7 +180,7 @@ struct Folder {
 }
 
 /// The id of [`FOLDER`], which is made if it is not there.
-fn folder(drive: &str, token: &AccessToken) -> Result<String, GraphError> {
+fn folder(drive: &str, token: &AccessToken) -> Result<String, NotMade> {
     let here = format!("{GRAPH_BASE}/drives/{drive}/root:/{FOLDER}?$select=id,folder,remoteItem");
     let body = match if_there(http_get(&here, token))? {
         Some(body) => body,
@@ -188,13 +192,13 @@ fn folder(drive: &str, token: &AccessToken) -> Result<String, GraphError> {
             match post(&root, &new, token) {
                 // Another device has made it meanwhile.
                 Err(GraphError::Status { status: 409, .. }) => http_get(&here, token)?,
-                made => made?,
+                made => made.map_err(not_made)?,
             }
         }
     };
     let found: Folder = parse_json(&body)?;
     if found.folder.is_none() || found.remote_item.is_some() {
-        return Err(GraphError::MissingField("folder"));
+        return Err(NotMade::FolderIsTaken);
     }
     Ok(found.id)
 }

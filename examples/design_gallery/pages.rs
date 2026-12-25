@@ -52,6 +52,7 @@ use gpui_component::input::InputState;
 use zeroize::Zeroizing;
 
 use crate::about;
+use crate::main_window::editor::Moment as Editing;
 use crate::main_window::{self, Scene};
 use crate::news;
 use crate::settings;
@@ -112,6 +113,9 @@ pub enum Page {
     AnUpdate,
     Security,
     Settings,
+    /// The editor of an entry in one of its states, in both sizes of the
+    /// window.
+    Editor(Editing),
     FirstStart,
     FirstStartShared,
     About,
@@ -121,8 +125,27 @@ pub enum Page {
 }
 
 impl Page {
-    /// The pages in the order of the list.
-    pub const ALL: &'static [Page] = &[
+    /// The pages in the order of the list, the states of the editor after its
+    /// parts.
+    pub const ALL: &'static [Page] = &{
+        let mut all = [Page::Button; Self::FIRST.len() + Editing::ALL.len() + Self::LAST.len()];
+        let mut at = 0;
+        while at < all.len() {
+            let editor = Self::FIRST.len();
+            let last = editor + Editing::ALL.len();
+            all[at] = if at < editor {
+                Self::FIRST[at]
+            } else if at < last {
+                Page::Editor(Editing::ALL[at - editor])
+            } else {
+                Self::LAST[at - last]
+            };
+            at += 1;
+        }
+        all
+    };
+
+    const FIRST: [Page; 24] = [
         Page::Button,
         Page::IconButton,
         Page::Shortcut,
@@ -147,6 +170,9 @@ impl Page {
         Page::MainWindowPrivate,
         Page::MainWindowNoFolders,
         Page::MainWindowEditor,
+    ];
+
+    const LAST: [Page; 11] = [
         Page::MainWindowHardCases,
         Page::WhatsNew,
         Page::AnUpdate,
@@ -187,6 +213,7 @@ impl Page {
             Page::MainWindowPrivate => "Main window, a private vault",
             Page::MainWindowNoFolders => "Main window, no folders",
             Page::MainWindowEditor => "Editor parts",
+            Page::Editor(moment) => moment.named().0,
             Page::MainWindowHardCases => "Main window, long names",
             Page::WhatsNew => "What's new",
             Page::AnUpdate => "An update",
@@ -228,6 +255,7 @@ impl Page {
             | Page::MainWindowPrivate
             | Page::MainWindowNoFolders
             | Page::MainWindowEditor
+            | Page::Editor(_)
             | Page::MainWindowHardCases => &["main_window"],
             Page::WhatsNew | Page::AnUpdate => &["news"],
             Page::Security => &["security"],
@@ -281,6 +309,7 @@ impl Page {
             Page::MainWindowPrivate => "gallery-main-window-private",
             Page::MainWindowNoFolders => "gallery-main-window-no-folders",
             Page::MainWindowEditor => "gallery-main-window-editor",
+            Page::Editor(moment) => moment.named().1,
             Page::MainWindowHardCases => "gallery-main-window-hard-cases",
             Page::WhatsNew => "gallery-whats-new",
             Page::AnUpdate => "gallery-an-update",
@@ -407,6 +436,24 @@ fn whole_window(samples: &Samples, scene: Scene, width: f32, height: f32, cx: &A
     main_window::window(&samples.window, scene, width, height, cx)
 }
 
+/// The editor in one of its states, in a window of the standard size and in
+/// the smallest one.
+fn editor_windows(samples: &Samples, moment: Editing, cx: &App) -> Div {
+    let windows = [
+        ("editor", &samples.window, (1180., 760.)),
+        ("editor-small", &samples.small_window, (900., 600.)),
+    ];
+    div()
+        .flex()
+        .flex_col()
+        .gap(u(dimension::SPACE_24))
+        .children(windows.map(|(id, samples, size)| {
+            div()
+                .id(id)
+                .child(main_window::editor::window(samples, moment, size, cx))
+        }))
+}
+
 /// `page` with its heading.
 pub fn page(page: Page, samples: &Samples, cx: &App) -> AnyElement {
     let body = match page {
@@ -436,6 +483,7 @@ pub fn page(page: Page, samples: &Samples, cx: &App) -> AnyElement {
         Page::MainWindowEditor => {
             main_window::editor_parts::page(&samples.window, &samples.small_window, cx)
         }
+        Page::Editor(moment) => editor_windows(samples, moment, cx),
         Page::MainWindowHardCases => main_window::hard_cases::page(&samples.window, cx),
         Page::WhatsNew => news::page(&samples.news, &samples.window, news::RUNNING, cx),
         Page::AnUpdate => news::page(&samples.news, &samples.window, news::OFFERED, cx),

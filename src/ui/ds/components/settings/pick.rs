@@ -276,6 +276,7 @@ impl RenderOnce for Pick {
                 speaks: Speaks::Menu,
                 focus: Some(list),
                 hands,
+                room: None,
             }
             .build(window, cx);
             let (side, corner) = if self.from_the_left {

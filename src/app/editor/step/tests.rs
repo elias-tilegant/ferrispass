@@ -18,6 +18,13 @@ fn entry(title: &str, url: &str) -> EntryDraft {
     }
 }
 
+fn cabin() -> EntryDraft {
+    EntryDraft {
+        custom_fields: vec![field("SSID", "Seven Gulls")],
+        ..entry("Cabin", "")
+    }
+}
+
 fn vpn(url: &str) -> EntryDraft {
     EntryDraft {
         custom_fields: vec![field("REMOTE_CLIENT", "Citrix")],
@@ -49,6 +56,7 @@ fn it_says_where_else_the_password_has_to_change() {
             entry("Mail", ""),
             "After saving, change it where you sign in with it too.",
         ),
+        (cabin(), "After saving, change it in the router too."),
         (
             entry("Database", "ssh://mw-db02.north.example:22"),
             "After saving, change it on mw-db02 too.",
@@ -64,6 +72,17 @@ fn it_says_where_else_the_password_has_to_change() {
         (
             system(),
             "After saving, change it in NHP 100 too, or it won't work there.",
+        ),
+        // A name nobody can see is none.
+        (
+            EntryDraft {
+                custom_fields: vec![
+                    field("SAP_HOST", "sap.example"),
+                    field("SAP_INSTANCE", "00"),
+                ],
+                ..entry("\u{200b}", "")
+            },
+            "After saving, change it in the SAP system too, or it won't work there.",
         ),
     ] {
         assert_eq!(said(&entry)[0], before, "{} {}", entry.title, entry.url);
@@ -82,6 +101,14 @@ fn every_kind_has_its_sentences_in_german() {
                 "Ändere es nach dem Sichern auch auf der Website.".to_string(),
                 format!("{kept} auf der Website."),
                 format!("{saved} auf der Website."),
+            ],
+        ),
+        (
+            cabin(),
+            [
+                "Ändere es nach dem Sichern auch im Router.".to_string(),
+                format!("{kept} im Router."),
+                format!("{saved} im Router."),
             ],
         ),
         (
@@ -152,4 +179,58 @@ fn nothing_is_said_unless_a_password_was_replaced_by_a_roll() {
     });
     had_none.roll_password(rule());
     assert_eq!(had_none.after_roll(false), None);
+}
+
+/// It is told the same before and after saving, whatever kind is on screen.
+#[test]
+fn a_system_without_a_name_still_has_to_know_the_password() {
+    let mut unnamed = system();
+    unnamed.title = String::new();
+    let [before, lost, after] = said(&unnamed);
+    assert_eq!(
+        before,
+        "After saving, change it in the SAP system too, or it won't work there."
+    );
+    assert!(lost.ends_with("you may still need it in the SAP system."));
+    assert!(after.starts_with("The SAP system does not know the new password yet."));
+    let german = shown_in::with(Language::German, || said(&unnamed));
+    assert!(german[0].contains("auch im SAP-System, sonst"));
+    assert!(german[2].starts_with("Das SAP-System kennt"));
+
+    let mut as_login = editor(&system());
+    as_login.set_kind(EditKind::Login);
+    as_login.roll_password(rule());
+    let Some(AfterRoll::Kept { next, .. }) = as_login.after_roll(true) else {
+        panic!("the old one stays");
+    };
+    assert_eq!(next, said(&system())[0]);
+}
+
+#[test]
+fn the_same_password_again_replaces_nothing() {
+    let short = PasswordRule::new(RuleKind::Digits).with_length(4);
+    let mut pin = entry("Door", "");
+    let mut first = editor(&pin);
+    first.roll_password(short);
+    pin.password = first.fields().password.clone();
+    let mut same = editor(&pin);
+    // One in ten thousand is the one it had.
+    while same.fields().password != pin.password || same.rolled().is_none() {
+        same.roll_password(short);
+    }
+    assert_eq!(same.after_roll(true), None);
+}
+
+#[test]
+fn what_is_said_is_not_printed() {
+    let server = entry("Database", "ssh://mw-db02.north.example:22");
+    let mut rolled = editor(&server);
+    rolled.roll_password(rule());
+    let text = format!(
+        "{:?} {:?} {:?}",
+        rolled.after_roll(true),
+        rolled.after_roll(false),
+        open_step(&server, true)
+    );
+    assert!(text.contains("Kept") && !text.contains("mw-db02"));
 }

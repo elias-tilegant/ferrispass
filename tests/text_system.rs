@@ -331,7 +331,8 @@ mod macos {
             .expect("start this test binary again");
         assert!(
             output.status.success(),
-            "the start without the bundled fonts failed:\n{}",
+            "the start without the bundled fonts failed, {}:\n{}",
+            output.status,
             String::from_utf8_lossy(&output.stderr)
         );
     }

@@ -19,8 +19,7 @@ use keepass::db::{AttachmentRef, Entry, EntryRef, Icon, Times, fields};
 use zeroize::Zeroizing;
 
 use super::{
-    EntryTimes, FAVORITE_TAG, MutationError, VaultDocument, expires_at, find_entry_id,
-    next_change_time,
+    EntryTimes, MutationError, VaultDocument, expires_at, find_entry_id, is_star, next_change_time,
 };
 use crate::custom_icon::CustomIcons;
 use crate::domain::{VaultEntry, start_of, whole};
@@ -240,6 +239,11 @@ pub enum BroughtBack {
     /// The entry or its history is not what the list was read from.
     Changed,
     InTrash,
+    /// An edit of the entry is not in the file yet, see
+    /// [`VaultDocument::has_unsaved_edit`]. Until then it can be given up, and
+    /// a version on top of it would be neither the edit nor what was there
+    /// without it.
+    EditWaits,
     /// What the entry holds now would be lost, and nobody has said yes to
     /// that.
     WouldLoseNow,
@@ -358,6 +362,9 @@ impl VaultDocument {
         if changes.is_empty() {
             return Ok(BroughtBack::IsTheSame);
         }
+        if self.has_unsaved_edit(entry_id) {
+            return Ok(BroughtBack::EditWaits);
+        }
         if !lose_now && costs(&entry, number).loses_now {
             return Ok(BroughtBack::WouldLoseNow);
         }
@@ -370,12 +377,17 @@ impl VaultDocument {
             .map(|(name, file)| (name.to_string(), file.data.clone()))
             .collect();
         let version = Entry::clone(&version);
-        let changed_at = next_change_time([entry.times.last_modification]);
+        // Later than the versions too. One can be newer than the entry, and it
+        // would be there twice if the entry got its time with all it holds.
+        let versions = entry.history.iter().flat_map(|it| it.get_entries());
+        let times = versions.map(|version| version.times.last_modification);
+        let after_the_entry = next_change_time([entry.times.last_modification]);
+        let changed_at = times
+            .map(|time| next_change_time([time]))
+            .fold(after_the_entry, Ord::max);
 
         if new_password {
             self.strengths.forget(id);
-            // The one that was still to be changed somewhere is gone.
-            self.mark_step(entry_id, false);
         }
         let mut entry = self
             .database
@@ -551,10 +563,6 @@ fn part_of(key: &str) -> VersionPart<&str> {
         _ if key.starts_with("KPEX_PASSKEY_") => VersionPart::Passkey,
         _ => VersionPart::Field(key),
     }
-}
-
-fn is_star(tag: &str) -> bool {
-    tag.eq_ignore_ascii_case(FAVORITE_TAG)
 }
 
 /// The tags in no order, and whether the star is among them.

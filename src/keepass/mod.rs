@@ -16,15 +16,15 @@ mod save_trouble;
 pub use document::{
     BroughtBack, Costs, Deleted, Difference, EditDone, EditMerge, EditOutcome, Editing, EntryDraft,
     EntryField, EntryFile, EntryPast, EntryTimes, EntryVersion, EntryVersions, FAVORITE_TAG,
-    FieldQuestion, FieldValue, FieldWrite, FileNames, FileTrouble, HeldEntry, HistorySeen,
+    FieldQuestion, FieldValue, FieldWrite, FileNames, FileTrouble, GivenUp, HeldEntry, HistorySeen,
     KnownStrength, MutationError, OneTimeKey, OpenedEntry, OtpDisplay, PasswordStamp,
     PasswordState, PasswordToEstimate, PublishedBytes, SaveAbortHandle, SaveError, SavePayload,
     SaveReceipt, StrengthReport, VaultDocument, VersionPart, WholeVersion, check_one_time_key,
-    is_reference, merge_edit, one_time_code_at, period_of_one_time_code,
+    is_reference, is_star, merge_edit, one_time_code_at, period_of_one_time_code,
 };
 pub(crate) use document::{
-    ChangedFile, DecodedDatabase, KeyNumber, NewKey, OpenSince, Unmergeable, history_cap,
-    is_wrong_key, key_from_sources, open_with_one_of, publish_new_no_clobber,
+    ChangedFile, DecodedDatabase, KeyNumber, NewKey, Unmergeable, history_cap, is_wrong_key,
+    key_from_sources, open_with_one_of, publish_new_no_clobber,
 };
 #[cfg(test)]
 pub(crate) use history::archive;

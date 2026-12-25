@@ -55,8 +55,12 @@ versions:
     de: Mehr zeigen
   # A sync or a change of one's own while the list was on the screen.
   changed:
-    en: The entry has just changed. This is the new list.
-    de: Der Eintrag hat sich gerade geändert. Das ist die neue Liste.
+    en: The entry has just changed.
+    de: Der Eintrag hat sich gerade geändert.
+  # After it, where that was the list.
+  new_list:
+    en: This is the new list.
+    de: Das ist die neue Liste.
   # A field of an earlier version, for what is said of a copy elsewhere:
   # "Password (earlier) copied, 7 s left".
   from_before:
@@ -75,9 +79,6 @@ versions:
     files:
       en: Files
       de: Dateien
-    tags:
-      en: Tags
-      de: Tags
     star:
       en: Favorite
       de: Favorit
@@ -152,6 +153,10 @@ versions:
   in_trash:
     en: The entry is in the trash. Restore it first, then a version can come back.
     de: Der Eintrag ist im Papierkorb. Stell ihn zuerst wieder her, dann kann eine Version zurückkommen.
+  # A save is on its way or has failed.
+  edit_waits:
+    en: Your last change to this entry is not saved yet. After that you can bring back an earlier version.
+    de: Deine letzte Änderung an diesem Eintrag ist noch nicht gesichert. Danach kannst du eine frühere Version zurückholen.
   # Under the large button of the entry, afterwards.
   brought_back:
     en: Brought back. The entry as it was is now the newest earlier version.

@@ -17,15 +17,16 @@ use std::rc::Rc;
 
 use gpui::{
     App, Bounds, Div, ElementId, FocusHandle, HighlightStyle, InteractiveElement as _, IntoElement,
-    KeyDownEvent, Keystroke, MouseButton, ParentElement, Pixels, Role, ScrollHandle, SharedString,
-    Stateful, StatefulInteractiveElement as _, Styled as _, Window, accesskit, canvas, deferred,
-    div, point, prelude::FluentBuilder as _, px,
+    KeyDownEvent, Keystroke, MouseButton, MouseDownEvent, ParentElement, Pixels, Role,
+    ScrollHandle, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window,
+    accesskit, canvas, deferred, div, point, prelude::FluentBuilder as _, px,
 };
 
 use super::super::action_list::box_shadows;
 use super::super::keycap::{keys_text, parse_keys};
+use super::editor::width_of;
 use super::mark::VaultMark;
-use super::name::FadingName;
+use super::name::{FadingName, Fitting};
 use super::nodes::spoken;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
@@ -38,9 +39,19 @@ pub(super) const DROP_ROW: f32 = 28.;
 /// How much further in each level of a tree is, in points.
 const LEVEL: f32 = 16.;
 
+/// The levels under this one are no further in.
+const DEEPEST: usize = 6;
+
 /// How far a list starts left of its word where the tile stands right before
 /// that, in points: over everything under the word, and clear of the tile.
 pub(super) const BY_TILE: f32 = 8.;
+
+/// The sign a row begins with, and how far apart the parts of a row are, in
+/// points. The end of a row stands a little further off, and from the edge.
+const SIGN: f32 = 16.;
+const APART: f32 = 10.;
+const BEFORE_END: f32 = APART + dimension::SPACE_8;
+const BY_END: f32 = 10.;
 
 /// Between a list and the lower edge of the entry, in pixels.
 const FOOT: f32 = dimension::SPACE_12;
@@ -164,8 +175,41 @@ impl DropRow {
         self.chosen == Some(true)
     }
 
+    /// How wide a list has to be for all of the row, with its text in `style`,
+    /// in points.
+    pub(super) fn width(&self, style: TextStyle, window: &Window) -> f32 {
+        let plain = TextStyle::Callout.weight();
+        let weight = if self.is_chosen() {
+            TextStyle::Headline.weight()
+        } else {
+            plain
+        };
+        let caption = |words: &str| {
+            let words = width_of(
+                words,
+                TextStyle::Caption,
+                TextStyle::Caption.weight(),
+                window,
+            );
+            BEFORE_END + words + BY_END
+        };
+        let end = match &self.end {
+            End::Words(words) => caption(words),
+            End::Keys(keys) => caption(&keys_text(&parse_keys(keys))),
+            End::Digit(digit) => caption(&digit.to_string()),
+            End::Sample(sample) => caption(sample),
+            End::Check if self.is_chosen() => BEFORE_END + SIGN + BY_END,
+            End::Check | End::Nothing | End::KeysUnseen(_) => dimension::SPACE_6,
+        };
+        let behind = self.behind.as_ref();
+        let behind = behind.map(|words| APART + width_of(words, TextStyle::Callout, plain, window));
+        let begins = dimension::SPACE_8 + LEVEL * steps_in(self.level) + SIGN + APART;
+        let label = width_of(&self.label, style, weight, window);
+        2. * dimension::SPACE_6 + begins + label + behind.unwrap_or_default() + end
+    }
+
     /// What VoiceOver reads after the label.
-    fn description(&self) -> Option<SharedString> {
+    pub fn description(&self) -> Option<SharedString> {
         self.behind.clone().or_else(|| match &self.end {
             End::Words(words) => Some(words.clone()),
             _ => None,
@@ -195,20 +239,23 @@ pub(in crate::ui::ds::components) enum Typed {
 /// What `key` does in a list of `rows` with the mark on `at`. The mark stops
 /// at the ends.
 pub(super) fn act(key: &Keystroke, rows: &[DropRow], at: usize, typed: Typed) -> Option<Act> {
-    let last = rows.len().checked_sub(1)?;
-    let at = at.min(last);
     let held = key.modifiers;
     if held.platform || held.control || held.alt || held.function {
         return None;
     }
+    // Nothing behind an open list is reached with Tab, not even when there is
+    // nothing in it.
+    if matches!(key.key.as_str(), "escape" | "tab") {
+        return Some(Act::Close);
+    }
+    let last = rows.len().checked_sub(1)?;
+    let at = at.min(last);
     match key.key.as_str() {
         "up" => Some(Act::Move(at.saturating_sub(1))),
         "down" => Some(Act::Move((at + 1).min(last))),
         "home" => Some(Act::Move(0)),
         "end" => Some(Act::Move(last)),
         "enter" | "space" => Some(Act::Pick(at)),
-        // Nothing behind an open list is reached with Tab.
-        "escape" | "tab" => Some(Act::Close),
         _ => {
             let typed_char = key.key_char.as_deref()?.chars().next()?;
             match typed {
@@ -284,6 +331,14 @@ pub(in crate::ui::ds::components) enum Speaks {
     Menu,
     Tree,
     Radios,
+    /// A row that belongs to no list, such as the one under a tree.
+    Button,
+}
+
+/// How many steps a row is in. A folder that is very deep still has room for
+/// its name.
+fn steps_in(level: Option<usize>) -> f32 {
+    level.unwrap_or(0).min(DEEPEST) as f32
 }
 
 /// The row `at` of a list with the id `list`.
@@ -312,7 +367,8 @@ pub(super) fn row(
         .flex_none()
         .items_center()
         .justify_center()
-        .w(u(16.))
+        .w(u(SIGN))
+        .mr(u(APART))
         .map(|this| match row.sign {
             Sign::Glyph(icon) => this.child(sign(icon)),
             Sign::Vault(mark) => this.child(mark),
@@ -341,9 +397,8 @@ pub(super) fn row(
             .child(words)
     };
     let ends = match &row.end {
-        End::Nothing | End::KeysUnseen(_) => None,
+        End::Nothing | End::Keys(_) | End::KeysUnseen(_) => None,
         End::Words(words) => Some(caption(words.clone())),
-        End::Keys(keys) => Some(caption(keys_text(&parse_keys(keys)))),
         End::Digit(digit) => Some(caption(digit.to_string().into())),
         End::Sample(sample) => Some(
             // A space of mono is as wide as a letter, and two groups would
@@ -369,9 +424,22 @@ pub(super) fn row(
         End::Digit(digit) => Some(digit.to_string().into()),
         _ => None,
     };
+    // They are in the menu bar as well, so the words go before them.
+    let seen_keys = match &row.end {
+        End::Keys(keys) => {
+            let keys = caption(keys_text(&parse_keys(keys)))
+                .debug_selector(|| "fp-drop-keys".into())
+                .pr(u(BY_END - dimension::SPACE_6));
+            let height = u(TextStyle::Caption.line_height());
+            let keys = Fitting::of([keys], "", height).at_the_end();
+            Some(keys.or_nothing(u(BEFORE_END)))
+        }
+        _ => None,
+    };
     let role = match (speaks, row.chosen) {
         (Speaks::Tree, _) => Role::TreeItem,
         (Speaks::Radios, _) => Role::RadioButton,
+        (Speaks::Button, _) => Role::Button,
         (Speaks::Menu, Some(_)) => Role::MenuItemRadio,
         (Speaks::Menu, None) => Role::MenuItem,
     };
@@ -407,11 +475,10 @@ pub(super) fn row(
         .relative()
         .flex()
         .items_center()
-        .gap(u(10.))
         .min_h(u(DROP_ROW))
-        .pl(u(dimension::SPACE_8 + LEVEL * row.level.unwrap_or(0) as f32))
+        .pl(u(dimension::SPACE_8 + LEVEL * steps_in(row.level)))
         .pr(u(if ends.is_some() {
-            10.
+            BY_END
         } else {
             dimension::SPACE_6
         }))
@@ -439,6 +506,7 @@ pub(super) fn row(
             behind.style().flex_shrink = Some(1000.);
             behind
                 .flex()
+                .ml(u(APART))
                 .min_w(px(0.))
                 .text_style(TextStyle::Callout)
                 .text_color(colors.text_secondary.hsla)
@@ -450,10 +518,11 @@ pub(super) fn row(
                 .flex()
                 .flex_1()
                 .flex_shrink_0()
-                .pl(u(dimension::SPACE_8))
+                .pl(u(BEFORE_END))
                 .justify_end()
                 .child(end)
-        }));
+        }))
+        .children(seen_keys);
     div().flex().flex_col().flex_none().w_full().child(row)
 }
 
@@ -493,6 +562,8 @@ pub(in crate::ui::ds::components) struct DropList {
     pub speaks: Speaks,
     pub focus: Option<FocusHandle>,
     pub hands: Hands,
+    /// The room it hangs in. Rows without room scroll.
+    pub room: Option<HangRoom>,
 }
 
 impl DropList {
@@ -506,11 +577,28 @@ impl DropList {
         let role = match self.speaks {
             Speaks::Menu => Role::Menu,
             Speaks::Tree => Role::Tree,
-            Speaks::Radios => Role::RadioGroup,
+            Speaks::Radios | Speaks::Button => Role::RadioGroup,
         };
-        let drawn = rows(&self.id, &self.rows, self.at, self.speaks, &self.hands, cx);
+        // There may be fewer rows than a moment ago. What Return takes is the
+        // row with the mark.
+        let at = self.at.min(self.rows.len().saturating_sub(1));
+        let drawn = rows(&self.id, &self.rows, at, self.speaks, &self.hands, cx);
+        let scroll = in_view(&self.id, None, &self.rows, at, 0, window, cx);
+        let most = self.room.and_then(|room| room.height());
+        let drawn = div()
+            .id((self.id.clone(), "rows"))
+            .debug_selector(|| "fp-drop-rows".into())
+            .flex()
+            .flex_col()
+            .when_some(most, |this, most| {
+                this.max_h(most - px(2. * dimension::SPACE_6))
+                    .overflow_y_scroll()
+                    .track_scroll(&scroll)
+            })
+            .children(drawn);
         let (hands, away) = (self.hands.clone(), self.hands);
-        let (list, at, typed) = (self.rows, self.at, self.typed);
+        let (list, typed) = (self.rows, self.typed);
+        let own_presses = own_presses(&self.id, window, cx);
         spoken(
             raised(self.width, cx)
                 .text_style(self.style)
@@ -529,8 +617,75 @@ impl DropList {
                 }
             }
         })
-        .on_mouse_down_out(move |_, window, cx| away.close(window, cx))
-        .children(drawn)
+        .on_mouse_down_out(move |_, window, cx| only_closes(&away, window, cx))
+        .capture_any_mouse_down(own_presses)
+        .child(drawn)
+    }
+}
+
+/// How the rows of the list `id` are scrolled: the mark stays in view, and the
+/// list opens with it `under` rows below the top. A caller who has the place in
+/// `theirs` looks after it itself.
+pub(super) fn in_view(
+    id: &ElementId,
+    theirs: Option<ScrollHandle>,
+    rows: &[DropRow],
+    at: usize,
+    under: usize,
+    window: &mut Window,
+    cx: &mut App,
+) -> ScrollHandle {
+    if let Some(theirs) = theirs {
+        return theirs;
+    }
+    let kept = window.use_keyed_state((id.clone(), "scroll"), cx, |_, _| {
+        (ScrollHandle::new(), None::<usize>)
+    });
+    let (scroll, before) = kept.read(cx).clone();
+    if before != Some(at) {
+        if before.is_none() {
+            let first = at.saturating_sub(under);
+            scroll.scroll_to_top_of_item(with_lines(rows, first));
+        } else if at < rows.len() {
+            scroll.scroll_to_item(with_lines(rows, at));
+        }
+        kept.update(cx, |kept, _| kept.1 = Some(at));
+    }
+    scroll
+}
+
+/// Where the row `at` is among everything that is drawn: the line between two
+/// groups counts as well.
+fn with_lines(rows: &[DropRow], at: usize) -> usize {
+    at + rows.iter().take(at + 1).filter(|row| row.parted).count()
+}
+
+/// A press beside an open list closes it and does nothing else, as with a menu
+/// of the system. What is under the pointer cannot be meant: it may move once
+/// the entry needs no room for the list any more.
+pub(super) fn only_closes(hands: &Hands, window: &mut Window, cx: &mut App) {
+    window.prevent_default();
+    cx.stop_propagation();
+    hands.close(window, cx);
+}
+
+/// Keeps presses from the list `id` that did not begin in it. The entry may
+/// move up under a list that opens, and the second half of a double click on
+/// its word would take the row that is there now.
+pub(super) fn own_presses(
+    id: &ElementId,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
+    let begun = window.use_keyed_state((id.clone(), "begun"), cx, |_, _| Cell::new(false));
+    move |press, window, cx| {
+        let begun = begun.read(cx);
+        if press.click_count < 2 {
+            begun.set(true);
+        } else if !begun.get() {
+            window.prevent_default();
+            cx.stop_propagation();
+        }
     }
 }
 
@@ -561,9 +716,9 @@ struct Room {
     /// Whether a list hangs in the frame that is drawn.
     hangs: Cell<bool>,
     /// Where the last list ended that the entry made room for, from the top
-    /// of the column. The entry moves once for a list, and somebody who
-    /// scrolls then may.
-    made_for: Cell<Option<Pixels>>,
+    /// of the column, and how high the entry was. It moves once for a list, and
+    /// once more when somebody makes the window lower meanwhile.
+    made_for: Cell<Option<(Pixels, Pixels)>>,
 }
 
 impl HangRoom {
@@ -586,6 +741,21 @@ impl HangRoom {
         }
     }
 
+    /// Whether a list is open. The entry does not scroll under it then, as
+    /// nothing does under a menu: the list would slide over the bar, away from
+    /// the word it belongs to.
+    pub(super) fn is_open(&self) -> bool {
+        self.0.hangs.get()
+    }
+
+    /// How high a list can be and still be seen as a whole. Nobody knows
+    /// before the entry was drawn once.
+    pub(super) fn height(&self) -> Option<Pixels> {
+        let scroll = self.0.scroll.borrow();
+        let entry = scroll.as_ref()?.bounds().size.height;
+        (entry > px(0.)).then(|| entry - px(2. * FOOT))
+    }
+
     /// A list takes part in this frame. It says so before anything is laid
     /// out.
     fn claim(&self) {
@@ -598,12 +768,13 @@ impl HangRoom {
             return;
         };
         let (entry, offset) = (scroll.bounds(), scroll.offset());
-        let ends = list.bottom() - entry.top() - offset.y;
+        let now = (list.bottom() - entry.top() - offset.y, entry.size.height);
+        let is_same = |known: Pixels, now: Pixels| (known - now).abs() < px(0.5);
         let known = self.0.made_for.get();
-        if known.is_some_and(|known| (known - ends).abs() < px(0.5)) {
+        if known.is_some_and(|known| is_same(known.0, now.0) && is_same(known.1, now.1)) {
             return;
         }
-        self.0.made_for.set(Some(ends));
+        self.0.made_for.set(Some(now));
         // The upper edge of a list that is higher than the entry stays.
         let over = list.bottom() + px(FOOT) - entry.bottom();
         let up = over.min(list.top() - entry.top()).max(px(0.));
@@ -712,7 +883,10 @@ mod tests {
         assert_eq!(does("f", 1, Typed::Letters), Some(Act::Move(0)));
         assert_eq!(does("1", 0, Typed::Letters), None);
         assert_eq!(does("z", 0, Typed::Nothing), None);
-        assert_eq!(act(&key("enter"), &[], 0, Typed::Nothing), None);
+        let empty = |text: &str| act(&key(text), &[], 0, Typed::Nothing);
+        assert_eq!(empty("enter"), None);
+        assert_eq!(empty("escape"), Some(Act::Close), "there is a way out");
+        assert_eq!(empty("tab"), Some(Act::Close));
     }
 
     /// A key with a modifier belongs to the window: Cmd-1 is another vault,
@@ -730,6 +904,8 @@ mod tests {
     struct Kept {
         at: usize,
         did: Vec<Act>,
+        /// Presses on what is beside the list.
+        behind: usize,
     }
 
     /// A list over a button, both in a window. The button opens it again.
@@ -769,14 +945,17 @@ mod tests {
                 speaks: Speaks::Menu,
                 focus: Some(handle.clone()),
                 hands,
+                room: None,
             }
             .build(window, cx);
+            let behind = state.clone();
             let opener = div()
+                .id("opener")
                 .debug_selector(|| "opener".into())
                 .relative()
+                .on_click(move |_, _, cx| behind.update(cx, |kept, _| kept.behind += 1))
                 .w(px(100.))
-                .h(px(30.))
-                .child(cover());
+                .h(px(30.));
             div()
                 .p(px(20.))
                 .w(px(500.))
@@ -828,8 +1007,8 @@ mod tests {
         assert!(cx.update(|window, _| focus.is_focused(window)));
     }
 
-    /// Escape closes, and so does a press outside, also one on the word that
-    /// opened the list: that must not open it again.
+    /// Escape closes, and so does a press outside, which does nothing else:
+    /// one on the word that opened the list must not open it again.
     #[gpui::test]
     fn a_list_closes(cx: &mut TestAppContext) {
         let (kept, _, cx) = list(cx);
@@ -840,6 +1019,143 @@ mod tests {
         let opener = cx.debug_bounds("opener").expect("the opener");
         cx.simulate_click(opener.center(), Modifiers::default());
         assert_eq!(did(&kept, cx), [Act::Close]);
+        assert_eq!(kept.read_with(cx, |kept, _| kept.behind), 0);
+    }
+
+    /// The list opens under a pointer that is in the middle of a double click
+    /// on its word. That takes no row.
+    #[gpui::test]
+    fn half_a_double_click_takes_no_row(cx: &mut TestAppContext) {
+        let (kept, _, cx) = list(cx);
+        let third = cx.debug_bounds("fp-drop-row-2").expect("the third row");
+        let press = |cx: &mut VisualTestContext, count: usize| {
+            let (position, button) = (third.center(), MouseButton::Left);
+            cx.simulate_event(MouseDownEvent {
+                position,
+                button,
+                click_count: count,
+                ..MouseDownEvent::default()
+            });
+            cx.simulate_event(gpui::MouseUpEvent {
+                position,
+                button,
+                click_count: count,
+                ..gpui::MouseUpEvent::default()
+            });
+            did(&kept, cx).contains(&Act::Pick(2))
+        };
+        assert!(!press(cx, 2), "it began on the word");
+        assert!(press(cx, 1));
+        assert!(press(cx, 2), "it began in the list");
+    }
+
+    /// There may be fewer rows than before while the list is open. The one
+    /// that Return takes is the one with the mark.
+    #[gpui::test]
+    fn the_mark_is_on_the_row_that_is_taken(cx: &mut TestAppContext) {
+        let (kept, _, cx) = list(cx);
+        kept.update(cx, |kept, _| kept.at = 9);
+        draw(cx);
+        let last = cx.debug_bounds("fp-drop-row-3").expect("the last row");
+        cx.simulate_mouse_move(last.center(), None, Modifiers::default());
+        assert_eq!(did(&kept, cx), [], "the mark is there already");
+        cx.simulate_keystrokes("enter");
+        assert_eq!(did(&kept, cx), [Act::Pick(3)]);
+    }
+
+    /// The lines between the groups are drawn among the rows, so a row is
+    /// further down than its number.
+    #[test]
+    fn the_lines_between_groups_count() {
+        let row = |parted| DropRow::new(Sign::Room, "row").parted(parted);
+        let rows = [false, false, true, false, true].map(row);
+        let at: Vec<_> = (0..rows.len()).map(|at| with_lines(&rows, at)).collect();
+        assert_eq!(at, [0, 1, 3, 4, 6]);
+    }
+
+    /// A list that is higher than the entry shows as a whole, and its rows
+    /// scroll with the mark.
+    #[gpui::test]
+    fn a_list_is_never_higher_than_the_entry(cx: &mut TestAppContext) {
+        let (at, focus) = (Rc::new(Cell::new(0)), cx.update(|cx| cx.focus_handle()));
+        let (room, scroll) = (HangRoom::default(), ScrollHandle::new());
+        let (mark, handle, kept) = (at.clone(), focus.clone(), scroll.clone());
+        let cx = probe::window(cx, move |window, cx| {
+            let more = room.begin(&kept);
+            let moved = mark.clone();
+            let hands = Hands {
+                on_move: Some(Rc::new(move |to, _, _| moved.set(to))),
+                ..Hands::default()
+            };
+            let list = DropList {
+                id: "list".into(),
+                name: "Role".into(),
+                width: 200.,
+                style: TextStyle::Body,
+                rows: (0..30)
+                    .map(|at| DropRow::new(Sign::Check, format!("Role {at}")))
+                    .collect(),
+                at: mark.get(),
+                typed: Typed::Nothing,
+                speaks: Speaks::Menu,
+                focus: Some(handle.clone()),
+                hands,
+                room: Some(room.clone()),
+            }
+            .build(window, cx);
+            let ends = room.clone();
+            div()
+                .debug_selector(|| "entry".into())
+                .id("entry")
+                .relative()
+                .w(px(300.))
+                .h(px(300.))
+                .overflow_y_scroll()
+                .track_scroll(&kept)
+                .child(
+                    div()
+                        .h(px(300.) + more)
+                        .flex_none()
+                        .child(div().relative().child(hang(
+                            list,
+                            Hangs::Left(0.),
+                            20.,
+                            Some(&room),
+                        ))),
+                )
+                .child(canvas(move |_, window, _| ends.end(window), |_, _, _, _| {}).absolute())
+                .into_any_element()
+        });
+        cx.update(|window, cx| window.focus(&focus, cx));
+        for key in ["", "end", "home"] {
+            if !key.is_empty() {
+                cx.simulate_keystrokes(key);
+            }
+            for _ in 0..4 {
+                draw(cx);
+            }
+            let entry = cx.debug_bounds("entry").expect("the entry");
+            let list = cx.debug_bounds("fp-drop-list").expect("the list");
+            assert!(list.top() >= entry.top(), "{key}: {list:?}");
+            assert!(list.bottom() <= entry.bottom(), "{key}: {list:?}");
+            let row = if at.get() == 0 {
+                "fp-drop-row-0"
+            } else {
+                "fp-drop-row-29"
+            };
+            let row = cx.debug_bounds(row).expect("the row with the mark");
+            assert!(row.top() >= list.top(), "{key}: {row:?} in {list:?}");
+            assert!(row.bottom() <= list.bottom(), "{key}: {row:?} in {list:?}");
+        }
+    }
+
+    /// Every folder has room for its name, however deep it is.
+    #[test]
+    fn a_deep_folder_is_not_pushed_out() {
+        let widest = LEVEL * steps_in(Some(40));
+        assert_eq!(widest, LEVEL * DEEPEST as f32);
+        assert_eq!(steps_in(Some(3)), 3.);
+        assert_eq!(steps_in(None), 0.);
     }
 
     /// The mark is told to VoiceOver by the list, which keeps the focus, and
@@ -891,8 +1207,8 @@ mod tests {
         assert!(said.iter().all(|row| row.pressable));
     }
 
-    /// Keys that are not drawn leave their room to the label, and what stands
-    /// behind a name gives way before the name does.
+    /// Keys leave their room to the label, drawn or not, and what stands behind
+    /// a name gives way before the name does.
     #[gpui::test]
     fn the_name_of_a_row_is_cut_last(cx: &mut TestAppContext) {
         let mut drawn = |width: Pixels, end: End, behind: Option<&'static str>| {
@@ -913,21 +1229,20 @@ mod tests {
             |end, behind| drawn(width, end, behind).size.width < name.size.width - px(0.5);
         assert!(!is_cut(End::Nothing, None));
         assert!(!is_cut(End::KeysUnseen("shift-cmd-n"), None));
-        assert!(
-            is_cut(End::Keys("shift-cmd-n"), None),
-            "drawn, they take room"
-        );
+        assert!(!is_cut(End::Keys("shift-cmd-n"), None), "they go first");
+        assert!(is_cut(End::Words("no folder".into()), None));
         let long = "Nordhafen AG, S/4HANA und noch viel weiter innen";
         assert!(!is_cut(End::Nothing, Some(long)));
     }
 
     /// An entry gets longer and scrolls for a list that would end below it,
-    /// once, and has its own length again when the list is gone.
+    /// once, and has its own length again when the list is gone. In a window
+    /// that gets lower the list is brought into view again.
     #[gpui::test]
     fn an_entry_makes_room_for_its_list(cx: &mut TestAppContext) {
-        let open = Rc::new(Cell::new(false));
+        let (open, height) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(300.)));
         let scroll = ScrollHandle::new();
-        let (shown, kept) = (open.clone(), scroll.clone());
+        let (shown, kept, high) = (open.clone(), scroll.clone(), height.clone());
         let room = HangRoom::default();
         let cx = probe::window(cx, move |_, _| {
             let list = div()
@@ -947,7 +1262,7 @@ mod tests {
                 .id("entry")
                 .relative()
                 .w(px(300.))
-                .h(px(300.))
+                .h(px(high.get()))
                 .overflow_y_scroll()
                 .track_scroll(&kept)
                 .child(div().h(px(300.) + more).flex_none().child(word))
@@ -963,18 +1278,22 @@ mod tests {
         assert_eq!(scroll.offset().y, px(0.));
         open.set(true);
         settle(cx);
-        let entry = cx.debug_bounds("entry").expect("the entry");
-        let list = cx.debug_bounds("hung").expect("the list");
-        assert!(
-            (entry.bottom() - list.bottom() - px(FOOT)).abs() < px(1.),
-            "{list:?}"
-        );
-        // Whoever scrolls then may.
+        let ends_in_it = |cx: &mut VisualTestContext| {
+            let entry = cx.debug_bounds("entry").expect("the entry");
+            let list = cx.debug_bounds("hung").expect("the list");
+            let left = entry.bottom() - list.bottom() - px(FOOT);
+            assert!(left.abs() < px(1.), "{list:?}");
+        };
+        ends_in_it(cx);
+        // It moves once for a list.
         scroll.set_offset(point(px(0.), px(-20.)));
         settle(cx);
         assert_eq!(scroll.offset().y, px(-20.));
+        height.set(250.);
+        settle(cx);
+        ends_in_it(cx);
         open.set(false);
         settle(cx);
-        assert_eq!(scroll.max_offset().y, px(0.), "its own length");
+        assert_eq!(scroll.max_offset().y, px(50.), "its own length");
     }
 }

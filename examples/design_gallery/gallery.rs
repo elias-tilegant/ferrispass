@@ -5,17 +5,20 @@
 //! that is on is a secondary button, the others are quiet. Around them the
 //! view draws frames and captions, nothing else.
 //!
-//! The mode, the text size and the language belong to the gallery. It puts
-//! them into effect through `ds::apply` with an `Appearance` of its own,
-//! increased contrast included, and through `rust_i18n::set_locale`, so it
-//! can show all four modes and both languages whatever macOS is set to, and
-//! it changes nothing there.
+//! The mode, the text size, the language and the ground of the main window
+//! belong to the gallery. It puts them into effect through `ds::apply` with an
+//! `Appearance` of its own, increased contrast included, and through
+//! `rust_i18n::set_locale`, so it can show all four modes and both languages
+//! whatever macOS is set to, and it changes nothing there.
+
+use std::sync::LazyLock;
 
 use ferrispass::app::assets;
 use ferrispass::app::settings::{TextSize, ThemeChoice};
 use ferrispass::i18n::{self, Language};
 use ferrispass::ui::ds::components::{Button, ButtonKind, ButtonSize};
 use ferrispass::ui::ds::tokens::dimension;
+use ferrispass::ui::ds::tokens::{ColorSet, DsTokens};
 use ferrispass::ui::ds::typography::{TextStyle, TextStyled as _, u};
 use ferrispass::ui::ds::{self, A11yPrefs, ActiveTokens as _, Appearance, Mode};
 use gpui::{
@@ -41,6 +44,7 @@ actions!(
         LargerText,
         SmallerText,
         SwitchLanguage,
+        SwitchGround,
     ]
 );
 
@@ -60,9 +64,9 @@ pub fn init(cx: &mut App) {
     bind_keys(cx);
 }
 
-/// ↑ and ↓ for the page, 1 to 4 for the mode, + and - for the text size,
-/// L for the language. They are off while a text field has focus, where the
-/// same keys type.
+/// ↑ and ↓ for the page, 1 to 4 for the mode, + and - for the text size, L for
+/// the language, G for the ground. They are off while a text field has focus,
+/// where the same keys type.
 pub fn bind_keys(cx: &mut App) {
     let context = Some("Gallery && !Input");
     cx.bind_keys([
@@ -76,15 +80,70 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("=", LargerText, context),
         KeyBinding::new("-", SmallerText, context),
         KeyBinding::new("l", SwitchLanguage, context),
+        KeyBinding::new("g", SwitchGround, context),
     ]);
 }
 
-/// The mode, the text size and the language the gallery shows.
+/// The ground the sheet of the main window lies on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Ground {
+    /// The one of the tokens.
+    #[default]
+    Patina,
+    /// A second color world: the ground in the colors of the paper. The tokens
+    /// have no such world yet. It shows what must not change with it, which is
+    /// everything on the sheet.
+    Neutral,
+}
+
+impl Ground {
+    pub const ALL: [Ground; 2] = [Self::Patina, Self::Neutral];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Patina => "patina",
+            Self::Neutral => "neutral",
+        }
+    }
+
+    /// The colors of `mode` on this ground.
+    fn colors(self, mode: Mode) -> &'static ColorSet {
+        static NEUTRAL: LazyLock<[ColorSet; 4]> =
+            LazyLock::new(|| Mode::ALL.map(|mode| neutral(mode.colors())));
+        match self {
+            Self::Patina => mode.colors(),
+            Self::Neutral => {
+                let at = Mode::ALL.iter().position(|known| *known == mode);
+                &NEUTRAL[at.unwrap_or_default()]
+            }
+        }
+    }
+}
+
+/// `colors` with a ground that takes its colors from the paper.
+fn neutral(colors: &ColorSet) -> ColorSet {
+    ColorSet {
+        ground_bg: colors.bg_sidebar,
+        ground_hover: colors.bg_hover,
+        ground_selected: colors.bg_surface,
+        ground_selected_glyph: colors.text_secondary,
+        ground_selected_text: colors.text_primary,
+        ground_text: colors.text_primary,
+        ground_text_secondary: colors.text_secondary,
+        ground_ok: colors.status_ok_text,
+        ground_attention: colors.status_attention_text,
+        ground_focus: colors.focus_ring,
+        ..*colors
+    }
+}
+
+/// The mode, the text size, the language and the ground the gallery shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Look {
     pub mode: Mode,
     pub text_size: TextSize,
     pub language: Language,
+    pub ground: Ground,
 }
 
 impl Look {
@@ -93,12 +152,13 @@ impl Look {
         mode: Mode::Light,
         text_size: TextSize::Standard,
         language: Language::English,
+        ground: Ground::Patina,
     };
 
     /// Puts the look into effect: the mode and the text size through
     /// `ds::apply`, with contrast from the mode rather than from macOS and
     /// motion and VoiceOver off, and the language through rust-i18n.
-    fn apply(self, cx: &mut App) {
+    pub fn apply(self, cx: &mut App) {
         let (choice, increase_contrast) = match self.mode {
             Mode::Light => (ThemeChoice::Light, false),
             Mode::Dark => (ThemeChoice::Dark, false),
@@ -117,6 +177,11 @@ impl Look {
                 text_size: ds::text_size_points(self.text_size),
             },
         );
+        let tokens = *cx.ds();
+        cx.set_global(DsTokens {
+            colors: self.ground.colors(tokens.mode),
+            ..tokens
+        });
         rust_i18n::set_locale(self.language.code());
     }
 }
@@ -217,7 +282,22 @@ impl Gallery {
         );
     }
 
-    /// The bar: four modes, two text sizes, two languages.
+    fn switch_ground(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let ground = match self.look.ground {
+            Ground::Patina => Ground::Neutral,
+            Ground::Neutral => Ground::Patina,
+        };
+        self.set_look(
+            Look {
+                ground,
+                ..self.look
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// The bar: four modes, two text sizes, two languages, two grounds.
     fn bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let look = self.look;
         let modes = MODES.map(|(mode, caption, keys)| {
@@ -247,6 +327,19 @@ impl Gallery {
                 }
             }))
         });
+        let grounds = Ground::ALL.map(|ground| {
+            choice(
+                ("ground", ground as usize),
+                ground.name(),
+                look.ground == ground,
+            )
+            .shortcut("g")
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                if this.look.ground != ground {
+                    this.switch_ground(window, cx);
+                }
+            }))
+        });
         let colors = cx.ds().colors;
         div()
             .flex()
@@ -261,6 +354,7 @@ impl Gallery {
             .child(group("mode", modes))
             .child(group("text size", sizes))
             .child(group("language", languages))
+            .child(group("ground of the main window", grounds))
     }
 
     /// One button per page, the one shown on.
@@ -325,6 +419,9 @@ impl Render for Gallery {
                 cx.listener(|this, _: &SwitchLanguage, window, cx| {
                     this.switch_language(window, cx)
                 }),
+            )
+            .on_action(
+                cx.listener(|this, _: &SwitchGround, window, cx| this.switch_ground(window, cx)),
             )
             .size_full()
             .flex()

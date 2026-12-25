@@ -35,7 +35,7 @@ pub(super) fn click() -> ClickEvent {
 
 impl App {
     /// Goes to the page as a press on its row in the sidebar does.
-    pub(super) fn go_to_security(&self, cx: &mut TestAppContext) {
+    pub(in crate::ui::windows::main) fn go_to_security(&self, cx: &mut TestAppContext) {
         self.with(cx, |view, window, cx| {
             view.open_row(&SidebarItem::Security, &click(), window, cx);
         });
@@ -71,7 +71,7 @@ impl App {
         })
     }
 
-    pub(super) fn headline(&self, cx: &mut TestAppContext) -> Option<String> {
+    pub(in crate::ui::windows::main) fn headline(&self, cx: &mut TestAppContext) -> Option<String> {
         self.view
             .read_with(cx, |view, _| Some(view.vm.advice()?.headline.to_string()))
     }
@@ -116,8 +116,8 @@ fn the_overview_begins_and_return_goes_through_the_list(cx: &mut TestAppContext)
     assert_eq!(app.headline(cx).as_deref(), Some("Easy to guess"));
     app.wait(cx, Duration::from_secs(2));
     app.keys(cx, "enter");
-    let id = app.shown(cx).expect("an entry").as_str().to_string();
-    assert_eq!(app.overlay(cx), Overlay::EditEntry { entry_id: id });
+    assert_eq!(app.edited(cx), app.shown(cx));
+    assert!(app.edited(cx).is_some());
 }
 
 /// The entry stays with a check mark, and the next one is a key away.
@@ -172,8 +172,9 @@ fn return_signs_in_to_nothing_and_the_button_of_the_step_does(cx: &mut TestAppCo
         app.wait(cx, Duration::from_secs(2));
         app.keys(cx, "enter");
         assert!(launches().is_empty(), "{title}");
-        assert!(matches!(app.overlay(cx), Overlay::EditEntry { .. }));
-        app.close_dialog(cx);
+        assert_eq!(app.edited(cx), app.shown(cx), "{title}");
+        app.keys(cx, "escape");
+        assert_eq!(app.edited(cx), None, "{title}");
     }
 
     app.pick(cx, "NHQ 100");
@@ -240,10 +241,10 @@ fn a_double_click_goes_one_step(cx: &mut TestAppContext) {
     assert_eq!(app.title(cx).as_deref(), Some("Garden"));
     app.wait(cx, Duration::from_millis(150));
     app.click_on(cx, "fp-main-action");
-    assert_eq!(app.overlay(cx), Overlay::None);
+    assert_eq!(app.edited(cx), None);
     app.wait(cx, Duration::from_secs(2));
     app.click_on(cx, "fp-main-action");
-    assert!(matches!(app.overlay(cx), Overlay::EditEntry { .. }));
+    assert!(app.edited(cx).is_some());
 }
 
 #[gpui::test]
@@ -496,10 +497,10 @@ fn an_entry_of_another_vault_brings_that_vault(cx: &mut TestAppContext) {
     assert_eq!(app.title(cx).as_deref(), Some("Garden"));
     // Somebody chose it, so there is nothing to wait for.
     app.keys(cx, "down down enter");
-    let radio = app.shown(cx).expect("an entry").as_str().to_string();
     assert_eq!(app.vault_name(cx), "Second");
-    assert_eq!(app.overlay(cx), Overlay::EditEntry { entry_id: radio });
-    app.close_dialog(cx);
+    let radio = app.edited(cx).expect("the form");
+    assert_eq!(app.shown(cx), Some(radio));
+    app.keys(cx, "escape");
     app.keys(cx, "up up");
     assert_eq!(app.vault_name(cx), "Work");
 

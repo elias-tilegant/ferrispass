@@ -18,7 +18,7 @@ use gpui_component::input::InputState;
 
 use super::view::PanelView;
 use crate::app::kinds::EntryKind;
-use crate::app::registry::{self, CommandId, UrlKind};
+use crate::app::registry::{self, CommandId, SelectedKind, UrlKind};
 use crate::app::services::one_time_code;
 use crate::keepass::OtpDisplay;
 use crate::tr;
@@ -48,6 +48,9 @@ pub(super) fn glyph(hit: &Hit) -> FpIcon {
     match &hit.kind {
         EntryKind::Sap(_) => FpIcon::TypeSap,
         EntryKind::Remote(_) => FpIcon::TypeRemote,
+        EntryKind::Server(_) => FpIcon::TypeServer,
+        EntryKind::Wifi(_) => FpIcon::TypeWifi,
+        EntryKind::Card(_) => FpIcon::TypeCard,
         EntryKind::Web(_) if hit.note => FpIcon::TypeNote,
         EntryKind::Web(_) if hit.url == UrlKind::Web => FpIcon::TypeWeb,
         EntryKind::Web(_) => FpIcon::Key,
@@ -59,7 +62,7 @@ pub(super) fn glyph(hit: &Hit) -> FpIcon {
 fn tile(hit: &Hit) -> Tile {
     let sid = match &hit.kind {
         EntryKind::Sap(sap) => sap.sid.as_ref(),
-        EntryKind::Remote(_) | EntryKind::Web(_) => None,
+        _ => None,
     };
     let tile = match (sid, &hit.icon) {
         (Some(sid), _) => Tile::monogram(sid),
@@ -232,7 +235,8 @@ pub(super) struct PreviewParts {
 /// Builds the preview of `model`, with `code` as the time of its one-time
 /// code. A card stands for the user name, the password, the one-time code
 /// and the address, in this order, and only for what the entry has. Each
-/// names the keys the command table has for it. `copied` says what a card
+/// names the keys the command table has for it. What else a card or a network
+/// has to copy is in the action list. `copied` says what a card
 /// shows of a copy, `on_copy` copies.
 ///
 /// No secret comes in here: the cards draw dots for the password and the
@@ -246,7 +250,7 @@ pub(super) fn preview(
     let card = |what: Value, card: FieldCard| {
         let on_copy = on_copy.clone();
         let keys = registry::command(what.command())
-            .and_then(|spec| spec.keys.first().copied())
+            .and_then(|spec| registry::keys_on(spec, Some(model.kind)).first().copied())
             .unwrap_or_default();
         let card = card
             .shortcut(keys)
@@ -286,10 +290,10 @@ pub(super) fn preview(
             .collect(),
         nothing: Text::new(
             ElementId::Name("panel-preview-nothing".into()),
-            if model.note {
-                tr!("quick.preview.note")
-            } else {
-                tr!("quick.preview.nothing")
+            match model.kind {
+                _ if model.note => tr!("quick.preview.note"),
+                SelectedKind::Card { .. } | SelectedKind::Wifi => tr!("quick.preview.by_actions"),
+                _ => tr!("quick.preview.nothing"),
             },
         ),
     }
@@ -433,6 +437,10 @@ fn card_selector(value: Value) -> &'static str {
         Value::Password => "fp-preview-password",
         Value::Code => "fp-preview-code",
         Value::Address => "fp-preview-address",
+        Value::Network => "fp-preview-network",
+        Value::CardNumber => "fp-preview-card-number",
+        Value::Pin => "fp-preview-pin",
+        Value::SecurityCode => "fp-preview-security-code",
     }
 }
 

@@ -147,9 +147,19 @@ impl AppShell {
     /// lock can have begun to wait for a save.
     pub(crate) fn choose_vault(&mut self, stop: Stop, window: &mut Window, cx: &mut Context<Self>) {
         let is_there = *self.state.read(cx).overlay() == Overlay::VaultSwitcher;
-        if !is_there || self.stays_with_this_vault(cx) {
+        if !is_there {
             return;
         }
+        let goes = stop.clone();
+        let then = Self::after_the_answer(window, cx, |shell, window, cx| {
+            shell.go_to_the_stop(goes, window, cx);
+        });
+        if !self.stays_with_this_vault(then, cx) {
+            self.go_to_the_stop(stop, window, cx);
+        }
+    }
+
+    fn go_to_the_stop(&mut self, stop: Stop, window: &mut Window, cx: &mut Context<Self>) {
         self.state.update(cx, |state, cx| state.close_overlay(cx));
         match stop {
             Stop::Vault(path) => self.open_recent(path, window, cx),
@@ -212,7 +222,15 @@ impl AppShell {
             window
                 .update(|window, cx| {
                     shell.update(cx, |shell, cx| {
-                        shell.select_vault_path(path, window, cx);
+                        // Somebody can have gone on in the window behind the
+                        // panel.
+                        let chosen = path.clone();
+                        let then = Self::after_the_answer(window, cx, |shell, window, cx| {
+                            shell.select_vault_path(chosen, window, cx);
+                        });
+                        if !shell.draft_keeps_the_vault(then, cx) {
+                            shell.select_vault_path(path, window, cx);
+                        }
                     })
                 })
                 .ok()
@@ -252,7 +270,11 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.entry_draft_blocks_close(cx) {
+        let opens = file.clone();
+        let then = Self::after_the_answer(window, cx, |shell, window, cx| {
+            shell.open_recent(opens, window, cx);
+        });
+        if !self.draft_keeps_the_vault(then, cx) {
             self.open_recent(file, window, cx);
         }
     }

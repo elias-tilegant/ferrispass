@@ -157,6 +157,14 @@ pub(crate) struct NewsPane {
 }
 
 impl NewsPane {
+    /// Not about an update that was withdrawn.
+    pub fn has_something_to_say(about: &About, state: &AppState) -> bool {
+        match about {
+            About::Running => true,
+            About::Update(shown) => Offer::of(state.update_status(), shown).is_some(),
+        }
+    }
+
     /// `None` when there is nothing to say about that update any more.
     pub fn new(
         state: Entity<AppState>,

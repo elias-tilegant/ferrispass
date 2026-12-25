@@ -71,9 +71,10 @@ fn entries(app: &Opened, cx: &mut TestAppContext) -> Entries {
 /// The old code has the mailbox selected, and NHQ 100 is on the screen.
 fn open_with_another_one_selected(cx: &mut TestAppContext) -> Opened {
     let app = open(cx, consultant());
-    app.pick(cx, "Mailbox");
-    app.keys(cx, "cmd-e");
-    app.close_dialog(cx);
+    let other = app.id(cx, "Mailbox");
+    app.state
+        .update(cx, |state, cx| state.select_entry(other.as_str(), cx));
+    cx.run_until_parked();
     app.pick(cx, "NHQ 100");
     app
 }
@@ -103,7 +104,16 @@ fn no_command_acts_on_an_entry_under_a_dialog(cx: &mut TestAppContext) {
         assert_eq!(ASKED.get(), 0, "{name} looks up the entry nobody sees");
         assert_eq!(entries(&app, cx), before, "{name}");
         let overlay = app.overlay(cx);
-        assert!(!matches!(overlay, Overlay::EditEntry { .. }), "{name}");
+        let old_editor = matches!(overlay, Overlay::AddEntry | Overlay::EditEntry { .. });
+        assert!(!old_editor, "{name}");
+        // A new entry can be begun from everywhere. The one under the dialog
+        // is not edited.
+        let edits = app.is_editing(cx);
+        assert!(
+            !edits || ["NewEntry", "GeneratePassword"].contains(&name),
+            "{name}"
+        );
+        app.leave_the_editor(cx);
         if name == "OpenWhatsNew" {
             // The dialog made room for its page. That hides the entry too, and
             // the commands after it are to meet the dialog alone.

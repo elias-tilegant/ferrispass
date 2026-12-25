@@ -262,7 +262,7 @@ fn two_shown_secrets_say_where_they_part(cx: &mut TestAppContext) {
         let toggles: Vec<[SharedString; 2]> = of_sides
             .map(|side| [side.show.clone(), side.hide.clone()])
             .chain((number == 1).then(|| {
-                let field = tr!("main.field.password");
+                let field = tr!("editor.label.password");
                 [
                     tr!("main.field.show", field = field),
                     tr!("main.field.hide", field = field),

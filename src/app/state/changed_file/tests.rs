@@ -14,13 +14,14 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::app::actions::MainWindow;
+use crate::app::read::VaultSession;
 use crate::app::services::lock::fake_session_lock::FakeSessionLock;
 use crate::app::services::lock::{LockReason, lock_all};
 use crate::app::services::save_retry::FIRST_PAUSE;
 use crate::app::share_state_for_test;
 use crate::app::unlock::failure::UnlockFailure;
 use crate::app::unlock::held::{self, Unlocked};
-use crate::keepass::KeePassRepository;
+use crate::keepass::{EntryField, KeePassRepository};
 use crate::ui::windows::panel::tests::run_in_own_home;
 
 mod answer;
@@ -742,6 +743,24 @@ fn a_question_does_not_come_up_over_other_work(cx: &mut TestAppContext) {
         assert_eq!(app.trouble(cx), Some(SaveTrouble::BothChanged));
     }
 
+    // The form of the new window lies in the window and is no overlay.
+    // One of another vault is not in the way.
+    let vault = app.state.read_with(cx, |state, _| {
+        state.open_vault().expect("a vault").id().session()
+    });
+    let another = VaultSession(Some(VaultSessionId::next()));
+    for (form, waits) in [(Some(vault), true), (Some(another), false), (None, false)] {
+        app.state.update(cx, |state, cx| {
+            let _ = state.close_overlay(cx);
+            state.ask_for_an_unsaved_form(move |_| form);
+        });
+        app.save(cx);
+        assert_eq!(app.asks(cx), !waits);
+    }
+    app.state.update(cx, |state, cx| {
+        let _ = state.close_overlay(cx);
+    });
+
     let unsaved = app.state.read_with(cx, |state, _| state.unsaved_vaults());
     app.state
         .update(cx, |state, cx| state.save_unsaved_vault(unsaved[0], cx));
@@ -1193,6 +1212,80 @@ fn a_synced_vault_gets_both_sides(cx: &mut TestAppContext) {
             }
             assert_eq!(username(&saved, file.bank).as_deref(), Some("ours"));
             assert_eq!(username(&saved, file.mail).as_deref(), Some("ours"));
+        }
+    }
+}
+
+/// The cloud has something new, and what the sync has made of it can't be
+/// written here. The vault does not take that while an edit waits for the file.
+/// So the next sync has to bring it again, whatever becomes of the edit: it goes
+/// on from the revision of the cloud it has seen last, and not from this one.
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn what_a_sync_could_not_save_over_an_edit_comes_again(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    if !run_in_own_home(
+        module_path!(),
+        "what_a_sync_could_not_save_over_an_edit_comes_again",
+    ) {
+        return;
+    }
+    let app = bench(cx);
+    let drive = tempfile::tempdir().expect("a folder for the cloud");
+    let folder = |mode| {
+        fs::set_permissions(app.folder.path(), fs::Permissions::from_mode(mode)).expect("chmod");
+    };
+    for is_given_up in [false, true] {
+        let file = app.open(&format!("{is_given_up}.kdbx"), cx);
+        let cloud = app.connect(&file, drive.path(), cx);
+        cloud.change(|theirs| rename_user(theirs, file.mail, "another Mac", an_hour_ago()));
+        folder(0o500);
+        let mut editor = app.state.update(cx, |state, cx| {
+            let mut editor = state.open_editor(&file.bank.to_string()).expect("Bank");
+            editor.set_text(EntryField::Username, "mine");
+            let saved = state.save_editor(&mut editor, None, cx);
+            assert!(matches!(saved, Ok(EditorSave::Done(_))), "{saved:?}");
+            editor
+        });
+        cx.run_until_parked();
+        assert!(app.trouble(cx).is_some(), "the save has worked");
+
+        let revision = |cx: &mut TestAppContext| {
+            app.state.read_with(cx, |state, _| {
+                let binding = state.sync.as_ref().expect("it is synced");
+                binding.config.last_etag.clone()
+            })
+        };
+        let seen = revision(cx);
+        app.state.update(cx, |state, cx| state.sync_now(cx));
+        cx.run_until_parked();
+        assert_eq!(revision(cx), seen, "as if this vault had it");
+        let user = |entry: EntryId, cx: &mut TestAppContext| {
+            app.state.update(cx, |state, _| {
+                username(state.document_for_test().database(), entry).expect("a name")
+            })
+        };
+        assert_eq!(user(file.mail, cx), "before", "the vault has taken it");
+        assert_eq!(user(file.bank, cx), "mine");
+
+        folder(0o700);
+        if is_given_up {
+            let given_up = app
+                .state
+                .update(cx, |state, cx| state.discard_editor(&mut editor, cx));
+            assert!(matches!(given_up, Ok(EditorDiscard::Done)), "{given_up:?}");
+            app.state.update(cx, |state, cx| state.sync_now(cx));
+        } else {
+            app.state.update(cx, |state, cx| state.save_on_request(cx));
+        }
+        cx.run_until_parked();
+        app.is_saved(&file, cx);
+        let bank = if is_given_up { "before" } else { "mine" };
+        for copy in [&file, &cloud] {
+            let saved = copy.saved();
+            let is = [file.mail, file.bank].map(|it| username(&saved, it).expect("a name"));
+            assert_eq!(is, ["another Mac", bank], "given up: {is_given_up}");
         }
     }
 }

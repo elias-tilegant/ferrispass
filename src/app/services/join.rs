@@ -221,10 +221,28 @@ impl JoinService {
 
     // The file.
 
+    /// Whether the main window asks about an entry first. The page is as it
+    /// was before then, and `file` is taken again once there is an answer.
+    fn waits_for_an_entry(&mut self, file: &DriveItemHit, cx: &mut Context<Self>) -> bool {
+        let service = cx.weak_entity();
+        let again = move |cx: &mut App| {
+            let _ = service.update(cx, |service, cx| {
+                service.act(cx, Join::take_held_up);
+            });
+        };
+        let waits = holds_an_entry(again, cx);
+        if waits {
+            self.act(cx, |join| {
+                join.is_held_up(file.clone());
+                None
+            });
+        }
+        waits
+    }
+
     fn fetch(&mut self, file: DriveItemHit, cx: &mut Context<Self>) {
         // One more vault changes nothing in the main window.
-        if !self.purpose.is_another() && holds_an_entry(cx) {
-            self.join.fetch_is_over();
+        if !self.purpose.is_another() && self.waits_for_an_entry(&file, cx) {
             return;
         }
         // Joined before. A second copy would only be one more to look after.
@@ -249,7 +267,7 @@ impl JoinService {
         let question = self.join.question();
         let is_another = self.purpose.is_another();
         let (beside, fetched) = self.state.update(cx, |state, cx| {
-            let copy = copy.clone();
+            let (file, copy) = (file.clone(), copy.clone());
             if is_another {
                 let (fetching, fetched) = state.fetch_beside(file, token, tenant, copy, cx);
                 (Some(fetching), fetched)
@@ -268,15 +286,18 @@ impl JoinService {
                 service.fetching = None;
                 match fetched {
                     Fetched::Here => service.joined(copy, false, cx),
-                    // What the main window has said about the entry counts,
-                    // unless somebody has written on since then.
-                    Fetched::Beside if !holds_an_entry(cx) => {
+                    Fetched::Beside => {
+                        // What the main window was told about the entry counts,
+                        // unless somebody has written on since then.
+                        if service.waits_for_an_entry(&file, cx) {
+                            return;
+                        }
                         service
                             .state
                             .update(cx, |state, cx| state.request_password(copy.clone(), cx));
                         service.joined(copy, false, cx);
                     }
-                    Fetched::Beside | Fetched::Dropped => {
+                    Fetched::Dropped => {
                         service.act(cx, |join| {
                             join.fetch_is_over();
                             None

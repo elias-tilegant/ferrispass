@@ -12,7 +12,7 @@ use crate::update::{Trouble, UpdateInfo, UpdateStatus};
 
 /// Where the first answer of the question is on the screen, once the page has
 /// scrolled to it.
-fn first_answer(cx: &mut TestAppContext) -> Point<Pixels> {
+pub(super) fn first_answer(cx: &mut TestAppContext) -> Point<Pixels> {
     let mut before = None;
     let answers = loop {
         with(cx, |_, window, _| window.refresh());

@@ -162,10 +162,11 @@ pub fn end(cx: &mut App) -> Option<PathBuf> {
 }
 
 /// Whether the main window has an entry that is not saved, which another vault
-/// would take away. It says so the first time and comes to the front for it,
-/// as with every other way to another vault. The second time goes through.
-pub(crate) fn holds_an_entry(cx: &mut App) -> bool {
-    let holds = with_shared_shell(cx, |shell, cx| shell.entry_draft_blocks_close(cx));
+/// would take away. It comes to the front and asks what to do with it, as with
+/// every other way to another vault, and does `then` after the answer. The
+/// editor of the old window says it once, and the second time goes through.
+pub(crate) fn holds_an_entry(then: impl FnOnce(&mut App) + 'static, cx: &mut App) -> bool {
+    let holds = with_shared_shell(cx, |shell, cx| shell.draft_keeps_the_vault(then, cx));
     if holds == Some(true) {
         cx.defer(open_the_main_window);
     }
@@ -453,7 +454,9 @@ impl FirstStartService {
             }
             return true;
         }
-        if is_keepass(&file) && holds_an_entry(cx) {
+        let again = file.clone();
+        let opens = move |cx: &mut App| super::incoming::open(again, cx);
+        if is_keepass(&file) && holds_an_entry(opens, cx) {
             return true;
         }
         if !self.act(cx, |flow| flow.take_file(&file)) {

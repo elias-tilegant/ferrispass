@@ -3,12 +3,16 @@ use gpui::{Entity, TestAppContext};
 use super::*;
 use crate::app::actions::quit_waits_for_a_save;
 use crate::app::editor::{FormField, Wrong};
+use crate::app::kinds::KEY_NUMBER;
 use crate::app::services::settings::change_in_memory;
 use crate::clipboard::AccessBehavior;
 use crate::clipboard::fake::FakePasteboard;
-use crate::domain::VaultGroup;
+use crate::domain::{CustomField, VaultGroup};
+use crate::keepass::merge::{self, Resolutions};
 use crate::keepass::password_rule::{PasswordRule, RuleKind};
 use crate::keepass::{EntryField, EntryFile, KeePassRepository};
+
+mod random;
 
 fn rule() -> PasswordRule {
     PasswordRule::new(RuleKind::Mixed)
@@ -80,7 +84,7 @@ impl Bench {
     fn discard(&mut self, cx: &mut TestAppContext) -> bool {
         self.state.update(cx, |state, cx| {
             let discarded = state.discard_editor(&mut self.editor, cx);
-            discarded.expect("it works")
+            discarded.expect("it works") == EditorDiscard::Done
         })
     }
 
@@ -215,13 +219,171 @@ fn giving_up_saves_what_else_is_waiting(cx: &mut TestAppContext) {
 #[gpui::test]
 fn nothing_is_taken_back_while_a_save_is_on_its_way(cx: &mut TestAppContext) {
     let mut bench = bench(cx);
+    bench.repair(cx);
+    bench.editor.roll_password(rule());
+    let saved = bench.editor.text(EntryField::Password);
     bench.save(cx);
     bench.editor.set_text(EntryField::Password, "second try");
     assert_eq!(bench.save(cx), EditorSave::StillSaving);
-    assert!(!bench.discard(cx));
-    assert_eq!(bench.password(cx), "first try");
     let typed = bench.editor.text(EntryField::Password);
-    assert_eq!(typed.as_str(), "second try", "it stays in the form");
+    assert_eq!(
+        typed.as_str(),
+        "second try",
+        "a refused save changes nothing"
+    );
+
+    bench.editor.roll_password(rule());
+    assert!(!bench.discard(cx));
+    assert_eq!(bench.password(cx), *saved);
+    assert_eq!(bench.editor.text(EntryField::Password), saved);
+    assert_eq!(bench.editor.rolled(), None);
+    assert_eq!(bench.now(cx), EditorState::OnItsWay, "that goes on");
+    cx.run_until_parked();
+    assert_eq!(bench.now(cx), EditorState::InFile);
+    let state = &bench.state;
+    let step = state.read_with(cx, |state, _| state.open_step(&bench.entry));
+    assert!(step.is_some(), "it was made here, and the file has it");
+}
+
+/// Another editor of the same entry was opened before that save. What it would
+/// save on top has to wait just as well. It can give up what is only in its
+/// own form, and that changes nothing about the save.
+#[gpui::test]
+fn another_editor_waits_for_the_save_too(cx: &mut TestAppContext) {
+    let mut bench = bench(cx);
+    bench.repair(cx);
+    let state = bench.state.clone();
+    let mut other = state.read_with(cx, |state, _| {
+        let other = state.open_editor(&bench.entry);
+        other.expect("the entry")
+    });
+    bench.save(cx);
+    other.set_text(EntryField::Password, "other");
+    let saved = state.update(cx, |state, cx| state.save_editor(&mut other, None, cx));
+    assert!(matches!(saved, Ok(EditorSave::StillSaving)));
+    let given_up = state.update(cx, |state, cx| state.discard_editor(&mut other, cx));
+    assert!(matches!(given_up, Ok(EditorDiscard::Done)));
+    assert_eq!(other.text(EntryField::Password).as_str(), "first try");
+    assert_eq!(bench.password(cx), "first try");
+    cx.run_until_parked();
+
+    let file = KeePassRepository::open_with_password(bench.there(), "pw").expect("it opens");
+    let in_file = file.password_for_entry(&bench.entry).expect("a password");
+    assert_eq!(in_file.as_str(), "first try");
+    assert_eq!(bench.password(cx), "first try");
+    let other_state = state.read_with(cx, |state, _| state.editor_state(&mut other));
+    assert_eq!(other_state, EditorState::InFile);
+    assert!(!other.has_changes());
+}
+
+impl Bench {
+    fn vault_has_all(&self, cx: &mut TestAppContext) -> bool {
+        let state = &self.state;
+        state.read_with(cx, |state, _| state.vault_has_all_of(&self.editor))
+    }
+}
+
+/// Whoever closes an editor is asked only if something would be lost. What a
+/// save has brought into the open vault is not, whether the file has it or not.
+#[gpui::test]
+fn closing_loses_nothing_that_the_vault_has(cx: &mut TestAppContext) {
+    let mut bench = bench(cx);
+    assert!(!bench.vault_has_all(cx), "it is not saved yet");
+    bench.save(cx);
+    assert!(bench.vault_has_all(cx));
+    cx.run_until_parked();
+    assert!(matches!(bench.now(cx), EditorState::NotSaved(_)));
+    assert!(bench.vault_has_all(cx), "the save has failed");
+
+    bench.editor.set_text(EntryField::Password, "in the file");
+    assert!(
+        !bench.vault_has_all(cx),
+        "that is taken back in the form only"
+    );
+    bench.editor.set_text(EntryField::Password, "first try");
+    assert!(bench.vault_has_all(cx));
+    let expires = EntryField::Expires;
+    bench.editor.set_text(expires.clone(), "13/99");
+    assert!(!bench.vault_has_all(cx), "no month yet");
+    bench.editor.set_text(expires, "");
+    bench.editor.set_tags(vec!["mail".into()]);
+    assert!(!bench.vault_has_all(cx));
+    bench.editor.set_tags(Vec::new());
+    let file = EntryFile::new("key.txt", Zeroizing::new(b"key".to_vec()));
+    bench.editor.add_file(file.expect("it is small"));
+    assert!(!bench.vault_has_all(cx));
+    bench.editor.remove_file("key.txt");
+    assert!(bench.vault_has_all(cx));
+
+    let entry = bench.entry.clone();
+    bench.state.update(cx, |state, cx| {
+        state.toggle_starred(&entry, cx).expect("the entry");
+    });
+    assert!(bench.vault_has_all(cx), "only changed elsewhere");
+    let state = &bench.state;
+    state.update(cx, |state, _| {
+        let gone = state.document_for_test().delete_entry_permanent(&entry);
+        gone.expect("it goes");
+    });
+    assert!(!bench.vault_has_all(cx), "the entry is gone");
+}
+
+/// A password and another folder are saved and the save fails. Then a sync
+/// brings another password. The folder is still the one from here, so the edit
+/// is as unsaved as before, but the vault does not have all of it.
+#[gpui::test]
+fn closing_loses_what_a_sync_was_put_over(cx: &mut TestAppContext) {
+    let mut bench = bench(cx);
+    let folder = bench.state.update(cx, |state, _| {
+        let document = state.document_for_test();
+        let root = document.database().root().id().to_string();
+        document.create_group(&root, "Work").expect("a folder")
+    });
+    bench.editor.set_folder(&folder);
+    assert!(!bench.vault_has_all(cx));
+    bench.save(cx);
+    cx.run_until_parked();
+    bench.sync_brings(cx, "theirs");
+    assert!(matches!(bench.now(cx), EditorState::NotSaved(_)));
+    assert!(!bench.vault_has_all(cx));
+
+    bench.editor.set_text(EntryField::Password, "theirs");
+    assert!(bench.vault_has_all(cx), "both are there");
+    bench.editor.set_text(EntryField::Password, "in the file");
+    assert!(!bench.vault_has_all(cx), "nobody has saved that one again");
+}
+
+/// A new entry is in no vault before its first save.
+#[gpui::test]
+fn closing_loses_a_new_entry_that_was_never_saved(cx: &mut TestAppContext) {
+    let mut bench = bench(cx);
+    let (first, second) = bench.state.update(cx, |state, _| {
+        let document = state.document_for_test();
+        let root = document.database().root().id().to_string();
+        let folder = document.create_group(&root, "Work").expect("a folder");
+        (root, folder)
+    });
+    let new = |state: &AppState, _: &gpui::App| state.open_new_editor(EditKind::Login, &first);
+    bench.editor = bench.state.read_with(cx, new).expect("an open vault");
+    assert!(bench.vault_has_all(cx), "nothing is in the form");
+    bench.editor.set_text(EntryField::Title, "Bank");
+    bench.editor.add_extra(CustomField {
+        key: KEY_NUMBER.into(),
+        value: "4111 1111 1111 1111".into(),
+        protected: false,
+    });
+    assert!(!bench.vault_has_all(cx));
+    assert!(matches!(bench.save(cx), EditorSave::Done(_)));
+    cx.run_until_parked();
+    assert!(bench.vault_has_all(cx), "the file does not have it");
+
+    // Only the icon tells that this is a card.
+    bench.editor.set_kind(EditKind::Card);
+    assert!(!bench.vault_has_all(cx), "the kind is new");
+    bench.editor.set_kind(EditKind::Login);
+    assert!(bench.vault_has_all(cx));
+    bench.editor.set_folder(&second);
+    assert!(!bench.vault_has_all(cx), "the folder is new");
 }
 
 /// Written, and only macOS's word is missing: the file has it, so there is
@@ -402,7 +564,7 @@ fn a_new_entry_is_shown_and_goes_when_it_is_given_up(cx: &mut TestAppContext) {
     let discarded = bench
         .state
         .update(cx, |state, cx| state.discard_editor(&mut bench.editor, cx));
-    assert!(matches!(discarded, Ok(true)));
+    assert!(matches!(discarded, Ok(EditorDiscard::Done)));
     assert_eq!(titles(cx), ["Mail"]);
     assert_eq!(bench.editor.entry_id(), None);
 }
@@ -674,4 +836,490 @@ fn an_editor_makes_no_folder_in_another_vault(cx: &mut TestAppContext) {
         let snapshot = state.document_for_test().snapshot();
         assert!(snapshot.root.groups.is_empty());
     });
+}
+
+fn selected(state: &AppState) -> Option<String> {
+    let VaultStatus::Open {
+        selected_entry_id,
+        selected_strength,
+        ..
+    } = &state.vault
+    else {
+        panic!("the vault is open");
+    };
+    let has_password = selected_entry_id.as_ref().and_then(|id| {
+        let VaultStatus::Open { document, .. } = &state.vault else {
+            return None;
+        };
+        document.strength_for_entry(id)
+    });
+    assert_eq!(*selected_strength, has_password);
+    selected_entry_id.clone()
+}
+
+/// A try that can't even be made changes nothing about where the last one is.
+#[gpui::test]
+fn a_refused_save_does_not_open_the_step(cx: &mut TestAppContext) {
+    let mut bench = bench(cx);
+    bench.editor.roll_password(rule());
+    bench.save(cx);
+    cx.run_until_parked();
+    for _ in 0..2 {
+        bench.editor.add_extra(crate::domain::CustomField {
+            key: "Portal".into(),
+            value: "x".into(),
+            protected: false,
+        });
+    }
+    bench.state.update(cx, |state, cx| {
+        let refused = state.save_editor(&mut bench.editor, None, cx);
+        assert!(matches!(refused, Err(MutationError::FieldNameTwice)));
+        assert_eq!(state.open_step(&bench.entry), None, "the file lacks it");
+        assert!(!state.document_for_test().is_in_file());
+    });
+    assert!(matches!(bench.now(cx), EditorState::NotSaved(_)));
+}
+
+/// The save before the one that failed is in the file, and macOS never said
+/// that it is safe there. Giving up the second one does not settle that.
+#[gpui::test]
+fn giving_up_does_not_confirm_the_save_before(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let mut bench = bench(cx);
+    bench.repair(cx);
+    let mode = |mode: u32| {
+        let mode = std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(bench.folder.path(), mode).expect("the folder's permissions");
+    };
+    mode(0o300);
+    let save = |editor: &mut EditSession, cx: &mut TestAppContext| {
+        bench.state.update(cx, |state, cx| {
+            let saved = state.save_editor(editor, None, cx);
+            assert!(matches!(saved, Ok(EditorSave::Done(_))));
+        });
+        cx.run_until_parked();
+    };
+    save(&mut bench.editor, cx);
+    let trouble =
+        |cx: &mut TestAppContext| bench.state.read_with(cx, |state, _| state.save_trouble());
+    assert_eq!(trouble(cx), Some(SaveTrouble::Unconfirmed));
+
+    let good = bench.point_to(cx, AWAY.into());
+    let only_asks = |state: &AppState, target: &Path| {
+        let session = state.active_vault_session_id.expect("an open vault");
+        state.only_confirmation_is_missing(target, session)
+    };
+    let again = |cx: &mut TestAppContext| {
+        bench
+            .state
+            .update(cx, |state, cx| state.save_on_request(cx));
+        cx.run_until_parked();
+    };
+    again(cx);
+    bench.state.read_with(cx, |state, _| {
+        assert!(
+            !only_asks(state, Path::new(AWAY)),
+            "there was no answer, so all is written again"
+        );
+    });
+    bench.point_to(cx, good.clone());
+    again(cx);
+    assert_eq!(trouble(cx), Some(SaveTrouble::Unconfirmed));
+
+    bench.point_to(cx, AWAY.into());
+    bench.editor.set_text(EntryField::Password, "never saved");
+    save(&mut bench.editor, cx);
+    assert!(trouble(cx).is_some_and(|it| it != SaveTrouble::Unconfirmed));
+    bench.point_to(cx, good);
+    bench.state.update(cx, |state, cx| {
+        let discarded = state.discard_editor(&mut bench.editor, cx);
+        assert!(discarded.is_ok());
+        assert!(state.document_for_test().is_in_file());
+        assert!(!state.saves_in_flight.is_empty(), "nobody asks macOS");
+    });
+    cx.run_until_parked();
+    assert_eq!(trouble(cx), Some(SaveTrouble::Unconfirmed), "still open");
+    mode(0o700);
+    bench
+        .state
+        .update(cx, |state, cx| state.save_on_request(cx));
+    cx.run_until_parked();
+    assert_eq!(trouble(cx), None);
+}
+
+/// A new entry that is given up is gone, so nothing may go on pointing at it.
+#[gpui::test]
+fn nothing_points_at_a_new_entry_that_was_given_up(cx: &mut TestAppContext) {
+    let mut bench = bench(cx);
+    let root = bench.editor.folder().to_string();
+    let mut editor = bench.state.read_with(cx, |state, _| {
+        let editor = state.open_new_editor(EditKind::Login, &root);
+        editor.expect("the vault is open")
+    });
+    editor.set_text(EntryField::Title, "New");
+    std::mem::swap(&mut editor, &mut bench.editor);
+    bench.save(cx);
+    cx.run_until_parked();
+    let new = bench.editor.entry_id().map(str::to_string);
+    bench
+        .state
+        .update(cx, |state, _| assert_eq!(selected(state), new));
+    bench.discard(cx);
+    let mail = Some(bench.entry.clone());
+    bench.state.update(cx, |state, _| {
+        assert_eq!(selected(state), mail, "the list has only this one");
+    });
+}
+
+/// An entry that was deleted for good and is wanted back is another one, and
+/// what was still to be done about its password goes along. It waits for the
+/// file as any other step.
+#[gpui::test]
+fn an_open_step_follows_the_entry_that_comes_back(cx: &mut TestAppContext) {
+    let mut bench = bench(cx);
+    bench.repair(cx);
+    bench.editor.roll_password(rule());
+    bench.save(cx);
+    cx.run_until_parked();
+    assert_eq!(bench.now(cx), EditorState::InFile);
+    let good = bench.break_file(cx);
+    let rolled = bench.editor.text(EntryField::Password);
+    bench.editor.set_text(EntryField::Password, "typed");
+    bench.save(cx);
+    cx.run_until_parked();
+    let old = bench.entry.clone();
+    bench.state.update(cx, |state, _| {
+        let removed = state.document_for_test().delete_entry_permanent(&old);
+        removed.expect("the entry");
+    });
+    bench.editor.set_text(EntryField::Password, &rolled);
+    bench.state.update(cx, |state, cx| {
+        let answer = Some(Deleted::ForGood);
+        let saved = state.save_editor(&mut bench.editor, answer, cx);
+        assert!(matches!(saved, Ok(EditorSave::Done(_))));
+    });
+    cx.run_until_parked();
+    let new = bench.editor.entry_id().expect("a new entry").to_string();
+    assert_ne!(new, old);
+    let step = |entry: &str, cx: &mut TestAppContext| {
+        bench
+            .state
+            .read_with(cx, |state, _| state.open_step(entry).is_some())
+    };
+    assert!(!step(&new, cx), "the file has no such entry");
+    bench.point_to(cx, good);
+    bench
+        .state
+        .update(cx, |state, cx| state.save_on_request(cx));
+    cx.run_until_parked();
+    assert!(step(&new, cx));
+}
+
+/// An editor that stayed after that would keep the entry in memory.
+#[gpui::test]
+fn an_editor_is_told_that_its_vault_is_locked(cx: &mut TestAppContext) {
+    for is_saved in [true, false] {
+        let mut bench = bench(cx);
+        if is_saved {
+            bench.repair(cx);
+        }
+        bench.save(cx);
+        cx.run_until_parked();
+        assert_eq!(bench.now(cx) == EditorState::InFile, is_saved);
+        let is_gone = bench.state.update(cx, |state, cx| state.lock_vault(cx));
+        assert_eq!(is_gone, is_saved, "what is not saved is kept");
+        assert_eq!(bench.now(cx), EditorState::Locked);
+    }
+}
+
+/// What each copy command stands for, whichever window asks. A field without a
+/// value is as good as none, and what copies nothing has no value.
+#[gpui::test]
+fn each_copy_command_has_its_value(cx: &mut TestAppContext) {
+    use crate::app::registry::{CommandId, commands};
+    let bench = bench(cx);
+    let extra = |key: &str, value: &str| crate::domain::CustomField {
+        key: key.into(),
+        value: value.into(),
+        protected: true,
+    };
+    let entry = bench.state.update(cx, |state, _| {
+        let VaultStatus::Open { document, .. } = &mut state.vault else {
+            panic!("it is open");
+        };
+        let root = document.database().root().id().to_string();
+        let draft = EntryDraft {
+            title: "Everyday".into(),
+            username: "alice".into(),
+            password: Zeroizing::new("portal".into()),
+            url: "https://bank.example".into(),
+            otp: Zeroizing::new("JBSWY3DPEHPK3PXP".into()),
+            custom_fields: vec![
+                extra("Number", "4000 0012"),
+                extra("PIN", "4711"),
+                extra("CVV", "123"),
+                extra("SSID", "Seven Gulls"),
+            ],
+            ..EntryDraft::default()
+        };
+        document.create_entry(&root, &draft).expect("an entry")
+    });
+    let values = |entry: &str, cx: &mut TestAppContext| -> Vec<(&'static str, String)> {
+        bench.state.read_with(cx, |state, _| {
+            let value = |command: CommandId| {
+                let value = state.value_copied_by(command, entry)?;
+                Some((command.as_str(), value.to_string()))
+            };
+            commands()
+                .iter()
+                .filter_map(|spec| value(spec.id))
+                .collect()
+        })
+    };
+    let expected = [
+        ("entry.copy_username", "alice"),
+        ("entry.copy_password", "portal"),
+        ("entry.copy_network", "Seven Gulls"),
+        ("entry.copy_number", "4000 0012"),
+        ("entry.copy_pin", "4711"),
+        ("entry.copy_security_code", "123"),
+        ("entry.copy_url", "https://bank.example"),
+    ];
+    let expected = expected.map(|(command, value)| (command, value.to_string()));
+    assert_eq!(values(&entry, cx), expected);
+    let only_a_password = [("entry.copy_password", "in the file".to_string())];
+    assert_eq!(values(&bench.entry, cx), only_a_password);
+    assert_eq!(values("nobody", cx), []);
+}
+
+/// The file has the save, macOS did not confirm it, and the question fails
+/// each time it is asked again. Giving up a later edit brings back the state in
+/// the file, and that one is still not confirmed.
+#[gpui::test]
+fn a_confirmation_that_fails_again_and_again_is_not_forgotten(cx: &mut TestAppContext) {
+    let mut bench = bench(cx);
+    bench.save_unconfirmed(cx);
+    assert_eq!(bench.trouble(cx), Some(SaveTrouble::Unconfirmed));
+
+    let good = bench.break_file(cx);
+    for _ in 0..2 {
+        bench.save_again(cx);
+        assert!(bench.trouble(cx).is_some(), "there was no answer");
+    }
+    bench.editor.set_text(EntryField::Password, "never saved");
+    assert!(matches!(bench.save(cx), EditorSave::Done(_)));
+    cx.run_until_parked();
+    bench.point_to(cx, good);
+    assert!(bench.discard(cx));
+    bench.state.update(cx, |state, _| {
+        assert!(state.document_for_test().is_in_file());
+        assert!(!state.saves_in_flight.is_empty(), "nobody asks macOS");
+        assert_eq!(state.unpersisted_vault_sessions.len(), 1);
+    });
+    cx.run_until_parked();
+    assert_eq!(bench.trouble(cx), None);
+}
+
+impl Bench {
+    /// The save is written, and macOS does not confirm it.
+    fn save_unconfirmed(&mut self, cx: &mut TestAppContext) {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let folder = self.folder.path().to_path_buf();
+        let mode = |mode: u32| {
+            let mode = std::fs::Permissions::from_mode(mode);
+            std::fs::set_permissions(&folder, mode).expect("the folder's permissions");
+        };
+        self.repair(cx);
+        // Files can be made and renamed in it, and it can't be opened.
+        mode(0o300);
+        assert!(matches!(self.save(cx), EditorSave::Done(_)));
+        cx.run_until_parked();
+        mode(0o700);
+    }
+
+    fn save_again(&self, cx: &mut TestAppContext) {
+        self.state.update(cx, |state, cx| state.save_on_request(cx));
+        cx.run_until_parked();
+    }
+
+    fn trouble(&self, cx: &mut TestAppContext) -> Option<SaveTrouble> {
+        self.state.read_with(cx, |state, _| state.save_trouble())
+    }
+}
+
+impl AppState {
+    /// A sync brings another copy of the vault on screen, which has none of the
+    /// edits that are not saved here. There, somebody has made `change` to the
+    /// entry ten seconds later, so that it wins without a question. The file
+    /// does not get the result by itself.
+    pub(crate) fn pretend_a_sync_came(
+        &mut self,
+        entry_id: &str,
+        change: impl FnOnce(&mut EntryDraft),
+        cx: &mut Context<Self>,
+    ) {
+        let VaultStatus::Open { document, path, .. } = &self.vault else {
+            panic!("no vault is open");
+        };
+        let mut theirs = document.copy_without_unsaved_edits();
+        theirs.change_entry_later(entry_id, change);
+        let (ours, theirs) = (document.database(), theirs.database());
+        let report = merge::diff(ours, theirs);
+        assert!(!report.needs_a_decision(), "it would ask: {report:?}");
+        let merged = merge::apply_picks(ours, theirs, &Resolutions::default(), &report);
+        let (merged, picks) = (merged.expect("a merge"), Resolutions::default());
+        let merged = document.answered(merged, theirs, &picks, document.known_icons());
+        let (path, session) = (path.clone(), self.active_vault_session_id);
+        let session = session.expect("an open vault");
+        self.mark_vault_session_unpersisted(session);
+        assert!(self.replace_database_for_session(&path, session, merged, cx));
+    }
+}
+
+impl Bench {
+    /// The save fails, and then a sync brings another password for the entry.
+    fn overwritten(cx: &mut TestAppContext) -> Self {
+        let mut bench = bench(cx);
+        assert!(matches!(bench.save(cx), EditorSave::Done(_)));
+        cx.run_until_parked();
+        assert!(matches!(bench.now(cx), EditorState::NotSaved(_)));
+        bench.sync_brings(cx, "theirs");
+        bench
+    }
+
+    fn sync_brings(&mut self, cx: &mut TestAppContext, password: &str) {
+        let password = Zeroizing::new(password.to_string());
+        self.state.update(cx, |state, cx| {
+            state.pretend_a_sync_came(&self.entry, |fields| fields.password = password, cx);
+        });
+    }
+
+    fn earlier_passwords(&self, cx: &mut TestAppContext) -> Vec<String> {
+        self.state.update(cx, |state, _| {
+            let database = state.document_for_test().database();
+            let mut entries = database.iter_all_entries();
+            let entry = entries.find(|entry| entry.id().to_string() == self.entry);
+            let entry = entry.expect("the entry");
+            let versions = entry.history.iter().flat_map(|it| it.get_entries());
+            let password = |entry: &keepass::db::Entry| entry.get_password().map(str::to_string);
+            versions.filter_map(password).collect()
+        })
+    }
+}
+
+const REPLACED: EditorState = EditorState::Replaced { is_gone: false };
+
+/// The vault has another password by now and the file never had the one that
+/// was typed. The editor says so, keeps it, and asks before it saves it over
+/// the other one.
+#[gpui::test]
+fn an_edit_that_a_sync_replaced_is_not_said_to_be_saved(cx: &mut TestAppContext) {
+    let mut bench = Bench::overwritten(cx);
+    let password = FormField::from(EntryField::Password);
+    assert_eq!(bench.now(cx), REPLACED);
+    assert_eq!(bench.editor.changes(), std::slice::from_ref(&password));
+    let typed = bench.editor.text(EntryField::Password);
+    assert_eq!(typed.as_str(), "first try", "it stays in the form");
+    bench.editor.set_text(EntryField::Notes, "more");
+    assert_eq!(bench.now(cx), REPLACED, "also while somebody types on");
+
+    let EditorSave::Ask(questions) = bench.save(cx) else {
+        panic!("nobody asked");
+    };
+    assert_eq!(bench.now(cx), REPLACED, "nothing was written");
+    let theirs = questions[0].theirs.as_ref().map(|it| it.text.to_string());
+    assert_eq!(theirs.as_deref(), Some("theirs"));
+    bench.editor.answer(&questions[0], false);
+    bench.repair(cx);
+    assert!(matches!(bench.save(cx), EditorSave::Done(_)));
+    assert_eq!(bench.now(cx), EditorState::OnItsWay);
+    cx.run_until_parked();
+    assert_eq!(bench.now(cx), EditorState::InFile);
+    assert_eq!(bench.password(cx), "first try");
+    let mut earlier = bench.earlier_passwords(cx);
+    earlier.sort();
+    assert_eq!(earlier, ["in the file", "theirs"]);
+}
+
+/// Somebody types back what was there before, so nothing of theirs is missing.
+/// What the vault has by now can be typed as well, and nobody is asked then.
+#[gpui::test]
+fn nothing_is_replaced_once_it_is_typed_back(cx: &mut TestAppContext) {
+    let mut bench = Bench::overwritten(cx);
+    assert_eq!(bench.now(cx), REPLACED);
+    bench.editor.set_text(EntryField::Password, "in the file");
+    assert_eq!(bench.now(cx), EditorState::InFile);
+    bench.editor.set_text(EntryField::Password, "theirs");
+    assert_eq!(bench.now(cx), REPLACED);
+    assert!(matches!(bench.save(cx), EditorSave::Done(_)));
+    assert_eq!(bench.now(cx), EditorState::InFile);
+    assert_eq!(bench.password(cx), "theirs");
+}
+
+/// Giving up leaves what the sync has brought, and no trace of the try, also
+/// in the file.
+#[gpui::test]
+fn giving_up_what_was_replaced_leaves_the_other_change(cx: &mut TestAppContext) {
+    for while_saving in [false, true] {
+        let mut bench = Bench::overwritten(cx);
+        bench.repair(cx);
+        if while_saving {
+            bench.state.update(cx, |state, cx| state.save_async(cx));
+        }
+        assert_eq!(bench.now(cx), REPLACED);
+        assert!(bench.discard(cx));
+        assert_eq!(bench.now(cx), EditorState::InFile);
+        assert_eq!(bench.password(cx), "theirs");
+        assert_eq!(bench.earlier_passwords(cx), ["in the file"]);
+        cx.run_until_parked();
+        bench.state.update(cx, |state, _| {
+            assert!(state.document_for_test().is_in_file(), "{while_saving}");
+            assert!(state.unpersisted_vault_sessions.is_empty());
+        });
+    }
+}
+
+/// Deleted for good while the save waits: that is said, and the form keeps
+/// what was typed.
+#[gpui::test]
+fn an_edit_of_an_entry_that_is_gone_stays_in_the_form(cx: &mut TestAppContext) {
+    let mut bench = bench(cx);
+    bench.save(cx);
+    cx.run_until_parked();
+    let entry = bench.entry.clone();
+    bench.state.update(cx, |state, cx| {
+        let deleted = state.delete_entry_permanent(&entry, cx);
+        deleted.expect("the entry");
+    });
+    cx.run_until_parked();
+    assert_eq!(bench.now(cx), EditorState::Replaced { is_gone: true });
+    let typed = bench.editor.text(EntryField::Password);
+    assert_eq!(typed.as_str(), "first try");
+    assert!(matches!(bench.save(cx), EditorSave::Deleted(_)));
+}
+
+/// A password that was made here has to be changed where somebody signs in,
+/// however often the save has to be repeated.
+#[gpui::test]
+fn a_made_password_still_opens_a_step_after_it_was_replaced(cx: &mut TestAppContext) {
+    let mut bench = bench(cx);
+    bench.editor.roll_password(rule());
+    bench.save(cx);
+    cx.run_until_parked();
+    bench.sync_brings(cx, "theirs");
+    assert_eq!(bench.now(cx), REPLACED);
+    let EditorSave::Ask(questions) = bench.save(cx) else {
+        panic!("nobody asked");
+    };
+    bench.editor.answer(&questions[0], false);
+    bench.repair(cx);
+    assert!(matches!(bench.save(cx), EditorSave::Done(_)));
+    cx.run_until_parked();
+    assert_eq!(bench.now(cx), EditorState::InFile);
+    let step = bench
+        .state
+        .read_with(cx, |state, _| state.open_step(&bench.entry));
+    assert!(step.is_some(), "nobody is told to change it there");
 }
