@@ -1,6 +1,7 @@
 //! The display as the app opens it, over a main window that is in front or
 //! not, or without one.
 
+use std::path::Path;
 use std::time::SystemTime;
 
 use gpui::{Entity, Modifiers, MouseButton, MouseUpEvent, TestAppContext, VisualTestContext};
@@ -11,9 +12,12 @@ use crate::app::services::activity;
 use crate::app::services::lock::{self, LockReason};
 use crate::app::settings::{TextSize, ThemeChoice};
 use crate::platform::activation;
+use crate::ui::ds::components::probe;
 use crate::ui::ds::{self, A11yPrefs, Appearance};
 use crate::ui::vm::hud::Why;
-use crate::ui::windows::panel::tests::{entry, open_app, open_app_without_a_window};
+use crate::ui::windows::panel::tests::{
+    entry, is_test_source, open_app, open_app_without_a_window,
+};
 
 const REST: Duration = crate::ui::vm::question::QUESTION_RESTS;
 
@@ -418,6 +422,27 @@ fn it_goes_when_a_window_of_ferrispass_comes_to_the_front(cx: &mut TestAppContex
     // At once, and not with the next tick.
     put_in_front(cx, Some(app.main));
     assert_eq!(said(cx), None);
+}
+
+/// The display would go on lying over a window that does not follow, and
+/// whoever makes a new one learns it here. The two that float themselves are
+/// quick access, which takes the display away as it opens, and the display.
+#[test]
+fn every_window_that_is_opened_follows() {
+    let mut files = Vec::new();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    probe::rust_files(&root.join("src"), &mut files);
+    let (mut opened, mut follow) = (Vec::new(), Vec::new());
+    for file in files.iter().filter(|file| !is_test_source(file)) {
+        let code = probe::code_only(&std::fs::read_to_string(file).expect("read source"));
+        let times = |call: &str| vec![file.clone(); code.matches(call).count()];
+        if !code.contains("WindowKind::PopUp") {
+            opened.extend(times("cx.open_window("));
+        }
+        follow.extend(times("input::follow("));
+    }
+    assert!(opened.len() > 3, "{opened:#?}");
+    assert_eq!(opened.len(), follow.len(), "{opened:#?} {follow:#?}");
 }
 
 /// ⇧⌘T by mistake can be stopped. Nothing of that run is typed, the next one
