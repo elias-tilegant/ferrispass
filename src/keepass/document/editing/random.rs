@@ -20,11 +20,12 @@ use keepass::Database;
 use keepass::db::{Entry, EntryRef, Icon, Times};
 use zeroize::Zeroizing;
 
+use super::tests::{another_database, picks};
 use super::*;
 use crate::domain::{CustomField, VaultGroup, VaultSnapshot};
 use crate::keepass::document::clock::{self, stopped::Clock};
 use crate::keepass::document::{DecodedDatabase, EntryField, find_group_id, history_cap};
-use crate::keepass::merge::{self, Resolutions, Side};
+use crate::keepass::merge::{self, Side};
 use crate::keepass::{BroughtBack, history};
 
 const RUNS: u64 = 400;
@@ -124,9 +125,7 @@ struct Pending {
     database: Database,
     /// How much of what has happened is in it.
     has: usize,
-    /// The entries with an edit that is in it.
-    edits: Vec<String>,
-    /// That edit was taken back since.
+    /// An edit in it was taken back since.
     is_taken_back: bool,
 }
 
@@ -139,8 +138,6 @@ struct World {
     /// The copy another device has. It starts as the file was last written.
     remote: VaultDocument,
     folders: Vec<String>,
-    /// Whether this run has real merges.
-    syncs: bool,
     /// Whether the disk is away most of the time, so that a lot happens to an
     /// edit until a file has it.
     is_away: bool,
@@ -173,12 +170,14 @@ struct World {
     folders_were_moved: bool,
     /// The entry had versions twice before anybody edited it.
     has_copies: bool,
-    /// The vault was merged with the other copy since then. Which side of an
-    /// entry wins depends on its times, so the two vaults can differ.
-    is_synced: bool,
-    /// An edit has left versions behind that the entry does not have without
-    /// it.
-    versions_can_differ: bool,
+    /// A merge has come in since the file was written. What stands without an
+    /// edit can be theirs then, and as new as the edit.
+    was_merged: bool,
+    /// One of those has failed without the edit.
+    has_failed: bool,
+    /// Merges that came while an edit waited, and how many of them could not be
+    /// made without the edit.
+    merges: [usize; 2],
     /// Whether a list was full since the last save, so that a version can have
     /// gone.
     was_full: bool,
@@ -289,8 +288,11 @@ fn look(entry: &EntryRef<'_>) -> Look {
         &entry.override_url,
         entry.quality_check,
     );
+    // The order of the tags says nothing.
+    let mut written = Written::of(entry);
+    written.tags.sort();
     Look {
-        written: Written::of(entry),
+        written,
         times: entry.times.clone(),
         files: files.collect(),
         picture: entry.custom_icon().map(|icon| icon.data.clone()),
@@ -301,11 +303,10 @@ fn look(entry: &EntryRef<'_>) -> Look {
 
 impl Look {
     /// The same without its times, which another vault can have a second
-    /// later, and without the order of the tags. The rest has times too.
+    /// later. The rest has times too.
     pub(super) fn without_times(mut self) -> Self {
         self.times = Times::default();
         self.rest.clear();
-        self.written.tags.sort();
         self
     }
 
@@ -364,6 +365,40 @@ struct State {
 }
 
 impl State {
+    /// Says what is different, and names no value.
+    fn is(&self, plain: &Self) {
+        let ids = |state: &Self| state.entries.keys().cloned().collect::<Vec<_>>();
+        assert_eq!(ids(self), ids(plain), "the entries");
+        for (id, (group, came_from, looks)) in &self.entries {
+            let (its_group, it_came_from, its_looks) = &plain.entries[id];
+            assert_eq!(group, its_group, "the folder");
+            assert_eq!(came_from, it_came_from, "where it came from");
+            assert_eq!(looks.len(), its_looks.len(), "how many versions");
+            for (at, (look, its_look)) in looks.iter().zip(its_looks).enumerate() {
+                assert_eq!(look.differs_in(its_look), [""; 0], "state {at}");
+            }
+        }
+        assert!(self.folders == plain.folders, "the folders");
+    }
+
+    /// As a merge leaves the versions that are in the list twice: once, and each
+    /// where its time says.
+    fn with_versions_once(mut self) -> Self {
+        for (_, _, looks) in self.entries.values_mut() {
+            let mut once: Vec<Look> = Vec::new();
+            for look in looks.drain(..) {
+                if once.iter().skip(1).all(|it| *it != look) {
+                    once.push(look);
+                }
+            }
+            if let [_, versions @ ..] = &mut once[..] {
+                versions.sort_by_key(|it| std::cmp::Reverse(it.times.last_modification));
+            }
+            *looks = once;
+        }
+        self
+    }
+
     fn of(vault: &VaultDocument) -> Self {
         let entries = vault.database.iter_all_entries().map(|entry| {
             let id = entry.id().to_string();
@@ -410,14 +445,21 @@ fn a_past(dice: &mut Dice, vault: &mut VaultDocument, entry: &str, clock: &Clock
     let id = vault.entry_id(entry).expect("the entry");
     let mut entry = vault.database.entry_mut(id).expect("the entry");
     let mut all: Vec<Entry> = versions(&entry.history).rev().cloned().collect();
-    // One that has lost a merge somebody had to decide. All that an editor has
-    // to do to get the same entry once more is to set the tag.
+    // One without a time, or with the one a merge has given it instead. All that
+    // an editor has to do to get the same entry once more is to set the tag.
     if dice.one_in(3) {
-        let mut lost = Entry::clone(&entry);
-        lost.history = None;
-        lost.tags.push("a".into());
-        lost.times.last_modification = Some(Times::epoch());
-        all.insert(dice.below(all.len() + 1), lost);
+        let mut undated = Entry::clone(&entry);
+        undated.history = None;
+        undated.tags.push("a".into());
+        undated.times.last_modification = dice.one_in(2).then(Times::epoch);
+        all.insert(dice.below(all.len() + 1), undated);
+    }
+    if !all.is_empty() && dice.one_in(4) {
+        let at = dice.below(all.len());
+        all[at].times.last_modification = None;
+    }
+    if dice.one_in(8) {
+        entry.times.last_modification = None;
     }
     let copies = if all.is_empty() { 0 } else { dice.below(4) };
     for _ in 0..copies {
@@ -558,10 +600,28 @@ pub(super) fn assert_same(one: &Held, other: &Held, what: &str) {
     }
 }
 
+/// A merge of a vault without an edit. What nobody was asked goes to the other
+/// side. `None` if no merge takes the two.
+fn merged_without_a_question(
+    vault: &VaultDocument,
+    theirs: &Database,
+    picks: &merge::Resolutions,
+) -> Option<DecodedDatabase> {
+    let report = merge::diff(&vault.database, theirs);
+    let mut picks = picks.clone();
+    for conflict in &report.conflicts {
+        let id = conflict.id.clone();
+        picks.entries.entry(id).or_insert(Side::Remote);
+    }
+    let merged = merge::apply_picks(&vault.database, theirs, &picks, &report);
+    let merged = merged.ok()?;
+    Some(DecodedDatabase::new(merged, vault.known_icons()))
+}
+
 impl World {
     fn new(run: u64) -> Self {
         let is_roomy = run % 4 < 2;
-        let (is_fast, syncs) = (run.is_multiple_of(3), run % 2 == 1);
+        let is_fast = run.is_multiple_of(3);
         let clock = Clock::stop();
         let mut dice = Dice(run);
         let mut vault = document(Database::new());
@@ -615,7 +675,6 @@ impl World {
             saved: all_texts(&vault.database),
             vault,
             folders,
-            syncs,
             is_away: run % 5 == 4,
             is_roomy,
             clock,
@@ -630,8 +689,9 @@ impl World {
             edits: BTreeSet::new(),
             folders_were_moved: false,
             has_copies,
-            is_synced: false,
-            versions_can_differ: false,
+            was_merged: false,
+            has_failed: false,
+            merges: [0; 2],
             was_full: false,
             steps_in_file: BTreeSet::new(),
             file_has_more: false,
@@ -639,13 +699,6 @@ impl World {
             had_files,
             done: Vec::new(),
         }
-    }
-
-    /// Whether the last version in the list is the oldest one by its time too,
-    /// so that a full list gives that one up. A merge dates the side that has
-    /// lost far back.
-    fn is_in_order(&self) -> bool {
-        !self.syncs
     }
 
     fn time_goes_by(&mut self) {
@@ -720,21 +773,19 @@ impl World {
         match self.dice.below(25) {
             23.. => self.a_version_comes_back(),
             20.. => self.another_value(),
-            19 => self.a_version_is_deleted(),
             18 if self.is_roomy => {}
             18 => {
                 let limit = self.dice.below(6) as isize;
                 self.elsewhere("another limit", move |vault, _| {
-                    vault.database.meta.history_max_items = Some(limit);
-                    // Only a merge brings one, and that looks at all entries.
-                    history::enforce_limits(&mut vault.database);
-                    vault.refresh_snapshot();
+                    another_database(vault, |mut database| {
+                        database.meta.history_max_items = Some(limit);
+                        history::enforce_limits(&mut database);
+                        database
+                    });
                 });
             }
-            15..=17 => self.elsewhere("other numbers", |vault, _| {
-                let other = with_other_numbers(vault.database.clone());
-                let other = DecodedDatabase::new(other, vault.known_icons());
-                vault.replace_database(other);
+            17 => self.elsewhere("other numbers", |vault, _| {
+                another_database(vault, with_other_numbers);
             }),
             0 | 1 => {
                 let is_starred = |vault: &VaultDocument, entry: &str| {
@@ -776,8 +827,14 @@ impl World {
             9 => self.elsewhere("another entry goes for good", |vault, _| {
                 let root = vault.database.root().id().to_string();
                 let other = vault.create_entry(&root, &a_draft("other"));
-                let gone = vault.delete_entry_permanent(&other.expect("an entry"));
-                gone.expect("it goes");
+                let other = other.expect("an entry");
+                let id = vault.entry_id(&other).expect("the entry").uuid();
+                vault.delete_entry_permanent(&other).expect("it goes");
+                // Each vault has made one of its own.
+                let gone = &mut vault.database.deleted_objects;
+                let at = gone.remove(&id).expect("it is gone");
+                gone.insert(uuid::Uuid::from_u128(1), at);
+                vault.refresh_snapshot();
             }),
             10 => {
                 self.folders_were_moved = true;
@@ -796,59 +853,29 @@ impl World {
                 if self.plain.entry_id(&entry).is_some() {
                     self.before_it_went = Some((entry, self.plain.database.clone()));
                 }
+                // With and without an edit it goes in the same second.
+                self.is_later_than_all();
                 self.elsewhere("for good", |vault, entry| {
                     let _ = vault.delete_entry_permanent(entry);
                 });
             }
-            // Not together with a real one: the version it adds has the time of
-            // another, and a merge can't rank those.
-            _ if self.syncs => self.sync(),
             12 => self.it_comes_back(),
-            13 => self.their_change_wins(),
-            _ => self.another_value(),
+            _ => self.sync(),
         }
     }
 
-    /// On another device, and the versions that are only there because of an
-    /// edit are not known there. A version is known by its time, so nothing
-    /// happens if the same one is of another second without the edits.
-    fn a_version_is_deleted(&mut self) {
-        let entry = self.entry.clone().unwrap_or_default();
-        let mut versions = looks(&self.plain, &entry);
-        let earlier = self.vault.unsaved.get(&entry).map(Unsaved::earlier);
-        let differs = earlier.is_some_and(|earlier| {
-            let plain = versions.iter().skip(1).map(|it| it.times.last_modification);
-            !earlier.iter().map(Version::time).eq(plain)
-        });
-        if differs || versions.len() < 2 {
-            return;
-        }
-        let gone = versions.remove(1 + self.dice.below(versions.len() - 1));
-        // Whoever deletes it wants to be rid of what is in it.
-        let had: BTreeSet<_> = gone
-            .written
-            .fields
-            .values()
-            .map(|it| it.get().clone())
-            .collect();
-        self.let_go(|typed| had.contains(&typed.text));
-        self.elsewhere("a version is deleted", move |vault, entry| {
-            let mut versions = looks(vault, entry).into_iter().skip(1);
-            let at = versions.position(|version| version == gone);
-            let (Some(at), Some(id)) = (at, vault.entry_id(entry)) else {
-                return;
-            };
-            let mut entry = vault.database.entry_mut(id).expect("the entry");
-            let mut stay = None;
-            let all: Vec<Entry> = self::versions(&entry.history).cloned().collect();
-            for (place, version) in all.into_iter().enumerate().rev() {
-                if place != at {
-                    add_version(&mut stay, version);
-                }
-            }
-            entry.history = stay;
-            vault.refresh_snapshot();
-        });
+    /// The clock goes on until it is ahead of every entry. A change of an entry
+    /// that is ahead of the clock is dated by the entry and not by the clock.
+    fn is_later_than_all(&self) {
+        let vaults = [&self.vault, &self.plain];
+        let entries = vaults.iter().flat_map(|it| it.database.iter_all_entries());
+        let times = entries.flat_map(|it| [it.times.last_modification, it.times.location_changed]);
+        let ahead = times
+            .max()
+            .flatten()
+            .map(|at| (at - clock::now()).num_seconds());
+        self.clock
+            .goes_on(ahead.map_or(0, |ahead| (ahead + 1).max(0)));
     }
 
     /// Somebody wants the entry back as an earlier version has it. As long as
@@ -948,69 +975,6 @@ impl World {
         });
     }
 
-    /// A merge with a copy where the entry was changed later. There the later
-    /// change wins without a question, and what was here is an earlier
-    /// version. The other copy has never seen the edits.
-    fn their_change_wins(&mut self) {
-        let entry = self.entry.clone().unwrap_or_default();
-        let (Some(mut theirs), Some(ours)) = (self.plain.held(&entry), self.vault.held(&entry))
-        else {
-            return;
-        };
-        if theirs.files != ours.files {
-            return;
-        }
-        let value = self.value("remote");
-        if self.dice.one_in(2) {
-            let value = keepass::db::Value::protected(value);
-            theirs.written.fields.insert("Password".into(), value);
-        } else {
-            let value = keepass::db::Value::unprotected(value);
-            theirs.written.fields.insert("UserName".into(), value);
-        }
-        let latest = theirs
-            .times
-            .last_modification
-            .max(ours.times.last_modification);
-        let is_same_second = self.dice.one_in(2);
-        let after = chrono::TimeDelta::seconds(i64::from(!is_same_second));
-        theirs.times.last_modification = latest.map(|time| time + after);
-        let folder = self.a_folder();
-        let folder = find_group_id(&self.vault.database, &folder);
-        let folder = folder.filter(|folder| !self.vault.is_in_trash(*folder));
-        // Out of the Trash into the folder the edit had put it into looks as
-        // if it was taken back. And if it is moved there in the same second,
-        // it looks as if nothing had been done.
-        let is_clear =
-            |folder: &GroupId| !ours.was_in_trash && !(is_same_second && *folder == ours.group);
-        if let Some(folder) = folder.filter(|it| is_clear(it) && self.dice.one_in(2)) {
-            let latest = theirs.times.location_changed;
-            let latest = latest.max(ours.times.location_changed);
-            theirs.times.location_changed = latest.map(|time| time + after);
-            theirs.group = folder;
-        }
-        self.elsewhere("their later change wins", move |vault, entry| {
-            let mut merged = vault.database.clone();
-            if let Some(id) = vault.entry_id(entry) {
-                let mut entry = merged.entry_mut(id).expect("the entry");
-                let mut lost = Entry::clone(&entry);
-                // Somebody had to decide.
-                if lost.times.last_modification >= theirs.times.last_modification {
-                    lost.times.last_modification = Some(Times::epoch());
-                }
-                add_version(&mut entry.history, lost);
-                entry.fields.clone_from(&theirs.written.fields);
-                entry.tags.clone_from(&theirs.written.tags);
-                entry.times = theirs.times.clone();
-                entry.move_to(theirs.group).expect("the folder is there");
-                entry.previous_parent_group = theirs.previous_group;
-            }
-            history::enforce_limits(&mut merged);
-            let merged = DecodedDatabase::new(merged, vault.known_icons());
-            vault.replace_database(merged);
-        });
-    }
-
     /// A merge with a copy that still has an entry that was deleted for good.
     fn it_comes_back(&mut self) {
         let Some((entry, copy)) = self.before_it_went.take() else {
@@ -1028,19 +992,34 @@ impl World {
             let mut copy = copy.clone();
             copy.meta.history_max_items = vault.database.meta.history_max_items;
             history::enforce_limits(&mut copy);
-            let copy = DecodedDatabase::new(copy, vault.known_icons());
-            vault.replace_database(copy);
+            another_database(vault, |_| copy.clone());
         });
+    }
+
+    /// A password somebody can have by chance or because they know it: one that is
+    /// in some copy of the entry by now.
+    fn a_known_password(&mut self) -> Option<String> {
+        let entry = self.entry.clone().unwrap_or_default();
+        let vaults = [&self.vault, &self.plain, &self.remote];
+        let known = vaults.into_iter().flat_map(|vault| {
+            let looks = looks(vault, &entry).into_iter();
+            looks.filter_map(|look| Some(look.written.fields.get("Password")?.get().clone()))
+        });
+        // An editor does not know what something else has changed since the last
+        // save, so it says of such a one that the file has it.
+        let can_be = |it: &String| it.starts_with("mine") || self.saved.contains(it);
+        let known: Vec<String> = known.filter(|it| !it.is_empty() && can_be(it)).collect();
+        (!known.is_empty()).then(|| known[self.dice.below(known.len())].clone())
     }
 
     /// The other device changes something, and then the copies are merged. The
     /// file gets the result at once, or not yet.
     fn sync(&mut self) {
-        if self.pending.is_some() {
-            return;
-        }
         self.done.push("sync".into());
-        let value = self.value("remote");
+        let mut value = self.value("remote");
+        if self.dice.one_in(2) {
+            value = self.a_known_password().unwrap_or(value);
+        }
         let folder = self.a_folder();
         let entry = self.entry.clone().unwrap_or_default();
         for _ in 0..=self.dice.below(5) {
@@ -1063,31 +1042,46 @@ impl World {
             };
             self.remember_the_files();
         }
+        // Its own file has it.
+        self.saved.extend(all_texts(&self.remote.database));
+        let saved = &self.saved;
+        self.never_saved.retain(|it| !saved.contains(it));
         let side = if self.dice.one_in(2) {
             Side::Local
         } else {
             Side::Remote
         };
-        let merge = |vault: &VaultDocument| {
-            let report = merge::diff(&vault.database, &self.remote.database);
-            let conflicts = report.conflicts.iter();
-            let picks = conflicts.map(|conflict| (conflict.id.clone(), side));
-            let picks = Resolutions::for_entries(picks.collect());
-            let merged =
-                merge::apply_picks(&vault.database, &self.remote.database, &picks, &report);
-            match merged {
-                Ok(merged) => Some(DecodedDatabase::new(merged, vault.known_icons())),
-                Err(error) => {
-                    let error = error.to_string();
-                    // Deleted here and changed there in the same second.
-                    let is_known = error.contains("the same modification time");
-                    assert!(is_known, "a merge that fails");
-                    None
-                }
-            }
+        let theirs = self.remote.database.clone();
+        let report = merge::diff(&self.vault.database, &theirs);
+        let picks = picks(&report, side);
+        self.was_merged = true;
+        let merges_into = {
+            let (picks, theirs) = (picks.clone(), theirs.clone());
+            move |vault: &VaultDocument| merged_without_a_question(vault, &theirs, &picks)
         };
-        let (Some(vault), Some(plain)) = (merge(&self.vault), merge(&self.plain)) else {
-            return;
+        // An answer is dated by the real clock, and the plain vault has to get
+        // the same time.
+        let (answered, plain) = loop {
+            let second = Times::now();
+            let merged = merge::apply_picks(&self.vault.database, &theirs, &picks, &report);
+            let merged = match merged {
+                Ok(merged) => merged,
+                Err(error) => {
+                    // Deleted here and changed there, in the same second or
+                    // without a time. Nobody is asked about the Trash.
+                    let error = error.to_string();
+                    let known = ["the same modification time", "last modification timestamp"];
+                    let is_known = known.iter().any(|it| error.contains(it));
+                    assert!(is_known, "a merge that fails: {error}");
+                    return;
+                }
+            };
+            let icons = self.vault.known_icons();
+            let answered = self.vault.answered(merged, &theirs, &picks, icons);
+            let plain = merges_into(&self.plain);
+            if Times::now() == second {
+                break (answered, plain);
+            }
         };
         let entries = self.vault.database.iter_all_entries();
         let entries: Vec<String> = entries.map(|entry| entry.id().to_string()).collect();
@@ -1095,13 +1089,48 @@ impl World {
             .iter()
             .map(|entry| (entry, self.held_texts(entry)))
             .collect();
-        let is_written = self.dice.one_in(2);
+        let is_written = self.pending.is_none() && self.dice.one_in(2);
         if is_written {
             self.vault.note_in_file(self.vault.generation());
         }
-        self.vault.replace_database(vault);
-        self.plain.replace_database(plain);
-        self.is_synced = true;
+        let fails = matches!(answered.without, Some(Err(_)));
+        assert!(
+            fails || plain.is_some(),
+            "only the plain vault can't be merged"
+        );
+        self.merges[0] += usize::from(answered.without.is_some());
+        self.vault.replace_database(answered);
+        let change = move |vault: &mut VaultDocument, _: &str| {
+            if let Some(merged) = merges_into(vault) {
+                vault.replace_database(merged);
+            }
+        };
+        if let Some(plain) = plain {
+            self.plain.replace_database(plain);
+        }
+        self.since
+            .push((Rc::new(change), entry.clone(), clock::now()));
+        if fails {
+            self.has_failed = true;
+            // What it is without the edit is worked out then, and it can be what
+            // the file has although theirs is later. See the bound at the end.
+            self.done.push("and it fails without the edit".into());
+            self.merges[1] += 1;
+            self.plain = self.vault.copy_without_unsaved_edits();
+            let all = all_texts(&self.plain.database);
+            let theirs = all_texts(&self.remote.database);
+            let is_gone = !self.vault.database.deleted_objects.is_empty();
+            let has_all = is_gone || theirs.is_subset(&all);
+            assert!(has_all || !self.is_roomy, "something of theirs is lost");
+        }
+        if self.has_copies && !is_written {
+            // A merge drops second copies and puts the rest in order, but only
+            // where it has something to do. That says nothing about the edit.
+            let without = self.vault.copy_without_unsaved_edits();
+            let once = |vault: &VaultDocument| State::of(vault).with_versions_once();
+            once(&without).is(&once(&self.plain));
+            self.plain = without;
+        }
         // Deleted for good elsewhere, which can also happen to an entry that
         // no editor shows any more.
         for (entry, had) in had {
@@ -1173,7 +1202,10 @@ impl World {
 
     fn type_text(&mut self, who: usize, editor: &mut Editor, field: EntryField) {
         self.forget_the_text(who, editor, &field);
-        let text = self.value("mine");
+        let mut text = self.value("mine");
+        if field == EntryField::Password && self.dice.one_in(5) {
+            text = self.a_known_password().unwrap_or(text);
+        }
         let was = editor.form.value(&field);
         let protected = was.map_or_else(|| self.dice.one_in(2), |was| was.protected);
         let value = crate::keepass::FieldValue {
@@ -1306,7 +1338,7 @@ impl World {
             let opened = entry.as_ref().and_then(|it| self.vault.open_entry(it));
             let icon = |entry: &OpenedEntry| entry.fields().standard_icon;
             let is_others_icon = opened.as_ref().map(icon) != editor.editing.in_vault().map(icon);
-            self.what_this_editor_has_never_shown_can_stay(editor);
+            let can_stay = self.what_this_editor_has_never_shown_can_stay(editor);
             // A password that was made here, for an entry that had another.
             let password = &editor.form.password;
             let replaces = |it: &EntryDraft| !it.password.is_empty() && it.password != *password;
@@ -1352,6 +1384,9 @@ impl World {
                 Ok(EditOutcome::Done(done)) => {
                     assert!(!is_wrong, "two fields of one name");
                     self.a_long_list_was_trimmed(editor);
+                    if can_stay {
+                        self.what_has_stayed_counts(editor.entry().expect("the entry"));
+                    }
                     self.after_a_save(editor, &done);
                     self.what_counted_as_changed_is_in_the_vault(
                         editor,
@@ -1427,6 +1462,18 @@ impl World {
                 .is_some_and(|it| it.written.fields == *fields);
             count(&versions) > count(&without) + usize::from(is_plain)
         };
+        let has_one_more_besides = |version: &Version| {
+            let has = (&version.entry.fields, besides(version));
+            let count = |versions: &[Version]| {
+                let all = versions.iter().map(|it| (&it.entry.fields, besides(it)));
+                all.filter(|it| *it == has).count()
+            };
+            let plain = plain.iter().map(|it| {
+                let besides = files_and_tag(&it.files, &it.written.tags);
+                (&it.written.fields, besides)
+            });
+            count(&versions) > count(&without) + plain.filter(|it| *it == has).count()
+        };
         // A full list can have lost the version that has such a text. The
         // others stay all the same.
         let is_full = self.was_full || versions.len() >= self.limit();
@@ -1442,12 +1489,32 @@ impl World {
                 self.never_saved.retain(|it| it != password);
                 self.have_stayed.insert(password.to_string());
                 can_stay = true;
-            } else if others.any(|it| !is_there_anyway.contains(&it) && !knows(&it)) {
-                can_stay = true;
+            } else {
+                let is_more = has_one_more_besides(version);
+                let is_new = |it: String| is_more || !is_there_anyway.contains(&it);
+                can_stay |= others.any(|it| !knows(&it) && is_new(it));
             }
         }
-        self.versions_can_differ |= can_stay;
         can_stay
+    }
+
+    /// Versions of an edit have stayed for somebody who has never seen them. From
+    /// here on the entry has them without the edit too, and nothing else is
+    /// different.
+    fn what_has_stayed_counts(&mut self, entry: &str) {
+        let without = self.vault.copy_without_unsaved_edits();
+        let all = |vault: &VaultDocument| -> Vec<Look> {
+            let looks = looks(vault, entry).into_iter();
+            looks.map(Look::without_times).collect()
+        };
+        let (now, plain) = (all(&without), all(&self.plain));
+        assert!(
+            now.first() == plain.first(),
+            "more than a version has stayed"
+        );
+        let is_full = now.len() > self.limit();
+        assert!(is_full || are_among(&plain, &now), "a version has gone");
+        self.plain = document(without.database.clone());
     }
 
     /// The first change of an entry trims a list that is too long, whoever
@@ -1495,24 +1562,14 @@ impl World {
         // Otherwise there was nothing new to save.
         let is_tried = edit.is_some_and(|edit| edit.generation == self.vault.generation());
         let has_been_there = edit.is_some_and(|edit| edit.without.is_some());
-        let can_differ = self.versions_can_differ || self.is_synced;
-        if is_left && is_tried && has_been_there && !can_differ {
+        if is_left && is_tried && has_been_there {
             // One earlier version more: the entry without the edit. If there is
             // no room for that, the same one goes as with any other change.
             let mut changed = document(self.plain.database.clone());
             let id = changed.entry_id(&entry).expect("the entry");
             let mut now = changed.database.entry_mut(id).expect("the entry");
             history::archive(&mut now);
-            let is_untouched = self.since.is_empty() && !self.file_has_more;
-            let seen = |document: &VaultDocument| -> Vec<Look> {
-                let looks = looks(document, &entry).into_iter();
-                if is_untouched {
-                    looks.collect()
-                } else {
-                    looks.map(Look::without_times).collect()
-                }
-            };
-            let (now, expected) = (seen(&self.vault), seen(&changed));
+            let (now, expected) = (looks(&self.vault, &entry), looks(&changed, &entry));
             let (now, expected) = (&now[1..], &expected[1..]);
             assert_eq!(now.len(), expected.len(), "the number of versions");
             for (at, (now, expected)) in now.iter().zip(expected).enumerate() {
@@ -1579,7 +1636,7 @@ impl World {
         let versions = passwords(&self.vault, entry);
         let is_full = versions.len() >= self.limit();
         let was_there = passwords(&self.plain, entry).contains(&password) && !is_full;
-        let keeps_the_last = !is_full || (self.is_in_order() && self.limit() > 0);
+        let keeps_the_last = !is_full || self.limit() > 0;
         let is_last = plain.password() == password && keeps_the_last;
         if is_last || was_there {
             let is_there = versions.contains(&password);
@@ -1591,18 +1648,17 @@ impl World {
         self.done.push(format!("{who} gives up"));
         let was_taken_back = self.file_has_more_soon();
         self.with_editor(who, |world, editor| {
-            if !world.has_to_wait(editor) {
-                world.give_up_the_edit(editor);
-            } else if world.is_all_that_is_written(editor) {
-                world.done.push("while it is saved".into());
-                if world.dice.one_in(2) {
-                    world.give_up_the_edit(editor);
-                } else {
-                    world.type_it_back(editor);
-                }
-                if let Some(pending) = &mut world.pending {
-                    pending.is_taken_back = true;
-                }
+            world.settle(editor);
+            if world.pending.is_some() && editor.editing.is_unsaved() {
+                return;
+            }
+            // Something else can have taken back all that the edit did. Then
+            // nothing waits, and the versions of the tries go.
+            let before = world.vault.database.clone();
+            world.give_up_the_edit(editor);
+            let is_other = *world.vault.database != before;
+            if let Some(pending) = &mut world.pending {
+                pending.is_taken_back |= is_other;
             }
         });
         if !was_taken_back && self.file_has_more_soon() && self.dice.one_in(2) {
@@ -1627,6 +1683,7 @@ impl World {
         let is_ours = edit.is_some();
         let is_touched = edit.is_some_and(|edit| edit.is_touched);
         let was_new = edit.is_some_and(|edit| edit.without.is_none());
+        let was_there_before = edit.is_some_and(|edit| edit.was_there);
         let stays: BTreeSet<String> = match edit.and_then(|edit| edit.without.as_ref()) {
             Some(without) => {
                 let now = without.written.fields.values().map(|it| it.get().clone());
@@ -1650,7 +1707,7 @@ impl World {
         let was_there = entry
             .as_ref()
             .is_some_and(|it| self.vault.entry_id(it).is_some());
-        let is_untouched = self.since.is_empty() && !self.is_synced;
+        let is_untouched = self.since.is_empty();
         let only_edit = self.edits.len() == 1 && is_untouched && self.pending.is_none();
         let only_edit = only_edit && !self.file_has_more;
         let given_up = self.vault.discard_editing(&mut editor.editing);
@@ -1669,9 +1726,13 @@ impl World {
         if was_new {
             assert!(editor.entry().is_none() && editor.editing.in_file().is_none());
             if self.vault.entry_id(&entry).is_some() {
-                // In the Trash, because something else changed it.
-                assert!(is_touched);
-                assert!(some_can_stay || passwords(&self.vault, &entry).is_empty());
+                // In the Trash, because something else changed it, or because it
+                // is only gone elsewhere.
+                assert!(is_touched || was_there_before);
+                // If it was there before the edit, it still has its past.
+                let versions = passwords(&self.vault, &entry);
+                let is_saved = |it: &String| it.is_empty() || self.saved.contains(it);
+                assert!(some_can_stay || versions.iter().all(is_saved));
                 assert!(self.vault.held(&entry).expect("the entry").was_in_trash);
                 // The other vault has no such entry, so it goes here as well.
                 let had = self.held_texts(&entry);
@@ -1694,7 +1755,10 @@ impl World {
             let stays = edit.is_some_and(|edit| !edit.is_gone());
             assert_eq!(stays, given_up == GivenUp::ButTheFolder);
             assert_eq!(editor.editing.is_unsaved(), stays);
-            assert!(!stays || self.folders_were_moved || self.is_synced);
+            assert!(!stays || self.folders_were_moved || !is_untouched);
+            if some_can_stay {
+                self.what_has_stayed_counts(&entry);
+            }
         }
         if only_edit && given_up == GivenUp::All {
             assert!(self.vault.is_in_file(), "nothing is left to be saved");
@@ -1704,44 +1768,6 @@ impl World {
         }
     }
 
-    /// Whether the save that is running has this edit and no other one.
-    fn is_all_that_is_written(&self, editor: &Editor) -> bool {
-        let written = self.pending.iter().flat_map(|pending| &pending.edits);
-        let edit = editor.entry().and_then(|id| self.vault.unsaved.get(id));
-        written.eq(editor.entry())
-            && edit.is_some_and(|edit| {
-                editor.editing.has_part_in(edit) && editor.editing.as_of >= edit.generation
-            })
-    }
-
-    fn type_it_back(&mut self, editor: &mut Editor) {
-        let id = editor.entry().expect("the entry");
-        let edit = self.vault.unsaved.get(id).expect("the edit");
-        let is_untouched = edit.generation == self.vault.generation();
-        let in_file = editor.editing.in_file().cloned();
-        let is_outside = |it: &OpenedEntry| {
-            let folder = find_group_id(&self.vault.database, it.group_id());
-            folder.is_some_and(|folder| !self.vault.is_in_trash(folder))
-        };
-        let in_file = in_file.filter(|it| is_untouched && is_outside(it));
-        let Some(in_file) = in_file else {
-            self.give_up_the_edit(editor);
-            return;
-        };
-        let had = self.held_texts(in_file.entry_id());
-        self.let_go(|typed| had.contains(&typed.text) || editor.has(&typed.field, &typed.text));
-        editor.form = in_file.fields().clone();
-        editor.folder = in_file.group_id().to_string();
-        let editing = &mut editor.editing;
-        let saved = self
-            .vault
-            .save_editing(editing, &editor.form, &editor.folder, None, false);
-        assert!(matches!(saved, Ok(EditOutcome::Done(_))), "{saved:?}");
-        assert!(!editor.editing.is_unsaved(), "typed back");
-        editor.show();
-        self.the_other_one_is_behind();
-    }
-
     fn the_save_starts(&mut self) {
         if self.pending.is_none() {
             self.done.push("a save starts".into());
@@ -1749,7 +1775,6 @@ impl World {
                 generation: self.vault.generation(),
                 database: self.vault.save_payload().database,
                 has: self.since.len(),
-                edits: self.vault.unsaved.keys().cloned().collect(),
                 is_taken_back: false,
             });
         }
@@ -1780,10 +1805,10 @@ impl World {
         self.remote = document(database.clone());
         self.file_has_more = is_taken_back;
         if is_taken_back {
-            // The vault is not what the file has got, and nobody has an edit
-            // of it.
+            // The vault is not what the file has got.
             let edits = self.vault.unsaved.values();
             self.edits = edits.map(|it| it.number).collect();
+            self.plain = self.vault.copy_without_unsaved_edits();
             return;
         }
         self.plain = document(database);
@@ -1793,12 +1818,16 @@ impl World {
             change(&mut self.plain, entry);
         }
         self.clock.goes_on((now - clock::now()).num_seconds());
-        self.is_synced = false;
         self.edits = self.vault.unsaved.values().map(|it| it.number).collect();
         if self.since.is_empty() {
-            self.versions_can_differ = false;
             self.was_full = false;
             self.folders_were_moved = false;
+            self.was_merged = false;
+            self.has_failed = false;
+        }
+        if self.has_failed {
+            // It can't be done once more.
+            self.plain = self.vault.copy_without_unsaved_edits();
         }
         let entry = self.entry.clone().unwrap_or_default();
         if self.dice.one_in(4) {
@@ -1859,7 +1888,8 @@ impl World {
         for edit in self.vault.unsaved.values().filter(|edit| !edit.is_gone()) {
             let without = edit.without.as_ref();
             let is_newer = without.is_none_or(|it| time(&edit.with.times) > time(&it.times));
-            assert!(is_newer || edit.is_touched, "as old as without the edit");
+            let is_known = edit.is_touched || self.was_merged;
+            assert!(is_newer || is_known, "as old as without the edit");
         }
         for vault in [&self.vault, &self.plain] {
             for entry in vault.database.iter_all_entries() {
@@ -1882,79 +1912,37 @@ impl World {
         let mut entries = self.vault.database.iter_all_entries();
         let limit = self.limit();
         self.was_full |= entries.any(|it| versions(&it.history).count() >= limit);
-        if self.is_synced {
-            return;
-        }
-        let mut new = 0;
-        if self.is_in_order() && !self.has_copies {
+        if !self.has_copies {
             self.the_versions_are_older();
         }
         for entry in self.vault.database.iter_all_entries() {
             let id = entry.id().to_string();
             let now = self.vault.held(&id).expect("it is there");
-            let plain = self.plain.held(&id);
-            let edit = self.vault.unsaved.get(&id);
-            let without = edit.map_or(Some(&now), |edit| edit.without.as_ref());
-            assert!(edit.is_none_or(|edit| edit.with == now), "looked at last");
-            let (Some(without), Some(plain)) = (without, &plain) else {
-                assert!(without.is_none() && plain.is_none(), "only one has it");
-                new += 1;
-                continue;
-            };
-            let mut looks = without.clone();
-            if self.folders_were_moved {
-                // It can be in the Trash because its folder is. Then it says
-                // where it came from the last time it was there by itself, and
-                // an edit nobody has any more can have had a part in that.
-                looks.previous_group = plain.previous_group;
-            }
-            assert_same(&looks, plain, "without the edit");
-            let times = |held: &Held| {
-                let times = &held.times;
-                [times.last_modification, times.location_changed]
-            };
-            let (is, would_be) = (times(without), times(plain));
-            assert!(
-                is[0] >= would_be[0] && is[1] >= would_be[1],
-                "older than without the edit: {is:?} {would_be:?}"
-            );
-            if let Some(edit) = edit {
-                let is_same = now.is_same_as(plain);
+            if let Some(edit) = self.vault.unsaved.get(&id) {
+                assert!(edit.with == now, "looked at last");
+                let plain = self.plain.held(&id);
+                let is_same = plain.is_some_and(|plain| now.is_same_as(&plain));
                 assert_eq!(edit.is_gone(), is_same, "something is left of it");
             }
-            if self.versions_can_differ {
-                continue;
-            }
-            let of = |vault: &VaultDocument| {
-                let looked_at = vault.look_at(&id, &mut Contents::default());
-                looked_at.expect("the entry").1
-            };
-            let says = |vault: &VaultDocument, versions: Vec<Version>| -> Vec<_> {
-                let versions = versions.iter().map(|version| {
-                    let texts = texts(&version.entry).filter(|text| !text.is_empty());
-                    let tags = version.entry.tags.iter().cloned();
-                    let mut texts: Vec<_> = texts.chain(tags).collect();
-                    texts.sort();
-                    let files = version.files.iter().map(|file| {
-                        let value = file.value();
-                        let contents = String::from_utf8_lossy(value.get()).into_owned();
-                        (file.name().to_string(), value.is_protected(), contents)
-                    });
-                    let picture = match version.entry.icon() {
-                        Some(Icon::Custom(icon)) => vault.database.custom_icon(*icon),
-                        _ => None,
-                    };
-                    let picture = picture.map(|picture| picture.data.clone());
-                    (texts, files.collect::<Vec<_>>(), picture)
-                });
-                versions.collect()
-            };
-            let now = edit.map_or_else(|| of(&self.vault), Unsaved::earlier);
-            let (now, plain) = (says(&self.vault, now), says(&self.plain, of(&self.plain)));
-            assert_eq!(now, plain, "its versions");
         }
-        let count = |document: &VaultDocument| document.database.num_entries();
-        assert_eq!(count(&self.vault), count(&self.plain) + new);
+        let without = State::of(&self.vault.copy_without_unsaved_edits());
+        let mut plain = State::of(&self.plain);
+        if self.folders_were_moved {
+            // An entry can be in the Trash because its folder is. Then it says
+            // where it came from the last time it was there by itself, and an
+            // edit nobody has any more can have had a part in that.
+            for (id, (_, came_from, _)) in &mut plain.entries {
+                let other = without.entries.get(id);
+                *came_from = other.map_or(*came_from, |(_, other, _)| *other);
+            }
+        }
+        without.is(&plain);
+        // An entry can be gone elsewhere and still be here because of an edit.
+        // And only the vault knows that one is gone which an edit had made.
+        let mut gone = plain.deleted.keys();
+        let is_here = |id: &String| self.vault.entry_id(id).is_some();
+        let is_known = gone.all(|id| without.deleted.contains_key(id) || is_here(id));
+        assert!(is_known, "what is gone");
     }
 
     /// Whoever keeps a number to see whether something has changed goes by that.
@@ -2001,24 +1989,6 @@ impl World {
     /// the number of one stands for by now.
     fn every_version_has_its_own_files(&mut self) {
         self.remember_the_files();
-        if self.is_synced {
-            // A file that the edit removed and that a sync does not bring
-            // either counts as removed by the edit. Without that the entry
-            // still has it.
-            for (id, edit) in &self.vault.unsaved {
-                let has = edit.without.as_ref().map(|without| {
-                    let files = without.files.iter();
-                    let files = files.map(|file| {
-                        let name = file.name().to_string();
-                        (name, file.value().get().clone())
-                    });
-                    let mut files: Vec<_> = files.collect();
-                    files.sort_unstable();
-                    (id.clone(), (without.password().to_string(), files))
-                });
-                self.had_files.extend(has);
-            }
-        }
         for entry in self.vault.database.iter_all_entries() {
             for version in (0..).map_while(|at| entry.historical(at)) {
                 let has = (entry.id().to_string(), password_and_files(&version));
@@ -2073,16 +2043,14 @@ impl World {
                 let password = in_file.as_ref().map_or("", Held::password);
                 password.starts_with("mine") && self.saved.contains(password)
             };
-            // The vault can have kept its own where the one without the edit
-            // took what a sync brought.
-            let kept_its_own = self.is_synced && was_saved(&self.file);
-            assert!(was_saved(file) || kept_its_own, "the file has another");
+            assert!(was_saved(file), "the file has another");
         }
     }
 }
 
 #[test]
 fn whatever_happens_nothing_is_lost_and_nothing_is_made_up() {
+    let mut merges = [0; 2];
     for run in 0..RUNS {
         let mut world = World::new(run);
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -2123,5 +2091,10 @@ fn whatever_happens_nothing_is_lost_and_nothing_is_made_up() {
             eprintln!("run {run}: {:?}", world.done);
             std::panic::resume_unwind(panic);
         }
+        merges = [0, 1].map(|at| merges[at] + world.merges[at]);
     }
+    // Without the edit it is worked out then, and nothing above looks at that.
+    // Such a merge has to stay a rare one, and there has to be one here.
+    let [all, failed] = merges;
+    assert!((1..all / 20).contains(&failed), "{failed} of {all} merges");
 }

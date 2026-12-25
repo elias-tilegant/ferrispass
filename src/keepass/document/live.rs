@@ -6,48 +6,35 @@
 //! of kinds of change that somebody has to keep: nobody gets to change the
 //! database without a mark here, `VaultDocument::refresh_snapshot` is the only
 //! one to take it away, and there both are brought up to date by what is
-//! different now. A change that leaves without that is caught by the first
-//! test that reads the document after it.
+//! different now. Only a merge says itself what has become of them, see
+//! `VaultDocument::answered`. A change that leaves without that is caught by
+//! the first test that reads the document after it.
 
 use std::ops::{Deref, DerefMut};
 
 use keepass::Database;
 
-/// How the database differs from the one that was looked at last.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Since {
-    Same,
-    Changed,
-    /// Another database took its place, so something can have come from
-    /// elsewhere.
-    Replaced,
-}
-
 pub(super) struct LiveDatabase {
     database: Database,
-    since: Since,
+    is_changed: bool,
 }
 
 impl LiveDatabase {
     pub(super) fn new(database: Database) -> Self {
         Self {
-            since: Since::Same,
+            is_changed: false,
             database,
         }
     }
 
-    pub(super) fn replace(&mut self, database: Database) {
-        self.database = database;
-        self.since = Since::Replaced;
-    }
-
-    pub(super) fn since(&self) -> Since {
-        self.since
+    /// Since somebody has called [`Self::is_seen`].
+    pub(super) fn is_changed(&self) -> bool {
+        self.is_changed
     }
 
     /// Everything that keeps something about it knows how it is now.
     pub(super) fn is_seen(&mut self) {
-        self.since = Since::Same;
+        self.is_changed = false;
     }
 }
 
@@ -62,9 +49,7 @@ impl Deref for LiveDatabase {
 /// Whoever gets this can change anything, so it counts as a change.
 impl DerefMut for LiveDatabase {
     fn deref_mut(&mut self) -> &mut Database {
-        if self.since == Since::Same {
-            self.since = Since::Changed;
-        }
+        self.is_changed = true;
         &mut self.database
     }
 }

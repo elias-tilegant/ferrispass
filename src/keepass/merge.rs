@@ -9806,6 +9806,39 @@ mod tests {
         }
     }
 
+    /// Two devices change the password of one entry in the same second. Whoever
+    /// is asked loses neither: the one that is not taken is an earlier version
+    /// on both devices, and nobody is asked twice.
+    #[test]
+    fn what_loses_against_a_change_of_the_same_second_is_an_earlier_version() {
+        let mut base = Database::new();
+        let id = add(&mut base, "GitHub", "the first one");
+        let [now, before] = [0, 60].map(|ago| Times::now() - chrono::TimeDelta::seconds(ago));
+        base.entry_mut(id).expect("entry").times.last_modification = Some(before);
+        let changed = |password: &str| {
+            let mut changed = base.clone();
+            let mut entry = changed.entry_mut(id).expect("entry");
+            history::archive(&mut entry);
+            entry.set_protected(fields::PASSWORD, password);
+            entry.times.last_modification = Some(now);
+            changed
+        };
+        let (ours, theirs) = (changed("ours"), changed("theirs"));
+        for (side, kept, lost) in [
+            (Side::Local, "ours", "theirs"),
+            (Side::Remote, "theirs", "ours"),
+        ] {
+            assert_eq!(diff(&ours, &theirs).conflicts.len(), 1, "somebody is asked");
+            let merged = merged_with(&ours, &theirs, side);
+            let entry = merged.entry(id).expect("entry");
+            assert_eq!(entry.get(fields::PASSWORD), Some(kept));
+            assert_eq!(earlier_passwords(&merged, id), ["the first one", lost]);
+            assert!(!diff(&theirs, &merged).needs_a_decision());
+            let there = merged_with(&theirs, &merged, Side::Local);
+            assert_eq!(earlier_passwords(&there, id), ["the first one", lost]);
+        }
+    }
+
     #[test]
     fn ordering_is_deterministic_alphabetical_by_title() {
         let local = Database::new();

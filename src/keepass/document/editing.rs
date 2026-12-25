@@ -4,7 +4,8 @@
 //! and that second step can fail. The person then goes on typing and saves
 //! again, or gives up. Meanwhile anything can happen to the entry: it is
 //! starred, moved, deleted, or a sync changes it. So the vault keeps such an
-//! entry twice, with the edit and without it, see [`unsaved`]:
+//! entry twice, with the edit and without it, see [`unsaved`]. A sync runs for
+//! both, see [`answered`]:
 //!
 //! - What an editor counts as changed is compared with the one without.
 //! - Every try is an ordinary save on top of what is in the open vault, as
@@ -30,11 +31,11 @@
 
 use std::collections::HashMap;
 
+use keepass::Database;
 use keepass::db::{Entry, EntryId, EntryMut, EntryRef, GroupId, History, Icon};
 
 use super::entry_edit::{FieldQuestion, OpenedEntry};
 use super::files::{ByName, Contents, are_exactly, by_name};
-use super::live::Since;
 use super::{
     Deleted, EditDone, EditOutcome, EntryDraft, EntryFile, MutationError, OpenSince, VaultDocument,
     find_entry_id, next_change_time,
@@ -42,8 +43,9 @@ use super::{
 use crate::keepass::history;
 use crate::keepass::repository::standard_icon;
 pub(super) use unsaved::Unsaved;
-use unsaved::{Before, Held, Version, Written};
+use unsaved::{Before, Held, Rest, State, Version, Written};
 
+mod answered;
 #[cfg(test)]
 mod random;
 #[cfg(test)]
@@ -205,6 +207,12 @@ impl VaultDocument {
     ///
     /// The entry has one earlier version more in the end, however many tries
     /// it takes until the file has the edit.
+    ///
+    /// The caller has to hold this back while a save is running that has an
+    /// edit of the entry in it, see [`Self::has_unsaved_edit`]. The document
+    /// does not know about saves. If that one works and a later one does not,
+    /// giving up would bring back what was there before both, and the password
+    /// the file has got would be gone from the vault.
     pub fn save_editing(
         &mut self,
         editing: &mut Editing,
@@ -251,9 +259,9 @@ impl VaultDocument {
         let seen = seen.as_far_as_still_there(&now, editing.in_file.as_ref());
         // One that something else was put over is still one for an editor
         // that has shown it, and for nobody else.
-        let last = self.unsaved.get(&id);
-        let last = last.filter(|edit| !edit.is_gone() || edit.was_shown(editing.as_of));
-        let is_first_try = last.is_none();
+        let any = self.unsaved.get(&id);
+        let is_first_try = any.is_none();
+        let last = any.filter(|edit| !edit.is_gone() || edit.was_shown(editing.as_of));
         let next = self.next_generation();
         let mut contents = self.contents_of(&id);
         let mut edit = match last.cloned() {
@@ -267,7 +275,11 @@ impl VaultDocument {
             None => {
                 let now = self.look_at(&id, &mut contents);
                 let (now, versions) = now.ok_or(MutationError::EntryNotFound)?;
-                Unsaved::of(self.generation, next, now, versions, self.step_of(&id))
+                let mut edit = Unsaved::of(self.generation, next, now, versions, self.step_of(&id));
+                if let Some(gone) = any {
+                    edit.comes_after(gone);
+                }
+                edit
             }
         };
         let last_icon = seen.fields().standard_icon;
@@ -303,7 +315,7 @@ impl VaultDocument {
             let without = edit.without.as_ref();
             if let Some(without) = without.filter(|without| without.is_same_as(&saved)) {
                 // Typed back to what the file has.
-                self.put(&id, without, &edit.earlier());
+                self.put(&id, without, edit.earlier());
                 self.unsaved.remove(&id);
                 self.refresh_snapshot();
                 self.can_be_back_in(&id, edit.on_top_of, &mut contents);
@@ -316,8 +328,8 @@ impl VaultDocument {
                     self.put_on_top(&id, &edit, saved);
                 }
                 let with = self.look_at(&id, &mut contents);
-                let (with, versions) = with.ok_or(MutationError::EntryNotFound)?;
-                edit.is_tried_again(next, with, versions);
+                let (with, _) = with.ok_or(MutationError::EntryNotFound)?;
+                edit.is_tried_again(next, with);
                 self.unsaved.insert(id.clone(), edit);
                 self.refresh_snapshot();
             }
@@ -334,6 +346,11 @@ impl VaultDocument {
     /// one, and the editor shows it from then on.
     ///
     /// A new entry goes away, or into the Trash if something else changed it.
+    /// Into the Trash goes one as well that was deleted for good elsewhere, and
+    /// is only here because of the edit.
+    ///
+    /// Has to wait for a running save as [`Self::save_editing`] does, as long as
+    /// the editor says that its edit is not in the file yet.
     pub fn discard_editing(&mut self, editing: &mut Editing) -> Result<GivenUp, MutationError> {
         self.settle_editing(editing);
         let Some(seen) = &editing.in_vault else {
@@ -370,15 +387,15 @@ impl VaultDocument {
         let is_new = edit.without.is_none();
         let mut given_up = GivenUp::All;
         match &edit.without {
-            None if edit.is_touched => {
+            None if edit.is_touched || edit.was_there => {
                 self.delete_entry(&id)?;
                 if let Some(now) = self.held(&id) {
-                    self.put(&id, &now, &edit.earlier());
+                    self.put(&id, &now, edit.earlier());
                 }
             }
             None => self.remove_entry(&id),
             Some(without) if self.can_go_into(without, now.group) => {
-                self.put(&id, without, &edit.earlier());
+                self.put(&id, without, edit.earlier());
             }
             Some(without) => {
                 // The move stays, and the version before it with it.
@@ -396,10 +413,10 @@ impl VaultDocument {
         self.unsaved.remove(&id);
         let mut contents = Contents::of(edit.files());
         if given_up == GivenUp::ButTheFolder
-            && let Some((with, versions)) = self.look_at(&id, &mut contents)
+            && let Some((with, _)) = self.look_at(&id, &mut contents)
         {
             edit.on_top_of = None;
-            edit.is_tried_again(self.next_generation(), with, versions);
+            edit.is_tried_again(self.next_generation(), with);
             self.unsaved.insert(id.clone(), edit);
         }
         self.refresh_snapshot();
@@ -422,6 +439,13 @@ impl VaultDocument {
     pub(crate) fn note_in_file(&mut self, generation: u64) {
         self.in_file = generation;
         self.unsaved.retain(|_, edit| edit.generation > generation);
+        // See `save_editing`. The file has a part of the edit otherwise, and
+        // giving it up would take back all of it.
+        let mut left = self.unsaved.values();
+        debug_assert!(
+            left.all(|edit| edit.number > generation),
+            "an edit was tried again while it was written"
+        );
     }
 
     /// Whether the entry has an edit that no file has, even if something else
@@ -429,6 +453,11 @@ impl VaultDocument {
     /// will have of it, so nobody may save over it until that is over.
     pub(crate) fn has_unsaved_edit(&self, entry_id: &str) -> bool {
         self.unsaved.contains_key(entry_id)
+    }
+
+    /// Whether any entry has one, see [`Self::has_unsaved_edit`].
+    pub(crate) fn has_unsaved_edits(&self) -> bool {
+        !self.unsaved.is_empty()
     }
 
     /// The number of the next state, which there has never been.
@@ -453,11 +482,10 @@ impl VaultDocument {
     /// edit happens to it without the edit as well, and an open step goes with
     /// its password.
     pub(super) fn follow_the_entries(&mut self) {
-        let is_replaced = self.database.since() == Since::Replaced;
         let mut unsaved = std::mem::take(&mut self.unsaved);
         for (id, edit) in &mut unsaved {
             let now = self.look_at(id, &mut Contents::of(edit.files()));
-            edit.follow(now, is_replaced, self);
+            edit.follow(now, self);
         }
         self.unsaved = unsaved;
         let mut steps = std::mem::take(&mut self.open_steps);
@@ -487,7 +515,7 @@ impl VaultDocument {
     }
 
     /// The entry and its earlier versions, the newest one first.
-    fn look_at(&self, id: &str, contents: &mut Contents) -> Option<(Held, Vec<Version>)> {
+    fn look_at(&self, id: &str, contents: &mut Contents) -> Option<State> {
         let entry = self.database.entry(self.entry_id(id)?)?;
         let mut numbers = HashMap::new();
         let mut files_of = |entry: &EntryRef<'_>| contents.files_of(entry, &mut numbers);
@@ -499,12 +527,10 @@ impl VaultDocument {
             group,
             was_in_trash: self.is_in_trash(group),
             previous_group: entry.previous_parent_group,
+            rest: Rest::of(&entry),
         };
         let versions = (0..).map_while(|at| entry.historical(at));
-        let versions = versions.map(|version| Version {
-            files: files_of(&version),
-            entry: Entry::clone(&version),
-        });
+        let versions = versions.map(|version| Version::of(&version, files_of(&version)));
         // In the entry the oldest one stands first.
         let mut versions: Vec<Version> = versions.collect();
         versions.reverse();
@@ -542,6 +568,8 @@ impl VaultDocument {
         entry.fields.clone_from(&held.written.fields);
         entry.tags.clone_from(&held.written.tags);
         entry.times = held.times.clone();
+        held.rest.put_into(&mut entry);
+        put_icon(&mut entry, held.rest.icon.as_ref());
         entry.history = Some(history);
         if can_move && entry.move_to(held.group).is_ok() {
             entry.previous_parent_group = held.previous_group;
@@ -587,22 +615,23 @@ impl VaultDocument {
         let icon = entry.as_ref().and_then(|entry| entry.icon().cloned());
         states.extend(entry.zip(now).map(|(entry, now)| Version {
             entry,
+            icon: now.rest.icon,
             files: now.files,
         }));
 
         let mut oldest_first = Vec::new();
         for version in versions.iter().rev() {
             let is_like_it = |state: &&Version| {
-                are_exactly(&state.files, &version.files)
-                    && state.entry.icon() == version.entry.icon()
+                state.icon == version.icon && are_exactly(&state.files, &version.files)
             };
             let like = states.iter().find(is_like_it).cloned();
             let like = like.or_else(|| {
                 self.put_files(id, &version.files);
                 let mut entry = self.database.entry_mut(id)?;
-                put_icon(&mut entry, version.entry.icon());
+                put_icon(&mut entry, version.icon.as_ref());
                 let lent = Version {
                     entry: copy(&entry),
+                    icon: version.icon.clone(),
                     files: version.files.clone(),
                 };
                 put_icon(&mut entry, icon.as_ref());
@@ -627,10 +656,14 @@ impl VaultDocument {
             // without the edit in the same second.
             let version = without.time();
             if saved.times.last_modification <= version {
-                saved.times.last_modification = Some(next_change_time(version));
+                let after = Some(next_change_time(version));
+                saved.times.last_modification = after.max(saved.times.last_modification);
             }
         }
-        let versions: Vec<Version> = without.into_iter().chain(edit.earlier()).collect();
+        let versions: Vec<Version> = without
+            .into_iter()
+            .chain(edit.earlier().iter().cloned())
+            .collect();
         self.put(id, &saved, &versions);
     }
 
@@ -660,6 +693,18 @@ impl VaultDocument {
     fn opened_as(&self, id: &str, held: &Held) -> OpenedEntry {
         let entry = self.entry_id(id).and_then(|id| self.database.entry(id));
         held.opened(id, entry.and_then(|entry| standard_icon(&entry)))
+    }
+
+    /// The icon as this vault has it, with its picture, for one in another
+    /// database.
+    fn icon_from(&mut self, other: &Database, icon: Option<Icon>) -> Option<Icon> {
+        match icon {
+            Some(Icon::Custom(picture)) => self
+                .database
+                .adopt_custom_icon_from(other, picture)
+                .map(Icon::Custom),
+            icon => icon,
+        }
     }
 
     /// Without a trace: no other copy of the vault has ever seen it.
