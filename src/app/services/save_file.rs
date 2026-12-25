@@ -199,6 +199,9 @@ pub(crate) fn stop_asking(cx: &mut App) {
 pub(crate) fn stop_all(cx: &mut App) -> Task<()> {
     stop_asking(cx);
     let files = std::mem::take(&mut cx.default_global::<AllOnTheirWay>().writing);
+    if files.is_empty() {
+        return Task::ready(());
+    }
     files.iter().for_each(Leaving::stop);
     // Each by itself: a disk that hangs must not cost the others the moment
     // that quitting gives them.
