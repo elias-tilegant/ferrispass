@@ -613,7 +613,8 @@ impl Run {
                 (form.cursor.as_ref() == Some(&key), form.shows(&key))
             });
             if !is_in {
-                assert_eq!(self.app.input(cx, key.clone()), "", "{done:?}");
+                let is_out = self.app.input(cx, key.clone()).is_empty();
+                assert!(is_out, "a secret stays in its input: {done:?}");
             }
             let masked = self.app.is_masked(cx, key.clone());
             assert!(masked || shows, "a secret shows: {done:?}");

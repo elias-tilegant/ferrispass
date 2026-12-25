@@ -614,6 +614,19 @@ impl Editor {
         }
     }
 
+    /// The inputs that still have a secret although nobody is in them. An input
+    /// hears with the next frame that the keyboard has come or gone, so it
+    /// hears nothing when both happen before that.
+    fn passed(&self, window: &Window, cx: &App) -> Vec<usize> {
+        let secrets = self.boxes.iter().filter(|field| field.secret);
+        let passed = secrets.filter(|field| {
+            self.cursor.as_ref() != Some(&field.key)
+                && !field.focus_handle(cx).is_focused(window)
+                && field.has_text(cx)
+        });
+        passed.map(|field| field.id).collect()
+    }
+
     /// The cursor leaves the input `id`.
     fn leave(&mut self, id: usize, window: &mut Window, cx: &mut Context<MainView>) {
         // A letter of two keys that never got its second one stands in the
@@ -900,11 +913,26 @@ impl MainView {
             editor.say_in_gray(narrow, window, cx);
         }
         editor.mask(window, cx);
+        if !editor.passed(window, cx).is_empty() {
+            cx.defer_in(window, Self::leave_what_was_passed);
+        }
         let (asked, now) = (
             editor.asked(self.state.read(cx)),
             cx.background_executor().now(),
         );
         editor.bar_shown.shows(Some(asked), QUESTION_RESTS, now);
+    }
+
+    /// The page is drawn, and what somebody went through before that is left as
+    /// if they had been seen there.
+    fn leave_what_was_passed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(editor) = &mut self.editor else {
+            return;
+        };
+        for id in editor.passed(window, cx) {
+            editor.leave(id, window, cx);
+        }
+        self.lay_out_form(window, cx);
     }
 
     /// Notes whether something is in front of the form.
