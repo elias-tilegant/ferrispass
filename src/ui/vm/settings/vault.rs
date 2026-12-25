@@ -966,7 +966,8 @@ fn icons(icons: &VaultIcons) -> Row {
 }
 
 fn is_in_onedrive(vault: &Path) -> bool {
-    let settings = crate::sync::config::load(vault).ok().flatten();
+    // Replaced as a whole, so nobody has to wait for the one who writes them.
+    let settings = crate::sync::config::load_unlocked(vault).ok().flatten();
     settings.is_some_and(|settings| place_of(&settings) == ONEDRIVE)
 }
 

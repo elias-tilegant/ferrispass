@@ -79,10 +79,10 @@ fn the_page_knows_what_is_true_of_an_unlocked_vault(cx: &mut TestAppContext) {
     fs::write(&settings, "damaged").unwrap();
     assert_eq!(sync(cx).place, None);
     assert_eq!(sync(cx).stage, SyncStage::Ready);
-    // While somebody else has them, nobody says that they are unreadable.
-    let busy = crate::sync::lock::held(crate::sync::lock::INTERACTIVE, || sync(cx));
-    let busy = busy.expect("nobody else is here");
-    assert_eq!((busy.place, busy.stage), (None, SyncStage::Connecting));
+    // Whoever only looks at them does not wait for somebody who writes them.
+    let before = crate::sync::lock::holds();
+    assert_eq!(sync(cx).place, None);
+    assert_eq!(crate::sync::lock::holds(), before);
     fs::remove_file(&settings).unwrap();
 
     // Behind another vault everything is the same.
