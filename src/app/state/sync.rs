@@ -223,6 +223,7 @@ impl AppState {
             return;
         }
         let at = chrono::Local::now();
+        self.nobody_asks_about_the_cloud(session.vault);
         self.apply_sync_status(target, SyncStatus::Synced { at, auto_merged }, cx);
         // Only the vault in front has one.
         if self.is_active_vault(target) && self.overlay == Overlay::Conflict {
@@ -327,6 +328,7 @@ impl AppState {
         let activity = self.sync_activity_for(target);
         let busy = activity == Some(SyncActivity::Busy);
         if busy
+            || self.decides_before_the_cloud(session.vault)
             || matches!(
                 self.overlay,
                 Overlay::Conflict | Overlay::FileConflict | Overlay::Connect
@@ -356,7 +358,13 @@ impl AppState {
         // below decide instead: they push when this copy has moved, look when
         // the remote may have, and otherwise leave it alone until the user
         // answers.
-        if activity == Some(SyncActivity::Failed) && !self.deferred_conflicts.contains_key(target) {
+        // Neither is a question. Until somebody has answered nothing is sent,
+        // and only another copy than the one it is about is worth a look.
+        let questioned = self.questioned_revision(target).map(ToOwned::to_owned);
+        if activity == Some(SyncActivity::Failed)
+            && questioned.is_none()
+            && !self.deferred_conflicts.contains_key(target)
+        {
             // A throttled vault waits. Retrying a full upload every tick is
             // what provoked the limit, and the recovery push is the most
             // expensive request this app makes.
@@ -376,9 +384,6 @@ impl AppState {
         // the pull check below would call that Synced. It happens whenever a
         // push was dropped: a lock during a save, a quit, a crash, a binding
         // that had not been restored yet. Push instead of checking.
-        // Not while a question stands: until then nothing is sent, and only
-        // another copy than the one it is about is worth a look.
-        let questioned = self.questioned_revision(target).map(ToOwned::to_owned);
         if questioned.is_none() && Self::local_is_ahead_of_the_cloud(target, &config) {
             self.sync_now_for_path_inner(target, session, false, None, cx);
             return;
@@ -618,7 +623,7 @@ impl AppState {
         match parsed {
             Ok((remote_db, key)) => {
                 self.note_copy_opened(target, session.vault, true);
-                if self.asks_about(session.vault) {
+                if self.asks_about(session.vault) || self.decides_before_the_cloud(session.vault) {
                     // The picks belong to the vault as it is, so the cloud
                     // waits. The save after the answer pushes, and meets what
                     // was read here once more.
@@ -628,7 +633,14 @@ impl AppState {
                 // It opened with a key this vault has given up. It has to get
                 // the new one, also if nothing else in it is missing.
                 let has_an_old_key = key > 0;
-                let report = crate::keepass::merge::diff(&local_db, &remote_db);
+                let known = self.known_about_the_cloud(session.vault);
+                let report = crate::keepass::merge::compare(&local_db, &remote_db, &known);
+                if self.asks_in_the_window() && !report.questions().is_empty() {
+                    let theirs = (remote_db, remote_etag);
+                    self.ask_about_the_cloud(target, session, theirs, report, known, cx);
+                    return;
+                }
+                self.nobody_asks_about_the_cloud(session.vault);
 
                 let editing = matches!(
                     self.overlay,
@@ -869,7 +881,10 @@ impl AppState {
             // New icons show as none for as long as the save takes, which
             // decodes them in the background and puts them in place.
             let icons = document.known_icons();
-            let answered = document.answered(merged.clone(), &state.remote_db, &state.picks, icons);
+            let answers = state.picks.answers(&state.report);
+            let known = crate::keepass::merge::Known::default();
+            let theirs = &state.remote_db;
+            let answered = document.answered(merged.clone(), theirs, &answers, &known, icons);
             self.replace_database_for_session(&target, session.vault, answered, cx);
             if let Some(answered) = self.document_generation_for_session(&target, session.vault) {
                 base_generation = answered;

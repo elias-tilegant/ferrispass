@@ -255,16 +255,12 @@ impl Resolutions {
     pub fn answers(&self, report: &ConflictReport) -> Answers {
         let mut answers = Answers::default();
         for question in report.questions() {
-            let side = match (&question.thing, &question.deleted) {
-                (_, Some(deleted)) => Some(match deleted.on {
-                    Side::Local => Side::Remote,
-                    Side::Remote => Side::Local,
-                }),
-                (Thing::Entry(id), None) => self.entries.get(&id.to_string()).copied(),
-                (Thing::Folder(id), None) => self.groups.get(&id.to_string()).copied(),
-                (Thing::Setting(_), None) => self.metadata,
+            let picked = || match &question.thing {
+                Thing::Entry(id) => self.entries.get(&id.to_string()).copied(),
+                Thing::Folder(id) => self.groups.get(&id.to_string()).copied(),
+                Thing::Setting(_) => self.metadata,
             };
-            if let Some(side) = side {
+            if let Some(side) = question.who_has_it().or_else(picked) {
                 answers.give(question.thing.clone(), side);
             }
         }
@@ -1718,7 +1714,7 @@ pub fn apply(
     if !missing.is_empty() {
         return Err(ApplyError::Unanswered { missing });
     }
-    preflight_fidelity(local, remote)?;
+    can_be_merged(local, remote)?;
 
     let mut merged = local.clone();
     let mut source = remote.clone();
@@ -2103,7 +2099,8 @@ fn archive_what_time_replaces(
     Ok(())
 }
 
-fn preflight_fidelity(local: &Database, remote: &Database) -> Result<(), ApplyError> {
+/// Asked before anybody has to answer anything.
+pub(crate) fn can_be_merged(local: &Database, remote: &Database) -> Result<(), ApplyError> {
     if local.root().id() != remote.root().id() {
         return Err(ApplyError::DifferentRoots);
     }

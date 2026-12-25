@@ -2388,7 +2388,10 @@ fn merge_with(vault: &mut VaultDocument, theirs: &Database, side: Option<Side>) 
     let picks = picks(&report, side.unwrap_or(Side::Local));
     let merged = merge::apply_picks(ours, theirs, &picks, &report);
     let merged = merged.expect("a merge");
-    let merged = vault.answered(merged, theirs, &picks, vault.known_icons());
+    let merged = {
+        let (answers, icons) = (picks.answers(&report), vault.known_icons());
+        vault.answered(merged, theirs, &answers, &Default::default(), icons)
+    };
     vault.replace_database(merged);
 }
 

@@ -281,6 +281,7 @@ impl AppState {
     pub(super) fn close_vault(&mut self, target: &Path) {
         let was_in_front = self.is_active_vault(target);
         if let Some(session) = self.vault_session_id_for(target) {
+            self.decisions.forget_vault(session);
             let session = read::VaultSession(Some(session));
             self.confirmed.forget_vault(session);
         }

@@ -7,6 +7,7 @@ use super::super::{EditOutcome, Editing};
 use super::*;
 use crate::keepass::document::EntryDraft;
 use crate::keepass::history;
+use crate::keepass::merge::{apply_picks, diff};
 
 /// A password and when it was set, in seconds from the same start. `None` is
 /// a version without a time.
@@ -193,7 +194,10 @@ fn merge(vault: &VaultDocument, theirs: &VaultDocument, side: Side) -> (DecodedD
     let report = diff(ours, theirs);
     let picks = picks(&report, side);
     let merged = apply_picks(ours, theirs, &picks, &report).expect("a merge");
-    let merged = vault.answered(merged, theirs, &picks, vault.known_icons());
+    let merged = {
+        let (answers, icons) = (picks.answers(&report), vault.known_icons());
+        vault.answered(merged, theirs, &answers, &Default::default(), icons)
+    };
     (merged, report.needs_a_decision())
 }
 

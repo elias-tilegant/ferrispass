@@ -45,6 +45,7 @@ mod binding;
 mod browse;
 mod changed_file;
 mod connect;
+pub mod differences;
 pub(crate) use beside::Fetching;
 pub use connect::CopyNumber;
 use connect::CopyOnItsWay;
@@ -604,6 +605,8 @@ pub struct AppState {
     sync_backoff: HashMap<PathBuf, SyncBackoff>,
     /// What the page "Security" remembers while vaults are open.
     health: health::Health,
+    /// What two copies of a vault differ in and somebody has to decide.
+    decisions: differences::Decisions,
     /// Lets a test look into `lock_vault_now` at the moment the active
     /// document is dropped, to see what had already been revoked by then.
     #[cfg(test)]
@@ -885,6 +888,7 @@ impl Default for AppState {
             pushes_awaiting_restore: HashMap::new(),
             sync_backoff: HashMap::new(),
             health: health::Health::default(),
+            decisions: differences::Decisions::default(),
             #[cfg(test)]
             wipe_witness: None,
         }
