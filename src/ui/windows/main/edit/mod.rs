@@ -422,8 +422,9 @@ impl Editor {
         changes
     }
 
-    /// How many changes the bar speaks of. A value without a name is one: it is
-    /// asked about on leaving, and the bar would not have said a word of it.
+    /// How many changes the bar speaks of. An own field without a name of its
+    /// own is one: it is asked about on leaving, and the bar would not have
+    /// said a word of it.
     fn how_many_changes(&self) -> usize {
         self.changes().len() + self.session.left_out()
     }
@@ -536,9 +537,9 @@ impl Editor {
     }
 
     /// Whether somebody typed something that is no change for the model yet: a
-    /// date nobody can read, or a value in an own field that has no name.
+    /// date nobody can read, or an own field without a name of its own.
     fn has_loose_ends(&self) -> bool {
-        self.odd_date.is_some() || self.session.nameless().next().is_some()
+        self.odd_date.is_some() || self.session.left_out() > 0
     }
 
     /// Whether the vault has what is in the form, and only the file does not.

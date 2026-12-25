@@ -557,6 +557,34 @@ fn a_value_without_a_name_is_counted(cx: &mut TestAppContext) {
     }
 }
 
+/// Of several fields with one name a save could only take the last. If that is
+/// as in the file, nothing would be different, and what the others have would
+/// be gone.
+#[gpui::test]
+fn a_field_under_a_name_that_is_there_is_not_lost(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    let key = app.edit_entry(cx, "Savings");
+    for value in ["Quay", "Harbor"] {
+        app.add(cx, crate::app::editor::Addition::OwnField);
+        app.typed(cx, "Branch");
+        app.keys(cx, "enter");
+        app.typed(cx, value);
+    }
+    let words = tp!("main.edit.changes", 2_usize);
+    let said = heard::again(&mut app.see(cx));
+    assert!(said.iter().any(|it| it.texts().contains(&&*words)));
+
+    app.keys(cx, "cmd-s");
+    let refused = app.form(cx, |form| form.refused.clone());
+    let why = tr!("editor.field_name.twice", field = "Branch");
+    assert_eq!(refused, Some(why));
+    let other = app.id(cx, "Mailbox");
+    app.with(cx, |view, window, cx| view.pick(&other, window, cx));
+    assert!(app.asks_to_save(cx));
+    app.answers(cx, "escape");
+    assert_eq!(app.form(cx, |form| form.entry.clone()), Some(key));
+}
+
 /// One that the file has without a name is not from here, and nobody is asked
 /// about it.
 #[gpui::test]

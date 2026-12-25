@@ -4,6 +4,8 @@
 //! Only what was changed in this edit is judged. An odd value from an old file
 //! never stops saving something else.
 
+use std::collections::BTreeMap;
+
 use chrono::{NaiveDateTime, Utc};
 
 use super::{EditKind, EditSession, FormField};
@@ -165,21 +167,50 @@ impl EditSession {
     /// The extra fields that need a name and are not from the file. The same
     /// value can stand there once and here twice.
     pub fn nameless(&self) -> impl Iterator<Item = usize> {
-        let in_file = &self.fields_in_file().custom_fields;
         let rows = &self.fields().custom_fields;
-        (0..rows.len()).filter(|&at| {
-            let row = &rows[at];
-            let same = |rows: &[CustomField]| rows.iter().filter(|other| *other == row).count();
-            needs_a_name(row) && same(&rows[..=at]) > same(in_file)
-        })
+        (0..rows.len()).filter(|&at| needs_a_name(&rows[at]) && self.is_from_here(at))
     }
 
-    /// How many of them no save would take along, so that they are none of the
-    /// [`Self::changes`].
+    /// Whether the file does not have the extra field in this row.
+    fn is_from_here(&self, at: usize) -> bool {
+        let rows = &self.fields().custom_fields;
+        let is_it = |other: &&CustomField| **other == rows[at];
+        let in_file = self.fields_in_file().custom_fields.iter().filter(is_it);
+        rows[..=at].iter().filter(is_it).count() > in_file.count()
+    }
+
+    /// How many extra fields somebody has begun that are none of the
+    /// [`Self::changes`]. No save would take them along: they have no name, or
+    /// one that another field has as well.
     pub fn left_out(&self) -> usize {
         let rows = &self.fields().custom_fields;
-        let is_left_out = |at: &usize| rows[*at].key.trim().is_empty();
-        self.nameless().filter(is_left_out).count()
+        let has_no_name = |at: &usize| rows[*at].key.trim().is_empty();
+        self.nameless().filter(has_no_name).count() + self.under_one_name()
+    }
+
+    /// Of several fields with one name the changes know only the last.
+    fn under_one_name(&self) -> usize {
+        let mut names = BTreeMap::<&str, Vec<usize>>::new();
+        for (at, row) in self.fields().custom_fields.iter().enumerate() {
+            names.entry(row.key.trim()).or_default().push(at);
+        }
+        names.retain(|name, rows| !name.is_empty() && rows.len() > 1);
+        if names.is_empty() {
+            return 0;
+        }
+        let changes = self.changes();
+        let known = |name: &str| {
+            let is_it = |change: &&FormField| match change {
+                FormField::Entry(EntryField::Extra(key)) => key.trim() == name,
+                _ => false,
+            };
+            changes.iter().filter(is_it).count()
+        };
+        let left_out = names.iter().map(|(name, rows)| {
+            let from_here = rows.iter().filter(|at| self.is_from_here(**at)).count();
+            from_here.saturating_sub(known(name))
+        });
+        left_out.sum()
     }
 
     /// The first thing that has to be put right before this can be saved.

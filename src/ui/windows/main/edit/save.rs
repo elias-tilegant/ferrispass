@@ -92,7 +92,9 @@ impl Editor {
         if let Some(unready) = unready {
             return Some(Calm::Unready(unready));
         }
-        let nothing = !self.session.has_changes() && !self.session.is_unsaved();
+        // The vault says what is wrong with a field that is left out.
+        let session = &self.session;
+        let nothing = !session.has_changes() && session.left_out() == 0 && !session.is_unsaved();
         (nothing && self.deleted.is_none()).then_some(Calm::NothingChanged)
     }
 
