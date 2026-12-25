@@ -1,6 +1,361 @@
 //! The small display that floats over another app and says what became of
-//! typing into it.
+//! typing into it. The main window is behind that app then.
+//!
+//! 1. It never takes the keyboard and never makes FerrisPass the active app.
+//!    It is a panel that does not activate its app, opened without the focus
+//!    ([`window_options`]), and `platform::floating` keeps a click from making
+//!    it key. A window for which that cannot be done is closed unseen. It has
+//!    no keys: Escape stays with the app in front.
+//! 2. There is at most one. Each typing is a [`Run`]: [`begin`] takes away what
+//!    the display says about the one before, and what an older run still has to
+//!    say is not shown any more. A timer of an older one changes nothing.
+//! 3. A success goes by itself. A failure stays until a click, the next typing
+//!    or a lock, which takes it away at once ([`close`]).
+//! 4. A click counts only if the press began [`QUESTION_RESTS`] after the words
+//!    were on the screen. Before that it was meant for the app below.
+//! 5. A countdown types only while it is the newest run ([`is_newest`]). So its
+//!    button calls all of it off, and so do the next typing and a lock. A click
+//!    that comes once the typing has begun does nothing: half a password in a
+//!    field is worse than all of it, and what became of it is said.
+//! 6. While the main window is in front, what became of typing is said there.
+//!    A countdown moves here as soon as another window is in front.
+//! 7. What it says is a [`Said`], which has no room for anything out of a
+//!    vault or for the title of a window.
+//!
+//! [`QUESTION_RESTS`]: crate::ui::vm::question::QUESTION_RESTS
+
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use gpui::{
+    AnyWindowHandle, App, AppContext as _, Bounds, ClickEvent, Context, Global,
+    InteractiveElement as _, IntoElement, MouseDownEvent, ParentElement as _, Pixels, Render,
+    SharedString, Size, Styled as _, WeakEntity, Window, WindowBackgroundAppearance, WindowBounds,
+    WindowKind, WindowOptions, div, px, size,
+};
+use gpui_component::Root;
+
+use crate::app::actions;
+use crate::app::services::menubar;
+use crate::autotype::CancellationToken;
+use crate::platform::floating;
+use crate::tr;
+use crate::ui::ds::ActiveTokens as _;
+use crate::ui::ds::components::hud::Hud;
+use crate::ui::ds::motion::HOLD_HUD_SUCCESS;
+use crate::ui::ds::tokens::{TEXT_SIZE_STANDARD, dimension};
+use crate::ui::vm::hud::{Help, Said};
+use crate::ui::vm::question::Question;
+use crate::ui::vm::settings::Page;
+use crate::ui::windows::input;
+use crate::ui::windows::panel;
+use crate::ui::windows::press::Presses;
+use crate::ui::windows::settings::{self, Place};
 
 mod sheet;
+#[cfg(test)]
+mod tests;
 
 pub use sheet::{HudSheet, Press};
+
+/// How far it stands above the Dock, in points.
+const ABOVE: f32 = dimension::SPACE_24;
+
+/// The room it is laid out in, in points at text size 13, before anybody knows
+/// how much it takes.
+const ROOM: (f32, f32) = (dimension::WIDTH_PANEL, 320.);
+
+/// How often a countdown looks at the time, and at which window is in front.
+const TICK: Duration = Duration::from_millis(100);
+
+/// One typing, from the shortcut to its end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Run(u64);
+
+#[derive(Default)]
+struct Display {
+    newest: u64,
+    shown: Option<Shown>,
+}
+
+struct Shown {
+    window: AnyWindowHandle,
+    view: WeakEntity<HudView>,
+}
+
+impl Global for Display {}
+
+/// Somebody wants something typed. What the display says about an older run
+/// goes, and nothing more is heard of that one.
+pub fn begin(cx: &mut App) -> Run {
+    close(cx);
+    Run(cx.global::<Display>().newest)
+}
+
+/// Says `said` about `run`, in the place of what is there. Nothing happens if
+/// another run has begun since, or everything was locked.
+pub fn say(run: Run, said: Said, cx: &mut App) {
+    if !is_newest(run, cx) {
+        return;
+    }
+    let goes_by_itself = !said.is_a_failure();
+    show(run, said, cx);
+    if goes_by_itself {
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(HOLD_HUD_SUCCESS).await;
+            cx.update(|cx| close_after(run, cx));
+        })
+        .detach();
+    }
+}
+
+/// Counts down to a typing that begins in `lasts`, unless `cancellation` ends
+/// it. Whoever types then asks [`is_newest`] first. The display is there only while the main window is not in front, which
+/// has said the same as the countdown began.
+pub fn count_down(lasts: Duration, cancellation: CancellationToken, cx: &mut App) -> Run {
+    let run = begin(cx);
+    let ends = cx.background_executor().now() + lasts;
+    cx.spawn(async move |cx| {
+        while cx.update(|cx| counts(run, ends, &cancellation, cx)) {
+            cx.background_executor().timer(TICK).await;
+        }
+    })
+    .detach();
+    run
+}
+
+/// One look at the time. False once there is nothing more to count.
+fn counts(run: Run, ends: Instant, cancellation: &CancellationToken, cx: &mut App) -> bool {
+    if !is_newest(run, cx) {
+        return false;
+    }
+    let left = ends.saturating_duration_since(cx.background_executor().now());
+    if left.is_zero() || cancellation.is_cancelled() {
+        // It is still the newest: what became of it is said next.
+        take_away(cx);
+        return false;
+    }
+    if the_main_window_is_in_front(cx) {
+        take_away(cx);
+        return true;
+    }
+    let said = Said::Starts(left.as_millis().div_ceil(1000) as u64);
+    let shown = cx.global::<Display>().shown.as_ref();
+    match shown.map(|shown| shown.view.clone()) {
+        Some(view) => {
+            let _ = view.update(cx, |view, cx| {
+                if view.said != said {
+                    view.said = said;
+                    cx.notify();
+                }
+            });
+        }
+        None => show(run, said, cx),
+    }
+    true
+}
+
+fn the_main_window_is_in_front(cx: &mut App) -> bool {
+    actions::real_main_window(cx).is_some_and(|main| {
+        main.update(cx, |_, window, _| window.is_window_active())
+            .unwrap_or(false)
+    })
+}
+
+/// Takes the display away, and nothing more is heard of any run there was.
+/// A lock comes here.
+pub(crate) fn close(cx: &mut App) {
+    take_away(cx);
+    cx.default_global::<Display>().newest += 1;
+}
+
+/// What the display says, for the tests of whoever has it say something.
+#[cfg(test)]
+pub(crate) fn said_for_test(cx: &App) -> Option<Said> {
+    let shown = cx.try_global::<Display>()?.shown.as_ref()?;
+    Some(shown.view.upgrade()?.read(cx).said.clone())
+}
+
+fn close_after(run: Run, cx: &mut App) {
+    if is_newest(run, cx) {
+        close(cx);
+    }
+}
+
+/// Whether nothing has taken the place of `run` and nobody has ended it.
+pub fn is_newest(run: Run, cx: &App) -> bool {
+    cx.try_global::<Display>()
+        .is_some_and(|display| display.newest == run.0)
+}
+
+fn take_away(cx: &mut App) {
+    if let Some(shown) = cx.default_global::<Display>().shown.take() {
+        let _ = shown
+            .window
+            .update(cx, |_, window, _| window.remove_window());
+    }
+}
+
+/// A panel over the app in front that takes neither the keyboard nor the
+/// focus. It is made off the screen, and AppKit gives it its corners, its
+/// hairline and its shadow, as it does for quick access
+/// ([`panel::window_options`]).
+pub fn window_options(cx: &App) -> WindowOptions {
+    let scale = cx.ds().text_size / TEXT_SIZE_STANDARD;
+    let room = size(px(ROOM.0 * scale), px(ROOM.1 * scale));
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, room, cx))),
+        titlebar: None,
+        window_background: WindowBackgroundAppearance::Opaque,
+        focus: false,
+        show: false,
+        kind: WindowKind::PopUp,
+        is_movable: false,
+        is_resizable: false,
+        is_minimizable: false,
+        ..WindowOptions::default()
+    }
+}
+
+fn show(run: Run, said: Said, cx: &mut App) {
+    take_away(cx);
+    let title = tr!("hud.window");
+    let mut made = None;
+    let opened = cx.open_window(window_options(cx), |window, cx| {
+        window.set_window_title(&title);
+        // The first picture is the one that is measured.
+        window.set_rem_size(px(cx.ds().text_size));
+        let view = cx.new(|_| HudView::new(run, said));
+        made = Some(view.downgrade());
+        cx.new(|cx| Root::new(view, window, cx))
+    });
+    let (Ok(window), Some(view)) = (opened, made) else {
+        return;
+    };
+    let window = AnyWindowHandle::from(window);
+    cx.global_mut::<Display>().shown = Some(Shown {
+        window,
+        view: view.clone(),
+    });
+    // AppKit is asked while the app is free, right after this.
+    cx.spawn(async move |cx| {
+        let takes = cx.update(|cx| {
+            let shown = cx.global::<Display>().shown.as_ref();
+            let there = shown.is_some_and(|shown| shown.window == window);
+            let view = view.upgrade().filter(|_| there)?;
+            Some(view.read(cx).takes.get())
+        });
+        let Some(takes) = takes else {
+            return;
+        };
+        let takes = takes.map(|side| f64::from(f32::from(side).ceil()));
+        let there = floating::show(&title, takes, f64::from(ABOVE));
+        cx.update(|cx| {
+            if there {
+                let now = cx.background_executor().now();
+                let _ = view.update(cx, |view, _| {
+                    view.asked.question_drawn(now);
+                    view.wide = view.takes.get().width;
+                });
+            } else {
+                // It stays noted, so that a countdown does not try again.
+                let _ = window.update(cx, |_, window, _| window.remove_window());
+            }
+        });
+    })
+    .detach();
+}
+
+/// Carries out a click on a button about `run`.
+fn carry_out(run: Run, press: Press, cx: &mut App) {
+    if !is_newest(run, cx) {
+        return;
+    }
+    close(cx);
+    match press {
+        Press::Ok | Press::Cancel => {}
+        // One that is open already stays open.
+        Press::Help(Help::QuickAccess) => panel::open(cx),
+        Press::Help(Help::Settings) => {
+            let place = Place::App(Page::Quick);
+            if !settings::open_beside_the_new_window(Some(place), cx) {
+                menubar::open_settings(cx);
+            }
+        }
+    }
+}
+
+struct HudView {
+    run: Run,
+    said: Said,
+    /// What VoiceOver hears. A countdown is told once, as it began.
+    heard: SharedString,
+    /// Since when the words are on the screen. The answer is a click.
+    asked: Question<Run>,
+    presses: Presses<()>,
+    /// How much room the words and the buttons take.
+    takes: Rc<Cell<Size<Pixels>>>,
+    /// How wide the window is, once it is there. "1 second" takes less room
+    /// than "3 seconds", and the button must not move.
+    wide: Pixels,
+}
+
+impl HudView {
+    fn new(run: Run, said: Said) -> Self {
+        Self {
+            run,
+            heard: said.whole(),
+            said,
+            asked: Question::new(run),
+            presses: Presses::default(),
+            takes: Rc::default(),
+            wide: px(0.),
+        }
+    }
+
+    fn pressed(&mut self, press: Press, event: &ClickEvent, cx: &mut Context<Self>) {
+        let began = self.presses.began(event, cx.background_executor().now());
+        let run = self.run;
+        if self.asked.is_answered_by(&run, began.at) {
+            // The window is not free to be closed while it hears the click.
+            cx.defer(move |cx| carry_out(run, press, cx));
+        }
+    }
+}
+
+impl Render for HudView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let view = cx.weak_entity();
+        let sheet = HudSheet::new(self.said.clone(), move |press, event, _, cx| {
+            let _ = view.update(cx, |view, cx| view.pressed(press, event, cx));
+        });
+        let takes = self.takes.clone();
+        // Opaque and filled to its edges, as quick access: macOS cuts the
+        // corners. What it takes is measured, and the window made as large.
+        div()
+            .id("display")
+            .relative()
+            .size_full()
+            .bg(Hud::surface(cx))
+            .child(input::pointer_activity())
+            .capture_any_mouse_down(cx.listener(|view, event: &MouseDownEvent, _, cx| {
+                let now = cx.background_executor().now();
+                view.presses.mouse_down(event, now, None);
+            }))
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .min_w(self.wide)
+                    .max_w_full()
+                    .on_children_prepainted(move |children, _, _| {
+                        if let Some(sheet) = children.first() {
+                            takes.set(sheet.size);
+                        }
+                    })
+                    .child(sheet.heard(self.heard.clone())),
+            )
+    }
+}
