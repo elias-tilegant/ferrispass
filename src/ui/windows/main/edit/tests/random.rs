@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+use ::keepass::db::fields;
 use gpui::EntityInputHandler as _;
 
 use super::*;
@@ -12,9 +13,10 @@ use crate::app::EditorState;
 use crate::app::actions::{GeneratePassword, MoveEntryToGroup};
 use crate::app::editor::Addition;
 use crate::app::kinds::{KEY_CVV, KEY_HOLDER, KEY_NUMBER, KEY_PIN, KEY_SSID};
-use crate::keepass::EntryDraft;
+use crate::keepass::{EntryDraft, append_version};
 use crate::ui::ds::components::main_window::KindPick;
 use crate::ui::vm::main::{EntryKey, Place, SidebarItem};
+use crate::ui::windows::main::tests::change_entry;
 
 const RUNS: u64 = 9;
 const STEPS: usize = 60;
@@ -61,6 +63,8 @@ enum May {
     GiveUp,
     /// Another copy of the vault brought other notes for this entry.
     Sync(String),
+    /// The button on the page of an earlier version of this entry.
+    BringBack(String),
 }
 
 struct Run {
@@ -73,6 +77,11 @@ struct Run {
     /// The form as it was opened, and whether a sync came since.
     opened: Look,
     synced: bool,
+    /// Whether the file can be written.
+    works: bool,
+    /// Whether the form has something that was typed while a save was on its
+    /// way, and that nobody has given up.
+    typed_since: bool,
 }
 
 /// The place of the notes in [`Look`].
@@ -223,6 +232,173 @@ impl Run {
         }
     }
 
+    fn key_of(&self, id: &str, cx: &mut TestAppContext) -> EntryKey {
+        self.app.view.read_with(cx, |view, _| {
+            EntryKey::new(view.session.expect("a vault").session(), id)
+        })
+    }
+
+    fn is_among_versions(&self, cx: &mut TestAppContext) -> bool {
+        let view = &self.app.view;
+        view.read_with(cx, |view, _| view.vm.is_among_versions())
+    }
+
+    /// With a key or with the mouse, which leave the keyboard elsewhere.
+    fn a_click(&mut self) -> ClickEvent {
+        let by_key = self.dice.below(2) == 0;
+        self.done.push(if by_key { "key" } else { "mouse" }.into());
+        if by_key {
+            ClickEvent::Keyboard(gpui::KeyboardClickEvent::default())
+        } else {
+            ClickEvent::default()
+        }
+    }
+
+    /// The first entry that has earlier versions, if there is one.
+    fn opens_the_versions(&mut self, cx: &mut TestAppContext) -> bool {
+        for id in in_order(&self.stored(cx)) {
+            let key = self.key_of(&id, cx);
+            self.done.push(format!("the versions of {id}"));
+            self.app.with(cx, |view, window, cx| {
+                let everything = SidebarItem::Place(Place::AllItems);
+                view.open_row(&everything, &ClickEvent::default(), window, cx);
+                view.pick(&key, window, cx);
+            });
+            self.app.wait(cx, QUESTION_RESTS);
+            let click = self.a_click();
+            self.app.with(cx, |view, window, cx| {
+                view.open_versions(&click, &key, window, cx)
+            });
+            if self.is_among_versions(cx) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// On the two pages of the earlier versions.
+    fn among_the_versions(&mut self, cx: &mut TestAppContext) -> May {
+        let step = self.dice.below(9);
+        self.done.push(format!("among versions {step}"));
+        let click = self.a_click();
+        let view = &self.app.view;
+        let shown = view.read_with(cx, |view, _| view.vm.selected().cloned());
+        let id = shown.expect("the entry").as_str().to_string();
+        let app = &self.app;
+        match step {
+            0..=2 => app.with(cx, |view, window, cx| {
+                view.open_version(&click, 0, window, cx);
+            }),
+            // While an edit waits for its file nothing comes back.
+            3 | 4 if self.works || self.stored(cx)[&id] != self.in_file[&id] => {
+                app.with(cx, |view, window, cx| view.bring_back(&click, window, cx));
+                if self.works {
+                    return May::BringBack(id);
+                }
+            }
+            5 => app.keys(cx, "escape"),
+            6 => app.keys(cx, "cmd-e"),
+            7 => app.keys(cx, "cmd-n"),
+            _ => app.keys(cx, "tab"),
+        }
+        May::Nothing
+    }
+
+    /// The form is still there while the bar asks, and so is the mouse.
+    fn beside_the_question(&mut self, cx: &mut TestAppContext) -> May {
+        let keys = self.app.form(cx, |form| {
+            let keys = form.boxes.iter().map(|field| field.key.clone());
+            keys.collect::<Vec<_>>()
+        });
+        let (key, step) = (self.dice.of(&keys), self.dice.below(3));
+        self.done.push(format!("beside the question {step}"));
+        self.app.wait(cx, QUESTION_RESTS);
+        let click = ClickEvent::default();
+        self.app.with(cx, |view, window, cx| match step {
+            0 => view.answer(Answer::Discard, Some(&click), window, cx),
+            1 => view.answer(Answer::Keep, Some(&click), window, cx),
+            _ => view
+                .editor
+                .as_mut()
+                .expect("the form")
+                .go_to(&key, window, cx),
+        });
+        if step == 0 {
+            May::Discard
+        } else {
+            May::Nothing
+        }
+    }
+
+    /// More than one thing while the file is written.
+    fn during_a_save(&mut self, cx: &mut TestAppContext) -> May {
+        let other = self.dice.of(&in_order(&self.stored(cx)));
+        let other = self.key_of(&other, cx);
+        let steps = 1 + self.dice.below(6);
+        let steps: Vec<_> = (0..steps)
+            .map(|_| (self.dice.below(8), self.dice.below(100)))
+            .collect();
+        self.done
+            .push(format!("saves, and meanwhile {steps:?} {}", other.as_str()));
+        let done = self.done.clone();
+        self.typed_since = self.app.with(cx, |view, window, cx| {
+            view.answer(Answer::Save, None, window, cx);
+            let mut typed = false;
+            for (step, at) in steps {
+                let is_open = |view: &MainView| {
+                    let editor = view.editor.as_ref();
+                    editor.is_some_and(|editor| editor.is_on_its_way())
+                };
+                if !is_open(view) {
+                    break;
+                }
+                let inputs = |view: &MainView, cx: &gpui::App| -> Vec<FocusHandle> {
+                    let boxes = view.editor.iter().flat_map(|editor| &editor.boxes);
+                    boxes.map(|field| field.focus_handle(cx)).collect()
+                };
+                let before = inputs(view, cx);
+                match step {
+                    0 => {
+                        view.type_the_name("Y", window, cx);
+                        typed = true;
+                    }
+                    // A name without a value, or a value without a name.
+                    1 | 2 => {
+                        view.add_field(Addition::OwnField, window, cx);
+                        let editor = view.editor.as_ref().expect("the form");
+                        let number = editor.own.last().expect("the field").number;
+                        let key = [Key::OwnName(number), Key::OwnValue(number)][step - 1].clone();
+                        let line = editor.at(&key).and_then(|field| field.line());
+                        line.expect("a line").clone().update(cx, |state, cx| {
+                            state.replace_text_in_range(None, "Room", window, cx);
+                        });
+                        typed = true;
+                    }
+                    3 | 4 => view.pick(&other, window, cx),
+                    5 => {
+                        let editor = view.editor.as_mut().expect("the form");
+                        let key = editor.boxes[at % editor.boxes.len()].key.clone();
+                        editor.go_to(&key, window, cx);
+                    }
+                    _ if view.asks_to_save() => {
+                        view.discard_changes(window, cx);
+                        typed = false;
+                    }
+                    _ => view.answer(Answer::Leave, None, window, cx),
+                }
+                let now = inputs(view, cx);
+                let focused = window
+                    .focused(cx)
+                    .filter(|focused| before.contains(focused));
+                if let Some(focused) = focused.filter(|_| is_open(view)) {
+                    assert!(now.contains(&focused), "the field is gone: {done:?}");
+                }
+            }
+            typed
+        });
+        May::Save
+    }
+
     fn step(&mut self, cx: &mut TestAppContext) -> May {
         // After a save that failed there is something it can take away.
         let has_failed = self.app.view.read_with(cx, |view, _| {
@@ -242,6 +418,12 @@ impl Run {
         if !self.app.is_editing(cx) {
             // The page came up where "Save" was.
             self.app.wait(cx, QUESTION_RESTS);
+            if self.is_among_versions(cx) {
+                return self.among_the_versions(cx);
+            }
+            if self.dice.below(5) == 0 && self.opens_the_versions(cx) {
+                return May::Nothing;
+            }
             if self.dice.below(3) == 0 {
                 self.done.push("a new entry".into());
                 self.app.keys(cx, "cmd-n");
@@ -264,6 +446,9 @@ impl Run {
             return May::Nothing;
         }
         if self.app.asks_to_save(cx) {
+            if self.dice.below(3) == 0 {
+                return self.beside_the_question(cx);
+            }
             let key = self.dice.of(&["escape", "cmd-backspace", "cmd-s", "enter"]);
             self.done.push(format!("the answer {key}"));
             self.app.answers(cx, key);
@@ -281,7 +466,7 @@ impl Run {
         }
         // Without a password there is no die and no rule to press.
         let has_a_password = app.form(cx, |form| form.at(&EntryField::Password.into()).is_some());
-        let step = match self.dice.below(34) {
+        let step = match self.dice.below(37) {
             13 | 17 if !has_a_password => 21,
             step => step,
         };
@@ -396,6 +581,7 @@ impl Run {
                 let click = ClickEvent::default();
                 view.open_row(&SidebarItem::Security, &click, window, cx);
             }),
+            34..=36 => return self.during_a_save(cx),
             _ => {
                 // Somebody wants to see another entry.
                 let ids = in_order(&self.stored(cx));
@@ -411,6 +597,10 @@ impl Run {
 
     fn check(&self, cx: &mut TestAppContext) {
         let done = &self.done;
+        if !self.dialog {
+            let is_somewhere = self.app.keyboard_is_on_something(cx);
+            assert!(is_somewhere, "the keyboard is nowhere: {done:?}");
+        }
         if !self.app.is_editing(cx) {
             return;
         }
@@ -431,14 +621,25 @@ impl Run {
         if self.dialog {
             assert!(self.app.form(cx, |form| form.shown.is_none()), "{done:?}");
             assert!(!self.app.view.read_with(cx, |view, _| view.list_is_open()));
-            return;
         }
-        let has_the_focus = self.app.with(cx, |view, window, cx| {
-            let focused = window.focused(cx);
-            focused.is_some_and(|focused| view.host.focus.contains(&focused, window))
-        });
-        assert!(has_the_focus, "the keyboard is nowhere: {done:?}");
     }
+}
+
+/// Entries whose pages have other things to press: one with a password and no
+/// website, and one that had other passwords before.
+fn vault_for_a_run() -> VaultDocument {
+    let mut document = family();
+    document.synced_for_test(|database| {
+        let mut root = database.root_mut();
+        new("Safe").login("", "pw-safe").add(&mut root);
+        change_entry(database, "Mailbox", |mut entry| {
+            for password in ["pw-mail-2", "pw-mail-3"] {
+                append_version(&mut entry);
+                entry.set_protected(fields::PASSWORD, password);
+            }
+        });
+    });
+    document
 }
 
 #[gpui::test]
@@ -454,9 +655,11 @@ fn nothing_is_lost_whatever_somebody_does(cx: &mut TestAppContext) {
         dialog: false,
         opened: Look::new(),
         synced: false,
+        works: true,
+        typed_since: false,
     };
     for number in 0..RUNS {
-        let mut document = family();
+        let mut document = vault_for_a_run();
         document.note_in_file(document.generation());
         // In every third run the file cannot be written.
         let mut there = folder.path().to_path_buf();
@@ -469,6 +672,7 @@ fn nothing_is_lost_whatever_somebody_does(cx: &mut TestAppContext) {
             cx.notify();
         });
         cx.run_until_parked();
+        run.works = there.parent().is_some_and(|folder| folder.exists());
         run.dice = Dice(number);
         run.done = vec![format!("run {number}")];
         run.in_file = run.stored(cx);
@@ -483,16 +687,18 @@ fn nothing_is_lost_whatever_somebody_does(cx: &mut TestAppContext) {
             let entry = was_editing.then(|| run.app.form(cx, |form| form.entry.clone()));
             let place =
                 was_editing.then(|| run.app.form(cx, |form| form.session.folder().to_string()));
+            run.typed_since = false;
             let may = run.step(cx);
             let after = run.stored(cx);
             let done = &run.done;
             let form_now = run.form(cx);
             if form_now != form {
+                assert!(!run.typed_since, "what was typed since is lost: {done:?}");
                 let is_over = match &may {
                     May::Save | May::Discard | May::GiveUp => true,
                     // After a save that failed the vault has what is in the
                     // form, and nobody has to be asked.
-                    May::Nothing | May::Sync(_) => {
+                    May::Nothing | May::Sync(_) | May::BringBack(_) => {
                         let entry = entry.iter().flatten().next();
                         let stored = entry.and_then(|entry| after.get(entry.as_str()));
                         let is_there = |stored: &Look, look: &Look| {
@@ -511,7 +717,8 @@ fn nothing_is_lost_whatever_somebody_does(cx: &mut TestAppContext) {
                 assert!(!nameless || is_given_up, "a value is lost: {done:?}");
             }
             let opened = (form_now.is_some() && form_now != form).then(|| run.form_look(cx));
-            let is_saved = may == May::Save && after != before;
+            let is_a_save = may == May::Save;
+            let is_saved = is_a_save && after != before;
             match may {
                 // What was saved stays, in the file or not.
                 May::Nothing | May::Discard => {
@@ -521,8 +728,13 @@ fn nothing_is_lost_whatever_somebody_does(cx: &mut TestAppContext) {
                     let mut wanted = before.clone();
                     wanted.insert(id.clone(), run.in_file[&id].clone());
                     assert!(after == wanted, "it is not what came: {done:?}");
-                    run.after_a_sync(&id, look, &before, cx);
+                    run.after_a_sync(&id, look.clone(), &before, cx);
                     run.synced = true;
+                }
+                May::BringBack(id) => {
+                    let mut wanted = before.clone();
+                    wanted.insert(id.clone(), after[&id].clone());
+                    assert!(after == wanted, "it is another entry: {done:?}");
                 }
                 // This entry is as in the file, and the others stay.
                 May::GiveUp => {
@@ -538,7 +750,7 @@ fn nothing_is_lost_whatever_somebody_does(cx: &mut TestAppContext) {
                 }
                 May::Save if after != before => {
                     saves += 1;
-                    let look = look.expect("a form");
+                    let look = look.as_ref().expect("a form");
                     let mut changed = after
                         .iter()
                         .filter(|(id, look)| before.get(*id) != Some(look));
@@ -563,9 +775,18 @@ fn nothing_is_lost_whatever_somebody_does(cx: &mut TestAppContext) {
             if there.exists() {
                 run.in_file = run.stored(cx);
             }
-            // The form goes on from what the vault has after a save.
-            let goes_on = is_saved && form_now.is_some() && form_now == form;
-            let opened = opened.or_else(|| goes_on.then(|| run.form_look(cx)));
+            // The form goes on from what the vault has after a save. That can
+            // be more than it had saved: what a sync has brought before.
+            let goes_on = form_now.is_some() && form_now == form;
+            let opened = opened.or_else(|| {
+                let (is_untouched, entry) = goes_on.then(|| {
+                    let look = |form: &Editor| (!form.touched, form.entry.clone());
+                    run.app.form(cx, look)
+                })?;
+                let follows = is_a_save && is_untouched && Some(run.form_look(cx)) != look;
+                let saved = after.get(entry?.as_str());
+                saved.filter(|_| is_saved || follows).cloned()
+            });
             if let Some(opened) = opened {
                 (run.opened, run.synced) = (opened, false);
             }

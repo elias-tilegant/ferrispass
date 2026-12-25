@@ -28,9 +28,22 @@ use gpui::{ClickEvent, EntityInputHandler as _, Keystroke, Modifiers, TestAppCon
 use super::*;
 use crate::app::Overlay;
 use crate::app::editor::FormField;
+use crate::app::services::settings::keep_in_memory;
 use crate::keepass::{KeePassRepository, VaultDocument};
 use crate::ui::vm::question::QUESTION_RESTS;
-use crate::ui::windows::main::tests::{App, consultant, folder, new, open, open_locked, vault};
+use crate::ui::windows::main::tests::{self, App, consultant, folder, new, vault};
+
+/// The window before a vault is open. A rule somebody picks for new passwords
+/// is remembered, and the tests that run side by side share the file.
+fn open_locked(cx: &mut TestAppContext) -> App {
+    cx.update(keep_in_memory);
+    tests::open_locked(cx)
+}
+
+fn open(cx: &mut TestAppContext, document: VaultDocument) -> App {
+    cx.update(keep_in_memory);
+    tests::open(cx, document)
+}
 
 /// A private vault: an account with a code, one without a password and a
 /// note, two of them in folders.
