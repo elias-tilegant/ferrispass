@@ -18,6 +18,7 @@ mod menus;
 mod much;
 mod notices;
 mod one_thing;
+mod other_commands;
 mod pages;
 mod presses;
 mod questions;

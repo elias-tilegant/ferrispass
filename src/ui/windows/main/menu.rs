@@ -38,7 +38,8 @@ use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{MEDIUM, TextStyle, TextStyled as _, tabular_figures, u};
 use crate::ui::vm::main::{
-    Does, EntryKey, FieldId, MenuCommand, Narrow, PressedBy, SignedOut, Subject, signed_out,
+    Does, EntryKey, FieldId, MenuCommand, Narrow, PressedBy, SignedOut, Subject, SyncState,
+    signed_out,
 };
 use crate::ui::vm::question::QUESTION_RESTS;
 use crate::ui::windows::connect::{self, About};
@@ -106,7 +107,7 @@ pub(super) struct MenuRow {
     pub runs: Runs,
     /// The keys that do the same.
     keys: Option<&'static str>,
-    count: Option<usize>,
+    pub count: Option<usize>,
     pub chosen: Option<bool>,
     /// A line stands before it.
     apart: bool,
@@ -194,6 +195,17 @@ impl MainView {
             .is_some_and(|menu| menu.about == *about)
     }
 
+    /// Whether the open menu has other commands than when it was opened, or none
+    /// at all. Such a menu goes: what stands in a row would no longer be what
+    /// somebody has read there. Another number beside a kind is the same command.
+    pub(super) fn has_other_commands(&self) -> bool {
+        let Some(menu) = self.menu else {
+            return false;
+        };
+        let rows = self.menu_rows(menu.kind);
+        rows.is_empty() || !rows.iter().map(|row| &row.runs).eq(&self.offers)
+    }
+
     /// The button of a menu was pressed. A press of the mouse outside an open
     /// menu closes it, also one on its own button. The click such a press
     /// ends in closed the menu and does not open it again.
@@ -229,6 +241,8 @@ impl MainView {
 
     /// Every menu begins at its first row, wherever the last one was left.
     fn begin_menu(&mut self, menu: OpenMenu) {
+        let rows = self.menu_rows(menu.kind).into_iter();
+        self.offers = rows.map(|row| row.runs).collect();
         self.menu = Some(menu);
         self.menu_scroll.set_offset(Point::default());
     }
@@ -297,6 +311,26 @@ impl MainView {
         self.draw_sidebar(cx);
     }
 
+    fn foot_asks_for_a_sign_in(&self) -> bool {
+        let sync = self.vm.sidebar().map(|sidebar| sidebar.sync);
+        sync == Some(SyncState::SignInNeeded)
+    }
+
+    /// The list of accounts is empty once there are others than when it was opened,
+    /// or once the foot it hangs over says something else.
+    pub(super) fn accounts_follow(&mut self, cx: &App) {
+        if !self.has_its_menu(&Subject::Accounts) {
+            return;
+        }
+        let is_asked = self.foot_asks_for_a_sign_in();
+        let accounts = is_asked.then(|| signed_out(self.state.read(cx)));
+        if let Some(menu) = &mut self.row_menu
+            && accounts.as_ref() != Some(&menu.accounts)
+        {
+            menu.accounts.clear();
+        }
+    }
+
     /// The foot of the sidebar was pressed while a sign-in is missing. With one
     /// account there is only one thing to do, and that is for the vault that is
     /// shown. With several of them the foot cannot know which one is meant.
@@ -309,9 +343,9 @@ impl MainView {
         if self.began(click, cx).over == Some(MenuKind::Row) {
             return;
         }
-        let accounts = signed_out(self.state.read(cx));
-        if accounts.len() < 2 {
-            window.dispatch_action(Box::new(OpenReconnect), cx);
+        // VoiceOver presses without a press of the mouse before it.
+        if self.has_its_menu(&Subject::Accounts) {
+            self.close_menu(window, cx);
             return;
         }
         if self.is_covered(cx) {
@@ -319,6 +353,14 @@ impl MainView {
         }
         self.put_away(window, cx);
         self.catch_up(window, cx);
+        if !self.foot_asks_for_a_sign_in() {
+            return;
+        }
+        let accounts = signed_out(self.state.read(cx));
+        if accounts.len() < 2 {
+            window.dispatch_action(Box::new(OpenReconnect), cx);
+            return;
+        }
         let foot = self.sidebar_pane.read(cx).foot_at.get();
         let hangs = foot.map_or_else(|| click.position(), |foot| foot.origin);
         let first = matches!(click, ClickEvent::Keyboard(_)).then_some(0);
@@ -472,7 +514,7 @@ impl MainView {
     /// what it leaves out is said there. Many tags are more than it has room
     /// for.
     fn show_in_menu(&self, rows: &[MenuRow], at: usize, window: &Window) {
-        if rows.len() <= DRAWN_WHOLE {
+        if rows.len() <= DRAWN_WHOLE || self.has_its_menu(&Subject::Accounts) {
             self.menu_scroll.scroll_to_item(at);
             return;
         }
@@ -500,18 +542,36 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let means = self.means_the_menu(kind, began, window, cx);
-        let row = self.menu_rows(kind).into_iter().nth(at);
+        match self.offers.get(at).cloned() {
+            Some(runs) => self.run_in_menu(kind, runs, began, window, cx),
+            None => self.close_menu(window, cx),
+        }
+    }
+
+    /// The same by what the row said when it was drawn. If the menu no longer has
+    /// that, nothing happens.
+    pub(super) fn run_in_menu(
+        &mut self,
+        kind: MenuKind,
+        runs: Runs,
+        began: Instant,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // This closes a menu that has other commands by now.
+        let means = self.means_the_menu(kind, began, window, cx) && self.offers.contains(&runs);
         let about = self.row_menu.as_ref().map(|menu| menu.about.clone());
         self.close_menu(window, cx);
-        match row.filter(|_| means).map(|row| row.runs) {
-            Some(Runs::Show(to)) => self.narrow(to, window, cx),
-            Some(Runs::Command(id)) => {
+        if !means {
+            return;
+        }
+        match runs {
+            Runs::Show(to) => self.narrow(to, window, cx),
+            Runs::Command(id) => {
                 let about = about.unwrap_or(Subject::Shown);
                 self.run_command(id, &about, began, window, cx);
             }
-            Some(Runs::SignIn(vault)) => connect::open(About::SignInAgain, vault, cx),
-            None => {}
+            Runs::SignIn(vault) => connect::open(About::SignInAgain, vault, cx),
         }
     }
 
@@ -650,7 +710,13 @@ fn drawn(
         (MenuKind::Kinds, Some(head)) => head.more_left_out,
         _ => 0,
     };
-    let accounts = kind == MenuKind::Row && main.has_its_menu(&Subject::Accounts);
+    let of_accounts = main
+        .row_menu
+        .as_ref()
+        .filter(|menu| menu.about == Subject::Accounts);
+    let accounts = of_accounts.map(|menu| Accounts {
+        once_is_enough: menu.accounts.iter().all(|account| account.is_sure),
+    });
     let rows = MenuRows {
         rows,
         left_out,
@@ -664,8 +730,15 @@ struct MenuRows {
     rows: Vec<MenuRow>,
     /// How many tags there are that have no row.
     left_out: usize,
-    /// They are accounts, which takes a question over them and a sentence below.
-    accounts: bool,
+    accounts: Option<Accounts>,
+}
+
+/// The rows are accounts, which takes a question over them and can take a sentence
+/// below.
+struct Accounts {
+    /// FerrisPass knows of each row whose vaults it has. Without that somebody
+    /// signs in for each vault, and the sentence would not be true.
+    once_is_enough: bool,
 }
 
 /// How far a menu with these rows is scrolled down in the next frame. It can
@@ -792,13 +865,17 @@ fn list(
     // The commands are longer than the kinds and keep the room they have.
     let room = if marks && kind != MenuKind::Kinds {
         MARKED
-    } else if accounts {
+    } else if accounts.is_some() {
         ACCOUNTS - WIDTH
     } else {
         0.
     };
     let scrolled = scrolled_down(&main.menu_scroll, &rows, window);
-    let pieces = rows_in_view(&rows, open.at, scrolled, window);
+    // They are higher than what the sums are for, and few.
+    let pieces = match &accounts {
+        Some(_) => std::iter::once(0..of).collect(),
+        None => rows_in_view(&rows, open.at, scrolled, window),
+    };
     let not_drawn = |rows: usize| {
         let room = div().flex_none().h(row_height(window) * rows as f32);
         (rows > 0).then(|| room.into_any_element())
@@ -814,7 +891,6 @@ fn list(
             .into_any_element()
     };
     let mut content: Vec<AnyElement> = Vec::new();
-    content.extend(accounts.then(|| line("fp-accounts-head", TextStyle::Caption, name.clone())));
     let mut next = 0;
     for (at, row) in rows.into_iter().enumerate() {
         if !pieces.iter().any(|piece| piece.contains(&at)) {
@@ -829,31 +905,47 @@ fn list(
         let words = tp!("main.kind.more_tags", left_out);
         line("fp-main-menu-left-out", TextStyle::Caption, words)
     }));
-    content.extend(accounts.then(|| {
-        let words = tr!("main.accounts.enough");
-        line("fp-accounts-foot", TextStyle::Caption, words)
-    }));
-    div()
+    let menu = div()
         .id("main-menu")
         .debug_selector(|| "fp-main-menu".into())
         .role(Role::Menu)
-        .aria_label(name)
+        .aria_label(name.clone())
         .track_focus(&main.menu_focus)
         .occlude()
         .flex()
         .flex_col()
         .w(u(WIDTH + room))
         .max_h(u(HEIGHT))
-        .overflow_y_scroll()
-        .track_scroll(&main.menu_scroll)
         .p(u(dimension::SPACE_6))
         .rounded(px(dimension::RADIUS_LG))
         .bg(colors.bg_elevated.hsla)
         .shadow(shadows)
         .on_mouse_down_out(on(&this, move |main, _, window, cx| {
             main.close_menu(window, cx);
+        }));
+    let Some(accounts) = accounts else {
+        return menu
+            .overflow_y_scroll()
+            .track_scroll(&main.menu_scroll)
+            .children(content)
+            .into_any_element();
+    };
+    // The question and the sentence stay where they are.
+    let rows = div()
+        .id("main-menu-accounts")
+        .debug_selector(|| "fp-main-menu-accounts".into())
+        .flex()
+        .flex_col()
+        .min_h(px(0.))
+        .overflow_y_scroll()
+        .track_scroll(&main.menu_scroll)
+        .children(content);
+    menu.child(line("fp-accounts-head", TextStyle::Caption, name))
+        .child(rows)
+        .children(accounts.once_is_enough.then(|| {
+            let words = tr!("main.accounts.enough");
+            line("fp-accounts-foot", TextStyle::Caption, words)
         }))
-        .children(content)
         .into_any_element()
 }
 
@@ -929,17 +1021,17 @@ fn menu_row(
             main.point_in_menu(kind, at, cx);
         }))
         .on_a11y_action(accesskit::Action::Click, {
-            let this = this.clone();
+            let (this, runs) = (this.clone(), row.runs.clone());
             move |_, window, cx| {
                 let _ = this.update(cx, |main, cx| {
                     let now = cx.background_executor().now();
-                    main.run_menu_row(kind, at, now, window, cx);
+                    main.run_in_menu(kind, runs.clone(), now, window, cx);
                 });
             }
         })
         .on_click(on(this, move |main, click: &ClickEvent, window, cx| {
             let began = main.began(click, cx);
-            main.run_menu_row(kind, at, began.at, window, cx);
+            main.run_in_menu(kind, row.runs.clone(), began.at, window, cx);
         }))
         .when(marks, |this| {
             let chosen = row.chosen == Some(true);

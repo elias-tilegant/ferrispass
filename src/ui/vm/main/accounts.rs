@@ -18,6 +18,8 @@ pub struct SignedOut {
     pub vaults: SharedString,
     /// The one to sign in for: the vault that is shown, if it is one of them.
     pub vault: PathBuf,
+    /// FerrisPass knows for sure whose vaults these are.
+    pub is_sure: bool,
 }
 
 /// Reads the settings of these vaults, so not for every frame.
@@ -27,7 +29,9 @@ pub fn signed_out(state: &AppState) -> Vec<SignedOut> {
     signed_out.sort_by_key(|vault| vault.standing != VaultStanding::Shown);
     let mut accounts: Vec<(SyncConfig, Vec<PathBuf>)> = Vec::new();
     for KnownVault { path, .. } in signed_out {
-        let Some(settings) = config::load(&path).ok().flatten() else {
+        // Signing in helps nobody whose settings cannot be read. The page of the
+        // vault in the settings says so.
+        let Some(settings) = config::load_unlocked(&path).ok().flatten() else {
             continue;
         };
         match accounts.iter_mut().find(|(one, _)| is_one(one, &settings)) {
@@ -41,6 +45,7 @@ pub fn signed_out(state: &AppState) -> Vec<SignedOut> {
             account: display_untrusted(&settings.account_email),
             vaults: names.collect::<Vec<_>>().join(", ").into(),
             vault: vaults[0].clone(),
+            is_sure: settings.account_id.is_some(),
         }
     };
     accounts.into_iter().map(shown).collect()

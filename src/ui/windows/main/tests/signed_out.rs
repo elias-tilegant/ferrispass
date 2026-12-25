@@ -14,7 +14,7 @@ use crate::ui::windows::panel::tests::run_in_own_home;
 const OUT: SyncStatus = SyncStatus::Reconnect { detail: None };
 
 /// "Work" is shown and "Home" lies behind it. Both are signed out.
-fn both_signed_out(cx: &mut TestAppContext) -> App {
+pub(super) fn both_signed_out(cx: &mut TestAppContext) -> App {
     let app = open(cx, consultant());
     app.state.update(cx, |state, _| {
         state.set_status_for_test(SaveStatus::Idle, OUT);
@@ -29,8 +29,19 @@ fn both_signed_out(cx: &mut TestAppContext) -> App {
     app
 }
 
-fn shown(cx: &mut TestAppContext) -> Option<(About, PathBuf)> {
+pub(super) fn shown(cx: &mut TestAppContext) -> Option<(About, PathBuf)> {
     cx.update(|cx| shown_for_test(cx))
+}
+
+/// Writes the settings of a vault that syncs with the account `account`.
+/// `None`: nobody has noted its id yet.
+pub(super) fn belongs_to(name: &str, account: Option<&str>) {
+    let none = String::new();
+    let mut settings = SyncConfig::new_icloud(path(name), "/there.kdbx".into(), none.clone(), none);
+    settings.provider = config::SyncProvider::SharePoint;
+    settings.account_id = account.and_then(AccountId::new);
+    settings.account_email = format!("{}@example.invalid", account.unwrap_or("nobody"));
+    config::save(&settings).expect("they are written");
 }
 
 fn signs(name: &str) -> Option<(About, PathBuf)> {
@@ -119,15 +130,7 @@ fn the_foot_asks_which_account_is_meant(cx: &mut TestAppContext) {
     // Nobody answers there.
     let _microsoft = fake::serve(|_| (0, String::new()));
     let app = both_signed_out(cx);
-    let of = |name: &str, account: &str| {
-        let none = String::new();
-        let mut settings =
-            SyncConfig::new_icloud(path(name), "/there.kdbx".into(), none.clone(), none);
-        settings.provider = crate::sync::config::SyncProvider::SharePoint;
-        settings.account_id = AccountId::new(account);
-        settings.account_email = format!("{account}@example.invalid");
-        config::save(&settings).expect("they are written");
-    };
+    let of = |name: &str, account: &str| belongs_to(name, Some(account));
     // One sign-in is enough for both.
     of("Home", "nora");
     of("Work", "nora");
