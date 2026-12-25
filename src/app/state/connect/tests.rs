@@ -326,6 +326,26 @@ fn a_save_during_a_copy_waits_for_its_first_sync(cx: &mut TestAppContext) {
     });
 }
 
+/// A push from before a disconnect is still on its way when somebody saves. The
+/// vault has no sync any more, so it waits for nothing and does not say that it
+/// syncs.
+#[gpui::test]
+fn a_vault_without_a_sync_waits_for_no_old_push(cx: &mut TestAppContext) {
+    let state = cx.new(|_| AppState::default());
+    state.update(cx, |state, cx| {
+        let vault = path("Mine");
+        open(state, vault.clone());
+        let before = state.sync_session_for(&vault).expect("it is open");
+        state.unbind(&vault);
+        let push = QueuedSync::new(before);
+        state.syncs_in_flight.insert(vault.clone(), push);
+        state.sync_now_for_path(&vault, cx);
+        assert_eq!(status(state, "Mine"), DISCONNECTED);
+        assert!(state.pushes_awaiting_restore.is_empty());
+        assert!(state.syncs_in_flight[&vault].pending.is_none());
+    });
+}
+
 /// A lock came before the copy had begun. That there is none is only said if the
 /// vault has no other: one that could not be taken back is still its copy.
 #[gpui::test]
