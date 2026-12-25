@@ -331,12 +331,7 @@ impl MainView {
         if !by_hand {
             let now = cx.background_executor().now();
             self.keys_wait = Some(now + QUESTION_RESTS);
-            self.page_pane.update(cx, |page, _| {
-                page.shown_entry.waits_again(now);
-                page.shown_buttons.waits_again(now);
-                page.shown_advice.waits_again(now);
-                page.shown_versions.waits_again(now);
-            });
+            self.page_pane.update(cx, |page, _| page.waits_again(now));
             self.the_bar_waits(now);
         }
     }

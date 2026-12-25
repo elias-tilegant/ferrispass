@@ -55,8 +55,12 @@ versions:
     de: Mehr zeigen
   # A sync or a change of one's own while the list was on the screen.
   changed:
-    en: The entry has just changed. This is the new list.
-    de: Der Eintrag hat sich gerade geändert. Das ist die neue Liste.
+    en: The entry has just changed.
+    de: Der Eintrag hat sich gerade geändert.
+  # After it, where that was the list.
+  new_list:
+    en: This is the new list.
+    de: Das ist die neue Liste.
   # A field of an earlier version, for what is said of a copy elsewhere:
   # "Password (earlier) copied, 7 s left".
   from_before:

@@ -18,9 +18,10 @@ use crate::{tp, tr};
 /// So many files have a line at first.
 const AT_FIRST: usize = 5;
 
-/// How many come with a press on the verb below them. That is all of them,
-/// except in a file somebody has made to be slow.
-const AT_ONCE: usize = 1_000;
+/// How many come with a press on the verb below them. That is all of them in
+/// any entry somebody has made by hand. The page draws every line in each frame:
+/// 100 take 14 ms at first and 8 ms after that, 1,000 take 115 and 75.
+const AT_ONCE: usize = 100;
 
 /// Which file a line is about, as it was when the line was made.
 #[derive(Clone, PartialEq, Eq)]

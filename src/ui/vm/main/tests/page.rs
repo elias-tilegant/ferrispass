@@ -1152,7 +1152,8 @@ fn files(window: &Window) -> (Vec<&str>, Option<&str>) {
 }
 
 /// An entry can have a thousand files. The first few have a line, and the
-/// rest comes with one press, until another entry is on the page.
+/// others come with a press, a hundred at a time, until another entry is on
+/// the page.
 #[test]
 fn the_rest_of_the_files_comes_with_a_press() {
     let mut window = open(vault(|root| {
@@ -1176,8 +1177,16 @@ fn the_rest_of_the_files_comes_with_a_press() {
     let empty = window.entry().files.lines.iter().map(|line| line.is_empty);
     assert_eq!(empty.collect::<Vec<_>>(), [true, false, true, false, true]);
 
-    window.vm.more_files();
-    window.refresh();
+    for (count, left) in [(105, Some("895 more files")), (205, Some("795 more files"))] {
+        window.vm.more_files();
+        window.refresh();
+        let (names, more) = files(&window);
+        assert_eq!((names.len(), more), (count, left));
+    }
+    for _ in 0..8 {
+        window.vm.more_files();
+        window.refresh();
+    }
     let (names, more) = files(&window);
     assert_eq!((names.len(), more), (1_000, None));
     let ids = window

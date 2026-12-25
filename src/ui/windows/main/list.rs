@@ -46,8 +46,8 @@ use crate::{tp, tr};
 
 /// What the second line of the head says, at most one thing at a time.
 pub(super) enum Says<'a> {
-    /// What could not be done.
-    News(&'a SharedString),
+    /// What could not be done, as it is drawn and as VoiceOver reads it out.
+    News(&'a SharedString, &'a SharedString),
     /// An entry or a folder went somewhere, and ⌘Z still takes it back.
     TakesBack(SharedString),
     /// A copy waits for the next one-time code.
@@ -64,7 +64,8 @@ impl MainView {
     /// What the head of the list has to say, the most urgent first.
     pub(super) fn says(&self, cx: &App) -> Option<Says<'_>> {
         if let Some(news) = &self.news {
-            return Some(Says::News(news));
+            let words = self.news_in_short.as_ref().unwrap_or(news);
+            return Some(Says::News(words, news));
         }
         if let Some(words) = self.vm.undo_words(cx.background_executor().now()) {
             return Some(Says::TakesBack(words));
@@ -89,7 +90,7 @@ impl MainView {
     pub(super) fn lines_said(&self, window: &Window, cx: &App) -> usize {
         match self.says(cx) {
             None => 0,
-            Some(Says::News(words)) => {
+            Some(Says::News(words, _)) => {
                 ListHead::lines_of(words, list_width(window.viewport_size().width), window)
             }
             Some(_) => 1,
@@ -107,7 +108,10 @@ impl MainView {
 
     fn voice(&self, this: &WeakEntity<Self>, cx: &App) -> Option<Voice> {
         Some(match self.says(cx)? {
-            Says::News(words) => Voice::Refusal(words.clone()),
+            Says::News(words, says) => Voice::Refusal {
+                words: words.clone(),
+                says: says.clone(),
+            },
             Says::TakesBack(words) => Voice::News(
                 words,
                 Some(Box::new(

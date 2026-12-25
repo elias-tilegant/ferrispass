@@ -205,7 +205,8 @@ pub struct MainView {
     own_copies: usize,
     waiting: Option<WaitingCode>,
 
-    /// What became of the main action, under its button.
+    /// What became of the last press on the page: of the main action, under its
+    /// button, or that there was nothing to press any more.
     told: Option<(EntryKey, Told)>,
     /// What becomes of the files somebody saves.
     files: Vec<files::OnItsWay>,
@@ -224,6 +225,9 @@ pub struct MainView {
     pressed_at: Option<Point<Pixels>>,
     /// What could not be done, in the head of the list.
     news: Option<SharedString>,
+    /// The same with less of a long name, where the head has other words for it
+    /// than VoiceOver.
+    news_in_short: Option<SharedString>,
     /// Something was typed into the search since an entry went to the trash,
     /// so ⌘Z there is about the typing.
     typed_since_deleting: bool,
@@ -276,6 +280,9 @@ enum Told {
     BroughtBack(SharedString),
     /// It did not work.
     Failed(SharedString),
+    /// The entry was another one than on the page by then, so nothing was done.
+    /// This stands in the notice at the top, as in the list of the versions.
+    HasChanged,
 }
 
 /// What is around the focus in the sidebar, also when that is on one of the
@@ -398,6 +405,7 @@ impl MainView {
             mouse_is_down: false,
             pressed_at: None,
             news: None,
+            news_in_short: None,
             typed_since_deleting: false,
             settled: Settled::default(),
             noticed: Noticed::default(),
@@ -549,6 +557,7 @@ impl MainView {
             mouse_is_down,
             pressed_at,
             news,
+            news_in_short,
             typed_since_deleting,
             settled,
             noticed,
@@ -571,7 +580,8 @@ impl MainView {
         (*cursors, *presses, *mouse_is_down, *pressed_at) = Default::default();
         (*menu, *row_menu, *shown_menu, *keys_wait) = Default::default();
         (*copied, *face, *own_copies, *waiting) = Default::default();
-        (*told, *first_star, *deleting, *news) = Default::default();
+        (*told, *first_star, *deleting) = Default::default();
+        (*news, *news_in_short) = Default::default();
         files.clear();
         (*naming, *typed_since_deleting) = Default::default();
         (*led_by_a_key, *keys_came_to_the_list) = Default::default();
@@ -781,6 +791,10 @@ impl MainView {
         if self.news.take().is_some() {
             self.draw_head(cx);
         }
+        let told = &mut self.told;
+        if told.take_if(|it| it.1 == Told::HasChanged).is_some() {
+            self.page_pane.update(cx, |_, cx| cx.notify());
+        }
         self.settle(window, cx);
     }
 
@@ -812,7 +826,7 @@ impl MainView {
     /// Says in the head of the list what could not be done. The text names
     /// no value.
     fn say(&mut self, words: impl Into<SharedString>, cx: &mut Context<Self>) {
-        self.news = Some(words.into());
+        (self.news, self.news_in_short) = (Some(words.into()), None);
         self.draw_head(cx);
     }
 

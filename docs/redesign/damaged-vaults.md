@@ -57,7 +57,7 @@ A host with a joiner or another sign nobody sees in its own name does not open, 
 The [main window](p2-07d-main-window.md) was made for vaults somebody keeps by hand. What it does now with more:
 
 - The sidebar and the menus draw the rows in view and leave the room of the others empty, from 100 rows on. The keys, dropping an entry on a folder, writing a name and the rings go to any row, seen or not: those a key or a name is on are drawn too, wherever they are. VoiceOver hears which of how many rows one is.
-- The page shows the first 1,000 extra fields and 500 systems for each role of a line, and says how many there are besides. It has a row for the first five files, and each press on "7 more files" shows up to 1,000 more. A field that says what the entry is, such as `SAP_SID`, counts wherever it stands. The menu that narrows a list has the first 5,000 tags and says the same. A search finds the others, as long as the tags before them in the entry are no longer than 10,000 bytes together.
+- The page shows the first 1,000 extra fields and 500 systems for each role of a line, and says how many there are besides. It has a row for the first five files, and each press on "7 more files" shows up to 100 more. A field that says what the entry is, such as `SAP_SID`, counts wherever it stands. The menu that narrows a list has the first 5,000 tags and says the same. A search finds the others, as long as the tags before them in the entry are no longer than 10,000 bytes together.
 - A field without a name, or with nothing in it that shows, is called "Untitled field". Selecting its entry used to end the app.
 - An address that is covered has a line that says why.
 - Twenty folders called "Customers" hold customers. The ones after are folders like any other.

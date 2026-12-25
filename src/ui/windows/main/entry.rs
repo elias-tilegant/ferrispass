@@ -5,7 +5,7 @@
 //! is drawn in, and nothing here keeps it.
 
 use std::collections::HashMap;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, IntoElement,
@@ -106,6 +106,15 @@ impl PagePane {
     /// Scrolls back to the top.
     pub fn begin_again(&mut self) {
         self.scroll.set_offset(point(px(0.), px(0.)));
+    }
+
+    /// Something else is under the mouse now, or has gone. The press that is on
+    /// its way does not mean what the page shows.
+    pub fn waits_again(&mut self, now: Instant) {
+        self.shown_entry.waits_again(now);
+        self.shown_buttons.waits_again(now);
+        self.shown_advice.waits_again(now);
+        self.shown_versions.waits_again(now);
     }
 
     pub(super) fn scroll_handle(&self) -> &ScrollHandle {
@@ -320,6 +329,11 @@ impl On<'_> {
         })
     }
 
+    /// What is new about the entry, at the top of its page.
+    pub(super) fn news(&self, id: &'static str, words: impl Into<SharedString>) -> NoticeLine {
+        NoticeLine::new(id, self.shape, NoticeTone::News, FpIcon::Clock, words)
+    }
+
     /// The new password is saved, and has to be changed where somebody signs
     /// in with it. This stays until they say it is done, or until the lock.
     fn open_step(&self, step: &OpenStep) -> NoticeLine {
@@ -401,15 +415,19 @@ impl On<'_> {
     }
 
     /// What became of the last press on a button of this page.
+    fn became(&self) -> Option<&Told> {
+        let told = self.main.told.as_ref();
+        told.and_then(|(key, told)| (*key == self.page.key).then_some(told))
+    }
+
+    /// The same as the line under the large button.
     pub(super) fn told(&self) -> Option<StateLine> {
-        match &self.main.told {
-            Some((key, told)) if *key == self.page.key => Some(match told {
-                Told::HandedOver(words) | Told::BroughtBack(words) => {
-                    StateLine::told("main-told", words.clone())
-                }
-                Told::Failed(words) => StateLine::asks("main-failed", words.clone()),
-            }),
-            _ => None,
+        match self.became()? {
+            Told::HandedOver(words) | Told::BroughtBack(words) => {
+                Some(StateLine::told("main-told", words.clone()))
+            }
+            Told::Failed(words) => Some(StateLine::asks("main-failed", words.clone())),
+            Told::HasChanged => None,
         }
     }
 
@@ -814,6 +832,10 @@ impl PagePane {
             ),
         });
         let mut top = EntryTop::new(on.title());
+        if on.became() == Some(&Told::HasChanged) {
+            let news = on.news("main-has-changed", tr!("versions.changed"));
+            top = top.notice(news.answers());
+        }
         // What to do about the password takes the place of what the entry is
         // for. That a change is not in the file comes before both, and then
         // what is still to do elsewhere: it may be from the save before.

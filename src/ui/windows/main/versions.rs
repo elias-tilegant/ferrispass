@@ -18,10 +18,9 @@ use super::entry::{On, PagePane, body, heard};
 use super::{MainView, Told, on};
 use crate::keepass::{BroughtBack, HistorySeen};
 use crate::ui::ds::components::main_window::{
-    EntryColumn, EntryTop, FieldLine, MainAction, Notice, NoticeTone, NowRow, QuietVerb, StateLine,
-    VersionRow, VersionRows,
+    EntryColumn, EntryTop, FieldLine, MainAction, NowRow, QuietVerb, StateLine, VersionRow,
+    VersionRows,
 };
-use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::u;
 use crate::ui::vm::main::{
@@ -611,9 +610,6 @@ impl PagePane {
             // What is still to do belongs to the entry of today.
             step: None,
         };
-        let news = |id: &'static str, words| {
-            Notice::new(id, on.shape, NoticeTone::News, FpIcon::Clock, words)
-        };
         // Ochre is for the word for a production system, which is not here.
         let what = shown.page.what.clone().unwrap_or_default();
         let mut top = EntryTop::new(on.title().what(what));
@@ -621,7 +617,8 @@ impl PagePane {
         let content = match &shown.shows {
             Shows::List(list) => {
                 if list.changed {
-                    top = top.notice(news("main-versions-changed", tr!("versions.changed")));
+                    let words = [tr!("versions.changed"), tr!("versions.new_list")];
+                    top = top.notice(on.news("main-versions-changed", words.join(" ")));
                 }
                 let rows = on.list_of_versions(list, rows, self, this_pane);
                 let below = body(on.shape);
@@ -635,7 +632,7 @@ impl PagePane {
             Shows::One(OneVersion { back, .. }) => {
                 top = match on.way_back(back) {
                     Ok(action) => top.action(action),
-                    Err(why) => top.notice(news("main-no-way-back", why)),
+                    Err(why) => top.notice(on.news("main-no-way-back", why)),
                 };
                 let fields = shown.page.fields.iter();
                 let fields =

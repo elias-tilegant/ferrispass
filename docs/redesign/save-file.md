@@ -6,12 +6,12 @@ The code is in `src/app/services/save_file.rs`, the panel in `src/platform/save_
 
 ## On the page
 
-Every file of an entry has a quiet row below the fields, with "Save As…" at its end. So has every file of an earlier version. The first five stand there, and "7 more files" shows the rest with one press, because an entry can have a thousand. A file with nothing in it says "empty".
+Every file of an entry has a quiet row below the fields, with "Save As…" at its end. So has every file of an earlier version. The first five stand there, and "7 more files" shows the rest. An entry can have a thousand, and the page draws each row in every frame, so one press shows 100 at most: that takes 14 ms, and a thousand rows took 115. A file with nothing in it says "empty".
 
-- **A press means the file that was drawn.** The row keeps the place of the file and its name, and a version also what the page had seen of its entry. If a sync has put another file there, nothing is saved. The page shows what is there now, and the list of the versions says that the entry has changed.
+- **A press means the file that was drawn.** The row keeps the place of the file and its name, and a version also what the page had seen of its entry. If a sync has put another file there, nothing is saved. The page begins again at its top, says there that the entry has just changed, and shows what is in it now. From a version it is the list of the versions that says so.
 - While the panel asks, the verb is gray and takes no second press. While the file is written, it says "Saving…".
 - "Saved" stands before the verb until somebody goes to another page or the entry changes. A file with the same name that came later was not saved.
-- The reason for a refusal stands under the row until the next press. If another entry is on the page by then, the head of the list says it, with the name of the file.
+- The reason for a refusal stands under the row until the next press. If another entry is on the page by then, the head of the list says it, with the name of the file. There a long name is cut to 36 characters, so that the reason is what one reads. VoiceOver reads out all of it.
 - A lock forgets all of it.
 - A file is always one row. A long name is cut in the middle, and all of it is in a tooltip. In a narrow entry the German verb is shorter, and a check stands for "Saved".
 

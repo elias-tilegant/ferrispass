@@ -7,6 +7,7 @@ use ::keepass::db::Value;
 use gpui::{MouseClickEvent, accesskit::Live};
 use tempfile::TempDir;
 
+use super::super::list::Says;
 use super::super::versions::FromVersion;
 use super::*;
 use crate::app::services::save_file::system::{one_came_up, panel};
@@ -106,6 +107,13 @@ impl Bench {
     fn files(&self) -> usize {
         let folder = fs::read_dir(self.folder.path());
         folder.expect("the folder").count()
+    }
+
+    /// Whether the page says that the entry is another one than somebody read.
+    fn has_changed(&self, cx: &mut TestAppContext) -> bool {
+        let all = heard::again(&mut self.app.see(cx));
+        let read_out = heard::read_out(&all);
+        read_out.contains(&("The entry has just changed.", Live::Polite))
     }
 
     /// What the page says by itself, and what stands in the head of the list.
@@ -236,6 +244,8 @@ fn a_press_means_the_file_that_was_drawn(cx: &mut TestAppContext) {
         bench.app.wait(cx, A_MOMENT);
         bench.press(cx, None, &lines[0]);
         assert_eq!(panel().is_some(), comes_up);
+        // Nobody presses a button without an answer.
+        assert_eq!(bench.has_changed(cx), !comes_up);
         if let Some(panel) = panel() {
             panel.answer(None);
             cx.run_until_parked();
@@ -243,6 +253,59 @@ fn a_press_means_the_file_that_was_drawn(cx: &mut TestAppContext) {
     }
     assert_eq!(bench.lines(cx)[0].name, "Certificate.pdf", "it is new");
     assert_eq!(bench.files(), 0);
+}
+
+/// Whoever pressed below the edge of a small window sees the sentence too, and
+/// the second half of a double click means nothing that is under the mouse now.
+#[gpui::test]
+fn the_page_begins_again_after_a_change(cx: &mut TestAppContext) {
+    let bench = bench(cx);
+    let gone = bench.lines(cx)[0].clone();
+    let page = bench
+        .app
+        .view
+        .read_with(cx, |view, _| view.page_pane.clone());
+    let down =
+        |cx: &mut TestAppContext| page.read_with(cx, |page, _| -page.scroll_handle().offset().y);
+    bench.app.the_sync_does(cx, |database| {
+        change_entry(database, "Bicycle", |mut entry| {
+            entry.remove_attachment_by_name("Contract.pdf");
+            for number in 0..90 {
+                entry.set_unprotected(format!("Field {number}"), "blue");
+            }
+        });
+    });
+    for by_mouse in [false, true] {
+        bench.app.wait(cx, A_MOMENT);
+        page.update(cx, |page, _| {
+            page.scroll_handle()
+                .set_offset(gpui::point(px(0.), px(-200.)));
+        });
+        bench.app.see(cx);
+        assert_eq!(down(cx), px(200.));
+        let click = match by_mouse {
+            true => ClickEvent::Mouse(MouseClickEvent::default()),
+            false => by_key(),
+        };
+        bench.app.with(cx, |view, window, cx| {
+            view.save_file(&click, &bench.key, None, &gone, window, cx);
+        });
+        assert!(bench.has_changed(cx));
+        assert_eq!(down(cx), px(0.));
+        assert!(bench.app.list_has_the_keyboard(cx));
+        let line = bench.lines(cx)[0].clone();
+        bench.press(cx, None, &line);
+        assert_eq!(panel().is_none(), by_mouse, "too soon after a click");
+        if let Some(panel) = panel() {
+            assert!(!bench.has_changed(cx), "that is over");
+            panel.answer(None);
+            cx.run_until_parked();
+        }
+    }
+    // It is about the page somebody has read.
+    bench.app.pick(cx, "Garden");
+    bench.app.pick(cx, "Bicycle");
+    assert!(!bench.has_changed(cx));
 }
 
 /// The second version from the top is another one after a sync. The list
@@ -356,6 +419,50 @@ fn a_refusal_that_comes_late_names_the_file(cx: &mut TestAppContext) {
     }
 }
 
+/// The head of the list has a few lines. What went wrong is what somebody has
+/// to read there, so a long name is cut in its middle. VoiceOver has all of it.
+#[gpui::test]
+fn a_long_name_leaves_room_for_the_reason(cx: &mut TestAppContext) {
+    const LONG: &str = "Photos and receipts of the bicycle with its number 2026-03-14.jpeg";
+    let bench = bench(cx);
+    bench.app.the_sync_does(cx, |database| {
+        change_entry(database, "Bicycle", |mut entry| put(&mut entry, LONG, "x"));
+    });
+    let lines = bench.lines(cx);
+    let vault = bench.folder.path().join("Home.kdbx");
+    fs::write(&vault, [0x03, 0xD9, 0xA2, 0x9A, 0x67]).expect("written");
+    let drawn = |cx: &mut TestAppContext| {
+        bench
+            .app
+            .view
+            .read_with(cx, |view, cx| match view.says(cx) {
+                Some(Says::News(words, says)) => (words.to_string(), says.to_string()),
+                _ => panic!("it says nothing"),
+            })
+    };
+    for (name, short) in [
+        (LONG, "Photos and receipt…er 2026-03-14.jpeg"),
+        ("Contract.pdf", "Contract.pdf"),
+    ] {
+        bench.app.pick(cx, "Bicycle");
+        bench.app.wait(cx, A_MOMENT);
+        let line = lines.iter().find(|line| line.name == name);
+        bench.press(cx, None, line.expect("its line"));
+        bench.app.pick(cx, "Garden");
+        bench.choose(cx, "Home.kdbx");
+        let expected = [short, name].map(|name| format!("“{name}” was not saved. {IS_A_VAULT}"));
+        let (words, says) = drawn(cx);
+        assert_eq!([words, says], expected);
+        let all = heard::again(&mut bench.app.see(cx));
+        assert!(heard::read_out(&all).contains(&(expected[1].as_str(), Live::Polite)));
+    }
+    // What is said after that has its own words.
+    bench
+        .app
+        .with(cx, |view, _, cx| view.say("Something else", cx));
+    assert_eq!(drawn(cx).0, "Something else");
+}
+
 /// Another Mac puts another contract into the entry.
 fn a_new_contract(database: &mut Database) {
     change_entry(database, "Bicycle", |mut entry| {
@@ -449,6 +556,12 @@ fn the_keyboard_goes_on_with_the_rest(cx: &mut TestAppContext) {
         });
         assert_eq!(bench.lines(cx).len(), 12);
         assert_eq!(bench.app.list_has_the_keyboard(cx), by_mouse);
+        if by_mouse {
+            // The second half of a double click.
+            let sixth = bench.lines(cx)[5].clone();
+            bench.press(cx, None, &sixth);
+            assert!(panel().is_none());
+        }
         if !by_mouse {
             bench.app.tap(cx, "enter");
             assert_eq!(panel().expect("the panel").name, "Bill 5.txt");

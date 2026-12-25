@@ -10,14 +10,20 @@
 use chrono::{DateTime, Utc};
 use gpui::{App, ClickEvent, Context, SharedString, Window};
 
-use super::MainView;
 use super::entry::{On, PagePane, fact_line};
-use super::on;
 use super::versions::FromVersion;
+use super::{MainView, Told, on};
 use crate::app::services::save_file::{Ended, Step, Trouble, save_as};
 use crate::tr;
-use crate::ui::ds::components::main_window::{Fact, Facts, QuietVerb, StateLine, VerbSize};
+use crate::ui::ds::components::main_window::{
+    Fact, Facts, QuietVerb, StateLine, VerbSize, in_a_sentence,
+};
 use crate::ui::vm::main::{EntryKey, FileId, FileLine, FileLines};
+
+/// So many characters of a name are drawn in the head of the list, where the
+/// reason is what somebody has to read. With its quotes that is one line of a
+/// narrow list. VoiceOver reads out all of them.
+const IN_A_SENTENCE: usize = 36;
 
 /// Whose file it is, and which.
 #[derive(Clone, PartialEq, Eq)]
@@ -106,7 +112,11 @@ impl MainView {
             .read(cx)
             .file(key.as_str(), from, *at, name.as_str());
         let Some(file) = file else {
-            // Another file has its place by now, and the page shows that.
+            // Another file has its place by now. The page shows that, and says
+            // so at its top.
+            self.tell(key, Told::HasChanged, cx);
+            self.page_pane.update(cx, |pane, _| pane.begin_again());
+            self.has_moved_under(click, cx);
             return self.leave_the_page(window, cx);
         };
         let as_of = self.lines_of(key).and_then(|files| files.as_of);
@@ -137,11 +147,11 @@ impl MainView {
             Step::Ended(Ended::Saved(_)) if has_its_line => Some(Is::Saved),
             Step::Ended(Ended::Failed(why)) if has_its_line => Some(Is::NotSaved(why)),
             Step::Ended(Ended::Failed(why)) => {
-                let file = &self.files[at].name;
-                self.say(
-                    tr!("save_file.not_saved", file = file, why = why.says()),
-                    cx,
-                );
+                let whole = self.files[at].name.clone();
+                let words = |file| tr!("save_file.not_saved", file = file, why = why.says());
+                let in_short = words(in_a_sentence(&whole, IN_A_SENTENCE));
+                self.say(words(whole), cx);
+                self.news_in_short = Some(in_short);
                 None
             }
             Step::Ended(Ended::Saved(_) | Ended::Stopped) => None,
@@ -194,11 +204,18 @@ impl MainView {
             }
             cx.notify();
         });
-        if matches!(click, ClickEvent::Mouse(_)) {
-            // The first of the new lines is under the mouse now.
-            self.noticed.rests.for_another_page();
-        }
+        // The first of the new lines is there now.
+        self.has_moved_under(click, cx);
         self.back_to_the_list(click, window, cx);
+    }
+
+    /// The page has moved under the mouse, and the second half of a double
+    /// click does not mean what is there now.
+    fn has_moved_under(&self, click: &ClickEvent, cx: &mut Context<Self>) {
+        if matches!(click, ClickEvent::Mouse(_)) {
+            let now = cx.background_executor().now();
+            self.page_pane.update(cx, |pane, _| pane.waits_again(now));
+        }
     }
 }
 
