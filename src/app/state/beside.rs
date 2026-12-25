@@ -115,8 +115,8 @@ impl AppState {
         let fetching = Fetching(gate.clone());
         let task_path = path.clone();
         let task = cx.background_spawn(async move {
-            let is_here = fetch(&gate, generation, &hit, token, tenant, &task_path)?.is_some();
-            Ok::<_, crate::sync::service::ServiceError>(is_here)
+            let fetched = fetch(&gate, generation, &hit, token, tenant, &task_path).await?;
+            Ok::<_, crate::sync::service::ServiceError>(fetched.is_some())
         });
         let fetched = cx.spawn(async move |this, cx| {
             let result = task.await;

@@ -53,10 +53,21 @@ impl AppState {
             return;
         }
 
+        // Whoever ends this doubt sends what is saved by then. What waited here
+        // would go out later than that, and be older.
+        if self.settings_are_in_doubt(target) {
+            return;
+        }
+
         // One push per vault at a time - see `syncs_in_flight`. Queue a
         // follow-up instead of racing; it runs once the in-flight push
-        // completes and uses the newest request's exact session + bytes.
-        if let Some(queued) = self.syncs_in_flight.get_mut(target) {
+        // completes and uses the newest request's exact session + bytes. A
+        // vault that was disconnected meanwhile has nothing to wait for.
+        let may_sync = self.has_sync_binding_for(target)
+            || !known_to_have_no_sync_config(crate::sync::config::config_path_for(target));
+        if let Some(queued) = self.syncs_in_flight.get_mut(target)
+            && may_sync
+        {
             queued.queue(QueuedSyncRequest {
                 session,
                 interactive,
@@ -530,6 +541,7 @@ impl AppState {
         else {
             return;
         };
+        self.their_change_comes(target, cx);
 
         let Some(keys) = self.keys_of_the_cloud_copy(target, session.vault) else {
             // Vault was locked between issuing the upload and the 412

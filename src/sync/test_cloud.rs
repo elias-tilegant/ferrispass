@@ -46,8 +46,8 @@ impl TestCloud {
         self.held(|held| held.online = online);
     }
 
-    /// Runs `meanwhile` while the next one who asks for the copy waits for the
-    /// answer.
+    /// Runs `meanwhile` while the next one who asks for the copy or makes it waits
+    /// for the answer.
     pub(crate) fn before_it_answers(&self, meanwhile: impl FnOnce() + 'static) {
         self.held(|held| held.meanwhile = Some(Box::new(meanwhile)));
     }
@@ -77,11 +77,15 @@ fn answer(held: &Held) -> Result<ICloudRead, ICloudError> {
 
 /// What [`super::icloud::read`] answers in a test with a cloud.
 pub(super) fn read() -> Option<Result<ICloudRead, ICloudError>> {
+    run_meanwhile();
+    CLOUD.with_borrow(|held| held.as_ref().map(answer))
+}
+
+fn run_meanwhile() {
     let meanwhile = CLOUD.with_borrow_mut(|held| held.as_mut()?.meanwhile.take());
     if let Some(meanwhile) = meanwhile {
         meanwhile();
     }
-    CLOUD.with_borrow(|held| held.as_ref().map(answer))
 }
 
 /// What [`super::icloud::publish`] does in a test with a cloud.
@@ -98,8 +102,25 @@ pub(super) fn publish(expected: &str, bytes: &[u8]) -> Option<Result<ICloudRead,
     })
 }
 
+/// What [`super::icloud::take_back`] does in a test with a cloud.
+pub(super) fn take_back(expected: &str) -> Option<Result<(), ICloudError>> {
+    CLOUD.with_borrow_mut(|held| {
+        let held = held.as_mut()?;
+        Some(
+            answer(held).and_then(|there| match there.revision == expected {
+                true => {
+                    held.copy.clear();
+                    Ok(())
+                }
+                false => Err(ICloudError::Conflict),
+            }),
+        )
+    })
+}
+
 /// What [`super::icloud::create_remote`] does in a test with a cloud.
 pub(super) fn create(bytes: &[u8]) -> Option<Result<ICloudRead, ICloudError>> {
+    run_meanwhile();
     CLOUD.with_borrow_mut(|held| {
         let held = held.as_mut()?;
         if held.online {

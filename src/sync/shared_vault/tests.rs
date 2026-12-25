@@ -100,7 +100,7 @@ fn somebody_invited_from_outside_is_a_guest() {
         });
         let account = account(&token()).unwrap();
         assert_eq!(account.address, "anna@example.com");
-        assert_eq!(account.is_guest, is_guest, "{name}");
+        assert_eq!(account.is_guest, is_guest, "{is_guest}");
         assert_eq!(account.one_drive, None);
     }
 }
@@ -123,7 +123,7 @@ fn the_onedrive_tells_the_organization_of_an_account() {
     );
     assert_eq!(own, Some(one_drive("nordhafen", "anna_nordhafen_example")));
     // A private account, and an answer that says nothing.
-    for (status, address) in [
+    let answers = [
         (200, "https://onedrive.live.com?cid=1"),
         (
             200,
@@ -133,8 +133,9 @@ fn the_onedrive_tells_the_organization_of_an_account() {
         (200, ""),
         (403, ""),
         (500, ""),
-    ] {
-        assert_eq!(with(status, address), None, "{status} {address}");
+    ];
+    for (at, (status, address)) in answers.into_iter().enumerate() {
+        assert_eq!(with(status, address), None, "{at} {status}");
     }
 }
 
