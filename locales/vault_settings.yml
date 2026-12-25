@@ -491,6 +491,28 @@ vault_settings:
     not_copied:
       en: “%{vault}” was not copied to iCloud Drive. %{why}
       de: „%{vault}“ wurde nicht nach iCloud Drive kopiert. %{why}
+    # The window for it is closed by then.
+    no_copy:
+      en: “%{vault}” has no copy in %{cloud}, because something went wrong. The vault is as it was.
+      de: „%{vault}“ hat keine Kopie in %{cloud}, weil etwas schiefging. Der Tresor ist, wie er war.
+    maybe_there:
+      en: There may be a new copy of “%{vault}” in %{cloud}, but the vault does not sync with it.
+      de: In %{cloud} liegt vielleicht eine neue Kopie von „%{vault}“, aber der Tresor wird nicht mit ihr abgeglichen.
+    # Somebody cancelled, and the copy cannot be taken away again.
+    stays:
+      en: “%{vault}” stays connected with its new copy in iCloud Drive, because the copy could not be removed.
+      de: „%{vault}“ bleibt mit der neuen Kopie in iCloud Drive verbunden, denn sie ließ sich nicht wieder wegräumen.
+    left:
+      en: The new copy of “%{vault}” could not be removed. It is at %{place}, and the vault does not sync with it.
+      de: Die neue Kopie von „%{vault}“ ließ sich nicht wieder wegräumen. Sie liegt unter %{place}, und der Tresor wird nicht mit ihr abgeglichen.
+    # Somebody disconnected the vault while its copy was being made.
+    arrived:
+      en: “%{vault}” is disconnected, but its new copy was already on its way. It is at %{place}.
+      de: „%{vault}“ ist getrennt, aber die neue Kopie war schon unterwegs. Sie liegt unter %{place}.
+    # Its turn had not come yet.
+    locked_before:
+      en: FerrisPass was locked before “%{vault}” was copied to %{cloud}. The vault is as it was.
+      de: FerrisPass wurde gesperrt, bevor „%{vault}“ nach %{cloud} kopiert war. Der Tresor ist, wie er war.
     # It was fetched while somebody edited an entry.
     is_here:
       en: “%{vault}” is on this Mac now. You can find it in the list of your vaults.

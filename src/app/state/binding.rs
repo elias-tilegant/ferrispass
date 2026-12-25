@@ -21,6 +21,15 @@ impl AppState {
         if self.has_sync_binding_for(&path) {
             return;
         }
+        // It can have been locked while its first copy was being made, or while
+        // it was being disconnected. What is on disk by now says nothing before
+        // that is over.
+        if self.settings_are_in_doubt(&path) {
+            if self.is_being_connected(&path) {
+                self.apply_sync_status_for_session(&path, session, SyncStatus::Connecting, cx);
+            }
+            return;
+        }
         // Bail on the common case, a local-only vault, without waiting for
         // anything.
         if known_to_have_no_sync_config(crate::sync::config::config_path_for(&path)) {

@@ -569,7 +569,7 @@ mod tests {
         ] {
             let body = body.replace('§', &token);
             let PollOutcome::Failed(polled) = classify_token_response(&body) else {
-                panic!("no failure: {body}");
+                panic!("no failure: {rest}");
             };
             let refreshed = parse_refresh_response(&body).unwrap_err();
             let _server = http::fake::serve({
@@ -579,8 +579,8 @@ mod tests {
             let begun = request_device_code(None).unwrap_err();
             for error in [polled, refreshed, begun] {
                 let text = format!("{error} {error:?}");
-                assert!(text.contains(rest), "{text}");
-                assert!(!text.contains(start), "{text}");
+                assert!(text.contains(rest), "{rest}");
+                assert!(!text.contains(start), "{rest}");
             }
         }
     }

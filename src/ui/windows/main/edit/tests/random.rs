@@ -12,7 +12,7 @@ use super::*;
 use crate::app::EditorState;
 use crate::app::actions::{GeneratePassword, MoveEntryToGroup, OpenWhatsNew};
 use crate::app::editor::Addition;
-use crate::app::kinds::{KEY_CVV, KEY_HOLDER, KEY_NUMBER, KEY_PIN, KEY_SSID};
+use crate::app::kinds::{KEY_CVV, KEY_HOLDER, KEY_NUMBER, KEY_PIN, KEY_SSID, ServerProgram};
 use crate::keepass::{EntryDraft, append_version};
 use crate::news::{About, RUNS as VERSION_THAT_RUNS};
 use crate::ui::ds::components::main_window::KindPick;
@@ -76,6 +76,9 @@ struct Saved {
     /// if there was one. For any other form it is an earlier version that
     /// nobody has asked to clear away.
     covered: Option<Option<usize>>,
+    /// Something typed went with that. If somebody had only taken something
+    /// away, the version has nothing that is not elsewhere too.
+    typed: bool,
 }
 
 struct Run {
@@ -101,8 +104,19 @@ struct Run {
     typed_since: bool,
 }
 
-/// The place of the notes in [`Look`].
+/// The places of the website and of the notes in [`Look`].
+const WEBSITE: usize = 3;
 const NOTES: usize = 4;
+
+/// Whether the vault has at this place what the form shows there. A server
+/// goes into the vault with the program that opens it.
+fn has_it(vault: &Look, form: &Look, at: usize) -> bool {
+    let is_server = |program: &ServerProgram| {
+        let program = program.name().to_lowercase();
+        vault[at] == format!("{program}://{}", form[at])
+    };
+    vault[at] == form[at] || at == WEBSITE && ServerProgram::ALL.iter().any(is_server)
+}
 
 /// The ids by what the entries say. By themselves they are in another order
 /// each time, and a run could not be repeated.
@@ -168,7 +182,8 @@ impl Run {
             return;
         }
         let [before, after] = versions;
-        let is_left = !before.contains(&saved.look) || after.contains(&saved.look);
+        let has_it = |versions: &Vec<Look>| versions.contains(&saved.look);
+        let is_left = !saved.typed || !has_it(before) || has_it(after);
         assert!(is_left, "nobody has shown it: {:?}", self.done);
         let left = self.left_behind.entry(id.to_string());
         left.or_default().push(saved.look);
@@ -830,7 +845,8 @@ fn nothing_is_lost_whatever_somebody_does(cx: &mut TestAppContext) {
                         let stored = entry.and_then(|entry| after.get(entry.as_str()));
                         let is_there = |stored: &Look, look: &Look| {
                             (0..look.len()).all(|at| {
-                                stored[at] == look[at] || at == NOTES && look[at] == run.opened[at]
+                                has_it(stored, look, at)
+                                    || at == NOTES && look[at] == run.opened[at]
                             })
                         };
                         let both = stored.zip(look.as_ref());
@@ -863,9 +879,15 @@ fn nothing_is_lost_whatever_somebody_does(cx: &mut TestAppContext) {
                     run.after_a_sync(&id, look.clone(), &before, cx);
                     run.synced = true;
                     let is_its_form = entry.iter().flatten().any(|entry| entry.as_str() == id);
-                    if let Some(saved) = run.saved.get_mut(&id) {
-                        let shown = form.filter(|_| is_its_form);
-                        saved.covered.get_or_insert(shown);
+                    let saved = run.saved.get_mut(&id);
+                    if let Some(saved) = saved.filter(|saved| saved.covered.is_none()) {
+                        saved.covered = Some(form.filter(|_| is_its_form));
+                        let in_file = run.versions_in_file[&id].last().expect("the one before");
+                        saved.typed = (0..saved.look.len()).any(|at| {
+                            let typed = &saved.look[at];
+                            let others = [&in_file[at], &after[&id][at]];
+                            !typed.is_empty() && !others.contains(&typed)
+                        });
                     }
                 }
                 May::BringBack(id) => {
@@ -916,7 +938,7 @@ fn nothing_is_lost_whatever_somebody_does(cx: &mut TestAppContext) {
                         run.synced && look[at] == run.opened[at] && old == Some(&saved[at])
                     };
                     if half.is_empty() {
-                        let is_right = |at: &usize| saved[*at] == look[*at] || is_kept(*at);
+                        let is_right = |at: &usize| has_it(saved, look, *at) || is_kept(*at);
                         let wrong = (0..look.len()).find(|at| !is_right(at));
                         assert_eq!(wrong, None, "not what was in the form: {done:?}");
                     }
@@ -933,6 +955,7 @@ fn nothing_is_lost_whatever_somebody_does(cx: &mut TestAppContext) {
                     let saved = Saved {
                         look: after[id].clone(),
                         covered: None,
+                        typed: false,
                     };
                     run.saved.insert(id.to_string(), saved);
                 }
@@ -957,6 +980,17 @@ fn nothing_is_lost_whatever_somebody_does(cx: &mut TestAppContext) {
             });
             if let Some(opened) = opened {
                 (run.opened, run.synced) = (opened, false);
+            } else if let Some(look) = look.filter(|_| goes_on && is_a_save) {
+                // Somebody has typed on. What the form took from the vault
+                // with the save is nothing they have typed.
+                let now = run.form_look(cx);
+                let entry = run.app.form(cx, |form| form.entry.clone());
+                if let Some(saved) = entry.and_then(|entry| after.get(entry.as_str())) {
+                    let is_taken = |at: &usize| now[*at] != look[*at] && now[*at] == saved[*at];
+                    for at in (0..now.len()).filter(is_taken) {
+                        run.opened[at].clone_from(&now[at]);
+                    }
+                }
             }
             run.check(cx);
         }

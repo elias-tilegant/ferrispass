@@ -427,7 +427,7 @@ fn nothing_is_lost_if_a_merge_fails_without_the_edit() {
 /// edit is given up.
 #[test]
 fn a_picture_comes_back_with_its_version() {
-    for is_gone_elsewhere in [false, true] {
+    for (is_gone_elsewhere, fails) in [(false, false), (false, true), (true, false)] {
         let mut bench = bench();
         let entry = bench.entry.clone();
         bench.doc.database.meta.history_max_items = Some(1);
@@ -451,18 +451,19 @@ fn a_picture_comes_back_with_its_version() {
         for password in ["a", "b", "c"] {
             bench.save(&mut editing, password);
         }
-        let merged = if is_gone_elsewhere {
-            merge(&bench.doc, &theirs, Side::Local).0
-        } else {
+        let merged = if fails {
             merge_alone(&bench.doc, &theirs, Side::Local)
+        } else {
+            merge(&bench.doc, &theirs, Side::Local).0
         };
         bench.doc.replace_database(merged);
         bench.give_up(&mut editing);
         let after = random::looks(&bench.doc, &entry);
-        assert_eq!(after.len(), 2, "gone elsewhere: {is_gone_elsewhere}");
+        let what = format!("gone elsewhere: {is_gone_elsewhere}, fails: {fails}");
+        assert_eq!(after.len(), 2, "{what}");
         for (after, before) in after.into_iter().zip(before) {
             let (after, before) = (after.without_times(), before.without_times());
-            assert_eq!(after.differs_in(&before), [""; 0], "{is_gone_elsewhere}");
+            assert_eq!(after.differs_in(&before), [""; 0], "{what}");
         }
     }
 }

@@ -17,7 +17,7 @@ use crate::keepass::VaultDocument;
 use crate::keepass::create::{CreateError, create_vault, create_vault_and, is_taken};
 use crate::sync::config::SyncConfig;
 use crate::sync::icloud::{self, ICloudError};
-use crate::sync::service::{self, ServiceError};
+use crate::sync::service::{self, NotCopied, ServiceError};
 
 /// The new vault, unlocked.
 pub struct Made {
@@ -50,7 +50,7 @@ fn make_in_icloud(
     create: Create,
     copies: &Path,
     places: &Places,
-    publish: impl FnOnce(&Path, &Path, &Arc<Vec<u8>>) -> Result<SyncConfig, ServiceError>,
+    publish: impl FnOnce(&Path, &Path, &Arc<Vec<u8>>) -> Result<SyncConfig, NotCopied>,
 ) -> Result<Made, CreateError> {
     let remote = &create.path;
     if is_taken(remote) {
@@ -59,32 +59,21 @@ fn make_in_icloud(
     let copy = places.free_name(copies, remote);
     let vault = create_vault_and(&copy, &create.name, create.password, |copy| {
         let bytes = Arc::new(fs::read(copy).map_err(|error| CreateError::from(&error))?);
-        let new_folder = make_folder_of(remote)?;
-        publish(copy, remote, &bytes).map_err(|error| {
-            // Goes away only while it is empty.
-            if let Some(folder) = new_folder {
-                let _ = fs::remove_dir(folder);
-            }
-            reason(&error)
-        })?;
+        publish(copy, remote, &bytes).map_err(|error| reason(&error))?;
         Ok(())
     })?;
     Ok(Made { file: copy, vault })
 }
 
-/// Makes the last folder of `file`, and names it if it was not there.
-fn make_folder_of(file: &Path) -> Result<Option<&Path>, CreateError> {
-    let Some(folder) = file.parent() else {
-        return Ok(None);
-    };
-    match fs::create_dir(folder) {
-        Ok(()) => Ok(Some(folder)),
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(None),
-        Err(error) => Err((&error).into()),
+fn reason(error: &NotCopied) -> CreateError {
+    match error {
+        NotCopied::Before(error) => why_not_there(error),
+        _ => CreateError::Other,
     }
 }
 
-fn reason(error: &ServiceError) -> CreateError {
+/// Why there is no copy in iCloud Drive, and the vault is as it was.
+pub(crate) fn why_not_there(error: &ServiceError) -> CreateError {
     match error {
         ServiceError::ICloud(ICloudError::Io { source, .. })
             if source.kind() == io::ErrorKind::AlreadyExists =>
@@ -150,6 +139,7 @@ mod tests {
 
     fn published(copy: &Path, remote: &Path, bytes: &[u8]) -> SyncConfig {
         assert_eq!(fs::read(copy).unwrap(), bytes);
+        fs::create_dir(remote.parent().unwrap()).unwrap();
         fs::write(remote, bytes).unwrap();
         SyncConfig::new_icloud(copy.into(), remote.into(), String::new(), String::new())
     }
@@ -200,7 +190,9 @@ mod tests {
         let mac = Mac::new();
         let nothing = Places::default();
         for (error, why) in cases {
-            let made = make_in_icloud(mac.create(), &mac.copies(), &nothing, |_, _, _| Err(error));
+            let made = make_in_icloud(mac.create(), &mac.copies(), &nothing, |_, _, _| {
+                Err(error.into())
+            });
             assert_eq!(made.err(), Some(why));
             assert_eq!(mac.names(), ["drive"]);
         }
