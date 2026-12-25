@@ -16,7 +16,7 @@ use gpui::{
 use zeroize::Zeroizing;
 
 use super::super::main_window::nodes::heard::{Heard, names, of, press, read_out};
-use super::super::main_window::{EntryShape, MainAction, QuietVerb};
+use super::super::main_window::{EntryShape, GONE_ROWS, MainAction, QuietVerb};
 use super::super::{Switch, probe};
 use super::frame::Slide;
 use super::page::find;
@@ -781,6 +781,10 @@ fn the_name_that_stands_out_is_the_quoted_one() {
 /// Three rows that can have the keyboard, in a window with room for one.
 fn too_much(window: &mut Window, _: &mut App) -> AnyElement {
     window.set_rem_size(px(TEXT_SIZE_STANDARD));
+    StartFrame::new(Stage::Low, three_rows()).into_any_element()
+}
+
+fn three_rows() -> StartPage {
     let nothing = |_: &gpui::ClickEvent, _: &mut Window, _: &mut App| {};
     let rows = [("Show", "a"), ("Look", "b"), ("Hide", "c")].map(|(word, id)| {
         div()
@@ -794,11 +798,10 @@ fn too_much(window: &mut Window, _: &mut App) -> AnyElement {
                 QuietVerb::new(id, word).on_click(nothing),
             ))
     });
-    let page = StartPage::new("Title")
+    StartPage::new("Title")
         .lead("A sentence.")
         .children(rows)
-        .action(go());
-    StartFrame::new(Stage::Low, page).into_any_element()
+        .action(go())
 }
 
 /// What has no room between the title and the main action scrolls, and those
@@ -849,6 +852,65 @@ fn the_middle_of_a_page_scrolls(cx: &mut TestAppContext) {
     });
     assert!(at(cx, "row-c").top() > scrolled);
     assert_eq!(at(cx, "row-a").top(), first);
+}
+
+/// The line above says what went wrong while the keyboard is far below it, or
+/// just goes there. The page goes up to the line and stays. It follows the
+/// keyboard again once that goes on.
+#[gpui::test]
+fn what_went_wrong_above_stays_in_view(cx: &mut TestAppContext) {
+    for goes_there in [false, true] {
+        let wrong = Rc::new(Cell::new(false));
+        let is_wrong = wrong.clone();
+        let cx = probe::window(cx, move |window, _| {
+            window.set_rem_size(px(TEXT_SIZE_STANDARD));
+            let line = match is_wrong.get() {
+                true => Hint::danger("line", "It was not saved."),
+                false => Hint::known("line", FpIcon::Security, "Nothing is saved yet."),
+            };
+            StartFrame::new(Stage::Low, three_rows().line(line)).into_any_element()
+        });
+        cx.simulate_resize(size(px(460.), px(400.)));
+        let frames = |cx: &mut VisualTestContext, many| {
+            for _ in 0..many {
+                cx.update(|window, cx| {
+                    window.refresh();
+                    window.draw(cx).clear(cx);
+                });
+            }
+        };
+        // Clear of the fade above.
+        let in_view = |cx: &mut VisualTestContext, what| {
+            let [middle, what] = ["fp-start-middle", what].map(|it| cx.debug_bounds(it).expect(it));
+            middle.top() + px(GONE_ROWS - 1.) <= what.top()
+                && what.bottom() <= middle.bottom() + px(1.)
+        };
+        cx.update(|window, cx| window.focus_next(cx));
+        frames(cx, 2);
+        cx.simulate_keystrokes("tab");
+        frames(cx, 2);
+        if !goes_there {
+            cx.simulate_keystrokes("tab");
+            frames(cx, 2);
+            assert!(in_view(cx, "fp-focus-ring"));
+            assert!(!in_view(cx, "fp-start-hint"), "the test needs them apart");
+        }
+
+        wrong.set(true);
+        if goes_there {
+            cx.simulate_keystrokes("tab");
+        }
+        // The first frame knows where the line is.
+        frames(cx, 1);
+        for n in 0..4 {
+            frames(cx, 1);
+            assert!(in_view(cx, "fp-start-hint"), "{goes_there}, frame {n}");
+        }
+        assert!(!in_view(cx, "fp-focus-ring"), "the test needs them apart");
+        cx.simulate_keystrokes("shift-tab");
+        frames(cx, 2);
+        assert!(in_view(cx, "fp-focus-ring"), "{goes_there}");
+    }
 }
 
 /// What went wrong stands at the end. It is in view as soon as it is there,
