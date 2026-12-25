@@ -576,7 +576,7 @@ mod tests {
         assert_eq!(cx.update(|cx| hud::said_for_test(cx)), why);
         assert!(cx.update(|cx| panel::is_open(cx)));
 
-        cx.update(|cx| hud::close(cx));
+        cx.update(hud::close);
         cx.update(|cx| AppShell::dispatch_global_auto_type(shell.clone(), cx));
         cx.run_until_parked();
         assert_eq!(runs().len(), 2);
