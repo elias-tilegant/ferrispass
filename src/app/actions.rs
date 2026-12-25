@@ -514,7 +514,9 @@ pub(crate) fn quit_from_anywhere(cx: &mut App) -> bool {
 /// window in front. The panel may be the window this runs in, so it closes
 /// right after.
 pub(crate) fn close_main_window(cx: &mut App) {
-    if crate::ui::windows::settings::close_in_front(cx) {
+    if crate::ui::windows::settings::close_in_front(cx)
+        || crate::ui::windows::about::close_in_front(cx)
+    {
         return;
     }
     let closes = |window: &mut Window, cx: &mut App| {
@@ -646,6 +648,9 @@ pub fn init(cx: &mut App) {
         cx.on_action(|_: &OpenWhatsNew, cx: &mut App| {
             crate::ui::windows::news::show(crate::news::About::Running, cx);
         });
+        cx.on_action(|_: &OpenAbout, cx: &mut App| {
+            crate::ui::windows::about::open_beside_the_new_window(cx);
+        });
     }
 
     install_app_menus(cx);
@@ -767,6 +772,7 @@ pub fn bind_main_window_keys(cx: &mut App) {
     ]);
     crate::ui::ds::components::security::bind_keys(cx);
     crate::ui::windows::news::bind_keys(cx);
+    crate::ui::windows::about::bind_keys(cx);
 }
 
 /// The keys of the settings window, and what opens it from the one of the

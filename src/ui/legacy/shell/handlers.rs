@@ -6,7 +6,7 @@ use crate::app::start::purpose::Way;
 use crate::platform::key_repeat;
 use crate::tr;
 use crate::ui::vm::lock::Stage;
-use crate::ui::windows::settings;
+use crate::ui::windows::{about, settings};
 
 impl AppShell {
     pub(super) fn on_action_open_vault(
@@ -456,6 +456,9 @@ impl AppShell {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if about::open_beside_the_new_window(cx) {
+            return;
+        }
         // Every overlay replaces the entry editor, so a draft in it has to
         // be settled first.
         if self.entry_draft_blocks_close(cx) {

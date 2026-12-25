@@ -4,6 +4,7 @@
 //! the app's state through `AppState`'s functions. It draws nothing, so its
 //! rules can be tested without a window.
 
+pub mod about;
 pub mod after_leave;
 pub mod join;
 pub mod lock;

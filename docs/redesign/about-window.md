@@ -1,0 +1,42 @@
+# About FerrisPass
+
+A small window that says which version this is and leads on: to what is new, to a report, to the source code and to the licenses. It opens from the menu of the app while the switch for the new main window is on. The old window keeps its dialog.
+
+| Where | What |
+|---|---|
+| `src/about/mod.rs` | the addresses, the line for a report, the parts of FerrisPass with their licenses |
+| `src/about/libraries.rs` | the list of the libraries in the app |
+| `src/about/reflow.rs` | turns a license that was broken into lines by hand into paragraphs |
+| `src/ui/vm/about.rs`, `locales/about.yml` | the pages in words, and what each row leads to |
+| `src/ui/ds/components/about/` | the parts of the pages |
+| `src/ui/windows/about.rs`, `about/sheet.rs` | the window, its keys, and a page put together |
+| `src/platform/mac_version.rs` | which macOS this is |
+| `scripts/library-list.py`, `scripts/licenses/` | make the list for a release |
+
+## The window
+
+- There is one. Asking again brings it to the front, on the page it is on.
+- It says nothing about a vault. So it opens while everything is locked, stays when something locks, and locks nothing when it closes. It lies over no entry that is being written, because it is a window of its own.
+- It has one size for each text size and follows the settings. On a display without the room it is smaller, and the page scrolls.
+- A page that opens has the keyboard on its title. "Back" and Escape give it to the row that led there, at the place the page was scrolled to. Escape on the first page closes the window.
+- The arrow keys go from row to row, and scroll a license. ⌘C copies the version on the first page and what is selected in a license.
+- "What's new" opens the page about this version in the main window, and this window closes.
+
+## Reports
+
+FerrisPass sends nothing. Both ways open GitHub in the browser, with addresses that are written into the app: a report everybody can read, and a confidential one about a security problem. The page says before the press that it takes an account there and who can read it. "FerrisPass 1.0, macOS 27.2" can be copied, and nothing puts it into an address.
+
+## Licenses
+
+The texts of FerrisPass itself, the two fonts and the icons are in the app. "Software by others" is the list of the Rust libraries that are linked into it. `scripts/build-mac.sh` makes it before the build and puts it into the app, where the signature covers it. An app that was built by hand has no list, and the row is not there.
+
+The script asks cargo which crates a release has: no build scripts, no macros, no tests. It needs `python3`, `cargo` and `rustc`, installs nothing and builds nothing. The texts are the files in each crate. A crate that brings none, or only names its license, gets the text of the MIT or the Apache license with the names of its authors. For any other license without a text the script fails, and with it the release. What cargo takes from a repository is shown with its commit instead of a version.
+
+## Left to check on a Mac
+
+- "About FerrisPass" in the menu, with the main window open, hidden and closed.
+- VoiceOver: the title first, "Copied" once, "Opens the browser" with each row that does.
+- Another text size in the settings while the window lies at the edge of a display.
+- Both ways to report, up to the page of GitHub, and "Source code".
+- A part of the GPL selected over several paragraphs, and copied.
+- A release built with `scripts/build-mac.sh --skip-notarize`: "Software by others" is there.

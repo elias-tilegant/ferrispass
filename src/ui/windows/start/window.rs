@@ -14,8 +14,8 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, Global, Pixels, Size,
-    Styled as _, TitlebarOptions, Window, WindowBounds, WindowOptions, point, px, size,
+    AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, Global, Pixels, SharedString,
+    Size, Styled as _, TitlebarOptions, Window, WindowBounds, WindowOptions, point, px, size,
 };
 use gpui_component::Root;
 
@@ -90,10 +90,21 @@ pub(super) fn within(room: Bounds<Pixels>, mut window: Bounds<Pixels>) -> Bounds
     window
 }
 
+/// No title bar, and the buttons in the first line of the ground. The window
+/// "About FerrisPass" has them in the same place.
+pub(crate) fn titlebar(title: impl Into<SharedString>, text_size: f32) -> TitlebarOptions {
+    let middle = (BUTTONS_MIDDLE * text_size / TEXT_SIZE_STANDARD).round();
+    TitlebarOptions {
+        title: Some(title.into()),
+        appears_transparent: true,
+        traffic_light_position: Some(point(
+            px(BUTTONS_LEFT),
+            px((middle - BUTTON_HEIGHT / 2.).round()),
+        )),
+    }
+}
+
 fn options(over: Option<Bounds<Pixels>>, cx: &App) -> WindowOptions {
-    let scale = cx.ds().text_size / TEXT_SIZE_STANDARD;
-    let points = |points: f32| px((points * scale).round());
-    let middle = f32::from(points(BUTTONS_MIDDLE));
     // Never higher than the room on the display.
     let bounds = match over {
         Some(bounds) => WindowBounds::Windowed(bounds),
@@ -101,14 +112,7 @@ fn options(over: Option<Bounds<Pixels>>, cx: &App) -> WindowOptions {
     };
     WindowOptions {
         window_bounds: Some(bounds),
-        titlebar: Some(TitlebarOptions {
-            title: Some(TITLE.into()),
-            appears_transparent: true,
-            traffic_light_position: Some(point(
-                px(BUTTONS_LEFT),
-                px((middle - BUTTON_HEIGHT / 2.).round()),
-            )),
-        }),
+        titlebar: Some(titlebar(TITLE, cx.ds().text_size)),
         is_resizable: false,
         ..WindowOptions::default()
     }
