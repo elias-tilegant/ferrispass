@@ -251,6 +251,11 @@ fn he_stands_on_the_line_and_nothing_moves_for_him(cx: &mut TestAppContext) {
                 let (him, floor) = (him.expect("he is there"), at(cx, "fp-news-floor"));
                 assert!(near(him.bottom(), floor.bottom()), "{step:?} {size}");
                 assert!(near(floor.right(), words[0].left()), "{step:?} {size}");
+                // Not one foot beside the line, however wide he is.
+                assert!(floor.left() < him.left(), "{step:?} {size}");
+                let labels = u(shape.label() + shape.gap()).to_pixels(px(size));
+                let labels = words[0].left() - labels;
+                assert!(floor.left() <= labels + px(0.5), "{step:?} {size}");
                 let before = u(shape.gap()).to_pixels(px(size));
                 assert!(
                     near(him.right(), words[0].left() - before),

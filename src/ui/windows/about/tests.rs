@@ -735,3 +735,38 @@ fn whatever_is_pressed_it_keeps_its_promises(cx: &mut TestAppContext) {
         cx.run_until_parked();
     }
 }
+
+/// He looks at the pointer and turns his key after a click. In the first start
+/// he waves as soon as the pointer is on him.
+#[gpui::test]
+fn a_click_on_ferris_turns_his_key(cx: &mut TestAppContext) {
+    use crate::ui::ds::components::ferris::drawings;
+
+    bench(cx);
+    cx.update(|cx| cx.set_reduce_motion(false));
+    open_it(cx);
+    see(cx).update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    assert!(crate::ui::ds::components::FerrisMoment::at_home("").rests_there());
+    let later = |cx: &mut TestAppContext| {
+        cx.executor().advance_clock(Duration::from_millis(200));
+        cx.run_until_parked();
+        let asked = see(cx).update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
+        asked
+    };
+    let him = see(cx).debug_bounds("fp-ferris").expect("he is there");
+    see(cx).simulate_mouse_move(him.center(), None, Modifiers::default());
+    cx.run_until_parked();
+    later(cx);
+    later(cx);
+    drawings::take();
+    assert_eq!(
+        (later(cx), drawings::take()),
+        (0, 0),
+        "the pointer is on him"
+    );
+    see(cx).simulate_click(him.center(), Modifiers::default());
+    cx.run_until_parked();
+    assert!(later(cx) > 0 && drawings::take() > 0, "and now a click");
+}

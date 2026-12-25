@@ -246,6 +246,13 @@ impl FerrisMoment {
         Self::new(id, Scene::AtHome)
     }
 
+    /// Whether he was drawn last as this moment has him at rest.
+    #[cfg(test)]
+    pub(crate) fn rests_there(&self) -> bool {
+        let still = (self.scene).picture(self.holds, self.scene.looks(), None, Duration::ZERO);
+        super::drawings::last() == still
+    }
+
     /// The width in points at text size 13.
     pub fn width(mut self, points: f32) -> Self {
         self.width = points;
@@ -885,6 +892,12 @@ mod tests {
 
     fn at(scene: Scene, look: Look, ms: u64) -> Vec<Part> {
         scene.picture(Holds::Plug, look, None, Duration::from_millis(ms))
+    }
+
+    /// "About FerrisPass" has the Ferris of the first start.
+    #[test]
+    fn at_home_he_looks_as_he_did_at_first() {
+        assert_eq!(still(Scene::AtHome), still(Scene::Welcome));
     }
 
     /// Where his eyes are in the picture drawn last, to the right.

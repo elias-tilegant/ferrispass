@@ -153,24 +153,35 @@ impl RenderOnce for NewsHead {
             .relative()
             .when_some(figure, |head, figure| {
                 // What follows draws its line from the axis on. Under him it
-                // begins where he stands.
+                // begins where the labels begin, or before him if he takes
+                // more room than they do.
                 let floor = div()
                     .debug_selector(|| "fp-news-floor".into())
                     .absolute()
                     .left_0()
-                    .bottom(px(-1.))
-                    .w(u(shape.label() + shape.gap()))
+                    .right_0()
+                    .bottom_0()
                     .h(px(1.))
                     .bg(colors.entry_line.hsla);
                 let him = div()
+                    .relative()
+                    .flex()
+                    .flex_none()
+                    .justify_end()
+                    .min_w_full()
+                    .pl(u(dimension::SPACE_4))
+                    .pr(u(shape.gap()))
+                    .child(floor)
+                    .child(figure);
+                let before = div()
                     .absolute()
                     .left_0()
                     .bottom(px(-1.))
-                    .w(u(shape.label()))
+                    .w(u(shape.label() + shape.gap()))
                     .flex()
                     .justify_end()
-                    .child(figure);
-                head.child(floor).child(him)
+                    .child(him);
+                head.child(before)
             })
     }
 }

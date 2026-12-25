@@ -9,6 +9,7 @@ use crate::keepass::SaveTrouble;
 use crate::news::{About, Act, Found, RUNS, ThingId, VAULTS_ASKED};
 use crate::platform::finder::shown;
 use crate::ui::ds::components::main_window::heard;
+use crate::ui::ds::components::{FerrisMoment, Holds};
 use crate::ui::vm::main::{Does as VmDoes, Place, Zone};
 use crate::ui::vm::question::QUESTION_RESTS;
 use crate::ui::windows::news::{Does, NewsPane};
@@ -1163,6 +1164,87 @@ fn a_line_nobody_wants_goes_after_a_week(cx: &mut TestAppContext) {
     app.state.update(cx, |_, cx| cx.notify());
     cx.run_until_parked();
     assert_eq!(app.line(cx), None);
+}
+
+// --------------------------------------------------------------- Ferris --
+
+impl App {
+    /// The app starts as this version and finds this, and its page opens.
+    fn starts(&self, cx: &mut TestAppContext, runs: (u64, u64, u64), found: Found) {
+        RUNS.set(Some(runs));
+        self.state.update(cx, |state, cx| {
+            state.pretend_an_update_from(found);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        self.dispatch(cx, &OpenWhatsNew);
+        assert!(self.shows_news(cx));
+    }
+
+    /// The next frame of the display, a bit later: whether something moves.
+    fn he_moves(&self, cx: &mut TestAppContext) -> bool {
+        self.wait(cx, Duration::from_millis(100));
+        let next = |window: &mut Window, cx: &mut gpui::App| window.simulate_next_frame(cx);
+        let asked = self.see(cx).update(next);
+        cx.run_until_parked();
+        asked > 0
+    }
+}
+
+fn unlocked_before(version: &str) -> Found {
+    let record = serde_json::json!({
+        "version": version, "before": "none", "first_unlock": 1, "over": true, "highest": version,
+    });
+    Found::Record(serde_json::from_value(record).expect("a record"))
+}
+
+/// He stands there when all is well, and each time as the page means it.
+#[gpui::test]
+fn ferris_is_there_when_all_is_well(cx: &mut TestAppContext) {
+    let on_the_chest = || FerrisMoment::back_to_where_you_were("", Holds::Key);
+    let carries_it = || FerrisMoment::moved_house("");
+    let sweeps = || FerrisMoment::swept("");
+    type Told = ((u64, u64, u64), Found, Option<fn() -> FerrisMoment>);
+    let told: [Told; 6] = [
+        (
+            (1, 0, 0),
+            Found::Nothing { used_before: false },
+            Some(on_the_chest),
+        ),
+        ((1, 0, 0), unlocked_before("0.9.6"), Some(carries_it)),
+        ((0, 9, 4), unlocked_before("0.9.3"), Some(sweeps)),
+        // With a hole that is closed, and with something that could be lost.
+        ((1, 0, 0), Found::Nothing { used_before: true }, None),
+        ((0, 9, 5), unlocked_before("0.9.4"), None),
+        ((0, 9, 6), unlocked_before("0.9.5"), None),
+    ];
+    let app = updated(cx);
+    for (at, (runs, found, moment)) in told.into_iter().enumerate() {
+        app.starts(cx, runs, found);
+        let is_there = app.at(cx, "fp-ferris").is_some();
+        assert_eq!(is_there, moment.is_some(), "{at}");
+        assert!(moment.is_none_or(|moment| moment().rests_there()), "{at}");
+        app.keys(cx, "escape");
+    }
+}
+
+/// He moves after a click, and not under a dialog.
+#[gpui::test]
+fn ferris_keeps_still_under_a_dialog(cx: &mut TestAppContext) {
+    let app = updated(cx);
+    app.lock_screen_is_gone(cx);
+    cx.update(|cx| cx.set_reduce_motion(false));
+    app.starts(cx, (0, 9, 4), unlocked_before("0.9.3"));
+    assert!(!app.he_moves(cx), "nothing by himself");
+    app.click_on(cx, "fp-ferris");
+    assert!(app.he_moves(cx) && !FerrisMoment::swept("").rests_there());
+
+    app.state
+        .update(cx, |state, cx| state.open_overlay(Overlay::NotSaved, cx));
+    cx.run_until_parked();
+    assert!(app.shows_news(cx), "under the dialog");
+    app.he_moves(cx);
+    assert!(FerrisMoment::swept("").rests_there());
 }
 
 // ---------------------------------------------------- what is in the way --
