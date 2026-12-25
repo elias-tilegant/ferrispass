@@ -62,6 +62,11 @@ impl AppState {
                 interactive,
                 bytes: published,
             });
+            // The push on its way can be one from before a lock, and this
+            // session has not said yet that it syncs. A look into the cloud
+            // would then bring what is there into the vault, while bytes
+            // without it wait to go out.
+            self.apply_sync_status_for_session(target, session, SyncStatus::Syncing, cx);
             return;
         }
         let Some((config, token)) = self.snapshot_sync_inputs_for_session(target, session.vault)
