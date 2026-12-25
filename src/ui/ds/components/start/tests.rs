@@ -22,7 +22,7 @@ use super::frame::Slide;
 use super::page::find;
 use super::*;
 use crate::ui::ds::icons::FpIcon;
-use crate::ui::ds::tokens::TEXT_SIZE_STANDARD;
+use crate::ui::ds::tokens::{TEXT_SIZE_LARGE, TEXT_SIZE_STANDARD};
 
 mod room;
 
@@ -866,6 +866,24 @@ fn a_list_keeps_the_page_still(cx: &mut TestAppContext) {
         assert!(below.bottom() <= middle.bottom(), "at {height}");
         assert!(scroll.max_offset().y > px(0.));
         assert!(scroll.bounds().size.height >= px(3. * 46.), "at {height}");
+    }
+}
+
+/// "Organization" is longer than the names before it, and what they stand for
+/// begins at one edge all the same, in both text sizes.
+#[gpui::test]
+fn what_the_names_of_a_letter_stand_for_begins_at_one_edge(cx: &mut TestAppContext) {
+    for text_size in [TEXT_SIZE_STANDARD, TEXT_SIZE_LARGE] {
+        for names in [["Name", "Organization"], ["Name", "Kind"]] {
+            let cx = probe::window(cx, move |window, _| {
+                window.set_rem_size(px(text_size));
+                let facts = names.map(|name| (name.into(), "What it is".into()));
+                Letter::new("Title", "Text", facts).into_any_element()
+            });
+            let [first, second] = ["fp-letter-fact-0", "fp-letter-fact-1"]
+                .map(|fact| cx.debug_bounds(fact).expect("a fact").left());
+            assert_eq!(first, second, "{names:?} at {text_size}");
+        }
     }
 }
 

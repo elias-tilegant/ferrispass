@@ -4,7 +4,6 @@
 use gpui::{Bounds, Pixels, ScrollDelta, ScrollWheelEvent, point};
 
 use super::*;
-use crate::ui::ds::tokens::TEXT_SIZE_LARGE;
 
 fn bounds(cx: &mut VisualTestContext, what: &'static str) -> Bounds<Pixels> {
     // The frame that scrolls, and the one after it.
@@ -92,6 +91,7 @@ fn the_page_goes_only_to_what_has_the_keyboard(cx: &mut TestAppContext) {
         assert!(is_in_view(cx, "button"), "words: {has_words}");
     }
 }
+
 /// What has no room is below, and a hand on the trackpad gets there, also under
 /// facts that begin a little higher.
 #[gpui::test]
@@ -112,7 +112,6 @@ fn the_end_of_a_page_comes_into_view(cx: &mut TestAppContext) {
         assert!(is_in_view(cx, "ends"), "many: {many}");
     }
 }
-
 
 /// An arrow moves the choice and the keyboard stays where it was, in the
 /// group. The page goes along all the same, and stays where somebody scrolls.

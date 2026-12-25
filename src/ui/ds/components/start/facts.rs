@@ -6,8 +6,8 @@
 //! each line as one text with a name.
 
 use gpui::{
-    AnyElement, App, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    AnyElement, App, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, RenderOnce,
+    Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
 
@@ -208,15 +208,29 @@ impl Letter {
     }
 }
 
+impl Letter {
+    /// What the names stand for begins at one edge, behind the longest name.
+    fn beside(&self, window: &Window) -> Pixels {
+        let size = u(TextStyle::Callout.size()).to_pixels(window.rem_size());
+        let widths = self.facts.iter().map(|(name, _)| {
+            let run = window.text_style().to_run(name.len());
+            let line = (window.text_system()).shape_line(name.clone(), size, &[run], None);
+            line.width().ceil()
+        });
+        widths.fold(px(0.), Pixels::max)
+    }
+}
+
 impl RenderOnce for Letter {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let beside = self.beside(window);
         let colors = cx.ds().colors;
         let quiet = colors.text_secondary.hsla;
         let mut says = self.text.to_string();
         for (name, fact) in &self.facts {
             says.push_str(&format!(" {name}: {fact}."));
         }
-        let facts = self.facts.into_iter().map(|(name, fact)| {
+        let facts = (self.facts.into_iter().enumerate()).map(|(n, (name, fact))| {
             div()
                 .flex()
                 .gap(u(dimension::SPACE_12))
@@ -224,12 +238,15 @@ impl RenderOnce for Letter {
                     div()
                         .flex_none()
                         .min_w(u(48.))
+                        .w(beside)
+                        .whitespace_nowrap()
                         .text_style(TextStyle::Callout)
                         .text_color(quiet)
                         .child(name),
                 )
                 .child(
                     div()
+                        .debug_selector(move || format!("fp-letter-fact-{n}"))
                         .flex_1()
                         .min_w(px(0.))
                         .text_style(TextStyle::Monogram)
