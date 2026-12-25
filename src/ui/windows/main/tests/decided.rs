@@ -3,6 +3,7 @@
 
 use super::asked::both_changed;
 use super::decide::{A_MOMENT, asks};
+use super::list::Says;
 use super::*;
 use crate::app::actions::MoveEntryToGroup;
 use crate::app::differences::made_up::MadeUp;
@@ -123,6 +124,10 @@ fn what_is_not_saved_can_be_tried_again(cx: &mut TestAppContext) {
     for tries_again in presses {
         app.save_fails(cx, SaveTrouble::NoRoom);
         assert!(app.at(cx, "fp-notice").is_some());
+        let says_it_too = app.view.read_with(cx, |view, cx| {
+            matches!(view.says(cx), Some(Says::NotSaved(_)))
+        });
+        assert!(!says_it_too, "the line above the list");
         assert_eq!(app.buttons(cx, "Later"), 1);
         assert_eq!(app.buttons(cx, "Save again"), 1);
         tries_again(&app, cx);

@@ -92,7 +92,7 @@ The key of a row is that of no entry, also where the row is about one. So no key
 - "Differences" in the sidebar, above "Security", with how many are open. The row is there only while there is a question, and stays without a number until the answers are saved. It leads to the first open one.
 - A line on the page of an entry that is one of them. It says what the other side has and that the page shows the values of this side, and "Look at it" leads to that question. Once there is an answer it says that nothing is saved yet. The line takes the place of the date of a password and of what a new password has left to do. A save that failed comes before it, unless both sides having changed is the reason. The words are in `src/ui/vm/main/differences/at_the_entry.rs`.
 
-- Whatever says that nothing is saved because both sides have changed the same: the line above the list, the foot of the sidebar, the page of another entry and the bar of the form. On the page itself that line is gone, since the page says why. The form saves what was typed since then first.
+- Whatever says that nothing is saved because both sides have changed the same: the line above the list, the foot of the sidebar, the page of another entry and the bar of the form. On the page itself that line is gone, since the page says why. It is gone there for any reason once the last answer could not be saved. The form saves what was typed since then first.
 - The foot of the sidebar while the sync waits for the answers. It says "Sync is waiting", and nothing is wrong.
 - The settings and the window that connects a vault. They bring the vault to the front and its questions with it. In the sidebar a vault behind the one that is shown has the sign that somebody has to do something.
 

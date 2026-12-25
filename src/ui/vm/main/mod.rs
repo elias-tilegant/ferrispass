@@ -64,7 +64,7 @@ pub use detail::{
     DetailVm, Does, Fact, FieldId, FieldValue, FieldVm, FirstStep, Lacks, LineStop, LineSystem,
     LineVm, MainAction, Notice, ProductionQuestion, SapGui, SecondAction, Unsaved, field_name,
 };
-use differences::ShownSide;
+use differences::{DifferencePage, Outcome, ShownSide};
 pub use files::{FileId, FileLine, FileLines, file_name};
 pub use folders::{FolderPage, FolderRow, Goal, Holds, Naming, ToDelete, folder_name};
 pub use index::{ListKind, Narrow, SignInField};
@@ -1005,13 +1005,20 @@ impl MainWindowVm {
         self.differences().is_some() && trouble == Some(SaveTrouble::BothChanged)
     }
 
-    /// The same while the page does not say it: that of an entry does, the
-    /// overview of "Security" has a row for it, and see
-    /// [`Self::question_is_why`].
+    /// The same while the page does not say it: that of an entry does, and that
+    /// of a question whose answer is not in the file. The overview of
+    /// "Security" has a row for it, and see [`Self::question_is_why`].
     pub fn unsaved_beside_the_page(&self) -> Option<Unsaved> {
         let on_the_page = match self.page() {
             Some(Page::Entry(_)) => true,
-            Some(Page::Apart) => self.overview_says_unsaved() || self.question_is_why(),
+            Some(Page::Apart) => {
+                let is_not_saved = |page: &Rc<DifferencePage>| {
+                    matches!(page.outcome, Some(Outcome::NotSaved { .. }))
+                };
+                self.overview_says_unsaved()
+                    || self.question_is_why()
+                    || self.difference().is_some_and(is_not_saved)
+            }
             _ => false,
         };
         self.unsaved().filter(|_| !on_the_page)
