@@ -11,7 +11,7 @@ use super::EditKind;
 use crate::app::health::reads_like_a_code;
 use crate::i18n::{Language, current_language};
 use crate::keepass::password_rule::{PasswordRule, RuleKind, WordLanguage};
-use crate::keepass::{EntryDraft, Guess};
+use crate::keepass::{EntryDraft, Guess, is_reference};
 use crate::{tp, tr};
 
 /// The rules an entry of this kind offers, in the order of the list. The first
@@ -114,11 +114,12 @@ pub fn rolled_text(rule: PasswordRule, password: &str) -> String {
 /// What stands under the field for a password that was typed or pasted: how
 /// hard it is to guess and how long it is. The PIN of a card and the code of a
 /// door are as long as they may be, so nobody hears that they are short.
-/// `None` for an empty field.
+/// `None` for an empty field, and for a reference to the password of another
+/// entry: how hard that one is to guess stands there.
 pub fn typed_text(kind: EditKind, fields: &EntryDraft) -> Option<String> {
     let password = fields.password.as_str();
     let length = password.chars().count();
-    if length == 0 {
+    if length == 0 || is_reference(password) {
         return None;
     }
     let is_a_code = match kind {
@@ -310,6 +311,8 @@ mod tests {
         };
         let login = |password| typed(EditKind::Login, password, "nora");
         assert_eq!(login(""), None);
+        let of_another = "{REF:P@I:46C9B1FFBD4ABC4BBB260C6190BAD20C}";
+        assert_eq!(login(of_another), None, "no password of its own");
         assert_eq!(login("a").as_deref(), Some("Easy to guess, 1 character."));
         let easy = german(|| login("sommer2026"));
         assert_eq!(easy.as_deref(), Some("Leicht zu erraten, 10 Zeichen."));
