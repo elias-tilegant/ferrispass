@@ -372,6 +372,25 @@ fn the_page_does_not_come_back_by_itself() {
     }
 }
 
+/// Everything can be decided on the other side while somebody is at the page.
+/// It leads back to "Security", and nothing is left of it.
+#[test]
+fn the_page_goes_when_all_is_decided() {
+    let mut window = asked();
+    window.vm.go_to_security();
+    window.refresh();
+    window.go_to_differences();
+    window.asks_about_all();
+    assert!(window.all().is_some());
+    window.decide(|all| all.questions.clear());
+    window.refresh();
+    assert_eq!(window.vm.apart(), Some(Apart::Security));
+    assert!(
+        window.vm.care.at_once.is_none(),
+        "it has words of the vault"
+    );
+}
+
 /// A search goes through the vault, and the page is there again after it.
 #[test]
 fn a_search_comes_back_to_the_page() {
