@@ -1290,14 +1290,14 @@ mod tests {
             };
             matches!(why, ICloudError::Conflict)
         };
-        assert!(is_in_use(&error), "{error}");
+        assert!(is_in_use(&error));
         assert_eq!(app.settings().as_ref(), Some(&made));
         assert_eq!(app.cloud.copy(), b"from another Mac");
 
         app.cloud.put(b"ours".to_vec());
         app.cloud.go_online(false);
         let error = take_back_from_icloud(&made).unwrap_err();
-        assert!(matches!(error, NotCopied::Before(_)), "{error}");
+        assert!(matches!(error, NotCopied::Before(_)));
         assert_eq!(app.settings().as_ref(), Some(&made));
 
         app.cloud.go_online(true);
@@ -1360,7 +1360,7 @@ mod tests {
         app.cloud
             .before_it_answers(move || config::save(&connects).unwrap());
         let error = app.publish().unwrap_err();
-        assert!(matches!(error, NotCopied::Before(_)), "{error}");
+        assert!(matches!(error, NotCopied::Before(_)));
         assert_eq!(app.settings(), Some(theirs));
         assert!(app.cloud.copy().is_empty(), "nothing leads to it");
         config::delete(&app.vault()).unwrap();

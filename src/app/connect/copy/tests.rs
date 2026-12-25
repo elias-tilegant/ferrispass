@@ -267,13 +267,13 @@ fn what_went_wrong_has_a_page_of_its_own() {
         let mut copy = in_onedrive();
         copy.create();
         copy.not_made(&why, None);
-        assert_eq!(copy.page(), page, "{why}");
+        assert_eq!(copy.page(), page, "{page:?}");
         assert_eq!(copy.account().is_none(), page == Page::SignIn);
         assert_eq!(
             copy.left_at().is_some(),
             matches!(why, NotCopied::CopyStays { .. })
         );
-        assert_eq!(copy.once_more(), again, "{why}");
+        assert_eq!(copy.once_more(), again, "{page:?}");
     }
 }
 
@@ -325,7 +325,7 @@ fn the_name_is_one_that_every_cloud_takes() {
         ("....kdbx", "FerrisPass.kdbx"),
     ] {
         let copy = FirstCopy::new(Path::new("/v").join(file));
-        assert_eq!(copy.name(), name, "{file}");
+        assert_eq!(copy.name(), name);
         assert!(is_name_allowed(copy.name()));
     }
 }

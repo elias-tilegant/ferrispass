@@ -768,12 +768,9 @@ mod tests {
         assert!(resolve_bookmark(&bookmark).is_ok());
         fs::remove_file(&path).expect("it goes");
         let gone = resolve_bookmark(&bookmark);
-        assert!(matches!(gone, Err(ICloudError::Missing)), "{gone:?}");
+        assert!(matches!(gone, Err(ICloudError::Missing)));
         let damaged = resolve_bookmark("AAAA");
-        assert!(
-            matches!(damaged, Err(ICloudError::Bookmark(_))),
-            "{damaged:?}"
-        );
+        assert!(matches!(damaged, Err(ICloudError::Bookmark(_))));
     }
 
     /// The replace and the read after it are two separate coordinations.

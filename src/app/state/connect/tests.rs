@@ -243,7 +243,7 @@ fn a_first_copy_says_so_at_its_own_vault(cx: &mut TestAppContext) {
             } else {
                 (said, in_the_dialog)
             };
-            assert!(here.contains("“Mine” was not copied"), "{here}");
+            assert!(here.contains("“Mine” was not copied"), "{is_offered}");
             assert_eq!(nowhere, "");
             let stays = [Overlay::AddEntry, Overlay::Connect][usize::from(is_offered)].clone();
             assert_eq!(state.overlay, stays);
@@ -469,9 +469,9 @@ fn a_vault_in_icloud_drive_is_told_so_itself(cx: &mut TestAppContext) {
         state.connect_flow = Some(ConnectFlow::ICloudActions);
         state.publish_to_icloud(there.clone(), "/nowhere/There.kdbx".into(), cx);
         let Some(ConnectFlow::Failed(why)) = &state.connect_flow else {
-            panic!("{:?}", state.connect_flow);
+            panic!("nobody says why");
         };
-        assert!(why.contains("“There” is already in iCloud Drive"), "{why}");
+        assert!(why.contains("“There” is already in iCloud Drive"));
         assert_eq!(notice(state), "");
 
         state.close_overlay(cx);
@@ -502,7 +502,7 @@ fn a_connection_that_is_pushed_aside_says_so(cx: &mut TestAppContext) {
             assert_eq!(status(state, "Mine"), SIGN_IN_NEEDED);
             assert_eq!(status(state, "Other"), CONNECTING);
             let said = notice(state);
-            assert!(said.contains("“Mine” was not connected"), "{said}");
+            assert!(said.contains("“Mine” was not connected"));
             // A second one pushes nothing aside.
             begin(state, cx);
             assert_eq!(notice(state), "");
@@ -582,7 +582,7 @@ fn a_vault_that_arrives_leaves_an_editor_alone(cx: &mut TestAppContext) {
         assert!(copy.exists(), "it was fetched");
         state.update(cx, |state, _| {
             let said = notice(state);
-            assert_eq!(said.contains("is on this Mac now"), is_edited, "{said}");
+            assert_eq!(said.contains("is on this Mac now"), is_edited);
             assert_eq!(state.is_active_vault(&path("Other")), is_edited);
             assert_eq!(state.overlay, overlay);
             let is_listed = state.recents().iter().any(|recent| recent.path == copy);
@@ -764,7 +764,7 @@ fn a_new_sign_in_is_good_for_every_vault_of_the_account(cx: &mut TestAppContext)
         };
         let status = |name| format!("{:?}", state.sync_status_for(&vault(name)).unwrap());
         for name in ["mine", "was bound", "never bound"] {
-            assert!(has_synced(name), "{name}: {}", status(name));
+            assert!(has_synced(name), "{name}");
         }
         assert_eq!(status("syncs"), "Idle");
         assert_eq!(status("connects"), CONNECTING);
