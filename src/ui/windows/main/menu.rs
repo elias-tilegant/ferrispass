@@ -43,6 +43,7 @@ use crate::ui::vm::main::{
 };
 use crate::ui::vm::question::QUESTION_RESTS;
 use crate::ui::windows::connect::{self, About};
+use crate::ui::windows::settings::{self, Place};
 use crate::{tp, tr};
 
 /// How wide a menu is, in points.
@@ -98,6 +99,8 @@ pub(super) enum Runs {
     Command(CommandId),
     /// Somebody signs in again for this vault, and all others of its account.
     SignIn(PathBuf),
+    /// Its page in the settings.
+    ShowTheVault(PathBuf),
 }
 
 pub(super) struct MenuRow {
@@ -129,10 +132,14 @@ impl From<MenuCommand> for MenuRow {
 
 impl From<&SignedOut> for MenuRow {
     fn from(account: &SignedOut) -> Self {
+        let vault = account.vault.clone();
         Self {
-            label: account.account.clone(),
-            about: Some(account.vaults.clone()),
-            runs: Runs::SignIn(account.vault.clone()),
+            label: account.name.clone(),
+            about: Some(account.about.clone()),
+            runs: match account.can_sign_in {
+                true => Runs::SignIn(vault),
+                false => Runs::ShowTheVault(vault),
+            },
             keys: None,
             count: None,
             chosen: None,
@@ -358,7 +365,10 @@ impl MainView {
         }
         let accounts = signed_out(self.state.read(cx));
         if accounts.len() < 2 {
-            window.dispatch_action(Box::new(OpenReconnect), cx);
+            match accounts.into_iter().find(|account| !account.can_sign_in) {
+                Some(SignedOut { vault, .. }) => settings::open(Some(Place::Vault(vault)), cx),
+                None => window.dispatch_action(Box::new(OpenReconnect), cx),
+            }
             return;
         }
         let foot = self.sidebar_pane.read(cx).foot_at.get();
@@ -572,6 +582,7 @@ impl MainView {
                 self.run_command(id, &about, began, window, cx);
             }
             Runs::SignIn(vault) => connect::open(About::SignInAgain, vault, cx),
+            Runs::ShowTheVault(vault) => settings::open(Some(Place::Vault(vault)), cx),
         }
     }
 
