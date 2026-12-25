@@ -345,7 +345,39 @@ pub(super) fn weigh<'a>(
     Weighed { mix, asked }.with_what_belongs_to_it()
 }
 
+impl<'a> Part<&'a str> {
+    /// A password belongs to its user name. Somebody who has to choose between
+    /// two of them chooses between two ways to sign in. Whether a field is
+    /// hidden goes with what it holds, or a hidden value would come out open.
+    /// And a counter goes with its key.
+    fn belongs_to(&self) -> Option<Self> {
+        match self {
+            Part::Field(fields::USERNAME) => Some(Part::Field(fields::PASSWORD)),
+            Part::Field(COUNTER) => Some(Part::OneTimeKey),
+            Part::Hidden(key) => Some(Part::Field(key)),
+            _ => None,
+        }
+    }
+}
+
 impl<'a> Weighed<'a> {
+    /// What comes out if each part that is asked about is from the side that
+    /// got it `later`. What belongs together comes from one side. Nothing, if
+    /// that says nothing about one of them.
+    pub(super) fn by_what_came_later(
+        &self,
+        mut later: impl FnMut(Part<&'a str>) -> Option<Side>,
+    ) -> Option<Mix<&'a str>> {
+        let picks = self.asked.iter().map(|part| {
+            let owner = part.belongs_to().filter(|owner| self.asked.contains(owner));
+            Some((*part, later(owner.unwrap_or(*part))?))
+        });
+        let picks: Vec<_> = picks.collect::<Option<_>>()?;
+        let mut mix = self.mix.clone();
+        mix.picks.extend(picks);
+        Some(mix)
+    }
+
     /// Ask about these parts too.
     pub(super) fn ask(mut self, parts: &[Part<&'a str>]) -> Self {
         self.mix.picks.retain(|(part, _)| !parts.contains(part));
@@ -353,19 +385,12 @@ impl<'a> Weighed<'a> {
         self.with_what_belongs_to_it()
     }
 
-    /// A password belongs to its user name. Somebody who has to choose between
-    /// two of them chooses between two ways to sign in. Whether a field is
-    /// hidden goes with what it holds, or a hidden value would come out open.
-    /// And a counter goes with its key.
+    /// What belongs to something that is asked about is asked about with it.
     fn with_what_belongs_to_it(mut self) -> Self {
         let Mix { picks, .. } = &mut self.mix;
-        let has_password = self.asked.contains(&Part::Field(fields::PASSWORD));
-        let has_key = self.asked.contains(&Part::OneTimeKey);
-        let belongs = |part: &Part<&'a str>| match part {
-            Part::Field(fields::USERNAME) => has_password,
-            Part::Field(COUNTER) => has_key,
-            Part::Hidden(key) => self.asked.contains(&Part::Field(key)),
-            _ => false,
+        let belongs = |part: &Part<&'a str>| {
+            let to = part.belongs_to();
+            to.is_some_and(|to| self.asked.contains(&to))
         };
         let every = picks.iter().map(|(part, _)| *part);
         let with: Vec<_> = every.filter(belongs).collect();

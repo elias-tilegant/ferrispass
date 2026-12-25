@@ -338,22 +338,28 @@ fn throw_away(db: &mut Database, id: EntryId, minute: i64) {
     relocate(db, id, minute, bin);
 }
 
+/// Whichever was set later stands, and the other one is an earlier version. If
+/// the versions do not say which, the question stays.
 #[test]
-fn an_open_question_ends_in_the_trash_if_nothing_is_lost() {
+fn an_open_question_ends_in_the_trash_if_the_versions_say_who_was_last() {
     for about in EVERY {
         let mut open = StillOpen::about(about);
         throw_away(&mut open.ours, open.id, 10);
-        if about == About::NoVersions {
+        if !matches!(about, About::Password | About::Deleted) {
+            open.is_as_before(&format!("{about:?}"));
+            for side in [Side::Local, Side::Remote] {
+                let merged = open.answered(side);
+                assert_eq!(folder_of(&merged, open.id), trash(&merged), "{about:?}");
+            }
             continue;
         }
         let merged = open.is_settled();
         let bin = trash(&merged);
         assert_eq!(folder_of(&merged, open.id), bin, "{about:?}");
         if about != About::Deleted {
-            let mut every = passwords_before(&merged, open.id);
-            every.push(value(&merged, open.id, fields::PASSWORD));
-            let has = |password: &str| every.iter().any(|it| it == password);
-            assert!(has("ours") && has("theirs"), "{about:?}");
+            assert_eq!(value(&merged, open.id, fields::PASSWORD), "theirs");
+            let before = passwords_before(&merged, open.id);
+            assert!(before.contains(&"ours".into()), "{about:?}");
         }
     }
     // If its folder was asked about, the later move wins. If nobody believes
@@ -367,7 +373,8 @@ fn an_open_question_ends_in_the_trash_if_nothing_is_lost() {
     }
 }
 
-/// The vault keeps none, or just one, and that is the other one.
+/// The vault keeps none. With one, that says that ours was there before theirs
+/// was set.
 #[test]
 fn a_question_stays_open_in_the_trash_if_the_other_version_would_be_gone() {
     for limit in [0, 1] {
@@ -380,8 +387,8 @@ fn a_question_stays_open_in_the_trash_if_the_other_version_would_be_gone() {
         throw_away(&mut open.ours, id, 10);
         if limit == 1 {
             let merged = open.is_settled();
-            assert_eq!(value(&merged, id, fields::PASSWORD), "ours");
-            assert_eq!(passwords_before(&merged, id), ["theirs"]);
+            assert_eq!(value(&merged, id, fields::PASSWORD), "theirs");
+            assert_eq!(passwords_before(&merged, id), ["ours"]);
             continue;
         }
         open.is_as_before(&format!("{limit}"));
@@ -411,7 +418,8 @@ fn in_the_trash_a_password_that_would_be_gone_is_asked_about() {
         if limit > 0 {
             assert_eq!(compare(&ours, &theirs, &known).questions(), []);
             let merged = without_a_word(&ours, &theirs, id);
-            assert!(passwords_before(&merged, id).contains(&"ours".into()));
+            assert_eq!(value(&merged, id, fields::PASSWORD), "ours");
+            assert!(passwords_before(&merged, id).contains(&"theirs".into()));
             continue;
         }
         let question = asked(&ours, &theirs, &known);

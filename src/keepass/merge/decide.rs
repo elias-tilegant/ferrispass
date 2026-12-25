@@ -238,12 +238,24 @@ impl Judge<'_> {
         }
         let entries = [ours, theirs];
         if !is_live && !weighed.asked.is_empty() {
-            // Nobody is asked about something in the trash, as long as what
-            // loses stays.
-            let loses = other_side(lead);
-            if stays(entries, loses, &weighed.mix, &mut self.contents) {
-                let asked = weighed.asked.drain(..);
-                weighed.mix.picks.extend(asked.map(|part| (part, lead)));
+            // Nobody is asked in the trash about a password if the versions say
+            // which one was set later, whoever has thrown the entry away, and if
+            // the other one stays among them.
+            let mix = weighed.by_what_came_later(|part| {
+                let by_the_entry = Some(lead).filter(|_| !secret(part));
+                lines.got_later(part).or(by_the_entry)
+            });
+            let before = weighed.mix.picks.len();
+            let mix = mix.filter(|mix| {
+                [Side::Local, Side::Remote].into_iter().all(|side| {
+                    let mut taken = mix.picks[before..].iter();
+                    taken.all(|(_, from)| *from == side)
+                        || stays(entries, side, mix, &mut self.contents)
+                })
+            });
+            if let Some(mix) = mix {
+                let asked = Vec::new();
+                weighed = Weighed { mix, asked };
             }
         }
         let Weighed { mix, asked } = weighed;

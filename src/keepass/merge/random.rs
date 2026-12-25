@@ -187,28 +187,28 @@ enum Rare {
 /// cases. A seed tells the same story every time, so these are counted and not
 /// guessed. More than that is a failure, and in the usual run none at all as well.
 const RARE_ONES: [(Rare, u64, u64); 22] = [
-    (Rare::WrongClock, 1, 32),
-    (Rare::AskedByWrongClock, 3, 116),
+    (Rare::WrongClock, 1, 42),
+    (Rare::AskedByWrongClock, 4, 151),
     (Rare::LostByAThird, 1, 2),
     (Rare::LostInOneSecond, 1, 17),
-    (Rare::LostWith095, 1, 30),
+    (Rare::LostWith095, 1, 28),
     (Rare::LostBy095, 1, 14),
-    (Rare::SettledBy095, 1, 58),
-    (Rare::NewTime, 10, 311),
-    (Rare::BroughtBack, 1, 38),
-    (Rare::OneSecond, 1, 82),
-    (Rare::InBetween, 1, 58),
-    (Rare::AskedAgain, 1, 2),
-    (Rare::AskedAsItSaid, 3, 239),
+    (Rare::SettledBy095, 1, 69),
+    (Rare::NewTime, 15, 494),
+    (Rare::BroughtBack, 1, 47),
+    (Rare::OneSecond, 1, 107),
+    (Rare::InBetween, 1, 61),
+    (Rare::AskedAgain, 1, 3),
+    (Rare::AskedAsItSaid, 2, 239),
     (Rare::SixthAnswer, 1, 11),
-    (Rare::AskedLater, 14, 446),
-    (Rare::NeverAtRest, 1, 39),
+    (Rare::AskedLater, 14, 443),
+    (Rare::NeverAtRest, 1, 40),
     (Rare::NotTheSame, 1, 11),
-    (Rare::NoteByTime, 26, 1546),
-    (Rare::InTheTrash, 42, 2240),
-    (Rare::PushedOut, 1, 75),
-    (Rare::Invented, 1, 20),
-    (Rare::LostByInvented, 1, 10),
+    (Rare::NoteByTime, 26, 1535),
+    (Rare::InTheTrash, 23, 1242),
+    (Rare::PushedOut, 1, 21),
+    (Rare::Invented, 1, 24),
+    (Rare::LostByInvented, 1, 9),
 ];
 
 /// Cases that ask once more than they have to, with a clock a day ahead, and
@@ -217,11 +217,8 @@ const NOT_UNDERSTOOD: [u64; 2] = [7733, 13218];
 
 /// Part of the usual run next to the first 300. Each kind that does not come up
 /// there has a story here, so that its reason is shown every time. Without the
-/// rule about a deletion that knows of another folder 3056 fails, and 3092
-/// without the one that two versions made of the same are one.
-const ALSO: [u64; 13] = [
-    346, 415, 427, 507, 659, 765, 1265, 1277, 1600, 3056, 3092, 3341, 8125,
-];
+/// rule about a deletion that knows of another folder 3056 fails.
+const ALSO: [u64; 11] = [415, 427, 659, 765, 1265, 1277, 1600, 2740, 3056, 3341, 8125];
 
 const PIN: &str = "PIN";
 const SECRETS: [&str; 2] = [fields::PASSWORD, PIN];
@@ -408,6 +405,9 @@ struct World {
     /// Entries that lay in the trash of one Mac when another one had deleted
     /// them for good. They go without a question.
     gone_from_the_trash: HashSet<EntryId>,
+    /// The moves of entries, with their time and what the copy knew then. Each
+    /// has made a version.
+    moved: Vec<(EntryId, NaiveDateTime, BTreeSet<usize>)>,
     /// Nobody changes anything any more, and all Macs have this version.
     is_resting: bool,
     log: Vec<String>,
@@ -535,6 +535,7 @@ impl World {
             have_a_wrong_time: BTreeSet::new(),
             is_exchange_wrong: false,
             gone_from_the_trash: HashSet::new(),
+            moved: Vec::new(),
             is_resting: false,
             log: Vec::new(),
             is_told,
@@ -743,6 +744,8 @@ impl World {
         let entry = self.copies[mac].db.entry(id).expect("the entry");
         let times = [entry.times.last_modification, entry.times.location_changed];
         let now = self.stamp(mac, times);
+        let knew = self.copies[mac].knows.clone();
+        self.moved.push((id, now, knew));
         let mut entry = self.copies[mac].db.entry_mut(id).expect("the entry");
         history::archive(&mut entry);
         entry.move_to(to).expect("a folder");
@@ -1356,7 +1359,7 @@ impl World {
     }
 
     /// Whether a version of another device, made without knowing of the later
-    /// change, stands between the two by its time.
+    /// change, stands between the two by its time. It can be from a move too.
     fn is_another_in_between(
         &self,
         before: &Before<'_>,
@@ -1373,16 +1376,20 @@ impl World {
             let mut versions = lines.iter().flatten().flat_map(super::common::line_of);
             versions.any(|version| version.times.last_modification == Some(at))
         };
-        self.events.iter().enumerate().any(|(number, event)| {
+        let is_between = |at: NaiveDateTime| first <= at && at <= last && stands(at);
+        let is_changed = self.events.iter().enumerate().any(|(number, event)| {
             let is_unknown = later
                 .iter()
                 .all(|change| *change != number && !self.events[*change].knew.contains(&number));
-            event.entry == id
-                && is_unknown
-                && first <= event.at
-                && event.at <= last
-                && stands(event.at)
-        })
+            event.entry == id && is_unknown && is_between(event.at)
+        });
+        is_changed
+            || self.moved.iter().any(|(entry, at, knew)| {
+                let is_unknown = later.iter().all(|change| {
+                    !knew.contains(change) && !knew.is_subset(&self.events[*change].knew)
+                });
+                *entry == id && is_unknown && is_between(*at)
+            })
     }
 
     /// Whether something else comes out if the times nobody believes are
@@ -1481,6 +1488,50 @@ impl World {
         is_one.then_some(sides)
     }
 
+    /// What a copy would be with an answer the other one has in the place of
+    /// one of its own.
+    fn with_other_answers(db: &Database, others: [&Database; 2], id: EntryId) -> Vec<Database> {
+        let answers = |db: &Database| -> HashMap<String, CustomDataItem> {
+            let data = db.entry(id).map(|entry| entry.custom_data.clone());
+            let every = data.into_iter().flatten();
+            every
+                .filter(|(key, _)| super::answered::is_answer(key))
+                .collect()
+        };
+        let kept = answers(db);
+        let mut every = Vec::new();
+        for (key, item) in others.into_iter().flat_map(answers) {
+            if kept.contains_key(&key) {
+                continue;
+            }
+            for own in kept.keys() {
+                let mut db = db.clone();
+                let mut entry = db.entry_mut(id).expect("the entry");
+                entry.custom_data.remove(own);
+                entry.custom_data.insert(key.clone(), item.clone());
+                drop(entry);
+                every.push(db);
+            }
+        }
+        every
+    }
+
+    /// Whether nobody would be asked about a field if a copy that is full of
+    /// answers still had one it had to drop.
+    fn is_by_a_dropped_answer(&self, before: &Before<'_>, id: EntryId, field: &str) -> bool {
+        let [here, there] = before.sides;
+        let asks = |sides: [&Database; 2]| verdict(sides, before.known, id, field).0;
+        let is_full = |db: &Database| {
+            let entry = db.entry(id);
+            let data = entry.iter().flat_map(|entry| entry.custom_data.keys());
+            data.filter(|key| super::answered::is_answer(key)).count() >= super::answered::MOST
+        };
+        let ours = Self::with_other_answers(here, before.sides, id);
+        let theirs = Self::with_other_answers(there, before.sides, id);
+        is_full(here) && ours.iter().any(|here| !asks([here, there]))
+            || is_full(there) && theirs.iter().any(|there| !asks([here, there]))
+    }
+
     /// Whether nobody would be asked if one of the answers that had to make room
     /// were there in the place of another one.
     fn is_by_the_sixth_answer(
@@ -1493,30 +1544,14 @@ impl World {
             return false;
         };
         let id = EntryId::from_uuid(*id);
-        let answers = |db: &Database| -> HashMap<String, CustomDataItem> {
-            let data = db.entry(id).map(|entry| entry.custom_data.clone());
-            let every = data.into_iter().flatten();
-            every
-                .filter(|(key, _)| super::answered::is_answer(key))
-                .collect()
-        };
-        let kept = answers(merged);
-        let mut every = before.sides.into_iter().flat_map(answers);
-        every.any(|(key, item)| {
-            !kept.contains_key(&key)
-                && kept.keys().any(|other| {
-                    let mut merged = merged.clone();
-                    let mut entry = merged.entry_mut(id).expect("the entry");
-                    entry.custom_data.remove(other);
-                    entry.custom_data.insert(key.clone(), item.clone());
-                    drop(entry);
-                    let [local, remote] = before.sides;
-                    let pairs = [[&merged, remote], [local, &merged]];
-                    !pairs.into_iter().any(|[here, there]| {
-                        let again = compare(here, there, before.known);
-                        again.questions().iter().any(|it| it.thing == *thing)
-                    })
-                })
+        let every = Self::with_other_answers(merged, before.sides, id);
+        every.iter().any(|merged| {
+            let [local, remote] = before.sides;
+            let pairs = [[merged, remote], [local, merged]];
+            !pairs.into_iter().any(|[here, there]| {
+                let again = compare(here, there, before.known);
+                again.questions().iter().any(|it| it.thing == *thing)
+            })
         })
     }
 
@@ -1628,6 +1663,26 @@ impl World {
         };
         let latest = every.iter().filter(|one| !is_replaced(one));
         latest.copied().collect()
+    }
+
+    /// Of two secrets that did not know of each other, whether the one that
+    /// was taken was set last, or has the later time if a clock was wrong. Who
+    /// has decided for one of them since has not set it.
+    fn is_set_last(&self, is_here: bool, heads: [&Heads; 2]) -> bool {
+        let set = |heads: &Heads| {
+            let mut last = *heads.last().expect("a change");
+            while let Some(taken) = self.events[last].took.last() {
+                last = *taken;
+            }
+            last
+        };
+        let [here, there] = heads.map(set);
+        let (taken, other) = if is_here {
+            (here, there)
+        } else {
+            (there, here)
+        };
+        taken > other || self.events[taken].at > self.events[other].at
     }
 
     /// Which of two copies has the later one, by what they have heard of.
@@ -1872,6 +1927,10 @@ impl World {
                                 )
                                 || self.is_by_one_second(before, id, field)
                                 || self.is_rare(Rare::InBetween, is_in_between())
+                                || self.is_rare(
+                                    Rare::SixthAnswer,
+                                    self.is_by_a_dropped_answer(before, id, field),
+                                )
                                 || is_older(),
                             "needless: {}",
                             about()
@@ -1892,15 +1951,9 @@ impl World {
                                     Rare::NoteByTime,
                                     !keeps_all && !is_secret && is_later(value == values[0]),
                                 )
-                                // Nobody is asked in the trash as long as
-                                // what loses stays.
-                                || self.is_rare(
-                                    Rare::InTheTrash,
-                                    is_secret && !is_live && kept.contains(later),
-                                )
                                 || self.is_hidden(before, id, field, [here, there])
                                 || self.is_misled(before, id, field)
- || self.is_by_one_second(before, id, field)
+                                || self.is_by_one_second(before, id, field)
                                 || self.is_rare(Rare::InBetween, !is_secret && is_in_between())
                                 || is_older(),
                             "the older one: {}",
@@ -1913,9 +1966,14 @@ impl World {
                         }
                     }
                     Relation::Apart if is_judged && is_secret && !was_asked => {
+                        let other = values.iter().find(|it| **it != value);
+                        let both = [value.clone(), other.expect("two values").to_string()];
+                        let both = (id, field, both);
+                        let is_later = self.is_set_last(value == values[0], [here, there]);
                         assert!(
                             values.iter().any(|value| is_lost(value))
-                                || self.is_rare(Rare::InTheTrash, !is_live)
+                                || self.older_is_known.borrow().contains(&both)
+                                || self.is_rare(Rare::InTheTrash, !is_live && is_later)
                                 || self.is_hidden(before, id, field, [here, there])
                                 || self.is_misled(before, id, field)
                                 || self.is_by_one_second(before, id, field)
@@ -1923,6 +1981,9 @@ impl World {
                             "nobody was asked: {}",
                             about()
                         );
+                        if !is_later {
+                            self.older_is_known.borrow_mut().insert(both);
+                        }
                     }
                     _ => {}
                 }

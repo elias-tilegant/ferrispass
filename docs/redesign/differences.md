@@ -30,7 +30,9 @@ The rules under the page "Differences": what counts as a difference between two 
 | in the trash, nothing new | is deleted |
 | a question about it is still open | asked |
 
-If an entry ends up in the trash, nobody is asked about it as long as the version that loses stays among the earlier ones. If somebody has taken it out again, or its folder is asked about, it is asked about like any other. There is one exception: somebody has kept an entry in spite of a deletion, and somebody else has agreed to that deletion and has it in the trash. Those are two opposite answers, so it is asked about.
+**An entry that ends up in the trash** is asked about less. If both sides have changed a password in it and the versions leave no doubt which one was set later, that one stands, whoever has thrown the entry away. The other one is an earlier version. They leave a doubt if nothing shows what was there before the later one, if somebody has set one of the two twice, before and after the other one, or if a time is missing, far ahead or out of order. Then it is asked about, and so it is if the other password would be gone. Everything that is no secret goes with the side that has the later time. If somebody has taken the entry out again, or its folder is asked about, it is asked about like any other.
+
+There is one more question about something in the trash: somebody has kept an entry in spite of a deletion, and somebody else has agreed to that deletion and has it in the trash. Those are two opposite answers.
 
 An entry without a time is never one the deletion knew. A change in the second of a move does not count as that move, and the other way round.
 
@@ -70,15 +72,16 @@ The random test (`src/keepass/merge/random.rs`) lets two or three Macs change on
 
 - **Two changes in one second** (17 stories, among them 427, 2340 and 8258). Times in a KDBX file have no fractions. If one password is changed on two Macs in the same second, an answer about one of the two counts for the other one as well.
 - **A Mac that was offline** (2: 8125 and 10540). Somebody changes a password at 10:05 on a Mac without a connection. The other two sync at 10:10, and the first one gets there at 10:20. By its time that change is older than the last exchange, so it looks known. No version is left that says something else.
-- **FerrisPass up to 0.9 on one of the Macs** (30, among them 659, 1512 and 4619). It goes by the time, asks nobody and writes no answer down. To the others that looks like a change somebody has made. Two opposite answers, one of them given in 0.9, can end without a question.
-- **An answer nobody has given** (10, among them 3341 and 5981). Damaged markers count for nothing. One with times that could be real counts as an answer. Whoever can write that has opened the vault with its password. They could replace the passwords in it as well, and in an entry without versions the old one would be gone too, in every KeePass program.
-- **Pushed out later** (77, 3 of them with ten versions, among them 612, 735 and 2026). Nobody is asked in the trash as long as the other password stays among the earlier versions. To another Mac that looks like somebody's decision. What comes later can then push that version out. The same can happen after one of the reasons above. Told once more in a vault that keeps all versions, the password is there in every one of these stories.
+- **FerrisPass up to 0.9 on one of the Macs** (28, among them 659, 1512 and 4619). It goes by the time, asks nobody and writes no answer down. To the others that looks like a change somebody has made. Two opposite answers, one of them given in 0.9, can end without a question.
+- **An answer nobody has given** (9, among them 3341 and 5981). Damaged markers count for nothing. One with times that could be real counts as an answer. Whoever can write that has opened the vault with its password. They could replace the passwords in it as well, and in an entry without versions the old one would be gone too, in every KeePass program.
+- **Pushed out later** (21, none of them with ten versions, among them 2026, 2090 and 2500). A full list drops its oldest version, whatever it holds. If one of two passwords stands without a question, in the trash or for one of the reasons above, a later change can push the other one out. Told once more in a vault that keeps all versions, the password is there in every one of these stories.
 - **FerrisPass up to 0.9 loses it itself** (14, among them 961, 1265 and 1908). It throws a version away that does not fit any more, and follows a deletion although the entry was changed since. These rules can't bring that back.
 
 ### Somebody is asked once too often
 
-- The vault keeps few versions, or none. Then a question that was answered on one Mac can come up on the next one, or one that the versions had settled. With no versions three of four questions about a password would not have to be asked, with ten one of 13, and with all of them one of 18. The question says beforehand if the other version is not going to stay.
-- An entry keeps its latest five answers. Two Macs that go on answering one question in two ways get asked again.
+- The vault keeps few versions, or none. Then a question that was answered on one Mac can come up on the next one, or one that the versions had settled. If the Macs know when their last exchange was, three of four questions about a password would not have to be asked with no versions, one of nine with ten, and one of 13 with all of them. The question says beforehand if the other version is not going to stay.
+- An entry keeps its latest five answers. Two Macs that go on answering one question in two ways get asked again (1688).
+- By its time, a version of another Mac can stand between two that hold the same password. Then it looks as if somebody had replaced that one and brought it back (8776).
 - A merge that was settled without a person can get two times on two Macs, if one of them does not believe the clock of the other. Then nothing says that it is one version. A time that did not depend on that would either hand on a date years ahead, or make the later change look like the older one.
 - The first sync after an update from 0.9 asks about a password if the versions do not say who has changed it. Nobody has written down before when the last exchange was.
 - If a clock a day ahead has put the versions of one of the two lists into another order, the lists contradict each other (992, 3952, 12496).
@@ -88,10 +91,10 @@ The random test (`src/keepass/merge/random.rs`) lets two or three Macs change on
 
 Nothing is lost by these. The other one is among the earlier versions, as far as the vault keeps any.
 
-- In the trash the password of the Mac that threw the entry away wins, also if it is the older one: throwing away is the later change.
-- A note, a website or a title goes by the later time if the versions that would say more had to make room (1, 11, 23). The same happens if a version of a third Mac stands in between (67, 360, 1998).
-- A clock a day ahead: nobody believes its times, so what was done there last can count for less than it should (250, 703, 1960). Two Macs can hold two contents, or send each other the same again and again, until that day has come (252, 1600). Then they come to rest.
+- A note, a website or a title goes by the later time if the versions that would say more had to make room (1, 11, 23). The same happens if a version of a third Mac stands in between (360, 1998, 2532).
+- A clock a day ahead: nobody believes its times, so what was done there last can count for less than it should (250, 1960, 2038). Two Macs can hold two contents, or send each other the same again and again, until that day has come (252, 1600). Then they come to rest.
 - 0.9 puts two copies together by their times alone (346, 505).
+- An answer nobody has given can put an older password on top, and the next Mac hands that on (7453).
 - What was replaced and brought back again, while a version that was made without knowing of it stands behind (415, 585).
 - Folders and settings have no earlier versions in a KDBX file. They go by their time, as before. An answer about a folder that the other Mac has moved with a clock far ahead holds only until that Mac syncs.
 

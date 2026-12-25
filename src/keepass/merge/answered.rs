@@ -33,7 +33,7 @@ const KEY: &str = "FerrisPass.Answer.";
 const STAYED: &str = "FerrisPass.Stayed.";
 
 /// How many answers stay with one entry. KeePassXC shows a line for each.
-const MOST: usize = 5;
+pub(super) const MOST: usize = 5;
 
 /// The last second a file can hold, at the end of the year 9999.
 const LAST_SECOND: i64 = 253_402_300_799;

@@ -173,6 +173,26 @@ impl<'l, 'c> Line<'l, 'c> {
             kept.is_empty() || kept.iter().any(|at| self.held(*at, part) != *held)
         })
     }
+
+    /// The first and the last time at which this side can have got what it holds
+    /// in a part now. There can be others between them, by a merge or because
+    /// somebody has taken it back. The first one is missing if the oldest
+    /// version has it already.
+    fn got(&mut self, part: Part<&'l str>) -> Option<[Option<NaiveDateTime>; 2]> {
+        if self.times.contains(&0) || !self.times.is_sorted() {
+            return None;
+        }
+        let now = self.held(self.now(), part);
+        let mut every = 0..self.now();
+        let last = every
+            .rfind(|at| self.held(*at, part) != now)
+            .map_or(0, |other| other + 1);
+        let first = (0..last)
+            .find(|at| self.held(*at, part) == now)
+            .unwrap_or(last);
+        let time = |at: usize| self.versions[at].times.last_modification;
+        Some([time(first).filter(|_| first > 0), time(last)])
+    }
 }
 
 /// What the versions of one side hold in one part, by their time.
@@ -433,6 +453,19 @@ impl<'l> Lines<'l, '_> {
             ahead,
             had: from_here.held.clone().filter(|_| is_one),
         })
+    }
+
+    /// The side that got later what it holds in a part, if that is certain: the
+    /// first time it can have got it is after the last time the other side can
+    /// have got what that one holds.
+    pub(super) fn got_later(&mut self, part: Part<&'l str>) -> Option<Side> {
+        let [ours, theirs] = &mut self.0;
+        let ([our_first, our_last], [their_first, their_last]) =
+            (ours.got(part)?, theirs.got(part)?);
+        let is_ours = super::timestamp_winner(our_first, their_last) == Some(Side::Local);
+        let is_theirs = super::timestamp_winner(our_last, their_first) == Some(Side::Remote);
+        let ours = is_ours.then_some(Side::Local);
+        ours.or(is_theirs.then_some(Side::Remote))
     }
 
     /// The side that knows the version of the other one, if only one does.

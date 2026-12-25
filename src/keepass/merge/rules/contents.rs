@@ -502,3 +502,92 @@ fn a_password_is_asked_about_if_the_entry_leaves_the_trash() {
     move_to(&mut theirs, 14, bin);
     assert_eq!(diff(&ours, &theirs).questions(), []);
 }
+
+/// One Mac has thrown the entry away after the other one had set a new
+/// password. It ends up in the trash with that password, and its user name
+/// comes along.
+#[test]
+fn in_the_trash_the_password_that_was_set_later_stands() {
+    let (base, id) = vault();
+    let (mut ours, mut theirs) = (base.clone(), base.clone());
+    let sign_in = |db: &mut Database, minute, name: &str| {
+        change(db, id, minute, |entry| {
+            entry.set_protected(fields::PASSWORD, name);
+            entry.set_unprotected(fields::USERNAME, name);
+        });
+    };
+    sign_in(&mut theirs, 5, "theirs");
+    set(&mut theirs, id, 6, fields::NOTES, "a note");
+    sign_in(&mut ours, 10, "ours");
+    let before = [ours.clone(), theirs.clone()];
+    let bin = trash(&theirs);
+    relocate(&mut theirs, id, 12, bin);
+    let merged = without_a_word(&ours, &theirs, id);
+    let is_it = |merged: &Database| {
+        assert_eq!(value(merged, id, fields::PASSWORD), "ours");
+        assert_eq!(value(merged, id, fields::USERNAME), "ours");
+        assert_eq!(value(merged, id, fields::NOTES), "a note");
+        assert_eq!(merged.entry(id).expect("it").parent().id(), bin);
+        assert!(passwords_before(merged, id).contains(&"theirs".to_string()));
+    };
+    is_it(&merged);
+    // Another Mac has one of the two still, or had both.
+    for third in before {
+        is_it(&without_a_word(&third, &merged, id));
+    }
+
+    // The other way round it is the one of who has thrown it away.
+    let (mut ours, mut theirs) = (base.clone(), base);
+    sign_in(&mut ours, 5, "ours");
+    sign_in(&mut theirs, 10, "theirs");
+    relocate(&mut theirs, id, 12, bin);
+    let merged = without_a_word(&ours, &theirs, id);
+    assert_eq!(value(&merged, id, fields::PASSWORD), "theirs");
+}
+
+/// The time of the entry says only when it was thrown away. And who has taken a
+/// password back can have set it before or after the other one. So somebody is
+/// asked, as about an entry that is not in the trash.
+#[test]
+fn in_the_trash_a_password_nobody_can_date_is_asked_about() {
+    let (base, id) = vault();
+    let bin = trash(&base);
+    let two = || {
+        let (mut ours, mut theirs) = (base.clone(), base.clone());
+        set(&mut theirs, id, 5, fields::PASSWORD, "theirs");
+        set(&mut ours, id, 10, fields::PASSWORD, "ours");
+        relocate(&mut theirs, id, 12, bin);
+        (ours, theirs)
+    };
+    let is_asked = |ours: &Database, theirs: &Database| {
+        let question = asked(ours, theirs, &NOBODY_KNOWS());
+        assert_eq!(whats(&question), [What::Password]);
+        for (side, password) in [(Side::Local, "ours"), (Side::Remote, "theirs")] {
+            let merged = answered(ours, theirs, &NOBODY_KNOWS(), side);
+            assert_eq!(value(&merged, id, fields::PASSWORD), password);
+            assert_eq!(merged.entry(id).expect("it").parent().id(), bin);
+        }
+    };
+    let (ours, theirs) = two();
+    let merged = without_a_word(&ours, &theirs, id);
+    assert_eq!(value(&merged, id, fields::PASSWORD), "ours");
+    // The version from before is gone.
+    let (mut ours, theirs) = two();
+    ours.entry_mut(id).expect("it").history = None;
+    is_asked(&ours, &theirs);
+    // It has no time, or is later than the one that came after it.
+    for time in [None, Some(at(11))] {
+        let (mut ours, theirs) = two();
+        let mut entry = ours.entry_mut(id).expect("it");
+        let mut versions = entry.history.take().expect("some").get_entries().clone();
+        versions[0].times.last_modification = time;
+        entry.history = Some(history::history_of(versions));
+        drop(entry);
+        is_asked(&ours, &theirs);
+    }
+    // Theirs was taken back in between, before ours or after it.
+    let (ours, mut theirs) = two();
+    set(&mut theirs, id, 13, fields::PASSWORD, "another");
+    set(&mut theirs, id, 14, fields::PASSWORD, "theirs");
+    is_asked(&ours, &theirs);
+}
