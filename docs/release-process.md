@@ -472,7 +472,7 @@ module alone does not stop the build.
 Before cargo builds anything, `scripts/library-list.py` lists the Rust libraries
 that a release links, with the texts of their licenses, for the window "About
 FerrisPass". It needs `python3`, which comes with Xcode, and stops the build when
-it finds no text for a license.
+it finds no text for a license or cannot read what a crate says about it.
 
 `--skip-notarize` leaves out notarization, stapling and the final Gatekeeper
 check, and still builds the updater artefacts: `.app.tar.gz`, the CLI archive

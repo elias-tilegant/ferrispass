@@ -32,7 +32,11 @@ FerrisPass sends nothing. Both ways open GitHub in the browser, with addresses t
 
 The texts of FerrisPass itself, the two fonts and the icons are in the app. "Software by others" is the list of the Rust libraries that are linked into it. `scripts/build-mac.sh` makes it before the build and puts it into the app, where the signature covers it. An app that was built by hand has no list, and the row is not there.
 
-The script asks cargo which crates a release has: no build scripts, no macros, no tests. It needs `python3`, `cargo` and `rustc`, installs nothing and builds nothing. The texts are the files in each crate. A crate that brings none, or only names its license, gets the text of the MIT or the Apache license with the names of its authors. For any other license without a text the script fails, and with it the release. What cargo takes from a repository is shown with its commit instead of a version.
+The script asks cargo which crates a release has: no build scripts, no macros, no tests. It needs `python3`, `cargo` and `rustc`, installs nothing and builds nothing. What cargo takes from a repository is shown with its commit instead of a version.
+
+The texts are the files in each crate. NOTICE, COPYRIGHT and PATENTS go along and do not count as a license. What a crate says about its license is read as an expression: of "MIT OR Apache-2.0" one text is enough, of "Apache-2.0 AND ISC" both have to be there. The script knows the text of a license by a sentence in it. A crate from a repository may have its license at the root of that. Where the MIT or the Apache license is still missing, it is added with the names of the authors.
+
+The script fails, and the release with it, for a license without a text or with one it does not know, and for a file that is not text in UTF-8 or Latin-1. It names the crate. `tests/library_list.rs` runs it with every full test run, so that this shows when a library is added and not on the day of a release.
 
 ## Left to check on a Mac
 
