@@ -246,7 +246,7 @@ impl Judge<'_> {
             // the other one stays among them.
             let is_told = lines.have_one_in_common();
             let mix = weighed.by_what_came_later(|part| {
-                let by_the_entry = Some(lead).filter(|_| !secret(part));
+                let by_the_entry = (!secret(part)).then_some(lead);
                 let later = is_told.then(|| lines.got_later(part)).flatten();
                 later.or(by_the_entry)
             });

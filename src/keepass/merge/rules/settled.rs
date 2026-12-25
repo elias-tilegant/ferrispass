@@ -93,7 +93,6 @@ fn the_attachments_of_both_sides_are_counted() {
     change(&mut theirs, id, 3, |_| {});
     let mut entry = theirs.entry_mut(id).expect("it");
     entry.remove_attachment_by_name("removed");
-    drop(entry);
     set(&mut ours, id, 5, fields::PASSWORD, "ours");
     set(&mut theirs, id, 6, fields::PASSWORD, "theirs");
     let question = comes_out_as_said(&ours, &theirs, id);
@@ -109,19 +108,16 @@ fn a_time_that_is_missing_does_not_stop_the_merge() {
     let mut theirs = ours.clone();
     let mut entry = ours.entry_mut(id).expect("it");
     entry.times.last_modification = None;
-    drop(entry);
     let mut entry = theirs.entry_mut(id).expect("it");
     let item = CustomDataItem {
         value: Some(CustomDataValue::String("took 1 against 2".into())),
         last_modification_time: None,
     };
     entry.custom_data.insert("FerrisPass.Answer.3".into(), item);
-    drop(entry);
     for ahead in [0, 1, 0, 1] {
         let now = Times::now() + TimeDelta::seconds(ahead);
         let mut entry = theirs.entry_mut(id).expect("it");
         entry.times.last_modification = Some(now);
-        drop(entry);
         let report = diff(&ours, &theirs);
         assert_eq!(report.questions(), []);
         let merged = apply(&ours, &theirs, &Answers::default(), &report).expect("the merge");

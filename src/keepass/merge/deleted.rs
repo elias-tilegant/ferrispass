@@ -106,7 +106,7 @@ impl Record {
     }
 
     /// Somebody was asked about this deletion, and has agreed to it.
-    pub(super) fn as_the_answer_to(mut self, deletion: NaiveDateTime) -> Self {
+    pub(super) fn answering(mut self, deletion: NaiveDateTime) -> Self {
         self.answers = Some(seconds(Some(deletion)));
         self
     }

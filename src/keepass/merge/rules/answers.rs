@@ -382,7 +382,6 @@ fn with_an_invented_answer(theirs: &Database, id: EntryId, text: String) -> Data
     let key = format!("FerrisPass.Answer.{}", seconds(Some(at(7))));
     let mut entry = theirs.entry_mut(id).expect("it");
     entry.custom_data.insert(key, item);
-    drop(entry);
     theirs
 }
 
@@ -436,7 +435,6 @@ fn what_nobody_can_read_does_not_go_back_and_forth() {
             version.custom_data.clone_from(&of_now);
         }
         entry.history = Some(history::history_of(versions));
-        drop(entry);
         db
     };
     let (base, id) = vault();
@@ -480,7 +478,6 @@ fn an_answer_says_nothing_about_what_was_the_same() {
     let (mut base, id) = vault();
     let mut entry = base.entry_mut(id).expect("it");
     entry.set_protected("PIN", "1234");
-    drop(entry);
     let [mut one, mut two, mut three] = [base.clone(), base.clone(), base];
     set(&mut one, id, 5, fields::PASSWORD, "one");
     change(&mut two, id, 10, |entry| {

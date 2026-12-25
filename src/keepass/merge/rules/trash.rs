@@ -91,7 +91,6 @@ fn in_the_trash_a_list_that_has_lost_its_start_says_nothing() {
         assert_eq!(versions.len(), 3);
         versions.drain(..3 - left);
         entry.history = Some(history::history_of(versions));
-        drop(entry);
         let report = diff(&first, &third);
         let is_asked = !report.questions().is_empty();
         assert_eq!(is_asked, left == 1, "{left}");

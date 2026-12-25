@@ -532,7 +532,6 @@ fn a_move_since_the_last_exchange_is_asked_about_when_nothing_says_what_was_know
     let mut entry = ours.entry_mut(id).expect("it");
     entry.move_to(root).expect("a folder");
     entry.times.location_changed = Some(at(5));
-    drop(entry);
     delete_elsewhere(&mut theirs, id, 7);
     let known = |minute| Known {
         together: Some(at(minute)),
@@ -597,7 +596,6 @@ fn to_keep_a_folder_and_to_delete_it_are_asked_about() {
     let mut it = base.group_mut(to).expect("it");
     it.times.last_modification = Some(at(0));
     it.times.location_changed = Some(at(0));
-    drop(it);
     let mut gone = base.clone();
     let record = deleted::Record::of_folder(&gone.group(work).expect("it"), at(8));
     gone.group_mut(work).expect("it").remove();
@@ -606,7 +604,6 @@ fn to_keep_a_folder_and_to_delete_it_are_asked_about() {
     let mut folder = base.group_mut(work).expect("it");
     folder.move_to(to).expect("it");
     folder.times.location_changed = Some(at(5));
-    drop(folder);
     let question = asked(&base, &gone, &Known::default());
     assert!(question.deleted.is_some());
     let [kept, went] = [(20, Side::Local), (30, Side::Remote)].map(|(minute, side)| {
@@ -842,7 +839,6 @@ fn a_clock_ahead_does_not_make_a_password_look_pushed_out() {
     let (mut base, id) = vault();
     let mut entry = base.entry_mut(id).expect("it");
     entry.times.last_modification = Some(at(FAR_AHEAD));
-    drop(entry);
     let (mut ours, mut gone) = (base.clone(), base);
     set(&mut ours, id, 16, fields::PASSWORD, "for two minutes");
     set(&mut ours, id, 18, fields::PASSWORD, "first");
@@ -851,7 +847,6 @@ fn a_clock_ahead_does_not_make_a_password_look_pushed_out() {
     let mut versions = entry.history.take().expect("some").get_entries().clone();
     versions.sort_by_key(|version| version.times.last_modification);
     entry.history = Some(history::history_of(versions));
-    drop(entry);
     set(&mut gone, id, FAR_AHEAD + 5, fields::NOTES, "a note");
     delete_for_good(&mut gone, id, FAR_AHEAD + 10);
     let question = asked(&ours, &gone, &NOBODY_KNOWS());
