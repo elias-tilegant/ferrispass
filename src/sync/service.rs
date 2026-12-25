@@ -295,12 +295,13 @@ pub fn prepare_icloud_connect(
 /// Publish an already-open local vault to a brand-new iCloud Drive path.
 /// The local vault remains the working copy. If config persistence fails,
 /// remove only the remote whose bytes still match this publication.
-/// [`take_back_from_icloud`] undoes it.
+/// [`take_back_from_icloud`] undoes it, but not the folder. That one is returned
+/// if it was made for the copy.
 pub fn publish_icloud_binding(
     local_path: &Path,
     remote_path: &Path,
     local_bytes: &Arc<Vec<u8>>,
-) -> Result<SyncConfig, NotCopied> {
+) -> Result<(SyncConfig, Option<PathBuf>), NotCopied> {
     let has_none = |found: Option<SyncConfig>| match found {
         Some(_) => Err(already_configured(local_path)),
         None => Ok(()),
@@ -326,10 +327,15 @@ pub fn publish_icloud_binding(
     })
     .unwrap_or_else(|reason| Err(ConfigError::from(reason).into()));
     let Err(why) = tied else {
-        return Ok(config);
+        return Ok((config, remote.new_folder));
     };
     Err(match take_back_the_file(&config, &[]) {
-        Ok(()) => why.into(),
+        Ok(()) => {
+            if let Some(folder) = remote.new_folder {
+                icloud::remove_if_empty(&folder);
+            }
+            why.into()
+        }
         Err(_) => copy_stays(&config, why),
     })
 }
@@ -1278,7 +1284,8 @@ mod tests {
 
         fn publish(&self) -> Result<SyncConfig, NotCopied> {
             let bytes = Arc::new(fs::read(self.vault()).unwrap());
-            publish_icloud_binding(&self.vault(), Path::new("/drive/Haus.kdbx"), &bytes)
+            let there = Path::new("/drive/Haus.kdbx");
+            publish_icloud_binding(&self.vault(), there, &bytes).map(|(made, _)| made)
         }
 
         fn settings(&self) -> Option<SyncConfig> {

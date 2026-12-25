@@ -20,7 +20,7 @@ use crate::app::AppState;
 use crate::app::connect::copy::{Ask, Cloud, FirstCopy, Page};
 use crate::app::start::places::Places;
 use crate::app::start::{Folders, Place};
-use crate::app::state::{Copied, CopyNumber, FirstSync};
+use crate::app::state::{Copied, CopyNumber, FirstSync, Made};
 use crate::sync::auth::AccessToken;
 use crate::sync::graph::new_file::NotMade;
 use crate::sync::service::NotCopied;
@@ -193,8 +193,13 @@ impl CopyService {
                         if Places::beside(&open).is_free(&there).is_err() {
                             return Err(NotMade::NameIsTaken.into());
                         }
-                        let made = service::publish_icloud_binding(vault, &there, bytes)?;
-                        Ok((made, AccessToken::provider_placeholder()))
+                        let (settings, new_folder) =
+                            service::publish_icloud_binding(vault, &there, bytes)?;
+                        Ok(Made {
+                            settings,
+                            token: AccessToken::provider_placeholder(),
+                            new_folder,
+                        })
                     };
                     state.copy_to_a_cloud(&vault, make, cx)
                 })
@@ -204,8 +209,12 @@ impl CopyService {
                 self.state.update(cx, |state, cx| {
                     let make = move |vault: &Path, bytes: &_| {
                         let token = service::good_for_a_copy(token)?;
-                        let made = service::copy_to_onedrive(vault, &name, bytes, &token)?;
-                        Ok((made, token))
+                        let settings = service::copy_to_onedrive(vault, &name, bytes, &token)?;
+                        Ok(Made {
+                            settings,
+                            token,
+                            new_folder: None,
+                        })
                     };
                     state.copy_to_a_cloud(&vault, make, cx)
                 })

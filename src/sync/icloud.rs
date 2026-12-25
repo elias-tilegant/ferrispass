@@ -50,6 +50,8 @@ pub struct ICloudRead {
     pub bytes: Vec<u8>,
     pub revision: String,
     pub refreshed_bookmark: String,
+    /// The folder, if it was made for this file just now.
+    pub new_folder: Option<PathBuf>,
 }
 
 /// Redacted by hand: `bytes` is the whole KDBX file and `refreshed_bookmark`
@@ -243,6 +245,7 @@ pub fn read(bookmark: &str) -> Result<ICloudRead, ICloudError> {
         revision: revision(&bytes),
         bytes,
         refreshed_bookmark,
+        new_folder: None,
     })
 }
 
@@ -312,10 +315,19 @@ pub fn create_remote(path: &Path, bytes: &[u8]) -> Result<ICloudRead, ICloudErro
     };
     let created = create_in(folder, path, bytes);
     if created.is_err() && is_new {
-        // Only while it is empty.
-        let _ = fs::remove_dir(folder);
+        remove_if_empty(folder);
     }
-    created
+    created.map(|file| ICloudRead {
+        new_folder: is_new.then(|| folder.to_path_buf()),
+        ..file
+    })
+}
+
+/// For a folder that was made for a file which is gone again. Somebody can have put
+/// something else there by then, and it stays.
+pub fn remove_if_empty(folder: &Path) {
+    // macOS deletes no other one this way.
+    let _ = fs::remove_dir(folder);
 }
 
 fn create_in(folder: &Path, path: &Path, bytes: &[u8]) -> Result<ICloudRead, ICloudError> {
@@ -874,6 +886,7 @@ mod tests {
             bytes: bytes.to_vec(),
             revision: revision(bytes),
             refreshed_bookmark: "bookmark".into(),
+            new_folder: None,
         };
 
         let ok = published_or_conflict(ours, read_back(ours)).expect("our own write");
@@ -892,6 +905,7 @@ mod tests {
             bytes: b"KDBX-ciphertext-marker".to_vec(),
             revision: "rev-1".into(),
             refreshed_bookmark: "bookmark-secret-marker".into(),
+            new_folder: None,
         };
 
         let rendered = format!("{read:?}");
