@@ -60,8 +60,15 @@ pub(super) fn would_stay(
     [here, there]: &mut [Contents; 2],
 ) -> bool {
     let caps = [ours, theirs].map(|entry| history_cap(entry.database()).unwrap_or(usize::MAX));
-    let mut lists = [keys(ours, here), keys(theirs, there)];
     let now = [key(ours, here), key(theirs, there)];
+    // The merge puts a list right before it drops anything.
+    let mut lists = [(ours, here), (theirs, there)].map(|(entry, contents)| {
+        let earlier = oldest_first(entry);
+        earlier
+            .iter()
+            .map(|it| key(it, contents))
+            .collect::<Vec<_>>()
+    });
     let lost = usize::from(loses == Side::Remote);
     for side in 0..2 {
         if side == lost || is_mixed {

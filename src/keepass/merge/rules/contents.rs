@@ -370,3 +370,39 @@ fn the_first_and_the_last_time_a_file_can_hold() {
         }
     }
 }
+
+/// 0.9.5 leaves the earlier versions the wrong way round. The merge puts them
+/// right and then drops what is too much, so what stays has to be counted in
+/// that order.
+#[test]
+fn what_stays_is_counted_in_the_order_the_merge_makes() {
+    let (base, id) = vault();
+    let (mut ours, mut theirs) = (base.clone(), base);
+    set(&mut ours, id, 7, fields::PASSWORD, "ours");
+    for (minute, password) in [(5, "one"), (8, "two"), (9, "three")] {
+        set(&mut theirs, id, minute, fields::PASSWORD, password);
+    }
+    let bin = trash(&theirs);
+    relocate(&mut theirs, id, 10, bin);
+    let mut entry = theirs.entry_mut(id).expect("it");
+    let mut versions = entry.history.take().expect("some").get_entries().clone();
+    // Nothing in common is left.
+    versions.remove(0);
+    versions.reverse();
+    assert_eq!(versions.len(), 3);
+    entry.history = Some(history::history_of(versions));
+    drop(entry);
+    for db in [&mut ours, &mut theirs] {
+        db.meta.history_max_items = Some(2);
+    }
+    for (here, there, thrown_away) in [
+        (&ours, &theirs, Side::Remote),
+        (&theirs, &ours, Side::Local),
+    ] {
+        let question = asked(here, there, &Known::default());
+        assert_eq!(whats(&question), [What::Password]);
+        // The other password would be gone, so nobody may decide that alone.
+        let merged = answered(here, there, &Known::default(), thrown_away);
+        assert_eq!(passwords_before(&merged, id), ["three", "two"]);
+    }
+}
