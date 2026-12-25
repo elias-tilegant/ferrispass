@@ -1,6 +1,7 @@
 //! What is left of the old window in the new one.
 
 use std::collections::BTreeSet;
+use std::path::Path;
 
 use gpui::TestAppContext;
 
@@ -9,9 +10,35 @@ use super::lock_tests::{bench, document, lock_over_a_save_that_fails, shell, vau
 use super::*;
 use crate::app::VaultStatus;
 use crate::tr;
+use crate::ui::ds::components::probe;
 use crate::ui::screens::drawn;
 use crate::ui::vm::start::no_vault;
 use crate::ui::windows::main::tests::{consultant, open};
+
+/// Connecting lies over the old window and not over the new one. Whoever asks
+/// only whether there is a dialog forgets that, and the keyboard goes where
+/// nothing is drawn.
+#[test]
+fn one_place_knows_what_lies_over_the_window() {
+    let ui = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui");
+    let mut files = Vec::new();
+    for folder in ["legacy/shell", "windows"] {
+        probe::rust_files(&ui.join(folder), &mut files);
+    }
+    let mut asks = Vec::new();
+    for file in files {
+        let name = file.file_name().unwrap_or_default().to_string_lossy();
+        if name.ends_with("tests.rs") || file.components().any(|it| it.as_os_str() == "tests") {
+            continue;
+        }
+        let code = std::fs::read_to_string(&file).expect("a source file");
+        let code: String = code.split_whitespace().collect();
+        let times = code.matches("overlay().is_active()").count();
+        asks.extend(vec![name.into_owned(); times]);
+    }
+    // The window would ask for a vault by itself, and that ends every wait.
+    assert_eq!(asks, ["lock_screen.rs"]);
+}
 
 /// Each has a page of its own that is on its way.
 const STILL_THERE: [&str; 2] = ["conflict", "file_conflict"];

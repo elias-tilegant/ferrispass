@@ -47,7 +47,7 @@ impl AppShell {
         let is_open = matches!(state.vault_status(), VaultStatus::Open { .. });
         // A lock takes a draft with it.
         let writes = is_open && self.entry_form_is_dirty(cx);
-        if writes || holds_something(state.overlay()) {
+        if writes || self.lies_over(cx).is_some_and(holds_something) {
             self.tell(tr!("news.close_this_first"), window, cx);
             return;
         }
@@ -57,9 +57,7 @@ impl AppShell {
                 .state
                 .update(cx, |state, cx| state.open_overlay(page, cx));
         };
-        self.state.update(cx, |state, cx| {
-            state.close_overlay(cx);
-        });
+        self.uncover(cx);
         // The view hears a moment later that the dialog is gone.
         window.defer(cx, move |window, cx| {
             view.update(cx, |view, cx| view.open_news(about, window, cx));

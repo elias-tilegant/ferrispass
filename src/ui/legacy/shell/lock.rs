@@ -116,7 +116,7 @@ impl AppShell {
     /// field is hidden or behind a modal, so the focus stays where it is.
     pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let state = self.state.read(cx);
-        if state.vault_browser().is_some() && !state.overlay().is_active() {
+        if state.vault_browser().is_some() && !self.is_covered(cx) {
             self.search_input
                 .update(cx, |input, cx| input.focus(window, cx));
         }

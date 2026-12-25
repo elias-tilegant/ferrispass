@@ -452,7 +452,7 @@ impl MainView {
         let (session, covered, asked) = self.state.update(cx, |state, _| {
             (
                 state.open_vault().map(|vault| vault.id()),
-                state.overlay().is_active(),
+                state.overlay().lies_over_the_new_window(),
                 state.take_show_request(),
             )
         });

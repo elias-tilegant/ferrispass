@@ -147,7 +147,27 @@ impl AppShell {
     /// are the view's then.
     pub(super) fn shown_main_view(&self, window: &Window, cx: &App) -> Option<Entity<MainView>> {
         self.drawn_main_view(window, cx)
-            .filter(|_| !self.state.read(cx).overlay().is_active())
+            .filter(|_| !self.is_covered(cx))
+    }
+
+    /// What lies over the vault or the lock screen in this window. Whatever
+    /// depends on that asks here.
+    pub(super) fn lies_over<'a>(&self, cx: &'a App) -> Option<&'a Overlay> {
+        let overlay = self.state.read(cx).overlay();
+        let lies_over = match self.has_the_new_window() {
+            true => overlay.lies_over_the_new_window(),
+            false => overlay.is_active(),
+        };
+        lies_over.then_some(overlay)
+    }
+
+    pub(super) fn is_covered(&self, cx: &App) -> bool {
+        self.lies_over(cx).is_some()
+    }
+
+    /// Closes what lies over it, and nothing that is under way elsewhere.
+    pub(super) fn uncover(&self, cx: &mut Context<Self>) -> bool {
+        self.is_covered(cx) && self.state.update(cx, |state, cx| state.close_overlay(cx))
     }
 
     /// A dialog over the view. Tab stays in it: the view behind it can be
@@ -166,8 +186,7 @@ impl AppShell {
     /// change of the state, before the dialog is drawn: a field of its own
     /// that has the focus already is not in the window yet.
     pub(super) fn dialog_takes_the_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let overlay = self.state.read(cx).overlay();
-        let dialog = overlay.is_active().then(|| std::mem::discriminant(overlay));
+        let dialog = self.lies_over(cx).map(std::mem::discriminant);
         if std::mem::replace(&mut self.dialog_seen, dialog) == dialog
             || dialog.is_none()
             || self.drawn_main_view(window, cx).is_none()

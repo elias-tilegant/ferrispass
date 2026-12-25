@@ -416,7 +416,8 @@ impl AppShell {
                 // Auto-mask: if the user moves to a different entry (or
                 // locks the vault), drop any reveal we held. Compared by
                 // id so re-renders against the same entry don't trigger.
-                let (current_id, vault, editor_is_open, covered) = {
+                let covered = shell.is_covered(cx);
+                let (current_id, vault, editor_is_open) = {
                     let state = state.read(cx);
                     (
                         state.vault_browser().and_then(|b| b.selected_entry_id),
@@ -425,7 +426,6 @@ impl AppShell {
                             state.overlay(),
                             Overlay::AddEntry | Overlay::EditEntry { .. }
                         ),
-                        state.overlay().is_active(),
                     )
                 };
                 // Reacting to a state change, not to a paint: this writes

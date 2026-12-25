@@ -207,7 +207,7 @@ impl AppShell {
         let state = self.state.read(cx);
         // A menu choice or panel opening can intervene between scheduling
         // and this deferred turn. Check the current visit again.
-        if state.overlay().is_active()
+        if self.is_covered(cx)
             || state
                 .automatic_biometric_unlock_path(
                     self.settings(cx).biometric_allow_passcode_fallback,
@@ -286,7 +286,7 @@ impl AppShell {
                         self.settings(cx).biometric_allow_passcode_fallback,
                     )
                     .filter(|_| kdf_ready),
-                state.overlay().is_active(),
+                self.is_covered(cx),
                 state.pending_unlock_path().is_some(),
             )
         };

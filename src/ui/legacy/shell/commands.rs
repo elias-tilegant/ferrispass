@@ -43,7 +43,7 @@ impl Commands<'_, '_> {
         let listener = self.cx.listener(move |shell, action: &A, window, cx| {
             if shell.lock_screen_fades() {
                 // It is gone in a moment, and nobody has read an entry yet.
-            } else if shell.state.read(cx).overlay().is_active() {
+            } else if shell.is_covered(cx) {
                 shell.tell(refusal(), window, cx);
             } else if shell.has_the_new_window() && shell.state.read(cx).open_vault().is_none() {
                 // The lock screen is there, and no entry is behind it.

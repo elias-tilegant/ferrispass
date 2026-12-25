@@ -372,7 +372,7 @@ impl MainView {
     /// Whether a dialog lies over the window, also one that opened after the
     /// last frame.
     pub(super) fn is_covered(&self, cx: &App) -> bool {
-        self.covered || self.state.read(cx).overlay().is_active()
+        self.covered || self.state.read(cx).overlay().lies_over_the_new_window()
     }
 
     /// The way in for whatever uses or changes the entry that is shown, by a

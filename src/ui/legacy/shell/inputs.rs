@@ -332,14 +332,14 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if holds_something(self.state.read(cx).overlay()) {
+        if self.lies_over(cx).is_some_and(holds_something) {
             self.state.update(cx, |state, cx| {
                 state.leave_notice(words, About::Nothing);
                 cx.notify();
             });
             return;
         }
-        self.state.update(cx, |state, cx| state.close_overlay(cx));
+        self.uncover(cx);
         self.answer(words, window, cx);
     }
 

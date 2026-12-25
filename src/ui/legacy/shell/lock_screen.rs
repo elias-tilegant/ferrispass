@@ -187,7 +187,7 @@ impl AppShell {
             password_focused: facts.password_focused,
             enrolled: facts.enrolled,
             enrolment_pending: state.pending_biometric_enrollment(),
-            uncovered: !state.overlay().is_active(),
+            uncovered: !self.is_covered(cx),
         })
     }
 
@@ -366,6 +366,7 @@ impl AppShell {
             VaultStatus::Error { .. } => self.has_the_new_window(),
             _ => false,
         };
+        // So would the wait for a file that has another window.
         if !shows_nothing || state.overlay().is_active() {
             return;
         }
@@ -391,7 +392,7 @@ impl AppShell {
         let state = self.state.read(cx);
         let cost = state
             .kdf_confirmation_for_pending()
-            .filter(|_| !state.overlay().is_active());
+            .filter(|_| !self.is_covered(cx));
         let typing = !self.password_input.read(cx).value().is_empty();
         let now = cx.background_executor().now();
         self.visit.cost = CostOnScreen::next(self.visit.cost, cost, typing, now);
@@ -449,7 +450,7 @@ impl AppShell {
                     view.update(cx, |view, cx| view.say(words, cx));
                 }
             }
-            if !self.state.read(cx).overlay().is_active() {
+            if !self.is_covered(cx) {
                 window.focus(&self.focus_handle, cx);
             }
             self.visit.vault = vault;
@@ -516,7 +517,7 @@ impl AppShell {
         if locked_vault(state).is_none() {
             return Shown::Nothing;
         }
-        if state.overlay().is_active() {
+        if self.is_covered(cx) {
             return Shown::Covered;
         }
         let facts = self.lock_facts(window, cx);
@@ -824,7 +825,7 @@ impl AppShell {
         let (Some(path), true) = (&left.vault, window.is_window_active()) else {
             return;
         };
-        if self.state.read(cx).overlay().is_active() {
+        if self.is_covered(cx) {
             return;
         }
         let input = left.sent_by.unwrap_or(Input::System);

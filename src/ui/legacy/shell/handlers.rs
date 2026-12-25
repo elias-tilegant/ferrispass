@@ -103,7 +103,7 @@ impl AppShell {
         // handles its `PressEnter` event; let it own the keystroke. A button
         // with the focus gets Return as a press, once for each time the key
         // goes down.
-        if self.state.read(cx).overlay().is_active() {
+        if self.is_covered(cx) {
             let in_a_field = window
                 .context_stack()
                 .iter()
@@ -156,7 +156,7 @@ impl AppShell {
     ) {
         // Same overlay gate as `submit_password`: don't fire while
         // an overlay's own Input owns the keystroke.
-        if self.state.read(cx).overlay().is_active() {
+        if self.is_covered(cx) {
             return;
         }
         self.submit_biometric_unlock(window, cx);
@@ -239,8 +239,7 @@ impl AppShell {
         if self.entry_draft_blocks_close(cx) {
             return;
         }
-        let closed = self.state.update(cx, |state, cx| state.close_overlay(cx));
-        if closed {
+        if self.uncover(cx) {
             return;
         }
         if self.waiting_lock(cx).is_some() {

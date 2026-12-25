@@ -1314,6 +1314,13 @@ impl Overlay {
     pub fn is_active(&self) -> bool {
         !matches!(self, Overlay::None)
     }
+
+    /// Whether it lies over the vault or the lock screen in the new window.
+    /// Connecting does not: another window shows it, and it can wait for
+    /// minutes there.
+    pub fn lies_over_the_new_window(&self) -> bool {
+        self.is_active() && *self != Overlay::Connect
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

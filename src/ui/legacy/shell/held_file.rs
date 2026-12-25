@@ -24,7 +24,7 @@ impl AppShell {
         let Some(view) = &self.main_view else {
             return false;
         };
-        !state.overlay().is_active()
+        !self.is_covered(cx)
             && match state.vault_status() {
                 VaultStatus::Open { .. } => !view.read(cx).is_editing(),
                 VaultStatus::AwaitingPassword { .. } => true,
