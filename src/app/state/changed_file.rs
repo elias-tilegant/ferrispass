@@ -170,7 +170,7 @@ impl AppState {
         let file = match file {
             Ok(file) => file,
             Err(why) => {
-                self.forget_questions(merge.vault, false);
+                self.nobody_asks(merge.vault, false);
                 return self.leave_the_file(merge, why.trouble, why.message, cx);
             }
         };
@@ -252,7 +252,7 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         let message = format!("Merge blocked: {error}");
-        self.forget_questions(merge.vault, false);
+        self.nobody_asks(merge.vault, false);
         self.leave_the_file(merge, SaveTrouble::ChangedElsewhere, message, cx);
     }
 

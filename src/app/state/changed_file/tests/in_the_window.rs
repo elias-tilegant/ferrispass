@@ -533,8 +533,8 @@ fn an_edit_waits_for_the_version_it_is_about(cx: &mut TestAppContext) {
 }
 
 /// The other program takes its change back, or it has gone on from ours. There
-/// is nothing to decide any more, and the next save is an ordinary one. The
-/// entry can be edited once the vault has what is new.
+/// is nothing to decide any more, and the next save is an ordinary one. Whoever
+/// wanted to edit the entry has decided nothing, so no editor opens by itself.
 #[gpui::test]
 fn a_question_can_go_by_itself(cx: &mut TestAppContext) {
     let app = window(cx);
@@ -563,61 +563,19 @@ fn a_question_can_go_by_itself(cx: &mut TestAppContext) {
         } else {
             "ours"
         };
-        app.state.update(cx, |state, cx| state.save_on_request(cx));
-        let mut ready = None;
-        while ready.is_none() && cx.executor().tick() {
-            ready = app.state.update(cx, |state, _| state.take_ready(vault));
-        }
-        assert_eq!(ready, Some((about(file.bank), Then::Edit)));
-        app.state.update(cx, |state, _| {
-            let vault = state.document_for_test().database();
-            assert_eq!(username(vault, file.bank).as_deref(), Some(expected));
-        });
-        cx.run_until_parked();
+        app.save(cx);
         app.is_saved(&file, cx);
+        assert_eq!(
+            username(&file.saved(), file.bank).as_deref(),
+            Some(expected)
+        );
         assert_eq!(app.page(cx), None);
+        app.state.update(cx, |state, cx| {
+            assert_eq!(state.take_ready(vault), None);
+            assert!(!state.decide_first(&entry, Then::Edit, cx));
+        });
         assert_eq!(app.settled(cx), [], "nobody has decided it");
     }
-}
-
-/// A merge without a question does not get into the vault, because somebody
-/// goes on working in it or because the file cannot be written. Nobody knows
-/// when it will, so whoever wanted to edit an entry has to say so again.
-#[gpui::test]
-fn a_wish_goes_with_a_merge_that_does_not_come(cx: &mut TestAppContext) {
-    let app = window(cx);
-    let mut overtaken = 0;
-    for step in 0..STEPS {
-        let file = app.open(&format!("{step}.kdbx"), cx);
-        let before = file.read();
-        app.change_the_same_thing(&file, cx);
-        app.save(cx);
-        let vault = app.vault(cx);
-        let entry = EntryInVault {
-            vault,
-            id: file.bank.to_string().into(),
-        };
-        app.state
-            .update(cx, |state, cx| state.decide_first(&entry, Then::Edit, cx));
-        file.write(&before);
-        app.state.update(cx, |state, cx| state.save_on_request(cx));
-        for _ in 0..step {
-            cx.executor().tick();
-        }
-        let ready =
-            |cx: &mut TestAppContext| app.state.update(cx, |state, _| state.take_ready(vault));
-        let was_asking = app.page(cx).is_some();
-        let was_ready = ready(cx).is_some();
-        app.change_here(file.papers, "goes on", cx);
-        cx.run_until_parked();
-        app.save(cx);
-        app.is_saved(&file, cx);
-        if !was_asking && !was_ready {
-            overtaken += 1;
-            assert_eq!(ready(cx), None, "step {step}");
-        }
-    }
-    assert!(overtaken > 0, "no step was in between");
 }
 
 /// The same with the copy in the cloud. Either it is the one of the last sync

@@ -42,17 +42,6 @@ pub(super) enum MergeSaved {
     },
 }
 
-impl MergeSaved {
-    fn is_installed(&self) -> bool {
-        match self {
-            Self::InTheFile { installed, .. }
-            | Self::Unconfirmed { installed, .. }
-            | Self::NotSaved { installed, .. } => *installed,
-            Self::Overtaken => false,
-        }
-    }
-}
-
 /// The part that runs in the background: decodes the icons that came with the
 /// merge, which can take seconds, and saves it. In this order, so that nothing
 /// holds up installing the merge once its file is there. "Discard changes and
@@ -78,19 +67,6 @@ impl AppState {
     /// `merged` is what the vault becomes. There is none if its decoding was
     /// aborted.
     pub(super) fn finish_merge_save(
-        &mut self,
-        merge: MergeSave,
-        merged: Option<DecodedDatabase>,
-        result: Result<SaveReceipt, SaveError>,
-        cx: &mut Context<Self>,
-    ) -> MergeSaved {
-        let vault = merge.vault;
-        let ended = self.install_or_not(merge, merged, result, cx);
-        self.a_merge_has_ended(vault, ended.is_installed());
-        ended
-    }
-
-    fn install_or_not(
         &mut self,
         merge: MergeSave,
         merged: Option<DecodedDatabase>,

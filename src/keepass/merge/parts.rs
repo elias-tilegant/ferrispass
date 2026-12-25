@@ -136,6 +136,17 @@ pub(crate) fn is_kept(value: &Value<String>) -> bool {
     }
 }
 
+/// Whether a field is hidden. One with nothing in it is not: the file has no
+/// such field.
+pub(super) fn is_hidden(value: &Value<String>) -> bool {
+    value.is_protected() && is_kept(value)
+}
+
+/// Whether there is something for the other side's cover to hide.
+pub(super) fn is_open(value: &Value<String>) -> bool {
+    !value.is_protected() && is_kept(value)
+}
+
 /// The parts of one version, with what is known of the contents of the
 /// database it is from.
 pub(super) fn parts<'a>(version: &'a EntryRef<'_>, contents: &mut Contents) -> Parts<'a> {
@@ -247,7 +258,7 @@ pub(super) fn is_secret(part: Part<&str>, versions: &[&EntryRef<'_>]) -> bool {
                 || versions
                     .iter()
                     .filter_map(|version| version.fields.get(key))
-                    .any(Value::is_protected)
+                    .any(is_hidden)
         }
         _ => false,
     }

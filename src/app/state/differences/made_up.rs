@@ -37,7 +37,7 @@ impl AppState {
     /// own. Without a question nobody asks any more.
     pub(crate) fn make_up(&mut self, vault: OpenVaultId, all: MadeUp) {
         let stamp = self.decisions.next_stamp();
-        self.decisions.wishes.remove(&vault.0);
+        self.decisions.ready.remove(&vault.0);
         if all.questions.is_empty() {
             self.decisions.held.remove(&vault.0);
             return;
@@ -68,15 +68,6 @@ impl AppState {
             }
         }
         asked.again = all.again;
-        if let Some((thing, then)) = all.then {
-            let is_ready = false;
-            let wish = Wish {
-                thing,
-                then,
-                is_ready,
-            };
-            self.decisions.wishes.insert(vault.0, wish);
-        }
         let held = Held {
             theirs: Rc::new(theirs),
             asked,
@@ -85,6 +76,7 @@ impl AppState {
                 Phase::Saving | Phase::Failed(_) => Way::InTheVault(LATER),
             },
             stamp,
+            wish: all.then,
         };
         self.decisions.held.insert(vault.0, held);
     }
