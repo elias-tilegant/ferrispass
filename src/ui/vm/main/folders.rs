@@ -126,6 +126,11 @@ impl Deleted {
     }
 }
 
+/// What the window calls a folder that has this name in the vault.
+pub fn folder_name(name: &str) -> SharedString {
+    shown_name(&super::names::name(name))
+}
+
 /// The name, or the words for a folder without one that can be read.
 pub(super) fn shown_name(own_name: &SharedString) -> SharedString {
     if own_name.is_empty() {

@@ -34,6 +34,8 @@ pub struct SaveButton {
     keys: &'static str,
     /// Fewer words for a narrow entry.
     short: Option<SharedString>,
+    /// What VoiceOver reads after the label, where the bar does not show it.
+    unsaved: Option<SharedString>,
     narrow: bool,
     calm: bool,
     ringed: bool,
@@ -45,6 +47,7 @@ impl SaveButton {
             press: Press::new(id, label),
             keys: "cmd-s",
             short: None,
+            unsaved: None,
             narrow: false,
             calm: false,
             ringed: false,
@@ -156,6 +159,7 @@ impl RenderOnce for SaveButton {
         spoken(
             button
                 .active(|style| style.opacity(PRESSED_OPACITY))
+                .when_some(self.unsaved, |this, count| this.aria_value(count))
                 .aria_keyshortcuts(keys),
         )
         .children((ringed || ring).then(|| outside_ring(colors.focus_ring.hsla, None)))
@@ -262,6 +266,16 @@ impl RenderOnce for EditBar {
             shape.label() + shape.gap()
         };
         self.save.narrow = shape.narrow();
+        // The labels of the fields say what changed where the bar has no room
+        // to count. They are not heard from up here, so the button has it.
+        let full = shape.step() == EntryStep::Full;
+        let counts = !stacked && (full || !matches!(self.says, Says::Count(_, _, false)));
+        if let Says::Count(words, ..) = &self.says
+            && !words.is_empty()
+            && !counts
+        {
+            self.save.unsaved = Some(words.clone());
+        }
         let verbs: Vec<_> = self
             .verbs
             .into_iter()
@@ -295,12 +309,22 @@ impl RenderOnce for EditBar {
             .gap_x(u(dimension::SPACE_4));
         let verbs = verbs.into_iter().map(IntoElement::into_any_element);
         let verbs = verbs.chain([save.into_any_element()]);
+        let verbs = div()
+            .debug_selector(|| "fp-edit-verbs".into())
+            .flex()
+            .flex_wrap()
+            .max_w_full()
+            .min_h(u(ZONE))
+            .items_center()
+            .content_center()
+            .justify_end()
+            .gap(u(dimension::SPACE_4))
+            .children(verbs);
+        // What is before the words gives way first.
+        let before = || div().flex_1().min_w(px(0.)).max_w(u(left));
         match self.says {
-            Says::Count(words, short, always) => {
-                // The labels of the fields say what changed where the bar has
-                // no room to count.
-                let full = shape.step() == EntryStep::Full;
-                let shown = !words.is_empty() && !stacked && (always || full);
+            Says::Count(words, short, _) => {
+                let shown = !words.is_empty() && counts;
                 let long = full.then(|| words.clone());
                 let height = u(TextStyle::Callout.line_height());
                 let says = says
@@ -308,7 +332,7 @@ impl RenderOnce for EditBar {
                     .text_style(TextStyle::Callout)
                     .text_color(colors.text_secondary.hsla)
                     .when(shown, |this| {
-                        this.child(div().flex_none().w(u(left)))
+                        this.child(before())
                             .child(Fitting::new(long.into_iter().chain([short]), height))
                     });
                 let says = if words.is_empty() {
@@ -316,7 +340,7 @@ impl RenderOnce for EditBar {
                 } else {
                     announced(says, words, Live::Polite).into_any_element()
                 };
-                bar.child(says).children(verbs)
+                bar.child(says).child(verbs)
             }
             Says::Asks(question) => {
                 let words = wrapped(question.clone())
@@ -333,23 +357,13 @@ impl RenderOnce for EditBar {
                         if stacked {
                             this.w_full().pb(u(dimension::SPACE_8))
                         } else {
-                            // What is before the words gives way first.
-                            this.flex_auto()
-                                .child(div().flex_1().min_w(px(0.)).max_w(u(left)))
+                            // A long one goes under its answers here as well.
+                            // The room over and under it is no more than the
+                            // zone has, so it moves nothing beside them.
+                            this.flex_auto().py(u(dimension::SPACE_8)).child(before())
                         }
                     })
                     .child(words);
-                let verbs = div()
-                    .debug_selector(|| "fp-edit-verbs".into())
-                    .flex()
-                    .flex_wrap()
-                    .max_w_full()
-                    .min_h(u(ZONE))
-                    .items_center()
-                    .content_center()
-                    .justify_end()
-                    .gap(u(dimension::SPACE_4))
-                    .children(verbs);
                 bar.flex_wrap_reverse()
                     .child(announced(says, question, Live::Assertive))
                     .child(verbs)
@@ -442,6 +456,12 @@ mod tests {
             );
             assert_eq!(said[2].description, "");
             assert_eq!(said[6].description, "The system number has two digits.");
+            // Nobody hears the count from the button where the bar shows it.
+            let unsaved = match step {
+                EntryStep::Stacked => "3 changes, not saved",
+                _ => "",
+            };
+            assert_eq!([&said[2].value, &said[6].value], [unsaved, ""], "{step:?}");
         }
     }
 
@@ -575,6 +595,7 @@ mod tests {
     /// before one lies on another.
     #[gpui::test]
     fn the_bar_has_room_for_long_words(cx: &mut TestAppContext) {
+        let mut under_unstacked = 0;
         for width in [250., 320., 350., 400., 521., 551., 601., 628.] {
             let cx = probe::window(cx, move |_, _| {
                 let shape = EntryShape::for_width(px(width), px(13.));
@@ -605,7 +626,18 @@ mod tests {
             }
             assert!(!question.intersects(&verbs), "{width}: {question:?}");
             assert!(!verb.intersects(&save), "{width}: {verb:?} {save:?}");
+            // The name of the entry comes next, in a box of its own.
+            if question.top() >= verbs.bottom() {
+                let free = whole.bottom() - question.bottom();
+                assert!(free >= px(dimension::SPACE_8 - 0.5), "{width}: {free:?}");
+                let shape = EntryShape::for_width(px(width), px(13.));
+                under_unstacked += usize::from(!shape.stacked());
+            }
         }
+        assert!(
+            under_unstacked > 0,
+            "beside its answers it needs no such room"
+        );
     }
 
     /// The save button takes the copper from the main action, which an
@@ -679,10 +711,46 @@ mod tests {
             .into_any_element()
         });
         assert_eq!(heard::names(&said)[1..], ["Discard", "Close", "Save again"]);
+        assert_eq!(said[3].value, "2 changes, not saved");
         assert_eq!(
             heard::read_out(&said),
             [("2 changes, not saved", Live::Polite)]
         );
+    }
+
+    /// The three ways on stay inside the bar, in the least entry with large
+    /// text and in one with less room than any window has.
+    #[gpui::test]
+    fn the_ways_on_are_never_pushed_out(cx: &mut TestAppContext) {
+        for (width, points) in [(384., 15.), (384., 13.), (260., 15.), (628., 15.)] {
+            let cx = probe::window(cx, move |window, _| {
+                window.set_rem_size(px(points));
+                let shape = EntryShape::for_width(px(width), px(points));
+                let bar = EditBar::failed(
+                    "bar",
+                    shape,
+                    "12 Änderungen, nicht gesichert",
+                    "12 Änderungen",
+                    QuietVerb::new("discard", "Änderungen verwerfen"),
+                    QuietVerb::new("close", "Schließen"),
+                    SaveButton::new("save", "Erneut sichern").short("Sichern"),
+                );
+                div()
+                    .debug_selector(|| "whole".into())
+                    .ml(px(100.))
+                    .w(px(width - 2. * shape.margin()))
+                    .child(bar)
+                    .into_any_element()
+            });
+            let whole = cx.debug_bounds("whole").expect("the bar");
+            for part in ["fp-edit-verbs", "fp-save-button", "fp-quiet-verb"] {
+                let part = cx.debug_bounds(part).expect(part);
+                let step = format!("{width} at {points}: {part:?} in {whole:?}");
+                assert!(part.left() >= whole.left() - px(0.5), "{step}");
+                assert!(part.right() <= whole.right() + px(0.5), "{step}");
+                assert!(part.bottom() <= whole.bottom() + px(0.5), "{step}");
+            }
+        }
     }
 
     /// A narrow bar has no room for the keys of a verb. VoiceOver still reads

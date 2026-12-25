@@ -22,11 +22,12 @@ use gpui::{
 };
 
 use super::commands::Then;
+use super::edit::Begin;
 use super::on_screen::TheKeys;
 use super::{MainView, on};
 use crate::app::actions::{
-    AddSharePointVault, CreateVault, DuplicateEntry, EditEntry, LockVault, MoveEntryToGroup,
-    OpenReconnect, OpenVault, PerformAutoTypeForSelected, SyncNow,
+    AddSharePointVault, CreateVault, LockVault, OpenReconnect, OpenVault,
+    PerformAutoTypeForSelected, SyncNow,
 };
 use crate::app::registry::CommandId;
 use crate::platform::key_repeat;
@@ -259,7 +260,8 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.is_covered(cx) {
+        // What a menu does with an entry, it does with what is saved.
+        if self.is_covered(cx) || about == Subject::Shown && self.is_editing() {
             return;
         }
         self.put_away(window, cx);
@@ -403,12 +405,8 @@ impl MainView {
         if !by_hand {
             let now = cx.background_executor().now();
             self.keys_wait = Some(now + QUESTION_RESTS);
-            self.page_pane.update(cx, |page, _| {
-                page.shown_entry.waits_again(now);
-                page.shown_buttons.waits_again(now);
-                page.shown_advice.waits_again(now);
-                page.shown_versions.waits_again(now);
-            });
+            self.page_pane.update(cx, |page, _| page.waits_again(now));
+            self.the_bar_waits(now);
         }
     }
 
@@ -531,14 +529,7 @@ impl MainView {
         match about {
             Subject::Shown => self.run_on_the_shown(id, began, window, cx),
             Subject::Folder(folder) => match id {
-                CommandId::APP_NEW_ENTRY => {
-                    self.new_entry_in(
-                        SharedString::default(),
-                        Some(folder.to_string()),
-                        window,
-                        cx,
-                    );
-                }
+                CommandId::APP_NEW_ENTRY => self.new_entry_in(folder, window, cx),
                 CommandId::FOLDER_NEW => self.begin_folder(Some(folder.clone()), window, cx),
                 CommandId::FOLDER_RENAME => self.begin_rename(folder, window, cx),
                 CommandId::FOLDER_TO_TRASH => self.delete_folder(folder, window, cx),
@@ -585,10 +576,10 @@ impl MainView {
             CommandId::ENTRY_COPY_PASSWORD => self.copy_by_key(FieldId::Password, window, cx),
             CommandId::ENTRY_COPY_CODE => self.copy_by_key(FieldId::Code, window, cx),
             CommandId::ENTRY_COPY_URL => self.copy_by_key(FieldId::Address, window, cx),
-            CommandId::ENTRY_EDIT => self.hand_on(&EditEntry, window, cx),
+            CommandId::ENTRY_EDIT => self.edit_shown(Begin::Name, window, cx),
             CommandId::ENTRY_FAVORITE => self.toggle_star(&key, window, cx),
-            CommandId::ENTRY_DUPLICATE => self.hand_on(&DuplicateEntry, window, cx),
-            CommandId::ENTRY_MOVE => self.hand_on(&MoveEntryToGroup, window, cx),
+            CommandId::ENTRY_DUPLICATE => self.duplicate_shown(window, cx),
+            CommandId::ENTRY_MOVE => self.edit_shown(Begin::Places, window, cx),
             CommandId::ENTRY_HIDE_NOTICE => {
                 if let Some(hidden) = self.vm.notice_is_hidden() {
                     self.hide_shown_notice(!hidden, window, cx);

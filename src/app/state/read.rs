@@ -12,7 +12,10 @@
 //! text; with references there is no second copy to wipe.
 
 use super::*;
-use crate::keepass::{EntryTimes, EntryVersions, FileNames, VersionPart, WholeVersion};
+use crate::app::editor::EditSession;
+use crate::keepass::{
+    EntryFile, EntryTimes, EntryVersions, HistorySeen, VersionPart, WholeVersion,
+};
 
 /// Which vault something was read from, and in which state. Two equal ids
 /// mean that nothing in the vault changed in between. It says nothing about
@@ -42,6 +45,13 @@ impl SnapshotId {
 /// is meant only together with this. The default is no vault at all.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct VaultSession(pub(super) Option<VaultSessionId>);
+
+impl VaultSession {
+    /// The one that `editor` was opened on.
+    pub fn of(editor: &EditSession) -> Self {
+        Self(Some(editor.vault()))
+    }
+}
 
 /// The vault that is open, to read from.
 #[derive(Clone, Copy)]
@@ -91,9 +101,17 @@ impl<'a> OpenVault<'a> {
         self.document.entry_times()
     }
 
-    /// The names of the files of an entry, in the order of the alphabet.
-    pub fn file_names(&self, entry_id: &str) -> FileNames {
-        self.document.file_names(entry_id)
+    /// The names of the first `most` files of an entry or of one of its
+    /// earlier versions, by the alphabet, and how many files there are. See
+    /// [`VaultDocument::name_files`].
+    pub fn name_files(
+        &self,
+        entry_id: &str,
+        version: Option<usize>,
+        most: usize,
+        each: impl FnMut(&str, bool),
+    ) -> usize {
+        self.document.name_files(entry_id, version, most, each)
     }
 
     /// The first `most` earlier versions of an entry, newest first and
@@ -105,6 +123,11 @@ impl<'a> OpenVault<'a> {
     /// One of them, by the number the list gave it.
     pub fn version(&self, entry_id: &str, number: usize) -> Option<WholeVersion> {
         self.document.version(entry_id, number)
+    }
+
+    /// Whether the entry has an edit that is not in the file yet.
+    pub fn has_unsaved_edit(&self, entry_id: &str) -> bool {
+        self.document.has_unsaved_edit(entry_id)
     }
 
     /// When a value of this entry was last copied or used since the vault
@@ -226,6 +249,20 @@ impl AppState {
             return None;
         }
         vault.document.version_secret(entry_id, number, part)
+    }
+
+    /// One file, for the button that saves it, by what the button was drawn
+    /// with. `None` once that is another file, which `is_it` says by the name.
+    /// See [`VaultDocument::file`].
+    pub fn file(
+        &self,
+        entry_id: &str,
+        version: Option<(usize, HistorySeen)>,
+        at: usize,
+        is_it: impl FnOnce(&str) -> bool,
+    ) -> Option<EntryFile> {
+        let vault = self.open_vault()?;
+        vault.document.file(entry_id, version, at, is_it)
     }
 }
 

@@ -792,6 +792,11 @@ impl AppState {
     /// that the next try writes it: the person may have settled a conflict in
     /// it by hand. Only a change made since then stands in the way. The next
     /// save, or the sync after it, merges with that one again.
+    ///
+    /// So does an edit that the file still lacks. If a person had to decide
+    /// something, the vault has the answer already. If not, the cloud keeps what
+    /// is new in it: only a sync that has worked moves the revision this vault
+    /// goes on from, so the next one finds the same and merges once more.
     pub(super) fn install_unsaved_merge(
         &mut self,
         target: &Path,
@@ -801,7 +806,9 @@ impl AppState {
         cx: &mut Context<Self>,
     ) -> bool {
         let session = session.into();
-        self.document_generation_for_session(target, session) == Some(base_generation)
-            && self.replace_database_for_session(target, session, merged, cx)
+        let document = self.document_for_session(target, session);
+        document.is_some_and(|document| {
+            document.generation() == base_generation && !document.has_unsaved_edits()
+        }) && self.replace_database_for_session(target, session, merged, cx)
     }
 }

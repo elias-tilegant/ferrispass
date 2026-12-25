@@ -24,8 +24,8 @@ pub(crate) use state::Held;
 pub use state::read;
 pub use state::{
     AnotherConnects, AppState, BiometricAttempt, BiometricLaunch, ConflictState, ConnectFlow,
-    CopyValueKind, EditorSave, EditorState, EntryInVault, FaviconDownloadStatus, FileState,
-    HealthStamp, HideError, LibrarySelection, OpenVaultId, Overlay, PasswordChange,
+    CopyValueKind, EditorDiscard, EditorSave, EditorState, EntryInVault, FaviconDownloadStatus,
+    FileState, HealthStamp, HideError, LibrarySelection, OpenVaultId, Overlay, PasswordChange,
     PasswordRefused, PreviousCopy, RemovalRefused, SaveStatus, ShownEntry, SignInAfterwards,
     StoredForVault, SyncActivity, SyncBinding, SyncFailure, SyncNeeds, SyncOverview, SyncQuestion,
     SyncStage, SyncStatus, SyncTone, SyncTrouble, TouchIdAfterwards, TouchIdRefused, UnlockPrompt,

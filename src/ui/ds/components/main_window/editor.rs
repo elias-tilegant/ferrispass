@@ -22,25 +22,24 @@
 //!
 //! A hidden secret is twelve dots here too, [`HiddenField`]. Whoever goes into
 //! it selects all of it: nobody can change single characters they cannot see.
-//! It takes no input: the caller puts one in its place with the first letter,
-//! [`EditField::framing`].
 
 use std::rc::Rc;
 
 use gpui::{
-    Anchor, AnyElement, App, Bounds, ClickEvent, Div, ElementId, Entity, FocusHandle,
-    Focusable as _, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent,
-    ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, accesskit::Live, canvas, div, fill, prelude::FluentBuilder as _, px, size,
-    transparent_black,
+    Action, Anchor, AnyElement, App, Bounds, ClickEvent, Div, ElementId, Entity, FocusHandle,
+    Focusable as _, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    accesskit::Live, canvas, div, fill, prelude::FluentBuilder as _, px, size, transparent_black,
 };
-use gpui_component::input::{Input, InputState, Paste, Textarea, TextareaState};
+use gpui_component::input::{self, Input, InputState, Textarea, TextareaState};
 use gpui_component::{FocusableExt as _, Size};
 
 use super::super::AccessibilityId;
 use super::super::button::ClickHandler;
 use super::axis::{SPILL, label};
-use super::control::{Press, Tool, keep_press, outside_ring};
+use super::control::{Press, QuietVerb, Tool, VerbSize, VerbTone, keep_press, outside_ring};
+use super::drop_list::cover;
+use super::edit_picks::Picks;
 use super::field_line::{DOT_GAP, DOTS, dots_with_room};
 use super::name::{FADE, FadingName, fade_right, wrapped};
 use super::nodes::{announced, spoken};
@@ -50,6 +49,7 @@ use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
 use crate::ui::ds::tokens::{ColorSet, dimension};
 use crate::ui::ds::typography::{MEDIUM, TextStyle, TextStyled as _, tabular_figures, u};
+use crate::ui::widgets::secret_input::protected_context_menu;
 
 /// The text in a field starts this far from its edge, in pixels, and so the
 /// field starts this far before the axis.
@@ -269,7 +269,7 @@ pub(super) enum Change {
     /// It is new, and there is nothing to go back to: a field that was added.
     Added,
     /// The arrow takes it back.
-    Undo(ClickHandler),
+    Undo(ClickHandler, Option<FocusHandle>),
 }
 
 impl Change {
@@ -285,17 +285,30 @@ impl Change {
         }
     }
 
+    pub fn undo(handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        Self::Undo(Rc::new(handler), None)
+    }
+
+    /// The arrow, if there is one, has the caller's `focus`.
+    pub fn arrow_has(&mut self, focus: FocusHandle) {
+        if let Self::Undo(_, own) = self {
+            *own = Some(focus);
+        }
+    }
+
     /// The arrow of the control `id`, which is called `name`.
     pub fn tool(&self, id: &ElementId, name: &str) -> Option<Tool> {
-        let Self::Undo(handler) = self else {
+        let Self::Undo(handler, focus) = self else {
             return None;
         };
         let handler = handler.clone();
         let says = tr!("main.edit.undo", field = name);
-        Some(
-            Tool::new((id.clone(), "undo"), FpIcon::Undo, says)
-                .on_click(move |event, window, cx| handler(event, window, cx)),
-        )
+        let tool = Tool::new((id.clone(), "undo"), FpIcon::Undo, says)
+            .on_click(move |event, window, cx| handler(event, window, cx));
+        Some(match focus {
+            Some(focus) => tool.focus_handle(focus.clone()),
+            None => tool,
+        })
     }
 
     /// What VoiceOver hears after the name of a control.
@@ -303,12 +316,21 @@ impl Change {
         self.is_some().then(|| tr!("main.edit.changed"))
     }
 
-    /// `name` with the word that it changed, for an input: the Kit's has no
-    /// place for a description.
-    fn named(&self, name: SharedString) -> SharedString {
-        match self.description() {
-            Some(changed) => format!("{name}, {changed}").into(),
+    /// `name` with the words that it changed and that it is wrong, for an
+    /// input: the Kit's has no place for a description.
+    pub fn named(&self, name: SharedString, wrong: bool) -> SharedString {
+        match self.says(wrong) {
+            Some(says) => format!("{name}, {says}").into(),
             None => name,
+        }
+    }
+
+    /// The same without the name.
+    pub fn says(&self, wrong: bool) -> Option<SharedString> {
+        let wrong = wrong.then(|| tr!("a11y.wrong"));
+        match (self.description(), wrong) {
+            (Some(changed), Some(wrong)) => Some(format!("{changed}, {wrong}").into()),
+            (changed, wrong) => changed.or(wrong),
         }
     }
 }
@@ -370,6 +392,7 @@ pub struct EditField {
     name: SharedString,
     content: Content,
     identifier: bool,
+    uncopied: bool,
     look: FieldLook,
     /// The style of the name of the entry.
     style: Option<TextStyle>,
@@ -378,10 +401,14 @@ pub struct EditField {
     width: Option<f32>,
     change: Change,
     ends: Vec<AnyElement>,
+    picks: Option<Picks>,
     accessibility_id: Option<AccessibilityId>,
 }
 
 impl EditField {
+    /// The width of a date with the button that takes it away, in points.
+    pub const DATE: f32 = 184.;
+
     /// `name` is what VoiceOver reads, the label beside the field. Panics on
     /// an empty name, in every build.
     pub fn new(
@@ -425,6 +452,7 @@ impl EditField {
             name,
             content,
             identifier: false,
+            uncopied: false,
             look: FieldLook::default(),
             style: None,
             wrong: false,
@@ -432,13 +460,27 @@ impl EditField {
             width: None,
             change: Change::None,
             ends: Vec::new(),
+            picks: None,
             accessibility_id: None,
         }
+    }
+
+    /// Offers what somebody may want to type, behind a chevron at the end.
+    pub fn picks(mut self, picks: Picks) -> Self {
+        self.picks = Some(picks);
+        self
     }
 
     /// A host or a number, in mono.
     pub fn identifier(mut self) -> Self {
         self.identifier = true;
+        self
+    }
+
+    /// A secret that can be seen while it is typed. Copy and Cut do nothing in
+    /// this field, or it would stay on the clipboard.
+    pub fn uncopied(mut self) -> Self {
+        self.uncopied = true;
         self
     }
 
@@ -475,7 +517,15 @@ impl EditField {
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        self.change = Change::Undo(Rc::new(handler));
+        self.change = Change::undo(handler);
+        self
+    }
+
+    /// The focus of the arrow, for a field that is drawn in more than one way:
+    /// GPUI would give the arrow a new one each time, and whoever is on it
+    /// would lose the keyboard.
+    pub fn undo_focus(mut self, focus: FocusHandle) -> Self {
+        self.change.arrow_has(focus);
         self
     }
 
@@ -580,7 +630,14 @@ pub(super) fn ends(id: &ElementId, undo: Option<Tool>, ends: Vec<AnyElement>) ->
 }
 
 impl RenderOnce for EditField {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let list = self.picks.take().and_then(|picks| {
+            let chevron = picks.chevron(&self.id, &self.name).in_field();
+            // What takes the field away is the last.
+            let at = if picks.is_menu() { 0 } else { self.ends.len() };
+            self.ends.insert(at, chevron.into_any_element());
+            picks.list(&self.id, self.name.clone(), self.width, None, window, cx)
+        });
         let empty = match &self.content {
             Content::Text(state) => state.read(cx).value().is_empty(),
             _ => false,
@@ -593,7 +650,8 @@ impl RenderOnce for EditField {
         };
         let focused = focus.as_ref().is_some_and(|focus| focus.is_focused(window));
         let undo = self.change.tool(&self.id, &self.name);
-        let name = self.change.named(self.name);
+        let name = self.change.named(self.name, self.wrong);
+        let uncopied = self.uncopied;
         let input = match self.content {
             Content::Text(state) => {
                 // What stands in an empty name is no name yet.
@@ -609,7 +667,10 @@ impl RenderOnce for EditField {
                 let input = input
                     .p_0()
                     .text_style(style)
-                    .when(ghost, |input| input.font_weight(FontWeight::NORMAL));
+                    .when(ghost, |input| input.font_weight(FontWeight::NORMAL))
+                    .when(self.uncopied, |input| {
+                        input.context_menu(|_, _, _| protected_context_menu().into())
+                    });
                 let input = div()
                     .relative()
                     .text_style(style)
@@ -626,6 +687,9 @@ impl RenderOnce for EditField {
                     })
                     .p_0()
                     .text_style(style)
+                    .when(uncopied, |input| {
+                        input.context_menu(|_, _, _| protected_context_menu().into())
+                    })
                     // A page of text needs more air than a remark.
                     .when(self.look == FieldLook::Alone, |input| {
                         input.line_height(u(PAGE_LINE))
@@ -651,65 +715,52 @@ impl RenderOnce for EditField {
         sized(frame(framed, cx), self.width)
             // The input itself is only as high as its lines.
             .when_some(focus, |this, focus| keep_press(this, focus).cursor_text())
-            .child(div().flex_1().min_w(px(0.)).child(input))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .when(uncopied, |this| {
+                        this.capture_action(|_: &input::Copy, _, cx| cx.stop_propagation())
+                            .capture_action(|_: &input::Cut, _, cx| cx.stop_propagation())
+                    })
+                    .child(input),
+            )
             .children(ends(&self.id, undo, self.ends).map(|ends| {
                 // The tools are higher than the first line they stand beside.
                 let up = if several { -dimension::SPACE_4 } else { 0. };
                 ends.relative().top(u(up))
             }))
+            .children(list)
     }
 }
 
-/// What takes the place of a hidden secret when somebody types over it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Replaced<'a> {
-    /// These letters, the first of the new secret.
-    With(&'a str),
-    /// Nothing: Backspace.
-    WithNothing,
-    /// What is on the clipboard. The field does not read it.
-    WithPasted,
-}
+/// Builds an input with the name VoiceOver reads for it.
+pub(super) type MakeInput = Box<dyn FnOnce(SharedString) -> AnyElement>;
 
-type ReplaceHandler = Rc<dyn Fn(Replaced, &mut Window, &mut App)>;
-
-/// What `press` puts in the place of a secret that is selected as a whole.
-fn replaced_by(press: &KeyDownEvent) -> Option<Replaced<'_>> {
-    let key = &press.keystroke;
-    let held = key.modifiers;
-    if held.platform && key.key == "v" {
-        return Some(Replaced::WithPasted);
-    }
-    if held.platform || held.control || held.function {
-        return None;
-    }
-    match key.key.as_str() {
-        "backspace" | "delete" => Some(Replaced::WithNothing),
-        // These act on the field, whatever they would type.
-        "enter" | "tab" | "escape" => None,
-        _ => key
-            .key_char
-            .as_deref()
-            .filter(|typed| !typed.is_empty() && !typed.chars().any(char::is_control))
-            .map(Replaced::With),
-    }
-}
+type ClearHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// A secret of the entry before somebody types a new one: twelve dots,
 /// whatever its length. With the focus all of it is selected, and the next
 /// letter takes its place.
+///
+/// Under the dots waits a real input with nothing in it, which has the focus
+/// and cannot be seen. So a letter gets there the way letters do: also one
+/// that takes two keys, such as a circumflex and an a, and one from an input
+/// method. As soon as something is in it, it stands in the place of the dots.
 #[derive(IntoElement)]
 pub struct HiddenField {
-    press: Press,
+    id: ElementId,
     label: SharedString,
     dots: usize,
     /// The dots stand closer than elsewhere.
     close: bool,
+    wrong: bool,
     ringed: bool,
     width: Option<f32>,
     change: Change,
     ends: Vec<AnyElement>,
-    on_replace: Option<ReplaceHandler>,
+    input: Option<(Entity<InputState>, MakeInput)>,
+    on_clear: Option<ClearHandler>,
 }
 
 impl HiddenField {
@@ -719,16 +770,17 @@ impl HiddenField {
         let label = label.into();
         assert!(!label.is_empty(), "a field needs a name");
         Self {
-            press: Press::new(id, format!("{label}, {}", tr!("a11y.hidden")))
-                .acts_as(Role::PasswordInput),
+            id: id.into(),
             label,
             dots: DOTS,
             close: false,
+            wrong: false,
             ringed: false,
             width: None,
             change: Change::None,
             ends: Vec::new(),
-            on_replace: None,
+            input: None,
+            on_clear: None,
         }
     }
 
@@ -756,7 +808,7 @@ impl HiddenField {
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        self.change = Change::Undo(Rc::new(handler));
+        self.change = Change::undo(handler);
         self
     }
 
@@ -777,8 +829,9 @@ impl HiddenField {
         self
     }
 
-    pub fn focus_handle(mut self, focus: FocusHandle) -> Self {
-        self.press = self.press.focus(Some(focus));
+    /// See [`EditField::wrong`].
+    pub fn wrong(mut self, wrong: bool) -> Self {
+        self.wrong = wrong;
         self
     }
 
@@ -788,18 +841,17 @@ impl HiddenField {
         self
     }
 
-    pub fn accessibility_id(mut self, id: AccessibilityId) -> Self {
-        self.press = self.press.identified(id);
+    /// The empty input under the dots: its state, and what builds it with the
+    /// name it gets.
+    pub(super) fn input(mut self, state: Entity<InputState>, make: MakeInput) -> Self {
+        self.input = Some((state, make));
         self
     }
 
-    /// Runs when somebody types, deletes or pastes over the secret. The caller
-    /// puts an input in the place of this field, with what was typed in it.
-    pub fn on_replace(
-        mut self,
-        handler: impl Fn(Replaced, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_replace = Some(Rc::new(handler));
+    /// Runs when somebody deletes the secret, which leaves nothing. Every key
+    /// that deletes something does: all of it is selected.
+    pub(super) fn on_clear(mut self, handler: ClearHandler) -> Self {
+        self.on_clear = Some(handler);
         self
     }
 }
@@ -820,15 +872,35 @@ impl EditPart for HiddenField {
     }
 }
 
+/// Runs `handler` for every key that deletes while nothing is in `state`: the
+/// input would have nothing to delete.
+fn clears(body: Div, state: &Entity<InputState>, handler: ClearHandler) -> Div {
+    fn on<A: Action>(body: Div, state: &Entity<InputState>, handler: &ClearHandler) -> Div {
+        let (state, handler) = (state.clone(), handler.clone());
+        body.capture_action(move |_: &A, window, cx| {
+            if state.read(cx).value().is_empty() {
+                cx.stop_propagation();
+                handler(window, cx);
+            }
+        })
+    }
+    let body = on::<input::Backspace>(body, state, &handler);
+    let body = on::<input::Delete>(body, state, &handler);
+    let body = on::<input::DeleteToBeginningOfLine>(body, state, &handler);
+    let body = on::<input::DeleteToEndOfLine>(body, state, &handler);
+    let body = on::<input::DeleteToPreviousWordStart>(body, state, &handler);
+    on::<input::DeleteToNextWordEnd>(body, state, &handler)
+}
+
 impl RenderOnce for HiddenField {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.ds().colors;
-        let mut press = self.press;
-        press.description = self.change.description();
+        let name = SharedString::from(format!("{}, {}", self.label, tr!("a11y.hidden")));
+        let name = self.change.named(name, self.wrong);
+        let focus = self.input.as_ref().map(|(state, _)| state.focus_handle(cx));
         // A field shows where the letters go, however the focus got there.
-        let focused = press.focus_or_own(window, cx).is_focused(window) || self.ringed;
-        let id = press.id.clone();
-        let undo = self.change.tool(&id, &self.label);
+        let focused = focus.as_ref().is_some_and(|focus| focus.is_focused(window)) || self.ringed;
+        let undo = self.change.tool(&self.id, &self.label);
         // Fewer dots rather than some under a verb. They say no length.
         let gap = if self.close { CLOSE } else { DOT_GAP };
         let hidden = dots_with_room(self.dots, gap, colors);
@@ -849,6 +921,7 @@ impl RenderOnce for HiddenField {
             hidden
         };
         let body = div()
+            .relative()
             .flex()
             .flex_1()
             .min_w(px(0.))
@@ -859,30 +932,38 @@ impl RenderOnce for HiddenField {
             .ml(u(-dimension::SPACE_4))
             .pl(u(dimension::SPACE_4))
             .child(hidden);
-        // The first click only selects, as the focus does by itself.
-        press.handler = Some(Rc::new(|_, _, _| {}));
-        let (body, _) = press.make(body, window, cx);
-        let body = body
-            .cursor_text()
-            .when_some(self.on_replace, |this, handler| {
-                let pasted = handler.clone();
-                this.on_action(move |_: &Paste, window, cx| {
-                    pasted(Replaced::WithPasted, window, cx)
-                })
-                .on_key_down(move |press, window, cx| {
-                    if let Some(by) = replaced_by(press) {
-                        cx.stop_propagation();
-                        handler(by, window, cx);
-                    }
-                })
-            });
+        let body = match self.input {
+            Some((state, make)) => {
+                let waits = div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .text_style(TextStyle::Secret)
+                    .opacity(0.)
+                    .child(div().flex_1().min_w(px(0.)).child(make(name)));
+                let body = match self.on_clear {
+                    Some(handler) => clears(body, &state, handler),
+                    None => body,
+                };
+                body.child(waits).into_any_element()
+            }
+            // A picture of the field.
+            None => {
+                let body = body.id(self.id.clone());
+                let body = body.role(Role::PasswordInput).aria_label(name);
+                spoken(body).into_any_element()
+            }
+        };
         let framed = Framed {
             focused,
+            wrong: self.wrong,
             ..Framed::default()
         };
         sized(frame(framed, cx), self.width)
-            .child(spoken(body))
-            .children(ends(&id, undo, self.ends))
+            .when_some(focus, |this, focus| keep_press(this, focus).cursor_text())
+            .child(body)
+            .children(ends(&self.id, undo, self.ends))
     }
 }
 
@@ -897,6 +978,7 @@ pub struct SelectField {
     ringed: bool,
     width: Option<f32>,
     change: Change,
+    picks: Option<Picks>,
 }
 
 impl SelectField {
@@ -915,6 +997,7 @@ impl SelectField {
             ringed: false,
             width: None,
             change: Change::None,
+            picks: None,
         }
     }
 
@@ -922,6 +1005,16 @@ impl SelectField {
     /// than one that was.
     pub fn unset(mut self, unset: bool) -> Self {
         self.unset = unset;
+        self
+    }
+
+    /// What there is to pick from. The field opens the list with it.
+    pub fn picks(mut self, picks: Picks) -> Self {
+        let toggles = picks.toggles();
+        self.press.handler = Some(Rc::new(move |_, window, cx| toggles(window, cx)));
+        self.press = self.press.focus(picks.opener_focus());
+        self.open = picks.is_open();
+        self.picks = Some(picks);
         self
     }
 
@@ -954,7 +1047,7 @@ impl SelectField {
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        self.change = Change::Undo(Rc::new(handler));
+        self.change = Change::undo(handler);
         self
     }
 
@@ -1011,6 +1104,9 @@ impl RenderOnce for SelectField {
         let mut press = self.press;
         press.description = self.change.description();
         let id = press.id.clone();
+        let list = self
+            .picks
+            .and_then(|picks| picks.list(&id, press.name.clone(), self.width, None, window, cx));
         let undo = self.change.tool(&id, &press.name);
         // Under everything the field shows and beside its arrow, not around
         // it: VoiceOver does not look for a button inside of a pick.
@@ -1059,6 +1155,8 @@ impl RenderOnce for SelectField {
                     .mr(u(dimension::SPACE_4))
                     .text_color(colors.text_secondary.hsla),
             )
+            .children(list.is_some().then(cover))
+            .children(list)
     }
 }
 
@@ -1401,6 +1499,7 @@ pub struct EditNote {
     words: SharedString,
     then: Option<SharedString>,
     away: bool,
+    offers: Vec<QuietVerb>,
 }
 
 impl EditNote {
@@ -1429,7 +1528,18 @@ impl EditNote {
             words: words.into(),
             then: None,
             away: false,
+            offers: Vec::new(),
         }
+    }
+
+    /// What can be done about it, as words behind the sentence. They go below
+    /// it where the field is too narrow for all of it.
+    pub fn offers(mut self, verbs: impl IntoIterator<Item = QuietVerb>) -> Self {
+        let verbs = verbs.into_iter();
+        self.offers = verbs
+            .map(|verb| verb.size(VerbSize::Field).tone(VerbTone::Primary))
+            .collect();
+        self
     }
 
     /// What is still to do once the entry is saved, in the color of the text,
@@ -1499,7 +1609,28 @@ impl RenderOnce for EditNote {
         if self.away {
             return note.invisible().into_any_element();
         }
-        announced(note, says, Live::Polite).into_any_element()
+        let note = announced(note, says, Live::Polite);
+        if self.offers.is_empty() {
+            return note.into_any_element();
+        }
+        div()
+            .debug_selector(|| "fp-edit-offers".into())
+            .flex()
+            .flex_wrap()
+            .items_center()
+            // As far as the verbs are from one another. The words reach
+            // beyond their own end, see above.
+            .gap_x(u(dimension::SPACE_6 + dimension::SPACE_8))
+            .child(note)
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .max_w_full()
+                    .pt(u(dimension::SPACE_2))
+                    .children(self.offers),
+            )
+            .into_any_element()
     }
 }
 
@@ -1537,7 +1668,7 @@ impl RemovedField {
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        self.change = Change::Undo(Rc::new(handler));
+        self.change = Change::undo(handler);
         self
     }
 }
@@ -1584,6 +1715,8 @@ mod tests {
     use super::super::field_line::FieldLine;
     use super::super::nodes::heard;
     use super::*;
+    use crate::i18n::Language;
+    use crate::i18n::fmt::written_date;
 
     fn draw(cx: &mut VisualTestContext) {
         cx.update(|window, cx| {
@@ -1615,6 +1748,25 @@ mod tests {
             cx.new(|cx| InputState::new(window, cx).default_value(value.to_string()))
         })
         .clone()
+    }
+
+    /// The year of a date is what somebody has to see. The longest one shows
+    /// whole in its field, beside the button that takes the field away.
+    #[gpui::test]
+    fn a_date_shows_with_its_year(cx: &mut TestAppContext) {
+        let day = chrono::NaiveDate::from_ymd_opt(2028, 9, 28).expect("a day");
+        for language in [Language::German, Language::English] {
+            let kept: Kept<InputState> = Rc::default();
+            let cx = probe::window(cx, move |window, cx| {
+                let state = text(&kept, &written_date(day, language), window, cx);
+                let away = Tool::new("away", FpIcon::Close, "Remove");
+                let field = EditField::new("until", "Valid until", &state).tool(away);
+                let field = field.width(EditField::DATE);
+                div().p(px(20.)).w(px(400.)).child(field).into_any_element()
+            });
+            draw(cx);
+            assert_eq!(fades(cx), 0, "{language:?}");
+        }
     }
 
     /// Several short fields go on in the next line where the entry has no room
@@ -1835,11 +1987,13 @@ mod tests {
             (EntryStep::Narrow, 400.),
             (EntryStep::Narrow, 160.),
         ] {
-            let focus = cx.update(|cx| cx.focus_handle());
-            let handle = focus.clone();
-            let cx = probe::window(cx, move |_, _| {
+            let kept = Kept::default();
+            let state = kept.clone();
+            let cx = probe::window(cx, move |window, cx| {
+                let state = text(&kept, "", window, cx);
+                let input = Input::new(&state).into_any_element();
                 let field = HiddenField::new("password", "Passwort")
-                    .focus_handle(handle.clone())
+                    .input(state, Box::new(|_| input))
                     .tool(Tool::new("eye", FpIcon::Eye, "Show").on_click(|_, _, _| {}))
                     .on_undo(|_, _, _| {});
                 div()
@@ -1873,7 +2027,10 @@ mod tests {
                 assert_eq!(cx.debug_bounds(part), None);
             }
             cx.simulate_mouse_move(tool.center(), None, Modifiers::default());
-            cx.update(|window, cx| window.focus(&focus, cx));
+            cx.update(|window, cx| {
+                let state = state.borrow().clone().expect("the input");
+                window.focus(&state.focus_handle(cx), cx);
+            });
             draw(cx);
             assert!(!cx.update(|window, _| window.last_input_was_keyboard()));
             for part in ["fp-focus-ring", "fp-edit-picked"] {
@@ -1883,43 +2040,8 @@ mod tests {
         assert!(wide[1] < wide[0], "closer in a narrow entry: {wide:?}");
     }
 
-    /// Whoever types over a hidden secret replaces all of it: with the letter,
-    /// with nothing or with what they copied. Every other key does what it
-    /// does elsewhere.
-    #[gpui::test]
-    fn typing_over_a_hidden_secret_replaces_it(cx: &mut TestAppContext) {
-        let seen: Rc<RefCell<Vec<String>>> = Rc::default();
-        let log = seen.clone();
-        let focus = cx.update(|cx| cx.focus_handle());
-        let handle = focus.clone();
-        let cx = probe::window(cx, move |_, _| {
-            let log = log.clone();
-            div()
-                .p(px(20.))
-                .w(px(400.))
-                .flex()
-                .child(
-                    HiddenField::new("password", "Password")
-                        .focus_handle(handle.clone())
-                        .on_replace(move |by, _, _| log.borrow_mut().push(format!("{by:?}"))),
-                )
-                .into_any_element()
-        });
-        // The first click selects, and so does the focus by itself.
-        let dots = cx.debug_bounds("fp-field-dots").expect("the dots");
-        cx.simulate_click(dots.center(), Modifiers::default());
-        assert!(cx.update(|window, _| focus.is_focused(window)));
-        assert!(seen.borrow().is_empty());
-        cx.simulate_keystrokes("k shift-k backspace cmd-v");
-        assert_eq!(
-            *seen.borrow(),
-            ["With(\"k\")", "With(\"K\")", "WithNothing", "WithPasted"]
-        );
-        cx.simulate_keystrokes("left escape enter cmd-c ctrl-a");
-        assert_eq!(seen.borrow().len(), 4, "{seen:?}");
-    }
-
     /// Two fields may each have a tool with the same id: they are two stops.
+    /// The dots alone are none, only the input under them.
     #[gpui::test]
     fn the_tools_of_two_fields_are_apart(cx: &mut TestAppContext) {
         let cx = probe::window(cx, |_, _| {
@@ -1941,7 +2063,7 @@ mod tests {
                 stops.push(stop);
             }
         }
-        assert_eq!(stops.len(), 4, "two fields with a tool each");
+        assert_eq!(stops.len(), 2, "the tools of two fields");
     }
 
     /// The caller can bring the focus back to a pick that closed.
@@ -2095,7 +2217,7 @@ mod tests {
         assert_eq!(
             seen,
             [
-                ("Password, hidden", "changed"),
+                ("Password, hidden, changed", ""),
                 ("Take this change back: Password", ""),
                 ("Role", "changed"),
                 ("Take this change back: Role", ""),
@@ -2103,8 +2225,10 @@ mod tests {
                 ("Access", ""),
             ]
         );
-        assert_eq!(Change::Added.named("User".into()), "User, changed");
-        assert_eq!(Change::None.named("User".into()), "User");
+        assert_eq!(Change::Added.named("User".into(), false), "User, changed");
+        let both = Change::Added.named("User".into(), true);
+        assert_eq!(both, "User, changed, not right yet");
+        assert_eq!(Change::None.named("User".into(), false), "User");
 
         let cx = probe::window(cx, fields);
         let arrow = cx.debug_bounds("fp-tool").expect("the arrow of the role");
@@ -2341,6 +2465,59 @@ mod tests {
             lines.insert((f32::from(label.size.height) / 16.).round() as u8);
         }
         assert_eq!(lines.len(), 2, "{lines:?}");
+    }
+
+    /// What a line offers goes on below where a small entry has no room beside.
+    #[gpui::test]
+    fn the_offers_are_never_pushed_out(cx: &mut TestAppContext) {
+        for width in [455., 230.] {
+            let cx = probe::window(cx, move |window, _| {
+                window.set_rem_size(px(15.));
+                let offer = |id: &'static str, words: &'static str| {
+                    QuietVerb::new(id, words).on_click(|_, _, _| {})
+                };
+                let note = EditNote::new("note", "Abgelaufen seit 12.06.2026.").offers([
+                    offer("date", "Neues Ablaufdatum"),
+                    offer("none", "Läuft nicht mehr ab"),
+                ]);
+                div()
+                    .debug_selector(|| "whole".into())
+                    .w(px(width))
+                    .child(note)
+                    .into_any_element()
+            });
+            let whole = cx.debug_bounds("whole").expect("the room");
+            let last = cx.debug_bounds("fp-quiet-verb").expect("the last offer");
+            assert!(last.right() <= whole.right() + px(1.), "{last:?}");
+            assert!(last.bottom() <= whole.bottom() + px(1.), "{last:?}");
+        }
+    }
+
+    /// Nothing is copied or cut out of a secret of several lines either.
+    #[gpui::test]
+    fn a_text_of_several_lines_keeps_its_secret(cx: &mut TestAppContext) {
+        const TEXT: &str = "first\nsecond";
+        for uncopied in [true, false] {
+            let kept: Kept<TextareaState> = Rc::default();
+            let made = kept.clone();
+            let cx = probe::window(cx, move |window, cx| {
+                let mut state = made.borrow_mut();
+                let state = state.get_or_insert_with(|| {
+                    let state = cx.new(|cx| TextareaState::new(window, cx));
+                    state.update(cx, |state, cx| state.set_value(TEXT, window, cx));
+                    state
+                });
+                let field = EditField::area("text", "Key", state);
+                if uncopied { field.uncopied() } else { field }.into_any_element()
+            });
+            let state = kept.borrow().clone().expect("the input");
+            cx.update(|window, cx| window.focus(&state.focus_handle(cx), cx));
+            cx.simulate_keystrokes("cmd-a cmd-c cmd-x");
+            let copied = cx.read_from_clipboard().and_then(|copied| copied.text());
+            assert_eq!(copied.is_none(), uncopied);
+            let left = cx.update(|_, cx| state.read(cx).value().to_string());
+            assert_eq!(left == TEXT, uncopied);
+        }
     }
 
     /// A sentence that is as wide as the field over it has one line: GPUI

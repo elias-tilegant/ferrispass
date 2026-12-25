@@ -5,6 +5,7 @@ use gpui::SharedString;
 
 use super::index::ListKind;
 use super::landscape::SystemRole;
+use crate::app::kinds::SapRole;
 use crate::tr;
 
 /// The kind of an entry: "SAP system", "Login" for one with a website, "Note"
@@ -16,6 +17,8 @@ pub(super) fn kind(kind: ListKind) -> Option<SharedString> {
         ListKind::Sap => tr!("glossary.type.sap_system"),
         ListKind::Web => tr!("glossary.type.web_login"),
         ListKind::Server => tr!("glossary.type.server"),
+        ListKind::Wifi => tr!("glossary.type.wifi"),
+        ListKind::Card => tr!("glossary.type.card"),
         ListKind::Password => tr!("main.kind.password"),
         ListKind::Note => tr!("glossary.type.secure_note"),
         ListKind::Other => return None,
@@ -29,6 +32,8 @@ pub(super) fn kind_choice(kind: ListKind) -> SharedString {
         ListKind::Sap => tr!("main.kind.sap"),
         ListKind::Web => tr!("main.kind.web"),
         ListKind::Server => tr!("main.group.servers"),
+        ListKind::Wifi => tr!("glossary.type.wifi"),
+        ListKind::Card => tr!("main.group.cards"),
         ListKind::Password => tr!("main.group.passwords"),
         ListKind::Note => tr!("main.group.notes"),
         ListKind::Other => tr!("main.group.rest"),
@@ -44,6 +49,11 @@ pub(super) fn role(role: SystemRole) -> SharedString {
         SystemRole::PreProduction => tr!("main.role.pre_production"),
         SystemRole::Production => tr!("glossary.role_in_a_list.production"),
     }
+}
+
+/// The same for a role as an entry has it.
+pub fn role_word(of: SapRole) -> SharedString {
+    role(of.into())
 }
 
 /// A role as the kind of the system: "Production system".

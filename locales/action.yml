@@ -32,6 +32,24 @@ action:
     label:
       en: Copy code
       de: Code kopieren
+  # The name of a Wi-Fi network.
+  copy_network:
+    label:
+      en: Copy network
+      de: Netzwerk kopieren
+  # The next three are for a card, to pay with or to show who is a member.
+  copy_number:
+    label:
+      en: Copy card number
+      de: Kartennummer kopieren
+  copy_pin:
+    label:
+      en: Copy PIN
+      de: PIN kopieren
+  copy_security_code:
+    label:
+      en: Copy security code
+      de: Prüfnummer kopieren
   copy_url:
     label:
       en: Copy address

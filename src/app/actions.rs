@@ -47,6 +47,11 @@ pub const MAIN_CONTEXT: &str = "MainWindow";
 /// itself, so the window binds them one level further in, as the panel does.
 const MAIN_FIELD_CONTEXT: &str = "MainWindow > Input";
 
+/// The form of an entry while it asks whether to save first. Only then
+/// Cmd+Backspace means "Discard", and in a field it goes on deleting to the
+/// start of the line.
+pub const MAIN_QUESTION_CONTEXT: &str = "MainQuestion";
+
 /// The keys that open the panel's action list. The bar shows them on the
 /// button that does the same.
 pub const PANEL_ACTIONS_KEYS: &str = "cmd-k";
@@ -199,6 +204,8 @@ actions!(
         MainShowPassword,
         /// Take an entry back out of the trash, right after it went there.
         MainUndo,
+        /// "Discard", while the editor asks whether to save first.
+        MainDiscard,
         MainToggleStar,
         /// Begins a new folder in the sidebar, where it gets its name.
         MainNewFolder,
@@ -269,6 +276,19 @@ pub(crate) fn main_window_is_visible(cx: &mut App) -> bool {
     })
 }
 
+/// Runs a command of the main window there. It may have waited for a save, and
+/// another window or another app can be in front by now.
+pub(crate) fn run_in_the_main_window(action: &impl gpui::Action, cx: &mut App) {
+    match main_window(cx) {
+        Some(main) => {
+            let _ = main.update(cx, |_root, window, cx| {
+                window.dispatch_action(action.boxed_clone(), cx);
+            });
+        }
+        None => cx.dispatch_action(action),
+    }
+}
+
 /// Shows `message` in `window`, the main window when one is in hand, or else
 /// in the main window. Without a main window the message is dropped.
 pub(crate) fn notify_main_window(
@@ -290,19 +310,28 @@ pub(crate) fn notify_main_window(
 /// comes to the front for it: the settings can lie over it, or another app
 /// while somebody presses the red button. Whoever tries again without having
 /// read that loses something. The window of the first start has no place for
-/// such words, so the main one opens beside it.
-fn say_what_holds_it_back(window: Option<&mut Window>, message: SharedString, cx: &mut App) {
+/// such words, so the main one opens beside it. Without a `message` the main
+/// window has its own words for it.
+fn say_what_holds_it_back(
+    window: Option<&mut Window>,
+    message: Option<SharedString>,
+    cx: &mut App,
+) {
     let start = start::handle(cx);
     if let Some(window) = window.filter(|window| Some(window.window_handle()) != start) {
         window.activate_window();
         activation::come_forward(cx);
-        window.push_notification(message, cx);
+        if let Some(message) = message {
+            window.push_notification(message, cx);
+        }
         return;
     }
     cx.defer(move |cx| {
         start::with_the_main_window(cx, |cx| {
             activation::come_forward(cx);
-            notify_main_window(None, message, cx);
+            if let Some(message) = message {
+                notify_main_window(None, message, cx);
+            }
         });
     });
 }
@@ -355,7 +384,7 @@ fn block_lifecycle_action_while_saving(window: Option<&mut Window>, cx: &mut App
         },
     };
 
-    say_what_holds_it_back(window, message.into(), cx);
+    say_what_holds_it_back(window, Some(message.into()), cx);
     true
 }
 
@@ -374,28 +403,45 @@ pub(crate) fn quit_waits_for_a_save(cx: &mut App) -> bool {
 /// Returns `true` when the caller must stand down. The first attempt arms the
 /// discard banner in the editor and refuses; repeating the gesture goes
 /// through, the same two-step Escape has always used.
-fn block_lifecycle_action_over_dirty_editor(window: Option<&mut Window>, cx: &mut App) -> bool {
+///
+/// The editor of the new main window asks in its own bar. It does `then` once
+/// it has an answer, so nobody has to repeat anything.
+fn block_lifecycle_action_over_dirty_editor(
+    window: Option<&mut Window>,
+    then: impl FnOnce(&mut App) + 'static,
+    cx: &mut App,
+) -> bool {
+    let asks = super::with_shared_shell(cx, |shell, cx| shell.unsaved_entry_holds_back(then, cx));
+    if asks == Some(true) {
+        say_what_holds_it_back(window, None, cx);
+        return true;
+    }
     if super::with_shared_shell(cx, |shell, cx| shell.entry_draft_blocks_close(cx)) != Some(true) {
         return false;
     }
     let message = "This entry has unsaved changes. Save it, or repeat this to discard it.";
-    say_what_holds_it_back(window, message.into(), cx);
+    say_what_holds_it_back(window, Some(message.into()), cx);
     true
 }
 
 /// Whether the main window has a reason to stay open. It comes to the front and
-/// says it.
-fn main_window_holds_back(cx: &mut App) -> bool {
+/// says it. `again` is what was asked for, once nothing is in its way.
+fn main_window_holds_back(again: impl FnOnce(&mut App) + 'static, cx: &mut App) -> bool {
     block_lifecycle_action_while_saving(None, cx)
-        || block_lifecycle_action_over_dirty_editor(None, cx)
+        || block_lifecycle_action_over_dirty_editor(None, again, cx)
 }
 
 fn request_quit(cx: &mut App) -> bool {
-    if main_window_holds_back(cx) {
+    if main_window_holds_back(quit_again, cx) {
         return false;
     }
     quit(cx);
     true
+}
+
+/// Quit, asked for a second time once the editor has its answer.
+fn quit_again(cx: &mut App) {
+    request_quit(cx);
 }
 
 /// Quit once nothing holds it back.
@@ -460,7 +506,7 @@ pub(crate) fn request_window_close(window: &mut Window, cx: &mut App) -> bool {
     if start::closed(window, cx) {
         return false;
     }
-    if block_lifecycle_action_over_dirty_editor(Some(window), cx) {
+    if block_lifecycle_action_over_dirty_editor(Some(window), close_again, cx) {
         return false;
     }
     remember_window_geometry(window, cx);
@@ -470,6 +516,13 @@ pub(crate) fn request_window_close(window: &mut Window, cx: &mut App) -> bool {
     cx.hide();
     // Always veto the platform close. The window stays alive behind the hide.
     false
+}
+
+/// Closing the main window, once its editor has its answer.
+fn close_again(cx: &mut App) {
+    if let Some(main) = main_window(cx) {
+        let _ = main.update(cx, |_root, window, cx| request_window_close(window, cx));
+    }
 }
 
 /// The windows whose geometry was stored, on this thread, for the tests:
@@ -589,7 +642,8 @@ pub fn init(cx: &mut App) {
     cx.on_action(|_: &InstallTerminalCommand, cx: &mut App| terminal_command::install(cx));
 
     cx.on_action(|_: &RestartToUpdate, cx: &mut App| {
-        if main_window_holds_back(cx) {
+        let again = |cx: &mut App| cx.dispatch_action(&RestartToUpdate);
+        if main_window_holds_back(again, cx) {
             return;
         }
         restart(cx);
@@ -756,6 +810,7 @@ pub fn bind_main_window_keys(cx: &mut App) {
         KeyBinding::new("escape", MainEscape, Some(MAIN_CONTEXT)),
         KeyBinding::new("cmd-y", MainShowPassword, Some(MAIN_CONTEXT)),
         KeyBinding::new("cmd-z", MainUndo, Some(MAIN_CONTEXT)),
+        KeyBinding::new("cmd-backspace", MainDiscard, Some(MAIN_QUESTION_CONTEXT)),
         // Duplicating an entry keeps its place in the menus, without a key:
         // they would show one that does something else.
         KeyBinding::new("cmd-d", MainToggleStar, Some(MAIN_CONTEXT)),

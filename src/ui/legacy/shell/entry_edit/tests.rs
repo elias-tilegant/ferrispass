@@ -6,7 +6,8 @@ use super::*;
 use crate::app::VaultStatus;
 use crate::domain::{CustomField, VaultGroup, VaultSnapshot};
 use crate::keepass::{DecodedDatabase, EntryFile, VaultDocument};
-use crate::ui::screens::entry_question::{question_text, value_on_screen};
+use crate::ui::screens::entry_question::value_on_screen;
+use crate::ui::vm::question_text;
 use gpui::TestAppContext;
 use gpui_component::Root;
 
@@ -67,6 +68,7 @@ fn bench(cx: &mut TestAppContext) -> Bench {
             field("SAP_CLIENT", "100", false),
         ],
         files: vec![key_file()],
+        standard_icon: None,
     };
     let entry = document.create_entry(&work, &draft).expect("an entry");
 

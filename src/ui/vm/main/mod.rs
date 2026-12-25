@@ -38,6 +38,7 @@ mod accounts;
 mod apart;
 mod clock;
 mod detail;
+mod files;
 mod folders;
 mod index;
 pub mod landscape;
@@ -60,9 +61,10 @@ pub use apart::Apart;
 pub use clock::{Reveal, RevealBy, SHOWN_BY_BUTTON, SHOWN_BY_KEY, Step, UNDO, Undo};
 pub use detail::{
     DetailVm, Does, Fact, FieldId, FieldValue, FieldVm, FirstStep, Lacks, LineStop, LineSystem,
-    LineVm, MainAction, Notice, ProductionQuestion, SapGui, SecondAction, Unsaved,
+    LineVm, MainAction, Notice, ProductionQuestion, SapGui, SecondAction, Unsaved, field_name,
 };
-pub use folders::{FolderPage, FolderRow, Goal, Holds, Naming, ToDelete};
+pub use files::{FileId, FileLine, FileLines, file_name};
+pub use folders::{FolderPage, FolderRow, Goal, Holds, Naming, ToDelete, folder_name};
 pub use index::{ListKind, Narrow, SignInField};
 pub use landscape::SystemRole;
 pub use menu::{MenuCommand, Subject};
@@ -81,6 +83,7 @@ pub use versions::{
     BringsBack, NowLine, OneVersion, Shows, TheVersions, VersionLine, VersionList, VersionsPage,
     WayBack,
 };
+pub use words::role_word;
 
 /// A place of the window: everything, the favorites, a folder. The same type
 /// the old window has.
@@ -251,6 +254,7 @@ struct PageKey {
     unsaved: Option<Unsaved>,
     question: bool,
     versions: Option<versions::Shown>,
+    unfolded: Option<files::Unfolded>,
     several_vaults: bool,
     /// Only while no entry is shown.
     used: Option<u64>,
@@ -321,6 +325,8 @@ pub struct MainWindowVm {
     question: Option<Question<Asked>>,
     /// The earlier versions of the entry, while they are open.
     versions: Option<versions::Versions>,
+    /// The page that shows all of its files.
+    unfolded: Option<files::Unfolded>,
     /// The production systems somebody said yes to, here or in quick access,
     /// until the vault locks.
     confirmed: Confirmed,
@@ -355,6 +361,7 @@ impl Default for MainWindowVm {
             undo: None,
             question: None,
             versions: None,
+            unfolded: None,
             confirmed: Confirmed::default(),
             said_evening: None,
             care: Care::default(),
@@ -1344,6 +1351,7 @@ impl MainWindowVm {
         if !same {
             self.reveal = None;
             self.versions = None;
+            self.unfolded = None;
         }
         if self.choice != choice {
             self.question = None;
@@ -1404,6 +1412,7 @@ impl MainWindowVm {
             unsaved,
             question: self.question.is_some(),
             versions: self.versions.as_ref().map(versions::Versions::shown),
+            unfolded: self.unfolded.clone(),
             several_vaults: vaults.len() > 1,
             used: idle.then(|| vault.use_mark()),
             vaults: if idle { vaults } else { Vec::new() },
@@ -1468,9 +1477,10 @@ impl MainWindowVm {
                 code_period: vault
                     .code_period(entry.key.as_str())
                     .filter(|_| whole.has_otp),
-                files: vault.file_names(entry.key.as_str()),
             },
         );
+        let (as_of, unfolded) = (entry.times.changed_at, self.unfolded.as_ref());
+        page.files = files::read(vault, &entry.key, None, as_of, unfolded);
         if self
             .question
             .as_ref()

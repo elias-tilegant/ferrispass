@@ -358,7 +358,15 @@ fn steps(health: &VaultHealth<'_>, at: usize, around: &Around) -> Vec<Step> {
                 tr!("security.step.enter.accepted_by", place = website),
             )
         }
-        EntryKind::Remote(_) | EntryKind::Web(_) => (
+        EntryKind::Wifi(_) => {
+            let router = tr!("security.step.enter.the_router");
+            (
+                tr!("security.step.router.title"),
+                Vec::new(),
+                tr!("security.step.enter.accepted_by", place = router),
+            )
+        }
+        _ => (
             tr!("security.step.elsewhere.title"),
             Vec::new(),
             tr!("security.step.enter.elsewhere"),

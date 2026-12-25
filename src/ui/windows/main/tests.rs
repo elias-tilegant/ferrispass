@@ -4,13 +4,15 @@
 mod add_vault;
 mod asked;
 mod asks_on_the_page;
-mod blank_names;
+pub(super) mod blank_names;
 mod commands;
 mod damaged;
 mod drag;
 mod drawing;
+mod files;
 mod first_star;
 mod folders;
+mod into_the_form;
 mod keys_in_the_sidebar;
 mod menus;
 mod much;
@@ -27,6 +29,7 @@ mod security_by_hand;
 mod signed_out;
 mod switcher;
 mod trash;
+pub(crate) mod unsaved;
 mod unseen;
 mod update_hint;
 mod versions;
@@ -51,6 +54,7 @@ use crate::keepass::repository::snapshot_from_database;
 use crate::keepass::{FAVORITE_TAG, VaultDocument};
 use crate::platform::key_repeat;
 use crate::ui::vm::main::{EndDoes, FieldId};
+use crate::ui::vm::question::QUESTION_RESTS;
 use crate::ui::windows::panel::tests::{apps, launches};
 
 /// The folder does not exist, so nothing is ever written there.
@@ -67,7 +71,10 @@ pub(super) struct New {
     code: bool,
     starred: bool,
     tags: Vec<String>,
+    /// In UTC, as the file has it.
+    expires: Option<chrono::NaiveDateTime>,
     fields: Vec<(String, String, bool)>,
+    files: Vec<String>,
 }
 
 pub(super) fn new(title: &str) -> New {
@@ -108,6 +115,16 @@ impl New {
         self
     }
 
+    pub fn tags(mut self, tags: &[&str]) -> Self {
+        self.tags = tags.iter().map(|tag| tag.to_string()).collect();
+        self
+    }
+
+    pub fn expires(mut self, at: Option<chrono::NaiveDateTime>) -> Self {
+        self.expires = at;
+        self
+    }
+
     pub fn field(mut self, key: &str, value: &str) -> Self {
         self.fields.push((key.into(), value.into(), false));
         self
@@ -115,6 +132,12 @@ impl New {
 
     pub fn secret(mut self, key: &str, value: &str) -> Self {
         self.fields.push((key.into(), value.into(), true));
+        self
+    }
+
+    /// A file of this name.
+    pub fn file(mut self, name: &str) -> Self {
+        self.files.push(name.into());
         self
     }
 
@@ -151,7 +174,13 @@ impl New {
                 entry.set_unprotected(key, value);
             }
         }
+        for name in self.files {
+            entry.add_attachment(name, keepass::db::Value::unprotected(b"a plan".to_vec()));
+        }
         entry.tags.extend(self.tags);
+        if self.expires.is_some() {
+            (entry.times.expires, entry.times.expiry) = (Some(true), self.expires);
+        }
         if self.starred {
             entry.tags.push(FAVORITE_TAG.into());
         }
@@ -504,8 +533,38 @@ impl App {
         })
     }
 
+    pub fn is_editing(&self, cx: &mut TestAppContext) -> bool {
+        self.view.read_with(cx, |view, _| view.is_editing())
+    }
+
+    /// Closes the editor, whatever is in it.
+    pub fn leave_the_editor(&self, cx: &mut TestAppContext) {
+        // What the bar asks has to have been there for a moment.
+        self.wait(cx, QUESTION_RESTS);
+        self.with(cx, |view, window, cx| {
+            view.answer(edit::Answer::Discard, None, window, cx);
+        });
+        assert!(!self.is_editing(cx));
+        self.wait(cx, QUESTION_RESTS);
+    }
+
+    /// Whether the keyboard is on something in the window that is drawn. A
+    /// button or a field that went takes it along, and no key does anything
+    /// until somebody clicks.
+    pub fn keyboard_is_on_something(&self, cx: &mut TestAppContext) -> bool {
+        self.with(cx, |view, window, cx| {
+            let focused = window.focused(cx);
+            focused.is_some_and(|focused| view.host.focus.contains(&focused, window))
+        })
+    }
+
     pub fn overlay(&self, cx: &mut TestAppContext) -> Overlay {
         self.state.read_with(cx, |state, _| state.overlay().clone())
+    }
+
+    /// The entry in the form, once it is in the vault.
+    pub fn edited(&self, cx: &mut TestAppContext) -> Option<EntryKey> {
+        self.view.read_with(cx, |view, _| view.edited())
     }
 
     /// The bounds of what carries `selector`, in the last frame.

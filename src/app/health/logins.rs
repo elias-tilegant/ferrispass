@@ -28,14 +28,11 @@ use std::collections::hash_map::Entry as Slot;
 
 use url::Url;
 
-use crate::app::kinds::{EntryKind, classify};
+use crate::app::kinds::{EntryKind, KEY_SSID, classify};
 use crate::domain::VaultEntry;
 use crate::keepass::repository::UNTITLED;
 
 use super::field;
-
-/// The extra field with the name of a Wi-Fi network.
-pub(super) const KEY_NETWORK: &str = "SSID";
 
 /// First words of a host that name the way in and not another place.
 const DOORS: [&str; 18] = [
@@ -111,7 +108,7 @@ impl<'a> Traits<'a> {
                     host,
                 })
             }
-            EntryKind::Remote(_) | EntryKind::Web(_) => match field(entry, KEY_NETWORK) {
+            _ => match field(entry, KEY_SSID) {
                 Some(network) => Some(Place::Network(network.to_string())),
                 None => place_of(&entry.url),
             },

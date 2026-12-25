@@ -9,11 +9,11 @@ use gpui::{TestAppContext, VisualTestContext};
 use tempfile::TempDir;
 use zeroize::Zeroizing;
 
-use super::system::{one_came_up, panel, while_it_opens};
+use super::system::{one_came_up, panel, the_next_does_not_open, while_it_opens};
 use super::*;
 use crate::app::services::lock::lock_waits;
 
-/// What `then` has heard so far.
+/// How it ended, once it has.
 type Heard = Rc<RefCell<Vec<Ended>>>;
 
 /// A file that is half written to `folder`.
@@ -49,8 +49,12 @@ impl Bench<'_> {
         let file = EntryFile::new(name, Zeroizing::new(b"in the vault".to_vec()));
         let file = file.expect("it is small enough");
         self.cx.update(|window, cx| {
-            let then = move |ended, _: &mut App| hears.borrow_mut().push(ended);
-            save_as(file, window.window_handle(), then, cx);
+            let hears = move |step, _: &mut App| {
+                if let Step::Ended(ended) = step {
+                    hears.borrow_mut().push(ended);
+                }
+            };
+            save_as(file, window.window_handle(), hears, cx);
         });
         heard
     }
@@ -89,6 +93,33 @@ fn the_panel_asks_and_the_file_is_there(cx: &mut TestAppContext) {
     assert_eq!(*heard.borrow(), [Ended::Saved(place.clone())]);
     assert_eq!(fs::read(place).expect("it is there"), b"in the vault");
     assert_eq!((app.files(), app.on_their_way()), (1, 0));
+}
+
+/// "Saving" is said once somebody has chosen a place, and not before.
+#[gpui::test]
+fn whoever_wants_the_file_hears_that_it_is_written(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    for chooses in [true, false] {
+        let steps = Rc::new(RefCell::new(Vec::new()));
+        let hears = steps.clone();
+        let file = EntryFile::new("Vertrag.pdf", Zeroizing::new(vec![7; 10]));
+        let file = file.expect("it is small enough");
+        app.cx.update(|window, cx| {
+            let hears = move |step, _: &mut App| hears.borrow_mut().push(step);
+            save_as(file, window.window_handle(), hears, cx);
+        });
+        app.cx.run_until_parked();
+        assert!(steps.borrow().is_empty(), "nobody has chosen yet");
+        let place = app.folder.path().join("Vertrag.pdf");
+        let chosen = chooses.then(|| place.clone());
+        panel().expect("the panel").answer(chosen);
+        app.cx.run_until_parked();
+        let expected = match chooses {
+            true => vec![Step::Writes, Step::Ended(Ended::Saved(place))],
+            false => vec![Step::Ended(Ended::Stopped)],
+        };
+        assert_eq!(*steps.borrow(), expected);
+    }
 }
 
 #[gpui::test]
@@ -219,7 +250,33 @@ fn no_panel_comes_up_behind_another_app(cx: &mut TestAppContext) {
     let heard = app.press("Vertrag.pdf");
     app.cx.run_until_parked();
     assert!(panel().is_none());
+    assert_eq!(*heard.borrow(), [Ended::Failed(Trouble::NoPanel)]);
+}
+
+/// macOS opens none, as when another sheet hangs on the window. Whoever has
+/// pressed hears of it, and can press again. After a lock nobody waits.
+#[gpui::test]
+fn a_panel_that_does_not_open_is_said(cx: &mut TestAppContext) {
+    let mut app = bench(cx);
+    let asks_now = |app: &mut Bench| app.cx.update(|_, cx| asks(cx));
+    assert!(!asks_now(&mut app));
+    the_next_does_not_open();
+    let heard = app.press("Vertrag.pdf");
+    assert!(asks_now(&mut app), "before it is there");
+    app.cx.run_until_parked();
+    assert_eq!(*heard.borrow(), [Ended::Failed(Trouble::NoPanel)]);
+    assert_eq!((asks_now(&mut app), app.on_their_way()), (false, 0));
+
+    let context = app.cx.to_async();
+    while_it_opens(move || context.update(|cx| stop_all(cx).detach()));
+    the_next_does_not_open();
+    let heard = app.press("Vertrag.pdf");
+    app.cx.run_until_parked();
     assert_eq!(*heard.borrow(), [Ended::Stopped]);
+
+    app.press("Vertrag.pdf");
+    app.cx.run_until_parked();
+    assert!(panel().is_some() && asks_now(&mut app));
 }
 
 /// Whoever wanted the file hears why there is none.

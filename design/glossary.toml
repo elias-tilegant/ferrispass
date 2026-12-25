@@ -74,8 +74,8 @@ en = ["Unlock", "Lock", "Open"]
 
 [[term]]
 id = "entry_types"
-de = ["SAP-System", "Fernzugang", "Login", "Server", "Notiz"]
-en = ["SAP system", "Remote access", "Login", "Server", "Note"]
+de = ["SAP-System", "Fernzugang", "Login", "Server", "WLAN", "Karte", "Notiz"]
+en = ["SAP system", "Remote access", "Login", "Server", "Wi-Fi", "Card", "Note"]
 
 [[term]]
 id = "order"
@@ -154,11 +154,9 @@ avoid_en = ["tenant"]
 
 [[term]]
 id = "network"
-de = ["Erst verbinden", "Weg ins Netz"]
-en = ["Connect first", "Way into the network"]
+de = ["Erst verbinden", "Weg ins Netz", "Router"]
+en = ["Connect first", "Way into the network", "router"]
 avoid_de = ["Route"]
-# The router at home is a device and has no other name.
-allow_keys = ["main.password.*_router"]
 
 [[term]]
 id = "pending"

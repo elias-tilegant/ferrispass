@@ -31,7 +31,7 @@ use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::main_window::{
     Announcement, ENTRY_ROW_GAP, EntryList, EntryRow, EntryTile, FOLD, GROUP_HEAD,
     GROUP_HEAD_STICKS, GroupHead, KindWord, ListHead, ListZone, QuietVerb, RowName, RowWord,
-    SearchCapsule, TileLetter, Tool, VaultMark, Voice, WindowThread, more_below,
+    SearchCapsule, TileLetter, Tool, VaultMark, Voice, WindowThread, list_width, more_below,
 };
 use crate::ui::ds::components::security::ListEnd;
 use crate::ui::ds::icons::FpIcon;
@@ -46,8 +46,8 @@ use crate::{tp, tr};
 
 /// What the second line of the head says, at most one thing at a time.
 pub(super) enum Says<'a> {
-    /// What could not be done.
-    News(&'a SharedString),
+    /// What could not be done, as it is drawn and as VoiceOver reads it out.
+    News(&'a SharedString, &'a SharedString),
     /// An entry or a folder went somewhere, and ⌘Z still takes it back.
     TakesBack(SharedString),
     /// A copy waits for the next one-time code.
@@ -64,7 +64,8 @@ impl MainView {
     /// What the head of the list has to say, the most urgent first.
     pub(super) fn says(&self, cx: &App) -> Option<Says<'_>> {
         if let Some(news) = &self.news {
-            return Some(Says::News(news));
+            let words = self.news_in_short.as_ref().unwrap_or(news);
+            return Some(Says::News(words, news));
         }
         if let Some(words) = self.vm.undo_words(cx.background_executor().now()) {
             return Some(Says::TakesBack(words));
@@ -85,6 +86,17 @@ impl MainView {
         list.head.scope.as_ref().map(Says::Scope)
     }
 
+    /// In how many lines it says that.
+    pub(super) fn lines_said(&self, window: &Window, cx: &App) -> usize {
+        match self.says(cx) {
+            None => 0,
+            Some(Says::News(words, _)) => {
+                ListHead::lines_of(words, list_width(window.viewport_size().width), window)
+            }
+            Some(_) => 1,
+        }
+    }
+
     /// Whether the head of the list or the page of the entry says that the
     /// last save failed. One place says it, and the foot of the sidebar does
     /// where neither can: a vault without an entry has no list, and the page
@@ -98,7 +110,10 @@ impl MainView {
 
     fn voice(&self, this: &WeakEntity<Self>, cx: &App) -> Option<Voice> {
         Some(match self.says(cx)? {
-            Says::News(words) => Voice::News(words.clone(), None),
+            Says::News(words, says) => Voice::Refusal {
+                words: words.clone(),
+                says: says.clone(),
+            },
             Says::TakesBack(words) => Voice::News(
                 words,
                 Some(Box::new(
@@ -156,7 +171,7 @@ impl MainView {
                             .keys("escape")
                             .on_click(on(this, |main, _: &ClickEvent, window, cx| {
                                 main.open_security(window, cx);
-                                main.focus_list(window, cx);
+                                main.take_focus(window, cx);
                             })),
                     ),
                 )
@@ -366,7 +381,7 @@ impl Render for ListPane {
         let head = main
             .list_head(&this)
             .map(|head| match main.voice(&this, cx) {
-                Some(voice) => head.voice(voice),
+                Some(voice) => head.voice(voice).lines(main.lines_said(window, cx)),
                 None => head,
             });
         // How many there are is said once somebody pauses.
@@ -740,7 +755,7 @@ impl RowsPane {
         };
         let drawn = drawn
             .compact(compact)
-            .selected(main.vm.selected() == Some(key))
+            .selected(main.marked_row() == Some(key))
             .ringed(main.rings(key, window))
             .list_focused(main.list_has_focus(window, cx))
             .in_list(&main.list_focus)
@@ -880,11 +895,11 @@ impl Render for RowsPane {
                 && (measured.text_size, measured.density) == (text_size, density)
         });
         let measured = (!known).then(|| Measured::of(&list.items, text_size, density));
-        let selected = main.vm.selected().and_then(|key| list.position(key));
+        let selected = main.marked_row().and_then(|key| list.position(key));
         let focus = main.list_focus.clone();
         let empty = list.keys().next().is_none();
         if let Some(measured) = measured {
-            let was_at = main.vm.selected().and_then(|key| self.seen_at(key));
+            let was_at = main.marked_row().and_then(|key| self.seen_at(key));
             let is_at = selected.map(|at| measured.edges[at]);
             // The selected row was in view and has another place now: its
             // entry got a new name, or a sync put others before it.
@@ -986,6 +1001,8 @@ pub(super) fn tile(
         (None, None, ListKind::Sap) => EntryTile::new(FpIcon::TypeSap),
         (None, None, ListKind::Remote) => EntryTile::new(FpIcon::TypeRemote),
         (None, None, ListKind::Server) => EntryTile::new(FpIcon::TypeServer),
+        (None, None, ListKind::Wifi) => EntryTile::new(FpIcon::TypeWifi),
+        (None, None, ListKind::Card) => EntryTile::new(FpIcon::TypeCard),
         (None, None, ListKind::Note) => EntryTile::new(FpIcon::TypeNote),
         (None, None, ListKind::Password | ListKind::Other) => EntryTile::new(FpIcon::Key),
     };

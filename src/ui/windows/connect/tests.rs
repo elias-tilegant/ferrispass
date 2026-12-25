@@ -8,6 +8,7 @@ use gpui::{
     VisualTestContext,
 };
 
+mod any_order;
 mod room;
 
 use super::*;
@@ -325,6 +326,42 @@ fn no_browser_opens_for_a_page_that_is_left(cx: &mut TestAppContext) {
     wait(cx);
     assert_eq!(at(cx), At::Copy(CopyPage::SignIn));
     assert_eq!(cx.opened_url(), None);
+    app.end();
+}
+
+/// The address comes from an answer of a server.
+#[gpui::test]
+fn only_a_safe_address_opens(cx: &mut TestAppContext) {
+    let app = haus("address", cx);
+    for (address, opens) in [
+        (DEVICE_LOGIN, true),
+        ("http://microsoft.com/devicelogin", false),
+        ("file:///etc/hosts", false),
+        ("x-apple.systempreferences:", false),
+    ] {
+        cx.update(|cx| cx.open_url(""));
+        with(cx, |view, _, cx| {
+            let mut copy = FirstCopy::new(app.vault());
+            copy.one_drive();
+            copy.nobody_is_known();
+            copy.sign_in();
+            copy.code_came(Code {
+                code: "KTRW4HPQ".into(),
+                address: address.into(),
+                valid_until: SystemTime::now() + Duration::from_secs(900),
+            });
+            let Steps::Copy(service) = &view.steps else {
+                panic!("a copy");
+            };
+            service.update(cx, |service, cx| service.show_for_test(copy, cx));
+        });
+        assert_eq!(at(cx), At::Copy(CopyPage::Code));
+        with(cx, |view, window, cx| {
+            view.run(Act::ToTheBrowser, window, cx);
+        });
+        let opened = cx.opened_url().filter(|address| !address.is_empty());
+        assert_eq!(opened.is_some(), opens, "{address}");
+    }
     app.end();
 }
 

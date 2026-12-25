@@ -6,6 +6,7 @@
 //! only pulls uploads nothing, and where one would upload, its sync
 //! relationship ends while the save runs.
 use super::*;
+use crate::app::read::VaultSession;
 use crate::custom_icon::decodes::{self, Decodes};
 use crate::custom_icon::{decode, tests::png};
 use crate::domain::FaviconImage;
@@ -312,6 +313,39 @@ fn a_decided_merge_decodes_new_icons_in_the_background(cx: &mut TestAppContext) 
 
     assert_eq!(decodes::take(), ONE_IN_BACKGROUND);
     assert_eq!(vault.icon(cx, "Ours"), decode(&their_icon()));
+}
+
+/// The same question while somebody types in the form of an entry. It would
+/// take the keys away from them, so it waits for "Sync now".
+#[gpui::test]
+fn a_question_waits_for_who_is_typing(cx: &mut TestAppContext) {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Form {
+        OfThisVault,
+        OfAnother,
+        Nothing,
+    }
+    for form in [Form::OfThisVault, Form::OfAnother, Form::Nothing] {
+        let vault = synced(cx);
+        let waits = form == Form::OfThisVault;
+        let mut remote = vault.database.clone();
+        let mut entry = remote.entry_mut(vault.ours).expect("the entry");
+        entry.set_unprotected(fields::USERNAME, "nora");
+        vault.state.update(cx, |state, _| {
+            let of = match form {
+                Form::OfThisVault => state.active_vault_session_id,
+                Form::OfAnother => Some(VaultSessionId::next()),
+                Form::Nothing => None,
+            };
+            state.ask_for_an_unsaved_form(move |_| of.map(|it| VaultSession(Some(it))));
+        });
+        vault.merge(cx, &remote);
+        cx.run_until_parked();
+        vault.state.read_with(cx, |state, _| {
+            assert_eq!(state.overlay == Overlay::Conflict, !waits);
+            assert_eq!(state.deferred_conflicts.contains_key(&vault.path), waits);
+        });
+    }
 }
 
 /// Slow icons hold up a merge before its file is written, not after. Behind

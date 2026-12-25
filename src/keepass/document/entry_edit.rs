@@ -18,7 +18,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use chrono::NaiveDateTime;
-use keepass::db::{EntryId, GroupId, Times, fields};
+use keepass::db::{EntryId, GroupId, Times, Value, fields};
 use zeroize::Zeroizing;
 
 use super::files::{EntryFile, FileWrites, are_too_large, merge_files};
@@ -28,7 +28,7 @@ use super::{
 };
 use crate::domain::CustomField;
 use crate::keepass::history::archive;
-use crate::keepass::repository::{STANDARD_FIELDS, collect_custom_fields};
+use crate::keepass::repository::{STANDARD_FIELDS, collect_custom_fields, standard_icon};
 
 #[cfg(test)]
 mod tests;
@@ -52,6 +52,18 @@ pub enum EntryField {
 }
 
 impl EntryField {
+    /// Those that every entry has, whether they are empty or not. The folder
+    /// is not among them, because no draft has it.
+    pub(super) const OF_EVERY_ENTRY: [Self; 7] = [
+        Self::Title,
+        Self::Username,
+        Self::Password,
+        Self::Url,
+        Self::Notes,
+        Self::OneTimeCode,
+        Self::Expires,
+    ];
+
     /// The key KeePass knows the field by. Folder and expiry have none.
     fn key(&self) -> Option<&str> {
         Some(match self {
@@ -149,7 +161,7 @@ pub struct FieldQuestion {
 
 /// What an entry held when an editor opened it. The editor keeps this next to
 /// what the person types and hands both to [`VaultDocument::save_edit`].
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct OpenedEntry {
     entry_id: String,
     group_id: String,
@@ -168,6 +180,15 @@ impl std::fmt::Debug for OpenedEntry {
 }
 
 impl OpenedEntry {
+    pub(super) fn new(entry_id: &str, group: GroupId, in_trash: bool, fields: EntryDraft) -> Self {
+        Self {
+            entry_id: entry_id.to_string(),
+            group_id: group.to_string(),
+            in_trash,
+            fields,
+        }
+    }
+
     pub fn entry_id(&self) -> &str {
         &self.entry_id
     }
@@ -178,6 +199,66 @@ impl OpenedEntry {
 
     pub fn fields(&self) -> &EntryDraft {
         &self.fields
+    }
+
+    /// What the next save of an editor is compared with. `self` is the entry
+    /// as the editor saw it last, with its own saves in it, `now` as the vault
+    /// has it, and `in_file` as the file has it.
+    ///
+    /// What the editor saw counts for as long as the vault has it. Where
+    /// something else is there now, typing the same once more would be no
+    /// change, and it would be lost without a word. There it is what the file
+    /// has.
+    pub(super) fn as_far_as_still_there(&self, now: &Self, in_file: Option<&Self>) -> Self {
+        let (blank, blank_group) = (EntryDraft::default(), String::new());
+        let file = in_file.map_or(&blank, Self::fields);
+        let mut fields = self.fields.clone();
+        for field in EntryField::OF_EVERY_ENTRY {
+            let [seen, now] = [self, now].map(|entry| entry.fields.value(&field));
+            // A built-in one that another program protects is still the same.
+            if seen.map(|it| it.text) != now.map(|it| it.text) {
+                fields.put(&field, file.value(&field));
+            }
+        }
+        let [seen, held, in_file_has] =
+            [&self.fields, &now.fields, file].map(|it| extras(&it.custom_fields));
+        let keys: BTreeSet<&str> = seen.keys().chain(in_file_has.keys()).copied().collect();
+        for key in keys {
+            let [seen, held, in_file] = [&seen, &held, &in_file_has].map(|it| it.get(key).copied());
+            let counts = Extra::where_it_is_the_same([seen, held], seen, in_file);
+            if counts != seen {
+                let value = counts.map(|extra| FieldValue::new(extra.text, extra.protected));
+                fields.put(&EntryField::Extra(key.to_string()), value);
+            }
+        }
+        in_a_list(
+            &mut fields.tags,
+            &now.fields.tags,
+            &file.tags,
+            |one, other| one.to_lowercase() == other.to_lowercase(),
+        );
+        // By their names, as the extra fields. Another file of the same name is
+        // no question, see `merge_files`, but it is not what was saved.
+        let files = [&self.fields, &now.fields, file].map(|it| by_name(&it.files));
+        let [seen, held, in_file_has] = &files;
+        let names: BTreeSet<&str> = seen.keys().chain(in_file_has.keys()).copied().collect();
+        let counts = names.into_iter().filter_map(|name| {
+            let is_there = seen.get(name) == held.get(name);
+            let counts = if is_there { seen } else { in_file_has };
+            Some((*counts.get(name)?).clone())
+        });
+        fields.files = counts.collect();
+        let group = if now.group_id == self.group_id {
+            &self.group_id
+        } else {
+            // A new entry has no folder in the file.
+            in_file.map_or(&blank_group, |in_file| &in_file.group_id)
+        };
+        Self {
+            group_id: group.clone(),
+            fields,
+            ..self.clone()
+        }
     }
 
     /// Whether an editor should leave this entry alone. An editor draws its
@@ -197,6 +278,7 @@ impl OpenedEntry {
             tags,
             otp,
             expires: _,
+            standard_icon: _,
             custom_fields,
             files,
         } = &self.fields;
@@ -239,21 +321,31 @@ impl OpenedEntry {
         self.fields.put(&question.field, theirs);
     }
 
-    /// Takes over what happened to the entry since it was `seen`.
-    pub(super) fn follow(&mut self, seen: &OpenedEntry, now: &OpenedEntry) {
-        let change = merge_edit(&seen.fields, &now.fields, &seen.fields);
-        for write in change.writes {
-            self.fields.put(&write.field, write.value);
-        }
-        let tags = merge_tags(&seen.fields.tags, &now.fields.tags, &self.fields.tags);
-        if let Some(tags) = tags {
-            self.fields.tags = tags;
-        }
-        change.files.apply_to(&mut self.fields.files);
-        if now.group_id != seen.group_id {
-            self.group_id.clone_from(&now.group_id);
+    pub(super) fn take_from(&mut self, other: &Self, field: &EntryField) {
+        if *field == EntryField::Folder {
+            self.group_id.clone_from(&other.group_id);
+        } else {
+            self.fields.put(field, other.fields.value(field));
         }
     }
+}
+
+/// [`OpenedEntry::as_far_as_still_there`] for a list whose order says nothing.
+fn in_a_list<T: Clone>(
+    seen: &mut Vec<T>,
+    now: &[T],
+    in_file: &[T],
+    is_same: impl Fn(&T, &T) -> bool,
+) {
+    let has = |list: &[T], it: &T| list.iter().any(|other| is_same(other, it));
+    seen.retain(|it| has(now, it) || has(in_file, it));
+    let back = in_file.iter().filter(|it| has(now, it) && !has(seen, it));
+    let back: Vec<T> = back.cloned().collect();
+    seen.extend(back);
+}
+
+fn by_name(files: &[EntryFile]) -> BTreeMap<&str, &EntryFile> {
+    files.iter().map(|file| (file.name(), file)).collect()
 }
 
 impl EntryDraft {
@@ -400,6 +492,11 @@ impl std::fmt::Debug for EditMerge {
 }
 
 impl EditMerge {
+    /// Whether the entry has all of the edit already.
+    pub fn is_all_there(&self) -> bool {
+        self.is_empty() && self.questions.is_empty()
+    }
+
     fn is_empty(&self) -> bool {
         self.writes.is_empty() && self.tags.is_none() && self.files.is_empty()
     }
@@ -458,6 +555,8 @@ pub fn merge_edit(opened: &EntryDraft, mine: &EntryDraft, current: &EntryDraft) 
         expires,
         custom_fields,
         files,
+        // No editor changes it.
+        standard_icon: _,
     } = opened;
 
     let mut merge = EditMerge::default();
@@ -533,10 +632,39 @@ pub fn merge_edit(opened: &EntryDraft, mine: &EntryDraft, current: &EntryDraft) 
     merge
 }
 
+/// Its text and whether it is protected are two things, and somebody can have
+/// changed only one of them. The text is borrowed, because a copy of a secret
+/// would have to be wiped.
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct Extra<'a> {
-    text: &'a str,
-    protected: bool,
+pub(super) struct Extra<'a> {
+    pub(super) text: &'a str,
+    pub(super) protected: bool,
+}
+
+impl<'a> Extra<'a> {
+    /// For each of the two what `same` has if it is the same in `these`, and
+    /// what `other` has if it is not. Where one of them has no such field,
+    /// there is only the field as a whole.
+    pub(super) fn where_it_is_the_same(
+        these: [Option<Self>; 2],
+        same: Option<Self>,
+        other: Option<Self>,
+    ) -> Option<Self> {
+        let [one, two] = these;
+        if let (Some(one), Some(two), Some(same), Some(other)) = (one, two, same, other) {
+            let text = if one.text == two.text { same } else { other };
+            let protected = if one.protected == two.protected {
+                same
+            } else {
+                other
+            };
+            return Some(Self {
+                text: text.text,
+                protected: protected.protected,
+            });
+        }
+        if one == two { same } else { other }
+    }
 }
 
 /// The extra fields by key. A row without a key is one the person added and
@@ -677,7 +805,11 @@ fn merge_changed_extra<'a>(
 /// away, and everything else stays as the entry has it. That cannot collide.
 /// FerrisPass reads tags without regard to case, so two spellings are one tag.
 /// The favorite mark is a tag as well.
-fn merge_tags(opened: &[String], mine: &[String], current: &[String]) -> Option<Vec<String>> {
+pub(super) fn merge_tags(
+    opened: &[String],
+    mine: &[String],
+    current: &[String],
+) -> Option<Vec<String>> {
     match decide(opened, mine, current) {
         Side::Current => return None,
         Side::Mine => return Some(mine.to_vec()),
@@ -724,18 +856,40 @@ pub(super) fn set_expiry(times: &mut Times, expires: Option<NaiveDateTime>) {
     }
 }
 
+/// The fields as an entry holds them, without its files and its icon. The title is the real
+/// one, not the "Untitled" the list shows for an entry without one.
+pub(super) fn draft_of(
+    held: &HashMap<String, Value<String>>,
+    tags: &[String],
+    expires: Option<NaiveDateTime>,
+) -> EntryDraft {
+    let text = |key: &str| {
+        held.get(key)
+            .map_or_else(String::new, |it| it.get().clone())
+    };
+    EntryDraft {
+        title: text(fields::TITLE),
+        username: text(fields::USERNAME),
+        password: Zeroizing::new(text(fields::PASSWORD)),
+        url: text(fields::URL),
+        notes: text(fields::NOTES),
+        tags: tags.to_vec(),
+        otp: Zeroizing::new(text(fields::OTP)),
+        expires,
+        custom_fields: collect_custom_fields(held),
+        ..EntryDraft::default()
+    }
+}
+
 impl VaultDocument {
     /// Everything an editor needs to know about an entry before it lets the
     /// person type.
     pub fn open_entry(&self, entry_id: &str) -> Option<OpenedEntry> {
         let id = find_entry_id(&self.database, entry_id)?;
         let group = self.database.entry(id)?.parent().id();
-        Some(OpenedEntry {
-            entry_id: entry_id.to_string(),
-            group_id: group.to_string(),
-            in_trash: self.is_in_trash(group),
-            fields: self.fields_and_files(id)?,
-        })
+        let fields = self.fields_and_files(id)?;
+        let in_trash = self.is_in_trash(group);
+        Some(OpenedEntry::new(entry_id, group, in_trash, fields))
     }
 
     /// The fields of an entry, for whoever only wants to read them.
@@ -763,6 +917,22 @@ impl VaultDocument {
         folder: Option<&str>,
         bring_back: Option<Deleted>,
     ) -> Result<EditOutcome, MutationError> {
+        let outcome = self.write_changes(opened, mine, folder, bring_back)?;
+        if matches!(&outcome, EditOutcome::Done(done) if done.wrote()) {
+            self.refresh_snapshot();
+        }
+        Ok(outcome)
+    }
+
+    /// The same for a caller that has something to do yet before the change is
+    /// complete.
+    pub(super) fn write_changes(
+        &mut self,
+        opened: &OpenedEntry,
+        mine: &EntryDraft,
+        folder: Option<&str>,
+        bring_back: Option<Deleted>,
+    ) -> Result<EditOutcome, MutationError> {
         // Picking the folder the entry was in is no change.
         let picked = match folder.filter(|folder| *folder != opened.group_id) {
             Some(folder) => Some(self.folder_outside_trash(folder)?),
@@ -773,7 +943,7 @@ impl VaultDocument {
                 return Ok(EditOutcome::Deleted(Deleted::ForGood));
             }
             let folder = picked.unwrap_or_else(|| self.home_for(opened)).to_string();
-            let new_entry = self.create_entry(&folder, mine)?;
+            let new_entry = self.make_entry(&folder, mine)?;
             return Ok(EditOutcome::Done(EditDone {
                 fields_changed: true,
                 new_password: !mine.password.is_empty(),
@@ -853,7 +1023,11 @@ impl VaultDocument {
         change(&mut changed);
         check_names(&changed.custom_fields, &[&current.custom_fields])?;
         let merge = merge_edit(&current, &changed, &current);
-        self.write_edit(id, &merge, None)
+        if !merge.is_empty() {
+            self.write_edit(id, &merge, None)?;
+            self.refresh_snapshot();
+        }
+        Ok(())
     }
 
     /// Gives an entry the icon that was fetched for it, unless it has one by
@@ -961,7 +1135,6 @@ impl VaultDocument {
             entry.add_attachment(file.name(), file.value());
         }
         entry.times.last_modification = Some(changed_at);
-        self.refresh_snapshot();
         Ok(())
     }
 
@@ -972,28 +1145,14 @@ impl VaultDocument {
         })
     }
 
-    /// The fields as the entry holds them. The title is the real one, not the
-    /// "Untitled" the list shows for an entry without one. The files are left
-    /// out, because each call would copy what is in them.
+    /// The files are left out, because each call would copy what is in them.
     fn held_fields(&self, entry_id: EntryId) -> Option<EntryDraft> {
         let entry = self.database.entry(entry_id)?;
-        let text = |key: &str| entry.get(key).unwrap_or_default().to_string();
+        let times = &entry.times;
+        let expires = times.expires.unwrap_or(false).then_some(times.expiry);
         Some(EntryDraft {
-            title: text(fields::TITLE),
-            username: text(fields::USERNAME),
-            password: Zeroizing::new(text(fields::PASSWORD)),
-            url: text(fields::URL),
-            notes: text(fields::NOTES),
-            tags: entry.tags.clone(),
-            otp: Zeroizing::new(text(fields::OTP)),
-            expires: entry
-                .times
-                .expires
-                .unwrap_or(false)
-                .then_some(entry.times.expiry)
-                .flatten(),
-            custom_fields: collect_custom_fields(&entry),
-            files: Vec::new(),
+            standard_icon: standard_icon(&entry),
+            ..draft_of(&entry.fields, &entry.tags, expires.flatten())
         })
     }
 

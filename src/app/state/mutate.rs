@@ -457,35 +457,39 @@ impl AppState {
     where
         F: FnOnce(&mut VaultDocument) -> Result<(), MutationError>,
     {
-        {
-            let VaultStatus::Open {
-                document,
-                selection,
-                selected_entry_id,
-                search_query,
-                visible_entries,
-                selected_strength,
-                last_used,
-                ..
-            } = &mut self.vault
-            else {
-                return Err(MutationError::EntryNotFound);
-            };
-
-            mutate(document)?;
-
-            let entries =
-                entries_for_selection(document.snapshot(), selection, search_query, last_used);
-            if selected_entry_id.as_deref() == Some(entry_id) {
-                *selected_entry_id = entries.first().map(|e| e.id.clone());
-                *selected_strength = selected_entry_id
-                    .as_deref()
-                    .and_then(|id| document.strength_for_entry(id));
-            }
-            *visible_entries = Rc::new(entries);
-        }
+        let VaultStatus::Open { document, .. } = &mut self.vault else {
+            return Err(MutationError::EntryNotFound);
+        };
+        mutate(document)?;
+        self.show_without_entry(entry_id);
         cx.notify();
         self.save_async(cx);
         Ok(())
+    }
+
+    /// The list as it is now. `entry_id` is selected no longer.
+    pub(super) fn show_without_entry(&mut self, entry_id: &str) {
+        let VaultStatus::Open {
+            document,
+            selection,
+            selected_entry_id,
+            search_query,
+            visible_entries,
+            selected_strength,
+            last_used,
+            ..
+        } = &mut self.vault
+        else {
+            return;
+        };
+        let entries =
+            entries_for_selection(document.snapshot(), selection, search_query, last_used);
+        if selected_entry_id.as_deref() == Some(entry_id) {
+            *selected_entry_id = entries.first().map(|e| e.id.clone());
+            *selected_strength = selected_entry_id
+                .as_deref()
+                .and_then(|id| document.strength_for_entry(id));
+        }
+        *visible_entries = Rc::new(entries);
     }
 }

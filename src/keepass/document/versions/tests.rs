@@ -11,9 +11,11 @@ use keepass::db::{
 };
 use proptest::prelude::*;
 
+use super::super::clock::{self, stopped::Clock};
+use super::super::open_steps::OpenSince;
 use super::*;
-use crate::keepass::KeePassRepository;
 use crate::keepass::repository::snapshot_from_database;
+use crate::keepass::{FAVORITE_TAG, KeePassRepository};
 
 type Change = fn(&mut EntryMut<'_>);
 
@@ -379,7 +381,7 @@ fn what_programs_write_by_themselves_is_no_difference() {
             BroughtBack::IsTheSame,
             "{case}"
         );
-        assert!(document.database == before, "{case}: nothing is written");
+        assert!(*document.database == before, "{case}: nothing is written");
     }
 }
 
@@ -635,6 +637,28 @@ fn it_is_the_newest_change_of_the_entry() {
     assert!(changed > ahead.and_utc());
 }
 
+/// After an edit was given up, for one, an entry can be older than one of its
+/// versions. With the time of that and all it holds, the entry would be the
+/// same version once more. A time that nobody believes moves nothing.
+#[test]
+fn it_never_has_the_time_of_a_version() {
+    let _clock = Clock::stop();
+    let ahead = |seconds| clock::now() + chrono::TimeDelta::seconds(seconds);
+    for (version, entry, expected) in [(0, -9, 1), (2, -9, 3), (90_000_000, 3, 4)] {
+        let (mut document, id) = grown(&[|entry| entry.set_protected(fields::PASSWORD, "pw-two")]);
+        edit(&mut document, &id, |it| {
+            it.times.last_modification = Some(ahead(entry));
+            let earlier = it.history.take().expect("a history");
+            let mut then = earlier.get_entries()[0].clone();
+            then.times.last_modification = Some(ahead(version));
+            it.history = Some(history::history_of(vec![then]));
+        });
+        assert_eq!(bring_back(&mut document, &id, 0), BroughtBack::Done);
+        let changed = document.entry_times()[&id].changed_at.expect("a time");
+        assert_eq!(changed, ahead(expected).and_utc());
+    }
+}
+
 /// A version knows the folder it was in, and that can be gone.
 #[test]
 fn the_entry_stays_in_its_folder() {
@@ -702,7 +726,7 @@ fn nothing_is_written_once_the_entry_is_another_one() {
             let came = document.bring_back(&id, number, seen, true);
             assert_eq!(came.expect("there"), BroughtBack::Changed, "{case}");
         }
-        assert!(document.database == before, "{case}: nothing is written");
+        assert!(*document.database == before, "{case}: nothing is written");
         assert_eq!(document.generation(), generation, "{case}");
     }
 }
@@ -731,7 +755,7 @@ fn an_entry_in_the_trash_shows_its_versions_and_gets_none_back() {
     let before = document.database.clone();
     let came = document.bring_back(&id, last, versions.seen, true);
     assert_eq!(came.expect("there"), BroughtBack::InTrash);
-    assert!(document.database == before);
+    assert!(*document.database == before);
 }
 
 #[test]
@@ -763,7 +787,7 @@ fn a_vault_without_versions_asks_before_it_loses_the_entry_as_it_is() {
     );
     let before = document.database.clone();
     assert_eq!(bring_back(&mut document, &id, 1), BroughtBack::WouldLoseNow);
-    assert!(document.database == before, "nothing is written");
+    assert!(*document.database == before, "nothing is written");
 
     let then = Held::of(&document, &id, Some(1));
     let seen = listed(&document, &id).seen;
@@ -958,13 +982,15 @@ fn a_step_that_waits_for_the_password_is_over() {
         ),
     ] {
         let (mut document, id) = grown(&[change]);
-        document.mark_step(&id, true);
+        let password = document.password_for_entry(&id).expect("one");
+        let step = OpenSince::new(document.generation(), &password);
+        document.put_step(&id, Some(step));
         let held = entry_id(&id);
         let (stamp, password) = document.password_to_estimate(held).expect("one");
         document.keep_strength(held, stamp, password.strength());
         assert_eq!(bring_back(&mut document, &id, 0), BroughtBack::Done);
         assert_eq!(document.strengths_kept() == 0, over, "{case}");
-        assert_eq!(document.mark_step(&id, false).is_none(), over, "{case}");
+        assert_eq!(document.step_of(&id).is_none(), over, "{case}");
     }
 }
 
@@ -1064,7 +1090,7 @@ proptest! {
             let (now, then) = (Held::of(&document, &id, None), Held::of(&document, &id, Some(number)));
             let came = document.bring_back(&id, number, versions.seen, yes).expect("there");
             if came != BroughtBack::Done {
-                prop_assert!(document.database == before, "nothing is written");
+                prop_assert!(*document.database == before, "nothing is written");
                 match came {
                     BroughtBack::IsTheSame => prop_assert!(version.changes.is_empty()),
                     BroughtBack::WouldLoseNow => prop_assert!(version.costs.loses_now && !yes),

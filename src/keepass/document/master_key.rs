@@ -98,7 +98,7 @@ impl VaultDocument {
         self.has_password = true;
         // A merge that was worked out before has the old date in it, and does
         // not know that the other copy needs the new key.
-        self.generation = self.generation.wrapping_add(1);
+        self.refresh_snapshot();
     }
 
     /// The keys the cloud copy may have, the likeliest first.

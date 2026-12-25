@@ -47,7 +47,7 @@ A host with a joiner or another sign nobody sees in its own name does not open, 
 - Search, the kinds of entries and quick access went over the whole of every text with every key. Quick access copied all of an entry for each row and drew it whole.
 - Saving an edit compared every tag and every extra field with all others.
 - The page "Security" copied the title of an entry once for each entry with the same password.
-- The editor of the old window opens an entry with up to 1,000 tags, 1,000 extra fields, 1,000 files and 1 MB of text. With more it says so and stays closed, and nothing else about the entry changes. `OpenedEntry::is_too_much_to_edit` decides that for any editor. Its questions show the start of the other value.
+- Both editors open an entry with up to 1,000 tags, 1,000 extra fields, 1,000 files and 1 MB of text. With more the window says so and the editor stays closed, and nothing else about the entry changes. `OpenedEntry::is_too_much_to_edit` decides that. The questions about a field that was changed elsewhere show the start of the other value.
 - A vault can have one file under a hundred thousand names. An editor copied it once for each of them, and so does "Duplicate". Now an editor has it once, and an entry whose files have more than 1 GB together, counted once for each name, is neither edited nor copied.
 - The browser got an address without `https://` as somebody had typed it. macOS reads `bank.example\@evil.example` as another host than the one the window showed. Now the browser gets what the window has read, and a text like this one is no website. Nor is one with another scheme: the old window took `smb` in `smb://files.example` for the host and sent it the rest. The tests in `web_address.rs` ask two things of every rule for addresses: whether one leads somewhere else, and whether one that opened before still opens.
 - The list of deleted groups shows the first 5,000, and a revealed secret in the new look shows its start.
@@ -57,7 +57,7 @@ A host with a joiner or another sign nobody sees in its own name does not open, 
 The [main window](p2-07d-main-window.md) was made for vaults somebody keeps by hand. What it does now with more:
 
 - The sidebar and the menus draw the rows in view and leave the room of the others empty, from 100 rows on. The keys, dropping an entry on a folder, writing a name and the rings go to any row, seen or not: those a key or a name is on are drawn too, wherever they are. VoiceOver hears which of how many rows one is.
-- The page shows the first 1,000 extra fields and 500 systems for each role of a line, and says how many there are besides. A field that says what the entry is, such as `SAP_SID`, counts wherever it stands. The menu that narrows a list has the first 5,000 tags and says the same. A search finds the others, as long as the tags before them in the entry are no longer than 10,000 bytes together.
+- The page shows the first 1,000 extra fields and 500 systems for each role of a line, and says how many there are besides. It has a row for the first five files, and each press on "7 more files" shows up to 100 more. A field that says what the entry is, such as `SAP_SID`, counts wherever it stands. The menu that narrows a list has the first 5,000 tags and says the same. A search finds the others, as long as the tags before them in the entry are no longer than 10,000 bytes together.
 - A field without a name, or with nothing in it that shows, is called "Untitled field". Selecting its entry used to end the app.
 - An address that is covered has a line that says why.
 - Twenty folders called "Customers" hold customers. The ones after are folders like any other.
@@ -76,7 +76,7 @@ FERRISPASS_RANDOM_SEED=1 FERRISPASS_RANDOM_CASES=5000 FERRISPASS_RANDOM_THREADS=
   cargo test --lib -- --nocapture no_vault_ends_the_app a_value_nobody_touched
 ```
 
-`no_vault_ends_the_window` in `src/ui/windows/main/tests/damaged.rs` opens such files in the main window. It goes to every place, down the lists, reveals what is hidden, opens the menus and the earlier versions, searches, looks at "Security", lets a sync bring another damaged version and locks. Each frame is laid out and painted, so it has fewer files; the same three variables run it for longer.
+`no_vault_ends_the_window` in `src/ui/windows/main/tests/damaged.rs` opens such files in the main window. It goes to every place, down the lists, reveals what is hidden, presses "Save As…" at a file, opens the menus and the earlier versions, searches, looks at "Security", lets a sync bring another damaged version and locks. Each frame is laid out and painted, so it has fewer files; the same three variables run it for longer.
 
 ## What is left
 

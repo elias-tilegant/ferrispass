@@ -272,7 +272,13 @@ impl MainView {
                 let advice = self.host.save_advice.clone();
                 window.defer(cx, move |window, cx| advice(window, cx));
             }
-            InTheBar::Choose => window.dispatch_action(Box::new(SaveVault), cx),
+            // The question comes up with a save, and not over a form somebody
+            // types in.
+            InTheBar::Choose => self.leave_then(
+                |_, window, cx| window.dispatch_action(Box::new(SaveVault), cx),
+                window,
+                cx,
+            ),
         }
     }
 
@@ -612,6 +618,7 @@ impl Render for SidebarPane {
                     .keys("cmd-l")
                     .on_click(on(&this, |main, click: &ClickEvent, window, cx| {
                         // Locking takes this view down, so it has to be over.
+                        // The shell asks the editor first.
                         let (lock, click) = (main.host.lock.clone(), click.clone());
                         window.defer(cx, move |window, cx| lock(&click, window, cx));
                     })),

@@ -46,6 +46,7 @@ mod steps;
 pub(crate) mod tests;
 mod vault;
 
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -326,13 +327,13 @@ impl Refused {
         }
     }
 
-    fn is_still_so(&self, state: &AppState) -> bool {
+    fn is_still_so(&self, state: &AppState, cx: &App) -> bool {
         match self {
             Self::TouchIdOff(vault) | Self::Remove(vault, RemovalRefused::TouchIdStays) => {
                 state.uses_touch_id(vault)
             }
             Self::Disconnect(vault) => state.connects_another(vault),
-            Self::Remove(vault, why) => state.what_holds_up_removal(vault) == Some(*why),
+            Self::Remove(vault, why) => state.what_holds_up_removal(vault, cx) == Some(*why),
         }
     }
 }
@@ -438,7 +439,8 @@ impl SettingsView {
         self.vault = None;
         self.touch_id = None;
         let state = self.state.read(cx);
-        self.refused.take_if(|refused| !refused.is_still_so(state));
+        self.refused
+            .take_if(|refused| !refused.is_still_so(state, cx));
         cx.notify();
         if !self.places(cx).contains(&self.place) {
             self.go_to(Place::App(Page::General), window, cx);
@@ -629,16 +631,26 @@ impl Render for SettingsView {
     }
 }
 
-/// Shows the main window and runs `then`, with nothing in the way there: an
-/// entry that is not saved holds it up, and the main window says so (rule 6).
-/// It opens beside the first start, whose window shows no vault. Not from
-/// inside a window, so a moment later.
+/// Shows the main window and runs `then`, which can show another vault there.
+/// An entry that is not saved holds it up, and the main window asks what to do
+/// with it. `then` runs once that has its answer (rule 6).
 fn show_in_the_main_window(cx: &mut App, then: impl FnOnce(&mut App) + 'static) {
     cx.defer(move |cx| {
         start::with_the_main_window(cx, move |cx| {
-            let held_up =
-                crate::app::with_shared_shell(cx, |shell, cx| shell.entry_draft_blocks_close(cx));
-            if held_up != Some(true) {
+            // Whichever of the two runs it: the editor after its answer, or this.
+            let then = Rc::new(Cell::new(Some(then)));
+            let later = then.clone();
+            let runs_it = move |cx: &mut App| {
+                if let Some(then) = later.take() {
+                    then(cx);
+                }
+            };
+            let held_up = crate::app::with_shared_shell(cx, |shell, cx| {
+                shell.draft_keeps_the_vault(runs_it, cx)
+            });
+            if held_up != Some(true)
+                && let Some(then) = then.take()
+            {
                 then(cx);
             }
         });

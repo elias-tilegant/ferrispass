@@ -151,7 +151,7 @@ impl Bench {
         self.folder.path().join("drive/FerrisPass").join(name)
     }
 
-    fn unlock(&self, cx: &mut TestAppContext) {
+    pub(crate) fn unlock(&self, cx: &mut TestAppContext) {
         self.state.update(cx, |state, cx| {
             state.open_file_for_test(&self.vault());
             state.retry_sync_restore(cx);

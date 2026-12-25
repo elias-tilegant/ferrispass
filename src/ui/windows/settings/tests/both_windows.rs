@@ -13,6 +13,8 @@ use crate::keepass::merge::Side;
 use crate::sync::config::{self, SyncConfig, SyncProvider};
 use crate::sync::http;
 use crate::ui::AppShell;
+use crate::ui::vm::question::QUESTION_RESTS;
+use crate::ui::windows::main::tests::unsaved;
 
 const OF_THE_ENTRY: &str = "SENTINEL-ENTRY";
 
@@ -190,6 +192,54 @@ fn what_lies_over_a_vault_goes_with_it(cx: &mut TestAppContext) {
     assert!(app.main_says(cx, "Harbor") && app.main_says(cx, "Mailbox"));
 }
 
+/// An entry with something typed in it keeps its vault on the screen until that
+/// has its answer (rule 6), and in the list as well.
+#[gpui::test]
+fn the_form_in_the_main_window_holds_it_up(cx: &mut TestAppContext) {
+    use vault_vm::Act;
+    let app = both(cx);
+    app.state
+        .update(cx, |state, _| state.remember_for_test(path("Old")));
+    let edits = |cx: &mut TestAppContext| app.main(cx).debug_bounds("fp-edit-bar").is_some();
+    let rests = |cx: &mut TestAppContext| cx.executor().advance_clock(QUESTION_RESTS * 2);
+    rests(cx);
+    for key in ["down", "cmd-e", "x"] {
+        app.press_in_main(cx, key);
+    }
+    assert!(edits(cx));
+
+    app.open(cx, vault("Work"));
+    press_on(cx, &Stop::Act(Act::Remove));
+    let answer = presses::first_answer(cx);
+    see(cx).simulate_click(answer, Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(step(cx), None, "somebody said yes");
+    assert!(app.is_unlocked(cx, "Work") && edits(cx));
+    assert!(says(cx, &tr!("vault_settings.remove.unsaved")));
+
+    let is_asked = |cx: &mut TestAppContext| app.main_says(cx, &tr!("main.edit.discard"));
+    let unlocks_the_other = |cx: &mut TestAppContext| {
+        app.open(cx, vault("Old"));
+        press_on(cx, &Stop::Act(Act::Unlock));
+        assert!(app.main_is_in_front(cx));
+    };
+    unlocks_the_other(cx);
+    assert!(is_asked(cx) && app.is_unlocked(cx, "Work"));
+    rests(cx);
+    app.press_in_main(cx, "escape");
+    assert!(edits(cx) && !is_asked(cx));
+
+    unlocks_the_other(cx);
+    rests(cx);
+    app.press_in_main(cx, "cmd-backspace");
+    assert!(!edits(cx));
+    let asks_for = app.state.read_with(cx, |state, _| {
+        let status = state.vault_status();
+        matches!(status, VaultStatus::AwaitingPassword { path: asks, .. } if *asks == path("Old"))
+    });
+    assert!(asks_for, "it goes on to the vault somebody wanted");
+}
+
 /// The dialog stays while a vault gets its first copy, whichever vault the
 /// settings bring to the front. It says which one it is about then.
 #[gpui::test]
@@ -293,20 +343,19 @@ fn a_lock_wipes_both_windows(cx: &mut TestAppContext) {
     assert!(!says(cx, "Mailbox") && !app.main_says(cx, "Mailbox"));
 }
 
-/// ⌘Q in the settings while an entry in the main window is not saved. A second
-/// one quits, so somebody has to see why the first did not.
+/// ⌘Q in the settings while an entry in the main window is not saved. Somebody
+/// has to see why it does not quit.
 #[gpui::test]
 fn what_holds_quitting_back_comes_to_the_front(cx: &mut TestAppContext) {
     let app = both(cx);
-    begin_an_entry(cx, &app.state, app.main);
+    unsaved::begin(cx, app.main);
     app.open(cx, None);
     press(cx, "cmd-q");
-    assert!(app.main_is_in_front(cx));
-    let notices = app.main.update(cx, |_, window, cx| {
-        gpui_component::WindowExt::notifications(window, cx).len()
-    });
-    assert_eq!(notices.expect("the main window"), 1);
-    assert!(cx.update(actions::quit_from_anywhere), "told once");
+    assert!(app.main_is_in_front(cx) && unsaved::is_asked_about(cx));
+    assert!(!cx.update(actions::quit_from_anywhere), "it still asks");
+    cx.run_until_parked();
+    unsaved::give_up(cx, app.main);
+    assert!(cx.update(actions::quit_from_anywhere));
 }
 
 /// The keys are kept from other programs for the field in the window in front

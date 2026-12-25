@@ -18,11 +18,12 @@ use gpui::{
     IntoElement as _, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window,
 };
 
+use super::edit::Begin;
 use super::entry::On;
 use super::list::tile;
 use super::{MainView, on};
-use crate::app::actions::EditEntry;
 use crate::app::{EntryInVault, HideError, OpenVaultId};
+use crate::keepass::EntryField;
 use crate::tr;
 use crate::ui::ds::components::main_window::{
     EntryColumn, EntryShape, MainAction as MainButton, QuietVerb, VerbTone,
@@ -92,14 +93,20 @@ impl MainView {
 
     pub(super) fn open_security(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_menu(window, cx);
-        self.vm.go_to_security();
-        self.another_page(window, cx);
+        let opens = |main: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            main.vm.go_to_security();
+            main.another_page(window, cx);
+        };
+        self.leave_then(opens, window, cx);
     }
 
     fn open_leaving(&mut self, vault: OpenVaultId, window: &mut Window, cx: &mut Context<Self>) {
         self.close_menu(window, cx);
-        self.vm.go_to_leaving(vault);
-        self.another_page(window, cx);
+        let opens = move |main: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            main.vm.go_to_leaving(vault);
+            main.another_page(window, cx);
+        };
+        self.leave_then(opens, window, cx);
     }
 
     fn another_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -125,6 +132,21 @@ impl MainView {
         }
         self.focus_list(window, cx);
         true
+    }
+
+    /// The page leads to the lock screen of a vault that is locked, and is there
+    /// again once that is open.
+    pub(super) fn unlock_a_vault(
+        &mut self,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let opens = |main: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            main.vm.unlocks_a_vault();
+            main.open_vault_at(path, window, cx);
+        };
+        self.leave_then(opens, window, cx);
     }
 
     /// Shows the vault of the entry that was picked, when that is another one
@@ -291,9 +313,12 @@ impl MainView {
 
     fn run_advice(&mut self, action: MainAction, window: &mut Window, cx: &mut Context<Self>) {
         match action {
-            // The old window's editor, which begins in the title.
-            MainAction::ChangePassword | MainAction::EnterDetails => {
-                self.hand_on(&EditEntry, window, cx);
+            MainAction::ChangePassword => {
+                self.edit_shown(Begin::In(EntryField::Password), window, cx);
+            }
+            // Nothing but the day is over.
+            MainAction::EnterDetails => {
+                self.edit_shown(Begin::In(EntryField::Expires), window, cx);
             }
             MainAction::GoOn(next) => self.go_on_with(&next, window, cx),
         }
@@ -422,25 +447,30 @@ impl On<'_> {
             }
             advice = advice.step(drawn);
         }
+        match self.advice_action(notice) {
+            Some(action) => advice.action(action),
+            None => advice,
+        }
+    }
+
+    /// The large button of the notice.
+    pub(super) fn advice_action(&self, notice: &Notice) -> Option<MainButton> {
         // A question has its answers where the large button is. What became
         // of a press stands under that button too, so without one of its own
         // the notice has the button of the entry then.
         if self.asks() || (notice.main.is_none() && self.told().is_some()) {
-            return match self.action() {
-                Some(action) => advice.action(action),
-                None => advice,
-            };
+            return self.action();
         }
-        let Some(main) = &notice.main else {
-            return advice;
-        };
-        let button = MainButton::new("main-advice-action", shape, main.word.clone()).on_click(on(
-            this,
-            |main, click: &ClickEvent, window, cx| {
+        let main = notice.main.as_ref()?;
+        let mut button = MainButton::new("main-advice-action", self.shape, main.word.clone())
+            .on_click(on(self.this, |main, click: &ClickEvent, window, cx| {
                 main.press_advice(click, window, cx);
-            },
-        ));
-        advice.action(match self.told() {
+            }));
+        if matches!(main.action, MainAction::GoOn(_)) {
+            // The list has the mark on it, so half a name says no more.
+            button = button.short(tr!("security.saved.next_short"));
+        }
+        Some(match self.told() {
             Some(line) => button.state(line),
             None => button,
         })
@@ -538,8 +568,7 @@ fn overview(
         let unlock = QuietVerb::new(id("main-security-unlock"), vault.verb.clone())
             .description(vault.title.clone())
             .on_click(on(this, move |main, _: &ClickEvent, window, cx| {
-                main.vm.unlocks_a_vault();
-                main.open_vault_at(path.clone(), window, cx);
+                main.unlock_a_vault(path.clone(), window, cx);
             }));
         parts.push(
             MarkedRow::new(

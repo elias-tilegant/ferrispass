@@ -15,16 +15,17 @@ use gpui::{
     App, ClickEvent, Div, ElementId, Entity, FocusHandle, InteractiveElement as _, IntoElement,
     KeyDownEvent, ParentElement as _, Pixels, RenderOnce, Role, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, accesskit::Live, canvas, div, fill,
-    linear_color_stop, linear_gradient, px,
+    linear_color_stop, linear_gradient, prelude::FluentBuilder as _, px,
 };
 use gpui_component::FocusableExt as _;
 use gpui_component::input::{Enter, Escape, Input, InputState, MoveDown, MoveUp};
 
 use super::EntryShape;
 use super::drop_list::{
-    Act, BY_TILE, DROP_ROW, DropList, DropRow, End, Hands, HangRoom, Hangs, Sign, Speaks, Typed,
-    hang, parting, raised, row, rows,
+    Act, DROP_ROW, DropList, DropRow, End, Hands, HangRoom, Hangs, Sign, Speaks, Typed, hang,
+    in_view, only_closes, own_presses, parting, raised, row, rows,
 };
+use super::edit_head::BESIDE_TILE;
 use super::edit_words::Word;
 use super::editor::Change;
 use super::fold::more_below;
@@ -37,7 +38,9 @@ use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
 
-/// The width of the plain list and of the tree, in points.
+/// The width of the tree, in points. The plain list is as wide as its widest
+/// row, from `LIST` up to that. A stacked entry is narrower than the tree, and
+/// both lists take all of its column.
 const LIST: f32 = 260.;
 const TREE: f32 = 340.;
 
@@ -235,7 +238,7 @@ impl PlaceWord {
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        self.change = Change::Undo(Rc::new(handler));
+        self.change = Change::undo(handler);
         self
     }
 
@@ -327,17 +330,25 @@ impl PlaceWord {
         let list = match open.search {
             None => {
                 places.push(new_folder);
+                let style = TextStyle::Callout;
+                let widest = places.iter().map(|row| row.width(style, window));
+                let widest = widest.fold(0., f32::max);
                 DropList {
                     id,
                     name,
-                    width: LIST,
-                    style: TextStyle::Callout,
+                    width: if self.shape.stacked() {
+                        TREE
+                    } else {
+                        widest.clamp(LIST, TREE)
+                    },
+                    style,
                     rows: places,
                     at: open.at,
                     typed: Typed::Letters,
                     speaks: Speaks::Menu,
                     focus: self.list_focus.clone(),
                     hands,
+                    room: self.room.clone(),
                 }
                 .build(window, cx)
                 .into_any_element()
@@ -351,14 +362,15 @@ impl PlaceWord {
                 search,
                 scroll: open.scroll,
                 hands,
+                room: self.room.clone(),
             }
             .build(window, cx)
             .into_any_element(),
         };
         // A narrow entry has the word too far right for a list as wide as
-        // that.
+        // that, and the folders need the room for their names.
         let hangs = if self.shape.stacked() {
-            Hangs::Left(BY_TILE)
+            Hangs::Across(self.shape.tile().0 + BESIDE_TILE)
         } else if self.shape.narrow() {
             Hangs::Across(self.shape.label() + self.shape.gap())
         } else {
@@ -407,6 +419,7 @@ struct Tree {
     search: Entity<InputState>,
     scroll: Option<ScrollHandle>,
     hands: Hands,
+    room: Option<HangRoom>,
 }
 
 impl Tree {
@@ -414,28 +427,12 @@ impl Tree {
         let colors = cx.ds().colors;
         let count = self.places.len();
         let at = self.at.min(count);
-        let own = self.scroll.is_none();
-        let kept = window.use_keyed_state((self.id.clone(), "rows"), cx, |_, _| {
-            (ScrollHandle::new(), None::<usize>)
-        });
-        let scroll = self.scroll.unwrap_or_else(|| kept.read(cx).0.clone());
-        // The mark stays in view, and the list opens with it in the middle.
-        if own && kept.read(cx).1 != Some(at) {
-            let opens = kept.read(cx).1.is_none();
-            if opens {
-                scroll.scroll_to_top_of_item(at.saturating_sub(TREE_ROWS as usize / 2));
-            } else if at < count {
-                scroll.scroll_to_item(at);
-            }
-            kept.update(cx, |kept, _| kept.1 = Some(at));
-        }
+        // It opens with the mark in the middle.
+        let half = TREE_ROWS as usize / 2;
+        let scroll = in_view(&self.id, self.scroll, &self.places, at, half, window, cx);
         // The keyboard is in the search, so VoiceOver does not follow the
         // mark by itself.
-        let says = self.places.get(at).unwrap_or(&self.new_folder);
-        let says: SharedString = match &says.behind {
-            Some(within) => format!("{}, {within}", says.label).into(),
-            None => says.label.clone(),
-        };
+        let says = says_where(&self.places, at).unwrap_or_else(|| self.new_folder.label.clone());
         let input = Input::new(&self.search)
             .id((self.id.clone(), "search"))
             .aria_label(tr!("main.edit.search_folders"))
@@ -460,6 +457,15 @@ impl Tree {
             )
             .child(div().flex_1().min_w(px(0.)).child(input));
         let drawn = rows(&self.id, &self.places, at, Speaks::Tree, &self.hands, cx);
+        // The search, the line and the last row stay in view.
+        let rem = window.rem_size();
+        let around = u(dimension::SPACE_32 + DROP_ROW).to_pixels(rem)
+            + px(4. * dimension::SPACE_6 + 1. + dimension::SPACE_6);
+        let most = u(DROP_ROW * TREE_ROWS).to_pixels(rem);
+        let most = match self.room.and_then(|room| room.height()) {
+            Some(room) => most.min(room - around),
+            None => most,
+        };
         let tree = spoken(
             div()
                 .id((self.id.clone(), "tree"))
@@ -469,7 +475,7 @@ impl Tree {
         .debug_selector(|| "fp-place-rows".into())
         .flex()
         .flex_col()
-        .max_h(u(DROP_ROW * TREE_ROWS))
+        .max_h(most)
         .overflow_y_scroll()
         .track_scroll(&scroll)
         .children(drawn);
@@ -478,10 +484,11 @@ impl Tree {
             count,
             &self.new_folder,
             at == count,
-            Speaks::Menu,
+            Speaks::Button,
             &self.hands,
             cx,
         );
+        let own_presses = own_presses(&self.id, window, cx);
         let act = move |act: Act, hands: &Hands, window: &mut Window, cx: &mut App| {
             cx.stop_propagation();
             hands.act(act, window, cx);
@@ -500,12 +507,14 @@ impl Tree {
             .capture_action(move |_: &Enter, window, cx| act(Act::Pick(at), &enter, window, cx))
             .capture_action(move |_: &Escape, window, cx| act(Act::Close, &escape, window, cx))
             .on_key_down(move |press: &KeyDownEvent, window, cx| {
-                if press.keystroke.key == "tab" {
+                let held = press.keystroke.modifiers;
+                if press.keystroke.key == "tab" && !(held.control || held.platform || held.alt) {
                     cx.stop_propagation();
                     leaves.close(window, cx);
                 }
             })
-            .on_mouse_down_out(move |_, window, cx| away.close(window, cx))
+            .on_mouse_down_out(move |_, window, cx| only_closes(&away, window, cx))
+            .capture_any_mouse_down(own_presses)
             .child(find)
             .child(
                 div()
@@ -515,7 +524,8 @@ impl Tree {
                     .child(tree)
                     .children(fades(&scroll, cx)),
             )
-            .child(parting(cx))
+            // Without a row over it, the line under the search is enough.
+            .when(count > 0, |this| this.child(parting(cx)))
             .child(new_folder)
             .child(announced(
                 div().id("marked").absolute().size_0(),
@@ -523,6 +533,30 @@ impl Tree {
                 Live::Polite,
             ))
     }
+}
+
+/// The row `at` as VoiceOver hears it: the name, where that is, and whether the
+/// entry is there now. Two folders may have the same name, also one in the
+/// other, and nobody would hear that the mark has moved.
+fn says_where(places: &[DropRow], at: usize) -> Option<SharedString> {
+    let row = places.get(at)?;
+    let mut said = vec![row.label.clone()];
+    if let Some(within) = row.description() {
+        said.push(within);
+    } else {
+        // Every folder it is in, from the inside.
+        let mut level = row.level;
+        for over in places[..at].iter().rev() {
+            if level.is_some_and(|level| level > 0 && over.level == Some(level - 1)) {
+                said.push(over.label.clone());
+                level = over.level;
+            }
+        }
+    }
+    if row.chosen == Some(true) {
+        said.push(tr!("a11y.chosen"));
+    }
+    Some(said.join(", ").into())
 }
 
 /// The fades at the upper and the lower edge of the rows, each while more
@@ -557,7 +591,7 @@ fn fades(scroll: &ScrollHandle, cx: &App) -> [Div; 2] {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
 
     use gpui::{AppContext as _, Focusable as _, Modifiers, TestAppContext, VisualTestContext};
 
@@ -612,7 +646,7 @@ mod tests {
         list: impl Fn(&mut Window, &mut App) -> Option<PlaceList> + 'static,
     ) -> (Rc<RefCell<Did>>, FocusHandle, &mut VisualTestContext) {
         let did = Rc::new(RefCell::new(Did::default()));
-        let focus = cx.update(|cx| cx.focus_handle());
+        let [focus, around] = cx.update(|cx| [cx.focus_handle(), cx.focus_handle()]);
         let (kept, handle) = (did.clone(), focus.clone());
         let cx = probe::window(cx, move |window, cx| {
             let [picks, moves, opens] = std::array::from_fn(|_| kept.clone());
@@ -622,7 +656,9 @@ mod tests {
                 .on_pick(move |pick, _, _| picks.borrow_mut().picks.push(pick))
                 .on_move(move |at, _, _| moves.borrow_mut().moves.push(at))
                 .on_open(move |open, _, _| opens.borrow_mut().opens.push(open));
+            // The window itself takes the keyboard where nothing else does.
             div()
+                .track_focus(&around)
                 .p(px(40.))
                 .w(px(640.))
                 .h(px(700.))
@@ -751,11 +787,159 @@ mod tests {
                 ("Test systems", Some(1), Some(false), "Nordhafen, S/4HANA"),
             ]
         );
+        let new = said.iter().find(|node| node.name.starts_with("New folder"));
+        assert_eq!(new.expect("the last row").role, Role::Button);
         assert_eq!(
             heard::read_out(&said),
             [("Test systems, Nordhafen, S/4HANA", Live::Polite)]
         );
         assert!(heard::names(&said).contains(&"New folder “test” in Nordhafen"));
+    }
+
+    /// While a new folder gets its name, there is no other row in the list, and
+    /// one line under the search, not two.
+    #[gpui::test]
+    fn a_list_without_a_folder_has_one_line(cx: &mut TestAppContext) {
+        for (places, is_parted) in [(some_places(), true), (Vec::new(), false)] {
+            let kept = Search::default();
+            let row = format!("fp-drop-row-{}", places.len());
+            let (_, _, cx) = window(cx, move |window, cx| {
+                let state = search(&kept, "", window, cx);
+                Some(PlaceList::new(places.clone(), 0).searches(&state))
+            });
+            let rows = cx.debug_bounds("fp-place-rows").expect("the rows");
+            let new = cx.debug_bounds(row.leak()).expect("the last row");
+            assert_eq!(new.top() > rows.bottom(), is_parted);
+        }
+    }
+
+    /// The plain list is as wide as its widest row. Where that is more than it
+    /// can be the keys of the last row go, and its words are cut last.
+    #[gpui::test]
+    fn the_plain_list_has_room_for_its_words(cx: &mut TestAppContext) {
+        let letters = Rc::new(Cell::new(0));
+        let length = letters.clone();
+        let (_, _, cx) = window(cx, move |_, _| {
+            let list = PlaceList::new(some_places(), 0);
+            Some(list.new_folder_in("m".repeat(length.get())))
+        });
+        let mut looks = Vec::new();
+        for length in 1..50 {
+            letters.set(length);
+            cx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+            });
+            let list = cx.debug_bounds("fp-drop-list").expect("the list");
+            let keys = cx.debug_bounds("fp-drop-keys").is_some();
+            let is_cut = cx.debug_bounds("fp-name-fade").is_some();
+            looks.push((list.size.width, keys, is_cut));
+        }
+        let (narrow, wide) = (looks[0].0, looks[looks.len() - 1].0);
+        assert!(looks.is_sorted_by_key(|look| look.0));
+        looks.dedup_by_key(|(width, keys, is_cut)| {
+            let is_between = *width > narrow && *width < wide;
+            (is_between, *width == wide, *keys, *is_cut)
+        });
+        let looks: Vec<_> = looks.iter().map(|look| (look.1, look.2)).collect();
+        assert_eq!(
+            looks,
+            [(true, false), (true, false), (false, false), (false, true)],
+            "as it is, wider, without the keys, and cut"
+        );
+    }
+
+    /// Folders have long names, and a small entry has little room: both lists
+    /// take all of it, from the edge of the column to the other.
+    #[gpui::test]
+    fn a_stacked_entry_gives_all_of_its_room(cx: &mut TestAppContext) {
+        for tree in [false, true] {
+            let kept = Search::default();
+            let cx = probe::window(cx, move |window, cx| {
+                window.set_rem_size(px(15.));
+                let shape = EntryShape::of(EntryStep::Stacked);
+                let places = [PlaceChoice::folder("Home", 0)];
+                let list = PlaceList::new(places, 0);
+                let list = if tree {
+                    list.searches(&search(&kept, "", window, cx))
+                } else {
+                    list
+                };
+                let word = word(EntryStep::Stacked, None).open(Some(list));
+                let tile = div().flex_none().size(u(shape.tile().0));
+                let texts = div().flex_1().min_w(px(0.)).child(word);
+                div()
+                    .debug_selector(|| "column".into())
+                    .flex()
+                    .gap(u(BESIDE_TILE))
+                    .w(px(325.))
+                    .child(tile)
+                    .child(texts)
+                    .into_any_element()
+            });
+            let column = cx.debug_bounds("column").expect("the column");
+            let list = cx.debug_bounds("fp-drop-list").expect("the list");
+            assert!((list.left() - column.left()).abs() < px(1.), "{list:?}");
+            assert!((list.right() - column.right()).abs() < px(1.), "{list:?}");
+        }
+    }
+
+    /// Two folders may have one name. VoiceOver says where each is, and which
+    /// one the entry is in now.
+    #[test]
+    fn the_mark_says_where_it_is() {
+        let places = [
+            PlaceChoice::vault(VaultMark::own(), "Personal"),
+            PlaceChoice::folder("Home", 0),
+            PlaceChoice::folder("Bills", 1),
+            PlaceChoice::folder("2026", 2),
+            PlaceChoice::folder("Garden", 0),
+            PlaceChoice::folder("Bills", 1).current(true),
+            PlaceChoice::folder("Bills", 2),
+        ];
+        let places: Vec<_> = places.into_iter().map(|place| place.row).collect();
+        let says: Vec<_> = (0..places.len())
+            .map(|at| says_where(&places, at).expect("a row").to_string())
+            .collect();
+        assert_eq!(
+            says,
+            [
+                "Personal, no folder",
+                "Home",
+                "Bills, Home",
+                "2026, Bills, Home",
+                "Garden",
+                "Bills, Garden, selected",
+                "Bills, Bills, Garden",
+            ]
+        );
+        assert_eq!(says_where(&places, places.len()), None);
+    }
+
+    /// The keyboard stays in the search, wherever in the list somebody
+    /// presses.
+    #[gpui::test]
+    fn a_press_beside_the_rows_keeps_the_keyboard(cx: &mut TestAppContext) {
+        let kept = Search::default();
+        let state = kept.clone();
+        let (did, _, cx) = window(cx, move |window, cx| {
+            Some(PlaceList::new(some_places(), 1).searches(&search(&state, "", window, cx)))
+        });
+        let state = kept.borrow().clone().expect("the search");
+        let inside = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| state.focus_handle(cx).is_focused(window))
+        };
+        cx.update(|window, cx| window.focus(&state.focus_handle(cx), cx));
+        let list = cx.debug_bounds("fp-drop-list").expect("the list");
+        let top = list.top() + px(16.);
+        let bottom = list.bottom() - px(3.);
+        for (by, y) in [(3., top), (16., top), (3., bottom), (100., bottom)] {
+            let at = gpui::point(list.left() + px(by), y);
+            cx.simulate_click(at, Modifiers::default());
+            assert!(inside(cx), "{by:?} {y:?}");
+        }
+        cx.simulate_keystrokes("escape");
+        assert_eq!(did.borrow().opens, [false]);
     }
 
     /// The last row says which folder it makes and where.

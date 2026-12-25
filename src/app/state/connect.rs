@@ -718,7 +718,7 @@ impl AppState {
         self.connect_operations.advance();
         self.connect_flow = None;
         cx.notify();
-        if self.has_open_editor() {
+        if self.has_open_editor(cx) {
             self.push_recent(path, cx);
             return false;
         }

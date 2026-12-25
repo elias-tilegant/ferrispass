@@ -1871,6 +1871,12 @@ const LOCK_CALL_SITES: &[(&str, &str, &str)] = &[
     // its row in the action list call the panel's function of the same name,
     // and that one calls the menu bar item's.
     ("src/app/services/menubar/mod.rs", "run", "lock_all"),
+    // The same, once the editor in the window has its answer.
+    (
+        "src/app/services/menubar/mod.rs",
+        "an_unsaved_entry_blocks_it",
+        "lock_all",
+    ),
     ("src/ui/windows/panel/view.rs", "on_lock_all", "lock_all"),
     ("src/ui/windows/panel/view.rs", "perform", "lock_all"),
     ("src/ui/windows/panel/view.rs", "lock_all", "lock_all"),

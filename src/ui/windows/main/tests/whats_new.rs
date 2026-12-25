@@ -34,7 +34,10 @@ fn offer(version: &str) -> About {
 }
 
 impl App {
-    fn news_pane(&self, cx: &mut TestAppContext) -> Option<Entity<NewsPane>> {
+    pub(in crate::ui::windows::main) fn news_pane(
+        &self,
+        cx: &mut TestAppContext,
+    ) -> Option<Entity<NewsPane>> {
         self.view
             .read_with(cx, |view, _| Some(view.whats_new.as_ref()?.pane.clone()))
     }
@@ -54,7 +57,11 @@ impl App {
         })
     }
 
-    fn update_is(&self, cx: &mut TestAppContext, status: UpdateStatus) {
+    pub(in crate::ui::windows::main) fn update_is(
+        &self,
+        cx: &mut TestAppContext,
+        status: UpdateStatus,
+    ) {
         self.state
             .update(cx, |state, cx| state.pretend_the_update_is(status, cx));
         cx.run_until_parked();
@@ -554,10 +561,10 @@ fn a_new_entry_knows_nothing_of_what_is_behind(cx: &mut TestAppContext) {
     app.dispatch(cx, &OpenWhatsNew);
     assert_eq!(begins(cx), None);
     app.keys(cx, "cmd-n");
-    assert_eq!(app.overlay(cx), Overlay::AddEntry);
+    assert!(app.is_editing(cx));
     app.keys(cx, "escape");
-    assert!(app.shows_news(cx), "the page waits under the editor");
-    assert!(app.news_have_the_keys(cx));
+    assert!(!app.shows_news(cx), "the form has taken its place");
+    assert!(app.list_has_the_keys(cx));
 }
 
 // ------------------------------------------------------------- the line --
@@ -1320,7 +1327,7 @@ fn nothing_is_lost_for_the_page(cx: &mut TestAppContext) {
     app.keys(cx, "a b c");
     for _ in 0..3 {
         app.dispatch(cx, &OpenWhatsNew);
-        assert_eq!(app.overlay(cx), Overlay::AddEntry, "however often");
+        assert!(app.asks_to_save(cx), "however often");
         assert_eq!(app.news_pane(cx), None);
     }
 }
