@@ -634,6 +634,27 @@ fn place(
     })
 }
 
+/// Why nobody could tell which name and which settings a folder has. Nothing,
+/// if its time says it.
+pub(super) fn content_of_folder(folders: [&GroupRef<'_>; 2], is_open: bool) -> Option<Why> {
+    let times = folders.map(|folder| folder.times.last_modification);
+    let is_told = timestamp_winner(times[0], times[1]).is_some();
+    let is_told = is_told && !is_answered_in_two_ways(folders);
+    (is_open || !is_told).then(|| Why::of(times.map(told), is_open))
+}
+
+/// Whether two people have answered in two ways what a folder is called, and
+/// neither has heard of the other one. The times only say who was asked last.
+fn is_answered_in_two_ways(folders: [&GroupRef<'_>; 2]) -> bool {
+    let times = folders.map(|folder| seconds(folder.times.last_modification));
+    let [here, there] = folders.map(Answered::of_folder);
+    let is_news = |time, to: &Answered, of: &Answered| {
+        let known: Vec<_> = to.choices(time).collect();
+        of.choices(time).any(|choice| !known.contains(&choice))
+    };
+    is_news(times[0], &there, &here) && is_news(times[1], &here, &there)
+}
+
 /// Where a folder belongs that is in two places. Nothing, if its time says it.
 pub(super) fn place_of_folder(
     ours: &GroupRef<'_>,
