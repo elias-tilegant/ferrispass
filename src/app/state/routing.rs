@@ -34,10 +34,12 @@ impl AppState {
             .entry(target.to_path_buf())
             .or_insert(0);
         *generation = generation.wrapping_add(1);
+        let Some(session) = self.vault_session_id_for(target) else {
+            return;
+        };
+        self.forget_the_cloud(session);
         // There is no copy any more that an old key could be good for.
-        if let Some(session) = self.vault_session_id_for(target)
-            && let Some(document) = self.document_mut_for_session(target, session)
-        {
+        if let Some(document) = self.document_mut_for_session(target, session) {
             document.forget_former_keys();
         }
     }

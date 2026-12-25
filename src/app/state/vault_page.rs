@@ -36,8 +36,7 @@ pub struct VaultIcons {
 #[derive(Clone, Debug, PartialEq)]
 pub struct VaultSync {
     /// Where the copy is and the account it is reached with. `None` when the
-    /// settings of the sync cannot be read, or not right now: then it is
-    /// [`SyncStage::Connecting`].
+    /// settings of the sync cannot be read.
     pub place: Option<(SyncProvider, String)>,
     pub stage: SyncStage,
     /// The last time both had the same, since FerrisPass was started.
@@ -75,6 +74,12 @@ pub enum SyncFailure {
     Offline,
     /// The copy is not there any more.
     FileGone,
+    /// The account does not get to the copy.
+    NoAccess,
+    /// The account is not allowed to change the copy. Perhaps it can read it.
+    MayNotChange,
+    /// The storage with the copy is full.
+    NoRoom,
     Other,
 }
 
@@ -88,6 +93,9 @@ impl SyncFailure {
         match error {
             ServiceError::ICloud(ICloudError::Missing)
             | ServiceError::Graph(GraphError::Status { status: 404, .. }) => Self::FileGone,
+            ServiceError::MayNotChange(_) => Self::MayNotChange,
+            ServiceError::Graph(error) if error.is_no_permission() => Self::NoAccess,
+            ServiceError::Graph(error) if error.is_no_room() => Self::NoRoom,
             _ => Self::Other,
         }
     }
@@ -139,29 +147,27 @@ impl AppState {
         if bound.is_none() && !crate::sync::config::is_on_record(target) {
             return None;
         }
-        let mut busy = false;
         let config = match bound {
             Some(config) => Some(config),
-            None => match crate::sync::config::load(target) {
+            // They are replaced as a whole, so this waits for nobody who writes
+            // them.
+            None => match crate::sync::config::load_unlocked(target) {
                 Ok(Some(config)) => Some(config),
                 // Deleted since the look a few lines above.
                 Ok(None) => return None,
-                Err(error) => {
-                    // Somebody else has them right now, and that is no fault
-                    // of theirs.
-                    busy = error.is_busy();
-                    None
-                }
+                Err(_) => None,
             },
         };
         let stage = match self.sync_status_for(target)? {
-            _ if busy => SyncStage::Connecting,
             SyncStatus::Connecting | SyncStatus::Restoring => SyncStage::Connecting,
             SyncStatus::Syncing => SyncStage::Running,
             SyncStatus::Disconnected | SyncStatus::Idle => SyncStage::Ready,
             SyncStatus::Synced { .. } => SyncStage::UpToDate,
             SyncStatus::Conflict(_) => SyncStage::Conflict,
             SyncStatus::Question { about, .. } => SyncStage::Question(*about),
+            // Held questions leave the status at that, also those about the
+            // file, which the sync waits for.
+            SyncStatus::Waiting if self.has_to_decide(target) => SyncStage::Conflict,
             SyncStatus::Waiting => SyncStage::Waiting,
             SyncStatus::Reconnect { .. } => SyncStage::SignInNeeded,
             SyncStatus::Failed(_) if self.deferred_conflicts.contains_key(target) => {

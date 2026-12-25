@@ -45,7 +45,7 @@ impl Bench {
     }
 
     #[track_caller]
-    fn front_is_as_it_was(&self, cx: &mut TestAppContext) {
+    pub(super) fn front_is_as_it_was(&self, cx: &mut TestAppContext) {
         let on_screen = self.state.read_with(cx, |state, _| state.vault_on_screen());
         assert_eq!(on_screen, (Some(FRONT.into()), true));
         assert!(
@@ -55,7 +55,7 @@ impl Bench {
     }
 
     /// The main window begins with no vault, and has none on its lock screen.
-    fn has_nothing_open(&self, cx: &mut TestAppContext) {
+    pub(super) fn has_nothing_open(&self, cx: &mut TestAppContext) {
         self.state.update(cx, |state, cx| {
             state.lock_for_test();
             state.leave_lock_screen(cx);
@@ -75,20 +75,20 @@ impl Bench {
         });
     }
 
-    fn knows(&self, vault: &Path, cx: &mut TestAppContext) -> bool {
+    pub(super) fn knows(&self, vault: &Path, cx: &mut TestAppContext) -> bool {
         self.state.read_with(cx, |state, _| {
             state.recents().iter().any(|recent| recent.path == vault)
         })
     }
 
     /// Unlocks the vault on the page. True if the password was wrong.
-    fn unlock(&self, password: &str, cx: &mut TestAppContext) -> gpui::Task<bool> {
+    pub(super) fn unlock(&self, password: &str, cx: &mut TestAppContext) -> gpui::Task<bool> {
         self.act(cx, |service, cx| {
             service.unlock(password.to_owned().into(), None, cx)
         })
     }
 
-    fn failure(&self, cx: &mut TestAppContext) -> Option<UnlockFailure> {
+    pub(super) fn failure(&self, cx: &mut TestAppContext) -> Option<UnlockFailure> {
         self.service
             .read_with(cx, |service, cx| service.prompt(cx)?.error)
     }
@@ -235,6 +235,29 @@ fn a_shared_vault_that_nobody_waits_for_does_not_come(cx: &mut TestAppContext) {
             app.front_is_as_it_was(cx);
         }
     }
+}
+
+/// The last vault is removed, and the main window goes. What is on its way then
+/// comes to the lock screen of the app, for there is no other one any more.
+#[gpui::test]
+fn a_shared_vault_on_its_way_is_the_first_one_then(cx: &mut TestAppContext) {
+    let _keychain = crate::sync::tokens::fake::empty();
+    let _microsoft = microsoft("Der erste geteilte", 200);
+    let app = beside(Way::Join, cx);
+    let join = with_a_shared_vault(&app, cx);
+    app.has_nothing_open(cx);
+    join.update(cx, |join, cx| assert!(join.act(cx, Join::take)));
+    app.act(cx, FirstStartService::becomes_the_first);
+    cx.run_until_parked();
+    let copy = file("Der erste geteilte");
+    assert_eq!(app.step(cx), Step::Unlock);
+    let asks_for = app
+        .state
+        .read_with(cx, |state, _| state.pending_unlock_path());
+    assert_eq!(asks_for, Some(copy.clone()));
+    assert!(app.knows(&copy, cx));
+    assert!(app.act(cx, FirstStartService::back));
+    assert_eq!(app.step(cx), Step::Join);
 }
 
 /// A download that fails is said on the page and nowhere else.

@@ -16,12 +16,11 @@ use gpui::{
 use super::folders::KeysAt;
 use super::on_screen::{Drawn, TheKeys, ThePlaces};
 use super::{MainView, on};
+use crate::app::SyncQuestion;
 use crate::app::actions::{
-    InstallUpdate, MainToggleSidebar, OpenReconnect, OpenSyncSettings, RestartToUpdate, SaveVault,
-    SyncNow,
+    InstallUpdate, MainToggleSidebar, OpenSyncSettings, RestartToUpdate, SaveVault, SyncNow,
 };
 use crate::app::read::VaultStanding;
-use crate::app::{Overlay, SyncQuestion};
 use crate::news::About;
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
@@ -54,6 +53,8 @@ pub(super) struct SidebarPane {
     /// The plus over the vaults: its stop for Tab, and where it is.
     pub new_vault: FocusHandle,
     pub new_vault_at: Measured,
+    /// Where the line of the sync is.
+    pub foot_at: Measured,
     #[cfg(test)]
     pub drawn: usize,
     /// How many rows the last frame has.
@@ -73,6 +74,7 @@ impl SidebarPane {
             shown_places: Drawn::default(),
             new_vault: cx.focus_handle(),
             new_vault_at: Measured::default(),
+            foot_at: Measured::default(),
             #[cfg(test)]
             drawn: 0,
             #[cfg(test)]
@@ -276,8 +278,9 @@ impl MainView {
                 let advice = self.host.save_advice.clone();
                 window.defer(cx, move |window, cx| advice(window, cx));
             }
-            // The question comes up with a save, and not over a form somebody
-            // types in.
+            InTheBar::Choose if self.go_and_decide(window, cx) => {}
+            // Nobody has looked what it is about since the window is there. A
+            // save does, and the sidebar says it then.
             InTheBar::Choose => self.leave_then(
                 |_, window, cx| window.dispatch_action(Box::new(SaveVault), cx),
                 window,
@@ -288,28 +291,30 @@ impl MainView {
 
     /// What a press on the line of the sync does. `None` while there is
     /// nothing to do but wait.
-    fn sync_press(state: SyncState) -> Option<fn(&mut Self, &mut Window, &mut Context<Self>)> {
+    fn sync_press(state: SyncState) -> Option<SyncPress> {
         Some(match state {
-            SyncState::Silent | SyncState::Running => return None,
+            SyncState::Silent | SyncState::Running | SyncState::Saving => return None,
             SyncState::UpToDate(_) | SyncState::Offline | SyncState::Failed => {
-                |_, window, cx| window.dispatch_action(Box::new(SyncNow), cx)
+                |_, _, window, cx| window.dispatch_action(Box::new(SyncNow), cx)
             }
-            SyncState::SignInNeeded => {
-                |_, window, cx| window.dispatch_action(Box::new(OpenReconnect), cx)
-            }
-            SyncState::NotSaved => Self::about_the_failed_save,
-            SyncState::DecisionNeeded => |main, _, cx| {
-                main.state
-                    .update(cx, |state, cx| state.open_overlay(Overlay::Conflict, cx));
+            SyncState::SignInNeeded => Self::sign_in_at_the_foot,
+            SyncState::NotSaved => |main, _, window, cx| main.about_the_failed_save(window, cx),
+            SyncState::Undecided | SyncState::DecisionNeeded => |main, _, window, cx| {
+                if !main.go_and_decide(window, cx) {
+                    window.dispatch_action(Box::new(SyncNow), cx);
+                }
             },
             // The settings of the vault have the question and its answers, and
             // say what the sync waits for.
             SyncState::Asks(_) | SyncState::Waiting => {
-                |_, window, cx| window.dispatch_action(Box::new(OpenSyncSettings), cx)
+                |_, _, window, cx| window.dispatch_action(Box::new(OpenSyncSettings), cx)
             }
         })
     }
 }
+
+/// What a press on the line of the sync does.
+type SyncPress = fn(&mut MainView, &ClickEvent, &mut Window, &mut Context<MainView>);
 
 /// Opens the menu about `about` at the pointer.
 fn opens_menu(
@@ -361,6 +366,17 @@ fn place_row(main: &MainView, this: &WeakEntity<MainView>, row: &SidebarRow, cx:
     match (row.end, &row.item) {
         (Some(EndSign::ShutChest), _) => drawn.sign(shut_chest(cx), tr!("main.place.vault_locked")),
         (Some(EndSign::Attention), _) => drawn.attention(tr!("main.place.vault_attention")),
+        (Some(EndSign::SignIn), _) => drawn.attention(tr!("main.sync.sign_in_needed")),
+        (Some(EndSign::Decided), _) => {
+            let colors = cx.ds().colors;
+            let ink = if row.current && main.list_is_on_screen() {
+                colors.status_ok_text
+            } else {
+                colors.ground_text_secondary
+            };
+            let check = glyph(FpIcon::Check, IconSize::Chip12).text_color(ink.hsla);
+            drawn.sign(check, tr!("differences.decided.title"))
+        }
         (
             Some(sign @ (EndSign::Folded | EndSign::Unfolded)),
             SidebarItem::Place(Place::Group(folder)),
@@ -644,7 +660,7 @@ impl Render for SidebarPane {
         if let Some(words) = vm.sync_text.as_ref().filter(|_| !said) {
             let mark = match vm.sync {
                 SyncState::UpToDate(_) | SyncState::Silent => Mark::UpToDate,
-                SyncState::Running => Mark::Running,
+                SyncState::Running | SyncState::Saving => Mark::Running,
                 SyncState::SignInNeeded => Mark::SignInNeeded,
                 SyncState::DecisionNeeded | SyncState::Asks(SyncQuestion::Cost { .. }) => {
                     Mark::DecisionNeeded
@@ -652,15 +668,18 @@ impl Render for SidebarPane {
                 SyncState::Offline
                 | SyncState::Failed
                 | SyncState::Asks(SyncQuestion::OtherPassword) => Mark::Offline,
-                SyncState::Waiting => Mark::Waiting,
+                SyncState::Waiting | SyncState::Undecided => Mark::Waiting,
                 SyncState::NotSaved => Mark::NotSaved,
             };
             let mut line = SyncLine::new("main-sync", mark, words.clone());
             if let Some(press) = MainView::sync_press(vm.sync) {
-                line = line.on_click(on(&this, move |main, _: &ClickEvent, window, cx| {
-                    press(main, window, cx);
+                line = line.on_click(on(&this, move |main, click: &ClickEvent, window, cx| {
+                    press(main, click, window, cx);
                 }));
             }
+            let line = line
+                .open(main.has_its_menu(&Subject::Accounts))
+                .measured(&self.foot_at);
             bar = bar.sync(line);
         }
         around

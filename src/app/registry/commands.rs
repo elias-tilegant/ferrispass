@@ -35,6 +35,7 @@ impl CommandId {
     pub const FOLDER_TO_TRASH: CommandId = CommandId("folder.folder_to_trash");
     pub const VAULT_SHOW: CommandId = CommandId("vault.show_vault");
     pub const VAULT_UNLOCK: CommandId = CommandId("vault.unlock");
+    pub const VAULT_SIGN_IN: CommandId = CommandId("vault.sign_in_vault");
     pub const VAULT_SYNC: CommandId = CommandId("vault.sync_vault");
     pub const VAULT_NEW: CommandId = CommandId("vault.new_vault");
     pub const VAULT_OPEN_FILE: CommandId = CommandId("vault.open_vault_file");
@@ -368,6 +369,17 @@ pub(super) static COMMANDS: &[CommandSpec] = &[
         surfaces: &[Surface::VaultMenu],
         target: TargetKind::Vault,
         enabled: always,
+        touches_secret: false,
+    },
+    // While Microsoft wants somebody to sign in again.
+    CommandSpec {
+        id: CommandId::VAULT_SIGN_IN,
+        label_key: "action.sign_in_vault.label",
+        label: || tr!("action.sign_in_vault.label"),
+        keys: &[],
+        surfaces: &[Surface::VaultMenu],
+        target: TargetKind::Vault,
+        enabled: unlocked,
         touches_secret: false,
     },
     // Only the vault that is shown, and only where it syncs.

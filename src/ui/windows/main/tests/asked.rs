@@ -7,11 +7,12 @@ use ::keepass::db::EntryId;
 
 use super::*;
 use crate::app::{SaveStatus, SyncQuestion, SyncStatus};
-use crate::keepass::{KeePassRepository, SaveTrouble};
+use crate::keepass::KeePassRepository;
+use crate::ui::windows::settings::{Place, tests as settings};
 
 /// A vault in a file of its own, unlocked, whose entry has just been changed
 /// here and by another program. Nothing says which is newer.
-fn both_changed(cx: &mut TestAppContext) -> (App, tempfile::TempDir) {
+pub(super) fn both_changed(cx: &mut TestAppContext) -> (App, tempfile::TempDir) {
     let folder = tempfile::tempdir().expect("a folder");
     let path = folder.path().join("Work.kdbx");
     let write = |database: &Database| {
@@ -53,109 +54,21 @@ fn both_changed(cx: &mut TestAppContext) -> (App, tempfile::TempDir) {
     (app, folder)
 }
 
-/// The question stands in the place of the vault, as the one about a copy in
-/// the cloud does. Put off, it is one press away.
-#[gpui::test]
-fn the_question_about_a_changed_file_can_be_seen(cx: &mut TestAppContext) {
-    let (app, _folder) = both_changed(cx);
-    let vault_shows = |cx: &mut TestAppContext| app.at(cx, "fp-main-window").is_some();
-    assert!(vault_shows(cx));
-    app.state.update(cx, |state, cx| state.save_on_request(cx));
-    cx.run_until_parked();
-    assert_eq!(app.overlay(cx), Overlay::FileConflict);
-    assert!(!vault_shows(cx), "the question is in its place");
-
-    app.close_dialog(cx);
-    app.state.read_with(cx, |state, _| {
-        assert_eq!(state.save_trouble(), Some(SaveTrouble::BothChanged));
-    });
-    assert!(vault_shows(cx));
-    // The button is at the end of the line.
-    let line = app.at(cx, "fp-list-voice").expect("it says what is wrong");
-    app.click(cx, point(line.right() - px(16.), line.center().y));
-    assert_eq!(app.overlay(cx), Overlay::FileConflict);
-    assert!(!vault_shows(cx));
-}
-
-/// The switcher takes the place of the question. The changes stay in memory,
-/// the window goes on saying that they are not saved, and the question is one
-/// press away again. In another vault nothing of it is there.
-#[gpui::test]
-fn the_question_waits_behind_the_switcher(cx: &mut TestAppContext) {
-    let (app, folder) = both_changed(cx);
-    let work = folder.path().join("Work.kdbx");
-    let changed = app.id(cx, "Mailbox");
-    let ask_again = |cx: &mut TestAppContext| {
-        app.state.read_with(cx, |state, _| {
-            assert_eq!(state.save_trouble(), Some(SaveTrouble::BothChanged));
-            let entry = changed.in_vault().and_then(|key| state.entry_in(&key));
-            assert_eq!(entry.expect("the entry").username, "ours");
-        });
-        let line = app.at(cx, "fp-list-voice").expect("it says what is wrong");
-        app.click(cx, point(line.right() - px(16.), line.center().y));
-        assert_eq!(app.overlay(cx), Overlay::FileConflict);
-    };
-    app.state.update(cx, |state, cx| {
-        state.remember_for_test(work.clone());
-        state.remember_for_test(path("Home"));
-        state.save_on_request(cx);
-    });
-    cx.run_until_parked();
-    assert_eq!(app.overlay(cx), Overlay::FileConflict);
-    for keys in ["cmd-o escape", "cmd-o cmd-o"] {
-        app.keys(cx, "cmd-o");
-        assert_eq!(app.overlay(cx), Overlay::VaultSwitcher);
-        app.keys(cx, "escape");
-        app.keys(cx, keys);
-        assert_eq!(app.overlay(cx), Overlay::None);
-        ask_again(cx);
-    }
-
-    // To the vault that is still locked, and back to the first one.
-    app.keys(cx, "cmd-o enter");
-    app.state.read_with(cx, |state, _| {
-        let status = state.vault_status();
-        let VaultStatus::AwaitingPassword { path: asked, .. } = status else {
-            panic!("another vault");
-        };
-        assert_eq!(*asked, path("Home"));
-    });
-    assert_eq!(app.overlay(cx), Overlay::None);
-    app.unlock(cx, "Home", consultant());
-    assert!(app.at(cx, "fp-main-window").is_some());
-    app.keys(cx, "cmd-o enter");
-    assert_eq!(app.vault_shown(cx), Some(work));
-    ask_again(cx);
-}
-
 /// Another window brings another vault to the front while something lies over
-/// the one that is there. It goes with its vault: a question without one would
+/// the one that is there. It goes with its vault: a dialog without one would
 /// leave the main window empty.
 #[gpui::test]
 fn what_lies_over_a_vault_goes_with_it(cx: &mut TestAppContext) {
-    let (app, folder) = both_changed(cx);
-    let work = folder.path().join("Work.kdbx");
+    let app = open(cx, consultant());
     app.unlock_as_well(cx, "Home", consultant());
-    let bring = |cx: &mut TestAppContext, vault: &PathBuf| {
-        app.state
-            .update(cx, |state, cx| state.request_password(vault.clone(), cx));
-        cx.run_until_parked();
-        assert_eq!(app.vault_shown(cx).as_ref(), Some(vault));
-    };
-    bring(cx, &work);
-    app.state.update(cx, |state, cx| state.save_on_request(cx));
-    cx.run_until_parked();
-    assert_eq!(app.overlay(cx), Overlay::FileConflict);
-    bring(cx, &path("Home"));
-    assert_eq!(app.overlay(cx), Overlay::None);
-    assert!(app.at(cx, "fp-main-window").is_some());
-
-    // The editor for a new entry, with nothing in it so far.
     app.state
-        .update(cx, |state, cx| state.open_overlay(Overlay::AddEntry, cx));
+        .update(cx, |state, cx| state.open_overlay(Overlay::NotSaved, cx));
     cx.run_until_parked();
-    assert_eq!(app.overlay(cx), Overlay::AddEntry);
-    bring(cx, &work);
+    assert_eq!(app.overlay(cx), Overlay::NotSaved);
+    app.state
+        .update(cx, |state, cx| state.request_password(path("Work"), cx));
+    cx.run_until_parked();
+    assert_eq!(app.vault_shown(cx), Some(path("Work")));
     assert_eq!(app.overlay(cx), Overlay::None);
     assert!(app.at(cx, "fp-main-window").is_some());
 }
@@ -177,7 +90,12 @@ fn a_sync_that_asks_or_waits_leads_to_the_settings(cx: &mut TestAppContext) {
         });
         cx.run_until_parked();
         app.click_on(cx, "fp-sync-line");
-        assert_eq!(app.overlay(cx), Overlay::Settings, "{said}");
-        app.close_dialog(cx);
+        assert!(settings::is_open(cx), "{said}");
+        let vault = app.vault_shown(cx).expect("a vault");
+        assert_eq!(settings::place(cx), Place::Vault(vault), "{said}");
+        settings::handle(cx)
+            .update(cx, |_, window, _| window.remove_window())
+            .unwrap();
+        cx.run_until_parked();
     }
 }

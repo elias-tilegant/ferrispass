@@ -16,7 +16,10 @@ impl App {
         app
     }
 
-    pub(super) fn vault_shown(&self, cx: &mut TestAppContext) -> Option<PathBuf> {
+    pub(in crate::ui::windows::main) fn vault_shown(
+        &self,
+        cx: &mut TestAppContext,
+    ) -> Option<PathBuf> {
         self.state.read_with(cx, |state, _| {
             state.open_vault().map(|vault| vault.path().to_path_buf())
         })

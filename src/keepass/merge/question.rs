@@ -3,7 +3,7 @@
 //! Data only. Nothing here knows how it is drawn, no text is in a language,
 //! and nothing prints what a vault holds.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::hash::{BuildHasher as _, Hash, RandomState};
 use std::sync::{Arc, OnceLock};
@@ -22,16 +22,14 @@ pub struct Known {
     /// this Mac. Used where the versions say nothing: no common version is
     /// left, or another program has deleted something.
     pub together: Option<NaiveDateTime>,
-    /// Questions that were put and not answered. They stay questions, also
-    /// when a time would settle them by now, until both sides hold the same
-    /// or one side knows the other.
-    pub open: HashSet<Thing>,
-    /// What these questions were about, as long as the app remembers it. It
-    /// is not written down: a field can have a name that says something.
-    pub(super) asked: HashMap<Thing, Asked>,
-    /// What somebody has moved on this Mac while its folder was asked about,
-    /// with the folder it had on the other side then.
-    pub(super) moved: HashMap<Thing, u64>,
+    /// Questions that were put and not answered, and what they were about.
+    /// They stay questions, also when a time would settle them by now, until
+    /// both sides hold the same or one side knows the other.
+    pub open: HashMap<Thing, Open>,
+    /// Which parts of an entry these questions were about, as long as the app
+    /// remembers it. It is not written down: a field can have a name that says
+    /// something.
+    pub(super) parts: HashMap<Thing, BTreeSet<Part<String>>>,
 }
 
 /// Numbers only. What it holds are ids and names of fields.
@@ -41,24 +39,37 @@ impl fmt::Debug for Known {
             .debug_struct("Known")
             .field("together", &self.together)
             .field("open", &self.open.len())
-            .field("moved", &self.moved.len())
             .finish_non_exhaustive()
     }
 }
 
-/// What one question was about.
-#[derive(Clone, Default, PartialEq, Eq)]
-pub(super) struct Asked {
+/// What one question is about. Each stays open on its own: a new note says
+/// nothing about the folder.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Open {
+    /// What it holds. A setting has nothing else.
     pub content: bool,
-    /// Of an entry, the parts of its content.
-    pub parts: Vec<Part<String>>,
+    /// Which folder it is in.
     pub place: bool,
+    /// Whether it goes for good.
+    pub deletion: bool,
+}
+
+impl Open {
+    /// Whatever is open about something, it does not go for good without a
+    /// question.
+    pub(super) fn is_any(self) -> bool {
+        self != Self::default()
+    }
 }
 
 impl Known {
     /// What is written down: when both were the same, and the ids of what was
     /// asked about and not answered.
-    pub fn new(together: Option<NaiveDateTime>, open: impl IntoIterator<Item = Thing>) -> Self {
+    pub fn new(
+        together: Option<NaiveDateTime>,
+        open: impl IntoIterator<Item = (Thing, Open)>,
+    ) -> Self {
         Self {
             together,
             open: open.into_iter().collect(),
@@ -70,41 +81,23 @@ impl Known {
     /// compared. What a command changes in the meantime does not become part
     /// of a question, and does not take anything out of it.
     pub fn keep(&mut self, report: &ConflictReport) {
-        let questions = report.questions().iter();
-        self.asked = questions
-            .map(|question| {
-                let asked = Asked {
-                    content: question.content.is_some(),
-                    parts: question.parts.clone(),
-                    place: question.place.is_some(),
-                };
-                (question.thing.clone(), asked)
-            })
-            .collect();
-        self.open = self.asked.keys().cloned().collect();
+        let questions = || report.questions().iter();
+        let open = questions().map(|question| {
+            let open = Open {
+                content: question.content.is_some(),
+                place: question.place.is_some(),
+                deletion: question.deleted.is_some(),
+            };
+            (question.thing.clone(), open)
+        });
+        self.open = open.collect();
+        let parts = questions().map(|one| (one.thing.clone(), one.parts.iter().cloned().collect()));
+        self.parts = parts.collect();
     }
 
-    /// Somebody has moved on this Mac what this question asks a folder for.
-    /// That is the answer "here" to this part of it, whatever the clocks say,
-    /// until the other side puts it into another folder.
-    pub fn moved_here(&mut self, question: &Question) {
-        if question.place.is_some() {
-            let there = question.marks.folder(Side::Remote);
-            self.moved.insert(question.thing.clone(), there);
-        }
-    }
-
-    /// Whether it is open where something belongs. If only the id is left of
-    /// the question, it was about the folder `unless` something else differs.
-    pub(super) fn is_place_open(&self, thing: &Thing, unless: bool) -> bool {
-        let asked = self.asked.get(thing);
-        asked.map_or(!unless && self.open.contains(thing), |asked| asked.place)
-    }
-
-    /// Whether a move on this Mac has said where it belongs, with the folder
-    /// it is in on the other side.
-    pub(super) fn is_place_answered(&self, thing: &Thing, there: Option<Uuid>) -> bool {
-        self.moved.get(thing) == there.map(mark).as_ref()
+    /// What is open about this. Nothing, if nobody was asked.
+    pub(super) fn open_about(&self, thing: &Thing) -> Open {
+        self.open.get(thing).copied().unwrap_or_default()
     }
 }
 
@@ -191,16 +184,22 @@ impl Which {
     }
 }
 
-/// Changed or taken out of the trash on one side, deleted for good on the
-/// other.
+/// Changed or moved on one side, deleted for good on the other.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Deletion {
     /// The side that has deleted it. Taking that side puts it into the trash.
     pub on: Side,
     pub at: Option<NaiveDateTime>,
-    /// When the other side has changed it.
+    /// What is in it is new to whoever has deleted it.
+    pub is_changed: bool,
+    /// It lies in another folder now, and whoever has deleted it did not know.
+    /// If neither is set, somebody has decided to keep it, or it was asked
+    /// about before.
+    pub is_moved: bool,
+    /// When the other side has changed it, or moved it if that is all.
     pub changed: Option<NaiveDateTime>,
-    /// `false` in a vault whose trash is switched off. There it is deleted.
+    /// `false` if the vault is not going to have a trash. Then it is deleted
+    /// for good.
     pub to_trash: bool,
     /// How many entries the answer is about: those in a folder, or one.
     pub entries: usize,
@@ -260,20 +259,15 @@ impl Marks {
         self.asked.insert(mark(what));
     }
 
-    /// The folder something is in on one side.
-    fn folder(&self, side: Side) -> u64 {
-        let held = &self.sides[usize::from(side == Side::Remote)];
-        held.get(&mark(What::Folder)).copied().unwrap_or_default()
-    }
-
     /// Only what is asked now or was asked then. A star, another icon or
     /// another folder is no reason to ask again, if nobody asks about it.
-    fn changed_since(&self, earlier: &Self) -> Both<bool> {
-        let differs = |side: usize| {
+    /// `here` is the side that this one has had since then.
+    fn changed_since(&self, earlier: &Self, here: Side) -> Both<bool> {
+        let differs = |side: usize, then: usize| {
             let mut asked = self.asked.union(&earlier.asked);
-            asked.any(|what| self.sides[side].get(what) != earlier.sides[side].get(what))
+            asked.any(|what| self.sides[side].get(what) != earlier.sides[then].get(what))
         };
-        let changed = [0, 1].map(differs);
+        let changed = [differs(0, usize::from(here == Side::Remote)), differs(1, 1)];
         // More is asked than before, although both hold what they held: a time
         // says less by now. The answer was not about that.
         if changed == [false; 2] && !self.asked.is_subset(&earlier.asked) {
@@ -305,10 +299,35 @@ impl Question {
         super::timestamp_winner(why.times.here, why.times.there)
     }
 
+    /// The side that still has it, if the question is about a deletion.
+    pub fn who_has_it(&self) -> Option<Side> {
+        let deletion = self.deleted?;
+        Some(match deletion.on {
+            Side::Local => Side::Remote,
+            Side::Remote => Side::Local,
+        })
+    }
+
+    /// Whether nothing is gone with either answer: only what is in an entry
+    /// differs, and the version of the side that is not taken stays among the
+    /// earlier ones.
+    pub fn loses_nothing(&self) -> bool {
+        matches!(self.thing, Thing::Entry(_))
+            && self.deleted.is_none()
+            && self.place.is_none()
+            && self.other_stays.here
+            && self.other_stays.there
+    }
+
     /// Which side is another one now than it was in this earlier question
     /// about the same thing. An answer to that one still counts if neither is.
     pub fn changed_since(&self, earlier: &Self) -> Both<bool> {
-        self.marks.changed_since(&earlier.marks)
+        self.marks.changed_since(&earlier.marks, Side::Local)
+    }
+
+    /// The same, if this vault has taken a side by then. That is no change.
+    pub(crate) fn changed_since_the_answer(&self, earlier: &Self, taken: Side) -> Both<bool> {
+        self.marks.changed_since(&earlier.marks, taken)
     }
 
     /// A number for what both sides hold of all that is asked about, secrets
@@ -521,6 +540,10 @@ impl Answers {
 
     pub fn of(&self, thing: &Thing) -> Option<Side> {
         self.given.get(thing).copied()
+    }
+
+    pub fn count(&self) -> usize {
+        self.given.len()
     }
 
     /// What is still to be answered, in the order of the questions.

@@ -19,6 +19,7 @@ mod random;
 mod room;
 mod saving;
 mod secrets;
+mod strength;
 mod too_early;
 mod untouched;
 

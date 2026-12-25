@@ -218,7 +218,9 @@ fn a_late_close_of_an_old_panel_leaves_the_new_one_open(cx: &mut TestAppContext)
 
 /// Nothing in the app unhides itself, orders a window in or out, or makes
 /// one transparent. `canHide` changes only in `platform::activation`, which
-/// relies on the panel being the one `PopUp` window.
+/// takes it from every `PopUp` window: the panel, and the display after typing.
+/// That one is shown over a hidden FerrisPass too, by `platform::floating`,
+/// whose own test looks at how.
 /// Before the panel was exempt from hiding, it took all of these to keep
 /// the main window off the screen. Only Cmd+W hides the app.
 #[test]
@@ -228,6 +230,7 @@ fn no_code_orders_windows_or_unhides_the_app() {
     probe::rust_files(&root.join("src"), &mut files);
     let mut found = Vec::new();
     let mut hides = Vec::new();
+    let floats = |file: &Path| file.ends_with("src/platform/floating.rs");
     for file in files.iter().filter(|file| !is_test_source(file)) {
         let code = probe::code_only(&std::fs::read_to_string(file).expect("read source"));
         for call in [
@@ -241,15 +244,19 @@ fn no_code_orders_windows_or_unhides_the_app() {
             "isHidden",
             "setAlphaValue",
         ] {
-            if code.contains(call) {
+            if code.contains(call) && !(call == "orderFront" && floats(file)) {
                 found.push(format!("{}: {call}", file.display()));
             }
         }
-        if code.contains("setCanHide(") && !file.ends_with("src/platform/activation.rs") {
+        let changes_it = file.ends_with("src/platform/activation.rs") || floats(file);
+        if code.contains("setCanHide(") && !changes_it {
             found.push(format!("{}: setCanHide", file.display()));
         }
         let panels = code.matches("WindowKind::PopUp").count();
-        let expected = usize::from(file.ends_with("src/ui/windows/panel/mod.rs"));
+        let expected = ["src/ui/windows/panel/mod.rs", "src/ui/windows/hud.rs"]
+            .iter()
+            .filter(|one| file.ends_with(one))
+            .count();
         if panels != expected {
             found.push(format!("{}: {panels} PopUp windows", file.display()));
         }

@@ -5,7 +5,7 @@
 //! every border. The parts of the entry take an [`EntryShape`] and read their
 //! own measures off it; none of them looks at a width itself.
 
-use gpui::{Pixels, px};
+use gpui::{Pixels, SharedString, Window, px};
 
 use crate::ui::ds::tokens::{TEXT_SIZE_STANDARD, dimension};
 use crate::ui::ds::typography::{TextStyle, u};
@@ -295,6 +295,30 @@ impl EntryShape {
             dimension::HEIGHT_FIELD_ROW
         }
     }
+}
+
+/// How many lines `words` take in a text that is `room` pixels wide.
+pub(super) fn lines_in(
+    words: &SharedString,
+    style: TextStyle,
+    room: Pixels,
+    window: &Window,
+) -> usize {
+    let run = window.text_style().to_run(words.len());
+    let size = u(style.size()).to_pixels(window.rem_size());
+    let text = window.text_system();
+    let lines = text.shape_text(words.clone(), size, &[run], Some(room), None);
+    lines.map_or(1, |lines| {
+        lines.iter().map(|it| it.wrap_boundaries().len() + 1).sum()
+    })
+}
+
+/// How wide `words` are on one line.
+pub(super) fn width_in(words: &SharedString, style: TextStyle, window: &Window) -> Pixels {
+    let run = window.text_style().to_run(words.len());
+    let size = u(style.size()).to_pixels(window.rem_size());
+    let text = window.text_system();
+    text.shape_line(words.clone(), size, &[run], None).width
 }
 
 #[cfg(test)]

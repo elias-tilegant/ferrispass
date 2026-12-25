@@ -138,7 +138,7 @@ impl EntryFile {
     }
 
     /// Whether a vault with the one is the same as with the other. A merge
-    /// takes two for different files if only one is protected.
+    /// protects both if only one is protected.
     pub(super) fn is_exactly(&self, other: &Self) -> bool {
         self == other && self.is_protected == other.is_protected
     }

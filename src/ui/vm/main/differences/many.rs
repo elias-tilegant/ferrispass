@@ -12,8 +12,9 @@ use std::rc::Rc;
 use gpui::SharedString;
 
 use super::super::MainWindowVm;
-use super::at_once::{Sort, answered_one_by_one, kinds, loses_nothing, what_differs};
-use super::{Counted, GoesTo, MANY, Other, ToDecide, are_two, on_first, side_of};
+use super::at_once::{Sort, answered_one_by_one, kinds, what_differs};
+use super::{Counted, GoesTo, MANY, are_two, on_first, side_of};
+use crate::app::differences::{Differences, Other};
 use crate::i18n::fmt;
 use crate::keepass::merge::question::{Kind, Question, Reason, Thing, What, Which};
 use crate::{tp, tr};
@@ -80,41 +81,31 @@ pub(super) fn has_two_passwords(question: &Question) -> bool {
     differences.any(|one| one.what == What::Password && are_two(one))
 }
 
-impl ToDecide {
-    fn is_open(&self, question: &Question) -> bool {
-        !self.answers.contains_key(&question.thing)
+pub(super) fn left(all: Differences<'_>) -> Left<'_> {
+    let is_secret = |question: &&Question| question.kind() == Kind::Secret;
+    let is_open = |question: &&Question| all.answer(&question.thing).is_none();
+    let questions = all.questions();
+    let secrets: Vec<&Question> = if are_many(questions) {
+        questions.iter().filter(is_secret).collect()
+    } else {
+        Vec::new()
+    };
+    let open_secrets: Vec<&Question> = secrets.iter().copied().filter(is_open).collect();
+    let are_few = (1..=LOOKED_AT).contains(&secrets.len());
+    let secrets_come_first = are_few && !open_secrets.is_empty();
+    let open = questions.iter().filter(is_open);
+    let (mut meant, others): (Vec<&Question>, Vec<&Question>) =
+        open.partition(|one| one.loses_nothing() && !(secrets_come_first && is_secret(one)));
+    if meant.len() < AT_LEAST {
+        meant.clear();
     }
-
-    pub(super) fn open(&self) -> impl Iterator<Item = &Question> {
-        let all = self.questions.iter();
-        all.filter(|question| self.is_open(question))
-    }
-
-    pub(super) fn left(&self) -> Left<'_> {
-        let is_secret = |question: &&Question| question.kind() == Kind::Secret;
-        let secrets: Vec<&Question> = if are_many(&self.questions) {
-            self.questions.iter().filter(is_secret).collect()
-        } else {
-            Vec::new()
-        };
-        let open_secrets = secrets.iter().copied().filter(|one| self.is_open(one));
-        let open_secrets: Vec<&Question> = open_secrets.collect();
-        let are_few = (1..=LOOKED_AT).contains(&secrets.len());
-        let secrets_come_first = are_few && !open_secrets.is_empty();
-        let (mut meant, others): (Vec<&Question>, Vec<&Question>) = self
-            .open()
-            .partition(|one| loses_nothing(one) && !(secrets_come_first && is_secret(one)));
-        if meant.len() < AT_LEAST {
-            meant.clear();
-        }
-        Left {
-            meant,
-            others,
-            secrets_come_first,
-            are_few,
-            secrets,
-            open_secrets,
-        }
+    Left {
+        meant,
+        others,
+        secrets_come_first,
+        are_few,
+        secrets,
+        open_secrets,
     }
 }
 
@@ -131,7 +122,7 @@ impl<'a> Left<'a> {
     /// Whether somebody has to look at it, answered or not: it is one of a few
     /// secrets, or no single answer can be about it.
     pub(super) fn is_looked_at(&self, question: &Question) -> bool {
-        !loses_nothing(question) || self.are_few && question.kind() == Kind::Secret
+        !question.loses_nothing() || self.are_few && question.kind() == Kind::Secret
     }
 
     /// The answers to the secrets that came first, once all of them have one
@@ -143,7 +134,7 @@ impl<'a> Left<'a> {
 
     /// The page the place begins with, while there is a lot that one answer can
     /// be about.
-    pub(super) fn overview(&self, all: &ToDecide) -> Option<Overview> {
+    pub(super) fn overview(&self, all: Differences<'_>) -> Option<Overview> {
         let others = self.others.iter().copied();
         let entries = others.filter(|one| is_entry(one));
         let entries: Vec<&Question> = entries.chain(self.meant.iter().copied()).collect();
@@ -151,7 +142,7 @@ impl<'a> Left<'a> {
             return None;
         }
         let count = fmt::count(entries.len());
-        let title = if all.answers.is_empty() {
+        let title = if all.open() == all.questions().len() {
             tr!("differences.many.title", count = count)
         } else {
             tr!("differences.many.still_open", count = count)
@@ -192,7 +183,7 @@ impl<'a> Left<'a> {
                 },
             ),
             one_by_one: answered_one_by_one(&apart),
-            why_so_many: why_so_many(&entries, all.other),
+            why_so_many: why_so_many(&entries, all.other()),
         })
     }
 

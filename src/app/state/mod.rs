@@ -45,10 +45,11 @@ mod binding;
 mod browse;
 mod changed_file;
 mod connect;
+pub mod differences;
 pub(crate) use beside::Fetching;
 pub use connect::CopyNumber;
 use connect::CopyOnItsWay;
-pub(crate) use connect::{Copied, Fetched, FirstSync};
+pub(crate) use connect::{Copied, Fetched, FirstSync, Made};
 mod editor;
 mod failed_saves;
 mod health;
@@ -59,6 +60,7 @@ mod master_password;
 mod merge_save;
 mod mutate;
 mod news;
+mod notices;
 mod open;
 mod present;
 pub mod read;
@@ -85,6 +87,8 @@ pub use health::{
     VaultToCheck,
 };
 pub use master_password::{PasswordChange, PasswordRefused, TouchIdAfterwards};
+pub use notices::{About, InTheWay, Notice};
+pub(crate) use notices::{about_the_copy, where_it_is};
 pub use removal::{AnotherConnects, RemovalRefused, SignInAfterwards, StoredForVault};
 pub use sync_all::{SyncNeeds, SyncOverview, SyncTrouble};
 pub use sync_question::SyncQuestion;
@@ -354,6 +358,7 @@ pub struct AppState {
     /// a bad selection can never replace an unlocked document and discard its
     /// in-memory state.
     vault_selection_error: Option<String>,
+    notices: notices::Notices,
     /// Background-save lifecycle of the open vault. Drives the status indicator
     /// and gates retry / explicit-save UX.
     save_status: SaveStatus,
@@ -416,6 +421,9 @@ pub struct AppState {
     /// construction (`with_resume`), prepended on every successful unlock,
     /// persisted async. Most-recent first.
     recents: Vec<RecentEntry>,
+    /// The vaults that are being removed. They leave `recents` once the
+    /// settings of their sync are gone.
+    being_removed: Vec<PathBuf>,
     /// The vaults that were made on this Mac.
     made_here: MadeHere,
     /// What is held, and when that was last changed. See `set_held`.
@@ -604,6 +612,8 @@ pub struct AppState {
     sync_backoff: HashMap<PathBuf, SyncBackoff>,
     /// What the page "Security" remembers while vaults are open.
     health: health::Health,
+    /// What two copies of a vault differ in and somebody has to decide.
+    decisions: differences::Decisions,
     /// Lets a test look into `lock_vault_now` at the moment the active
     /// document is dropped, to see what had already been revoked by then.
     #[cfg(test)]
@@ -826,6 +836,7 @@ impl Default for AppState {
             auto_type_cancellation: CancellationToken::new(),
             overlay: Overlay::default(),
             vault_selection_error: None,
+            notices: notices::Notices::default(),
             save_status: SaveStatus::default(),
             sync: None,
             sync_binding_generations: HashMap::new(),
@@ -848,6 +859,7 @@ impl Default for AppState {
             greeting: crate::news::Greeting::none(),
             whats_new_info: None,
             made_here: MadeHere::default(),
+            being_removed: Vec::new(),
             held_elsewhere: Vec::new(),
             parked: HashMap::new(),
             parked_order: Vec::new(),
@@ -885,6 +897,7 @@ impl Default for AppState {
             pushes_awaiting_restore: HashMap::new(),
             sync_backoff: HashMap::new(),
             health: health::Health::default(),
+            decisions: differences::Decisions::default(),
             #[cfg(test)]
             wipe_witness: None,
         }
@@ -1304,6 +1317,13 @@ pub enum Overlay {
 impl Overlay {
     pub fn is_active(&self) -> bool {
         !matches!(self, Overlay::None)
+    }
+
+    /// Whether it lies over the vault or the lock screen in the new window.
+    /// Connecting does not: another window shows it, and it can wait for
+    /// minutes there.
+    pub fn lies_over_the_new_window(&self) -> bool {
+        self.is_active() && *self != Overlay::Connect
     }
 }
 

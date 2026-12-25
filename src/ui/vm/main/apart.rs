@@ -27,7 +27,7 @@ use std::rc::Rc;
 use chrono::{DateTime, FixedOffset, Local, NaiveDate, Offset as _, Utc};
 use gpui::SharedString;
 
-use super::differences::{AskedAtOnce, DifferencesVm, OnThePage, ToDecide};
+use super::differences::{AskedAtOnce, Decided, DifferencesVm, Mark, OnThePage, asked_in};
 use super::index::{Index, Indexed};
 use super::rows::{self, ApartRow, EndDoes, EntryRow, ListEnd, ListHead, ListItem, ListVm};
 use super::{Choice, EntryKey, Follow, How, ListKey, MainWindowVm, Narrow, SapGui, Surroundings};
@@ -113,13 +113,12 @@ pub(super) struct Care {
     pub(super) leaving: Option<Leaving>,
     pub(super) advised: Advised,
     pub(super) differences: Option<Differing>,
-    /// What there is to decide. The app does not keep it yet, so there is
-    /// nothing, and no way leads to the page.
-    pub(super) to_decide: Option<(OpenVaultId, ToDecide)>,
     /// The question on the page.
     pub(super) asked: Option<OnThePage>,
     /// Somebody is asked about all entries at once, in the place of one.
     pub(super) at_once: Option<AskedAtOnce>,
+    /// All of it is decided and saved, and nobody has gone on yet.
+    pub(super) decided: Option<Decided>,
     /// The way back, from the place on. It is as long as there are pages at
     /// most: one that is on it already is where it goes back to.
     pub(super) before: Vec<Before>,
@@ -133,7 +132,7 @@ pub(super) struct Care {
 pub(super) struct Differing {
     pub(super) vault: OpenVaultId,
     pub(super) language: Language,
-    pub(super) stamp: u64,
+    pub(super) mark: Mark,
     pub(super) page: Rc<DifferencesVm>,
 }
 
@@ -254,7 +253,7 @@ impl Care {
     pub fn refresh(&mut self, state: &AppState, around: &Surroundings) -> bool {
         let mut changed = self.security.refresh(state, &what_is_around(around));
         changed |= self.refresh_leaving(state, around);
-        changed | self.refresh_differences()
+        changed | self.refresh_differences(state)
     }
 
     /// There is nothing to say on the page any more. Call it after a refresh.
@@ -266,10 +265,12 @@ impl Care {
         }
     }
 
-    /// The one place that asks what there is to decide.
-    pub(super) fn to_decide(&self, vault: OpenVaultId) -> Option<&ToDecide> {
-        let (of, all) = self.to_decide.as_ref()?;
-        (*of == vault && !all.questions.is_empty()).then_some(all)
+    /// The vault somebody is asked about, also while a search is over the page.
+    pub(super) fn vault_in_question(&self) -> Option<OpenVaultId> {
+        match self.shown {
+            Some(Apart::Differences(vault)) => Some(vault),
+            _ => None,
+        }
     }
 
     /// Whether "Differences" has a page before its first question.
@@ -278,32 +279,41 @@ impl Care {
         built.is_some_and(|built| built.page.overview.is_some())
     }
 
-    fn refresh_differences(&mut self) -> bool {
-        let Some(Apart::Differences(vault)) = self.shown else {
+    fn refresh_differences(&mut self, state: &AppState) -> bool {
+        let Some(vault) = self.vault_in_question() else {
             self.at_once = None;
+            self.decided = None;
             return self.differences.take().is_some();
         };
         let language = current_language();
-        let Some(all) = self.to_decide(vault) else {
+        let Some(all) = asked_in(state, vault) else {
             // All of it is decided, here or by what came from the other side.
+            let says_so = |built: &Differing| {
+                self.decided.is_some() && (built.vault, built.language) == (vault, language)
+            };
+            if self.differences.as_ref().is_some_and(says_so) {
+                return false;
+            }
+            self.decided = None;
             self.differences = None;
             return true;
         };
+        self.decided = None;
+        let mark = Mark::of(state, all);
         let same = |built: &Differing| {
-            (built.vault, built.language, built.stamp) == (vault, language, all.stamp)
+            (built.vault, built.language, built.mark) == (vault, language, mark)
         };
         if self.differences.as_ref().is_some_and(same) {
             return false;
         }
         let page = DifferencesVm::of(all);
-        let stamp = all.stamp;
         if !page.offers_all_at_once() {
             self.at_once = None;
         }
         self.differences = Some(Differing {
             vault,
             language,
-            stamp,
+            mark,
             page: Rc::new(page),
         });
         true
@@ -394,6 +404,7 @@ impl Care {
         self.differences = None;
         self.asked = None;
         self.at_once = None;
+        self.decided = None;
         self.advised = Advised::default();
         self.before.clear();
         self.came_back = None;
@@ -616,6 +627,7 @@ impl MainWindowVm {
         self.care.shown = Some(apart);
         self.care.back_to = None;
         self.care.at_once = None;
+        self.care.decided = None;
         self.select(None);
     }
 
@@ -775,16 +787,16 @@ impl MainWindowVm {
         self.care.back_to = self.apart().map(|apart| (apart, None));
     }
 
-    /// What the app will keep for each open vault. Nobody but a test has any.
-    #[cfg(test)]
-    pub fn decide_for_test(&mut self, vault: OpenVaultId, all: ToDecide) {
-        self.care.to_decide = Some((vault, all));
-    }
-
     /// The first row of "Differences" that has no answer.
     pub(super) fn first_to_decide(&self) -> Option<EntryKey> {
         let built = self.care.differences.as_ref()?;
         built.page.first(built.vault.session())
+    }
+
+    /// The vault whose differences somebody is deciding, also while a search is
+    /// over the page.
+    pub fn decides_on(&self) -> Option<OpenVaultId> {
+        self.care.vault_in_question()
     }
 
     /// Another vault is about to be shown for its own sake.
@@ -822,14 +834,20 @@ impl MainWindowVm {
     }
 
     /// Brings what stands beside the list up to the selection.
-    pub(super) fn choose_apart(&mut self, state: &AppState, around: &Surroundings) -> bool {
+    pub(super) fn choose_apart(
+        &mut self,
+        state: &AppState,
+        index: &Index,
+        around: &Surroundings,
+    ) -> bool {
         let shown = self.apart();
         let chosen = self.choice.as_ref().map(|choice| &choice.key);
         let changed = self
             .care
             .choose(state, around, shown, chosen.filter(|_| shown.is_some()));
         let asks = self.choose_question(state, around);
-        self.build_all_at_once(state) || asks || changed
+        let about_all = self.build_all_at_once(state) || self.refresh_decided(index);
+        about_all || asks || changed
     }
 }
 

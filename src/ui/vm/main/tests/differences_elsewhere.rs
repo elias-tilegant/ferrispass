@@ -7,6 +7,8 @@ use super::super::differences::Other;
 use super::differences::{details, one_of_each, one_password, two_passwords};
 use super::differences_list::asked;
 use super::*;
+use crate::app::differences::Phase;
+use crate::app::read::VaultStanding;
 use crate::keepass::merge::Side;
 use crate::keepass::merge::question::{Question, Thing, What};
 use crate::sync::config::SyncProvider;
@@ -54,14 +56,16 @@ fn the_sidebar_counts_what_is_open() {
             .iter()
             .map(|one| (one.thing.clone(), Side::Local));
         all.answers = things.collect();
+        all.phase = Phase::Saving;
     });
     assert_eq!(foot(&window)[0], "Differences *", "until it is saved");
-    window.decide(|all| all.questions.clear());
+    window.state.made_up_is_saved(window.shown_vault());
+    window.refresh();
     assert_eq!(foot(&window), before);
 }
 
 /// The same question about this entry.
-fn about(question: &Question, entry: &EntryKey) -> Question {
+pub(super) fn about(question: &Question, entry: &EntryKey) -> Question {
     let mut question = question.clone();
     question.thing = Thing::Entry(Uuid::parse_str(entry.as_str()).expect("an id"));
     question
@@ -131,7 +135,7 @@ fn the_entry_says_whose_values_it_shows() {
                 "Deleted here, changed in iCloud Drive",
                 "Whether it stays is up to you.",
             ],
-            "The entry was changed in the file. Whether it stays is up to you.",
+            "The entry is still in the file. Whether it stays is up to you.",
         ),
         (
             &each[2],
@@ -146,6 +150,58 @@ fn the_entry_says_whose_values_it_shows() {
         let not_saved = ["Not saved yet", in_the_file];
         assert_eq!(says_of(question, Other::File, false), not_saved);
     }
+}
+
+/// A question about the copy in the cloud holds up the sync. Nothing is wrong
+/// with the vault, and the row in the sidebar says how many are open.
+#[test]
+fn the_sync_waits_for_the_answers() {
+    let mut window = asked();
+    let sync = |window: &mut Window| {
+        window.refresh();
+        window.vm.sidebar().expect("a sidebar").sync
+    };
+    window
+        .state
+        .set_status_for_test(SaveStatus::Saved, SyncStatus::Waiting);
+    assert_eq!(sync(&mut window), SyncState::Undecided);
+    assert_eq!(window.at_the_foot().as_deref(), Some("Sync is waiting"));
+    let sidebar = window.vm.sidebar().expect("a sidebar");
+    assert!(
+        sidebar
+            .rows
+            .iter()
+            .all(|row| row.end != Some(EndSign::Attention))
+    );
+    window.decide(|all| all.questions.clear());
+    assert_eq!(sync(&mut window), SyncState::Waiting);
+}
+
+/// The questions of a vault that is set aside show in its row, until somebody
+/// goes there.
+#[test]
+fn another_vault_says_that_somebody_has_to_decide() {
+    let mut window = open(one_of_each().0);
+    window.is_asked(vec![two_passwords()]);
+    window.state.park_for_test();
+    window
+        .state
+        .open_for_test(PathBuf::from(OTHER_VAULT), consultant());
+    window.refresh();
+    let sidebar = window.vm.sidebar().expect("a sidebar");
+    let vaults = sidebar.rows.iter().filter_map(|row| match &row.item {
+        SidebarItem::Vault { standing, .. } => Some((*standing, row.end)),
+        _ => None,
+    });
+    let mut vaults: Vec<_> = vaults.collect();
+    vaults.sort_by_key(|(standing, _)| *standing != VaultStanding::Shown);
+    assert_eq!(
+        vaults,
+        [
+            (VaultStanding::Shown, None),
+            (VaultStanding::Unlocked, Some(EndSign::Attention)),
+        ]
+    );
 }
 
 /// An answer is not in the vault before all of them are given. Until then the

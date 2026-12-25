@@ -8,9 +8,8 @@ use gpui::{App, ClickEvent, Context, Entity, ParentElement as _, Styled as _, Wi
 use super::steps::Step;
 use super::{Place, Refused, SettingsView, Stop, sorted, with_the_vault_shown};
 use crate::app::AppState;
-use crate::app::actions::OpenConnect;
 use crate::app::read::VaultStanding;
-use crate::app::services::{emergency_sheet, menubar};
+use crate::app::services::emergency_sheet;
 use crate::platform::finder;
 use crate::tr;
 use crate::ui::ds::components::main_window::{QuietVerb, VaultMark};
@@ -20,6 +19,7 @@ use crate::ui::ds::components::settings::{
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::u;
 use crate::ui::vm::settings::vault::{self, Act, Facts, Often, Row, Section, Sign};
+use crate::ui::windows::connect::{self, About};
 
 /// The one that says how often other devices are asked.
 fn often_row(
@@ -76,6 +76,7 @@ impl SettingsView {
         let file = row("vault-file", &page.file);
         let icons = page.icons.map(|it| row("vault-icons", &it));
         let end = row("vault-end", &page.end);
+        let elsewhere = page.elsewhere.map(|it| row("vault-elsewhere", &it));
         let set_often = self.elsewhere(cx, |seconds, _, cx| vault::set_often(seconds, cx));
         let often = page.often.map(|often| often_row(often, set_often));
         group("vault-group", Section::Vault.label(), of(vec![locked]));
@@ -84,7 +85,8 @@ impl SettingsView {
             Section::Password.label(),
             of(vec![password, sheet, key_file]),
         );
-        group("sync-group", Section::Sync.label(), of(vec![sync, often]));
+        let rows = of(vec![sync, often, elsewhere]);
+        group("sync-group", Section::Sync.label(), rows);
         group("file-group", Section::File.label(), vec![file]);
         group("icons-group", Section::Icons.label(), of(vec![icons]));
         // It speaks for itself.
@@ -287,15 +289,16 @@ impl SettingsView {
             }
             Act::SyncNow => state.update(cx, |state, cx| state.sync_now_for_path(path, cx)),
             Act::Unlock => with_the_vault_shown(path, cx, |_| {}),
-            Act::SetUpSync => {
-                with_the_vault_shown(path, cx, |cx| menubar::dispatch(OpenConnect, cx));
-            }
-            Act::SignIn => with_the_vault_shown(path, cx, move |cx| {
-                state.update(cx, |state, cx| state.start_sharepoint_reconnect(cx));
-            }),
+            Act::SetUpSync | Act::ShowTheWindow => connect::open(About::Copy, vault, cx),
+            Act::SignIn => connect::open(About::SignInAgain, vault, cx),
+            Act::HowElsewhere => connect::open(About::Elsewhere, vault, cx),
             Act::LookAtVersions => {
                 with_the_vault_shown(path, cx, move |cx| {
-                    state.update(cx, |state, cx| state.sync_now_for_path(&vault, cx));
+                    state.update(cx, |state, cx| {
+                        if !state.show_differences(&vault, cx) {
+                            state.sync_now_for_path(&vault, cx);
+                        }
+                    });
                 });
             }
             // The one in front stays there, and nobody has to look at it.

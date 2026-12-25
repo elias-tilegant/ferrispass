@@ -30,6 +30,7 @@ use crate::ui::ds::components::main_window::heard::{self, Heard};
 use crate::ui::ds::tokens::TEXT_SIZE_LARGE;
 use crate::ui::vm::settings::new_password::{self, Field};
 use crate::ui::vm::settings::quick::OrderChoice;
+use crate::ui::windows::connect;
 
 const PASSWORD: &str = "SENTINEL-MASTER";
 
@@ -124,7 +125,7 @@ impl Bench {
     }
 }
 
-fn is_open(cx: &mut TestAppContext) -> bool {
+pub(crate) fn is_open(cx: &mut TestAppContext) -> bool {
     cx.update(|cx| cx.has_global::<SettingsWindow>())
 }
 
@@ -892,21 +893,19 @@ fn the_buttons_of_a_vault_do_something(cx: &mut TestAppContext) {
     });
     assert_eq!(finder::shown::take(), [path("Work")]);
 
-    // The way to a sync begins in the main window, with this vault in it.
+    // The way to a sync has a window of its own, and the vault stays where it is.
     with(cx, |view, window, cx| {
         view.run(Act::SetUpSync, &path("Work"), window, cx)
     });
-    assert!(app.main_is_in_front(cx));
-    let shown = |cx: &mut TestAppContext| {
-        app.state
-            .read_with(cx, |state, _| match state.vault_status() {
-                VaultStatus::Open { path, .. } => Some(path.clone()),
-                _ => None,
-            })
-    };
-    assert_eq!(shown(cx), Some(path("Work")));
-    let overlay = app.state.read_with(cx, |state, _| state.overlay().clone());
-    assert_eq!(overlay, crate::app::Overlay::Connect);
+    let shown = cx.update(|cx| connect::shown_for_test(cx));
+    assert_eq!(shown, Some((connect::About::Copy, path("Work"))));
+    app.state.read_with(cx, |state, _| {
+        assert!(
+            matches!(state.vault_status(), VaultStatus::Open { path: own, .. }
+            if *own == path("Home"))
+        );
+        assert_eq!(*state.overlay(), crate::app::Overlay::None);
+    });
 }
 
 /// While the main window asks where the first copy of a vault goes, this one

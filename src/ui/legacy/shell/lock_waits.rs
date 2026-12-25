@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::app::{SaveStatus, VaultStatus};
+use crate::tr;
 use crate::ui::vm::lock_waits::{Facts, Stage, Way};
 
 /// What the screen draws.
@@ -49,6 +50,7 @@ impl AppShell {
             discards: state.discard_deferred_armed(),
             publishing: state.deferred_save_is_publishing(),
             vaults: vaults.len(),
+            has_a_page: state.asks_in_the_window(),
         };
         let vaults = vaults
             .iter()
@@ -58,6 +60,20 @@ impl AppShell {
             })
             .collect();
         Some(WaitingLock { vaults, facts })
+    }
+
+    /// Whether a lock waits for a save. Nothing leads away from its screen, and
+    /// whoever tries is told what comes first.
+    pub(super) fn the_save_comes_first(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let waits = self.waiting_lock(cx).is_some();
+        if waits && self.has_the_new_window() {
+            self.answer(tr!("lock.waiting.comes_first"), window, cx);
+        }
+        waits
     }
 
     /// Does what the one button does. Return in the question does nothing,

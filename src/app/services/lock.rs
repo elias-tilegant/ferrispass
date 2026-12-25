@@ -37,11 +37,12 @@ use super::settings::{SettingsEvent, SettingsStore};
 use super::{activity, clipboard, launches, save_file, save_retry, shortcuts};
 #[cfg(target_os = "macos")]
 use crate::app::VaultStatus;
+use crate::app::state::About;
 use crate::app::{AppState, actions};
 use crate::platform::{secure_input, system_idle};
 #[cfg(target_os = "macos")]
 use crate::session_lock::{SessionLockEvent, SessionLockMonitor};
-use crate::ui::windows::panel;
+use crate::ui::windows::{hud, panel};
 
 /// How often the idle check looks at the clocks. Coarser than the usual
 /// idle times, so the lock comes at most this much late.
@@ -158,6 +159,7 @@ pub fn lock_all(reason: LockReason, cx: &mut App) {
     shortcuts::cancel(cx);
     state.update(cx, |state, _| state.rotate_auto_type_context());
     panel::close_and_forget(cx);
+    hud::close(cx);
     // Queued before the state's own change, so that is the order in which
     // the views hear of the two. Both wait for the end of this update.
     service.update(cx, |service, cx| {
@@ -362,7 +364,7 @@ impl LockService {
         }
         let notice = crate::tr!("lock.not_saved", vault = vault);
         self.state
-            .update(cx, |state, _| state.leave_pending_notice(notice));
+            .update(cx, |state, _| state.leave_notice(notice, About::Lock));
     }
 }
 

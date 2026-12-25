@@ -1,24 +1,54 @@
 # What two copies of a vault ask
 
-The rules under the page "Differences": what counts as a difference between two copies of a vault, what FerrisPass settles by itself and what a person has to answer. The page and the ways to it are there, but nobody sees them yet: the app does not keep the questions, so only a test puts some in. Until then the old conflict screen asks, and it and the command line work on the same rules. The code is in `src/keepass/merge/`.
+The rules under the page "Differences": what counts as a difference between two copies of a vault, what FerrisPass settles by itself and what a person has to answer. The old conflict screen and the command line work on the same rules. The code is in `src/keepass/merge/`, and what waits for an answer is in `src/app/state/differences.rs`. The new main window has the page. The old one asks on its conflict screen.
 
 ## The rules
 
-**The last version both had.** `common.rs` looks for it among the current and the earlier versions of both copies, by time and by content. Another order of the earlier versions, a trimmed list, equal times and an entry that went back to what it held before don't get in its way.
+**What only one side has changed is kept, field by field.** A new password on one Mac and a new note on the other end up in one entry. Both versions stay among the earlier ones, as far as the vault keeps any.
 
-- If one copy already knows the version of the other, it wins, whatever the clocks say. That holds for an answer too: a version somebody has decided against does not come back once the time it claims has come. Up to 0.9.6 such a version could lose its time in the file, so it is also recognized by what it holds. A password somebody went back to later is a change and not that version. If two people have answered the same question differently, it is asked once more. An old version that both copies have is not such an answer, wherever it stands in their lists.
-- What only one side has changed since then is kept, field by field. A new password on one Mac and a new note on the other end up in one entry. Both versions stay among the earlier ones.
-- A password, a one-time key, a passkey or a hidden field that both sides have changed is asked about, also when both times are known. One that somebody replaced and brought back counts as changed. If both sides hold the same in the end, nothing is asked. A user name that differs goes with the question about its password.
-- Anything else that both sides have changed goes by the later time. If no time tells, it is asked about. Tags of both sides are brought together.
-- If no common version is left, the later time decides as before. The exception is a secret when both sides were changed after the two copies were last the same (`Known::together`): that is asked about.
+**A field with nothing in it is no field.** A new entry has some in memory, and its file does not keep them. The same goes for a field that is not hidden and has only blanks.
 
-**Deleted on one side, changed on the other.** This is asked about, and "delete" means the trash. An entry nobody has changed since the deletion knew it is deleted without a question, whatever time it claims. One that lies in the trash on the other side goes by time, without a question either. Taking something out of the trash is a change, also by a program that does not date it and out of a folder that was deleted for good. Any other move goes by its time. A folder somebody has kept stays when it is thrown away again later, also where a third copy still has the old deletion.
+**Who changed what is read from the versions, not from the clocks.** For each field `common.rs` goes back from the current version of one copy to the last one the other copy has as well, by time and by content. The side that has gone on from there has the news. A trimmed list, equal times and an entry that went back to what it held before don't get in its way. If both lists have what the other side holds now, in another order, nothing says which was last: a secret is asked about, and everything else goes by its time.
 
-A deletion leaves only an id and a time in a KDBX file. So `deleted.rs` writes a marker into the plugin data of the vault for each entry and folder that is deleted for good: `FerrisPass.Deleted.<id>` with the times of the versions that were known. It has no title, no value and no digest of a value. The latest 200 stay. Older versions of FerrisPass carry the markers along and ignore them, and other programs keep them as plugin data.
+**A secret is never settled without a word if nobody can tell.** Secrets are the password, the one-time key, a passkey and every hidden field.
 
-**The folder an entry is in** has a time of its own, and the earlier versions keep the times of the moves before. So a move that knows the other one wins, and only the folder is asked about if only that is open. If an entry is in the trash on one side and nothing tells which move was last, it stays where it can be seen. Where both sides moved an entry or a folder to the same place, the later time counts for both.
+- If both sides have changed one, it is asked about, also when both times are known. A user name that differs goes with the question about its password.
+- If the two copies have no version in common, the time of the last exchange (`Known::together`) can still say that only one of them has changed since. It is believed if the changed copy still has what the other one holds. If the changed copy has nothing left from before the exchange, only a time is left. That is enough to say that nothing was changed here. It is not enough to say so of the other copy, and the secret is asked about.
+- If nobody knows when the last exchange was, such a secret is asked about too. So the first sync after an update can ask, because nobody has written down that time before.
+- A secret somebody replaced and brought back counts as changed. If both sides hold the same in the end, nothing is asked.
+
+**Everything else goes by the later time** where both sides have changed it, or where the two copies have no version in common. If no time tells, it is asked about. Tags of both sides are brought together, and the higher counter of a one-time code wins.
+
+**An answer counts everywhere and is not asked for again.** The entry or folder gets a marker, `FerrisPass.Answer.<time>`, with the times of the version that was taken and of the one it was taken against. The latest five stay. They belong to the entry and not to its versions: bringing an earlier version back keeps them, a copy of the entry does not get them. If two people have answered one question in two ways, it is asked once more.
+
+**Deletions for good count for what they knew.** A KDBX file keeps only an id and a time of a deletion. So `deleted.rs` writes a marker into the plugin data of the vault, `FerrisPass.Deleted.<id>.<time>`, with the times of the versions and places that were known. The latest 200 stay.
+
+| Here | Deleted for good on the other side |
+|---|---|
+| nothing the deletion did not know | is deleted, whatever its time says |
+| changed | asked. "Delete" means the trash |
+| moved to another folder, or taken out of the trash | asked, and the question says that it is in another folder now |
+| in the trash, with a version the deletion did not know | stays in the trash. `FerrisPass.Stayed.<time of the deletion>` says so to the others |
+| in the trash, nothing new | is deleted |
+| a question about it is still open | asked |
+
+**An entry that ends up in the trash** is asked about less. If both sides have changed a password in it and the versions leave no doubt which one was set later, that one stands, whoever has thrown the entry away. The other one is an earlier version. They leave a doubt if nothing shows what was there before the later one, if the versions both sides had in common have made room, if somebody has set one of the two twice, before and after the other one, or if a time is missing, far ahead or out of order. An answer leaves one too: what somebody has kept was there before, and the answer does not say since when. Then it is asked about, and so it is if the other password would be gone. Everything that is no secret goes with the side that has the later time. If somebody has taken the entry out again, if its folder is asked about, or if only one side has that folder in the trash, it is asked about like any other.
+
+There is one more question about something in the trash: somebody has kept an entry in spite of a deletion, and somebody else has agreed to that deletion and has it in the trash. Those are two opposite answers.
+
+An entry without a time is never one the deletion knew. A change in the second of a move does not count as that move, and the other way round.
+
+A folder has no earlier versions. A deletion knew where it is if it knew a later place of it. Of an entry the deletion names the places it knew, each with its time. Neither counts if the clock that dated the last place was ahead: somebody can have moved it since then, with a time that is earlier. An entry that was deleted in a folder in the trash is asked about if that folder is somewhere else here, unless its times say for certain that the trash came later.
+
+What somebody sees of this: an entry that was deleted for good elsewhere can still be in the trash here, because this Mac had a version the other one had never seen.
+
+**The folder an entry is in** has a time of its own, and the earlier versions keep the times of the moves before. A move that knows the other one wins, and only the folder is asked about if only that is open. If an entry is in the trash on one side and nothing tells which move was last, it stays where it can be seen.
 
 **What is settled without a person gets its time from the two versions**, never from the clock. A time more than ten minutes ahead is not taken over as long as one of the two versions has another one. Two Macs that settle the same thing on different days come to the same version and have nothing to send each other.
+
+**A question stays open until somebody answers it.** `Known` holds the ids of open questions. A star, another icon or another folder on the entry in question does not settle it. If its folder is asked about and somebody moves it, the question is the same with the new folder.
+
+No marker holds a title, a value or a digest of a value. Versions of FerrisPass up to 0.9 carry the markers along and ignore them, and other programs keep them as plugin data.
 
 ## For the state and the page
 
@@ -31,6 +61,23 @@ A deletion leaves only an id and a time in a KDBX file. So `deleted.rs` writes a
 | `Answers` | one side per question. `missing` says what is still open |
 | `apply(local, remote, &Answers, &report)` | merges, or refuses with `Unanswered` while an answer is missing. Neither copy is touched then |
 | `diff`, `apply_picks` | the same for the old conflict screen, whose rows hold only what the answer decides. It cannot show a deletion, so the entry stays |
+
+What the page works with, all on the state of the app:
+
+| Name | What it is for |
+|---|---|
+| `ask_in_the_window()` | the main window has a page for questions. From then on they wait, and nothing opens by itself. Without this call the old conflict screen asks as before |
+| `differences(vault)` | the questions with their answers, how many are open, whether they are about the file or the cloud, and how far the save is |
+| `answer_difference`, `answer_differences`, `take_back_answer` | one answer, one for several, none after all. The last answer saves. With a `stamp` from before the latest change, an answer does nothing |
+| `look_at_differences(vault)` | the page comes up: the two copies are compared once more if the vault has changed |
+| `decide_first(entry, then)` | somebody wants to edit an entry in question. `then()` says so on the page, `take_ready` hands it out once the vault has what settles the entry, `forget_then` drops it. It is dropped as well if they edit another entry, or if a question about the other copy comes up |
+| `retry_differences`, `take_settled` | another try if the save fails, and what has been decided since the last time |
+
+An answer to several leaves out what one of the two answers would take away for good, such as a folder's name or a deletion. Those are asked about one by one.
+
+While a question about the cloud is open, saves go on, and each one compares again. An answer stays if neither side has anything else in what it decides. The timer sends nothing, and looks only at a copy that is another one than before. A question about the file comes first: a vault that cannot be saved has nothing to send. An answer about the file says nothing about the cloud, and the other way round.
+
+If another copy takes the place of the one in question and cannot be opened or merged, the questions go, and the save or the sync says why. The same happens if the merge fails after the last answer. The next try compares again.
 
 No type prints a value or its length. Texts out of the vault are wiped when they are dropped, and hidden ones say that they are.
 
@@ -45,7 +92,13 @@ The key of a row is that of no entry, also where the row is about one. So no key
 - "Differences" in the sidebar, above "Security", with how many are open. The row is there only while there is a question, and stays without a number until the answers are saved. It leads to the first open one.
 - A line on the page of an entry that is one of them. It says what the other side has and that the page shows the values of this side, and "Look at it" leads to that question. Once there is an answer it says that nothing is saved yet. The line takes the place of the date of a password and of what a new password has left to do. A save that failed comes before it, unless both sides having changed is the reason. The words are in `src/ui/vm/main/differences/at_the_entry.rs`.
 
-Nothing opens the page by itself.
+- Whatever says that nothing is saved because both sides have changed the same: the line above the list, the foot of the sidebar, the page of another entry and the bar of the form. On the page itself that line is gone, since the page says why. The form saves what was typed since then first.
+- The foot of the sidebar while the sync waits for the answers. It says "Sync is waiting", and nothing is wrong.
+- The settings and the window that connects a vault. They bring the vault to the front and its questions with it. In the sidebar a vault behind the one that is shown has the sign that somebody has to do something.
+
+Nothing opens the page by itself. So every text that says what to do about it names the page as the sidebar does, in the settings and on the lock screen too.
+
+A new master password does not wait for an answer. That change fails, and the settings say where to decide first.
 
 ## The page about one question
 
@@ -55,9 +108,15 @@ On the right stands what differs, one side above the other: this Mac first, then
 
 **Copying** works as on the page of an entry, with the same time until it is cleared. It is called after its side, "Password from iCloud Drive", because the head of the list can still say it when another question is on the page. It does not count as using the entry.
 
-**An answer** counts after the question has stood there for 300 ms, also when somebody chose it by hand. Nobody has read it before that, and the second half of a double click must not answer the next one. When a side changes meanwhile, a press that was on its way does nothing. Where one of the two sides would be gone, the answers wait until the end of the page was on the screen once. "3 more" above them and a press on an answer that waits go on by what can be read above the answers, less a line, so nothing on the way is left out. Whoever scrolls past something without reading it has decided so. The 300 ms begin again when the answers stop waiting, so a double click never answers. When "3 more" goes while the keyboard is on it, the first answer has the keyboard, and the 300 ms begin again there too: a second press of the space bar was still for "3 more". It makes no difference which answer was given before. An answer can be changed. It is only marked for now, and nothing is written.
+**An answer** counts after the question has stood there for 300 ms, also when somebody chose it by hand. Nobody has read it before that, and the second half of a double click must not answer the next one. When a side changes meanwhile, a press that was on its way does nothing. Where one of the two sides would be gone, the answers wait until the end of the page was on the screen once. "3 more" above them and a press on an answer that waits go on by what can be read above the answers, less a line, so nothing on the way is left out. Whoever scrolls past something without reading it has decided so. The 300 ms begin again when the answers stop waiting, so a double click never answers. When "3 more" goes while the keyboard is on it, the first answer has the keyboard, and the 300 ms begin again there too: a second press of the space bar was still for "3 more". It makes no difference which answer was given before. An answer can be changed until the last one is given. Up to then it is only marked, and nothing is written.
 
 Below an answer that was given a button leads on to the next question without one, first down the list and then from its top. The keyboard is on the row of that question, so nobody presses an answer there without having looked. When every question has an answer the button is gone.
+
+**The last answer saves.** Until the file has all of them the page stays, and nothing on it can be answered. If that fails, the reason stands above the question, with "Save again" where one more try can help. If the two copies can't be put together after all, the questions go, and the window says what the save or the sync says.
+
+**"All decided"** says that the file has the answers, with a row for each of them (`src/ui/vm/main/differences/decided.rs`). A row leads to its entry, the button to the only entry or to all of them, and Escape to where somebody came from. The page comes up by itself, so a press counts after 300 ms here too.
+
+**Editing an entry in question.** ⌘E and "Change password" lead to the question first, and the page says so. Once the file has the answer the form opens by itself, where they wanted to begin. "Later", Escape and another place take that back. The star, the folder, the icon and the trash ask nothing.
 
 A sentence warns of the other side only where it would be gone. A setting can be set again at any time, so nothing is said about its other value. If fewer earlier versions per entry would delete some, that is said, and so it is for data of another program, which nobody can type in again.
 
@@ -99,14 +158,52 @@ Return does what the verb says, and counts after 300 ms like everything on these
 
 ## Limits
 
-- `together` is a time on the clock of this Mac. A copy without earlier versions whose clock is wrong can lose a password without a question. So can one whose change was made before the last exchange and arrived after it. With the usual ten earlier versions the versions decide and not the time.
-- In a vault that keeps no earlier versions, or only a few, somebody can be asked on the second Mac what they have answered on the first. The same happens with the usual ten if the entry was changed more often than that since. The question says beforehand that the other version is not going to stay. If the clock of one Mac is far ahead, the question can come back and an entry can be in two different folders on two Macs, until that day has come.
-- What a Mac with a clock far ahead has done last can count for less than it should, because nobody believes its times. In rare cases a password it has gone back to is only among the earlier versions, without a question, and an entry it has taken out of the trash is deleted all the same. Two Macs can also disagree about the folder of an entry until that day has come.
-- In the trash the later of two new passwords is taken without a question. If somebody takes the entry out again, the other one is among the earlier versions.
-- Folders and settings have no earlier versions in a KDBX file. They go by their time, as before. An answer about a folder that the other Mac has moved with a clock far ahead holds only until that Mac syncs, and the question comes back until that day has come.
-- A deletion by KeePassXC or by FerrisPass up to 0.9 leaves no marker. It is asked about if the entry was changed after the deletion or after `together`.
-- FerrisPass up to 0.9 goes on deleting and choosing by time. A question it has settled on one Mac never comes up on the others.
-- Times in a KDBX file have no fractions. Two versions of one second, one of them deleted, count as the same one.
+The random test (`src/keepass/merge/random.rs`) lets two or three Macs change one vault, sync, answer and go wrong in 14,000 made-up stories, and holds the outcome against a list of what really happened. For every password that is lost in a merge, and for every wrong clock, the reason is taken out and the merge made once more: only if somebody is asked then, or something else comes out, it counts as the reason. For the other two ways a password can go, the limit or 0.9 is taken out. For everything else it is read from that list. The numbers in brackets are stories to look at, with `FERRISPASS_RANDOM_SEED`.
+
+### A password can go without a question
+
+**What helps: keep more versions, and update every Mac.** In a merge by these rules a password is lost only in vaults that keep two earlier versions or fewer. With the ten that KeePass and KeePassXC set by themselves it is still among them. The other two ways come at the end.
+
+- **Two changes in one second** (17 stories, among them 427, 2340 and 8258). Times in a KDBX file have no fractions. If one password is changed on two Macs in the same second, an answer about one of the two counts for the other one as well.
+- **A Mac that was offline** (2: 8125 and 10540). Somebody changes a password at 10:05 on a Mac without a connection. The other two sync at 10:10, and the first one gets there at 10:20. By its time that change is older than the last exchange, so it looks known. No version is left that says something else.
+- **FerrisPass up to 0.9 on one of the Macs** (28, among them 659, 1512 and 4619). It goes by the time, asks nobody and writes no answer down. To the others that looks like a change somebody has made. Two opposite answers, one of them given in 0.9, can end without a question.
+- **An answer nobody has given** (9, among them 3341 and 5981). Damaged markers count for nothing. One with times that could be real counts as an answer. Whoever can write that has opened the vault with its password. They could replace the passwords in it as well, and in an entry without versions the old one would be gone too, in every KeePass program.
+- **Pushed out later** (18, none of them with ten versions, among them 2026, 2090 and 2500). A full list drops its oldest version, whatever it holds. If one of two passwords stands without a question, in the trash or for one of the reasons above, a later change can push the other one out. Told once more in a vault that keeps all versions, the password is there in every one of these stories.
+- **FerrisPass up to 0.9 loses it itself** (14, among them 961, 1265 and 1908). It throws a version away that does not fit any more, and follows a deletion although the entry was changed since. These rules can't bring that back.
+
+### Somebody is asked once too often
+
+- The vault keeps few versions, or none. Then a question that was answered on one Mac can come up on the next one, or one that the versions had settled. If the Macs know when their last exchange was, three of four questions about a password would not have to be asked with no versions, one of nine with ten, and one of 13 with all of them. The question says beforehand if the other version is not going to stay.
+- Two people give the same answer without knowing of each other, and one of them changes the password again before they sync. The two answers have two times, so it looks as if both had changed it.
+- An entry keeps its latest five answers. Two Macs that go on answering one question in two ways get asked again (1688).
+- By its time, a version of another Mac can stand between two that hold the same password. Then it looks as if somebody had replaced that one and brought it back (8776).
+- A merge that was settled without a person can get two times on two Macs, if one of them does not believe the clock of the other. Then nothing says that it is one version. A time that did not depend on that would either hand on a date years ahead, or make the later change look like the older one.
+- The first sync after an update from 0.9 asks about a password if the versions do not say who has changed it. Nobody has written down before when the last exchange was.
+- If a clock a day ahead has put the versions of one of the two lists into another order, the lists contradict each other (992, 3952, 12496).
+- In 2 of the 14,000 stories (7733 and 13218), both with a clock a day ahead, the test could not prove which of these reasons it is.
+
+### Something else than the latest can be on top
+
+Nothing is lost by these. The other one is among the earlier versions, as far as the vault keeps any.
+
+- A note, a website or a title goes by the later time if the versions that would say more had to make room (1, 11, 23). The same happens if a version of a third Mac stands in between (360, 1998, 2532).
+- After two equal answers of two people a user name that was changed since then goes by the later time as well. That can be the time of the other answer.
+- A clock a day ahead: nobody believes its times, so what was done there last can count for less than it should (250, 1960, 2038). Two Macs can hold two contents, or send each other the same again and again, until that day has come (252, 1600). Then they come to rest.
+- 0.9 puts two copies together by their times alone (346, 505).
+- An answer nobody has given can put an older password on top, and the next Mac hands that on (7453).
+- What was replaced and brought back again, while a version that was made without knowing of it stands behind (415, 585).
+- Folders and settings have no earlier versions in a KDBX file. They go by their time, as before, and a folder by the answers about it.
+
+### What the files cannot say
+
+- A deletion by KeePassXC or by FerrisPass up to 0.9 leaves no record of what was known. It is asked about if the entry was changed after the deletion or after `together`, or if nobody believes the time of the deletion and nobody knows when the last exchange was. Else it goes.
+- A clock a day ahead throws a folder or an entry away and empties the trash, and another Mac has moved it before. Until that day has come this is asked about. After it nothing in the two files says that the clock was wrong. The folder goes, with the entries nobody has changed.
+- A program that drops plugin data drops the markers too. Then an answer is a change like any other.
+- Two deletions of one entry in one second leave one record.
+
+### A prepared file
+
+- Many fields, versions, settings or icons take as long as they are many. Many attachments on one entry take longer: the library looks for a free number from the first one on for each of them. And one attachment under many names is copied once for each name while a merge is worked out. In the result it is one again.
 
 ## To check on a Mac
 
@@ -114,4 +211,6 @@ Return does what the verb says, and counts after 300 ms like everything on these
 2. Change the password on one and the notes on the other. Nobody asks, and both Macs have both.
 3. Delete an entry for good on one Mac and change it on the other. The entry is there on both after a sync.
 4. Open such a vault in KeePassXC: the markers are listed in the plugin data of the database settings, and KeePassXC saves the vault without touching them.
-5. With two different passwords on the page and the keyboard in the list, press ⇧⌘C and ⌘E. Nothing is copied or opened, and both are gray in the menu bar. macOS may beep, as with any key whose command is gray.
+5. Let KeePassXC change the password of an entry while its form is open here, change it here too and save. The form says that it is not saved, "Choose…" leads to "Differences", and after the answer KeePassXC shows what was taken.
+6. Do the same with another vault in front, and with the settings in front. Nothing opens by itself, and "Choose…" in the settings brings the main window forward with the question.
+7. With two different passwords on the page and the keyboard in the list, press ⇧⌘C and ⌘E. Nothing is copied or opened, and both are gray in the menu bar. macOS may beep, as with any key whose command is gray.

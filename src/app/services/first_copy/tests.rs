@@ -10,7 +10,7 @@ use gpui::TestAppContext;
 use super::*;
 use crate::app::services::lock::{LockReason, lock_all};
 use crate::app::share_state_for_test;
-use crate::app::state::{Overlay, VaultStatus};
+use crate::app::state::{About, Overlay, VaultStatus};
 use crate::sync::config::{self, AccountId, SyncConfig, SyncProvider};
 use crate::sync::http::fake::{self, Asked, Serving};
 use crate::sync::icloud::fake_drive;
@@ -18,12 +18,12 @@ use crate::sync::tokens::fake as keychain;
 use crate::ui::windows::panel::tests::run_in_own_home;
 
 /// A OneDrive with an empty folder FerrisPass.
-struct Microsoft {
+pub(crate) struct Microsoft {
     /// The one account it knows. All settings of a test process lie in one
     /// folder, so each test has its own.
     me: String,
     /// Somebody was in the browser.
-    has_signed_in: Cell<bool>,
+    pub(crate) has_signed_in: Cell<bool>,
     /// The names that are taken there.
     files: RefCell<Vec<String>>,
     /// The account was invited to the organization.
@@ -35,7 +35,7 @@ struct Microsoft {
     has_received: Cell<bool>,
     /// The vault it has, as far as text says that.
     holds: RefCell<String>,
-    codes: Cell<usize>,
+    pub(crate) codes: Cell<usize>,
 }
 
 const SESSION: &str = "https://upload.example/session";
@@ -93,17 +93,24 @@ impl Microsoft {
     }
 }
 
-struct Bench {
-    microsoft: Rc<Microsoft>,
+pub(crate) struct Bench {
+    pub(crate) microsoft: Rc<Microsoft>,
     keychain: Rc<keychain::Keychain>,
     folder: tempfile::TempDir,
-    state: Entity<AppState>,
+    pub(crate) state: Entity<AppState>,
     service: Option<Entity<CopyService>>,
     _server: Serving,
 }
 
 /// "Haus" is open and syncs with nothing. The folder "drive" is iCloud Drive.
 fn bench(test: &str, cx: &mut TestAppContext) -> Bench {
+    let mut app = without_a_window(test, cx);
+    app.open(cx);
+    app
+}
+
+/// The same before anybody asks for a copy.
+pub(crate) fn without_a_window(test: &str, cx: &mut TestAppContext) -> Bench {
     let microsoft = Rc::new(Microsoft {
         me: format!("first-copy-{test}"),
         has_signed_in: Cell::new(false),
@@ -116,7 +123,7 @@ fn bench(test: &str, cx: &mut TestAppContext) -> Bench {
         codes: Cell::new(0),
     });
     let here = microsoft.clone();
-    let mut app = Bench {
+    let app = Bench {
         microsoft,
         keychain: keychain::empty(),
         folder: tempfile::tempdir().unwrap(),
@@ -132,12 +139,11 @@ fn bench(test: &str, cx: &mut TestAppContext) -> Bench {
     });
     AppState::make_file_for_test(&app.vault());
     app.unlock(cx);
-    app.open(cx);
     app
 }
 
 impl Bench {
-    fn vault(&self) -> PathBuf {
+    pub(crate) fn vault(&self) -> PathBuf {
         self.folder.path().join("Haus.kdbx")
     }
 
@@ -145,7 +151,7 @@ impl Bench {
         self.folder.path().join("drive/FerrisPass").join(name)
     }
 
-    fn unlock(&self, cx: &mut TestAppContext) {
+    pub(crate) fn unlock(&self, cx: &mut TestAppContext) {
         self.state.update(cx, |state, cx| {
             state.open_file_for_test(&self.vault());
             state.retry_sync_restore(cx);
@@ -222,7 +228,7 @@ impl Bench {
             .read_with(cx, |service, _| service.copy().page())
     }
 
-    fn settings(&self) -> Option<SyncConfig> {
+    pub(crate) fn settings(&self) -> Option<SyncConfig> {
         config::load(&self.vault()).unwrap()
     }
 
@@ -300,7 +306,7 @@ impl Bench {
     }
 
     /// The settings of all tests lie in one folder.
-    fn end(self) {
+    pub(crate) fn end(self) {
         let _ = config::delete(&self.vault());
     }
 }
@@ -377,8 +383,8 @@ fn a_file_with_the_name_stays_and_a_second_copy_gets_the_next_one(cx: &mut TestA
     app.end();
 }
 
-/// Whenever somebody cancels, there is no copy and no sync afterwards. A folder
-/// that was made for it can stay, without anything in it.
+/// Whenever somebody cancels, there is no copy and no sync afterwards, and no
+/// folder that was made for it.
 #[gpui::test]
 fn whoever_cancels_has_everything_as_it_was(cx: &mut TestAppContext) {
     for at in ["before it is made", "once it is there", "at the first sync"] {
@@ -395,8 +401,7 @@ fn whoever_cancels_has_everything_as_it_was(cx: &mut TestAppContext) {
         app.service().update(cx, |service, cx| service.cancel(cx));
         cx.run_until_parked();
         assert_eq!(app.settings(), None, "{at}");
-        let left = fs::read_dir(app.in_drive(""));
-        assert_eq!(left.map_or(0, Iterator::count), 0, "{at}");
+        assert!(!app.in_drive("").exists(), "{at}");
         assert!(fs::read(app.vault()).unwrap() == before, "{at}");
         assert!(!app.syncs(cx), "{at}");
         assert_eq!(app.notice(cx), "", "{at}");
@@ -406,6 +411,45 @@ fn whoever_cancels_has_everything_as_it_was(cx: &mut TestAppContext) {
         assert_eq!(app.page(cx), Page::Done, "{at}");
         app.end();
     }
+}
+
+/// Only the folder that was made for this very copy goes, and only while nothing
+/// else is in it.
+#[gpui::test]
+fn a_folder_that_somebody_has_stays(cx: &mut TestAppContext) {
+    for (was_there, then) in [(true, None), (false, Some("Notes.txt"))] {
+        let app = bench("folder", cx);
+        if was_there {
+            fs::create_dir(app.in_drive("")).unwrap();
+        }
+        app.to_icloud(cx);
+        app.create_until_it_is_there(cx);
+        if let Some(theirs) = then {
+            fs::write(app.in_drive(theirs), "theirs").unwrap();
+        }
+        app.cancel(cx);
+        cx.run_until_parked();
+        assert_eq!(app.settings(), None, "{then:?}");
+        let left = fs::read_dir(app.in_drive("")).expect("the folder");
+        assert_eq!(left.count(), usize::from(then.is_some()), "{then:?}");
+        app.end();
+    }
+    // A second copy did not make the folder of the first one, which was kept.
+    let mut app = bench("folder", cx);
+    app.to_icloud(cx);
+    app.create_until_it_is_there(cx);
+    cx.run_until_parked();
+    app.disconnect(cx);
+    cx.run_until_parked();
+    fs::remove_file(app.in_drive("Haus.kdbx")).unwrap();
+    app.open(cx);
+    app.to_icloud(cx);
+    app.create_until_it_is_there(cx);
+    app.cancel(cx);
+    cx.run_until_parked();
+    assert!(!app.in_drive("Haus.kdbx").exists());
+    assert!(app.in_drive("").exists());
+    app.end();
 }
 
 /// Somebody else has it by then. So it stays, and so does the sync.
@@ -501,8 +545,12 @@ fn a_notice_says_where_a_copy_is_that_stays(cx: &mut TestAppContext) {
     }
     app.cancel(cx);
     cx.run_until_parked();
-    let is_named = app.notice(cx).contains(&*there.to_string_lossy());
-    assert!(is_named);
+    let about = app.state.read_with(cx, |state, _| {
+        state.notice().map(|(notice, _)| notice.about.clone())
+    });
+    assert_eq!(about, Some(About::File(there)), "the button shows it");
+    let says = app.notice(cx);
+    assert!(says.contains("in the folder “FerrisPass”"), "{says}");
     assert!(app.settings().is_none());
     app.end();
 }
@@ -701,7 +749,10 @@ fn a_copy_on_its_way_to_onedrive_goes_on_without_the_window(cx: &mut TestAppCont
         cx.run_until_parked();
         let is_made = receives == 201;
         assert_eq!(app.settings().is_some(), is_made);
-        assert_eq!(app.notice(cx).contains("has no copy in OneDrive"), !is_made);
+        assert_eq!(
+            app.notice(cx).contains("was not copied to OneDrive"),
+            !is_made
+        );
         if is_locked {
             app.unlock(cx);
         }
@@ -893,7 +944,8 @@ fn a_vault_that_was_disconnected_is_not_tied_to_a_late_copy(cx: &mut TestAppCont
     cx.run_until_parked();
     assert_eq!(app.settings(), None);
     assert!(!app.is_tied(cx));
-    assert!(app.notice(cx).contains("https://web/"));
+    let says = app.notice(cx);
+    assert!(says.contains("It is in OneDrive.") && !says.contains("https"));
     assert!(app.keychain.entries().is_empty());
     app.end();
 }
@@ -995,7 +1047,7 @@ fn a_copy_without_a_sign_in_is_not_forgotten(cx: &mut TestAppContext) {
             "{meanwhile}"
         );
         assert_eq!(app.settings().is_none(), is_disconnected, "{meanwhile}");
-        let says_where = app.notice(cx).contains("https://web/");
+        let says_where = app.notice(cx).contains("It is in OneDrive");
         assert_eq!(says_where, is_disconnected, "{meanwhile}");
         app.end();
     }

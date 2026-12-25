@@ -77,7 +77,7 @@ pub use crate::ui::vm::settings::Page;
 use crate::ui::vm::settings::{self as vm, Choice, Note, Tone, touch_id, vault as vault_vm};
 use crate::ui::windows::main::{buttons_at, moves_the_window, new_main_window, titlebar};
 use crate::ui::windows::name::WindowName;
-use crate::ui::windows::{input, start};
+use crate::ui::windows::{connect, input, start};
 
 use steps::{Fields, Step, Wrong};
 
@@ -122,11 +122,15 @@ pub fn open_beside_the_new_window(place: Option<Place>, cx: &mut App) -> bool {
 
 /// The same on the page of the vault in the main window.
 pub fn open_for_the_vault_in_front(cx: &mut App) -> bool {
-    let vault = crate::app::with_shared_state(cx, |state, _| match state.vault_status() {
+    let vault = crate::app::with_shared_state(cx, |state, _| vault_in_front(state));
+    open_beside_the_new_window(vault.flatten(), cx)
+}
+
+pub(crate) fn vault_in_front(state: &AppState) -> Option<Place> {
+    match state.vault_status() {
         VaultStatus::Open { path, .. } => Some(Place::Vault(path.clone())),
         _ => None,
-    });
-    open_beside_the_new_window(vault.flatten(), cx)
+    }
 }
 
 /// Opens the window or brings it to the front, on `place` if there is one. It
@@ -394,7 +398,7 @@ impl SettingsView {
             // A button can go while it has the keyboard. The keys of the
             // window would have nobody then.
             cx.on_focus_lost(window, |view, window, cx| window.focus(&view.focus, cx)),
-            input::count_key_presses(window, cx),
+            input::follow(window, cx),
         ]);
         let view = Self {
             state,
@@ -514,7 +518,8 @@ impl SettingsView {
             return None;
         };
         if self.vault.is_none() {
-            let facts = vault_vm::Facts::read(path, &self.state, cx);
+            let mut facts = vault_vm::Facts::read(path, &self.state, cx);
+            facts.is_being_set_up = connect::is_about(path, cx);
             self.vault = Some(Rc::new(facts));
         }
         self.vault.clone()
@@ -659,7 +664,11 @@ fn show_in_the_main_window(cx: &mut App, then: impl FnOnce(&mut App) + 'static) 
 /// The same with the vault at `path` in it, and `then` if it is unlocked. A
 /// locked one shows its lock screen, and that is all: it can have been locked
 /// since somebody pressed the button.
-fn with_the_vault_shown(path: &Path, cx: &mut App, then: impl FnOnce(&mut App) + 'static) {
+pub(super) fn with_the_vault_shown(
+    path: &Path,
+    cx: &mut App,
+    then: impl FnOnce(&mut App) + 'static,
+) {
     let path = path.to_path_buf();
     show_in_the_main_window(cx, move |cx| {
         let is_open = crate::app::with_shared_state(cx, |state, cx| {

@@ -5,13 +5,14 @@ use std::rc::Rc;
 
 use proptest::prelude::*;
 
-use super::super::differences::{DecidesAbout, GoesTo, LeadsTo, Overview, ToDecide, loses_nothing};
+use super::super::differences::{DecidesAbout, GoesTo, LeadsTo, Overview};
 use super::differences::{
     SECRET, a_folder, deleted, details, one_of_each, one_password, settings, two_passwords,
     two_secrets,
 };
 use super::differences_at_once::{another, window_with};
 use super::*;
+use crate::app::differences::made_up::MadeUp;
 use crate::keepass::merge::Side;
 use crate::keepass::merge::question::{
     Difference, Kind, Question, Reason, Thing, What, Which, Why,
@@ -65,8 +66,8 @@ impl Window {
         self.refresh();
     }
 
-    fn answers(&mut self, side: Side) {
-        self.vm.answer_question(side);
+    fn takes(&mut self, side: Side) {
+        self.answers(side);
         self.refresh();
     }
 
@@ -185,7 +186,7 @@ fn many_secrets_do_not_become_a_few() {
         window.vm.step(1);
         window.refresh();
         assert!(window.asks().is_some_and(|of| of.starts_with("Passwort")));
-        window.answers(Side::Local);
+        window.takes(Side::Local);
         assert!(window.vm.offers_all_at_once());
     }
     window.go_to_differences();
@@ -229,7 +230,7 @@ fn other_secrets_come_first_as_well() {
     );
     for _ in 0..2 {
         window.goes_on();
-        window.answers(Side::Local);
+        window.takes(Side::Local);
     }
     window.goes_on();
     let rest = window.vm.all_at_once().expect("the rest");
@@ -310,7 +311,7 @@ fn after_the_passwords_comes_the_rest() {
     for side in [Side::Local, Side::Remote, Side::Local] {
         assert!(!window.vm.offers_all_at_once());
         asked.push(window.asks().expect("a question"));
-        window.answers(side);
+        window.takes(side);
         let page = window.vm.difference().expect("the question").clone();
         let next = page.next.as_ref().expect("more to answer");
         let is_last = asked.len() == 3;
@@ -322,7 +323,7 @@ fn after_the_passwords_comes_the_rest() {
     }
     assert_eq!(asked, ["Passwort 0001", "Passwort 0002", "Passwort 0000"]);
     assert!(window.vm.offers_all_at_once());
-    let passwords = window.to_decide().answers.clone();
+    let passwords = window.to_decide().answers;
 
     window.goes_on();
     let page = window.vm.all_at_once().expect("the rest");
@@ -356,9 +357,8 @@ fn after_the_passwords_comes_the_rest() {
         ]
     );
     window.goes_on();
-    window.vm.answer_all(Side::Remote);
-    window.refresh();
-    let answers = &window.to_decide().answers;
+    window.takes(Side::Remote);
+    let answers = window.to_decide().answers;
     assert_eq!(answers.len(), 203);
     assert!(
         passwords
@@ -389,7 +389,7 @@ fn what_is_left_out_comes_before_the_rest() {
         while let Some(name) = window.asks() {
             asked.push(name);
             assert!(asked.len() < 20, "{begins}: one after the other");
-            window.answers(Side::Local);
+            window.takes(Side::Local);
             let next = window.vm.difference().and_then(|page| page.next.clone());
             let next = next.expect("it goes on");
             let is_last = next.to == GoesTo::AllAtOnce;
@@ -404,8 +404,7 @@ fn what_is_left_out_comes_before_the_rest() {
                 .stays_open
                 .is_none()
         );
-        window.vm.answer_all(Side::Local);
-        window.refresh();
+        window.takes(Side::Local);
         assert_eq!(window.to_decide().answers.len(), 106);
         asked
     };
@@ -446,7 +445,7 @@ fn what_is_left_out_comes_before_the_rest() {
     window.vm.go_to_differences(vault, Some(&detail));
     window.refresh();
     assert_eq!(window.asks().as_deref(), Some("Angabe 0058"));
-    window.answers(Side::Local);
+    window.takes(Side::Local);
     window.goes_on();
     assert_eq!(window.asks().as_deref(), Some("Angabe 0059"));
 }
@@ -464,15 +463,62 @@ fn what_is_left_out_leads_to_one_answer_for_all() {
         let vault = window.shown_vault();
         window.vm.go_to_differences(vault, Some(&left_out));
         window.refresh();
+        let mut goes_on = String::new();
         for name in ["Weg 0000", "Weg 0001"] {
             assert_eq!(window.asks().as_deref(), Some(name), "{passwords}");
-            window.answers(Side::Local);
+            window.takes(Side::Local);
+            let page = window.vm.difference().expect("the question");
+            goes_on = page
+                .next
+                .as_ref()
+                .expect("more to answer")
+                .label
+                .to_string();
             window.goes_on();
         }
+        // It is called the same over the list.
+        assert_eq!(goes_on, "All at once…", "{passwords}");
+        let list = window.vm.differences().expect("the list");
+        assert_eq!(list.at_once(), goes_on, "{passwords}");
         let page = window.vm.all_at_once().expect("the page");
         assert_eq!(page.title, "Answer all at once", "{passwords}");
         assert!(page.stays_open.is_none(), "{passwords}");
     }
+}
+
+/// Among more secrets than somebody looks at, the last one goes on to those
+/// that were passed by, and not to a detail.
+#[test]
+fn a_secret_leads_to_the_next_secret() {
+    let mut window = window_with(many(FEW + 1, 100));
+    let last = window
+        .to_decide()
+        .questions
+        .last()
+        .map(|one| one.thing.clone());
+    let vault = window.shown_vault();
+    window.vm.go_to_differences(vault, last.as_ref());
+    window.refresh();
+    assert_eq!(window.asks().as_deref(), Some("Passwort 0020"));
+    window.takes(Side::Local);
+    window.goes_on();
+    assert_eq!(window.asks().as_deref(), Some("Passwort 0000"));
+}
+
+/// One detail that is left has no answer with others, so the last password
+/// leads to its question.
+#[test]
+fn a_single_one_that_is_left_is_a_question() {
+    let mut window = window_with(many(1, 100));
+    let details = window.to_decide().questions[..99].to_vec();
+    window.decide(|all| {
+        let answered = details.iter().map(|one| (one.thing.clone(), Side::Local));
+        all.answers = answered.collect();
+    });
+    assert_eq!(window.asks().as_deref(), Some("Passwort 0000"));
+    window.takes(Side::Local);
+    window.goes_on();
+    assert_eq!(window.asks().as_deref(), Some("Angabe 0099"));
 }
 
 /// With fewer entries each leads to the one beside it, as in any list.
@@ -485,7 +531,7 @@ fn among_a_few_nothing_has_its_turn() {
     let vault = window.shown_vault();
     window.vm.go_to_differences(vault, Some(&left_out));
     window.refresh();
-    window.answers(Side::Local);
+    window.takes(Side::Local);
     window.goes_on();
     assert_eq!(window.asks().as_deref(), Some("Angabe 0005"));
 }
@@ -496,12 +542,12 @@ fn among_a_few_nothing_has_its_turn() {
 fn the_rest_can_be_answered_one_by_one() {
     let mut window = window_with(many(1, 200));
     window.goes_on();
-    window.answers(Side::Local);
+    window.takes(Side::Local);
     window.vm.step(1);
     window.refresh();
     for at in 0..2 {
         assert_eq!(window.asks(), Some(format!("Angabe {at:04}")));
-        window.answers(Side::Remote);
+        window.takes(Side::Remote);
         window.goes_on();
     }
     assert!(window.vm.offers_all_at_once() && window.vm.all_at_once().is_none());
@@ -513,13 +559,13 @@ fn the_rest_can_be_answered_one_by_one() {
 fn a_password_that_is_open_again_comes_first_again() {
     let mut window = window_with(many(2, 200));
     window.goes_on();
-    window.answers(Side::Local);
+    window.takes(Side::Local);
     window.goes_on();
-    window.answers(Side::Local);
+    window.takes(Side::Local);
     let last = window.vm.selected().cloned();
     window.goes_on();
     assert!(window.vm.all_at_once().is_some());
-    let thing = window.to_decide().answers.keys().next().cloned();
+    let thing = window.to_decide().answers.into_keys().next();
     let thing = thing.expect("an answer");
     window.decide(|all| {
         all.answers.remove(&thing);
@@ -685,7 +731,7 @@ fn it_says_no_secret() {
 #[test]
 fn a_verb_that_goes_on_does_not_print_a_name() {
     let mut window = window_with(some(3, &two_passwords(), "Buchladen"));
-    window.answers(Side::Local);
+    window.takes(Side::Local);
     let page = window.vm.difference().expect("the question");
     let next = page.next.as_ref().expect("more to answer");
     assert_eq!(next.label, "Continue with Buchladen 0001");
@@ -714,7 +760,7 @@ fn thousands_of_names_are_counted_at_once() {
     );
     window.vm.step(1);
     window.refresh();
-    window.answers(Side::Local);
+    window.takes(Side::Local);
     assert!(started.elapsed().as_secs() < 2);
 }
 
@@ -772,16 +818,16 @@ proptest! {
         window.decide(|all| all.answers = answers);
         window.go_to_differences();
         for step in 0..60 {
-            let open = |all: &ToDecide| -> Vec<Question> {
-                let all_of_them = all.questions.iter();
-                let open = all_of_them.filter(|one| !all.answers.contains_key(&one.thing));
-                open.cloned().collect()
+            let open = |window: &Window| -> Vec<Question> {
+                let MadeUp { questions, answers, .. } = window.to_decide();
+                let open = questions.into_iter();
+                open.filter(|one| !answers.contains_key(&one.thing)).collect()
             };
-            let left = open(window.to_decide());
+            let left = open(&window);
             let entries = left.iter().filter(is_entry).count();
             let secrets = left.iter().filter(is_secret).count();
             let waits = is_many && few && secrets > 0;
-            let can = left.iter().filter(|one| loses_nothing(one));
+            let can = left.iter().filter(|one| one.loses_nothing());
             let can = can.filter(|one| !waits || !is_secret(one)).count();
             prop_assert_eq!(window.vm.offers_all_at_once(), !waits && can > 1, "{}", step);
             if step == 0 {
@@ -800,9 +846,8 @@ proptest! {
             if let Some(page) = window.vm.all_at_once() {
                 let counted: usize = page.kinds.iter().map(|kind| kind.number).sum();
                 prop_assert_eq!(counted, can);
-                window.vm.answer_all(Side::Remote);
-                window.refresh();
-                prop_assert_eq!(open(window.to_decide()).len(), left.len() - can);
+                window.takes(Side::Remote);
+                prop_assert_eq!(open(&window).len(), left.len() - can);
                 continue;
             }
             let Some(thing) = window.vm.difference().map(|page| page.thing.clone()) else {
@@ -811,20 +856,20 @@ proptest! {
             };
             let asked = questions.iter().find(|one| one.thing == thing);
             prop_assert!(!waits || asked.is_some_and(|one| is_secret(&one)));
-            let has_its_turn = asked.is_some_and(|one| !loses_nothing(one) || few && is_secret(&one));
-            window.answers(Side::Remote);
-            let open_now = open(window.to_decide());
+            let has_its_turn = asked.is_some_and(|one| !one.loses_nothing() || few && is_secret(&one));
+            window.takes(Side::Remote);
+            let open_now = open(&window);
             let leads_to_all = window.vm.goes_on_to() == Some(GoesTo::AllAtOnce);
             if leads_to_all {
-                prop_assert!(is_many && open_now.iter().all(loses_nothing), "it is the last step");
+                prop_assert!(is_many && open_now.iter().all(Question::loses_nothing), "it is the last step");
             } else if is_many && has_its_turn && open_now.len() > 1 {
-                let is_left = |one: &Question| !loses_nothing(one) || few && is_secret(&one);
+                let is_left = |one: &Question| !one.loses_nothing() || few && is_secret(&one);
                 prop_assert!(open_now.iter().any(is_left), "nothing else is left");
             }
             match window.vm.goes_on_to() {
                 Some(_) => window.goes_on(),
                 None => {
-                    prop_assert!(open(window.to_decide()).is_empty());
+                    prop_assert!(open(&window).is_empty());
                     return Ok(());
                 }
             }

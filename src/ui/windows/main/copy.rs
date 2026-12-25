@@ -108,13 +108,13 @@ impl MainView {
 
     /// Whether the line it was copied from is on the page and says it. The
     /// form has the page to itself.
-    fn is_at_its_field(&self, copied: &Copied) -> bool {
+    fn is_at_its_field(&self, copied: &Copied, cx: &App) -> bool {
         if self.is_editing() {
             return false;
         }
         if let Some(from) = &copied.side {
             return self.vm.selected() == Some(&copied.key)
-                && self.line_of_side(&from.what, from.side).as_ref() == Some(from);
+                && self.line_of_side(&from.what, from.side, cx).as_ref() == Some(from);
         }
         match (&copied.field, copied.from) {
             (None, _) => false,
@@ -128,9 +128,9 @@ impl MainView {
 
     /// The copy the head of the list speaks about: one that no line of the
     /// page can tell about.
-    pub(super) fn copy_elsewhere(&self) -> Option<(&Copied, Face)> {
+    pub(super) fn copy_elsewhere(&self, cx: &App) -> Option<(&Copied, Face)> {
         let copied = self.copied.as_ref()?;
-        (!self.is_at_its_field(copied)).then_some((copied, self.face))
+        (!self.is_at_its_field(copied, cx)).then_some((copied, self.face))
     }
 
     pub(super) fn waits_for_code(&self) -> bool {
@@ -184,7 +184,7 @@ impl MainView {
         let line = self
             .copied
             .as_ref()
-            .filter(|copied| self.is_at_its_field(copied))
+            .filter(|copied| self.is_at_its_field(copied, cx))
             .and_then(|copied| self.page_pane.read(cx).copied_from(copied).cloned());
         self.clock.update(cx, |clock, cx| clock.clear_now(cx));
         match line {
@@ -454,7 +454,7 @@ impl MainView {
         clears_after: Option<Duration>,
         cx: &mut Context<Self>,
     ) {
-        let from = self.line_of_side(&what, side);
+        let from = self.line_of_side(&what, side, cx);
         let Some((key, from)) = self.vm.selected().cloned().zip(from) else {
             return;
         };

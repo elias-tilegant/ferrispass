@@ -165,9 +165,10 @@ differences:
       deleted:
         en: The entry was deleted in the file.
         de: In der Datei wurde der Eintrag gelöscht.
-      changed:
-        en: The entry was changed in the file.
-        de: In der Datei wurde der Eintrag geändert.
+      # Deleted here, and whatever else has happened to it there.
+      still_there:
+        en: The entry is still in the file.
+        de: In der Datei ist der Eintrag noch da.
     which:
       password:
         en: Which one stays is up to you.
@@ -213,6 +214,9 @@ differences:
     answered:
       en: "%{name}, %{what}, %{from}, not saved yet"
       de: "%{name}, %{what}, %{from}, noch nicht gesichert"
+    saved:
+      en: "%{name}, %{what}, %{from}, saved"
+      de: "%{name}, %{what}, %{from}, gesichert"
   # What differs, as a heading.
   what:
     passwords:
@@ -237,12 +241,29 @@ differences:
     settings:
       en: "%{count} settings are different"
       de: "%{count} Einstellungen sind verschieden"
+    # "Place" and not "folder": it can also be out of the trash again, in the
+    # folder it was in before.
     deleted_there:
-      en: Changed here, deleted %{on}
-      de: Hier geändert, %{on} gelöscht
+      changed:
+        en: Changed here, deleted %{on}
+        de: Hier geändert, %{on} gelöscht
+      moved:
+        en: Moved to another place here, deleted %{on}
+        de: Hier an einen anderen Ort verschoben, %{on} gelöscht
+      # Nothing is new about it: somebody has kept it before.
+      kept:
+        en: Still here, deleted %{on}
+        de: Hier noch da, %{on} gelöscht
     deleted_here:
-      en: Deleted here, changed %{on}
-      de: Hier gelöscht, %{on} geändert
+      changed:
+        en: Deleted here, changed %{on}
+        de: Hier gelöscht, %{on} geändert
+      moved:
+        en: Deleted here, moved to another place %{on}
+        de: Hier gelöscht, %{on} an einen anderen Ort verschoben
+      kept:
+        en: Deleted here, still %{on}
+        de: Hier gelöscht, %{on} noch da
   # The number at the start of "Two settings are different".
   number:
     two:
@@ -269,8 +290,8 @@ differences:
       en: Decide this first. Editing opens right after.
       de: Entscheide das zuerst. Danach öffnet sich das Bearbeiten.
     password_first:
-      en: Decide this first. The page for the new password opens right after.
-      de: Entscheide das zuerst. Danach öffnet sich die Seite für das neue Passwort.
+      en: Decide this first. Then you can change the password.
+      de: Entscheide das zuerst. Danach kannst du das Passwort ändern.
     # The answer was about something that is another one by now.
     again:
       en: "%{on_first} it has changed once more. Your answer was for what was there before."
@@ -323,6 +344,9 @@ differences:
     changed_and_deleted:
       en: "Changed %{on} %{when}, deleted forever %{on_there} %{when_there}."
       de: "Geändert %{on} %{when}, %{on_there} %{when_there} endgültig gelöscht."
+    moved_and_deleted:
+      en: "Moved %{on} %{when}, deleted forever %{on_there} %{when_there}."
+      de: "Verschoben %{on} %{when}, %{on_there} %{when_there} endgültig gelöscht."
     same_count:
       en: Both sides have the same number, but not the same files.
       de: Auf beiden Seiten gleich viele, aber nicht dieselben.
@@ -602,6 +626,37 @@ differences:
     all_for:
       en: With this answer FerrisPass saves all %{count}, for everyone in “%{vault}”.
       de: Mit dieser Antwort sichert FerrisPass alle %{count}, für alle in „%{vault}“.
+  # Every answer is in the file.
+  decided:
+    title:
+      en: All decided
+      de: Alles entschieden
+    says:
+      one:
+        en: Your answer is saved.
+        de: Deine Antwort ist gesichert.
+      other:
+        en: Your %{count} answers are saved.
+        de: Deine %{count} Antworten sind gesichert.
+    to_all:
+      en: To all entries
+      de: Zu allen Einträgen
+    to_the_entry:
+      en: To the entry
+      de: Zum Eintrag
+    look_up:
+      en: To look up
+      de: Zum Nachsehen
+    # About one password.
+    if_it_fails:
+      en: "If it doesn’t work: the one %{from} is under “Earlier versions”."
+      de: "Falls es nicht klappt: Das %{from} steht unter „Frühere Versionen“."
+    others:
+      en: For %{names} the other one is under “Earlier versions”.
+      de: Bei %{names} steht das andere unter „Frühere Versionen“.
+    many_others:
+      en: For %{count} entries the other one is under “Earlier versions”.
+      de: Bei %{count} Einträgen steht das andere unter „Frühere Versionen“.
   # One answer for all entries that are still open.
   at_once:
     verb:
@@ -664,7 +719,7 @@ differences:
       de: Bleibt offen
     folder_open:
       en: The folder “%{name}”. Folders have no earlier versions, so FerrisPass asks about it on its own.
-      de: Der Ordner „%{name}“. Für Ordner gibt es keine frühere Version, deshalb fragt FerrisPass ihn einzeln.
+      de: Der Ordner „%{name}“. Für Ordner gibt es keine frühere Version, deshalb fragt FerrisPass einzeln nach ihm.
     others_open:
       en: "%{names}. Not everything you don’t take there stays under “Earlier versions”, so FerrisPass asks separately."
       de: "%{names}. Dort bleibt nicht alles, was du nicht nimmst, unter „Frühere Versionen“. Deshalb fragt FerrisPass einzeln."

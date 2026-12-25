@@ -199,8 +199,9 @@ fn a_dialog_covers_the_entry_at_once(cx: &mut TestAppContext) {
     let key = app.pick(cx, "Mailbox");
     app.wait(cx, A_MOMENT);
     app.with(cx, |view, window, cx| {
-        view.state
-            .update(cx, |state, cx| state.open_overlay(Overlay::About, cx));
+        view.state.update(cx, |state, cx| {
+            state.open_overlay(Overlay::VaultSwitcher, cx)
+        });
         view.delete_by_key(window, cx);
     });
     assert_eq!(app.in_trash(cx, &key), Some(false));

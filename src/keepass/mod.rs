@@ -16,8 +16,8 @@ mod save_trouble;
 pub use document::{
     BroughtBack, Costs, Deleted, Difference, EditDone, EditMerge, EditOutcome, Editing, EntryDraft,
     EntryField, EntryFile, EntryPast, EntryTimes, EntryVersion, EntryVersions, FAVORITE_TAG,
-    FieldQuestion, FieldValue, FieldWrite, FileNames, FileTrouble, GivenUp, HeldEntry, HistorySeen,
-    KnownStrength, MutationError, OneTimeKey, OpenedEntry, OtpDisplay, PasswordStamp,
+    FieldQuestion, FieldValue, FieldWrite, FileNames, FileTrouble, GivenUp, Guess, HeldEntry,
+    HistorySeen, KnownStrength, MutationError, OneTimeKey, OpenedEntry, OtpDisplay, PasswordStamp,
     PasswordState, PasswordToEstimate, PublishedBytes, SaveAbortHandle, SaveError, SavePayload,
     SaveReceipt, StrengthReport, VaultDocument, VersionPart, WholeVersion, check_one_time_key,
     is_reference, is_star, merge_edit, one_time_code_at, period_of_one_time_code,

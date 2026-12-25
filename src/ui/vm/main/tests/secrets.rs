@@ -225,7 +225,13 @@ impl Texts {
     }
 
     fn vaults(&mut self, vaults: &[KnownVault]) {
-        for KnownVault { path, standing: _ } in vaults {
+        for KnownVault {
+            path,
+            standing: _,
+            signed_out: _,
+            decides: _,
+        } in vaults
+        {
             self.say(path.to_string_lossy());
         }
     }
@@ -426,6 +432,7 @@ impl Texts {
                         picture,
                         line,
                         is_meant: _,
+                        is_saved: _,
                     } = &**row;
                     self.key(key);
                     self.difference(line);
@@ -771,6 +778,7 @@ impl Texts {
             label,
             value,
             identifier: _,
+            warns: _,
         } in left_out.iter().chain(facts)
         {
             self.say(label);
@@ -786,11 +794,11 @@ impl Texts {
             leaving,
             advised,
             differences,
-            // What the two files hold, which wipes itself. The app keeps it.
-            to_decide: _,
             asked,
             // `differences_at_once` looks through its page.
             at_once: _,
+            // So does `differences_decided`.
+            decided: _,
             before,
             came_back: _,
             back_to,
@@ -841,7 +849,7 @@ impl Texts {
         if let Some(Differing {
             vault: _,
             language: _,
-            stamp: _,
+            mark: _,
             page,
         }) = differences
         {
@@ -850,14 +858,14 @@ impl Texts {
             self.say(&page.in_short);
         }
         if let Some(OnThePage {
+            vault: _,
             key,
             // Ids, and the name of a setting another program has made up. The
             // question has the same.
             thing: _,
-            at: _,
             language: _,
             today: _,
-            stamp: _,
+            mark: _,
             number: _,
             // Numbers no secret can be read from, and reasons.
             about: _,

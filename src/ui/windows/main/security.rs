@@ -127,6 +127,8 @@ impl MainView {
         };
         let at = at.cloned();
         let opens = move |main: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            main.state
+                .update(cx, |state, cx| state.look_at_differences(vault, cx));
             main.goes_apart(|vm| vm.go_to_differences(vault, at.as_ref()), window, cx);
             main.bring_the_row_into_view(window, cx);
         };

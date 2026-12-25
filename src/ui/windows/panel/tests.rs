@@ -2318,7 +2318,7 @@ fn nothing_in_the_panel_logs_a_title() {
 // ------------------------------------------------------- Return and copies --
 
 /// Whether `file` holds tests: a `tests.rs`, or a file in a `tests` folder.
-fn is_test_source(file: &Path) -> bool {
+pub(crate) fn is_test_source(file: &Path) -> bool {
     file.ends_with("tests.rs") || file.parent().is_some_and(|dir| dir.ends_with("tests"))
 }
 
@@ -3256,10 +3256,14 @@ fn the_panel_never_activates_the_app() {
     let mut found = Vec::new();
     let mut shown = 0;
     let mut key_again = 0;
-    // The settings, the first start and "About FerrisPass" are windows of the
-    // app: they come to the front with it, they close, and the first start makes
-    // room for the main window.
-    let own = ["windows/start/window.rs", "windows/about.rs"];
+    // The settings, the first start, "About FerrisPass" and the one that connects
+    // a vault are windows of the app: they come to the front with it, they close,
+    // and the first start makes room for the main window.
+    let own = [
+        "windows/start/window.rs",
+        "windows/about.rs",
+        "windows/connect/window.rs",
+    ];
     let panel = panel_sources().into_iter().filter(|(file, _)| {
         !file.contains("/windows/settings/") && !own.iter().any(|own| file.ends_with(own))
     });

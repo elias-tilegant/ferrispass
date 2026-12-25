@@ -34,7 +34,7 @@ pub struct Folders {
 }
 
 #[cfg(not(test))]
-fn home() -> PathBuf {
+pub(crate) fn home() -> PathBuf {
     std::env::var_os("HOME").unwrap_or_default().into()
 }
 

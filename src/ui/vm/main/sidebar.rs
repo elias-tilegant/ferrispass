@@ -92,6 +92,10 @@ pub enum EndSign {
     ShutChest,
     /// The sync or the save of this vault needs somebody.
     Attention,
+    /// Microsoft wants somebody to sign in again for this vault.
+    SignIn,
+    /// Everything on this page is decided.
+    Decided,
     /// The arrow of a folder with folders in it.
     Folded,
     Unfolded,
@@ -179,6 +183,8 @@ impl SidebarRow {
         let said = match self.end {
             Some(EndSign::ShutChest) => tr!("main.place.vault_locked"),
             Some(EndSign::Attention) => tr!("main.place.vault_attention"),
+            Some(EndSign::SignIn) => tr!("main.sync.sign_in_needed"),
+            Some(EndSign::Decided) => tr!("differences.decided.title"),
             Some(EndSign::Folded) => tr!("main.place.folder_closed"),
             Some(EndSign::Unfolded) | None => return self.name.clone(),
         };
@@ -195,11 +201,17 @@ pub enum SyncState {
     Silent,
     UpToDate(DateTime<Local>),
     Running,
+    /// Somebody has decided what stays, and that is on its way to the file.
+    /// The sync goes on after it.
+    Saving,
     SignInNeeded,
     /// Both sides changed an entry, and somebody has to choose.
     DecisionNeeded,
     /// The sync has a question that the settings of the vault answer.
     Asks(SyncQuestion),
+    /// It waits for the answers in "Differences". The row there says how many,
+    /// and nothing is wrong.
+    Undecided,
     /// It goes on with the next save, and there is nothing to do for it.
     Waiting,
     /// There is no network, or nobody answers. The sync goes on with the next
@@ -233,8 +245,8 @@ impl SyncState {
     /// Somebody has to do something.
     pub fn needs_somebody(self) -> bool {
         match self {
-            Self::Silent | Self::UpToDate(_) | Self::Running => false,
-            Self::Waiting | Self::Offline => false,
+            Self::Silent | Self::UpToDate(_) | Self::Running | Self::Saving => false,
+            Self::Waiting | Self::Undecided | Self::Offline => false,
             Self::SignInNeeded | Self::DecisionNeeded | Self::Asks(_) => true,
             Self::Failed | Self::NotSaved => true,
         }
@@ -245,6 +257,7 @@ impl SyncState {
             Self::Silent => return None,
             Self::UpToDate(at) => tr!("main.sync.up_to_date", time = fmt::time(&at)),
             Self::Running => tr!("main.sync.running"),
+            Self::Saving => tr!("main.sync.saving"),
             Self::SignInNeeded => tr!("main.sync.sign_in_needed"),
             Self::DecisionNeeded | Self::Asks(SyncQuestion::Cost { .. }) => {
                 tr!("main.sync.decision")
@@ -253,6 +266,7 @@ impl SyncState {
             // vault does not know.
             Self::Failed | Self::Asks(SyncQuestion::OtherPassword) => tr!("main.sync.failed"),
             Self::Waiting => tr!("main.sync.waiting"),
+            Self::Undecided => tr!("main.sync.undecided"),
             Self::Offline => tr!("main.sync.offline"),
             Self::NotSaved => tr!("main.sync.not_saved"),
         })
@@ -280,6 +294,9 @@ pub(super) struct CareRows {
     /// How many differences of this vault nobody has answered. Without a
     /// question there is no row.
     pub open: Option<usize>,
+    /// All of it is decided and saved, and the page that says so is there. The
+    /// row stays that long.
+    pub decided: bool,
     /// How many entries need care. While none does, or nobody knows yet, the
     /// row says nothing of it.
     pub count: Option<usize>,
@@ -446,19 +463,25 @@ pub(super) fn build(
         );
         row.end = match vault.standing {
             VaultStanding::Locked => Some(EndSign::ShutChest),
+            // It says what the foot says.
+            VaultStanding::Shown if sync == SyncState::SignInNeeded => Some(EndSign::SignIn),
             VaultStanding::Shown if sync.needs_somebody() => Some(EndSign::Attention),
+            VaultStanding::Unlocked if vault.signed_out => Some(EndSign::SignIn),
+            // Its questions show once it is the one that is shown.
+            VaultStanding::Unlocked if vault.decides => Some(EndSign::Attention),
             VaultStanding::Shown | VaultStanding::Unlocked => None,
         };
         rows.push(row);
     }
 
-    if let Some(open) = care.open {
+    if let Some(open) = care.open.or(care.decided.then_some(0)) {
         let (item, name) = (SidebarItem::Differences, tr!("differences.name"));
         let mut differences = SidebarRow::new(Zone::Foot, item, name);
         // With every answer given the row stays until all of it is saved.
         differences.count = Some(open).filter(|open| *open > 0);
         differences.words = differences.count.map(|open| tp!("differences.open", open));
         differences.current = matches!(care.shown, Some(Apart::Differences(_)));
+        differences.end = care.decided.then_some(EndSign::Decided);
         rows.push(differences);
     }
     let mut security = SidebarRow::new(Zone::Foot, SidebarItem::Security, tr!("security.title"));

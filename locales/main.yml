@@ -177,6 +177,10 @@ main:
     running:
       en: Syncing…
       de: Gleicht ab …
+    # The answers of "Differences" are on their way to the file.
+    saving:
+      en: Saving…
+      de: Sichert …
     offline:
       en: Offline
       de: Offline
@@ -193,6 +197,10 @@ main:
     waiting:
       en: Syncs with the next save
       de: Abgleich beim Sichern
+    # Until somebody has decided under “Differences” what stays.
+    undecided:
+      en: Sync is waiting
+      de: Abgleich wartet
     not_saved:
       en: Not saved
       de: Nicht gesichert
@@ -386,6 +394,18 @@ main:
       en: Open
       de: Öffnen
   # The menu behind the three dots.
+  # Over the foot of the sidebar, if vaults of several accounts are signed out.
+  accounts:
+    which:
+      en: With which account?
+      de: Mit welchem Konto?
+    enough:
+      en: Signing in once is enough for all vaults of that account.
+      de: Eine Anmeldung gilt für alle Tresore dieses Kontos.
+    # Below the name of a vault. Nobody knows its account then.
+    unreadable:
+      en: Sync settings cannot be read
+      de: Angaben zum Abgleich nicht lesbar
   menu:
     # What VoiceOver reads for the menu of a row: an entry, a folder or a
     # vault by its name.
@@ -552,6 +572,10 @@ main:
       en: shown
       de: geöffnet
   facts:
+    # How hard the password is to guess, in front of "Hard to guess".
+    strength:
+      en: Strength
+      de: Stärke
     window:
       en: Window
       de: Fenster

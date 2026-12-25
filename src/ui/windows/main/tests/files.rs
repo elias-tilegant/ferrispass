@@ -674,6 +674,44 @@ fn a_refusal_is_said_after_a_change(cx: &mut TestAppContext) {
     assert_eq!(bench.says(cx).1, Some(news));
 }
 
+/// Without an entry there is no list, and the slip says it. It names a file out
+/// of the vault, so a lock takes it along, whichever of the two came first.
+#[gpui::test]
+fn no_lock_screen_names_a_file(cx: &mut TestAppContext) {
+    for fails_first in [true, false] {
+        let mut cx = cx.new_app();
+        let cx = &mut cx;
+        let bench = bench(cx);
+        let lines = bench.lines(cx);
+        let vault = bench.folder.path().join("Home.kdbx");
+        fs::write(&vault, [0x03, 0xD9, 0xA2, 0x9A, 0x67]).expect("written");
+        let the_last_entry_goes = |cx: &mut TestAppContext| {
+            bench.app.the_sync_does(cx, |database| {
+                change_entry(database, "Bicycle", |entry| entry.remove());
+                change_entry(database, "Garden", |entry| entry.remove());
+            });
+        };
+        bench.press(cx, None, &lines[0]);
+        bench.app.pick(cx, "Garden");
+        if fails_first {
+            bench.choose(cx, "Home.kdbx");
+            the_last_entry_goes(cx);
+        } else {
+            the_last_entry_goes(cx);
+            bench.choose(cx, "Home.kdbx");
+        }
+        let names_it = |cx: &mut TestAppContext| {
+            let all = heard::again(&mut bench.app.see(cx));
+            let mut texts = all.iter().flat_map(heard::Heard::texts);
+            texts.any(|text| text.contains("Contract"))
+        };
+        assert!(bench.app.at(cx, "fp-slip").is_some() && names_it(cx));
+        bench.app.lock(cx);
+        assert!(!names_it(cx), "fails first: {fails_first}");
+        assert!(bench.app.at(cx, "fp-slip").is_none());
+    }
+}
+
 /// A lock closes the panel, and nothing of it is there behind the lock.
 #[gpui::test]
 fn a_lock_ends_it(cx: &mut TestAppContext) {

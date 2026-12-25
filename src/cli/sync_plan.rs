@@ -25,11 +25,8 @@ pub(super) struct Plan<'r> {
 /// The answer to a question that has one: the later side where both times are
 /// known, and the side that still has what the other one has deleted.
 fn answer(question: &Question) -> Option<Side> {
-    if let Some(deletion) = question.deleted {
-        return Some(match deletion.on {
-            Side::Local => Side::Remote,
-            Side::Remote => Side::Local,
-        });
+    if question.deleted.is_some() {
+        return question.who_has_it();
     }
     let has_times = question
         .content

@@ -8,6 +8,7 @@
 
 mod at_once;
 mod at_the_entry;
+mod decided;
 mod list;
 mod many;
 mod shown;
@@ -18,22 +19,28 @@ use gpui::SharedString;
 
 use super::named::enumerated;
 use super::{EntryKey, names};
+use crate::app::differences::{Differences, Phase};
+pub use crate::app::differences::{Other, Then};
+use crate::app::{AppState, OpenVaultId, SaveStatus};
 use crate::i18n::{current_language, fmt};
 use crate::keepass::merge::Side;
 use crate::keepass::merge::question::{
     Both, Deletion, Difference, Kind, Question, Reason, Setting, Shown, Thing, What, Which, Why,
 };
-use crate::sync::config::SyncProvider;
+use crate::ui::vm::save::not_saved;
 use crate::{tp, tr};
 
 pub(super) use at_once::AskedAtOnce;
-#[cfg(test)]
-pub(super) use at_once::loses_nothing;
 pub use at_once::{AllAtOnce, Counted};
 pub use at_the_entry::Undecided;
-pub use list::{DifferenceRow, DifferencesVm, Picture, ToDecide};
+pub(super) use at_the_entry::{
+    are_being_saved, mark_of_the_questions, open_differences, undecided,
+};
+pub use decided::AllDecided;
+pub(super) use decided::Decided;
+pub use list::{DifferenceRow, DifferencesVm, Picture};
 pub use many::{LeadsTo, Overview};
-pub use shown::{DecidesAbout, TheQuestion};
+pub use shown::{Answering, DecidesAbout, TheQuestion};
 pub(super) use shown::{OnThePage, ShownSide};
 pub use values::Value;
 
@@ -48,19 +55,33 @@ const MOST_ROWS: usize = 200;
 /// come first, and the place begins with a page about all of them.
 const MANY: usize = 100;
 
-/// Where the other copy is.
+/// Tells one state of the questions from the next. The stamp of the app is the
+/// same before the answers are saved, while they are and after that has failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Other {
-    /// The file of the vault, which another program has changed.
-    File,
-    Cloud(SyncProvider),
+pub(super) struct Mark {
+    stamp: u64,
+    phase: Phase,
+    /// It has failed, and is tried once more.
+    trying: bool,
 }
 
-/// What somebody wanted to do with the entry, which goes on after the answer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum After {
-    Edit,
-    ChangePassword,
+/// What there is to decide in `vault`. The app keeps a comparison for a moment
+/// after its last question has gone.
+pub(super) fn asked_in(state: &AppState, vault: OpenVaultId) -> Option<Differences<'_>> {
+    let all = state.differences(vault)?;
+    (!all.questions().is_empty()).then_some(all)
+}
+
+impl Mark {
+    pub(super) fn of(state: &AppState, all: Differences<'_>) -> Self {
+        let phase = all.phase();
+        let is_saving = matches!(state.save_status(), SaveStatus::Saving);
+        Self {
+            stamp: all.stamp(),
+            phase,
+            trying: is_saving && matches!(phase, Phase::Failed(_)),
+        }
+    }
 }
 
 /// What a page says besides what the question holds.
@@ -71,7 +92,9 @@ pub struct Around {
     pub answer: Option<Side>,
     /// The side that is another one now than when somebody answered.
     pub again: Both<bool>,
-    pub after: Option<After>,
+    /// What somebody wanted to do with the entry, which goes on after the
+    /// answer.
+    pub then: Option<Then>,
     /// How many questions have no answer yet, and how many there are.
     pub open: usize,
     pub all: usize,
@@ -79,6 +102,38 @@ pub struct Around {
     pub shared: Option<SharedString>,
     /// Where it goes on once there is an answer.
     pub next: Option<Next>,
+    pub outcome: Option<Outcome>,
+}
+
+/// What becomes of the answers once all of them are given. Until they are in
+/// the file the page stays, and nothing on it can be answered.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Saving,
+    NotSaved {
+        /// What happened, where the changes are and what helps.
+        says: SharedString,
+        /// The button for one more try, where that can help.
+        again: Option<SharedString>,
+        /// It is tried again just now.
+        trying: bool,
+    },
+}
+
+impl Outcome {
+    fn of(mark: Mark) -> Option<Self> {
+        let trouble = match mark.phase {
+            Phase::Asking => return None,
+            Phase::Saving => return Some(Self::Saving),
+            Phase::Failed(trouble) => trouble,
+        };
+        let again = trouble.remedy().saving_again_helps();
+        Some(Self::NotSaved {
+            says: not_saved(trouble, false).in_full(),
+            again: again.then(|| tr!("save.again")),
+            trying: mark.trying,
+        })
+    }
 }
 
 /// What to go on with.
@@ -144,9 +199,12 @@ pub struct DifferencePage {
     /// sentence stands before the others.
     pub look_first: Option<SharedString>,
     /// When an answer is saved. It stands last, once one can be given.
-    pub saved: SharedString,
+    pub saved: Option<SharedString>,
     /// Only with an answer.
     pub next: Option<Next>,
+    /// There is no answer to give any more. It stands in the place of what an
+    /// answer would do.
+    pub outcome: Option<Outcome>,
 }
 
 /// One field with both of its values.
@@ -496,7 +554,7 @@ pub fn page(question: &Question, around: &Around) -> DifferencePage {
         .collect();
     let (says, loses) = fate(question, around.other, around.answer);
     let (_, can_lose) = fate(question, around.other, None);
-    DifferencePage {
+    let page = DifferencePage {
         thing: question.thing.clone(),
         name: name_of(question),
         place: place(question),
@@ -512,12 +570,26 @@ pub fn page(question: &Question, around: &Around) -> DifferencePage {
         fate: says,
         loses,
         look_first: can_lose.then(|| tr!("differences.fate.look_first")),
-        saved: saved(
+        saved: Some(saved(
             around.answer.is_some() || around.open > 1,
             around.all,
             around.shared.as_ref(),
-        ),
+        )),
         next: around.next.clone().filter(|_| around.answer.is_some()),
+        outcome: None,
+    };
+    if around.outcome.is_none() {
+        return page;
+    }
+    // Nothing on it speaks of an answer somebody could still give.
+    DifferencePage {
+        fate: Vec::new(),
+        loses: false,
+        look_first: None,
+        saved: None,
+        next: None,
+        outcome: around.outcome.clone(),
+        ..page
     }
 }
 
@@ -610,9 +682,15 @@ fn doubt(question: &Question, is_shared: bool) -> Option<DoubtVm> {
 fn heading(question: &Question, other: Other) -> SharedString {
     if let Some(deletion) = &question.deleted {
         let on = on(other, Side::Remote);
-        return match deletion.on {
-            Side::Remote => tr!("differences.what.deleted_there", on = on),
-            Side::Local => tr!("differences.what.deleted_here", on = on),
+        // What is in it counts for more than where it is.
+        let is_new = (deletion.is_changed, deletion.is_moved);
+        return match (deletion.on, is_new) {
+            (Side::Remote, (true, _)) => tr!("differences.what.deleted_there.changed", on = on),
+            (Side::Remote, (false, true)) => tr!("differences.what.deleted_there.moved", on = on),
+            (Side::Remote, (false, false)) => tr!("differences.what.deleted_there.kept", on = on),
+            (Side::Local, (true, _)) => tr!("differences.what.deleted_here.changed", on = on),
+            (Side::Local, (false, true)) => tr!("differences.what.deleted_here.moved", on = on),
+            (Side::Local, (false, false)) => tr!("differences.what.deleted_here.kept", on = on),
         };
     }
     match &question.differences[..] {
@@ -658,9 +736,9 @@ fn in_letters(count: usize) -> SharedString {
 /// how much one answer decides.
 fn why(question: &Question, around: &Around) -> Vec<SharedString> {
     let mut says = Vec::new();
-    says.extend(around.after.map(|after| match after {
-        After::Edit => tr!("differences.why.edit_first"),
-        After::ChangePassword => tr!("differences.why.password_first"),
+    says.extend(around.then.map(|then| match then {
+        Then::Edit => tr!("differences.why.edit_first"),
+        Then::ChangePassword => tr!("differences.why.password_first"),
     }));
     let changed = SIDES.into_iter().find(|side| *around.again.on(*side));
     says.extend(changed.map(|side| {
@@ -692,13 +770,24 @@ fn why(question: &Question, around: &Around) -> Vec<SharedString> {
 fn deleted(deletion: &Deletion, around: &Around) -> SharedString {
     let has_it = opposite(deletion.on);
     let moment = |at: NaiveDateTime| Moment::of(at, around.now);
-    match (deletion.changed.map(moment), deletion.at.map(moment)) {
-        (Some(changed), Some(gone)) => tr!(
+    // Of an entry somebody has kept before, the time of its last change is
+    // no reason to ask.
+    let is_new = deletion.is_changed || deletion.is_moved;
+    let changed = deletion.changed.filter(|_| is_new);
+    match (changed.map(moment), deletion.at.map(moment)) {
+        (Some(changed), Some(gone)) if deletion.is_changed => tr!(
             "differences.why.changed_and_deleted",
             on = here_or_on(around.other, has_it),
             when = changed.when(),
             on_there = here_or_on(around.other, deletion.on),
             when_there = gone.when_after(&changed)
+        ),
+        (Some(moved), Some(gone)) => tr!(
+            "differences.why.moved_and_deleted",
+            on = here_or_on(around.other, has_it),
+            when = moved.when(),
+            on_there = here_or_on(around.other, deletion.on),
+            when_there = gone.when_after(&moved)
         ),
         (None, Some(gone)) => tr!(
             "differences.why.deleted",

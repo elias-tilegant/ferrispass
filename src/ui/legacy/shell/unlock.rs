@@ -54,14 +54,23 @@ impl AppShell {
             return;
         }
         match secure_input::hold(cx) {
-            Ok(guard) => self.secure_input = Some(guard),
+            Ok(guard) => {
+                self.secure_input = Some(guard);
+                self.visit.shield_refused = false;
+            }
             // There is nothing to turn on on this platform. The log said so
             // once at launch; a notice at every focus would only be noise.
             Err(HoldError::Unsupported) => self.secure_input = None,
             // `hold` has already logged the OSStatus.
             Err(_) => {
                 self.secure_input = None;
-                Self::notify_error(window, crate::tr!("lock.secure_input_refused"), cx);
+                if self.has_the_new_window() {
+                    // Under the field, for as long as it is so.
+                    self.visit.shield_refused = true;
+                    cx.notify();
+                } else {
+                    Self::notify_error(window, crate::tr!("lock.secure_input_refused"), cx);
+                }
             }
         }
     }
@@ -157,8 +166,8 @@ impl AppShell {
                         "the password was not stored for Touch ID",
                         &error,
                     );
-                    let _ = this.update_in(cx, |_shell, window, cx| {
-                        window.push_notification(crate::tr!("lock.touch_id.enable_failed"), cx);
+                    let _ = this.update_in(cx, |shell, window, cx| {
+                        shell.tell(crate::tr!("lock.touch_id.enable_failed"), window, cx);
                     });
                 }
             }
@@ -198,7 +207,7 @@ impl AppShell {
         let state = self.state.read(cx);
         // A menu choice or panel opening can intervene between scheduling
         // and this deferred turn. Check the current visit again.
-        if state.overlay().is_active()
+        if self.is_covered(cx)
             || state
                 .automatic_biometric_unlock_path(
                     self.settings(cx).biometric_allow_passcode_fallback,
@@ -221,6 +230,7 @@ impl AppShell {
     /// The prompt, the keychain read and the open are the shared flow in
     /// `app::unlock::touch_id`, the same one the quick access panel uses.
     fn start_biometric_unlock(&mut self, automatic: bool, cx: &mut Context<Self>) {
+        self.visit.asked_by_itself = automatic;
         let shell = cx.entity().downgrade();
         let on_done = Box::new(move |answer: Answer, cx: &mut App| {
             if automatic && answer == Answer::Interrupted {
@@ -276,7 +286,7 @@ impl AppShell {
                         self.settings(cx).biometric_allow_passcode_fallback,
                     )
                     .filter(|_| kdf_ready),
-                state.overlay().is_active(),
+                self.is_covered(cx),
                 state.pending_unlock_path().is_some(),
             )
         };

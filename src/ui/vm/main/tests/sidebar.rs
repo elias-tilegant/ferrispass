@@ -339,10 +339,11 @@ fn the_foot_says_how_the_sync_stands_and_a_failed_save_comes_first() {
                 .iter()
                 .find(|row| row.name == "Beratung")
                 .expect("the vault");
-            assert_eq!(
-                vault.end,
-                state.needs_somebody().then_some(EndSign::Attention)
-            );
+            let sign = match state {
+                SyncState::SignInNeeded => EndSign::SignIn,
+                _ => EndSign::Attention,
+            };
+            assert_eq!(vault.end, state.needs_somebody().then_some(sign));
         }
     });
 }
@@ -357,6 +358,11 @@ fn a_sync_without_a_network_is_no_fault() {
             (Some(SyncFailure::Offline), SyncState::Offline, "Offline"),
             (
                 Some(SyncFailure::FileGone),
+                SyncState::Failed,
+                "Nicht abgeglichen",
+            ),
+            (
+                Some(SyncFailure::MayNotChange),
                 SyncState::Failed,
                 "Nicht abgeglichen",
             ),

@@ -37,6 +37,15 @@ impl ChangedFile {
     pub(crate) fn database(&self) -> &Database {
         &self.decoded.database
     }
+
+    /// One that nobody has read, for questions a test makes up.
+    #[cfg(test)]
+    pub(crate) fn made_up() -> Self {
+        Self {
+            decoded: DecodedDatabase::new(Database::new(), CustomIcons::default()),
+            revision: DiskRevision::unknown(),
+        }
+    }
 }
 
 /// Why the file can't be merged with. The message goes where macOS's own

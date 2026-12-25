@@ -1,21 +1,23 @@
 //! Puts a question together from what the merge cannot decide.
 
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+
 use keepass::db::{
-    AutoType, CustomDataValue, Database, EntryRef, GroupId, GroupRef, MemoryProtection, Value,
-    fields,
+    AutoType, CustomDataValue, Database, EntryRef, GroupId, GroupRef, MemoryProtection, Times,
+    Value, fields,
 };
 use uuid::Uuid;
 
 use super::common::told;
 use super::decide::{Content, EntryPlan, Place, other_side, stays};
-use super::deleted::{Gone, Item};
-use super::parts::{Mix, Part, Parts, parts};
+use super::deleted::{Fate, Gone, Item};
+use super::parts::{Mix, Part, Parts, differing, is_kept, part_of_field, parts};
 use super::question::{
     Both, Deletion, Difference, Marks, Question, Setting, Shown, Text, Thing, What, Why, mark,
 };
 use super::{
     Contents, DEFAULT_ENTRY_ICON, DEFAULT_GROUP_ICON, IconShown, MetaField, Side,
-    compared_custom_data, custom_icon_id_from, expiry_in_force, group_ancestry, timestamp_winner,
+    compared_custom_data, expiry_in_force, group_ancestry, timestamp_winner,
 };
 use crate::autotype::sequence::{self, Token};
 use crate::keepass::document::{history_cap, history_size_cap};
@@ -111,14 +113,13 @@ fn rows_of(part: &Part<String>) -> Vec<What> {
 /// What an entry shows in one row. `parts` are the ones the row is about.
 fn entry_row(entry: &EntryRef<'_>, what: &What, parts: &[Part<String>]) -> Shown {
     let field = |key: &str| {
-        let value = entry.fields.get(key);
+        let value = entry.fields.get(key).filter(|value| is_kept(value));
         let hidden = key == fields::PASSWORD || value.is_some_and(Value::is_protected);
-        let is_own = matches!(what, What::Own(_));
-        // An own field somebody has made and left empty is there.
-        or_not_set(
-            value.filter(|value| is_own || !value.get().is_empty()),
-            |value| Shown::Text(Text::new(value.get(), hidden)),
-        )
+        or_not_set(value, |value| Shown::Text(Text::new(value.get(), hidden)))
+    };
+    let has = |part: &Part<&str>| {
+        let mut kept = entry.fields.iter().filter(|(_, value)| is_kept(value));
+        kept.any(|(key, _)| part_of_field(key) == *part)
     };
     let typing = entry.autotype.as_ref();
     match what {
@@ -128,21 +129,11 @@ fn entry_row(entry: &EntryRef<'_>, what: &What, parts: &[Part<String>]) -> Shown
         What::Website => field(fields::URL),
         What::Notes => field(fields::NOTES),
         What::Own(key) => field(key),
-        What::OneTimeKey => {
-            let has_one = || {
-                let mut keys = entry.fields.keys();
-                keys.any(|key| super::parts::part_of_field(key) == Part::OneTimeKey)
-            };
-            match entry.fields.get(fields::OTP) {
-                Some(value) if !value.get().is_empty() => Shown::Text(Text::new(value.get(), true)),
-                _ if has_one() => Shown::Present,
-                _ => Shown::NotSet,
-            }
-        }
-        What::Passkey => {
-            let mut keys = entry.fields.keys();
-            present(keys.any(|key| super::parts::part_of_field(key) == Part::Passkey))
-        }
+        What::OneTimeKey => match entry.fields.get(fields::OTP) {
+            Some(value) if is_kept(value) => Shown::Text(Text::new(value.get(), true)),
+            _ => present(has(&Part::OneTimeKey)),
+        },
+        What::Passkey => present(has(&Part::Passkey)),
         What::Tags if entry.tags.is_empty() => Shown::NotSet,
         What::Tags => {
             let mut tags = entry.tags.clone();
@@ -150,13 +141,16 @@ fn entry_row(entry: &EntryRef<'_>, what: &What, parts: &[Part<String>]) -> Shown
             Shown::Names(tags)
         }
         What::Attachments => {
-            let is_meant = |name: &str| {
-                let mut parts = parts.iter();
-                parts.any(|part| matches!(part, Part::Attachment(meant) if meant == name))
-            };
+            let meant: HashSet<&str> = parts
+                .iter()
+                .filter_map(|part| match part {
+                    Part::Attachment(name) => Some(name.as_str()),
+                    _ => None,
+                })
+                .collect();
             let mut differing: Vec<(String, usize)> = entry
                 .named_attachments()
-                .filter(|(name, _)| is_meant(name))
+                .filter(|(name, _)| meant.contains(name))
                 .map(|(name, attachment)| (name.to_string(), attachment.data.get().len()))
                 .collect();
             differing.sort_unstable();
@@ -211,15 +205,43 @@ fn windows(typing: Option<&AutoType>) -> Shown {
     Shown::Names(names.collect())
 }
 
+/// What makes up one row about typing. The page shows less of it.
+fn typing_held(typing: Option<&AutoType>, what: &What) -> Option<String> {
+    let windows = typing.map_or(&[][..], |typing| &typing.associations);
+    Some(match what {
+        What::TypingOn => typing.is_none_or(|typing| typing.enabled).to_string(),
+        What::TypingSequence => {
+            let own = typing.and_then(|typing| typing.default_sequence.clone());
+            own.unwrap_or_default()
+        }
+        What::TypingWindows => {
+            let windows = windows.iter();
+            let windows = windows.map(|one| format!("{}: {}", one.window, one.sequence));
+            windows.collect::<Vec<_>>().join("\n")
+        }
+        What::TypingInTwoWays => {
+            let in_two = typing.and_then(|typing| typing.data_transfer_obfuscation);
+            in_two.unwrap_or(false).to_string()
+        }
+        _ => return None,
+    })
+}
+
+/// Two values that are not the same and read alike are hidden, like a
+/// password. Somebody can look at what it is.
+fn told_apart(values: Both<Shown>, held: [&str; 2]) -> Both<Shown> {
+    if values.here != values.there || held[0] == held[1] {
+        return values;
+    }
+    Both::of(held.map(|held| Shown::Text(Text::new(held, true))))
+}
+
 /// The rows of a page, each once, with the parts it is about.
-fn rows(parts: impl IntoIterator<Item = Part<String>>) -> Vec<(What, Vec<Part<String>>)> {
-    let mut rows: Vec<(What, Vec<Part<String>>)> = Vec::new();
+fn rows(parts: impl IntoIterator<Item = Part<String>>) -> BTreeMap<What, Vec<Part<String>>> {
+    let mut rows: BTreeMap<What, Vec<Part<String>>> = BTreeMap::new();
     for part in parts {
         for what in rows_of(&part) {
-            match rows.iter_mut().find(|(row, _)| *row == what) {
-                Some((_, parts)) => parts.push(part.clone()),
-                None => rows.push((what, vec![part.clone()])),
-            }
+            rows.entry(what).or_default().push(part.clone());
         }
     }
     rows
@@ -240,7 +262,7 @@ pub(super) fn about_entry(
     plan: &EntryPlan,
     contents: &mut [Contents; 2],
 ) -> Option<Question> {
-    let (mix, asked, why) = match &plan.content {
+    let (mut mix, asked, why) = match &plan.content {
         Some(Content::Asked {
             mix, parts, why, ..
         }) => (mix.clone(), parts.clone(), Some(*why)),
@@ -257,6 +279,10 @@ pub(super) fn about_entry(
 
     let here = parts(ours, &mut contents[0]);
     let there = parts(theirs, &mut contents[1]);
+    if let Some(Content::ByTime(winner)) = &plan.content {
+        let every = differing(&here, &there).into_iter();
+        mix.picks = every.map(|part| (part.owned(), *winner)).collect();
+    }
     let sides = [ours, theirs];
     let mut marks = Marks::default();
     for (side, held, entry) in [(Side::Local, &here, ours), (Side::Remote, &there, theirs)] {
@@ -265,14 +291,7 @@ pub(super) fn about_entry(
         }
         marks.note(side, What::Folder, entry.parent().id().uuid());
     }
-    // Somebody can set a star or an icon while the question is open. It is not
-    // about them if there is anything else.
-    let is_only_looks = |part: &&Part<String>| matches!(part, Part::Tags | Part::Icon);
-    let has_more = !asked.iter().all(|part| is_only_looks(&part));
-    for part in asked
-        .iter()
-        .filter(|part| !(has_more && is_only_looks(part)))
-    {
+    for part in &asked {
         marks.ask(part);
     }
     if place.is_some() {
@@ -280,20 +299,17 @@ pub(super) fn about_entry(
     }
     let mut differences: Vec<Difference> = rows(asked.iter().cloned())
         .into_iter()
-        .map(|(what, parts)| Difference {
-            values: Both::of(sides.map(|entry| entry_row(entry, &what, &parts))),
-            what,
-        })
-        // Typing is one part with several rows, and only some of them differ.
-        .filter(|one| {
-            one.values.here != one.values.there
-                || !matches!(
-                    one.what,
-                    What::TypingOn
-                        | What::TypingSequence
-                        | What::TypingWindows
-                        | What::TypingInTwoWays
-                )
+        .filter_map(|(what, parts)| {
+            let values = Both::of(sides.map(|entry| entry_row(entry, &what, &parts)));
+            // Typing is one part with several rows, and only some of them
+            // differ.
+            let held = sides.map(|entry| typing_held(entry.autotype.as_ref(), &what));
+            let values = match &held {
+                [Some(here), Some(there)] if here == there => return None,
+                [Some(here), Some(there)] => told_apart(values, [here, there]),
+                _ => values,
+            };
+            Some(Difference { what, values })
         })
         .collect();
     let folder =
@@ -309,7 +325,6 @@ pub(super) fn about_entry(
     if place.is_none() {
         let winner = match &plan.place {
             Some(Place::Settled { winner, .. }) => Some(*winner),
-            Some(Place::MovedHere) => Some(Side::Local),
             _ => timestamp_winner(
                 told(ours.times.location_changed),
                 told(theirs.times.location_changed),
@@ -322,18 +337,26 @@ pub(super) fn about_entry(
         };
         settled.push((What::Folder, folder(from)));
     }
-    let every = here.keys().chain(there.keys()).map(|part| part.owned());
-    let every: std::collections::BTreeSet<Part<String>> = every.collect();
+    let is_kept = |part: &Part<&str>| {
+        let from = match mix.picks.get(&part.owned()) {
+            Some(Side::Remote) => &there,
+            _ => &here,
+        };
+        from.contains_key(part)
+    };
+    let every: BTreeSet<Part<&str>> = here.keys().chain(there.keys()).copied().collect();
+    let files = every
+        .iter()
+        .filter(|part| matches!(part, Part::Attachment(_)));
+    let files = files.filter(|part| is_kept(part)).count();
+    let every = every.iter().map(|part| part.owned());
+    let every: BTreeSet<Part<String>> = every.collect();
+    let is_asked: HashSet<What> = differences.iter().map(|one| one.what.clone()).collect();
     for (what, parts) in rows(every) {
-        if differences.iter().any(|one| one.what == what) {
+        if is_asked.contains(&what) {
             continue;
         }
-        let from = parts.iter().find_map(|part| {
-            let mut picks = mix.picks.iter();
-            picks
-                .find(|(picked, _)| picked == part)
-                .map(|(_, side)| *side)
-        });
+        let from = parts.iter().find_map(|part| mix.picks.get(part).copied());
         let from = if from == Some(Side::Remote) {
             theirs
         } else {
@@ -341,6 +364,11 @@ pub(super) fn about_entry(
         };
         let shown = match &mix.tags {
             Some(tags) if what == What::Tags => Shown::Names(tags.clone()),
+            // Each side can have added one.
+            _ if what == What::Attachments => Shown::Attachments {
+                count: files,
+                differing: Vec::new(),
+            },
             _ => entry_row(from, &what, &[]),
         };
         if shown != Shown::NotSet {
@@ -382,17 +410,28 @@ fn without_looks<'a>(entry: &'a EntryRef<'_>, contents: &mut Contents) -> Parts<
 pub(super) fn about_deleted(
     [local, remote]: [&Database; 2],
     gone: &Gone,
+    to_trash: bool,
     contents: &mut [Contents; 2],
 ) -> Option<Question> {
+    let Fate::Asked(news) = gone.fate else {
+        return None;
+    };
     let (holder, contents) = match gone.on {
         Side::Remote => (local, &mut contents[0]),
         Side::Local => (remote, &mut contents[1]),
     };
-    let to_trash = holder.meta.recyclebin_enabled != Some(false);
-    let deletion = |changed, entries| Deletion {
+    let deletion = |times: &Times, entries| Deletion {
         on: gone.on,
         at: Some(gone.at),
-        changed: told(changed),
+        is_changed: news.version,
+        is_moved: news.place,
+        changed: told(
+            if news.version || matches!(gone.item, Item::Entry(_)) && !news.place {
+                times.last_modification
+            } else {
+                times.location_changed
+            },
+        ),
         to_trash,
         entries,
     };
@@ -412,7 +451,7 @@ pub(super) fn about_deleted(
                 folder.name.clone(),
                 way_to(holder, above),
                 Vec::new(),
-                deletion(folder.times.location_changed, entries.len()),
+                deletion(&folder.times, entries.len()),
             )
         }
         Item::Entry(id) => {
@@ -435,7 +474,7 @@ pub(super) fn about_deleted(
                 entry.get(fields::TITLE).unwrap_or_default().to_string(),
                 way_to(holder, folder),
                 settled,
-                deletion(entry.times.last_modification, 1),
+                deletion(&entry.times, 1),
             )
         }
     };
@@ -520,24 +559,25 @@ pub(super) fn about_folder(
             present(!compared_custom_data(&folder.custom_data).is_empty())
         }),
     ];
-    let plugin_data_differs =
-        compared_custom_data(&ours.custom_data) != compared_custom_data(&theirs.custom_data);
     let (mut differences, mut settled) = (Vec::new(), Vec::new());
     let mut marks = Marks::default();
     for (what, shown) in rows {
         let values = Both::of(sides.map(shown));
-        let differs =
-            values.here != values.there || (what == What::OtherPrograms && plugin_data_differs);
-        for (side, folder) in [(Side::Local, ours), (Side::Remote, theirs)] {
-            // What a page does not say: the keys behind the dots, and what is
-            // in the data of other programs.
-            let held = match what {
-                What::TypingSequence => format!("{:?}", folder.default_autotype_sequence),
-                What::OtherPrograms => format!("{:?}", compared_custom_data(&folder.custom_data)),
-                _ => String::new(),
-            };
+        // What a page does not say: the keys behind the dots, and what is in
+        // the data of other programs.
+        let held = sides.map(|folder| match what {
+            What::TypingSequence => folder.default_autotype_sequence.clone().unwrap_or_default(),
+            What::OtherPrograms => format!("{:?}", compared_custom_data(&folder.custom_data)),
+            _ => String::new(),
+        });
+        let differs = values.here != values.there || held[0] != held[1];
+        for (side, held) in [(Side::Local, &held[0]), (Side::Remote, &held[1])] {
             marks.note(side, &what, (values.on(side), held));
         }
+        let values = match what {
+            What::TypingSequence => told_apart(values, [&held[0], &held[1]]),
+            _ => values,
+        };
         if differs && content.is_some() {
             marks.ask(&what);
         }
@@ -582,7 +622,7 @@ pub(super) fn setting_of(field: &MetaField) -> Setting {
         MetaField::EntryTemplatesGroup => Setting::Templates,
         MetaField::Settings => Setting::Rest,
         MetaField::CustomData(key) => Setting::OtherProgram(key.clone()),
-        MetaField::CustomIcon(id) => Setting::IconName(Uuid::parse_str(id).unwrap_or_default()),
+        MetaField::CustomIcon(id) => Setting::IconName(id.uuid()),
     }
 }
 
@@ -648,7 +688,7 @@ pub(super) fn about_setting(sides: [&Database; 2], field: &MetaField, is_open: b
     let name = match field {
         MetaField::CustomIcon(id) => {
             let named = sides.map(|db| {
-                let icon = custom_icon_id_from(db, id).and_then(|id| db.custom_icon(id));
+                let icon = db.custom_icon(*id);
                 icon.and_then(|icon| icon.name.clone()).unwrap_or_default()
             });
             differences.push(Difference {

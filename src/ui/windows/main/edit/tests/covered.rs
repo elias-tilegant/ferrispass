@@ -4,31 +4,11 @@
 
 use super::*;
 use crate::app::actions;
-use crate::update::fake;
 
 const NAME: EntryField = EntryField::Title;
 
-/// What can lie over the form in the new window.
-fn every_overlay() -> [Overlay; 11] {
-    let group_id = String::from("a folder");
-    [
-        Overlay::Settings,
-        Overlay::Connect,
-        Overlay::Conflict,
-        Overlay::FileConflict,
-        Overlay::NotSaved,
-        Overlay::VaultSwitcher,
-        Overlay::AddVault,
-        Overlay::About,
-        Overlay::WhatsNew {
-            info: fake::info("0.9.5"),
-        },
-        Overlay::AddGroup {
-            parent_group_id: group_id.clone(),
-        },
-        Overlay::RenameGroup { group_id },
-    ]
-}
+/// What can lie over the form.
+const EVERY_OVERLAY: [Overlay; 2] = [Overlay::NotSaved, Overlay::VaultSwitcher];
 
 /// Whatever lies over the form, and whichever way somebody wants to leave.
 #[gpui::test]
@@ -61,7 +41,7 @@ fn the_question_comes_to_the_top(cx: &mut TestAppContext) {
     let app = open(cx, family());
     app.edit_entry(cx, "Mailbox");
     app.typed(cx, "X");
-    for overlay in every_overlay() {
+    for overlay in EVERY_OVERLAY {
         for (name, way) in ways {
             let what = format!("{name} from {overlay:?}");
             app.open_over(cx, &overlay);
@@ -93,7 +73,7 @@ fn no_key_answers_what_nobody_sees(cx: &mut TestAppContext) {
         assert_eq!(app.value(cx, NAME), "MailboxX", "{what}");
         assert_eq!(app.titles(cx), ["Alarm", "Mailbox", "Savings"], "{what}");
     };
-    for overlay in [Overlay::About, Overlay::Settings, Overlay::NotSaved] {
+    for overlay in EVERY_OVERLAY {
         for keys in ["cmd-backspace", "cmd-s", "enter", "space", "escape"] {
             app.open_over(cx, &overlay);
             app.wait(cx, QUESTION_RESTS);
@@ -111,7 +91,7 @@ fn no_key_answers_what_nobody_sees(cx: &mut TestAppContext) {
     ] {
         app.wait(cx, QUESTION_RESTS);
         app.with(cx, |view, window, cx| {
-            let dialog = Overlay::About;
+            let dialog = Overlay::VaultSwitcher;
             view.state
                 .update(cx, |state, cx| state.open_overlay(dialog, cx));
             view.answer(answer, None, window, cx);

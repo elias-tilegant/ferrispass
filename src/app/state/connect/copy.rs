@@ -10,6 +10,8 @@
 //! - What was made for somebody who does not want it any more is cleaned up, and
 //!   whatever is connected after that waits for it.
 
+use std::sync::OnceLock;
+
 use super::*;
 use crate::sync::service::{self, NotCopied, ServiceError};
 
@@ -33,7 +35,18 @@ pub(in crate::app::state) struct CopyOnItsWay {
     /// False after a lock, and once nobody wants it. One that has not begun by
     /// then is never made.
     may_begin: Arc<AtomicBool>,
+    /// See [`Made::new_folder`].
+    new_folder: Arc<OnceLock<PathBuf>>,
     step: Step,
+}
+
+/// A copy that is there, and the vault has the settings for it.
+pub(crate) struct Made {
+    pub settings: SyncConfig,
+    pub token: AccessToken,
+    /// The folder in iCloud Drive that FerrisPass has made for it. It goes with
+    /// the copy if somebody cancels.
+    pub new_folder: Option<PathBuf>,
 }
 
 #[derive(Debug)]
@@ -117,8 +130,13 @@ impl AppState {
             return;
         }
         let make = move |vault: &Path, bytes: &Arc<Vec<u8>>| {
-            let settings = service::publish_icloud_binding(vault, &remote_path, bytes)?;
-            Ok((settings, AccessToken::provider_placeholder()))
+            let (settings, new_folder) =
+                service::publish_icloud_binding(vault, &remote_path, bytes)?;
+            Ok(Made {
+                settings,
+                token: AccessToken::provider_placeholder(),
+                new_folder,
+            })
         };
         let Some((number, copied)) = self.copy_to_a_cloud(&local_path, make, cx) else {
             return;
@@ -149,8 +167,8 @@ impl AppState {
 
     /// Makes the first copy of the vault at `vault`, for its sync. `make` gets
     /// the file as it is on disk and runs in the background, once everything
-    /// before it is written or cleaned up. It returns the settings that are
-    /// stored by then, and the token for them.
+    /// before it is written or cleaned up. The settings it returns are stored by
+    /// then.
     ///
     /// It takes no turn in `syncs_in_flight`. The vault has no sync yet, so
     /// nothing can go out beside this, and it never writes to the place of the
@@ -161,9 +179,7 @@ impl AppState {
     pub(crate) fn copy_to_a_cloud(
         &mut self,
         vault: &Path,
-        make: impl FnOnce(&Path, &Arc<Vec<u8>>) -> Result<(SyncConfig, AccessToken), NotCopied>
-        + Send
-        + 'static,
+        make: impl FnOnce(&Path, &Arc<Vec<u8>>) -> Result<Made, NotCopied> + Send + 'static,
         cx: &mut Context<Self>,
     ) -> Option<(CopyNumber, gpui::Task<Copied>)> {
         if !self.can_get_a_copy(vault) {
@@ -172,6 +188,10 @@ impl AppState {
         let session = self.vault_session_id_for(vault)?;
         let reader = self.current_bytes_reader_for_session(vault, session)?;
         let (number, may_begin) = self.a_copy_begins(vault);
+        let new_folder = Arc::new(OnceLock::new());
+        if let Some(copy) = self.copies.last_mut() {
+            copy.new_folder = new_folder.clone();
+        }
         cx.notify();
         let gate = self.connect_operations.clone();
         let vault = vault.to_path_buf();
@@ -179,10 +199,13 @@ impl AppState {
             let make = || {
                 let PublishedBytes { bytes, key } =
                     reader().map_err(|error| ServiceError::LocalVault(error.to_string()))?;
-                let (config, access_token) = make(&vault, &bytes)?;
+                let made = make(&vault, &bytes)?;
+                if let Some(folder) = made.new_folder {
+                    let _ = new_folder.set(folder);
+                }
                 let binding = SyncBinding {
-                    config,
-                    access_token,
+                    config: made.settings,
+                    access_token: made.token,
                 };
                 Ok((binding, key))
             };
@@ -206,6 +229,7 @@ impl AppState {
             number,
             vault: vault.to_path_buf(),
             may_begin: may_begin.clone(),
+            new_folder: Arc::default(),
             step: Step::Making,
         });
         self.route_sync_status(vault, SyncStatus::Connecting);
@@ -458,10 +482,11 @@ impl AppState {
     /// with it. A notice says so, or where a copy is that was left.
     fn clean_up_the_copy(&mut self, number: CopyNumber, made: SyncConfig, cx: &mut Context<Self>) {
         let mut copies = self.copies.iter_mut();
-        let Some(Step::GivenUp(why, place)) = copies
-            .find(|copy| copy.number == number)
-            .map(|copy| &mut copy.step)
-        else {
+        let Some(copy) = copies.find(|copy| copy.number == number) else {
+            return;
+        };
+        let new_folder = copy.new_folder.clone();
+        let Step::GivenUp(why, place) = &mut copy.step else {
             return;
         };
         let Some(place) = place.take() else {
@@ -471,7 +496,7 @@ impl AppState {
         let vault = made.local_path.clone();
         let left = cx.background_spawn(async move {
             place.run(|| match goes {
-                true => take_back(&made),
+                true => take_back(&made, new_folder.get()),
                 false => leave(&made),
             })
         });
@@ -484,8 +509,9 @@ impl AppState {
                         Left::Tied(place) if state.has_no_settings(&vault) => Left::Copy(place),
                         left => left,
                     };
-                    let says = left.says(&state.name_in_the_list(&vault));
-                    state.leave_pending_notice(says);
+                    let name = state.name_in_the_list(&vault);
+                    let (says, about) = left.says(vault, &name);
+                    state.leave_notice(says, about);
                 }
                 state.no_copy_is_left(number, cx);
                 cx.notify();
@@ -569,11 +595,16 @@ enum Left {
     Sync(StillConnected),
 }
 
-/// Deletes the copy, and the settings that lead to it.
-fn take_back(made: &SyncConfig) -> Option<Left> {
+/// Deletes the copy, the settings that lead to it, and the folder if that was new.
+fn take_back(made: &SyncConfig, new_folder: Option<&PathBuf>) -> Option<Left> {
     let take_back = || service::take_back_from_icloud(made);
     match crate::sync::lock::retrying(take_back, NotCopied::is_busy) {
-        Ok(()) => None,
+        Ok(()) => {
+            if let Some(folder) = new_folder {
+                crate::sync::icloud::remove_if_empty(folder);
+            }
+            None
+        }
         Err(NotCopied::CopyStays { place, .. }) => Some(Left::Copy(place)),
         Err(_) => Some(Left::Tied(made.remote_url.clone())),
     }
@@ -589,20 +620,27 @@ fn leave(made: &SyncConfig) -> Option<Left> {
 }
 
 impl Left {
-    fn says(&self, vault: &str) -> gpui::SharedString {
+    fn says(&self, target: PathBuf, vault: &str) -> (gpui::SharedString, About) {
         match self {
-            Self::Tied(_) => crate::tr!("vault_settings.connect.stays", vault = vault),
+            Self::Tied(_) => {
+                let says = crate::tr!("vault_settings.connect.stays", vault = vault);
+                (says, About::Nothing)
+            }
             Self::Copy(place) => {
-                crate::tr!("vault_settings.connect.left", vault = vault, place = place)
+                let lies = where_it_is(place);
+                let says = crate::tr!("vault_settings.connect.left", vault = vault, place = lies);
+                (says, about_the_copy(place))
             }
             Self::AsPlanned(place) => {
-                crate::tr!(
+                let lies = where_it_is(place);
+                let says = crate::tr!(
                     "vault_settings.connect.arrived",
                     vault = vault,
-                    place = place
-                )
+                    place = lies
+                );
+                (says, about_the_copy(place))
             }
-            Self::Sync(why) => says(why, vault),
+            Self::Sync(why) => says(why, target, vault),
         }
     }
 }

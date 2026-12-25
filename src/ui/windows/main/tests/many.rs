@@ -11,7 +11,9 @@ use crate::keepass::merge::question::{Question, Thing};
 use crate::ui::ds::components::main_window::heard;
 use crate::ui::ds::{self, A11yPrefs, Appearance};
 use crate::ui::vm::main::differences::DecidesAbout;
-use crate::ui::vm::main::tests::differences::{deleted, details, one_of_each, two_passwords};
+use crate::ui::vm::main::tests::differences::{
+    deleted, details, one_of_each, settings, two_passwords,
+};
 
 /// So many entries with another user, and before them in the list `passwords`
 /// with another password.
@@ -92,11 +94,16 @@ fn return_leads_from_password_to_password_and_to_the_rest(cx: &mut TestAppContex
     assert_eq!(app.has_answers(cx), 2);
     app.keys(cx, "escape");
     assert_eq!(app.selected_name(cx).as_deref(), Some("Passwort 001"));
-    app.wait(cx, A_MOMENT);
-    app.keys(cx, "enter");
+
+    // One answer for all of them, while a setting stays open.
+    let mut questions = many(0);
+    questions.push(settings(false));
+    app.is_asked(cx, questions, HashMap::new());
+    app.with(cx, |view, window, cx| view.ask_about_all(window, cx));
     app.wait(cx, A_MOMENT);
     app.click_on(cx, "fp-answer-1");
-    assert_eq!(app.has_answers(cx), 122);
+    assert_eq!(app.has_answers(cx), 120);
+    assert!(app.list_has_the_keys(cx));
 }
 
 /// The second half of a double click is under another page, and does nothing

@@ -8,8 +8,7 @@ use proptest::prelude::*;
 use uuid::Uuid;
 
 use super::super::differences::{
-    After, Around, DifferencePage, Other, SideVm, Value, answered, between, line, order, page,
-    waits,
+    Around, DifferencePage, Other, SideVm, Then, Value, answered, between, line, order, page, waits,
 };
 use super::*;
 use crate::i18n::fmt;
@@ -43,8 +42,8 @@ fn at_once() -> [DateTime<Local>; 2] {
     [at(23, 9, 15); 2]
 }
 
-/// The same on both sides at noon of the 20th: a trash, two folders and the
-/// bookshop in one of them.
+/// The same on both sides since noon of the 20th: a trash, two folders and the
+/// bookshop in one of them. The last exchange was two days later.
 fn copies() -> Copies {
     let noon = Some(utc(at(20, 12, 0)));
     let mut vault = Database::new();
@@ -83,7 +82,7 @@ fn copies() -> Copies {
     Copies {
         here: vault.clone(),
         there: vault,
-        known: Known::new(noon, []),
+        known: Known::new(Some(utc(at(22, 12, 0))), []),
         shop,
     }
 }
@@ -118,6 +117,18 @@ impl Copies {
             entry.move_to(to).expect("the folder");
             entry.times.location_changed = Some(utc(at));
         }
+    }
+
+    /// Forever, on one side.
+    fn delete(&mut self, there: bool, when: DateTime<Local>) {
+        let vault = if there {
+            &mut self.there
+        } else {
+            &mut self.here
+        };
+        vault.entry_mut(self.shop).expect("the entry").remove();
+        let deleted = &mut vault.deleted_objects;
+        deleted.insert(self.shop.uuid(), Some(utc(when)));
     }
 
     fn questions(&self) -> Vec<Question> {
@@ -157,11 +168,12 @@ pub(crate) fn around() -> Around {
             here: false,
             there: false,
         },
-        after: None,
+        then: None,
         open: 1,
         all: 1,
         shared: None,
         next: None,
+        outcome: None,
     }
 }
 
@@ -172,7 +184,7 @@ fn all(says: &[SharedString]) -> String {
 
 /// What stands below the answers while they count.
 fn below(page: &DifferencePage) -> String {
-    let says: Vec<_> = page.fate.iter().chain([&page.saved]).cloned().collect();
+    let says: Vec<_> = page.fate.iter().chain(&page.saved).cloned().collect();
     all(&says)
 }
 
@@ -240,16 +252,7 @@ pub(crate) fn deleted(there: bool) -> Question {
     let mut copies = copies();
     let [changed, _] = today();
     copies.passwords([changed, changed]);
-    let shop = copies.shop;
-    let vault = if there {
-        &mut copies.there
-    } else {
-        &mut copies.here
-    };
-    vault.entry_mut(shop).expect("the entry").remove();
-    vault
-        .deleted_objects
-        .insert(shop.uuid(), Some(utc(at(23, 10, 20))));
+    copies.delete(there, at(23, 10, 20));
     copies.asked()
 }
 
@@ -306,12 +309,15 @@ pub(crate) fn one_of_each() -> (VaultDocument, Vec<Question>) {
         let mut folder = copies.here.group_mut(folder).expect("the folder");
         entry.password(SECRET).add(&mut folder)
     });
-    copies.there = copies.here.clone();
     let [one, two, films, mail] = added.map(|id| {
-        let mut entries = copies.here.iter_all_entries();
-        let entry = entries.find(|entry| entry.id().to_string() == id);
-        entry.expect("the entry").id()
+        let ids: Vec<_> = copies.here.iter_all_entries().map(|it| it.id()).collect();
+        let id = ids.into_iter().find(|it| it.to_string() == id);
+        let id = id.expect("the entry");
+        let mut entry = copies.here.entry_mut(id).expect("the entry");
+        entry.times.location_changed = Some(utc(noon));
+        id
     });
+    copies.there = copies.here.clone();
     let [changed, _] = today();
     for (id, at) in [
         (copies.shop, today()),
@@ -666,12 +672,12 @@ fn a_new_change_and_the_way_on_come_first() {
     let says =
         "In iCloud Drive it has changed once more. Your answer was for what was there before.";
     assert_eq!(page(&question, &around).why[0], says);
-    around.after = Some(After::Edit);
+    around.then = Some(Then::Edit);
     let why = page(&question, &around).why;
     assert_eq!(why[0], "Decide this first. Editing opens right after.");
     assert_eq!(why[1], says);
-    around.after = Some(After::ChangePassword);
-    let first = "Decide this first. The page for the new password opens right after.";
+    around.then = Some(Then::ChangePassword);
+    let first = "Decide this first. Then you can change the password.";
     assert_eq!(page(&question, &around).why[0], first);
 }
 
@@ -1055,7 +1061,7 @@ fn the_page_says_when_it_is_saved() {
             ..around()
         };
         let page = page(&question, &around);
-        assert_eq!(page.saved, says);
+        assert_eq!(page.saved.as_deref(), Some(says));
     }
 }
 
@@ -1154,6 +1160,103 @@ fn a_deleted_entry_shows_what_it_holds() {
         assert_eq!(asks.question, "Should the folder stay?");
         assert!(asks.once.is_empty());
     }
+}
+
+/// What is new about it is why somebody is asked. "Changed" would be wrong of
+/// an entry that only lies somewhere else, and so would be a time without
+/// anything new.
+#[test]
+fn a_deleted_entry_says_what_is_new_about_it() {
+    let [changed, moved, gone] = [at(23, 9, 15), at(23, 9, 40), at(23, 10, 20)];
+    let asked = |deleted_there: bool, is_changed: bool, is_moved: bool| {
+        let mut copies = copies();
+        if is_changed {
+            copies.passwords([changed, changed]);
+        }
+        if is_moved {
+            copies.put_into(["Urlaub", "Urlaub"], moved);
+        }
+        copies.delete(deleted_there, gone);
+        copies.asked()
+    };
+    let [first, second, last] = [changed, moved, gone].map(|at| fmt::time(&at));
+    for (is_changed, is_moved, [there, here], [word, when]) in [
+        (
+            true,
+            false,
+            [
+                "Changed here, deleted in iCloud Drive",
+                "Deleted here, changed in iCloud Drive",
+            ],
+            ["Changed", &first],
+        ),
+        (
+            false,
+            true,
+            [
+                "Moved to another place here, deleted in iCloud Drive",
+                "Deleted here, moved to another place in iCloud Drive",
+            ],
+            ["Moved", &second],
+        ),
+        (
+            true,
+            true,
+            [
+                "Changed here, deleted in iCloud Drive",
+                "Deleted here, changed in iCloud Drive",
+            ],
+            ["Changed", &first],
+        ),
+    ] {
+        let of = page(&asked(true, is_changed, is_moved), &around());
+        assert_eq!(of.what, there);
+        assert_eq!(
+            all(&of.why),
+            format!("{word} here today at {when}, deleted forever in iCloud Drive at {last}.")
+        );
+        let of = page(&asked(false, is_changed, is_moved), &around());
+        assert_eq!(of.what, here);
+        assert_eq!(
+            all(&of.why),
+            format!("{word} in iCloud Drive today at {when}, deleted forever here at {last}.")
+        );
+    }
+
+    // Somebody was asked about it before and has kept it.
+    for (deleted_there, heading, why) in [
+        (
+            true,
+            "Still here, deleted in iCloud Drive",
+            format!("In iCloud Drive it was deleted forever today at {last}."),
+        ),
+        (
+            false,
+            "Deleted here, still in iCloud Drive",
+            format!("On this Mac it was deleted forever today at {last}."),
+        ),
+    ] {
+        let mut question = asked(deleted_there, true, false);
+        let deletion = question.deleted.as_mut().expect("a deletion");
+        deletion.is_changed = false;
+        let page = page(&question, &around());
+        assert_eq!(page.what, heading);
+        assert_eq!(all(&page.why), why);
+    }
+    in_german(|| {
+        let of = page(&asked(true, false, true), &around());
+        assert_eq!(
+            of.what,
+            "Hier an einen anderen Ort verschoben, in iCloud Drive gelöscht"
+        );
+        assert_eq!(
+            all(&of.why),
+            format!(
+                "Verschoben hier heute um {second}, \
+                 in iCloud Drive um {last} endgültig gelöscht."
+            )
+        );
+    });
 }
 
 /// A folder passes some of its settings on to what is in it, and has no
@@ -1478,7 +1581,7 @@ pub(super) fn everything_said(page: &DifferencePage) -> Vec<SharedString> {
     };
     let mut says = vec![page.name.clone(), page.what.clone(), page.question.clone()];
     says.extend(page.why.iter().chain(&page.fate).cloned());
-    says.extend(page.look_first.iter().chain([&page.saved]).cloned());
+    says.extend(page.look_first.iter().chain(&page.saved).cloned());
     says.extend(page.next.iter().map(|next| next.label.clone()));
     for field in &page.fields {
         says.push(field.name.clone());
@@ -1567,7 +1670,7 @@ fn any_question_is_asked_in_whole_sentences() {
             let is_whole = !says.contains("%{") && !says.contains("  ");
             prop_assert!(is_whole);
         }
-        for sentence in page.why.iter().chain(&page.fate).chain([&page.saved]) {
+        for sentence in page.why.iter().chain(&page.fate).chain(&page.saved) {
             prop_assert!(sentence.ends_with('.'));
         }
         prop_assert_eq!(page.fields.len(), question.differences.len());

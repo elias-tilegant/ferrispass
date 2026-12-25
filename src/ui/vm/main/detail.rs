@@ -26,14 +26,14 @@ use super::landscape::{self, System, SystemRole};
 use super::named;
 use super::rows::{Expiry, expiry};
 use super::{EntryKey, names, words};
-use crate::app::editor::month_text;
+use crate::app::editor::{guess_words, month_text};
 use crate::app::kinds::{
     self, KEY_CVV, KEY_HOLDER, KEY_NUMBER, KEY_PIN, KEY_REMOTE_CLIENT, KEY_SSID, Sid,
 };
 use crate::domain::web_address::{self, Unreadable};
 use crate::domain::{CustomField, FaviconImage, VaultEntry, field, said, whole as looked_at};
 use crate::i18n::{current_language, fmt};
-use crate::keepass::{EntryField, SaveTrouble, VersionPart};
+use crate::keepass::{EntryField, Guess, SaveTrouble, VersionPart};
 use crate::launch::sap::{
     KEY_CLIENT, KEY_HOST, KEY_INSTANCE, KEY_USER, client_of, refusal, user_field,
 };
@@ -149,7 +149,9 @@ impl Notice {
 
     pub fn text(self) -> SharedString {
         match self {
-            Self::NotSaved(unsaved) => save::not_saved(unsaved.trouble, false).in_full(),
+            Self::NotSaved(unsaved) => {
+                save::not_saved_with_a_page(unsaved.trouble, false).in_full()
+            }
             Self::Password(Expiry::In(0)) => tr!("main.notice.expires_today"),
             Self::Password(Expiry::In(days)) => tp!("main.notice.expires_in", days),
             Self::Password(Expiry::Since(0)) => tr!("main.notice.expired_today"),
@@ -336,6 +338,8 @@ pub struct Fact {
     pub value: SharedString,
     /// A host, a client or a number, which people compare sign by sign.
     pub identifier: bool,
+    /// It says that something is not as it should be.
+    pub warns: bool,
 }
 
 impl Fact {
@@ -344,14 +348,22 @@ impl Fact {
             label,
             value,
             identifier: false,
+            warns: false,
         }
     }
 
     fn identifier(label: SharedString, value: SharedString) -> Self {
         Self {
-            label,
-            value,
             identifier: true,
+            ..Self::text(label, value)
+        }
+    }
+
+    /// How hard the password is to guess.
+    pub(super) fn strength(guess: Guess) -> Self {
+        Self {
+            warns: guess == Guess::Easy,
+            ..Self::text(tr!("main.facts.strength"), guess_words(guess))
         }
     }
 }

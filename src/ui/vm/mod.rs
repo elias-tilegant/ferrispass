@@ -7,6 +7,8 @@
 
 pub mod about;
 pub mod after_leave;
+pub mod connect;
+pub mod hud;
 pub mod join;
 pub mod lock;
 pub mod lock_waits;

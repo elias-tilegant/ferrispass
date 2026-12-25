@@ -4,9 +4,11 @@
 use super::*;
 use crate::app::actions::run_in_the_main_window;
 use crate::app::start::purpose::Way;
+use crate::app::{SyncStatus, VaultStatus};
 use crate::platform::key_repeat;
 use crate::tr;
 use crate::ui::vm::lock::Stage;
+use crate::ui::windows::connect;
 use crate::ui::windows::{about, settings};
 
 impl AppShell {
@@ -16,7 +18,7 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.stays_with_this_vault(|cx| run_in_the_main_window(&OpenVault, cx), cx) {
+        if self.stays_with_this_vault(|cx| run_in_the_main_window(&OpenVault, cx), window, cx) {
             return;
         }
         self.prompt_for_vault_path(window, cx);
@@ -30,7 +32,11 @@ impl AppShell {
     ) {
         // Opening the switcher replaces the entry editor, so the draft has
         // to be settled first.
-        if self.stays_with_this_vault(|cx| run_in_the_main_window(&OpenVaultSwitcher, cx), cx) {
+        if self.stays_with_this_vault(
+            |cx| run_in_the_main_window(&OpenVaultSwitcher, cx),
+            window,
+            cx,
+        ) {
             return;
         }
         // Toggle: ⌘O while the switcher is already open closes it. Same
@@ -39,6 +45,10 @@ impl AppShell {
             self.state.update(cx, |state, cx| state.close_overlay(cx));
             return;
         }
+        self.open_vault_switcher(window, cx);
+    }
+
+    pub(super) fn open_vault_switcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.vault_switcher
             .update(cx, |switcher, cx| switcher.begin(window, cx));
         self.state.update(cx, |state, cx| {
@@ -49,12 +59,12 @@ impl AppShell {
     pub(super) fn on_action_open_add_vault(
         &mut self,
         _: &OpenAddVault,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         // Every overlay replaces the entry editor, so a draft in it has to
         // be settled first.
-        if self.stays_with_this_vault(|cx| run_in_the_main_window(&OpenAddVault, cx), cx) {
+        if self.stays_with_this_vault(|cx| run_in_the_main_window(&OpenAddVault, cx), window, cx) {
             return;
         }
         self.state
@@ -93,7 +103,7 @@ impl AppShell {
         // handles its `PressEnter` event; let it own the keystroke. A button
         // with the focus gets Return as a press, once for each time the key
         // goes down.
-        if self.state.read(cx).overlay().is_active() {
+        if self.is_covered(cx) {
             let in_a_field = window
                 .context_stack()
                 .iter()
@@ -146,7 +156,7 @@ impl AppShell {
     ) {
         // Same overlay gate as `submit_password`: don't fire while
         // an overlay's own Input owns the keystroke.
-        if self.state.read(cx).overlay().is_active() {
+        if self.is_covered(cx) {
             return;
         }
         self.submit_biometric_unlock(window, cx);
@@ -229,8 +239,7 @@ impl AppShell {
         if self.entry_draft_blocks_close(cx) {
             return;
         }
-        let closed = self.state.update(cx, |state, cx| state.close_overlay(cx));
-        if closed {
+        if self.uncover(cx) {
             return;
         }
         if self.waiting_lock(cx).is_some() {
@@ -309,12 +318,23 @@ impl AppShell {
         self.copy_one_time_code(window, cx);
     }
 
+    /// The window about the copy of the vault that is shown.
+    fn connect_the_shown_vault(&self, about: connect::About, cx: &mut Context<Self>) {
+        if let VaultStatus::Open { path, .. } = self.state.read(cx).vault_status() {
+            connect::open(about, path.clone(), cx);
+        }
+    }
+
     pub(super) fn on_action_open_connect(
         &mut self,
         _: &OpenConnect,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.has_the_new_window() {
+            self.connect_the_shown_vault(connect::About::Copy, cx);
+            return;
+        }
         // Every overlay replaces the entry editor, so a draft in it has to
         // be settled first.
         if self.draft_keeps_the_vault(|cx| run_in_the_main_window(&OpenConnect, cx), cx) {
@@ -337,6 +357,10 @@ impl AppShell {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.has_the_new_window() {
+            self.connect_the_shown_vault(connect::About::SignInAgain, cx);
+            return;
+        }
         // Every overlay replaces the entry editor, so a draft in it has to
         // be settled first.
         if self.draft_keeps_the_vault(|cx| run_in_the_main_window(&OpenReconnect, cx), cx) {
@@ -357,12 +381,16 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         if self.has_the_new_window() {
-            self.add_a_vault(Way::Join, cx);
+            self.add_a_vault(Way::Join, window, cx);
             return;
         }
         // Every overlay replaces the entry editor, so a draft in it has to
         // be settled first.
-        if self.stays_with_this_vault(|cx| run_in_the_main_window(&AddSharePointVault, cx), cx) {
+        if self.stays_with_this_vault(
+            |cx| run_in_the_main_window(&AddSharePointVault, cx),
+            window,
+            cx,
+        ) {
             return;
         }
         self.picker_query_input
@@ -380,8 +408,8 @@ impl AppShell {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if settings::open_beside_the_new_window(None, cx) {
-            return;
+        if self.has_the_new_window() {
+            return settings::open(None, cx);
         }
         if self.entry_draft_blocks_close(cx) {
             return;
@@ -398,8 +426,9 @@ impl AppShell {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if settings::open_for_the_vault_in_front(cx) {
-            return;
+        if self.has_the_new_window() {
+            let vault = settings::vault_in_front(self.state.read(cx));
+            return settings::open(vault, cx);
         }
         if self.entry_draft_blocks_close(cx) {
             return;
@@ -457,8 +486,8 @@ impl AppShell {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if about::open_beside_the_new_window(cx) {
-            return;
+        if self.has_the_new_window() {
+            return about::open(cx);
         }
         // Every overlay replaces the entry editor, so a draft in it has to
         // be settled first.
@@ -480,6 +509,15 @@ impl AppShell {
         // needs four cases, while cloning `SyncStatus` deep-copies two
         // decrypted databases whenever a conflict is open.
         match self.state.read(cx).sync_activity() {
+            SyncActivity::Inactive
+                if self.has_the_new_window()
+                    && matches!(
+                        self.state.read(cx).sync_status(),
+                        SyncStatus::Reconnect { .. }
+                    ) =>
+            {
+                self.connect_the_shown_vault(connect::About::SignInAgain, cx);
+            }
             // Nothing to sync against - fall back to the Sync settings tab
             // so the user can connect or re-authenticate.
             SyncActivity::Inactive => {
@@ -562,7 +600,7 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         if self.has_the_new_window() {
-            self.add_a_vault(Way::New, cx);
+            self.add_a_vault(Way::New, window, cx);
         } else {
             window.push_notification("Create-vault flow is coming soon.", cx);
         }
@@ -580,8 +618,11 @@ impl AppShell {
         let (next, text_size) = (settings.theme.next(), settings.text_size);
         crate::ui::ds::apply_choice(next, text_size, Some(window), cx);
         self.update_settings(|settings| settings.theme = next, cx);
-        let look = crate::ui::vm::settings::general::look_name(next);
-        window.push_notification(tr!("app_settings.look.now", look = look), cx);
+        // The new window shows it by itself.
+        if !self.has_the_new_window() {
+            let look = crate::ui::vm::settings::general::look_name(next);
+            window.push_notification(tr!("app_settings.look.now", look = look), cx);
+        }
     }
 
     pub(super) fn on_action_save_vault(

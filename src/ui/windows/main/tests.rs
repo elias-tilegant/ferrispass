@@ -9,6 +9,7 @@ pub(super) mod blank_names;
 mod commands;
 mod damaged;
 mod decide;
+mod decided;
 mod differences;
 mod differences_elsewhere;
 mod differences_list;
@@ -18,6 +19,7 @@ mod files;
 mod first_star;
 mod folders;
 mod follows;
+mod held_file;
 mod into_the_form;
 mod keys_in_the_sidebar;
 mod many;
@@ -25,6 +27,7 @@ mod menu_bar;
 mod menus;
 mod much;
 mod one_thing;
+mod other_commands;
 mod pages;
 mod presses;
 mod questions;
@@ -33,7 +36,9 @@ mod row_menu;
 mod secrets;
 mod security;
 mod security_by_hand;
+mod signed_out;
 mod switcher;
+mod to_the_questions;
 mod trash;
 pub(crate) mod unsaved;
 mod unseen;
@@ -474,8 +479,9 @@ impl App {
     }
 
     pub fn open_dialog(&self, cx: &mut TestAppContext) {
-        self.state
-            .update(cx, |state, cx| state.open_overlay(Overlay::About, cx));
+        self.state.update(cx, |state, cx| {
+            state.open_overlay(Overlay::VaultSwitcher, cx)
+        });
         cx.run_until_parked();
     }
 

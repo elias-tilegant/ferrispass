@@ -52,6 +52,7 @@ mod at_once;
 mod commands;
 mod copy;
 mod decide;
+mod decided;
 mod differences;
 mod drag;
 mod edit;
@@ -62,6 +63,7 @@ mod folders;
 mod list;
 mod many;
 mod menu;
+mod notices;
 mod on_screen;
 mod security;
 mod sidebar;
@@ -74,6 +76,7 @@ mod versions;
 mod whats_new;
 
 pub use commands::{LeftOut, commands};
+pub(crate) use notices::{Laid, Notices};
 pub(crate) use on_screen::Drawn;
 pub use switch::new_main_window;
 pub use title::{LEAST_SIZE, STRIP, buttons_at, moves_the_window, titlebar};
@@ -90,11 +93,12 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 
-use crate::app::AppState;
 use crate::app::actions::menus_follow_the_language;
+use crate::app::differences::Then;
 use crate::app::read::SnapshotId;
 use crate::app::services::clipboard::{ClipboardEvent, ClipboardService};
 use crate::app::services::copy_clock::CopyClock;
+use crate::app::{AppState, OpenVaultId};
 use crate::keepass::HistorySeen;
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
@@ -110,6 +114,7 @@ use crate::ui::vm::main::{
 };
 use crate::ui::vm::question::Question;
 
+use super::held_file::HeldFile;
 use super::press::{Began, Presses};
 use copy::{Copied, Face, WaitingCode};
 use edit::Editor;
@@ -151,6 +156,8 @@ pub struct Host {
     pub choose_files: ChooseFiles,
     /// The focus of the window itself, which it has when nothing in it does.
     pub focus: FocusHandle,
+    /// What came by itself. The lock screen shows it as well.
+    pub(crate) notices: Entity<Notices>,
     /// Whether the lock screen still fades over the vault. Nobody can read an
     /// entry through it, so none is used or changed.
     pub veiled: Rc<dyn Fn(&App) -> bool>,
@@ -161,6 +168,8 @@ pub struct MainView {
     state: Entity<AppState>,
     host: Host,
     vm: MainWindowVm,
+    /// What the shell says is held over the window.
+    held_file: Option<HeldFile>,
     search: Entity<InputState>,
     window: AnyWindowHandle,
 
@@ -189,6 +198,8 @@ pub struct MainView {
     /// Where the three buttons of macOS were put last.
     buttons: Option<Point<Pixels>>,
     menu: Option<OpenMenu>,
+    /// What its rows did when it was opened.
+    offers: Vec<menu::Runs>,
     /// What the open menu is about, while it is that of a row.
     row_menu: Option<menu::RowMenu>,
     shown_menu: Drawn<TheMenu>,
@@ -243,6 +254,9 @@ pub struct MainView {
     /// The entry that was shown and the one that was selected when the view
     /// was last brought up to date. The model moves on its own in between.
     settled: Settled,
+    /// What somebody wanted to do with an entry before they had to decide about
+    /// it. It is possible now and happens with this change of the app.
+    wish: Option<(EntryKey, Then)>,
     /// What a press would act on then, and how long it has to stand there.
     noticed: Noticed,
     /// The vault that is shown, from its unlocking on. `None` while none is
@@ -278,6 +292,8 @@ struct Settled {
     /// Which difference is asked about, or that it is all of them.
     question: Option<DecidesAbout>,
     selected: Option<EntryKey>,
+    /// The vault whose differences somebody was deciding.
+    decides_on: Option<OpenVaultId>,
     /// Which list it was in: the page or the place, what it is narrowed to and
     /// the search.
     list: Option<(Option<Apart>, Place, Option<Narrow>, String)>,
@@ -381,6 +397,7 @@ impl MainView {
             state,
             host,
             vm: MainWindowVm::default(),
+            held_file: None,
             search,
             window: this_window,
             editor: None,
@@ -397,6 +414,7 @@ impl MainView {
             sidebar_shown: true,
             buttons: None,
             menu: None,
+            offers: Vec::new(),
             row_menu: None,
             shown_menu: Drawn::default(),
             keys_wait: None,
@@ -420,6 +438,7 @@ impl MainView {
             news_in_short: None,
             typed_since_deleting: false,
             settled: Settled::default(),
+            wish: None,
             noticed: Noticed::default(),
             session: None,
             covered: false,
@@ -445,11 +464,13 @@ impl MainView {
 
     /// Something in the app changed: the vault, a dialog, the sync.
     fn state_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (session, covered, asked) = self.state.update(cx, |state, _| {
+        let (session, covered, asked, decides) = self.state.update(cx, |state, _| {
+            let covered = state.overlay().lies_over_the_new_window();
             (
                 state.open_vault().map(|vault| vault.id()),
-                state.overlay().is_active(),
+                covered,
                 state.take_show_request(),
+                !covered && state.take_wanted_differences(),
             )
         });
         let was_covered = std::mem::replace(&mut self.covered, covered);
@@ -503,12 +524,16 @@ impl MainView {
         if asked.is_some() || covered != was_covered {
             self.draw_all(cx);
         }
+        self.go_on_with_the_wish(window, cx);
         if !covered && (!same || was_covered) {
             match &self.naming {
                 // It waited for the dialog to close.
                 Some(field) => field.input.update(cx, |input, cx| input.focus(window, cx)),
                 None => self.take_focus(window, cx),
             }
+        }
+        if decides {
+            self.open_differences(None, window, cx);
         }
     }
 
@@ -518,6 +543,7 @@ impl MainView {
         self.vm.refresh(self.state.read(cx), &Self::surroundings());
         self.close_menu(window, cx);
         self.leave_news(cx);
+        self.slip_answers(None, cx);
         // The card has the name of an entry on it.
         cx.stop_active_drag(window);
         if self.carrying.take().is_some() {
@@ -538,6 +564,7 @@ impl MainView {
             state: _,
             host: _,
             vm,
+            held_file: _,
             search,
             window: _,
             editor,
@@ -554,6 +581,7 @@ impl MainView {
             sidebar_shown: _,
             buttons: _,
             menu,
+            offers,
             row_menu,
             shown_menu,
             keys_wait,
@@ -577,6 +605,7 @@ impl MainView {
             news_in_short,
             typed_since_deleting,
             settled,
+            wish,
             noticed,
             session: _,
             covered: _,
@@ -597,6 +626,7 @@ impl MainView {
         *editor = None;
         (*cursors, *presses, *mouse_is_down, *pressed_at) = Default::default();
         (*menu, *row_menu, *shown_menu, *keys_wait) = Default::default();
+        offers.clear();
         (*copied, *face, *own_copies, *waiting) = Default::default();
         (*told, *first_star, *deleting) = Default::default();
         (*news, *news_in_short) = Default::default();
@@ -604,6 +634,7 @@ impl MainView {
         (*naming, *typed_since_deleting) = Default::default();
         (*led_by_a_key, *keys_came_to_the_list) = Default::default();
         (*settled, *noticed, *rested) = (Settled::default(), Noticed::default(), true);
+        *wish = None;
         (*flash, *ends, *told_ends, *rest) = Default::default();
         security.ends = None;
         security.ways.clear();
@@ -678,6 +709,7 @@ impl MainView {
         let open = self.whats_new.as_ref();
         self.vm
             .offers(open.and_then(|open| open.pane.read(cx).offered().cloned()));
+        self.hear_what_is_settled(cx);
         let refreshed = self.vm.refresh(self.state.read(cx), &Self::surroundings());
         self.follow_the_way(refreshed.came_back, window, cx);
         let now = Settled {
@@ -685,6 +717,7 @@ impl MainView {
             versions: self.vm.shown_versions(),
             question: self.vm.decides_about(),
             selected: self.vm.selected().cloned(),
+            decides_on: self.vm.decides_on(),
             list: Some((
                 self.vm.apart(),
                 self.vm.place().clone(),
@@ -694,6 +727,11 @@ impl MainView {
         };
         self.heads_follow(window, cx);
         let before = std::mem::replace(&mut self.settled, now);
+        let left = before.decides_on;
+        if let Some(left) = left.filter(|_| left != self.settled.decides_on) {
+            // Whatever they wanted to do first, they are somewhere else now.
+            self.state.update(cx, |state, _| state.forget_then(left));
+        }
         let moved = before.selected != self.settled.selected;
         self.keys_came_to_the_list &= self.settled.selected.is_none();
         if before.page != self.settled.page {
@@ -715,12 +753,10 @@ impl MainView {
         if before.question != self.settled.question {
             self.another_question(by_hand, window, cx);
         }
-        // The folder or the vault it was about is gone, or there is nothing to
-        // choose from any more.
-        if self
-            .menu
-            .is_some_and(|menu| self.menu_rows(menu.kind).is_empty())
-        {
+        // The folder or the vault it was about is gone, or there is something else
+        // to choose from by now.
+        self.accounts_follow(cx);
+        if self.has_other_commands() {
             self.menu_goes(by_hand, window, cx);
         }
         // A question belongs to what was on the screen, and that is another
@@ -771,6 +807,7 @@ impl MainView {
         }
         self.ends_later(cx);
         self.care_settled(window, cx);
+        self.answer_on_the_slip(cx);
     }
 
     /// The question whether to delete something for good is about that as it
@@ -819,7 +856,7 @@ impl MainView {
     /// The same, after somebody did something. What an earlier press led to
     /// is no longer the news.
     fn acted(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.news.is_some() {
+        if self.news.is_some() || self.host.notices.read(cx).has_an_answer() {
             self.set_news(None, None, cx);
         }
         let told = &mut self.told;
@@ -854,10 +891,39 @@ impl MainView {
         self.rows_pane.update(cx, |_, cx| cx.notify());
     }
 
+    /// A file is held over the window, or none any more. The shell says so in
+    /// every frame it draws, with this view in it.
+    pub(crate) fn is_under(&mut self, held: Option<HeldFile>) {
+        self.held_file = held;
+    }
+
     /// Says in the head of the list what could not be done. The text names
     /// no value.
-    fn say(&mut self, words: impl Into<SharedString>, cx: &mut Context<Self>) {
+    pub(crate) fn say(&mut self, words: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.set_news(Some(words.into()), None, cx);
+    }
+
+    /// `words` are no longer true. Something newer in their place stays.
+    pub(crate) fn says_no_longer(&mut self, words: &SharedString, cx: &mut Context<Self>) {
+        if self.news.as_ref() == Some(words) {
+            self.set_news(None, None, cx);
+        }
+    }
+
+    /// A vault without an entry has no list whose head could say the news, so
+    /// the slip does, for as long as the head would.
+    fn answer_on_the_slip(&mut self, cx: &mut Context<Self>) {
+        if !self.starts() {
+            self.slip_answers(None, cx);
+        } else if let Some(words) = self.news.take() {
+            self.news_in_short = None;
+            self.slip_answers(Some(words), cx);
+        }
+    }
+
+    fn slip_answers(&self, words: Option<SharedString>, cx: &mut Context<Self>) {
+        let notices = &self.host.notices;
+        notices.update(cx, |notices, cx| notices.answers(words, cx));
     }
 
     /// The news and what is short for it come and go together. A page in the
@@ -872,6 +938,10 @@ impl MainView {
             self.leave_news(cx);
         }
         (self.news, self.news_in_short) = (news, in_short);
+        match self.news {
+            Some(_) => self.answer_on_the_slip(cx),
+            None => self.slip_answers(None, cx),
+        }
         self.draw_head(cx);
     }
 
@@ -1305,6 +1375,8 @@ impl Render for MainView {
                     .child(pane(&self.sidebar_pane, full, window)),
             );
         }
+        let below = self.slip(window, cx).map(Laid::into_element);
+        let held = self.held_file.as_ref().map(HeldFile::area);
         div()
             .id("main-window")
             .debug_selector(|| "fp-main-window".into())
@@ -1317,7 +1389,7 @@ impl Render for MainView {
                     .top_0()
                     .left_0(),
             )
-            .child(ground)
+            .child(ground.below(below).over(held))
             .children(self.row_menu(&cx.weak_entity(), window, cx))
     }
 }

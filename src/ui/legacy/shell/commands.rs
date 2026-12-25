@@ -32,6 +32,13 @@ impl Commands<'_, '_> {
         self
     }
 
+    /// What a command does before anything that covers the entry, or the entry
+    /// itself, may turn it away.
+    fn first<A: Action>(mut self, run: Run<A>) -> Self {
+        self.root = self.root.capture_action(self.cx.listener(run));
+        self
+    }
+
     /// A command that copies a value of the entry that is selected.
     fn copies_from_the_entry<A: Action>(self, run: Run<A>) -> Self {
         self.while_seen(|| tr!("entry.covered.nothing_copied"), run)
@@ -49,8 +56,11 @@ impl Commands<'_, '_> {
         let listener = self.cx.listener(move |shell, action: &A, window, cx| {
             if shell.lock_screen_fades() {
                 // It is gone in a moment, and nobody has read an entry yet.
-            } else if shell.state.read(cx).overlay().is_active() {
-                window.push_notification(refusal(), cx);
+            } else if shell.is_covered(cx) {
+                shell.tell(refusal(), window, cx);
+            } else if shell.has_the_new_window() && shell.state.read(cx).open_vault().is_none() {
+                // The lock screen is there, and no entry is behind it.
+                shell.tell(tr!("typing.unlock_first"), window, cx);
             } else {
                 run(shell, action, window, cx);
             }
@@ -104,6 +114,7 @@ impl AppShell {
             .acts_on_the_entry(Self::on_action_delete_entry)
             .acts_on_the_entry(Self::on_action_duplicate_entry)
             .acts_on_the_entry(Self::on_action_move_entry_to_group)
+            .first(Self::before_auto_type_for_selected)
             .acts_on_the_entry(Self::on_action_perform_auto_type_for_selected)
             .root
     }

@@ -1,0 +1,149 @@
+//! Each button that a page draws changes something or leads somewhere.
+
+use std::collections::BTreeSet;
+
+use super::turning::ends_with;
+use super::*;
+use crate::app::SyncStatus;
+use crate::app::connect::{again, copy};
+use crate::sync::config::SyncProvider;
+
+/// Presses what the page has, one button after the other, each on a page of its
+/// own.
+fn press_all(
+    app: &copies::Bench,
+    about: About,
+    what: &str,
+    show: &dyn Fn(&mut TestAppContext),
+    cx: &mut TestAppContext,
+) -> BTreeSet<String> {
+    let mut pressed = BTreeSet::new();
+    let mut at = 0;
+    loop {
+        // Nothing is left of the one before.
+        if handle(cx).is_some() {
+            with(cx, |view, window, cx| view.close(window, cx));
+        }
+        ask_for(about, app.vault(), cx);
+        show(cx);
+        read(cx);
+        let Some(act) = page(cx).acts().get(at).copied() else {
+            return pressed;
+        };
+        at += 1;
+        cx.write_to_clipboard(ClipboardItem::new_string("before".into()));
+        cx.update(|cx| cx.open_url(""));
+        finder::shown::take();
+        let has_turned = with(cx, |view, window, cx| {
+            let before = (view.at, view.page(None, cx));
+            view.run(act, window, cx);
+            before != (view.at, view.page(None, cx))
+        });
+        let copied = cx.read_from_clipboard().and_then(|item| item.text());
+        let has_a_dialog = cx.did_prompt_for_new_path();
+        if has_a_dialog {
+            cx.simulate_new_path_selection(|_| None);
+        }
+        let is_noticed = has_turned
+            || copied.as_deref() != Some("before")
+            || cx.opened_url().is_some_and(|address| !address.is_empty())
+            || !finder::shown::take().is_empty()
+            || has_a_dialog
+            || handle(cx).is_none();
+        assert!(is_noticed, "{act:?} on {what} does nothing");
+        pressed.insert(format!("{act:?}"));
+    }
+}
+
+#[gpui::test]
+fn every_button_of_a_copy_does_something(cx: &mut TestAppContext) {
+    if !run_in_own_home(module_path!(), "every_button_of_a_copy_does_something") {
+        return;
+    }
+    prepare(cx);
+    let app = copies::without_a_window("window-buttons", cx);
+    let mut pressed = BTreeSet::new();
+    let every_page = || copy::tests::every_page_of(&app.vault(), "nora");
+    for number in 0..every_page().len() {
+        let copy = || every_page().remove(number);
+        let show = |cx: &mut TestAppContext| {
+            // The copy of the button before.
+            app.state.update(cx, |state, cx| {
+                let done = state.disconnect_sync_for(&app.vault(), cx);
+                done.expect("nothing else goes on");
+            });
+            cx.run_until_parked();
+            with(cx, |view, _, cx| {
+                let Steps::Copy(service) = &view.steps else {
+                    panic!("a copy");
+                };
+                service.update(cx, |service, cx| service.show_for_test(copy(), cx));
+            });
+        };
+        let what = format!("{:?} {:?}", copy().page(), copy().cloud());
+        pressed.extend(press_all(&app, About::Copy, &what, &show, cx));
+    }
+    for act in [
+        "Create",
+        "TryAgain",
+        "OtherFolder",
+        "SignInForIt",
+        "SystemSettings",
+    ] {
+        assert!(pressed.contains(act), "never {act}: {pressed:?}");
+    }
+    app.end();
+}
+
+#[gpui::test]
+fn every_button_of_signing_in_again_does_something(cx: &mut TestAppContext) {
+    prepare(cx);
+    let app = copies::without_a_window("window-buttons-again", cx);
+    let mut pressed = BTreeSet::new();
+    let how = [
+        SyncStatus::Idle,
+        SyncStatus::Waiting,
+        SyncStatus::Failed("Nobody answers".into()),
+    ];
+    for number in 0..again::tests::every_page("nora").len() {
+        let again = || again::tests::every_page("nora").remove(number);
+        for how in &how {
+            let show = |cx: &mut TestAppContext| {
+                ends_with(how.clone(), &app, cx);
+                with(cx, |view, _, cx| {
+                    let Steps::Again(service) = &view.steps else {
+                        panic!("signing in again");
+                    };
+                    service.update(cx, |service, cx| service.show_for_test(again(), cx));
+                });
+            };
+            let what = format!("{:?}", again().page());
+            pressed.extend(press_all(&app, About::SignInAgain, &what, &show, cx));
+        }
+    }
+    for act in ["TryAgain", "NewCode", "ToTheBrowser", "AskTheIt", "Done"] {
+        assert!(pressed.contains(act), "never {act}: {pressed:?}");
+    }
+    app.end();
+}
+
+#[gpui::test]
+fn every_button_of_the_way_to_another_mac_does_something(cx: &mut TestAppContext) {
+    prepare(cx);
+    let app = copies::without_a_window("window-buttons-elsewhere", cx);
+    let mut pressed = BTreeSet::new();
+    let address = "https://nordhafen.sharepoint.com/sites/Beratung/Dokumente/Haus.kdbx";
+    for provider in [SyncProvider::ICloudDrive, SyncProvider::SharePoint] {
+        let none = String::new();
+        let settings = SyncConfig {
+            provider,
+            ..SyncConfig::new_icloud(app.vault(), address.into(), none.clone(), none)
+        };
+        crate::sync::config::save(&settings).unwrap();
+        let what = format!("{provider:?}");
+        pressed.extend(press_all(&app, About::Elsewhere, &what, &|_| {}, cx));
+    }
+    let all = ["CopyLink", "Done", "ShowTheCopy"].map(String::from);
+    assert_eq!(pressed, BTreeSet::from(all));
+    app.end();
+}

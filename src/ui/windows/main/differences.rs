@@ -23,13 +23,15 @@ use crate::keepass::merge::question::{Thing, What};
 use crate::platform::key_repeat;
 use crate::ui::ds::components::main_window::{
     Answer, Answers, Doubt, Edge, EitherWay, EntryColumn, EntryShape, EntryTile, EntryTitle,
-    EntryTop, FieldLine, FieldName, HeldBlock, MainAction, MoreBelow, NoteText, QuietVerb,
-    WhyAsked, differ_at,
+    EntryTop, FieldLine, FieldName, HeldBlock, MainAction, MoreBelow, NoteText,
+    Notice as NoticeLine, NoticeTone, QuietVerb, WhyAsked, differ_at,
 };
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::u;
-use crate::ui::vm::main::differences::{DifferencePage, DoubtVm, OnceVm, SideVm, TwoSides, Value};
+use crate::ui::vm::main::differences::{
+    DifferencePage, DoubtVm, OnceVm, Outcome, SideVm, TwoSides, Value,
+};
 use crate::{tp, tr};
 
 /// What somebody can press on the page.
@@ -42,7 +44,8 @@ pub(super) enum Press {
     OpenWebsite,
     /// Leads on down the page, until all of it was on the screen.
     ReadOn,
-    /// Leads to the next question, once this one has an answer.
+    /// Leads to the next question, once this one has an answer. When the
+    /// answers could not be saved, it tries again.
     GoOn,
     Later,
 }
@@ -267,12 +270,13 @@ impl Asking<'_> {
                     window.defer(cx, |window, _| window.refresh());
                 }
             });
-        let asks = match self.goes_on() {
-            Some(next) => asks.child(next),
-            None => asks,
-        };
+        let asks = asks
+            .when_some(self.not_saved(), |asks, line| asks.child(line))
+            .when_some(self.goes_on(), |asks, next| asks.child(next));
+        // Nothing waits any more while it saves.
+        let later = (page.outcome != Some(Outcome::Saving)).then(|| later.into_any_element());
         let column = EntryColumn::new("main-difference", tr!("differences.name"), shape)
-            .verbs([later.into_any_element()])
+            .verbs(later)
             .scroll(self.scroll)
             .edge(edge)
             .child(top)
@@ -509,26 +513,45 @@ impl Asking<'_> {
             }
         });
         let look_first = page.look_first.as_ref().filter(|_| waits);
-        let saved = (!waits).then(|| page.saved.clone());
+        let saved = page.saved.clone().filter(|_| !waits);
+        let is_over = page.outcome.is_some();
+        let saving = page.outcome == Some(Outcome::Saving);
+        let saving = saving.then(|| tr!("main.edit.on_its_way"));
         let mut says = page.fate.clone();
         // Both are what somebody has to know before anything else.
         if let (Some(look_first), Some(first)) = (look_first, says.first_mut()) {
             *first = format!("{look_first} {first}").into();
         }
         Answers::new("difference-answers", self.shape, page.question.clone(), two)
-            .wait(waits)
+            .wait(waits || is_over)
             .loses(page.loses)
-            .fate(says.into_iter().chain(saved))
+            .fate(says.into_iter().chain(saved).chain(saving))
     }
 
-    /// What leads on, the one copper thing of the page.
+    /// Why the answers are not in the file, in the place of what they do.
+    fn not_saved(&self) -> Option<gpui::Div> {
+        let Some(Outcome::NotSaved { says, .. }) = &self.page.outcome else {
+            return None;
+        };
+        let (tone, icon) = (NoticeTone::Danger, FpIcon::StatusDanger);
+        let line = NoticeLine::new("difference-not-saved", self.shape, tone, icon, says.clone());
+        Some(div().pt(u(dimension::SPACE_12)).child(line))
+    }
+
+    /// What leads on, the one copper thing of the page: to the next question,
+    /// or to one more try.
     fn goes_on(&self) -> Option<gpui::Div> {
-        let next = self.page.next.as_ref()?;
-        let button = MainAction::new("difference-next", self.shape, next.label.clone())
-            // The list shows which one is next, so half a name says no more.
-            .short(tr!("security.saved.next_short"))
-            .last()
-            .on_click(self.on(Press::GoOn));
+        let page = self.page;
+        let button = if let Some(Outcome::NotSaved { again, trying, .. }) = &page.outcome {
+            let why_not = trying.then(|| tr!("main.edit.on_its_way"));
+            MainAction::new("difference-again", self.shape, again.clone()?).why_not(why_not)
+        } else {
+            let next = page.next.as_ref()?;
+            MainAction::new("difference-next", self.shape, next.label.clone())
+                // The list shows which one is next, so half a name says no more.
+                .short(tr!("security.saved.next_short"))
+        };
+        let button = button.last().on_click(self.on(Press::GoOn));
         let above = if self.shape.brief() {
             dimension::SPACE_12
         } else {

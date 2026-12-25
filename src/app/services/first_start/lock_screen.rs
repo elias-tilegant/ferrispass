@@ -1,5 +1,5 @@
 //! The lock screen of the start window, for a file that was chosen and for a
-//! shared vault that was joined.
+//! vault that was joined or fetched.
 //!
 //! In a first start it is the lock screen of the app: the state has one, and
 //! this passes on what the page asks and says. For one more vault the main
@@ -15,16 +15,19 @@ use zeroize::Zeroizing;
 
 use super::FirstStartService;
 use crate::app::start::flow::Step;
-use crate::app::state::{UnlockPrompt, VaultStatus};
+use crate::app::state::{Fetching, UnlockPrompt, VaultStatus};
 use crate::app::time::wall_clock;
 use crate::app::unlock::failure::UnlockFailure;
 use crate::app::unlock::password::{self, KeyFile, Opened};
 use crate::keepass::KeePassRepository;
 use crate::keepass::limits::KdfCost;
 
-/// The lock screen of a shared vault beside the main window.
+/// The lock screen of one more vault beside the main window.
 pub(super) struct Beside {
     vault: PathBuf,
+    /// The vault comes from iCloud Drive and is not here yet. Dropped with the
+    /// page, and then it does not come any more.
+    on_its_way: Option<Fetching>,
     /// The one next to the vault.
     key_file: Option<PathBuf>,
     failure: Option<UnlockFailure>,
@@ -40,11 +43,29 @@ impl Beside {
         Self {
             key_file: KeePassRepository::suggested_keyfile(vault),
             vault: vault.to_path_buf(),
+            on_its_way: None,
             failure: None,
             cost: None,
             check: None,
             opening: None,
         }
+    }
+
+    /// For a vault that will be at `vault` once it was fetched.
+    pub fn on_its_way(vault: &Path, fetching: Fetching) -> Self {
+        Self {
+            on_its_way: Some(fetching),
+            ..Self::new(vault)
+        }
+    }
+
+    /// The vault is here now, and with it maybe a key file.
+    pub fn arrived(&mut self) {
+        *self = Self::new(&self.vault);
+    }
+
+    pub fn is_here(&self) -> bool {
+        self.on_its_way.is_none()
     }
 
     pub fn vault(&self) -> &Path {
@@ -57,7 +78,7 @@ impl Beside {
 
     fn prompt(&self) -> Option<UnlockPrompt> {
         let key_file = || self.key_file.clone();
-        (!self.is_opening())
+        (self.is_here() && !self.is_opening())
             .then(|| UnlockPrompt::new(&self.vault, key_file(), self.failure, self.cost))
     }
 }
@@ -72,7 +93,10 @@ impl FirstStartService {
             VaultStatus::Error { .. } => false,
             _ => state.current_vault_path() == self.opened,
         };
-        self.beside.is_some() || self.opened.is_some() && is_shown()
+        match &self.beside {
+            Some(beside) => beside.is_here(),
+            None => self.opened.is_some() && is_shown(),
+        }
     }
 
     /// The vault that waits for its password. `None` while there is none, and

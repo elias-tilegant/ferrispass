@@ -6,9 +6,9 @@ use std::collections::HashMap;
 use zeroize::Zeroizing;
 
 use super::super::differences::{Press, Stops};
-use super::differences_list::to_decide;
 use super::*;
 use crate::app::actions::{CopyPassword, CopyUsername, MainShowPassword};
+use crate::app::differences::made_up::MadeUp;
 use crate::app::services::one_time_code::{self, test_clock};
 use crate::app::settings::{TextSize, ThemeChoice};
 use crate::i18n::{Language, shown_in};
@@ -24,10 +24,10 @@ use crate::ui::vm::question::QUESTION_RESTS;
 const SIDES: [Side; 2] = [Side::Local, Side::Remote];
 
 /// Longer than an answer has to stand there.
-const A_MOMENT: Duration = Duration::from_millis(400);
+pub(super) const A_MOMENT: Duration = Duration::from_millis(400);
 
 /// The window with these questions, the first of them on the page.
-fn asks(cx: &mut TestAppContext, questions: Vec<Question>) -> App {
+pub(super) fn asks(cx: &mut TestAppContext, questions: Vec<Question>) -> App {
     let (vault, _) = asked::one_of_each();
     let app = open(cx, vault);
     app.lock_screen_is_gone(cx);
@@ -39,9 +39,15 @@ fn asks(cx: &mut TestAppContext, questions: Vec<Question>) -> App {
     app
 }
 
+/// This question and another one that stays open: the last answer would put two
+/// vaults together that do not have it.
+fn and_another(question: Question) -> Vec<Question> {
+    vec![question, asked::settings(false)]
+}
+
 impl App {
     /// A press on the page, by the mouse.
-    fn presses(&self, cx: &mut TestAppContext, press: Press) {
+    pub(in crate::ui::windows::main) fn presses(&self, cx: &mut TestAppContext, press: Press) {
         self.with(cx, |view, window, cx| {
             view.press_in_question(press, &ClickEvent::default(), window, cx);
         });
@@ -102,7 +108,7 @@ impl App {
         })
     }
 
-    fn answer_on_the_page(&self, cx: &mut TestAppContext) -> Option<Side> {
+    pub(super) fn answer_on_the_page(&self, cx: &mut TestAppContext) -> Option<Side> {
         self.view.read_with(cx, |view, _| {
             let page = view.vm.difference().expect("a question");
             let mut answers = page.answers.iter();
@@ -110,12 +116,12 @@ impl App {
         })
     }
 
-    fn is_on_the_list(&self, cx: &mut TestAppContext) -> bool {
+    pub(super) fn is_on_the_list(&self, cx: &mut TestAppContext) -> bool {
         self.with(cx, |view, window, _| view.list_focus.is_focused(window))
     }
 
     /// What the page is about and what differs.
-    fn page_says(&self, cx: &mut TestAppContext) -> Option<String> {
+    pub(super) fn page_says(&self, cx: &mut TestAppContext) -> Option<String> {
         self.view.read_with(cx, |view, _| {
             let page = view.vm.difference()?;
             Some(format!("{}: {}", page.name, page.what))
@@ -232,8 +238,9 @@ fn nothing_shows_under_a_cover(cx: &mut TestAppContext) {
     app.lock(cx);
     let shown = app.passwords_that_show(cx);
     assert!(shown.iter().all(Option::is_none));
-    let left = app.view.read_with(cx, |view, _| {
-        view.vm.value_of_side(&What::Password, Side::Local)
+    let left = app.view.read_with(cx, |view, cx| {
+        let state = view.state.read(cx);
+        view.vm.value_of_side(state, &What::Password, Side::Local)
     });
     assert!(left.is_none(), "nothing is left of the question");
 }
@@ -286,15 +293,15 @@ fn a_copy_is_from_its_side(cx: &mut TestAppContext) {
         assert!(app.copied().as_deref() == Some(secret));
         assert!(app.is_on_the_list(cx), "after a click");
         let other = SIDES.into_iter().find(|other| *other != side);
-        app.view.read_with(cx, |view, _| {
-            let face = |side| view.copy_of_side(&What::Password, side).0;
+        app.view.read_with(cx, |view, cx| {
+            let face = |side| view.copy_of_side(&What::Password, side, cx).0;
             assert!(matches!(face(side), copy::Face::Running(_)));
             assert_eq!(face(other.expect("two")), copy::Face::Nothing);
-            assert!(view.copy_elsewhere().is_none(), "its line says it");
+            assert!(view.copy_elsewhere(cx).is_none(), "its line says it");
         });
         app.keys(cx, "down");
-        let said = app.view.read_with(cx, |view, _| {
-            let (copied, _) = view.copy_elsewhere().expect("the head says it");
+        let said = app.view.read_with(cx, |view, cx| {
+            let (copied, _) = view.copy_elsewhere(cx).expect("the head says it");
             copied.label.clone()
         });
         assert_eq!(said, name);
@@ -390,9 +397,10 @@ fn a_code_is_copied_and_never_its_key(cx: &mut TestAppContext) {
     for (side, key) in SIDES.into_iter().zip(keys) {
         app.presses(cx, Press::Copy(What::OneTimeKey, side));
         assert!(app.copied() == Some(of(cx, key)));
-        let key = app
-            .view
-            .read_with(cx, |view, _| view.vm.value_of_side(&What::OneTimeKey, side));
+        let key = app.view.read_with(cx, |view, cx| {
+            let state = view.state.read(cx);
+            view.vm.value_of_side(state, &What::OneTimeKey, side)
+        });
         assert!(key.is_none());
     }
     app.presses(cx, Press::Show(What::OneTimeKey, Side::Local));
@@ -485,9 +493,10 @@ fn an_answer_is_not_for_what_came_since(cx: &mut TestAppContext) {
     let app = asks(cx, vec![asked::two_passwords()]);
     let vault = app.vault_id(cx);
     app.with(cx, |view, window, cx| {
-        let all = to_decide(vec![asked::two_passwords()], HashMap::new());
         // Nobody has drawn it yet.
-        view.vm.decide_for_test(vault, all);
+        view.state.update(cx, |state, _| {
+            state.make_up(vault, MadeUp::new(vec![asked::two_passwords()]));
+        });
         let click = ClickEvent::default();
         for press in [
             Press::Answer(Side::Remote),
@@ -507,7 +516,8 @@ fn an_answer_is_not_for_what_came_since(cx: &mut TestAppContext) {
 /// screen. A click on it leads on, and another question begins anew.
 #[gpui::test]
 fn an_answer_waits_for_the_rest(cx: &mut TestAppContext) {
-    let app = asks(cx, vec![asked::all_different_without_versions()]);
+    let long = asked::all_different_without_versions();
+    let app = asks(cx, vec![long, asked::settings(true)]);
     app.in_a_small_window(cx);
     let goes_on = |cx: &mut TestAppContext| app.at(cx, "fp-more-below").is_some();
     let mut presses = 0;
@@ -539,7 +549,7 @@ fn an_answer_waits_for_the_rest(cx: &mut TestAppContext) {
 /// still for the verb.
 #[track_caller]
 fn goes_on_to_the_answers(cx: &mut TestAppContext, question: Question) {
-    let app = asks(cx, vec![question]);
+    let app = asks(cx, and_another(question));
     app.in_a_small_window(cx);
     app.wait(cx, A_MOMENT);
     app.focus_the_verb_that_leads_on(cx);
@@ -594,7 +604,7 @@ fn the_wheel_does_not_leave_the_keyboard_on_nothing(cx: &mut TestAppContext) {
 #[gpui::test]
 fn another_password_begins_the_page_anew(cx: &mut TestAppContext) {
     let [before, after] = asked::a_secret_changes(asked::LATER_PASSWORD);
-    let app = asks(cx, vec![before]);
+    let app = asks(cx, and_another(before));
     app.scroll_page(cx, 4_000.);
     app.wait(cx, A_MOMENT);
     app.click_on(cx, "fp-answer-1");
@@ -603,15 +613,15 @@ fn another_password_begins_the_page_anew(cx: &mut TestAppContext) {
     app.shows_passwords(cx, true, true);
     app.presses(cx, Press::Copy(What::Password, Side::Remote));
     let face = |cx: &mut TestAppContext| {
-        app.view.read_with(cx, |view, _| {
-            let (at_the_line, _) = view.copy_of_side(&What::Password, Side::Remote);
-            (at_the_line, view.copy_elsewhere().map(|(_, face)| face))
+        app.view.read_with(cx, |view, cx| {
+            let (at_the_line, _) = view.copy_of_side(&What::Password, Side::Remote, cx);
+            (at_the_line, view.copy_elsewhere(cx).map(|(_, face)| face))
         })
     };
     let (running, elsewhere) = face(cx);
     assert!(matches!(running, copy::Face::Running(_)) && elsewhere.is_none());
 
-    app.is_asked(cx, vec![after], HashMap::new());
+    app.is_asked(cx, and_another(after), HashMap::new());
     app.shows_passwords(cx, false, false);
     assert_eq!(face(cx), (copy::Face::Nothing, Some(running)));
     app.wait(cx, A_MOMENT);
@@ -650,7 +660,7 @@ fn an_answer_that_was_given_does_not_spare_the_rest(cx: &mut TestAppContext) {
 /// to it means neither the page nor its answers.
 #[gpui::test]
 fn a_click_was_for_what_lay_over_the_page(cx: &mut TestAppContext) {
-    let app = asks(cx, vec![asked::two_passwords()]);
+    let app = asks(cx, and_another(asked::two_passwords()));
     app.with(cx, |view, window, cx| view.menu_goes(false, window, cx));
     app.eye_of(cx, Side::Local);
     app.shows_passwords(cx, false, false);
@@ -679,7 +689,7 @@ fn a_copy_is_always_told_about(cx: &mut TestAppContext) {
     let app = asks(cx, vec![two.clone()]);
     let elsewhere = |cx: &mut TestAppContext| {
         app.view
-            .read_with(cx, |view, _| view.copy_elsewhere().is_some())
+            .read_with(cx, |view, cx| view.copy_elsewhere(cx).is_some())
     };
     for (number, (what, side, after)) in [
         (What::Password, Side::Remote, one),
@@ -873,16 +883,6 @@ fn return_goes_on_with_the_next(cx: &mut TestAppContext) {
         seen.push(says);
     }
     assert_eq!(seen[count - 2], first, "from the last one to the top");
-    app.wait(cx, QUESTION_RESTS);
-    app.presses(cx, Press::Answer(Side::Remote));
-    app.wait(cx, QUESTION_RESTS);
-    app.keys(cx, "enter");
-    assert_eq!(
-        app.answer_on_the_page(cx),
-        Some(Side::Remote),
-        "all of them"
-    );
-    assert!(app.at(cx, "fp-main-action").is_none());
 }
 
 /// The button that leads on comes up with an answer. The second half of a
@@ -945,15 +945,15 @@ fn a_form_is_over_the_question(cx: &mut TestAppContext) {
     let app = asks(cx, vec![asked::two_passwords(), asked::settings(false)]);
     app.presses(cx, Press::Copy(What::Password, Side::Local));
     app.view
-        .read_with(cx, |view, _| assert!(view.copy_elsewhere().is_none()));
+        .read_with(cx, |view, cx| assert!(view.copy_elsewhere(cx).is_none()));
     app.presses(cx, Press::Answer(Side::Local));
     app.wait(cx, A_MOMENT);
     let first = app.page_says(cx);
     app.keys(cx, "cmd-n");
     assert!(app.is_editing(cx));
-    app.view.read_with(cx, |view, _| {
+    app.view.read_with(cx, |view, cx| {
         assert!(view.the_question().is_none());
-        assert!(view.copy_elsewhere().is_some());
+        assert!(view.copy_elsewhere(cx).is_some());
     });
     for press in [
         Press::Answer(Side::Remote),

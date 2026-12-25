@@ -77,7 +77,7 @@ impl MainView {
         if self.waits_for_code() {
             return Some(Says::WaitsForCode);
         }
-        if let Some((copied, face)) = self.copy_elsewhere()
+        if let Some((copied, face)) = self.copy_elsewhere(cx)
             && face != Face::Nothing
         {
             return Some(Says::Copied(copied, face));
@@ -93,7 +93,7 @@ impl MainView {
     /// What is true for all rows of "Differences", which stands under them.
     pub(super) fn what_waits(&self) -> Option<SharedString> {
         let page = self.vm.differences()?;
-        Some(page.waits(&self.vault_name()))
+        page.waits(&self.vault_name())
     }
 
     /// In how many lines it says that.
@@ -110,9 +110,11 @@ impl MainView {
     /// Whether the head of the list or the page of the entry says that the
     /// last save failed. One place says it, and the foot of the sidebar does
     /// where neither can: a vault without an entry has no list, and the page
-    /// about a version stands in the place of both.
+    /// about a version stands in the place of both. "Differences" says only
+    /// what follows from it, and the foot names it all the same.
     pub(super) fn says_what_failed(&self, cx: &App) -> bool {
         self.vm.unsaved().is_some()
+            && !self.vm.question_is_why()
             && self.list_is_on_screen()
             && (self.vm.unsaved_beside_the_page().is_none()
                 || !self.starts() && matches!(self.says(cx), Some(Says::NotSaved(_))))
@@ -269,7 +271,11 @@ impl MainView {
         cx: &mut Context<Self>,
     ) {
         self.close_menu(window, cx);
-        self.pick(key, window, cx);
+        // There is nothing left to ask about it.
+        match self.vm.entry_of_a_decided_row(key) {
+            Some(entry) => self.show_entry(&entry, window, cx),
+            None => self.pick(key, window, cx),
+        }
         self.focus_list(window, cx);
         self.draw_rows(cx);
     }
@@ -1029,7 +1035,7 @@ fn difference_part(row: &DifferenceRow) -> EntryRow {
     let name = RowName::new(RowParts::new(SharedString::default(), line.says.clone()));
     let id = row_id("main-row", &row.key);
     let drawn = EntryRow::new(id, difference_tile(row), line.name.clone(), name);
-    let drawn = drawn.second(line.what.clone());
+    let drawn = drawn.second(line.what.clone()).done(row.is_saved);
     match &line.from {
         Some(from) => drawn.word(RowWord::From(from.clone())),
         None => drawn,

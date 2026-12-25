@@ -107,7 +107,7 @@ pub fn open_beside_the_new_window(cx: &mut App) -> bool {
 
 /// It happens a moment later: this is asked for in the menu, while a window is
 /// busy with that.
-fn open(cx: &mut App) {
+pub(crate) fn open(cx: &mut App) {
     cx.defer(|cx| {
         if let Some(there) = cx.try_global::<AboutWindow>().map(|open| open.0) {
             let came = there.update(cx, |_, window, _| window.activate_window());
@@ -232,7 +232,7 @@ impl AboutView {
                 }
             }),
             cx.observe_global_in::<DsTokens>(window, |view, window, cx| view.fit(window, cx)),
-            input::count_key_presses(window, cx),
+            input::follow(window, cx),
         ];
         let content = Content::of(Page::About, None).expect("the first page is always there");
         let mut view = Self {

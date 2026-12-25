@@ -23,19 +23,21 @@ use zeroize::Zeroizing;
 use super::MainView;
 use super::at_once;
 use super::copy::{Face, FromSide};
+use super::decided;
 use super::differences::{Asking, CodeLine, Press, Reading, Stops};
 use super::entry::{ALWAYS, PagePane, says_of_a_copy};
 use super::list::difference_tile;
 use super::many;
+use crate::app::OpenVaultId;
 use crate::app::services::one_time_code::{self, Copying};
 use crate::keepass::merge::Side;
-use crate::keepass::merge::question::What;
+use crate::keepass::merge::question::{Thing, What};
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::main_window::{Edge, EntryTile, FieldLine, LiveLine};
 use crate::ui::ds::icons::FpIcon;
-use crate::ui::vm::main::Page;
-use crate::ui::vm::main::differences::{DifferencePage, GoesTo, Value};
+use crate::ui::vm::main::differences::{DifferencePage, GoesTo, Outcome, Value};
+use crate::ui::vm::main::{Apart, Page};
 use crate::ui::vm::panel::{PanelError, web_url};
 
 /// What is around the focus on the page.
@@ -85,7 +87,7 @@ impl Wanted {
         let left = left.map_or(Duration::ZERO, |holds| one_time_code::left(holds, now));
         let drawn = line.draw(left, self.holds.unwrap_or(USUAL));
         let stop = self.stop.as_ref();
-        main.with_its_copy(this, drawn, stop, &line.what, line.side)
+        main.with_its_copy(this, drawn, stop, (&line.what, line.side), cx)
     }
 }
 
@@ -151,7 +153,8 @@ fn in_question(page: AnyElement) -> AnyElement {
 }
 
 impl PagePane {
-    /// The page about a question, or about all of them.
+    /// The page about a question or about all of them, or the one that says that
+    /// all is decided.
     pub(super) fn difference(
         &mut self,
         main: &Entity<MainView>,
@@ -165,10 +168,11 @@ impl PagePane {
         let shape = shape.in_height(window.viewport_size().height, text_size);
         let Some((page, number)) = asked.zip(view.vm.difference_number()) else {
             self.decides = Decides::default();
-            let scroll = self.scroll_handle();
-            return at_once::page(view, &self.main, shape, scroll)
-                .or_else(|| many::page(view, &self.main, shape, scroll))
-                .map(in_question);
+            let (this, scroll) = (&self.main, self.scroll_handle());
+            let page = at_once::page(view, this, shape, scroll);
+            let page = page.or_else(|| many::page(view, this, shape, scroll));
+            let page = page.or_else(|| decided::page(view, this, shape, scroll));
+            return page.map(in_question);
         };
         // Nothing counts down under a dialog.
         let counts = !view.covered;
@@ -192,7 +196,7 @@ impl PagePane {
         let code = |line: CodeLine| {
             let stop = self.decides.side_focus(&line.what, line.side);
             let wanted = Wanted {
-                holds: view.vm.period_of_side(line.side),
+                holds: view.vm.period_of_side(view.state.read(cx), line.side),
                 stop: stop.cloned(),
                 line,
             };
@@ -222,7 +226,7 @@ impl PagePane {
             shown: &shown,
             says_copy: &|line, what, side| {
                 let stop = self.decides.side_focus(what, side);
-                view.with_its_copy(this, line, stop, what, side)
+                view.with_its_copy(this, line, stop, (what, side), cx)
             },
             code: &code,
             on_press: Rc::new(move |press, click, window, cx| {
@@ -302,7 +306,9 @@ impl MainView {
     ) -> Option<Zeroizing<String>> {
         let now = cx.background_executor().now();
         let shows = self.is_shown() && self.vm.shows_side(what, side, now);
-        shows.then(|| self.vm.value_of_side(what, side)).flatten()
+        shows
+            .then(|| self.vm.value_of_side(self.state.read(cx), what, side))
+            .flatten()
     }
 
     /// `line` with what it says of a copy of its value, and the stop of its
@@ -312,14 +318,14 @@ impl MainView {
         this: &WeakEntity<Self>,
         line: FieldLine,
         stop: Option<&FocusHandle>,
-        what: &What,
-        side: Side,
+        (what, side): (&What, Side),
+        cx: &App,
     ) -> FieldLine {
         let line = match stop {
             Some(stop) => line.focus_handle(stop.clone()),
             None => line,
         };
-        let (face, flash) = self.copy_of_side(what, side);
+        let (face, flash) = self.copy_of_side(what, side, cx);
         let name = self
             .vm
             .difference()
@@ -366,7 +372,7 @@ impl MainView {
             }
             Press::Copy(what, side) => self.copy_side(what, side, window, cx),
             Press::Answer(side) => {
-                self.vm.answer_question(side);
+                self.give_the_answer(side, cx);
                 self.acted(window, cx);
             }
             Press::OpenWebsite => self.open_website_in_question(window, cx),
@@ -378,6 +384,19 @@ impl MainView {
             Press::Later => {}
         }
         self.back_to_the_list(click, window, cx);
+    }
+
+    /// The app notes it for what was on the screen, and nothing if that has
+    /// changed since. The last one saves.
+    fn give_the_answer(&mut self, side: Side, cx: &mut Context<Self>) {
+        let Some(asked) = self.vm.answering(side) else {
+            return;
+        };
+        self.state.update(cx, |state, cx| {
+            for thing in &asked.things {
+                state.answer_difference(asked.vault, thing, side, asked.stamp, cx);
+            }
+        });
     }
 
     /// The verb that led on is gone, and the keyboard was on it. It goes to the
@@ -423,9 +442,47 @@ impl MainView {
         }
     }
 
+    /// To the question about the entry that is read or edited, or else to the
+    /// first one without an answer. Returns whether there is one.
+    pub(super) fn go_and_decide(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let entry = self.edited().or_else(|| self.shown().cloned());
+        let state = self.state.read(cx);
+        let shown = state.open_vault().map(|vault| vault.id());
+        let vault = shown.and_then(|shown| OpenVaultId::of(shown.session()));
+        let Some(all) = vault.and_then(|vault| state.differences(vault)) else {
+            return false;
+        };
+        let id = entry.and_then(|key| uuid::Uuid::parse_str(key.as_str()).ok());
+        let about = id.map(Thing::Entry);
+        let about = about.filter(|thing| all.question(thing).is_some());
+        self.open_differences(about.as_ref(), window, cx);
+        true
+    }
+
     /// The next question without an answer, or the page about all that are
-    /// left. The keyboard is in the list, and never on one of the answers.
+    /// left. The keyboard is in the list, and never on one of the answers. Or
+    /// one more try, if all of them have one and the file has none.
     fn go_on_deciding(&mut self, click: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.vm.all_decided().is_some() {
+            return self.go_on_from_all_decided(window, cx);
+        }
+        let page = self.vm.difference().cloned();
+        if let Some(outcome) = page.as_ref().and_then(|page| page.outcome.as_ref()) {
+            let again = matches!(
+                outcome,
+                Outcome::NotSaved {
+                    again: Some(_),
+                    trying: false,
+                    ..
+                }
+            );
+            if let Some(Apart::Differences(vault)) = self.vm.apart().filter(|_| again) {
+                self.state
+                    .update(cx, |state, cx| state.retry_differences(vault, cx));
+                self.acted(window, cx);
+            }
+            return;
+        }
         match self.vm.goes_on_to() {
             None => return,
             Some(GoesTo::Row(key)) => self.go_on_with_row(&key, window, cx),
@@ -461,7 +518,8 @@ impl MainView {
 
     fn open_website_in_question(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.acted(window, cx);
-        let website = self.vm.value_of_side(&What::Website, Side::Local);
+        let state = self.state.read(cx);
+        let website = self.vm.value_of_side(state, &What::Website, Side::Local);
         match website.and_then(|website| web_url(&website)) {
             Some(url) => cx.open_url(&url),
             None => self.say(PanelError::WebsiteFailed.text(), cx),
@@ -519,7 +577,7 @@ impl MainView {
             );
             return;
         }
-        let value = self.vm.value_of_side(&what, side);
+        let value = self.vm.value_of_side(self.state.read(cx), &what, side);
         match value.filter(|value| !value.trim().is_empty()) {
             Some(value) => {
                 let clears_after = Self::clear_after(cx);
@@ -533,7 +591,7 @@ impl MainView {
     /// starts.
     fn copy_code_of_side(&mut self, side: Side, cx: &mut Context<Self>) -> Option<Duration> {
         let now = one_time_code::now(cx);
-        let Some(otp) = self.vm.code_of_side(side, now) else {
+        let Some(otp) = self.vm.code_of_side(self.state.read(cx), side, now) else {
             self.nothing_to_copy(&What::OneTimeKey, side, cx);
             return None;
         };
@@ -563,26 +621,28 @@ impl MainView {
 
     /// The line of the page with this side as it is now, if it is one that
     /// tells of a copy.
-    pub(super) fn line_of_side(&self, what: &What, side: Side) -> Option<FromSide> {
+    pub(super) fn line_of_side(&self, what: &What, side: Side, cx: &App) -> Option<FromSide> {
         let page = self.vm.difference()?;
         page.copies(what, side).then_some(())?;
         Some(FromSide {
             what: what.clone(),
             side,
-            value: self.vm.fingerprint_of_side(what, side)?,
+            value: self
+                .vm
+                .fingerprint_of_side(self.state.read(cx), what, side)?,
         })
     }
 
     /// What the copy of a side looks like at its line, and whether it was made
     /// this moment.
-    pub(super) fn copy_of_side(&self, what: &What, side: Side) -> (Face, bool) {
+    pub(super) fn copy_of_side(&self, what: &What, side: Side, cx: &App) -> (Face, bool) {
         // Every line asks this in every frame, and only one can be it.
         let is_of_it = |from: &FromSide| (&from.what, from.side) == (what, side);
         match &self.copied {
             Some(copied)
                 if copied.side.as_ref().is_some_and(is_of_it)
                     && Some(&copied.key) == self.vm.selected()
-                    && copied.side == self.line_of_side(what, side) =>
+                    && copied.side == self.line_of_side(what, side, cx) =>
             {
                 (self.face, copied.flash)
             }

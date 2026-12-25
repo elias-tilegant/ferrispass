@@ -1814,7 +1814,7 @@ const STANDARD_MESSAGES: [&str; 24] = [
 ];
 
 /// Texts that open alike on purpose.
-const MEANT_ALIKE: [&[&str]; 38] = [
+const MEANT_ALIKE: [&[&str]; 47] = [
     // Quick access and the main window name the same step, each with what its
     // keys can do: the panel's bar has room for the user and offers ⌘1, the
     // window's button and its line do not. After a question it is "anyway".
@@ -1841,16 +1841,35 @@ const MEANT_ALIKE: [&[&str]; 38] = [
     // One vault from a link, or all there are.
     &["join.looking.for_the_link", "join.looking.for_the_list"],
     // What the account may not do.
-    &["join.no_access.file", "join.no_access.may_not_search"],
+    &[
+        "connect.no_access.text",
+        "join.no_access.file",
+        "join.no_access.may_not_search",
+    ],
     // What is missing in an entry: a value to copy, a page to open.
     &["quick.error.nothing_to_copy", "quick.error.website_failed"],
     // FerrisPass did not type, or stopped, each with its own reason.
-    &["typing.order_not_understood", "typing.quick_access_is_open"],
+    &[
+        "hud.locked.what",
+        "typing.order_not_understood",
+        "typing.quick_access_is_open",
+    ],
+    // A sentence over another app, and the title of quick access.
+    &["hud.not_set_up.what", "quick.locked.not_set_up"],
+    // In a browser none is looked for, and one that is set up is not used.
+    &["typing.in_a_browser", "typing.not_used_in_a_browser"],
+    // Under the field in the settings, and as the reason why nothing is typed.
+    &[
+        "app_settings.typing.own_not_understood",
+        "typing.order_not_understood",
+    ],
     &["typing.stopped", "typing.stopped_by"],
-    // What a vault loses that is no longer shown, one thing or two.
+    // What a vault loses that is no longer shown, one thing or two, and what it
+    // has lost by then.
     &[
         "vault_settings.remove.both",
         "vault_settings.remove.touch_id",
+        "vault_settings.remove.touch_id_is_off",
     ],
     // Where the password is, and that it is about to be another one.
     &[
@@ -1858,7 +1877,11 @@ const MEANT_ALIKE: [&[&str]; 38] = [
         "vault_settings.touch_id.turned_on",
     ],
     // A place inside a sentence, and a line of its own.
-    &["start.where", "vault_settings.file.folder"],
+    &[
+        "connect.plan.in_icloud",
+        "start.where",
+        "vault_settings.file.folder",
+    ],
     // A password that was changed elsewhere too is kept, any other value not.
     &["main.edit.yours_applies", "main.edit.yours_applies_field"],
     // A row that asks for a name next, and the field that asks for it.
@@ -1893,11 +1916,6 @@ const MEANT_ALIKE: [&[&str]; 38] = [
     // Another password there, which somebody decides about, and one that a
     // sign-in was refused with.
     &["differences.entry.cloud.password", "main.action.refused"],
-    // What became of the entry in the file.
-    &[
-        "differences.entry.file.changed",
-        "differences.entry.file.deleted",
-    ],
     // What is in the file by now: another password, or another copy of the
     // vault.
     &["differences.entry.file.password", "save.why.second_name"],
@@ -1924,16 +1942,45 @@ const MEANT_ALIKE: [&[&str]; 38] = [
         "differences.at_once.about",
         "vault_settings.connect.for_vault",
     ],
-    // First what is still so, then why.
+    // Which version stays is chosen in a question or decided on a page.
+    &["save.next.unlock_to_choose", "save.next.unlock_to_decide"],
+    // First what is still so, then why. In each language something else begins
+    // like it.
     &[
+        "app_settings.shortcut.not_set_up",
+        "vault_settings.remove.not_now",
+        "vault_settings.remove.notes_stay",
         "vault_settings.remove.sign_in_stays",
         "vault_settings.remove.sync_stays",
         "vault_settings.remove.unreadable",
     ],
     &[
+        "main.field.copy_failed",
+        "vault_settings.remove.notes_stay",
+        "vault_settings.remove.sign_in_stays",
+        "vault_settings.remove.sync_stays",
+        "vault_settings.remove.unreadable",
+    ],
+    // After it, what is off by then: the sync alone, or Touch ID as well.
+    &[
+        "vault_settings.remove.both_are_off",
+        "vault_settings.remove.sync_is_off",
+    ],
+    // Why there is no copy, if FerrisPass knows it.
+    &[
+        "vault_settings.connect.no_copy",
+        "vault_settings.connect.not_copied",
+    ],
+    &[
+        "vault_settings.disconnect.not_yet",
         "vault_settings.disconnect.sign_in_stays",
         "vault_settings.disconnect.unreadable",
     ],
+    // The title of a page, and a line that says all of it.
+    &["connect.offline.title", "join.trouble.offline"],
+    &["connect.failed.title", "join.trouble.unknown"],
+    // What the settings lead to, and the page that says how.
+    &["connect.elsewhere.title", "vault_settings.elsewhere.name"],
 ];
 
 /// How many words two texts may share at their start before they count as
@@ -1942,7 +1989,11 @@ const SAME_OPENING: usize = 4;
 
 /// One message in several forms, of which a page shows the one that fits. To
 /// the rule they are one text, as the two forms of a plural are.
-const FORMS: [&str; 9] = [
+const FORMS: [&str; 13] = [
+    "connect.again.safe",
+    "connect.again.worked",
+    "connect.elsewhere.take",
+    "connect.plan.needs",
     "differences.fate",
     "differences.saved",
     "differences.why",
@@ -1953,6 +2004,17 @@ const FORMS: [&str; 9] = [
     "start.ready.vault",
     "start.where",
 ];
+
+/// What the display over another app says is a message of the main window in
+/// short, under the same name. To the rule the two are one text.
+fn long_form<'a>(key: &str, texts: &'a BTreeMap<String, String>) -> Option<&'a str> {
+    let name = key.strip_prefix("hud.")?;
+    let name = name.strip_suffix(".what").unwrap_or(name);
+    texts
+        .keys()
+        .map(|long| long.strip_suffix(".other").unwrap_or(long))
+        .find(|long| long.strip_prefix("typing.") == Some(name))
+}
 
 /// The first words of `text`, lower case, placeholders as `%`. `None` for a
 /// text too short to compare.
@@ -1986,6 +2048,7 @@ fn near_duplicates(texts: &BTreeMap<String, String>) -> Vec<String> {
                     })
                 })
                 .unwrap_or(key);
+            let message = long_form(message, texts).unwrap_or(message);
             by_opening.entry(opening).or_default().insert(message);
         }
     }

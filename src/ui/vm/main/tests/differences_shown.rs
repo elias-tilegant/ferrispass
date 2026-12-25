@@ -7,7 +7,7 @@ use std::time::Instant;
 use proptest::prelude::*;
 use uuid::Uuid;
 
-use super::super::differences::{TheQuestion, Value};
+use super::super::differences::{Other, Outcome, TheQuestion, Value};
 use super::differences::{
     LATER_CODE_KEY, LATER_PASSWORD, a_secret_changes, all_different, deleted, one_of_each,
     settings, two_passwords, two_secrets,
@@ -15,6 +15,7 @@ use super::differences::{
 use super::*;
 use crate::keepass::merge::Side;
 use crate::keepass::merge::question::{Question, Reason, Shown, Thing, What};
+use crate::ui::vm::save;
 
 const SIDES: [Side; 2] = [Side::Local, Side::Remote];
 
@@ -32,7 +33,7 @@ fn asks(questions: Vec<Question>) -> Window {
 
 impl Window {
     fn is_value(&self, what: &What, side: Side, value: &str) -> bool {
-        let held = self.vm.value_of_side(what, side);
+        let held = self.vm.value_of_side(&self.state, what, side);
         held.is_some_and(|held| *held == value)
     }
 
@@ -42,7 +43,7 @@ impl Window {
 
     /// What tells whether a side still has the value it had.
     fn values(&self) -> [Option<u64>; 4] {
-        let of = |what| SIDES.map(|side| self.vm.fingerprint_of_side(what, side));
+        let of = |what| SIDES.map(|side| self.vm.fingerprint_of_side(&self.state, what, side));
         let ([a, b], [c, d]) = (of(&What::Password), of(&What::OneTimeKey));
         [a, b, c, d]
     }
@@ -62,12 +63,14 @@ fn a_copy_gets_the_value_of_its_side() {
     assert!(window.is_value(&What::User, Side::Local, "nora"));
     assert!(window.is_value(&What::User, Side::Remote, "nora.lind"));
     for side in SIDES {
-        let key = window.vm.value_of_side(&What::OneTimeKey, side);
+        let key = window
+            .vm
+            .value_of_side(&window.state, &What::OneTimeKey, side);
         assert!(key.is_none());
-        let period = window.vm.period_of_side(side);
+        let period = window.vm.period_of_side(&window.state, side);
         assert_eq!(period, Some(seconds(30)));
     }
-    let codes = SIDES.map(|side| window.vm.code_of_side(side, seconds(5)));
+    let codes = SIDES.map(|side| window.vm.code_of_side(&window.state, side, seconds(5)));
     let [Some(here), Some(there)] = codes else {
         panic!("a code on each side");
     };
@@ -109,9 +112,7 @@ fn a_page_has_the_values_of_its_own_question() {
     window.refresh();
     assert_eq!(password(&window), [false, true]);
 
-    let (_, all) = window.vm.care.to_decide.as_mut().expect("the questions");
-    all.questions.remove(0);
-    all.stamp += 1;
+    window.changes(|all| drop(all.questions.remove(0)));
     assert_eq!(password(&window), [false, false], "it is not built yet");
     window.refresh();
     assert_eq!(password(&window), [false, true]);
@@ -163,7 +164,7 @@ fn an_answer_is_no_other_question() {
     window.vm.toggle_side(&What::Password, Side::Local, now);
     let (number, seen) = (window.number(), window.vm.the_question());
     let refreshed = {
-        window.vm.answer_question(Side::Remote);
+        window.answers(Side::Remote);
         window.refresh()
     };
     assert!(refreshed.any(), "it is drawn");
@@ -171,7 +172,7 @@ fn an_answer_is_no_other_question() {
     assert_eq!(window.shown_passwords(now), [true, false]);
     assert!(window.vm.the_question() != seen);
     let again = window.vm.the_question();
-    window.vm.answer_question(Side::Remote);
+    window.answers(Side::Remote);
     assert!(!window.refresh().any(), "the same answer is none");
     assert!(window.vm.the_question() == again);
 
@@ -293,12 +294,20 @@ fn no_value_is_from_a_question_nobody_has_seen() {
     let [before, after] = a_secret_changes(LATER_PASSWORD);
     let mut window = asks(vec![before]);
     assert!(window.is_value(&What::Password, Side::Remote, "s3cret-there"));
-    let (_, all) = window.vm.care.to_decide.as_mut().expect("the questions");
-    all.questions = vec![after];
-    all.stamp += 1;
+    window.changes(|all| all.questions = vec![after]);
     for side in SIDES {
-        assert!(window.vm.value_of_side(&What::Password, side).is_none());
-        assert!(window.vm.code_of_side(side, seconds(5)).is_none());
+        assert!(
+            window
+                .vm
+                .value_of_side(&window.state, &What::Password, side)
+                .is_none()
+        );
+        assert!(
+            window
+                .vm
+                .code_of_side(&window.state, side, seconds(5))
+                .is_none()
+        );
     }
     window.refresh();
     assert!(window.is_value(&What::Password, Side::Remote, LATER_PASSWORD.1));
@@ -313,12 +322,136 @@ fn a_search_asks_nothing() {
     window.search("mail");
     assert!(window.vm.difference().is_none() && window.vm.the_question().is_none());
     assert_eq!(window.vm.next_end(), None);
-    window.vm.answer_question(Side::Local);
+    window.answers(Side::Local);
     window.search("");
     let page = window.vm.difference().expect("it is there again");
     assert!(page.answers.iter().all(|answer| !answer.chosen));
     assert_ne!(window.number(), number, "it has to be read again");
     assert_eq!(window.shown_passwords(now), [false, false]);
+}
+
+impl Window {
+    fn outcome(&self) -> Option<&Outcome> {
+        self.vm.difference().expect("a page").outcome.as_ref()
+    }
+
+    pub(super) fn at_the_foot(&self) -> Option<SharedString> {
+        self.vm.sidebar().expect("a sidebar").sync_text.clone()
+    }
+}
+
+/// With the last answer the page stays until the file has all of them. What
+/// was taken can be seen, and nothing can be answered or waits for that any
+/// more, also not where the save that met the questions had failed.
+#[test]
+fn nothing_can_be_answered_while_it_is_saved() {
+    let mut window = asks(vec![two_passwords(), settings(false)]);
+    window.answers(Side::Local);
+    window.refresh();
+    window.vm.pick_last();
+    window.refresh();
+    let vault = window.shown_vault();
+    let waits = |window: &Window| {
+        let list = window.vm.differences().expect("the list");
+        list.waits(&"Work".into()).is_some()
+    };
+    assert!(window.outcome().is_none() && waits(&window));
+
+    let (now, number) = (Instant::now(), window.number());
+    window.answers(Side::Remote);
+    for failed_before in [false, true] {
+        if failed_before {
+            window.state.fail_save_for_test(SaveTrouble::BothChanged);
+        }
+        window.refresh();
+        let page = window.vm.difference().expect("a page");
+        assert!(page.outcome == Some(Outcome::Saving) && page.next.is_none());
+        assert!(page.fate.is_empty() && page.saved.is_none() && page.look_first.is_none());
+        let chosen = page.answers.iter().filter(|answer| answer.chosen);
+        assert!(chosen.map(|answer| answer.side).eq([Side::Remote]));
+        assert!(
+            SIDES
+                .iter()
+                .all(|side| window.vm.answering(*side).is_none())
+        );
+        assert!(!waits(&window) && window.vm.unsaved().is_none());
+        assert_eq!(window.at_the_foot().as_deref(), Some("Saving…"));
+        assert_eq!(window.number(), number, "it is the same question");
+    }
+
+    window.vm.pick_first();
+    window.refresh();
+    window.vm.toggle_side(&What::Password, Side::Local, now);
+    assert_eq!(window.shown_passwords(now), [true, false]);
+    window.state.made_up_is_saved(vault);
+    assert!(window.refresh().any());
+    assert!(window.vm.difference().is_none());
+}
+
+/// The reason stands on the page of the question, with a button only where one
+/// more try can help. It is the same page as before.
+#[test]
+fn the_page_says_why_it_is_not_saved() {
+    let mut window = asks(vec![two_passwords()]);
+    let number = window.number();
+    window.answers(Side::Local);
+    window.refresh();
+    for trouble in save::tests::ALL {
+        window.state.fail_save_for_test(trouble);
+        window.refresh();
+        if trouble == SaveTrouble::BothChanged {
+            // That is what somebody has just decided.
+            assert!(window.outcome() == Some(&Outcome::Saving));
+            continue;
+        }
+        let helps = trouble.remedy().saving_again_helps();
+        let expected = Outcome::NotSaved {
+            says: save::not_saved(trouble, false).in_full(),
+            again: helps.then(|| tr!("save.again")),
+            trying: false,
+        };
+        assert!(window.outcome() == Some(&expected), "{trouble:?}");
+        assert_eq!(window.number(), number);
+        assert!(window.vm.answering(Side::Remote).is_none());
+    }
+}
+
+/// With the last answer it can turn out that the two copies do not go
+/// together. Then nobody is asked any more, and the window says what the save
+/// says.
+#[test]
+fn two_versions_that_do_not_go_together_are_no_question() {
+    let mut window = asks(vec![two_passwords()]);
+    let why = SaveTrouble::ChangedElsewhere;
+    window.state.fail_save_for_test(why);
+    window.decide(|all| all.questions.clear());
+    assert!(window.vm.difference().is_none() && window.vm.all_decided().is_none());
+    let unsaved = window.vm.unsaved_beside_the_page();
+    assert_eq!(unsaved.map(|unsaved| unsaved.trouble), Some(why));
+}
+
+/// What is asked about the file is why nothing gets into it. The page says that
+/// in its own words, so the line over the list does not say it once more, and
+/// the foot does. Any other reason is said as everywhere.
+#[test]
+fn the_question_about_the_file_is_why_it_is_not_saved() {
+    let mut window = asks(vec![two_passwords(), settings(false)]);
+    window.decide(|all| all.other = Other::File);
+    for (trouble, is_why) in [
+        (SaveTrouble::BothChanged, true),
+        (SaveTrouble::NoRoom, false),
+    ] {
+        window.state.fail_save_for_test(trouble);
+        window.refresh();
+        assert_eq!(window.vm.question_is_why(), is_why, "{trouble:?}");
+        assert_eq!(window.vm.unsaved_beside_the_page().is_none(), is_why);
+        assert_eq!(window.at_the_foot().as_deref(), Some("Not saved"));
+    }
+    window.state.fail_save_for_test(SaveTrouble::BothChanged);
+    window.vm.close();
+    window.refresh();
+    assert!(!window.vm.question_is_why());
+    assert!(window.vm.unsaved_beside_the_page().is_some());
 }
 
 /// The page says "Today", so it is built anew on another day, and in another
@@ -405,7 +538,7 @@ proptest! {
                     }
                 }
                 Turn::Answer(at) => {
-                    window.vm.answer_question(SIDES[*at]);
+                    window.answers(SIDES[*at]);
                     if let Some(page) = &page {
                         is_the_same = answers.insert(page.thing.clone(), SIDES[*at]) == Some(SIDES[*at]);
                     }
@@ -418,8 +551,7 @@ proptest! {
                 Turn::Back => { window.vm.go_back(); }
                 Turn::Opens => window.go_to_differences(),
                 Turn::Changes(at) => {
-                    let has_it = window.vm.care.to_decide.as_ref()
-                        .is_some_and(|(_, all)| *at < all.questions.len());
+                    let has_it = *at < window.to_decide().questions.len();
                     if has_it {
                         window.decide(|all| {
                             let thing = all.questions[*at].thing.clone();
@@ -430,8 +562,7 @@ proptest! {
                     }
                 }
                 Turn::Goes(at) => {
-                    let has_it = window.vm.care.to_decide.as_ref()
-                        .is_some_and(|(_, all)| *at < all.questions.len());
+                    let has_it = *at < window.to_decide().questions.len();
                     if has_it {
                         window.decide(|all| {
                             let gone = all.questions.remove(*at);
@@ -479,8 +610,7 @@ proptest! {
                 prop_assert!(now_seen != seen, "after {:?}", turn);
             }
             seen = now_seen;
-            let (_, all) = window.vm.care.to_decide.as_ref().expect("the questions");
-            prop_assert!(all.answers == answers);
+            prop_assert!(window.to_decide().answers == answers);
             if let Some(page) = &page {
                 let chosen = page.answers.iter().find(|answer| answer.chosen);
                 let chosen = chosen.map(|answer| answer.side);

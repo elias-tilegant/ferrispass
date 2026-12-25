@@ -295,6 +295,14 @@ impl FirstStart {
         self.purpose
     }
 
+    /// The main window is gone, since no vault is left. What is on these pages
+    /// is for the first one now.
+    pub(crate) fn becomes_the_first(&mut self) {
+        if self.step != Step::Over {
+            self.purpose = Purpose::First;
+        }
+    }
+
     pub fn folders(&self) -> &Folders {
         &self.folders
     }
@@ -365,14 +373,18 @@ impl FirstStart {
             }
             Step::Open => {
                 self.trouble = None;
-                Step::Welcome
+                self.purpose.before_the_first_page()
             }
             Step::Elsewhere => Step::Open,
             Step::Join if self.joins_from_elsewhere => Step::Elsewhere,
             Step::Join => self.purpose.before_the_first_page(),
             Step::Unlock => {
                 self.chosen = None;
-                if self.shared { Step::Join } else { Step::Open }
+                match self.purpose {
+                    _ if self.shared => Step::Join,
+                    Purpose::First => Step::Open,
+                    Purpose::Another(_) => self.purpose.before_the_first_page(),
+                }
             }
             Step::Reach => Step::Ready,
         };
@@ -719,7 +731,7 @@ impl FirstStart {
     // A file that is there already.
 
     pub fn not_here(&mut self) {
-        if self.is_on(Step::Open) {
+        if self.is_on(Step::Open) && self.purpose == Purpose::First {
             self.trouble = None;
             self.step = Step::Elsewhere;
         }
@@ -754,9 +766,7 @@ impl FirstStart {
             // Where something else is under way, a slip of the hand changes
             // nothing.
             if matches!(self.step, Step::Welcome | Step::Open | Step::Elsewhere) {
-                let name = file.file_name().unwrap_or(file.as_os_str());
-                self.trouble = Some(FileTrouble::NotKeePass(name.to_string_lossy().into_owned()));
-                self.step = Step::Open;
+                self.is_no_vault(file);
             }
             return false;
         }
@@ -767,6 +777,26 @@ impl FirstStart {
         self.shared = false;
         self.step = Step::Unlock;
         true
+    }
+
+    pub(crate) fn is_no_vault(&mut self, file: &Path) {
+        let name = file.file_name().unwrap_or(file.as_os_str());
+        self.trouble = Some(FileTrouble::NotKeePass(name.to_string_lossy().into_owned()));
+        self.step = Step::Open;
+    }
+
+    /// A copy of `file` is on its way from iCloud Drive, beside the main
+    /// window.
+    pub fn fetches(&mut self, file: &Path) {
+        if self.opens_a_file() && self.step != Step::Over {
+            self.trouble = None;
+            self.chosen = Some(file.to_path_buf());
+            self.step = Step::Unlock;
+        }
+    }
+
+    fn opens_a_file(&self) -> bool {
+        self.purpose == Purpose::Another(Way::File)
     }
 
     /// The file on the lock screen is none that opens, and another one is
@@ -839,7 +869,7 @@ impl FirstStart {
     /// The main window goes on with the shared vault: it is on its list
     /// already, or somebody has unlocked it there.
     pub fn goes_on_in_the_main_window(&mut self) {
-        if self.purpose.is_another() && self.is_joining() {
+        if self.purpose.is_another() && (self.is_joining() || self.opens_a_file()) {
             self.chosen = None;
             self.step = Step::Over;
         }

@@ -10,7 +10,7 @@ use crate::platform::secure_input::fake::FakeApi;
 use crate::ui::windows::panel::tests::{open_app_without_a_window, run_in_own_home};
 use ::keepass::DatabaseKey;
 use ::keepass::config::{DatabaseConfig, KdfConfig};
-use ::keepass::db::{Database, EntryId, Times, fields};
+use ::keepass::db::{Database, EntryId, fields};
 use gpui::{Modifiers, TestAppContext, VisualTestContext};
 use gpui_base::test_support::ElementSnapshot;
 
@@ -103,12 +103,10 @@ impl Bench {
             .root_mut()
             .add_entry()
             .set_unprotected(fields::TITLE, "Theirs");
-        let mut entry = theirs.entry_mut(self.entry).expect("the entry");
         if same {
+            let mut entry = theirs.entry_mut(self.entry).expect("the entry");
             entry.set_unprotected(fields::USERNAME, "theirs");
             entry.times.last_modification = here;
-        } else {
-            entry.times.last_modification = Some(Times::epoch());
         }
         write(&self.path, &theirs);
     }
@@ -413,6 +411,36 @@ fn the_lock_screen_leads_back_to_the_unsaved_changes(cx: &mut TestAppContext) {
         assert!(matches!(state.vault_status(), VaultStatus::Empty));
     });
     assert_eq!(std::fs::read(&app.path).expect("the file"), theirs);
+}
+
+/// The new window stays on the lock screen where nothing is open and offers the
+/// other vaults. Not here: whoever goes back means the changes that wait.
+#[gpui::test]
+fn the_new_window_leads_back_to_the_unsaved_changes_too(cx: &mut TestAppContext) {
+    if !run_in_own_home(
+        module_path!(),
+        "the_new_window_leads_back_to_the_unsaved_changes_too",
+    ) {
+        return;
+    }
+    let app = bench(cx);
+    let new_window = app.main.update(cx, |_, window, cx| {
+        crate::app::with_shared_shell(cx, |shell, cx| {
+            shell.use_new_main_view(window, cx);
+        })
+    });
+    new_window.expect("the window").expect("its shell");
+    app.change_both(true, cx);
+    app.save(cx);
+    cx.update(|cx| lock_service::lock_all(LockReason::Idle, cx));
+    cx.run_until_parked();
+
+    app.click("locked-unlock-unsaved", cx);
+    app.press(&crate::tr!("common.back"), cx);
+    assert!(app.there("locked-unlock-unsaved", cx));
+    app.state.read_with(cx, |state, _| {
+        assert_eq!(*state.overlay(), crate::app::Overlay::None);
+    });
 }
 
 /// Closing the window locks, and the question goes with it. What it was about

@@ -5,11 +5,10 @@
 use gpui::SharedString;
 use uuid::Uuid;
 
-use super::super::MainWindowVm;
-use super::super::apart::Care;
-use super::{Other, ToDecide, from, heading, is_only_place, is_only_two, saved};
-use crate::app::OpenVaultId;
+use super::{Mark, asked_in, from, heading, is_only_place, is_only_two, saved};
+use crate::app::differences::{Differences, Other, Phase};
 use crate::app::read::SnapshotId;
+use crate::app::{AppState, OpenVaultId};
 use crate::keepass::merge::Side;
 use crate::keepass::merge::question::{Question, Thing, What};
 use crate::sync::config::SyncProvider;
@@ -79,7 +78,7 @@ fn in_the_cloud(question: &Question, place: SyncProvider) -> (SharedString, Vec<
 fn in_the_file(question: &Question) -> Vec<SharedString> {
     let (what, asks) = match question.deleted.as_ref().map(|deletion| deletion.on) {
         Some(Side::Remote) => (tr!("differences.entry.file.deleted"), whether()),
-        Some(Side::Local) => (tr!("differences.entry.file.changed"), whether()),
+        Some(Side::Local) => (tr!("differences.entry.file.still_there"), whether()),
         None if is_only_place(question) => (tr!("differences.entry.file.folder"), which_folder()),
         None if is_only_two(question, &What::Password) => (
             tr!("differences.entry.file.password"),
@@ -101,35 +100,41 @@ fn which_folder() -> SharedString {
     tr!("differences.entry.which.folder")
 }
 
-impl ToDecide {
-    fn about_the_entry(&self, id: &str) -> Option<Undecided> {
-        let thing = Thing::Entry(Uuid::parse_str(id).ok()?);
-        let mut all = self.questions.iter();
-        let question = all.find(|question| question.thing == thing)?;
-        let is_answered = self.answers.contains_key(&thing);
-        Some(Undecided::of(question, is_answered, self.other))
-    }
+/// What there is to decide in the vault that is shown.
+fn about_the_vault(state: &AppState, shown: SnapshotId) -> Option<Differences<'_>> {
+    asked_in(state, OpenVaultId::of(shown.session())?)
 }
 
-impl Care {
-    /// What there is to decide in the vault that is shown.
-    fn about_the_vault(&self, shown: SnapshotId) -> Option<&ToDecide> {
-        self.to_decide(OpenVaultId::of(shown.session())?)
-    }
-
-    /// How many of its questions nobody has answered. `None` without any
-    /// question.
-    pub(in super::super) fn open_differences(&self, shown: SnapshotId) -> Option<usize> {
-        Some(self.about_the_vault(shown)?.open().count())
-    }
-
-    pub(in super::super) fn stamp_of_the_questions(&self, shown: SnapshotId) -> Option<u64> {
-        Some(self.about_the_vault(shown)?.stamp)
-    }
+/// Whether the vault that is shown has its answers and the file does not. A
+/// save that failed before for the questions has not failed any more.
+pub(in super::super) fn are_being_saved(state: &AppState, shown: SnapshotId) -> bool {
+    let all = OpenVaultId::of(shown.session()).and_then(|vault| state.differences(vault));
+    all.is_some_and(|all| all.phase() == Phase::Saving)
 }
 
-impl MainWindowVm {
-    pub(in super::super) fn undecided(&self, shown: SnapshotId, id: &str) -> Option<Undecided> {
-        self.care.about_the_vault(shown)?.about_the_entry(id)
-    }
+/// How many of its questions nobody has answered. `None` without any question.
+pub(in super::super) fn open_differences(state: &AppState, shown: SnapshotId) -> Option<usize> {
+    Some(about_the_vault(state, shown)?.open())
+}
+
+pub(in super::super) fn mark_of_the_questions(state: &AppState, shown: SnapshotId) -> Option<Mark> {
+    Some(Mark::of(state, about_the_vault(state, shown)?))
+}
+
+/// What the page of the entry `id` says about its question, for as long as
+/// somebody can answer it.
+pub(in super::super) fn undecided(
+    state: &AppState,
+    shown: SnapshotId,
+    id: &str,
+) -> Option<Undecided> {
+    let all = about_the_vault(state, shown)?;
+    let all = Some(all).filter(|all| all.phase() == Phase::Asking)?;
+    let thing = Thing::Entry(Uuid::parse_str(id).ok()?);
+    let is_answered = all.answer(&thing).is_some();
+    Some(Undecided::of(
+        all.question(&thing)?,
+        is_answered,
+        all.other(),
+    ))
 }

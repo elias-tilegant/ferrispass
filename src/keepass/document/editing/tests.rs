@@ -220,16 +220,16 @@ fn a_merge_that_is_not_saved_keeps_its_versions() {
         let mut bench = bench();
         let mut editing = bench.doc.edit_entry(&bench.entry).expect("the entry");
         bench.save(&mut editing, "first try");
-        let entry = bench.entry.clone();
-        a_sync_comes(&mut bench.doc, |theirs| {
-            theirs.change_entry_later(&entry, |it| {
-                it.password = Zeroizing::new("elsewhere".into())
-            });
-            theirs.change_entry_later(&entry, |it| {
-                it.password = Zeroizing::new("in the file".into());
-                it.username = "alice".into();
-            });
+        let mut theirs = bench.doc.copy_without_unsaved_edits();
+        theirs.change_entry_later(&bench.entry, |it| {
+            it.password = Zeroizing::new("elsewhere".into())
         });
+        theirs.change_entry_later(&bench.entry, |it| {
+            it.password = Zeroizing::new("in the file".into());
+            it.username = "alice".into();
+        });
+        // Whoever puts a password back has decided about it too.
+        merge_with(&mut bench.doc, theirs.database(), Some(Side::Remote));
         bench.star();
 
         let expected = if give_up {
@@ -553,20 +553,25 @@ fn an_editing_prints_no_value() {
 /// times the names take ten times as long and not a hundred times.
 #[test]
 fn an_edit_looks_for_no_file_in_the_whole_list() {
-    let time_for = |names: usize| {
-        let (mut doc, entry) = one_file_under(names, 10);
+    let mut vaults = [1_000, 10_000].map(|names| {
+        let (doc, entry) = one_file_under(names, 10);
         let id = doc.entry_id(&entry).expect("the entry");
         let files = doc.held_files(id);
-        let rounds = (0..5).map(|_| {
+        (doc, id, files)
+    });
+    // The two in turns, and the best round of each: a Mac that is busy for a
+    // moment slows down some rounds and not all of them.
+    let mut best = [std::time::Duration::MAX; 2];
+    for _ in 0..12 {
+        for ((doc, id, files), best) in vaults.iter_mut().zip(&mut best) {
             let start = std::time::Instant::now();
-            doc.put_files(id, &files);
-            let writes = unsaved::take_out_of_files(&files, &files, &files);
+            doc.put_files(*id, files);
+            let writes = unsaved::take_out_of_files(files, files, files);
             assert!(writes.is_empty());
-            start.elapsed()
-        });
-        rounds.min().expect("five rounds")
-    };
-    let (many, more) = (time_for(1_000), time_for(10_000));
+            *best = start.elapsed().min(*best);
+        }
+    }
+    let [many, more] = best;
     assert!(more < 40 * many, "{more:?} after {many:?}");
 }
 
@@ -1540,15 +1545,20 @@ impl Bench {
     /// Another copy of the vault comes in with this change to the entry, which
     /// is later than what is here.
     fn merge(&mut self, change: impl FnOnce(&mut Entry)) {
+        self.merge_and_take(None, change);
+    }
+
+    /// The same if somebody is asked and takes this side.
+    fn merge_and_take(&mut self, side: Option<Side>, change: impl FnOnce(&mut Entry)) {
         let id = self.doc.entry_id(&self.entry).expect("the entry");
         let before = self.entry().times.last_modification;
-        a_sync_comes(&mut self.doc, |theirs| {
-            let mut entry = theirs.database.entry_mut(id).expect("the entry");
-            history::archive(&mut entry);
-            let before = before.max(entry.times.last_modification).expect("a time");
-            change(&mut entry);
-            entry.times.last_modification = Some(before + chrono::TimeDelta::seconds(10));
-        });
+        let mut theirs = self.doc.copy_without_unsaved_edits();
+        let mut entry = theirs.database.entry_mut(id).expect("the entry");
+        history::archive(&mut entry);
+        let before = before.max(entry.times.last_modification).expect("a time");
+        change(&mut entry);
+        entry.times.last_modification = Some(before + chrono::TimeDelta::seconds(10));
+        merge_with(&mut self.doc, theirs.database(), side);
     }
 
     /// Another device has changed the password in the second of the last
@@ -1987,19 +1997,22 @@ fn an_editor_gives_up_only_its_own_edit() {
 }
 
 /// The editor was closed after a save that never reached the file, and a sync
-/// brought a later change. Whoever opens the entry next has never seen what
-/// was typed, so the earlier version is the only place that still has it.
+/// brought another password that somebody has taken. Whoever opens the entry
+/// next has never seen what was typed, so the earlier version is the only place
+/// that still has it.
 #[test]
 fn what_a_closed_editor_lost_to_a_sync_stays_an_earlier_version() {
     let mut bench = bench();
     let mut editing = bench.doc.edit_entry(&bench.entry).expect("the entry");
     bench.save(&mut editing, "mine");
     drop(editing);
-    bench.merge(|entry| entry.set_protected(fields::PASSWORD, "in the file"));
+    bench.merge_and_take(Some(Side::Remote), |entry| {
+        entry.set_protected(fields::PASSWORD, "theirs");
+    });
     let mut editing = bench.doc.edit_entry(&bench.entry).expect("the entry");
     assert!(!editing.is_unsaved(), "nothing of the edit is left");
     let folder = bench.folder.clone();
-    bench.try_to_save(&mut editing, &named("New", "in the file"), &folder);
+    bench.try_to_save(&mut editing, &named("New", "theirs"), &folder);
     assert!(bench.passwords().1.contains(&"mine".to_string()));
     bench.give_up(&mut editing);
     assert!(bench.passwords().1.contains(&"mine".to_string()));
@@ -2380,13 +2393,21 @@ fn merge_with(vault: &mut VaultDocument, theirs: &Database, side: Option<Side>) 
     let picks = picks(&report, side.unwrap_or(Side::Local));
     let merged = merge::apply_picks(ours, theirs, &picks, &report);
     let merged = merged.expect("a merge");
-    let merged = vault.answered(merged, theirs, &picks, vault.known_icons());
+    let merged = {
+        let (answers, icons) = (picks.answers(&report), vault.known_icons());
+        vault.answered(merged, theirs, &answers, &Default::default(), icons)
+    };
     vault.replace_database(merged);
 }
 
 pub(super) fn picks(report: &merge::ConflictReport, side: Side) -> Resolutions {
-    let conflicts = report.conflicts.iter();
-    Resolutions::for_entries(conflicts.map(|it| (it.id.clone(), side)).collect())
+    let entries = report.conflicts.iter();
+    let folders = report.group_conflicts.iter();
+    Resolutions {
+        entries: entries.map(|it| (it.id.clone(), side)).collect(),
+        groups: folders.map(|it| (it.id.clone(), side)).collect(),
+        metadata: report.metadata_conflict.is_some().then_some(side),
+    }
 }
 
 /// Another database takes the place of the one there is, which `makes` it of
@@ -2854,7 +2875,8 @@ fn a_version_keeps_its_own_file() {
 
 /// Two devices change the entry in the same second, here with an edit no file
 /// has. Without the edit it is the change of the other one, with its time, or
-/// a third copy that is older would win over it later.
+/// a third copy that is older would win over it later. Somebody is asked only
+/// if the other one has another password than there was.
 #[test]
 fn a_change_of_the_same_second_keeps_its_time() {
     // The other one can have the entry as it was here before the edit.
@@ -2865,7 +2887,8 @@ fn a_change_of_the_same_second_keeps_its_time() {
         let mut editing = bench.doc.edit_entry(&bench.entry).expect("the entry");
         bench.try_to_save(&mut editing, &named("Mail", "mine"), &other);
         let time = bench.entry().times.last_modification;
-        bench.theirs_of_the_same_second(theirs, Some(Side::Remote));
+        let side = (theirs != "in the file").then_some(Side::Remote);
+        bench.theirs_of_the_same_second(theirs, side);
         bench.give_up(&mut editing);
         assert_eq!(bench.passwords().0, theirs);
         assert_eq!(bench.group_of_entry(), folder);
@@ -3176,7 +3199,7 @@ fn a_second_copy_that_was_pushed_out_comes_back_to_its_place() {
 }
 
 /// KeePass leaves files unprotected. One that comes back when the edit is given
-/// up is as it was: a merge takes the two for different files.
+/// up is as it was, and the vault is as its file has it.
 #[test]
 fn a_file_that_comes_back_is_no_more_protected_than_it_was() {
     for is_typed_back in [true, false] {

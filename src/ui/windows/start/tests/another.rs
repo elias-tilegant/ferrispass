@@ -14,14 +14,14 @@ use crate::ui::windows::panel;
 use crate::ui::windows::settings::tests as options;
 
 /// The main window with "Work" in it, and the start window in front.
-struct Another {
-    main: Main,
-    start: Start,
+pub(super) struct Another {
+    pub main: Main,
+    pub start: Start,
 }
 
-const WORK: &str = "/nonexistent/ferrispass-main-window-tests/Work.kdbx";
+pub(super) const WORK: &str = "/nonexistent/ferrispass-main-window-tests/Work.kdbx";
 
-fn main_with_a_vault(cx: &mut TestAppContext) -> Main {
+pub(super) fn main_with_a_vault(cx: &mut TestAppContext) -> Main {
     fs::create_dir_all(home()).unwrap();
     let main = open_main(cx, consultant());
     cx.update(|cx| {
@@ -38,11 +38,12 @@ fn another(way: Way, cx: &mut TestAppContext) -> Another {
     Another { main, start }
 }
 
-fn ask_for(main: &Main, way: Way, cx: &mut TestAppContext) -> Start {
+pub(super) fn ask_for(main: &Main, way: Way, cx: &mut TestAppContext) -> Start {
     let was_there = cx.update(|cx| handle(cx)).is_some();
     match way {
         Way::New => main.dispatch(cx, &CreateVault),
         Way::Join => main.dispatch(cx, &AddSharePointVault),
+        Way::File => unreachable!("only a file asks for that"),
     }
     cx.run_until_parked();
     // macOS puts a new window in front by itself, the platform of the tests
@@ -64,7 +65,7 @@ fn bring_forward(window: AnyWindowHandle, cx: &mut TestAppContext) {
 const LINK_PAGE: Page = Page::Join(JoinPage::Link);
 
 impl Another {
-    fn on_screen(&self, cx: &mut TestAppContext) -> (Option<PathBuf>, bool) {
+    pub fn on_screen(&self, cx: &mut TestAppContext) -> (Option<PathBuf>, bool) {
         self.main
             .state
             .read_with(cx, |state, _| state.vault_on_screen())
@@ -72,7 +73,7 @@ impl Another {
 
     /// The start window is gone, and the main one has the keyboard.
     #[track_caller]
-    fn is_over(&self, cx: &mut TestAppContext) {
+    pub fn is_over(&self, cx: &mut TestAppContext) {
         assert!(!self.start.is_there(cx), "the window is closed");
         assert!(cx.update(|cx| handle(cx)).is_none());
         assert!(cx.update(|cx| first_start::running(cx)).is_none());
@@ -83,12 +84,12 @@ impl Another {
     }
 
     #[track_caller]
-    fn nothing_changed(&self, cx: &mut TestAppContext) {
+    pub fn nothing_changed(&self, cx: &mut TestAppContext) {
         assert_eq!(self.on_screen(cx), (Some(WORK.into()), true));
         assert_eq!(self.main.overlay(cx), Overlay::None);
     }
 
-    fn is_unlocked(&self, cx: &mut TestAppContext, file: &Path) -> bool {
+    pub fn is_unlocked(&self, cx: &mut TestAppContext, file: &Path) -> bool {
         self.main
             .state
             .read_with(cx, |state, _| state.is_unlocked_path(file))
@@ -112,16 +113,7 @@ impl Another {
     }
 
     fn notices(&self, cx: &mut TestAppContext) -> usize {
-        self.notices_in(self.main.window, cx)
-    }
-
-    fn notices_in(&self, window: AnyWindowHandle, cx: &mut TestAppContext) -> usize {
-        window
-            .update(cx, |_, window, cx| {
-                use gpui_component::WindowExt as _;
-                window.notifications(cx).len()
-            })
-            .unwrap()
+        (self.main.state).read_with(cx, |state, _| state.notice().map_or(0, |(_, all)| all))
     }
 }
 
@@ -207,6 +199,7 @@ fn the_way_back_from_the_first_page_is_the_main_window(cx: &mut TestAppContext) 
         let first = match way {
             Way::New => Page::Step(Step::Place),
             Way::Join => LINK_PAGE,
+            Way::File => Page::Step(Step::Open),
         };
         assert_eq!(app.start.page(cx), first);
         assert!(app.start.with(cx, |view, _, cx| view.goes_back(cx)));
@@ -691,26 +684,18 @@ fn the_vault_in_front_needs_no_notice(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_question_that_came_up_meanwhile_stays(cx: &mut TestAppContext) {
-    for (n, question) in [Overlay::Conflict, Overlay::FileConflict, Overlay::NotSaved]
-        .into_iter()
-        .enumerate()
-    {
-        let mut cx = cx.new_app();
-        let cx = &mut cx;
-        let app = another(Way::New, cx);
-        let name = format!("Frage {n}");
-        app.with_a_vault(cx, &name);
-        app.main.state.update(cx, |state, cx| {
-            state.open_overlay(question.clone(), cx);
-        });
-        cx.run_until_parked();
-        app.start.on(cx, Step::Sheet);
-        app.start.with(cx, |view, _, cx| view.sheet_done(cx));
-        app.is_over(cx);
-        assert_eq!(app.main.overlay(cx), question);
-        assert_eq!(app.on_screen(cx), (Some(WORK.into()), true));
-        assert_eq!(app.notices(cx), 1);
-    }
+    let app = another(Way::New, cx);
+    app.with_a_vault(cx, "Frage");
+    app.main.state.update(cx, |state, cx| {
+        state.open_overlay(Overlay::NotSaved, cx);
+    });
+    cx.run_until_parked();
+    app.start.on(cx, Step::Sheet);
+    app.start.with(cx, |view, _, cx| view.sheet_done(cx));
+    app.is_over(cx);
+    assert_eq!(app.main.overlay(cx), Overlay::NotSaved);
+    assert_eq!(app.on_screen(cx), (Some(WORK.into()), true));
+    assert_eq!(app.notices(cx), 1);
 }
 
 /// What nobody has touched gives way to the new vault.
@@ -833,7 +818,7 @@ fn up_to_the_password(app: &Another, cx: &mut TestAppContext) {
 }
 
 /// A real vault in place of what the server of the test sends.
-fn make_it_real(copy: &Path, name: &str) {
+pub(super) fn make_it_real(copy: &Path, name: &str) {
     let real = home().join(format!("{name} echt.kdbx"));
     let vault = create_vault(&real, name, String::from("ihr Passwort").into());
     drop(vault.expect("a vault"));

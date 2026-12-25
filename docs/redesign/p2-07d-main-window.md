@@ -58,7 +58,7 @@ Under a dialog the commands are the old window's again, and its selection is on 
 
 ### A press means what was on the screen
 
-Every key, menu item and button about an entry has one of four ways in, in `on_screen.rs`: by the entry, by the two large buttons, by the one button of "Security", or by "Take back". A folder on the page counts as an entry. The sidebar and the menus have ways of their own: the keys that change a folder go by the folder the keyboard is on, an entry that is dropped goes by the rows of the sidebar, and a row of a menu by the rows it had and their words. In the sidebar no key deletes, edits, stars, duplicates or moves the entry on the page, whatever stands under the keyboard there. The keys that only read it, such as ⇧⌘C and ⌘Y, work from there. The page and the head of the list note with each frame what they showed: which entry of which vault, whether it was in the trash, what the buttons said and did, and whether a question was open. The way in brings the model up to date once and compares. When it is not the same any more, the press does nothing.
+Every key, menu item and button about an entry has one of four ways in, in `on_screen.rs`: by the entry, by the two large buttons, by the one button of "Security", or by "Take back". A folder on the page counts as an entry. The sidebar and the menus have ways of their own: the keys that change a folder go by the folder the keyboard is on, an entry that is dropped goes by the rows of the sidebar, and a row of a menu by the rows it had and their words. A menu that has other commands than when it was opened goes, and a press on a row runs what the row said, never what has come to its place. In the sidebar no key deletes, edits, stars, duplicates or moves the entry on the page, whatever stands under the keyboard there. The keys that only read it, such as ⇧⌘C and ⌘Y, work from there. The page and the head of the list note with each frame what they showed: which entry of which vault, whether it was in the trash, what the buttons said and did, and whether a question was open. The way in brings the model up to date once and compares. When it is not the same any more, the press does nothing.
 
 What somebody chose by hand takes a press at once. What came there by itself, by a sync or under a dialog, takes one after 300 ms. So do the buttons that come up under the mouse after a click on one: a double click on "Restore" puts one entry back and not the next one too. When a sync closes a menu, the keys that stood in it do nothing for 300 ms either, not to the entry and not to the folder the keyboard is on by then. `a_press_never_acts_on_what_nobody_has_seen` lets any change of the vault happen between two frames and then presses anything.
 
@@ -118,6 +118,14 @@ The plus beside "Vaults" offers the three ways there are: a new vault, a file on
 
 While a lock waits for a save, neither leads anywhere, because no other vault can be opened then.
 
+There is no page for no vault. When the vault on the screen is removed, the window asks for the next one of the list. With the last one gone the first start takes its place: that window opens before this one closes, and leaves the keyboard where it was. Escape on the lock screen goes back to a vault that is still open, and offers the others if there is none. `there_is_always_a_vault_or_the_first_start` does all of that in any order.
+
+A file that is no vault changes nothing, whether it was chosen, dropped or opened from the Finder. The head of the list says so, or the line below the password field.
+
+A file in iCloud Drive needs a copy on this Mac first. The window for one more vault waits for it and asks for the password, and this one stays as it is until then.
+
+While a file is held over the window an area covers the sheet, or the lock screen, and says what letting go does. A file that cannot be a vault gets the reason there and no copper. There is no area under a dialog and beside the form of an entry, where letting go asks something first.
+
 ### A lock that waits for a save
 
 A lock with a change that is not saved keeps the vault in memory and shows nothing of it but its name and what is missing. When several vaults wait it names all of them, says whose save failed, and the question whether to give the changes up is about all of them. Return presses the one button. One that was held down as the lock came presses nothing.
@@ -125,6 +133,20 @@ A lock with a change that is not saved keeps the vault in memory and shows nothi
 ### What the list can be narrowed to
 
 The menu in the head of the list has the kinds, then the entries with a one-time code, then the tags. Each choice is there only if it tells the entries of the place apart, so somebody without tags and codes sees nothing new. The one that is chosen stays there and in the head while anything has it, so it can always be taken back. Outside a search it is over once nothing has it any more. The tag that makes the star is not among them.
+
+### Where the window says something
+
+Three kinds of sentences have three places, and nothing comes up in the corner of the window.
+
+- The answer to something somebody has just done stands where it was done: in the head of the list, or below the password field. `AppShell::answer` finds the place. A vault without an entry has no list. The slip of the notices answers there, before every notice that waits, for as long as the head of the list would. The answer belongs to the window and not to the state, so it goes with a lock, another vault and the first entry: it can name something out of the vault, and no lock screen may do that.
+- What comes by itself or later is a notice: a copy that could not be deleted, a vault that is still in the list, what a lock took away. It lies on a slip of paper under the sheet, and at the foot of the lock screen, until somebody closes it or its reason is gone. The state keeps the notices (`src/app/state/notices.rs`), so a lock and a window that closes lose none. The oldest shows first and says how many there are. Two about the same matter are one. The slip never takes the keyboard, and Escape closes it only while the keyboard is on it. It comes under a hand that may be about to press something else, so its buttons and Escape mean it only if the press began after it had lain there for 300 ms, and a double click closes one.
+- Why Auto-Type did nothing is such an answer while the window is in front. That it typed needs no word there, and the words about its countdown go when that ends. Over another app the small display says both, see [typing-display.md](typing-display.md).
+
+`no_command_leaves_a_toast` runs the commands of the window and holds that the corner stays empty.
+
+### How strong a password is
+
+The page of an entry says it in one line of its facts. The page, the form and "Security" ask the same judge, `Guess` in `src/keepass/document/health.rs`, and have the same three words. There is no line without a password, and none for a PIN, a card or a one-time code. `page_form_and_security_have_one_judge` compares them.
 
 ### A failed save is said once
 
@@ -193,25 +215,19 @@ The keys that copy, show, change or type an entry do nothing to one in the trash
 
 ## What it does not do yet
 
-These still have their old shape. Settings, a sync conflict, the question about a file that another program has changed and connecting a team vault take the place of the new window, below a strip as high as a title bar that moves the window. Above the settings the strip has the color of the ground.
+Nothing of the old window shows in the new one. `the_new_window_draws_nothing_of_the_old_one` holds that.
 
 A window that was saved smaller than 900 x 600, which the old one allows, opens at that size and in its place.
 
-Not there, and therefore not drawn. The old window has these:
-
-- the tags of an entry and how strong its password is, while it is not edited
-
-And these neither window has:
+Neither window has these:
 
 - typing user and password into another program from a button, "Type in" and "Type there"; ⇧⌘T and the menu bar do it
 - what a sync brought: "New" and "Changed" at a row, "3 new" in the head
 - a search through all unlocked vaults at once
 - which vault belongs to a team: every vault has the ring of one's own
-- making a new vault, importing, and joining a team vault
+- importing from another program
 
 Before it can replace the old window it also needs the old screens translated, since German is off until then. What a person can still see in English with the new window:
 
-- the menu bar of the app (`install_app_menus` in `src/app/actions.rs`)
-- what an action says when it fails (`src/ui/errors.rs`, `src/app/state/`, `src/biometric/`, `src/sync/http.rs`), and why Auto-Type did nothing (`src/ui/legacy/shell/auto_type.rs`)
-- the settings, a sync conflict, SharePoint, About and What's New (`src/ui/legacy/screens/`)
-- the button in the file dialog of macOS
+- what some actions say when they fail (`src/app/state/`, `src/biometric/`, `src/sync/http.rs`)
+- SharePoint (`src/ui/legacy/screens/`)

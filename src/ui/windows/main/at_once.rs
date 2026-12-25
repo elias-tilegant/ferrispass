@@ -110,7 +110,15 @@ impl MainView {
             self.back_to_the_list(click, window, cx);
             return;
         }
-        self.vm.answer_all(side);
+        let Some(asked) = self.vm.answering_all() else {
+            return;
+        };
+        let taken = self.state.update(cx, |state, cx| {
+            state.answer_differences(asked.vault, &asked.things, side, asked.stamp, cx)
+        });
+        if taken > 0 {
+            self.vm.all_are_answered();
+        }
         self.acted(window, cx);
         self.bring_the_row_into_view(window, cx);
         if matches!(click, ClickEvent::Mouse(_)) {

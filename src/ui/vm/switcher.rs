@@ -132,6 +132,8 @@ mod tests {
             .map(|(path, standing)| KnownVault {
                 path: PathBuf::from(path),
                 standing: *standing,
+                signed_out: false,
+                decides: false,
             })
             .collect()
     }
