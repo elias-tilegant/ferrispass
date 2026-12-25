@@ -49,7 +49,7 @@ pub use entry_edit::{
 pub use files::{EntryFile, FileTrouble};
 use health::Strengths;
 pub use health::{
-    EntryPast, HeldEntry, KnownStrength, PasswordStamp, PasswordState, PasswordToEstimate,
+    EntryPast, Guess, HeldEntry, KnownStrength, PasswordStamp, PasswordState, PasswordToEstimate,
     is_reference,
 };
 use live::LiveDatabase;

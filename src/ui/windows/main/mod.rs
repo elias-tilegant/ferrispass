@@ -62,6 +62,7 @@ mod files;
 mod folders;
 mod list;
 mod menu;
+mod notices;
 mod on_screen;
 mod security;
 mod sidebar;
@@ -74,6 +75,7 @@ mod versions;
 mod whats_new;
 
 pub use commands::{LeftOut, commands};
+pub(crate) use notices::{Laid, Notices};
 pub(crate) use on_screen::Drawn;
 pub use switch::new_main_window;
 pub use title::{LEAST_SIZE, STRIP, buttons_at, moves_the_window, titlebar};
@@ -110,6 +112,7 @@ use crate::ui::vm::main::{
 };
 use crate::ui::vm::question::Question;
 
+use super::held_file::HeldFile;
 use super::press::{Began, Presses};
 use copy::{Copied, Face, WaitingCode};
 use edit::Editor;
@@ -151,6 +154,8 @@ pub struct Host {
     pub choose_files: ChooseFiles,
     /// The focus of the window itself, which it has when nothing in it does.
     pub focus: FocusHandle,
+    /// What came by itself. The lock screen shows it as well.
+    pub(crate) notices: Entity<Notices>,
     /// Whether the lock screen still fades over the vault. Nobody can read an
     /// entry through it, so none is used or changed.
     pub veiled: Rc<dyn Fn(&App) -> bool>,
@@ -161,6 +166,8 @@ pub struct MainView {
     state: Entity<AppState>,
     host: Host,
     vm: MainWindowVm,
+    /// What the shell says is held over the window.
+    held_file: Option<HeldFile>,
     search: Entity<InputState>,
     window: AnyWindowHandle,
 
@@ -389,6 +396,7 @@ impl MainView {
             state,
             host,
             vm: MainWindowVm::default(),
+            held_file: None,
             search,
             window: this_window,
             editor: None,
@@ -458,7 +466,7 @@ impl MainView {
         let (session, covered, asked) = self.state.update(cx, |state, _| {
             (
                 state.open_vault().map(|vault| vault.id()),
-                state.overlay().is_active(),
+                state.overlay().lies_over_the_new_window(),
                 state.take_show_request(),
             )
         });
@@ -529,6 +537,7 @@ impl MainView {
         self.vm.refresh(self.state.read(cx), &Self::surroundings());
         self.close_menu(window, cx);
         self.leave_news(cx);
+        self.slip_answers(None, cx);
         // The card has the name of an entry on it.
         cx.stop_active_drag(window);
         if self.carrying.take().is_some() {
@@ -549,6 +558,7 @@ impl MainView {
             state: _,
             host: _,
             vm,
+            held_file: _,
             search,
             window: _,
             editor,
@@ -791,6 +801,7 @@ impl MainView {
         }
         self.ends_later(cx);
         self.care_settled(window, cx);
+        self.answer_on_the_slip(cx);
     }
 
     /// The question whether to delete something for good is about that as it
@@ -839,7 +850,7 @@ impl MainView {
     /// The same, after somebody did something. What an earlier press led to
     /// is no longer the news.
     fn acted(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.news.is_some() {
+        if self.news.is_some() || self.host.notices.read(cx).has_an_answer() {
             self.set_news(None, None, cx);
         }
         let told = &mut self.told;
@@ -874,10 +885,32 @@ impl MainView {
         self.rows_pane.update(cx, |_, cx| cx.notify());
     }
 
+    /// A file is held over the window, or none any more. The shell says so in
+    /// every frame it draws, with this view in it.
+    pub(crate) fn is_under(&mut self, held: Option<HeldFile>) {
+        self.held_file = held;
+    }
+
     /// Says in the head of the list what could not be done. The text names
     /// no value.
-    fn say(&mut self, words: impl Into<SharedString>, cx: &mut Context<Self>) {
+    pub(crate) fn say(&mut self, words: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.set_news(Some(words.into()), None, cx);
+    }
+
+    /// A vault without an entry has no list whose head could say the news, so
+    /// the slip does, for as long as the head would.
+    fn answer_on_the_slip(&mut self, cx: &mut Context<Self>) {
+        if !self.starts() {
+            self.slip_answers(None, cx);
+        } else if let Some(words) = self.news.take() {
+            self.news_in_short = None;
+            self.slip_answers(Some(words), cx);
+        }
+    }
+
+    fn slip_answers(&self, words: Option<SharedString>, cx: &mut Context<Self>) {
+        let notices = &self.host.notices;
+        notices.update(cx, |notices, cx| notices.answers(words, cx));
     }
 
     /// The news and what is short for it come and go together. A page in the
@@ -892,6 +925,10 @@ impl MainView {
             self.leave_news(cx);
         }
         (self.news, self.news_in_short) = (news, in_short);
+        match self.news {
+            Some(_) => self.answer_on_the_slip(cx),
+            None => self.slip_answers(None, cx),
+        }
         self.draw_head(cx);
     }
 
@@ -1325,6 +1362,8 @@ impl Render for MainView {
                     .child(pane(&self.sidebar_pane, full, window)),
             );
         }
+        let below = self.slip(window, cx).map(Laid::into_element);
+        let held = self.held_file.as_ref().map(HeldFile::area);
         div()
             .id("main-window")
             .debug_selector(|| "fp-main-window".into())
@@ -1337,7 +1376,7 @@ impl Render for MainView {
                     .top_0()
                     .left_0(),
             )
-            .child(ground)
+            .child(ground.below(below).over(held))
             .children(self.row_menu(&cx.weak_entity(), window, cx))
     }
 }

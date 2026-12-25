@@ -35,6 +35,8 @@ const LAUNCH_CLEANUP_PRESETS: &[u32] = &[10, 30, 60];
 const AUTO_SYNC_PRESETS: &[Option<u64>] = &[Some(300), Some(900), Some(1800), None];
 
 pub fn render(shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {
+    #[cfg(test)]
+    super::drawn::note("settings");
     // Cloud sync only makes sense once a vault is decrypted - we don't
     // have document state to sync against otherwise, and exposing the
     // OneDrive picker before unlock would invite users to authorise an

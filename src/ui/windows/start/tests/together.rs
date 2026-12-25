@@ -24,6 +24,7 @@ use crate::platform::{minimized, on_display};
 use crate::ui::ds::a11y_prefs::fake::VOICEOVER;
 use crate::ui::ds::components::main_window::heard::{self, Heard};
 use crate::ui::ds::tokens::{TEXT_SIZE_LARGE, TEXT_SIZE_STANDARD};
+use crate::ui::screens::drawn;
 use crate::ui::vm::settings::Page;
 use crate::ui::vm::settings::vault::Act;
 use crate::ui::vm::start::sheet_page;
@@ -102,7 +103,7 @@ pub(super) fn notices(cx: &mut TestAppContext, window: AnyWindowHandle) -> usize
         .expect("the window")
 }
 
-fn says(cx: &mut TestAppContext, window: AnyWindowHandle, words: &str) -> bool {
+pub(super) fn says(cx: &mut TestAppContext, window: AnyWindowHandle, words: &str) -> bool {
     let said = heard::again(&mut VisualTestContext::from_window(window, cx));
     let mut texts = said.iter().flat_map(Heard::texts);
     texts.any(|text| text.contains(words))
@@ -112,7 +113,7 @@ pub(super) fn is_unlocked(cx: &mut TestAppContext, app: &Start) -> bool {
     app.state.read_with(cx, |state, _| state.has_any_unlocked())
 }
 
-fn close_all(cx: &mut TestAppContext) {
+pub(super) fn close_all(cx: &mut TestAppContext) {
     cx.update(|cx| {
         for window in cx.windows() {
             let _ = window.update(cx, |_, window, _| window.remove_window());
@@ -824,7 +825,7 @@ fn a_vault_that_arrives_waits_for_an_entry_too(cx: &mut TestAppContext) {
 
 /// A file in iCloud Drive is on its way instead. The entry ends that, as
 /// everything does that somebody opens over a download, and the page does not
-/// wait for ever.
+/// wait for ever. Until then the main window shows its vault and no dialog.
 #[cfg(target_os = "macos")]
 #[gpui::test]
 fn an_entry_ends_the_wait_for_a_file(cx: &mut TestAppContext) {
@@ -840,8 +841,11 @@ fn an_entry_ends_the_wait_for_a_file(cx: &mut TestAppContext) {
     app.with(cx, |view, _, cx| view.act(cx, FirstStart::existing_file));
 
     to_the_front(cx, app.window);
+    drawn::take();
     app.at_once(cx, |view, _, cx| view.take_file(vault.clone(), cx));
     app.on(cx, Step::Unlock);
+    let old = drawn::take();
+    assert!(old.is_empty(), "{old:?}");
     app.at_once(cx, |view, window, cx| {
         let is_here = view.service.read(cx).is_here(cx);
         assert!(!is_here && !view.asks_for_password(window, cx), "not yet");

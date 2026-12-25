@@ -19,12 +19,12 @@ mod files;
 mod first_star;
 mod folders;
 mod follows;
+mod held_file;
 mod into_the_form;
 mod keys_in_the_sidebar;
 mod menu_bar;
 mod menus;
 mod much;
-mod notices;
 mod one_thing;
 mod other_commands;
 mod pages;
@@ -477,8 +477,9 @@ impl App {
     }
 
     pub fn open_dialog(&self, cx: &mut TestAppContext) {
-        self.state
-            .update(cx, |state, cx| state.open_overlay(Overlay::About, cx));
+        self.state.update(cx, |state, cx| {
+            state.open_overlay(Overlay::VaultSwitcher, cx)
+        });
         cx.run_until_parked();
     }
 

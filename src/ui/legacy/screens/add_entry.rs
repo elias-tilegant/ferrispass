@@ -33,8 +33,7 @@ pub fn render(shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {
         .into_any_element()
 }
 
-/// The editor without the vault under it, for a window that draws its own.
-pub fn dialog(shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {
+fn dialog(shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {
     let modal = modal_card(shell, cx);
 
     // Center the modal on both axes; on tall windows it sits ~natural
@@ -64,6 +63,8 @@ pub fn dialog(shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {
 }
 
 fn modal_card(shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {
+    #[cfg(test)]
+    super::drawn::note("add_entry");
     let title_input = shell.new_entry_title_input().clone();
     // Any other error is about something further down, which may be the only
     // part in view, so the footer says it.

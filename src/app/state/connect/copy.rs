@@ -484,8 +484,9 @@ impl AppState {
                         Left::Tied(place) if state.has_no_settings(&vault) => Left::Copy(place),
                         left => left,
                     };
-                    let says = left.says(&state.name_in_the_list(&vault));
-                    state.leave_pending_notice(says);
+                    let name = state.name_in_the_list(&vault);
+                    let (says, about) = left.says(vault, &name);
+                    state.leave_notice(says, about);
                 }
                 state.no_copy_is_left(number, cx);
                 cx.notify();
@@ -589,20 +590,27 @@ fn leave(made: &SyncConfig) -> Option<Left> {
 }
 
 impl Left {
-    fn says(&self, vault: &str) -> gpui::SharedString {
+    fn says(&self, target: PathBuf, vault: &str) -> (gpui::SharedString, About) {
         match self {
-            Self::Tied(_) => crate::tr!("vault_settings.connect.stays", vault = vault),
+            Self::Tied(_) => {
+                let says = crate::tr!("vault_settings.connect.stays", vault = vault);
+                (says, About::Nothing)
+            }
             Self::Copy(place) => {
-                crate::tr!("vault_settings.connect.left", vault = vault, place = place)
+                let lies = where_it_is(place);
+                let says = crate::tr!("vault_settings.connect.left", vault = vault, place = lies);
+                (says, about_the_copy(place))
             }
             Self::AsPlanned(place) => {
-                crate::tr!(
+                let lies = where_it_is(place);
+                let says = crate::tr!(
                     "vault_settings.connect.arrived",
                     vault = vault,
-                    place = place
-                )
+                    place = lies
+                );
+                (says, about_the_copy(place))
             }
-            Self::Sync(why) => says(why, vault),
+            Self::Sync(why) => says(why, target, vault),
         }
     }
 }

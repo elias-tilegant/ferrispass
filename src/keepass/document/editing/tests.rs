@@ -553,20 +553,25 @@ fn an_editing_prints_no_value() {
 /// times the names take ten times as long and not a hundred times.
 #[test]
 fn an_edit_looks_for_no_file_in_the_whole_list() {
-    let time_for = |names: usize| {
-        let (mut doc, entry) = one_file_under(names, 10);
+    let mut vaults = [1_000, 10_000].map(|names| {
+        let (doc, entry) = one_file_under(names, 10);
         let id = doc.entry_id(&entry).expect("the entry");
         let files = doc.held_files(id);
-        let rounds = (0..5).map(|_| {
+        (doc, id, files)
+    });
+    // The two in turns, and the best round of each: a Mac that is busy for a
+    // moment slows down some rounds and not all of them.
+    let mut best = [std::time::Duration::MAX; 2];
+    for _ in 0..12 {
+        for ((doc, id, files), best) in vaults.iter_mut().zip(&mut best) {
             let start = std::time::Instant::now();
-            doc.put_files(id, &files);
-            let writes = unsaved::take_out_of_files(&files, &files, &files);
+            doc.put_files(*id, files);
+            let writes = unsaved::take_out_of_files(files, files, files);
             assert!(writes.is_empty());
-            start.elapsed()
-        });
-        rounds.min().expect("five rounds")
-    };
-    let (many, more) = (time_for(1_000), time_for(10_000));
+            *best = start.elapsed().min(*best);
+        }
+    }
+    let [many, more] = best;
     assert!(more < 40 * many, "{more:?} after {many:?}");
 }
 

@@ -564,6 +564,10 @@ main:
       en: shown
       de: geöffnet
   facts:
+    # How hard the password is to guess, in front of "Hard to guess".
+    strength:
+      en: Strength
+      de: Stärke
     window:
       en: Window
       de: Fenster

@@ -129,6 +129,10 @@ lock:
     slow:
       en: This takes longer than usual. The place the vault is stored in may not be answering.
       de: Das dauert länger als sonst. Vielleicht antwortet der Speicherort des Tresors nicht.
+    # Somebody wants to go to another vault from this screen.
+    comes_first:
+      en: The changes here have to be saved or discarded first.
+      de: Erst müssen die Änderungen hier gesichert oder verworfen werden.
     # The quiet way out, and the question it asks first.
     discard:
       en: Discard changes…

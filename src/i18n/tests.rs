@@ -1814,7 +1814,7 @@ const STANDARD_MESSAGES: [&str; 24] = [
 ];
 
 /// Texts that open alike on purpose.
-const MEANT_ALIKE: [&[&str]; 39] = [
+const MEANT_ALIKE: [&[&str]; 42] = [
     // Quick access and the main window name the same step, each with what its
     // keys can do: the panel's bar has room for the user and offers ⌘1, the
     // window's button and its line do not. After a question it is "anyway".
@@ -1851,10 +1851,12 @@ const MEANT_ALIKE: [&[&str]; 39] = [
     // FerrisPass did not type, or stopped, each with its own reason.
     &["typing.order_not_understood", "typing.quick_access_is_open"],
     &["typing.stopped", "typing.stopped_by"],
-    // What a vault loses that is no longer shown, one thing or two.
+    // What a vault loses that is no longer shown, one thing or two, and what it
+    // has lost by then.
     &[
         "vault_settings.remove.both",
         "vault_settings.remove.touch_id",
+        "vault_settings.remove.touch_id_is_off",
     ],
     // Where the password is, and that it is about to be another one.
     &[
@@ -1922,13 +1924,35 @@ const MEANT_ALIKE: [&[&str]; 39] = [
         "differences.at_once.about",
         "vault_settings.connect.for_vault",
     ],
-    // First what is still so, then why.
+    // First what is still so, then why. In each language something else begins
+    // like it.
     &[
+        "app_settings.shortcut.not_set_up",
+        "vault_settings.remove.not_now",
+        "vault_settings.remove.notes_stay",
         "vault_settings.remove.sign_in_stays",
         "vault_settings.remove.sync_stays",
         "vault_settings.remove.unreadable",
     ],
     &[
+        "main.field.copy_failed",
+        "vault_settings.remove.notes_stay",
+        "vault_settings.remove.sign_in_stays",
+        "vault_settings.remove.sync_stays",
+        "vault_settings.remove.unreadable",
+    ],
+    // After it, what is off by then: the sync alone, or Touch ID as well.
+    &[
+        "vault_settings.remove.both_are_off",
+        "vault_settings.remove.sync_is_off",
+    ],
+    // Why there is no copy, if FerrisPass knows it.
+    &[
+        "vault_settings.connect.no_copy",
+        "vault_settings.connect.not_copied",
+    ],
+    &[
+        "vault_settings.disconnect.not_yet",
         "vault_settings.disconnect.sign_in_stays",
         "vault_settings.disconnect.unreadable",
     ],

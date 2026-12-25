@@ -5,7 +5,8 @@ use super::*;
 use crate::app::actions::NewEntry;
 use crate::app::with_shared_shell;
 
-fn view(cx: &mut TestAppContext) -> Entity<MainView> {
+/// The view of the main window.
+pub(crate) fn view(cx: &mut TestAppContext) -> Entity<MainView> {
     let view = cx.update(|cx| with_shared_shell(cx, |shell, _| shell.main_view_for_test()));
     view.flatten().expect("the main window in its new shape")
 }

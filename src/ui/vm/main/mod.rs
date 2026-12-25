@@ -1561,6 +1561,9 @@ impl MainWindowVm {
         if versions.is_some_and(|versions| versions.key == entry.key) {
             return self.versions_page(index, vault, entry, page, around);
         }
+        if let Some(guess) = vault.guess(whole).filter(|_| !entry.in_trash) {
+            page.facts.insert(0, detail::Fact::strength(guess));
+        }
         Some(Page::Entry(Box::new(page)))
     }
 

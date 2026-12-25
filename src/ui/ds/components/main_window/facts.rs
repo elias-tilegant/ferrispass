@@ -45,6 +45,7 @@ pub struct Fact {
     done: Option<Done>,
     verb: Option<QuietVerb>,
     under: Option<StateLine>,
+    warns: bool,
 }
 
 /// How a value is set, and what a long one loses.
@@ -79,7 +80,15 @@ impl Fact {
             done: None,
             verb: None,
             under: None,
+            warns: false,
         }
+    }
+
+    /// The value says that something is not as it should be: it has the sign
+    /// and the color of that.
+    pub fn warns(mut self, warns: bool) -> Self {
+        self.warns = warns;
+        self
     }
 
     /// A fact people compare, such as a host: mono, a long one cut in the
@@ -202,6 +211,14 @@ fn valued(at: usize, shape: EntryShape, fact: Fact, cx: &App) -> Div {
             .gap_x(u(dimension::SPACE_8)),
     )
     .font_features(tabular_figures())
+    .when(fact.warns, |this| {
+        let color = colors.status_attention_text.hsla;
+        let sign = glyph(FpIcon::StatusAttention, IconSize::Standard16);
+        this.text_color(color)
+            .items_center()
+            .gap_x(u(6.))
+            .child(sign.flex_none().text_color(color))
+    })
     .map(|this| match fact.reads {
         Reads::Identifier => this
             .text_style(TextStyle::Identifier)

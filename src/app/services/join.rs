@@ -72,6 +72,12 @@ impl JoinService {
         }
     }
 
+    /// The main window is gone. A vault that is here from now on is for the
+    /// lock screen of the app.
+    pub(super) fn becomes_the_first(&mut self) {
+        self.purpose = Purpose::First;
+    }
+
     fn locked(&mut self, cx: &mut Context<Self>) {
         self.act(cx, |join| {
             join.forget();
@@ -285,6 +291,13 @@ impl JoinService {
                 }
                 service.fetching = None;
                 match fetched {
+                    // The main window went while the file was on its way.
+                    Fetched::Here if is_another && !service.purpose.is_another() => {
+                        service
+                            .state
+                            .update(cx, |state, cx| state.request_password(copy.clone(), cx));
+                        service.joined(copy, false, cx);
+                    }
                     Fetched::Here => service.joined(copy, false, cx),
                     Fetched::Beside => {
                         // What the main window was told about the entry counts,

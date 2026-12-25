@@ -55,7 +55,12 @@ fn everything_agrees_at_the_end(cx: &mut TestAppContext, mut random: StdRng) {
     let hears = notices.clone();
     cx.update(|cx| {
         let hear = move |state: Entity<AppState>, cx: &mut gpui::App| {
-            let said = state.update(cx, |state, _| state.take_pending_notice());
+            let said = state.update(cx, |state, _| {
+                // The path of a copy is for the button and in no sentence.
+                let about = state.notice().map(|(notice, _)| notice.about.clone());
+                let says = state.take_pending_notice()?;
+                Some(format!("{says} {about:?}"))
+            });
             hears.borrow_mut().extend(said);
         };
         cx.observe(&app.state, hear).detach();
@@ -433,11 +438,11 @@ impl Somebody {
         let was_locked = self.was_locked_since
             && self.asked_in.is_some()
             && notice.contains("FerrisPass was locked before");
-        let says_no = ["has no copy", "was not copied"];
         // A second one that nobody makes has "was not copied" in it as well.
         let is_about_another = notice.contains("already exists for this local vault");
-        let is_said = |no: &&str| notice.contains(no) && !is_about_another || dialog.contains(no);
-        if has_a_page_for_it || was_locked || says_no.iter().any(is_said) {
+        let no = "was not copied";
+        let says_no = notice.contains(no) && !is_about_another || dialog.contains(no);
+        if has_a_page_for_it || was_locked || says_no {
             self.wants_a_copy = false;
         }
         self.left += notice.matches("/drive/FerrisPass/").count();

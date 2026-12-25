@@ -299,12 +299,22 @@ pub(crate) fn notify_main_window(
 ) {
     let message = message.into();
     if let Some(window) = window {
-        window.push_notification(message, cx);
+        tell(window, message, cx);
     } else if let Some(main) = main_window(cx) {
-        let _ = main.update(cx, |_root, window, cx| {
-            window.push_notification(message, cx);
-        });
+        let _ = main.update(cx, |_root, window, cx| tell(window, message, cx));
     }
+}
+
+/// Once whoever is at work with the main window's shell is done: it is the one
+/// that knows where its window says something.
+fn tell(window: &mut Window, message: SharedString, cx: &mut App) {
+    window.defer(cx, move |window, cx| {
+        let words = message.clone();
+        let told = super::with_shared_shell(cx, |shell, cx| shell.tell(words, window, cx));
+        if told.is_none() {
+            window.push_notification(message, cx);
+        }
+    });
 }
 
 /// Says why nobody can quit or close `window` yet, in the main window. That one
@@ -323,7 +333,7 @@ fn say_what_holds_it_back(
         window.activate_window();
         activation::come_forward(cx);
         if let Some(message) = message {
-            window.push_notification(message, cx);
+            tell(window, message, cx);
         }
         return;
     }
@@ -885,15 +895,7 @@ fn install_app_menus(cx: &mut App) {
     let help = tr!("menu.help.title");
     cx.set_menus([
         app_menu,
-        Menu::new(tr!("menu.file.title")).items([
-            // No "New Vault…" here: the flow is not built, and a menu item
-            // that answers with a toast is a menu that lies.
-            MenuItem::action(tr!("menu.file.switch_vault"), OpenVaultSwitcher),
-            MenuItem::separator(),
-            MenuItem::action(tr!("menu.file.save_vault"), SaveVault),
-            MenuItem::separator(),
-            MenuItem::action(tr!("menu.file.close_window"), CloseWindow),
-        ]),
+        file_menu(crate::ui::windows::main::new_main_window()),
         // The standard editing commands work in every text field through
         // gpui-component's own bindings, but without menu items macOS shows
         // no shortcuts for them and VoiceOver cannot reach them at all.
@@ -944,6 +946,21 @@ fn install_app_menus(cx: &mut App) {
         Menu::new(help.clone()).items([MenuItem::action(tr!("menu.help.whats_new"), OpenWhatsNew)]),
     ]);
     named_menus::are_called(&windows, &help);
+    super::services::dock::put_up(cx);
+}
+
+/// A new vault comes from a window that only the new main window opens. The
+/// old one has no item for it, since that would only say so.
+fn file_menu(in_the_new_window: bool) -> Menu {
+    let new_vault =
+        in_the_new_window.then(|| MenuItem::action(tr!("menu.file.new_vault"), CreateVault));
+    Menu::new(tr!("menu.file.title")).items(new_vault.into_iter().chain([
+        MenuItem::action(tr!("menu.file.switch_vault"), OpenVaultSwitcher),
+        MenuItem::separator(),
+        MenuItem::action(tr!("menu.file.save_vault"), SaveVault),
+        MenuItem::separator(),
+        MenuItem::action(tr!("menu.file.close_window"), CloseWindow),
+    ]))
 }
 
 /// The menu with the name of the app. The command for Terminal is on it until
@@ -1066,6 +1083,22 @@ mod tests {
         });
         cx.update(menus_follow_the_language);
         assert!(menus(cx) == english, "and back again");
+    }
+
+    /// Only where the item leads somewhere.
+    #[gpui::test]
+    fn a_new_vault_is_in_the_menu_of_the_new_window(_cx: &mut TestAppContext) {
+        let first = |in_the_new_window| match file_menu(in_the_new_window).items.remove(0) {
+            MenuItem::Action { name, action, .. } => {
+                (name.to_string(), action.partial_eq(&CreateVault))
+            }
+            _ => panic!("an item with a command"),
+        };
+        assert_eq!(first(true), ("New Vault…".to_owned(), true));
+        assert!(!first(false).1);
+        shown_in::with(Language::German, || {
+            assert_eq!(first(true).0, "Neuer Tresor …");
+        });
     }
 
     /// The menus are put up once for a language and not in every frame, however

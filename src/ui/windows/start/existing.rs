@@ -18,6 +18,7 @@ use zeroize::Zeroizing;
 use super::{Page, StartView, below, empty, file_name};
 use crate::app::services::first_start::FirstStartService;
 use crate::app::start::flow::{FirstStart, Step};
+use crate::app::start::purpose::Purpose;
 use crate::app::unlock::failure::UnlockFailure;
 use crate::keepass::limits::KdfCost;
 use crate::tr;
@@ -130,7 +131,9 @@ impl StartView {
     }
 
     pub(super) fn open(&mut self, window: &Window, cx: &mut Context<Self>) -> StartFrame {
-        let trouble = vm::file_trouble(self.flow(cx));
+        let flow = self.flow(cx);
+        let trouble = vm::file_trouble(flow);
+        let is_first = flow.purpose() == Purpose::First;
         let page =
             StartPage::new(tr!("start.existing.title"))
                 .lead(tr!("start.existing.text"))
@@ -143,13 +146,17 @@ impl StartView {
                 }))
                 .child(div().flex_none().h(u(24.)))
                 .went_wrong(trouble)
-                .action(self.main_action(tr!("start.existing.choose"), window, cx))
-                .other(self.verb(
-                    "start-not-here",
-                    tr!("start.existing.not_here"),
-                    |view, _, cx| view.act(cx, FirstStart::not_here),
-                    cx,
-                ));
+                .action(self.main_action(tr!("start.existing.choose"), window, cx));
+        let page = if is_first {
+            page.other(self.verb(
+                "start-not-here",
+                tr!("start.existing.not_here"),
+                |view, _, cx| view.act(cx, FirstStart::not_here),
+                cx,
+            ))
+        } else {
+            page
+        };
         StartFrame::new(FrameStage::Low, page)
     }
 
@@ -326,7 +333,7 @@ impl StartView {
             cost: prompt.as_ref().and_then(|prompt| prompt.kdf_confirmation),
             failure: prompt.as_ref().and_then(|prompt| prompt.error),
             touch_id_failure: None,
-            touch_id_kept: false,
+            answer: None,
             saved_password_outdated: false,
             vault: prompt
                 .as_ref()
@@ -338,6 +345,7 @@ impl StartView {
             key_file_known: self.key_file(cx).is_some(),
             password_focused: focused,
             caps_lock: window.capslock().on,
+            shield_refused: false,
         }
         .stage()
     }

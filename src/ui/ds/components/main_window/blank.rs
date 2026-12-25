@@ -6,8 +6,9 @@
 //! the middle: it has no list beside it and no line under it.
 
 use gpui::{
-    AnyElement, App, ElementId, IntoElement, ParentElement as _, RenderOnce, Role, SharedString,
-    Styled as _, Window, div, prelude::*, px,
+    AnyElement, App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId,
+    InspectorElementId, IntoElement, LayoutId, ParentElement as _, Pixels, RenderOnce, Role,
+    SharedString, Style, Styled as _, Window, div, point, prelude::*, px, relative, size,
 };
 
 use super::axis::{Hairline, line};
@@ -364,26 +365,30 @@ impl Welcome {
 impl RenderOnce for Welcome {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.ds().colors;
-        div()
+        let column = || {
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .px(u(dimension::SPACE_24))
+        };
+        let figure = self.figure.map(|figure| {
+            column()
+                .child(
+                    div()
+                        .flex()
+                        .justify_center()
+                        .w(u(240.))
+                        .mb(u(28.))
+                        .border_b_1()
+                        .border_color(colors.entry_line.hsla)
+                        .child(div().mb(u(-1.)).child(figure)),
+                )
+                .into_any_element()
+        });
+        let words = column()
             .debug_selector(|| "fp-welcome".into())
-            .size_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .px(u(dimension::SPACE_24))
-            // The middle of what is seen, under the line of the title.
-            .pb(u(52.))
-            .children(self.figure.map(|figure| {
-                div()
-                    .flex()
-                    .justify_center()
-                    .w(u(240.))
-                    .mb(u(28.))
-                    .border_b_1()
-                    .border_color(colors.entry_line.hsla)
-                    .child(div().mb(u(-1.)).child(figure))
-            }))
             .child(self.title)
             .children(
                 self.action
@@ -397,7 +402,104 @@ impl RenderOnce for Welcome {
                         .mt(u(dimension::SPACE_12))
                         .children(self.others),
                 )
-            })
+            });
+        InTheMiddle {
+            figure,
+            words: words.into_any_element(),
+        }
+    }
+}
+
+/// What a page has under the middle, in points: the middle of what is seen is
+/// under the line of the title.
+const UNDER_THE_MIDDLE: f32 = 52.;
+
+/// The words of a [`Welcome`] in the middle of the page, with the figure over
+/// them. He is there whole or not at all: a low window, large text or a notice
+/// under the sheet can leave no room for him.
+struct InTheMiddle {
+    figure: Option<AnyElement>,
+    words: AnyElement,
+}
+
+impl IntoElement for InTheMiddle {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl Element for InTheMiddle {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let mut style = Style::default();
+        style.size.width = relative(1.).into();
+        style.size.height = relative(1.).into();
+        (window.request_layout(style, [], cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        (): &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let wide = AvailableSpace::Definite(bounds.size.width);
+        let mut height_of = |part: &mut AnyElement| {
+            let room = size(wide, AvailableSpace::MinContent);
+            part.layout_as_root(room, window, cx).height
+        };
+        let words = height_of(&mut self.words);
+        let figure = self.figure.as_mut().map(&mut height_of);
+        let room = bounds.size.height - u(UNDER_THE_MIDDLE).to_pixels(window.rem_size());
+        let figure = figure.filter(|figure| *figure + words <= room);
+        if figure.is_none() {
+            self.figure = None;
+        }
+        let figure = figure.unwrap_or_default();
+        let above = ((room - figure - words) / 2.).max(px(0.));
+        let mut origin = bounds.origin + point(px(0.), above);
+        if let Some(part) = &mut self.figure {
+            part.prepaint_at(origin, window, cx);
+        }
+        origin.y += figure;
+        self.words.prepaint_at(origin, window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        (): &mut (),
+        (): &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if let Some(figure) = &mut self.figure {
+            figure.paint(window, cx);
+        }
+        self.words.paint(window, cx);
     }
 }
 
