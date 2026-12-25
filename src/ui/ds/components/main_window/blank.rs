@@ -15,6 +15,7 @@ use super::control::QuietVerb;
 use super::main_action::MainAction;
 use super::measure::EntryShape;
 use super::nodes::spoken;
+use super::prose::in_company;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
@@ -99,7 +100,7 @@ impl RenderOnce for BlankTitle {
                     .when(centered, |this| {
                         this.mt(u(dimension::SPACE_6)).max_w(u(400.))
                     })
-                    .child(text)
+                    .child(in_company(&text))
             }))
     }
 }

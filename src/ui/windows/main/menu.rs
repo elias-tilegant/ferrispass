@@ -33,7 +33,7 @@ use crate::app::registry::CommandId;
 use crate::platform::key_repeat;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::Shortcut;
-use crate::ui::ds::components::main_window::{DRAWN_WHOLE, brought_into_view, rows_to_draw};
+use crate::ui::ds::components::main_window::{DRAWN_WHOLE, brought_into_view, prose, rows_to_draw};
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{MEDIUM, TextStyle, TextStyled as _, tabular_figures, u};
@@ -887,7 +887,7 @@ fn list(
             .p(u(dimension::SPACE_8))
             .text_style(style)
             .text_color(colors.text_secondary.hsla)
-            .child(words)
+            .child(prose(words))
             .into_any_element()
     };
     let mut content: Vec<AnyElement> = Vec::new();
