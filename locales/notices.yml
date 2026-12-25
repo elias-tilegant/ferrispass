@@ -1,0 +1,29 @@
+_version: 2
+# What somebody has to know although nobody asked: a slip of paper under the
+# sheet of the main window and on the lock screen. It stays until somebody
+# closes it. The sentences are with what they are about.
+notice:
+  # Its name, for VoiceOver.
+  name:
+    en: Notice
+    de: Hinweis
+  close:
+    en: Close notice
+    de: Hinweis schließen
+  # Beside the sentence, when more than one waits.
+  count:
+    en: "1 of %{count}"
+    de: "1 von %{count}"
+  # After a lock that nobody chose, such as the one when the Mac sleeps.
+  lost_draft:
+    en: You were still in an entry when FerrisPass locked. What was not saved in it is lost.
+    de: Beim Sperren warst du noch in einem Eintrag. Was darin nicht gesichert war, ist verloren.
+  # The file with the settings could not be written. The settings say it as
+  # well, see `app_settings.not_saved`.
+  settings_not_saved:
+    en: FerrisPass could not save its settings. What you changed last stays until you quit.
+    de: Die Einstellungen ließen sich nicht sichern. Was du zuletzt geändert hast, gilt, bis du FerrisPass beendest.
+  # Where a copy is, after "It is". For a file see `start.where`.
+  in_onedrive:
+    en: in OneDrive
+    de: in OneDrive

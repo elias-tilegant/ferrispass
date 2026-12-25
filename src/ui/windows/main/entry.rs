@@ -666,10 +666,9 @@ impl On<'_> {
 
 pub(super) fn fact_line(fact: &vm::main::Fact) -> Fact {
     let (label, value) = (fact.label.clone(), fact.value.clone());
-    if fact.identifier {
-        Fact::identifier(label, value)
-    } else {
-        Fact::new(label, value)
+    match fact.identifier {
+        true => Fact::identifier(label, value),
+        false => Fact::new(label, value).warns(fact.warns),
     }
 }
 

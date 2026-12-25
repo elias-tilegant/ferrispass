@@ -4,6 +4,7 @@
 
 pub mod about;
 pub(crate) mod connect;
+pub(crate) mod held_file;
 pub(crate) mod input;
 pub mod main;
 mod name;

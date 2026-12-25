@@ -406,6 +406,7 @@ enum Do {
     SheetDone,
     NotHere,
     TakeFile(&'static str),
+    Fetches,
     NotFetched,
     Join,
     Joined,
@@ -434,6 +435,7 @@ fn anything() -> impl Strategy<Value = Do> {
         Just(Do::Finish),
         Just(Do::Unlocked),
         Just(Do::GoesOn),
+        Just(Do::Fetches),
         Just(Do::NotFetched),
         Just(Do::Join),
         Just(Do::Joined),
@@ -479,10 +481,11 @@ fn anything() -> impl Strategy<Value = Do> {
     ]
 }
 
-const PURPOSES: [Purpose; 3] = [
+const PURPOSES: [Purpose; 4] = [
     Purpose::First,
     Purpose::Another(Way::New),
     Purpose::Another(Way::Join),
+    Purpose::Another(Way::File),
 ];
 
 /// The disk and the background, for a walk.
@@ -569,6 +572,7 @@ fn act(start: &mut FirstStart, world: &mut World, action: Do) {
             start.take_file(Path::new(file));
             return;
         }
+        Do::Fetches => return start.fetches(Path::new("/a/cloud.kdbx")),
         Do::Unlocked => return start.unlocked(CONTENTS),
         Do::GoesOn => return start.goes_on_in_the_main_window(),
         Do::NotFetched => {
@@ -593,8 +597,10 @@ fn act(start: &mut FirstStart, world: &mut World, action: Do) {
 }
 
 /// The straight way on from every page.
-fn on(step: Step) -> Vec<Do> {
+fn on(step: Step, purpose: Purpose) -> Vec<Do> {
     match step {
+        Step::Open if purpose.is_another() => vec![Do::Fetches],
+        Step::Unlock if purpose == Purpose::Another(Way::File) => vec![Do::GoesOn],
         Step::Welcome => vec![Do::NewVault],
         Step::Place => vec![Do::TypeName("Zuhause"), Do::PlaceDone { taken: false }],
         Step::Words => vec![Do::WordsDone],
@@ -643,14 +649,19 @@ proptest! {
                 prop_assert!(step == before.0 || another && step == Step::Over);
             }
 
-            // One more vault has no welcome, no page for a file and no last
-            // two pages, and once it is over nothing begins again.
+            // One more vault has no welcome and no last two pages, and once it
+            // is over nothing begins again. Only one that is a file has a page
+            // for that.
             if another {
                 let only_first = matches!(
                     step,
-                    Step::Welcome | Step::Open | Step::Elsewhere | Step::Ready | Step::Reach
+                    Step::Welcome | Step::Elsewhere | Step::Ready | Step::Reach
                 );
+                let is_a_file = purpose == Purpose::Another(Way::File);
+                let of_a_file = matches!(step, Step::Open | Step::Unlock | Step::Over);
                 prop_assert!(!only_first, "{step:?}");
+                let fits = if is_a_file { of_a_file } else { step != Step::Open };
+                prop_assert!(fits, "{step:?} for {purpose:?}");
                 prop_assert!(before.0 != Step::Over || step == Step::Over);
                 prop_assert!(!start.files_are_for_it());
                 prop_assert_eq!(start.takes_a_file(), step != Step::Over);
@@ -706,7 +717,7 @@ proptest! {
             if start.step() == Step::Over {
                 break;
             }
-            for action in on(start.step()) {
+            for action in on(start.step(), purpose) {
                 act(&mut start, &mut world, action);
             }
         }

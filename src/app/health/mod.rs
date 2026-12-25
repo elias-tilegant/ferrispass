@@ -319,11 +319,16 @@ fn is_card(entry: &VaultEntry) -> bool {
 /// address, no user, no network, no system. The same digits for a website are
 /// a password somebody could make longer.
 fn is_code(entry: &VaultEntry, password: &str) -> bool {
+    reads_like_a_code(password, &entry.username, &entry.url)
+        && matches!(classify(entry, None), EntryKind::Web(_))
+}
+
+/// The part of it that a form can tell while somebody types.
+pub fn reads_like_a_code(password: &str, username: &str, url: &str) -> bool {
     password.len() <= LONGEST_CODE
         && password.bytes().all(|byte| byte.is_ascii_digit())
-        && entry.username.trim().is_empty()
-        && entry.url.trim().is_empty()
-        && matches!(classify(entry, None), EntryKind::Web(_))
+        && username.trim().is_empty()
+        && url.trim().is_empty()
 }
 
 fn has_field(entry: &VaultEntry, name: &str) -> bool {

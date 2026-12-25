@@ -46,15 +46,16 @@ pub(super) async fn fetch(
     }
 }
 
-/// The notice about a vault that was to be disconnected and is not.
-fn says(why: &StillConnected, vault: &str) -> gpui::SharedString {
-    match why {
+/// The notice about the vault at `target` that was to be disconnected and is
+/// not.
+fn says(why: &StillConnected, target: PathBuf, vault: &str) -> (gpui::SharedString, About) {
+    let file = why.unreadable().map(|file| InTheWay {
+        file,
+        without: crate::tr!("vault_settings.disconnect.not_yet", vault = vault),
+    });
+    let says = match why {
         StillConnected::AsBefore(_) => match why.unreadable() {
-            Some(file) => crate::tr!(
-                "vault_settings.disconnect.unreadable",
-                vault = vault,
-                file = file.display()
-            ),
+            Some(_) => crate::tr!("vault_settings.disconnect.unreadable", vault = vault),
             None => crate::tr!("vault_settings.as_before", vault = vault),
         },
         StillConnected::SignInStays(_) => {
@@ -63,7 +64,9 @@ fn says(why: &StillConnected, vault: &str) -> gpui::SharedString {
         StillConnected::SettingsStay(_) => {
             crate::tr!("vault_settings.disconnect.data_stays", vault = vault)
         }
-    }
+    };
+    let vault = target;
+    (says, About::StillConnected { vault, file })
 }
 
 impl AppState {
@@ -217,16 +220,17 @@ impl AppState {
     ) {
         let ended = self.end_sync_of(target, cx);
         let vault = self.name_in_the_list(target);
+        let target = target.to_path_buf();
         cx.notify();
         cx.spawn(async move |this, cx| {
             let stays = ended.await;
             let notice = match stays {
-                Some(why) => Some(says(&why, &vault).into()),
-                None => when_done.map(str::to_owned),
+                Some(why) => Some(says(&why, target, &vault)),
+                None => when_done.map(|done| (done.into(), About::Nothing)),
             };
-            if let Some(notice) = notice {
+            if let Some((says, about)) = notice {
                 let _ = this.update(cx, |state, cx| {
-                    state.leave_pending_notice(notice);
+                    state.leave_notice(says, about);
                     cx.notify();
                 });
             }
@@ -246,6 +250,7 @@ impl AppState {
         target: &Path,
         cx: &mut Context<Self>,
     ) -> gpui::Task<Option<StillConnected>> {
+        self.sync_ends_again(target);
         self.unbind(target);
         self.reconnect_target = None;
         self.give_up_connection();

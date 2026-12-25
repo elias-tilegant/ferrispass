@@ -347,15 +347,14 @@ editor:
   # Under the password field: how strong it is, how long, and what it is made
   # of. One that was typed or pasted is called weak or nothing, never strong.
   password:
-    weak:
-      en: Weak
-      de: Schwach
-    medium:
-      en: Medium
-      de: Mittel
-    strong:
-      en: Strong
-      de: Stark
+    # In front of what the password is made of, and by itself on the page of
+    # an entry. The third one, "Easy to guess", is in security.yml.
+    could_be_harder:
+      en: Could be stronger
+      de: Könnte stärker sein
+    hard:
+      en: Hard to guess
+      de: Schwer zu erraten
     mixed:
       one:
         en: "%{strength}, %{count} character, mixed."
@@ -366,10 +365,10 @@ editor:
     easy:
       one:
         en: "%{strength}, %{count} character, easy to type."
-        de: "%{strength}, %{count} Zeichen, abtippbar."
+        de: "%{strength}, %{count} Zeichen, leicht zu tippen."
       other:
         en: "%{strength}, %{count} characters, easy to type."
-        de: "%{strength}, %{count} Zeichen, abtippbar."
+        de: "%{strength}, %{count} Zeichen, leicht zu tippen."
     characters:
       one:
         en: "%{strength}, %{count} character."
@@ -391,11 +390,11 @@ editor:
       other:
         en: "%{strength}, %{count} digits."
         de: "%{strength}, %{count} Ziffern."
-    # Behind "Weak, 6 digits."
+    # Behind "Easy to guess, 6 digits."
     few_tries:
       en: "%{what} Enough only where a few wrong tries lock the account."
       de: "%{what} Das reicht nur, wo nach wenigen falschen Versuchen gesperrt wird."
-    # One that was typed or pasted and is not weak.
+    # A PIN or a code that was typed or pasted: nobody says that it is short.
     length:
       one:
         en: "%{count} character."

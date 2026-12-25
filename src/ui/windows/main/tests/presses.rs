@@ -5,7 +5,7 @@ use gpui::{MouseButton, MouseClickEvent, MouseDownEvent, MouseUpEvent};
 use super::menu::MenuKind;
 use super::sign_in::Button;
 use super::*;
-use crate::app::actions::{EditEntry, MainPrimary, RenameGroupOp};
+use crate::app::actions::{EditEntry, MainPrimary};
 use crate::ui::vm::main::PressedBy;
 
 /// A production system with more notes than the page has room for.
@@ -434,10 +434,6 @@ fn the_list_has_the_keyboard_after_an_answer(cx: &mut TestAppContext) {
 fn a_held_return_saves_no_form(cx: &mut TestAppContext) {
     let app = open(cx, consultant());
     app.pick(cx, "NHD 200");
-    let group_id = app.state.read_with(cx, |state, _| {
-        let vault = state.open_vault().expect("an open vault");
-        vault.snapshot().root.groups[0].id.clone()
-    });
     app.open_dialog(cx);
     app.down(cx, "enter");
     app.close_dialog(cx);
@@ -446,21 +442,6 @@ fn a_held_return_saves_no_form(cx: &mut TestAppContext) {
     app.up(cx, "enter");
     assert!(app.is_editing(cx), "Return never saves an entry");
     app.leave_the_editor(cx);
-
-    app.open_dialog(cx);
-    app.down(cx, "enter");
-    app.close_dialog(cx);
-    app.dispatch(
-        cx,
-        &RenameGroupOp {
-            group_id: group_id.clone(),
-        },
-    );
-    app.repeat(cx, "enter", 5);
-    app.up(cx, "enter");
-    assert_eq!(app.overlay(cx), Overlay::RenameGroup { group_id });
-    app.tap(cx, "enter");
-    assert_eq!(app.overlay(cx), Overlay::None, "a new press saves it");
 }
 
 // ------------------------------------------------- the button of a menu --

@@ -252,7 +252,7 @@ fn passwords(ed: &Ed) -> Vec<Div> {
             .says(tp!(
                 "editor.password.easy",
                 16,
-                strength = tr!("editor.password.medium")
+                strength = tr!("editor.password.could_be_harder")
             ));
         field()
             .revealed(Zeroizing::new("hkma 7wpe 3tqx 9bnr".into()), true)

@@ -20,10 +20,18 @@ impl AppShell {
         let rehydrated = self
             .state
             .update(cx, |state, cx| state.rehydrate_most_recent_park(cx));
-        if !rehydrated {
-            self.leave_lock_screen();
-            lock_service::lock_all(LockReason::UnlockCancelled, cx);
+        if rehydrated {
+            return;
         }
+        // Nothing is open and nothing waits for its save, so there is nothing
+        // to lock either. The new window stays and shows the way on.
+        let state = self.state.read(cx);
+        if self.has_the_new_window() && !state.changes_wait_behind_the_lock() {
+            self.open_vault_switcher(window, cx);
+            return;
+        }
+        self.leave_lock_screen();
+        lock_service::lock_all(LockReason::UnlockCancelled, cx);
     }
 
     /// What the lock service has to know, and this view to remember, while
@@ -32,7 +40,8 @@ impl AppShell {
     /// in this view sees to both itself.
     pub(crate) fn before_lock(&mut self, cx: &App) -> bool {
         self.note_vault_on_screen(cx);
-        self.has_an_unsaved_entry(cx)
+        let view = self.main_view.as_ref();
+        self.entry_form_is_dirty(cx) || view.is_some_and(|view| view.read(cx).loses_at_a_lock(cx))
     }
 
     /// The lock service has locked and wiped everything. This is what is left:
@@ -66,11 +75,10 @@ impl AppShell {
         // An idle or screen lock doesn't wait for an answer, so the user is
         // told, rather than finding an empty editor and guessing.
         if event.lost_draft {
-            Self::notify_error(
-                window,
-                "The vault locked while an entry was open. Its unsaved changes were discarded.",
-                cx,
-            );
+            self.state.update(cx, |state, cx| {
+                state.leave_pending_notice(crate::tr!("notice.lost_draft"));
+                cx.notify();
+            });
         }
     }
 
@@ -108,7 +116,7 @@ impl AppShell {
     /// field is hidden or behind a modal, so the focus stays where it is.
     pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let state = self.state.read(cx);
-        if state.vault_browser().is_some() && !state.overlay().is_active() {
+        if state.vault_browser().is_some() && !self.is_covered(cx) {
             self.search_input
                 .update(cx, |input, cx| input.focus(window, cx));
         }

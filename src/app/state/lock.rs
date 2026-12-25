@@ -192,8 +192,9 @@ impl AppState {
         // `start_favicon_download` early-return for the next vault opened.
         self.favicon_status = FaviconDownloadStatus::Idle;
         // A stale "not a valid KDBX" message would otherwise reappear on the
-        // next Welcome screen.
+        // next Welcome screen. The notices stay: nobody has read them yet.
         self.vault_selection_error = None;
+        self.lock_has_ended();
         self.deferred_lock_since = None;
         // Clear with the rest of the session secrets - entry titles in
         // the history would otherwise outlive the unlocked DB they came
