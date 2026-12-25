@@ -267,7 +267,7 @@ impl Care {
     }
 
     /// The one place that asks what there is to decide.
-    fn to_decide(&self, vault: OpenVaultId) -> Option<&ToDecide> {
+    pub(super) fn to_decide(&self, vault: OpenVaultId) -> Option<&ToDecide> {
         let (of, all) = self.to_decide.as_ref()?;
         (*of == vault && !all.questions.is_empty()).then_some(all)
     }

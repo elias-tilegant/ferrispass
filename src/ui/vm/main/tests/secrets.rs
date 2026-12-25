@@ -9,7 +9,9 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use super::super::apart::{Advised, Before, Differing, Leaving, Seen};
-use super::super::differences::{DifferenceLine, DifferenceRow, OnThePage, Picture, ShownSide};
+use super::super::differences::{
+    DifferenceLine, DifferenceRow, OnThePage, Picture, ShownSide, Undecided,
+};
 use super::super::files::Unfolded;
 use super::super::folders::Deleted;
 use super::super::versions;
@@ -146,6 +148,7 @@ impl Texts {
                 sap_gui: _,
                 typing: _,
                 unsaved: _,
+                asked: _,
                 question: _,
                 versions: _,
                 unfolded,
@@ -350,6 +353,7 @@ impl Texts {
                 SidebarItem::Head(None | Some(Adds::Folder(None) | Adds::Vault))
                 | SidebarItem::NewFolder
                 | SidebarItem::Draft
+                | SidebarItem::Differences
                 | SidebarItem::Security => {}
                 SidebarItem::Place(place) => self.place(place),
                 SidebarItem::Vault { path, standing: _ } => self.say(path.to_string_lossy()),
@@ -641,6 +645,7 @@ impl Texts {
             starred: _,
             in_trash: _,
             notice,
+            undecided,
             first_step,
             question,
             action,
@@ -698,6 +703,15 @@ impl Texts {
         if let Some(notice) = notice {
             self.say(notice.text());
             self.may_say(&notice.verb());
+        }
+        if let Some(Undecided {
+            thing: _,
+            headline,
+            says,
+        }) = undecided
+        {
+            self.say(headline);
+            self.say(says);
         }
         if let Some(FirstStep { key, name }) = first_step {
             self.key(key);

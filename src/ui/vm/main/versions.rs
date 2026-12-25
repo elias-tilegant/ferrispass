@@ -468,6 +468,7 @@ fn only_to_read(page: DetailVm) -> DetailVm {
     DetailVm {
         folder: None,
         notice: None,
+        undecided: None,
         first_step: None,
         question: None,
         action: None,
@@ -545,6 +546,7 @@ fn one(
             sap_gui: around.sap_gui,
             typing: around.typing,
             unsaved: None,
+            undecided: None,
             vault: now.vault.clone(),
             code_period: None,
         },

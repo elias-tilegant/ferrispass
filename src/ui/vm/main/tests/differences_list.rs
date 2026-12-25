@@ -253,8 +253,7 @@ fn a_search_comes_back_to_the_question() {
 }
 
 /// The head says how far somebody is, or between which two places it is while
-/// there is only one question. The sidebar has no place for the page yet, and
-/// says of no other that it is shown.
+/// there is only one question.
 #[test]
 fn the_head_says_how_far_somebody_is() {
     let mut window = asked();
@@ -265,14 +264,15 @@ fn the_head_says_how_far_somebody_is() {
         (head.name.to_string(), head.number, scope)
     };
     let says = |line: &str, count| ("Differences".to_string(), count, Some(line.into()));
+    let in_short = |window: &Window| window.vm.differences().expect("the list").in_short.clone();
     assert_eq!(head(&window), says("All open", Some(7)));
-    let current = window.vm.sidebar().expect("a sidebar").rows.iter();
-    assert_eq!(current.filter(|row| row.current).count(), 0);
+    assert_eq!(in_short(&window), "All open");
     window.decide(|all| {
         let first = all.questions[0].thing.clone();
         all.answers.insert(first, Side::Local);
     });
     assert_eq!(head(&window), says("1 of 7 answered", Some(7)));
+    assert_eq!(in_short(&window), "1 answered");
     window.decide(|all| all.questions.truncate(1));
     assert_eq!(
         head(&window),

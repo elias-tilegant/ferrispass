@@ -1,6 +1,6 @@
 # What two copies of a vault ask
 
-The rules under the page "Differences": what counts as a difference between two copies of a vault, what FerrisPass settles by itself and what a person has to answer. The page is there and nothing leads to it yet: the app does not keep the questions, so only a test puts some in. Until then the old conflict screen asks, and it and the command line work on the same rules. The code is in `src/keepass/merge/`.
+The rules under the page "Differences": what counts as a difference between two copies of a vault, what FerrisPass settles by itself and what a person has to answer. The page and the ways to it are there, but nobody sees them yet: the app does not keep the questions, so only a test puts some in. Until then the old conflict screen asks, and it and the command line work on the same rules. The code is in `src/keepass/merge/`.
 
 ## The rules
 
@@ -39,6 +39,13 @@ No type prints a value or its length. Texts out of the vault are wiped when they
 "Differences" is a page of the main window that is no place, like "Security" (`src/ui/vm/main/differences/list.rs`). A row stands for an entry, a folder or a setting. An entry this Mac has deleted has a row too, and two of the same name say which folder they are in.
 
 The key of a row is that of no entry, also where the row is about one. So no key, no menu and no command of the menu bar does anything to an entry from here. One row is always selected: first the one nobody has answered, and when it goes away the one next to it. Without a question the page ends.
+
+## The ways to it
+
+- "Differences" in the sidebar, above "Security", with how many are open. The row is there only while there is a question, and stays without a number until the answers are saved. It leads to the first open one.
+- A line on the page of an entry that is one of them. It says what the other side has and that the page shows the values of this side, and "Look at it" leads to that question. Once there is an answer it says that nothing is saved yet. The line takes the place of the date of a password and of what a new password has left to do. A save that failed comes before it, unless both sides having changed is the reason. The words are in `src/ui/vm/main/differences/at_the_entry.rs`.
+
+Nothing opens the page by itself.
 
 ## The page about one question
 

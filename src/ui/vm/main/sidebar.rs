@@ -20,6 +20,7 @@ use chrono::{DateTime, Local};
 use gpui::SharedString;
 
 use super::Place;
+use super::apart::Apart;
 use super::folders::Naming;
 use super::index::Index;
 use crate::app::read::{KnownVault, VaultStanding};
@@ -53,6 +54,8 @@ pub enum SidebarItem {
     Place(Place),
     /// Shows what needs care in all open vaults.
     Security,
+    /// Shows what two copies of this vault do not agree about.
+    Differences,
     /// A vault. The one that is shown opens all its entries, an unlocked one
     /// is switched to, a locked one asks to be unlocked.
     Vault {
@@ -266,22 +269,23 @@ pub struct SidebarVm {
     pub news: Option<NewsLine>,
 }
 
-/// What the row "Security" says.
+/// What the rows "Differences" and "Security" say.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) struct CareRow {
+pub(super) struct CareRows {
+    /// How many differences of this vault nobody has answered. Without a
+    /// question there is no row.
+    pub open: Option<usize>,
     /// How many entries need care. While none does, or nobody knows yet, the
     /// row says nothing of it.
     pub count: Option<usize>,
-    /// It is what the window shows.
-    pub current: bool,
-    /// The window shows a page that is no place, this one or another.
-    pub apart: bool,
+    /// The page the window shows in the place of a list of entries.
+    pub shown: Option<Apart>,
 }
 
 pub(super) fn build(
     index: &Index,
     place: &Place,
-    care: CareRow,
+    care: CareRows,
     vaults: &[KnownVault],
     sync: SyncState,
     naming: Option<&Naming>,
@@ -290,7 +294,7 @@ pub(super) fn build(
     let mut rows = Vec::new();
     let place_row = |zone, target: Place, name, count| {
         let mut row = SidebarRow::new(zone, SidebarItem::Place(target.clone()), name);
-        row.current = *place == target && !care.apart;
+        row.current = *place == target && care.shown.is_none();
         row.count = count;
         row
     };
@@ -443,10 +447,19 @@ pub(super) fn build(
         rows.push(row);
     }
 
+    if let Some(open) = care.open {
+        let (item, name) = (SidebarItem::Differences, tr!("differences.name"));
+        let mut differences = SidebarRow::new(Zone::Foot, item, name);
+        // With every answer given the row stays until all of it is saved.
+        differences.count = Some(open).filter(|open| *open > 0);
+        differences.words = differences.count.map(|open| tp!("differences.open", open));
+        differences.current = matches!(care.shown, Some(Apart::Differences(_)));
+        rows.push(differences);
+    }
     let mut security = SidebarRow::new(Zone::Foot, SidebarItem::Security, tr!("security.title"));
     security.count = care.count;
     security.words = care.count.map(|count| tp!("security.sidebar", count));
-    security.current = care.current;
+    security.current = care.shown.is_some_and(Apart::is_care);
     rows.push(security);
     let trash = index.entries.len() - index.live + index.deleted.len();
     rows.push(place_row(
@@ -486,6 +499,7 @@ impl std::fmt::Debug for SidebarItem {
             Self::Draft => formatter.write_str("Draft"),
             Self::Place(Place::Tag(_)) => formatter.write_str("Place(Tag)"),
             Self::Place(place) => write!(formatter, "Place({place:?})"),
+            Self::Differences => formatter.write_str("Differences"),
             Self::Security => formatter.write_str("Security"),
             Self::Vault { standing, .. } => write!(formatter, "Vault({standing:?})"),
         }

@@ -10,6 +10,7 @@ mod commands;
 mod damaged;
 mod decide;
 mod differences;
+mod differences_elsewhere;
 mod differences_list;
 mod drag;
 mod drawing;

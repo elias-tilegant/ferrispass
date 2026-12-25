@@ -456,6 +456,22 @@ fn a_failed_save_is_said_before_the_open_step(cx: &mut TestAppContext) {
     assert!(!failure(cx).is_the_same_failure(&first));
 }
 
+/// The other Mac has changed the password too. Which one stays comes before
+/// what the last save left to do, as the new one may be the one that goes.
+#[gpui::test]
+fn two_passwords_are_said_before_the_open_step(cx: &mut TestAppContext) {
+    let saved = Saved::open(cx, family());
+    let app = &saved.app;
+    let key = app.edit_entry(cx, "Mailbox");
+    app.with(cx, |view, window, cx| view.roll(window, cx));
+    app.keys(cx, "cmd-s");
+    assert!(app.at(cx, "fp-notice").is_some(), "what is still to do");
+    app.is_asked_about(cx, &key);
+    assert!(app.at(cx, "fp-asked-what").is_some());
+    assert!(app.at(cx, "fp-notice").is_none());
+    assert!(app.keyboard_is_on_something(cx));
+}
+
 /// SAP GUI would get a password the system does not know yet, so Return in
 /// the list does not sign in. A press on the button does.
 #[gpui::test]

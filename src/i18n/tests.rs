@@ -1681,7 +1681,7 @@ const STANDARD_MESSAGES: [&str; 24] = [
 ];
 
 /// Texts that open alike on purpose.
-const MEANT_ALIKE: [&[&str]; 16] = [
+const MEANT_ALIKE: [&[&str]; 21] = [
     // Quick access and the main window name the same step, each with what its
     // keys can do: the panel's bar has room for the user and offers ⌘1, the
     // window's button and its line do not.
@@ -1712,6 +1712,28 @@ const MEANT_ALIKE: [&[&str]; 16] = [
     // A shared vault is joined under one name everywhere, and in a menu an
     // ellipsis follows it.
     &["action.add_sharepoint.label", "join.link.title"],
+    // Until the answers are saved: they can be changed, and an entry shows the
+    // side it had.
+    &[
+        "differences.at_once.until_then",
+        "differences.entry.until_then",
+    ],
+    // Whose value the page of an entry shows: one password, or all the details.
+    &[
+        "differences.entry.here.details",
+        "differences.entry.here.password",
+    ],
+    // Another password there, which somebody decides about, and one that a
+    // sign-in was refused with.
+    &["differences.entry.cloud.password", "main.action.refused"],
+    // What became of the entry in the file.
+    &[
+        "differences.entry.file.changed",
+        "differences.entry.file.deleted",
+    ],
+    // What is in the file by now: another password, or another copy of the
+    // vault.
+    &["differences.entry.file.password", "save.why.second_name"],
     // Which of two values is newer, and which password works.
     &["differences.at_once.which_works", "differences.why"],
     // What becomes of one entry, and that each of many keeps its own.

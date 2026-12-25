@@ -73,7 +73,7 @@ pub(in super::super) fn loses_nothing(question: &Question) -> bool {
 }
 
 impl ToDecide {
-    fn open(&self) -> impl Iterator<Item = &Question> {
+    pub(super) fn open(&self) -> impl Iterator<Item = &Question> {
         let all = self.questions.iter();
         all.filter(|question| !self.answers.contains_key(&question.thing))
     }

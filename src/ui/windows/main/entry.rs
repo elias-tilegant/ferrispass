@@ -30,14 +30,14 @@ use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::main_window::{
     EntryColumn, EntryShape, EntryTitle, EntryTop, FOLD, Fact, Facts, FieldLine, FirstStep,
     LiveLine, MainAction, NoteText, Notice as NoticeLine, NoticeTone, QuietVerb, StateLine,
-    SystemLine, SystemRole as RoleColumn, SystemStop, Tool, VaultMark, entry_width, list_width,
-    sidebar_width,
+    SystemLine, SystemRole as RoleColumn, SystemStop, Tool, VaultMark, WhyAsked, entry_width,
+    list_width, sidebar_width,
 };
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::u;
 use crate::ui::vm;
-use crate::ui::vm::main::differences::TheQuestion;
+use crate::ui::vm::main::differences::{TheQuestion, Undecided};
 use crate::ui::vm::main::{
     DetailVm, Does, EntryKey, FieldId, FieldValue, FieldVm, LineVm, ListKind, Notice, Page,
     ProductionQuestion, SystemRole, TheVersions,
@@ -353,6 +353,21 @@ impl On<'_> {
                 .busy(unsaved.trying),
             Notice::Password(_) => verb.on_click(self.edits(Begin::In(EntryField::Password))),
         })
+    }
+
+    /// The other side has this entry differently, and the way to the question.
+    fn undecided(&self, undecided: &Undecided) -> WhyAsked {
+        let looks = on(self.this, {
+            let (key, thing) = (self.page.key.clone(), undecided.thing.clone());
+            move |main, click: &ClickEvent, window, cx| {
+                if main.means_what_shows(click, &key, window, cx) {
+                    main.open_differences(Some(&thing), window, cx);
+                }
+            }
+        });
+        let says = [undecided.says.clone()];
+        WhyAsked::new("main-asked", self.shape, undecided.headline.clone(), says)
+            .verb(QuietVerb::new("main-asked-verb", tr!("differences.entry.verb")).on_click(looks))
     }
 
     /// What is new about the entry, at the top of its page.
@@ -873,12 +888,16 @@ impl PagePane {
             top = top.notice(news.answers());
         }
         // What to do about the password takes the place of what the entry is
-        // for. That a change is not in the file comes before both, and then
-        // what is still to do elsewhere: it may be from the save before.
+        // for. That a change is not in the file, or that somebody has to say
+        // first which side stays, comes before both, and then what is still to
+        // do elsewhere: it may be from the save before.
         let advice = main.vm.advice();
-        let trouble = page.notice.filter(|notice| notice.is_trouble());
-        let not_saved = trouble.is_some();
-        if let (Some(step), None) = (&on.step, trouble) {
+        let not_saved = page.notice.is_some_and(Notice::is_trouble);
+        let waits = not_saved || page.undecided.is_some();
+        if let Some(undecided) = &page.undecided {
+            top = top.asked(on.undecided(undecided));
+        }
+        if let (Some(step), false) = (&on.step, waits) {
             top = top.notice(on.open_step(step));
         } else if let Some(notice) = page.notice.filter(|_| advice.is_none() || not_saved) {
             top = top.notice(on.notice(notice));
@@ -886,7 +905,7 @@ impl PagePane {
         let said_above = not_saved && advice.is_some_and(|it| it.is_about_the_file());
         // The line about what is still to do says already that the new password
         // is saved. Until that is done only the way on is left of the notice.
-        let says_it = on.step.is_some() && !not_saved;
+        let says_it = on.step.is_some() && !waits;
         let only_goes_on = advice.filter(|it| says_it && it.tone == Tone::Done);
         if let Some(action) = only_goes_on.and_then(|notice| on.advice_action(notice)) {
             top = top.action(action);

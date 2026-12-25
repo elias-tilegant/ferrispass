@@ -115,7 +115,6 @@ impl MainView {
 
     /// Shows "Differences" of the vault that is shown, with the row of `at`, or
     /// else the first one nobody has answered.
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(super) fn open_differences(
         &mut self,
         at: Option<&Thing>,

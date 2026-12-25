@@ -108,7 +108,7 @@ use crate::ui::vm::question::Question;
 use crate::update::UpdateInfo;
 use apart::{Care, Listed};
 use index::{Index, Indexed};
-use sidebar::CareRow;
+use sidebar::CareRows;
 
 /// Which entry something is about: its id, and the vault it is in for as long
 /// as that is unlocked. A copy of a vault has the same ids, so a key that is
@@ -224,7 +224,7 @@ struct SidebarKey {
     /// Folders that are unfolded only while something is carried over them.
     unfolded_for_a_drag: Vec<SharedString>,
     news: Option<NewsLine>,
-    care: CareRow,
+    care: CareRows,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -256,6 +256,8 @@ struct PageKey {
     sap_gui: SapGui,
     typing: bool,
     unsaved: Option<Unsaved>,
+    /// Which state of the questions about the vault an entry is shown with.
+    asked: Option<u64>,
     question: bool,
     versions: Option<versions::Shown>,
     unfolded: Option<files::Unfolded>,
@@ -1172,10 +1174,10 @@ impl MainWindowVm {
         sync: SyncState,
         news: Option<NewsLine>,
     ) -> bool {
-        let care = CareRow {
+        let care = CareRows {
+            open: self.care.open_differences(index.id),
             count: self.care.count(),
-            current: self.care.shown.is_some_and(Apart::is_care),
-            apart: self.care.shown.is_some(),
+            shown: self.care.shown,
         };
         if let Some((key, _)) = &self.sidebar
             && key.snapshot == index.id
@@ -1460,6 +1462,7 @@ impl MainWindowVm {
             sap_gui: around.sap_gui,
             typing: around.typing,
             unsaved,
+            asked: entry.and_then(|_| self.care.stamp_of_the_questions(index.id)),
             question: self.question.is_some(),
             versions: self.versions.as_ref().map(versions::Versions::shown),
             unfolded: self.unfolded.clone(),
@@ -1523,6 +1526,7 @@ impl MainWindowVm {
                 sap_gui: around.sap_gui,
                 typing: around.typing,
                 unsaved: key.unsaved,
+                undecided: self.undecided(index.id, entry.key.as_str()),
                 vault: key.list.vault.clone(),
                 code_period: vault
                     .code_period(entry.key.as_str())

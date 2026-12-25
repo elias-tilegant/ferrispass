@@ -42,6 +42,7 @@ pub struct WhyAsked {
     shape: EntryShape,
     what: SharedString,
     why: Vec<SharedString>,
+    verb: Option<QuietVerb>,
 }
 
 impl WhyAsked {
@@ -56,8 +57,35 @@ impl WhyAsked {
             shape,
             what: what.into(),
             why: why.into_iter().collect(),
+            verb: None,
         }
     }
+
+    /// The way to the question, on a page that does not ask it: at the end of
+    /// the heading, or below the sentences without room.
+    pub fn verb(mut self, verb: QuietVerb) -> Self {
+        self.verb = Some(verb.tone(VerbTone::Primary));
+        self
+    }
+}
+
+/// A verb next to words of this height, which it does not make higher. Its
+/// word ends where the column does, or stands below and begins there.
+fn beside(verb: QuietVerb, shape: EntryShape, line: f32) -> gpui::Div {
+    let hangs = u(-(dimension::HEIGHT_CONTROL - line) / 2.);
+    let side = u(-QuietVerb::PADDING);
+    div()
+        .flex()
+        .min_w(px(0.))
+        .max_w_full()
+        .map(|this| {
+            if shape.narrow() {
+                this.ml(side).mb(hangs)
+            } else {
+                this.mr(side).my(hangs)
+            }
+        })
+        .child(verb.in_shape(shape))
 }
 
 impl RenderOnce for WhyAsked {
@@ -96,6 +124,25 @@ impl RenderOnce for WhyAsked {
             .child(sentences(self.why))
         });
         let says = div().flex_1().min_w(px(0.)).child(what).children(why);
+        let says = match self.verb {
+            None => says,
+            Some(verb) => {
+                let below = shape.narrow();
+                let line_height = if below {
+                    dimension::HEIGHT_CONTROL
+                } else {
+                    TextStyle::Headline.line_height()
+                };
+                let verb =
+                    beside(verb, shape, line_height).debug_selector(|| "fp-asked-verb".into());
+                if below {
+                    says.child(div().flex().pt(u(dimension::SPACE_4)).child(verb))
+                } else {
+                    let row = div().flex().flex_1().min_w(px(0.)).items_start();
+                    row.gap_x(u(dimension::SPACE_16)).child(says).child(verb)
+                }
+            }
+        };
         // Without a column for labels the sign stands before the words.
         let value = if stacked {
             div()
@@ -221,24 +268,8 @@ impl RenderOnce for Doubt {
         })
         .text_color(colors.text_secondary.hsla)
         .child(sentences(self.helps));
-        // The verb is higher than a line of text and does not make the row
-        // higher. Its word ends where the column does.
-        let verb = self.verb.map(|verb| {
-            let hangs = u(-(dimension::HEIGHT_CONTROL - TextStyle::Callout.line_height()) / 2.);
-            let side = u(-QuietVerb::PADDING);
-            div()
-                .flex()
-                .min_w(px(0.))
-                .max_w_full()
-                .map(|this| {
-                    if narrow {
-                        this.ml(side).mb(hangs)
-                    } else {
-                        this.mr(side).my(hangs)
-                    }
-                })
-                .child(verb.in_shape(shape))
-        });
+        let line_height = TextStyle::Callout.line_height();
+        let verb = self.verb.map(|verb| beside(verb, shape, line_height));
         let room = if narrow {
             dimension::SPACE_12
         } else {

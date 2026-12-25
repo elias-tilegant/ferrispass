@@ -14,7 +14,7 @@ use gpui::{
 };
 
 use super::folders::KeysAt;
-use super::on_screen::{Drawn, ThePlaces};
+use super::on_screen::{Drawn, TheKeys, ThePlaces};
 use super::{MainView, on};
 use crate::app::actions::{
     InstallUpdate, MainToggleSidebar, OpenReconnect, OpenSyncSettings, RestartToUpdate, SaveVault,
@@ -216,6 +216,11 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A row went by itself, and another one is where the keyboard is.
+        let by_key = matches!(click, ClickEvent::Keyboard(_));
+        if by_key && self.the_keys_mean(window, cx) == TheKeys::Nothing {
+            return;
+        }
         self.cursors = [None; 3];
         match item {
             SidebarItem::Head(_) | SidebarItem::Draft => return,
@@ -225,6 +230,7 @@ impl MainView {
                 return;
             }
             SidebarItem::Place(place) => self.go_to(place.clone(), window, cx),
+            SidebarItem::Differences => self.open_differences(None, window, cx),
             SidebarItem::Security => self.open_security(window, cx),
             SidebarItem::Vault {
                 standing: VaultStanding::Shown,
@@ -339,6 +345,7 @@ fn place_row(main: &MainView, this: &WeakEntity<MainView>, row: &SidebarRow, cx:
         SidebarItem::Place(Place::Favorites) => drawn.glyph(FpIcon::Star),
         SidebarItem::Place(Place::RecentlyUsed) => drawn.glyph(FpIcon::Clock),
         SidebarItem::Place(Place::Trash) => drawn.glyph(FpIcon::Trash),
+        SidebarItem::Differences => drawn.glyph(FpIcon::StatusDecision),
         SidebarItem::Security => drawn.glyph(FpIcon::Security),
         SidebarItem::Vault { .. } => drawn.vault(VaultMark::own()),
         SidebarItem::NewFolder => drawn.glyph(FpIcon::Plus),

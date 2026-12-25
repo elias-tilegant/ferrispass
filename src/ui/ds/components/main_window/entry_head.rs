@@ -23,6 +23,7 @@ use gpui::{
 };
 
 use super::EntryShape;
+use super::asked::WhyAsked;
 use super::axis::{Hairline, label, line, thirds};
 use super::control::{Press, QuietVerb, Tool, VerbTone, outside_ring};
 use super::main_action::MainAction;
@@ -590,6 +591,7 @@ impl RenderOnce for FirstStep {
 pub struct EntryTop {
     shape: EntryShape,
     title: EntryTitle,
+    asked: Option<WhyAsked>,
     notices: Vec<Notice>,
     first: Option<FirstStep>,
     action: Option<MainAction>,
@@ -600,10 +602,18 @@ impl EntryTop {
         Self {
             shape: title.shape,
             title,
+            asked: None,
             notices: Vec::new(),
             first: None,
             action: None,
         }
+    }
+
+    /// Somebody is asked about this entry, on another page. It stands above
+    /// the notices.
+    pub fn asked(mut self, asked: WhyAsked) -> Self {
+        self.asked = Some(asked);
+        self
     }
 
     /// A second one stands below the first.
@@ -627,14 +637,15 @@ impl EntryTop {
     fn rooms(&self) -> (f32, f32, f32) {
         let narrow = self.shape.narrow();
         let by = |wide: f32, tight: f32| if narrow { tight } else { wide };
-        let first = if !self.notices.is_empty() {
+        let says = !self.notices.is_empty() || self.asked.is_some();
+        let first = if says {
             dimension::SPACE_8
         } else {
             by(dimension::SPACE_20, 14.)
         };
         let action = if self.first.is_some() {
             by(dimension::SPACE_6, dimension::SPACE_4)
-        } else if !self.notices.is_empty() {
+        } else if says {
             14.
         } else {
             by(26., 18.)
@@ -646,12 +657,15 @@ impl EntryTop {
 impl RenderOnce for EntryTop {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let (notice, first, action) = self.rooms();
+        let asked = self.asked.map(IntoElement::into_any_element);
+        let notices = self.notices.into_iter().map(IntoElement::into_any_element);
+        let notices = asked.into_iter().chain(notices);
         div()
             .flex()
             .flex_col()
             .w_full()
             .child(self.title)
-            .children(self.notices.into_iter().enumerate().map(|(at, part)| {
+            .children(notices.enumerate().map(|(at, part)| {
                 let room = if at == 0 { notice } else { dimension::SPACE_8 };
                 div().pt(u(room)).child(part)
             }))

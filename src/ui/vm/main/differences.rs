@@ -7,6 +7,7 @@
 //! there is one.
 
 mod at_once;
+mod at_the_entry;
 mod list;
 mod shown;
 mod values;
@@ -28,6 +29,7 @@ pub(super) use at_once::AskedAtOnce;
 #[cfg(test)]
 pub(super) use at_once::loses_nothing;
 pub use at_once::{AllAtOnce, Counted};
+pub use at_the_entry::Undecided;
 pub use list::{DifferenceRow, DifferencesVm, Picture, ToDecide};
 pub use shown::{Asks, TheQuestion};
 pub(super) use shown::{OnThePage, ShownSide};

@@ -121,6 +121,69 @@ differences:
     that_day:
       en: "at\u00a0%{time}"
       de: "um\u00a0%{time}"
+  # On the page of an entry that is one of them. It shows the values of this
+  # side.
+  entry:
+    verb:
+      en: Look at it
+      de: Ansehen
+    cloud:
+      password:
+        en: "%{place} has a different password"
+        de: In %{place} steht ein anderes Passwort
+      details:
+        en: "%{place} has different details"
+        de: In %{place} stehen andere Angaben
+      folder:
+        en: "%{place} has the entry in a different folder"
+        de: In %{place} liegt der Eintrag in einem anderen Ordner
+    here:
+      password:
+        en: What you see here is the one %{from}. Which one stays is up to you.
+        de: Hier siehst du das %{from}. Welches bleibt, entscheidest du.
+      details:
+        en: What you see here are the details %{from}. Which ones stay is up to you.
+        de: Hier siehst du die Angaben %{from}. Welche bleiben, entscheidest du.
+    # With the file on the other side: the heading, then what is in the file,
+    # then one of `which`.
+    not_saved:
+      en: Not saved yet
+      de: Noch nicht gesichert
+    file:
+      password:
+        en: The file has a different password by now.
+        de: In der Datei steht inzwischen ein anderes Passwort.
+      details:
+        en: The file has different details by now.
+        de: In der Datei stehen inzwischen andere Angaben.
+      folder:
+        en: The file has the entry in a different folder by now.
+        de: In der Datei liegt der Eintrag inzwischen in einem anderen Ordner.
+      deleted:
+        en: The entry was deleted in the file.
+        de: In der Datei wurde der Eintrag gelöscht.
+      changed:
+        en: The entry was changed in the file.
+        de: In der Datei wurde der Eintrag geändert.
+    which:
+      password:
+        en: Which one stays is up to you.
+        de: Welches bleibt, entscheidest du.
+      details:
+        en: Which ones stay is up to you.
+        de: Welche bleiben, entscheidest du.
+      folder:
+        en: Which one is right is up to you.
+        de: Welcher gilt, entscheidest du.
+      whether:
+        en: Whether it stays is up to you.
+        de: Ob er bleibt, entscheidest du.
+    answered:
+      en: Answered, not saved yet
+      de: Beantwortet, noch nicht gesichert
+    until_then:
+      en: "%{saved} Until then you see the entry %{from} here."
+      de: "%{saved} Bis dahin siehst du hier den Eintrag %{from}."
   # The two groups of a list with a hundred entries or more.
   head:
     secrets:
