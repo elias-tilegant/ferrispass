@@ -568,17 +568,56 @@ fn a_vault_is_the_same_as_its_file() {
 }
 
 /// A field somebody has made here and left empty, and the other device has it
-/// filled in and open. It is not hidden there, so it is not hidden after that.
+/// filled in and open. It is not hidden there, so it is not hidden after that,
+/// and it is no secret either: nobody is asked if both have no version in
+/// common.
 #[test]
 fn an_empty_field_covers_nothing() {
-    let (base, id) = vault();
-    let (mut ours, mut theirs) = (base.clone(), base);
-    change(&mut ours, id, 5, |entry| entry.set_protected("PIN", ""));
-    set(&mut theirs, id, 6, "PIN", "1234");
-    let merged = without_a_word(&ours, &theirs, id);
-    let entry = merged.entry(id).expect("it");
-    let pin = entry.fields.get("PIN").expect("it");
-    assert_eq!((pin.get().as_str(), pin.is_protected()), ("1234", false));
+    for key in ["PIN", fields::URL] {
+        for has_versions in [true, false] {
+            let (base, id) = vault();
+            let (mut ours, mut theirs) = (base.clone(), base);
+            change(&mut ours, id, 5, |entry| entry.set_protected(key, ""));
+            set(&mut theirs, id, 6, key, "1234");
+            if !has_versions {
+                for db in [&mut ours, &mut theirs] {
+                    db.entry_mut(id).expect("it").history = None;
+                }
+            }
+            let merged = without_a_word(&ours, &theirs, id);
+            let entry = merged.entry(id).expect("it");
+            let value = entry.fields.get(key).expect("it");
+            assert_eq!(
+                (value.get().as_str(), value.is_protected()),
+                ("1234", false)
+            );
+        }
+    }
+}
+
+/// Somebody has emptied a field there, and what is left in memory only looks
+/// like something. Whoever takes that has no such field, and not a hidden one
+/// with blanks in it that the file would keep.
+#[test]
+fn what_the_file_does_not_keep_is_not_taken_over() {
+    for key in [fields::PASSWORD, "PIN", fields::OTP, "TimeOtp-Secret"] {
+        for [here, there] in [[5, 6], [6, 5]] {
+            let (mut base, id) = vault();
+            change(&mut base, id, 1, |entry| entry.set_protected(key, "1234"));
+            let (mut ours, mut theirs) = (base.clone(), base);
+            change(&mut ours, id, here, |entry| {
+                entry.set_protected(key, "5678")
+            });
+            change(&mut theirs, id, there, |entry| {
+                entry.set_unprotected(key, "  ")
+            });
+            let taken = answered(&ours, &theirs, &Known::default(), Side::Remote);
+            let entry = taken.entry(id).expect("it");
+            assert!(!entry.fields.get(key).is_some_and(is_kept), "{key}");
+            let taken = answered(&ours, &theirs, &Known::default(), Side::Local);
+            assert_eq!(taken.entry(id).expect("it").get(key), Some("5678"));
+        }
+    }
 }
 
 /// Nothing says who has it from whom, so the field is asked about. Whoever takes

@@ -99,10 +99,11 @@ fn an_answer_does_not_look_at_every_question(cx: &mut TestAppContext) {
 
 /// Everything is answered, and the two cannot be put together all the same.
 /// The vault is what it was, and nobody is asked any more: the save or the
-/// sync has failed, and goes on as after any other failure.
+/// sync has failed, and goes on as after any other failure. It is the same if
+/// the vault has changed since the page was drawn, and both are compared again.
 #[gpui::test]
 fn a_merge_that_cannot_be_made_changes_nothing(cx: &mut TestAppContext) {
-    for is_cloud in [true, false] {
+    for (is_cloud, has_changed) in [(true, false), (false, false), (true, true), (false, true)] {
         let state = cx.new(|_| AppState::default());
         let folder = tempfile::tempdir().expect("a folder");
         state.update(cx, |state, cx| {
@@ -133,16 +134,18 @@ fn a_merge_that_cannot_be_made_changes_nothing(cx: &mut TestAppContext) {
             let before = state.document_for_test().database().clone();
             let asked = state.differences(vault).expect("a question");
             let (thing, stamp) = (asked.questions()[0].thing.clone(), asked.stamp());
-            let wish = Wish {
-                thing: thing.clone(),
-                then: Then::Edit,
-                is_ready: false,
-            };
-            state.decisions.wishes.insert(vault.0, wish);
+            let held = state.decisions.held.get_mut(&vault.0).expect("a question");
+            held.wish = Some((thing.clone(), Then::Edit));
+            if has_changed {
+                let document = state.document_for_test();
+                let same = document.database().clone();
+                let same = DecodedDatabase::new(same, document.known_icons());
+                document.replace_database(same);
+            }
             let answered = state.answer_difference(vault, &thing, Side::Remote, stamp, cx);
             assert_eq!(answered, Answered::Stale);
             assert!(state.differences(vault).is_none());
-            assert!(state.decisions.wishes.is_empty());
+            assert_eq!(state.take_ready(vault), None);
             assert!(state.take_settled(vault).is_empty());
             assert!(*state.document_for_test().database() == before);
             match is_cloud {
