@@ -285,6 +285,7 @@ impl EntryRow {
         self
     }
 
+    /// A row without it leads nowhere, and does not light up under the pointer.
     pub fn on_click(
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -326,12 +327,13 @@ impl RenderOnce for EntryRow {
             (false, _) => rest,
         };
         let group: SharedString = format!("entry {}", self.id).into();
+        let lights_up = !self.selected && self.on_click.is_some();
         let fading = |text: SharedString| {
             let name = FadingName::new(text, surface);
-            if self.selected {
-                name
-            } else {
+            if lights_up {
                 name.hover(group.clone(), hover)
+            } else {
+                name
             }
         };
         let links = self.opens.is_some();
@@ -541,9 +543,7 @@ impl RenderOnce for EntryRow {
             .rounded(px(dimension::RADIUS_MD))
             .text_color(colors.text_primary.hsla)
             .when(self.selected || self.held, |this| this.bg(surface))
-            .when(!self.selected, |this| {
-                this.hover(move |style| style.bg(hover))
-            })
+            .when(lights_up, |this| this.hover(move |style| style.bg(hover)))
             .role(if own.is_some() {
                 Role::Button
             } else {
@@ -638,6 +638,27 @@ mod tests {
         )
         .second("N.WEISS")
         .role("Production", true)
+    }
+
+    /// Only a row that leads somewhere answers to the pointer.
+    #[gpui::test]
+    fn a_row_that_leads_nowhere_does_not_light_up(cx: &mut TestAppContext) {
+        let lights_up = [true, false].map(|leads| {
+            let cx = probe::window(cx, move |_, _| {
+                let row = row("a").when(leads, |row| row.on_click(|_, _, _| {}));
+                div().w(u(300.)).child(row).into_any_element()
+            });
+            let row = cx.debug_bounds("fp-entry-row").expect("the row");
+            cx.simulate_mouse_move(row.center(), None, Modifiers::default());
+            cx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+                let hover = cx.ds().colors.bg_hover.hsla;
+                let mut painted = window.painted_quads().into_iter();
+                painted.any(|quad| quad.background == hover.into())
+            })
+        });
+        assert_eq!(lights_up, [true, false]);
     }
 
     /// A check mark ends the first line, behind the role, and leaves the

@@ -12,7 +12,7 @@ use gpui::SharedString;
 
 use super::super::index::Index;
 use super::super::named::enumerated;
-use super::super::{Apart, EntryKey, MainWindowVm};
+use super::super::{Apart, EntryKey, MainWindowVm, Place};
 use super::at_once::NAMED;
 use super::{from, is_only_place, is_only_two, name_of, opposite};
 use crate::app::OpenVaultId;
@@ -31,6 +31,13 @@ pub struct AllDecided {
     pub look_up: Option<SharedString>,
     /// Where it goes on: to the entry, if it was about one, or to all of them.
     pub goes_on: SharedString,
+}
+
+/// What a row of that page leads to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Behind {
+    Entry(EntryKey),
+    Folder(Place),
 }
 
 /// The side of an entry nobody took, which is among its earlier versions now.
@@ -95,9 +102,10 @@ fn look_up(left: &[&LeftBehind], all: usize) -> Option<SharedString> {
 impl MainWindowVm {
     /// These are in the file for good. The view says so before the refresh that
     /// finds no question any more. If the list shows an answer for each of its
-    /// rows and all of them are among `things`, everything is decided.
+    /// rows and all of them are among `things`, everything is decided. The page
+    /// that says so is there after a search that is over it now.
     pub fn settled(&mut self, vault: OpenVaultId, things: &[Thing]) {
-        if self.apart() != Some(Apart::Differences(vault)) {
+        if self.care.vault_in_question() != Some(vault) {
             return;
         }
         let Some(built) = &mut self.care.differences else {
@@ -123,7 +131,9 @@ impl MainWindowVm {
         });
         built.page = Rc::new(list);
         self.care.at_once = None;
-        self.select(None);
+        if !self.is_searching() {
+            self.select(None);
+        }
     }
 
     /// The page that says that all is decided, while it shows.
@@ -139,17 +149,22 @@ impl MainWindowVm {
         decided.entry.as_ref().filter(|_| decided.is_there)
     }
 
-    /// The entry behind a row of the list while the page shows. The keys of the
-    /// rows are those of no entry.
-    pub fn entry_of_a_decided_row(&self, row: &EntryKey) -> Option<EntryKey> {
+    /// What is behind a row of the list while the page shows, if it is still
+    /// there. The keys of the rows are those of no entry.
+    pub fn behind_a_decided_row(&self, row: &EntryKey) -> Option<Behind> {
         self.all_decided()?;
         let index = self.index.as_ref()?;
         match &self.list()?.difference(row)?.line.thing {
             Thing::Entry(id) => {
                 let key = index.key(&id.to_string());
-                index.get(&key).is_some().then_some(key)
+                index.get(&key).is_some().then_some(Behind::Entry(key))
             }
-            Thing::Folder(_) | Thing::Setting(_) => None,
+            Thing::Folder(id) => {
+                let id = id.to_string();
+                index.folder(&id)?;
+                Some(Behind::Folder(Place::Group(id)))
+            }
+            Thing::Setting(_) => None,
         }
     }
 

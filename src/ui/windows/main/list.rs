@@ -40,7 +40,7 @@ use crate::ui::ds::components::security::ListEnd;
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::tokens::{TEXT_SIZE_STANDARD, dimension};
 use crate::ui::ds::typography::u;
-use crate::ui::vm::main::differences::DifferenceRow;
+use crate::ui::vm::main::differences::{Behind, DifferenceRow};
 use crate::ui::vm::main::{
     Apart, EndDoes, EntryKey, EntryRow as RowVm, FolderRow, ListEnd as EndVm, ListItem, ListKind,
     Narrow, Step,
@@ -273,8 +273,9 @@ impl MainView {
     ) {
         self.close_menu(window, cx);
         // There is nothing left to ask about it.
-        match self.vm.entry_of_a_decided_row(key) {
-            Some(entry) => self.show_entry(&entry, window, cx),
+        match self.vm.behind_a_decided_row(key) {
+            Some(Behind::Entry(entry)) => self.show_entry(&entry, window, cx),
+            Some(Behind::Folder(place)) => self.go_to(place, window, cx),
             None => self.pick(key, window, cx),
         }
         self.focus_list(window, cx);
@@ -800,7 +801,7 @@ impl RowsPane {
         };
         let compact = measured.density == ListDensity::Compact;
         let main = main.read(cx);
-        let mut is_meant = false;
+        let (mut is_meant, mut leads) = (false, true);
         let (key, drawn) = match measured.items.get(at) {
             Some(ListItem::Head(name)) => {
                 return GroupHead::new(name.clone())
@@ -814,6 +815,9 @@ impl RowsPane {
             Some(ListItem::Folder(row)) => (&row.key, folder_part(row, main.vault_name())),
             Some(ListItem::Difference(row)) => {
                 is_meant = row.is_meant && main.asks_about_all();
+                // Once all is decided there is no question behind it any more.
+                leads = main.vm.all_decided().is_none()
+                    || main.vm.behind_a_decided_row(&row.key).is_some();
                 (&row.key, difference_part(row))
             }
             // Its place. The row itself is drawn over it (`ends`).
@@ -834,10 +838,12 @@ impl RowsPane {
             .list_focused(main.list_has_focus(window, cx))
             .in_list(&main.list_focus)
             .place(measured.places[at], measured.count)
-            .on_click(on(&self.main, {
+            .when(leads, |drawn| {
                 let key = key.clone();
-                move |main, _, window, cx| main.click_row(&key, window, cx)
-            }))
+                drawn.on_click(on(&self.main, move |main, _, window, cx| {
+                    main.click_row(&key, window, cx);
+                }))
+            })
             .on_menu(on(&self.main, {
                 let key = key.clone();
                 move |main, at: &Point<Pixels>, window, cx| {

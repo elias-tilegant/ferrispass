@@ -35,8 +35,8 @@ pub use at_the_entry::Undecided;
 pub(super) use at_the_entry::{
     are_being_saved, mark_of_the_questions, open_differences, undecided,
 };
-pub use decided::AllDecided;
 pub(super) use decided::Decided;
+pub use decided::{AllDecided, Behind};
 pub use list::{DifferenceRow, DifferencesVm, Picture};
 pub use shown::{Answering, TheQuestion};
 pub(super) use shown::{OnThePage, ShownSide};
@@ -723,10 +723,7 @@ fn in_letters(count: usize) -> SharedString {
 /// how much one answer decides.
 fn why(question: &Question, around: &Around) -> Vec<SharedString> {
     let mut says = Vec::new();
-    says.extend(around.then.map(|then| match then {
-        Then::Edit => tr!("differences.why.edit_first"),
-        Then::ChangePassword => tr!("differences.why.password_first"),
-    }));
+    says.extend(what_comes_after(around));
     let changed = SIDES.into_iter().find(|side| *around.again.on(*side));
     says.extend(changed.map(|side| {
         let on_first = on_first(around.other, side);
@@ -755,6 +752,22 @@ fn why(question: &Question, around: &Around) -> Vec<SharedString> {
         )),
     }
     says
+}
+
+/// What somebody wanted to do goes on once every question has an answer. If the
+/// answers did not get into the file, nothing is left to decide first.
+fn what_comes_after(around: &Around) -> Option<SharedString> {
+    let then = around.then?;
+    if matches!(around.outcome, Some(Outcome::NotSaved { .. })) {
+        return None;
+    }
+    let is_the_last = around.open <= usize::from(around.answer.is_none());
+    Some(match (then, is_the_last) {
+        (Then::Edit, true) => tr!("differences.why.edit_first"),
+        (Then::Edit, false) => tr!("differences.why.edit_after_all"),
+        (Then::ChangePassword, true) => tr!("differences.why.password_first"),
+        (Then::ChangePassword, false) => tr!("differences.why.password_after_all"),
+    })
 }
 
 fn deleted(deletion: &Deletion, around: &Around) -> SharedString {

@@ -5,7 +5,7 @@ use super::asked::both_changed;
 use super::decide::{A_MOMENT, asks};
 use super::list::Says;
 use super::*;
-use crate::app::actions::MoveEntryToGroup;
+use crate::app::actions::{MoveEntryToGroup, OpenWhatsNew};
 use crate::app::differences::made_up::MadeUp;
 use crate::app::differences::{Phase, Then};
 use crate::keepass::merge::Side;
@@ -13,6 +13,7 @@ use crate::keepass::merge::question::{Question, Thing};
 use crate::keepass::{EntryField, KeePassRepository, SaveTrouble};
 use crate::ui::ds::components::main_window::heard;
 use crate::ui::vm::main::Apart;
+use crate::ui::vm::main::differences::Behind;
 use crate::ui::vm::main::tests::differences as asked_about;
 use crate::ui::vm::question::QUESTION_RESTS;
 use crate::ui::windows::main::differences::Press;
@@ -220,14 +221,94 @@ fn all_decided_leads_on(cx: &mut TestAppContext) {
     begin(cx);
     app.keys(cx, "down");
     assert!(app.is_all_decided(cx).is_some());
-    let row = app.view.read_with(cx, |view, _| {
-        let mut rows = view.vm.list().expect("a list").keys().cloned();
-        rows.find(|row| view.vm.entry_of_a_decided_row(row) == Some(films.clone()))
+    // The setting and what is deleted lead nowhere, and nothing can be pressed
+    // there.
+    let rows = app.view.read_with(cx, |view, _| {
+        let rows = view.vm.list().expect("a list").keys().cloned();
+        let rows = rows.map(|row| (view.vm.behind_a_decided_row(&row), row));
+        rows.collect::<Vec<_>>()
     });
-    let row = row.expect("the row of the entry");
-    app.with(cx, |view, window, cx| view.click_row(&row, window, cx));
-    assert_eq!(app.shown(cx), Some(films));
-    assert_eq!(app.apart(cx), None);
+    let leads: Vec<_> = rows.iter().map(|(behind, _)| behind.is_some()).collect();
+    assert_eq!(leads.iter().filter(|leads| !**leads).count(), 2);
+    let mut heard = heard::again(&mut app.see(cx));
+    heard.retain(|node| node.role == gpui::Role::ListBoxOption);
+    // The list builds the first one twice, to know how wide a row is.
+    heard.dedup_by_key(|node| node.place);
+    let pressable: Vec<_> = heard.iter().map(|node| node.pressable).collect();
+    assert_eq!(pressable, leads);
+
+    let folder = Place::Group(app.folder_id(cx, "Haushalt").to_string());
+    for goes_to in [Behind::Entry(films.clone()), Behind::Folder(folder.clone())] {
+        let mut rows = rows.iter();
+        let row = rows.find(|(behind, _)| behind.as_ref() == Some(&goes_to));
+        let (_, row) = row.expect("its row");
+        app.with(cx, |view, window, cx| view.click_row(row, window, cx));
+        match goes_to {
+            Behind::Entry(entry) => assert_eq!(app.shown(cx), Some(entry)),
+            Behind::Folder(folder) => assert_eq!(place(cx), (None, folder)),
+        }
+        assert_eq!(app.apart(cx), None);
+        assert!(app.is_on_the_list(cx));
+        begin(cx);
+    }
+}
+
+/// "To the entry" leads there also when the answer has given it another folder
+/// or name, and the list somebody came from does not have it any more.
+#[gpui::test]
+fn the_button_leads_to_the_entry_wherever_it_is(cx: &mut TestAppContext) {
+    type Comes = fn(&App, &mut TestAppContext);
+    let ways: [(&str, Comes); 4] = [
+        ("from all entries", |app, cx| {
+            app.pick(cx, "Buchladen");
+        }),
+        ("from its folder", |app, cx| {
+            app.go_to_folder(cx, "Haushalt");
+            app.pick(cx, "Buchladen");
+        }),
+        ("from a search", |app, cx| {
+            app.keys(cx, "cmd-f");
+            app.see(cx).simulate_input("buchl");
+            cx.run_until_parked();
+            app.pick(cx, "Buchladen");
+        }),
+        ("from another entry", |app, cx| {
+            app.pick(cx, "Mail");
+        }),
+    ];
+    for (way, comes) in ways {
+        let mut cx = cx.new_app();
+        let cx = &mut cx;
+        let (vault, _) = asked_about::one_of_each();
+        let app = open(cx, vault);
+        app.lock_screen_is_gone(cx);
+        let entry = app.id(cx, "Buchladen");
+        let question = about(asked_about::two_passwords(), &entry);
+        app.has_to_decide(cx, answered(vec![question]));
+        comes(&app, cx);
+        // Whoever comes back finds the keyboard there.
+        app.keys(cx, "cmd-f");
+        app.goes_to_the_differences(cx);
+        app.the_sync_does(cx, |database| {
+            let mut groups = database.iter_all_groups();
+            let to = groups
+                .find(|group| group.name == "Urlaub")
+                .map(|group| group.id());
+            drop(groups);
+            change_entry(database, "Buchladen", |mut entry| {
+                entry.set_unprotected("Title", "Laden");
+                entry.move_to(to.expect("a folder")).expect("moved");
+            });
+        });
+        app.made_up_is_saved(cx);
+        app.wait(cx, QUESTION_RESTS);
+        let [_, goes_on] = app.is_all_decided(cx).expect("it says so");
+        assert_eq!(goes_on, "To the entry", "{way}");
+        app.click_on(cx, "fp-main-action");
+        assert_eq!(app.shown(cx), Some(entry), "{way}");
+        assert_eq!(app.apart(cx), None, "{way}");
+        assert!(app.is_on_the_list(cx), "{way}");
+    }
 }
 
 /// The entry of the vault is in question, and somebody wants to begin with its
@@ -342,6 +423,58 @@ fn the_form_waits_for_the_dialog(cx: &mut TestAppContext) {
     assert!(!app.is_editing(cx));
     app.close_dialog(cx);
     assert_eq!(app.edited(cx), Some(entry));
+}
+
+/// Whoever searches while the answers are saved, or reads what is new, is
+/// somewhere else. No form opens over that, and the page says it once somebody
+/// is back.
+#[gpui::test]
+fn nothing_opens_somewhere_else(cx: &mut TestAppContext) {
+    type Goes = fn(&App, &mut TestAppContext);
+    let ways: [(&str, Goes); 2] = [
+        ("a search", |app, cx| {
+            app.keys(cx, "cmd-f");
+            app.see(cx).simulate_input("mail");
+            cx.run_until_parked();
+            assert!(app.shown(cx).is_some());
+        }),
+        ("the page about a version", |app, cx| {
+            app.dispatch(cx, &OpenWhatsNew);
+        }),
+    ];
+    for (way, goes) in ways {
+        for then in [None, Some(Then::Edit)] {
+            let mut cx = cx.new_app();
+            let cx = &mut cx;
+            let (vault, _) = asked_about::one_of_each();
+            let app = open(cx, vault);
+            app.lock_screen_is_gone(cx);
+            let entry = app.id(cx, "Buchladen");
+            let question = about(asked_about::two_passwords(), &entry);
+            let thing = question.thing.clone();
+            let all = MadeUp {
+                then: then.map(|then| (thing, then)),
+                ..answered(vec![question])
+            };
+            app.has_to_decide(cx, all);
+            app.goes_to_the_differences(cx);
+            goes(&app, cx);
+            let there = |cx: &mut TestAppContext| {
+                let shown = app.shown(cx);
+                app.with(cx, |view, window, cx| {
+                    let keys = window.focused(cx);
+                    (shown, view.vm.query().to_string(), view.shows_news(), keys)
+                })
+            };
+            let before = there(cx);
+            app.made_up_is_saved(cx);
+            assert!(!app.is_editing(cx), "{way}");
+            assert!(there(cx) == before, "{way}: nothing moves");
+            app.keys(cx, "escape");
+            assert!(app.is_all_decided(cx).is_some(), "{way}");
+            assert!(!app.is_editing(cx) && app.shown(cx).is_none(), "{way}");
+        }
+    }
 }
 
 /// The answer took the entry away. There is nothing to edit, and the page says
