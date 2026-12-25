@@ -103,7 +103,7 @@ impl Greeting {
                 )
             }
             Found::Damaged => (first(Before::Unknown, true), true),
-            Found::Nothing { used_before: true } => (first(Before::Unknown, false), true),
+            Found::Nothing { used_before: true } => (first(Before::V0_9, false), true),
             Found::Nothing { used_before: false } => (first(Before::None, true), true),
         };
         Self {
@@ -257,11 +257,13 @@ mod as_text {
     }
 }
 
-/// "none", "unknown", or the version.
+/// "none", "0.9", "unknown", or the version. A word of a later FerrisPass is
+/// one nobody knows here.
 mod as_words {
     use super::*;
 
     const NONE: &str = "none";
+    const V0_9: &str = "0.9";
     const UNKNOWN: &str = "unknown";
 
     pub(super) fn serialize<S: Serializer>(
@@ -270,6 +272,7 @@ mod as_words {
     ) -> Result<S::Ok, S::Error> {
         match before {
             Before::None => serializer.serialize_str(NONE),
+            Before::V0_9 => serializer.serialize_str(V0_9),
             Before::Unknown => serializer.serialize_str(UNKNOWN),
             Before::Version(version) => serializer.collect_str(version),
         }
@@ -281,6 +284,7 @@ mod as_words {
         let text = String::deserialize(deserializer)?;
         Ok(match text.as_str() {
             NONE => Before::None,
+            V0_9 => Before::V0_9,
             text => Version::parse(text).map_or(Before::Unknown, Before::Version),
         })
     }

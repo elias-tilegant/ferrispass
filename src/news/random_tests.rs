@@ -134,7 +134,7 @@ impl Diary {
             }
             later = stay.version;
         }
-        Before::Unknown
+        Before::V0_9
     }
 }
 
@@ -427,7 +427,8 @@ proptest! {
         running in 0..VERSIONS.len(),
         before in prop_oneof![
             1 => Just(Before::None),
-            2 => Just(Before::Unknown),
+            2 => Just(Before::V0_9),
+            1 => Just(Before::Unknown),
             4 => (1..VERSIONS.len()).prop_map(|at| Before::Version(version(at))),
         ],
         german in any::<bool>(),
@@ -453,7 +454,7 @@ proptest! {
         };
         let is_since = |version: &Version| match &had {
             Some(had) => version > had && *version <= now,
-            None if before == Before::Unknown => {
+            None if before == Before::V0_9 => {
                 *version == now || (*version <= now && version.major >= 1)
             }
             None if before == Before::None => *version <= now,
@@ -492,7 +493,7 @@ proptest! {
         let mut left: Vec<&String> = notices.iter().flat_map(|notice| &notice.to_do).collect();
         prop_assert!(left.is_empty() || to_do.is_empty(), "in one place");
         left.extend(&to_do);
-        let from_0_9 = before == Before::Unknown;
+        let from_0_9 = before == Before::V0_9;
         let asks = |words: &Invented| words.to_do || (from_0_9 && words.from_0_9);
         let has_to_do = before != Before::None && since.iter().any(|words| asks(of(&words.version)));
         prop_assert_eq!(!left.is_empty(), has_to_do);

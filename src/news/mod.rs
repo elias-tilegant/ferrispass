@@ -141,7 +141,7 @@ mod tests {
         std::fs::write(dir.path().join("settings.json"), "{}").expect("an old file");
 
         let mut first = start("1.0.0");
-        assert_eq!(*first.before(), Before::Unknown);
+        assert_eq!(*first.before(), Before::V0_9);
         first.unlocked(1_000);
         assert!(!first.is_there(1_000), "not before the file has it");
         keep(&mut first);
@@ -207,6 +207,32 @@ mod tests {
         assert!(!greeting.is_there(6));
         greeting.page_opened(6);
         assert_eq!((greeting.is_there(6), greeting.to_write()), (false, None));
+    }
+
+    /// Who has never had 0.9 would read that FerrisPass speaks German now, and
+    /// of a hole that was closed before their time.
+    #[test]
+    fn an_older_version_that_is_put_back_did_not_come_from_0_9() {
+        let text = r#"{"version":"1.1.0","before":"1.0.0","first_unlock":5,
+            "over":true,"highest":"1.1.0"}"#;
+        let record: Record = serde_json::from_str(text).expect("a record");
+        let put_back = Greeting::start(Found::Record(record), &version("1.0.0"), true);
+        assert_eq!(*put_back.before(), Before::Unknown);
+        // The version after it does not know either. Nothing was unlocked with
+        // the one in between.
+        let text = serde_json::to_string(put_back.to_write().expect("a record")).expect("a text");
+        assert!(text.contains(r#""before":"unknown""#), "{text}");
+        let record: Record = serde_json::from_str(&text).expect("a record");
+        let next = Greeting::start(Found::Record(record), &version("1.2.0"), true);
+        assert_eq!(*next.before(), Before::Unknown);
+
+        let found = Found::Nothing { used_before: true };
+        let old = Greeting::start(found, &version("1.0.0"), true);
+        let text = serde_json::to_string(old.to_write().expect("a record")).expect("a text");
+        assert!(text.contains(r#""before":"0.9""#), "{text}");
+        let record: Record = serde_json::from_str(&text).expect("a record");
+        let next = Greeting::start(Found::Record(record), &version("1.0.1"), true);
+        assert_eq!(*next.before(), Before::V0_9, "with nothing unlocked yet");
     }
 
     /// 0.9 looks for none of this and a later version may know more.

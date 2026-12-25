@@ -46,6 +46,31 @@ fn of_two_sentences_about_one_shortcut_the_newer_one_counts() {
     assert_eq!(texts, expected);
 }
 
+/// Nobody knows what somebody had, so the page says what is true of this
+/// version for anybody: neither what 1.0 says to those from 0.9, nor what came
+/// with versions they may have had for long.
+#[test]
+fn without_a_known_version_before_it_is_about_this_one_alone() {
+    let text = json!({"en": "Something."});
+    let news = |version: &str| {
+        json!({"version": version, "sentence": {"en": version}, "to_do": [{"en": version}],
+            "rows": [{"label": {"en": version}, "text": text}], "security": {"text": {"en": version}},
+            "from_0_9": {"sentence": text, "security": {"text": text}, "to_do": [text]}})
+    };
+    let words = from_manifest(json!([news("1.0.0"), news("1.1.0"), news("1.2.0")]));
+    let page = |before: Before| page(&version("1.2.0"), &before, &words, READER);
+    let unknown = page(Before::Unknown);
+    assert_eq!(unknown.head, Head::SecurityFirst);
+    assert_eq!(unknown.notices.len(), 1);
+    assert_eq!(unknown.notices[0].text.as_deref(), Some("1.2.0"));
+    assert_eq!(unknown.notices[0].to_do, ["1.2.0"]);
+    assert_eq!(unknown.rows.len(), 1);
+    assert_eq!(unknown.earlier.len(), 2);
+    let from_0_9 = page(Before::V0_9);
+    assert_eq!(from_0_9.head, Head::Plain("Something.".into()));
+    assert_eq!((from_0_9.notices.len(), from_0_9.rows.len()), (6, 3));
+}
+
 #[test]
 fn six_of_the_updates_before_are_enough() {
     let all = (0..10).map(|patch| json!({"version": format!("1.0.{patch}")}));

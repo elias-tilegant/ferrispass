@@ -56,7 +56,7 @@ fn had(text: &str) -> Before {
 
 #[test]
 fn who_comes_from_0_9_reads_what_is_true_for_everybody() {
-    let page = german("1.0.0", Before::Unknown);
+    let page = german("1.0.0", Before::V0_9);
     assert_eq!(page.title, "Neu in Version 1.0");
     let sentence = "Jetzt auf Deutsch. Deine Einträge sind, wie sie waren.";
     assert_eq!(page.sentence.as_deref(), Some(sentence));
@@ -106,7 +106,7 @@ fn who_comes_from_0_9_reads_what_is_true_for_everybody() {
         (Some("2026-12-24"), 3)
     );
 
-    let english = read(Language::English, "1.0.0", Before::Unknown, &[USUAL]);
+    let english = read(Language::English, "1.0.0", Before::V0_9, &[USUAL]);
     assert_eq!(english.title, "New in version 1.0");
     let (_, changed) = english.changed.as_ref().expect("four lines");
     let last = changed.last().expect("the last one");
@@ -179,7 +179,7 @@ fn each_history_has_its_head() {
         ),
         (
             "1.0.3",
-            Before::Unknown,
+            Before::V0_9,
             "Jetzt auf Deutsch. Deine Einträge sind, wie sie waren.",
             None,
             2,
@@ -230,7 +230,7 @@ fn who_skipped_versions_reads_all_of_them() {
 
 #[test]
 fn while_everything_is_locked_nothing_is_known_and_nothing_opens() {
-    let page = read(Language::German, "1.0.0", Before::Unknown, &[]);
+    let page = read(Language::German, "1.0.0", Before::V0_9, &[]);
     assert_eq!(
         labels(&page),
         ["Zwei Macs", "Notfallblatt", "Textgröße", "Neuer Tresor"]
@@ -242,17 +242,12 @@ fn while_everything_is_locked_nothing_is_known_and_nothing_opens() {
         master_password: false,
         ..USUAL
     };
-    let page = read(
-        Language::German,
-        "1.0.0",
-        Before::Unknown,
-        &[key_file_alone],
-    );
+    let page = read(Language::German, "1.0.0", Before::V0_9, &[key_file_alone]);
     assert!(!labels(&page).contains(&"Notfallblatt"));
     let page = read(
         Language::German,
         "1.0.0",
-        Before::Unknown,
+        Before::V0_9,
         &[key_file_alone, USUAL],
     );
     assert!(labels(&page).contains(&"Notfallblatt"));

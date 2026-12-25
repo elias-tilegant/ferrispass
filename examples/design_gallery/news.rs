@@ -129,7 +129,7 @@ fn page_of(moment: Moment) -> NewsPage {
     let words = words();
     let after = |patch| Before::Version(Version::new(1, 0, patch));
     let (runs, before) = match moment {
-        Moment::Moved | Moment::Locked => (0, Before::Unknown),
+        Moment::Moved | Moment::Locked => (0, Before::V0_9),
         Moment::Started => (0, Before::None),
         Moment::Loss => (1, after(0)),
         Moment::Security => (2, after(1)),

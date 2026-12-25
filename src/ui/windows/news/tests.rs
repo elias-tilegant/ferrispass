@@ -28,7 +28,7 @@ fn everything(language: Language) -> NewsPage {
         vaults: &vaults,
     };
     let words = news::inside();
-    let before = Before::Unknown;
+    let before = Before::V0_9;
     crate::i18n::shown_in::with(language, || {
         NewsPage::of(news::page(&Version::new(1, 0, 0), &before, &words, reader))
     })

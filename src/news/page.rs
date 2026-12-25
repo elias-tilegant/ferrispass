@@ -21,7 +21,10 @@ const EARLIER: usize = 6;
 pub enum Before {
     /// There was none: this is the first one on this Mac.
     None,
-    /// There was one, and nobody knows which. 0.9 did not write it down.
+    /// A FerrisPass 0.9, which did not write down which one it was.
+    V0_9,
+    /// There was one, and nobody knows which: an older version was put back, or
+    /// what was written down cannot be read.
     Unknown,
     /// The last one a vault was unlocked with.
     Version(Version),
@@ -172,22 +175,23 @@ pub fn page(running: &Version, before: &Before, words: &[Release], reader: Reade
             .rfind(|words| !words.things.is_empty())
             .into_iter()
             .collect(),
-        Before::Unknown => until_now()
+        Before::V0_9 => until_now()
             .filter(|words| words.version >= FIRST_KNOWN)
             .collect(),
+        Before::Unknown => Vec::new(),
         Before::Version(before) => until_now()
             .filter(|words| words.version > release(before))
             .collect(),
     };
-    // A version from before anything was written down, or one that was there
-    // already: then it is about this one alone.
+    // Nobody knows what came since, or it is a version from before anything
+    // was written down: then it is about this one alone.
     let since = if since.is_empty() && *before != Before::None {
         until_now().filter(|words| words.version == now).collect()
     } else {
         since
     };
     let from_0_9 = || {
-        let is_from_there = *before == Before::Unknown;
+        let is_from_there = *before == Before::V0_9;
         let words = since.iter().filter(move |_| is_from_there);
         words.filter_map(|words| words.from_0_9.as_ref())
     };
@@ -211,7 +215,7 @@ pub fn page(running: &Version, before: &Before, words: &[Release], reader: Reade
     }
     let head = match before {
         Before::None => Head::Started,
-        Before::Unknown if from_0_9().next().is_some() => from_0_9()
+        Before::V0_9 if from_0_9().next().is_some() => from_0_9()
             .find_map(|words| reader.all(&words.sentence))
             .map_or(Head::Bare, Head::Plain),
         _ => match &since[..] {
@@ -219,7 +223,7 @@ pub fn page(running: &Version, before: &Before, words: &[Release], reader: Reade
             [one] => head_of(one, &reader),
             _ => match before {
                 Before::Version(before) => Head::Since(before.clone()),
-                Before::None | Before::Unknown => Head::Bare,
+                Before::None | Before::V0_9 | Before::Unknown => Head::Bare,
             },
         },
     };

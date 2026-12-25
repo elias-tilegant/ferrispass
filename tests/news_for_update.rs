@@ -162,7 +162,10 @@ fn more_than_an_app_reads_stops_the_release() {
 
     let copy = Copy::new();
     let long = "a".repeat(64 * 1024);
-    copy.write("1.0.0", &json!({"version": "1.0.0", "sentence": {"en": long}}));
+    copy.write(
+        "1.0.0",
+        &json!({"version": "1.0.0", "sentence": {"en": long}}),
+    );
     let said = copy.refuses("1.0.0");
     assert!(said.contains("Too many words"), "{said}");
 }

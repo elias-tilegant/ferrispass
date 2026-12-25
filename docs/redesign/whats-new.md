@@ -25,6 +25,7 @@ It goes by the last version a vault was unlocked with on this Mac.
 |---|---|
 | none | "This is the version you started with." Then what FerrisPass can do, and nothing about what was repaired or works differently |
 | 0.9, which did not write itself down | what is true for everybody who comes from 0.9 |
+| nobody knows: an older version was put back, or the file cannot be read | the words of this version alone, and nothing of what is only said to those from 0.9 |
 | the version right before | the words of this version |
 | an older one | the words of all versions since, oldest first. The same thing to do is there once, and of two sentences about one shortcut the newer one counts |
 
@@ -39,7 +40,7 @@ It goes by the last version a vault was unlocked with on this Mac.
 - A clock that is set back by more than a day ends it. Otherwise it could stay for years.
 - While its page is open it stays, as the chosen place, also when an update turns up. Locking closes the page.
 - "Update not installed" leads to the page with the reason and another try. Its sign is the triangle of an open security hole in the color of "Not saved", not red: the version from before still runs.
-- A new installation has no line. Nor has a test build nobody has written words for.
+- A new installation has no line. Nor has a test build nobody has written words for. That one leaves no trace either, so whoever starts with such a build and installs a release later counts as coming from 0.9. They read too much, once.
 
 `version-seen.json` in the folder of the settings has the version that runs, the one before, the first unlock and whether the line is over. It is no part of `settings.json`: FerrisPass 0.9 writes that file with only the fields it knows, so trying the old version once would bring the line back. If the file cannot be written, the line does not come. It would be there every day. A file that cannot be read counts as "nobody knows which version was here", without a line.
 
@@ -84,7 +85,7 @@ The page is tested in the real main window, with the browser, the clipboard, Git
 
 ## Left to check on a Mac
 
-- Update from 0.9.6 to a build of 1.0: the line comes after the first unlock, and `version-seen.json` says `unknown`.
+- Update from 0.9.6 to a build of 1.0: the line comes after the first unlock, and `version-seen.json` says `0.9`.
 - Install 0.9.6 over it, open it once, and install 1.0 again: no line.
 - With VoiceOver: the line says what it opens, the page reads from top to bottom, and the end of a download is said once.
 - An update from the page: the button, the bar, the restart.
