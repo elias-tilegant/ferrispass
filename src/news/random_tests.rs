@@ -514,6 +514,9 @@ proptest! {
         // Ferris is there when all is well, and not beside anything else.
         let ferris = matches!(head, Head::Started | Head::Moved(_) | Head::Swept);
         prop_assert!(!ferris || (left.is_empty() && notices.is_empty()));
+        let is_different = !things.is_empty() || !changed.is_empty();
+        prop_assert!(is_different || !matches!(head, Head::Moved(_)));
+        prop_assert!(!is_different || head != Head::Swept);
         if before == Before::None {
             prop_assert_eq!(&head, &Head::Started);
             prop_assert!(changed.is_empty(), "nothing was different for them");

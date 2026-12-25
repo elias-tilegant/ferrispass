@@ -80,6 +80,33 @@ fn six_of_the_updates_before_are_enough() {
     assert_eq!(earlier, [8, 7, 6, 5, 4, 3]);
 }
 
+/// What is on the page decides, not what the version has for others.
+#[test]
+fn the_head_goes_by_what_the_reader_gets() {
+    let only = |only: &str| json!({"name": {"en": "A"}, "text": {"en": "B."}, "only_for": [only]});
+    let head = |what: &str, value: Value, sentence: Value| {
+        let words = json!({"version": "1.1.0", "sentence": sentence, what: value});
+        let words = from_manifest(json!([words]));
+        page(&version("1.1.0"), &had("1.0.0"), &words, READER).head
+    };
+    let says = || json!({"en": "Different."});
+    let sentence = || "Different.".to_owned();
+    let german = || json!({"de": "Anders."});
+    for what in ["things", "changed"] {
+        let mine = || json!([only("english")]);
+        let others = || json!([only("german")]);
+        assert_eq!(head(what, mine(), says()), Head::Moved(sentence()));
+        assert_eq!(head(what, others(), says()), Head::Plain(sentence()));
+        assert_eq!(head(what, others(), json!(null)), Head::Swept, "{what}");
+        assert_eq!(head(what, others(), german()), Head::Swept, "{what}");
+        assert_eq!(head(what, mine(), german()), Head::Bare, "{what}");
+    }
+    // Something is left to do, and only the sentence about it is missing.
+    let to_do = || json!([german()]);
+    assert_eq!(head("to_do", to_do(), json!(null)), Head::Bare);
+    assert_eq!(head("to_do", to_do(), says()), Head::Plain(sentence()));
+}
+
 /// Neither of the two vaults has both. With one that has, or while a condition
 /// alone is asked for, it is true.
 #[test]

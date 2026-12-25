@@ -189,7 +189,7 @@ pub fn page(running: &Version, before: &Before, words: &[Release], reader: Reade
         // Somebody who starts with 1.0.3 has no use for what 1.0.3 repairs,
         // but for what FerrisPass can do.
         Before::None => until_now()
-            .rfind(|words| !words.things.is_empty())
+            .rfind(|words| !things(&[*words], &reader).is_empty())
             .into_iter()
             .collect(),
         Before::V0_9 => until_now()
@@ -270,19 +270,22 @@ pub fn page(running: &Version, before: &Before, words: &[Release], reader: Reade
     }
 }
 
-/// The head of an update from the version right before.
+/// The head of an update from the version right before. It goes by what this
+/// reader gets to see: what works differently for somebody else is a small
+/// version to them. That nothing is left to do is said only if there is
+/// nothing for anybody.
 fn head_of(words: &Release, reader: &Reader<'_>) -> Head {
-    let says = |head: fn(String) -> Head| reader.all(&words.sentence).map_or(Head::Bare, head);
+    let one = [words];
+    let is_different = !things(&one, reader).is_empty() || !changes(&one, reader).is_empty();
+    let sentence = reader.all(&words.sentence);
     if words.security.is_some() {
         Head::SecurityFirst
     } else if !words.to_do.is_empty() {
-        says(Head::Plain)
-    } else if !words.things.is_empty() || !words.changed.is_empty() {
-        says(Head::Moved)
-    } else if words.sentence.is_some() {
-        says(Head::Plain)
+        sentence.map_or(Head::Bare, Head::Plain)
+    } else if is_different {
+        sentence.map_or(Head::Bare, Head::Moved)
     } else {
-        Head::Swept
+        sentence.map_or(Head::Swept, Head::Plain)
     }
 }
 
