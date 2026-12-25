@@ -698,10 +698,15 @@ fn a_copy_is_always_told_about(cx: &mut TestAppContext) {
     }
 }
 
-/// The rings are those of the page. Behind that of an entry none goes on.
+/// The rings are those of the page. Behind that of an entry none goes on, also
+/// where the entry has one of its own.
 #[gpui::test]
 fn no_ring_goes_on_behind_an_entry(cx: &mut TestAppContext) {
-    let (vault, _) = asked::one_of_each();
+    let vault = vault(|root| {
+        for name in ["Buchladen", "Mail"] {
+            new(name).code().add(root);
+        }
+    });
     let app = open(cx, vault);
     app.lock_screen_is_gone(cx);
     let shop = app.pick(cx, "Buchladen");
