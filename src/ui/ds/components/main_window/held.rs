@@ -50,6 +50,8 @@ struct AtEdge {
     /// How many of them end behind the block.
     below: Cell<usize>,
     held: Cell<bool>,
+    /// Where the last line of the block ends.
+    end: Cell<Pixels>,
 }
 
 impl Edge {
@@ -67,6 +69,12 @@ impl Edge {
     /// frame that is drawn.
     pub(super) fn holds(&self) -> bool {
         self.0.held.get()
+    }
+
+    /// Where the last line of the block ends in this frame. All of it can be
+    /// read once the block is in its place, so the page fades below.
+    pub(super) fn end(&self) -> Pixels {
+        self.0.end.get()
     }
 
     /// The block begins at `top`.
@@ -134,6 +142,7 @@ impl RenderOnce for HeldBlock {
         } else {
             u(shape.label() + shape.gap()).to_pixels(window.rem_size())
         };
+        let under = u(if small { 14. } else { dimension::SPACE_20 });
         let block = div()
             .debug_selector(|| "fp-held-block".into())
             .flex()
@@ -145,10 +154,11 @@ impl RenderOnce for HeldBlock {
             } else {
                 dimension::SPACE_24
             }))
-            .pb(u(if small { 14. } else { dimension::SPACE_20 }))
+            .pb(under)
             .children(self.children);
         Held {
             edge: self.edge,
+            under: under.to_pixels(window.rem_size()),
             block: block.into_any_element(),
             more: self.more,
             said: None,
@@ -175,6 +185,8 @@ impl RenderOnce for HeldBlock {
 /// The block where it belongs in this frame.
 struct Held<P> {
     edge: Edge,
+    /// The room under its last line.
+    under: Pixels,
     block: AnyElement,
     more: Option<MoreBelow>,
     /// What `more` says in this frame.
@@ -228,6 +240,7 @@ impl<P: Fn(Bounds<Pixels>, &mut Window) + 'static> Element for Held<P> {
         let up = (page.bottom() - bounds.bottom()).min(px(0.));
         bounds.origin.y += up;
         self.edge.settle(bounds.top(), up < px(0.));
+        self.edge.0.end.set(bounds.bottom() - self.under);
         // What is behind the block cannot be pressed, and the page still
         // scrolls.
         window.insert_hitbox(bounds, HitboxBehavior::BlockMouseExceptScroll);
@@ -513,6 +526,38 @@ mod tests {
         let all = f32::from(shown.scroll.max_offset().y);
         scroll_to(cx, &shown, all);
         assert!(cx.debug_bounds("fp-quiet-verb").is_none());
+    }
+
+    /// All of the block can be read as soon as it is in its place, also while
+    /// the page goes on right under it.
+    #[gpui::test]
+    fn the_page_does_not_fade_over_the_block(cx: &mut TestAppContext) {
+        let (cx, shown) = page(cx, 6);
+        let all = f32::from(shown.scroll.max_offset().y);
+        let (rem, scale) = cx.update(|window, _| (window.rem_size(), window.scale_factor()));
+        let (fold, under) = (
+            u(FOLD).to_pixels(rem),
+            u(dimension::SPACE_20).to_pixels(rem),
+        );
+        scroll_to(cx, &shown, all);
+        let below = at(cx, "page").bottom() - at(cx, "fp-held-block").bottom();
+        for free in [1., 5., 30.] {
+            // So much room is under the block.
+            scroll_to(cx, &shown, all - f32::from(below) + free);
+            let (page, block) = (at(cx, "page"), at(cx, "fp-held-block"));
+            assert!((page.bottom() - block.bottom() - px(free)).abs() < px(0.6));
+            let high = fold.min(px(free) + under);
+            let fades = cx.update(|window, _| {
+                let quads = window.painted_quads();
+                let high_as = |quad: &&gpui::Quad| {
+                    let bounds = quad.bounds.map(|edge| px(edge.0 / scale));
+                    (bounds.bottom() - page.bottom()).abs() < px(0.6)
+                        && (bounds.size.height - high).abs() < px(1.1)
+                };
+                quads.iter().filter(high_as).count()
+            });
+            assert_eq!(fades, 1, "{free} under it");
+        }
     }
 
     /// The fade is over the block, and never a second one at the edge.

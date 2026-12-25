@@ -479,13 +479,17 @@ impl Asking<'_> {
                 drawn
             }
         });
-        let look_first = page.look_first.clone().filter(|_| waits);
+        let look_first = page.look_first.as_ref().filter(|_| waits);
         let saved = (!waits).then(|| page.saved.clone());
-        let says = look_first.into_iter().chain(page.fate.iter().cloned());
+        let mut says = page.fate.clone();
+        // Both are what somebody has to know before anything else.
+        if let (Some(look_first), Some(lost)) = (look_first, says.first_mut()) {
+            *lost = format!("{look_first} {lost}").into();
+        }
         Answers::new("difference-answers", self.shape, page.question.clone(), two)
             .wait(waits)
             .loses(page.look_first.is_some())
-            .fate(says.chain(saved))
+            .fate(says.into_iter().chain(saved))
     }
 
     /// What leads on, the one copper thing of the page.
