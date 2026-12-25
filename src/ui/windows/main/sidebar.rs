@@ -318,7 +318,7 @@ fn place_row(main: &MainView, this: &WeakEntity<MainView>, row: &SidebarRow, cx:
     }
     let mut drawn = PlaceRow::new(id, row.name.clone())
         .depth(row.indent)
-        .current(row.current && !main.shows_news())
+        .current(row.current && main.list_is_on_screen())
         .on_open(on(this, {
             let item = row.item.clone();
             move |main, click, window, cx| main.open_row(&item, click, window, cx)

@@ -16,9 +16,12 @@
 //! again. A Return that is held would answer a question it has only just
 //! asked, so its repeats do nothing (`platform::key_repeat`).
 
+use std::any::TypeId;
+use std::cell::RefCell;
+
 use gpui::{
-    Action, Context, Div, Entity, InteractiveElement as _, KeyContext, KeyDownEvent, SharedString,
-    Window,
+    Action, App, Context, Div, Entity, InteractiveElement as _, KeyContext, KeyDownEvent,
+    SharedString, Window,
 };
 
 use gpui_component::input;
@@ -44,12 +47,71 @@ pub(super) enum Then {
     GoesOn,
 }
 
+/// The commands nobody listens for now. The old window has the same ones on the
+/// same element, for a selection of its own.
+#[derive(Default)]
+pub struct LeftOut(Vec<TypeId>);
+
+impl LeftOut {
+    pub fn has<A: Action>(&self) -> bool {
+        self.0.contains(&TypeId::of::<A>())
+    }
+}
+
+/// The view, and what a command about an entry or a folder can mean in the
+/// frame that is drawn now. macOS offers a command of the menu bar as long as
+/// somebody listens for it. So nobody listens for one that would do nothing,
+/// and no item there offers what its key refuses.
+struct Frame {
+    main: Entity<MainView>,
+    /// An entry is on the screen, for what works wherever the keyboard is.
+    entry: bool,
+    /// An entry or a folder is.
+    page: bool,
+    keys: TheKeys,
+    left_out: RefCell<LeftOut>,
+}
+
+impl Frame {
+    fn now(view: &Entity<MainView>, window: &Window, cx: &App) -> Self {
+        let main = view.read(cx);
+        let page = main.the_entry().is_some();
+        Self {
+            main: view.clone(),
+            entry: page && main.vm.page().and_then(Page::entry).is_some(),
+            page,
+            keys: match main.naming {
+                // The name somebody writes is about neither.
+                Some(_) => TheKeys::Place,
+                None => main.keys_are_at(window, cx),
+            },
+            left_out: RefCell::default(),
+        }
+    }
+
+    /// Whether `A` means something where the keyboard is. A folder has a name
+    /// to edit and can be deleted, and that is all.
+    fn at_the_keys<A: Action>(&self) -> bool {
+        let of_a_folder = [TypeId::of::<EditEntry>(), TypeId::of::<DeleteEntry>()];
+        match self.keys {
+            TheKeys::Entry => self.page,
+            TheKeys::Folder(_) => of_a_folder.contains(&TypeId::of::<A>()),
+            TheKeys::Place | TheKeys::Nothing => false,
+        }
+    }
+
+    fn leaves_out<A: Action>(&self) {
+        self.left_out.borrow_mut().0.push(TypeId::of::<A>());
+    }
+}
+
 /// `root`, the root of the window, with the commands of `view`. The shell adds
 /// them only to a frame in which `view` shows and nothing lies over it, so
 /// under a dialog there are none. A dialog that opened after the last frame
 /// is what the way in asks for (`on_screen.rs`). The commands of the old window
-/// are added after these.
-pub fn commands(root: Div, view: &Entity<MainView>) -> Div {
+/// are added after these, all but the ones that are left out here.
+pub fn commands(root: Div, view: &Entity<MainView>, window: &Window, cx: &App) -> (Div, LeftOut) {
+    let view = &Frame::now(view, window, cx);
     let mut context = KeyContext::default();
     context.add(APP_CONTEXT);
     context.add(MAIN_CONTEXT);
@@ -86,23 +148,23 @@ pub fn commands(root: Div, view: &Entity<MainView>) -> Div {
         Then::Done
     });
 
-    let root = on(root, view, |main, _: &CopyUsername, window, cx| {
+    let root = on_the_entry(root, view, |main, _: &CopyUsername, window, cx| {
         main.copy_by_key(FieldId::User, window, cx);
         Then::Done
     });
-    let root = on(root, view, |main, _: &CopyUsernameFormerKey, window, cx| {
+    let root = on_the_entry(root, view, |main, _: &CopyUsernameFormerKey, window, cx| {
         main.copy_by_key(FieldId::User, window, cx);
         Then::Done
     });
-    let root = on(root, view, |main, _: &CopyPassword, window, cx| {
+    let root = on_the_entry(root, view, |main, _: &CopyPassword, window, cx| {
         main.copy_by_key(FieldId::Password, window, cx);
         Then::Done
     });
-    let root = on(root, view, |main, _: &CopyCode, window, cx| {
+    let root = on_the_entry(root, view, |main, _: &CopyCode, window, cx| {
         main.copy_by_key(FieldId::Code, window, cx);
         Then::Done
     });
-    let root = on(root, view, |main, _: &CopyUrl, window, cx| {
+    let root = on_the_entry(root, view, |main, _: &CopyUrl, window, cx| {
         main.copy_by_key(FieldId::Address, window, cx);
         Then::Done
     });
@@ -122,7 +184,7 @@ pub fn commands(root: Div, view: &Entity<MainView>) -> Div {
         main.copy_by_key(FieldId::User, window, cx);
         Then::Done
     });
-    let root = on(root, view, |main, _: &MainShowPassword, window, cx| {
+    let root = on_the_entry(root, view, |main, _: &MainShowPassword, window, cx| {
         main.show_password(window, cx);
         Then::Done
     });
@@ -157,7 +219,7 @@ pub fn commands(root: Div, view: &Entity<MainView>) -> Div {
     // typed there. What went to the trash after that comes first. Then the
     // keyboard is in the list, where a key that is held down does nothing
     // more.
-    let undoes = view.clone();
+    let undoes = view.main.clone();
     let root = root.capture_action(move |_: &input::Undo, window, cx| {
         let taken = undoes.update(cx, |main, cx| {
             let not_the_typing = main.undo_means_a_change(window, cx);
@@ -195,12 +257,12 @@ pub fn commands(root: Div, view: &Entity<MainView>) -> Div {
             Then::Done
         }
     });
-    let root = on(
+    let root = on_the_entry(
         root,
         view,
         |main, _: &PerformAutoTypeForSelected, window, cx| main.hand_over(window, cx),
     );
-    let starts = view.clone();
+    let starts = view.main.clone();
     let root = root.on_action(move |_: &NewEntry, window, cx| {
         if key_repeat::is_a_repeat() {
             return;
@@ -213,15 +275,16 @@ pub fn commands(root: Div, view: &Entity<MainView>) -> Div {
         }
     });
 
-    let types = view.clone();
-    root.on_key_down(move |press: &KeyDownEvent, window, cx| {
+    let types = view.main.clone();
+    let root = root.on_key_down(move |press: &KeyDownEvent, window, cx| {
         let taken = types.update(cx, |main, cx| {
             main.keys_are_free(window) && main.type_into_search(press, window, cx)
         });
         if taken {
             cx.stop_propagation();
         }
-    })
+    });
+    (root, view.left_out.take())
 }
 
 /// A command of the window. It is about the window and not about a menu that
@@ -231,7 +294,7 @@ pub fn commands(root: Div, view: &Entity<MainView>) -> Div {
 /// save the vault each time.
 fn on<A: Action>(
     root: Div,
-    view: &Entity<MainView>,
+    view: &Frame,
     run: impl Fn(&mut MainView, &A, &mut Window, &mut Context<MainView>) -> Then + 'static,
 ) -> Div {
     in_menus(root, view, move |main, action, window, cx| {
@@ -243,15 +306,32 @@ fn on<A: Action>(
     })
 }
 
+/// A command that means the entry on the screen, wherever the keyboard is.
+fn on_the_entry<A: Action>(
+    root: Div,
+    view: &Frame,
+    run: impl Fn(&mut MainView, &A, &mut Window, &mut Context<MainView>) -> Then + 'static,
+) -> Div {
+    if !view.entry {
+        view.leaves_out::<A>();
+        return root;
+    }
+    on(root, view, run)
+}
+
 /// A command that means a folder or the entry, by where the keyboard is. That
 /// is asked first: the menu of a folder shows its keys as well, and closes
 /// then. While somebody writes the name of a folder it is about neither, and
 /// the name stays open.
 fn on_the_keys<A: Action>(
     root: Div,
-    view: &Entity<MainView>,
+    view: &Frame,
     run: impl Fn(&mut MainView, TheKeys, &mut Window, &mut Context<MainView>) -> Then + 'static,
 ) -> Div {
+    if !view.at_the_keys::<A>() {
+        view.leaves_out::<A>();
+        return root;
+    }
     in_menus(root, view, move |main, _: &A, window, cx| {
         if key_repeat::is_a_repeat() || main.naming.is_some() {
             return Then::Done;
@@ -265,10 +345,10 @@ fn on_the_keys<A: Action>(
 /// A key that means the open menu while there is one.
 fn in_menus<A: Action>(
     root: Div,
-    view: &Entity<MainView>,
+    view: &Frame,
     run: impl Fn(&mut MainView, &A, &mut Window, &mut Context<MainView>) -> Then + 'static,
 ) -> Div {
-    let view = view.clone();
+    let view = view.main.clone();
     root.on_action(move |action: &A, window, cx| {
         let then = view.update(cx, |main, cx| run(main, action, window, cx));
         if then == Then::GoesOn {
@@ -291,14 +371,14 @@ impl MainView {
     /// Whether the keyboard is where a letter starts a search: in the list,
     /// or nowhere but in the window itself.
     fn keys_are_free(&self, window: &Window) -> bool {
-        !self.shows_news()
+        self.list_is_on_screen()
             && (self.list_focus.is_focused(window) || self.host.focus.is_focused(window))
     }
 
     /// Whether the arrow keys and Return mean the list, and not a button or a
     /// zone of the sidebar the focus is on.
     pub(super) fn keys_mean_the_list(&self, window: &Window, cx: &gpui::App) -> bool {
-        !self.shows_news()
+        self.list_is_on_screen()
             && (self.keys_are_free(window)
                 || self.search_has_focus(window, cx)
                 || window.focused(cx).is_none())
@@ -517,12 +597,12 @@ impl MainView {
             TheKeys::Nothing => return None,
         };
         let title = match self.vm.page() {
-            Some(Page::NoMatch(page)) if !self.shows_news() => page.query.clone(),
+            Some(Page::NoMatch(page)) if self.page_is_on_screen() => page.query.clone(),
             _ => SharedString::default(),
         };
         let shown = match self.vm.place() {
             // "Security" shows no folder, whichever was open before.
-            Place::Group(folder) if self.vm.apart().is_none() && !self.shows_news() => {
+            Place::Group(folder) if self.vm.apart().is_none() && self.list_is_on_screen() => {
                 Some(folder.clone())
             }
             _ => None,

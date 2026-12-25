@@ -13,6 +13,7 @@ mod drawing;
 mod first_star;
 mod folders;
 mod keys_in_the_sidebar;
+mod menu_bar;
 mod menus;
 mod much;
 mod one_thing;

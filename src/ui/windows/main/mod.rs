@@ -66,7 +66,7 @@ mod title;
 mod versions;
 mod whats_new;
 
-pub use commands::commands;
+pub use commands::{LeftOut, commands};
 pub(crate) use on_screen::Drawn;
 pub use switch::new_main_window;
 pub use title::{LEAST_SIZE, STRIP, buttons_at, moves_the_window, titlebar};
@@ -1165,7 +1165,7 @@ impl Render for MainView {
             Some(open) => pane(&open.pane, full.clone(), window),
             None => pane(&self.page_pane, full.clone(), window),
         });
-        if !self.starts() && !self.shows_news() {
+        if !self.starts() && self.list_is_on_screen() {
             // The head has a second line only while it has something to say.
             let grouped = self.vm.list().is_none_or(ListVm::is_grouped);
             let head = ListZone::HEIGHT + ListHead::height(self.says(cx).is_some(), grouped);

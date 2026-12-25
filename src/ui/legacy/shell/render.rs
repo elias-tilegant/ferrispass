@@ -5,6 +5,7 @@ use gpui::ExternalPaths;
 
 use super::*;
 use crate::ui::windows::input;
+use crate::ui::windows::main::LeftOut;
 
 impl AppShell {
     fn render_body(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -155,11 +156,11 @@ impl Render for AppShell {
         }
 
         // The commands of the new view come first, on the same element.
-        let root = match self.shown_main_view(window, cx) {
-            Some(view) => crate::ui::windows::main::commands(div(), &view),
-            None => div().key_context(APP_CONTEXT),
+        let (root, left_out) = match self.shown_main_view(window, cx) {
+            Some(view) => crate::ui::windows::main::commands(div(), &view, window, cx),
+            None => (div().key_context(APP_CONTEXT), LeftOut::default()),
         };
-        Self::with_commands(root, cx)
+        Self::with_commands(root, left_out, cx)
             .track_focus(&self.focus_handle)
             .on_drop(cx.listener(|shell, dropped: &ExternalPaths, window, cx| {
                 if let Some(file) = dropped.paths().first() {

@@ -147,6 +147,8 @@ A list with the keyboard and no selected row has no frame around itself. If Tab 
 
 The view adds a key context, `MainWindow`, beside the one of the app while a vault shows and nothing lies over it. Return and Escape are bound to the unlock screen for the whole app. Inside the new context they mean the entry and the way back. A button that has the focus keeps Return for itself: Return on "Cancel" does not sign in.
 
+The menu bar offers what these keys do at the moment, and the rest is gray. With no entry on the screen that is everything about an entry, from "Edit Entry" to the copies. While the keyboard is on a folder in the sidebar, "Edit Entry" and "Delete Entry" mean the folder.
+
 Tab stays in a dialog that lies over the window, whatever has the focus when it opens. `tab_stays_in_the_dialog` tries every dialog in both directions.
 
 | Key | Does |

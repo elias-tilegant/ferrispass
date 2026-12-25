@@ -91,7 +91,7 @@ impl MainView {
     /// about a version stands in the place of both.
     pub(super) fn says_what_failed(&self, cx: &App) -> bool {
         self.vm.unsaved().is_some()
-            && !self.shows_news()
+            && self.list_is_on_screen()
             && (self.vm.unsaved_beside_the_page().is_none()
                 || !self.starts() && matches!(self.says(cx), Some(Says::NotSaved(_))))
     }

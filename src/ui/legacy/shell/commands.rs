@@ -12,12 +12,15 @@
 use gpui::{Action, Div};
 
 use super::*;
+use crate::ui::windows::main::LeftOut;
 
 /// What runs a command of type `A`.
 type Run<A> = fn(&mut AppShell, &A, &mut Window, &mut Context<AppShell>);
 
 struct Commands<'a, 'b> {
     root: Div,
+    /// The new window has found nothing these could mean.
+    left_out: LeftOut,
     cx: &'a mut Context<'b, AppShell>,
 }
 
@@ -39,6 +42,9 @@ impl Commands<'_, '_> {
     }
 
     fn while_seen<A: Action>(mut self, refusal: &'static str, run: Run<A>) -> Self {
+        if self.left_out.has::<A>() {
+            return self;
+        }
         let listener = self.cx.listener(move |shell, action: &A, window, cx| {
             if shell.lock_screen_fades() {
                 // It is gone in a moment, and nobody has read an entry yet.
@@ -55,8 +61,9 @@ impl Commands<'_, '_> {
 
 impl AppShell {
     /// `root` with every command of the window on it.
-    pub(super) fn with_commands(root: Div, cx: &mut Context<Self>) -> Div {
-        Commands { root, cx }
+    pub(super) fn with_commands(root: Div, left_out: LeftOut, cx: &mut Context<Self>) -> Div {
+        let commands = Commands { root, left_out, cx };
+        commands
             .anywhere(Self::on_action_open_vault)
             .anywhere(Self::on_action_open_vault_switcher)
             .anywhere(Self::on_action_open_add_vault)

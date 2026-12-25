@@ -19,6 +19,12 @@
 //! ([`MainView::the_keys_mean`]). In the sidebar they never mean the entry,
 //! whatever stands under the keyboard there.
 //!
+//! Something else can stand in the place of the list or of the entry. Then
+//! nothing means what is behind it, and all of this asks the same two
+//! questions first: is the list on the screen
+//! ([`MainView::list_is_on_screen`]), and is the page of the model
+//! ([`MainView::page_is_on_screen`]).
+//!
 //! How long a frame has to stand there depends on who changed it. What came
 //! by itself waits for [`QUESTION_RESTS`]. What somebody chose, the next row
 //! or the first match of a search, takes a press at once: they are waiting for
@@ -193,8 +199,25 @@ pub(super) struct Noticed {
 }
 
 impl MainView {
+    /// Whether the list is where it belongs. The page about a version has its
+    /// place, and that of the entry.
+    pub(super) fn list_is_on_screen(&self) -> bool {
+        !self.shows_news()
+    }
+
+    /// Whether the page of the model is ([`MainWindowVm::page`]): the entry, or
+    /// what stands there without one. Whatever else takes that place says so
+    /// here.
+    ///
+    /// [`MainWindowVm::page`]: crate::ui::vm::main::MainWindowVm::page
+    pub(super) fn page_is_on_screen(&self) -> bool {
+        self.list_is_on_screen()
+    }
+
+    /// The entry on the screen, or the folder. The keys, the menus and the menu
+    /// bar all go by this.
     pub(super) fn the_entry(&self) -> Option<TheEntry> {
-        if self.shows_news() {
+        if !self.page_is_on_screen() {
             return None;
         }
         let (key, in_trash, starred) = match self.vm.page()? {
@@ -229,7 +252,7 @@ impl MainView {
 
     /// A question has its answers where that button is.
     pub(super) fn the_advice(&self) -> Option<TheAdvice> {
-        if self.vm.asks() || self.deleting.is_some() || self.shows_news() {
+        if self.vm.asks() || self.deleting.is_some() || !self.page_is_on_screen() {
             return None;
         }
         Some(TheAdvice {
@@ -239,12 +262,12 @@ impl MainView {
     }
 
     pub(super) fn the_versions(&self) -> Option<TheVersions> {
-        self.vm.the_versions().filter(|_| !self.shows_news())
+        self.vm.the_versions().filter(|_| self.page_is_on_screen())
     }
 
     /// What ⌘Z takes back. The head of the list says it.
     pub(super) fn the_undo(&self, cx: &App) -> Option<Step> {
-        if self.shows_news() {
+        if !self.list_is_on_screen() {
             return None;
         }
         let now = cx.background_executor().now();
@@ -435,31 +458,42 @@ impl MainView {
     pub(super) fn the_keys_mean(&mut self, window: &mut Window, cx: &mut Context<Self>) -> TheKeys {
         self.catch_up(window, cx);
         let now = cx.background_executor().now();
-        if let Some(menu) = &self.row_menu {
-            return match menu.about.clone() {
-                Subject::Shown => TheKeys::Entry,
-                _ if !self.means_the_menu(MenuKind::Row, now, window, cx) => TheKeys::Nothing,
-                Subject::Folder(folder) => TheKeys::Folder(folder),
-                _ => TheKeys::Place,
-            };
-        }
-        if self.keys_wait.is_some_and(|until| now < until) {
-            return TheKeys::Nothing;
-        }
-        if !self.in_the_sidebar(window) {
-            return TheKeys::Entry;
-        }
-        let pane = self.sidebar_pane.read(cx);
-        let Some(item) = self.item_at_the_keys(pane, window) else {
-            return TheKeys::Place;
+        let at = self.keys_are_at(window, cx);
+        let was_read = if self.row_menu.is_some() {
+            at == TheKeys::Entry || self.means_the_menu(MenuKind::Row, now, window, cx)
+        } else if self.keys_wait.is_some_and(|until| now < until) {
+            false
+        } else if at == TheKeys::Entry {
+            true
+        } else {
+            let pane = self.sidebar_pane.read(cx);
+            let item = self.item_at_the_keys(pane, window);
+            let is_meant = |item| pane.shown_item.is_meant(Some(item), now);
+            item.is_none_or(|item| self.sees_the_vault(cx) && is_meant(item))
         };
-        if !self.sees_the_vault(cx) || !pane.shown_item.is_meant(Some(item), now) {
-            return TheKeys::Nothing;
-        }
-        match item.folder() {
-            Some(folder) => TheKeys::Folder(folder.to_string().into()),
-            None => TheKeys::Place,
-        }
+        if was_read { at } else { TheKeys::Nothing }
+    }
+
+    /// The same without asking whether anybody can have read it: what a key is
+    /// about where the keyboard is in this frame. Never [`TheKeys::Nothing`].
+    pub(super) fn keys_are_at(&self, window: &Window, cx: &App) -> TheKeys {
+        let folder = match &self.row_menu {
+            Some(menu) => match &menu.about {
+                Subject::Shown => return TheKeys::Entry,
+                Subject::Folder(folder) => Some(folder.clone()),
+                Subject::Vault(_) | Subject::NewVault => None,
+            },
+            None => {
+                // The last frame does not have a head yet that only now gets the
+                // keyboard, and what is around it is asked of that frame.
+                let on_a_row = self.keys_at(self.sidebar_pane.read(cx), window).is_some();
+                if !on_a_row && !self.in_the_sidebar(window) {
+                    return TheKeys::Entry;
+                }
+                self.folder_at_the_keys(window, cx)
+            }
+        };
+        folder.map_or(TheKeys::Place, TheKeys::Folder)
     }
 
     /// The way in for what is let go over a row of the sidebar now: whether
