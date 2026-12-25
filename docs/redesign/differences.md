@@ -15,7 +15,7 @@ The rules under the page "Differences": what counts as a difference between two 
 - If nobody knows when the last exchange was, such a secret is asked about too. So the first sync after an update can ask, because nobody has written down that time before.
 - A secret somebody replaced and brought back counts as changed. If both sides hold the same in the end, nothing is asked.
 
-**Everything else goes by the later time** where both sides have changed it. If no time tells, it is asked about. Tags of both sides are brought together, and the higher counter of a one-time code wins.
+**Everything else goes by the later time** where both sides have changed it, or where the two copies have no version in common. If no time tells, it is asked about. Tags of both sides are brought together, and the higher counter of a one-time code wins.
 
 **An answer counts everywhere and is not asked for again.** The entry or folder gets a marker, `FerrisPass.Answer.<time>`, with the times of the version that was taken and of the one it was taken against. The latest five stay. They belong to the entry and not to its versions: bringing an earlier version back keeps them, a copy of the entry does not get them. If two people have answered one question in two ways, it is asked once more.
 

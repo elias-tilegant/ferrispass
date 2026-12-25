@@ -378,21 +378,6 @@ fn came_back<'l>(
     between.iter().any(|held| !before.contains(held))
 }
 
-/// The last version of a side the other one has the same in, whatever their
-/// times are.
-fn last_same<'l>(
-    line: &mut Line<'l, '_>,
-    other: &mut Line<'l, '_>,
-    part: Part<&'l str>,
-) -> Option<[usize; 2]> {
-    let places = 0..=other.now();
-    let last: HashMap<_, usize> = places.map(|at| (other.held(at, part), at)).collect();
-    (0..=line.now()).rev().find_map(|at| {
-        let there = last.get(&line.held(at, part))?;
-        Some([at, *there])
-    })
-}
-
 /// What the versions of both sides tell about one part of an entry.
 pub(super) struct Story<'l> {
     /// The side that has what is later. Nothing, if both have something the
@@ -409,8 +394,7 @@ impl<'l> Lines<'l, '_> {
     /// Which side has the later one of two things they hold in a part: the one
     /// that has more news for the other.
     ///
-    /// Nothing about a secret, if no version of one side is one of the other
-    /// one's too. For everything else what they hold has to do then.
+    /// Nothing, if no version of one side is one of the other one's too.
     pub(super) fn about(&mut self, part: Part<&'l str>, is_secret: bool) -> Option<Story<'l>> {
         let [ours, theirs] = &mut self.0;
         // Two people have answered one question in two ways. What has come out
@@ -427,11 +411,7 @@ impl<'l> Lines<'l, '_> {
         let here = told_by(ours, theirs, part, is_secret);
         let there = told_by(theirs, ours, part, is_secret);
         let (Some(from_here), Some(from_there)) = (&here.had, &there.had) else {
-            return if is_secret {
-                None
-            } else {
-                self.by_what_they_hold(part)
-            };
+            return None;
         };
         if is_secret && here.is_decided && there.is_decided {
             return None;
@@ -452,23 +432,6 @@ impl<'l> Lines<'l, '_> {
         Some(Story {
             ahead,
             had: from_here.held.clone().filter(|_| is_one),
-        })
-    }
-
-    /// If the two lists have the same in a different order, nothing says which
-    /// was last.
-    fn by_what_they_hold(&mut self, part: Part<&'l str>) -> Option<Story<'l>> {
-        let [ours, theirs] = &mut self.0;
-        let from_here = last_same(ours, theirs, part)?;
-        let [there, here] = last_same(theirs, ours, part)?;
-        if from_here != [here, there] {
-            return None;
-        }
-        let had = ours.held(here, part);
-        let has_news = [ours, theirs].map(|line| line.held(line.now(), part) != had);
-        Some(Story {
-            ahead: later(has_news),
-            had,
         })
     }
 

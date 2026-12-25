@@ -408,34 +408,20 @@ fn what_stays_is_counted_in_the_order_the_merge_makes() {
 }
 
 /// Another program has given one copy another time, and its earlier versions are
-/// gone. What the two hold still says who has changed something.
+/// gone. Nothing says who has changed the note, so the time does, and the other
+/// one is an earlier version.
 #[test]
-fn without_a_common_time_what_they_hold_says_who_was_last() {
+fn without_a_common_time_a_note_goes_by_the_later_one() {
     let (base, id) = vault();
     let (mut ours, mut theirs) = (base.clone(), base);
     set(&mut ours, id, 5, fields::NOTES, "a new note");
     theirs.entry_mut(id).expect("it").times.last_modification = Some(at(9));
     let merged = without_a_word(&ours, &theirs, id);
-    assert_eq!(value(&merged, id, fields::NOTES), "a new note");
-}
-
-/// Both have held both, in another order. That says nothing, so the time does.
-#[test]
-fn two_lists_with_no_common_time_and_another_order_go_by_the_later_time() {
-    let (base, id) = vault();
-    let of = |[first, second]: [(i64, &str); 2]| {
-        let mut db = base.clone();
-        let mut entry = db.entry_mut(id).expect("it");
-        entry.set_unprotected(fields::NOTES, first.1);
-        entry.times.last_modification = Some(at(first.0));
-        drop(entry);
-        set(&mut db, id, second.0, fields::NOTES, second.1);
-        db
-    };
-    let ours = of([(1, "one"), (2, "two")]);
-    let theirs = of([(3, "two"), (4, "one")]);
-    let merged = without_a_word(&ours, &theirs, id);
-    assert_eq!(value(&merged, id, fields::NOTES), "one");
+    assert_eq!(value(&merged, id, fields::NOTES), "");
+    let entry = merged.entry(id).expect("it");
+    let earlier = history::oldest_first(&entry);
+    let mut notes = earlier.iter().map(|version| version.get(fields::NOTES));
+    assert!(notes.any(|note| note == Some("a new note")));
 }
 
 /// The library refuses two entries that hold the same with one time and are
