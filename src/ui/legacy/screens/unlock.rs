@@ -524,7 +524,7 @@ fn another_vault(
 /// What there is to say, in the middle below the button. Two sentences begin
 /// at the same edge.
 pub(super) fn said_below(said: impl IntoIterator<Item = Said>, cx: &Context<AppShell>) -> Div {
-    column(FIELD_WIDTH).pt(u(dimension::SPACE_12)).child(
+    column(BUTTON_WIDTH).pt(u(dimension::SPACE_12)).child(
         div()
             .flex()
             .flex_col()
