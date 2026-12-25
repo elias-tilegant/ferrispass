@@ -174,7 +174,9 @@ impl RenderOnce for StartFacts {
         });
         div()
             .debug_selector(|| "fp-start-facts".into())
-            .flex_none()
+            // Not `flex_none`: with that, what stands higher than its place
+            // leaves the page without a height of its own, and it does not
+            // scroll. Nothing gets lower than what is in it anyway.
             .when(self.many, |this| this.mt(u(-MANY)))
             .w_full()
             .flex()

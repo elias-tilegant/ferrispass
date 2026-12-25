@@ -92,6 +92,27 @@ fn the_page_goes_only_to_what_has_the_keyboard(cx: &mut TestAppContext) {
         assert!(is_in_view(cx, "button"), "words: {has_words}");
     }
 }
+/// What has no room is below, and a hand on the trackpad gets there, also under
+/// facts that begin a little higher.
+#[gpui::test]
+fn the_end_of_a_page_comes_into_view(cx: &mut TestAppContext) {
+    for many in [false, true] {
+        let cx = low(cx, move |_, _| {
+            let facts = (0..9).fold(StartFacts::new(), |facts, n| {
+                facts.fact(format!("Fact {n}"), "What it is")
+            });
+            let facts = if many { facts.many() } else { facts };
+            StartPage::new("Title")
+                .lead("A sentence.")
+                .child(facts)
+                .child(part("ends", 30.))
+        });
+        assert!(!is_in_view(cx, "ends"), "many: {many}");
+        scroll(cx, -2000.);
+        assert!(is_in_view(cx, "ends"), "many: {many}");
+    }
+}
+
 
 /// An arrow moves the choice and the keyboard stays where it was, in the
 /// group. The page goes along all the same, and stays where somebody scrolls.
