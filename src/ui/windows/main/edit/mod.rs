@@ -45,7 +45,7 @@ use crate::app::read::SnapshotId;
 use crate::app::services::settings::SettingsStore;
 use crate::app::{AppState, EditorState};
 use crate::domain::FaviconImage;
-use crate::i18n::current_language;
+use crate::i18n::{current_language, fmt::written_date};
 use crate::keepass::password_rule::PasswordRule;
 use crate::keepass::{Deleted, EntryField, FieldQuestion, SaveTrouble};
 use crate::platform::key_repeat;
@@ -403,7 +403,7 @@ impl Editor {
                     Some(typed) => typed.clone(),
                     None => {
                         let day = self.session.valid_until();
-                        let day = day.map(|day| dates::written(day, current_language()));
+                        let day = day.map(|day| written_date(day, current_language()));
                         Zeroizing::new(day.unwrap_or_default())
                     }
                 }

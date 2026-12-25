@@ -30,7 +30,7 @@ use crate::app::kinds::{
 };
 use crate::domain::web_address::{self, Unreadable};
 use crate::domain::{CustomField, FaviconImage, VaultEntry, field, said, whole as looked_at};
-use crate::i18n::fmt;
+use crate::i18n::{current_language, fmt};
 use crate::keepass::{EntryField, FileNames, SaveTrouble, VersionPart};
 use crate::launch::sap::{
     KEY_CLIENT, KEY_HOST, KEY_INSTANCE, KEY_USER, client_of, refusal, user_field,
@@ -1127,7 +1127,7 @@ fn facts(entry: &Indexed, shown: &VaultEntry, url: &str, files: &FileNames) -> V
         // A card says a month and no day.
         let until = match entry.kind {
             ListKind::Card => month_text(at.date_naive()),
-            _ => fmt::date(&at),
+            _ => fmt::written_date(at.date_naive(), current_language()),
         };
         facts.push(Fact::text(tr!("editor.label.valid_until"), until.into()));
     }

@@ -638,7 +638,7 @@ fn word(part: &VersionPart, kind: ListKind) -> SharedString {
         VersionPart::Field(key) => label_on(kind, key),
         VersionPart::Expires => tr!("versions.part.expires"),
         VersionPart::Files => tr!("versions.part.files"),
-        VersionPart::Tags => tr!("versions.part.tags"),
+        VersionPart::Tags => tr!("editor.label.tags"),
         VersionPart::Star => tr!("versions.part.star"),
         VersionPart::Icon => tr!("versions.part.icon"),
         VersionPart::Folder => tr!("versions.part.folder"),

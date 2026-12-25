@@ -16,11 +16,11 @@ use gpui_component::input::Enter;
 use zeroize::Zeroizing;
 
 use super::lists::Open;
-use super::{Answer, Editor, Key, MainView, Picture, dates};
+use super::{Answer, Editor, Key, MainView, Picture};
 use crate::app::actions::{MAIN_QUESTION_CONTEXT, MainDiscard};
 use crate::app::editor::{EditKind, FormField};
 use crate::app::kinds::{KEY_ROLE, KEY_SID, SapRole, Sid};
-use crate::i18n::current_language;
+use crate::i18n::{current_language, fmt::written_date};
 use crate::keepass::{Deleted, EntryField, FieldQuestion};
 use crate::platform::key_repeat;
 use crate::ui::ds::components::main_window::{
@@ -793,7 +793,7 @@ fn found_in(name: &str, query: &str) -> std::ops::Range<usize> {
 /// The day an entry is valid until, as a sentence shows an example of it.
 pub(super) fn an_example_of_a_day() -> String {
     let day = chrono::NaiveDate::from_ymd_opt(2027, 3, 31);
-    day.map(|day| dates::written(day, current_language()))
+    day.map(|day| written_date(day, current_language()))
         .unwrap_or_default()
 }
 

@@ -94,19 +94,26 @@ fn a_network_and_a_card_have_lines_of_their_own() {
     });
 }
 
-/// A card is valid until a month, as it says itself.
+/// The page and the form in its place call the same things the same. A card is
+/// valid until a month, as it says itself.
 #[test]
-fn a_card_expires_with_a_month() {
+fn a_fact_reads_as_it_does_in_the_form() {
     in_german(|| {
-        let until = |entry: New| {
+        let fact = |entry: New, label: &str| {
             let window = page_of(entry.expires(at(30, 12, 0)));
             let facts = &window.entry().facts;
-            let fact = facts.iter().find(|fact| fact.label == "Gültig bis");
-            fact.expect("a day").value.to_string()
+            let fact = facts.iter().find(|fact| fact.label == label);
+            fact.expect("the fact").value.to_string()
         };
-        let day = until(new("Portal").login("nora"));
-        let month = until(new("Karte").field("Number", "1").field("PIN", "2"));
-        assert!(day.contains("30") && day.contains("2026"), "{day}");
+        let portal = || new("Portal").login("nora").tagged("Verein");
+        assert_eq!(fact(portal(), "Schlagwörter"), "Verein");
+        let day = fact(portal(), "Gültig bis");
+        let card = new("Karte").field("Number", "1").field("PIN", "2");
+        let month = fact(card, "Gültig bis");
+        assert!(
+            day.starts_with("30. ") && day.ends_with("ber 2026"),
+            "{day}"
+        );
         assert_eq!(month.len(), 5, "{month}");
         assert_eq!(month.as_bytes()[2], b'/');
     });

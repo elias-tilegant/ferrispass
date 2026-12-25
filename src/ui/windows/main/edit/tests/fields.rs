@@ -297,7 +297,7 @@ fn a_date_is_read_and_removed(cx: &mut TestAppContext) {
     app.edit_entry(cx, "Mailbox");
     app.add(cx, Addition::ValidUntil);
     assert!(app.cursor_is_in(cx, EntryField::Expires));
-    let written = dates::written(
+    let written = written_date(
         chrono::NaiveDate::from_ymd_opt(2031, 3, 9).expect("a day"),
         current_language(),
     );

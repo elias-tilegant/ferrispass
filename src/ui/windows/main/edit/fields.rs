@@ -18,7 +18,7 @@ use crate::app::editor::{
 use crate::app::kinds::{
     KEY_CVV, KEY_LINE, KEY_NUMBER, KEY_PIN, KEY_ROLE, KEY_SID, KEY_SSID, SapRole, is_secret,
 };
-use crate::i18n::current_language;
+use crate::i18n::{current_language, fmt::written_date};
 use crate::keepass::password_rule::RuleKind;
 use crate::keepass::{EntryField, FieldQuestion};
 use crate::launch::sap::{KEY_CLIENT, KEY_HOST, KEY_INSTANCE};
@@ -715,7 +715,7 @@ impl Form<'_> {
                     let there = chrono::TimeZone::from_utc_datetime(&chrono::Local, &time);
                     match there.date_naive() {
                         day if editor.has_month() => month_text(day),
-                        day => dates::written(day, current_language()),
+                        day => written_date(day, current_language()),
                     }
                 });
                 Zeroizing::new(day.unwrap_or_default())

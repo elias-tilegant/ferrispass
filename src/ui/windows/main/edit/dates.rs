@@ -78,33 +78,6 @@ pub(super) fn day(text: &str, language: Language) -> Option<NaiveDate> {
     }
 }
 
-/// The day as the field shows it: "31. März 2027", "March 31, 2027". It is in
-/// the language of the app and not in the region of the Mac, so that what
-/// stands there can be read again.
-pub(super) fn written(day: NaiveDate, language: Language) -> String {
-    const GERMAN: [&str; 12] = [
-        "Januar",
-        "Februar",
-        "März",
-        "April",
-        "Mai",
-        "Juni",
-        "Juli",
-        "August",
-        "September",
-        "Oktober",
-        "November",
-        "Dezember",
-    ];
-    match language {
-        Language::German => {
-            let month = GERMAN[day.month0() as usize];
-            format!("{}. {month} {}", day.day(), day.year())
-        }
-        Language::English => day.format("%B %-d, %Y").to_string(),
-    }
-}
-
 /// How many days from `today` on `day` is, for one that is still to come.
 pub(super) fn days_until(day: NaiveDate, today: NaiveDate) -> Option<usize> {
     usize::try_from((day - today).num_days())
@@ -139,6 +112,7 @@ fn date(year: i32, month: u32, day: u32) -> Option<NaiveDate> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::i18n::fmt::written_date;
 
     #[test]
     fn a_day_can_be_typed_in_many_ways() {
@@ -224,14 +198,11 @@ mod tests {
         for language in [Language::German, Language::English] {
             for month in 1..=12 {
                 let there = NaiveDate::from_ymd_opt(2027, month, 5).expect("a day");
-                let shown = written(there, language);
+                let shown = written_date(there, language);
                 assert_eq!(day(&shown, Language::German), Some(there), "month {month}");
                 assert_eq!(day(&shown, Language::English), Some(there), "month {month}");
             }
         }
-        let last = NaiveDate::from_ymd_opt(2027, 3, 31).expect("a day");
-        assert_eq!(written(last, Language::German), "31. März 2027");
-        assert_eq!(written(last, Language::English), "March 31, 2027");
     }
 
     #[test]

@@ -121,7 +121,7 @@ fn half_a_date_is_something_to_lose(cx: &mut TestAppContext) {
         view.add_field(Addition::ValidUntil, window, cx);
     });
     let day = chrono::NaiveDate::from_ymd_opt(2031, 3, 9).expect("a day");
-    app.typed(cx, &dates::written(day, current_language()));
+    app.typed(cx, &written_date(day, current_language()));
     let alarm = app.id(cx, "Alarm");
     app.with(cx, |view, window, cx| {
         view.saves(window, cx);
