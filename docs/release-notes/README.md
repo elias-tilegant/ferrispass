@@ -1,7 +1,10 @@
 # Release notes
 
-The notes on a release page, and the "What's New" the app shows once after an
-update, come from two parts:
+What the app itself says about a version, on the page "New in version 1.0", is
+not here but in [`news/`](../../news/README.md). Only the old main window still
+shows these notes once after an update.
+
+The notes on a release page come from two parts:
 
 1. a hand-written note, `docs/release-notes/<tag>.md`, if there is one for the
    tag (`v0.9.4.md`, `v0.10.0-pre.1.md`), and

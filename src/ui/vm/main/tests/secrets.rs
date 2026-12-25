@@ -76,7 +76,12 @@ impl Texts {
             confirmed,
             said_evening: _,
             care,
+            offered,
         } = vm;
+        // What a signed list of versions says of itself.
+        if let Some(update) = offered {
+            self.say(&update.version);
+        }
         self.care(care);
         if let Some(versions) = versions {
             self.versions(versions);
@@ -106,10 +111,10 @@ impl Texts {
                 sync: _,
                 naming,
                 unfolded_for_a_drag,
-                update,
+                news,
                 care: _,
             } = key;
-            self.may_say(&update.as_ref().map(UpdateHint::words));
+            self.may_say(&news.as_ref().map(NewsLine::words));
             self.place(place);
             self.vaults(vaults);
             self.naming(naming);
@@ -305,9 +310,9 @@ impl Texts {
             vault,
             sync: _,
             sync_text,
-            update,
+            news,
         } = sidebar;
-        self.may_say(&update.as_ref().map(UpdateHint::words));
+        self.may_say(&news.as_ref().map(NewsLine::words));
         self.say(vault);
         self.may_say(sync_text);
         for row in rows.iter() {

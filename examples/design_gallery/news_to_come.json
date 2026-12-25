@@ -1,0 +1,123 @@
+[
+  {
+    "version": "1.0.1",
+    "date": "2027-01-30",
+    "headline": {
+      "de": "Dateien bleiben bei ihrem Eintrag",
+      "en": "Files stay with their entry"
+    },
+    "sentence": {
+      "de": "Drei Fehler sind behoben, bei denen etwas verloren gehen konnte.",
+      "en": "Three errors are fixed that could make you lose something."
+    },
+    "to_do": [
+      {
+        "de": "Nutzt du den Tresor auf mehreren Macs, aktualisiere FerrisPass auf allen.",
+        "en": "If you use the vault on several Macs, update FerrisPass on all of them."
+      },
+      {
+        "de": "Versionen vor 1.0.1 können darin noch Dateien verlieren.",
+        "en": "Versions before 1.0.1 can still lose files in it."
+      }
+    ],
+    "rows": [
+      {
+        "label": { "de": "Dateien", "en": "Files" },
+        "text": {
+          "de": "Angehängte Dateien bleiben bei ihrem Eintrag, auch wenn ein anderer endgültig gelöscht wird.",
+          "en": "Attached files stay with their entry when another one is deleted for good."
+        }
+      },
+      {
+        "label": { "de": "Ordner", "en": "Folders" },
+        "text": {
+          "de": "Löschst du einen Ordner auf einem anderen Mac, bleibt er hier, solange noch etwas darin ist.",
+          "en": "If you delete a folder on another Mac, it stays here as long as something is still in it."
+        }
+      },
+      {
+        "label": { "de": "Passwort", "en": "Password" },
+        "text": {
+          "de": "Ersetzt du ein Passwort, bleibt das alte beim Eintrag aufgehoben.",
+          "en": "When you replace a password, the old one is kept with the entry."
+        },
+        "only_for": ["earlier_versions"]
+      }
+    ]
+  },
+  {
+    "version": "1.0.2",
+    "date": "2027-02-12",
+    "headline": {
+      "de": "Sicherheitslücke geschlossen",
+      "en": "Closed a security hole"
+    },
+    "security": {
+      "title": {
+        "de": "Eine Sicherheitslücke ist geschlossen",
+        "en": "A security hole is closed"
+      },
+      "text": {
+        "de": "Ein beschädigtes Symbol im Tresor konnte FerrisPass beenden. Absichtlich hineinlegen konnte es nur, wer den Tresor ändern kann. Deine Passwörter konnte dadurch niemand lesen.",
+        "en": "A damaged icon in a vault could quit FerrisPass. Only somebody who can change the vault could put one there on purpose. Nobody could read your passwords that way."
+      },
+      "still_open": {
+        "de": "Ein beschädigtes Symbol im Tresor kann FerrisPass beenden. Absichtlich hineinlegen kann es nur, wer den Tresor ändern kann. Deine Passwörter kann dadurch niemand lesen.",
+        "en": "A damaged icon in a vault can quit FerrisPass. Only somebody who can change the vault can put one there on purpose. Nobody can read your passwords that way."
+      }
+    },
+    "to_do": [
+      {
+        "de": "Nutzt du den Tresor auf mehreren Macs, aktualisiere FerrisPass auf allen.",
+        "en": "If you use the vault on several Macs, update FerrisPass on all of them."
+      }
+    ],
+    "rows": [
+      {
+        "label": { "de": "Technik", "en": "Under the hood" },
+        "text": {
+          "de": "Teile, die FerrisPass von anderen mitbringt, sind aktualisiert. Manche hatten bekannte Lücken.",
+          "en": "Parts that FerrisPass takes from others are updated. Some had known security holes."
+        }
+      }
+    ]
+  },
+  {
+    "version": "1.0.3",
+    "date": "2027-03-02",
+    "headline": {
+      "de": "Kleine Verbesserungen",
+      "en": "Small improvements"
+    },
+    "rows": [
+      {
+        "label": { "de": "Einmalcode", "en": "One-time code" },
+        "text": {
+          "de": "Ist der Einmalcode eines Eintrags falsch eingerichtet, fehlt nur der Code. FerrisPass läuft weiter.",
+          "en": "If the one-time code of an entry is set up wrong, only the code is missing. FerrisPass keeps running."
+        }
+      },
+      {
+        "label": { "de": "Abgleich", "en": "Sync" },
+        "text": {
+          "de": "FerrisPass fragt nicht mehr nach Einträgen, die niemand geändert hat.",
+          "en": "FerrisPass no longer asks about entries nobody has changed."
+        }
+      },
+      {
+        "label": { "de": "Eintippen", "en": "Typing" },
+        "text": {
+          "de": "Das Eintippen per Kürzel braucht keine „Bildschirmaufnahme“ mehr.",
+          "en": "Typing with a shortcut no longer needs “Screen Recording”."
+        }
+      },
+      {
+        "label": { "de": "Bearbeiten", "en": "Editing" },
+        "text": {
+          "de": "Esc schließt zuerst die Liste der Ordner und erst dann den Eintrag.",
+          "en": "Esc closes the list of folders first, and only then the entry."
+        }
+      }
+    ]
+  }
+]

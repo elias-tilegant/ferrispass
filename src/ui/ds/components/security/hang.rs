@@ -27,7 +27,7 @@ const STACKED_TOP: f32 = 10.;
 
 /// Where the parts of a line are, in points.
 #[derive(Clone, Copy, Debug, Default)]
-pub(super) struct Room {
+pub(in crate::ui::ds::components) struct Room {
     /// Over the words and under them.
     pub over: f32,
     pub under: f32,
@@ -36,7 +36,7 @@ pub(super) struct Room {
 }
 
 /// `words` on the axis with `mark` before it.
-pub(super) fn hang(
+pub(in crate::ui::ds::components) fn hang(
     shape: EntryShape,
     mark: Option<AnyElement>,
     room: Room,
@@ -93,7 +93,7 @@ pub(super) fn number(number: usize, cx: &App) -> AnyElement {
 }
 
 /// A sign, which stands level with a title in one line.
-pub(super) fn sign(icon: FpIcon, ink: gpui::Hsla) -> AnyElement {
+pub(in crate::ui::ds::components) fn sign(icon: FpIcon, ink: gpui::Hsla) -> AnyElement {
     div()
         .debug_selector(|| "fp-mark-sign".into())
         .flex()

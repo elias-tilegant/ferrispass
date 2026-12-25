@@ -23,8 +23,8 @@ pub use document::{
     is_reference, merge_edit,
 };
 pub(crate) use document::{
-    ChangedFile, DecodedDatabase, KeyNumber, NewKey, OpenSince, Unmergeable, is_wrong_key,
-    key_from_sources, open_with_one_of, publish_new_no_clobber,
+    ChangedFile, DecodedDatabase, KeyNumber, NewKey, OpenSince, Unmergeable, history_cap,
+    is_wrong_key, key_from_sources, open_with_one_of, publish_new_no_clobber,
 };
 #[cfg(test)]
 pub(crate) use history::archive;

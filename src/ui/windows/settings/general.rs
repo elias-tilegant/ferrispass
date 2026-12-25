@@ -2,10 +2,11 @@
 
 use gpui::{App, Context, ElementId, ParentElement as _, Styled as _, Window, div};
 
-use super::{SettingsView, show_in_the_main_window, sorted, takes, words};
+use super::{SettingsView, sorted, takes, words};
 use crate::app::actions::RestartToUpdate;
 use crate::app::services::settings::SettingsStore;
 use crate::app::services::{system_state, terminal_command};
+use crate::news::About;
 use crate::platform::login_item;
 use crate::ui::ds;
 use crate::ui::ds::components::main_window::{QuietVerb, VerbTone};
@@ -16,6 +17,8 @@ use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::u;
 use crate::ui::vm::settings::general::{self, Facts, UpdateAction, Updates};
 use crate::ui::vm::settings::{Group, Page, Switch};
+use crate::ui::windows::news;
+use crate::update::UpdateStatus;
 
 /// The new look, or the new size of the text, in every window at once.
 pub(super) fn redraw(cx: &mut App) {
@@ -150,10 +153,13 @@ impl SettingsView {
             UpdateAction::Install => state.update(cx, |state, cx| state.install_update(cx)),
             UpdateAction::Again => state.update(cx, |state, cx| state.try_update_again(cx)),
             UpdateAction::Restart => window.dispatch_action(Box::new(RestartToUpdate), cx),
-            // It stands in the main window, over whatever is there.
-            UpdateAction::WhatsNew => show_in_the_main_window(cx, move |cx| {
-                state.update(cx, |state, cx| state.open_whats_new(cx));
-            }),
+            // The page is one of the main window.
+            UpdateAction::WhatsNew => {
+                if let UpdateStatus::Available(info) = state.read(cx).update_status() {
+                    let about = About::Update(Box::new(info.clone()));
+                    news::show(about, cx);
+                }
+            }
         }
     }
 }

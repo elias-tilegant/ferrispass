@@ -1556,6 +1556,10 @@ fn glossary_lint() {
             problems.extend(linter.check(language, &key, &text));
         }
     }
+    // What the app says about its versions is in files of its own.
+    for (language, key, text) in crate::news::texts() {
+        problems.extend(linter.check(language, &key, &text));
+    }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 

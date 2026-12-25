@@ -43,6 +43,7 @@
 #   - Notarization credentials stored as keychain profile (see TEAM/PROFILE below)
 #   - bundle/icon/AppIcon.icon, the app icon as an Icon Composer document
 #   - jq
+#   - python3, which comes with Xcode
 #   - Optional: brew install create-dmg  (else falls back to plain hdiutil)
 #
 # Output:
@@ -241,6 +242,10 @@ if ! security find-identity -v -p codesigning | grep -q "${SIGNING_IDENTITY}"; t
     exit 1
 fi
 
+# What the app says about this version and the ones before it, for update.json.
+# Asked for here, so that a release without words stops before it is built.
+NEWS="$("${PROJECT_ROOT}/scripts/news-for-update.sh" "${VERSION}")"
+
 echo "▸ ${APP_NAME} ${VERSION}"
 echo "  Info.plist:  ${BUNDLE_VERSION}"
 echo "  bundle id:   ${BUNDLE_ID}"
@@ -265,6 +270,13 @@ echo "  macOS SDK:   ${SDK_VERSION}"
 
 rm -rf "${DIST_DIR}"
 mkdir -p "${DIST_DIR}"
+
+# The Rust libraries in the app with their licenses, for "About FerrisPass".
+# Made before the build, so that a library whose license has no text stops the
+# release here. It asks cargo and runs no build script.
+LIBRARIES="${DIST_DIR}/libraries.json"
+python3 -I "${PROJECT_ROOT}/scripts/library-list.py" > "${LIBRARIES}"
+echo "  libraries:   $(jq '.libraries | length' "${LIBRARIES}")"
 
 # ---------- 1. arm64 binary ----------
 echo "▸ [1/9] Building arm64 binary"
@@ -333,9 +345,12 @@ if [ -f "${ICON_OUT}/AppIcon.icns" ]; then
 fi
 rm -rf "${ICON_OUT}"
 # The OFL (JetBrains Mono) and the ISC license (Lucide icons) require their
-# texts to travel with every copy. Copied before signing, so the seal covers them.
+# texts to travel with every copy, and so do the GPL and the licenses of the Rust
+# libraries. Copied before signing, so the seal covers them.
 mkdir -p "${APP_BUNDLE}/Contents/Resources/Licenses"
 cp "${PROJECT_ROOT}/assets/licenses/"*.txt "${APP_BUNDLE}/Contents/Resources/Licenses/"
+cp "${PROJECT_ROOT}/LICENSE" "${APP_BUNDLE}/Contents/Resources/Licenses/GPL-3.0-FerrisPass.txt"
+mv "${LIBRARIES}" "${APP_BUNDLE}/Contents/Resources/Licenses/libraries.json"
 # Texts macOS shows for the app itself, such as the Touch ID prompt: one
 # .lproj folder per language. bundle/macos only has folders for languages the
 # app shows, because macOS switches these texts to any language it finds here.
@@ -439,9 +454,11 @@ jq -n \
     --arg pub_date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     --arg url "${DOWNLOAD_URL}" \
     --argjson size "${BUNDLE_SIZE}" \
+    --argjson news "${NEWS}" \
     '{
         version: $version,
         pub_date: $pub_date,
+        news: $news,
         platforms: {
             "macos-aarch64": {
                 signature: "",

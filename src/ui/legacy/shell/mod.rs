@@ -2,6 +2,8 @@
 //! constructor are here; the methods are split by concern into the
 //! submodules.
 
+use crate::news::About;
+use crate::ui::windows::news::NewsPane;
 use crate::{
     app::{
         AppSettings, AppState, CopyValueKind, Held, Overlay,
@@ -72,6 +74,7 @@ mod lock;
 mod lock_screen;
 mod lock_waits;
 mod new_window;
+mod news;
 mod render;
 mod secrets;
 mod tasks;
@@ -101,6 +104,8 @@ pub struct AppShell {
     state: Entity<AppState>,
     /// The vault in its new shape, while the switch for it is on.
     main_view: Option<Entity<MainView>>,
+    /// The page about a version, while no vault shows that it could be in.
+    news_alone: Option<(About, Entity<NewsPane>)>,
     password_input: Entity<InputState>,
     /// The password that was sent, while its vault opens and "Enable Touch ID"
     /// was ticked, with the number of the attempt. A lock drops it.
@@ -448,6 +453,7 @@ impl AppShell {
                 if shell.waiting_code.is_some() && (covered || shell.waiting_code != current_id) {
                     shell.cancel_waiting_code(cx);
                 }
+                shell.news_follow(window, cx);
                 shell.dialog_takes_the_focus(window, cx);
                 cx.notify();
             }),
@@ -482,9 +488,10 @@ impl AppShell {
             cx.on_focus_lost(window, |shell, window, cx| {
                 if let Some(target) = window.focus_lost_restore_target(cx) {
                     window.focus(&target, cx);
-                    if target == shell.focus_handle
-                        && let Some(view) = shell.shown_main_view(window, cx)
-                    {
+                    if target != shell.focus_handle {
+                        return;
+                    }
+                    if let Some(view) = shell.shown_main_view(window, cx) {
                         view.update(cx, |view, cx| view.take_focus(window, cx));
                     }
                 }
@@ -617,6 +624,7 @@ impl AppShell {
         let mut shell = Self {
             state,
             main_view: None,
+            news_alone: None,
             password_input,
             password_to_enroll: None,
             secure_input: None,
@@ -800,6 +808,8 @@ mod focus_tests;
 mod lock_screen_tests;
 #[cfg(test)]
 mod lock_tests;
+#[cfg(test)]
+mod news_tests;
 #[cfg(test)]
 mod not_saved_tests;
 #[cfg(test)]
