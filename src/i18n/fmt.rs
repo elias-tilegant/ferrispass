@@ -94,6 +94,11 @@ pub fn day_and_year(day: NaiveDate) -> String {
     format_day(day, "yMMMMd")
 }
 
+/// The same in a list: "30. Nov. 2026" or "Nov 30, 2026".
+pub fn short_day_and_year(day: NaiveDate) -> String {
+    format_day(day, "yMMMd")
+}
+
 /// `day` with `parts` in it, as the region writes them.
 #[cfg(all(target_os = "macos", not(test)))]
 pub(super) fn format_day(day: NaiveDate, parts: &str) -> String {

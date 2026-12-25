@@ -13,7 +13,7 @@ Every file of an entry has a quiet row below the fields, with "Save As…" at it
 - While the panel asks, the verb is gray and takes no second press, and a press on another row does nothing. While the file is written, the verb says "Saving…".
 - If macOS does not open the panel, the row says so. That happens when another app has come to the front in that moment, or when the window has a sheet already.
 - "Saved" stands before the verb until somebody goes to another page or the entry changes. A file with the same name that came later was not saved.
-- The reason for a refusal stands under the row until the next press. If another entry is on the page by then, the head of the list says it, with the name of the file. There a long name is cut to 36 characters, so that the reason is what one reads. VoiceOver reads out all of it.
+- The reason for a refusal stands under the row until the next press. If another entry or the form is there by then, the head of the list says it, with the name of the file. The page about a version closes for that. There a long name is cut to 36 characters, so that the reason is what one reads. VoiceOver reads out all of it.
 - A lock forgets all of it.
 - A file is always one row. A long name is cut in the middle, and all of it is in a tooltip. In a narrow entry the German verb is shorter, and a check stands for "Saved".
 - Of a very long name the page looks at the first 10,000 bytes. If nobody can read anything there, the row says "Untitled file". The panel still gets the whole name.

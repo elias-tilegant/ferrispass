@@ -62,6 +62,15 @@ impl AppState {
         self.open_for_test(path.to_path_buf(), document.expect("it opens"));
     }
 
+    pub(crate) fn sync_status_for_test(&self, path: &Path) -> &SyncStatus {
+        self.sync_status_for(path).expect("it is unlocked")
+    }
+
+    /// Whether a first copy is on its way, or its cleanup.
+    pub(crate) fn has_a_copy_for_test(&self) -> bool {
+        !self.copies.is_empty()
+    }
+
     pub(crate) fn park_for_test(&mut self) {
         self.park_active();
     }

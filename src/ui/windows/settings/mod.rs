@@ -73,8 +73,10 @@ use crate::ui::ds::components::main_window::WindowGround;
 use crate::ui::ds::components::settings::{NoteSign, OptionPage, RowNote};
 use crate::ui::ds::tokens::TEXT_SIZE_STANDARD;
 use crate::ui::ds::typography::u;
-use crate::ui::vm::settings::{self as vm, Choice, Note, Page, Tone, touch_id, vault as vault_vm};
+pub use crate::ui::vm::settings::Page;
+use crate::ui::vm::settings::{self as vm, Choice, Note, Tone, touch_id, vault as vault_vm};
 use crate::ui::windows::main::{buttons_at, moves_the_window, new_main_window, titlebar};
+use crate::ui::windows::name::WindowName;
 use crate::ui::windows::{input, start};
 
 use steps::{Fields, Step, Wrong};
@@ -246,6 +248,7 @@ fn room(display: Option<Rc<dyn PlatformDisplay>>) -> Option<Size<Pixels>> {
 pub struct SettingsView {
     state: Entity<AppState>,
     place: Place,
+    name: WindowName,
 
     /// The window itself, so that its keys work wherever the focus is.
     focus: FocusHandle,
@@ -396,6 +399,7 @@ impl SettingsView {
         let view = Self {
             state,
             place,
+            name: WindowName::new(title),
             focus: cx.focus_handle(),
             places_focus: cx.focus_handle(),
             places_scroll: ScrollHandle::new(),
@@ -422,7 +426,7 @@ impl SettingsView {
 
     /// Whether the window is in the Dock. If it is, the passwords go.
     fn is_in_the_dock(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let is_there = minimized::is_minimized(&title());
+        let is_there = minimized::is_minimized(self.name.now());
         if is_there {
             self.put_passwords_away(window, cx);
         }
@@ -546,12 +550,13 @@ impl SettingsView {
         if std::mem::replace(&mut self.fits, text_size) == text_size {
             return;
         }
+        let name = self.name.now().clone();
         window.defer(cx, move |window, cx| {
             window.resize(size_for(text_size, room(window.display(cx))));
             window.set_traffic_light_position(buttons_at(true, text_size));
             // GPUI hands the size to macOS a moment later, in the order in
             // which such things were asked for.
-            cx.spawn(async |_| on_display::keep_on_display(&title()))
+            cx.spawn(async move |_| on_display::keep_on_display(&name))
                 .detach();
         });
     }
@@ -572,6 +577,7 @@ impl SettingsView {
 
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.name.follow_the_language(window, cx);
         self.fit(window, cx);
         let page = match self.place {
             Place::App(Page::General) => self.general(cx),
@@ -622,23 +628,6 @@ impl Render for SettingsView {
             .child(strip.absolute().top_0().left_0())
             .child(WindowGround::new(page).sidebar(sidebar, self.sidebar(cx)))
     }
-}
-
-/// Shows the main window and runs `then`, which puts a dialog over it. The
-/// editor of the old window would be gone then, so an entry in there that is
-/// not saved holds it up. The one of the new window stays under the dialog. It
-/// opens beside the first start, whose window shows no vault. Not from inside a
-/// window, so a moment later.
-fn show_over_the_main_window(cx: &mut App, then: impl FnOnce(&mut App) + 'static) {
-    cx.defer(move |cx| {
-        start::with_the_main_window(cx, move |cx| {
-            let held_up =
-                crate::app::with_shared_shell(cx, |shell, cx| shell.entry_draft_blocks_close(cx));
-            if held_up != Some(true) {
-                then(cx);
-            }
-        });
-    });
 }
 
 /// Shows the main window and runs `then`, which can show another vault there.

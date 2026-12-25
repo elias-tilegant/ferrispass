@@ -789,11 +789,6 @@ pub fn field_name(key: &str) -> SharedString {
     names::some_name(key).unwrap_or_else(|| tr!("main.field.unnamed"))
 }
 
-/// The same for a file.
-pub fn file_name(name: &str) -> SharedString {
-    names::some_name(name).unwrap_or_else(|| tr!("editor.label.file"))
-}
-
 /// The user SAP GUI signs in with, where `SAP_USER` names another one than
 /// the entry. It has a line of its own under an id of its own: a copy reads
 /// the value by the id, and has to give what the line shows.

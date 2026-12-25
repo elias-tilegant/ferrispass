@@ -99,6 +99,8 @@ The two signatures cover different things and different routes. A DMG downloaded
 
 An update the running app installs is the other way round: the archive's minisign signature is checked before anything is unpacked, and the staged bundle is then checked for shape, not for an Apple signature. Gatekeeper checks the replacement on the next launch, so a bundle that is not properly signed fails then rather than at install time. Verifying it at install time is in the backlog.
 
+The signed manifest also carries what FerrisPass says about the last versions, and whether one of them closes a security hole. Only the manifest can make an update a "security update"; the release notes cannot. These words are text on a page and nothing else: the app takes no address, no command and no picture from them, leaves out what is too long or has invisible characters in it, and installs the update the same way whatever they say.
+
 So an attacker needs the minisign key to push an update the app installs, and Apple's signing infrastructure to get past Gatekeeper afterwards. Neither key alone gets a malicious build both installed and running.
 
 ## Unsafe code
@@ -151,6 +153,7 @@ What this does not cover: a file that is made for it can still be slow to open, 
 | Sign-in while joining a shared vault | its token is in memory while the pages for it are open. A lock and closing them end it, also while somebody is still in the browser. A vault that is joined while others are open gets its token from the keychain when it is unlocked, not from these pages. A pasted link goes to Microsoft Graph as text; FerrisPass never opens an address from it |
 | Signing in again for a vault | takes only the account the vault has synced with before, and needs nothing from inside the vault. So a lock does not end it, also while somebody is still in the browser. Closing its window does, until somebody has signed in. Then the sign-in goes into the login keychain, and the token stays in memory only for vaults that are open |
 | What an error of the sync says | the status, what Microsoft calls the error and, from its sign-in, the first line of the explanation. That line can name your account. A word longer than 64 characters is left out, because a token is one. An answer that cannot be read is not quoted, and no address of a transfer is named |
+| Making the first copy of a vault in a cloud | needs the vault to be open. The token of the sign-in is in memory while the window for it is open. A lock and closing the window end it, also while somebody is still in the browser. If the vaults on this Mac sync with one Microsoft account, its sign-in is taken from the login keychain. A copy that was begun is finished, also behind a lock. If the vault is disconnected before that, its settings and its sign-in for the copy go, the copy stays, and a notice says where |
 | A new copy in OneDrive | FerrisPass sends the vault file as it is on disk, encrypted, and never replaces a file with it. It goes to an address that Microsoft gives out for this one file and that works without a sign-in for whoever has it. It is only in memory, and no error names it or the address behind a download |
 | Password persisted to disk | **never** |
 | Password sent over the network | **never** - the cloud provider only sees ciphertext |

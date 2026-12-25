@@ -18,6 +18,8 @@ use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
 
 const KEY: (f32, f32) = (76., 72.);
+/// As narrow as "Command" allows.
+const NARROW_KEY: f32 = 62.;
 const KEYS_BELOW: f32 = 44.;
 const CODE_KEY: (f32, f32) = (40., 56.);
 const CODE_GAP: f32 = 5.;
@@ -78,65 +80,92 @@ impl BigKeys {
 
 impl RenderOnce for BigKeys {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let colors = cx.ds().colors;
         let state = self.state;
-        let (surface, ink) = match state {
-            State::Waits => (
-                colors.ground_selected.hsla,
-                colors.ground_selected_text.hsla,
-            ),
-            State::Worked => (colors.ground_ok.hsla, colors.ground_lit_text.hsla),
-        };
-        let keys = (self.keys.into_iter().enumerate()).map(|(n, (sign, name))| {
-            div()
-                .debug_selector(move || format!("fp-big-key-{n}"))
-                .relative()
-                .flex_none()
-                .w(u(KEY.0))
-                .h(u(KEY.1))
-                .rounded(px(dimension::RADIUS_LG))
-                .bg(surface)
-                .map(|key| match state {
-                    State::Waits => key.shadow(stands()),
-                    State::Worked => key.top(px(THROW)),
-                })
-                .map(|key| match sign {
-                    Some(sign) => key
-                        .child(
-                            div()
-                                .absolute()
-                                .top(u(dimension::SPACE_8))
-                                .right(u(10.))
-                                .text_style(TextStyle::Title2)
-                                .font_weight(gpui::FontWeight::NORMAL)
-                                .child(sign),
-                        )
-                        .child(
-                            div()
-                                .absolute()
-                                .left_0()
-                                .right_0()
-                                .bottom(u(9.))
-                                .text_center()
-                                .text_style(TextStyle::Caption)
-                                .child(name),
-                        ),
-                    None => key
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_style(TextStyle::Title1)
-                        .font_weight(crate::ui::ds::typography::MEDIUM)
-                        .child(name),
-                })
-        });
+        let keys = (self.keys.into_iter().enumerate())
+            .map(|(n, (sign, name))| key(n, sign, name, state, cx).flex_none());
         picture("start-keys", self.says)
             .debug_selector(|| "fp-big-keys".into())
             .mb(u(KEYS_BELOW))
             .gap(u(dimension::SPACE_8))
-            .text_color(ink)
             .children(keys)
     }
+}
+
+/// The same keys in a picture on another page. They say nothing, and where
+/// there is no room for five of them they get narrower.
+pub(in crate::ui::ds::components) fn keys_in_a_picture(
+    keys: Vec<(Option<SharedString>, SharedString)>,
+    cx: &App,
+) -> Div {
+    let keys = (keys.into_iter().enumerate()).map(|(n, (sign, name))| {
+        let key = key(n, sign, name, State::Waits, cx);
+        key.flex_shrink(1.).min_w(u(NARROW_KEY))
+    });
+    div()
+        .debug_selector(|| "fp-big-keys".into())
+        .flex()
+        .justify_center()
+        .w_full()
+        .gap(u(dimension::SPACE_8))
+        .children(keys)
+}
+
+/// One key, the `n`th: its sign over its name, or a letter alone.
+fn key(n: usize, sign: Option<SharedString>, name: SharedString, state: State, cx: &App) -> Div {
+    let colors = cx.ds().colors;
+    let (surface, ink) = match state {
+        State::Waits => (
+            colors.ground_selected.hsla,
+            colors.ground_selected_text.hsla,
+        ),
+        State::Worked => (colors.ground_ok.hsla, colors.ground_lit_text.hsla),
+    };
+    div()
+        .debug_selector(move || format!("fp-big-key-{n}"))
+        .relative()
+        .w(u(KEY.0))
+        .h(u(KEY.1))
+        .rounded(px(dimension::RADIUS_LG))
+        .bg(surface)
+        .text_color(ink)
+        .map(|key| match state {
+            State::Waits => key.shadow(stands()),
+            State::Worked => key.top(px(THROW)),
+        })
+        .map(|key| match sign {
+            Some(sign) => key
+                .child(
+                    div()
+                        .absolute()
+                        .top(u(dimension::SPACE_8))
+                        .right(u(10.))
+                        .text_style(TextStyle::Title2)
+                        .font_weight(gpui::FontWeight::NORMAL)
+                        .child(sign),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom(u(9.))
+                        .text_center()
+                        .text_style(TextStyle::Caption)
+                        .child(name),
+                ),
+            // "P" is as large as on a keyboard. "Space" would not fit.
+            None => key
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_style(if name.chars().count() > 3 {
+                    TextStyle::Callout
+                } else {
+                    TextStyle::Title1
+                })
+                .font_weight(crate::ui::ds::typography::MEDIUM)
+                .child(name),
+        })
 }
 
 /// The chest of the menu bar, as large as a key and flat, since it is not here

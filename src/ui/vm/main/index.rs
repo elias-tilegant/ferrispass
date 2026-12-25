@@ -86,10 +86,20 @@ impl ListKind {
             EntryKind::Server(_) => Self::Server,
             EntryKind::Wifi(_) => Self::Wifi,
             EntryKind::Card(_) => Self::Card,
-            EntryKind::Web(_) if opens_as_website(entry) => Self::Web,
-            EntryKind::Web(_) if entry.has_password => Self::Password,
-            EntryKind::Web(_) if kinds::is_note(entry) => Self::Note,
-            EntryKind::Web(_) => Self::Other,
+            EntryKind::Web(_) => Self::by_what_it_has(entry),
+        }
+    }
+
+    /// For an entry that has no fields of a kind of its own.
+    pub fn by_what_it_has(entry: &VaultEntry) -> Self {
+        if opens_as_website(entry) {
+            Self::Web
+        } else if entry.has_password {
+            Self::Password
+        } else if kinds::is_note(entry) {
+            Self::Note
+        } else {
+            Self::Other
         }
     }
 }

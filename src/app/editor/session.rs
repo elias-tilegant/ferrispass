@@ -10,10 +10,11 @@ use zeroize::Zeroizing;
 
 use super::EditKind;
 use super::address::ServerAddress;
+use super::kind::as_shown;
 use super::month::{last_day_of, month_text};
 use crate::app::kinds::{KEY_SID, ServerProgram, is_secret};
 use crate::app::state::VaultSessionId;
-use crate::domain::{CustomField, can_be_read};
+use crate::domain::{CustomField, VaultEntry, can_be_read};
 use crate::keepass::password_rule::PasswordRule;
 use crate::keepass::{
     EditMerge, Editing, EntryDraft, EntryField, EntryFile, FieldQuestion, FieldValue, FieldWrite,
@@ -196,6 +197,12 @@ impl EditSession {
     /// stays a system.
     pub fn kind_after_saving(&self) -> EditKind {
         EditKind::of(&self.to_save())
+    }
+
+    /// The entry as a list would read it once this is saved. The password and
+    /// the one-time key are not in it, only that there is one.
+    pub fn after_saving(&self) -> VaultEntry {
+        as_shown(&self.to_save())
     }
 
     fn kind_in_file(&self) -> EditKind {

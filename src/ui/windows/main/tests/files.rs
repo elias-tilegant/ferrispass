@@ -11,6 +11,7 @@ use super::super::files::OnItsWay;
 use super::super::list::Says;
 use super::super::versions::FromVersion;
 use super::*;
+use crate::app::actions::OpenWhatsNew;
 use crate::app::services::save_file::asks;
 use crate::app::services::save_file::system::{one_came_up, panel, the_next_does_not_open};
 use crate::keepass::append_version;
@@ -544,7 +545,7 @@ fn a_refusal_stands_under_no_other_line(cx: &mut TestAppContext) {
     fs::write(&vault, [0x03, 0xD9, 0xA2, 0x9A, 0x67]).expect("written");
     let news = format!("“Contract.pdf” was not saved. {IS_A_VAULT}");
     type Way = fn(&Bench, &mut TestAppContext);
-    let ways: [(&str, Way); 3] = [
+    let ways: [(&str, Way); 4] = [
         ("another entry", |bench, cx| {
             bench.app.pick(cx, "Garden");
         }),
@@ -554,6 +555,10 @@ fn a_refusal_stands_under_no_other_line(cx: &mut TestAppContext) {
         ("the form", |bench, cx| {
             bench.app.keys(cx, "cmd-e");
             assert!(bench.app.is_editing(cx));
+        }),
+        ("the page about a version", |bench, cx| {
+            bench.app.dispatch(cx, &OpenWhatsNew);
+            assert!(bench.app.news_pane(cx).is_some());
         }),
     ];
     for (name, way) in ways {
@@ -565,6 +570,7 @@ fn a_refusal_stands_under_no_other_line(cx: &mut TestAppContext) {
         way(&bench, cx);
         bench.choose(cx, "Home.kdbx");
         assert_eq!(bench.says(cx).1.as_ref(), Some(&news), "{name}");
+        assert!(bench.app.news_pane(cx).is_none(), "nothing lies over it");
     }
 }
 

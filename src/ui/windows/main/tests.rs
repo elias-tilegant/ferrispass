@@ -31,6 +31,7 @@ pub(crate) mod unsaved;
 mod unseen;
 mod update_hint;
 mod versions;
+mod whats_new;
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -543,6 +544,16 @@ impl App {
         });
         assert!(!self.is_editing(cx));
         self.wait(cx, QUESTION_RESTS);
+    }
+
+    /// Whether the keyboard is on something in the window that is drawn. A
+    /// button or a field that went takes it along, and no key does anything
+    /// until somebody clicks.
+    pub fn keyboard_is_on_something(&self, cx: &mut TestAppContext) -> bool {
+        self.with(cx, |view, window, cx| {
+            let focused = window.focused(cx);
+            focused.is_some_and(|focused| view.host.focus.contains(&focused, window))
+        })
     }
 
     pub fn overlay(&self, cx: &mut TestAppContext) -> Overlay {

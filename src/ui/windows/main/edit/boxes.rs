@@ -11,7 +11,7 @@ use gpui_component::input::{InputEvent, InputState, TextareaState};
 use zeroize::{Zeroize as _, Zeroizing};
 
 use super::{Editor, Key, MainView, dates};
-use crate::app::editor::{EditKind, FormField, month_text};
+use crate::app::editor::{EditKind, FormField, month_text, needs_a_name};
 use crate::app::kinds::{KEY_ROLE, KEY_SID, KEY_SSID, is_secret};
 use crate::i18n::current_language;
 use crate::keepass::EntryField;
@@ -19,7 +19,6 @@ use crate::launch::sap::KEY_HOST;
 use crate::platform::key_repeat;
 use crate::tr;
 use crate::ui::vm::question::QUESTION_RESTS;
-use crate::ui::vm::readable::can_be_read;
 use crate::ui::widgets::secret_input::SecretInput;
 
 /// The room a field keeps from the edges of the entry when it is brought into
@@ -604,7 +603,7 @@ impl Editor {
                 let row = self.row(*number);
                 let extras = &self.session.fields().custom_fields;
                 let extra = row.and_then(|row| extras.get(row));
-                extra.is_some_and(|extra| !can_be_read(&extra.key) && !extra.value.is_empty())
+                extra.is_some_and(needs_a_name)
             }
         }
     }
@@ -613,6 +612,19 @@ impl Editor {
         if self.is_wrong(key) && !self.judged.contains(key) {
             self.judged.push(key.clone());
         }
+    }
+
+    /// The inputs that still have a secret although nobody is in them. An input
+    /// hears with the next frame that the keyboard has come or gone, so it
+    /// hears nothing when both happen before that.
+    fn passed(&self, window: &Window, cx: &App) -> Vec<usize> {
+        let secrets = self.boxes.iter().filter(|field| field.secret);
+        let passed = secrets.filter(|field| {
+            self.cursor.as_ref() != Some(&field.key)
+                && !field.focus_handle(cx).is_focused(window)
+                && field.has_text(cx)
+        });
+        passed.map(|field| field.id).collect()
     }
 
     /// The cursor leaves the input `id`.
@@ -901,11 +913,26 @@ impl MainView {
             editor.say_in_gray(narrow, window, cx);
         }
         editor.mask(window, cx);
+        if !editor.passed(window, cx).is_empty() {
+            cx.defer_in(window, Self::leave_what_was_passed);
+        }
         let (asked, now) = (
             editor.asked(self.state.read(cx)),
             cx.background_executor().now(),
         );
         editor.bar_shown.shows(Some(asked), QUESTION_RESTS, now);
+    }
+
+    /// The page is drawn, and what somebody went through before that is left as
+    /// if they had been seen there.
+    fn leave_what_was_passed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(editor) = &mut self.editor else {
+            return;
+        };
+        for id in editor.passed(window, cx) {
+            editor.leave(id, window, cx);
+        }
+        self.lay_out_form(window, cx);
     }
 
     /// Notes whether something is in front of the form.

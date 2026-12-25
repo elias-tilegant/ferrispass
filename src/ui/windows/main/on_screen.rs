@@ -38,7 +38,7 @@ use crate::ui::vm::question::QUESTION_RESTS;
 use crate::ui::vm::security::MainAction;
 
 /// What the last frame showed, and from when on a press means it.
-pub(super) struct Drawn<T> {
+pub(crate) struct Drawn<T> {
     what: Option<T>,
     counts_from: Option<Instant>,
 }
@@ -198,7 +198,7 @@ impl MainView {
     pub(super) fn the_entry(&self) -> Option<TheEntry> {
         // The form has the page, and its verbs have a way of their own
         // (`edit/answer.rs`).
-        if self.is_editing() {
+        if self.is_editing() || self.shows_news() {
             return None;
         }
         let (key, in_trash, starred) = match self.vm.page()? {
@@ -214,9 +214,11 @@ impl MainView {
         })
     }
 
-    /// The page of the versions, unless a new entry has its place.
+    /// The page of the versions, unless a new entry or the page about a version
+    /// has its place.
     pub(super) fn the_versions(&self) -> Option<TheVersions> {
-        self.vm.the_versions().filter(|_| !self.is_editing())
+        let hidden = self.is_editing() || self.shows_news();
+        self.vm.the_versions().filter(|_| !hidden)
     }
 
     pub(super) fn the_buttons(&self) -> Option<TheButtons> {
@@ -238,7 +240,8 @@ impl MainView {
 
     /// A question has its answers where that button is.
     pub(super) fn the_advice(&self) -> Option<TheAdvice> {
-        if self.vm.asks() || self.deleting.is_some() || self.is_editing() {
+        let hidden = self.is_editing() || self.shows_news();
+        if self.vm.asks() || self.deleting.is_some() || hidden {
             return None;
         }
         Some(TheAdvice {
@@ -247,8 +250,11 @@ impl MainView {
         })
     }
 
-    /// What ⌘Z takes back.
+    /// What ⌘Z takes back. The head of the list says it.
     pub(super) fn the_undo(&self, cx: &App) -> Option<Step> {
+        if self.shows_news() {
+            return None;
+        }
         let now = cx.background_executor().now();
         self.vm.undo_step(now).cloned()
     }

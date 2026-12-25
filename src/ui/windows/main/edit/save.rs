@@ -92,7 +92,9 @@ impl Editor {
         if let Some(unready) = unready {
             return Some(Calm::Unready(unready));
         }
-        let nothing = !self.session.has_changes() && !self.session.is_unsaved();
+        // The vault says what is wrong with a field that is left out.
+        let session = &self.session;
+        let nothing = !session.has_changes() && session.left_out() == 0 && !session.is_unsaved();
         (nothing && self.deleted.is_none()).then_some(Calm::NothingChanged)
     }
 
@@ -465,6 +467,7 @@ impl MainView {
         let step = entry.and_then(|id| self.state.read(cx).open_step(&id));
         let focus = match step {
             Some(_) if saving.rolled && editor.session.kind() == EditKind::Sap => &self.step_focus,
+            // With a password there is a button.
             Some(_) if saving.rolled => &self.action_focus,
             _ => &self.edit_focus,
         };

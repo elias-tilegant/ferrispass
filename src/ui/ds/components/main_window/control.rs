@@ -507,6 +507,7 @@ pub struct QuietVerb {
     keys: Option<&'static str>,
     keys_unseen: bool,
     icon: Option<FpIcon>,
+    done: bool,
     chevron: Option<FpIcon>,
     expanded: Option<bool>,
     short: Option<SharedString>,
@@ -533,6 +534,7 @@ impl QuietVerb {
             keys: None,
             keys_unseen: false,
             icon: None,
+            done: false,
             chevron: None,
             expanded: None,
             short: None,
@@ -621,6 +623,13 @@ impl QuietVerb {
     /// A glyph before the word.
     pub fn icon(mut self, icon: FpIcon) -> Self {
         self.icon = Some(icon);
+        self
+    }
+
+    /// A green check before the word, which then says what has been done.
+    pub fn done(mut self) -> Self {
+        self.icon = Some(FpIcon::Check);
+        self.done = true;
         self
     }
 
@@ -740,7 +749,13 @@ impl QuietVerb {
             .when(!busy, |this| {
                 this.hover(move |style| style.bg(hover).text_color(primary))
             })
-            .children(self.icon.map(|icon| drawn(icon, IconSize::Standard16)))
+            .children(self.icon.map(|icon| {
+                if self.done {
+                    let ok = colors.status_ok_text.hsla;
+                    return glyph(icon, IconSize::Standard16).flex_none().text_color(ok);
+                }
+                drawn(icon, IconSize::Standard16)
+            }))
             .children((!self.wordless).then(|| {
                 let words = CutValue::at_end(label).or(fewer).into_any_element();
                 let Some(others) = self.as_wide_as else {

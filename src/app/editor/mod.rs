@@ -20,7 +20,7 @@ mod step;
 #[cfg(test)]
 mod testing;
 
-pub use check::{LinePart, Remark, StillExpired, Unready, Wrong};
+pub use check::{LinePart, Remark, StillExpired, Unready, Wrong, needs_a_name};
 pub use files::size_text;
 pub(in crate::app) use folders::folder_is_gone;
 pub use folders::{Folder, FolderList};

@@ -60,9 +60,8 @@ pub use clock::{Reveal, RevealBy, SHOWN_BY_BUTTON, SHOWN_BY_KEY, Step, UNDO, Und
 pub use detail::{
     DetailVm, Does, Fact, FieldId, FieldValue, FieldVm, FirstStep, Lacks, LineStop, LineSystem,
     LineVm, MainAction, Notice, ProductionQuestion, SapGui, SecondAction, Unsaved, field_name,
-    file_name,
 };
-pub use files::{FileId, FileLine, FileLines};
+pub use files::{FileId, FileLine, FileLines, file_name};
 pub use folders::{FolderPage, FolderRow, Goal, Holds, Naming, ToDelete, folder_name};
 pub use index::{ListKind, Narrow, SignInField};
 pub use landscape::SystemRole;
@@ -102,7 +101,9 @@ use crate::app::{AppState, SaveStatus};
 use crate::i18n::{Language, current_language};
 use crate::tr;
 use crate::ui::ds::components::{ListSelection, move_selection};
+use crate::ui::vm::news::NewsLine;
 use crate::ui::vm::question::Question;
+use crate::update::UpdateInfo;
 use apart::{Care, Listed};
 use index::{Index, Indexed};
 use sidebar::CareRow;
@@ -216,7 +217,7 @@ struct SidebarKey {
     naming: Option<Naming>,
     /// Folders that are unfolded only while something is carried over them.
     unfolded_for_a_drag: Vec<SharedString>,
-    update: Option<UpdateHint>,
+    news: Option<NewsLine>,
     care: CareRow,
 }
 
@@ -331,6 +332,8 @@ pub struct MainWindowVm {
     said_evening: Option<NaiveDate>,
     /// "Security" and "When someone leaves".
     care: Care,
+    /// The update whose page is open in the place of the list and the entry.
+    offered: Option<UpdateInfo>,
 }
 
 impl Default for MainWindowVm {
@@ -360,6 +363,7 @@ impl Default for MainWindowVm {
             confirmed: Confirmed::default(),
             said_evening: None,
             care: Care::default(),
+            offered: None,
         }
     }
 }
@@ -1018,6 +1022,11 @@ impl MainWindowVm {
 
     // --------------------------------------------------------- building --
 
+    /// The page about this update is open, or none is.
+    pub fn offers(&mut self, update: Option<UpdateInfo>) {
+        self.offered = update;
+    }
+
     /// Brings the model up to the state of the app, and says which parts are
     /// new. Without a change it compares and builds nothing.
     pub fn refresh(&mut self, state: &AppState, around: &Surroundings) -> Refreshed {
@@ -1037,9 +1046,14 @@ impl MainWindowVm {
         });
         let sync = SyncState::of(unsaved.is_some(), state.sync_status());
         let language = current_language();
-        let update = UpdateHint::of(state.update_status());
+        let news = NewsLine::of(
+            state.update_status(),
+            state.greeting(),
+            state.is_greeted(),
+            self.offered.as_ref(),
+        );
         let care_changed = self.care.refresh(state, around);
-        let sidebar = self.refresh_sidebar(&index, language, &vaults, sync, update);
+        let sidebar = self.refresh_sidebar(&index, language, &vaults, sync, news);
         let name = self.sidebar().map(|sidebar| sidebar.vault.clone());
         let name = name.unwrap_or_default();
         let list = self.refresh_list(state, &index, &vault, name, language, around);
@@ -1131,7 +1145,7 @@ impl MainWindowVm {
         language: Language,
         vaults: &[KnownVault],
         sync: SyncState,
-        update: Option<UpdateHint>,
+        news: Option<NewsLine>,
     ) -> bool {
         let care = CareRow {
             count: self.care.count(),
@@ -1144,7 +1158,7 @@ impl MainWindowVm {
             && key.vaults == vaults
             && key.sync == sync
             && key.care == care
-            && key.update == update
+            && key.news == news
             && key.naming == self.naming
             && key.unfolded_for_a_drag == self.unfolded_for_a_drag
         {
@@ -1159,7 +1173,7 @@ impl MainWindowVm {
             self.naming.as_ref(),
             &self.unfolded_for_a_drag,
         );
-        sidebar.update.clone_from(&update);
+        sidebar.news.clone_from(&news);
         self.builds.sidebar += 1;
         let key = SidebarKey {
             snapshot: index.id,
@@ -1170,7 +1184,7 @@ impl MainWindowVm {
             care,
             naming: self.naming.clone(),
             unfolded_for_a_drag: self.unfolded_for_a_drag.clone(),
-            update,
+            news,
         };
         self.sidebar = Some((key, sidebar));
         true

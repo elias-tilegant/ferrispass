@@ -21,7 +21,7 @@ use crate::app::services::save_retry::FIRST_PAUSE;
 use crate::app::share_state_for_test;
 use crate::app::unlock::failure::UnlockFailure;
 use crate::app::unlock::held::{self, Unlocked};
-use crate::keepass::KeePassRepository;
+use crate::keepass::{EntryField, KeePassRepository};
 use crate::ui::windows::panel::tests::run_in_own_home;
 
 mod answer;
@@ -1115,7 +1115,6 @@ fn a_file_with_nothing_new_is_not_worth_a_word(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_discard_stops_a_merge(cx: &mut TestAppContext) {
     let app = bench(cx);
-    let mut discarded = 0;
     for step in 0..STEPS {
         let (file, theirs) = app.lock_over_a_merge(&format!("{step}.kdbx"), cx);
         for _ in 0..step {
@@ -1129,14 +1128,15 @@ fn a_discard_stops_a_merge(cx: &mut TestAppContext) {
             assert!(matches!(state.vault, VaultStatus::Empty), "step {step}");
             assert!(state.saves_in_flight.is_empty());
         });
+        // Later on it depends on the order of the tasks how far the merge is,
+        // but before the first of them it has not begun.
+        assert!(gone || step > 0, "nothing to discard");
         if gone {
-            discarded += 1;
             assert_eq!(file.read(), theirs, "step {step}");
         } else {
             assert!(titles(&file.saved()).contains("Theirs"), "step {step}");
         }
     }
-    assert!(discarded > 1, "no step was one of a merge");
 }
 
 /// The changes are given up in the middle of a merge, and the vault is
@@ -1145,7 +1145,6 @@ fn a_discard_stops_a_merge(cx: &mut TestAppContext) {
 #[gpui::test(iterations = 10)]
 fn a_discarded_merge_leaves_the_next_save_alone(cx: &mut TestAppContext) {
     let app = bench(cx);
-    let mut discarded = 0;
     for step in 0..STEPS {
         let (file, _) = app.lock_over_a_merge(&format!("{step}.kdbx"), cx);
         for _ in 0..step {
@@ -1156,10 +1155,10 @@ fn a_discarded_merge_leaves_the_next_save_alone(cx: &mut TestAppContext) {
             .update(cx, |state, _| state.discard_deferred_saves_and_lock_now())
         {
             // Too late for it: the merge is on its way into the file.
+            assert!(step > 0, "nothing to discard");
             cx.run_until_parked();
             continue;
         }
-        discarded += 1;
         let document =
             KeePassRepository::open_with_password(&file.path, PASSWORD).expect("it opens");
         app.state.update(cx, |state, _| {
@@ -1169,7 +1168,6 @@ fn a_discarded_merge_leaves_the_next_save_alone(cx: &mut TestAppContext) {
         app.is_saved(&file, cx);
         assert_eq!(username(&file.saved(), file.mail).as_deref(), Some("again"));
     }
-    assert!(discarded > 1, "no step was one of a merge");
 }
 
 /// A vault in iCloud Drive: the copy here is changed by KeePassXC, the one in
@@ -1214,6 +1212,80 @@ fn a_synced_vault_gets_both_sides(cx: &mut TestAppContext) {
             }
             assert_eq!(username(&saved, file.bank).as_deref(), Some("ours"));
             assert_eq!(username(&saved, file.mail).as_deref(), Some("ours"));
+        }
+    }
+}
+
+/// The cloud has something new, and what the sync has made of it can't be
+/// written here. The vault does not take that while an edit waits for the file.
+/// So the next sync has to bring it again, whatever becomes of the edit: it goes
+/// on from the revision of the cloud it has seen last, and not from this one.
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn what_a_sync_could_not_save_over_an_edit_comes_again(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    if !run_in_own_home(
+        module_path!(),
+        "what_a_sync_could_not_save_over_an_edit_comes_again",
+    ) {
+        return;
+    }
+    let app = bench(cx);
+    let drive = tempfile::tempdir().expect("a folder for the cloud");
+    let folder = |mode| {
+        fs::set_permissions(app.folder.path(), fs::Permissions::from_mode(mode)).expect("chmod");
+    };
+    for is_given_up in [false, true] {
+        let file = app.open(&format!("{is_given_up}.kdbx"), cx);
+        let cloud = app.connect(&file, drive.path(), cx);
+        cloud.change(|theirs| rename_user(theirs, file.mail, "another Mac", an_hour_ago()));
+        folder(0o500);
+        let mut editor = app.state.update(cx, |state, cx| {
+            let mut editor = state.open_editor(&file.bank.to_string()).expect("Bank");
+            editor.set_text(EntryField::Username, "mine");
+            let saved = state.save_editor(&mut editor, None, cx);
+            assert!(matches!(saved, Ok(EditorSave::Done(_))), "{saved:?}");
+            editor
+        });
+        cx.run_until_parked();
+        assert!(app.trouble(cx).is_some(), "the save has worked");
+
+        let revision = |cx: &mut TestAppContext| {
+            app.state.read_with(cx, |state, _| {
+                let binding = state.sync.as_ref().expect("it is synced");
+                binding.config.last_etag.clone()
+            })
+        };
+        let seen = revision(cx);
+        app.state.update(cx, |state, cx| state.sync_now(cx));
+        cx.run_until_parked();
+        assert_eq!(revision(cx), seen, "as if this vault had it");
+        let user = |entry: EntryId, cx: &mut TestAppContext| {
+            app.state.update(cx, |state, _| {
+                username(state.document_for_test().database(), entry).expect("a name")
+            })
+        };
+        assert_eq!(user(file.mail, cx), "before", "the vault has taken it");
+        assert_eq!(user(file.bank, cx), "mine");
+
+        folder(0o700);
+        if is_given_up {
+            let given_up = app
+                .state
+                .update(cx, |state, cx| state.discard_editor(&mut editor, cx));
+            assert!(matches!(given_up, Ok(EditorDiscard::Done)), "{given_up:?}");
+            app.state.update(cx, |state, cx| state.sync_now(cx));
+        } else {
+            app.state.update(cx, |state, cx| state.save_on_request(cx));
+        }
+        cx.run_until_parked();
+        app.is_saved(&file, cx);
+        let bank = if is_given_up { "before" } else { "mine" };
+        for copy in [&file, &cloud] {
+            let saved = copy.saved();
+            let is = [file.mail, file.bank].map(|it| username(&saved, it).expect("a name"));
+            assert_eq!(is, ["another Mac", bank], "given up: {is_given_up}");
         }
     }
 }
@@ -1683,7 +1755,6 @@ fn a_vault_that_was_saved_during_its_unlock_says_so(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_file_that_grew_too_large_elsewhere_waits_for_a_smaller_one(cx: &mut TestAppContext) {
     let app = bench(cx);
-    let mut met = 0;
     for step in 0..STEPS {
         let file = app.open(&format!("{step}.kdbx"), cx);
         file.change(|theirs| {
@@ -1704,8 +1775,9 @@ fn a_file_that_grew_too_large_elsewhere_waits_for_a_smaller_one(cx: &mut TestApp
         cx.run_until_parked();
         let size_now = fs::metadata(&file.path).expect("the file").len();
         assert_eq!(size_now, size, "replaced, step {step}");
-        if let Some(trouble) = app.trouble(cx) {
-            met += 1;
+        let trouble = app.trouble(cx);
+        assert!(trouble.is_some() || step > 0, "it was read all the same");
+        if let Some(trouble) = trouble {
             assert_eq!(trouble, SaveTrouble::FileTooLarge, "step {step}");
             assert!(trouble.remedy().saving_again_helps());
             assert_eq!(app.unsaved(cx), 1);
@@ -1717,7 +1789,6 @@ fn a_file_that_grew_too_large_elsewhere_waits_for_a_smaller_one(cx: &mut TestApp
         assert!(titles(&saved).contains("Theirs"), "step {step}");
         assert_eq!(username(&saved, file.bank).as_deref(), Some("ours"));
     }
-    assert!(met > 1, "no step was one of a save");
 }
 
 /// The other program set more than FerrisPass ever gives for unlocking a

@@ -69,7 +69,7 @@ use secret_keys::SecretKeys;
 use slots::Slots;
 pub(crate) use window::{
     closed, cover, handle, is_in_front_of_the_main_one, is_wanted, open, open_another,
-    open_the_main_window, with_the_main_window,
+    open_the_main_window, titlebar, with_the_main_window,
 };
 
 /// How long the button says "Copied".
@@ -591,10 +591,12 @@ impl StartView {
     /// another one that is not saved. Then it asks about that, and this window
     /// stays until there is an answer.
     fn finish(&mut self, cx: &mut Context<Self>) {
-        let (view, page) = (cx.weak_entity(), self.page);
+        let (view, visit) = (cx.weak_entity(), self.visit);
         let again = move |cx: &mut App| {
             let _ = view.update(cx, |view, cx| {
-                if view.page == page {
+                // Somebody who left the page and came back has not pressed
+                // anything there yet.
+                if view.visit == visit {
                     view.finish(cx);
                 }
             });

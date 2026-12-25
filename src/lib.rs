@@ -1,3 +1,4 @@
+pub mod about;
 pub mod app;
 pub mod autotype;
 pub mod biometric;
@@ -10,6 +11,7 @@ pub mod favicon;
 pub mod i18n;
 pub mod keepass;
 pub mod launch;
+pub mod news;
 pub mod platform;
 #[cfg(target_os = "macos")]
 pub(crate) mod session_lock;

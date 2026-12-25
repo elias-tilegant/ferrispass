@@ -59,7 +59,7 @@ pub(super) fn text(id: impl Into<ElementId>, words: &SharedString) -> gpui::Stat
         .aria_value(in_one_line(words))
 }
 
-pub(super) fn in_one_line(words: &SharedString) -> SharedString {
+pub(in crate::ui::ds::components) fn in_one_line(words: &SharedString) -> SharedString {
     if words.contains('\n') {
         words.replace('\n', " ").into()
     } else {

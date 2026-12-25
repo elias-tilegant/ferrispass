@@ -440,6 +440,11 @@ fn around(
     let ground = WindowGround::new(entry(samples, shape, cx))
         .list(list, entries)
         .sidebar(side, sidebar);
+    framed(ground, (width, height), cx)
+}
+
+/// A window of this size, with the buttons macOS puts there.
+pub fn framed(ground: WindowGround, (width, height): (f32, f32), cx: &App) -> Div {
     div()
         .flex_none()
         .relative()
@@ -514,6 +519,8 @@ struct Places {
     notices: bool,
     /// The sync, for a vault that has one.
     sync: Option<(SyncState, SharedString)>,
+    /// Whether the window shows a page that is no place of the vault.
+    elsewhere: bool,
 }
 
 fn up_to_date() -> Option<(SyncState, SharedString)> {
@@ -539,6 +546,24 @@ pub fn sidebar(samples: &Samples, scene: Scene, cx: &App) -> Sidebar {
         team: scene.is_work(),
         notices: true,
         sync: up_to_date().filter(|_| scene != Scene::NoFolders),
+        elsewhere: false,
+    };
+    sidebar_of(samples, places, cx)
+}
+
+/// The sidebar of a private person beside a page that is no place in the
+/// vault.
+pub fn sidebar_beside_a_page(samples: &Samples, cx: &App) -> Sidebar {
+    let places = Places {
+        folders: vec![
+            ("family", say("Familie", "Family")),
+            ("money", say("Finanzen", "Finances")),
+        ],
+        open: None,
+        team: false,
+        notices: true,
+        sync: up_to_date(),
+        elsewhere: true,
     };
     sidebar_of(samples, places, cx)
 }
@@ -588,7 +613,7 @@ fn sidebar_of(samples: &Samples, shown: Places, cx: &App) -> Sidebar {
             PlaceZone::new("top", say("Übersicht", "Overview"), top.clone()).rows([
                 place("all", say("Alle Einträge", "All entries"))
                     .glyph(FpIcon::AllEntries)
-                    .current(open.is_none()),
+                    .current(open.is_none() && !shown.elsewhere),
                 place("favorites", say("Favoriten", "Favorites")).glyph(FpIcon::Star),
                 place("recent", say("Zuletzt benutzt", "Recently used")).glyph(FpIcon::Clock),
             ]),
@@ -1192,6 +1217,15 @@ fn ground_part(name: &'static str, part: impl IntoElement, cx: &App) -> Div {
                 .child(name),
         )
         .child(part)
+}
+
+/// Lines of the sidebar under their captions, as wide as they are there.
+pub fn on_the_ground<const N: usize>(
+    lines: [(&'static str, impl IntoElement); N],
+    cx: &App,
+) -> Div {
+    on(cx.ds().colors.ground_bg.hsla, 224., 8.)
+        .children(lines.map(|(name, line)| ground_part(name, line, cx)))
 }
 
 /// Every part in every state.

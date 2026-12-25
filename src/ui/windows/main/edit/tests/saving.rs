@@ -314,7 +314,7 @@ fn a_deleted_entry_comes_back(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(app.is_editing(cx), "what is in the form is not lost");
     assert!(
-        app.form(cx, |form| form.picture_now().is_some()),
+        app.form(cx, |form| form.kind_now()) == crate::ui::vm::main::ListKind::Web,
         "it still looks like itself"
     );
     app.keys(cx, "cmd-s");

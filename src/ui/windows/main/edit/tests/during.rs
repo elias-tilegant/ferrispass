@@ -110,6 +110,32 @@ fn discard_takes_away_what_was_typed_since(cx: &mut TestAppContext) {
     assert_eq!(saved.titles(), ["Alarm", "MailboxX", "Savings"]);
 }
 
+/// The bar asks, and somebody clicks into the field they have just added
+/// before they press "Discard". The field goes, and the keyboard is on "Save".
+#[gpui::test]
+fn discard_does_not_leave_the_keyboard_in_a_field_that_went(cx: &mut TestAppContext) {
+    let saved = Saved::open(cx, family());
+    let app = &saved.app;
+    app.edit_entry(cx, "Mailbox");
+    app.typed(cx, "X");
+    let alarm = app.id(cx, "Alarm");
+    app.add(cx, Addition::OwnField);
+    app.with(cx, |view, window, cx| {
+        view.saves(window, cx);
+        view.add_field(Addition::OneTimeCode, window, cx);
+        let code = Key::from(EntryField::OneTimeCode);
+        view.types_into(&code, "GEZDGNBVGY3TQOJQ", window, cx);
+        view.goes_to(&alarm, window, cx);
+        view.go_to_field(&code, window, cx);
+        assert!(view.asks_to_save(), "it still asks");
+        view.discard_changes(window, cx);
+        let editor = view.editor.as_ref().expect("the form is open");
+        assert!(editor.at(&code).is_none(), "the field is gone");
+        assert!(view.save_has_the_keyboard(window));
+    });
+    assert_eq!(app.shown(cx), Some(alarm), "they get there");
+}
+
 /// The same with half a date, which only the form has. It is asked about, and
 /// gone after "Discard".
 #[gpui::test]

@@ -151,6 +151,9 @@ fn an_entry_needs_a_name_and_so_does_each_field() {
         new.set_extra(row, field(blank, "x"));
         assert_eq!(new.unready(), Some(Unready::NoFieldName(row)), "{blank:?}");
     }
+    // The file would get a field that nobody can see.
+    new.set_extra(row, field("\u{200b}", ""));
+    assert_eq!(new.unready(), Some(Unready::NoFieldName(row)));
 
     // One that came from somewhere else stops nothing. It is not lost either.
     let mut database = keepass::Database::new();
@@ -158,9 +161,10 @@ fn an_entry_needs_a_name_and_so_does_each_field() {
     let mut entry = root.add_entry();
     entry.set_unprotected("Title", "Mail");
     entry.set_unprotected(" ", "x");
+    entry.set_unprotected("\u{200b}", "");
     let id = entry.id().to_string();
     let mut odd = super::super::testing::editor_in(database, &id);
-    assert_eq!(odd.fields().custom_fields.len(), 1);
+    assert_eq!(odd.fields().custom_fields.len(), 2);
     odd.set_text(EntryField::Notes, "new");
     assert_eq!(odd.unready(), None);
     assert_eq!(odd.changes(), [EntryField::Notes.into()]);
@@ -171,6 +175,52 @@ fn an_entry_needs_a_name_and_so_does_each_field() {
     let mut existing = editor(&system());
     existing.set_text(&EntryField::Title, "");
     assert_eq!(existing.unready(), Some(Unready::NoName));
+}
+
+/// A save could only take the last of several fields with one name, and refuses
+/// all of them. Until then every one of them counts, but none twice.
+#[test]
+fn a_field_under_a_name_that_is_there_counts() {
+    let mut database = keepass::Database::new();
+    let mut root = database.root_mut();
+    let mut entry = root.add_entry();
+    entry.set_unprotected("Title", "Mail");
+    entry.set_unprotected("Room", "42");
+    // Another program can write these two.
+    entry.set_unprotected("Floor", "1");
+    entry.set_unprotected("Floor ", "2");
+    let id = entry.id().to_string();
+    let open = || super::super::testing::editor_in(database.clone(), &id);
+    let counts = |editor: &EditSession| (editor.changes().len(), editor.left_out());
+    assert_eq!(counts(&open()), (0, 0));
+
+    let cases: [(&[(&str, &str)], usize); 9] = [
+        (&[("Garage", "1")], 1),
+        (&[("Room", "7")], 1),
+        (&[(" Room ", "7")], 1),
+        (&[("Room", "42")], 1),
+        (&[("Room", "7"), ("Room", "42")], 2),
+        (&[("Garage", "1"), ("Garage", "2")], 2),
+        (&[("Garage", ""), ("Garage", "")], 2),
+        (&[("Garage", "1"), ("", "4711")], 2),
+        (&[("Floor", "3")], 1),
+    ];
+    for (added, count) in cases {
+        let mut editor = open();
+        for (name, value) in added {
+            editor.add_extra(field(name, value));
+        }
+        let (changes, left_out) = counts(&editor);
+        assert_eq!(
+            changes + left_out,
+            count,
+            "{added:?}: {changes}, {left_out}"
+        );
+    }
+    // One of the two from the file gets another value.
+    let mut editor = open();
+    editor.set_text(EntryField::Extra("Floor ".into()), "3");
+    assert_eq!(counts(&editor), (1, 0));
 }
 
 /// The launch file has no escaping. Only SAP GUI is started with one, and only

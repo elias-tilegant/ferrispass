@@ -1258,6 +1258,7 @@ fn a_very_long_name_of_a_file_is_cut() {
     let shown: Vec<&str> = lines.iter().map(|line| line.name.as_ref()).collect();
     let cut = format!("{}\u{2026}", "x".repeat(200));
     assert_eq!(shown, ["Bill\u{2026}", &cut, &cut, "Untitled file"]);
+    assert_eq!(file_name(&unseen), "Untitled file", "and so in the form");
     let numbers = lines.iter().map(|line| line.id.number());
     assert_eq!(numbers.collect::<HashSet<_>>().len(), names.len());
     for (line, name) in lines.iter().zip(&names) {

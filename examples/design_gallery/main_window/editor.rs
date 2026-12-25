@@ -518,6 +518,7 @@ impl Moment {
             team: false,
             notices: false,
             sync: not_saved.then(|| (SyncState::NotSaved, tr!("main.sync.not_saved"))),
+            elsewhere: false,
         };
         let folders = || vec![("family", family()), ("money", money()), ("home", home())];
         let work = |open, folders| Places {
@@ -526,6 +527,7 @@ impl Moment {
             team: true,
             notices: true,
             sync: up_to_date(),
+            elsewhere: false,
         };
         let customers = || {
             ["Brenner Antriebe", MUSTERWERK, CUSTOMER]

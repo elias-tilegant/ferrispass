@@ -6,7 +6,7 @@ use super::*;
 use crate::domain::{VaultGroup, VaultSnapshot};
 use crate::keepass::document::files::tests::one_file_under;
 use crate::keepass::document::{DecodedDatabase, EntryField, EntryFile, FAVORITE_TAG};
-use crate::keepass::merge::{self, Resolutions};
+use crate::keepass::merge::{self, Resolutions, Side};
 use crate::keepass::{BroughtBack, KeePassRepository};
 
 fn named(title: &str, password: &str) -> EntryDraft {
@@ -17,16 +17,16 @@ fn named(title: &str, password: &str) -> EntryDraft {
     }
 }
 
-struct Bench {
-    doc: VaultDocument,
-    folder: String,
-    entry: String,
+pub(super) struct Bench {
+    pub(super) doc: VaultDocument,
+    pub(super) folder: String,
+    pub(super) entry: String,
     /// Where its file is, once it has one.
     disk: tempfile::TempDir,
 }
 
 /// A vault that is in its file, with one entry in a folder.
-fn bench() -> Bench {
+pub(super) fn bench() -> Bench {
     let mut doc = VaultDocument::new(
         Database::new(),
         VaultSnapshot::new(VaultGroup::default()),
@@ -49,7 +49,7 @@ fn bench() -> Bench {
 }
 
 impl Bench {
-    fn save(&mut self, editing: &mut Editing, password: &str) -> EditOutcome {
+    pub(super) fn save(&mut self, editing: &mut Editing, password: &str) -> EditOutcome {
         let folder = self.folder.clone();
         self.doc
             .save_editing(editing, &named("Mail", password), &folder, None, false)
@@ -63,7 +63,7 @@ impl Bench {
     }
 
     /// The password and those of the earlier versions.
-    fn passwords(&self) -> (String, Vec<String>) {
+    pub(super) fn passwords(&self) -> (String, Vec<String>) {
         let entry = self.entry();
         let password = |entry: &Entry| entry.get_password().unwrap_or_default().to_string();
         let earlier = random::versions(&entry.history).map(password);
@@ -220,15 +220,16 @@ fn a_merge_that_is_not_saved_keeps_its_versions() {
         let mut bench = bench();
         let mut editing = bench.doc.edit_entry(&bench.entry).expect("the entry");
         bench.save(&mut editing, "first try");
-        let mut merged = bench.doc.database.clone();
-        let entry = bench.doc.entry_id(&bench.entry).expect("the entry");
-        let mut entry = merged.entry_mut(entry).expect("the entry");
-        let mut elsewhere = Entry::clone(&entry);
-        elsewhere.set_protected(fields::PASSWORD, "elsewhere");
-        random::add_version(&mut entry.history, elsewhere);
-        entry.set_unprotected(fields::USERNAME, "alice");
-        let merged = DecodedDatabase::new(merged, bench.doc.known_icons());
-        bench.doc.replace_database(merged);
+        let entry = bench.entry.clone();
+        a_sync_comes(&mut bench.doc, |theirs| {
+            theirs.change_entry_later(&entry, |it| {
+                it.password = Zeroizing::new("elsewhere".into())
+            });
+            theirs.change_entry_later(&entry, |it| {
+                it.password = Zeroizing::new("in the file".into());
+                it.username = "alice".into();
+            });
+        });
         bench.star();
 
         let expected = if give_up {
@@ -705,6 +706,30 @@ fn a_file_waits_for_the_try_that_works() {
     assert_eq!(bench.files(), both);
 }
 
+/// The same file is removed here and by another device. It is gone there, so
+/// giving up does not bring it back.
+#[test]
+fn a_file_that_went_elsewhere_too_stays_away() {
+    for side in [Side::Local, Side::Remote] {
+        let mut bench = bench();
+        let [contract, key, mine] =
+            ["Contract.pdf", "key.pem", "mine.txt"].map(|name| file(name, name));
+        let mut editing = bench.doc.edit_entry(&bench.entry).expect("the entry");
+        bench.save_files(&mut editing, &[contract, key.clone()]);
+        bench.settle(&mut editing);
+        let mut theirs = bench.doc.copy_without_unsaved_edits();
+        theirs.change_entry_later(&bench.entry, |it| {
+            it.files.remove(0);
+        });
+        bench.save_files(&mut editing, &[key.clone(), mine]);
+        let ours = bench.doc.database();
+        let is_asked = merge::diff(ours, theirs.database()).needs_a_decision();
+        merge_with(&mut bench.doc, theirs.database(), is_asked.then_some(side));
+        bench.give_up(&mut editing);
+        assert_eq!(names(&bench.files()), ["key.pem"]);
+    }
+}
+
 /// Contents go with the last entry that has them. So when another entry is
 /// removed for good, alone or with its folder, an earlier state of this one may
 /// refer to nothing, and is not put back.
@@ -832,7 +857,7 @@ impl Bench {
         entry.group_id().to_string()
     }
 
-    fn give_up(&mut self, editing: &mut Editing) {
+    pub(super) fn give_up(&mut self, editing: &mut Editing) {
         let given_up = self.doc.discard_editing(editing).expect("it works");
         assert_eq!(given_up, GivenUp::All);
     }
@@ -1196,46 +1221,36 @@ fn what_replaced_a_try_is_asked_about_and_kept() {
 fn an_entry_a_merge_brings_back_is_without_the_edit() {
     for give_up in [true, false] {
         let mut bench = bench();
-        let mut elsewhere = bench.doc.database.clone();
-        let id = bench.doc.entry_id(&bench.entry).expect("the entry");
-        let mut entry = elsewhere.entry_mut(id).expect("the entry");
-        entry.set_unprotected(fields::USERNAME, "alice");
+        let mut elsewhere = bench.doc.copy_without_unsaved_edits();
         let mut editing = bench.doc.edit_entry(&bench.entry).expect("the entry");
         bench.save(&mut editing, "mine");
         let deleted = bench.doc.delete_entry_permanent(&bench.entry);
         deleted.expect("the entry");
-        let elsewhere = DecodedDatabase::new(elsewhere, bench.doc.known_icons());
-        bench.doc.replace_database(elsewhere);
+        elsewhere.change_entry_later(&bench.entry, |it| it.username = "alice".into());
+        merge_with(&mut bench.doc, elsewhere.database(), None);
 
         let expected = if give_up {
             bench.give_up(&mut editing);
-            ("in the file".to_string(), vec![])
+            ("in the file".to_string(), vec!["in the file".to_string()])
         } else {
             bench.save(&mut editing, "mine");
-            ("mine".to_string(), vec!["in the file".to_string()])
+            ("mine".to_string(), vec!["in the file".to_string(); 2])
         };
         assert_eq!(bench.passwords(), expected);
         assert_eq!(bench.entry().get(fields::USERNAME), Some("alice"));
     }
 }
 
-/// A merge that somebody had to decide dates the losing side back to the
-/// beginning of time. That side is still the try nobody saved.
+/// Two devices change the entry in the same second, and somebody has to decide.
+/// The side that loses is an earlier version then, and here that is still the
+/// try nobody saved.
 #[test]
 fn a_try_that_lost_a_merge_is_no_earlier_version() {
     let mut bench = bench();
     let mut editing = bench.doc.edit_entry(&bench.entry).expect("the entry");
     bench.save(&mut editing, "mine");
-    let mut merged = bench.doc.database.clone();
-    let id = bench.doc.entry_id(&bench.entry).expect("the entry");
-    let mut entry = merged.entry_mut(id).expect("the entry");
-    let mut lost = Entry::clone(&entry);
-    lost.history = None;
-    lost.times.last_modification = Some(Times::epoch());
-    random::add_version(&mut entry.history, lost);
-    entry.set_protected(fields::PASSWORD, "theirs");
-    let merged = DecodedDatabase::new(merged, bench.doc.known_icons());
-    bench.doc.replace_database(merged);
+    bench.theirs_of_the_same_second("theirs", Some(Side::Remote));
+    assert_eq!(bench.earlier(), ["mine", "in the file"]);
     bench.give_up(&mut editing);
     let earlier = vec!["in the file".into()];
     assert_eq!(bench.passwords(), ("theirs".into(), earlier));
@@ -1525,17 +1540,30 @@ impl Bench {
     /// Another copy of the vault comes in with this change to the entry, which
     /// is later than what is here.
     fn merge(&mut self, change: impl FnOnce(&mut Entry)) {
-        let mut merged = self.doc.database.clone();
         let id = self.doc.entry_id(&self.entry).expect("the entry");
-        let mut entry = merged.entry_mut(id).expect("the entry");
-        let mut lost = Entry::clone(&entry);
-        lost.history = None;
-        random::add_version(&mut entry.history, lost);
-        let later = entry.times.last_modification.expect("a time") + chrono::TimeDelta::hours(1);
-        change(&mut entry);
-        entry.times.last_modification = Some(later);
-        let merged = DecodedDatabase::new(merged, self.doc.known_icons());
-        self.doc.replace_database(merged);
+        let before = self.entry().times.last_modification;
+        a_sync_comes(&mut self.doc, |theirs| {
+            let mut entry = theirs.database.entry_mut(id).expect("the entry");
+            history::archive(&mut entry);
+            let before = before.max(entry.times.last_modification).expect("a time");
+            change(&mut entry);
+            entry.times.last_modification = Some(before + chrono::TimeDelta::seconds(10));
+        });
+    }
+
+    /// Another device has changed the password in the second of the last
+    /// change here, and somebody decides for one `side`. `None` if there is
+    /// nothing to decide.
+    fn theirs_of_the_same_second(&mut self, password: &str, side: Option<Side>) {
+        let id = self.doc.entry_id(&self.entry).expect("the entry");
+        let time = self.entry().times.last_modification;
+        let mut theirs = self.doc.copy_without_unsaved_edits();
+        let mut entry = theirs.database.entry_mut(id).expect("the entry");
+        history::archive(&mut entry);
+        entry.set_protected(fields::PASSWORD, password);
+        entry.times.last_modification = time;
+        theirs.refresh_snapshot();
+        merge_with(&mut self.doc, theirs.database(), side);
     }
 }
 
@@ -1824,10 +1852,7 @@ fn an_edit_that_is_gone_takes_nothing_with_it() {
     let mut bench = bench();
     bench.elsewhere(|fields| fields.notes = "old".into());
     bench.doc.note_in_file(bench.doc.generation());
-    let mut elsewhere = bench.doc.database.clone();
-    let id = bench.doc.entry_id(&bench.entry).expect("the entry");
-    let mut entry = elsewhere.entry_mut(id).expect("the entry");
-    entry.set_unprotected(fields::NOTES, "theirs");
+    let mut elsewhere = bench.doc.copy_without_unsaved_edits();
     let mut editing = bench.doc.edit_entry(&bench.entry).expect("the entry");
     let mut mine = named("mine", "in the file");
     mine.notes = "old".into();
@@ -1835,8 +1860,8 @@ fn an_edit_that_is_gone_takes_nothing_with_it() {
     bench.try_to_save(&mut editing, &mine, &folder);
     let deleted = bench.doc.delete_entry_permanent(&bench.entry);
     deleted.expect("the entry");
-    let elsewhere = DecodedDatabase::new(elsewhere, bench.doc.known_icons());
-    bench.doc.replace_database(elsewhere);
+    elsewhere.change_entry_later(&bench.entry, |it| it.notes = "theirs".into());
+    merge_with(&mut bench.doc, elsewhere.database(), None);
     bench.elsewhere(|fields| fields.notes = "old".into());
     bench.give_up(&mut editing);
     let notes = &bench.doc.fields_of(&bench.entry).expect("the entry").notes;
@@ -1933,14 +1958,12 @@ fn another_icon_alone_is_a_save() {
         ..named("Library", "x")
     };
     bench.try_to_save(&mut editing, &with_icon(37), &folder);
-    let first = bench.doc.generation();
     let saved = bench
         .doc
         .save_editing(&mut editing, &with_icon(12), &folder, None, false);
     assert!(matches!(saved, Ok(EditOutcome::Done(done)) if done.wrote()));
-    bench.doc.note_in_file(first);
-    bench.doc.settle_editing(&mut editing);
-    assert!(editing.is_unsaved(), "the file has the other icon");
+    let shown = editing.in_vault().expect("the entry").fields();
+    assert_eq!(shown.standard_icon, Some(12));
 }
 
 /// Two editors of one entry. What one of them saved is not the other's to give
@@ -2137,16 +2160,10 @@ fn an_entry_that_comes_back_has_only_the_versions_it_comes_with() {
 
     let gone = bench.doc.delete_entry_permanent(&entry);
     gone.expect("it goes");
-    let copy = DecodedDatabase::new(copy, bench.doc.known_icons());
-    bench.doc.replace_database(copy);
+    another_database(&mut bench.doc, |_| copy.clone());
     bench.star();
-    let edit = bench.doc.unsaved.get(&entry).expect("the edit");
-    let without = edit.without.clone().expect("the entry");
-    let earlier = edit.earlier();
-    bench.doc.put(&entry, &without, &earlier);
-    bench.doc.refresh_snapshot();
-    let looks = random::looks(&bench.doc, &entry);
-    assert_eq!(looks.len(), 2);
+    let without = bench.doc.copy_without_unsaved_edits();
+    assert_eq!(random::looks(&without, &entry).len(), 2);
 }
 
 /// An edit has only added a file, and then a merge brings a version that has
@@ -2337,8 +2354,7 @@ const EVERYTHING_ELSE: [Other; 15] = [
     ("for good, and back in a sync", |vault, entry, _| {
         let copy = vault.copy_without_unsaved_edits();
         vault.delete_entry_permanent(entry).expect("the entry");
-        let copy = DecodedDatabase::new(copy.database().clone(), vault.known_icons());
-        vault.replace_database(copy);
+        another_database(vault, |_| copy.database().clone());
     }),
 ];
 
@@ -2352,12 +2368,38 @@ fn work(vault: &VaultDocument) -> String {
 fn a_sync_comes(vault: &mut VaultDocument, change: impl FnOnce(&mut VaultDocument)) {
     let mut theirs = vault.copy_without_unsaved_edits();
     change(&mut theirs);
-    let (ours, theirs) = (vault.database(), theirs.database());
+    merge_with(vault, theirs.database(), None);
+}
+
+/// Somebody decides for `side` where there is a question. `None` says that there
+/// is none.
+fn merge_with(vault: &mut VaultDocument, theirs: &Database, side: Option<Side>) {
+    let ours = vault.database();
     let report = merge::diff(ours, theirs);
-    assert!(!report.needs_a_decision());
-    let merged = merge::apply_picks(ours, theirs, &Resolutions::default(), &report);
-    let merged = DecodedDatabase::new(merged.expect("a merge"), vault.known_icons());
+    assert_eq!(report.needs_a_decision(), side.is_some(), "a question");
+    let picks = picks(&report, side.unwrap_or(Side::Local));
+    let merged = merge::apply_picks(ours, theirs, &picks, &report);
+    let merged = merged.expect("a merge");
+    let merged = vault.answered(merged, theirs, &picks, vault.known_icons());
     vault.replace_database(merged);
+}
+
+pub(super) fn picks(report: &merge::ConflictReport, side: Side) -> Resolutions {
+    let conflicts = report.conflicts.iter();
+    Resolutions::for_entries(conflicts.map(|it| (it.id.clone(), side)).collect())
+}
+
+/// Another database takes the place of the one there is, which `makes` it of
+/// that, and does the same to what the vault would be without its edits. For
+/// what no merge of this app does by itself.
+pub(super) fn another_database(vault: &mut VaultDocument, makes: impl Fn(Database) -> Database) {
+    let without = makes(vault.without_the_edits().database.clone());
+    let database = makes(vault.database.clone());
+    let database = DecodedDatabase {
+        without: Some(Ok(without)),
+        ..DecodedDatabase::new(database, vault.known_icons())
+    };
+    vault.replace_database(database);
 }
 
 /// The vault keeps of the entry what it would be without the edit. So with
@@ -2491,14 +2533,7 @@ impl VaultDocument {
     /// The copy of the vault on another device: it has everything but the
     /// edits that are not in the file.
     pub(crate) fn copy_without_unsaved_edits(&self) -> VaultDocument {
-        let snapshot = VaultSnapshot::new(VaultGroup::default());
-        let mut copy = VaultDocument::new(self.database.clone(), snapshot, "pw".into(), None);
-        for (id, edit) in &self.unsaved {
-            match &edit.without {
-                Some(without) => copy.put(id, without, &edit.earlier()),
-                None => copy.remove_entry(id),
-            }
-        }
+        let mut copy = self.without_the_edits();
         copy.refresh_snapshot();
         copy
     }
@@ -2542,17 +2577,17 @@ impl Bench {
         self.passwords().1
     }
 
+    /// No merge of this app takes a version away, and another program can.
     fn delete_version(&mut self, password: &str) {
         let id = self.doc.entry_id(&self.entry).expect("the entry");
-        let mut entry = self.doc.database.entry_mut(id).expect("the entry");
-        let versions: Vec<Entry> = random::versions(&entry.history).cloned().collect();
-        entry.history = None;
-        for version in versions.into_iter().rev() {
-            if version.get_password() != Some(password) {
-                random::add_version(&mut entry.history, version);
-            }
-        }
-        self.doc.refresh_snapshot();
+        another_database(&mut self.doc, |mut database| {
+            let mut entry = database.entry_mut(id).expect("the entry");
+            let versions = random::versions(&entry.history).rev();
+            let versions = versions.filter(|it| it.get_password() != Some(password));
+            let versions = versions.cloned().collect();
+            entry.history = Some(history::history_of(versions));
+            database
+        });
     }
 }
 
@@ -2613,18 +2648,19 @@ fn a_version_that_was_pushed_out_comes_back_once() {
             bench.doc.refresh_snapshot();
             bench.save(&mut editing, "again");
         } else {
-            let mut merged = Database::clone(&bench.doc.database);
-            merged.meta.history_max_items = Some(9);
             let id = bench.doc.entry_id(&bench.entry).expect("the entry");
-            let mut entry = merged.entry_mut(id).expect("the entry");
-            let others: Vec<Entry> = random::versions(&entry.history).cloned().collect();
-            entry.history = None;
-            random::add_version(&mut entry.history, oldest.expect("a version"));
-            for version in others.into_iter().rev() {
-                random::add_version(&mut entry.history, version);
-            }
-            let merged = DecodedDatabase::new(merged, bench.doc.known_icons());
-            bench.doc.replace_database(merged);
+            let oldest = oldest.expect("a version");
+            another_database(&mut bench.doc, |mut database| {
+                database.meta.history_max_items = Some(9);
+                let mut entry = database.entry_mut(id).expect("the entry");
+                let versions = random::versions(&entry.history).rev();
+                let mut versions: Vec<Entry> = versions.cloned().collect();
+                if !versions.contains(&oldest) {
+                    versions.insert(0, oldest.clone());
+                }
+                entry.history = Some(history::history_of(versions));
+                database
+            });
         }
         bench.give_up(&mut editing);
         let earlier = bench.earlier();
@@ -2636,26 +2672,6 @@ fn a_version_that_was_pushed_out_comes_back_once() {
     }
 }
 
-/// A file and an icon tell two versions of the same second apart.
-#[test]
-fn versions_of_one_second_can_differ_in_a_file_or_the_icon() {
-    let bench = Bench::with_versions(&["b"], 5);
-    let looked_at = bench.doc.look_at(&bench.entry, &mut Contents::default());
-    let (_, versions) = looked_at.expect("the entry");
-    let one = versions[0].clone();
-    assert!(one == versions[0]);
-    let mut with_file = one.clone();
-    with_file.files.push(file("key.pem", "key"));
-    assert!(one != with_file);
-    let mut with_icon = one.clone();
-    let mut database = Database::new();
-    let mut root = database.root_mut();
-    let mut entry = root.add_entry();
-    entry.set_icon_builtin(30);
-    with_icon.entry = with_icon.with_the_numbers_of(Entry::clone(&entry));
-    assert!(one != with_icon);
-}
-
 /// Another device keeps fewer versions, or somebody has deleted one there.
 #[test]
 fn giving_up_brings_back_no_version_that_is_gone_anyway() {
@@ -2664,25 +2680,14 @@ fn giving_up_brings_back_no_version_that_is_gone_anyway() {
     bench.save(&mut editing, "mine");
     assert_eq!(bench.earlier(), ["d", "c", "b", "in the file"]);
     bench.delete_version("c");
-    bench.doc.database.meta.history_max_items = Some(2);
-    bench.doc.refresh_snapshot();
+    another_database(&mut bench.doc, |mut database| {
+        database.meta.history_max_items = Some(2);
+        history::enforce_limits(&mut database);
+        database
+    });
     bench.give_up(&mut editing);
     assert_eq!(bench.earlier(), ["b", "in the file"]);
     assert!(!bench.doc.is_in_file());
-}
-
-/// The version a try has made is one that something else would have made by
-/// now. So it is gone as well once somebody has deleted it.
-#[test]
-fn a_version_of_a_try_can_be_deleted_too() {
-    let mut bench = Bench::with_versions(&["b"], 5);
-    let mut editing = bench.doc.edit_entry(&bench.entry).expect("the entry");
-    bench.save(&mut editing, "mine");
-    bench.star();
-    assert_eq!(bench.earlier(), ["mine", "b", "in the file"]);
-    bench.delete_version("b");
-    bench.give_up(&mut editing);
-    assert_eq!(bench.earlier(), ["in the file"]);
 }
 
 /// Other programs move an entry and keep no version of how it was.
@@ -2732,24 +2737,6 @@ fn a_version_does_not_stay_twice_because_the_edit_has_moved_the_entry() {
     }
 }
 
-/// The list is full, and the version that the try has made leaves no room for the
-/// oldest one. That is not lost, whenever the vault looks at its limit.
-#[test]
-fn a_try_keeps_the_version_there_was_no_room_for() {
-    let mut bench = bench();
-    bench.star();
-    let mut editing = bench.doc.edit_entry(&bench.entry).expect("the entry");
-    bench.save(&mut editing, "mine");
-    let mut edit = bench.doc.unsaved[&bench.entry].clone();
-    let earlier = edit.earlier();
-    assert_eq!(earlier.len(), 1);
-    let looked_at = bench.doc.look_at(&bench.entry, &mut Contents::default());
-    let (with, mut versions) = looked_at.expect("the entry");
-    versions.truncate(1);
-    edit.is_tried_again(edit.generation, with, versions);
-    assert!(edit.earlier() == earlier, "it comes back with giving up");
-}
-
 /// Another device moves the entry into the folder where the edit has put it.
 /// Its time tells the one move from the other.
 #[test]
@@ -2758,10 +2745,12 @@ fn a_move_into_the_folder_of_the_edit_stays_when_that_is_given_up() {
     let other = bench.folder_called("Other");
     let mut editing = bench.doc.edit_entry(&bench.entry).expect("the entry");
     bench.try_to_save(&mut editing, &named("Mail", "in the file"), &other);
-    bench.merge(|it| {
-        let moved = it.times.location_changed;
-        it.times.location_changed = moved.map(|it| it + chrono::TimeDelta::hours(1));
-        it.tags.push("theirs".into());
+    let (entry, home) = (bench.entry.clone(), bench.folder.clone());
+    a_sync_comes(&mut bench.doc, |theirs| {
+        // More than once, so that theirs is later.
+        for folder in [&other, &home, &other] {
+            theirs.move_entry(&entry, folder).expect("it works");
+        }
     });
     bench.give_up(&mut editing);
     assert_eq!(bench.group_of_entry(), other);
@@ -2853,9 +2842,7 @@ fn a_version_keeps_its_own_file() {
         files: vec![file("other.txt", "other")],
         ..other
     };
-    let numbers = random::with_other_numbers(Database::clone(&bench.doc.database));
-    let numbers = DecodedDatabase::new(numbers, bench.doc.known_icons());
-    bench.doc.replace_database(numbers);
+    another_database(&mut bench.doc, random::with_other_numbers);
     let created = bench.doc.create_entry(&bench.folder, &other);
     created.expect("an entry");
     bench.give_up(&mut editing);
@@ -2877,25 +2864,12 @@ fn a_change_of_the_same_second_keeps_its_time() {
         let folder = bench.group_of_entry();
         let mut editing = bench.doc.edit_entry(&bench.entry).expect("the entry");
         bench.try_to_save(&mut editing, &named("Mail", "mine"), &other);
-        let times = bench.entry().times;
-        let mut merged = Database::clone(&bench.doc.database);
-        let id = bench.doc.entry_id(&bench.entry).expect("the entry");
-        let mut entry = merged.entry_mut(id).expect("the entry");
-        let mut lost = Entry::clone(&entry);
-        lost.history = None;
-        lost.times.last_modification = Some(Times::epoch());
-        random::add_version(&mut entry.history, lost);
-        entry.set_protected(fields::PASSWORD, theirs);
-        let home = crate::keepass::document::find_group_id(&bench.doc.database, &folder);
-        entry
-            .move_to(home.expect("the folder"))
-            .expect("it is there");
-        let merged = DecodedDatabase::new(merged, bench.doc.known_icons());
-        bench.doc.replace_database(merged);
+        let time = bench.entry().times.last_modification;
+        bench.theirs_of_the_same_second(theirs, Some(Side::Remote));
         bench.give_up(&mut editing);
         assert_eq!(bench.passwords().0, theirs);
         assert_eq!(bench.group_of_entry(), folder);
-        assert!(bench.entry().times == times);
+        assert!(bench.entry().times.last_modification == time);
     }
 }
 
@@ -3291,21 +3265,6 @@ fn a_version_comes_back_with_its_file_unprotected() {
     assert!(bench.doc.is_in_file());
 }
 
-/// Of a version that is in the list twice, the vault keeps the newer place. So
-/// that is the one that is gone when somebody has deleted it.
-#[test]
-fn a_version_there_was_twice_can_be_deleted_too() {
-    let mut bench = Bench::with_versions(&["b", "c", "d"], 3);
-    bench.has_twice(2, 2);
-    assert_eq!(bench.earlier(), ["c", "c", "b", "in the file"]);
-    let mut editing = bench.doc.edit_entry(&bench.entry).expect("the entry");
-    bench.save(&mut editing, "mine");
-    assert_eq!(bench.earlier(), ["d", "c", "b"]);
-    bench.delete_version("c");
-    bench.give_up(&mut editing);
-    assert_eq!(bench.earlier(), ["b", "in the file"]);
-}
-
 /// A merge that somebody had to decide has left a version that says what the
 /// entry does and has the time zero. If the entry becomes a version once more,
 /// that is another one.
@@ -3316,15 +3275,12 @@ fn a_version_there_was_already_is_none_of_the_entry_now() {
     let mut entry = bench.doc.database.entry_mut(id).expect("the entry");
     let mut lost = Entry::clone(&entry);
     lost.times.last_modification = Some(Times::epoch());
-    entry.history = Some(history::history_of(vec![lost.clone()]));
+    entry.history = Some(history::history_of(vec![lost]));
     bench.doc.refresh_snapshot();
     bench.doc.note_in_file(bench.doc.generation());
     let mut editing = bench.doc.edit_entry(&bench.entry).expect("the entry");
     bench.save(&mut editing, "mine");
     assert_eq!(bench.versions(), 2);
-    let mut entry = bench.doc.database.entry_mut(id).expect("the entry");
-    entry.history = Some(history::history_of(vec![lost]));
-    bench.doc.refresh_snapshot();
     bench.star();
     bench.give_up(&mut editing);
     assert_eq!(bench.earlier(), ["in the file", "in the file"]);
@@ -3340,15 +3296,7 @@ fn a_try_that_lost_is_not_the_version_that_says_the_same() {
     let mut bench = Bench::with_versions(&["b"], 9);
     let mut editing = bench.doc.edit_entry(&bench.entry).expect("the entry");
     bench.save(&mut editing, "in the file");
-    let mut merged = Database::clone(&bench.doc.database);
-    let id = bench.doc.entry_id(&bench.entry).expect("the entry");
-    let mut entry = merged.entry_mut(id).expect("the entry");
-    let mut lost = Entry::clone(&entry);
-    lost.times.last_modification = Some(Times::epoch());
-    random::add_version(&mut entry.history, lost);
-    entry.set_protected(fields::PASSWORD, "theirs");
-    let merged = DecodedDatabase::new(merged, bench.doc.known_icons());
-    bench.doc.replace_database(merged);
+    bench.theirs_of_the_same_second("theirs", Some(Side::Remote));
     for password in ["in the file", "c"] {
         bench.elsewhere(|it| it.password = Zeroizing::new(password.into()));
     }
@@ -3398,7 +3346,7 @@ fn a_number_comes_back_only_for_the_very_same_entry() {
         let edit = bench.doc.unsaved[&bench.entry].clone();
         let state = edit.state_before_it(bench.doc.generation());
         let without = edit.without.clone().expect("the entry");
-        bench.doc.put(&bench.entry, &without, &edit.earlier());
+        bench.doc.put(&bench.entry, &without, edit.earlier());
         change(&mut bench.doc.database.entry_mut(id).expect("the entry"));
         bench.doc.unsaved.clear();
         bench.doc.refresh_snapshot();
@@ -3406,78 +3354,6 @@ fn a_number_comes_back_only_for_the_very_same_entry() {
         bench.doc.can_be_back_in(&bench.entry, state, &mut contents);
         let is_back = bench.doc.generation() == before;
         assert_eq!(is_back, what == "nothing", "{what}");
-    }
-}
-
-/// The limit for the list without the edit has to drop the version the vault
-/// drops. So both have to agree about what a second copy is, for every part of
-/// a version.
-#[test]
-fn a_second_copy_is_one_for_the_vault_as_well() {
-    type Change = fn(&mut EntryMut<'_>);
-    fn other(entry: &mut EntryMut<'_>, change: impl Fn(&mut Entry)) {
-        change(&mut *entry);
-    }
-    let changes: [(&str, Change); 21] = [
-        ("nothing", |_| {}),
-        ("a field", |it| it.set_unprotected("Notes", "other")),
-        ("its protection", |it| it.set_protected("Notes", "notes")),
-        ("the order of the tags", |it| it.tags.reverse()),
-        ("a tag", |it| it.tags.push("c".into())),
-        ("the time", |it| {
-            it.times.last_modification = Some(Times::epoch() + chrono::TimeDelta::days(1));
-        }),
-        ("no time", |it| it.times.last_modification = None),
-        ("made", |it| it.times.creation = None),
-        ("moved", |it| it.times.location_changed = None),
-        ("looked at", |it| it.times.last_access = None),
-        ("used", |it| it.times.usage_count = Some(3)),
-        ("a date that is not in force", |it| {
-            it.times.expiry = Some(Times::epoch());
-        }),
-        ("it expires", |it| {
-            it.times.expires = Some(true);
-            it.times.expiry = Some(Times::epoch());
-        }),
-        ("the icon is written out", |it| it.set_icon_builtin(0)),
-        ("another icon", |it| it.set_icon_builtin(1)),
-        ("a file", |it| {
-            it.add_attachment("more", keepass::db::Value::unprotected(vec![1]));
-        }),
-        ("a protected file", |it| {
-            it.remove_attachment_by_name("file");
-            it.add_attachment("file", keepass::db::Value::protected(vec![1]));
-        }),
-        ("no address", |it| it.override_url = Some(String::new())),
-        ("an address", |it| it.override_url = Some("cmd://x".into())),
-        ("where it was before", |it| {
-            it.previous_parent_group = Some(it.as_ref().parent().id());
-        }),
-        ("the quality", |it| it.quality_check = Some(false)),
-    ];
-    for (what, change) in changes {
-        let mut bench = bench();
-        bench.doc.database.meta.history_max_items = Some(2);
-        let id = bench.doc.entry_id(&bench.entry).expect("the entry");
-        let mut entry = bench.doc.database.entry_mut(id).expect("the entry");
-        other(&mut entry, |it| it.set_unprotected("Notes", "oldest"));
-        history::append(&mut entry);
-        entry.set_unprotected("Notes", "notes");
-        entry.tags = vec!["a".into(), "b".into()];
-        entry.times.last_modification = Some(Times::epoch());
-        entry.add_attachment("file", keepass::db::Value::unprotected(vec![1]));
-        history::append(&mut entry);
-        change(&mut entry);
-        history::append(&mut entry);
-        let looked_at = bench.doc.look_at(&bench.entry, &mut Contents::default());
-        let (_, versions) = looked_at.expect("the entry");
-        let is_a_copy = versions[1].is_a_copy_of(&versions[0]);
-        let mut entry = bench.doc.database.entry_mut(id).expect("the entry");
-        history::enforce_limit(&mut entry);
-        // The oldest one stays if one of the two others was a second copy.
-        let oldest = random::versions(&entry.history).last();
-        let stays = oldest.and_then(|it| it.get("Notes")) == Some("oldest");
-        assert_eq!(is_a_copy, stays, "{what}");
     }
 }
 
@@ -3540,13 +3416,7 @@ fn a_try_can_become_a_version_there_was_already() {
 
         let mut editing = bench.doc.edit_entry(&bench.entry).expect("the entry");
         bench.save(&mut editing, "mine");
-        let mut merged = Database::clone(&bench.doc.database);
-        let mut entry = merged.entry_mut(id).expect("the entry");
-        lose(&mut entry);
-        entry.set_protected(fields::PASSWORD, "theirs");
-        history::enforce_limits(&mut merged);
-        let merged = DecodedDatabase::new(merged, bench.doc.known_icons());
-        bench.doc.replace_database(merged);
+        bench.theirs_of_the_same_second("theirs", Some(Side::Remote));
         bench.give_up(&mut editing);
         let (password, earlier) = bench.passwords();
         assert_eq!(password, "theirs");

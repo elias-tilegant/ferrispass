@@ -3,9 +3,11 @@
 use super::*;
 use crate::app::editor::{EditKind, Remark};
 use crate::app::kinds::{KEY_CVV, KEY_HOLDER, KEY_NUMBER, KEY_PIN, KEY_SSID};
+use crate::custom_icon::tests::png;
 use crate::keepass::password_rule::RuleKind;
 use crate::ui::ds::components::main_window::{KindPick, TileLetter};
 use crate::ui::vm::main::{FieldId, ListKind, Page};
+use crate::ui::windows::main::tests::change_entry;
 
 const NUMBER: &str = "0000111122223333";
 
@@ -149,14 +151,12 @@ fn the_number_of_a_card_shows(cx: &mut TestAppContext) {
     );
 }
 
-/// A day nobody can read is gone with the field it was typed into, and a card
-/// does not ask about it.
 /// The picture of a website stays with the login. A card has its own sign.
 #[gpui::test]
 fn the_picture_is_that_of_the_kind(cx: &mut TestAppContext) {
     let app = open(cx, family());
     app.edit_entry(cx, "Savings");
-    let has_one = |cx: &mut TestAppContext| app.form(cx, |form| form.picture_now().is_some());
+    let has_one = |cx: &mut TestAppContext| app.form(cx, |form| form.kind_now() == ListKind::Web);
     assert!(has_one(cx));
     app.choose_kind(cx, EditKind::Card);
     assert!(!has_one(cx));
@@ -164,6 +164,8 @@ fn the_picture_is_that_of_the_kind(cx: &mut TestAppContext) {
     assert!(has_one(cx));
 }
 
+/// A day nobody can read is gone with the field it was typed into, and a card
+/// does not ask about it.
 #[gpui::test]
 fn an_odd_day_does_not_follow_into_a_card(cx: &mut TestAppContext) {
     let app = open(cx, home());
@@ -277,6 +279,7 @@ fn the_picture_is_the_one_of_the_page(cx: &mut TestAppContext) {
                 .login("nora", "pw-odd")
                 .url("in the shed")
                 .add(root);
+            new("Alarm").login("nora", "pw-alarm").add(root);
             new("Diary").notes("Quiet").add(root);
         }),
     );
@@ -300,7 +303,7 @@ fn the_picture_is_the_one_of_the_page(cx: &mut TestAppContext) {
         app.typed(cx, text);
     };
     type Change<'a> = &'a dyn Fn(&mut TestAppContext);
-    let cases: [(&str, bool, Change); 7] = [
+    let cases: [(&str, bool, Change); 9] = [
         ("Bakery", false, &|cx| {
             types(cx, EntryField::Username, "tim")
         }),
@@ -314,6 +317,11 @@ fn the_picture_is_the_one_of_the_page(cx: &mut TestAppContext) {
             types(cx, EntryField::Extra(KEY_SSID.into()), "Garden-7");
         }),
         ("Odd", false, &|cx| types(cx, EntryField::Username, "tim")),
+        // Neither of them opens as a website.
+        ("Odd", false, &|cx| {
+            types(cx, EntryField::Url, "in the attic")
+        }),
+        ("Alarm", false, &|cx| types(cx, EntryField::Url, "\u{200b}")),
         ("Diary", false, &|cx| types(cx, EntryField::Notes, "Loud")),
     ];
     for (at, (title, changes, change)) in cases.into_iter().enumerate() {
@@ -328,5 +336,87 @@ fn the_picture_is_the_one_of_the_page(cx: &mut TestAppContext) {
         app.keys(cx, "cmd-s");
         assert!(!app.is_editing(cx), "case {at}");
         assert!(on_the_page(cx) == now, "case {at}, saved");
+    }
+}
+
+/// A save that failed is in the vault, and the page shows it. Whoever takes it
+/// back in the form sees the picture of what the form has, and not the page's.
+#[gpui::test]
+fn the_picture_goes_back_with_what_is_taken_back(cx: &mut TestAppContext) {
+    let saved = Saved::open(
+        cx,
+        vault(|root| {
+            new("Diary").notes("Quiet").add(root);
+            new("Old")
+                .url("https://old.example")
+                .login("nora", "pw")
+                .add(root);
+        }),
+    );
+    let app = &saved.app;
+    saved.disk_works(false);
+    let picture =
+        |cx: &mut TestAppContext| app.form(cx, |form| (form.kind_now(), form.letter_now()));
+    let opens_again = |cx: &mut TestAppContext, title: &str| {
+        app.keys(cx, "cmd-s");
+        app.wait(cx, QUESTION_RESTS);
+        app.keys(cx, "escape");
+        assert!(!app.is_editing(cx), "the vault has it");
+        app.edit_entry(cx, title);
+    };
+    app.edit_entry(cx, "Diary");
+    app.choose_kind(cx, EditKind::Wifi);
+    app.go(cx, EntryField::Extra(KEY_SSID.into()));
+    app.typed(cx, "Garden-7");
+    opens_again(cx, "Diary");
+    assert!(picture(cx) == (ListKind::Wifi, None));
+    app.choose_kind(cx, EditKind::Note);
+    assert!(picture(cx) == (ListKind::Note, None));
+    app.leave_the_editor(cx);
+
+    app.edit_entry(cx, "Old");
+    app.keys(cx, "cmd-a backspace");
+    app.typed(cx, "New");
+    opens_again(cx, "New");
+    assert!(picture(cx) == (ListKind::Web, TileLetter::of("New")));
+    app.keys(cx, "cmd-a backspace");
+    app.typed(cx, "Old");
+    assert!(picture(cx) == (ListKind::Web, TileLetter::of("Old")));
+}
+
+/// The icon is stored with the entry. It stays with another address, and is
+/// there again as soon as an address is. One that a sync brings while the form
+/// is open shows there as well.
+#[gpui::test]
+fn the_icon_stays_with_another_address(cx: &mut TestAppContext) {
+    let saved = Saved::open(cx, family());
+    let app = &saved.app;
+    app.edit_entry(cx, "Savings");
+    assert!(app.form(cx, |form| form.icon_now().is_none()));
+    app.the_sync_does(cx, |database| {
+        change_entry(database, "Savings", |mut entry| {
+            entry.set_icon_custom_new(png(32, 32));
+        });
+    });
+    assert!(app.form(cx, |form| form.icon_now().is_some()));
+    app.keys(cx, "escape");
+    assert!(!app.is_editing(cx));
+    let on_the_page = |cx: &mut TestAppContext| {
+        app.view.read_with(cx, |view, _| {
+            let page = view.vm.page().and_then(Page::entry).expect("a page");
+            page.icon.is_some()
+        })
+    };
+    let in_the_form = |cx: &mut TestAppContext| app.form(cx, |form| form.icon_now().is_some());
+    for address in ["shop.example", "", "https://bank.example"] {
+        app.edit_entry(cx, "Savings");
+        app.go(cx, EntryField::Url);
+        app.keys(cx, "cmd-a backspace");
+        app.typed(cx, address);
+        let shows = in_the_form(cx);
+        assert_eq!(shows, !address.is_empty(), "{address}");
+        app.keys(cx, "cmd-s");
+        assert!(!app.is_editing(cx), "{address}");
+        assert_eq!(on_the_page(cx), shows, "{address}, saved");
     }
 }

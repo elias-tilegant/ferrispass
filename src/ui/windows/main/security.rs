@@ -110,6 +110,7 @@ impl MainView {
     }
 
     fn another_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave_news(cx);
         self.acted(window, cx);
         self.search_follows(window, cx);
         self.rows_pane.update(cx, |rows, _| rows.begin_again());

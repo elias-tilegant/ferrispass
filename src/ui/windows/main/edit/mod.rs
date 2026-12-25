@@ -50,8 +50,8 @@ use crate::keepass::password_rule::PasswordRule;
 use crate::keepass::{Deleted, EntryField, FieldQuestion, SaveTrouble};
 use crate::platform::key_repeat;
 use crate::tr;
-use crate::ui::ds::components::main_window::{HangRoom, TileLetter};
-use crate::ui::vm::main::{EntryKey, ListKind, field_name};
+use crate::ui::ds::components::main_window::HangRoom;
+use crate::ui::vm::main::{EntryKey, field_name};
 pub(super) use answer::Answer;
 use answer::Asked;
 use boxes::FieldBox;
@@ -121,9 +121,8 @@ pub(super) struct Editor {
     /// was removed.
     labels: Vec<(FormField, SharedString)>,
 
-    /// The picture of the entry, from the page it was read on. An entry that
-    /// was deleted meanwhile has no page any more.
-    picture: Option<Picture>,
+    /// The icon the vault has for the entry.
+    icon: Option<FaviconImage>,
 
     /// The field somebody is in, and the last one somebody was in.
     cursor: Option<Key>,
@@ -201,14 +200,6 @@ pub(super) struct Editor {
     _searches: Subscription,
 }
 
-/// What an entry of a website shows in its tile.
-#[derive(Clone)]
-struct Picture {
-    kind: ListKind,
-    icon: Option<FaviconImage>,
-    letter: Option<TileLetter>,
-}
-
 /// The focus of everything in the editor that opens a list or is one. The
 /// fields have their own.
 struct Handles {
@@ -265,7 +256,7 @@ impl Editor {
             own: Vec::new(),
             numbers: 0,
             labels: Vec::new(),
-            picture: None,
+            icon: None,
             cursor: None,
             last: None,
             bring: Cell::new(None),
@@ -431,6 +422,13 @@ impl Editor {
         changes
     }
 
+    /// How many changes the bar speaks of. An own field without a name of its
+    /// own is one: it is asked about on leaving, and the bar would not have
+    /// said a word of it.
+    fn how_many_changes(&self) -> usize {
+        self.changes().len() + self.session.left_out()
+    }
+
     /// Every change that somebody makes comes by here. Who goes on editing
     /// does not leave, so the question on leaving is over.
     fn is_changed_by_hand(&mut self) {
@@ -478,7 +476,7 @@ impl Editor {
             own: _,
             numbers: _,
             labels: _,
-            picture: _,
+            icon: _,
             cursor: _,
             last: _,
             bring: _,
@@ -539,9 +537,9 @@ impl Editor {
     }
 
     /// Whether somebody typed something that is no change for the model yet: a
-    /// date nobody can read, or a value in an own field that has no name.
+    /// date nobody can read, or an own field without a name of its own.
     fn has_loose_ends(&self) -> bool {
-        self.odd_date.is_some() || self.session.nameless().is_some()
+        self.odd_date.is_some() || self.session.left_out() > 0
     }
 
     /// Whether the vault has what is in the form, and only the file does not.
@@ -715,6 +713,8 @@ impl MainView {
 
     fn begin(&mut self, mut session: EditSession, window: &mut Window, cx: &mut Context<Self>) {
         self.close_menu(window, cx);
+        // It would stand where the form is drawn.
+        self.leave_news(cx);
         self.hide_secrets(cx);
         self.told = None;
         self.deleting = None;
@@ -727,6 +727,7 @@ impl MainView {
         editor.state = state;
         editor.told = editor.trouble();
         editor.learn(self.state.read(cx));
+        editor.learn_the_icon(self.state.read(cx));
         self.editor = Some(editor);
         self.lay_out_form(window, cx);
         self.go_to_field(&Editor::name(), window, cx);
@@ -798,6 +799,9 @@ impl MainView {
     /// not.
     pub(super) fn editor_hears(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.look_at_the_save(window, cx);
+        if let Some(editor) = &mut self.editor {
+            editor.learn_the_icon(self.state.read(cx));
+        }
         self.places_follow(false, cx);
         self.draw_page(cx);
     }

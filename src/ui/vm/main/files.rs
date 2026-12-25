@@ -56,8 +56,8 @@ impl FileId {
         start_of(name) == self.start.as_ref() && whole(name).is_none() == self.is_cut
     }
 
-    /// The name for the page. It is cleaned before it says that it was cut, so
-    /// that one of signs nobody can see is not three dots.
+    /// The name for the page and the form. It is cleaned before it says that it
+    /// was cut, so that one of signs nobody can see is not three dots.
     fn shown(&self) -> SharedString {
         let Some(name) = names::some_name(&self.start) else {
             return tr!("versions.unnamed_file");
@@ -73,6 +73,11 @@ impl FileId {
     pub fn number(&self) -> u64 {
         self.number
     }
+}
+
+/// What the window calls the file of this `name`.
+pub fn file_name(name: &str) -> SharedString {
+    FileId::new(0, name).shown()
 }
 
 #[derive(Clone, PartialEq, Eq)]

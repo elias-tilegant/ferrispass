@@ -132,13 +132,14 @@ impl AppState {
         self.deferred_conflicts.clear();
         self.sync_history.clear();
         self.connect_operations.advance();
+        self.no_copy_begins_any_more();
         self.connect_flow = None;
         self.pending_sync = None;
         self.reconnect_target = None;
         // Holds published vault ciphertext; it must not outlive the lock.
         self.pushes_awaiting_restore.clear();
         self.auto_sync_in_flight.clear();
-        self.syncs_in_flight.clear();
+        self.forget_what_waits_behind_a_push();
         self.clear_biometric_attempt();
         self.pending_biometric_enrollment = false;
         self.refresh_locked_pending_save_status();
@@ -148,6 +149,15 @@ impl AppState {
                 .iter()
                 .all(|session_id| { self.deferred_lock_sessions.contains_key(session_id) })
         );
+    }
+
+    /// The bytes that wait behind a push go with the lock. The push itself is
+    /// on its way and keeps its turn, so that nothing goes out beside it after
+    /// the next unlock.
+    fn forget_what_waits_behind_a_push(&mut self) {
+        for push in self.syncs_in_flight.values_mut() {
+            push.pending = None;
+        }
     }
 
     /// Remove all decrypted vault state. Callers must first establish that no
@@ -163,17 +173,20 @@ impl AppState {
         self.vault = VaultStatus::Empty;
         self.active_vault_session_id = None;
         self.overlay = Overlay::None;
+        self.greeting.page_left();
         self.drop_file_conflict();
         self.merged_files.clear();
         self.save_status = SaveStatus::Idle;
         self.sync = None;
         self.sync_status = SyncStatus::Disconnected;
         self.connect_operations.advance();
+        self.no_copy_begins_any_more();
         self.connect_flow = None;
         self.pending_sync = None;
         self.reconnect_target = None;
         // Holds published vault ciphertext; it must not outlive the lock.
         self.pushes_awaiting_restore.clear();
+        self.forget_what_waits_behind_a_push();
         // A run belonging to the vault being locked. Leaving it Running made
         // `start_favicon_download` early-return for the next vault opened.
         self.favicon_status = FaviconDownloadStatus::Idle;

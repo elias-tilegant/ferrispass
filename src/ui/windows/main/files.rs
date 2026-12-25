@@ -162,7 +162,8 @@ impl MainView {
     /// at the press.
     fn has_a_line(&self, file: &OnItsWay) -> bool {
         let whose = &file.whose;
-        let is_open = !self.is_editing() && self.version_shown() == whose.version;
+        let hidden = self.is_editing() || self.shows_news();
+        let is_open = !hidden && self.version_shown() == whose.version;
         self.lines_of(&whose.key).is_some_and(|files| {
             let mut lines = files.lines.iter();
             is_open && files.as_of == file.as_of && lines.any(|line| line.id.number() == whose.file)

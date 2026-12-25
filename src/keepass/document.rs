@@ -2,7 +2,7 @@ use crate::app::search::SearchTexts;
 use crate::custom_icon::CustomIcons;
 use crate::domain::{CustomField, VaultSnapshot};
 use crate::keepass::history::{self, archive};
-use crate::keepass::merge::GENERATED_CUSTOM_DATA;
+use crate::keepass::merge::{ApplyError, GENERATED_CUSTOM_DATA};
 use crate::keepass::repository::{find_entry_id, find_group_id, snapshot_with_icons};
 use crate::keepass::save_trouble::SaveTrouble;
 use chrono::{DateTime, Utc};
@@ -79,6 +79,9 @@ pub fn is_star(tag: &str) -> bool {
 pub(crate) struct DecodedDatabase {
     database: Database,
     icons: CustomIcons,
+    /// What the same merge makes of the vault without the edits that its file
+    /// lacks, see [`VaultDocument::answered`]. `None` if nobody has asked.
+    without: Option<Result<Database, ApplyError>>,
 }
 
 impl DecodedDatabase {
@@ -90,7 +93,11 @@ impl DecodedDatabase {
         // order as the snapshot of the document will, so the same ones fit
         // into the budget and none is left to decode then.
         drop(snapshot_with_icons(&database, &mut icons));
-        Self { database, icons }
+        Self {
+            database,
+            icons,
+            without: None,
+        }
     }
 
     /// Like [`Self::new`], but stops before the next icon once `abort` is
@@ -111,6 +118,7 @@ impl DecodedDatabase {
         Self {
             database,
             icons: known.only_known(),
+            without: None,
         }
     }
 }
@@ -406,9 +414,8 @@ impl VaultDocument {
     /// Every change ends in [`Self::refresh_snapshot`], see [`live`]. The
     /// tests find one that does not.
     fn assert_nothing_slipped_by(&self) {
-        debug_assert_eq!(
-            self.database.since(),
-            live::Since::Same,
+        debug_assert!(
+            !self.database.is_changed(),
             "the vault was changed and nobody has looked at it since"
         );
     }
@@ -616,11 +623,23 @@ impl VaultDocument {
     }
 
     /// Install an already-published merge result without replacing the
-    /// document's credentials or shared storage revision.
+    /// document's credentials or shared storage revision. While an edit waits
+    /// for the file, only [`Self::answered`] makes one for this.
     pub(crate) fn replace_database(&mut self, merged: DecodedDatabase) {
-        let DecodedDatabase { database, icons } = merged;
-        self.database.replace(database);
+        let DecodedDatabase {
+            database,
+            icons,
+            without,
+        } = merged;
+        debug_assert!(
+            self.unsaved.is_empty() || without.is_some(),
+            "a merge that knows nothing of the edits"
+        );
+        let before = std::mem::replace(&mut *self.database, database);
         self.icons = icons;
+        if let Some(without) = without {
+            self.follow_the_merge(without, &before);
+        }
         self.refresh_snapshot();
     }
 

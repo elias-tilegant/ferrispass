@@ -57,6 +57,36 @@ fn a_password_is_not_in_its_input(cx: &mut TestAppContext) {
     assert_eq!(app.value(cx, PASSWORD), "new");
 }
 
+/// An input hears with the next frame that it has the keyboard. Whoever is out
+/// of the field again by then was never in it, and the secret goes all the
+/// same.
+#[gpui::test]
+fn a_secret_does_not_stay_behind_in_passing(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    app.edit_entry(cx, "Mailbox");
+    app.eye(cx, PASSWORD);
+    app.with(cx, |view, window, cx| {
+        view.go_to_field(&PASSWORD.into(), window, cx);
+        view.go_to_field(&Editor::name(), window, cx);
+    });
+    assert!(app.input(cx, PASSWORD).is_empty());
+    assert!(app.form(cx, |form| form.changes().is_empty()));
+
+    // The first half of a letter is not lost either.
+    app.with(cx, |view, window, cx| {
+        view.go_to_field(&PASSWORD.into(), window, cx);
+        let editor = view.editor.as_ref().expect("the form");
+        let line = editor.at(&PASSWORD.into()).and_then(|field| field.line());
+        line.expect("a line").clone().update(cx, |state, cx| {
+            state.replace_and_mark_text_in_range(None, "^", None, window, cx);
+        });
+        view.go_to_field(&Editor::name(), window, cx);
+    });
+    assert!(app.input(cx, PASSWORD).is_empty());
+    assert_eq!(app.value(cx, PASSWORD), "pw-mail^");
+    assert_eq!(app.form(cx, |form| form.changes().len()), 1);
+}
+
 /// With the eye open somebody can change what is there. It is hidden again
 /// after a while, but not while they are at it.
 #[gpui::test]

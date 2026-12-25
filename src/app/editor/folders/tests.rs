@@ -49,6 +49,27 @@ fn every_folder_is_there_except_the_trash() {
     assert_eq!(list.folders[2].id, "test");
 }
 
+/// A folder without a name that can be read has words in that line, or two of
+/// them would look like one level less.
+#[test]
+fn a_folder_without_a_name_is_named_in_the_line() {
+    for blank in ["", " ", "\u{200b}"] {
+        let inside = folder("Work", vec![folder("Papers", vec![])]);
+        let mut above = folder("blank", vec![inside]);
+        above.name = blank.into();
+        let snapshot = vault(vec![above]);
+        let list = FolderList::of(&snapshot, "papers");
+        let words = tr!("main.place.unnamed_folder");
+        assert_eq!(
+            list.folders[0].inside,
+            format!("{words}, Work"),
+            "{blank:?}"
+        );
+        let says = folder_is_gone(&snapshot, "blank");
+        assert!(says.contains(&*words), "{blank:?}");
+    }
+}
+
 /// Each of them has a line with the names of all it is in. Written out, those
 /// of a hundred folders in each other are fifty times what the vault has.
 #[test]

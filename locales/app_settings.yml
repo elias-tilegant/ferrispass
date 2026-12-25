@@ -194,7 +194,7 @@ app_settings:
     # Not there before the first bytes, nor when GitHub does not say how much
     # it is.
     percent:
-      en: "%{percent} %"
+      en: "%{percent}%"
       de: "%{percent} %"
     loading_about:
       en: You can keep working.
@@ -219,6 +219,10 @@ app_settings:
     unresolved:
       en: A copy of the app as it was is at %{path}.
       de: Die App, wie sie war, liegt als Kopie unter %{path}.
+    # After it, while the copy is there.
+    put_back:
+      en: If FerrisPass no longer starts, drag this copy to its old place.
+      de: Startet FerrisPass nicht mehr, zieh diese Kopie an den alten Platz.
     failed_about:
       en: You still have %{version}.
       de: Du hast weiter %{version}.

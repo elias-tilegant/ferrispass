@@ -9,6 +9,7 @@ use gpui::{App, Context, Window};
 use super::MainView;
 use crate::app::read::VaultSession;
 use crate::app::{EditorDiscard, EditorState};
+use crate::ui::vm::readable::cleaned;
 
 /// What somebody wants to do once the editor is closed.
 pub(super) type Then = Box<dyn FnOnce(&mut MainView, &mut Window, &mut Context<MainView>)>;
@@ -39,7 +40,11 @@ impl MainView {
         self.leave_then(Self::back_to_reading, window, cx);
     }
 
-    pub(super) fn back_to_reading(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::ui::windows::main) fn back_to_reading(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.take_focus(window, cx);
     }
 
@@ -145,6 +150,9 @@ impl MainView {
             Ok(EditorDiscard::ButTheFolder(words)) => Some(words),
             Ok(EditorDiscard::StillSaving) => {
                 editor.forget_what_was_typed();
+                // The field somebody was in can go with what they typed, and
+                // the verb they pressed goes with the question.
+                window.focus(&editor.focus.save, cx);
                 self.leaves_after_the_save(window, cx);
                 self.lay_out_form(window, cx);
                 return;
@@ -161,7 +169,8 @@ impl MainView {
         self.close_editor(window, cx);
         self.back_to_reading(window, cx);
         if let Some(words) = words {
-            self.say(words, cx);
+            // The name of a folder is in it.
+            self.say(cleaned(&words), cx);
         }
     }
 
