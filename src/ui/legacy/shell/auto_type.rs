@@ -26,6 +26,19 @@ impl AppShell {
         self.perform_auto_type(None, cancellation, window, cx);
     }
 
+    /// Every press of ⌘⇧T comes here first, also one that a dialog, the lock
+    /// screen or the entry on the screen turns away. It ends the countdown
+    /// from before: an entry somebody picked earlier is not typed after they
+    /// were told why nothing is.
+    pub(super) fn before_auto_type_for_selected(
+        &mut self,
+        _: &PerformAutoTypeForSelected,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        hud::close(cx);
+    }
+
     /// In-app ⌘⇧T route: types the *currently-selected* entry after a
     /// short countdown. The countdown is what lets the user press the
     /// shortcut from inside FerrisPass and still aim the keystrokes

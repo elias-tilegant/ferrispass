@@ -229,7 +229,8 @@ With ⌘⇧T you select the entry and have three seconds to click the place wher
 shall go. FerrisPass types into whatever has the keyboard then, also into a
 panel, for example the login window of an app in the menu bar. The display
 counts the seconds and has a button that calls it off. Once the typing has
-begun, that button is gone.
+begun, that button is gone. Another press of ⌘⇧T ends the countdown before it,
+also when nothing can be typed then.
 
 FerrisPass never types into itself. Before each step of the sequence it checks
 that the same running app is still in front and that the keyboard has not moved

@@ -210,6 +210,45 @@ const CASES: [Case; 12] = [
     },
 ];
 
+/// ⇧⌘T that types nothing says why, and then nothing is typed: also not the
+/// entry whose countdown was still running, wherever the press is turned away.
+#[gpui::test]
+fn a_press_that_types_nothing_ends_the_countdown_before_it(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    take_typed();
+    type GetThere = fn(&App, &mut TestAppContext);
+    let turned_away: [(&str, GetThere); 3] = [
+        ("a dialog lies over it", |app, cx| app.open_dialog(cx)),
+        ("no entry is shown", |app, cx| {
+            app.with(cx, |view, window, cx| view.go_to(Place::Trash, window, cx));
+            assert_eq!(app.shown(cx), None);
+        }),
+        ("the vault is locked", |app, cx| app.lock(cx)),
+    ];
+    for (name, get_there) in turned_away {
+        for again in [false, true] {
+            app.close_dialog(cx);
+            app.with(cx, |view, window, cx| {
+                view.go_to(Place::AllItems, window, cx)
+            });
+            app.pick(cx, "NHQ 100");
+            app.dispatch(cx, &PerformAutoTypeForSelected);
+            app.wait(cx, Duration::from_secs(1));
+            get_there(&app, cx);
+            if again {
+                app.dispatch(cx, &PerformAutoTypeForSelected);
+            }
+            let types = !again && app.is_open(cx);
+            app.wait(cx, Duration::from_secs(4));
+            let typed = if types { "NWEISS_TEST\tpw-nhq\n" } else { "" };
+            assert_eq!(take_typed(), typed, "{name}, pressed again: {again}");
+            if !app.is_open(cx) {
+                return;
+            }
+        }
+    }
+}
+
 /// Wherever the keyboard is, a command means the entry that is shown and no
 /// other one. Only in the sidebar what changes an entry does not mean it.
 #[gpui::test]
