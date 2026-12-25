@@ -41,6 +41,9 @@ use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
 
+/// The Kit draws a switch nobody can turn at half its strength.
+const DISABLED_OPACITY: f32 = 0.5;
+
 type ChangeHandler = Rc<dyn Fn(&bool, &mut Window, &mut App)>;
 
 /// A labelled switch. The screen owns the value: the handler gets the value
@@ -136,6 +139,18 @@ impl RenderOnce for Switch {
         });
         let focused = !self.disabled && frame.contains_focused(window, cx);
         let ring = keyboard_focus_ring(focused, Outline::Capsule, window, cx);
+        // The Kit's track is hardly darker than what it lies on. The edge says
+        // that there is a switch.
+        let edge = (!self.checked).then(|| {
+            div()
+                .debug_selector(|| "fp-switch-edge".into())
+                .absolute()
+                .inset_0()
+                .rounded_full()
+                .border_1()
+                .border_color(colors.switch_off_ring.hsla)
+                .when(self.disabled, |this| this.opacity(DISABLED_OPACITY))
+        });
         let note = self
             .note
             .map(|sentence| note_line(self.id.clone(), sentence, cx));
@@ -169,6 +184,7 @@ impl RenderOnce for Switch {
                             .relative()
                             .when(!self.disabled, |this| this.track_focus(&frame))
                             .child(switch)
+                            .children(edge)
                             .children(ring),
                     )
                     .children(self.words.then(|| {
@@ -311,6 +327,22 @@ mod tests {
 
         cx.simulate_click(switch.bounds().center(), Modifiers::default());
         assert_eq!(asked.get(), Some(false), "a click asks for off");
+    }
+
+    /// The track of a switch that is off is hardly darker than what is behind
+    /// it, so an edge goes around it.
+    #[gpui::test]
+    fn a_switch_that_is_off_has_an_edge(cx: &mut TestAppContext) {
+        for checked in [false, true] {
+            let cx = probe::window(cx, move |_, _| {
+                Switch::new("autolock", text("Lock when idle"))
+                    .checked(checked)
+                    .into_any_element()
+            });
+            let track = cx.debug_bounds("fp-switch-track").expect("the track");
+            let edge = cx.debug_bounds("fp-switch-edge");
+            assert_eq!(edge, (!checked).then_some(track), "on: {checked}");
+        }
     }
 
     /// Tab shows the ring around the track and takes it to the button after
