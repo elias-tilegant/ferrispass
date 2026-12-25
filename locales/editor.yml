@@ -275,7 +275,7 @@ editor:
     # Next to the entry, after saving, until somebody marks it as done.
     after:
       en: The new password is saved. Now change it %{place} too.
-      de: Das neue Passwort ist gesichert. Ändere es jetzt auch %{place}.
+      de: Das neue Passwort ist gesichert. Ändere es auch %{place}.
     after_system:
       en: "%{system} does not know the new password yet. Change it there right away, or signing in fails."
       de: "%{system} kennt das neue Passwort noch nicht. Ändere es dort gleich, sonst scheitert das Anmelden."

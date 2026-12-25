@@ -93,7 +93,7 @@ fn it_says_where_else_the_password_has_to_change() {
 fn every_kind_has_its_sentences_in_german() {
     let kept = "Dieser Tresor hebt keine früheren Versionen auf. \
                 Nach dem Sichern ist das bisherige Passwort weg, und vielleicht brauchst du es noch";
-    let saved = "Das neue Passwort ist gesichert. Ändere es jetzt auch";
+    let saved = "Das neue Passwort ist gesichert. Ändere es auch";
     for (entry, expected) in [
         (
             entry("Mail", "https://mail.example"),
