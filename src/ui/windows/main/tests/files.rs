@@ -662,6 +662,8 @@ fn the_keyboard_does_not_stay_where_nothing_is(cx: &mut TestAppContext) {
             });
         });
         view.more_files(&by_key(), &bench.key, None, window, cx);
+        // Not only with the next frame, when the window looks for a lost one.
+        assert!(view.list_focus.is_focused(window));
     });
     assert_eq!(bench.lines(cx).len(), 3);
     assert!(bench.app.list_has_the_keyboard(cx));
