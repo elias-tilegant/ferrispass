@@ -335,20 +335,27 @@ pub fn publish_icloud_binding(
 /// use already on another Mac. If the vault has other settings by now or none,
 /// only the copy goes.
 ///
+/// Not for a vault that has a change of another Mac in it already: what it has
+/// sent is theirs as well then. The app knows that before it merges.
+///
 /// After [`NotCopied::Before`] nothing is undone, and the two are still tied.
 pub fn take_back_from_icloud(made: &SyncConfig) -> Result<(), NotCopied> {
     super::lock::held(super::lock::INTERACTIVE, || {
         let vault = &made.local_path;
         let now = config::load_unlocked(vault).map_err(ServiceError::from)?;
         let now = now.filter(|now| config::same_relationship(now, made));
-        if now.is_some() {
+        if let Some(now) = &now {
+            // The app notes no sync here that somebody can still cancel. So the
+            // command line has synced it, perhaps with a change of another Mac.
+            if now.last_etag != made.last_etag {
+                return Err(ServiceError::from(ICloudError::Conflict).into());
+            }
             config::delete_unlocked(vault).map_err(ServiceError::from)?;
         }
-        // Its first sync can just have sent what was saved meanwhile. Then it is
-        // in the settings, or nobody has noted it yet and it is still the file.
-        let mut sent = Vec::new();
-        sent.extend(now.as_ref().map(|now| now.last_etag.clone()));
-        sent.extend(read_local(vault).map(|bytes| icloud::revision(&bytes)));
+        // Its first sync can just have sent what was saved meanwhile. Nobody has
+        // noted that yet, and it is still the file.
+        let sent = read_local(vault).map(|bytes| icloud::revision(&bytes));
+        let sent: Vec<String> = sent.into_iter().collect();
         let Err(why) = take_back_the_file(made, &sent) else {
             return Ok(());
         };
@@ -1305,16 +1312,24 @@ mod tests {
         assert_eq!((app.settings(), app.cloud.copy()), (None, Vec::new()));
         assert_eq!(fs::read(app.vault()).unwrap(), b"ours");
 
-        // Its own first sync has sent what was saved meanwhile.
+        // The command line has synced the two meanwhile, and nobody knows with
+        // whose changes.
         let made = app.publish().unwrap();
-        app.cloud.put(b"and more".to_vec());
-        let sent = SyncConfig {
-            last_etag: icloud::revision(b"and more"),
+        app.cloud.put(b"merged".to_vec());
+        fs::write(app.vault(), "merged").unwrap();
+        let noted = SyncConfig {
+            last_etag: icloud::revision(b"merged"),
             ..made.clone()
         };
-        config::save(&sent).unwrap();
-        take_back_from_icloud(&made).unwrap();
-        assert_eq!((app.settings(), app.cloud.copy()), (None, Vec::new()));
+        config::save(&noted).unwrap();
+        assert!(is_in_use(&take_back_from_icloud(&made).unwrap_err()));
+        assert_eq!(app.settings(), Some(noted));
+        assert_eq!(app.cloud.copy(), b"merged");
+        app.cloud.put(Vec::new());
+        config::delete(&app.vault()).unwrap();
+        fs::write(app.vault(), "ours").unwrap();
+
+        // Its own first sync has sent what was saved meanwhile.
         let made = app.publish().unwrap();
         app.cloud.put(b"not noted yet".to_vec());
         fs::write(app.vault(), "not noted yet").unwrap();

@@ -6,6 +6,7 @@ use rand::Rng;
 use rand::rngs::StdRng;
 
 use super::*;
+use crate::app::state::{ConnectFlow, SyncStatus};
 
 const STEPS: usize = 40;
 
@@ -27,6 +28,10 @@ struct Somebody {
     /// An earlier copy could not be taken back, and the vault keeps it.
     keeps_one: bool,
     edits: usize,
+    /// What another Mac has added, and to which file.
+    theirs: Vec<(PathBuf, String)>,
+    /// The sign-in that somebody has deleted from the keychain.
+    deleted: Option<(String, String)>,
     /// How many copies can lie in iCloud Drive that the vault does not sync with:
     /// those from before a disconnect, and those a notice has named.
     left: usize,
@@ -63,13 +68,15 @@ fn everything_agrees_at_the_end(cx: &mut TestAppContext, mut random: StdRng) {
         was_locked_since: false,
         keeps_one: false,
         edits: 0,
+        theirs: Vec::new(),
+        deleted: None,
         left: 0,
         in_the_dialog: 0,
         done: Vec::new(),
         notices,
     };
     for _ in 0..STEPS {
-        let done = match random.random_range(0..24) {
+        let done = match random.random_range(0..28) {
             0..=2 => somebody.creates(cx),
             3 => somebody.creates_in_the_dialog(cx),
             4 => somebody.closes_the_window(cx),
@@ -83,6 +90,13 @@ fn everything_agrees_at_the_end(cx: &mut TestAppContext, mut random: StdRng) {
                 cx.run_until_parked();
                 "everything goes on"
             }
+            14 => somebody.another_mac_edits(),
+            15 => {
+                let steps = random.random_range(0..16);
+                somebody.cancels_during_the_merge(steps, cx)
+            }
+            16 => somebody.locks_and_unlocks_at_once(cx),
+            17 => somebody.deletes_the_sign_in(cx),
             _ => {
                 cx.executor().tick();
                 "a step"
@@ -105,13 +119,38 @@ impl Somebody {
         })
     }
 
+    /// It can take a moment until the vault says so itself.
+    fn has_one(&self, cx: &mut TestAppContext) -> bool {
+        let is_to_have_one = self.wants_a_copy || self.keeps_one;
+        self.app.is_tied(cx) || is_to_have_one && self.app.settings().is_some()
+    }
+
+    /// The vault has settings and does not sync, because they are just being read
+    /// or lead to no sign-in. Somebody can ask for a copy all the same. They get
+    /// none, and the vault keeps what it has.
+    fn waits_for_its_sync(&self, cx: &mut TestAppContext) -> bool {
+        self.app.state.read_with(cx, |state, _| {
+            matches!(
+                state.sync_status_for_test(&self.app.vault()),
+                SyncStatus::Restoring | SyncStatus::Reconnect { .. }
+            )
+        })
+    }
+
     fn creates(&mut self, cx: &mut TestAppContext) -> &'static str {
-        if !self.is_open(cx) || (self.app.service.is_none() && self.app.is_tied(cx)) {
+        if !self.is_open(cx) {
+            return "-";
+        }
+        let has_one = self.has_one(cx);
+        if self.app.service.is_none() && self.app.is_tied(cx) && !self.waits_for_its_sync(cx) {
             return "-";
         }
         self.hears_the_last_words(cx);
         if self.app.service.is_none() {
             self.app.open(cx);
+            if has_one {
+                self.asked_in = None;
+            }
         }
         match (self.app.page(cx), self.cloud) {
             (Page::Making | Page::Syncing | Page::Done, _) => return "-",
@@ -140,6 +179,9 @@ impl Somebody {
             },
             cx,
         );
+        if has_one {
+            return "asks for another one";
+        }
         if self.app.page(cx) == Page::Making {
             self.wants_a_copy = true;
             self.asked_in = Some(Place::Window);
@@ -150,13 +192,20 @@ impl Somebody {
 
     /// The dialog is about the copy it makes until that is over.
     fn is_in_the_dialog(&self, cx: &mut TestAppContext) -> bool {
-        self.app
-            .state
-            .read_with(cx, |state, _| state.connects_for().is_some())
+        self.app.state.read_with(cx, |state, _| {
+            matches!(
+                state.connect_flow(),
+                Some(ConnectFlow::ICloudTransferring { .. })
+            )
+        })
     }
 
     fn creates_in_the_dialog(&mut self, cx: &mut TestAppContext) -> &'static str {
-        if !self.is_open(cx) || self.app.is_tied(cx) || self.is_in_the_dialog(cx) {
+        if !self.is_open(cx) || self.is_in_the_dialog(cx) {
+            return "-";
+        }
+        let has_one = self.has_one(cx);
+        if self.app.is_tied(cx) && !self.waits_for_its_sync(cx) {
             return "-";
         }
         self.hears_the_last_words(cx);
@@ -171,6 +220,10 @@ impl Somebody {
             state.publish_to_icloud(self.app.vault(), there, cx);
         });
         assert!(self.is_in_the_dialog(cx), "{:?}", self.done);
+        if has_one {
+            self.asked_in = None;
+            return "asks for another one in the dialog";
+        }
         self.wants_a_copy = true;
         self.asked_in = Some(Place::Dialog);
         self.was_locked_since = false;
@@ -194,7 +247,7 @@ impl Somebody {
     }
 
     fn closes_the_dialog(&mut self, cx: &mut TestAppContext) -> &'static str {
-        if self.is_in_the_dialog(cx) {
+        if self.is_in_the_dialog(cx) && self.asked_in == Some(Place::Dialog) {
             self.wants_a_copy = false;
         }
         self.app.state.update(cx, |state, cx| {
@@ -259,6 +312,80 @@ impl Somebody {
         "edits"
     }
 
+    /// Another Mac changes the file that the vault syncs with, as far as the
+    /// settings say.
+    fn another_mac_edits(&mut self) -> &'static str {
+        let settings = self.app.settings();
+        let is_icloud = |it: &SyncConfig| it.provider == SyncProvider::ICloudDrive;
+        let Some(file) = settings.filter(is_icloud).map(|it| it.remote_url) else {
+            return "-";
+        };
+        let file = PathBuf::from(file);
+        if !file.exists() {
+            return "-";
+        }
+        let name = format!("Theirs {}", self.theirs.len());
+        self.app.another_mac_adds(&name, &file);
+        self.theirs.push((file, name));
+        "another Mac edits"
+    }
+
+    /// Another Mac is there before the first sync, and somebody cancels while that
+    /// brings the change here. The moment is short, so nobody waits for chance.
+    fn cancels_during_the_merge(&mut self, steps: usize, cx: &mut TestAppContext) -> &'static str {
+        if self.app.service.is_none() {
+            return "-";
+        }
+        while self.app.page(cx) == Page::Making && cx.executor().tick() {}
+        if self.app.page(cx) != Page::Syncing || self.another_mac_edits() == "-" {
+            return "makes the copy";
+        }
+        for _ in 0..steps {
+            cx.executor().tick();
+            self.listens(cx);
+        }
+        self.closes_the_window(cx);
+        // An edit would come before the cleanup, and that would see it.
+        cx.run_until_parked();
+        "cancels during the merge"
+    }
+
+    /// Whoever asks for something right after that comes before the settings are
+    /// read.
+    fn locks_and_unlocks_at_once(&mut self, cx: &mut TestAppContext) -> &'static str {
+        if !self.is_open(cx) {
+            return "-";
+        }
+        self.locks(cx);
+        self.unlocks(cx);
+        "locks and unlocks at once"
+    }
+
+    /// Only while it is locked: an open vault still has the token.
+    fn deletes_the_sign_in(&mut self, cx: &mut TestAppContext) -> &'static str {
+        let mut entries = self.app.keychain.entries();
+        if self.is_open(cx) || self.app.settings().is_none() || entries.len() != 1 {
+            return "-";
+        }
+        self.deleted = entries.pop();
+        let name = &self.deleted.as_ref().expect("it was there").0;
+        self.app.keychain.forget(name);
+        "deletes the sign-in"
+    }
+
+    /// Whoever has deleted it signs in again.
+    fn signs_in_again(&mut self, cx: &mut TestAppContext) {
+        let Some((name, token)) = self.deleted.take() else {
+            return;
+        };
+        if self.app.settings().is_some() && self.app.keychain.entries().is_empty() {
+            self.app.keychain.put(&name, &token);
+            self.app.lock(cx);
+            self.unlocks(cx);
+            cx.run_until_parked();
+        }
+    }
+
     fn has_a_cloud(&mut self, is_there: bool, _: &mut TestAppContext) -> &'static str {
         let mode = if is_there { 0o700 } else { 0 };
         let mode = std::os::unix::fs::PermissionsExt::from_mode(mode);
@@ -292,9 +419,7 @@ impl Somebody {
             .app
             .state
             .read_with(cx, |state, _| match state.connect_flow() {
-                Some(crate::app::state::ConnectFlow::Failed(why))
-                    if self.asked_in == Some(Place::Dialog) =>
-                {
+                Some(ConnectFlow::Failed(why)) if self.asked_in == Some(Place::Dialog) => {
                     why.clone()
                 }
                 _ => String::new(),
@@ -305,9 +430,13 @@ impl Somebody {
                 self.app.page(cx),
                 Page::Making | Page::Syncing | Page::Done | Page::Late | Page::NotSignedIn
             );
-        let was_locked = self.was_locked_since && notice.contains("FerrisPass was locked before");
+        let was_locked = self.was_locked_since
+            && self.asked_in.is_some()
+            && notice.contains("FerrisPass was locked before");
         let says_no = ["has no copy", "was not copied"];
-        let is_said = |no: &&str| notice.contains(no) || dialog.contains(no);
+        // A second one that nobody makes has "was not copied" in it as well.
+        let is_about_another = notice.contains("already exists for this local vault");
+        let is_said = |no: &&str| notice.contains(no) && !is_about_another || dialog.contains(no);
         if has_a_page_for_it || was_locked || says_no.iter().any(is_said) {
             self.wants_a_copy = false;
         }
@@ -325,8 +454,15 @@ impl Somebody {
         for _ in 0..2 {
             cx.run_until_parked();
             self.listens(cx);
+            let is_open = self.is_open(cx);
+            let never_begins = self.app.state.read_with(cx, |state, _| {
+                let is_idle = matches!(state.sync_status(), SyncStatus::Idle);
+                is_open && state.has_a_copy_for_test() && is_idle
+            });
+            assert!(!never_begins, "no first sync: {:?}", self.done);
             self.unlocks(cx);
         }
+        self.signs_in_again(cx);
         // "Try again", and what the timer does as soon as no dialog is open.
         self.app.state.update(cx, |state, cx| {
             state.close_overlay(cx);
@@ -366,9 +502,19 @@ impl Somebody {
         let expected = ["Disconnected", "Synced"][usize::from(settings.is_some())];
         assert_eq!(status, expected, "{says}");
 
+        // Nobody deletes or replaces a file with a change of another Mac, and
+        // whoever syncs with it has that change.
+        let copy = settings.as_ref().map(|settings| &*settings.remote_url);
+        for (file, name) in &self.theirs {
+            assert!(file.exists(), "their file is gone: {says}");
+            assert!(folders_in(file).contains(name), "not there: {says}");
+            if copy.map(Path::new) == Some(file) {
+                assert!(folders_in(&self.app.vault()).contains(name), "{says}");
+            }
+        }
         let folders = |file: &Path| {
-            let vault = crate::keepass::KeePassRepository::open_with_password(file, "pw");
-            vault.expect("it opens").database().root().groups().count()
+            let folders = folders_in(file).into_iter();
+            folders.filter(|name| !name.starts_with("Theirs")).count()
         };
         assert_eq!(folders(&self.app.vault()), self.edits, "{says}");
         let there = fs::read_dir(self.app.in_drive("")).unwrap().count();

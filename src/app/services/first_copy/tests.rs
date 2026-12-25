@@ -284,6 +284,17 @@ impl Bench {
         !is_offered || (self.state).read_with(cx, |state, _| state.has_a_copy_for_test())
     }
 
+    /// Another Mac adds the folder `name` to the copy at `file`.
+    fn another_mac_adds(&self, name: &str, file: &Path) {
+        let key = || ::keepass::DatabaseKey::new().with_password("pw");
+        let mut copy = fs::File::open(file).unwrap();
+        let mut copy = ::keepass::Database::open(&mut copy, key()).unwrap();
+        copy.root_mut().add_group().name = name.into();
+        let mut bytes = Vec::new();
+        copy.save(&mut bytes, key()).unwrap();
+        fs::write(file, bytes).unwrap();
+    }
+
     fn lock(&self, cx: &mut TestAppContext) {
         cx.update(|cx| lock_all(LockReason::Session, cx));
     }
@@ -292,6 +303,14 @@ impl Bench {
     fn end(self) {
         let _ = config::delete(&self.vault());
     }
+}
+
+/// The folders at the top of the vault at `file`.
+fn folders_in(file: &Path) -> Vec<String> {
+    let vault = crate::keepass::KeePassRepository::open_with_password(file, "pw");
+    let vault = vault.expect("it opens");
+    let folders = vault.database().root();
+    folders.groups().map(|folder| folder.name.clone()).collect()
 }
 
 fn wait(cx: &mut TestAppContext) {
@@ -405,6 +424,120 @@ fn a_copy_that_is_in_use_stays_and_a_notice_says_so(cx: &mut TestAppContext) {
     assert!(app.settings().is_some());
     assert!(app.notice(cx).contains("stays connected"));
     assert!(app.is_tied(cx));
+    app.end();
+}
+
+/// Another Mac has changed the copy before the first sync. By then it is their
+/// file too, so it stays at every moment in which somebody can cancel, also when
+/// their change is in this vault already.
+#[gpui::test(iterations = 4)]
+fn a_copy_with_a_change_of_another_mac_stays(cx: &mut TestAppContext) {
+    for steps in 0.. {
+        let app = bench("another-mac", cx);
+        app.to_icloud(cx);
+        app.create_until_it_is_there(cx);
+        let there = app.in_drive("Haus.kdbx");
+        app.another_mac_adds("Theirs", &there);
+        let runs = (0..steps).all(|_| cx.executor().tick());
+        let page = app.page(cx);
+        let (number, offers) = app.service().read_with(cx, |service, _| {
+            (service.number, service.copy().can_cancel())
+        });
+        let is_in_use = app.state.read_with(cx, |state, _| {
+            number.is_some_and(|number| state.is_in_use(number))
+        });
+        assert!(!is_in_use || !offers, "{steps}: {page:?}");
+        app.cancel(cx);
+        cx.run_until_parked();
+        assert!(there.exists(), "{steps}: {page:?}");
+        assert!(app.settings().is_some(), "{steps}: {page:?}");
+        for file in [&there, &app.vault()] {
+            assert_eq!(folders_in(file), ["Theirs"], "{steps}: {page:?}");
+        }
+        app.end();
+        if page == Page::Done {
+            assert!(steps > 3, "it has several steps");
+            return;
+        }
+        assert!(runs, "it is never done");
+    }
+}
+
+/// The first copy was never synced, and the vault is locked and unlocked. While
+/// it looks for its sync, somebody asks for a second one and then disconnects it.
+#[gpui::test]
+fn a_disconnect_also_ends_a_copy_behind_an_older_one(cx: &mut TestAppContext) {
+    let app = bench("behind-an-older-one", cx);
+    app.to_icloud(cx);
+    app.create_until_it_is_there(cx);
+    while app.page(cx) == Page::Making {
+        assert!(cx.executor().tick(), "nobody hears of it");
+    }
+    app.lock(cx);
+    app.state.update(cx, |state, cx| {
+        let vault = app.vault();
+        state.open_file_for_test(&vault);
+        state.retry_sync_restore(cx);
+        state.publish_to_icloud(vault, app.in_drive("Another.kdbx"), cx);
+    });
+    app.disconnect(cx);
+    cx.run_until_parked();
+    assert!(app.settings().is_none());
+    assert!(!app.is_tied(cx));
+    app.end();
+}
+
+/// Another Mac has the new file before FerrisPass has looked at it, so it stays.
+/// The window is closed by then, and the notice says where it is.
+#[gpui::test]
+fn a_notice_says_where_a_copy_is_that_stays(cx: &mut TestAppContext) {
+    let app = bench("says-where", cx);
+    app.to_icloud(cx);
+    fake_drive::once_it_is_written(|path| fs::write(path, "from another Mac").unwrap());
+    app.begin(FirstCopy::create, cx);
+    let there = app.in_drive("Haus.kdbx");
+    while !there.exists() {
+        assert!(cx.executor().tick(), "it is never made");
+    }
+    app.cancel(cx);
+    cx.run_until_parked();
+    let is_named = app.notice(cx).contains(&*there.to_string_lossy());
+    assert!(is_named);
+    assert!(app.settings().is_none());
+    app.end();
+}
+
+/// Nothing came of a copy, and in the same moment somebody closes the window and
+/// asks for the next one. Nobody says then that the vault has none.
+#[gpui::test]
+fn a_late_end_says_nothing_about_the_next_copy(cx: &mut TestAppContext) {
+    let app = bench("late-end", cx);
+    let folder = app.in_drive("");
+    fs::create_dir(&folder).unwrap();
+    let can_be_used = |can: bool| {
+        let mode = if can { 0o700 } else { 0 };
+        let mode = std::os::unix::fs::PermissionsExt::from_mode(mode);
+        fs::set_permissions(&folder, mode).unwrap();
+    };
+    app.to_icloud(cx);
+    can_be_used(false);
+    app.begin(FirstCopy::create, cx);
+    let is_over = |cx: &TestAppContext| {
+        app.state
+            .read_with(cx, |state, _| !state.has_a_copy_for_test())
+    };
+    while !is_over(cx) {
+        assert!(cx.executor().tick(), "it never ends");
+    }
+    assert_eq!(app.page(cx), Page::Making);
+    app.cancel(cx);
+    can_be_used(true);
+    app.state.update(cx, |state, cx| {
+        state.publish_to_icloud(app.vault(), app.in_drive("Haus.kdbx"), cx);
+    });
+    cx.run_until_parked();
+    assert!(app.notice(cx).is_empty());
+    assert!(app.syncs(cx));
     app.end();
 }
 

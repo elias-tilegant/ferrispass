@@ -8,16 +8,17 @@ How a vault that is open on this Mac gets a copy somewhere else. The window for 
 
 - **The account.** If the vaults on this Mac sync with one Microsoft account and its sign-in still works, nobody has to sign in. With two accounts nobody but the person knows which one is meant. Somebody who was invited to an organization has no OneDrive there, so that one does not count.
 - **The name** is the one of the vault file, without what a disk, iCloud Drive, Windows or OneDrive refuses. If nothing is left of it, it is "FerrisPass". If the name is taken, the file there stays as it is, and a second copy gets the next number. In iCloud Drive FerrisPass can look for a free one. OneDrive says it name by name.
-- **Cancelling.** A copy in iCloud Drive goes again, at every moment until the first sync has worked. The vault then has no sync, as before. One that is on its way to OneDrive cannot be cancelled. Closing the window is the same as cancelling.
+- **Cancelling.** A copy in iCloud Drive goes again, at every moment until the first sync has worked. The vault then has no sync, as before. A copy that another Mac has changed by then stays, and the vault goes on syncing with it. One that is on its way to OneDrive cannot be cancelled. Closing the window is the same as cancelling.
 - **A lock** is not. It ends the pages and the sign-in, and what is being made goes on. The vault finds its copy when it is unlocked. If the lock came before the copy was begun, there is none. If nothing came of it, a notice says so, as it does if the window was closed.
 - **Disconnecting** a vault whose copy is being made does not stop the copy. It stays, as after every disconnect, but the vault is not tied to it, and a notice says where it is.
 
 ## How far a copy is
 
-`AppState` has one entry for each copy, with a number of its own. The code is in `src/app/state/connect/copy.rs`. The copy is being made, or the vault is tied to it and no sync has worked yet, or nobody wants it any more. "Cancel", a lock, a disconnect, the end of every step and the window all ask this entry, so they cannot say different things. It goes when the first sync has worked, when the vault is disconnected, or when what is left of the copy is cleaned up.
+`AppState` has one entry for each copy, with a number of its own. The code is in `src/app/state/connect/copy.rs`. The copy is being made, or the vault is tied to it and no sync has worked yet, or nobody wants it any more. "Cancel", a lock, a disconnect, the end of every step and the window all ask this entry, so they cannot say different things. It goes when the first sync has worked, when the vault is locked or disconnected, or when what is left of the copy is cleaned up.
 
 - It belongs to the vault, not to a window or a dialog. Another connection does not end it. The end of an older copy closes no dialog of a newer one.
 - As soon as the vault is tied, the first sync begins, whoever is watching. So what was saved while the copy was being made arrives.
+- If the first sync finds a change of another Mac, the entry says so before the merge begins, and from then on nobody can cancel the copy. Afterwards both files have that change in them, and nobody could tell it from what the vault has sent.
 - Whoever gives up a copy reserves its cleanup at the same moment. Everything that is connected after that waits for it in the background. So a second copy of the same vault begins when the first one is gone.
 - Until its end the vault does not look for settings on disk. They can be those of a copy that goes again.
 

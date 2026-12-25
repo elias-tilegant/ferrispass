@@ -60,6 +60,15 @@ fn publish(state: &mut AppState, vault: PathBuf) -> CopyNumber {
     state.a_copy_begins(&vault).0
 }
 
+/// A first copy of the vault is there. It leads nowhere, like [`sign_in`].
+fn made(vault: PathBuf) -> Result<Option<(SyncBinding, KeyNumber)>, NotCopied> {
+    let binding = SyncBinding {
+        config: sign_in(vault),
+        access_token: AccessToken::provider_placeholder(),
+    };
+    Ok(Some((binding, KeyNumber::default())))
+}
+
 fn publishes(copy: CopyNumber) -> ConnectFlow {
     ConnectFlow::ICloudTransferring {
         message: String::new(),
@@ -366,6 +375,85 @@ fn a_copy_that_never_began_is_only_missed_if_there_is_no_other(cx: &mut TestAppC
             assert_eq!(matches!(came, Copied::LockedBefore), !has_another);
         });
         config::delete(&path("Never begun")).expect("they are gone");
+    }
+}
+
+/// Two copies of one vault can be on their way, one of them behind the other. A
+/// disconnect ends both.
+#[gpui::test]
+fn a_disconnect_ends_every_copy_of_the_vault(cx: &mut TestAppContext) {
+    let state = cx.new(|_| AppState::default());
+    state.update(cx, |state, cx| {
+        let (mine, other) = (path("Mine"), path("Other"));
+        let [first, second] = [(); 2].map(|()| state.a_copy_begins(&mine).1);
+        let (_, others) = state.a_copy_begins(&other);
+        state.disconnect_the_copy(&mine, cx);
+        let may_begin = [first, second, others].map(|copy| copy.load(Ordering::Acquire));
+        assert_eq!(may_begin, [false, false, true]);
+    });
+}
+
+/// The dialog of a copy can still be open when the first sync finds a change of
+/// another Mac. Closing it changes nothing then.
+#[gpui::test]
+fn a_copy_with_a_change_of_another_mac_cannot_be_cancelled(cx: &mut TestAppContext) {
+    let state = cx.new(|_| AppState::default());
+    state.update(cx, |state, cx| {
+        let vault = path("Mine");
+        open(state, vault.clone());
+        let session = state.vault_session_id_for(&vault).expect("it is open");
+        let copy = publish(state, vault.clone());
+        let _ = state.copy_came(copy, session, made(vault.clone()), cx);
+        state.their_change_comes(&vault, cx);
+        state.cancel_the_copy(copy, cx);
+        assert!(state.is_tied_to_the_new(copy));
+        assert!(state.has_sync_binding_for(&vault));
+    });
+}
+
+/// The window of a copy closes with a lock, and so does the time to cancel it. What
+/// is still being made is remembered.
+#[gpui::test]
+fn a_lock_ends_the_time_to_cancel_a_copy(cx: &mut TestAppContext) {
+    let state = cx.new(|_| AppState::default());
+    state.update(cx, |state, cx| {
+        let (mine, other) = (path("Mine"), path("Other"));
+        open(state, mine.clone());
+        let session = state.vault_session_id_for(&mine).expect("it is open");
+        let copy = publish(state, mine.clone());
+        publish(state, other.clone());
+        let _ = state.copy_came(copy, session, made(mine), cx);
+        assert!(state.is_tied_to_the_new(copy));
+        assert!(state.lock_vault(cx));
+        assert!(!state.is_tied_to_the_new(copy));
+        assert!(state.settings_are_in_doubt(&other));
+    });
+}
+
+/// A copy is there before anybody has heard that the one before it is gone. Until
+/// then its sync waits, and that end begins it, also if the dialog of the copy is
+/// still open.
+#[gpui::test]
+fn the_end_of_an_older_copy_begins_the_first_sync(cx: &mut TestAppContext) {
+    for is_in_the_dialog in [false, true] {
+        let state = cx.new(|_| AppState::default());
+        state.update(cx, |state, cx| {
+            let vault = path("Mine");
+            open(state, vault.clone());
+            let session = state.vault_session_id_for(&vault).expect("it is open");
+            let older = publish(state, vault.clone());
+            state.cancel_the_copy(older, cx);
+            let copy = publish(state, vault.clone());
+            if is_in_the_dialog {
+                state.overlay = Overlay::Connect;
+                state.connect_flow = Some(publishes(copy));
+            }
+            let _ = state.copy_came(copy, session, made(vault.clone()), cx);
+            assert!(!state.syncs_in_flight.contains_key(&vault));
+            let _ = state.copy_came(older, session, Ok(None), cx);
+            let begins = state.syncs_in_flight.contains_key(&vault);
+            assert!(begins, "{is_in_the_dialog}");
+        });
     }
 }
 

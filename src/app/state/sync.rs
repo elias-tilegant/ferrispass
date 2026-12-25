@@ -541,6 +541,7 @@ impl AppState {
         else {
             return;
         };
+        self.their_change_comes(target, cx);
 
         let Some(keys) = self.keys_of_the_cloud_copy(target, session.vault) else {
             // Vault was locked between issuing the upload and the 412

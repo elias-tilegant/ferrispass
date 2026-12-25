@@ -362,7 +362,11 @@ fn is_deleted(path: &Path) -> bool {
 
 fn remove_unchanged(path: &Path, revision: &str) -> Result<(), ICloudError> {
     match platform::coordinated_remove(path, revision) {
-        Err(ICloudError::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(ICloudError::Io { source, .. })
+            if source.kind() == io::ErrorKind::NotFound && is_deleted(path) =>
+        {
+            Ok(())
+        }
         removed => removed,
     }
 }
@@ -719,6 +723,23 @@ mod tests {
             assert_eq!(path, there);
             fs::remove_file(&there).expect("for the next one");
         }
+    }
+
+    /// iCloud Drive is switched off as soon as the file is there. It is no longer
+    /// on this Mac then, and it can be in the cloud already.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_new_copy_is_not_gone_with_its_folder() {
+        let drive = tempfile::tempdir().expect("a folder");
+        fake_drive::add(drive.path());
+        let folder = drive.path().join("FerrisPass");
+        let there = folder.join("Haus.kdbx");
+        let aside = drive.path().join("aside");
+        fake_drive::once_it_is_written(move |_| {
+            fs::rename(&folder, &aside).expect("it is switched off");
+        });
+        let why = create_remote(&there, b"ours").expect_err("nobody can look at it");
+        assert!(matches!(why, ICloudError::Stays { .. }));
     }
 
     #[cfg(target_os = "macos")]

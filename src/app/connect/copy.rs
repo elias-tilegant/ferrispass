@@ -117,6 +117,8 @@ pub struct FirstCopy {
     code: Option<Code>,
     refusal: Option<Refusal>,
     left_at: Option<String>,
+    /// Another Mac has changed the copy, so it stays. On [`Page::Syncing`].
+    is_in_use: bool,
     /// Counts the questions. The answers to all but the last are late.
     question: u64,
 }
@@ -137,6 +139,7 @@ impl FirstCopy {
             code: None,
             refusal: None,
             left_at: None,
+            is_in_use: false,
             question: 0,
         }
     }
@@ -211,11 +214,12 @@ impl FirstCopy {
     }
 
     /// Whether "Cancel" stands on the page and closing the window means the
-    /// same. A copy in iCloud Drive is taken away again then. One that is on its
-    /// way to OneDrive gets there without the window.
+    /// same. A copy in iCloud Drive is taken away again then, but not once another
+    /// Mac has changed it. One that is on its way to OneDrive gets there without
+    /// the window.
     pub fn can_cancel(&self) -> bool {
         let is_under_way = matches!(self.page, Page::Making | Page::Syncing);
-        !is_under_way || self.cloud == Cloud::ICloudDrive
+        !is_under_way || self.cloud == Cloud::ICloudDrive && !self.is_in_use
     }
 
     fn go(&mut self, page: Page) {
@@ -226,6 +230,7 @@ impl FirstCopy {
         self.is_outside = false;
         self.second = None;
         self.left_at = None;
+        self.is_in_use = false;
     }
 
     fn ask(&mut self, page: Page, ask: Ask) -> Option<Ask> {
@@ -417,6 +422,11 @@ impl FirstCopy {
         }
     }
 
+    /// Another Mac has changed the copy before the first sync has worked.
+    pub fn in_use(&mut self) {
+        self.is_in_use = true;
+    }
+
     pub fn synced(&mut self, has_worked: bool) {
         self.go(if has_worked { Page::Done } else { Page::Late });
     }
@@ -461,7 +471,7 @@ impl FirstCopy {
 }
 
 /// What to say about `why`.
-pub fn page_for(why: &NotCopied) -> Page {
+fn page_for(why: &NotCopied) -> Page {
     let stopped = |stop| match stop {
         Stop::Offline => Page::Offline,
         Stop::NoAccess | Stop::NoVault | Stop::Blocked => Page::NoAccess,

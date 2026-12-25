@@ -303,6 +303,20 @@ fn only_a_copy_in_icloud_drive_goes_again() {
     }
 }
 
+/// Another Mac has changed the copy before the first sync has worked. That holds
+/// for this copy only.
+#[test]
+fn a_copy_that_somebody_uses_does_not_go_again() {
+    let mut copy = in_icloud();
+    copy.create();
+    copy.made();
+    copy.in_use();
+    assert!(!copy.can_cancel());
+    assert_eq!(copy.page(), Page::Syncing);
+    copy.forget();
+    assert!(copy.can_cancel());
+}
+
 #[test]
 fn a_lock_makes_every_answer_late() {
     for mut copy in [in_icloud(), in_onedrive()] {

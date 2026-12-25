@@ -17,7 +17,7 @@ use gpui::{AppContext as _, Context, Entity, Subscription};
 use super::device_code::{self, Step};
 use super::lock::{self, LockWaits, Locked};
 use crate::app::AppState;
-use crate::app::connect::copy::{Ask, Cloud, FirstCopy, Page, page_for};
+use crate::app::connect::copy::{Ask, Cloud, FirstCopy, Page};
 use crate::app::start::places::Places;
 use crate::app::start::{Folders, Place};
 use crate::app::state::{Copied, CopyNumber, FirstSync};
@@ -273,6 +273,14 @@ impl CopyService {
         if !matches!(page, Page::Syncing | Page::Late) {
             return;
         }
+        let is_in_use = |number| self.state.read(cx).is_in_use(number);
+        let could_cancel = page == Page::Syncing && self.copy.can_cancel();
+        if could_cancel && self.number.is_some_and(is_in_use) {
+            self.act(cx, |copy| {
+                copy.in_use();
+                None
+            });
+        }
         let sync = match self.state.read(cx).first_sync_of(self.copy.vault()) {
             FirstSync::Runs if is_tied => return,
             FirstSync::HasNotWorked if page == Page::Late => return,
@@ -304,30 +312,28 @@ fn say_late(
         Cloud::ICloudDrive => "iCloud Drive",
         Cloud::OneDrive => "OneDrive",
     };
-    let why = match copied {
-        Copied::Not(why) => why,
+    let says = match copied {
+        Copied::Not(NotCopied::CopyStays { place, .. }) => {
+            crate::tr!("vault_settings.connect.left", vault = name, place = place)
+        }
+        Copied::Not(NotCopied::NotMade(NotMade::NobodyKnows)) => crate::tr!(
+            "vault_settings.connect.maybe_there",
+            vault = name,
+            cloud = cloud
+        ),
+        // The vault says so itself.
+        Copied::Not(NotCopied::WithoutSignIn { .. }) | Copied::Tied | Copied::Nothing => return,
+        _ if state.has_another_copy(vault) => return,
+        Copied::Not(_) => crate::tr!(
+            "vault_settings.connect.no_copy",
+            vault = name,
+            cloud = cloud
+        ),
         Copied::LockedBefore => {
             state.say_that_a_lock_came_first(vault, cloud);
             cx.notify();
             return;
         }
-        Copied::Tied | Copied::Nothing => return,
-    };
-    let says = match page_for(&why) {
-        // The vault says so itself.
-        Page::NotSignedIn => return,
-        Page::MayBeThere => {
-            crate::tr!(
-                "vault_settings.connect.maybe_there",
-                vault = name,
-                cloud = cloud
-            )
-        }
-        _ => crate::tr!(
-            "vault_settings.connect.no_copy",
-            vault = name,
-            cloud = cloud
-        ),
     };
     state.leave_pending_notice(says);
     cx.notify();

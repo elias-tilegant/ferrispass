@@ -43,9 +43,17 @@ enum Step {
     /// The vault syncs with it and these are its settings, but no sync has worked
     /// yet.
     Tied(Box<SyncConfig>),
+    /// The same, and another Mac has changed it by now. It stays.
+    InUse,
     /// Nobody wants it any more. The place goes to its cleanup, which comes as
     /// soon as it is made.
     GivenUp(Why, Option<ReservedCleanup>),
+}
+
+impl CopyOnItsWay {
+    fn is_tied(&self) -> bool {
+        matches!(self.step, Step::Tied(_) | Step::InUse)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -239,10 +247,7 @@ impl AppState {
             }
             Ok(None) => {
                 self.no_copy_is_left(number, cx);
-                // One from before that could not go is still its copy.
-                let has_another =
-                    !self.settings_are_in_doubt(&vault) && !self.has_no_settings(&vault);
-                match is_wanted && !has_another {
+                match is_wanted && !self.has_another_copy(&vault) {
                     true => Copied::LockedBefore,
                     false => Copied::Nothing,
                 }
@@ -296,32 +301,55 @@ impl AppState {
         self.sync_now_for_path(vault, cx);
     }
 
-    /// The copy of `vault` that somebody still wants.
-    fn copy_of(&self, vault: &Path) -> Option<&CopyOnItsWay> {
-        let mut copies = self.copies.iter();
-        copies.find(|copy| copy.vault == vault && !matches!(copy.step, Step::GivenUp(..)))
-    }
-
     pub(super) fn is_being_copied(&self, vault: &Path) -> bool {
-        let copy = self.copy_of(vault);
-        copy.is_some_and(|copy| matches!(copy.step, Step::Making))
+        let mut copies = self.copies.iter();
+        copies.any(|copy| copy.vault == vault && matches!(copy.step, Step::Making))
     }
 
     /// Whether the vault is tied to the copy `number`, and its first sync has not
-    /// worked yet. "Cancel" can still take that away.
+    /// worked yet.
     pub(crate) fn is_tied_to_the_new(&self, number: CopyNumber) -> bool {
         let mut copies = self.copies.iter();
-        copies.any(|copy| copy.number == number && matches!(copy.step, Step::Tied(_)))
+        copies.any(|copy| copy.number == number && copy.is_tied())
+    }
+
+    /// Whether another Mac has changed the copy `number`. Then "Cancel" does not
+    /// take it away any more.
+    pub(crate) fn is_in_use(&self, number: CopyNumber) -> bool {
+        let mut copies = self.copies.iter();
+        copies.any(|copy| copy.number == number && matches!(copy.step, Step::InUse))
+    }
+
+    /// The copy of `vault` has a change of another Mac, which comes into the vault
+    /// next. This has to be said before that: afterwards nobody can tell their
+    /// change from what the vault has sent itself.
+    pub(in crate::app::state) fn their_change_comes(
+        &mut self,
+        vault: &Path,
+        cx: &mut Context<Self>,
+    ) {
+        for copy in &mut self.copies {
+            if copy.vault == vault && copy.is_tied() {
+                copy.step = Step::InUse;
+                cx.notify();
+            }
+        }
     }
 
     /// Whether the settings on disk, if there are any, can go again: the copy is
     /// still being made or is being taken back, or the vault is being
     /// disconnected. The end of that says what the vault has.
     pub(in crate::app::state) fn settings_are_in_doubt(&self, vault: &Path) -> bool {
-        let is_in_doubt =
-            |copy: &CopyOnItsWay| copy.vault == vault && !matches!(copy.step, Step::Tied(_));
-        self.copies.iter().any(is_in_doubt)
+        let mut copies = self.copies.iter();
+        copies.any(|copy| copy.vault == vault && !copy.is_tied())
             || self.being_disconnected.iter().any(|path| path == vault)
+    }
+
+    /// The next copy is on its way, or one from before is still there because it
+    /// could not go.
+    pub(crate) fn has_another_copy(&self, vault: &Path) -> bool {
+        self.is_being_copied(vault)
+            || !self.settings_are_in_doubt(vault) && !self.has_no_settings(vault)
     }
 
     /// No settings are on disk, or they are about to go.
@@ -330,10 +358,11 @@ impl AppState {
             || known_to_have_no_sync_config(crate::sync::config::config_path_for(vault))
     }
 
-    /// The vault whose first copy the dialog is about.
+    /// The vault whose first copy is being made for the dialog. Once that is
+    /// there, the dialog only has to close.
     pub(super) fn copied_in_the_dialog(&self) -> Option<&Path> {
         let copy = self.copy_in_the_dialog()?;
-        Some(&copy.vault)
+        matches!(copy.step, Step::Making).then_some(&*copy.vault)
     }
 
     fn copy_in_the_dialog(&self) -> Option<&CopyOnItsWay> {
@@ -360,11 +389,15 @@ impl AppState {
 
     /// Nobody can cancel the copy of `vault` any more: a sync has worked.
     pub(in crate::app::state) fn the_first_sync_has_worked(&mut self, vault: &Path) {
-        (self.copies).retain(|copy| copy.vault != vault || !matches!(copy.step, Step::Tied(_)));
+        self.copies
+            .retain(|copy| copy.vault != vault || !copy.is_tied());
     }
 
     /// Everything is locked. What is being made goes on, and nothing else begins.
-    pub(in crate::app::state) fn no_copy_begins_any_more(&self) {
+    /// The window of a copy that is there closes, so nobody can cancel that any
+    /// more, and it is one like any other.
+    pub(in crate::app::state) fn no_copy_begins_any_more(&mut self) {
+        self.copies.retain(|copy| !copy.is_tied());
         for copy in &self.copies {
             copy.may_begin.store(false, Ordering::Release);
         }
@@ -374,7 +407,8 @@ impl AppState {
 
     /// Somebody cancels the first copy `number`. It goes again as soon as it is
     /// made, or at once if it is there. The vault has no sync then, as before.
-    /// After the first sync this changes nothing.
+    /// After the first sync, and once another Mac has changed it, this changes
+    /// nothing.
     pub(crate) fn cancel_the_copy(&mut self, number: CopyNumber, cx: &mut Context<Self>) {
         self.give_up_the_copy(number, Why::Cancelled, cx);
     }
@@ -388,14 +422,13 @@ impl AppState {
 
     /// The vault at `vault` is being disconnected. That deletes the settings.
     pub(super) fn disconnect_the_copy(&mut self, vault: &Path, cx: &mut Context<Self>) {
-        let Some(copy) = self.copy_of(vault) else {
-            return;
-        };
-        let number = copy.number;
-        match copy.step {
-            Step::Making => self.give_up_the_copy(number, Why::Disconnected, cx),
-            // It is a copy like any other.
-            _ => self.copies.retain(|copy| copy.number != number),
+        // One that is there is a copy like any other.
+        self.copies
+            .retain(|copy| copy.vault != vault || !copy.is_tied());
+        let copies = self.copies.iter().filter(|copy| copy.vault == vault);
+        let on_their_way: Vec<CopyNumber> = copies.map(|copy| copy.number).collect();
+        for number in on_their_way {
+            self.give_up_the_copy(number, Why::Disconnected, cx);
         }
     }
 
@@ -404,7 +437,7 @@ impl AppState {
         let Some(copy) = copies.find(|copy| copy.number == number) else {
             return;
         };
-        if matches!(copy.step, Step::GivenUp(..)) {
+        if matches!(copy.step, Step::GivenUp(..) | Step::InUse) {
             return;
         }
         copy.may_begin.store(false, Ordering::Release);
