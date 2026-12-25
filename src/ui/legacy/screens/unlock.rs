@@ -145,7 +145,8 @@ pub fn leaving(
     let place = place(shell, notice.as_ref(), window);
     let heading = wake_up.text(heading(title(cx), Some(name(vault, false, cx))), cx);
     let content = content(&place, wake_up.figure(place.figure, cx), heading);
-    let surface = cx.ds().colors.bg_window.hsla;
+    let ground = cx.ds().colors.bg_window.hsla;
+    let surface = wake_up.ground(ground, cx);
     let scene = frame()
         .child(div().flex_none().h(u(bar_above(shell))))
         .child(
@@ -157,7 +158,7 @@ pub fn leaving(
         .child(strip())
         // The slip lies under the sheet by now.
         .children(notice.map(|notice| div().flex_none().h(notice.height())));
-    wake_up.over(cx.ds().colors.bg_window.hsla, scene, window, cx)
+    wake_up.over(ground, scene, window, cx)
 }
 
 /// The content above the strip.

@@ -840,10 +840,14 @@ impl AppShell {
             return;
         };
         let end = cx.background_executor().timer(wake_up.takes());
+        // A finger can push past either end, which only the next frame would
+        // put right.
+        let scroll = &self.lock_parts.scroll;
+        let gone = gone_above(scroll).min(scroll.max_offset().y).max(px(0.));
         self.leaving = Some(Leaving {
             wake_up,
             vault: self.shown_vault_name(path, cx),
-            gone: gone_above(&self.lock_parts.scroll),
+            gone,
             _end: cx.spawn(async move |shell, cx| {
                 end.await;
                 let _ = shell.update(cx, |shell, cx| {

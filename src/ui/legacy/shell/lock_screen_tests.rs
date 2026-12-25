@@ -2167,6 +2167,7 @@ fn a_file_that_comes_while_the_vault_opens_is_said_afterwards(cx: &mut TestAppCo
 mod places {
     use super::*;
     use crate::app::settings::{TextSize, ThemeChoice};
+    use crate::ui::ds::tokens::ActiveTokens as _;
     use crate::ui::ds::{self, A11yPrefs, Appearance};
 
     /// The window as it first opens, one of the pictures, and the smallest.
@@ -2451,17 +2452,56 @@ mod places {
                 });
                 drawn.expect("the window");
                 let slept = lock.bounds(cx, "fp-ferris").expect("the figure");
-                let gone = cx.read(|cx| -lock.shell.read(cx).lock_scroll().offset().y);
+                // A finger can still push against the end, and no frame has
+                // put that right yet.
+                let gone = lock.in_window(cx, |shell, _, _| {
+                    let scroll = shell.lock_scroll();
+                    let at = scroll.offset();
+                    let further = gpui::px(if is_down { -30. } else { 30. });
+                    scroll.set_offset(at + gpui::point(gpui::px(0.), further));
+                    -at.y
+                });
                 cx.run_until_parked();
                 assert!(lock.bounds(cx, "fp-wake-up").is_some());
                 let wakes = lock.bounds(cx, "fp-ferris").expect("the figure");
                 assert_eq!(wakes, slept, "{state:?}, {high}, {gone}");
-                seen[usize::from(gone > gpui::px(1.))] += 1;
+                let is_cut = gone > gpui::px(1.);
+                assert_eq!(covers_the_edge(&lock, cx), is_cut, "{state:?}, {high}");
+                assert!(!covers_at_the_end(&lock, cx), "{state:?}, {high}");
+                seen[usize::from(is_cut)] += 1;
                 lock.view(cx).deactivate_window();
                 cx.run_until_parked();
             }
         }
         assert!(seen.iter().all(|seen| *seen > 3), "{seen:?}");
+    }
+
+    /// Whether the fade over the upper edge hides all that is behind it.
+    fn covers_the_edge(lock: &Lock, cx: &mut TestAppContext) -> bool {
+        let quads = lock.in_window(cx, |_, window, _| window.painted_quads());
+        let surface = cx.read(|cx| cx.ds().colors.bg_window.hsla);
+        let whole = gpui::linear_gradient(
+            180.,
+            gpui::linear_color_stop(surface, 0.),
+            gpui::linear_color_stop(surface.opacity(0.), 1.),
+        );
+        quads.iter().any(|quad| quad.background == whole)
+    }
+
+    /// The same for the last frame before the vault is all that is left.
+    fn covers_at_the_end(lock: &Lock, cx: &mut TestAppContext) -> bool {
+        let mut covers = None;
+        for _ in 0..500 {
+            cx.executor().advance_clock(Duration::from_millis(10));
+            cx.run_until_parked();
+            lock.in_window(cx, |_, window, _| window.refresh());
+            cx.run_until_parked();
+            if lock.bounds(cx, "fp-wake-up").is_none() {
+                return covers.expect("a frame of the wake-up");
+            }
+            covers = Some(covers_the_edge(lock, cx));
+        }
+        panic!("the lock screen never went");
     }
 
     fn scroll_down(lock: &Lock, cx: &mut TestAppContext) {
