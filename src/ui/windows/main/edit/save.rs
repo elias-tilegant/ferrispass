@@ -7,13 +7,13 @@ use super::{Editor, Key, MainView};
 use crate::app::editor::{EditKind, Unready};
 use crate::app::{EditorSave, EditorState};
 use crate::domain::CustomField;
-use crate::keepass::{EditDone, EntryField, MutationError, SaveTrouble};
+use crate::keepass::{Deleted, EditDone, EntryField, MutationError, SaveTrouble};
 use crate::tr;
 use crate::ui::errors;
 use crate::ui::vm::main::field_name;
 use crate::ui::vm::question::QUESTION_RESTS;
 use crate::ui::vm::readable::can_be_read;
-use crate::ui::vm::save::not_saved;
+use crate::ui::vm::save::{action, not_saved};
 
 /// A save that is in the vault and on its way to the file.
 pub(super) struct Saving {
@@ -150,6 +150,48 @@ impl Editor {
         }
     }
 
+    /// What the button in the bar says that saves. `None` where the same save
+    /// can never work, whatever is in the form: the line over the fields says
+    /// what helps, and the bar has "Discard" and "Close".
+    pub(super) fn save_words(&self) -> Option<SharedString> {
+        match self.deleted {
+            Some(Deleted::InTrash(_)) => return Some(tr!("editor.deleted.put_back")),
+            Some(Deleted::ForGood) => return Some(tr!("editor.deleted.save_as_new")),
+            None => {}
+        }
+        let is_the_answer = self.asks.is_some() || !self.questions.is_empty();
+        let trouble = match self.trouble() {
+            Some(trouble) if !is_the_answer => trouble,
+            _ => return Some(tr!("main.edit.save")),
+        };
+        // Whoever has just taken a large file or a long text out of this entry
+        // may have made room.
+        let made_room =
+            self.touched && matches!(trouble, SaveTrouble::TooLarge | SaveTrouble::TooMuch);
+        action(trouble).or_else(|| made_room.then(|| tr!("main.edit.save_again")))
+    }
+
+    /// The same for a narrow entry. A button that leads to a choice says so
+    /// there as well.
+    pub(super) fn save_words_in_short(&self, words: SharedString) -> SharedString {
+        let chooses = self.deleted.is_none() && self.trouble() == Some(SaveTrouble::BothChanged);
+        if chooses {
+            words
+        } else {
+            tr!("main.edit.save")
+        }
+    }
+
+    /// The keyboard goes to the next step: the button that saves, or "Close"
+    /// where there is none.
+    pub(super) fn focus_the_next_step(&self, window: &mut Window, cx: &mut App) {
+        let focus = match self.save_words() {
+            Some(_) => &self.focus.save,
+            None => &self.focus.close,
+        };
+        window.focus(focus, cx);
+    }
+
     /// What the line says when the vault does not have what was saved here any
     /// more. Whoever types everything back has nothing left to save.
     pub(super) fn replaced(&self) -> Option<SharedString> {
@@ -276,7 +318,7 @@ impl MainView {
             editor.refused = Some(editor.why_not(error));
             editor.scroll.set_offset(gpui::Point::default());
             if editor.cursor.is_none() {
-                window.focus(&editor.focus.save, cx);
+                editor.focus_the_next_step(window, cx);
             }
         }
         self.draw_page(cx);
@@ -288,7 +330,7 @@ impl MainView {
         if let Some(editor) = &mut self.editor {
             editor.times_asked += 1;
             editor.scroll.set_offset(gpui::Point::default());
-            window.focus(&editor.focus.save, cx);
+            editor.focus_the_next_step(window, cx);
         }
         self.draw_page(cx);
     }
@@ -317,7 +359,7 @@ impl MainView {
             editor.odd_date = None;
         }
         editor.other_shown = None;
-        window.focus(&editor.focus.save, cx);
+        editor.focus_the_next_step(window, cx);
         self.form_changed(window, cx);
     }
 
@@ -406,7 +448,7 @@ impl MainView {
                     // Somebody who typed on stays where they are, unless that
                     // was at the question, which is gone.
                     if was_asked || waits || !editor.touched {
-                        window.focus(&editor.focus.save, cx);
+                        editor.focus_the_next_step(window, cx);
                     }
                 }
             }
@@ -429,7 +471,7 @@ impl MainView {
                     editor.stays();
                     if was_asked || waits {
                         editor.scroll.set_offset(gpui::Point::default());
-                        window.focus(&editor.focus.save, cx);
+                        editor.focus_the_next_step(window, cx);
                     }
                 }
                 editor.touched = true;

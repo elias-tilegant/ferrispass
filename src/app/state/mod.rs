@@ -1498,7 +1498,7 @@ fn sync_status_label(status: &SyncStatus) -> Option<String> {
         )),
         SyncStatus::Conflict(_) => Some("Conflict".into()),
         SyncStatus::Failed(_) | SyncStatus::Question { .. } => Some("Sync failed".into()),
-        SyncStatus::Waiting => Some(crate::tr!("save.sync_waiting").to_string()),
+        SyncStatus::Waiting => Some(crate::tr!("main.sync.waiting").to_string()),
         SyncStatus::Reconnect { .. } => Some("Sign-in expired".into()),
     }
 }

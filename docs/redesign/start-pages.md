@@ -91,7 +91,6 @@ The old window keeps its own screen for a shared vault. Signing in again and con
 ## Still open
 
 - After a vault was removed in the settings, the main window or the welcome comes up in front of them.
-- "Unlock with a key file" opens a dialog, but has no "…" at its end.
 - ⌘M covers the words and the passwords, but a copy that waits for the next one-time code goes on waiting.
 - Closing the main window hides the first start as well.
 - "Install Command ferrispass-cli…" in the menu says in the main window what came of it, so nobody sees that while this is the only window. The settings have a row for the command once it is installed, but do not say why it was not.

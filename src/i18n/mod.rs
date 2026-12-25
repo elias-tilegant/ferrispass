@@ -185,10 +185,12 @@ const CATALOGUES: &[(&str, &str)] = &[
     ("kit.yml", include_str!("../../locales/kit.yml")),
     ("lock.yml", include_str!("../../locales/lock.yml")),
     ("main.yml", include_str!("../../locales/main.yml")),
+    ("menu.yml", include_str!("../../locales/menu.yml")),
     ("menubar.yml", include_str!("../../locales/menubar.yml")),
     ("msg.yml", include_str!("../../locales/msg.yml")),
     ("news.yml", include_str!("../../locales/news.yml")),
     ("quick.yml", include_str!("../../locales/quick.yml")),
+    ("refused.yml", include_str!("../../locales/refused.yml")),
     ("save.yml", include_str!("../../locales/save.yml")),
     ("save_file.yml", include_str!("../../locales/save_file.yml")),
     ("security.yml", include_str!("../../locales/security.yml")),
@@ -198,6 +200,7 @@ const CATALOGUES: &[(&str, &str)] = &[
     ),
     ("start.yml", include_str!("../../locales/start.yml")),
     ("switcher.yml", include_str!("../../locales/switcher.yml")),
+    ("typing.yml", include_str!("../../locales/typing.yml")),
     ("versions.yml", include_str!("../../locales/versions.yml")),
 ];
 

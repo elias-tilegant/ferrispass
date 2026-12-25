@@ -11,8 +11,8 @@ lock:
   # A notice in a window that opens after the lock, when a save the lock was
   # waiting for has failed meanwhile.
   not_saved:
-    en: FerrisPass is locked, but the last changes to %{vault} could not be saved.
-    de: FerrisPass ist gesperrt, aber die letzten Änderungen an %{vault} konnten nicht gesichert werden.
+    en: The last changes to “%{vault}” are not in its file yet. FerrisPass still has them, so don’t quit it yet.
+    de: Die letzten Änderungen an „%{vault}“ stehen noch nicht in der Datei. FerrisPass hat sie noch, beende es also noch nicht.
   # The vault's name, when another one the app knows has the same name.
   vault_in_folder:
     en: "%{vault} in %{folder}"
@@ -27,8 +27,8 @@ lock:
   key_file:
     # The button that brings up the field, for a vault that may need one.
     use:
-      en: Unlock with a key file
-      de: Mit Schlüsseldatei entsperren
+      en: Choose key file…
+      de: Schlüsseldatei wählen …
     label:
       en: Key file
       de: Schlüsseldatei
@@ -91,14 +91,14 @@ lock:
         en: "%{count} threads"
         de: "%{count} Threads"
   sensor_out_of_reach:
-    en: Touch ID isn't in reach right now, for example because the lid is closed.
+    en: Touch ID isn’t in reach right now, for example because the lid is closed.
     de: Touch ID ist gerade nicht erreichbar, zum Beispiel weil der Deckel zu ist.
   caps_lock:
     en: Caps Lock is on.
     de: Die Feststelltaste ist an.
   # From the third wrong password on. There is no way around a forgotten one.
   written_down:
-    en: The master password can't be reset. Check whether you wrote it down.
+    en: The master password can’t be reset. Check whether you wrote it down.
     de: Das Master-Passwort lässt sich nicht zurücksetzen. Sieh nach, ob du es notiert hast.
   touch_id:
     enable:
@@ -113,13 +113,13 @@ lock:
       de: Touch ID vergessen
     # Said over the vault, which is unlocked by then.
     enable_failed:
-      en: Touch ID couldn't be enabled. Try again the next time you unlock this vault.
+      en: Touch ID couldn’t be enabled. Try again the next time you unlock this vault.
       de: Touch ID ließ sich nicht einschalten. Versuch es beim nächsten Entsperren dieses Tresors noch einmal.
   # macOS shields what is typed into the field from other apps, unless it
   # refuses to.
   secure_input_refused:
-    en: Other apps could read what you type into this field. macOS refused to protect it.
-    de: Andere Apps könnten mitlesen, was du in dieses Feld tippst. macOS hat den Schutz abgelehnt.
+    en: macOS does not protect this field right now, so another app could read what you type. Quit apps you don’t trust before you go on.
+    de: macOS schützt dieses Feld gerade nicht. Ein anderes Programm könnte mitlesen, was du tippst. Beende Programme, denen du nicht traust, bevor du weitermachst.
   # While a change is not in its file yet: the lock waits for the save, and
   # nobody can see the vault. Why a save failed is in save.yml.
   waiting:
@@ -135,19 +135,19 @@ lock:
       de: Änderungen verwerfen …
     lost:
       one:
-        en: The changes that aren't saved are lost for good.
+        en: The changes that aren’t saved are lost forever.
         de: Die nicht gesicherten Änderungen gehen endgültig verloren.
       other:
-        en: The changes that aren't saved are lost for good, in %{count} vaults.
+        en: The changes that aren’t saved are lost forever, in %{count} vaults.
         de: Die nicht gesicherten Änderungen gehen endgültig verloren, in %{count} Tresoren.
     discard_now:
-      en: Yes, discard them
-      de: Ja, verwerfen
+      en: Discard changes
+      de: Änderungen verwerfen
     # A save is replacing the file at this moment. One that never ends can
     # only be left by quitting FerrisPass by force.
     publishing:
-      en: The file is being written right now, and that can't be stopped. If its storage no longer answers, only Force Quit in macOS helps. The changes may be in the file by then.
-      de: Die Datei wird gerade geschrieben, das lässt sich nicht abbrechen. Antwortet ihr Speicherort nicht mehr, hilft nur, FerrisPass in macOS sofort zu beenden. Die Änderungen können dann schon in der Datei sein.
+      en: The file is being written right now, and that can’t be stopped. If its storage no longer answers, only “Force Quit” in the Apple menu helps. The changes may be in the file by then.
+      de: Die Datei wird gerade geschrieben, das lässt sich nicht abbrechen. Antwortet ihr Speicherort nicht mehr, hilft nur „Sofort beenden“ im Apple-Menü. Die Änderungen können dann schon in der Datei sein.
   choose_vault:
     en: Choose another vault
     de: Anderen Tresor wählen
@@ -162,8 +162,8 @@ lock:
       en: Enter the master password.
       de: Gib das Master-Passwort ein.
     with_key_file:
-      en: The password or the key file doesn't match, or the vault file is damaged.
-      de: Das Passwort oder die Schlüsseldatei passt nicht, oder die Tresor-Datei ist beschädigt.
+      en: The password or the key file doesn’t match. If you are sure both are right, the vault file may be damaged.
+      de: Das Passwort oder die Schlüsseldatei passt nicht. Bist du sicher, dass beides stimmt, ist vielleicht die Tresor-Datei beschädigt.
     saved_password:
       en: The password saved for Touch ID no longer matches. Enter the master password.
       de: Das für Touch ID gespeicherte Passwort passt nicht mehr. Gib das Master-Passwort ein.
@@ -171,56 +171,56 @@ lock:
     # somebody has changed the password or the key file of the file in the
     # meantime.
     only_the_file:
-      en: This opens only the file. Your unsaved changes open with the earlier password or key file.
-      de: Damit öffnest du nur die Datei. Deine nicht gesicherten Änderungen öffnest du mit dem bisherigen Passwort oder der bisherigen Schlüsseldatei.
+      en: This matches the file, but unsaved changes are still waiting here. Unlock with the earlier password or key file, or discard the changes.
+      de: Das passt zur Datei, aber hier warten noch nicht gesicherte Änderungen. Entsperre mit dem bisherigen Passwort oder der bisherigen Schlüsseldatei, oder verwirf die Änderungen.
     key_file:
-      en: The key file can't be read. Check its path.
-      de: Die Schlüsseldatei lässt sich nicht lesen. Prüf ihren Pfad.
+      en: The key file can’t be read. Check that it is still in its place and that it is the right one.
+      de: Die Schlüsseldatei lässt sich nicht lesen. Prüf, ob sie noch an ihrem Platz liegt und ob es die richtige ist.
     not_allowed:
-      en: macOS doesn't let FerrisPass read this file. Check its permissions in Finder.
-      de: macOS lässt FerrisPass diese Datei nicht lesen. Prüf ihre Rechte im Finder.
+      en: macOS doesn’t let FerrisPass read this file. Look in System Settings under “Privacy & Security”, “Files & Folders”, and check the permissions of the file in Finder.
+      de: macOS lässt FerrisPass diese Datei nicht lesen. Schau in den Systemeinstellungen unter „Datenschutz & Sicherheit“, „Dateien & Ordner“ nach und prüf die Rechte der Datei im Finder.
     format:
-      en: FerrisPass can't read this older KeePass format. KeePassXC can convert the file.
+      en: FerrisPass can’t read this older KeePass format. KeePassXC can convert the file.
       de: FerrisPass kann dieses ältere KeePass-Format nicht lesen. KeePassXC kann die Datei umwandeln.
     not_a_vault:
       en: This is not a KeePass file, or it is damaged.
       de: Das ist keine KeePass-Datei, oder sie ist beschädigt.
     damaged:
       en: The vault file is damaged. Put back a good copy, from a backup or from your cloud provider.
-      de: Die Tresor-Datei ist beschädigt. Leg eine gute Kopie zurück, aus einer Sicherungskopie oder von deinem Cloud-Anbieter.
+      de: Die Tresor-Datei ist beschädigt. Leg eine gute Kopie zurück, aus einem Backup oder von deinem Cloud-Anbieter.
     unreadable:
-      en: The vault file couldn't be read. Try again.
+      en: The vault file couldn’t be read. Try again.
       de: Die Tresor-Datei ließ sich nicht lesen. Versuch es noch einmal.
     memory:
-      en: Unlocking this vault needs more than %{limit} of memory. FerrisPass doesn't allow that, because your Mac could run out of it.
-      de: Diesen Tresor zu entsperren braucht mehr als %{limit} Arbeitsspeicher. FerrisPass lässt das nicht zu, weil er deinem Mac ausgehen könnte.
+      en: Unlocking this vault needs more than %{limit} of memory, and FerrisPass doesn’t allow that. In KeePassXC you can lower the encryption settings.
+      de: Diesen Tresor zu entsperren braucht mehr als %{limit} Arbeitsspeicher, und das lässt FerrisPass nicht zu. Setz in KeePassXC die Verschlüsselungseinstellungen herab.
     too_long:
-      en: Unlocking this file would take far longer than any vault needs. FerrisPass doesn't start it.
-      de: Diese Datei zu entsperren würde viel länger dauern, als ein Tresor je braucht. FerrisPass fängt damit nicht an.
+      en: Unlocking this file would take far longer than any vault needs. FerrisPass doesn’t start it. In KeePassXC you can lower the encryption settings.
+      de: Diese Datei zu entsperren würde viel länger dauern, als ein Tresor je braucht. FerrisPass fängt damit nicht an. Setz in KeePassXC die Verschlüsselungseinstellungen herab.
     too_large:
-      en: This file is larger than %{limit}. FerrisPass doesn't read files of that size.
+      en: This file is larger than %{limit}. FerrisPass doesn’t read files of that size.
       de: Diese Datei ist größer als %{limit}. So große Dateien liest FerrisPass nicht.
     # The file is no larger than others, but what comes out of it is.
     too_much:
-      en: There is more in this vault than FerrisPass can hold in memory. The file isn't damaged.
+      en: There is more in this vault than FerrisPass can hold in memory. The file isn’t damaged.
       de: In diesem Tresor steckt mehr, als FerrisPass im Arbeitsspeicher halten kann. Die Datei ist nicht beschädigt.
     too_deep:
-      en: The folders in this vault are nested deeper than FerrisPass can show. The file isn't damaged.
+      en: The folders in this vault are nested deeper than FerrisPass can show. The file isn’t damaged.
       de: Die Ordner in diesem Tresor sind tiefer verschachtelt, als FerrisPass zeigen kann. Die Datei ist nicht beschädigt.
     not_recognized:
-      en: Touch ID didn't recognize you. Try again or use the master password.
+      en: Touch ID didn’t recognize you. Try again or use the master password.
       de: Touch ID hat dich nicht erkannt. Versuch es noch einmal oder nimm das Master-Passwort.
     touch_id_gone:
       en: Touch ID is no longer set up for this vault. Enter the master password.
       de: Touch ID ist für diesen Tresor nicht mehr eingerichtet. Gib das Master-Passwort ein.
     # The quick access panel says it without the name, under quick.locked.
     file_missing:
-      en: The file %{vault} is no longer where it was.
-      de: Die Datei %{vault} liegt nicht mehr dort, wo sie war.
+      en: The file “%{vault}” is no longer where it was. Put it back, connect its disk, or choose it in its new place.
+      de: Die Datei „%{vault}“ liegt nicht mehr dort, wo sie war. Leg sie zurück, schließ ihr Laufwerk an oder wähl sie an ihrem neuen Ort aus.
     # "Forget Touch ID" failed.
     touch_id_kept:
       en: The password is still in the keychain, and Touch ID stays on for this vault. Try again.
       de: Das Passwort liegt noch im Schlüsselbund, und Touch ID bleibt für diesen Tresor an. Versuch es noch einmal.
     touch_id_failed:
-      en: Touch ID didn't work. Try again or use the master password.
+      en: Touch ID didn’t work. Try again or use the master password.
       de: Touch ID hat nicht geklappt. Versuch es noch einmal oder nimm das Master-Passwort.

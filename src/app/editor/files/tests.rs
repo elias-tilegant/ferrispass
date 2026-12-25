@@ -120,13 +120,13 @@ fn the_error_names_the_file_and_the_limit() {
     let text = FileTrouble::TooLarge("Scan.pdf".into()).text();
     assert_eq!(
         text,
-        "'Scan.pdf' is too large. A file in an entry can have up to 10 MB."
+        "“Scan.pdf” is too large. A file in an entry can be up to 10 MB."
     );
     for trouble in [
         FileTrouble::NotAFile("Scan.pdf".into()),
         FileTrouble::Unreadable("Scan.pdf".into()),
     ] {
-        assert!(trouble.text().contains("'Scan.pdf'"));
+        assert!(trouble.text().contains("“Scan.pdf”"));
     }
 }
 
@@ -147,17 +147,17 @@ fn a_removed_file_is_said_to_stay() {
     assert_eq!(editor.after_removal(true), None, "it was never saved");
 
     editor.remove_file("key.pem");
-    let one = "The removed file stays under Earlier versions.";
+    let one = "The removed file stays under “Earlier versions”.";
     assert_eq!(editor.after_removal(true).as_deref(), Some(one));
     assert_eq!(editor.after_removal(false), None);
     editor.add_file(file("key.pem", "another key"));
     let replaced = editor.after_removal(true);
     assert_eq!(replaced.as_deref(), Some(one), "the old one is meant");
     editor.remove_file("Contract.pdf");
-    let two = "The removed files stay under Earlier versions.";
+    let two = "The removed files stay under “Earlier versions”.";
     assert_eq!(editor.after_removal(true).as_deref(), Some(two));
     crate::i18n::shown_in::with(Language::German, || {
-        let two = "Die entfernten Dateien bleiben unter Frühere Versionen.";
+        let two = "Die entfernten Dateien bleiben unter „Frühere Versionen“.";
         assert_eq!(editor.after_removal(true).as_deref(), Some(two));
     });
 

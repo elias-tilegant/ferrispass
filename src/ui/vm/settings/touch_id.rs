@@ -302,7 +302,10 @@ mod tests {
         let on = vec![vault("one", false, true), vault("two", true, false)];
         let on = group(true, on).expect("it is shown");
         assert!(on.mac_password.is_some_and(|row| row.on));
-        assert!(on.about.contains("holds the master password for this"));
+        assert!(
+            on.about
+                .contains("The master password is in your login keychain")
+        );
         assert!(on.limit.is_some());
         assert_eq!(on.limit, off.limit, "it is said either way");
         let both = vec![vault("one", true, true), vault("two", true, false)];

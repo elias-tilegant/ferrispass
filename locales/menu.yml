@@ -1,0 +1,121 @@
+_version: 2
+# The menus at the top of the screen. English writes them with capitals, as
+# every app on a Mac does, so they have words of their own and not the ones in
+# action.yml. The menu of the FerrisPass icon in the menu bar is not here, it
+# is in menubar.yml. What macOS names in every app has the name macOS gives it.
+menu:
+  app:
+    about:
+      en: About FerrisPass
+      de: Über FerrisPass
+    settings:
+      en: Settings…
+      de: Einstellungen …
+    lock_all:
+      en: Lock Everything
+      de: Alles sperren
+    quit:
+      en: Quit FerrisPass
+      de: FerrisPass beenden
+  file:
+    title:
+      en: File
+      de: Ablage
+    switch_vault:
+      en: Switch Vault…
+      de: Tresor wechseln …
+    save_vault:
+      en: Save Vault
+      de: Tresor sichern
+    close_window:
+      en: Close Window
+      de: Fenster schließen
+  edit:
+    title:
+      en: Edit
+      de: Bearbeiten
+    undo:
+      en: Undo
+      de: Widerrufen
+    redo:
+      en: Redo
+      de: Wiederholen
+    cut:
+      en: Cut
+      de: Ausschneiden
+    copy:
+      en: Copy
+      de: Kopieren
+    paste:
+      en: Paste
+      de: Einsetzen
+    select_all:
+      en: Select All
+      de: Alles auswählen
+    new_entry:
+      en: New Entry
+      de: Neuer Eintrag
+    new_folder:
+      en: New Folder
+      de: Neuer Ordner
+    edit_entry:
+      en: Edit Entry
+      de: Eintrag bearbeiten
+    duplicate_entry:
+      en: Duplicate Entry
+      de: Eintrag duplizieren
+    move_entry:
+      en: Move Entry to Folder…
+      de: Eintrag in Ordner verschieben …
+    entry_to_trash:
+      en: Move Entry to Trash
+      de: Eintrag in den Papierkorb legen
+    copy_user:
+      en: Copy User Name
+      de: Benutzer kopieren
+    copy_password:
+      en: Copy Password
+      de: Passwort kopieren
+    copy_code:
+      en: Copy One-Time Code
+      de: Einmalcode kopieren
+    copy_address:
+      en: Copy Address
+      de: Adresse kopieren
+    type_elsewhere:
+      en: Type into Another Window
+      de: In anderes Fenster tippen
+  view:
+    title:
+      en: View
+      de: Darstellung
+    find:
+      en: Find in Vault
+      de: Im Tresor suchen
+    light_or_dark:
+      en: Change Appearance
+      de: Darstellung wechseln
+    sync_settings:
+      en: Sync Settings…
+      de: Abgleich einstellen …
+  window:
+    # macOS adds the open windows to the menu with this name.
+    title:
+      en: Window
+      de: Fenster
+    minimize:
+      en: Minimize
+      de: Im Dock ablegen
+    open_app:
+      en: Open FerrisPass
+      de: FerrisPass öffnen
+    quick_access:
+      en: Quick Access
+      de: Schnellzugriff
+  help:
+    title:
+      en: Help
+      de: Hilfe
+    whats_new:
+      en: What’s New
+      de: Was ist neu

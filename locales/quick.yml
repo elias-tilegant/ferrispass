@@ -74,10 +74,11 @@ quick:
       text:
         en: Selected text copied
         de: Markierter Text kopiert
-    # Follows what was copied, as in "Password copied · cleared in 10 s".
+    # Follows what was copied, as in "Password copied · 10 s left".
     clears_in:
-      en: cleared in %{seconds} s
-      de: wird in %{seconds} s geleert
+      en: "%{seconds} s left"
+      de: noch %{seconds} s
+    # Here, and at the field in the main window.
     cleared:
       en: Clipboard cleared
       de: Zwischenablage geleert
@@ -94,7 +95,7 @@ quick:
       de: Deine Eingabe wurde verworfen.
     # When other vaults are parked, the panel only searches the open one.
     other_vaults:
-      en: Other vaults aren't searched
+      en: Other vaults aren’t searched
       de: Andere Tresore werden nicht durchsucht
   # In the place of what ⏎ does, before anything happens to a production
   # system: the same key once more is the answer. What it is about follows in
@@ -138,7 +139,7 @@ quick:
       de: Passwort
     user_name:
       en: User name
-      de: Benutzername
+      de: Benutzer
     address:
       en: Address
       de: Adresse
@@ -153,16 +154,16 @@ quick:
       de: Alles zum Kopieren steht unter Aktionen.
     # The same place, for a note. The panel never shows its text.
     note:
-      en: You read the note in FerrisPass.
+      en: Open FerrisPass to read this note.
       de: Die Notiz liest du in FerrisPass.
   # The page in the place of the results: a title, a sentence and buttons.
   empty:
     text:
-      en: Nothing is saved in %{vault} yet
-      de: In %{vault} ist noch nichts gespeichert
+      en: There is no entry in “%{vault}” yet
+      de: In „%{vault}“ ist noch kein Eintrag
     hint:
       en: Entries you save show up here.
-      de: Einträge, die du speicherst, erscheinen hier.
+      de: Einträge, die du sicherst, erscheinen hier.
   no_match:
     text:
       en: No match in %{vault}
@@ -189,7 +190,7 @@ quick:
       en: Your search starts once the vaults are unlocked.
       de: Deine Suche startet nach dem Entsperren.
     failed:
-      en: Unlocking didn't work. Try again, or open FerrisPass.
+      en: Unlocking didn’t work. Try again, or open FerrisPass.
       de: Entsperren hat nicht geklappt. Versuch es noch einmal oder öffne FerrisPass.
     expired:
       en: After 30 seconds, what you typed was discarded. You can type it again.
@@ -223,7 +224,7 @@ quick:
       de: Mit Mac-Passwort entsperren
     # In the place of the title.
     not_set_up:
-      en: FerrisPass isn't set up yet
+      en: FerrisPass isn’t set up yet
       de: FerrisPass ist noch nicht eingerichtet
     set_up_first:
       en: Create or add your first vault in the main window.
@@ -243,28 +244,28 @@ quick:
       de: Dieser Eintrag hat keine Website zum Öffnen.
     copy_failed:
       password:
-        en: The password couldn't be copied.
+        en: The password couldn’t be copied.
         de: Das Passwort ließ sich nicht kopieren.
       user:
-        en: The user name couldn't be copied.
+        en: The user name couldn’t be copied.
         de: Der Benutzer ließ sich nicht kopieren.
       one_time_code:
-        en: The one-time code couldn't be copied.
+        en: The one-time code couldn’t be copied.
         de: Der Einmalcode ließ sich nicht kopieren.
       address:
-        en: The address couldn't be copied.
+        en: The address couldn’t be copied.
         de: Die Adresse ließ sich nicht kopieren.
       network:
-        en: The network couldn't be copied.
+        en: The network couldn’t be copied.
         de: Das Netzwerk ließ sich nicht kopieren.
       card_number:
-        en: The card number couldn't be copied.
+        en: The card number couldn’t be copied.
         de: Die Kartennummer ließ sich nicht kopieren.
       pin:
-        en: The PIN couldn't be copied.
+        en: The PIN couldn’t be copied.
         de: Die PIN ließ sich nicht kopieren.
       security_code:
-        en: The security code couldn't be copied.
+        en: The security code couldn’t be copied.
         de: Die Prüfnummer ließ sich nicht kopieren.
     # The key for a copy was pressed, and the entry has no such value.
     nothing_to_copy:
@@ -273,32 +274,32 @@ quick:
         de: Dieser Eintrag hat kein Passwort.
       user:
         en: No user name is saved in this entry.
-        de: In diesem Eintrag steht kein Benutzer.
+        de: Dieser Eintrag hat keinen Benutzer.
       one_time_code:
         en: No one-time code is set up in this entry.
         de: Dieser Eintrag hat keinen Einmalcode.
       address:
         en: No address is saved in this entry.
-        de: In diesem Eintrag ist keine Adresse gespeichert.
+        de: Dieser Eintrag hat keine Adresse.
       network:
         en: No network is saved in this entry.
-        de: Dieser Eintrag nennt kein Netzwerk.
+        de: Dieser Eintrag hat kein Netzwerk.
       card_number:
         en: No card number is saved in this entry.
-        de: Eine Kartennummer fehlt in diesem Eintrag.
+        de: Dieser Eintrag hat keine Kartennummer.
       pin:
         en: No PIN is saved in this entry.
-        de: Eine PIN fehlt in diesem Eintrag.
+        de: Dieser Eintrag hat keine PIN.
       security_code:
         en: No security code is saved in this entry.
-        de: Eine Prüfnummer fehlt in diesem Eintrag.
+        de: Dieser Eintrag hat keine Prüfnummer.
     sign_in_failed:
-      en: SAP GUI didn't start.
+      en: SAP GUI didn’t start.
       de: SAP GUI ließ sich nicht starten.
     # A character of the password can't go into SAP GUI's launch file.
     # The sentence never says which one.
     password_refused:
-      en: SAP GUI can't use this password. Copy it instead.
+      en: SAP GUI can’t use this password. Copy it instead.
       de: SAP GUI nimmt dieses Passwort nicht an. Kopiere es.
   # The name of the search field for VoiceOver.
   header:

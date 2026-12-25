@@ -163,7 +163,7 @@ impl Again {
         self.code()
     }
 
-    /// "The browser says no". Microsoft tells FerrisPass nothing about that.
+    /// "Get help with signing in". Microsoft tells FerrisPass nothing about that.
     pub fn browser_says_no(&mut self) {
         if self.page == Page::Browser {
             self.go(Page::Blocked);

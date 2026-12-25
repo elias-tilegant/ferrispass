@@ -1367,7 +1367,7 @@ fn place_parts(cx: &App) -> Div {
             "a vault that needs somebody",
             PlaceRow::new("p10", team())
                 .vault(team_mark(cx))
-                .attention(say("Anmelden nötig", "Sign-in needed")),
+                .attention(say("Anmeldung nötig", "Sign-in needed")),
         ),
         (
             "words and a count",
@@ -1437,7 +1437,7 @@ fn place_parts(cx: &App) -> Div {
                 sync(
                     "s3",
                     SyncState::SignInNeeded,
-                    say("Anmelden nötig", "Sign-in needed"),
+                    say("Anmeldung nötig", "Sign-in needed"),
                 )
                 .open(true),
             ),
@@ -1482,14 +1482,17 @@ fn news() -> Voice {
 /// What VoiceOver reads out when a password was copied.
 fn copied_says() -> SharedString {
     say(
-        "Passwort kopiert, wird in 10 Sekunden gelöscht",
-        "Password copied, cleared in 10 seconds",
+        "Passwort kopiert, noch 10 Sekunden in der Zwischenablage",
+        "Password copied, on the clipboard for 10 seconds",
     )
 }
 
 fn copy_runs() -> Voice {
     Voice::Copied {
-        words: say("Passwort kopiert, noch 7 s", "Password copied, 7 s left"),
+        words: [
+            say("Passwort kopiert, noch 7 s", "Password copied, 7 s left"),
+            say("Kopiert, noch 7 s", "Copied, 7 s left"),
+        ],
         says: copied_says(),
         clear: Box::new(
             QuietVerb::new("clear-copy", say("Jetzt leeren", "Clear now")).on_click(|_, _, _| {}),
@@ -1671,7 +1674,7 @@ fn head_parts(shape: EntryShape, samples: &Samples, cx: &App) -> Vec<Div> {
     let needs = |id: &'static str, words| StateLine::needs(id, words);
     let missing = say(
         "Zum Anmelden fehlt noch die Systemnummer.",
-        "The system number is still missing to sign in.",
+        "Signing in still needs the system number.",
     );
     let handed = say(
         "An SAP GUI übergeben, 10:44. Startdatei wird in 30 s gelöscht.",
@@ -1686,11 +1689,8 @@ fn head_parts(shape: EntryShape, samples: &Samples, cx: &App) -> Vec<Div> {
         "SAP GUI is not installed on this Mac.",
     );
     let change = || {
-        QuietVerb::new(
-            "change-password",
-            say("Passwort wechseln", "Change password"),
-        )
-        .on_click(|_, _, _| {})
+        QuietVerb::new("change-password", say("Passwort ändern", "Change password"))
+            .on_click(|_, _, _| {})
     };
     vec![
         part("title", sap_title("t1", shape, cx)),
@@ -1792,7 +1792,7 @@ fn head_parts(shape: EntryShape, samples: &Samples, cx: &App) -> Vec<Div> {
             MainAction::new(
                 "a3",
                 shape,
-                say("Ja, in NHP 100 anmelden", "Yes, sign in to NHP 100"),
+                say("Trotzdem in NHP 100 anmelden", "Sign in to NHP 100 anyway"),
             )
             .second(
                 QuietVerb::new("cancel-question", say("Abbrechen", "Cancel"))
@@ -1886,10 +1886,7 @@ fn value_parts(shape: EntryShape) -> Vec<Div> {
         ),
         part(
             "cleared",
-            password_line("v9", shape).cleared(
-                say("Gelöscht", "Cleared"),
-                say("Zwischenablage geleert", "Clipboard cleared"),
-            ),
+            password_line("v9", shape).cleared(say("Zwischenablage geleert", "Clipboard cleared")),
         ),
         part("a one-time code", code_line("v10", shape, 18)),
         part("its last seconds", code_line("v11", shape, 4)),

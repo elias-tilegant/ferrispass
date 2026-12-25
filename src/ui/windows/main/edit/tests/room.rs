@@ -6,6 +6,8 @@ use gpui::{Bounds, Pixels, px, size};
 use super::*;
 use crate::app::kinds::KEY_ROLE;
 use crate::app::settings::{TextSize, ThemeChoice};
+use crate::i18n::{Language, shown_in};
+use crate::keepass::SaveTrouble;
 use crate::ui::ds;
 
 const LONG: &str = "Verwaltung der Eigentümergemeinschaft Hafenstraße 12 bis 18";
@@ -114,4 +116,19 @@ fn the_bar_keeps_its_verbs(cx: &mut TestAppContext) {
     whole(cx, "asks");
     app.keys(cx, "escape cmd-s");
     whole(cx, "failed");
+    // The longest word the last button has, and it is not cut to "Save".
+    for language in [Language::English, Language::German] {
+        shown_in::with(language, || {
+            app.state.update(cx, |state, cx| {
+                state.pretend_the_reason_is(SaveTrouble::BothChanged, cx);
+            });
+            whole(cx, "to choose");
+            let height = |cx: &mut TestAppContext, part| app.at(cx, part).expect(part).size.height;
+            let (verbs, save) = (height(cx, "fp-edit-verbs"), height(cx, "fp-save-button"));
+            assert!(verbs < save * 2., "{language:?}: two rows, {verbs:?}");
+            app.state.update(cx, |state, cx| {
+                state.pretend_the_reason_is(SaveTrouble::NoRoom, cx);
+            });
+        });
+    }
 }

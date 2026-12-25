@@ -39,7 +39,7 @@
       "keys": "cmd-c",
       "text": {
         "de": "kopiert jetzt den Benutzer, nicht mehr das Passwort.",
-        "en": "now copies the user, no longer the password."
+        "en": "now copies the user name, no longer the password."
       }
     },
     {

@@ -129,11 +129,14 @@ impl MainView {
             Says::Copied(copied, Face::Running(seconds)) => {
                 let after = copied.clears_after.map_or(seconds, |time| time.as_secs());
                 Voice::Copied {
-                    words: tr!(
-                        "main.head.copied_field",
-                        field = copied.label,
-                        seconds = seconds
-                    ),
+                    words: [
+                        tr!(
+                            "main.head.copied_field",
+                            field = copied.label,
+                            seconds = seconds
+                        ),
+                        tr!("main.head.copied", seconds = seconds),
+                    ],
                     says: tp!(
                         "main.head.copied_says",
                         usize::try_from(after).unwrap_or(usize::MAX),
@@ -145,7 +148,7 @@ impl MainView {
                     ),
                 }
             }
-            Says::Copied(_, Face::Cleared) => Voice::News(tr!("main.head.cleared"), None),
+            Says::Copied(_, Face::Cleared) => Voice::News(tr!("quick.footer.cleared"), None),
             Says::Copied(copied, _) => {
                 Voice::News(tr!("main.head.copied_kept", field = copied.label), None)
             }

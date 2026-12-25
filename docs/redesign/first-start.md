@@ -77,9 +77,10 @@ Somebody pastes a link to a file in SharePoint or OneDrive, signs in to Microsof
 
 | What stands in the way | Where it leads |
 |---|---|
-| the organization has to allow the app, or blocks codes | "The IT can help", with a text to copy: the organization, the app ID and the permissions |
+| the organization has to allow the app, or blocks codes | "IT can help here", with a text to copy: the organization, the app ID and the permissions |
 | Microsoft refuses, and nobody knows of an organization | what somebody can try: a new code, another account, asking whoever manages the account |
-| the account may not open the file, or not search for files | the account that was used, and another one to try |
+| the account may not open the file | the account that was used, and another one to try |
+| the account may not search for files | the link, which works without a search, or another account |
 | no vault behind the link | back to the link, with what kind it has to be |
 | a vault of the list is gone | the list, which can be asked for again |
 | the code ran out | the same page without the code and with a button for a new one. The button works before that as well, and the old code counts no more |

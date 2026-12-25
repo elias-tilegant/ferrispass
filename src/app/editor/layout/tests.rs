@@ -73,7 +73,7 @@ fn each_kind_has_its_fields_in_its_order() {
     for (kind, lines) in [
         (
             EditKind::Login,
-            vec!["Website", "User", "Password", "Notes"],
+            vec!["Website", "User name", "Password", "Notes"],
         ),
         (EditKind::Note, vec!["Note"]),
         (EditKind::Wifi, vec!["Network", "Password", "Notes"]),
@@ -89,17 +89,23 @@ fn each_kind_has_its_fields_in_its_order() {
         ),
         (
             EditKind::Server,
-            vec!["Address", "Connect with, Port", "User", "Password", "Notes"],
+            vec![
+                "Address",
+                "Connect with, Port",
+                "User name",
+                "Password",
+                "Notes",
+            ],
         ),
         (
             EditKind::Remote,
-            vec!["App, Portal", "User", "Password", "Notes"],
+            vec!["App, Portal", "User name", "Password", "Notes"],
         ),
         (
             EditKind::Sap,
             vec![
                 "SID, SAP client, System number",
-                "User",
+                "User name",
                 "Password",
                 "Role, System line",
                 "Server",
@@ -198,7 +204,10 @@ fn changing_the_kind_loses_nothing() {
 fn a_value_without_a_field_keeps_the_name_it_had() {
     let mut mail = editor(&login());
     mail.set_kind(EditKind::Note);
-    assert_eq!(labels(&mail), ["Note", "-Website", "-User", "-Password"]);
+    assert_eq!(
+        labels(&mail),
+        ["Note", "-Website", "-User name", "-Password"]
+    );
     mail.set_kind(EditKind::Sap);
     assert_eq!(labels(&mail)[5..], ["-Website", "Notes"]);
 
@@ -564,7 +573,7 @@ fn what_is_not_there_can_be_added_and_removed() {
         mail.remove(slot);
     }
     assert!(!mail.has_changes());
-    assert_eq!(labels(&mail), ["Website", "User", "Password", "Notes"]);
+    assert_eq!(labels(&mail), ["Website", "User name", "Password", "Notes"]);
 
     // A note offers less, and shows what it has all the same.
     let note = EntryDraft {
@@ -642,7 +651,7 @@ fn an_empty_field_of_another_kind_is_not_shown() {
     let mail = editor(&mail);
     assert_eq!(
         labels(&mail),
-        ["Website", "User", "Password", "-Empty", "Notes"]
+        ["Website", "User name", "Password", "-Empty", "Notes"]
     );
     assert!(!mail.has_changes());
 }

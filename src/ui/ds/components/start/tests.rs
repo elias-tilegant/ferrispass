@@ -166,7 +166,7 @@ fn hints_are_read_out_politely(cx: &mut TestAppContext) {
                 "That would be guessed quickly.",
                 Some("Too short.".into()),
             ))
-            .child(Hint::danger("c", "The third word was a different one.").then("Look again."))
+            .child(Hint::danger("c", "The third word was different.").then("Look again."))
             .child(Hint::known(
                 "d",
                 FpIcon::Security,
@@ -180,10 +180,7 @@ fn hints_are_read_out_politely(cx: &mut TestAppContext) {
         [
             ("The link points to a file.", Live::Polite),
             ("That would be guessed quickly. Too short.", Live::Polite),
-            (
-                "The third word was a different one. Look again.",
-                Live::Polite
-            ),
+            ("The third word was different. Look again.", Live::Polite),
         ]
     );
     let quiet: Vec<&str> = (heard.iter())

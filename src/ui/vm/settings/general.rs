@@ -146,11 +146,7 @@ impl Facts {
                 choices: choices(
                     [ThemeChoice::System, ThemeChoice::Light, ThemeChoice::Dark],
                     self.theme,
-                    |theme| match theme {
-                        ThemeChoice::System => tr!("app_settings.look.system"),
-                        ThemeChoice::Light => tr!("app_settings.look.light"),
-                        ThemeChoice::Dark => tr!("app_settings.look.dark"),
-                    },
+                    look_name,
                 ),
             },
             text_size: Options {
@@ -409,6 +405,14 @@ pub fn switch_look_at_launch(on: bool, cx: &mut App) {
     change(cx, |settings| settings.auto_update_check_enabled = on);
 }
 
+pub(crate) fn look_name(look: ThemeChoice) -> SharedString {
+    match look {
+        ThemeChoice::System => tr!("app_settings.look.system"),
+        ThemeChoice::Light => tr!("app_settings.look.light"),
+        ThemeChoice::Dark => tr!("app_settings.look.dark"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -535,7 +539,7 @@ mod tests {
     #[test]
     fn a_version_goes_from_here_to_ready() {
         let found = row(UpdateStatus::Available(info("99.1.0", "- Faster")), None);
-        assert_eq!(found.name, "Version 99.1 is here");
+        assert_eq!(found.name, "Version 99.1 is available");
         assert_eq!(
             actions(&found),
             [UpdateAction::WhatsNew, UpdateAction::Install]

@@ -1091,7 +1091,7 @@ fn title_user_address_and_notes_are_shown_also_when_the_vault_protects_them() {
     assert_eq!(
         names,
         [
-            "User, 4711",
+            "User name, 4711",
             "Password, hidden",
             "Website, depot.example",
             "PIN, hidden",
