@@ -6,7 +6,7 @@ use crate::keepass::merge::deleted::{self, Record};
 use crate::keepass::merge::{ApplyError, GENERATED_CUSTOM_DATA};
 use crate::keepass::repository::{find_entry_id, find_group_id, snapshot_with_icons};
 use crate::keepass::save_trouble::SaveTrouble;
-use chrono::{DateTime, NaiveDateTime, Utc};
+use chrono::{DateTime, Utc};
 use keepass::{
     Database, DatabaseKey,
     db::{EntryMut, GroupId, GroupRef, MAX_GROUP_DEPTH, Times, fields},
@@ -603,7 +603,7 @@ impl VaultDocument {
             database_key: self.database_key.clone(),
             key_number: self.key_number,
             must_open: false,
-            as_of: clock::now(),
+            as_of: self.own_files.goes_on(),
             own_files: self.own_files.clone(),
             storage: Arc::clone(&self.storage),
             expected_storage,
@@ -624,7 +624,7 @@ impl VaultDocument {
             database_key: self.database_key.clone(),
             key_number: self.key_number,
             must_open: false,
-            as_of: clock::now(),
+            as_of: self.own_files.goes_on(),
             own_files: self.own_files.clone(),
             storage: Arc::clone(&self.storage),
             expected_storage,
@@ -1332,6 +1332,7 @@ impl VaultDocument {
         }
         self.follow_the_entries();
         self.database.is_seen();
+        self.own_files.goes_on();
         self.generation = self.next_generation();
         self.last_generation = self.generation;
         self.snapshot = Arc::new(snapshot_with_icons(&self.database, &mut self.icons));
@@ -1835,7 +1836,7 @@ pub struct SavePayload {
     /// Whether the written file is opened once before it takes its place.
     must_open: bool,
     /// When the vault was as `database` has it.
-    as_of: NaiveDateTime,
+    as_of: own_files::AsOf,
     own_files: OwnFiles,
     storage: Arc<Mutex<Option<StorageState>>>,
     expected_storage: Option<StorageState>,
@@ -2068,10 +2069,8 @@ impl SavePayload {
         // return a receipt that distinguishes full durability from a failed
         // directory fsync.
         abort.mark_published();
-        if self.over.is_some() {
-            self.own_files.begin_anew();
-        }
-        self.own_files.add(&new_revision, self.as_of);
+        self.own_files
+            .add(&new_revision, self.as_of, self.over.is_some());
         *storage = Some(StorageState {
             path: write_path.clone(),
             own_revision: new_revision.clone(),
