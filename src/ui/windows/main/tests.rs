@@ -25,6 +25,7 @@ mod keys_in_the_sidebar;
 mod menu_bar;
 mod menus;
 mod much;
+mod no_entry;
 mod one_thing;
 mod other_commands;
 mod pages;

@@ -28,6 +28,7 @@ use gpui_component::input::{Input, InputState};
 use gpui_component::{FocusableExt as _, Icon, IconName};
 
 use super::focus_ring::{Outline, focus_ring, keyboard_focus_ring};
+use super::main_window::prose;
 use super::{AccessibilityId, Button, ButtonSize};
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::FpIcon;
@@ -372,7 +373,7 @@ fn note_line(id: ElementId, tone: NoteTone, sentence: SharedString, cx: &App) ->
         )
         // Without a minimum of zero, a flex item is as wide as its longest
         // line and a long sentence runs out of the field.
-        .child(div().flex_1().min_w_0().child(sentence))
+        .child(prose(sentence).flex_1().min_w_0())
 }
 
 #[cfg(test)]

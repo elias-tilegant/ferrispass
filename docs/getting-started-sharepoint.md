@@ -130,7 +130,7 @@ No data is silently lost. If the conflict resolver scares you, the safer path is
 
 ## Troubleshooting
 
-**"Sign-in failed" or "needs admin approval"** - your tenant requires an admin to grant `Files.ReadWrite.All` once for the FerrisPass app registration. Forward the device-code link to a tenant admin who has consent rights, or run [`scripts/setup-minisign.sh` style fork instructions](../README.md#auto-updates) to register your own Azure AD app and override `FERRISPASS_CLIENT_ID` at build time.
+**"Sign-in failed" or "needs admin approval"** - your tenant requires an admin to grant `Files.ReadWrite.All` once for the FerrisPass app registration. Forward the device-code link to a tenant admin who has consent rights, or run [`scripts/setup-minisign.sh` style fork instructions](../README.md#building-a-release-dmg) to register your own Azure AD app and override `FERRISPASS_CLIENT_ID` at build time.
 
 **File doesn't appear in the picker** - the file must be a `.kdbx`, must live somewhere your account can search, and the search may take a few seconds to index a freshly-uploaded file. Try the SharePoint web search with the same file name to confirm it's reachable.
 

@@ -42,6 +42,8 @@ use crate::ui::ds::typography::{MEDIUM, TextStyle, TextStyled as _, u};
 const COLUMNS: usize = 3;
 const GAP: f32 = dimension::SPACE_8;
 const TILE: f32 = 72.;
+/// On a page that is higher than its room, once its air is gone.
+const TILE_LEAST: f32 = 60.;
 /// On the ground there is less room above the sheet.
 const TILE_ON_THE_GROUND: f32 = 64.;
 const INSET: f32 = 12.;
@@ -192,23 +194,39 @@ impl RenderOnce for SideCell {
     }
 }
 
-/// Five cells and the free place, three in a row.
-fn grid(cells: Vec<Div>, side: SideCell, height: f32) -> Div {
+/// How high the grid is with cells of `height`.
+const fn grid_of(height: f32) -> f32 {
+    2. * height + GAP
+}
+
+/// Five cells and the free place, three in a row. The rows share the height of
+/// the box they are in.
+fn grid(cells: Vec<Div>, side: SideCell) -> Div {
     let mut cells: Vec<Div> = cells;
     cells.push(div().child(side));
     let mut rows = Vec::new();
     while !cells.is_empty() {
         let rest = cells.split_off(cells.len().min(COLUMNS));
         rows.push(
-            div().flex().w_full().gap(u(GAP)).children(
-                cells
-                    .into_iter()
-                    .map(|cell| cell.flex_1().flex_basis(px(0.)).min_w(px(0.)).h(u(height))),
-            ),
+            div()
+                .flex_1()
+                .min_h(px(0.))
+                .flex()
+                .w_full()
+                .gap(u(GAP))
+                .children(
+                    (cells.into_iter())
+                        .map(|cell| cell.flex_1().flex_basis(px(0.)).min_w(px(0.)).h_full()),
+                ),
         );
         cells = rest;
     }
-    div().w_full().flex().flex_col().gap(u(GAP)).children(rows)
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .gap(u(GAP))
+        .children(rows)
 }
 
 /// The number of a word, in the corner of its cell.
@@ -315,16 +333,17 @@ impl RenderOnce for WordTiles {
         div()
             .debug_selector(|| "fp-word-tiles".into())
             .relative()
-            .flex_none()
+            .h(u(grid_of(height)))
             .map(|this| {
                 if self.on_the_ground {
-                    this.w(u(COLUMN)).mb(u(WORDS_BELOW))
+                    this.flex_none().w(u(COLUMN)).mb(u(WORDS_BELOW))
                 } else {
-                    this.w_full()
+                    let least = u(grid_of(TILE_LEAST));
+                    this.flex_shrink(1.).min_h(least).w_full()
                 }
             })
             .child(read)
-            .child(grid(cells, self.side, height))
+            .child(grid(cells, self.side))
     }
 }
 
@@ -583,7 +602,8 @@ impl RenderOnce for WordSlots {
         div()
             .debug_selector(|| "fp-word-slots".into())
             .w_full()
+            .h(u(grid_of(TILE)))
             .flex_none()
-            .child(grid(cells, self.side, TILE))
+            .child(grid(cells, self.side))
     }
 }

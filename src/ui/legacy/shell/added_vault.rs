@@ -11,7 +11,7 @@ use crate::ui::windows::start;
 impl AppShell {
     /// The old window keeps its own way to a shared vault, and none to a new
     /// one.
-    pub(super) fn has_the_new_window(&self) -> bool {
+    pub(crate) fn has_the_new_window(&self) -> bool {
         self.main_view.is_some()
     }
 

@@ -5,6 +5,11 @@
 //!
 //! Letters are wider in a test than in the app, so a line breaks earlier here
 //! and a page is longer.
+//!
+//! Where a page scrolls, somebody has to see it, as on the pages of the first
+//! start. Those where the edge falls between two parts are named here.
+
+use std::cell::RefCell;
 
 use gpui::{px, size};
 
@@ -15,6 +20,7 @@ use crate::i18n::Language;
 use crate::i18n::shown_in::with as speaking;
 use crate::sync::config::{SyncConfig, SyncProvider};
 use crate::ui::ds;
+use crate::ui::ds::components::start::goes_on;
 
 /// Longer than anything a page shows of a name.
 const LONG: &str = "Zugänge für den Umbau Nordhafen, Halle sieben bis elf, mit allen Baustellen";
@@ -29,6 +35,19 @@ const WINDOWS: [(TextSize, f32, f32); 4] = [
     (TextSize::Large, 531., 530.),
 ];
 
+thread_local! {
+    /// The pages that go on below without a sign of it.
+    static WITHOUT_A_SIGN: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Every page but these shows that it goes on. They are named with names as long
+/// as they get and in the wide letters of a test. In the letters of the app each
+/// of them cuts a line.
+#[track_caller]
+fn all_tell_that_they_go_on_but(these: &[&str]) {
+    assert_eq!(WITHOUT_A_SIGN.take(), these);
+}
+
 /// The page has its title and its main action, whatever is between them.
 #[track_caller]
 fn has_room(cx: &mut TestAppContext, what: &str) {
@@ -38,6 +57,13 @@ fn has_room(cx: &mut TestAppContext, what: &str) {
         cx.simulate_resize(size(px(width), px(height)));
         cx.run_until_parked();
         let about = format!("{what} in a window of {width} by {height}");
+        if goes_on::is_not_to_be_seen(&mut cx) {
+            WITHOUT_A_SIGN.with_borrow_mut(|pages| {
+                if !pages.contains(&about) {
+                    pages.push(about.clone());
+                }
+            });
+        }
         let mut bounds = |part: &'static str| cx.debug_bounds(part);
         let sheet = bounds("fp-start-sheet").expect("the sheet");
         let title = bounds("fp-start-title").expect("the title");
@@ -64,7 +90,7 @@ fn has_room(cx: &mut TestAppContext, what: &str) {
         assert!(foot.contains(&action.center()), "{about}");
         // A line that stands last does not sit on the button.
         if let Some(line) = bounds("fp-connect-line") {
-            let content = bounds("fp-start-content").expect("the content");
+            let content = bounds("fp-start-end").expect("the end");
             let room = px(12. * width / 460.);
             assert!(content.bottom() - line.bottom() > room - px(0.5), "{about}");
         }
@@ -133,6 +159,19 @@ fn every_page_of_a_copy_has_room(cx: &mut TestAppContext) {
             looks_at(&mut cx, &what);
         }
     });
+    all_tell_that_they_go_on_but(&[
+        "Done ICloudDrive, key file false in a window of 460 by 530",
+        "Plan ICloudDrive, key file false in a window of 460 by 530",
+        "Plan ICloudDrive, key file false in a window of 531 by 530",
+        "Plan ICloudDrive, key file true in a window of 531 by 530",
+        "Done ICloudDrive, key file true in a window of 460 by 580",
+        "Done ICloudDrive, key file true in a window of 531 by 669",
+        "MayBeThere OneDrive, key file false in a window of 531 by 530",
+        "MayBeThere OneDrive, key file true in a window of 531 by 530",
+        "Done OneDrive, key file false in a window of 460 by 580",
+        "Done OneDrive, key file false in a window of 531 by 669",
+        "Done OneDrive, key file false in a window of 460 by 530",
+    ]);
     app.end();
 }
 
@@ -153,6 +192,7 @@ fn every_page_of_signing_in_again_has_room(cx: &mut TestAppContext) {
             looks_at(&mut cx, &what);
         }
     });
+    all_tell_that_they_go_on_but(&[]);
     app.end();
 }
 
@@ -161,5 +201,11 @@ fn the_steps_for_another_mac_have_room(cx: &mut TestAppContext) {
     let app = haus("room-elsewhere", cx);
     ask_for(About::Elsewhere, app.vault(), cx);
     in_both_languages(|| looks_at(&mut cx.clone(), "another Mac"));
+    all_tell_that_they_go_on_but(&[
+        "another Mac, key file false in a window of 531 by 530",
+        "another Mac, key file false in a window of 460 by 530",
+        "another Mac, key file true in a window of 460 by 580",
+        "another Mac, key file true in a window of 531 by 669",
+    ]);
     app.end();
 }

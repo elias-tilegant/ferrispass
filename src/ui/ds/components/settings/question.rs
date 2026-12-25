@@ -14,7 +14,7 @@ use gpui::{
 };
 
 use super::super::Button;
-use super::super::main_window::{QuietVerb, inside_ring, spoken, width_of, wrapped};
+use super::super::main_window::{QuietVerb, inside_ring, prose, spoken, width_of};
 use super::moving::Unfolds;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::tokens::dimension;
@@ -147,7 +147,7 @@ impl RenderOnce for Question {
                     .w(u(widest))
                     .text_color(secondary)
                     .child(label);
-                let words = wrapped(words)
+                let words = prose(words)
                     .debug_selector(move || format!("fp-compare-{at}"))
                     .flex_1()
                     .min_w(px(0.));
@@ -167,7 +167,7 @@ impl RenderOnce for Question {
                 .children(lines)
         });
         let more = self.more.map(|words| {
-            wrapped(words)
+            prose(words)
                 .pt(u(if compare.is_some() { 7. } else { 5. }))
                 .text_style(TextStyle::Callout)
                 .text_color(secondary)
@@ -229,7 +229,7 @@ impl RenderOnce for Question {
             .bg(colors.bg_window.hsla)
             .text_style(TextStyle::Body)
             .text_color(colors.text_primary.hsla)
-            .child(wrapped(self.says))
+            .child(prose(self.says))
             .children(compare)
             .children(more)
             .child(answers)

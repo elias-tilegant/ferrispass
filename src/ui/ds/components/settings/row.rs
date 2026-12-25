@@ -13,7 +13,7 @@ use gpui::{
 };
 
 use super::super::in_view::{Also, follow};
-use super::super::main_window::{QuietVerb, VaultMark, VerbTone, spoken, wrapped};
+use super::super::main_window::{QuietVerb, VaultMark, VerbTone, prose, spoken, wrapped};
 use super::PickSentence;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
@@ -269,7 +269,7 @@ impl RenderOnce for OptionRow {
                 .pt(u(3.))
                 .text_style(TextStyle::Callout)
                 .text_color(colors.text_secondary.hsla)
-                .child(wrapped(words))
+                .child(prose(words))
         });
         let (beside, below) = if self.wide {
             (None, about)

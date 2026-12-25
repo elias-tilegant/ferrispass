@@ -5,6 +5,15 @@
 //!
 //! Letters are wider in a test than in the app, so a line breaks earlier here
 //! and a page is longer.
+//!
+//! Where a page scrolls, somebody has to see it: a line that follows shows
+//! through the fade above the main action. By chance the edge can fall between
+//! two parts all the same. Each such page is named here, so that no other joins
+//! them unseen.
+
+use std::cell::RefCell;
+
+use gpui::{ScrollDelta, ScrollWheelEvent};
 
 use super::*;
 use crate::app::settings::{TextSize, ThemeChoice};
@@ -16,6 +25,10 @@ use crate::keepass::create::CreateError;
 use crate::sync::graph::DriveItemHit;
 use crate::sync::shared_vault::{Account, OneDrive, Stop};
 use crate::ui::ds;
+use crate::ui::ds::components::main_window::{FOLD, GONE_ROWS};
+use crate::ui::ds::components::start::goes_on;
+use crate::ui::ds::tokens::{TEXT_SIZE_LARGE, TEXT_SIZE_STANDARD};
+use crate::ui::ds::typography::u;
 
 /// Longer than anything a page shows of a name.
 const LONG: &str = "Zugänge für den Umbau Nordhafen, Halle sieben bis elf, mit allen Baustellen";
@@ -29,6 +42,18 @@ const WINDOWS: [(TextSize, f32, f32); 4] = [
     (TextSize::Large, 531., 530.),
 ];
 
+thread_local! {
+    /// The pages that go on below without a sign of it.
+    static WITHOUT_A_SIGN: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Every page but these shows that it goes on. They do not in the wide letters
+/// of a test. In the letters of the app each of them cuts a line.
+#[track_caller]
+fn all_tell_that_they_go_on_but(these: &[&str]) {
+    assert_eq!(WITHOUT_A_SIGN.take(), these);
+}
+
 /// The page has its title and its main action, whatever is between them.
 #[track_caller]
 fn has_room(app: &Start, cx: &mut TestAppContext, what: &str) {
@@ -38,6 +63,13 @@ fn has_room(app: &Start, cx: &mut TestAppContext, what: &str) {
         cx.simulate_resize(size(px(width), px(height)));
         cx.run_until_parked();
         let about = format!("{what} in a window of {width} by {height}");
+        if goes_on::is_not_to_be_seen(&mut cx) {
+            WITHOUT_A_SIGN.with_borrow_mut(|pages| {
+                if !pages.contains(&about) {
+                    pages.push(about.clone());
+                }
+            });
+        }
         let mut bounds = |part: &'static str| cx.debug_bounds(part);
         let sheet = bounds("fp-start-sheet").expect("the sheet");
         let title = bounds("fp-start-title").expect("the title");
@@ -130,7 +162,99 @@ fn a_new_vault_has_room(cx: &mut TestAppContext) {
         has_room(&app, cx, "the new vault");
         app.with(cx, |view, _, cx| view.act(cx, FirstStart::ready_done));
         has_room(&app, cx, "the shortcut");
+        all_tell_that_they_go_on_but(&["the sheet in a window of 531 by 530"]);
     });
+}
+
+/// A PDF that could not be saved is said in the middle of the page. It can be
+/// read as a whole, wherever somebody has scrolled to before, and when the
+/// window gets another width.
+#[gpui::test]
+fn what_went_wrong_with_the_sheet_is_clear_of_the_fades(cx: &mut TestAppContext) {
+    let app = start(cx);
+    app.with_a_vault(cx, "Zuhause");
+    app.on(cx, Step::Sheet);
+    for (text, width, height) in WINDOWS {
+        cx.update(|cx| ds::apply_choice(ThemeChoice::Light, text, None, cx));
+        app.see(cx).simulate_resize(size(px(width), px(height)));
+        for shows in [false, true] {
+            for wheel in [0., 900.] {
+                app.with(cx, |view, _, cx| {
+                    view.act(cx, |flow| {
+                        flow.show_secret(shows);
+                        flow.pdf_saved(true);
+                    });
+                });
+                let mut window = app.see(cx);
+                let middle = window.debug_bounds("fp-start-middle").expect("the middle");
+                for by in [900., -wheel] {
+                    window.simulate_event(ScrollWheelEvent {
+                        position: middle.center(),
+                        delta: ScrollDelta::Pixels(point(px(0.), px(by))),
+                        ..Default::default()
+                    });
+                }
+                app.with(cx, |view, _, cx| {
+                    view.act(cx, |flow| flow.pdf_saved(false));
+                });
+                // A wider window has fewer lines above it.
+                for wide in [width, width + 71.] {
+                    app.see(cx).simulate_resize(size(px(wide), px(height)));
+                    let about = format!("{shows}, {wheel} in a window of {wide} by {height}");
+                    the_error_is_clear_of_the_fades(&app, cx, &about);
+                }
+                app.see(cx).simulate_resize(size(px(width), px(height)));
+            }
+        }
+    }
+}
+
+/// Somebody has gone on with Tab when it is said, down to the last thing on the
+/// page or past it.
+#[gpui::test]
+fn what_went_wrong_is_clear_wherever_the_keyboard_is(cx: &mut TestAppContext) {
+    let app = start(cx);
+    app.with_a_vault(cx, "Weiter mit Tab");
+    app.on(cx, Step::Sheet);
+    app.with(cx, |view, _, cx| {
+        view.act(cx, |flow| flow.show_secret(true));
+    });
+    for (text, width, height) in WINDOWS {
+        cx.update(|cx| ds::apply_choice(ThemeChoice::Light, text, None, cx));
+        app.see(cx).simulate_resize(size(px(width), px(height)));
+        for n in 0..6 {
+            app.with(cx, |view, _, cx| {
+                view.act(cx, |flow| flow.pdf_saved(true));
+            });
+            app.keys(cx, "tab");
+            app.with(cx, |_, window, cx| window.simulate_next_frame(cx));
+            app.with(cx, |view, _, cx| {
+                view.act(cx, |flow| flow.pdf_saved(false));
+            });
+            let about = format!("{n} in a window of {width} by {height}");
+            the_error_is_clear_of_the_fades(&app, cx, &about);
+        }
+    }
+}
+
+#[track_caller]
+fn the_error_is_clear_of_the_fades(app: &Start, cx: &mut TestAppContext, about: &str) {
+    // The first frame knows where the line is, the next one shows it, and the
+    // others leave it there.
+    for _ in 0..3 {
+        app.with(cx, |_, window, cx| window.simulate_next_frame(cx));
+    }
+    let mut window = app.see(cx);
+    let [middle, says, end] = ["fp-start-middle", "fp-start-hint", "fp-start-end"]
+        .map(|part| window.debug_bounds(part).expect(part));
+    let rem = window.update(|window, _| window.rem_size());
+    let [gone, more] = [GONE_ROWS, FOLD].map(|high| u(high).to_pixels(rem));
+    // There is no fade at an end of the page.
+    let is_at_the_end = end.bottom() <= middle.bottom() + px(1.);
+    let more = if is_at_the_end { px(0.) } else { more };
+    let about = format!("{about}: {says:?} in {middle:?}");
+    assert!(says.top() + px(1.) >= middle.top() + gone, "{about}");
+    assert!(says.bottom() <= middle.bottom() - more + px(1.), "{about}");
 }
 
 #[gpui::test]
@@ -184,6 +308,7 @@ fn a_place_that_does_not_work_has_room(cx: &mut TestAppContext) {
             assert!(middle.contains(&says.center()), "{width} by {height}");
             assert!(says.bottom() <= middle.bottom() + px(1.));
         }
+        all_tell_that_they_go_on_but(&[]);
     });
 }
 
@@ -219,6 +344,83 @@ fn a_file_that_is_there_has_room(cx: &mut TestAppContext) {
             });
         });
         has_room(&app, cx, "a key file that does not fit");
+        all_tell_that_they_go_on_but(&[]);
+    });
+}
+
+/// An error comes in under the field somebody has just typed in. The field goes
+/// up by the air the page gives away and, if that is not enough, by what the
+/// page scrolls to show the error. It never goes out of view.
+#[gpui::test]
+fn a_field_stays_in_view_beside_an_error(cx: &mut TestAppContext) {
+    /// What the page gives away at most above a field, in points: over the
+    /// title, and between the words and the field.
+    const GIVES: f32 = 14. + 9.9;
+    let where_is = |app: &Start, cx: &mut TestAppContext, field: &'static str| {
+        let mut cx = app.see(cx);
+        cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        let [field, lead, middle] = [field, "fp-start-lead", "fp-start-middle"]
+            .map(|part| cx.debug_bounds(part).unwrap_or_else(|| panic!("{part}")));
+        assert!(field.top() >= middle.top() && field.bottom() <= middle.bottom());
+        (field.top(), middle.top() - lead.top())
+    };
+    let stays = |app: &Start,
+                 cx: &mut TestAppContext,
+                 field: &'static str,
+                 types: &dyn Fn(&mut TestAppContext),
+                 is_wrong: &dyn Fn(&mut TestAppContext)| {
+        for (text, width, height) in WINDOWS {
+            cx.update(|cx| ds::apply_choice(ThemeChoice::Light, text, None, cx));
+            app.see(cx).simulate_resize(size(px(width), px(height)));
+            types(cx);
+            let (before, _) = where_is(app, cx, field);
+            is_wrong(cx);
+            let (after, scrolled) = where_is(app, cx, field);
+            let gives = px(GIVES * width / 460. + 0.5);
+            let about = format!("{field} in a window of {width} by {height}");
+            let up = before - after;
+            assert!(up >= px(-0.5), "{about}: {before} to {after}");
+            assert!(up <= gives + scrolled, "{about}: {up}, {scrolled} scrolled");
+        }
+    };
+    in_german(|| {
+        let app = start(cx);
+        app.keys(cx, "1");
+        fs::create_dir_all(file("Vergeben").parent().unwrap()).unwrap();
+        fs::write(file("Vergeben"), "another one").unwrap();
+        stays(
+            &app,
+            cx,
+            "fp-start-part-0",
+            &|cx| {
+                app.type_name(cx, "Vergeben");
+                assert_eq!(app.flow(cx, FirstStart::failure), None);
+            },
+            &|cx| {
+                app.keys(cx, "enter");
+                assert!(app.flow(cx, FirstStart::failure).is_some());
+            },
+        );
+
+        let vault = home().join("Haushalt.kdbx");
+        fs::write(&vault, b"some vault").unwrap();
+        cx.update(|cx| incoming::open(vault, cx));
+        cx.run_until_parked();
+        app.on(cx, Step::Unlock);
+        let says = |cx: &mut TestAppContext, wrong: Option<UnlockFailure>| {
+            app.with(cx, |view, _, cx| {
+                view.state.update(cx, |state, cx| match wrong {
+                    Some(wrong) => state.set_unlock_error(wrong, cx),
+                    None => state.clear_unlock_error(cx),
+                });
+            });
+        };
+        stays(&app, cx, "fp-capsule-field", &|cx| says(cx, None), &|cx| {
+            says(cx, Some(UnlockFailure::WrongPassword { key_file: true }))
+        });
     });
 }
 
@@ -300,8 +502,23 @@ fn a_shared_vault_has_room(cx: &mut TestAppContext) {
         let list = app.see(cx).debug_bounds("fp-vault-rows").expect("the list");
         let middle = app.see(cx).debug_bounds("fp-start-middle").unwrap();
         assert!(list.bottom() <= middle.bottom(), "the list scrolls itself");
+        let [above, below] =
+            [GONE_ROWS, FOLD].map(|high| px(high * TEXT_SIZE_LARGE / TEXT_SIZE_STANDARD));
+        // The arrows go down to the last vault and back, and the chosen one is
+        // never under the fade that says there is more.
+        let there = (1..12).map(|n| (1, n));
+        let back = (0..11).rev().map(|n| (-1, n));
+        for (by, n) in there.chain(back) {
+            app.with(cx, |view, _, cx| assert!(view.move_vault(by, cx)));
+            cx.run_until_parked();
+            let row = app.see(cx).debug_bounds(format!("fp-vault-{n}").leak());
+            let row = row.expect("the chosen vault");
+            assert!(n == 0 || row.top() >= list.top() + above, "{n}");
+            assert!(n == 11 || row.bottom() <= list.bottom() - below, "{n}");
+        }
         let page = join(cx, &|join| join.listed(Vec::new()));
         assert_eq!(page, Page::Join(JoinPage::Nothing));
         has_room(&app, cx, "an empty list");
+        all_tell_that_they_go_on_but(&[]);
     });
 }

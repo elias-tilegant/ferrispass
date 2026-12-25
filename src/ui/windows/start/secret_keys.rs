@@ -11,9 +11,9 @@
 //! is in such a field and the window in front, and it is over with the page,
 //! with a lock and with the window.
 
-use gpui::{Context, Div, Window};
+use gpui::{Context, Window};
 
-use super::{Page, StartView, below};
+use super::{Page, StartView};
 use crate::app::start::flow::Step;
 use crate::platform::secure_input::{self, HoldError, SecureInputGuard};
 use crate::tr;
@@ -66,10 +66,10 @@ impl StartView {
     }
 
     /// Under the fields of a new vault, where macOS refused.
-    pub(super) fn others_may_listen(&self) -> Option<Div> {
+    pub(super) fn others_may_listen(&self) -> Option<Hint> {
         self.keys.refused.then(|| {
             let words = tr!("lock.secure_input_refused");
-            below(14., Hint::attention("start-secure", words))
+            Hint::attention("start-secure", words)
         })
     }
 }
