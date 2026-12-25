@@ -10,13 +10,15 @@ use gpui::EntityInputHandler as _;
 
 use super::*;
 use crate::app::EditorState;
-use crate::app::actions::{GeneratePassword, MoveEntryToGroup};
+use crate::app::actions::{GeneratePassword, MoveEntryToGroup, OpenWhatsNew};
 use crate::app::editor::Addition;
 use crate::app::kinds::{KEY_CVV, KEY_HOLDER, KEY_NUMBER, KEY_PIN, KEY_SSID};
 use crate::keepass::{EntryDraft, append_version};
+use crate::news::{About, RUNS as VERSION_THAT_RUNS};
 use crate::ui::ds::components::main_window::KindPick;
 use crate::ui::vm::main::{EntryKey, Place, SidebarItem};
 use crate::ui::windows::main::tests::change_entry;
+use crate::update::{UpdateStatus, fake};
 
 const RUNS: u64 = 9;
 const STEPS: usize = 60;
@@ -70,8 +72,10 @@ enum May {
 struct Run {
     app: App,
     dice: Dice,
-    /// The vault as its file has it.
+    /// The vault as its file has it, and the earlier versions there. What a
+    /// sync has brought counts as if it was in the file.
     in_file: BTreeMap<String, Look>,
+    versions_in_file: BTreeMap<String, Vec<Look>>,
     done: Vec<String>,
     dialog: bool,
     /// The form as it was opened, and whether a sync came since.
@@ -98,31 +102,48 @@ fn in_order(entries: &BTreeMap<String, Look>) -> Vec<String> {
 impl Run {
     /// Every entry of the open vault that is not in the trash.
     fn stored(&self, cx: &mut TestAppContext) -> BTreeMap<String, Look> {
+        let entries = self.with_versions(cx).into_iter();
+        entries.map(|(id, (look, _))| (id, look)).collect()
+    }
+
+    fn versions(&self, cx: &mut TestAppContext) -> BTreeMap<String, Vec<Look>> {
+        let entries = self.with_versions(cx).into_iter();
+        entries.map(|(id, (_, versions))| (id, versions)).collect()
+    }
+
+    /// Each with its earlier versions, the oldest first.
+    fn with_versions(&self, cx: &mut TestAppContext) -> BTreeMap<String, (Look, Vec<Look>)> {
         self.app.state.update(cx, |state, _| {
             let vault = state.open_vault().expect("an open vault");
             let live = vault.snapshot().live_entries();
             let ids: Vec<_> = live.iter().map(|entry| entry.id.clone()).collect();
-            let look = |id: String| {
-                let opened = state.document_for_test().open_entry(&id);
-                let opened = opened.expect("the entry");
-                let fields = opened.fields();
-                let mut look = vec![
-                    fields.title.clone(),
-                    fields.username.clone(),
-                    fields.password.to_string(),
-                    fields.url.clone(),
-                    fields.notes.clone(),
+            let database = state.document_for_test().database();
+            let look = |entry: &::keepass::db::Entry| -> Look {
+                let of_all = [
+                    fields::TITLE,
+                    fields::USERNAME,
+                    fields::PASSWORD,
+                    fields::URL,
+                    fields::NOTES,
                 ];
-                look.extend(OWN_LINES.iter().map(|key| {
-                    let field = fields.custom_fields.iter().find(|field| field.key == *key);
-                    field
-                        .map(|field| field.value.to_string())
-                        .unwrap_or_default()
-                }));
-                (id, look)
+                let text = |key: &str| entry.get(key).unwrap_or_default().to_string();
+                of_all.into_iter().chain(OWN_LINES).map(text).collect()
             };
-            ids.into_iter().map(look).collect()
+            let entries = database.iter_all_entries();
+            let live = entries.filter(|entry| ids.contains(&entry.id().to_string()));
+            live.map(|entry| {
+                let versions = entry.history.iter().flat_map(|it| it.get_entries());
+                let versions = versions.map(look).collect();
+                (entry.id().to_string(), (look(&entry), versions))
+            })
+            .collect()
         })
+    }
+
+    fn shows_news(&self, cx: &mut TestAppContext) -> bool {
+        self.app
+            .view
+            .read_with(cx, |view, _| view.whats_new.is_some())
     }
 
     fn form_look(&self, cx: &mut TestAppContext) -> Look {
@@ -200,6 +221,8 @@ impl Run {
         });
         cx.run_until_parked();
         let look = self.in_file.get_mut(&id).expect("an entry of the file");
+        let versions = self.versions_in_file.get_mut(&id).expect("its versions");
+        versions.push(look.clone());
         look[NOTES] = notes;
         May::Sync(id)
     }
@@ -418,10 +441,17 @@ impl Run {
         if !self.app.is_editing(cx) {
             // The page came up where "Save" was.
             self.app.wait(cx, QUESTION_RESTS);
-            if self.is_among_versions(cx) {
+            let news = self.shows_news(cx);
+            if news && self.dice.below(3) > 0 {
+                self.done.push("back from the page about a version".into());
+                self.app.keys(cx, "escape");
+                assert!(!self.shows_news(cx), "{:?}", self.done);
+                return May::Nothing;
+            }
+            if !news && self.is_among_versions(cx) {
                 return self.among_the_versions(cx);
             }
-            if self.dice.below(5) == 0 && self.opens_the_versions(cx) {
+            if !news && self.dice.below(5) == 0 && self.opens_the_versions(cx) {
                 return May::Nothing;
             }
             if self.dice.below(3) == 0 {
@@ -581,6 +611,12 @@ impl Run {
                 let click = ClickEvent::default();
                 view.open_row(&SidebarItem::Security, &click, window, cx);
             }),
+            // The page about the version that runs, or about a newer one.
+            32 => app.dispatch(cx, &OpenWhatsNew),
+            33 => app.with(cx, |view, window, cx| {
+                let newer = About::Update(Box::new(fake::info("1.0.1")));
+                view.open_news(newer, window, cx);
+            }),
             34..=36 => return self.during_a_save(cx),
             _ => {
                 // Somebody wants to see another entry.
@@ -597,6 +633,11 @@ impl Run {
 
     fn check(&self, cx: &mut TestAppContext) {
         let done = &self.done;
+        // Return is for the form or its question, and never for that page.
+        assert_eq!(fake::installed().len(), 0, "an update: {done:?}");
+        if self.shows_news(cx) {
+            assert!(!self.app.is_editing(cx), "form and page: {done:?}");
+        }
         if !self.dialog {
             let is_somewhere = self.app.keyboard_is_on_something(cx);
             assert!(is_somewhere, "the keyboard is nowhere: {done:?}");
@@ -631,6 +672,8 @@ impl Run {
 fn vault_for_a_run() -> VaultDocument {
     let mut document = family();
     document.synced_for_test(|database| {
+        // However many a run makes, none has to go.
+        database.meta.history_max_items = Some(1_000);
         let mut root = database.root_mut();
         new("Safe").login("", "pw-safe").add(&mut root);
         change_entry(database, "Mailbox", |mut entry| {
@@ -652,6 +695,7 @@ fn nothing_is_lost_whatever_somebody_does(cx: &mut TestAppContext) {
         app,
         dice: Dice(0),
         in_file: BTreeMap::new(),
+        versions_in_file: BTreeMap::new(),
         done: Vec::new(),
         dialog: false,
         opened: Look::new(),
@@ -659,6 +703,11 @@ fn nothing_is_lost_whatever_somebody_does(cx: &mut TestAppContext) {
         works: true,
         typed_since: false,
     };
+    VERSION_THAT_RUNS.set(Some((1, 0, 0)));
+    fake::reset();
+    run.app.state.update(cx, |state, cx| {
+        state.pretend_the_update_is(UpdateStatus::Available(fake::info("1.0.1")), cx);
+    });
     for number in 0..RUNS {
         let mut document = vault_for_a_run();
         document.note_in_file(document.generation());
@@ -677,8 +726,10 @@ fn nothing_is_lost_whatever_somebody_does(cx: &mut TestAppContext) {
         run.dice = Dice(number);
         run.done = vec![format!("run {number}")];
         run.in_file = run.stored(cx);
+        run.versions_in_file = run.versions(cx);
         for _ in 0..STEPS {
             let before = run.stored(cx);
+            let versions_before = run.versions(cx);
             let was_editing = run.app.is_editing(cx);
             let form = run.form(cx);
             let look = was_editing.then(|| run.form_look(cx));
@@ -691,6 +742,7 @@ fn nothing_is_lost_whatever_somebody_does(cx: &mut TestAppContext) {
             run.typed_since = false;
             let may = run.step(cx);
             let after = run.stored(cx);
+            let versions_after = run.versions(cx);
             let done = &run.done;
             let form_now = run.form(cx);
             if form_now != form {
@@ -723,7 +775,8 @@ fn nothing_is_lost_whatever_somebody_does(cx: &mut TestAppContext) {
             match may {
                 // What was saved stays, in the file or not.
                 May::Nothing | May::Discard => {
-                    assert!(after == before, "the vault changed: {done:?}");
+                    let same = after == before && versions_after == versions_before;
+                    assert!(same, "the vault changed: {done:?}");
                 }
                 May::Sync(id) => {
                     let mut wanted = before.clone();
@@ -737,17 +790,27 @@ fn nothing_is_lost_whatever_somebody_does(cx: &mut TestAppContext) {
                     wanted.insert(id.clone(), after[&id].clone());
                     assert!(after == wanted, "it is another entry: {done:?}");
                 }
-                // This entry is as in the file, and the others stay.
+                // This entry is as in the file, with the versions it has
+                // there, and the others stay.
                 May::GiveUp => {
-                    let mut wanted = before;
+                    let (mut wanted, mut versions) = (before, versions_before);
                     if let Some(entry) = entry.flatten() {
                         let id = entry.as_str().to_string();
                         match run.in_file.get(&id) {
-                            Some(look) => wanted.insert(id, look.clone()),
-                            None => wanted.remove(&id),
-                        };
+                            Some(look) => {
+                                let there = run.versions_in_file[&id].clone();
+                                versions.insert(id.clone(), there);
+                                wanted.insert(id, look.clone());
+                            }
+                            None => {
+                                versions.remove(&id);
+                                wanted.remove(&id);
+                            }
+                        }
                     }
                     assert!(after == wanted, "it is not as it was: {done:?}");
+                    let same = versions_after == versions;
+                    assert!(same, "other versions than before: {done:?}");
                 }
                 May::Save if after != before => {
                     saves += 1;
@@ -775,6 +838,7 @@ fn nothing_is_lost_whatever_somebody_does(cx: &mut TestAppContext) {
             }
             if there.exists() {
                 run.in_file = run.stored(cx);
+                run.versions_in_file = run.versions(cx);
             }
             // The form goes on from what the vault has after a save. That can
             // be more than it had saved: what a sync has brought before.

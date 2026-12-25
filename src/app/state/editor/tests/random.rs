@@ -54,6 +54,9 @@ struct World {
     /// Every password that was in the file at some time, or may be there as
     /// an earlier one.
     were_in_file: BTreeSet<String>,
+    /// Those a merge was put over while the file did not have them. They are
+    /// earlier versions, and go with the edit they came from.
+    lost_to_a_merge: BTreeSet<String>,
     done: Vec<String>,
 }
 
@@ -81,6 +84,7 @@ impl World {
             is_as_saved: true,
             is_current: true,
             were_in_file: BTreeSet::from(["in the file".to_string()]),
+            lost_to_a_merge: BTreeSet::new(),
             done: Vec::new(),
         };
         world.nothing_is_missing_without_a_word(cx);
@@ -135,7 +139,7 @@ impl World {
             }
             9 => {
                 // The merge keeps what it was put over as an earlier version.
-                self.were_in_file.insert(self.bench.password(cx));
+                self.lost_to_a_merge.insert(self.bench.password(cx));
                 self.bench.sync_brings(cx, &format!("theirs {number}"));
                 self.is_current = false;
                 self.bench
@@ -292,9 +296,28 @@ impl World {
         for version in entry.history.iter().flat_map(|it| it.get_entries()) {
             let password = version.get_password().unwrap_or_default();
             // Those of the other device were in the file there.
-            let was_in_file = self.were_in_file.contains(password);
+            let has_lost = self.lost_to_a_merge.contains(password);
             let is_theirs = password.starts_with("theirs");
-            assert!(was_in_file || is_theirs, "a version no file ever had");
+            let was_in_file = self.were_in_file.contains(password);
+            assert!(
+                was_in_file || is_theirs || has_lost,
+                "a version no file ever had"
+            );
+            self.were_in_file.insert(password.to_string());
+        }
+        // Without an edit that waits the vault has nothing else either: it was
+        // saved, or somebody has given it up.
+        let waits = self.bench.state.update(cx, |state, _| {
+            let document = state.document_for_test();
+            document.has_unsaved_edit(&self.bench.entry)
+        });
+        if !waits {
+            self.lost_to_a_merge.clear();
+            for password in self.bench.earlier_passwords(cx) {
+                let is_known = self.were_in_file.contains(&password);
+                let is_theirs = password.starts_with("theirs");
+                assert!(is_known || is_theirs, "a version of what was given up");
+            }
         }
 
         // The file is the judge, whatever anybody says.
