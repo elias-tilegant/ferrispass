@@ -426,7 +426,10 @@ fn sync_settings_that_stay_keep_the_vault(cx: &mut TestAppContext) {
     };
     let file = file.expect("the button shows it");
     assert_eq!((vault, file.file), (one.clone(), settings.clone()));
-    assert!(file.without.ends_with("is still connected."));
+    assert!(
+        file.without
+            .ends_with("You can disconnect it in the settings.")
+    );
     app.state.update(cx, |state, cx| {
         state
             .complete_biometric_enrollment(app.path("one"), None, PASSWORD, cx)

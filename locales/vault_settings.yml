@@ -559,8 +559,8 @@ vault_settings:
       de: „%{vault}“ ist noch verbunden. Eine Datei mit Angaben zum Abgleich ist nicht lesbar.
     # The same once the file is gone. The settings lead on from there.
     not_yet:
-      en: “%{vault}” is still connected.
-      de: „%{vault}“ ist noch verbunden.
+      en: “%{vault}” is still connected. You can disconnect it in the settings.
+      de: „%{vault}“ ist noch verbunden. In den Einstellungen kannst du ihn trennen.
     # The other notice. The vault still says that it is synced.
     data_stays:
       en: “%{vault}” is not fully disconnected. Its sync settings could not be deleted. Try again.
