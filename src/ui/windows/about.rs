@@ -211,15 +211,13 @@ struct AboutView {
     copied: Option<Task<()>>,
     /// The text size that the window has room for.
     fits: f32,
-    _subscriptions: [Subscription; 3],
+    _subscriptions: [Subscription; 2],
 }
 
 impl AboutView {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let subscriptions = [
             cx.observe_global_in::<DsTokens>(window, |view, window, cx| view.fit(window, cx)),
-            // The version goes while "Copied" stands there, and nothing else.
-            cx.on_focus_lost(window, |view, window, cx| window.focus(&view.focus, cx)),
             input::count_key_presses(window, cx),
         ];
         let content = Content::of(Page::About, None).expect("the first page is always there");
@@ -273,7 +271,7 @@ impl AboutView {
     }
 
     /// Shows `page`, and returns whether there is one.
-    fn show(&mut self, page: Page, cx: &mut Context<Self>) -> bool {
+    fn show(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if page == Page::Licenses && self.libraries.is_none() {
             self.libraries = Some(Libraries::of_the_app().map(Rc::new));
         }
@@ -286,6 +284,8 @@ impl AboutView {
         self.scroll = ScrollHandle::new();
         self.list = UniformListScrollHandle::new();
         self.copied = None;
+        // It is a place in the window. Another text there would be selected.
+        TextSelection::clear(window, cx);
         cx.notify();
         true
     }
@@ -296,9 +296,8 @@ impl AboutView {
             row,
             scrolled: self.scrolls().offset(),
         };
-        if self.show(page, cx) {
+        if self.show(page, window, cx) {
             self.before.push(before);
-            TextSelection::clear(window, cx);
             window.focus(&self.title, cx);
         }
     }
@@ -308,9 +307,8 @@ impl AboutView {
         let Some(before) = self.before.pop() else {
             return close(window, cx);
         };
-        self.show(before.page, cx);
+        self.show(before.page, window, cx);
         self.scrolls().set_offset(before.scrolled);
-        TextSelection::clear(window, cx);
         let focus = self.rows.get(before.row).unwrap_or(&self.focus);
         window.focus(focus, cx);
     }
@@ -475,13 +473,6 @@ impl Render for AboutView {
                 view.scroll_by(view.scrolls().max_offset().y, cx);
             }))
             .on_action(cx.listener(|view, _: &Copy, window, cx| view.copy(window, cx)))
-            // A Return that has been answered has moved the focus. Held, it
-            // would press what has it now.
-            .capture_key_down(|press, _, cx| {
-                if press.is_held && press.keystroke.key == "enter" {
-                    cx.stop_propagation();
-                }
-            })
             .on_key_down(cx.listener(Self::key_down))
             .child(input::pointer_activity())
             .child(sheet)

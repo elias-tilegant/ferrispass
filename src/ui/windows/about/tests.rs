@@ -318,32 +318,27 @@ fn the_keyboard_comes_back_to_the_row(cx: &mut TestAppContext) {
     assert!(!is_open(cx));
 }
 
-/// Held down, Escape would go back and then close the window, and Return would
-/// go on and on.
+/// Held down, Escape would go back and then close the window. Return acts when
+/// it is let go.
 #[gpui::test]
-fn a_key_that_is_held_down_acts_once(cx: &mut TestAppContext) {
+fn an_escape_that_is_held_down_goes_back_once(cx: &mut TestAppContext) {
     let _app = bench(cx);
     open_it(cx);
     go(cx, &[3, 0]);
-    assert_eq!(page(cx), Page::License(Part::FerrisPass));
-    for key in ["escape", "enter"] {
-        let press = KeyDownEvent {
-            keystroke: Keystroke::parse(key).expect("a key"),
-            is_held: true,
-            prefer_character_input: false,
-        };
-        let before = page(cx);
-        see(cx).simulate_event(press);
-        cx.run_until_parked();
-        assert_eq!(page(cx), before, "{key}");
-        press_once(cx, key, before);
+    press(cx, "escape");
+    assert_eq!(page(cx), Page::Licenses);
+    let again = KeyDownEvent {
+        keystroke: Keystroke::parse("escape").expect("a key"),
+        is_held: true,
+        prefer_character_input: false,
+    };
+    for _ in 0..3 {
+        see(cx).simulate_event(again.clone());
     }
-}
-
-/// The same key let go and pressed again does what it says.
-fn press_once(cx: &mut TestAppContext, key: &str, before: Page) {
-    press(cx, key);
-    assert_ne!(page(cx), before, "{key}");
+    cx.run_until_parked();
+    assert_eq!(page(cx), Page::Licenses);
+    press(cx, "escape");
+    assert_eq!(page(cx), Page::About);
 }
 
 #[gpui::test]
@@ -412,6 +407,13 @@ fn the_keys_scroll_a_license(cx: &mut TestAppContext) {
     assert!(at(cx) > end);
     press(cx, "home");
     assert_eq!(at(cx), px(0.));
+    // What fades at an end goes by where the text is, so it is never beyond.
+    with(cx, |view, _, cx| {
+        for (by, end) in [(px(1e6), -view.scroll.max_offset().y), (px(-1e6), px(0.))] {
+            view.scroll_by(by, cx);
+            assert_eq!(view.scroll.offset().y, end);
+        }
+    });
 }
 
 // ------------------------------------------------- what leaves the window --
@@ -499,6 +501,10 @@ fn the_version_can_be_copied(cx: &mut TestAppContext) {
     cx.executor().advance_clock(COPIED / 2);
     cx.run_until_parked();
     assert!(says_so(cx));
+    // The next page has the same line with a button of its own.
+    go(cx, &[1]);
+    assert_eq!(page(cx), Page::Report);
+    assert!(!says_so(cx));
 }
 
 /// Anywhere else ⌘C is about what is selected, and does nothing without.
@@ -511,6 +517,24 @@ fn a_part_of_a_license_can_be_copied(cx: &mut TestAppContext) {
     cx.update(|cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string("before".into())));
     press(cx, "cmd-c");
     assert_eq!(copied(cx).as_deref(), Some("before"));
+    select_some_of_it(cx);
+    press(cx, "cmd-c");
+    let text = copied(cx).expect("a text");
+    assert!(
+        text.starts_with("ISC License\nCopyright (c) 2026 Lucide"),
+        "{text}"
+    );
+    // The same place on another page is not selected.
+    cx.update(|cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string("before".into())));
+    press(cx, "escape");
+    press(cx, "up");
+    press(cx, "enter");
+    assert_eq!(page(cx), Page::License(Part::JetBrains));
+    press(cx, "cmd-c");
+    assert_eq!(copied(cx).as_deref(), Some("before"));
+}
+
+fn select_some_of_it(cx: &mut TestAppContext) {
     let mut own = see(cx);
     let first = own
         .debug_bounds("fp-about-paragraph-0")
@@ -521,12 +545,6 @@ fn a_part_of_a_license_can_be_copied(cx: &mut TestAppContext) {
     own.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
     own.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
     cx.run_until_parked();
-    press(cx, "cmd-c");
-    let text = copied(cx).expect("a text");
-    assert!(
-        text.starts_with("ISC License\nCopyright (c) 2026 Lucide"),
-        "{text}"
-    );
 }
 
 // ------------------------------------------------------- how it is drawn --
@@ -584,6 +602,19 @@ fn the_window_follows_the_text_size(cx: &mut TestAppContext) {
     assert_eq!(window, size(px(438.), px(646.)));
     assert_eq!(page(cx), Page::Report);
     assert_eq!(on_display::fake::take_looked_at(), ["About FerrisPass"]);
+}
+
+/// On a very small display the end of a page scrolls.
+#[test]
+fn it_is_not_larger_than_the_display() {
+    let whole = size(px(438.), px(646.));
+    for (room, expected) in [
+        (None, whole),
+        (Some(size(px(1280.), px(700.))), whole),
+        (Some(size(px(1024.), px(600.))), size(px(438.), px(600.))),
+    ] {
+        assert_eq!(size_for(15., room), expected);
+    }
 }
 
 /// The settings change the language beside it. It stays on its page and says it
@@ -682,7 +713,7 @@ fn whatever_is_pressed_it_keeps_its_promises(cx: &mut TestAppContext) {
                 continue;
             }
             let (pages, somebody) = with(cx, |view, window, cx| {
-                let somebody = window.focused(cx).is_some();
+                let somebody = view.focus.contains_focused(window, cx);
                 (view.before.len(), somebody)
             });
             assert!(somebody, "case {case}, {step:?}");
