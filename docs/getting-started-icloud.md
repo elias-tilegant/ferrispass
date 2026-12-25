@@ -1,37 +1,60 @@
-# Getting Started: iCloud Drive Sync
+# A vault in iCloud Drive
 
-FerrisPass can bind a local working copy to any `.kdbx` file you select in
-iCloud Drive. The provider only stores the encrypted KeePass file; FerrisPass
-does not use CloudKit or an app-owned iCloud container.
+A vault is one encrypted file with all your passwords in it. With iCloud Drive you have the same vault on all your Macs.
 
-## Connect an existing vault
+FerrisPass puts an encrypted copy of the file in iCloud Drive and syncs it with the file on your Mac. Only the master password of the vault opens them. Apple cannot read what is in it. If the network is down, you go on with the file on your Mac.
 
-1. Choose **Connect Cloud Vault** and then **iCloud Drive**.
-2. Choose **Open existing iCloud vault** and select a `.kdbx` in iCloud Drive.
-3. Choose a separate, non-iCloud location for the local working copy.
-4. Unlock the downloaded local copy normally.
+You need Macs with Apple Silicon and macOS 26 or later that use the same Apple Account, and iCloud Drive turned on. To share a vault with other people, use [SharePoint or OneDrive](./getting-started-sharepoint.md).
 
-FerrisPass stores a macOS bookmark for the selected remote file, so ordinary
-moves and renames can be resolved across launches. Reads and replacements are
-coordinated with macOS, and every write is guarded by the last observed content
-revision. A concurrent remote edit enters the normal encrypted-vault merge
-flow instead of being overwritten.
+## On the Mac with the vault
 
-## Publish the current vault
+If you have no vault yet, FerrisPass makes one with you when you open it for the first time. If you choose "In iCloud Drive" as its place, it is there already, and you can go on at the other Mac.
 
-Open an unbound local vault, choose iCloud Drive in the Connect screen, then
-choose **Publish current vault**. Select a new `.kdbx` path in iCloud Drive.
-FerrisPass keeps the open local file as its working copy and creates the cloud
-copy without replacing an existing item.
+**1. Open the settings with ⌘, and choose your vault under "Vaults".** Next to "Sync" press "Set up…".
 
-## Operational behavior
+<img src="./img/getting-started/vault.png" width="600" alt="The page of a vault in the settings with the button Set up in the row Sync">
 
-- Saving always commits the local encrypted file first, then publishes it.
-- Periodic checks catch changes even when filesystem events are coalesced.
-- Disconnecting removes only FerrisPass's binding metadata. It deletes neither
-  the local working copy nor the iCloud file.
-- `ferrispass sync status` and the two-phase `sync now` command work with the
-  iCloud binding; initial file selection remains a GUI operation.
+**2. Choose "iCloud Drive".** If it is turned off on this Mac, the next page shows how to turn it on.
 
-If iCloud reports that a file is unavailable, confirm that iCloud Drive is
-enabled for the macOS account and download the file in Finder before retrying.
+**3. Press "Create the copy".** Before that, the page says where it will be: in the folder "FerrisPass" in iCloud Drive. "Another folder…" lets you choose another one. Your file stays where it is.
+
+<img src="./img/getting-started/icloud-plan.png" width="345" alt="The page A copy in iCloud Drive, which says what stays here and what will be there">
+
+That is all on this Mac. macOS uploads the copy as soon as it is online.
+
+<img src="./img/getting-started/icloud-done.png" width="345" alt="The page It is in iCloud Drive with the steps for the other Mac">
+
+## On the other Mac
+
+**1. Open FerrisPass and choose "Open an existing one".** If there is a vault already, press ⌘O and choose "Open vault file…" there.
+
+**2. Choose the file in iCloud Drive.** It is in the folder "FerrisPass" and ends in `.kdbx`. FerrisPass makes a copy of it on this Mac.
+
+<img src="./img/getting-started/open-file.png" width="345" alt="The page Your vault file with a place to drag the file to">
+
+**3. Type the same master password** as on the first Mac. If the vault needs a key file as well, bring that file over yourself, for example with AirDrop, and choose it with "Choose key file…". Do not keep it in iCloud Drive next to the vault.
+
+## From then on
+
+- What you save goes to iCloud Drive right away, and macOS brings it to the other Macs.
+- FerrisPass looks for changes from the other Macs every 15 minutes, or as often as you choose in the settings of the vault. "Sync now" (⌘R) does it at once.
+- If you change different things on two Macs at the same time, both changes are kept. If you have changed the same password on both, FerrisPass asks which one counts. It also asks about anything else that only you can decide. Otherwise the newer change counts. Either way, the other one stays among the earlier versions of the entry.
+
+<!-- Differences: once the page "Differences" is in, say here how it asks, with a picture of it. -->
+
+- You can move the file or give it another name in iCloud Drive. FerrisPass finds it again.
+- iCloud Drive is not a backup. What you delete on one Mac is deleted on the others too.
+
+## If something does not work
+
+| What you see | What helps |
+|---|---|
+| "iCloud Drive is turned off" | Open System Settings, click your name at the top, then "iCloud" and "Drive", and turn it on. FerrisPass notices by itself. |
+| "The name is taken" | There is a file with this name in the folder already, perhaps the copy of another Mac. If it is the same vault, open that one instead of making a second copy. |
+| "The file did not arrive from iCloud Drive." | The Mac is offline, or the file is still on its way. Look at it in Finder, and try again once the cloud next to its name is gone. |
+| The other Mac does not see the file | It takes a while until macOS has uploaded it. Both Macs need the same Apple Account. |
+| Anything else about the sync | The row "Sync" in the settings of the vault says what is wrong and what helps. |
+
+## End the sync
+
+"Disconnect…" in the settings of the vault ends it. Both files stay, the one on your Mac and the one in iCloud Drive, but they no longer get each other's changes.

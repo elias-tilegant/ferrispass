@@ -136,10 +136,11 @@ save:
     en: What to do
     de: Was tun?
   # In the sheet, only where the reason above says no more than that the file
-  # could not be written. The error is in English.
+  # could not be written. The error is in English, so it stands in quotation
+  # marks.
   exactly:
-    en: "The exact error: %{error}"
-    de: "Die genaue Meldung: %{error}"
+    en: "The exact error: “%{error}”"
+    de: "Die genaue Meldung: „%{error}“"
   # Instead of "Not saved" when only macOS's word is missing that the file is
   # safely on the disk.
   unconfirmed:

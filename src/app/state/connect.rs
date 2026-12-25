@@ -1,7 +1,7 @@
 //! Sync actions: disconnecting, connecting to SharePoint or iCloud, the
 //! file picker, publishing to iCloud, and reconnecting.
 
-use gpui::Task;
+use gpui::{SharedString, Task};
 
 use super::*;
 use crate::sync::config::SyncProvider;
@@ -48,7 +48,7 @@ pub(super) async fn fetch(
 
 /// The notice about the vault at `target` that was to be disconnected and is
 /// not.
-fn says(why: &StillConnected, target: PathBuf, vault: &str) -> (gpui::SharedString, About) {
+fn says(why: &StillConnected, target: PathBuf, vault: &str) -> (SharedString, About) {
     let file = why.unreadable().map(|file| InTheWay {
         file,
         without: crate::tr!("vault_settings.disconnect.not_yet", vault = vault),
@@ -191,10 +191,11 @@ impl AppState {
     }
 
     /// Nothing came of a connection. The dialog says why, or a notice if it is
-    /// not there any more.
-    fn connecting_failed(&mut self, why: String) {
+    /// not there any more. `why` is a sentence of the catalogue and not an
+    /// error, which would be in English.
+    fn connecting_failed(&mut self, why: SharedString) {
         if matches!(self.overlay, Overlay::Connect) {
-            self.connect_flow = Some(ConnectFlow::Failed(why));
+            self.connect_flow = Some(ConnectFlow::Failed(why.into()));
         } else {
             self.connect_flow = None;
             self.leave_pending_notice(why);
@@ -204,7 +205,7 @@ impl AppState {
     /// The same for what is known before anything has begun. The dialog for a
     /// file stays open for as long as somebody likes. If something else is being
     /// connected by then, that goes on.
-    fn cannot_connect(&mut self, why: String) {
+    fn cannot_connect(&mut self, why: SharedString) {
         if matches!(self.connect_flow, None | Some(ConnectFlow::ICloudActions)) {
             self.connecting_failed(why);
         } else {
@@ -758,19 +759,20 @@ impl AppState {
         local_path: PathBuf,
         cx: &mut Context<Self>,
     ) {
-        if self.is_unlocked_path(&local_path) {
-            self.cannot_connect("That local vault is already open.".into());
-            cx.notify();
-            return;
-        }
-        if local_path
-            .parent()
-            .is_some_and(crate::sync::icloud::is_icloud_item)
-        {
-            self.cannot_connect(
-                "Choose a local destination outside iCloud Drive; FerrisPass keeps a separate working copy."
-                    .into(),
-            );
+        let not_fetched = crate::tr!(
+            "start.another.not_fetched",
+            file = crate::ui::vm::panel::display_untrusted(
+                &remote_path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+            )
+        );
+        // Whoever asks has looked for a free place outside iCloud Drive.
+        let is_taken = self.is_unlocked_path(&local_path);
+        let folder = local_path.parent();
+        if is_taken || folder.is_some_and(crate::sync::icloud::is_icloud_item) {
+            self.cannot_connect(not_fetched);
             cx.notify();
             return;
         }
@@ -817,7 +819,7 @@ impl AppState {
                     }
                     Ok(Some(_)) => state.push_recent(local_path.clone(), cx),
                     Ok(None) => {}
-                    Err(error) if current => state.connecting_failed(error.to_string()),
+                    Err(_) if current => state.connecting_failed(not_fetched),
                     Err(_) => {}
                 }
                 cx.notify();
