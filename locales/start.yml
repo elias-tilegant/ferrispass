@@ -625,7 +625,7 @@ start:
       de: Immer griffbereit
     try_it:
       en: "Quick Access finds your passwords from any app.\nHold down %{held} and press %{key}."
-      de: "Der Schnellzugriff findet deine Passwörter aus jedem Programm. Halt %{held} gedrückt und tipp %{key}."
+      de: "Der Schnellzugriff findet Passwörter aus jedem Programm.\nHalt %{held} gedrückt und tipp %{key}."
     # "Control, Option and Command"
     list:
       en: "%{keys} and %{last}"
