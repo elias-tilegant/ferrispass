@@ -152,6 +152,27 @@ fn a_closed_display_never_comes_back(cx: &mut TestAppContext) {
     assert_eq!(shown(cx), [window(cx)]);
 }
 
+/// "Search for the entry in Quick Access": whoever does that, by whatever way,
+/// has read it. The run is not over by that.
+#[gpui::test]
+fn quick_access_takes_it_away_when_it_opens(cx: &mut TestAppContext) {
+    start(cx);
+    for open in [panel::open, panel::toggle] {
+        let run = told(cx, NONE_FITS);
+        cx.update(open);
+        cx.run_until_parked();
+        assert!(cx.update(|cx| panel::is_open(cx)));
+        assert_eq!(said(cx), None);
+        assert!(cx.update(|cx| is_newest(run, cx)));
+        // What is said while it is open stays.
+        let words = Said::Not(Why::QuickAccessIsOpen);
+        told(cx, words.clone());
+        assert_eq!(said(cx), Some(words));
+        cx.update(panel::close);
+        cx.run_until_parked();
+    }
+}
+
 /// Neither what an older run says late nor its timer touches a newer one.
 #[gpui::test]
 fn an_older_run_changes_nothing_about_a_newer_one(cx: &mut TestAppContext) {

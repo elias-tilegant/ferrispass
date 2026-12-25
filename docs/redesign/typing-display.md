@@ -8,7 +8,7 @@ The window is in `src/ui/windows/hud.rs`, what it says in `src/ui/vm/hud.rs` and
 
 - **It never takes the keyboard.** It is a panel that does not activate its app, and AppKit is told to give it the keyboard only if something in it needs typing. Nothing does. It has no shortcuts, and Escape stays with the app in front. If AppKit does not know the window as such a panel, it is closed before anybody sees it.
 - **There is one at a time.** Each typing gets a number. The next one takes the display away, and what an older one still has to say is dropped. The timer of an older one does nothing. AppKit goes on listing a window for a while after it was closed, so a display gives up its title as it goes and cannot come back in the place of the next.
-- **A success goes after 1.5 seconds.** Everything else stays until a click, the next typing or a lock. A lock takes it away before it returns.
+- **A success goes after 1.5 seconds.** Everything else stays until a click, the next typing or a lock, or until quick access opens, by whatever way. A lock takes it away before it returns.
 - **It says nothing out of a vault.** Somebody may be sharing the screen. Its words are picked from a list, and the only text from outside that fits in is the name of the app that came to the front, on one line and cut after 32 characters. No entry, no user name and no title of a window.
 - **Every way typing can end has its words.** The list is a `match` without a catch-all, so a new one does not compile without a sentence. Only a run that was called off ends silently, as before.
 - **A click means what was on the screen.** The press has to begin 300 ms after the words came up. An earlier one was meant for the app below.
@@ -47,4 +47,4 @@ AppKit can also be asked for an announcement directly. That call is `unsafe` in 
 13. It fades in and out in its place and does not move, also with "Reduce Motion" on, and at no time it is seen in another size.
 14. Turn off the permission under "Accessibility" and press the shortcut: the button leads to the settings, and they come to the front.
 15. The menu "Window" has no item for the display, neither while it is there nor afterwards.
-16. Press the shortcut twice in a row where no entry fits: there is one display, and its buttons work.
+16. Press the shortcut twice in a row where no entry fits: there is one display, and its buttons work. Then open quick access with its own shortcut: the display goes.

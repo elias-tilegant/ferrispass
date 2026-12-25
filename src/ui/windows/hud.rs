@@ -9,8 +9,9 @@
 //! 2. There is at most one. Each typing is a [`Run`]: [`begin`] takes away what
 //!    the display says about the one before, and what an older run still has to
 //!    say is not shown any more. A timer of an older one changes nothing.
-//! 3. A success goes by itself. A failure stays until a click, the next typing
-//!    or a lock, which takes it away at once ([`close`]).
+//! 3. A success goes by itself. A failure stays until a click or the next
+//!    typing, until quick access opens, which is what most of them ask for
+//!    ([`put_away`]), or until a lock, which takes it away at once ([`close`]).
 //! 4. A click counts only if the press began [`QUESTION_RESTS`] after the words
 //!    were on the screen. Before that it was meant for the app below.
 //! 5. A countdown types only while it is the newest run ([`is_newest`]). So its
@@ -199,7 +200,7 @@ pub fn is_newest(run: Run, cx: &App) -> bool {
 
 /// Takes the display away. What it was about goes on, and can still be told
 /// how it ended.
-fn put_away(cx: &mut App) {
+pub(crate) fn put_away(cx: &mut App) {
     if let Some(shown) = cx.default_global::<Display>().shown.take() {
         remove(shown.window, cx);
     }
