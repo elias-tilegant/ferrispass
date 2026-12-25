@@ -397,6 +397,7 @@ fn known_vaults_say_how_far_each_is_from_being_read() {
         path: PathBuf::from(path),
         standing,
         signed_out: false,
+        decides: false,
     };
     assert_eq!(
         state.known_vaults(),

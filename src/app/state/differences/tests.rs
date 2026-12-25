@@ -164,7 +164,7 @@ fn what_is_held_goes_with_its_vault(cx: &mut TestAppContext) {
     let state = cx.new(|_| AppState::default());
     state.update(cx, |state, cx| {
         for is_in_front in [true, false] {
-            asked_about(state, questions(2), cx);
+            let vault = asked_about(state, questions(2), cx);
             assert_eq!(state.decisions.held.len(), 1);
             let words = format!("{:?}", state.decisions);
             assert!(!words.contains("theirs"), "{words}");
@@ -174,8 +174,65 @@ fn what_is_held_goes_with_its_vault(cx: &mut TestAppContext) {
                 let other = VaultDocument::new(Database::new(), snapshot, "pw".to_string(), None);
                 state.open_for_test(PathBuf::from("/nowhere/private.kdbx"), other);
             }
+            state.decisions.wanted = Some(vault.0);
             state.close_vault(Path::new("/nowhere/work.kdbx"));
-            assert!(state.decisions.held.is_empty());
+            assert!(state.decisions.held.is_empty() && state.decisions.wanted.is_none());
         }
+    });
+}
+
+/// A vault behind the one that is shown says that somebody has to decide, and
+/// another window can lead to its questions once it is in front.
+#[gpui::test]
+fn another_window_leads_to_the_questions(cx: &mut TestAppContext) {
+    let (work, private) = (
+        Path::new("/nowhere/work.kdbx"),
+        Path::new("/nowhere/private.kdbx"),
+    );
+    let state = cx.new(|_| AppState::default());
+    state.update(cx, |state, cx| {
+        let vault = asked_about(state, questions(1), cx);
+        let decides = |state: &AppState| {
+            let known = state.known_vaults().into_iter();
+            let paths = known.filter(|vault| vault.decides).map(|vault| vault.path);
+            paths.collect::<Vec<_>>()
+        };
+        assert!(state.has_to_decide(work) && decides(state) == [work]);
+        assert!(state.show_differences(work, cx));
+        assert!(state.take_wanted_differences());
+        assert!(!state.take_wanted_differences(), "once");
+
+        state.park_active();
+        let snapshot = VaultSnapshot::new(VaultGroup::default());
+        let other = VaultDocument::new(Database::new(), snapshot, "pw".to_string(), None);
+        state.open_for_test(private.to_path_buf(), other);
+        assert_eq!(decides(state), [work]);
+        assert!(!state.show_differences(private, cx));
+        assert!(!state.take_wanted_differences(), "nothing is asked there");
+        assert!(state.show_differences(work, cx));
+        assert!(!state.take_wanted_differences(), "another vault is shown");
+        assert!(state.switch_to_unlocked(work, cx));
+        assert!(!state.take_wanted_differences(), "that was before");
+
+        let thing = state.differences(vault).expect("one").questions()[0]
+            .thing
+            .clone();
+        let stamp = state.differences(vault).expect("one").stamp();
+        state.answer_for_test(vault, &[thing], Side::Local, stamp);
+        assert!(!state.has_to_decide(work) && decides(state).is_empty());
+        // The page is there until the file has the answers. If that fails, it
+        // is where somebody can try again.
+        state.fail_save_for_test(SaveTrouble::Other);
+        assert!(state.show_differences(work, cx));
+        assert!(state.take_wanted_differences());
+
+        // A dialog is over the window, and meanwhile the questions go.
+        assert!(state.show_differences(work, cx));
+        state.made_up_is_saved(vault);
+        assert!(!state.take_wanted_differences(), "nothing is left to show");
+        assert!(!state.show_differences(work, cx));
+        state.decisions.wanted = Some(vault.0);
+        state.decisions.forget();
+        assert!(state.decisions.wanted.is_none(), "it went with the lock");
     });
 }

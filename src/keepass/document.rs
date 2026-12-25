@@ -569,19 +569,7 @@ impl VaultDocument {
         let entry = self
             .database
             .entry(find_entry_id(&self.database, entry_id)?)?;
-        let raw = entry.get_raw_otp_value()?;
-        let totp = parse_otp_value(raw)?;
-        let period = Duration::from_secs(totp.period);
-        let code = totp.value_at(now.as_secs());
-        let into_the_second = Duration::from_nanos(now.subsec_nanos().into());
-        // The spec uses 6 digits in 99% of issuers; insert a thin space mid-code
-        // for readability (`123 456`) when we get an even count.
-        let display_code = format_code(&code.code);
-        Some(OtpDisplay {
-            code: display_code,
-            remaining: code.valid_for.saturating_sub(into_the_second),
-            period,
-        })
+        one_time_code_at(entry.get_raw_otp_value()?, now)
     }
 
     /// Build a self-contained payload that can be sent to a background thread
@@ -1759,6 +1747,28 @@ fn parse_otp_value(raw: &str) -> Option<keepass::db::TOTP> {
     let gives_codes = key.period > 0 && (1..=LONGEST_CODE).contains(&key.digits);
     let is_empty = Zeroizing::new(key.get_secret()).is_empty();
     (gives_codes && !is_empty).then_some(key)
+}
+
+/// The code at `now` of the key `raw`, as an entry holds it. `None` for a key
+/// nobody can read.
+pub fn one_time_code_at(raw: &str, now: Duration) -> Option<OtpDisplay> {
+    let totp = parse_otp_value(raw)?;
+    let period = Duration::from_secs(totp.period);
+    let code = totp.value_at(now.as_secs());
+    let into_the_second = Duration::from_nanos(now.subsec_nanos().into());
+    // The spec uses 6 digits in 99% of issuers; insert a thin space mid-code
+    // for readability (`123 456`) when we get an even count.
+    let display_code = format_code(&code.code);
+    Some(OtpDisplay {
+        code: display_code,
+        remaining: code.valid_for.saturating_sub(into_the_second),
+        period,
+    })
+}
+
+/// How long a code of the key `raw` holds.
+pub fn period_of_one_time_code(raw: &str) -> Option<Duration> {
+    Some(Duration::from_secs(parse_otp_value(raw)?.period))
 }
 
 /// A code is a number below 2^31, which has ten digits.

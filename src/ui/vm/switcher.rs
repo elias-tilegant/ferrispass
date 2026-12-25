@@ -133,6 +133,7 @@ mod tests {
                 path: PathBuf::from(path),
                 standing: *standing,
                 signed_out: false,
+                decides: false,
             })
             .collect()
     }

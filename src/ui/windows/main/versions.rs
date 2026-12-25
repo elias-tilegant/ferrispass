@@ -542,7 +542,6 @@ impl On<'_> {
             self.shape,
             tr!("glossary.earlier_versions"),
             heads,
-            pane.scroll_handle(),
         )
         .now(NowRow {
             day: list.now.day.clone(),

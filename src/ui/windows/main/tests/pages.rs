@@ -219,8 +219,7 @@ fn the_list_has_the_keyboard_when_nothing_else_has(cx: &mut TestAppContext) {
     assert!(in_list(cx), "after a lock");
 }
 
-/// A dialog lies over the window. Only a screen of its own takes the place of
-/// the window, below the strip.
+/// A dialog lies over the window, and no key reaches what is under it.
 #[gpui::test]
 fn a_dialog_lies_over_the_window(cx: &mut TestAppContext) {
     let app = open(cx, consultant());
@@ -230,12 +229,6 @@ fn a_dialog_lies_over_the_window(cx: &mut TestAppContext) {
     assert!(app.at(cx, "shell-strip").is_none());
     app.keys(cx, "cmd-backspace");
     assert_eq!(app.in_trash(cx, &key), Some(false), "no key below");
-    app.close_dialog(cx);
-    app.state
-        .update(cx, |state, cx| state.open_overlay(Overlay::Conflict, cx));
-    cx.run_until_parked();
-    assert!(app.at(cx, "fp-main-window").is_none());
-    assert!(app.at(cx, "shell-strip").is_some());
 }
 
 /// The window that opens without the switch is the old one: no view, none of

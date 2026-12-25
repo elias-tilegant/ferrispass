@@ -12,15 +12,17 @@
 //!    in the file.
 //! 3. An answer counts for what somebody has seen. Whenever the two copies are
 //!    compared once more, it stays if neither side holds anything else in what
-//!    it decides. Otherwise the question comes again and says which side has
-//!    changed. A call with an old stamp does nothing. If the copy it was about
-//!    is gone and nothing can be merged with the new one, all of it goes.
+//!    it decides, and nobody has decided it on the other side since. Otherwise
+//!    the question comes again and says which side has changed. A call with an
+//!    old stamp does nothing. If the copy it was about is gone and nothing can
+//!    be merged with the new one, all of it goes.
 //! 4. One copy at a time, and the file comes first: a vault that can't be saved
 //!    has nothing to send. The save after the last answer meets the cloud, and
 //!    brings its questions again. An answer about one copy says nothing about
 //!    the other one.
 //! 5. Whoever wants to edit an entry in question gets to it once their answers
-//!    are in the file. If the questions go in any other way, so does the wish.
+//!    are in the file. If the question about it goes in any other way, so does
+//!    the wish.
 //! 6. Questions, answers and the other copy go with the lock and with the
 //!    vault, and those about the cloud with the connection. Written down is only
 //!    which entries the cloud is asked about, by their ids.
@@ -218,6 +220,8 @@ pub(super) struct Decisions {
     in_the_window: bool,
     /// Another number for every change, whichever vault it is about.
     stamp: u64,
+    /// Another window has led to the questions about this vault.
+    wanted: Option<VaultSessionId>,
     held: HashMap<VaultSessionId, Held>,
     settled: HashMap<VaultSessionId, Vec<Thing>>,
     /// The wishes whose time has come.
@@ -243,6 +247,7 @@ impl Decisions {
 
     /// With the lock. What page the window has stays as it is.
     pub(super) fn forget(&mut self) {
+        self.wanted = None;
         self.held.clear();
         self.settled.clear();
         self.ready.clear();
@@ -250,6 +255,7 @@ impl Decisions {
     }
 
     pub(super) fn forget_vault(&mut self, vault: VaultSessionId) {
+        self.wanted.take_if(|wanted| *wanted == vault);
         self.held.remove(&vault);
         self.settled.remove(&vault);
         self.ready.remove(&vault);
@@ -360,8 +366,38 @@ impl AppState {
         self.decisions.in_the_window = true;
     }
 
-    pub(super) fn asks_in_the_window(&self) -> bool {
+    pub fn asks_in_the_window(&self) -> bool {
         self.decisions.in_the_window
+    }
+
+    /// Whether somebody has to answer something about the vault at `path`.
+    pub fn has_to_decide(&self, path: &Path) -> bool {
+        let vault = self.vault_session_id_for(path);
+        let held = vault.and_then(|vault| self.decisions.held.get(&vault));
+        held.is_some_and(|held| held.way == Way::Asking)
+    }
+
+    /// Another window leads to the questions about the vault at `path`, which
+    /// is in front by now. Returns whether the page has any. It has them until
+    /// the answers are in the file, and says so if they can't get there.
+    pub fn show_differences(&mut self, path: &Path, cx: &mut Context<Self>) -> bool {
+        let vault = self.vault_session_id_for(path);
+        let vault = vault.filter(|vault| self.decisions.held.contains_key(vault));
+        self.decisions.wanted = vault;
+        if vault.is_some() {
+            cx.notify();
+        }
+        vault.is_some()
+    }
+
+    /// Whether the main window is to show the questions now, once. They can
+    /// have gone while a dialog was over it. As with
+    /// [`Self::take_show_request`] nothing is notified.
+    pub fn take_wanted_differences(&mut self) -> bool {
+        let wanted = self.decisions.wanted.take();
+        wanted.is_some_and(|vault| {
+            self.active_vault_session_id == Some(vault) && self.decisions.held.contains_key(&vault)
+        })
     }
 
     /// What is to be decided about this vault, until all of it is in the file.
@@ -397,6 +433,10 @@ impl AppState {
         cx: &mut Context<Self>,
     ) -> bool {
         self.forget_then(entry.vault);
+        if self.is_in_question(entry) {
+            // Something else can have settled it since.
+            self.compare_again(entry.vault.0, cx);
+        }
         let thing = in_question(entry).filter(|_| self.is_in_question(entry));
         let held = self.decisions.held.get_mut(&entry.vault.0);
         let Some((thing, held)) = thing.zip(held) else {
@@ -738,7 +778,7 @@ impl AppState {
         };
         if let Err(error) = can_be_merged(document.database(), &theirs) {
             let status = SyncStatus::Failed(format!("Merge blocked: {error}"));
-            self.nobody_asks(session.vault, true);
+            self.nobody_asks(session.vault, true, cx);
             self.apply_sync_status_for_session(target, session, status, cx);
             return;
         }
@@ -787,7 +827,8 @@ impl AppState {
             asked.follow(&before.asked, before.way != Way::Asking);
             let is_like = before.way == Way::Asking && asked.is_like(&before.asked);
             stamp = is_like.then_some(before.stamp);
-            wish = before.wish;
+            // Nobody is asked about it any more, and nobody has decided it.
+            wish = before.wish.filter(|(thing, _)| asked.is_about(thing));
         }
         if stamp.is_none() {
             cx.notify();
@@ -810,9 +851,15 @@ impl AppState {
     /// without an answer: both have the same, a merge settles it, or something
     /// lies there that can't be opened or merged. What somebody wanted to do
     /// goes with it.
-    pub(super) fn nobody_asks(&mut self, vault: VaultSessionId, about_the_cloud: bool) {
+    pub(super) fn nobody_asks(
+        &mut self,
+        vault: VaultSessionId,
+        about_the_cloud: bool,
+        cx: &mut Context<Self>,
+    ) {
         if self.decisions.waits_for(vault, about_the_cloud).is_some() {
             self.decisions.held.remove(&vault);
+            cx.notify();
         }
     }
 
@@ -841,5 +888,7 @@ impl AppState {
     }
 }
 
+#[cfg(test)]
+pub(crate) mod made_up;
 #[cfg(test)]
 mod tests;

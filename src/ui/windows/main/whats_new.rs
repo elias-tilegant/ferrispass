@@ -29,7 +29,7 @@ use crate::update::UpdateStatus;
 pub(super) struct Opened {
     pub pane: Entity<NewsPane>,
     /// Where the keyboard was before.
-    came_from: Option<FocusHandle>,
+    pub came_from: Option<FocusHandle>,
 }
 
 impl MainView {

@@ -83,7 +83,7 @@ KeePassXC, a cloud folder or a second Mac can write the file while its vault is 
 |---|---|
 | something else was changed than here, or added, moved or deleted | both are saved, and one sentence says that another program had changed the vault too |
 | the same thing was changed, at another time | the later change stands, the earlier one is an earlier version of the entry, as in a sync |
-| the same thing was changed, and nothing says which is newer: the same time, none, or one in the future | the conflict screen asks, with "Your version" and "In the file" |
+| the same thing was changed, and nothing says which is newer: the same time, none, or one in the future | the page "Differences" of the new main window asks, see [differences.md](differences.md); in the old one the conflict screen does, with "Your version" and "In the file" |
 | nothing that is new here | the vault is saved, and nothing is said |
 | another password or key file | nothing is written; the text says how to get to the new password |
 | damaged, half written or no vault | nothing is written; the timer looks again, since a cloud folder may still be writing |

@@ -2728,7 +2728,7 @@ impl World {
 fn field_of(one: &Difference) -> Option<&'static str> {
     match &one.what {
         What::Password => Some(fields::PASSWORD),
-        What::Own(name) if name == PIN => Some(PIN),
+        What::Own(name) if **name == *PIN => Some(PIN),
         What::Notes => Some(fields::NOTES),
         _ => None,
     }

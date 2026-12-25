@@ -2,6 +2,7 @@
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::hash::Hash;
 
 use chrono::NaiveDateTime;
 use keepass::db::{EntryRef, Times};
@@ -195,6 +196,13 @@ impl<'l, 'c> Line<'l, 'c> {
         let is_an_answer = self.answered.choices(self.times[first]).next().is_some();
         let time = |at: usize| told(self.versions[at].times.last_modification);
         Some([time(first).filter(|_| !is_an_answer), time(last)])
+    }
+
+    /// When this side got what it holds in a part, and what somebody has
+    /// answered here. Neither is another one with a star or an icon.
+    pub(super) fn decided(&mut self, part: Part<&'l str>) -> impl Hash {
+        let got = self.got(part).map(|[_, last]| last);
+        (got, self.answered.given.clone())
     }
 }
 

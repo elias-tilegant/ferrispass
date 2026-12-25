@@ -22,7 +22,7 @@ pub use document::{
     HistorySeen, KnownStrength, MutationError, OneTimeKey, OpenedEntry, OtpDisplay, PasswordStamp,
     PasswordState, PasswordToEstimate, PublishedBytes, SaveAbortHandle, SaveError, SavePayload,
     SaveReceipt, StrengthReport, VaultDocument, VersionPart, WholeVersion, check_one_time_key,
-    is_reference, is_star, merge_edit,
+    is_reference, is_star, merge_edit, one_time_code_at, period_of_one_time_code,
 };
 pub(crate) use document::{
     ChangedFile, DecodedDatabase, KeyNumber, NewKey, Unmergeable, history_cap, is_wrong_key,

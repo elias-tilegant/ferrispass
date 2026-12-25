@@ -230,7 +230,7 @@ impl AppState {
             return;
         }
         let at = chrono::Local::now();
-        self.nobody_asks(session.vault, true);
+        self.nobody_asks(session.vault, true, cx);
         self.apply_sync_status(target, SyncStatus::Synced { at, auto_merged }, cx);
         // Only the vault in front has one.
         if self.is_active_vault(target) && self.overlay == Overlay::Conflict {
@@ -631,7 +631,7 @@ impl AppState {
         );
 
         if parsed.is_err() {
-            self.nobody_asks(session.vault, true);
+            self.nobody_asks(session.vault, true, cx);
         }
         match parsed {
             Ok((remote_db, key)) => {
@@ -688,7 +688,7 @@ impl AppState {
                     ) {
                         Ok(merged) => merged,
                         Err(error) => {
-                            self.nobody_asks(session.vault, true);
+                            self.nobody_asks(session.vault, true, cx);
                             self.apply_sync_status_for_session(
                                 target,
                                 session,
@@ -698,7 +698,7 @@ impl AppState {
                             return;
                         }
                     };
-                    self.nobody_asks(session.vault, true);
+                    self.nobody_asks(session.vault, true, cx);
                     self.commit_merged_for(
                         target,
                         session,

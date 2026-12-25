@@ -165,6 +165,9 @@ impl AppState {
             SyncStatus::Synced { .. } => SyncStage::UpToDate,
             SyncStatus::Conflict(_) => SyncStage::Conflict,
             SyncStatus::Question { about, .. } => SyncStage::Question(*about),
+            // Held questions leave the status at that, also those about the
+            // file, which the sync waits for.
+            SyncStatus::Waiting if self.has_to_decide(target) => SyncStage::Conflict,
             SyncStatus::Waiting => SyncStage::Waiting,
             SyncStatus::Reconnect { .. } => SyncStage::SignInNeeded,
             SyncStatus::Failed(_) if self.deferred_conflicts.contains_key(target) => {
