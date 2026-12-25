@@ -58,12 +58,21 @@ pub(in super::super) struct ShownSide {
     pub(in super::super) until: Instant,
 }
 
+/// What the page is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DecidesAbout {
+    /// One question, by [`MainWindowVm::difference_number`].
+    One(u64),
+    AllAtOnce,
+    /// All of them, before the first question.
+    Overview,
+}
+
 /// The question on the page, for a press that was on its way: it means what was
 /// on the screen, and nothing once an answer or a side is another one.
 #[derive(Clone, PartialEq, Eq)]
 pub struct TheQuestion {
-    /// `None` while all are asked about at once.
-    key: Option<EntryKey>,
+    about: DecidesAbout,
     stamp: u64,
 }
 
@@ -161,14 +170,22 @@ impl MainWindowVm {
     }
 
     pub fn the_question(&self) -> Option<TheQuestion> {
-        if let Some(stamp) = self.stamp_of_all() {
-            return Some(TheQuestion { key: None, stamp });
-        }
-        let asked = self.care.asked.as_ref()?;
-        Some(TheQuestion {
-            key: Some(asked.key.clone()),
-            stamp: asked.stamp,
-        })
+        let (about, stamp) = if let Some(stamp) = self.stamp_of_all() {
+            (DecidesAbout::AllAtOnce, stamp)
+        } else if let Some(asked) = &self.care.asked {
+            (DecidesAbout::One(asked.number), asked.stamp)
+        } else {
+            self.overview()?;
+            (
+                DecidesAbout::Overview,
+                self.care.differences.as_ref()?.stamp,
+            )
+        };
+        Some(TheQuestion { about, stamp })
+    }
+
+    pub fn decides_about(&self) -> Option<DecidesAbout> {
+        Some(self.the_question()?.about)
     }
 
     /// Builds the page about the question that is selected. Returns whether it

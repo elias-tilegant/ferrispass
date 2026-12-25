@@ -9,6 +9,7 @@
 mod at_once;
 mod at_the_entry;
 mod list;
+mod many;
 mod shown;
 mod values;
 
@@ -31,7 +32,8 @@ pub(super) use at_once::loses_nothing;
 pub use at_once::{AllAtOnce, Counted};
 pub use at_the_entry::Undecided;
 pub use list::{DifferenceRow, DifferencesVm, Picture, ToDecide};
-pub use shown::TheQuestion;
+pub use many::{LeadsTo, Overview};
+pub use shown::{DecidesAbout, TheQuestion};
 pub(super) use shown::{OnThePage, ShownSide};
 pub use values::Value;
 
@@ -43,8 +45,8 @@ const NAMED: usize = 4;
 const MOST_ROWS: usize = 200;
 
 /// From so many entries on, those with another password or another secret
-/// come first.
-const SECRETS_FIRST: usize = 100;
+/// come first, and the place begins with a page about all of them.
+const MANY: usize = 100;
 
 /// Where the other copy is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,13 +81,21 @@ pub struct Around {
     pub next: Option<Next>,
 }
 
-/// The question to go on with.
+/// What to go on with.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Next {
-    /// Its row in the list.
-    pub key: EntryKey,
+    pub to: GoesTo,
     /// "Continue with Photo album".
     pub label: SharedString,
+}
+
+/// Where a verb leads that goes on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GoesTo {
+    /// The question of this row.
+    Row(EntryKey),
+    /// One answer for all that is left.
+    AllAtOnce,
 }
 
 /// One line of the list.
@@ -318,7 +328,11 @@ pub fn answered(open: usize, all: usize) -> SharedString {
     match all.saturating_sub(open) {
         0 => tr!("differences.answered.none"),
         _ if open == 0 => tr!("differences.answered.all"),
-        answered => tr!("differences.answered.some", answered = answered, all = all),
+        answered => tr!(
+            "differences.answered.some",
+            answered = fmt::count(answered),
+            all = fmt::count(all)
+        ),
     }
 }
 
@@ -335,7 +349,6 @@ pub fn waits(other: Other, vault: &SharedString) -> SharedString {
 /// same name stand in the order of their folders. With many entries those with
 /// a secret come first, and the second number says how many they are.
 pub fn order(questions: &[Question]) -> (Vec<usize>, Option<usize>) {
-    let is_entry = |question: &&Question| matches!(question.thing, Thing::Entry(_));
     let mut order: Vec<usize> = (0..questions.len()).collect();
     let kind = |at: &usize| std::mem::discriminant(&questions[*at].thing);
     let of_one_name = |one: &usize, other: &usize| {
@@ -344,7 +357,7 @@ pub fn order(questions: &[Question]) -> (Vec<usize>, Option<usize>) {
     for same in order.chunk_by_mut(of_one_name) {
         same.sort_by(|one, other| questions[*one].folders.cmp(&questions[*other].folders));
     }
-    if questions.iter().filter(is_entry).count() < SECRETS_FIRST {
+    if !many::are_many(questions) {
         return (order, None);
     }
     let has_none = |at: &usize| questions[*at].kind() != Kind::Secret;
@@ -671,10 +684,7 @@ fn why(question: &Question, around: &Around) -> Vec<SharedString> {
     match question.differences.len() {
         0 | 1 => {}
         2 => says.push(tr!("differences.why.for_both")),
-        count => says.push(tr!(
-            "differences.why.for_all",
-            count = fmt::integer(count as u64, current_language())
-        )),
+        count => says.push(tr!("differences.why.for_all", count = fmt::count(count))),
     }
     says
 }
@@ -1006,7 +1016,7 @@ fn saved(is_left: bool, all: usize, shared: Option<&SharedString>) -> SharedStri
     if is_left {
         return tr!("differences.saved.after_the_last");
     }
-    let count = || fmt::integer(all as u64, current_language());
+    let count = || fmt::count(all);
     match (shared, all > 1) {
         (None, false) => tr!("differences.saved.at_once"),
         (Some(vault), false) => tr!("differences.saved.at_once_for", vault = vault),

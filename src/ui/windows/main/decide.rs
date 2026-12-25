@@ -26,6 +26,7 @@ use super::copy::{Face, FromSide};
 use super::differences::{Asking, CodeLine, Press, Reading, Stops};
 use super::entry::{ALWAYS, PagePane, says_of_a_copy};
 use super::list::difference_tile;
+use super::many;
 use crate::app::services::one_time_code::{self, Copying};
 use crate::keepass::merge::Side;
 use crate::keepass::merge::question::What;
@@ -34,7 +35,7 @@ use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::main_window::{Edge, EntryTile, FieldLine, LiveLine};
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::vm::main::Page;
-use crate::ui::vm::main::differences::{DifferencePage, Value};
+use crate::ui::vm::main::differences::{DifferencePage, GoesTo, Value};
 use crate::ui::vm::panel::{PanelError, web_url};
 
 /// What is around the focus on the page.
@@ -150,7 +151,7 @@ fn in_question(page: AnyElement) -> AnyElement {
 }
 
 impl PagePane {
-    /// The page about a question, or about all of them at once.
+    /// The page about a question, or about all of them.
     pub(super) fn difference(
         &mut self,
         main: &Entity<MainView>,
@@ -164,7 +165,10 @@ impl PagePane {
         let shape = shape.in_height(window.viewport_size().height, text_size);
         let Some((page, number)) = asked.zip(view.vm.difference_number()) else {
             self.decides = Decides::default();
-            return at_once::page(view, &self.main, shape, self.scroll_handle()).map(in_question);
+            let scroll = self.scroll_handle();
+            return at_once::page(view, &self.main, shape, scroll)
+                .or_else(|| many::page(view, &self.main, shape, scroll))
+                .map(in_question);
         };
         // Nothing counts down under a dialog.
         let counts = !view.covered;
@@ -342,7 +346,8 @@ impl MainView {
             Press::Answer(side) if is_return(click) && self.has_answer(side) => Press::GoOn,
             press => press,
         };
-        // What leads on comes up under the mouse with an answer.
+        // What leads on comes up under the mouse with an answer, or with the
+        // place itself.
         let is_meant = match press {
             Press::Answer(_) | Press::GoOn => self.means_the_answers(began, window, cx),
             _ => self.means_the_question(began, window, cx),
@@ -416,14 +421,14 @@ impl MainView {
         }
     }
 
-    /// The next question without an answer. The keyboard is on its row, and
-    /// never on one of its answers.
+    /// The next question without an answer, or the page about all that are
+    /// left. The keyboard is in the list, and never on one of the answers.
     fn go_on_deciding(&mut self, click: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let next = self.vm.difference().and_then(|page| page.next.clone());
-        let Some(next) = next else {
-            return;
-        };
-        self.go_on_with_row(&next.key, window, cx);
+        match self.vm.goes_on_to() {
+            None => return,
+            Some(GoesTo::Row(key)) => self.go_on_with_row(&key, window, cx),
+            Some(GoesTo::AllAtOnce) => self.ask_about_all(window, cx),
+        }
         if matches!(click, ClickEvent::Mouse(_)) {
             self.noticed.rests.for_another_page();
         }

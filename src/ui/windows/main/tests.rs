@@ -20,6 +20,7 @@ mod folders;
 mod follows;
 mod into_the_form;
 mod keys_in_the_sidebar;
+mod many;
 mod menu_bar;
 mod menus;
 mod much;

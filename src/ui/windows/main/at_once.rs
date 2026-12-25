@@ -17,6 +17,7 @@ use crate::ui::ds::components::main_window::{
     Answer, Answers, Edge, EntryColumn, EntryShape, HeldBlock, QuietVerb,
 };
 use crate::ui::ds::components::security::{PageHead, SideNote, Tallies, Tally};
+use crate::ui::vm::main::differences::Counted;
 
 /// The page, while it is asked for.
 pub(super) fn page(
@@ -32,10 +33,8 @@ pub(super) fn page(
         .on_click(on(this, |main, click: &ClickEvent, window, cx| {
             main.decide_later(click, window, cx);
         }));
-    let title = tr!("differences.at_once.title");
+    let title = page.title.clone();
     let head = PageHead::new("differences-title", shape, title).text(page.about.clone());
-    let kinds = page.kinds.iter();
-    let kinds = kinds.map(|kind| Tally::new(kind.number, kind.name.clone(), kind.why.clone()));
     let stays_open = page.stays_open.clone().map(|why| {
         let label = tr!("differences.at_once.open");
         SideNote::new("differences-stays-open", shape, label, why)
@@ -63,10 +62,17 @@ pub(super) fn page(
         .scroll(scroll)
         .edge(&edge)
         .child(head)
-        .child(Tallies::new("differences-kinds", shape, kinds))
+        .child(tallies(shape, &page.kinds))
         .when_some(stays_open, |column, note| column.child(note))
         .child(HeldBlock::new(&edge, shape).child(answers.fate(fate)));
     Some(column.into_any_element())
+}
+
+/// How many there are of each kind.
+pub(super) fn tallies(shape: EntryShape, kinds: &[Counted]) -> Tallies {
+    let kinds = kinds.iter();
+    let kinds = kinds.map(|kind| Tally::new(kind.number, kind.name.clone(), kind.why.clone()));
+    Tallies::new("differences-kinds", shape, kinds)
 }
 
 impl MainView {

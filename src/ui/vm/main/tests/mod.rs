@@ -10,6 +10,7 @@ pub(crate) mod differences;
 mod differences_at_once;
 mod differences_elsewhere;
 mod differences_list;
+mod differences_many;
 mod differences_shown;
 mod folders;
 mod keys;

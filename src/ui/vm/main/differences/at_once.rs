@@ -12,15 +12,13 @@ use gpui::SharedString;
 
 use super::super::named::enumerated;
 use super::super::{Apart, Choice, MainWindowVm};
-use super::{AnswerVm, SIDES, ToDecide, are_two, from, is_only_two, name_of, saved, values};
+use super::many::has_two_passwords;
+use super::{AnswerVm, SIDES, ToDecide, from, is_only_two, name_of, saved, values};
 use crate::app::AppState;
 use crate::i18n::{Language, current_language, fmt};
 use crate::keepass::merge::Side;
 use crate::keepass::merge::question::{Kind, Question, Thing, What};
 use crate::{tp, tr};
-
-/// With fewer entries there is nothing to do at once.
-const AT_LEAST: usize = 2;
 
 /// So many things have their name in a sentence. Of more there is a number.
 const NAMED: usize = 3;
@@ -28,7 +26,8 @@ const NAMED: usize = 3;
 /// The page that asks for one answer.
 #[derive(PartialEq, Eq)]
 pub struct AllAtOnce {
-    /// How many entries it is about.
+    pub title: SharedString,
+    /// How many entries it is about, or what has an answer already.
     pub about: SharedString,
     pub kinds: Vec<Counted>,
     /// What it is not about, and why.
@@ -73,41 +72,46 @@ pub(in super::super) fn loses_nothing(question: &Question) -> bool {
 }
 
 impl ToDecide {
-    pub(super) fn open(&self) -> impl Iterator<Item = &Question> {
-        let all = self.questions.iter();
-        all.filter(|question| !self.answers.contains_key(&question.thing))
-    }
-
-    /// What one answer for all would be about. Nothing where it is not offered.
-    pub(super) fn meant_at_once(&self) -> Vec<&Question> {
-        let meant: Vec<&Question> = self.open().filter(|one| loses_nothing(one)).collect();
-        if meant.len() < AT_LEAST {
-            return Vec::new();
-        }
-        meant
-    }
-
     fn all_at_once(&self, shared: Option<SharedString>) -> Option<AllAtOnce> {
-        let meant = self.meant_at_once();
+        let left = self.left();
+        let (meant, others) = (left.at_once(), &left.others);
         if meant.is_empty() {
             return None;
         }
-        let count = || fmt::integer(meant.len() as u64, current_language());
-        let left: Vec<&Question> = self.open().filter(|one| !loses_nothing(one)).collect();
-        let mut saved = saved(!left.is_empty(), self.questions.len(), shared.as_ref());
-        if !left.is_empty() {
+        let count = || fmt::count(meant.len());
+        let before = left.before_the_rest();
+        let (title, about) = match before {
+            None => (
+                tr!("differences.at_once.title"),
+                tr!("differences.at_once.about", count = count()),
+            ),
+            Some(secrets) => (
+                tr!("differences.at_once.rest.title"),
+                if secrets.iter().all(|one| has_two_passwords(one)) {
+                    tp!("differences.at_once.rest.passwords", secrets.len())
+                } else {
+                    tp!("differences.at_once.rest.secrets", secrets.len())
+                },
+            ),
+        };
+        let mut saved = saved(!others.is_empty(), self.questions.len(), shared.as_ref());
+        if !others.is_empty() {
             saved = tr!("differences.at_once.until_then", saved = saved);
         }
         let is_password = |question: &&Question| is_only_two(question, &What::Password);
         Some(AllAtOnce {
+            title,
+            about,
             asks: if meant.iter().all(is_password) {
                 tr!("differences.question.passwords")
             } else {
                 tr!("differences.question.several")
             },
-            about: tr!("differences.at_once.about", count = count()),
-            kinds: kinds(&meant),
-            stays_open: stays_open(&left),
+            kinds: kinds(meant, before.is_some(), |sort, these| match sort {
+                Sort::Password => tp!("differences.at_once.which_works", these.len()),
+                Sort::Secret | Sort::Detail => what_differs(these),
+            }),
+            stays_open: answered_one_by_one(others),
             answers: SIDES.map(|side| {
                 let from = from(self.other, side);
                 let label = tr!("differences.at_once.answer", count = count(), from = from);
@@ -123,16 +127,26 @@ impl ToDecide {
     }
 }
 
-/// The entries by what an answer means for them: two passwords of which one
-/// works, another secret, or none. A password that only one side has is there
-/// to be named, and nobody has to find out which one works.
-fn kinds(meant: &[&Question]) -> Vec<Counted> {
-    let has_password = |question: &Question| {
-        let mut differences = question.differences.iter();
-        differences.any(|one| one.what == What::Password && are_two(one))
-    };
-    let (passwords, others): (Vec<&Question>, Vec<&Question>) =
-        meant.iter().partition(|question| has_password(question));
+/// What an answer means for an entry: two passwords of which one works,
+/// another secret, or neither. A password that only one side has is there to be
+/// named, and nobody has to find out which one works.
+#[derive(Clone, Copy)]
+pub(super) enum Sort {
+    Password,
+    Secret,
+    Detail,
+}
+
+/// The entries by their sort, with what `why` says about each. `goes_on`: the
+/// secrets that came before these have their answers.
+pub(super) fn kinds(
+    meant: &[&Question],
+    goes_on: bool,
+    why: impl Fn(Sort, &[&Question]) -> SharedString,
+) -> Vec<Counted> {
+    let (passwords, others): (Vec<&Question>, Vec<&Question>) = meant
+        .iter()
+        .partition(|question| has_two_passwords(question));
     let (secrets, details): (Vec<&Question>, Vec<&Question>) = others
         .into_iter()
         .partition(|question| question.kind() == Kind::Secret);
@@ -142,38 +156,38 @@ fn kinds(meant: &[&Question]) -> Vec<Counted> {
         kinds.push(Counted {
             number,
             name: tp!("differences.at_once.passwords", number),
-            why: tp!("differences.at_once.which_works", number),
+            why: why(Sort::Password, &passwords),
         });
     }
     if !secrets.is_empty() {
         let number = secrets.len();
         kinds.push(Counted {
             number,
-            name: if kinds.is_empty() {
+            name: if kinds.is_empty() && !goes_on {
                 tp!("differences.at_once.secrets", number)
             } else {
                 tp!("differences.at_once.other_secrets", number)
             },
-            why: what_differs(&secrets),
+            why: why(Sort::Secret, &secrets),
         });
     }
     if !details.is_empty() {
         let number = details.len();
         kinds.push(Counted {
             number,
-            name: if kinds.is_empty() {
+            name: if kinds.is_empty() && !goes_on {
                 tp!("differences.at_once.details", number)
             } else {
                 tp!("differences.at_once.other_details", number)
             },
-            why: what_differs(&details),
+            why: why(Sort::Detail, &details),
         });
     }
     kinds
 }
 
 /// What differs in these, by its names, the one most of them have first.
-fn what_differs(questions: &[&Question]) -> SharedString {
+pub(super) fn what_differs(questions: &[&Question]) -> SharedString {
     let mut names: Vec<(SharedString, usize)> = Vec::new();
     for question in questions {
         for difference in &question.differences {
@@ -191,7 +205,8 @@ fn what_differs(questions: &[&Question]) -> SharedString {
     tr!("differences.at_once.what", names = names)
 }
 
-fn stays_open(left: &[&Question]) -> Option<SharedString> {
+/// What has an answer of its own, by name, and why.
+pub(super) fn answered_one_by_one(left: &[&Question]) -> Option<SharedString> {
     if let [one] = left
         && matches!(one.thing, Thing::Folder(_))
         && one.deleted.is_none()
@@ -277,8 +292,8 @@ impl MainWindowVm {
         }
         self.care.at_once = None;
         if let Some((_, all)) = &mut self.care.to_decide {
-            let meant = all.meant_at_once();
-            let meant: Vec<Thing> = meant.iter().map(|one| one.thing.clone()).collect();
+            let left = all.left();
+            let meant: Vec<Thing> = left.at_once().iter().map(|one| one.thing.clone()).collect();
             all.answers
                 .extend(meant.into_iter().map(|thing| (thing, side)));
             all.stamp += 1;

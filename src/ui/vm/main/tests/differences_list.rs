@@ -5,7 +5,7 @@ use std::collections::HashSet;
 
 use uuid::Uuid;
 
-use super::super::differences::{Other, ToDecide, order};
+use super::super::differences::{GoesTo, Other, ToDecide, order};
 use super::differences::{SECRET, one_of_each};
 use super::*;
 use crate::app::OpenVaultId;
@@ -32,7 +32,7 @@ impl Window {
         self.vm.care.to_decide = Some((self.shown_vault(), all));
     }
 
-    fn shown_vault(&self) -> OpenVaultId {
+    pub(super) fn shown_vault(&self) -> OpenVaultId {
         let shown = self.state.open_vault().expect("open").id();
         OpenVaultId::of(shown.session()).expect("a vault")
     }
@@ -227,8 +227,9 @@ fn an_answer_leads_to_the_next_open_one() {
             let expected = others.find(|at| !has_answer(*at));
             let expected = expected.filter(|_| has_answer(at));
             let next = page.next.as_ref();
+            let to = next.map(|next| next.to.clone());
             assert!(
-                next.map(|next| &next.key) == expected.map(|at| &keys[at]),
+                to == expected.map(|at| GoesTo::Row(keys[at].clone())),
                 "{answered:b}, {at}"
             );
             if let Some((next, at)) = next.zip(expected) {

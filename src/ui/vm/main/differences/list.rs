@@ -8,6 +8,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher as _, RandomState};
+use std::rc::Rc;
 use std::sync::LazyLock;
 
 use gpui::SharedString;
@@ -15,10 +16,13 @@ use gpui::SharedString;
 use super::super::index::{Index, Indexed, ListKind};
 use super::super::rows::ListItem;
 use super::super::{EntryKey, names};
-use super::{DifferenceLine, Next, Other, answered, between, line_in, order, waits};
+use super::{
+    DifferenceLine, GoesTo, Next, Other, Overview, answered, between, line_in, order, waits,
+};
 use crate::app::kinds::Sid;
 use crate::app::read::VaultSession;
 use crate::domain::FaviconImage;
+use crate::i18n::fmt;
 use crate::keepass::merge::Side;
 use crate::keepass::merge::question::{Question, Shown, Thing, What};
 use crate::tr;
@@ -45,6 +49,10 @@ pub struct DifferencesVm {
     /// So many of the rows are about a secret and stand first, under a head of
     /// their own.
     secrets: Option<usize>,
+    /// The secrets have their answers, and one is offered for what is left.
+    is_down_to_the_rest: bool,
+    /// The page before the first question, with many of them.
+    pub(in super::super) overview: Option<Rc<Overview>>,
     other: Other,
 }
 
@@ -130,8 +138,9 @@ impl DifferencesVm {
         for question in &questions {
             *named.entry(super::name_of(question)).or_default() += 1;
         }
-        let meant = all.meant_at_once();
-        let meant: HashSet<&Thing> = meant.iter().map(|question| &question.thing).collect();
+        let left = all.left();
+        let meant = left.at_once().iter();
+        let meant: HashSet<&Thing> = meant.map(|question| &question.thing).collect();
         let rows = questions.into_iter().map(|question| {
             // Two customers can both have an NHP 100.
             let is_one_of_many = named[&super::name_of(question)] > 1;
@@ -152,11 +161,16 @@ impl DifferencesVm {
         Self {
             in_short: match rows.len() - open {
                 0 => line.clone(),
-                answered => tr!("differences.answered.in_short", answered = answered),
+                answered => tr!(
+                    "differences.answered.in_short",
+                    answered = fmt::count(answered)
+                ),
             },
             line,
             rows,
             secrets,
+            is_down_to_the_rest: left.before_the_rest().is_some(),
+            overview: left.overview(all).map(Rc::new),
             other: all.other,
         }
     }
@@ -182,17 +196,32 @@ impl DifferencesVm {
         Some(EntryKey::of_a_thing(vault, &first.line.thing))
     }
 
-    /// The question to go on with after the one about `thing`: the next one
-    /// below it without an answer, and after the last one the first of them.
+    /// What to go on with after the question about `thing`: the next one below
+    /// it without an answer, and after the last one the first of them. The
+    /// secrets that stand first are a list of their own, and after them all
+    /// that is left can have one answer.
     pub(in super::super) fn next_after(&self, thing: &Thing, vault: VaultSession) -> Option<Next> {
         let at = self.rows.iter().position(|row| row.line.thing == *thing)?;
-        let (above, below) = self.rows.split_at(at);
-        let mut others = below.iter().skip(1).chain(above);
-        let next = &others.find(|row| row.line.from.is_none())?.line;
-        Some(Next {
-            key: EntryKey::of_a_thing(vault, &next.thing),
-            label: tr!("security.saved.next", entry = next.name),
-        })
+        let next_in = |rows: &'_ [Asked]| {
+            let (above, below) = rows.split_at(at);
+            let mut others = below.iter().skip(1).chain(above);
+            let next = &others.find(|row| row.line.from.is_none())?.line;
+            Some(Next {
+                to: GoesTo::Row(EntryKey::of_a_thing(vault, &next.thing)),
+                label: tr!("security.saved.next", entry = next.name),
+            })
+        };
+        let secrets = self.secrets.filter(|secrets| at < *secrets);
+        if let Some(next) = secrets.and_then(|secrets| next_in(&self.rows[..secrets])) {
+            return Some(next);
+        }
+        if secrets.is_some() && self.is_down_to_the_rest {
+            return Some(Next {
+                to: GoesTo::AllAtOnce,
+                label: tr!("differences.at_once.rest.go_on"),
+            });
+        }
+        next_in(&self.rows)
     }
 
     /// `index` is the one of this vault.

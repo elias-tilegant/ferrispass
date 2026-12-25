@@ -16,7 +16,7 @@ use crate::ui::vm::main::tests::differences::{one_of_each, settings, two_passwor
 use crate::ui::vm::main::{Apart, ListItem};
 
 /// Longer than an answer has to stand there.
-const A_MOMENT: Duration = Duration::from_millis(400);
+pub(super) const A_MOMENT: Duration = Duration::from_millis(400);
 
 fn asks(cx: &mut TestAppContext, questions: Vec<Question>) -> App {
     let (vault, _) = one_of_each();
@@ -38,12 +38,12 @@ impl App {
         self.click(cx, at);
     }
 
-    fn asks_about_all(&self, cx: &mut TestAppContext) -> bool {
+    pub(super) fn asks_about_all(&self, cx: &mut TestAppContext) -> bool {
         self.view.read_with(cx, |view, _| view.asks_about_all())
     }
 
     /// What is selected, by the names VoiceOver reads for the rows.
-    fn marked(&self, cx: &mut TestAppContext) -> Vec<String> {
+    pub(super) fn marked(&self, cx: &mut TestAppContext) -> Vec<String> {
         let rows = heard::again(&mut self.see(cx)).into_iter();
         let rows = rows.filter(|node| node.role == gpui::Role::ListBoxOption);
         let marked = rows.filter(|node| node.selected == Some(true));
@@ -54,7 +54,7 @@ impl App {
     }
 
     /// Who has an answer, by the rows.
-    fn answered(&self, cx: &mut TestAppContext) -> Vec<String> {
+    pub(super) fn answered(&self, cx: &mut TestAppContext) -> Vec<String> {
         self.view.read_with(cx, |view, _| {
             let items = view.vm.list().expect("the list").items.clone();
             let rows = items.iter().filter_map(|item| match item {
@@ -67,7 +67,7 @@ impl App {
         })
     }
 
-    fn selected_name(&self, cx: &mut TestAppContext) -> Option<String> {
+    pub(super) fn selected_name(&self, cx: &mut TestAppContext) -> Option<String> {
         self.view.read_with(cx, |view, _| {
             let page = view.vm.difference()?;
             Some(page.name.to_string())

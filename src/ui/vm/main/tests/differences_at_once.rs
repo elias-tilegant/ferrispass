@@ -13,14 +13,14 @@ use crate::keepass::merge::Side;
 use crate::keepass::merge::question::{Question, Thing};
 
 /// The same question about another entry.
-fn another(question: &Question, name: &str) -> Question {
+pub(super) fn another(question: &Question, name: &str) -> Question {
     let mut question = question.clone();
     question.thing = Thing::Entry(Uuid::new_v4());
     question.name = name.into();
     question
 }
 
-fn window_with(questions: Vec<Question>) -> Window {
+pub(super) fn window_with(questions: Vec<Question>) -> Window {
     let (document, _) = one_of_each();
     let mut window = open(document);
     window.is_asked(questions);
@@ -29,7 +29,7 @@ fn window_with(questions: Vec<Question>) -> Window {
 }
 
 impl Window {
-    fn to_decide(&self) -> &ToDecide {
+    pub(super) fn to_decide(&self) -> &ToDecide {
         &self.vm.care.to_decide.as_ref().expect("the questions").1
     }
 
@@ -458,6 +458,7 @@ fn the_page_says_no_secret() {
     ]);
     window.asks_about_all();
     let AllAtOnce {
+        title,
         about,
         kinds,
         stays_open,
@@ -465,7 +466,7 @@ fn the_page_says_no_secret() {
         answers,
         fate,
     } = window.all().expect("the page");
-    let mut said = vec![about, asks];
+    let mut said = vec![title, about, asks];
     said.extend(kinds.iter().flat_map(|kind| [&kind.name, &kind.why]));
     said.extend(stays_open);
     said.extend(

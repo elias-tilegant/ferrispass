@@ -898,6 +898,7 @@ fn a_line_says_what_differs_and_what_was_answered() {
     );
     assert_eq!(answered(3, 3), "All open");
     assert_eq!(answered(2, 3), "1 of 3 answered");
+    assert_eq!(answered(3_812, 5_012), "1,200 of 5,012 answered");
     assert_eq!(answered(0, 3), "All answered");
 }
 

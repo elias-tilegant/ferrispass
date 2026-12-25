@@ -1318,8 +1318,8 @@ impl MainWindowVm {
         };
         let choice = self.choice.clone();
         let next = match follow {
-            // There is no page without a question, so one goes on with the
-            // next when its own is gone.
+            // There is a question on the page, so one goes on with the next
+            // when its own is gone.
             _ if matches!(self.apart(), Some(Apart::Differences(_))) => {
                 let listed = |choice: &Choice| list.difference(&choice.key).is_some();
                 let next = |how| {
@@ -1339,9 +1339,11 @@ impl MainWindowVm {
                 }
                 let beside = had.as_ref().and_then(beside).map(next(How::Neighbor));
                 let first = || self.first_to_decide().map(next(How::Suggested));
-                match self.care.at_once {
-                    Some(_) => None,
-                    None => had.filter(listed).or(beside).or_else(first),
+                // Many of them have a page before the first question.
+                match had.filter(listed).or(beside) {
+                    _ if self.care.at_once.is_some() => None,
+                    None if self.care.has_an_overview() => None,
+                    had => had.or_else(first),
                 }
             }
             // On the others an entry that left the list has no neighbor to go

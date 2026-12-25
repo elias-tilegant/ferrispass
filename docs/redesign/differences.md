@@ -38,7 +38,7 @@ No type prints a value or its length. Texts out of the vault are wiped when they
 
 "Differences" is a page of the main window that is no place, like "Security" (`src/ui/vm/main/differences/list.rs`). A row stands for an entry, a folder or a setting. An entry this Mac has deleted has a row too, and two of the same name say which folder they are in.
 
-The key of a row is that of no entry, also where the row is about one. So no key, no menu and no command of the menu bar does anything to an entry from here. One row is always selected: first the one nobody has answered, and when it goes away the one next to it. Without a question the page ends.
+The key of a row is that of no entry, also where the row is about one. So no key, no menu and no command of the menu bar does anything to an entry from here. One row is selected, apart from the two pages about all of them: first the one nobody has answered, and when it goes away the one next to it. Without a question the page ends.
 
 ## The ways to it
 
@@ -81,17 +81,21 @@ From two open entries on, "All at once…" stands over the list. It answers noth
 
 The page is only about open entries where the other side stays among the earlier versions, whichever side somebody takes. So it leaves out folders and settings, an entry that one side has deleted or that lies in two folders, and one whose vault keeps too few versions. It names what it leaves out, and those are asked about one by one. An answer that was given before stays.
 
-"Back", Escape and a row in the list lead back to the single questions. While the page is there the verb is marked and does nothing. The page ends by itself when fewer than two entries are left for it, and it is never the first thing somebody sees: a lock, another place and a second visit begin with a question.
+"Back", Escape and a row in the list lead back to the single questions. While the page is there the verb is marked and does nothing. The page ends by itself when fewer than two entries are left for it, and it is never the first thing somebody sees: a lock, another place and a second visit begin with a question, or with the page below.
 
 Under the list stands what waits while something is open: until somebody decides, the vault does not sync.
 
-## Still missing for many entries
+## A hundred entries and more
 
-After an old backup was brought back, or with a clock that is far off, hundreds of entries can differ. The list and the page for all of them work with that many, but nothing helps to find the few that matter. With 100 open entries and more this has to come before 1.0:
+After an old backup was brought back, or with a clock that is far off, hundreds of entries can differ, and only a few of them in something that matters. So with a hundred open entries and more the place begins with a page about all of them: how many differ, how many of those somebody has to look at, how many there are of each kind, and one verb. It answers nothing, and no row is marked beside it. The model is in `src/ui/vm/main/differences/many.rs`, the page in `src/ui/windows/main/many.rs`.
 
-- **A page the place begins with.** It says how many differ and how many of them somebody has to look at, "5,012 entries are different. You only have to look at 4 of them.", counts both kinds, and its verb "Look at the passwords" leads to the first of these.
-- **"Why so many"**, only if one reason is true for all of them, such as a copy whose times are all in the future.
-- **The rest at once.** If up to 20 of them have a different password, "All at once…" is not offered until these are answered. Then it is about everything else and leaves the answers to the passwords as they are. With more than 20 it is there from the start, and its page says how many passwords it is about.
+- **A few secrets come first.** With up to 20 of them the verb leads to the first one, and "All at once…" is not offered until each has an answer. From one of them it goes on to the next one, past the last to those that were left out, and then to one answer for the rest. That page leaves the answers to the secrets as they are.
+- **With more than 20, or with none,** one answer for all is there from the start. The verb leads to its page, which says how many passwords it is about. Nobody looks at three hundred of them one by one, and whichever side somebody takes, the other one stays among the earlier versions.
+- **What no single answer can be about,** a deleted entry for instance, is called by its name. It counts for what somebody has to look at.
+- **"Why so many"** stands there only if one reason is true for all: times in the future, no times, or the same time on both sides.
+- **Where an entry leads here,** its question comes up and not this page. Once somebody has picked a row, the page is there again with the next visit. It is not there if no two entries are left for one answer.
+
+Return does what the verb says, and counts after 300 ms like everything on these pages.
 
 ## Limits
 
