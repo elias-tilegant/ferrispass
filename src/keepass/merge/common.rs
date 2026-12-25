@@ -173,16 +173,6 @@ impl<'l, 'c> Line<'l, 'c> {
             kept.is_empty() || kept.iter().any(|at| self.held(*at, part) != *held)
         })
     }
-
-    /// The times a version of this time can have on the other side. Two people
-    /// who have decided the same have made one version.
-    fn times_there(&self, time: i64, other: &Self) -> Vec<i64> {
-        let mut times = other.answered.same_as(&self.answered, time);
-        if time != 0 && !times.contains(&time) {
-            times.push(time);
-        }
-        times
-    }
 }
 
 /// What the versions of one side hold in one part, by their time.
@@ -316,25 +306,21 @@ fn told_by<'l>(
                     && line.is_decided(time, part, &now)
                     && !line.answered.is_meant_by(&there.answered, time)
             };
-            let times = line.times_there(time, there.line);
-            let mut places = times.iter().filter_map(|time| there.find(*time, wanted));
-            if let Some(place) = places.next() {
+            if let Some(place) = there.find(time, wanted) {
                 return found(wanted, Some(place));
             }
             is_decided |= is_answer(line, there.line, time);
             // One of the two sides knows only that there was one of this time.
-            for time_there in &times {
-                let [own, other] = [&line.answered, &there.line.answered];
-                if let Some(held) = &held {
-                    let place = there.line.gone.get(time_there);
-                    if let Some(place) = place.filter(|_| own.is_meant_by(other, time)) {
-                        return found(held, *place);
-                    }
-                } else if other.is_meant_by(own, *time_there) {
-                    let place = there.line.by_time.get(time_there);
-                    if let Some(place) = place.and_then(|at| at.last()).copied() {
-                        return found(&there.line.held(place, part), Some(place));
-                    }
+            let [own, other] = [&line.answered, &there.line.answered];
+            if let Some(held) = &held {
+                let place = there.line.gone.get(&time);
+                if let Some(place) = place.filter(|_| own.is_meant_by(other, time)) {
+                    return found(held, *place);
+                }
+            } else if other.is_meant_by(own, time) {
+                let place = there.line.by_time.get(&time);
+                if let Some(place) = place.and_then(|at| at.last()).copied() {
+                    return found(&there.line.held(place, part), Some(place));
                 }
             }
             let mut made_of = line.made_of(time, part, wanted, &mut then).into_iter();
@@ -493,9 +479,8 @@ impl<'l> Lines<'l, '_> {
         let knows = |line: &mut Line<'l, '_>, other: &mut Line<'l, '_>| {
             let now = other.now();
             let held = other.parts(now).clone();
-            let times = other.times_there(other.times[now], line);
-            let places = times.iter().filter_map(|time| line.by_time.get(time));
-            let places: Vec<usize> = places.flatten().copied().collect();
+            let places = line.by_time.get(&other.times[now]);
+            let places = places.cloned().unwrap_or_default();
             places.into_iter().any(|at| *line.parts(at) == held)
         };
         match (knows(ours, theirs), knows(theirs, ours)) {

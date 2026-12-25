@@ -199,16 +199,6 @@ impl Answered {
         about.filter(|time| *time != 0).collect()
     }
 
-    /// When somebody has decided here what the `other` one says about its
-    /// version of this time.
-    pub(super) fn same_as(&self, other: &Self, time: i64) -> Vec<i64> {
-        let same = |at: &i64| {
-            let mut choices = other.choices(time);
-            choices.any(|choice| self.choices(*at).any(|own| own == choice))
-        };
-        self.given.keys().copied().filter(same).collect()
-    }
-
     /// How many versions can have been made in this second. If somebody has
     /// taken one of two that were made in one second, nothing says which one.
     /// Then somebody else can have taken the other one.

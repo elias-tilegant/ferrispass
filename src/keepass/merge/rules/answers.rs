@@ -97,8 +97,9 @@ fn the_second_an_answer_was_given_in_says_nothing() {
     }
 }
 
-/// Two people who have said the same have made one version, whatever their
-/// clocks say.
+/// Two people who have said the same hold the same, and nobody is asked. Their
+/// two versions have two times. So a change to one of them, before they have
+/// come together, is asked about once more.
 #[test]
 fn the_same_answer_twice_is_one() {
     for limit in [0, 1, 10] {
@@ -110,7 +111,8 @@ fn the_same_answer_twice_is_one() {
         for (one, two) in [(&here, &there), (&there, &here)] {
             let mut one = one.clone();
             set(&mut one, id, 40, fields::PASSWORD, "newer");
-            let merged = without_a_word(&one, two, id);
+            is_asked_about_its_password(&one, two, id, &format!("{limit}"));
+            let merged = answered(&one, two, &NOBODY_KNOWS(), Side::Local);
             assert_eq!(value(&merged, id, fields::PASSWORD), "newer", "{limit}");
         }
     }
