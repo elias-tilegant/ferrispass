@@ -58,7 +58,7 @@ No type prints a value or its length. Texts out of the vault are wiped when they
 
 ## Limits
 
-The random test (`src/keepass/merge/random.rs`) lets two or three Macs change one vault, sync, answer and go wrong in 14,000 made-up stories, and holds the outcome against a list of what really happened. For every password that is lost in a merge, and for every wrong clock, the reason is taken out and the merge made once more: only if somebody is asked then, or something else comes out, it counts as the reason. For the others it is read from that list. The numbers in brackets are stories to look at, with `FERRISPASS_RANDOM_SEED`.
+The random test (`src/keepass/merge/random.rs`) lets two or three Macs change one vault, sync, answer and go wrong in 14,000 made-up stories, and holds the outcome against a list of what really happened. For every password that is lost in a merge, and for every wrong clock, the reason is taken out and the merge made once more: only if somebody is asked then, or something else comes out, it counts as the reason. For the other two ways a password can go, the limit or 0.9 is taken out. For everything else it is read from that list. The numbers in brackets are stories to look at, with `FERRISPASS_RANDOM_SEED`.
 
 ### A password can go without a question
 
@@ -68,8 +68,8 @@ The random test (`src/keepass/merge/random.rs`) lets two or three Macs change on
 - **A Mac that was offline** (2: 8125 and 10540). Somebody changes a password at 10:05 on a Mac without a connection. The other two sync at 10:10, and the first one gets there at 10:20. By its time that change is older than the last exchange, so it looks known. No version is left that says something else.
 - **FerrisPass up to 0.9 on one of the Macs** (30, among them 659, 1512 and 4619). It goes by the time, asks nobody and writes no answer down. To the others that looks like a change somebody has made. Two opposite answers, one of them given in 0.9, can end without a question.
 - **An answer nobody has given** (10, among them 3341 and 5981). Damaged markers count for nothing. One with times that could be real counts as an answer. Whoever can write that has opened the vault with its password. They could replace the passwords in it as well, and in an entry without versions the old one would be gone too, in every KeePass program.
-- **Pushed out later** (77, 3 of them with ten versions, among them 612, 735 and 2026). Nobody is asked in the trash as long as the other password stays among the earlier versions. To another Mac that looks like somebody's decision. What comes later can then push that version out. The same can happen after one of the reasons above.
-- **FerrisPass up to 0.9 loses it itself** (53, among them 0, 208 and 1265). It throws a version away that does not fit any more, and follows a deletion although the entry was changed since. These rules can't bring that back.
+- **Pushed out later** (77, 3 of them with ten versions, among them 612, 735 and 2026). Nobody is asked in the trash as long as the other password stays among the earlier versions. To another Mac that looks like somebody's decision. What comes later can then push that version out. The same can happen after one of the reasons above. Told once more in a vault that keeps all versions, the password is there in every one of these stories.
+- **FerrisPass up to 0.9 loses it itself** (14, among them 961, 1265 and 1908). It throws a version away that does not fit any more, and follows a deletion although the entry was changed since. These rules can't bring that back.
 - **An entry taken out of the trash, with a clock a day ahead** (10109). A program that writes no record has deleted it for good elsewhere. If the clock of that Mac was a day ahead at the last exchange, everything done since looks older than that, and the entry goes.
 
 ### Somebody is asked once too often

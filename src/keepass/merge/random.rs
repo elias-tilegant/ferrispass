@@ -16,9 +16,10 @@
 //! What the files cannot tell is no failure, but the reason has to be shown. For
 //! every secret that is lost in a merge, and for every wrong clock, it is taken
 //! out, the two copies are put together once more, and then somebody is asked or
-//! something else comes out. For a few others, where nothing is lost, it is read
-//! from that list. All of them are counted by their kind, and each kind has a
-//! bound of its own.
+//! something else comes out. What a limit has pushed out later has to be there
+//! when the whole story is told once more without one. For a few others, where
+//! nothing is lost, it is read from that list. All of them are counted by their
+//! kind, and each kind has a bound of its own.
 //!
 //! `FERRISPASS_RANDOM_SEED`, `FERRISPASS_RANDOM_CASES` and
 //! `FERRISPASS_RANDOM_THREADS` for a longer run.
@@ -40,16 +41,40 @@ use crate::keepass::document::group_is_within;
 use crate::keepass::history;
 
 /// Numbers that look random and are the same in every run.
-struct Dice(u64);
+struct Dice {
+    state: u64,
+    /// What has come up, step by step.
+    steps: Vec<Vec<u64>>,
+    /// The same of a story that is told once more. In each step comes up what
+    /// came up there before.
+    again: Vec<Vec<u64>>,
+}
 
 impl Dice {
-    fn roll(&mut self, sides: usize) -> usize {
+    fn new(seed: u64) -> Self {
+        Self {
+            state: seed,
+            steps: vec![Vec::new()],
+            again: Vec::new(),
+        }
+    }
+
+    fn next(&mut self) -> u64 {
         // SplitMix64.
-        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut mixed = self.0;
+        self.state = self.state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut mixed = self.state;
         mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
         mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        ((mixed ^ (mixed >> 31)) % sides as u64) as usize
+        mixed ^ (mixed >> 31)
+    }
+
+    fn roll(&mut self, sides: usize) -> usize {
+        let step = self.steps.len() - 1;
+        let told = self.again.get(step);
+        let told = told.and_then(|told| told.get(self.steps[step].len()).copied());
+        let number = told.unwrap_or_else(|| self.next());
+        self.steps[step].push(number);
+        (number % sides as u64) as usize
     }
 
     /// The next step goes by the order of the ids, so the ids belong to the
@@ -100,7 +125,8 @@ enum Rare {
     /// asked. Or 0.9.5 has gone by the time and asked nobody, and the outcome
     /// looks to the others like a change somebody has made.
     LostWith095,
-    /// 0.9.5 itself has lost it when it put two copies together.
+    /// 0.9.5 itself has lost it when it put two copies together. These rules in
+    /// its place would have kept it, or somebody would have been asked.
     LostBy095,
     /// 0.9.5 has settled this entry in another way than these rules would have,
     /// or without them somebody would have been asked.
@@ -143,7 +169,8 @@ enum Rare {
     InTheTrash,
     /// What has lost without a question, in the trash or for another one of
     /// these reasons, was still among the earlier versions then. The vault
-    /// keeps few, and what came later has pushed it out.
+    /// keeps few, and what came later has pushed it out. In the same story with
+    /// room for all versions it is there.
     PushedOut,
     /// Somebody has written answers into the file that nobody has given. They
     /// put an older value in front or bring up a question.
@@ -164,7 +191,7 @@ const RARE_ONES: [(Rare, u64, u64); 23] = [
     (Rare::LostByAThird, 1, 2),
     (Rare::LostInOneSecond, 1, 17),
     (Rare::LostWith095, 1, 30),
-    (Rare::LostBy095, 3, 53),
+    (Rare::LostBy095, 1, 14),
     (Rare::SettledBy095, 1, 68),
     (Rare::NewTime, 10, 292),
     (Rare::BroughtBack, 1, 41),
@@ -191,8 +218,8 @@ const NOT_UNDERSTOOD: [u64; 3] = [4597, 7733, 13218];
 /// there has a story here, so that its reason is shown every time. Without the
 /// rule about a deletion that knows of another folder 3056 fails, and 3092
 /// without the one that two versions made of the same are one.
-const ALSO: [u64; 13] = [
-    346, 427, 507, 659, 765, 1277, 1600, 3056, 3092, 3341, 4597, 8125, 10109,
+const ALSO: [u64; 14] = [
+    346, 427, 507, 659, 765, 1265, 1277, 1600, 3056, 3092, 3341, 4597, 8125, 10109,
 ];
 
 const PIN: &str = "PIN";
@@ -301,6 +328,18 @@ struct Before<'a> {
 /// What one merge has asked about.
 type Asked = HashSet<(EntryId, &'static str)>;
 
+/// What is needed to tell a story once more, with one thing changed.
+#[derive(Clone, Default)]
+struct Told {
+    rolls: Vec<Vec<u64>>,
+    /// How much had happened before each step. New passwords are named by it.
+    numbers: Vec<usize>,
+    /// Which side somebody has taken, by the merge.
+    answers: HashMap<(usize, Thing), Side>,
+    /// What somebody has gone back to in a step.
+    earlier: HashMap<usize, Option<[String; 3]>>,
+}
+
 struct World {
     seed: u64,
     setup: Setup,
@@ -313,7 +352,19 @@ struct World {
     asked: Asked,
     /// Entries somebody was asked about as a whole.
     asked_whether_it_goes: HashSet<EntryId>,
+    /// What 0.9.5 has lost in a merge, and these rules would not have.
     lost_by_0_9_5: HashSet<(EntryId, String)>,
+    /// It has lost something, for whatever reason.
+    has_0_9_5_lost: bool,
+    told: Told,
+    /// This story is told once more.
+    again: Option<Told>,
+    /// How many merges there were, and the secrets that came out of each if the
+    /// story is told once more.
+    merges: usize,
+    came_out: Vec<HashMap<EntryId, BTreeSet<String>>>,
+    /// What a limit has pushed out, with the merge that was noticed in.
+    pushed_out: RefCell<BTreeSet<(usize, Uuid, String)>>,
     excused: RefCell<BTreeSet<Rare>>,
     /// What every version held that a copy ever had, by its time.
     held: HashMap<(EntryId, Option<NaiveDateTime>), [String; 3]>,
@@ -460,6 +511,12 @@ impl World {
             asked: HashSet::new(),
             asked_whether_it_goes: HashSet::new(),
             lost_by_0_9_5: HashSet::new(),
+            has_0_9_5_lost: false,
+            told: Told::default(),
+            again: None,
+            merges: 0,
+            came_out: Vec::new(),
+            pushed_out: RefCell::default(),
             excused: RefCell::default(),
             held: HashMap::new(),
             two_of_one_second: HashSet::new(),
@@ -554,7 +611,7 @@ impl World {
 
     fn create(&mut self, mac: usize) {
         let now = self.stamp(mac, [None, None]);
-        let number = self.events.len();
+        let number = self.number();
         let id = EntryId::from_uuid(self.dice.id());
         let mut root = self.copies[mac].db.root_mut();
         let mut entry = root.add_entry_with_id(id);
@@ -629,9 +686,16 @@ impl World {
     /// One of its earlier versions, by the way the vault does it. Not one that
     /// costs what the entry holds now: somebody has to agree to that.
     fn bring_back(&mut self, mac: usize, id: EntryId) {
+        let held =
+            |entry: &Entry| FIELDS.map(|field| entry.get(field).unwrap_or_default().to_string());
         let entry = self.copies[mac].db.entry(id).expect("the entry");
-        let every = history::newest_first(&entry).count();
-        let number = self.dice.roll(every.max(1));
+        let every: Vec<[String; 3]> = history::newest_first(&entry).map(held).collect();
+        let number = self.dice.roll(every.len().max(1));
+        let version = self.gone_back_to(every.get(number).cloned());
+        let same = every.iter().position(|it| Some(it) == version.as_ref());
+        let is_told_again = self.again.is_some();
+        let number = same.filter(|_| is_told_again).unwrap_or(number);
+        let entry = self.copies[mac].db.entry(id).expect("the entry");
         let Some(version) = history::place_of(&entry, number).and_then(|at| entry.historical(at))
         else {
             return;
@@ -667,9 +731,9 @@ impl World {
     fn tag(&mut self, mac: usize, id: EntryId) {
         let entry = self.copies[mac].db.entry(id).expect("the entry");
         let now = self.stamp(mac, [entry.times.last_modification, None]);
+        let tag = format!("tag {}", self.number());
         let mut entry = self.copies[mac].db.entry_mut(id).expect("the entry");
         history::archive(&mut entry);
-        let tag = format!("tag {}", self.events.len());
         entry.tags.push(tag.clone());
         entry.times.last_modification = Some(now);
         self.log.push(format!("{mac} {tag} {id:?} at {now}"));
@@ -794,11 +858,49 @@ impl World {
         deleted::note(db, [(id.uuid(), record)]);
     }
 
+    /// What new things are named by. The same in a story that is told once
+    /// more, also if fewer answers were needed before.
+    fn number(&self) -> usize {
+        let step = self.told.numbers.len();
+        let again = self.again.as_ref();
+        let told = again.and_then(|told| told.numbers.get(step.checked_sub(1)?).copied());
+        told.unwrap_or(self.events.len())
+    }
+
+    /// This story once more, and every version is kept. Nothing, if it comes to
+    /// something these rules do not allow.
+    fn told_with_all_versions(&self) -> Option<World> {
+        let told = Told {
+            rolls: self.dice.steps.clone(),
+            ..self.told.clone()
+        };
+        let setup = Setup {
+            limit: -1,
+            ..self.setup
+        };
+        let (seed, is_told) = (self.seed, self.is_told);
+        let tell = move || {
+            let mut dice = Dice::new(seed);
+            dice.again = told.rolls.clone();
+            let mut world = World::new(seed, setup, dice, is_told);
+            let steps = told.numbers.len();
+            world.again = Some(told);
+            for _ in 0..steps {
+                world.step();
+            }
+            world.come_to_rest();
+            world
+        };
+        std::panic::catch_unwind(tell).ok()
+    }
+
     fn step(&mut self) {
+        self.told.numbers.push(self.events.len());
+        self.dice.steps.push(Vec::new());
         let mac = self.dice.roll(self.setup.macs);
         let live = self.entries(mac, false);
         let thrown = self.entries(mac, true);
-        let number = self.events.len();
+        let number = self.number();
         let bin = self.copies[mac].db.recycle_bin().expect("a trash").id();
         match self.dice.roll(25) {
             16 | 17 if self.setup.invents => {
@@ -827,7 +929,8 @@ impl World {
                     let before = earlier
                         .map(str::to_string)
                         .find(|it| Some(it) != now.as_ref());
-                    if let Some(before) = before {
+                    let before = before.map(|before| [before, String::new(), String::new()]);
+                    if let Some([before, ..]) = self.gone_back_to(before) {
                         self.set(mac, id, fields::PASSWORD, before, true);
                     }
                 }
@@ -931,9 +1034,25 @@ impl World {
         }
     }
 
+    /// What somebody goes back to, as it was if the story is told once more: a
+    /// vault that keeps more versions has others to choose from.
+    fn gone_back_to(&mut self, version: Option<[String; 3]>) -> Option<[String; 3]> {
+        let step = self.told.numbers.len();
+        let again = self.again.as_ref();
+        let version = match again.and_then(|told| told.earlier.get(&step)) {
+            Some(told) => told.clone(),
+            None => version,
+        };
+        self.told.earlier.insert(step, version.clone());
+        version
+    }
+
     /// A single case is told whatever the reason is, or only for those that
     /// `FERRISPASS_RANDOM_STOP` names.
     fn is_rare(&self, why: Rare, is_it: bool) -> bool {
+        if self.again.is_some() {
+            return is_it;
+        }
         let is_excused = || {
             let stop = std::env::var("FERRISPASS_RANDOM_STOP");
             let why = format!("{why:?}");
@@ -1053,9 +1172,12 @@ impl World {
         let lost_before = |over: &RefCell<HashSet<(EntryId, &'static str, String)>>| {
             over.borrow().contains(&(id, field, value.clone()))
         };
-        if self.is_rare(Rare::LostWith095, lost_before(&self.passed_over_by_0_9_5))
-            || self.is_rare(Rare::PushedOut, lost_before(&self.passed_over))
-        {
+        if self.is_rare(Rare::LostWith095, lost_before(&self.passed_over_by_0_9_5)) {
+            return true;
+        }
+        if self.is_rare(Rare::PushedOut, lost_before(&self.passed_over)) {
+            let mut pushed_out = self.pushed_out.borrow_mut();
+            pushed_out.insert((self.merges, id.uuid(), value));
             return true;
         }
         if !self.invented.is_empty() {
@@ -1447,6 +1569,9 @@ impl World {
     }
 
     fn count(&self, what: [bool; 3]) {
+        if self.again.is_some() {
+            return;
+        }
         let limits = [0, 1, 2, 10, -1];
         let limit = limits.iter().position(|limit| *limit == self.setup.limit);
         let counts = &COUNTS[limit.expect("a limit")][usize::from(self.setup.knows_together)];
@@ -1833,9 +1958,18 @@ impl World {
         outcomes
     }
 
+    fn merged(&mut self, mac: usize, other: usize) -> (Database, bool, Vec<Outcome>) {
+        self.merges += 1;
+        let done = self.put_together(mac, other);
+        if self.again.is_some() {
+            self.came_out.push(secrets_of(&done.0));
+        }
+        done
+    }
+
     /// Merge the other copy into this one, and answer whatever is asked. Gives
     /// back whether it has to be sent, and what was decided.
-    fn merged(&mut self, mac: usize, other: usize) -> (Database, bool, Vec<Outcome>) {
+    fn put_together(&mut self, mac: usize, other: usize) -> (Database, bool, Vec<Outcome>) {
         CLOCK.set(Some(self.now + self.copies[mac].ahead));
         let together = self.copies[mac].together.get(&other).copied();
         let known = Known::new(together.filter(|_| self.setup.knows_together), []);
@@ -1852,11 +1986,20 @@ impl World {
             let (merged, unwritten) = by_0_9_5(&local, &remote);
             self.just_answered.insert(mac, unwritten);
             self.log.push(format!("{mac} takes in {other} with 0.9.5"));
+            let kept = secrets_of(&merged);
             for db in [&local, &remote] {
                 for (id, secrets) in secrets_of(db) {
-                    let kept = secrets_of(&merged).remove(&id).unwrap_or_default();
-                    let lost = secrets.difference(&kept).map(|secret| (id, secret.clone()));
-                    self.lost_by_0_9_5.extend(lost);
+                    let kept = kept.get(&id).cloned().unwrap_or_default();
+                    let lost = secrets.difference(&kept).cloned();
+                    let lost: Vec<String> = lost.collect();
+                    if lost.is_empty() {
+                        continue;
+                    }
+                    self.has_0_9_5_lost = true;
+                    // These rules in its place: it is there, or somebody is asked.
+                    let safe = safe_with_these_rules([&local, &remote], &known, id);
+                    let lost = lost.into_iter().filter(|secret| safe.contains(secret));
+                    self.lost_by_0_9_5.extend(lost.map(|secret| (id, secret)));
                 }
             }
             self.note_what_left_the_trash([&local, &remote], &merged);
@@ -1883,7 +2026,13 @@ impl World {
         let mut answers = Answers::default();
         let mut asked = Asked::new();
         for question in report.questions() {
-            let side = [Side::Local, Side::Remote][self.dice.roll(2)];
+            let merge = (self.merges, question.thing.clone());
+            let told = self.again.as_ref();
+            let told = told.and_then(|told| told.answers.get(&merge).copied());
+            // Not part of the story: with more versions fewer things are asked.
+            let side = told
+                .unwrap_or_else(|| [Side::Local, Side::Remote][(self.dice.next() % 2) as usize]);
+            self.told.answers.insert(merge, side);
             answers.give(question.thing.clone(), side);
             match (&question.thing, &question.deleted) {
                 (Thing::Entry(id), Some(_)) => {
@@ -2338,18 +2487,25 @@ impl World {
                     let explained = self.explained.borrow();
                     let passed_over = self.passed_over.borrow();
                     let by_0_9_5 = self.passed_over_by_0_9_5.borrow();
+                    let is_pushed_out = || {
+                        let is_it =
+                            !is_unlimited && passed_over.contains(&(id, *field, value.clone()));
+                        let is_it = self.is_rare(Rare::PushedOut, is_it);
+                        if is_it {
+                            let mut pushed_out = self.pushed_out.borrow_mut();
+                            pushed_out.insert((usize::MAX, id.uuid(), value.clone()));
+                        }
+                        is_it
+                    };
                     let is_fine = is_held
                         || (!is_unlimited && self.asked.contains(&(id, *field)))
+                        || (!is_unlimited && replaced)
+                        || explained.contains(&(id, value.clone()))
                         || self.is_rare(
                             Rare::LostBy095,
                             self.lost_by_0_9_5.contains(&(id, value.clone())),
                         )
-                        || (!is_unlimited && replaced)
-                        || explained.contains(&(id, value.clone()))
-                        || self.is_rare(
-                            Rare::PushedOut,
-                            !is_unlimited && passed_over.contains(&(id, *field, value.clone())),
-                        )
+                        || is_pushed_out()
                         || self.is_rare(
                             Rare::LostWith095,
                             !is_unlimited && by_0_9_5.contains(&(id, *field, value.clone())),
@@ -2365,9 +2521,25 @@ impl World {
                 _ => {}
             }
         }
+        // The limit was the reason if it is there in the same story without one.
+        let pushed_out = self.pushed_out.borrow();
+        let again = (!pushed_out.is_empty()).then(|| self.told_with_all_versions());
+        let again = again.flatten();
+        for (merge, id, value) in pushed_out.iter() {
+            let came_out = again.as_ref().and_then(|again| {
+                let came_out = again.came_out.get(merge.saturating_sub(1));
+                came_out.or(again.came_out.last())
+            });
+            let held = came_out.and_then(|came_out| came_out.get(&EntryId::from_uuid(*id)));
+            assert!(
+                held.is_some_and(|held| held.contains(value)),
+                "{value:?} of {id:?} is lost with all versions as well: {held:?}, merge {merge}\n{}",
+                story()
+            );
+        }
         // An older value on top. Each merge was looked at when it was made, so
         // this only sees once more what a merge can show with all versions.
-        if !self.lost_by_0_9_5.is_empty() || !is_unlimited {
+        if self.has_0_9_5_lost || !is_unlimited {
             return;
         }
         for entry in db.iter_all_entries() {
@@ -2453,6 +2625,30 @@ fn verdict(sides: [&Database; 2], known: &Known, id: EntryId, field: &str) -> (b
     }
     let merged = apply(local, remote, &answers, &report).expect("every question has an answer");
     (is_asked(&report, id, field), merged)
+}
+
+/// The secrets of an entry these rules keep, and those somebody is asked about.
+fn safe_with_these_rules(
+    [local, remote]: [&Database; 2],
+    known: &Known,
+    id: EntryId,
+) -> BTreeSet<String> {
+    let report = compare(local, remote, known);
+    let mut answers = Answers::default();
+    for question in report.questions() {
+        // Who is asked whether something goes can keep it.
+        let keeps = question.deleted.as_ref();
+        let keeps = keeps.map(|deleted| super::decide::other_side(deleted.on));
+        answers.give(question.thing.clone(), keeps.unwrap_or(Side::Local));
+    }
+    let merged = apply(local, remote, &answers, &report).expect("every question has an answer");
+    let mut safe = secrets_of(&merged).remove(&id).unwrap_or_default();
+    for field in SECRETS.into_iter().filter(|it| is_asked(&report, id, it)) {
+        let entries = [local, remote].map(|db| db.entry(id));
+        let secrets = entries.iter().flatten().filter_map(|it| it.get(field));
+        safe.extend(secrets.map(str::to_string));
+    }
+    safe
 }
 
 fn is_asked(report: &ConflictReport, id: EntryId, field: &str) -> bool {
@@ -2679,7 +2875,7 @@ fn number(name: &str) -> Option<u64> {
 }
 
 fn run(seed: u64, is_told: bool) {
-    let mut dice = Dice(seed);
+    let mut dice = Dice::new(seed);
     let has_a_cloud = dice.roll(4) > 0;
     let setup = Setup {
         macs: if has_a_cloud { 2 + dice.roll(2) } else { 2 },
@@ -2693,6 +2889,7 @@ fn run(seed: u64, is_told: bool) {
         invents: seed % 16 == 13,
     };
     let steps = 8 + dice.roll(40);
+    dice.steps = vec![Vec::new()];
     let mut world = World::new(seed, setup, dice, is_told);
     world.log.push(format!("seed {seed}, {setup:?}"));
     for _ in 0..steps {
