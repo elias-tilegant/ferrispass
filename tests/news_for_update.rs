@@ -89,7 +89,8 @@ fn a_release_without_words_stops_and_a_test_build_does_not() {
         let out = copy.run(version);
         if !out.status.success() {
             let said = String::from_utf8_lossy(&out.stderr).into_owned();
-            assert!(said.contains(&format!("news/{version}.json")), "{said}");
+            let (release, _) = version.split_once('+').unwrap_or((version, ""));
+            assert!(said.contains(&format!("news/{release}.json")), "{said}");
             return None;
         }
         let news: Vec<Value> = serde_json::from_slice(&out.stdout).expect("JSON");
@@ -106,6 +107,22 @@ fn a_release_without_words_stops_and_a_test_build_does_not() {
     assert_eq!(versions("1.10.0-pre.2").expect("words")[0], "1.10.0");
     assert_eq!(versions("1.10.1"), None);
     assert_eq!(versions("1.10.1-pre.1").expect("words")[0], "1.10.0");
+    // The hyphen is behind the plus, so this is a release.
+    assert_eq!(versions("1.10.1+mac-1"), None);
+}
+
+/// Somebody has copied the file of the version before and changed all but one
+/// line of it.
+#[test]
+fn a_file_is_about_the_version_in_its_name() {
+    let copy = Copy::new();
+    copy.write("1.0.0", &json!({"version": "1.0.0"}));
+    copy.write("1.0.1", &json!({"version": "1.0.0", "security": {}}));
+    let said = copy.refuses("1.0.1");
+    assert!(
+        said.contains("news/1.0.1.json says it is about 1.0.0"),
+        "{said}"
+    );
 }
 
 /// An app that is thirty versions behind reads the list whole and hears of the

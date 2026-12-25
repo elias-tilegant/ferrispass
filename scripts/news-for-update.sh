@@ -13,8 +13,9 @@
 #   scripts/news-for-update.sh VERSION
 #
 # Fails for a release without words. They cannot be added after the tag. A
-# test build, a version with a hyphen, may be without. Also fails when there is
-# more than an installed app reads.
+# test build, a version with a hyphen, may be without. Also fails when a file
+# is about another version than its name says, and when there is more than an
+# installed app reads.
 set -euo pipefail
 
 VERSION="${1:?usage: news-for-update.sh VERSION}"
@@ -31,9 +32,19 @@ if ! command -v jq >/dev/null 2>&1; then
     echo "✗ jq is required to read news/" >&2
     exit 1
 fi
-if [[ "${VERSION}" != *-* && ! -f "${NEWS}/${RELEASE}.json" ]]; then
+# What is behind a "+" says nothing about whether it is a test build.
+if [[ "${VERSION%%+*}" != *-* && ! -f "${NEWS}/${RELEASE}.json" ]]; then
     echo "✗ ${VERSION} has no words: news/${RELEASE}.json is missing." >&2
     echo "  news/README.md says how to write them." >&2
+    exit 1
+fi
+
+# A copy of an older file would leave a release without words of its own.
+WRONG="$(jq -r 'select(.version != (input_filename | split("/") | last | rtrimstr(".json")))
+    | "\(input_filename) says it is about \(.version)"' "${NEWS}"/*.json)"
+if [ -n "${WRONG}" ]; then
+    echo "✗ A file in news/ has the name of another version:" >&2
+    echo "${WRONG}" >&2
     exit 1
 fi
 
