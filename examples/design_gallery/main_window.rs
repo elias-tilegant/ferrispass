@@ -21,7 +21,8 @@ use ferrispass::ui::ds::components::main_window::{
     Facts, FieldLine, FirstStep, GroupHead, HangRoom, KindWord, ListHead, ListZone, MainAction,
     NoteText, Notice, NoticeTone, PlaceRow, PlaceZone, QuietVerb, RowName, RowWord, SearchCapsule,
     Sidebar, StateLine, SyncLine, SyncState, SystemLine, SystemRole, SystemStop, TileLetter, Tool,
-    Underlay, VaultMark, Voice, WindowGround, WindowThread, entry_width, list_width, sidebar_width,
+    Underlay, VaultMark, VerbSize, Voice, WindowGround, WindowThread, entry_width, list_width,
+    sidebar_width,
 };
 use ferrispass::ui::ds::components::{Chest, RowParts, ThreadState};
 use ferrispass::ui::ds::icons::{FpIcon, IconSize, glyph};
@@ -965,6 +966,48 @@ fn sap_facts(id: &'static str, shape: EntryShape) -> Facts {
     )
 }
 
+/// Files as an entry shows them, one for each thing a row can say.
+fn files(id: &'static str, shape: EntryShape) -> Facts {
+    let save = |id: &'static str| {
+        QuietVerb::new(id, say("Sichern unter …", "Save As…"))
+            .size(VerbSize::Field)
+            .on_click(|_, _, _| {})
+    };
+    let long = say(
+        "Fotos und Rechnungen vom Fahrrad mit Gutachten der Werkstatt.pdf",
+        "Photos and receipts of the bicycle with the report of the workshop.pdf",
+    );
+    let not_saved = say(
+        "Nicht gesichert. Das ist ein Tresor.",
+        "Not saved. That is a vault.",
+    );
+    let saving = say("Wird gesichert …", "Saving…");
+    let saved = say("Gesichert", "Saved");
+    Facts::new(
+        id,
+        shape,
+        [
+            Fact::file(say("Dateien", "Files"), long).verb(save("save-long")),
+            Fact::file("", say("Liste.txt", "List.txt"))
+                .aside(say("leer", "empty"))
+                .verb(save("save-empty")),
+            Fact::file("", "Police 2026.pdf")
+                .verb(save("save-saving").always_short(saving).busy(true)),
+            Fact::file("", "Police 2025.pdf")
+                .done("saved", saved.clone(), saved)
+                .verb(save("save-saved")),
+            Fact::file("", "Police 2024.pdf")
+                .under(StateLine::asks("not-saved", not_saved))
+                .verb(save("save-refused")),
+            Fact::more(
+                QuietVerb::new("more-files", say("Noch 7 Dateien", "7 more files"))
+                    .size(VerbSize::Field)
+                    .on_click(|_, _, _| {}),
+            ),
+        ],
+    )
+}
+
 fn changed(id: &'static str, shape: EntryShape) -> Facts {
     Facts::new(
         id,
@@ -1871,6 +1914,7 @@ fn value_parts(shape: EntryShape) -> Vec<Div> {
             "a long host",
             Facts::new("v17", shape, [Fact::identifier("Server", long)]),
         ),
+        part("files", files("v21", shape)),
         part(
             "notes",
             NoteText::notes("v18", shape, say("Notizen", "Notes"), &notes()),

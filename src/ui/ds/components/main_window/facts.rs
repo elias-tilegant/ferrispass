@@ -24,6 +24,7 @@ use super::main_action::StateLine;
 use super::name::{CutValue, wrapped};
 use super::nodes::{announced, spoken};
 use crate::ui::ds::ActiveTokens as _;
+use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, tabular_figures, u};
 
@@ -41,7 +42,7 @@ pub struct Fact {
     reads: Reads,
     before: Option<AnyElement>,
     aside: Option<SharedString>,
-    said: Option<Said>,
+    done: Option<Done>,
     verb: Option<QuietVerb>,
     under: Option<StateLine>,
 }
@@ -59,12 +60,11 @@ enum Reads {
     Verb,
 }
 
-/// What became of the verb of a fact.
-struct Said {
+/// What the verb of a fact has done.
+struct Done {
     id: ElementId,
     words: SharedString,
     says: SharedString,
-    is_done: bool,
 }
 
 impl Fact {
@@ -76,7 +76,7 @@ impl Fact {
             reads: Reads::Words,
             before: None,
             aside: None,
-            said: None,
+            done: None,
             verb: None,
             under: None,
         }
@@ -122,20 +122,19 @@ impl Fact {
         self
     }
 
-    /// What became of the verb, in front of it. VoiceOver reads out `says`
-    /// when it comes up and when it changes. `is_done`: it has worked.
-    pub fn said(
+    /// What the verb has done, in front of it: "Saved". A narrow entry has a
+    /// check there, as in the button that copies. VoiceOver reads out `says`
+    /// when it comes up.
+    pub fn done(
         mut self,
         id: impl Into<ElementId>,
         words: impl Into<SharedString>,
         says: impl Into<SharedString>,
-        is_done: bool,
     ) -> Self {
-        self.said = Some(Said {
+        self.done = Some(Done {
             id: id.into(),
             words: words.into(),
             says: says.into(),
-            is_done,
         });
         self
     }
@@ -216,24 +215,29 @@ fn valued(at: usize, shape: EntryShape, fact: Fact, cx: &App) -> Div {
             .text_color(colors.text_secondary.hsla)
             .child(words)
     }));
-    let said = fact.said.map(|said| {
-        let color = if said.is_done {
-            colors.status_ok_text
-        } else {
-            colors.text_secondary
-        };
+    let done = fact.done.map(|done| {
         let line = div()
-            .id(said.id)
-            .debug_selector(|| "fp-fact-said".into())
+            .id(done.id)
+            .debug_selector(|| "fp-fact-done".into())
             .flex_none()
             .text_style(TextStyle::Callout)
-            .text_color(color.hsla)
-            .child(said.words);
-        announced(line, said.says, Live::Polite)
+            .text_color(colors.status_ok_text.hsla)
+            .map(|this| {
+                if shape.narrow() {
+                    this.child(
+                        glyph(FpIcon::Check, IconSize::Standard16)
+                            .text_color(colors.status_ok_text.hsla),
+                    )
+                } else {
+                    this.child(done.words)
+                }
+            });
+        announced(line, done.says, Live::Polite)
     });
-    let has_verb = fact.verb.is_some();
-    // The name of a file gives way to the verb, whose words are short.
-    let keeps_its_width = fact.reads == Reads::FileName;
+    // The verb of a file has few words. The name gives way to it, and so all
+    // files are one row each.
+    let gives_way = fact.reads == Reads::FileName;
+    let can_wrap = shape.narrow() && !gives_way && fact.verb.is_some();
     let row = div()
         .debug_selector(|| "fp-fact".into())
         .flex()
@@ -243,7 +247,7 @@ fn valued(at: usize, shape: EntryShape, fact: Fact, cx: &App) -> Div {
         .gap_x(u(dimension::SPACE_8))
         // A date and the verb beside it do not always fit into a narrow entry.
         // Then the verb has a line of its own.
-        .when(shape.narrow() && has_verb, |this| this.flex_wrap())
+        .when(can_wrap, |this| this.flex_wrap())
         .children(fact.before)
         .child(text)
         .children(fact.verb.map(|verb| {
@@ -253,11 +257,11 @@ fn valued(at: usize, shape: EntryShape, fact: Fact, cx: &App) -> Div {
                 .h(u(ROW))
                 .items_center()
                 .min_w(px(0.))
-                .when(keeps_its_width, |this| this.flex_shrink_0())
+                .when(gives_way, |this| this.flex_shrink_0())
                 .max_w_full()
                 .ml_auto()
                 .mr(u(-dimension::SPACE_8))
-                .children(said)
+                .children(done)
                 .child(verb.in_shape(shape))
         }));
     div().child(row).children(
@@ -601,7 +605,7 @@ mod tests {
     #[gpui::test]
     fn a_file_says_its_name_and_what_became_of_it(cx: &mut TestAppContext) {
         let said = heard::of(cx, |_, _| {
-            let saved = file("Bill.pdf").said("said", "Saved", "Bill.pdf is saved.", true);
+            let saved = file("Bill.pdf").done("done", "Saved", "Bill.pdf is saved.");
             let files = [
                 file("List.txt").aside("empty"),
                 saved,
@@ -638,7 +642,7 @@ mod tests {
             || file("Bill.pdf"),
             || file(CONTRACT),
             || file("List.txt").aside("empty"),
-            || file(CONTRACT).said("said", "Saved", "It is saved.", true),
+            || file(CONTRACT).done("done", "Saved", "It is saved."),
         ];
         for points in [13., 15.] {
             let drawn = |cx: &mut TestAppContext, row: fn() -> Fact| {
@@ -664,23 +668,30 @@ mod tests {
     }
 
     /// The end of a name says what kind of file it is, so it stays, and all of
-    /// it is in a tooltip. In a narrow entry the verb gives way first.
+    /// it is in a tooltip. In a narrow entry the name gives way too, and a
+    /// check stands there for the word.
     #[gpui::test]
     fn a_long_name_keeps_its_end(cx: &mut TestAppContext) {
-        for (width, step) in [(500., EntryStep::Full), (300., EntryStep::Narrow)] {
+        let marks = [(500., EntryStep::Full), (300., EntryStep::Narrow)].map(|(width, step)| {
             let cx = probe::window(cx, move |window, _| {
                 window.set_rem_size(px(13.));
-                let facts = Facts::new("facts", EntryShape::of(step), [file(CONTRACT)]);
+                let saved = file(CONTRACT).done("done", "Saved", "It is saved.");
+                let facts = Facts::new("facts", EntryShape::of(step), [saved]);
                 div().w(px(width)).child(facts).into_any_element()
             });
             assert!(cx.debug_bounds("fp-value-cut").is_some());
             let row = cx.debug_bounds("fp-fact").expect("the row");
             let verb = cx.debug_bounds("fp-quiet-verb").expect("the verb");
             assert_eq!(verb.right(), px(width + QuietVerb::PADDING), "{width}");
-            assert_eq!(verb.top() > row.top(), step == EntryStep::Narrow);
-            let at = gpui::point(row.left() + px(12.), row.top() + px(12.));
+            assert_eq!((row.top(), row.size.height), (verb.top(), px(ROW)));
+            let at = gpui::point(row.left() + px(12.), row.center().y);
             assert!(heard::tooltip_at(cx, at).is_some());
-        }
+            cx.debug_bounds("fp-fact-done")
+                .expect("the mark")
+                .size
+                .width
+        });
+        assert!(marks[0] > marks[1] && marks[1] == px(16.), "{marks:?}");
     }
 
     /// The reason has its own line, and the next row starts below it.
