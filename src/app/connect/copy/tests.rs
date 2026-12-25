@@ -135,8 +135,9 @@ fn io_error(kind: io::ErrorKind) -> NotCopied {
 }
 
 fn status(status: u16) -> NotCopied {
-    let error = GraphError::Status { status, code: None };
-    NotMade::Nothing(error).into()
+    // What Microsoft says about a permission. Without that it can be anything.
+    let code = (status == 403).then(|| "accessDenied".into());
+    NotMade::Nothing(GraphError::Status { status, code }).into()
 }
 
 fn stays() -> NotCopied {
@@ -307,7 +308,7 @@ fn what_went_wrong_has_a_page_of_its_own() {
         detail: String::new(),
     };
     let run_out = ServiceError::Auth(AuthError::InvalidGrant(None));
-    let ways: [(NotCopied, Page, Option<Ask>); 12] = [
+    let ways: [(NotCopied, Page, Option<Ask>); 13] = [
         (NotMade::NoRoom.into(), Page::NoRoom, Some(Ask::Make)),
         (
             io_error(io::ErrorKind::StorageFull),
@@ -321,6 +322,15 @@ fn what_went_wrong_has_a_page_of_its_own() {
             Some(Ask::Make),
         ),
         (status(403), Page::NoAccess, Some(Ask::Make)),
+        (
+            NotMade::Nothing(GraphError::Status {
+                status: 403,
+                code: None,
+            })
+            .into(),
+            Page::Failed,
+            Some(Ask::Make),
+        ),
         // The account has no OneDrive.
         (status(404), Page::NoAccess, Some(Ask::Make)),
         (status(500), Page::Failed, Some(Ask::Make)),
