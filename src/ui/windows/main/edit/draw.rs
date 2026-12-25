@@ -322,6 +322,9 @@ impl Form<'_> {
                 .on_click(self.answers(Answer::Discard))
         };
         if editor.asks.is_some() {
+            // There is always one here, and for an entry that was deleted it
+            // says what it does.
+            let save = editor.save_words().unwrap_or(tr!("main.edit.save"));
             return EditBar::asks(
                 "edit-bar",
                 shape,
@@ -335,7 +338,7 @@ impl Form<'_> {
                     .short(tr!("main.edit.keep_editing_short"))
                     .focus_handle(editor.focus.keep.clone())
                     .on_click(self.answers(Answer::Keep)),
-                self.save_button(tr!("main.edit.save")),
+                self.save_button(save),
             );
         }
         let changes = editor.how_many_changes();

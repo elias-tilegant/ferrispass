@@ -24,7 +24,7 @@ impl App {
 
     /// What the bar offers, from left to right.
     fn verbs(&self, cx: &mut TestAppContext) -> Vec<String> {
-        const VERBS: [&str; 7] = [
+        const VERBS: [&str; 9] = [
             "Discard",
             "Keep editing",
             "Cancel",
@@ -32,6 +32,8 @@ impl App {
             "Save",
             "Save again",
             "Choose…",
+            "Restore and save",
+            "Save as a new entry",
         ];
         let said = heard::again(&mut self.see(cx));
         let names = said.into_iter().map(|it| it.name);
@@ -116,6 +118,31 @@ fn what_is_asked_can_be_answered_after_any_failure(cx: &mut TestAppContext) {
         view.form_changed(window, cx);
     });
     assert_eq!(app.verbs(cx), ["Discard", "Close", "Save"]);
+}
+
+/// Whoever leaves an entry that was deleted elsewhere is told what a save does
+/// there: it takes the entry out of the trash, or makes a new one.
+#[gpui::test]
+fn the_question_says_what_a_save_does_to_a_deleted_entry(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    let key = app.edit_entry(cx, "Mailbox");
+    app.typed(cx, "X");
+    app.state.update(cx, |state, cx| {
+        state.delete_entry(key.as_str(), cx).expect("it is deleted");
+    });
+    cx.run_until_parked();
+    app.keys(cx, "cmd-s");
+    let save = "Restore and save";
+    assert_eq!(app.verbs(cx), ["Cancel", save]);
+    app.goes_to_alarm(cx);
+    assert_eq!(app.verbs(cx), ["Discard", "Keep editing", save]);
+    app.with(cx, |view, _, cx| {
+        let editor = view.editor.as_mut().expect("open");
+        editor.deleted = Some(Deleted::ForGood);
+        cx.notify();
+    });
+    let save = "Save as a new entry";
+    assert_eq!(app.verbs(cx), ["Discard", "Keep editing", save]);
 }
 
 fn asked_about(field: EntryField) -> FieldQuestion {

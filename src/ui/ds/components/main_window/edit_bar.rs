@@ -270,17 +270,22 @@ impl RenderOnce for EditBar {
             save.narrow = shape.narrow();
         }
         // The labels of the fields say what changed where the bar has no room
-        // to count. They are not heard from up here, so the button has it.
+        // to count. They are not heard from up here, so the button has it, or
+        // "Close" where there is no button.
         let full = shape.step() == EntryStep::Full;
         let counts = !stacked && (full || !matches!(self.says, Says::Count(_, _, false)));
-        if let (Says::Count(words, ..), Some(save)) = (&self.says, &mut self.save)
+        let mut verbs = self.verbs;
+        if let Says::Count(words, ..) = &self.says
             && !words.is_empty()
             && !counts
         {
-            save.unsaved = Some(words.clone());
+            if let Some(save) = &mut self.save {
+                save.unsaved = Some(words.clone());
+            } else if let Some(close) = verbs.pop() {
+                verbs.push(close.description(words.clone()));
+            }
         }
-        let verbs: Vec<_> = self
-            .verbs
+        let verbs: Vec<_> = verbs
             .into_iter()
             .map(|verb| {
                 let verb = verb.in_shape(shape);
@@ -719,6 +724,33 @@ mod tests {
             heard::read_out(&said),
             [("2 changes, not saved", Live::Polite)]
         );
+    }
+
+    /// Where no save can work, "Close" is the last thing in the bar, and says
+    /// how much is not saved where the bar does not show it.
+    #[gpui::test]
+    fn close_counts_where_there_is_no_button(cx: &mut TestAppContext) {
+        for (step, heard_from_it) in [
+            (EntryStep::Full, ""),
+            (EntryStep::Narrow, "2 changes, not saved"),
+            (EntryStep::Stacked, "2 changes, not saved"),
+        ] {
+            let said = heard::of(cx, move |_, _| {
+                EditBar::failed(
+                    "bar",
+                    EntryShape::of(step),
+                    "2 changes, not saved",
+                    "2 changes",
+                    QuietVerb::new("discard", "Discard"),
+                    QuietVerb::new("close", "Close"),
+                    None,
+                )
+                .into_any_element()
+            });
+            assert_eq!(heard::names(&said)[1..], ["Discard", "Close"], "{step:?}");
+            let descriptions = [&said[1], &said[2]].map(|verb| verb.description.as_str());
+            assert_eq!(descriptions, ["", heard_from_it], "{step:?}");
+        }
     }
 
     /// The three ways on stay inside the bar, in the least entry with large
