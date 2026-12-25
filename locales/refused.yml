@@ -18,26 +18,26 @@ refused:
   # The folder that has all the others in it.
   top_level:
     delete:
-      en: The top level can't be deleted.
+      en: The top level can’t be deleted.
       de: Die oberste Ebene lässt sich nicht löschen.
     move:
-      en: The top level can't be moved.
+      en: The top level can’t be moved.
       de: Die oberste Ebene lässt sich nicht verschieben.
   trash:
     delete:
-      en: The trash itself can't be deleted.
+      en: The trash itself can’t be deleted.
       de: Der Papierkorb selbst lässt sich nicht löschen.
     move:
-      en: The trash itself can't be moved.
+      en: The trash itself can’t be moved.
       de: Der Papierkorb selbst lässt sich nicht verschieben.
   into_itself:
-    en: A folder can't be moved into itself.
+    en: A folder can’t be moved into itself.
     de: Ein Ordner lässt sich nicht in sich selbst verschieben.
   folder_in_trash:
     en: This folder is in the trash. Choose another one.
     de: Dieser Ordner liegt im Papierkorb. Wähl einen anderen.
   too_deep:
-    en: Folders can't be nested that deep.
+    en: Folders can’t be nested that deep.
     de: So tief lassen sich Ordner nicht verschachteln.
   too_deep_for_the_trash:
     en: This folder has too many levels for the trash. Delete the folders in it first.

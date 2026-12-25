@@ -557,7 +557,7 @@ fn check(join: &Join) {
         let asks_somebody = said("to share it") || said("to add you");
         assert_eq!(asks_somebody, join.refusal() == to_open, "{}", about());
         assert_eq!(
-            said("can't look for files with this account"),
+            said("can’t look for files with this account"),
             join.refusal() == to_search
         );
     }

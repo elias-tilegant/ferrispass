@@ -6,7 +6,7 @@ _version: 2
 # message; it comes from the action registry or the screen.
 msg:
   wrong_master_password:
-    en: That password doesn't match. Check upper and lower case and any spaces. If you are sure it is right, the file may be damaged.
+    en: That password doesn’t match. Check upper and lower case and any spaces. If you are sure it is right, the file may be damaged.
     de: Das Passwort passt nicht. Achte auf Groß- und Kleinschreibung und auf Leerzeichen. Bist du sicher, dass es stimmt, ist vielleicht die Datei beschädigt.
   file_incomplete:
     en: This file is incomplete, probably cut off while it was being copied. Copy it again, or put back a copy from a backup.
@@ -21,7 +21,7 @@ msg:
     en: Your organization may have to allow FerrisPass first.
     de: Deine Organisation muss FerrisPass vielleicht erst erlauben.
   no_access_read:
-    en: You don't have access to the SharePoint site “%{site}”. Ask the person who invited you to add you.
+    en: You don’t have access to the SharePoint site “%{site}”. Ask the person who invited you to add you.
     de: Du hast keinen Zugriff auf die SharePoint-Seite „%{site}“. Bitte die Person, die dich eingeladen hat, dich hinzuzufügen.
   no_access_write:
     en: You can only read “%{vault}”. Your change to “%{entry}” is only on this Mac.
@@ -39,7 +39,7 @@ msg:
     en: Folders have no earlier versions. The other version is gone afterwards.
     de: Für Ordner gibt es keine frühere Version. Die andere Fassung ist danach weg.
   team_password_changed:
-    en: The file in SharePoint no longer unlocks with the saved master password. Last saved by %{person}, %{time}. Usually the password was changed. If you didn't get the new one from this person, ask.
+    en: The file in SharePoint no longer unlocks with the saved master password. Last saved by %{person}, %{time}. Usually the password was changed. If you didn’t get the new one from this person, ask.
     de: Die Datei in SharePoint lässt sich mit dem gemerkten Master-Passwort nicht mehr entsperren. Zuletzt gesichert von %{person}, %{time}. Meist wurde das Passwort geändert. Hast du das neue nicht von dieser Person, frag nach.
   protection_raised:
     one:
@@ -55,7 +55,7 @@ msg:
     en: Signing in still needs the system number.
     de: Zum Anmelden fehlt noch die Systemnummer.
   sap_no_launch_file:
-    en: SAP GUI can't take this password through a launch file.
+    en: SAP GUI can’t take this password through a launch file.
     de: SAP GUI kann dieses Passwort nicht per Startdatei übernehmen.
   sap_quit_immediately:
     en: SAP GUI quit right away. This is a known bug in SAP GUI %{gui_version} on macOS %{macos_version}.
@@ -79,5 +79,5 @@ msg:
     en: Delete “%{entry}” forever? Older copies of the vault, such as a backup, may still contain it. If a password in it has to stay secret, change it where you sign in with it.
     de: „%{entry}“ endgültig löschen? Ältere Kopien des Tresors, zum Beispiel ein Backup, können den Eintrag noch enthalten. Muss ein Passwort darin geheim bleiben, ändere es dort, wo du dich damit anmeldest.
   security_model:
-    en: Every vault is a KeePass file that is decrypted only on its members' devices. SharePoint holds the encrypted file, its name, its versions and who saved it last. The master password never leaves the Mac; with Touch ID it is kept in the keychain on this Mac. Passwords of team vaults are stored encrypted in each member's personal vault. FerrisPass uses the Files.ReadWrite.All permission.
+    en: Every vault is a KeePass file that is decrypted only on its members’ devices. SharePoint holds the encrypted file, its name, its versions and who saved it last. The master password never leaves the Mac; with Touch ID it is kept in the keychain on this Mac. Passwords of team vaults are stored encrypted in each member’s personal vault. FerrisPass uses the Files.ReadWrite.All permission.
     de: Jeder Tresor ist eine KeePass-Datei, die nur auf den Geräten der Mitglieder entschlüsselt wird. In SharePoint liegen die verschlüsselte Datei, ihr Name, ihre Versionen und wer sie zuletzt gesichert hat. Das Master-Passwort verlässt den Mac nie, mit Touch ID liegt es im lokalen Schlüsselbund. Passwörter von Team-Tresoren liegen verschlüsselt im persönlichen Tresor jedes Mitglieds. FerrisPass nutzt die Berechtigung Files.ReadWrite.All.

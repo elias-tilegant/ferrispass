@@ -1388,7 +1388,7 @@ fn exact_word(word: &str) -> Regex {
 
 /// Whether the quotation marks of a text are the ones of its language: “x” in
 /// English and „x“ in German. A name stands in them, also one that is filled
-/// in, or it runs into the sentence. Apostrophes are free.
+/// in, or it runs into the sentence.
 fn quotes_as_in(language: Language, text: &str) -> bool {
     let (opens, closes, foreign) = match language {
         Language::English => ('“', '”', '„'),
@@ -1499,6 +1499,8 @@ impl Linter {
             found.push("a name stands in “x” in English and in „x“ in German".to_string());
         } else if !names_stand_out(text) {
             found.push("a name in a sentence stands in quotation marks".to_string());
+        } else if text.contains('\'') {
+            found.push("an apostrophe is ’, as curved as the quotation marks".to_string());
         }
         if text.contains('!') && matches_any(&self.no_exclamation, key) {
             found.push("no exclamation mark in this kind of text".to_string());
@@ -1635,7 +1637,7 @@ fn the_glossary_rules_fire_in_both_languages() {
     fires(de, "lock.x", "Öffne den Team-Tresor", "phrase rule");
     fires(de, "lock.x", "Mit Touch ID öffnen", "phrase rule");
     fires(en, "lock.x", "Open the team vault", "phrase rule");
-    fires(en, "lock.x", "Your vault won't open.", "phrase rule");
+    fires(en, "lock.x", "Your vault won’t open.", "phrase rule");
     passes(de, "action.open_vault_file.label", "Tresor-Datei öffnen");
     passes(en, "quick.footer.x", "Open website");
 
@@ -1715,7 +1717,7 @@ fn the_glossary_rules_fire_in_both_languages() {
     passes(
         en,
         "save.x",
-        "“%{vault}” isn't saved. The others' copies are.",
+        "“%{vault}” isn’t saved. The others’ copies are.",
     );
     passes(
         de,
@@ -1748,6 +1750,12 @@ fn the_glossary_rules_fire_in_both_languages() {
     ] {
         fires(de, "save.x", text, "stands in");
     }
+
+    // An apostrophe goes with them.
+    for text in ["FerrisPass can't read it", "the others' copies"] {
+        fires(en, "save.x", text, "apostrophe");
+    }
+    fires(de, "save.x", "Wie geht's?", "apostrophe");
 
     // Capitals only from the list; identifiers come as placeholders.
     fires(en, "quick.x", "NHP is down", "\"NHP\"");
@@ -2126,7 +2134,7 @@ fn the_panel_names_what_it_searches_and_where_vaults_are_switched() {
         ),
         (
             "quick.footer.other_vaults",
-            "Other vaults aren't searched",
+            "Other vaults aren’t searched",
             "Andere Tresore werden nicht durchsucht",
         ),
     ] {

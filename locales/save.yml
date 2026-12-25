@@ -23,7 +23,7 @@ save:
       en: The file or its folder is gone.
       de: Die Datei oder ihr Ordner ist nicht mehr da.
     changed_elsewhere:
-      en: The file was replaced, or changed in a way FerrisPass can't combine with your changes.
+      en: The file was replaced, or changed in a way FerrisPass can’t combine with your changes.
       de: Die Datei wurde ersetzt oder so geändert, dass FerrisPass sie nicht mit deinen Änderungen zusammenführen kann.
     just_changed:
       en: Another app has just changed the file.
@@ -32,7 +32,7 @@ save:
       en: The same thing was changed here and in the file.
       de: Dasselbe wurde hier und in der Datei geändert.
     other_key:
-      en: The file's password or key file was changed elsewhere.
+      en: The file’s password or key file was changed elsewhere.
       de: Passwort oder Schlüsseldatei der Datei wurden woanders geändert.
     no_vault:
       en: The file is damaged or no longer a vault.
@@ -163,19 +163,19 @@ save:
       en: Allow FerrisPass this folder in System Settings under “Privacy & Security”, “Files & Folders”, or check in Finder whether the file and its disk can be written to. Then save again.
       de: Erlaub FerrisPass diesen Ordner in den Systemeinstellungen unter „Datenschutz & Sicherheit“, „Dateien & Ordner“, oder prüf im Finder, ob sich Datei und Laufwerk beschreiben lassen. Dann sichere erneut.
     missing:
-      en: Don't quit FerrisPass now. Put the file back or connect its disk, then save again.
+      en: Don’t quit FerrisPass now. Put the file back or connect its disk, then save again.
       de: Beende FerrisPass jetzt nicht. Leg die Datei zurück oder schließ ihr Laufwerk an, dann sichere erneut.
     changed_elsewhere:
-      en: FerrisPass doesn't overwrite the file. Note what you changed and lock the vault. On the lock screen choose “Discard changes”, then unlock it again.
+      en: FerrisPass doesn’t overwrite the file. Note what you changed and lock the vault. On the lock screen choose “Discard changes”, then unlock it again.
       de: FerrisPass überschreibt die Datei nicht. Notier dir, was du geändert hast, und sperr den Tresor. Wähl auf dem Sperrbildschirm „Änderungen verwerfen“ und entsperre ihn dann neu.
     both_changed:
       en: Choose which version stays.
       de: Wähl aus, welche Fassung bleibt.
     other_key:
-      en: FerrisPass doesn't overwrite the file. Note what you changed and lock the vault. On the lock screen choose “Discard changes”, then unlock it with the new password or key file.
+      en: FerrisPass doesn’t overwrite the file. Note what you changed and lock the vault. On the lock screen choose “Discard changes”, then unlock it with the new password or key file.
       de: FerrisPass überschreibt die Datei nicht. Notier dir, was du geändert hast, und sperr den Tresor. Wähl auf dem Sperrbildschirm „Änderungen verwerfen“ und entsperre ihn dann mit dem neuen Passwort oder der neuen Schlüsseldatei.
     no_vault:
-      en: Don't quit FerrisPass now. Put a good copy of the file back, from a backup or from your cloud provider. FerrisPass keeps looking for it.
+      en: Don’t quit FerrisPass now. Put a good copy of the file back, from a backup or from your cloud provider. FerrisPass keeps looking for it.
       de: Beende FerrisPass jetzt nicht. Leg eine gute Kopie der Datei zurück, aus einem Backup oder von deinem Cloud-Anbieter. FerrisPass schaut weiter danach.
     cost_question:
       en: Lock the vault and unlock it again. FerrisPass asks there whether that is fine.
@@ -184,7 +184,7 @@ save:
       en: First save the large files in your entries somewhere else. Then move these entries to the trash and delete them forever there.
       de: Sichere die großen Dateien aus deinen Einträgen erst an einem anderen Ort. Leg diese Einträge dann in den Papierkorb und lösche sie dort endgültig.
     too_much:
-      en: Move entries you don't need to the trash and delete them forever there, those with very long texts first.
+      en: Move entries you don’t need to the trash and delete them forever there, those with very long texts first.
       de: Leg Einträge, die du nicht brauchst, in den Papierkorb und lösche sie dort endgültig, zuerst die mit sehr langen Texten.
     file_too_large:
       en: Make it smaller in the app that changed it, then save again.

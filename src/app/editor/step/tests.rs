@@ -71,7 +71,7 @@ fn it_says_where_else_the_password_has_to_change() {
         ),
         (
             system(),
-            "After saving, change it in NHP 100 too, or it won't work there.",
+            "After saving, change it in NHP 100 too, or it won’t work there.",
         ),
         // A name nobody can see is none.
         (
@@ -82,7 +82,7 @@ fn it_says_where_else_the_password_has_to_change() {
                 ],
                 ..entry("\u{200b}", "")
             },
-            "After saving, change it in the SAP system too, or it won't work there.",
+            "After saving, change it in the SAP system too, or it won’t work there.",
         ),
     ] {
         assert_eq!(said(&entry)[0], before, "{} {}", entry.title, entry.url);
@@ -189,7 +189,7 @@ fn a_system_without_a_name_still_has_to_know_the_password() {
     let [before, lost, after] = said(&unnamed);
     assert_eq!(
         before,
-        "After saving, change it in the SAP system too, or it won't work there."
+        "After saving, change it in the SAP system too, or it won’t work there."
     );
     assert!(lost.ends_with("you may still need it in the SAP system."));
     assert!(after.starts_with("The SAP system does not know the new password yet."));

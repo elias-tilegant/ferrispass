@@ -489,7 +489,7 @@ start:
       de: Die Datei kam nicht aus iCloud Drive an. Versuch es noch einmal.
     # From anywhere else.
     not_reached:
-      en: FerrisPass can't reach the file. Try again.
+      en: FerrisPass can’t reach the file. Try again.
       de: FerrisPass kommt nicht an die Datei heran. Versuch es noch einmal.
     # The place is one of "start.where".
     in_folder:
@@ -506,7 +506,7 @@ start:
     # Under "That password doesn't match", for a file that was never unlocked
     # here. The file itself does not say whether it needs one.
     yubikey:
-      en: Does this vault also need a YubiKey? FerrisPass can't unlock those yet.
+      en: Does this vault also need a YubiKey? FerrisPass can’t unlock those yet.
       de: Braucht dieser Tresor auch einen YubiKey? Solche kann FerrisPass noch nicht entsperren.
   elsewhere:
     title:

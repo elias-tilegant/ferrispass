@@ -55,7 +55,7 @@ save_file:
     de: Der Dialog zum Sichern ging nicht auf. Versuch es noch einmal.
   # It could be a vault.
   cannot_look:
-    en: FerrisPass can't read the file that is there, and has not replaced it. Choose another name.
+    en: FerrisPass can’t read the file that is there, and has not replaced it. Choose another name.
     de: FerrisPass kann die Datei dort nicht lesen und hat sie nicht ersetzt. Nimm einen anderen Namen.
   is_a_vault:
     en: That is a vault, and FerrisPass does not replace it. Choose another name.

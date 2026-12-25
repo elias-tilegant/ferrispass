@@ -737,7 +737,7 @@ fn a_file_that_is_there_is_named_in_quotation_marks() {
             page.says("is not a vault", ending == "pdf");
             let from_icloud = goes_to_icloud(&start, &file);
             page.says("from iCloud Drive", ending == "kdbx" && from_icloud);
-            page.says("can't reach the file", ending == "kdbx" && !from_icloud);
+            page.says("can’t reach the file", ending == "kdbx" && !from_icloud);
         }
     }
 }

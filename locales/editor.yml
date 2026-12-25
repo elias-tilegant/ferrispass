@@ -175,7 +175,7 @@ editor:
       de: Die Startdatei für SAP GUI kann & und = nicht übernehmen. FerrisPass kann das Passwort stattdessen eintippen.
     # The same in the server, the user and the like.
     launch_value:
-      en: With & or = in it, SAP GUI can't be opened from here.
+      en: With & or = in it, SAP GUI can’t be opened from here.
       de: Mit & oder = darin lässt sich SAP GUI von hier nicht öffnen.
     # The month a card is valid until.
     month:
@@ -238,7 +238,7 @@ editor:
       de: Ändere es nach dem Sichern auch %{place}%{reason}.
     # The reason for an SAP system. Empty for every other entry.
     or_it_fails:
-      en: ", or it won't work there"
+      en: ", or it won’t work there"
       de: ", sonst gilt es dort nicht"
     place:
       website:
@@ -304,7 +304,7 @@ editor:
       en: “%{name}” is a folder. Compress it first, then add the file.
       de: „%{name}“ ist ein Ordner. Komprimiere ihn zuerst und füge dann die Datei hinzu.
     unreadable:
-      en: FerrisPass can't read “%{name}”. It may be gone, or you may not be allowed to open it.
+      en: FerrisPass can’t read “%{name}”. It may be gone, or you may not be allowed to open it.
       de: FerrisPass kann „%{name}“ nicht lesen. Vielleicht ist die Datei weg, oder du darfst sie nicht öffnen.
   # The entry was deleted while the editor was open. Nothing comes back
   # without a click.

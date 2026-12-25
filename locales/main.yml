@@ -521,7 +521,7 @@ main:
       de: Feld ohne Namen
     # For a field somebody added to the entry, by its name.
     copy_failed:
-      en: "“%{field}” couldn't be copied."
+      en: "“%{field}” couldn’t be copied."
       de: "„%{field}“ ließ sich nicht kopieren."
     nothing_to_copy:
       en: "“%{field}” is empty."

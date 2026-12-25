@@ -351,7 +351,7 @@ app_settings:
     # The permission is missing or the order cannot be read, and the rows
     # below say which.
     type_in_later:
-      en: It doesn't type anything yet. See below what is missing.
+      en: It doesn’t type anything yet. See below what is missing.
       de: Noch tippt es nichts. Was fehlt, steht darunter.
     space:
       en: Space

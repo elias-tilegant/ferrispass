@@ -44,7 +44,7 @@ join:
       en: No link has been pasted yet
       de: Noch ist kein Link eingefügt
     none:
-      en: I don't have a link
+      en: I don’t have a link
       de: Ich habe keinen Link
   sign_in:
     title:
@@ -166,7 +166,7 @@ join:
     # Without a link that names one, only the organization of the account can
     # have refused.
     yours_has_to_allow:
-      en: "Your account's organization may have to allow FerrisPass first. Or it blocks signing in with a code."
+      en: "Your account’s organization may have to allow FerrisPass first. Or it blocks signing in with a code."
       de: Die Organisation deines Kontos muss FerrisPass vielleicht erst erlauben. Oder sie sperrt Anmeldungen mit einem Code.
     # For everybody else.
     nobody:
@@ -233,7 +233,7 @@ join:
       de: Dieses Konto darf die Datei nicht öffnen. Bitte die Person, der sie gehört, sie für dich freizugeben.
     # Without a link, when the account may not even look for files.
     search:
-      en: FerrisPass can't look for files with this account. With a link to the file it can still work.
+      en: FerrisPass can’t look for files with this account. With a link to the file it can still work.
       de: FerrisPass kann mit diesem Konto nicht nach Dateien suchen. Mit einem Link zur Datei kann es trotzdem gehen.
     other_account:
       en: Maybe another account of yours has access.
@@ -265,7 +265,7 @@ join:
         en: No vault found
         de: Kein Tresor gefunden
       text:
-        en: "Microsoft can't find a vault that\n“%{account}” has access to."
+        en: "Microsoft can’t find a vault that\n“%{account}” has access to."
         de: "Microsoft findet keinen Tresor, auf den\n„%{account}“ Zugriff hat."
       link:
         title:
