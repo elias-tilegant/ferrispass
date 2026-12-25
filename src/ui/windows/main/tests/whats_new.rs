@@ -778,6 +778,7 @@ fn return_installs_the_update(cx: &mut TestAppContext) {
     let app = open(cx, consultant());
     app.update_is(cx, UpdateStatus::Available(fake::info("1.0.1")));
     app.ask(cx, offer("1.0.1"));
+    app.wait(cx, QUESTION_RESTS);
     app.repeat(cx, "enter", 2);
     assert_eq!(fake::installed().len(), 0);
     app.down(cx, "enter");
@@ -796,6 +797,22 @@ fn return_installs_the_update(cx: &mut TestAppContext) {
     // The restart locks everything, so it is no matter of a key either.
     app.tap(cx, "enter");
     assert!(app.is_open(cx));
+}
+
+/// "What's new" in the settings opens the page. The second press of a Return
+/// that came twice there is not for this page: nobody has seen it yet.
+#[gpui::test]
+fn return_twice_in_the_settings_only_opens_the_page(cx: &mut TestAppContext) {
+    RUNS.set(Some((1, 0, 0)));
+    fake::reset();
+    let app = open(cx, consultant());
+    app.update_is(cx, UpdateStatus::Available(fake::info("1.0.1")));
+    app.ask(cx, offer("1.0.1"));
+    app.tap(cx, "enter");
+    assert_eq!(fake::installed().len(), 0);
+    app.wait(cx, QUESTION_RESTS);
+    app.tap(cx, "enter");
+    assert_eq!(fake::installed().len(), 1);
 }
 
 /// The update could not be installed, and just as it is there again, before

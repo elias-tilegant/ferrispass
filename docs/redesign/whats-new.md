@@ -58,7 +58,7 @@ The column has the measures of an entry, with the sentences on its axis and the 
 
 If an install failed and nobody knows which version is in its place, the page names the copy of the app that was kept. The folder is a hidden one, so "Show in Finder" selects it there. It starts nothing, and without the copy there is no button. "Try again" is missing, because it could take the copy away. A path breaks only after a slash, and the sentence with it can be selected.
 
-Return installs an update only while the button for it is there and the keyboard is on the page, not on another button, and not for a key that has been held down since before. A button that came by itself, because the update changed, has to have been there for a moment. A press counts for the version whose words were on the page. "Restart" has no key, because it locks everything.
+Return installs an update only while the button for it is there and the keyboard is on the page, not on another button, and not for a key that has been held down since before. The button has to have been there for a moment, also on a page that has just opened: whoever presses Return twice on "What's new" in the settings only opens the page. A press counts for the version whose words were on the page. "Restart" has no key, because it locks everything.
 
 ## Words from the network
 

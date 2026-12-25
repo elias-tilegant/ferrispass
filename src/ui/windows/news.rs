@@ -21,7 +21,6 @@
 //! 5. The title has the keyboard when the page opens. Tab goes on from there.
 
 use std::rc::Rc;
-use std::time::Duration;
 
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
@@ -145,11 +144,9 @@ pub(crate) struct NewsPane {
     /// What the open vaults say about the rows. A large vault takes a moment to
     /// say it, so it is asked for only when other vaults are open.
     facts: Vec<VaultFacts>,
-    /// What Return installs, and since when that is on the screen.
+    /// What Return installs, and since when that is on the screen. The key that
+    /// opened the page can come twice, so it waits on a new page as well.
     for_return: Drawn<String>,
-    /// How long something new has to stand there. Nobody waits for the page they
-    /// have just opened; what changes on it later comes by itself.
-    rests: Duration,
     /// What VoiceOver reads out since the page is open: that a download is
     /// done, or a quarter of it.
     said: Option<SharedString>,
@@ -193,7 +190,6 @@ impl NewsPane {
                 made_of,
                 facts,
                 for_return: Drawn::default(),
-                rests: Duration::ZERO,
                 said: None,
                 _subscriptions: [follows, returns],
             }
@@ -237,7 +233,6 @@ impl NewsPane {
         if made_of == self.made_of {
             return;
         }
-        self.rests = QUESTION_RESTS;
         if !self.make(made_of, cx) {
             // Withdrawn. It is not free to be dropped while it says so.
             let back = self.host.back.clone();
@@ -529,7 +524,7 @@ impl Render for NewsPane {
         let drawn = self.offered().map(|info| info.version.clone());
         let now = cx.background_executor().now();
         self.for_return
-            .shows(self.return_installs(), self.rests, now);
+            .shows(self.return_installs(), QUESTION_RESTS, now);
         let sheet = NewsSheet::new(
             self.page.clone(),
             shape,
