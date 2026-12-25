@@ -1,3 +1,4 @@
+pub mod about;
 pub mod app;
 pub mod autotype;
 pub mod biometric;
