@@ -413,10 +413,7 @@ impl StartView {
             .action(self.main_action(label, window, cx))
             .other(save)
             .other(second);
-        let (stage, sheet) = match shown {
-            true => (Stage::High, sheet.keeps_its_title()),
-            false => (Stage::Slip, sheet),
-        };
+        let stage = if shown { Stage::High } else { Stage::Slip };
         let frame = StartFrame::new(stage, sheet);
         let frame = match secret {
             Some((true, words)) => {

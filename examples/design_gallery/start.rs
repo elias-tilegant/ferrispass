@@ -616,19 +616,16 @@ pub fn window(samples: &Samples, moment: Moment, cx: &App) -> AnyElement {
             let tiles = WordTiles::new(tr!("start.words.title"), words(), how).on_the_ground();
             StartFrame::new(
                 Stage::High,
-                sheet_page(Some(tr!("start.sheet.words")), true).keeps_its_title(),
+                sheet_page(Some(tr!("start.sheet.words")), true),
             )
             .scene(tiles)
             .step(4, tr!("start.step", n = 4))
         }
         Moment::SheetOwn => {
             let own = Zeroizing::new(OWN.to_string());
-            StartFrame::new(
-                Stage::High,
-                sheet_page(Some(tr!("start.sheet.own")), true).keeps_its_title(),
-            )
-            .scene(WrittenPassword::new(tr!("glossary.password.master"), own))
-            .step(4, tr!("start.step", n = 4))
+            StartFrame::new(Stage::High, sheet_page(Some(tr!("start.sheet.own")), true))
+                .scene(WrittenPassword::new(tr!("glossary.password.master"), own))
+                .step(4, tr!("start.step", n = 4))
         }
         Moment::Open => {
             let page = StartPage::new(tr!("start.existing.title"))

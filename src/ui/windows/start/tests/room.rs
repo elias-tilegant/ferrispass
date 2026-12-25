@@ -13,6 +13,8 @@
 
 use std::cell::RefCell;
 
+use gpui::{ScrollDelta, ScrollWheelEvent};
+
 use super::*;
 use crate::app::settings::{TextSize, ThemeChoice};
 use crate::app::start::Place;
@@ -26,6 +28,7 @@ use crate::ui::ds;
 use crate::ui::ds::components::main_window::{FOLD, GONE_ROWS};
 use crate::ui::ds::components::start::goes_on;
 use crate::ui::ds::tokens::{TEXT_SIZE_LARGE, TEXT_SIZE_STANDARD};
+use crate::ui::ds::typography::u;
 
 /// Longer than anything a page shows of a name.
 const LONG: &str = "Zugänge für den Umbau Nordhafen, Halle sieben bis elf, mit allen Baustellen";
@@ -159,11 +162,55 @@ fn a_new_vault_has_room(cx: &mut TestAppContext) {
         has_room(&app, cx, "the new vault");
         app.with(cx, |view, _, cx| view.act(cx, FirstStart::ready_done));
         has_room(&app, cx, "the shortcut");
-        all_tell_that_they_go_on_but(&[
-            "the sheet in a window of 531 by 530",
-            "the sheet with the words in a window of 531 by 530",
-        ]);
+        all_tell_that_they_go_on_but(&["the sheet in a window of 531 by 530"]);
     });
+}
+
+/// A PDF that could not be saved is said in the middle of the page. It can be
+/// read as a whole, wherever somebody has scrolled to before.
+#[gpui::test]
+fn what_went_wrong_with_the_sheet_is_clear_of_the_fades(cx: &mut TestAppContext) {
+    let app = start(cx);
+    app.with_a_vault(cx, "Zuhause");
+    app.on(cx, Step::Sheet);
+    for (text, width, height) in WINDOWS {
+        cx.update(|cx| ds::apply_choice(ThemeChoice::Light, text, None, cx));
+        app.see(cx).simulate_resize(size(px(width), px(height)));
+        for shows in [false, true] {
+            for wheel in [0., 900.] {
+                app.with(cx, |view, _, cx| {
+                    view.act(cx, |flow| {
+                        flow.show_secret(shows);
+                        flow.pdf_saved(true);
+                    });
+                });
+                let mut window = app.see(cx);
+                let middle = window.debug_bounds("fp-start-middle").expect("the middle");
+                for by in [900., -wheel] {
+                    window.simulate_event(ScrollWheelEvent {
+                        position: middle.center(),
+                        delta: ScrollDelta::Pixels(point(px(0.), px(by))),
+                        ..Default::default()
+                    });
+                }
+                app.with(cx, |view, _, cx| {
+                    view.act(cx, |flow| flow.pdf_saved(false));
+                });
+                let mut window = app.see(cx);
+                let [middle, says, end] = ["fp-start-middle", "fp-start-hint", "fp-start-end"]
+                    .map(|part| window.debug_bounds(part).expect(part));
+                let rem = window.update(|window, _| window.rem_size());
+                let [gone, more] = [GONE_ROWS, FOLD].map(|high| u(high).to_pixels(rem));
+                // There is no fade at an end of the page.
+                let is_at_the_end = end.bottom() <= middle.bottom() + px(1.);
+                let more = if is_at_the_end { px(0.) } else { more };
+                let about = format!("{shows}, {wheel} in a window of {width} by {height}");
+                let about = format!("{about}: {says:?} in {middle:?}");
+                assert!(says.top() + px(1.) >= middle.top() + gone, "{about}");
+                assert!(says.bottom() <= middle.bottom() - more + px(1.), "{about}");
+            }
+        }
+    }
 }
 
 #[gpui::test]

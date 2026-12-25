@@ -139,20 +139,26 @@ struct Middle {
     /// How far below the beginning of the page the last ring was. An arrow
     /// moves it from choice to choice, and the group keeps the keyboard.
     ring: Option<Pixels>,
-    /// And what it said went wrong.
-    wrong: Option<SharedString>,
+    /// And what it said went wrong, in a window of what height.
+    wrong: Option<(SharedString, f32)>,
     /// Something else went wrong since then. That comes first, wherever the
     /// keyboard goes at the same moment.
-    goes_to_the_end: bool,
+    has_news: bool,
+    /// Where the line is that says it, unless the end of the page does.
+    line: Option<Bounds<Pixels>>,
 }
 
 impl Middle {
-    /// Goes to the end, where `wrong` stands, once that is another one.
-    fn note(&mut self, wrong: Option<SharedString>) {
-        if wrong.is_some() && wrong != self.wrong {
+    /// Notes what went wrong. Another one has to come into view, and the same
+    /// one again in a window of another height. The end of the page is there at
+    /// once, and a line above it once somebody knows where it is.
+    fn note(&mut self, wrong: Option<SharedString>, is_in_the_line: bool, height: f32) {
+        let wrong = wrong.map(|says| (says, height));
+        self.has_news = wrong.is_some() && wrong != self.wrong;
+        if self.has_news && !is_in_the_line {
             self.scroll.scroll_to_bottom();
-            self.goes_to_the_end = true;
         }
+        self.line = None;
         self.wrong = wrong;
     }
 
@@ -168,14 +174,28 @@ impl Middle {
     ) -> bool {
         let is_another = self.keyboard != keyboard;
         self.keyboard = keyboard;
-        let has_news = std::mem::take(&mut self.goes_to_the_end);
+        let has_news = std::mem::take(&mut self.has_news);
+        let line = self.line.filter(|_| has_news);
+        let is_lifted = line.is_some_and(|line| self.lift(line, room, fades));
         let Some(ring) = ring else {
-            return false;
+            return is_lifted;
         };
         let place = ring.top() - room.top() - self.scroll.offset().y;
         let before = self.ring.replace(place);
         let has_moved = before.is_none_or(|before| (place - before).abs() > px(1.));
-        (is_another || has_moved) && !has_news && self.show(ring, room, fades)
+        match has_news {
+            true => is_lifted,
+            false => (is_another || has_moved) && self.show(ring, room, fades),
+        }
+    }
+
+    /// Scrolls a `line` that is not clear of the `fades` to the upper one. So as
+    /// much as can be is in view of what comes after it.
+    fn lift(&self, line: Bounds<Pixels>, room: Bounds<Pixels>, fades: [Pixels; 2]) -> bool {
+        let [above, below] = fades;
+        let by = room.top() + above - line.top();
+        let is_clear = by <= px(0.) && line.bottom() <= room.bottom() - below;
+        !is_clear && self.scroll_by(by)
     }
 
     /// Scrolls until `what` is in `room`, clear of the `fades` at its edges, and
@@ -192,6 +212,11 @@ impl Middle {
         } else {
             return false;
         };
+        self.scroll_by(by)
+    }
+
+    /// As far as there is something. Says whether that is a change.
+    fn scroll_by(&self, by: Pixels) -> bool {
         let now = self.scroll.offset();
         let next = (now.y + by).clamp(-self.scroll.max_offset().y, px(0.));
         self.scroll.set_offset(point(now.x, next));
@@ -479,9 +504,23 @@ impl RenderOnce for StartPage {
             cx,
             |_, _| Middle::default(),
         );
+        let height = height_of(window);
+        let in_the_line = self.line.as_ref().and_then(Hint::wrong);
+        let in_the_line = in_the_line.filter(|_| self.wrong.is_none());
+        let is_in_the_line = in_the_line.is_some();
+        let wrong = self.wrong.or(in_the_line);
         let scroll = middle.update(cx, |middle, _| {
-            middle.note(self.wrong);
+            middle.note(wrong, is_in_the_line, height);
             middle.scroll.clone()
+        });
+        let line = self.line.map(|line| {
+            let middle = middle.clone();
+            let line = div().pt(u(LINE_ABOVE)).child(line);
+            line.on_children_prepainted(move |at, _, cx| {
+                middle.update(cx, |middle, _| {
+                    middle.line = at.first().copied().filter(|_| is_in_the_line);
+                });
+            })
         });
         let above = scroll.clone();
         let centered = self.centered;
@@ -552,7 +591,7 @@ impl RenderOnce for StartPage {
         };
         let parts = fills.with(self.parts, self.above);
         let above_title = if centered { ABOVE_LARGE } else { ABOVE };
-        let stays = self.keeps_its_title && height_of(window) < VERY_LOW;
+        let stays = self.keeps_its_title && height < VERY_LOW;
         let above_title = air(above_title, if stays { above_title } else { ABOVE_LEAST });
         div()
             .debug_selector(|| "fp-start-page".into())
@@ -601,9 +640,7 @@ impl RenderOnce for StartPage {
                                     .when(centered, |head| head.text_center())
                                     .children(lead)
                                     .children(second)
-                                    .children(
-                                        self.line.map(|line| div().pt(u(LINE_ABOVE)).child(line)),
-                                    ),
+                                    .children(line),
                             )
                             .children(parts),
                     )
@@ -710,6 +747,11 @@ impl Hint {
     pub fn then(mut self, then: impl Into<SharedString>) -> Self {
         self.then = Some(then.into());
         self
+    }
+
+    /// What it says, if that is what went wrong.
+    fn wrong(&self) -> Option<SharedString> {
+        (self.tone == Tone::Danger).then(|| self.says())
     }
 
     fn says(&self) -> SharedString {
