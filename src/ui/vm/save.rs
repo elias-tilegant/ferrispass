@@ -288,7 +288,7 @@ pub(crate) mod tests {
         assert_eq!(
             not_saved(SaveTrouble::FileTooLarge, false).in_full(),
             "Not saved. The file is now larger than 250 MB. Your changes are still in \
-             FerrisPass, but not in the file. Make it smaller in the program that changed it, \
+             FerrisPass, but not in the file. Make it smaller in the app that changed it, \
              then save again."
         );
         assert_eq!(crate::keepass::limits::MAX_KDBX_BYTES, 250_000_000);

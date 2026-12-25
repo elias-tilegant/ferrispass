@@ -629,7 +629,7 @@ impl Facts {
             // Another program has written the file. Another try would only
             // find that again, or the question about it in the main window.
             SyncStage::Waiting => (
-                tr!("save.sync_waiting"),
+                tr!("main.sync.waiting"),
                 Sign::None,
                 vec![Some(tr!("save.sync_waits"))],
                 None,

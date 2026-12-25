@@ -6,11 +6,11 @@ _version: 2
 # message; it comes from the action registry or the screen.
 msg:
   wrong_master_password:
-    en: That password doesn't match, or the file is damaged. Check upper and lower case and the spaces between the words.
-    de: Das Passwort passt nicht, oder die Datei ist beschädigt. Achte auf Groß- und Kleinschreibung und die Leerzeichen zwischen den Wörtern.
+    en: That password doesn't match. Check upper and lower case and any spaces. If you are sure it is right, the file may be damaged.
+    de: Das Passwort passt nicht. Achte auf Groß- und Kleinschreibung und auf Leerzeichen. Bist du sicher, dass es stimmt, ist vielleicht die Datei beschädigt.
   file_incomplete:
-    en: This file is incomplete, probably cut off while it was being copied.
-    de: Diese Datei ist unvollständig, vermutlich beim Kopieren abgebrochen.
+    en: This file is incomplete, probably cut off while it was being copied. Copy it again, or put back a copy from a backup.
+    de: Diese Datei ist unvollständig, vermutlich beim Kopieren abgebrochen. Kopier sie noch einmal oder leg eine Kopie aus einem Backup zurück.
   offline:
     en: Offline. Your changes are saved on this Mac and go out as soon as SharePoint is reachable. Check your VPN. FerrisPass uses the proxy from System Settings.
     de: Offline. Deine Änderungen sind auf diesem Mac gesichert und gehen raus, sobald SharePoint erreichbar ist. Prüf dein VPN. FerrisPass nutzt den Proxy aus den Systemeinstellungen.

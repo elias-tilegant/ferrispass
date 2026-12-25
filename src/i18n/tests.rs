@@ -1681,7 +1681,7 @@ const STANDARD_MESSAGES: [&str; 24] = [
 ];
 
 /// Texts that open alike on purpose.
-const MEANT_ALIKE: [&[&str]; 14] = [
+const MEANT_ALIKE: [&[&str]; 17] = [
     // Quick access and the main window name the same step, each with what its
     // keys can do: the panel's bar has room for the user and offers ⌘1, the
     // window's button and its line do not.
@@ -1715,6 +1715,12 @@ const MEANT_ALIKE: [&[&str]; 14] = [
     // One command, which English writes with capitals in the menus at the top
     // of the screen.
     &["action.type_elsewhere.label", "menu.edit.type_elsewhere"],
+    // First that nothing gets lost, then what helps.
+    &["save.next.missing", "save.next.no_vault"],
+    // One way out of both. Behind it another password waits in the second.
+    &["save.next.changed_elsewhere", "save.next.other_key"],
+    // The same news, with what follows from it.
+    &["lock.not_saved", "save.quit_loses"],
     // First what is still so, then why.
     &[
         "vault_settings.remove.sign_in_stays",

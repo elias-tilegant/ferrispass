@@ -367,8 +367,16 @@ pub struct DeleteGroup {
     pub group_id: String,
 }
 
-const SAVE_IN_PROGRESS_MESSAGE: &str =
-    "FerrisPass is still saving vault changes. Wait for the save to finish.";
+/// What holds quitting back, in words.
+fn why_it_waits(waits: &QuitWaits) -> SharedString {
+    match waits {
+        QuitWaits::ForASave => tr!("save.still_saving"),
+        QuitWaits::WithAWarning(vaults) => match vaults.as_slice() {
+            [vault] => tr!("save.quit_loses", vault = vault),
+            vaults => tr!("save.quit_loses_several", vaults = vaults.join(", ")),
+        },
+    }
+}
 
 /// Changes that are not in their file hold quitting back. FerrisPass tries a
 /// failed save again, but it may never work, so refusing forever left the user
@@ -376,16 +384,10 @@ const SAVE_IN_PROGRESS_MESSAGE: &str =
 /// through and loses those changes, which is the user's call to make once they
 /// have been told.
 fn block_lifecycle_action_while_saving(window: Option<&mut Window>, cx: &mut App) -> bool {
-    let message = match super::state::quit_waits_for() {
-        None => return false,
-        Some(QuitWaits::ForASave) => SAVE_IN_PROGRESS_MESSAGE.to_string(),
-        Some(QuitWaits::WithAWarning(vaults)) => match vaults.as_slice() {
-            [vault] => tr!("save.quit_loses", vault = vault).to_string(),
-            vaults => tr!("save.quit_loses_several", vaults = vaults.join(", ")).to_string(),
-        },
+    let Some(waits) = super::state::quit_waits_for() else {
+        return false;
     };
-
-    say_what_holds_it_back(window, Some(message.into()), cx);
+    say_what_holds_it_back(window, Some(why_it_waits(&waits)), cx);
     true
 }
 
@@ -1091,6 +1093,34 @@ mod tests {
         terminal::put(Disk::Unavailable);
         cx.update(terminal_command::look_again);
         assert!(!offers_the_command(cx));
+    }
+
+    /// Whoever quits reads in their own language why nothing happens yet.
+    #[test]
+    fn what_holds_quitting_back_is_said_in_both_languages() {
+        let vaults = ["Privat.kdbx", "Team.kdbx"].map(String::from);
+        for (waits, english, german) in [
+            (
+                QuitWaits::ForASave,
+                "FerrisPass is still saving",
+                "FerrisPass sichert deine Änderungen noch",
+            ),
+            (
+                QuitWaits::WithAWarning(vaults[..1].to_vec()),
+                "The last changes to Privat.kdbx are not",
+                "Die letzten Änderungen an Privat.kdbx stehen",
+            ),
+            (
+                QuitWaits::WithAWarning(vaults.to_vec()),
+                "files yet: Privat.kdbx, Team.kdbx. If",
+                "Dateien stehen: Privat.kdbx, Team.kdbx. Beendest",
+            ),
+        ] {
+            assert!(why_it_waits(&waits).contains(english), "{english}");
+            shown_in::with(Language::German, || {
+                assert!(why_it_waits(&waits).contains(german), "{german}");
+            });
+        }
     }
 
     /// Cmd+Q, the Quit menu item and "Restart to update" let go of secure
