@@ -198,12 +198,12 @@ impl EntryShape {
     }
 
     /// Where labels end, in points from the start of the column.
-    pub(super) fn label(self) -> f32 {
+    pub(in crate::ui::ds::components) fn label(self) -> f32 {
         if self.narrow() { 88. } else { 100. }
     }
 
     /// Between a label and its value, in points.
-    pub(super) fn gap(self) -> f32 {
+    pub(in crate::ui::ds::components) fn gap(self) -> f32 {
         if self.narrow() { 12. } else { 20. }
     }
 

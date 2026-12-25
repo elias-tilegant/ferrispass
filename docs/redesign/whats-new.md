@@ -56,6 +56,8 @@ It goes by the last version a vault was unlocked with on this Mac.
 
 The column has the measures of an entry, with the sentences on its axis and the labels before it, and stands in the middle of the room that the list and the entry had. The one copper surface is the button for an update that can be installed or started. A version that is running has none. A security hole has a sign and words, never red. The picture of Quick Access shows the shortcut that is set, and none without one. The picture of Security shows made-up entries.
 
+Ferris stands on the line under the head when all is well: with his chest over his head when things have moved, with a broom after small corrections, on his chest for somebody new. He is not there beside a security hole, beside something that could be lost, with an update that is not installed, or for somebody who has something to do. The words stand in the same place without him, and in a narrow window he is not there. See [p2-07c-ferris-moments.md](p2-07c-ferris-moments.md).
+
 If an install failed and nobody knows which version is in its place, the page names the copy of the app that was kept. The folder is a hidden one, so "Show in Finder" selects it there. It starts nothing. While the copy is there, the page also says what it is for: if FerrisPass no longer starts, it goes back to its old place. Without the copy there is neither that sentence nor the button. "Try again" is missing, because it could take the copy away. A path breaks only after a slash, and the sentence with it can be selected.
 
 Return installs an update only while the button for it is there and the keyboard is on the page, not on another button, and not for a key that has been held down since before. The button has to have been there for a moment, also on a page that has just opened: whoever presses Return twice on "What's new" in the settings only opens the page. A press counts for the version whose words were on the page. "Restart" has no key, because it locks everything.
@@ -81,7 +83,6 @@ The page is tested in the real main window, with the browser, the clipboard, Git
 - The row "Two Macs" describes what comes from another branch, the differences between two Macs. The row goes if that is not in 1.0.
 - "Jetzt auf Deutsch" in the head after 0.9 is true once German is switched on (`GERMAN_ENABLED`). Until then only the English sentence is shown.
 - `1.0.0.json` gets its date with the version after it.
-- Ferris is not on the page yet. His place is not part of the layout, so nothing moves when he comes.
 
 ## Left to check on a Mac
 

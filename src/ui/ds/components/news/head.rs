@@ -1,9 +1,9 @@
 //! The title of the page and the sentence under it.
 
 use gpui::{
-    App, Div, ElementId, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, Div, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
+    ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
 use super::super::main_window::EntryShape;
@@ -49,6 +49,7 @@ pub struct NewsHead {
     sentence: Option<SharedString>,
     path: Option<SharedString>,
     focus: Option<FocusHandle>,
+    figure: Option<AnyElement>,
 }
 
 impl NewsHead {
@@ -67,6 +68,7 @@ impl NewsHead {
             sentence: None,
             path: None,
             focus: None,
+            figure: None,
         }
     }
 
@@ -84,6 +86,14 @@ impl NewsHead {
 
     pub fn focus_handle(mut self, focus: &FocusHandle) -> Self {
         self.focus = Some(focus.clone());
+        self
+    }
+
+    /// Somebody who stands on the line under the head and ends where the
+    /// labels end. The words stay where they are without him, and where the
+    /// labels stand over their values there is no room for him.
+    pub fn figure(mut self, figure: Option<impl IntoElement>) -> Self {
+        self.figure = figure.map(IntoElement::into_any_element);
         self
     }
 }
@@ -137,6 +147,30 @@ impl RenderOnce for NewsHead {
             // The ring goes around the words and not around the line.
             .child(div().flex().child(title))
             .children(under);
-        line(self.shape, None, 0., value, Hairline::None, cx)
+        let shape = self.shape;
+        let figure = self.figure.filter(|_| !shape.stacked());
+        line(shape, None, 0., value, Hairline::None, cx)
+            .relative()
+            .when_some(figure, |head, figure| {
+                // What follows draws its line from the axis on. Under him it
+                // begins where he stands.
+                let floor = div()
+                    .debug_selector(|| "fp-news-floor".into())
+                    .absolute()
+                    .left_0()
+                    .bottom(px(-1.))
+                    .w(u(shape.label() + shape.gap()))
+                    .h(px(1.))
+                    .bg(colors.entry_line.hsla);
+                let him = div()
+                    .absolute()
+                    .left_0()
+                    .bottom(px(-1.))
+                    .w(u(shape.label()))
+                    .flex()
+                    .justify_end()
+                    .child(figure);
+                head.child(floor).child(him)
+            })
     }
 }

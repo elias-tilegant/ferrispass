@@ -11,6 +11,7 @@ use super::super::copper;
 use super::super::main_window::nodes::heard::{self, Heard};
 use super::super::main_window::{EntryShape, EntryStep, MainAction, QuietVerb};
 use super::super::probe;
+use super::super::{FerrisMoment, Holds};
 use super::head::in_company;
 use super::*;
 use crate::app::settings::TextSize;
@@ -209,6 +210,53 @@ fn everything_hangs_on_one_axis(cx: &mut TestAppContext) {
             let end = at(cx, "fp-news-zone").right() - side;
             assert!(near(at(cx, "fp-picture").right(), end), "{step:?} {size}");
             assert!(at(cx, "fp-older-date").right() < end, "{step:?} {size}");
+        }
+    }
+}
+
+/// He stands on the line under the head and ends where the labels end. The
+/// words do not move for him, and without labels before the axis he is not
+/// there.
+#[gpui::test]
+fn he_stands_on_the_line_and_nothing_moves_for_him(cx: &mut TestAppContext) {
+    type Figure = Option<fn() -> FerrisMoment>;
+    const FIGURES: [Figure; 4] = [
+        None,
+        Some(|| FerrisMoment::back_to_where_you_were("him", Holds::Key)),
+        Some(|| FerrisMoment::moved_house("him")),
+        Some(|| FerrisMoment::swept("him")),
+    ];
+    for step in SHAPES {
+        for size in [TextSize::Standard, TextSize::Large].map(text_size_points) {
+            let shape = EntryShape::of(step);
+            let mut without = None;
+            for figure in FIGURES {
+                let cx = probe::window(cx, move |window, _| {
+                    window.set_rem_size(px(size));
+                    let head = NewsHead::new("head", shape, "New in version 1.0")
+                        .sentence(Some("Better.".into()))
+                        .figure(figure.map(|figure| figure()));
+                    let row = NewsRow::new("row", shape, "Trash", "It comes back.");
+                    let page = div().w(px(720.)).pt(px(200.)).child(head).child(row);
+                    page.into_any_element()
+                });
+                let words = ["fp-news-title", "fp-news-sentence", "fp-news-row-text"];
+                let words = words.map(|part| at(cx, part));
+                assert_eq!(*without.get_or_insert(words), words, "{step:?} {size}");
+                let him = cx.debug_bounds("fp-ferris");
+                if figure.is_none() || step == EntryStep::Stacked {
+                    assert!(him.is_none(), "{step:?} {size}");
+                    continue;
+                }
+                let (him, floor) = (him.expect("he is there"), at(cx, "fp-news-floor"));
+                assert!(near(him.bottom(), floor.bottom()), "{step:?} {size}");
+                assert!(near(floor.right(), words[0].left()), "{step:?} {size}");
+                let before = u(shape.gap()).to_pixels(px(size));
+                assert!(
+                    near(him.right(), words[0].left() - before),
+                    "{step:?} {size}"
+                );
+            }
         }
     }
 }

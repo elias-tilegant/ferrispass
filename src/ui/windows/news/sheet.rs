@@ -9,12 +9,14 @@ use gpui::{
 
 use crate::news::{Act, Open, ThingId};
 use crate::tr;
+use crate::ui::ds::components::FerrisMoment;
+use crate::ui::ds::components::Holds;
 use crate::ui::ds::components::main_window::{EntryShape, MainAction, QuietVerb, VerbTone};
 use crate::ui::ds::components::news::{
     BigThing, HoleNotice, KeysChanged, NewsAct, NewsColumn, NewsHead, NewsRow, OlderVersion,
     OlderVersions, Picture,
 };
-use crate::ui::vm::news::{NewsPage, Row, Thing};
+use crate::ui::vm::news::{Ferris, NewsPage, Row, Thing};
 
 /// What somebody can press on the page.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,6 +42,7 @@ pub struct NewsSheet {
     scroll: ScrollHandle,
     does: Doing,
     alone: bool,
+    covered: bool,
     title: Option<FocusHandle>,
     unfolded: Option<SharedString>,
     older: Vec<FocusHandle>,
@@ -59,6 +62,7 @@ impl NewsSheet {
             scroll: scroll.clone(),
             does: Rc::new(does),
             alone: false,
+            covered: false,
             title: None,
             unfolded: None,
             older: Vec::new(),
@@ -69,6 +73,12 @@ impl NewsSheet {
     /// It has the whole window, as the lock screen has.
     pub fn alone(mut self, alone: bool) -> Self {
         self.alone = alone;
+        self
+    }
+
+    /// Something of the app lies over it, so nobody on it moves.
+    pub fn covered(mut self, covered: bool) -> Self {
+        self.covered = covered;
         self
     }
 
@@ -105,6 +115,15 @@ impl NewsSheet {
             Act::Again | Act::ShowCopy => button.calm(true),
         };
         NewsAct::button(self.shape, button)
+    }
+
+    fn ferris(&self) -> Option<FerrisMoment> {
+        let him = match self.page.ferris? {
+            Ferris::OnTheChest => FerrisMoment::back_to_where_you_were("news-ferris", Holds::Key),
+            Ferris::CarriesTheChest => FerrisMoment::moved_house("news-ferris"),
+            Ferris::Sweeps => FerrisMoment::swept("news-ferris"),
+        };
+        Some(him.covered(self.covered))
     }
 
     fn thing(&self, thing: &Thing) -> BigThing {
@@ -178,7 +197,8 @@ impl RenderOnce for NewsSheet {
         let (page, shape) = (self.page.clone(), self.shape);
         let mut head = NewsHead::new("news-head", shape, page.title.clone())
             .sentence(page.sentence.clone())
-            .path(page.path.clone());
+            .path(page.path.clone())
+            .figure(self.ferris());
         if let Some(focus) = &self.title {
             head = head.focus_handle(focus);
         }

@@ -255,7 +255,7 @@ impl RenderOnce for AboutSheet {
         let stage = if is_first { Stage::About } else { Stage::Low };
         StartFrame::new(stage, page)
             .when(is_first, |frame| {
-                frame.scene(FerrisMoment::welcome("about-ferris").frame(Default::default()))
+                frame.scene(FerrisMoment::at_home("about-ferris"))
             })
             .when_some(self.behind, |frame, behind| frame.behind(behind))
             .when(!is_first, |frame| {

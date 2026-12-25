@@ -100,6 +100,8 @@ impl AppShell {
                 let width = window.viewport_size().width;
                 Some(EntryShape::in_the_middle(width, px(cx.ds().text_size)))
             }),
+            // The page itself is what lies over the lock screen.
+            covered: Rc::new(|_| false),
             // Nothing leads to "Security" from here: it is in a vault.
             security: Rc::new(|_, _| {}),
             back: Rc::new(move |_, cx| back(cx)),

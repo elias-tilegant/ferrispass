@@ -51,6 +51,10 @@ impl MainView {
                     Some(main.read(cx).shape_of_news(window, cx))
                 })
             },
+            covered: {
+                let state = self.state.clone();
+                Rc::new(move |cx| state.read(cx).overlay().is_active())
+            },
             back: {
                 let main = cx.weak_entity();
                 Rc::new(move |window, cx| {

@@ -112,6 +112,8 @@ pub(crate) struct Host {
     pub alone: bool,
     /// How wide it is now, unless the one who shows it is gone.
     pub shape: Shape,
+    /// Whether something of the app lies over it.
+    pub covered: Rc<dyn Fn(&App) -> bool>,
     pub back: Leads,
     pub security: Leads,
 }
@@ -535,6 +537,7 @@ impl Render for NewsPane {
             },
         )
         .alone(self.host.alone)
+        .covered((self.host.covered)(cx))
         .title_focus(&self.title)
         .older(self.unfolded.clone(), self.older.clone())
         .keys(Self::keys(cx));
