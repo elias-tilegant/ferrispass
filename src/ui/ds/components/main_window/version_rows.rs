@@ -23,8 +23,8 @@ use super::super::settings::InView;
 use super::EntryShape;
 use super::axis::{Hairline, REACH, label, line};
 use super::control::{QuietVerb, inner_ring, keep_press};
-use super::name::wrapped;
 use super::nodes::spoken;
+use super::prose::prose;
 use super::sidebar::moved;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
@@ -235,7 +235,7 @@ impl RenderOnce for VersionRows {
                     words_of()
                         .when(!stacked, |this| this.child(time_room(now.time)))
                         .child(
-                            wrapped(now.what)
+                            prose(now.what)
                                 .debug_selector(|| "fp-version-now-what".into())
                                 .flex_1()
                                 .min_w(px(0.)),
@@ -280,7 +280,7 @@ impl RenderOnce for VersionRows {
                         this.child(time_room(row.time).text_color(colors.text_secondary.hsla))
                     })
                     .child(
-                        wrapped(row.what)
+                        prose(row.what)
                             .debug_selector(|| "fp-version-what".into())
                             .flex_1()
                             .min_w(px(0.))
@@ -333,7 +333,7 @@ impl RenderOnce for VersionRows {
                 .debug_selector(|| "fp-versions-left-out".into())
                 .text_color(colors.text_secondary.hsla)
                 .gap(u(dimension::SPACE_12))
-                .child(wrapped(words).flex_1().min_w(px(0.)))
+                .child(prose(words).flex_1().min_w(px(0.)))
                 .child(
                     // The word of a verb ends at the edge and not its box,
                     // and the box does not make the row higher.

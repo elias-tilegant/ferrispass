@@ -43,6 +43,7 @@ use super::edit_picks::Picks;
 use super::field_line::{DOT_GAP, DOTS, dots_with_room};
 use super::name::{FADE, FadingName, fade_right, wrapped};
 use super::nodes::{announced, spoken};
+use super::prose::prose;
 use super::{EntryShape, EntryStep};
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
@@ -1579,9 +1580,9 @@ impl RenderOnce for EditNote {
         let words = div()
             .flex_1()
             .min_w(px(0.))
-            .child(wrapped(self.words))
+            .child(prose(self.words))
             .children(self.then.map(|then| {
-                wrapped(then)
+                prose(then)
                     .pt(u(dimension::SPACE_2))
                     .font_weight(MEDIUM)
                     .text_color(colors.text_primary.hsla)
@@ -1690,7 +1691,7 @@ impl RenderOnce for RemovedField {
             .min_w(px(0.))
             .text_style(TextStyle::Callout)
             .text_color(colors.text_secondary.hsla)
-            .child(wrapped(self.words));
+            .child(prose(self.words));
         // As high as a field, and the arrow where that of a field is.
         sized(div(), None)
             .debug_selector(|| "fp-edit-removed".into())

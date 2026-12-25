@@ -45,6 +45,7 @@ pub(super) mod mark;
 mod measure;
 pub(super) mod name;
 pub(super) mod nodes;
+pub(super) mod prose;
 mod sheet;
 mod sidebar;
 mod system_line;
@@ -54,6 +55,7 @@ mod version_rows;
 // What the parts of the settings window share with these.
 #[cfg(test)]
 pub(crate) use nodes::heard;
+pub(crate) use prose::prose;
 pub(super) use {
     control::{Press, inside_ring, keep_press, outside_ring, ring_instead_of_edge},
     drop_list::{DropList, DropRow, Hands, Sign, Speaks, Typed, cover},

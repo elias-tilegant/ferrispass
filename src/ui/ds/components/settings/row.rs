@@ -13,7 +13,7 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 
-use super::super::main_window::{FOLD, QuietVerb, VaultMark, VerbTone, spoken, wrapped};
+use super::super::main_window::{FOLD, QuietVerb, VaultMark, VerbTone, prose, spoken, wrapped};
 use super::PickSentence;
 use super::page::FADE;
 use crate::ui::ds::ActiveTokens as _;
@@ -270,7 +270,7 @@ impl RenderOnce for OptionRow {
                 .pt(u(3.))
                 .text_style(TextStyle::Callout)
                 .text_color(colors.text_secondary.hsla)
-                .child(wrapped(words))
+                .child(prose(words))
         });
         let (beside, below) = if self.wide {
             (None, about)

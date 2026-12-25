@@ -7,8 +7,8 @@ use gpui::{
 };
 
 use super::super::main_window::axis::{Hairline, label, line};
-use super::super::main_window::name::wrapped;
 use super::super::main_window::nodes::spoken;
+use super::super::main_window::prose;
 use super::super::main_window::{BlankTitle, EntryShape};
 use super::hang::sentence;
 use crate::ui::ds::ActiveTokens as _;
@@ -65,7 +65,7 @@ impl RenderOnce for PageHead {
                     .text_style(TextStyle::Body)
                     .text_color(cx.ds().colors.text_secondary.hsla),
             )
-            .child(wrapped(text))
+            .child(prose(text))
         });
         let words = div()
             .debug_selector(|| "fp-page-head".into())

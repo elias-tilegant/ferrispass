@@ -19,8 +19,9 @@ use super::super::button::PRESSED_OPACITY;
 use super::super::keycap::{keys_text, parse_keys};
 use super::control::{Press, QuietVerb, outside_ring, with_keys};
 use super::list_head::ZONE;
-use super::name::{Fitting, tip, wrapped};
+use super::name::{Fitting, tip};
 use super::nodes::{announced, spoken};
+use super::prose::prose;
 use super::{EntryShape, EntryStep};
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::tokens::{Mode, dimension};
@@ -366,7 +367,7 @@ impl RenderOnce for EditBar {
                 bar.child(says).child(verbs)
             }
             Says::Asks(question) => {
-                let words = wrapped(question.clone())
+                let words = prose(question.clone())
                     .debug_selector(|| "fp-edit-question".into())
                     .min_w(px(0.));
                 // The question is what the verbs answer, so it is never left

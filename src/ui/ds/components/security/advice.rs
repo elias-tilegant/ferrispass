@@ -12,8 +12,8 @@ use gpui::{
 };
 
 use super::super::main_window::axis::Hairline;
-use super::super::main_window::name::wrapped;
 use super::super::main_window::nodes::{announced, spoken};
+use super::super::main_window::prose;
 use super::super::main_window::{EntryShape, FirstStep, MainAction, QuietVerb};
 use super::hang::{Room, hang, number, sentence, sign, title, words};
 use crate::ui::ds::ActiveTokens as _;
@@ -176,7 +176,7 @@ impl RenderOnce for Advice {
             .text_style(TextStyle::Headline)
             .line_height(u(TextStyle::Body.line_height()))
             .text_color(cx.ds().colors.text_primary.hsla)
-            .child(wrapped(self.headline.clone()));
+            .child(prose(self.headline.clone()));
         let headline = if self.news {
             announced(headline, self.headline, Live::Polite).into_any_element()
         } else {

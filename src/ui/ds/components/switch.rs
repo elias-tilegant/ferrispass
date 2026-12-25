@@ -36,6 +36,7 @@ use gpui_component::switch::Switch as KitSwitch;
 use gpui_component::{Disableable as _, FocusableExt as _};
 
 use super::focus_ring::{Outline, keyboard_focus_ring};
+use super::main_window::prose;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
@@ -198,7 +199,7 @@ fn note_line(switch: ElementId, sentence: SharedString, cx: &App) -> impl IntoEl
         .aria_value(sentence.clone())
         .text_style(TextStyle::Callout)
         .text_color(cx.ds().colors.text_secondary.hsla)
-        .child(sentence)
+        .child(prose(sentence))
 }
 
 #[cfg(test)]

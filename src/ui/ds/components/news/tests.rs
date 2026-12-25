@@ -12,7 +12,6 @@ use super::super::main_window::nodes::heard::{self, Heard};
 use super::super::main_window::{EntryShape, EntryStep, MainAction, QuietVerb};
 use super::super::probe;
 use super::super::{FerrisMoment, Holds};
-use super::head::in_company;
 use super::*;
 use crate::app::settings::TextSize;
 use crate::ui::ds::text_size_points;
@@ -366,18 +365,6 @@ fn a_version_unfolds_only_if_there_is_something(cx: &mut TestAppContext) {
         let shows = cx.debug_bounds("fp-older-texts").is_some();
         assert_eq!(shows, has_texts && is_open, "{has_texts} {is_open}");
     }
-}
-
-#[test]
-fn the_last_word_is_not_alone() {
-    let of = |text: &'static str| in_company(&text.into()).to_string();
-    assert_eq!(
-        of("Nobody has to do anything."),
-        "Nobody has to do\u{a0}anything."
-    );
-    assert_eq!(of("Faster"), "Faster");
-    let long = "Donaudampfschifffahrt Kapitänsmützenabzeichen";
-    assert_eq!(of(long), long, "together they need a line of their own");
 }
 
 /// A meter of unknown length passes by, and stands still with Reduce Motion.

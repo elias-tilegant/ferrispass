@@ -29,6 +29,7 @@ use super::main_action::MainAction;
 use super::mark::VaultMark;
 use super::name::{CutValue, FadingName, seen, wrapped};
 use super::nodes::{announced, spoken};
+use super::prose::prose;
 use super::tile::EntryTile;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
@@ -328,7 +329,7 @@ impl RenderOnce for Notice {
                     this.flex_1().min_w(relative(0.5))
                 }
             })
-            .child(self.sentence.clone());
+            .child(prose(self.sentence.clone()));
         // What failed cannot wait. The rest is found in its place under the
         // title, or somebody would hear it with every entry they open.
         let live = match self.tone {
