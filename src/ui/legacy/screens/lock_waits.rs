@@ -8,17 +8,17 @@
 
 use gpui::{
     AnyElement, ClickEvent, Context, Div, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div,
+    ParentElement as _, Styled as _, Window, div,
 };
 
 use super::unlock::{
-    BUTTON_WIDTH, action, content, frame, pending, place, said_below, spoken_heading, strip,
+    BUTTON_WIDTH, action, content, frame, pending, place, said_below, scrolls, spoken_heading,
+    strip,
 };
 use crate::tr;
 use crate::ui::app_shell::{AppShell, WaitingLock};
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::{Button, ButtonSize, Ferris, NoteTone};
-use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::u;
 use crate::ui::vm::lock_waits::{Stage, Way};
 
@@ -72,13 +72,11 @@ pub fn render(
     let content = content(&place, figure, heading)
         .child(action)
         .children(answer)
-        .child(div().flex_none().h(u(dimension::SPACE_16)))
-        .id("locked-content")
-        .overflow_y_scroll();
+        .id("locked-content");
     frame()
         .debug_selector(|| "locked-waiting".into())
         .bg(cx.ds().colors.bg_window.hsla)
-        .child(content)
+        .child(scrolls(content, shell.lock_scroll(), window, cx))
         .child(strip().children(quiet))
         .into_any_element()
 }

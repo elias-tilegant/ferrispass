@@ -8,8 +8,10 @@
 //! follows from the height of the window alone: the middle where the largest
 //! state fits below it, else as far up as that state needs, and in a very
 //! low window the figure is smaller. With the fonts of the app every state
-//! fits into the smallest window at both text sizes. A state that needs more
-//! than that takes the space above the figure, and then the content scrolls.
+//! fits into the smallest window at both text sizes. A notice at the foot can
+//! take more than the figure gives, and then the title and the field stand
+//! closer below it. A state that needs more than that takes the space above
+//! the figure, and then the content scrolls, with a fade where it is cut.
 //!
 //! What is not about getting in stands in the strip at the bottom: the way
 //! back at the left, Touch ID for this vault at the right.
@@ -20,8 +22,8 @@
 
 use gpui::{
     AnyElement, ClickEvent, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
-    Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    Role, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
+    Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::InputContentType;
 
@@ -33,7 +35,7 @@ use crate::keepass::limits::{Argon2Variant, KdfCost};
 use crate::tr;
 use crate::ui::app_shell::{AppShell, LockScreen};
 use crate::ui::ds::ActiveTokens as _;
-use crate::ui::ds::components::main_window::GROUND_MARGIN;
+use crate::ui::ds::components::main_window::{GONE, GROUND_MARGIN, fold, fold_above, gone_above};
 use crate::ui::ds::components::{
     Button, CapsuleField, Ferris, LOCK_SCREEN_WIDTH, NoteTone, Switch, TextField, WakeUp,
     field_note, field_with_notes,
@@ -66,6 +68,12 @@ const RESTING_HEIGHT: f32 = 294.0;
 const TALLEST: f32 = 432.0;
 /// The least space above the figure.
 const LEAST_ABOVE: f32 = dimension::SPACE_16;
+/// The space above the title and above what a state adds, and the least of
+/// each.
+const OVER_TITLE: [f32; 2] = [dimension::SPACE_24, dimension::SPACE_8];
+const OVER_ACTION: [f32; 2] = [dimension::SPACE_32, dimension::SPACE_12];
+/// Room for the ring of a field that stands last.
+const END: f32 = dimension::SPACE_16;
 /// The figure where the window is too low for the full one: two thirds.
 const SMALLEST_FIGURE: f32 = LOCK_SCREEN_WIDTH * 2.0 / 3.0;
 /// How wide the figure is, measured by its height.
@@ -106,15 +114,11 @@ pub fn render(
     };
     let content = content(&place, figure, heading)
         .child(action)
-        // Room for the ring of a field that stands last.
-        .child(div().flex_none().h(u(dimension::SPACE_16)))
         .id("lock-content")
-        .debug_selector(|| "lock-content".into())
-        .overflow_y_scroll()
-        .track_scroll(shell.lock_scroll());
+        .debug_selector(|| "lock-content".into());
     frame()
         .bg(cx.ds().colors.bg_window.hsla)
-        .child(content)
+        .child(scrolls(content, shell.lock_scroll(), window, cx))
         .child(footer)
         .children(notice.map(|notice| {
             div()
@@ -151,11 +155,42 @@ pub(super) fn frame() -> Div {
     div().size_full().flex().flex_col()
 }
 
-/// Where the figure stands, in points at text size 13.
+/// The `content` with room for the ring at its end. Where it is higher than
+/// its place it scrolls, and a line at an edge fades there.
+pub(super) fn scrolls(
+    content: Stateful<Div>,
+    scroll: &ScrollHandle,
+    window: &Window,
+    cx: &Context<AppShell>,
+) -> Div {
+    let surface = cx.ds().colors.bg_window.hsla;
+    let (above, below) = (scroll.clone(), scroll.clone());
+    let end = u(END).to_pixels(window.rem_size());
+    let is_cut = move || below.max_offset().y + below.offset().y > end;
+    div()
+        .relative()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .child(
+            content
+                .child(div().flex_none().h(u(END)))
+                .overflow_y_scroll()
+                .track_scroll(scroll),
+        )
+        .child(fold_above(surface, GONE, move || gone_above(&above)))
+        .child(fold(surface, is_cut))
+}
+
+/// Where the figure and the title stand, in points at text size 13.
 pub(super) struct Place {
     above: f32,
     /// How wide the figure is.
     pub(super) figure: f32,
+    over_title: f32,
+    over_action: f32,
 }
 
 /// The place of the figure in this window, the same for every state. A notice
@@ -170,16 +205,21 @@ fn place_in(height: f32) -> Place {
     let middle = (height - RESTING_HEIGHT) / 2.0;
     // What is left above the figure when the largest state stands below it.
     let room = height - FOOTER_HEIGHT - TALLEST;
-    let saved =
-        (LEAST_ABOVE - room).clamp(0.0, (LOCK_SCREEN_WIDTH - SMALLEST_FIGURE) / FIGURE_RATIO);
+    let missing = (LEAST_ABOVE - room).max(0.0);
+    let figure = missing.min((LOCK_SCREEN_WIDTH - SMALLEST_FIGURE) / FIGURE_RATIO);
+    let air = [OVER_TITLE, OVER_ACTION].map(|[most, least]| most - least);
+    let closer = ((missing - figure) / (air[0] + air[1])).min(1.0);
     Place {
-        above: middle.min(room + saved).max(LEAST_ABOVE),
-        figure: LOCK_SCREEN_WIDTH - saved * FIGURE_RATIO,
+        above: middle.min(room + figure).max(LEAST_ABOVE),
+        figure: LOCK_SCREEN_WIDTH - figure * FIGURE_RATIO,
+        over_title: OVER_TITLE[0] - closer * air[0],
+        over_action: OVER_ACTION[0] - closer * air[1],
     }
 }
 
 /// The figure and the heading in their place. What a state adds follows.
 pub(super) fn content(place: &Place, figure: impl IntoElement, heading: Div) -> Div {
+    let space = |high| div().flex_none().h(u(high));
     div()
         .flex()
         .flex_col()
@@ -190,7 +230,9 @@ pub(super) fn content(place: &Place, figure: impl IntoElement, heading: Div) -> 
         // Gives way first when a state needs more room than the window has.
         .child(div().h(u(place.above)).min_h(u(LEAST_ABOVE)))
         .child(figure)
+        .child(space(place.over_title))
         .child(heading)
+        .child(space(place.over_action))
 }
 
 /// The title and the vault's name, as nodes. The name shows the path of its
@@ -236,7 +278,6 @@ fn name(vault: &SharedString, several: bool, cx: &Context<AppShell>) -> Div {
 
 fn heading(title: impl IntoElement, name: Option<impl IntoElement>) -> Div {
     column(CONTENT_WIDTH)
-        .pt(u(dimension::SPACE_24))
         .gap(u(dimension::SPACE_8))
         .child(title)
         .children(name)
@@ -255,7 +296,7 @@ fn column(width: f32) -> Div {
 
 /// What stands below the name.
 pub(super) fn action() -> Div {
-    column(CONTENT_WIDTH).pt(u(dimension::SPACE_32))
+    column(CONTENT_WIDTH)
 }
 
 /// One line where the button was.
@@ -685,6 +726,32 @@ mod tests {
         Facts,
         tests::{ask, facts},
     };
+
+    /// The space above gives way first, then the figure, then the space below
+    /// it. The largest state fits until all of them are at their least.
+    #[test]
+    fn a_low_window_takes_the_space_in_turn() {
+        let fixed = TALLEST - LOCK_SCREEN_WIDTH / FIGURE_RATIO - OVER_TITLE[0] - OVER_ACTION[0];
+        let mut ways = [0; 4];
+        for height in 300..900 {
+            let place = place_in(height as f32);
+            let is_low = place.above <= LEAST_ABOVE;
+            let is_small = place.figure <= SMALLEST_FIGURE + 0.01;
+            let is_close = place.over_title <= OVER_TITLE[1] + 0.01;
+            assert_eq!(is_close, place.over_action <= OVER_ACTION[1] + 0.01);
+            assert!(is_low || place.figure == LOCK_SCREEN_WIDTH, "{height}");
+            assert!(is_small || place.over_title == OVER_TITLE[0], "{height}");
+            assert!(is_small || place.over_action == OVER_ACTION[0], "{height}");
+            let space = place.above + place.over_title + place.over_action;
+            let needs = space + place.figure / FIGURE_RATIO + fixed + FOOTER_HEIGHT;
+            assert!(
+                is_close || needs < height as f32 + 0.01,
+                "{height}: {needs}"
+            );
+            ways[usize::from(is_low) + usize::from(is_small) + usize::from(is_close)] += 1;
+        }
+        assert!(ways.iter().all(|heights| *heights > 9), "{ways:?}");
+    }
 
     /// Changes that were saved meanwhile are good news, so the sentence has
     /// neither the color nor the glyph of an error.
