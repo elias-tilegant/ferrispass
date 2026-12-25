@@ -8,8 +8,8 @@ use gpui::{
 
 use super::super::main_window::control::outside_ring;
 use super::super::main_window::nodes::spoken;
+use super::super::main_window::prose::in_company;
 use super::super::main_window::{fold, more_below};
-use super::super::news::in_company;
 use super::super::settings::InView;
 use super::super::start::in_one_line;
 use super::SIDE;

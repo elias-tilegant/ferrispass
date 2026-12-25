@@ -19,6 +19,7 @@ use crate::app::actions::SaveVault;
 use crate::tr;
 use crate::ui::app_shell::AppShell;
 use crate::ui::ds::ActiveTokens as _;
+use crate::ui::ds::components::main_window::prose;
 use crate::ui::ds::components::{Button, box_shadows};
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
@@ -132,5 +133,5 @@ fn sentence(
         .aria_value(words.clone())
         .text_style(style)
         .text_color(color)
-        .child(words)
+        .child(prose(words))
 }

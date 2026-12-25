@@ -14,6 +14,10 @@
 //! [`select_by_number`], which never wrap around and never go past the end.
 //! When the selection changes, the list scrolls the selected row into view.
 //!
+//! With [`ResultList::fades_into`] its rows fade at both edges where they go
+//! on, as in the list of the main window, and the selected row keeps clear of
+//! that.
+//!
 //! The list also notes when it first built rows for a frame, in
 //! [`ResultsDrawn`], for the panel, which holds Return back until the
 //! results have been on screen for a moment. Through [`RowInView`] it says
@@ -25,11 +29,12 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use gpui::{
-    App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, Role,
-    ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _, UniformList,
-    UniformListScrollHandle, Window, div, uniform_list,
+    App, ElementId, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce,
+    Role, ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _, UniformList,
+    UniformListScrollHandle, Window, canvas, div, point, px, uniform_list,
 };
 
+use super::main_window::{FOLD, GONE_ROWS, fold, fold_above, gone_above, more_below};
 use super::{Row, RowInView};
 use crate::ui::ds::typography::u;
 
@@ -132,6 +137,47 @@ impl ResultsDrawn {
     }
 }
 
+/// How far down a list is scrolled for one row to be whole in view, in points
+/// or pixels.
+#[derive(Clone, Copy, Debug)]
+struct Reach {
+    /// The height of a row, and the room around all of them.
+    row: f32,
+    inset: f32,
+    count: usize,
+    /// The height of the list.
+    view: f32,
+    /// What the row keeps clear of at the upper and the lower edge.
+    clear: [f32; 2],
+}
+
+impl Reach {
+    /// From `now` to where the row at `index` is in view. On the way down the
+    /// list stops where it begins with a whole row, so that it looks the same
+    /// after each step.
+    fn to(self, index: usize, now: f32) -> f32 {
+        let begins = |index: usize| self.inset + self.row * index as f32;
+        let last = begins(self.count) + self.inset - self.view;
+        let last = last.max(0.);
+        let now = now.clamp(0., last);
+        let [above, below] = self.clear.map(|clear| clear.max(self.inset));
+        // In a list so low that the row has no room for both, all of the row
+        // counts and then the upper edge.
+        let ends = begins(index + 1);
+        let upper = (begins(index) - above).max(ends - self.view);
+        let lower = (ends + below - self.view).min(upper);
+        let wanted = if now > upper {
+            upper
+        } else if now < lower {
+            let whole = (0..index).map(begins).find(|edge| *edge >= lower);
+            whole.map_or(lower, |edge| edge.min(upper))
+        } else {
+            now
+        };
+        wanted.clamp(0., last)
+    }
+}
+
 type RenderRow = Rc<dyn Fn(usize, &mut Window, &mut App) -> Row>;
 
 type PickHandler = Rc<dyn Fn(usize, &mut Window, &mut App)>;
@@ -149,6 +195,7 @@ pub struct ResultList {
     on_pick: Option<PickHandler>,
     drawn: Option<ResultsDrawn>,
     in_view: Option<RowInView>,
+    fades_into: Option<Hsla>,
 }
 
 impl ResultList {
@@ -175,7 +222,60 @@ impl ResultList {
             on_pick: None,
             drawn: None,
             in_view: None,
+            fades_into: None,
         }
+    }
+
+    /// The surface the list lies on. Rows fade into it at the lower edge while
+    /// more follow, and at the upper one once some have gone up.
+    pub fn fades_into(mut self, surface: Hsla) -> Self {
+        self.fades_into = Some(surface);
+        self
+    }
+
+    /// What the selected row keeps clear of, in points.
+    fn clear(&self) -> [f32; 2] {
+        match self.fades_into {
+            Some(_) => [GONE_ROWS, FOLD],
+            None => [0.; 2],
+        }
+    }
+
+    /// Brings the row at `index` into view with this frame: GPUI lays the rows
+    /// out after what comes before them. `before` is how many rows there were
+    /// in the last frame, which tells how high one is. Without that frame GPUI
+    /// finds the row by itself.
+    fn brings_into_view(
+        &self,
+        index: usize,
+        before: usize,
+        scroll: &UniformListScrollHandle,
+    ) -> Option<impl IntoElement + use<>> {
+        let laid_out = scroll.0.borrow().last_item_size;
+        let row = laid_out.map(|size| size.contents.height / before.max(1) as f32);
+        let Some(row) = row.filter(|row| before > 0 && *row > px(0.)) else {
+            scroll.scroll_to_item(index, ScrollStrategy::Nearest);
+            return None;
+        };
+        let handle = scroll.0.borrow().base_handle.clone();
+        let (count, inset, clear) = (self.count, self.inset, self.clear());
+        let finds_it = canvas(
+            move |list, window, _| {
+                let points = |points: f32| f32::from(u(points).to_pixels(window.rem_size()));
+                let reach = Reach {
+                    row: row.into(),
+                    inset: points(inset),
+                    count,
+                    view: list.size.height.into(),
+                    clear: clear.map(points),
+                };
+                let now = handle.offset();
+                let to = reach.to(index, f32::from(-now.y));
+                handle.set_offset(point(now.x, px(-to)));
+            },
+            |_, (), _, _| {},
+        );
+        Some(finds_it.absolute().inset_0())
     }
 
     /// Whether the keys go to this list, which is the default. Without it
@@ -326,27 +426,38 @@ impl RenderOnce for ResultList {
             .clone();
         // The list scrolls only when the selection changes or `in_view` asks
         // for it, so a list scrolled by the pointer stays where it was put.
-        let shown = window.use_keyed_state((self.id.clone(), "selected"), cx, |_, _| None);
+        let shown = window.use_keyed_state((self.id.clone(), "selected"), cx, |_, _| (None, 0));
         let reveal = self.in_view.as_ref().is_some_and(RowInView::take_reveal);
-        if reveal || *shown.read(cx) != self.selected {
-            if let Some(index) = self.selected {
-                scroll.scroll_to_item(index, ScrollStrategy::Nearest);
-            }
-            let selected = self.selected;
-            shown.update(cx, |shown, _| *shown = selected);
-        }
+        let (selected, before) = *shown.read(cx);
+        let wanted = self
+            .selected
+            .filter(|_| reveal || selected != self.selected);
+        let finds_it = wanted.and_then(|index| self.brings_into_view(index, before, &scroll));
+        let now = (self.selected, self.count);
+        shown.update(cx, |shown, _| *shown = now);
         let rows = self.rows(&scroll);
+        let clear = self.clear();
         let watch = self
             .in_view
             .as_ref()
-            .map(|in_view| in_view.watch(self.selected, self.count, self.inset, &scroll));
+            .map(|in_view| in_view.watch(self.selected, self.count, self.inset, clear, &scroll));
+        let fades = self.fades_into.map(|surface| {
+            let handle = scroll.0.borrow().base_handle.clone();
+            let above = handle.clone();
+            [
+                fold_above(surface, GONE_ROWS, move || gone_above(&above)).into_any_element(),
+                fold(surface, move || more_below(&handle)).into_any_element(),
+            ]
+        });
         div()
             .id(self.id)
             .role(Role::ListBox)
             .aria_label(self.name)
             .relative()
             .size_full()
+            .children(finds_it)
             .child(rows)
+            .children(fades.into_iter().flatten())
             .children(watch)
     }
 }
@@ -609,6 +720,76 @@ mod tests {
         let again = now(cx);
         redraw(cx);
         assert_eq!(drawn.at(), Some(again), "cleared, the next frame counts");
+    }
+
+    /// A row the keys come to keeps clear of both fades. On the way down the
+    /// list begins with a whole row, a row in view moves nothing, and neither
+    /// end is passed.
+    #[test]
+    fn a_row_comes_into_view_clear_of_both_fades() {
+        let reach = Reach {
+            row: 48.,
+            inset: 8.,
+            count: 20,
+            view: 370.,
+            clear: [GONE_ROWS, FOLD],
+        };
+        let begins = |index: usize| 8. + 48. * index as f32;
+        let end = begins(20) + 8. - 370.;
+        for (index, now, to, why) in [
+            (0, 0., 0., "at the top"),
+            (5, 0., 0., "in view"),
+            (6, 0., begins(0), "under the fade below by two points"),
+            (9, 0., begins(3), "a whole row at the top"),
+            (4, begins(3), begins(3), "in view"),
+            (3, begins(3), begins(3) - GONE_ROWS, "under the fade above"),
+            (0, 200., 0., "never past the top"),
+            (19, 0., end, "never past the end"),
+            (18, end, end, "nothing fades at the end"),
+        ] {
+            assert_eq!(reach.to(index, now), to, "{index} from {now}: {why}");
+        }
+        // Too low for a row and both fades: the whole row.
+        let low = Reach { view: 56., ..reach };
+        let to = low.to(9, 0.);
+        assert!(to <= begins(9) && to + 56. >= begins(10), "{to}");
+        // All rows fit: nothing to scroll.
+        let short = Reach { count: 3, ..reach };
+        assert_eq!(short.to(2, 0.), 0.);
+    }
+
+    /// The rows fade below while more follow and above once some have gone up,
+    /// and only in a list that was told what it lies on.
+    #[gpui::test]
+    fn the_rows_fade_at_both_edges(cx: &mut TestAppContext) {
+        const ROWS: usize = 20;
+        let painted = |cx: &mut TestAppContext, fades: bool, rows: usize, at: usize| {
+            let selected = Rc::new(Cell::new(Some(0)));
+            let chosen = selected.clone();
+            let cx = probe::window(cx, move |_, _| {
+                let list = list(rows).selected(chosen.get());
+                let list = if fades {
+                    list.fades_into(gpui::red())
+                } else {
+                    list
+                };
+                div().h(u(220.)).child(list).into_any_element()
+            });
+            redraw(cx);
+            selected.set(Some(at));
+            redraw(cx);
+            // Nothing else in the list is a gradient.
+            cx.update(|window, _| {
+                let quads = window.painted_quads();
+                let surfaces = quads.iter().map(|quad| format!("{:?}", quad.background));
+                surfaces.filter(|one| one.contains("Gradient")).count()
+            })
+        };
+        assert_eq!(painted(cx, true, ROWS, 0), 1, "at the top: below");
+        assert_eq!(painted(cx, true, ROWS, 10), 2, "in the middle: both");
+        assert_eq!(painted(cx, true, ROWS, ROWS - 1), 1, "at the end: above");
+        assert_eq!(painted(cx, true, 2, 1), 0, "all rows in view");
+        assert_eq!(painted(cx, false, ROWS, 10), 0, "no surface, no fade");
     }
 
     /// When the selection changes, the list scrolls the selected row into

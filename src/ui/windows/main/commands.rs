@@ -486,7 +486,8 @@ impl MainView {
     /// The entry that is shown, for a key that uses or changes it. While it is
     /// edited there is none: what is in the form is not what is saved. With one
     /// that is in the trash no such key does anything, and the head of the
-    /// list says why. The buttons on its page do what they say.
+    /// list says why, as it does where no entry is shown. The buttons on its
+    /// page do what they say.
     pub(super) fn live_or_say(
         &mut self,
         window: &mut Window,
@@ -494,6 +495,9 @@ impl MainView {
     ) -> Option<EntryKey> {
         let now = cx.background_executor().now();
         if !self.means_the_entry(now, window, cx) {
+            if self.means_no_entry(now, cx) {
+                self.say(tr!("main.action.select_first"), cx);
+            }
             return None;
         }
         let page = self.vm.page().and_then(Page::entry)?;
@@ -508,11 +512,9 @@ impl MainView {
     /// is back.
     fn edit_by_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
-        if !self.means_the_entry(now, window, cx) {
-            return;
-        }
+        let is_meant = self.means_the_entry(now, window, cx);
         let folder = self.vm.page().and_then(Page::folder);
-        if folder.is_some_and(|folder| folder.in_trash) {
+        if is_meant && folder.is_some_and(|folder| folder.in_trash) {
             self.say(tr!("main.folder.restore_first"), cx);
             return;
         }

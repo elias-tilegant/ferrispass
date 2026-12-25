@@ -1,5 +1,5 @@
 //! The frame around the rows of the list: one stop for Tab, one list box for
-//! VoiceOver, the head that sticks and the fade at the lower edge.
+//! VoiceOver, the head that sticks and the fades at both edges.
 //!
 //! What stands in it is the caller's: a few rows as they are, or the Kit's
 //! virtual list for a vault of thousands, which scrolls by itself. The keys
@@ -11,11 +11,11 @@
 
 use gpui::{
     AnyElement, App, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, RenderOnce, Role, ScrollHandle, SharedString,
+    ParentElement as _, Pixels, RenderOnce, Role, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
-use super::fold::{fold, more_below};
+use super::fold::{GONE_ROWS, fold, fold_above, gone_above, more_below};
 use super::list_head::{GROUP_HEAD, GroupHead};
 use super::nodes::spoken;
 use crate::ui::ds::ActiveTokens as _;
@@ -25,6 +25,9 @@ use crate::ui::ds::typography::u;
 /// Whether more follows below what a list shows.
 type More = Box<dyn Fn() -> bool>;
 
+/// How much of a list has gone up behind its upper edge.
+type Gone = Box<dyn Fn() -> Pixels>;
+
 /// The rows of the list.
 #[derive(IntoElement)]
 pub struct EntryList {
@@ -33,6 +36,7 @@ pub struct EntryList {
     focus: FocusHandle,
     scroll: Option<ScrollHandle>,
     more: Option<More>,
+    gone: Option<Gone>,
     sticky: Option<GroupHead>,
     empty: bool,
     children: Vec<AnyElement>,
@@ -54,6 +58,7 @@ impl EntryList {
             focus,
             scroll: None,
             more: None,
+            gone: None,
             sticky: None,
             empty: false,
             children: Vec::new(),
@@ -70,6 +75,13 @@ impl EntryList {
     /// something follows below.
     pub fn more(mut self, more: impl Fn() -> bool + 'static) -> Self {
         self.more = Some(Box::new(more));
+        self
+    }
+
+    /// The same for the upper edge: `gone` says how much has scrolled away
+    /// above.
+    pub fn gone(mut self, gone: impl Fn() -> Pixels + 'static) -> Self {
+        self.gone = Some(Box::new(gone));
         self
     }
 
@@ -105,6 +117,16 @@ impl RenderOnce for EntryList {
             let scroll = self.scroll.clone()?;
             Some(Box::new(move || more_below(&scroll)) as More)
         });
+        let gone = self.gone.or_else(|| {
+            let scroll = self.scroll.clone()?;
+            Some(Box::new(move || gone_above(&scroll)) as Gone)
+        });
+        // Over the head that sticks it ends above the name. So it shows on a
+        // name the next head pushes out, and nowhere on one that stands still.
+        let fades = match self.sticky {
+            Some(_) => dimension::SPACE_6,
+            None => GONE_ROWS,
+        };
         let list = spoken(
             div()
                 .id(self.id)
@@ -135,6 +157,7 @@ impl RenderOnce for EntryList {
                     .overflow_hidden()
                     .child(head)
             }))
+            .children(gone.map(|gone| fold_above(surface, fades, gone)))
             .children(more.map(|more| fold(surface, more)))
     }
 }
@@ -149,6 +172,7 @@ mod tests {
     use super::super::super::probe;
     use super::super::nodes::heard;
     use super::*;
+    use crate::ui::ds::tokens::TEXT_SIZE_STANDARD;
 
     /// The list is one stop for Tab and a list box with a name.
     #[gpui::test]
@@ -196,6 +220,42 @@ mod tests {
             let focused = cx.update(|window, _| focus.is_focused(window));
             assert_eq!(focused, !empty);
             assert_eq!(cx.debug_bounds("fp-focus-ring-inside"), None);
+        }
+    }
+
+    /// What scrolls away fades at the upper edge: a row over the height a row
+    /// keeps clear of, and over the head that sticks no further than to its
+    /// name. That one stands still without a trace of the fade on it.
+    #[gpui::test]
+    fn the_upper_edge_fades(cx: &mut TestAppContext) {
+        let painted = |cx: &mut TestAppContext, gone: f32, sticks: bool| {
+            let focus = cx.update(|cx| cx.focus_handle());
+            let cx = probe::window(cx, move |window, _| {
+                window.set_rem_size(px(TEXT_SIZE_STANDARD));
+                let list = EntryList::new("list", "Entries", focus.clone())
+                    .gone(move || px(gone))
+                    .sticky(sticks.then(|| GroupHead::new("EWM")));
+                div().flex().size(px(200.)).child(list).into_any_element()
+            });
+            let quads = cx.update(|window, _| {
+                let scale = window.scale_factor();
+                let quads = window.painted_quads().into_iter();
+                quads
+                    .map(|quad| (quad.bounds.origin.y.0, quad.bounds.size.height.0 / scale))
+                    .collect::<Vec<_>>()
+            });
+            (quads, cx.debug_bounds("fp-name-text"))
+        };
+        for (sticks, high) in [(false, GONE_ROWS), (true, dimension::SPACE_6)] {
+            let (at_rest, _) = painted(cx, 0., sticks);
+            let (mut scrolled, name) = painted(cx, 200., sticks);
+            // The last one painted: it lies over the head.
+            assert_eq!(scrolled.pop(), Some((0., high)), "a head: {sticks}");
+            assert_eq!(scrolled, at_rest, "a head: {sticks}");
+            assert_eq!(name.is_some(), sticks);
+            if let Some(name) = name {
+                assert!(name.top() >= px(high), "clear of the name: {name:?}");
+            }
         }
     }
 

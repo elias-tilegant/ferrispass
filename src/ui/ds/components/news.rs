@@ -34,7 +34,6 @@ mod thing;
 pub use act::NewsAct;
 pub use column::NewsColumn;
 pub use head::NewsHead;
-pub(super) use head::in_company;
 pub use older::{OlderVersion, OlderVersions};
 pub use picture::Picture;
 pub use row::{HoleNotice, KeysChanged, NewsRow};

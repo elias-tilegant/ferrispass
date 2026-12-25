@@ -6,7 +6,11 @@ The window that comes up while FerrisPass knows no vault. It draws what [first-s
 
 A ground in the green of the app with one sheet of paper that comes up from below. What a page is about stands on the ground: Ferris, the emergency sheet, the code for the browser, the keys of the shortcut. A page that asks for work has none of that, and its sheet reaches nearly to the top. The main action is at the same height on every page, with the quiet verbs under it.
 
-The window is 460 by 580 points at text size 13, grows with the text size, and cannot be resized. On a display with less room between the menu bar and the Dock it is as high as that room. Then the air above a picture goes first, and Ferris' chest goes down behind the sheet. It closes like any other. Closing it wipes what was typed, and the next one begins at the welcome.
+The window is 460 by 580 points at text size 13, grows with the text size, and cannot be resized. On a display with less room between the menu bar and the Dock it is as high as that room. Then the air above a picture goes first, and Ferris' chest goes down behind the sheet.
+
+A page that needs more room than it has gives away in this order, all in one layout: the green part, as far as what stands on it stays whole; the air over the title; the air between the parts, around each fact and each step too; the height of the five tiles. Only then does it scroll. On the welcome Ferris goes up with the page, and the page about the emergency sheet goes up over that sheet. Whoever sees such a page sees that it goes on: its lower edge cuts a line. Where it would be between two parts in a very low window, the page keeps the air over its title. The words to write down, the sizes of the text and the main action stay as they are. The error under a field takes its room the same way, so the field moves up by that air and no more, unless the page has to scroll to show the error.
+
+The window closes like any other. Closing it wipes what was typed, and the next one begins at the welcome.
 
 | Part | What it is for |
 |---|---|
@@ -14,7 +18,7 @@ The window is 460 by 580 points at text size 13, grows with the text size, and c
 | `StartPage`, `Hint` | title, sentence, content, main action; a line that says what is good, what to look at twice and what was wrong |
 | `Door`, `Ways` | the welcome |
 | `Choices`, `VaultRows` | one of several places, one of several vaults |
-| `WordTiles`, `WordSlots`, `WrittenPassword` | the five words to read, to type and to copy down, and the same for an own password |
+| `WordTiles`, `WordSlots`, `WrittenPassword` | the five words to read, to type and to copy down, and the same for a password of your own |
 | `Slip` | the emergency sheet, looking out behind the page |
 | `CodeKeys`, `BigKeys`, `BigChest` | the code for Microsoft and the shortcut, as keys, and the chest of the menu bar in the place of a shortcut |
 | `StartFacts`, `Letter`, `StartRow`, `WaitingLine`, `LargeField`, `DropArea` | what the rest needs |
@@ -25,10 +29,10 @@ They are in `src/ui/ds/components/start/`, and the design gallery shows every pa
 
 - Return is the main action. On the welcome it does nothing, because nothing is chosen there. Escape goes one page back and never closes the window. A key that is held down counts once, and does nothing on the page it led to.
 - There is no way back once a vault exists.
-- The title and the main action are always in the window. What is between them scrolls where it has no room, with a fade at its lower edge. Tab scrolls to where it leads and an arrow to what it chose. What went wrong scrolls into view, before anything else. The list of the vaults scrolls on its own.
-- An own password to copy down stands between the bar and the sheet and is never behind them. Up to 200 characters it is there as a whole, smaller from 81 on. A longer one scrolls, with the same fade. A word that is too long for its field shows its end, where the caret is.
+- The title and the main action are always in the window. What is between them scrolls where it has no room, with a fade at its lower edge. Tab scrolls to where it leads and an arrow to what it chose. What went wrong scrolls into view, before anything else, and no fade lies over it. The list of the vaults scrolls on its own.
+- A password of your own to copy down stands between the bar and the sheet and is never behind them. Up to 200 characters it is there as a whole, smaller from 81 on. A longer one scrolls, with the same fade. A word that is too long for its field shows its end, where the caret is.
 - A password is in a field only while its page is on the screen. The fields are emptied when the page changes, when the Mac locks and when the window closes. The lock screen of a file begins anew at every lock and for every file, also for the same one again: the field is empty and covered, and nothing is left of earlier tries or of a key file. A repeated password is gone as soon as it was right.
-- Other programs don't see the keys while the caret is in a field for a secret: the password of a file, an own password and its repeat, and the five words. That ends with the page, with a lock, with the window, and while another app is in front. If macOS refuses, the page says so. It is on for a new vault because it is on for the lock screen: what cannot be typed with it could not be typed there either, and somebody would lock themselves out.
+- Other programs don't see the keys while the caret is in a field for a secret: the password of a file, a password of your own and its repeat, and the five words. That ends with the page, with a lock, with the window, and while another app is in front. If macOS refuses, the page says so. It is on for a new vault because it is on for the lock screen: what cannot be typed with it could not be typed there either, and somebody would lock themselves out.
 - On the lock screen the caret, this protection and Return belong to the field only while it is on the page. It is not there while a file is on its way, opens, or cannot be opened, nor under another file that is held over the window.
 - A file that is held over the window takes the place of the page. Nothing of the page is left for Tab and VoiceOver, and afterwards the caret is where it was.
 - A cost that needs a yes is allowed only after the question was on the screen, in a window in front.
@@ -99,7 +103,7 @@ The old window keeps its own screen for a shared vault. Signing in again and con
 
 - the place of the red, yellow and green buttons beside "Back" at every text size;
 - VoiceOver through a whole new vault, and with the code for Microsoft;
-- accents, a German and a US layout, and an input method such as the Japanese one, in the five fields, for an own password and for its repeat, and afterwards the same password on the lock screen of the main window. If something types there and not here, or the other way round, that is a way to be locked out;
+- accents, a German and a US layout, and an input method such as the Japanese one, in the five fields, for a password of your own and for its repeat, and afterwards the same password on the lock screen of the main window. If something types there and not here, or the other way round, that is a way to be locked out;
 - dictation in the same fields: it may do nothing, but it must not type something wrong;
 - other programs see nothing of what is typed on these pages, and keys work everywhere again after each of them, after ⌘L, and after the window was closed;
 - the shortcut on the last page, pressed in another app;
@@ -107,7 +111,7 @@ The old window keeps its own screen for a shared vault. Signing in again and con
 - the dialogs for a folder, a file and the PDF, cancelled and answered;
 - the print dialog comes down on this window while the main window is open and in front;
 - a file opened in the Finder after the window was closed, and after a login without a window;
-- the picture in the Dock after ⌘M while the words, an own password or a typed word are on the page, and the same in the main window with a shown password: there is none on it. After the yellow button, and after a double click on the upper edge if macOS is set to minimize then, it can be there, because FerrisPass learns of those only afterwards;
+- the picture in the Dock after ⌘M while the words, a password of your own or a typed word are on the page, and the same in the main window with a shown password: there is none on it. After the yellow button, and after a double click on the upper edge if macOS is set to minimize then, it can be there, because FerrisPass learns of those only afterwards;
 - VoiceOver switched on and off with Cmd+F5 while the words are on the page;
 - an external display with another scale;
 - another text size chosen in the settings while this window is open: its size, its place and the three buttons;

@@ -102,7 +102,7 @@ Deleting a folder moves it to the trash with everything in it, and ⌘Z or "Undo
 
 On an entry, also one in the trash, on a folder and on a vault. It has the commands that the "…" of the page and the keyboard have, in the same words and with the same keys, because all of them come from the table in `src/app/registry`. `Surface` says where a command is offered. On a Mac without a mouse button ⌃⏎ opens it for the row the keyboard is on. VoiceOver has an action of its own to show such a menu, and GPUI does not pass it on. With VoiceOver it is ⌃⏎ as well, or the "…" of the page.
 
-A right click on an entry selects it, so the page shows what the menu is about. A folder or a vault is not opened by it; its row stays marked while the menu is open. "Show password" is left out, because the eye on the page does it where the value stands.
+A right click on an entry selects it, so the page shows what the menu is about. A folder or a vault is not opened by it; its row stays marked while the menu is open. The menu of a vault leads to its page in the settings, whether it is open or locked. "Show password" is left out, because the eye on the page does it where the value stands.
 
 ### Taking an entry to a folder
 
@@ -196,6 +196,8 @@ A vault can have its trash switched off. FerrisPass leaves that setting alone: �
 ⌘⌫ in the search field deletes what was typed and never an entry, as in every text field of macOS. "To the trash" in the menu works from there as well. ⌘Z after that takes the entry back, unless something was typed since: then it is the undo of the field. Held down it does one of the two and not the other after it.
 
 The keys that copy, show, change or type an entry do nothing to one in the trash, and the head of the list says that it has to be restored first. The buttons on its page work. A copy made there does not put the entry among the ones that were used.
+
+While no entry is shown, the same keys do nothing and the head of the list says to select one first. They stay silent where the page is about something else: a form, an earlier version, a folder, the page about a version and "When someone leaves". In a vault without an entry there is none to select.
 
 ⌘D is the star here. In the old window it duplicates, which has moved to the menu of the entry.
 

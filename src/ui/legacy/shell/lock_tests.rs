@@ -611,6 +611,46 @@ fn a_save_that_fails_after_the_lock_waits_for_the_next_window(cx: &mut TestAppCo
     assert_eq!(take_error_notice(), None);
 }
 
+/// Each screen of a lock begins at its top, however far down somebody was in
+/// the one before.
+#[gpui::test]
+fn every_screen_of_a_lock_begins_at_its_top(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let main = app.open_window(cx);
+    gpui::VisualTestContext::from_window(main, cx).simulate_resize(gpui::size(px(860.), px(300.)));
+    let is_down = |cx: &mut TestAppContext| {
+        shell(main, cx, |shell, _, _| {
+            let scroll = shell.lock_scroll();
+            assert!(scroll.max_offset().y > px(20.), "the test needs a cut");
+            scroll.offset().y < px(0.)
+        })
+    };
+    let scroll_down = |cx: &mut TestAppContext| {
+        shell(main, cx, |shell, _, cx| {
+            let scroll = shell.lock_scroll();
+            scroll.set_offset(gpui::point(px(0.), -scroll.max_offset().y));
+            cx.notify();
+        });
+        assert!(is_down(cx));
+    };
+    for round in 0..2 {
+        app.unlock(cx);
+        lock_over_a_save_that_fails(&app, cx);
+        assert!(!is_down(cx), "the one that waits, {round}");
+        scroll_down(cx);
+        app.state
+            .update(cx, |state, cx| state.discard_deferred_saves_and_lock(cx));
+        cx.run_until_parked();
+        assert!(!is_down(cx), "the one that asks, {round}");
+        scroll_down(cx);
+        app.state
+            .update(cx, |state, cx| state.request_password(vault("Second"), cx));
+        cx.run_until_parked();
+        assert!(!is_down(cx), "the one of another vault, {round}");
+        scroll_down(cx);
+    }
+}
+
 /// Return presses the one button there is, the way out needs a click, and
 /// Escape takes the question back. A held Return does nothing.
 #[gpui::test]
