@@ -56,6 +56,7 @@ const PLATFORM_MODULES: &[&str] = &[
     "src/platform/keyboard.rs",
     "src/platform/login_item.rs",
     "src/platform/paper.rs",
+    "src/platform/save_panel.rs",
     "src/platform/secret_fd.rs",
     "src/platform/secure_input.rs",
     "src/platform/status_item.rs",
@@ -1887,6 +1888,9 @@ const LOCK_CALL_SITES: &[(&str, &str, &str)] = &[
     ("src/app/services/lock.rs", "lock_all", "lock_vault"),
     ("src/app/services/lock.rs", "wipe", "clear_owned"),
     ("src/app/services/lock.rs", "wipe", "delete_all"),
+    ("src/app/services/lock.rs", "wipe", "stop_all"),
+    // Quitting waits a moment for it.
+    ("src/app/services/lock.rs", "new", "stop_all"),
     ("src/app/services/launches.rs", "delete_all", "purge_all"),
     // Clear copy now, in the menu bar item and in the quick access panel: the
     // user wants the copy gone and the vault open.
@@ -1923,6 +1927,7 @@ const LOCK_ENTRIES: &[&str] = &[
     "clear_owned",
     "purge_all",
     "delete_all",
+    "stop_all",
 ];
 
 #[test]
