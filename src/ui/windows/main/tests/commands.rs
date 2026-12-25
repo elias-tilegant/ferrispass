@@ -8,6 +8,7 @@ use crate::app::actions::{
     PerformAutoTypeForSelected,
 };
 use crate::autotype::typer::fake::take_typed;
+use crate::tp;
 
 /// Where the focus can be while a vault shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -247,6 +248,51 @@ fn a_press_that_types_nothing_ends_the_countdown_before_it(cx: &mut TestAppConte
             }
         }
     }
+}
+
+/// "FerrisPass starts typing in 3 seconds" stands where every answer does, and
+/// an answer stays until the next thing is done. This one is not true for that
+/// long. That it typed needs no word, and that it did not stands there again.
+#[gpui::test]
+fn the_words_about_a_countdown_go_with_it(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    app.pick(cx, "NHQ 100");
+    let says = |cx: &mut TestAppContext| app.view.read_with(cx, |view, _| view.news.clone());
+    let press = |cx: &mut TestAppContext| app.dispatch(cx, &PerformAutoTypeForSelected);
+    let two = Duration::from_secs(2);
+    let starts = Some(tp!("typing.starts", 3));
+    press(cx);
+    assert_eq!(says(cx), starts);
+    app.wait(cx, two);
+    assert_eq!(says(cx), starts);
+    app.wait(cx, two);
+    assert_eq!(says(cx), None);
+    // The same words about the next countdown outlive the first one's end.
+    press(cx);
+    app.wait(cx, two);
+    press(cx);
+    app.wait(cx, two);
+    assert_eq!(says(cx), starts);
+    app.wait(cx, two);
+    assert_eq!(says(cx), None);
+    // Something newer in their place stays.
+    press(cx);
+    let newer = SharedString::from("Zq newer");
+    app.view.update(cx, |view, cx| view.say(newer.clone(), cx));
+    app.wait(cx, two * 2);
+    assert_eq!(says(cx), Some(newer));
+
+    // The entry has no password any more by the end.
+    press(cx);
+    app.the_sync_brings(cx, |database| {
+        change_entry(database, "NHQ 100", |mut entry| {
+            entry.set_protected(fields::PASSWORD, "");
+        });
+    });
+    take_typed();
+    app.wait(cx, two * 2);
+    assert_eq!(says(cx), Some(tr!("typing.no_password")));
+    assert_eq!(take_typed(), "");
 }
 
 /// Wherever the keyboard is, a command means the entry that is shown and no
@@ -503,8 +549,9 @@ fn a_new_entry_begins_with_what_was_searched_for(cx: &mut TestAppContext) {
 fn the_commands_go_with_the_view(cx: &mut TestAppContext) {
     let app = open(cx, consultant());
     app.pick(cx, "NHQ 100");
-    app.state
-        .update(cx, |state, cx| state.open_overlay(Overlay::About, cx));
+    app.state.update(cx, |state, cx| {
+        state.open_overlay(Overlay::VaultSwitcher, cx)
+    });
     cx.run_until_parked();
     app.keys(cx, "cmd-y down enter cmd-backspace");
     assert_eq!(launches().len(), 0);

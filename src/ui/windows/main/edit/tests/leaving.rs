@@ -15,8 +15,11 @@ use crate::ui::ds;
 use crate::ui::ds::components::main_window::heard;
 use crate::ui::ds::typography::TextStyle;
 use crate::ui::vm::main::{EndDoes, Place};
+use crate::ui::vm::start::no_vault;
 use crate::ui::vm::switcher::Stop;
+use crate::ui::windows::connect::{self, About};
 use crate::ui::windows::main::tests::change_entry;
+use crate::ui::windows::settings::tests as settings;
 use crate::{tp, tr};
 
 /// The form stands where the page was. The cursor is at the end of the name,
@@ -73,14 +76,32 @@ fn another_vault_waits_for_the_answer(cx: &mut TestAppContext) {
     let app = open(cx, family());
     app.edit_entry(cx, "Mailbox");
     app.typed(cx, "X");
-    let commands: [&dyn gpui::Action; 4] =
-        [&OpenVault, &OpenAddVault, &OpenConnect, &OpenReconnect];
+    let commands: [&dyn gpui::Action; 2] = [&OpenVault, &OpenAddVault];
     for command in commands {
         app.dispatch(cx, command);
         assert!(app.asks_to_save(cx), "{}", command.name());
         assert_eq!(app.overlay(cx), Overlay::None);
         app.answers(cx, "escape");
         assert!(app.is_editing(cx) && !app.asks_to_save(cx));
+    }
+}
+
+/// The window for the sync stands beside this one, and the form stays as it is.
+#[gpui::test]
+fn the_window_for_the_sync_leaves_the_form_alone(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    app.edit_entry(cx, "Mailbox");
+    app.typed(cx, "X");
+    for (command, about) in [
+        (&OpenConnect as &dyn gpui::Action, About::Copy),
+        (&OpenReconnect, About::SignInAgain),
+    ] {
+        app.dispatch(cx, command);
+        let shown = cx.update(|cx| connect::shown_for_test(cx));
+        assert_eq!(shown.map(|(about, _)| about), Some(about));
+        assert!(app.is_editing(cx) && !app.asks_to_save(cx));
+        cx.update(crate::app::actions::close_main_window);
+        cx.run_until_parked();
     }
 }
 
@@ -239,7 +260,7 @@ fn whoever_leaves_is_asked_and_gets_there(cx: &mut TestAppContext) {
         (
             "one more vault",
             |app, cx| app.dispatch(cx, &OpenAddVault),
-            |app, cx| app.overlay(cx) == Overlay::AddVault,
+            |app, cx| app.overlay(cx) == Overlay::VaultSwitcher,
         ),
     ];
     let app = open(cx, family());
@@ -394,17 +415,19 @@ fn quitting_waits_for_the_answer(cx: &mut TestAppContext) {
     assert_eq!(app.overlay(cx), Overlay::None);
 }
 
-/// Settings and the like lie over the form, and nothing is lost under them.
-/// The commands that would open the old editor do not.
+/// The settings have a window of their own, and nothing is lost in the form
+/// beside it, or under a dialog.
 #[gpui::test]
 fn a_dialog_over_the_form_asks_nothing(cx: &mut TestAppContext) {
     let app = open(cx, family());
     app.edit_entry(cx, "Mailbox");
     app.typed(cx, "X");
-    for keys in ["cmd-,", "cmd-e"] {
-        app.keys(cx, keys);
-        assert_eq!(app.overlay(cx), Overlay::Settings, "{keys}");
-    }
+    app.keys(cx, "cmd-,");
+    assert!(settings::is_open(cx));
+    assert_eq!(app.overlay(cx), Overlay::None);
+    app.open_dialog(cx);
+    app.keys(cx, "cmd-e");
+    assert_eq!(app.overlay(cx), Overlay::VaultSwitcher);
     app.close_dialog(cx);
     assert!(!app.asks_to_save(cx));
     assert_eq!(app.value(cx, EntryField::Title), "MailboxX");
@@ -413,7 +436,7 @@ fn a_dialog_over_the_form_asks_nothing(cx: &mut TestAppContext) {
     // From there a new entry comes after the question as well, and so does
     // the lock.
     for keys in ["cmd-n", "cmd-l"] {
-        app.keys(cx, "cmd-,");
+        app.open_dialog(cx);
         app.keys(cx, keys);
         assert!(app.asks_to_save(cx), "{keys}");
         assert_eq!(app.overlay(cx), Overlay::None, "{keys}");
@@ -428,17 +451,13 @@ fn a_lock_by_itself_does_not_ask(cx: &mut TestAppContext) {
     let app = open(cx, family());
     app.edit_entry(cx, "Mailbox");
     app.typed(cx, "X");
-    let notices = |cx: &mut TestAppContext| {
-        use gpui_component::WindowExt as _;
-        app.window
-            .update(cx, |_, window, cx| window.notifications(cx).len())
-            .expect("the window")
-    };
-    let before = notices(cx);
     cx.update(|cx| lock_all(LockReason::Idle, cx));
     cx.run_until_parked();
     assert!(!app.is_open(cx) && !app.is_editing(cx));
-    assert_eq!(notices(cx), before + 1);
+    app.state.read_with(cx, |state, _| {
+        let (notice, _) = state.notice().expect("it says so");
+        assert_eq!(notice.text, tr!("notice.lost_draft"));
+    });
 }
 
 /// Typing into the search does not leave the form, and Escape there belongs to
@@ -709,4 +728,29 @@ fn an_entry_with_too_much_in_it_is_only_read(cx: &mut TestAppContext) {
         assert!(!view.is_editing());
         assert_eq!(view.news, None);
     });
+}
+
+/// A file that cannot be a vault does not take the place of the open one, so
+/// the form asks nothing. The head of the list says what is wrong with it.
+#[gpui::test]
+fn a_file_that_is_no_vault_asks_nothing(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    let vault = app.vault_shown(cx);
+    let says = |cx: &mut TestAppContext| app.view.read_with(cx, |view, _| view.news.clone());
+    for edited in [false, true] {
+        if edited {
+            app.edit_entry(cx, "Mailbox");
+            app.typed(cx, "X");
+        }
+        assert_eq!(says(cx), None);
+        app.shell(cx, |shell, window, cx| {
+            shell.open_vault_from_outside("/nonexistent/Rechnung.pdf".into(), window, cx);
+        });
+        assert_eq!(says(cx), Some(no_vault("Rechnung.pdf")));
+        assert_eq!(app.vault_shown(cx), vault);
+        assert_eq!(app.is_editing(cx), edited);
+        assert!(!app.asks_to_save(cx));
+        app.with(cx, |view, window, cx| view.acted(window, cx));
+    }
+    assert_eq!(app.value(cx, EntryField::Title), "MailboxX");
 }

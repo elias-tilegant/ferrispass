@@ -67,8 +67,9 @@ impl Texts {
             }
         }
         let mut before = BTreeSet::new();
-        for sentence in self.said.iter().flat_map(|text| text.split(['.', '\n'])) {
-            let sentence = sentence.trim();
+        let lines = self.said.iter().flat_map(|text| text.lines());
+        for sentence in lines.flat_map(|line| line.split(". ")) {
+            let sentence = sentence.trim().trim_end_matches('.');
             let twice = !sentence.is_empty() && !before.insert(sentence);
             assert!(!twice, "{sentence:?} is said twice in {self:#?}");
         }

@@ -419,9 +419,10 @@ impl AppShell {
     pub(super) fn stays_with_this_vault(
         &mut self,
         then: impl FnOnce(&mut App) + 'static,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        self.waiting_lock(cx).is_some() || self.draft_keeps_the_vault(then, cx)
+        self.the_save_comes_first(window, cx) || self.draft_keeps_the_vault(then, cx)
     }
 
     /// Close the entry editor, asking first if there is anything to lose.

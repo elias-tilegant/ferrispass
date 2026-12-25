@@ -25,8 +25,10 @@ mod field;
 mod frame;
 pub(super) mod keys;
 mod page;
+mod route;
 mod row;
 mod slip;
+mod steps;
 #[cfg(test)]
 mod tests;
 mod words;
@@ -40,8 +42,10 @@ pub use frame::{BACK, STEPS, Stage, StartFrame, WINDOW};
 pub use keys::{BigChest, BigKeys, CodeKeys};
 pub(super) use page::in_one_line;
 pub use page::{Hint, StartPage};
+pub use route::{Leg, Route};
 pub use row::{StartRow, WaitingLine};
 pub use slip::Slip;
+pub use steps::{Doing, Heading, Steps};
 pub use words::{SideCell, Slot, SlotMark, WordSlots, WordTiles, WrittenPassword};
 
 /// How far a row of a list stands out on both sides, so that its glyph and

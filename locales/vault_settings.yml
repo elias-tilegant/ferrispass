@@ -252,18 +252,28 @@ vault_settings:
       en: With sync, an encrypted copy is in the cloud, for example in iCloud Drive. That way you have the vault on your other Macs as well.
       de: Beim Abgleich liegt eine verschlüsselte Kopie in der Cloud, zum Beispiel in iCloud Drive. So hast du den Tresor auch auf deinen anderen Macs.
     # A vault whose own file is there, without a sync of FerrisPass.
+    by_icloud:
+      en: iCloud Drive syncs this vault
+      de: iCloud Drive gleicht diesen Tresor ab
     in_icloud:
-      en: The file itself is in iCloud Drive. macOS brings it to your other devices.
-      de: Die Datei selbst liegt in iCloud Drive. macOS bringt sie auf deine anderen Geräte.
+      en: The file itself is there. macOS brings it to your other devices.
+      de: Die Datei selbst liegt dort. macOS bringt sie auf deine anderen Geräte.
+    # The window for it is open.
+    being_set_up:
+      en: Being set up
+      de: Wird gerade eingerichtet
+    nothing_yet:
+      en: Nothing is synced yet.
+      de: Noch gleicht FerrisPass nichts ab.
+    show_the_window:
+      en: Show the window
+      de: Fenster zeigen
     set_up:
       en: Set up…
       de: Einrichten …
     now:
       en: Sync now
       de: Jetzt abgleichen
-    sign_in:
-      en: Sign in
-      de: Anmelden
     look:
       en: Review…
       de: Ansehen …
@@ -344,16 +354,23 @@ vault_settings:
       de: nie
     at_once:
       en: What you save here goes to %{place} right away.
-      de: Was du hier sicherst, geht gleich zu %{place}.
+      de: Was du hier sicherst, geht sofort zu %{place}.
     only_by_hand:
       en: They then only arrive when you save or sync yourself.
       de: Dann kommen sie erst, wenn du sicherst oder selbst abgleichst.
     sign_in_ends:
-      en: For SharePoint you have to sign in more often.
-      de: Für SharePoint musst du dich öfter neu anmelden.
+      en: You then have to sign in to Microsoft more often.
+      de: Bei Microsoft musst du dich dann öfter neu anmelden.
     every_vault:
       en: Applies to all vaults.
       de: Gilt für alle Tresore.
+  elsewhere:
+    name:
+      en: Open it on another Mac
+      de: Auf einem anderen Mac öffnen
+    how:
+      en: How to…
+      de: So geht es …
   file:
     show:
       en: Show in Finder
@@ -436,28 +453,38 @@ vault_settings:
     touch_id_stays:
       en: Its master password could not be deleted from your login keychain, so the vault is still here. Try again.
       de: Sein Master-Passwort ließ sich nicht aus deinem Anmelde-Schlüsselbund löschen, darum steht der Tresor noch hier. Versuch es noch einmal.
-    # A notice. The vault was closed by then.
+    # A notice, like the next ones. Its button is "Remove again". The vault was
+    # closed by then.
     sync_stays:
-      en: “%{vault}” is still in the list. Its sync settings could not be deleted. Try again.
-      de: „%{vault}“ steht noch in der Liste. Die Angaben zum Abgleich ließen sich nicht löschen. Versuch es noch einmal.
-    # A notice as well. Both are still there: the sign-in goes first.
+      en: “%{vault}” could not be removed completely, so it is still in the list. Its sync settings could not be deleted.
+      de: „%{vault}“ ließ sich nicht ganz entfernen und steht deshalb noch in der Liste. Die Angaben zum Abgleich ließen sich nicht löschen.
+    # Both are still there: the sign-in goes first.
     sign_in_stays:
-      en: “%{vault}” is still in the list and still connected. macOS did not delete the sign-in from the keychain. Try again.
-      de: „%{vault}“ steht noch in der Liste und ist noch verbunden. macOS hat die Anmeldung im Schlüsselbund nicht gelöscht. Versuch es noch einmal.
-    # The same when a file cannot be read, also one of another vault. `file` is
-    # where it is.
+      en: “%{vault}” could not be removed, because macOS did not delete the sign-in from the keychain. The vault is still in the list and still connected.
+      de: „%{vault}“ ließ sich nicht entfernen, denn macOS hat die Anmeldung im Schlüsselbund nicht gelöscht. Der Tresor steht noch in der Liste und ist noch verbunden.
+    # A file cannot be read, also one of another vault. The button shows it.
     unreadable:
-      en: "“%{vault}” is still in the list. A file with sync settings cannot be read: “%{file}”"
-      de: "„%{vault}“ steht noch in der Liste. Eine Datei mit Einstellungen zum Abgleichen lässt sich nicht lesen: „%{file}“"
-    # A notice, before the next two. What it kept are the notices that are
-    # hidden on this Mac only, and the last day of somebody who leaves.
+      en: “%{vault}” could not be removed and is still in the list. A file with sync settings cannot be read.
+      de: „%{vault}“ ließ sich nicht entfernen und steht noch in der Liste. Eine Datei mit Angaben zum Abgleich ist nicht lesbar.
+    # Something else was at work with the settings of the sync.
+    not_now:
+      en: “%{vault}” could not be removed just now and is still in the list.
+      de: „%{vault}“ ließ sich gerade nicht entfernen und steht noch in der Liste.
+    # What stays are the security notices that are hidden on this Mac only, and
+    # the last day of somebody who leaves.
     notes_stay:
-      en: FerrisPass could not delete what it keeps on this Mac about “%{vault}”, so the vault is still in the list. Try again.
-      de: FerrisPass konnte nicht löschen, was es auf diesem Mac zu „%{vault}“ aufhebt. Darum steht der Tresor noch in der Liste. Versuch es noch einmal.
-    # After it, if it was on.
+      en: “%{vault}” could not be removed completely, so it is still in the list.
+      de: „%{vault}“ ließ sich nicht ganz entfernen und steht deshalb noch in der Liste.
+    # After one of them, what is off by now.
+    both_are_off:
+      en: Sync is disconnected, and Touch ID is turned off.
+      de: Der Abgleich ist getrennt und Touch ID aus.
     touch_id_is_off:
-      en: Touch ID is already off for it.
-      de: Touch ID ist dafür schon aus.
+      en: Touch ID is turned off for it.
+      de: Touch ID ist dafür ausgeschaltet.
+    again:
+      en: Remove Again
+      de: Erneut entfernen
     # A notice as well, with what is off.
     unlocked_again:
       en: The vault “%{vault}” was unlocked again and stays in the list.
@@ -467,8 +494,8 @@ vault_settings:
       en: The vault “%{vault}” is being unlocked again and stays in the list.
       de: Der Tresor „%{vault}“ wird gerade wieder entsperrt und bleibt in der Liste.
     sync_is_off:
-      en: It no longer syncs.
-      de: Abgeglichen wird er nicht mehr.
+      en: Its sync is disconnected.
+      de: Der Abgleich ist getrennt.
   # Neither removing nor disconnecting goes on beside that.
   another_connects:
     en: A vault is being connected right now. Finish or cancel that first.
@@ -493,26 +520,27 @@ vault_settings:
       de: „%{vault}“ wurde nicht nach iCloud Drive kopiert. %{why}
     # The window for it is closed by then.
     no_copy:
-      en: “%{vault}” has no copy in %{cloud}, because something went wrong. The vault is as it was.
-      de: „%{vault}“ hat keine Kopie in %{cloud}, weil etwas schiefging. Der Tresor ist, wie er war.
+      en: “%{vault}” was not copied to %{cloud}, because something went wrong. The vault is unchanged. You can try again in the settings.
+      de: „%{vault}“ wurde nicht nach %{cloud} kopiert, weil etwas schiefging. Der Tresor ist unverändert. In den Einstellungen kannst du es noch einmal versuchen.
     maybe_there:
-      en: There may be a new copy of “%{vault}” in %{cloud}, but the vault does not sync with it.
-      de: In %{cloud} liegt vielleicht eine neue Kopie von „%{vault}“, aber der Tresor wird nicht mit ihr abgeglichen.
+      en: There may be a new copy of “%{vault}” in %{cloud}, but the vault does not sync with it. If you find it there, you can delete it.
+      de: In %{cloud} liegt vielleicht eine neue Kopie von „%{vault}“, aber der Tresor wird nicht mit ihr abgeglichen. Findest du sie dort, kannst du sie löschen.
     # Somebody cancelled, and the copy cannot be taken away again.
     stays:
-      en: “%{vault}” stays connected with its new copy in iCloud Drive, because the copy could not be removed.
-      de: „%{vault}“ bleibt mit der neuen Kopie in iCloud Drive verbunden, denn sie ließ sich nicht wieder wegräumen.
+      en: “%{vault}” stays connected with its new copy in iCloud Drive, because the copy could not be deleted. You can disconnect it in the settings.
+      de: „%{vault}“ bleibt mit der neuen Kopie in iCloud Drive verbunden, denn sie ließ sich nicht löschen. In den Einstellungen kannst du ihn trennen.
+    # `place` is one of `start.where`, or `notice.in_onedrive`.
     left:
-      en: The new copy of “%{vault}” could not be removed. It is at %{place}, and the vault does not sync with it.
-      de: Die neue Kopie von „%{vault}“ ließ sich nicht wieder wegräumen. Sie liegt unter %{place}, und der Tresor wird nicht mit ihr abgeglichen.
+      en: The new copy of “%{vault}” could not be deleted. It is %{place} and does not sync, so you can delete it yourself.
+      de: Die neue Kopie von „%{vault}“ ließ sich nicht löschen. Sie liegt %{place} und wird nicht abgeglichen, du kannst sie also selbst löschen.
     # Somebody disconnected the vault while its copy was being made.
     arrived:
-      en: “%{vault}” is disconnected, but its new copy was already on its way. It is at %{place}.
-      de: „%{vault}“ ist getrennt, aber die neue Kopie war schon unterwegs. Sie liegt unter %{place}.
+      en: “%{vault}” is disconnected, but its new copy was already on its way. It is %{place}. If you do not need it, you can delete it.
+      de: „%{vault}“ ist getrennt, aber die neue Kopie war schon unterwegs. Sie liegt %{place}. Brauchst du sie nicht, kannst du sie löschen.
     # Its turn had not come yet.
     locked_before:
-      en: FerrisPass was locked before “%{vault}” was copied to %{cloud}. The vault is as it was.
-      de: FerrisPass wurde gesperrt, bevor „%{vault}“ nach %{cloud} kopiert war. Der Tresor ist, wie er war.
+      en: FerrisPass was locked before “%{vault}” was copied to %{cloud}. The vault is unchanged. You can try again in the settings.
+      de: FerrisPass wurde gesperrt, bevor „%{vault}“ nach %{cloud} kopiert war. Der Tresor ist unverändert. In den Einstellungen kannst du es noch einmal versuchen.
     # It was fetched while somebody edited an entry.
     is_here:
       en: “%{vault}” is on this Mac now. You can find it in the list of your vaults.
@@ -527,8 +555,12 @@ vault_settings:
       de: „%{vault}“ ist noch verbunden. Trennen hat nicht geklappt. macOS hat die Anmeldung im Schlüsselbund nicht gelöscht. Versuch es noch einmal.
     # Nothing was deleted. See `remove.unreadable`.
     unreadable:
-      en: "“%{vault}” is still connected. A file with sync settings cannot be read: “%{file}”"
-      de: "„%{vault}“ ist noch verbunden. Eine Datei mit Einstellungen zum Abgleichen lässt sich nicht lesen: „%{file}“"
+      en: “%{vault}” is still connected. A file with sync settings cannot be read.
+      de: „%{vault}“ ist noch verbunden. Eine Datei mit Angaben zum Abgleich ist nicht lesbar.
+    # The same once the file is gone. The settings lead on from there.
+    not_yet:
+      en: “%{vault}” is still connected. You can disconnect it in the settings.
+      de: „%{vault}“ ist noch verbunden. In den Einstellungen kannst du ihn trennen.
     # The other notice. The vault still says that it is synced.
     data_stays:
       en: “%{vault}” is not fully disconnected. Its sync settings could not be deleted. Try again.
@@ -558,9 +590,6 @@ vault_settings:
       other:
         en: Because %{vaults} still need it, the sign-in to Microsoft stays.
         de: Weil %{vaults} sie noch brauchen, bleibt die Anmeldung bei Microsoft.
-    and:
-      en: "%{others} and %{last}"
-      de: "%{others} und %{last}"
   # A day and the time, inside a sentence.
   when:
     today:

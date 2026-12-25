@@ -37,6 +37,7 @@ use super::settings::{SettingsEvent, SettingsStore};
 use super::{activity, clipboard, launches, save_file, save_retry, shortcuts};
 #[cfg(target_os = "macos")]
 use crate::app::VaultStatus;
+use crate::app::state::About;
 use crate::app::{AppState, actions};
 use crate::platform::{secure_input, system_idle};
 #[cfg(target_os = "macos")]
@@ -363,7 +364,7 @@ impl LockService {
         }
         let notice = crate::tr!("lock.not_saved", vault = vault);
         self.state
-            .update(cx, |state, _| state.leave_pending_notice(notice));
+            .update(cx, |state, _| state.leave_notice(notice, About::Lock));
     }
 }
 

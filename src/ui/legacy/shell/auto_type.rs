@@ -69,7 +69,7 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         let Some(entry_id) = self.selected_entry_id(cx) else {
-            window.push_notification(tr!("typing.select_first"), cx);
+            self.tell(tr!("typing.select_first"), window, cx);
             return;
         };
         // Quick preconditions check before we surface a countdown the
@@ -77,31 +77,38 @@ impl AppShell {
         // are the load-bearing ones; foreground is deferred to the
         // moment the typing happens (it'll have changed by then).
         if !autotype::permissions::is_trusted() {
-            window.push_notification(tr!("typing.needs_permission"), cx);
+            self.tell(tr!("typing.needs_permission"), window, cx);
             return;
         }
         if !matches!(
             self.state.read(cx).vault_status(),
             crate::app::VaultStatus::Open { .. }
         ) {
-            window.push_notification(tr!("typing.unlock_first"), cx);
+            self.tell(tr!("typing.unlock_first"), window, cx);
             return;
         }
-        window.push_notification(tp!("typing.starts", AUTO_TYPE_COUNTDOWN_SECS as usize), cx);
+        self.tell(starts_in(), window, cx);
         self.auto_type_after_countdown(entry_id, cx);
     }
 
     /// Types `entry_id` once the countdown has run out. A lock or another
     /// vault on the way ends the run silently, and so does the quick access
     /// panel opening meanwhile, unless it is still open when the countdown
-    /// ends: then `perform_auto_type` says why nothing was typed.
+    /// ends: then `perform_auto_type` says why nothing was typed. What the
+    /// window said about the countdown goes with it.
     fn auto_type_after_countdown(&mut self, entry_id: String, cx: &mut Context<Self>) {
         let cancellation = self.state.read(cx).auto_type_cancellation();
         let lasts = Duration::from_secs(AUTO_TYPE_COUNTDOWN_SECS);
         let run = hud::count_down(lasts, cancellation.clone(), cx);
+        let words = starts_in();
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(lasts).await;
             let _ = this.update_in(cx, |shell, window, cx| {
+                if hud::is_the_last_countdown(run, cx)
+                    && let Some(view) = &shell.main_view
+                {
+                    view.update(cx, |view, cx| view.says_no_longer(&words, cx));
+                }
                 // Somebody may have called it off, or typed something else.
                 if hud::is_newest(run, cx) {
                     let entry_id = Some(entry_id.clone());
@@ -159,12 +166,12 @@ impl AppShell {
         // except a run the panel stopped while the panel is still open.
         if cancellation.is_cancelled() {
             if panel_open {
-                say_the_panel_is_open(window, cx);
+                self.say_the_panel_is_open(window, cx);
             }
             return;
         }
         if panel_open {
-            say_the_panel_is_open(window, cx);
+            self.say_the_panel_is_open(window, cx);
             return;
         }
         // Two at once would type into each other: a password into the field for
@@ -176,7 +183,7 @@ impl AppShell {
         let run = hud::begin(cx);
         let Some(foreground) = autotype::window::foreground() else {
             let said = Said::Not(Why::NoWindow);
-            tell(run, tr!("typing.no_window"), said, window, cx);
+            self.tell_in_front(run, tr!("typing.no_window"), said, window, cx);
             return;
         };
 
@@ -244,7 +251,7 @@ impl AppShell {
     /// through the same wording table, which makes copy-edits a
     /// one-place change and stops the UI from claiming success on a
     /// typer error.
-    fn notify_auto_type_outcome(
+    pub(super) fn notify_auto_type_outcome(
         &mut self,
         run: hud::Run,
         outcome: autotype::Outcome,
@@ -252,25 +259,47 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let words = what_became_of(&outcome, foreground);
+        // Whoever watched it type in front of the new window needs no word that
+        // it did.
+        let is_seen = self.has_the_new_window()
+            && window.is_window_active()
+            && matches!(outcome, autotype::Outcome::Typed { .. });
+        let words = what_became_of(&outcome, foreground).filter(|_| !is_seen);
         if let Some((words, said)) = words.zip(Said::of(&outcome, foreground)) {
-            tell(run, words, said, window, cx);
+            self.tell_in_front(run, words, said, window, cx);
         }
         // The old settings say what is wrong with it.
         if let autotype::Outcome::BadSequence(error) = outcome {
             self.auto_type_sequence_error = Some(error);
         }
     }
-}
 
-/// Says what became of a run where somebody looks: in the main window if that
-/// is in front, and otherwise in the small display over the app that is. That
-/// one has words of its own, without the name of an entry or a window.
-fn tell(run: hud::Run, words: SharedString, said: Said, window: &mut Window, cx: &mut gpui::App) {
-    if window.is_window_active() {
-        window.push_notification(words, cx);
-    } else {
-        hud::say(run, said, cx);
+    /// Says what became of a run where somebody looks: in the main window if
+    /// that is in front, and otherwise in the small display over the app that
+    /// is. That one has words of its own, without the name of an entry or a
+    /// window.
+    fn tell_in_front(
+        &mut self,
+        run: hud::Run,
+        words: SharedString,
+        said: Said,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if window.is_window_active() {
+            self.tell(words, window, cx);
+        } else {
+            hud::say(run, said, cx);
+        }
+    }
+
+    /// Says that Auto-Type typed nothing because the quick access panel is
+    /// open.
+    fn say_the_panel_is_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(test)]
+        tests::note_held_back();
+        let (run, said) = (hud::begin(cx), Said::Not(Why::QuickAccessIsOpen));
+        self.tell_in_front(run, tr!("typing.quick_access_is_open"), said, window, cx);
     }
 }
 
@@ -303,12 +332,9 @@ fn what_became_of(
     })
 }
 
-/// Says that Auto-Type typed nothing because the quick access panel is open.
-fn say_the_panel_is_open(window: &mut Window, cx: &mut gpui::App) {
-    #[cfg(test)]
-    tests::note_held_back();
-    let (run, said) = (hud::begin(cx), Said::Not(Why::QuickAccessIsOpen));
-    tell(run, tr!("typing.quick_access_is_open"), said, window, cx);
+/// What the main window says as a countdown begins.
+fn starts_in() -> SharedString {
+    tp!("typing.starts", AUTO_TYPE_COUNTDOWN_SECS as usize)
 }
 
 /// The window in front as the sentences name it, and whether it has a title.

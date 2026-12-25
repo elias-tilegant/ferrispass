@@ -1,5 +1,5 @@
-//! Constructors, plain accessors, overlays and the pending notice, and
-//! switching between unlocked vaults.
+//! Constructors, plain accessors, overlays, and switching between unlocked
+//! vaults.
 
 use super::*;
 
@@ -132,6 +132,7 @@ impl AppState {
             return false;
         }
 
+        self.vault_is_settled(path);
         self.save_recents(cx);
         cx.notify();
         true
@@ -143,23 +144,6 @@ impl AppState {
 
     pub fn overlay(&self) -> &Overlay {
         &self.overlay
-    }
-
-    /// Take the message a background path left for the user, if any.
-    ///
-    /// Some failures happen where no window is in hand: a rejected file pick
-    /// while a vault is open, or a keychain entry that would not be removed on
-    /// disconnect. They used to be dropped, so the file picker closed and
-    /// nothing happened at all. The shell drains this in its observer and
-    /// shows it once.
-    pub fn take_pending_notice(&mut self) -> Option<String> {
-        self.vault_selection_error.take()
-    }
-
-    /// Leave a message for the shell to show. Overwrites any earlier one:
-    /// the newest failure is the one the user is looking at the result of.
-    pub(crate) fn leave_pending_notice(&mut self, message: impl Into<String>) {
-        self.vault_selection_error = Some(message.into());
     }
 
     pub fn open_overlay(&mut self, overlay: Overlay, cx: &mut Context<Self>) {
@@ -242,7 +226,10 @@ impl AppState {
     /// on a share that no longer answers, and the frame that takes its
     /// contents off the screen must not wait for that.
     pub(crate) fn ask_again_after_lock(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        debug_assert!(matches!(self.vault, VaultStatus::Empty));
+        debug_assert!(matches!(
+            self.vault,
+            VaultStatus::Empty | VaultStatus::Error { .. }
+        ));
         self.wait_for_password(path, None, cx);
         // Before anything reads the new request.
         self.require_biometric_confirmation();
@@ -256,6 +243,7 @@ impl AppState {
     ) {
         self.rotate_auto_type_context();
         self.vault_selection_error = None;
+        self.vault_is_shown(&path);
         self.clear_pending_sync_unless(&path);
         // Already looking at an unlocked vault? Park it so the user can
         // come back without re-typing their master password. The

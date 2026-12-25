@@ -36,6 +36,13 @@ impl SignInAgain {
         service
     }
 
+    /// Any page, for the tests of how it looks.
+    #[cfg(test)]
+    pub(crate) fn show_for_test(&mut self, again: Again, cx: &mut Context<Self>) {
+        self.again = again;
+        cx.notify();
+    }
+
     pub fn again(&self) -> &Again {
         &self.again
     }
@@ -130,4 +137,4 @@ impl SignInAgain {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

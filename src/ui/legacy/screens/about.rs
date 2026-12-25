@@ -18,6 +18,8 @@ use crate::ui::widgets::interaction::Interaction as _;
 const REPO_URL: &str = "https://github.com/elias-tilegant/ferrispass";
 
 pub fn render(_shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {
+    #[cfg(test)]
+    super::drawn::note("about");
     div()
         .id("about-backdrop")
         .absolute()

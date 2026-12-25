@@ -128,6 +128,13 @@ pub(crate) fn open_settings(cx: &mut App) {
     run(CommandId::APP_SETTINGS, false, cx);
 }
 
+/// The menu of the Dock stays open for as long as somebody likes, and the timer
+/// of the lock waits for it, as it does for the menu of the item.
+pub(crate) fn run_from_the_dock(command: CommandId, cx: &mut App) {
+    let just_locked = lock::lock_if_overdue(cx);
+    run(command, just_locked, cx);
+}
+
 /// `just_locked`: the overdue lock came first, so Lock everything has nothing
 /// left to lock. If that lock waits for a save, the main window still says so.
 fn run(command: CommandId, just_locked: bool, cx: &mut App) {
@@ -143,7 +150,7 @@ fn run(command: CommandId, just_locked: bool, cx: &mut App) {
         return;
     }
     let needs_main = match command {
-        CommandId::APP_OPEN | CommandId::APP_SETTINGS => true,
+        CommandId::APP_OPEN | CommandId::APP_SETTINGS | CommandId::APP_NEW_ENTRY => true,
         CommandId::APP_LOCK_ALL => {
             if !just_locked {
                 if an_unsaved_entry_blocks_it(cx) {
@@ -166,8 +173,10 @@ fn run(command: CommandId, just_locked: bool, cx: &mut App) {
     };
     if needs_main {
         show_main(cx);
-        if command == CommandId::APP_SETTINGS {
-            dispatch(actions::OpenSettings, cx);
+        match command {
+            CommandId::APP_SETTINGS => dispatch(actions::OpenSettings, cx),
+            CommandId::APP_NEW_ENTRY => dispatch(actions::NewEntry, cx),
+            _ => {}
         }
     }
 }

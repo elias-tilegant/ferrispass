@@ -53,6 +53,10 @@ impl<T> Default for Drawn<T> {
 }
 
 impl<T: PartialEq> Drawn<T> {
+    pub fn what(&self) -> Option<&T> {
+        self.what.as_ref()
+    }
+
     /// A frame with `what` is drawn at `now`. When it is not what the frame
     /// before showed, a press means it only once `rests` is over.
     pub fn shows(&mut self, what: Option<T>, rests: Duration, now: Instant) {
@@ -368,7 +372,7 @@ impl MainView {
     /// Whether a dialog lies over the window, also one that opened after the
     /// last frame.
     pub(super) fn is_covered(&self, cx: &App) -> bool {
-        self.covered || self.state.read(cx).overlay().is_active()
+        self.covered || self.state.read(cx).overlay().lies_over_the_new_window()
     }
 
     /// The way in for whatever uses or changes the entry that is shown, by a

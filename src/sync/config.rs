@@ -293,7 +293,8 @@ pub fn is_on_record(local_path: &Path) -> bool {
 
 /// The same read without taking the cross-process lock, for a caller already
 /// inside [`super::lock::held`] because it is doing a read and a write that
-/// have to be one operation.
+/// have to be one operation, or for one that only shows what it reads: the file
+/// is replaced as a whole.
 pub fn load_unlocked(local_path: &Path) -> Result<Option<SyncConfig>, ConfigError> {
     load_in(&sync_dir()?, local_path)
 }

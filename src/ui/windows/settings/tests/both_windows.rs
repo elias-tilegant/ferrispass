@@ -46,6 +46,16 @@ fn both(cx: &mut TestAppContext) -> Bench {
     app
 }
 
+/// The command for the sync leads to the page of the vault in front.
+#[gpui::test]
+fn the_sync_is_on_the_page_of_its_vault(cx: &mut TestAppContext) {
+    let app = both(cx);
+    cx.dispatch_action(app.main, crate::app::actions::OpenSyncSettings);
+    cx.run_until_parked();
+    assert_eq!(app.overlay(cx), Overlay::None);
+    assert_eq!(place(cx), Place::Vault(path("Work")));
+}
+
 impl Bench {
     fn main(&self, cx: &TestAppContext) -> VisualTestContext {
         VisualTestContext::from_window(self.main, cx)
@@ -182,11 +192,10 @@ fn what_lies_over_a_vault_goes_with_it(cx: &mut TestAppContext) {
     assert_eq!(app.overlay(cx), Overlay::None);
     assert!(app.main_says(cx, "Work") && app.main_says(cx, "Mailbox"));
 
-    // The editor for a new entry, with nothing in it so far.
     app.state
-        .update(cx, |state, cx| state.open_overlay(Overlay::AddEntry, cx));
+        .update(cx, |state, cx| state.open_overlay(Overlay::NotSaved, cx));
     cx.run_until_parked();
-    assert_eq!(app.overlay(cx), Overlay::AddEntry);
+    assert_eq!(app.overlay(cx), Overlay::NotSaved);
     bring(cx, &file);
     assert_eq!(app.overlay(cx), Overlay::None);
     assert!(app.main_says(cx, "Harbor") && app.main_says(cx, "Mailbox"));
@@ -240,11 +249,12 @@ fn the_form_in_the_main_window_holds_it_up(cx: &mut TestAppContext) {
     assert!(asks_for, "it goes on to the vault somebody wanted");
 }
 
-/// The dialog stays while a vault gets its first copy, whichever vault the
-/// settings bring to the front. It says which one it is about then.
+/// The dialog of the old window stays while a vault gets its first copy,
+/// whichever vault comes to the front. It says which one it is about then.
 #[gpui::test]
 fn the_connect_dialog_names_a_vault_that_is_not_in_front(cx: &mut TestAppContext) {
-    let app = both(cx);
+    let app = bench(cx);
+    app.unlock(cx, "Work");
     app.unlock(cx, "Home");
     let names_it = |cx: &mut TestAppContext| {
         let line = app.main(cx).debug_bounds("connects-another-vault");
@@ -265,8 +275,9 @@ fn the_connect_dialog_names_a_vault_that_is_not_in_front(cx: &mut TestAppContext
     assert!(names_it(cx));
 }
 
-/// A sign-in that did not work is tried again for the same vault, at the same
-/// place at Microsoft. Only a new vault goes back to the providers.
+/// A sign-in in the old window that did not work is tried again for the same
+/// vault, at the same place at Microsoft. Only a new vault goes back to the
+/// providers.
 #[gpui::test]
 fn a_new_sign_in_is_tried_again_for_its_own_vault(cx: &mut TestAppContext) {
     let asked = Rc::new(Cell::new(0));
@@ -276,7 +287,7 @@ fn a_new_sign_in_is_tried_again_for_its_own_vault(cx: &mut TestAppContext) {
         hears.set(hears.get() + if is_its_own { 1 } else { 100 });
         (400, r#"{"error": "temporarily_unavailable"}"#.into())
     });
-    let app = both(cx);
+    let app = bench(cx);
     let vault = path("Meldet sich neu an");
     app.unlock(cx, "Meldet sich neu an");
     let none = String::new();

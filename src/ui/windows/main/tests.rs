@@ -12,11 +12,13 @@ mod drawing;
 mod files;
 mod first_star;
 mod folders;
+mod held_file;
 mod into_the_form;
 mod keys_in_the_sidebar;
 mod menus;
 mod much;
 mod one_thing;
+mod other_commands;
 mod pages;
 mod presses;
 mod questions;
@@ -25,6 +27,7 @@ mod row_menu;
 mod secrets;
 mod security;
 mod security_by_hand;
+mod signed_out;
 mod switcher;
 mod trash;
 pub(crate) mod unsaved;
@@ -465,8 +468,9 @@ impl App {
     }
 
     pub fn open_dialog(&self, cx: &mut TestAppContext) {
-        self.state
-            .update(cx, |state, cx| state.open_overlay(Overlay::About, cx));
+        self.state.update(cx, |state, cx| {
+            state.open_overlay(Overlay::VaultSwitcher, cx)
+        });
         cx.run_until_parked();
     }
 

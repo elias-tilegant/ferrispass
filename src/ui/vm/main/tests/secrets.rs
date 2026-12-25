@@ -212,7 +212,12 @@ impl Texts {
     }
 
     fn vaults(&mut self, vaults: &[KnownVault]) {
-        for KnownVault { path, standing: _ } in vaults {
+        for KnownVault {
+            path,
+            standing: _,
+            signed_out: _,
+        } in vaults
+        {
             self.say(path.to_string_lossy());
         }
     }
@@ -714,6 +719,7 @@ impl Texts {
             label,
             value,
             identifier: _,
+            warns: _,
         } in left_out.iter().chain(facts)
         {
             self.say(label);

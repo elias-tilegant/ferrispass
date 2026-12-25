@@ -1,9 +1,8 @@
 //! Rendering: the body for the current state, the modal overlays, and the
 //! clipboard pill.
 
-use gpui::ExternalPaths;
-
 use super::*;
+use crate::ui::ds::ActiveTokens as _;
 use crate::ui::windows::input;
 
 impl AppShell {
@@ -22,7 +21,7 @@ impl AppShell {
         if matches!(overlay, Overlay::Settings) {
             return crate::ui::screens::settings::render(self, cx);
         }
-        if matches!(overlay, Overlay::Connect) {
+        if matches!(overlay, Overlay::Connect) && !self.has_the_new_window() {
             return crate::ui::screens::connect::render(self, cx);
         }
         if let Some(screen) = self.lock_screen(window, cx) {
@@ -32,6 +31,14 @@ impl AppShell {
             return crate::ui::screens::lock_waits::render(&screen, self, window, cx);
         }
         match vault_status {
+            // `show_what_was_locked` leads on from here, as soon as nothing
+            // lies over the window any more.
+            crate::app::VaultStatus::Empty | crate::app::VaultStatus::Error { .. }
+                if self.has_the_new_window() =>
+            {
+                let ground = cx.ds().colors.bg_window.hsla;
+                div().size_full().bg(ground).into_any_element()
+            }
             crate::app::VaultStatus::Empty => crate::ui::screens::welcome::render(self, cx),
             // The two screens of the lock, above.
             crate::app::VaultStatus::AwaitingPassword { .. }
@@ -62,25 +69,9 @@ impl Focusable for AppShell {
 }
 
 impl AppShell {
-    /// What lies over the vault. The editor brings the old vault with it, so
-    /// it only comes from here while the new view is drawn.
-    fn render_modal_overlay(
-        &self,
-        over_new_view: bool,
-        cx: &mut Context<Self>,
-    ) -> Option<gpui::AnyElement> {
+    /// What lies over the vault.
+    fn render_modal_overlay(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let overlay = self.state.read(cx).overlay();
-        if over_new_view {
-            match overlay {
-                Overlay::AddEntry | Overlay::EditEntry { .. } => {
-                    return Some(crate::ui::screens::add_entry::dialog(self, cx));
-                }
-                Overlay::AddGroup { .. } | Overlay::RenameGroup { .. } => {
-                    return Some(crate::ui::screens::add_group::dialog(self, cx));
-                }
-                _ => {}
-            }
-        }
         if matches!(overlay, Overlay::VaultSwitcher) {
             return Some(self.vault_switcher.clone().into_any_element());
         }
@@ -110,6 +101,8 @@ impl AppShell {
         if secs == 0 {
             return None;
         }
+        #[cfg(test)]
+        crate::ui::screens::drawn::note("clipboard_pill");
         Some(
             div().absolute().bottom_4().right_4().child(
                 gpui::div()
@@ -133,10 +126,15 @@ impl AppShell {
 impl Render for AppShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
         let new_view = self.drawn_main_view(window, cx);
-        // The new view says itself how long a copy has left.
         let in_new_view = new_view.is_some();
+        let held = self.file_in_the_air(window, cx);
+        let over_the_lock_screen = (held.as_ref().filter(|_| !in_new_view))
+            .map(|held| Self::over_the_lock_screen(held, cx));
         let body = match new_view {
-            Some(view) => view.into_any_element(),
+            Some(view) => {
+                view.update(cx, |view, _| view.is_under(held));
+                view.into_any_element()
+            }
             None => match self.news_on_the_window(window, cx) {
                 Some(page) => page,
                 None => AppShell::render_body(self, window, cx),
@@ -144,28 +142,26 @@ impl Render for AppShell {
         };
         // Over the vault, which is drawn and takes clicks and keys below it.
         let leaving = self.leaving.as_ref().map(|leaving| {
-            crate::ui::screens::unlock::leaving(&leaving.wake_up, &leaving.vault, window, cx)
+            crate::ui::screens::unlock::leaving(&leaving.wake_up, &leaving.vault, self, window, cx)
         });
+        // In the new window whoever copies says it: the view, or quick access.
         let clipboard_deadline = ClipboardService::handle(cx).read(cx).deadline();
         let clipboard_pill =
-            Self::render_clipboard_pill(clipboard_deadline.filter(|_| !in_new_view));
-        let mut modal_overlay = self.render_modal_overlay(in_new_view, cx);
+            Self::render_clipboard_pill(clipboard_deadline.filter(|_| !self.has_the_new_window()));
+        let mut modal_overlay = self.render_modal_overlay(cx);
         if in_new_view {
-            modal_overlay = modal_overlay.map(|dialog| self.over_the_view(dialog, cx));
+            modal_overlay = modal_overlay.map(|dialog| self.over_the_view(dialog));
         }
 
+        let hears_presses = (self.has_the_new_window())
+            .then(|| crate::ui::windows::main::Notices::hears_presses(&self.notices));
         // The commands of the new view come first, on the same element.
         let root = match self.shown_main_view(window, cx) {
             Some(view) => crate::ui::windows::main::commands(div(), &view),
             None => div().key_context(APP_CONTEXT),
         };
-        Self::with_commands(root, cx)
+        Self::with_held_files(Self::with_commands(root, cx), cx)
             .track_focus(&self.focus_handle)
-            .on_drop(cx.listener(|shell, dropped: &ExternalPaths, window, cx| {
-                if let Some(file) = dropped.paths().first() {
-                    shell.open_vault_from_outside(file.clone(), window, cx);
-                }
-            }))
             .size_full()
             .relative()
             .overflow_hidden()
@@ -175,8 +171,11 @@ impl Render for AppShell {
                 shell.note_modifiers(window, cx);
             }))
             .child(input::pointer_activity())
+            .children(hears_presses)
+            .child(Self::note_files_leaving(cx.entity()))
             .child(body)
             .children(leaving)
+            .children(over_the_lock_screen)
             .children(modal_overlay)
             .children(clipboard_pill)
     }

@@ -240,8 +240,9 @@ fn no_half_a_name_is_written_behind_a_dialog(cx: &mut TestAppContext) {
         assert!(view.menu.is_none(), "{why}");
     };
     app.with(cx, |view, window, cx| {
-        view.state
-            .update(cx, |state, cx| state.open_overlay(Overlay::About, cx));
+        view.state.update(cx, |state, cx| {
+            state.open_overlay(Overlay::VaultSwitcher, cx)
+        });
         assert!(!view.covered, "it has not heard of it");
         assert!(view.of_a_new_entry(window, cx).is_none());
         goes_on(view, "a new entry");

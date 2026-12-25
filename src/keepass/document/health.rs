@@ -146,8 +146,38 @@ impl PasswordToEstimate {
 
     /// How hard it is to guess, by the estimate the details of an entry show.
     pub fn strength(&self) -> Strength {
-        strength_of_score(zxcvbn::zxcvbn(&self.part, &[]).score() as u8)
+        strength_of_score(score(&self.part))
     }
+}
+
+/// How hard a password is to guess, in the three steps that the page of an
+/// entry and the form say. "Security" names the ones that are
+/// [`Guess::Easy`], by the same estimate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Guess {
+    Easy,
+    /// It holds for now, and a longer one would hold for good.
+    CouldBeHarder,
+    Hard,
+}
+
+impl Guess {
+    /// Only the password itself counts, and not what else is in the entry. A
+    /// form that knew more than "Security" would say something else about the
+    /// same password.
+    pub fn of(password: &str) -> Self {
+        let end = password.char_indices().nth(ESTIMATED_CHARS);
+        let part = end.map_or(password, |(at, _)| &password[..at]);
+        match score(part) {
+            0..=2 => Self::Easy,
+            3 => Self::CouldBeHarder,
+            _ => Self::Hard,
+        }
+    }
+}
+
+fn score(password: &str) -> u8 {
+    zxcvbn::zxcvbn(password, &[]).score() as u8
 }
 
 /// zxcvbn's score, 0 to 4, in the words of the app.
@@ -249,6 +279,15 @@ impl VaultDocument {
             PasswordStamp::of(&held, password, self.generation),
             PasswordToEstimate::new(password, &self.strengths.vault),
         ))
+    }
+
+    /// How hard the password of an entry is to guess. `None` for an entry that
+    /// holds none itself or is left out of checks like this one, and for a
+    /// password that `counts` says no to.
+    pub fn guess(&self, entry: &str, counts: impl FnOnce(&str) -> bool) -> Option<Guess> {
+        let held = self.database.entry(entry_id(entry)?)?;
+        let password = own_password(&held).filter(|password| counts(password))?;
+        (held.quality_check != Some(false)).then(|| Guess::of(password))
     }
 
     /// Remembers what an estimate said, until the entry changes. One that

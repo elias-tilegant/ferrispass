@@ -75,8 +75,9 @@ const WAYS: [Way; 17] = [
         });
     }),
     ("a dialog", |app, cx| {
-        app.state
-            .update(cx, |state, cx| state.open_overlay(Overlay::About, cx));
+        app.state.update(cx, |state, cx| {
+            state.open_overlay(Overlay::VaultSwitcher, cx)
+        });
         cx.run_until_parked();
     }),
     ("another entry, asked for elsewhere", |app, cx| {
@@ -172,8 +173,8 @@ fn a_menu_without_a_row_is_not_drawn(cx: &mut TestAppContext) {
     });
 }
 
-/// A sync puts another row into the open menu, and those below it move. The
-/// press that was on its way does not run the row that is there now.
+/// A sync takes a row out of the open menu, and those below it move up. The menu
+/// goes, and the press that was on its way does not run the row that is there now.
 #[gpui::test]
 fn a_row_that_moved_is_not_run(cx: &mut TestAppContext) {
     let app = open(
@@ -187,19 +188,11 @@ fn a_row_that_moved_is_not_run(cx: &mut TestAppContext) {
     app.lock_screen_is_gone(cx);
     let narrows =
         |cx: &mut TestAppContext| app.view.read_with(cx, |view, _| view.vm.filter().is_some());
-    let labels = |cx: &mut TestAppContext| {
-        app.view.read_with(cx, |view, _| {
-            let rows = view.menu_rows(MenuKind::Kinds);
-            rows.into_iter().map(|row| row.label).collect::<Vec<_>>()
-        })
-    };
     let portal = app.id(cx, "Portal");
-    for (waits, runs) in [(0, false), (300, true)] {
+    // It goes, and with it the only entry with its tag. Then it is back.
+    for is_there in [true, false] {
         app.open_menu(cx, MenuKind::Kinds);
-        let before = labels(cx);
         app.keys(cx, "home down");
-        // It goes, and with it the only entry with its tag. Then it is back.
-        let is_there = app.in_trash(cx, &portal) == Some(false);
         app.state.update(cx, |state, cx| {
             let done = if is_there {
                 state.delete_entry(portal.as_str(), cx)
@@ -209,11 +202,10 @@ fn a_row_that_moved_is_not_run(cx: &mut TestAppContext) {
             done.expect("a change");
         });
         cx.run_until_parked();
-        assert_ne!(labels(cx), before);
-        app.wait(cx, Duration::from_millis(waits));
+        assert!(!app.menu_is_open(cx) && !app.menu_is_painted(cx));
         app.keys(cx, "enter");
-        assert!(!app.menu_is_open(cx), "it closes in any case");
-        assert_eq!(narrows(cx), runs, "after {waits} ms");
+        assert!(!narrows(cx));
+        app.wait(cx, Duration::from_secs(1));
     }
 }
 
@@ -316,8 +308,9 @@ fn no_menu_runs_under_a_dialog(cx: &mut TestAppContext) {
     app.open_menu(cx, MenuKind::Kinds);
     app.wait(cx, Duration::from_secs(1));
     app.with(cx, |view, window, cx| {
-        view.state
-            .update(cx, |state, cx| state.open_overlay(Overlay::About, cx));
+        view.state.update(cx, |state, cx| {
+            state.open_overlay(Overlay::VaultSwitcher, cx)
+        });
         let now = cx.background_executor().now();
         view.run_menu_row(MenuKind::Kinds, 1, now, window, cx);
         assert!(view.vm.filter().is_none());

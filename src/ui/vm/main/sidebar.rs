@@ -89,6 +89,8 @@ pub enum EndSign {
     ShutChest,
     /// The sync or the save of this vault needs somebody.
     Attention,
+    /// Microsoft wants somebody to sign in again for this vault.
+    SignIn,
     /// The arrow of a folder with folders in it.
     Folded,
     Unfolded,
@@ -176,6 +178,7 @@ impl SidebarRow {
         let said = match self.end {
             Some(EndSign::ShutChest) => tr!("main.place.vault_locked"),
             Some(EndSign::Attention) => tr!("main.place.vault_attention"),
+            Some(EndSign::SignIn) => tr!("main.sync.sign_in_needed"),
             Some(EndSign::Folded) => tr!("main.place.folder_closed"),
             Some(EndSign::Unfolded) | None => return self.name.clone(),
         };
@@ -440,7 +443,10 @@ pub(super) fn build(
         );
         row.end = match vault.standing {
             VaultStanding::Locked => Some(EndSign::ShutChest),
+            // It says what the foot says.
+            VaultStanding::Shown if sync == SyncState::SignInNeeded => Some(EndSign::SignIn),
             VaultStanding::Shown if sync.needs_somebody() => Some(EndSign::Attention),
+            VaultStanding::Unlocked if vault.signed_out => Some(EndSign::SignIn),
             VaultStanding::Shown | VaultStanding::Unlocked => None,
         };
         rows.push(row);

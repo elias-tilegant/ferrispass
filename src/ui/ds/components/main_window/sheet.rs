@@ -36,6 +36,8 @@ pub struct WindowGround {
     sidebar: Option<(Pixels, AnyElement)>,
     list: Option<(Pixels, AnyElement)>,
     entry: AnyElement,
+    below: Option<AnyElement>,
+    over: Option<AnyElement>,
     radius: Pixels,
 }
 
@@ -46,6 +48,8 @@ impl WindowGround {
             sidebar: None,
             list: None,
             entry: entry.into_any_element(),
+            below: None,
+            over: None,
             radius: px(dimension::RADIUS_LG),
         }
     }
@@ -62,6 +66,20 @@ impl WindowGround {
     /// [`list_width`](super::list_width).
     pub fn list(mut self, width: Pixels, list: impl IntoElement) -> Self {
         self.list = Some((width, list.into_any_element()));
+        self
+    }
+
+    /// Something on the ground under the sheet, as wide as it, such as a
+    /// [`Slip`](super::Slip). The sheet makes room for it.
+    pub fn below(mut self, below: Option<impl IntoElement>) -> Self {
+        self.below = below.map(IntoElement::into_any_element);
+        self
+    }
+
+    /// Something that covers the whole sheet, up to its edges, such as the
+    /// area for a file that is held over the window.
+    pub fn over(mut self, over: Option<impl IntoElement>) -> Self {
+        self.over = over.map(IntoElement::into_any_element);
         self
     }
 
@@ -90,11 +108,9 @@ impl RenderOnce for WindowGround {
             .debug_selector(|| "fp-sheet".into())
             .relative()
             .flex_1()
-            .min_w(px(0.))
+            .min_h(px(0.))
             .flex()
             .my(margin)
-            .mr(margin)
-            .when(self.sidebar.is_none(), |this| this.ml(margin))
             .children(self.list.map(|(width, list)| {
                 div()
                     .debug_selector(|| "fp-sheet-list".into())
@@ -115,7 +131,21 @@ impl RenderOnce for WindowGround {
                     .bg(colors.bg_entry.hsla)
                     .child(self.entry),
             )
-            .child(frame);
+            .child(frame)
+            .children(self.over.map(|over| div().absolute().inset_0().child(over)));
+        let beside = div()
+            .flex_1()
+            .min_w(px(0.))
+            .h_full()
+            .flex()
+            .flex_col()
+            .mr(margin)
+            .when(self.sidebar.is_none(), |this| this.ml(margin))
+            .child(sheet)
+            .children(
+                self.below
+                    .map(|below| div().flex_none().mb(margin).child(below)),
+            );
         div()
             .debug_selector(|| "fp-window-ground".into())
             .size_full()
@@ -126,7 +156,7 @@ impl RenderOnce for WindowGround {
                 self.sidebar
                     .map(|(width, sidebar)| div().flex_none().w(width).h_full().child(sidebar)),
             )
-            .child(sheet)
+            .child(beside)
     }
 }
 
@@ -179,6 +209,36 @@ mod tests {
             assert_eq!(list.size.width, px(320.));
             assert_eq!(entry.left(), list.right(), "no line between the two");
             assert_eq!(entry.right(), sheet.right());
+        }
+    }
+
+    /// What lies under the sheet has the same margins, and the sheet ends over
+    /// it. The sidebar goes on to the bottom of the window.
+    #[gpui::test]
+    fn the_sheet_makes_room_for_what_lies_under_it(cx: &mut TestAppContext) {
+        for sidebar in [true, false] {
+            let cx = probe::window(cx, move |_, _| {
+                let below = div().debug_selector(|| "below".into()).h(px(60.));
+                let ground = WindowGround::new(div().size_full()).below(Some(below));
+                let ground = match sidebar {
+                    true => {
+                        let places = div().debug_selector(|| "places".into()).size_full();
+                        ground.sidebar(px(224.), places)
+                    }
+                    false => ground,
+                };
+                let window = div().w(px(1180.)).h(px(760.)).child(ground);
+                window.into_any_element()
+            });
+            let mut of = |name| cx.debug_bounds(name).expect(name);
+            let (sheet, below) = (of("fp-sheet"), of("below"));
+            assert_eq!((below.left(), below.right()), (sheet.left(), sheet.right()));
+            assert_eq!(sheet.top(), px(8.));
+            assert_eq!(below.top() - sheet.bottom(), px(8.));
+            assert_eq!(below.bottom(), px(752.));
+            if sidebar {
+                assert_eq!(of("places").bottom(), px(760.));
+            }
         }
     }
 

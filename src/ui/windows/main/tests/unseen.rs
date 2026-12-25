@@ -322,7 +322,7 @@ impl Happens {
                 let copy = copy_of(document, !document.trash_is_off());
                 state.open_for_test(path("Copy"), copy);
             }
-            Self::Dialog => state.open_overlay(Overlay::About, cx),
+            Self::Dialog => state.open_overlay(Overlay::VaultSwitcher, cx),
             Self::TakenBack => {
                 let _ = offered.map(|key| state.restore_entry(key.as_str(), cx));
             }

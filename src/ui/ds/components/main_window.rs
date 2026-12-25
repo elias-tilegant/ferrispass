@@ -7,7 +7,8 @@
 //! [`EntryColumn`] with everything about one entry on the second. How wide
 //! the list is and what an entry gives up as it gets narrower are functions
 //! in `measure.rs`; the parts of an entry take the [`EntryShape`] that comes
-//! out of them.
+//! out of them. [`Slip`] is a second piece of paper under the sheet, for what
+//! came by itself.
 //!
 //! The parts take values, words and handlers. They know no vault, open
 //! nothing, copy nothing and keep no time. What a part shows is up to its
@@ -41,12 +42,13 @@ mod label;
 mod list_head;
 mod live;
 pub(super) mod main_action;
-mod mark;
+pub(super) mod mark;
 mod measure;
 pub(super) mod name;
 pub(super) mod nodes;
 mod sheet;
 mod sidebar;
+mod slip;
 mod system_line;
 mod tile;
 mod version_rows;
@@ -100,6 +102,7 @@ pub use sidebar::{
     HintLine, Measured, PlaceRow, PlaceZone, Sidebar, SyncLine, SyncState, ZoneHead, moved,
     neighbors, places_to_draw,
 };
+pub use slip::{LiesOn, Slip};
 pub use system_line::{SystemLine, SystemRole, SystemStop};
 pub use tile::{EntryTile, TileLetter};
 pub use version_rows::{NowRow, VersionRow, VersionRows};

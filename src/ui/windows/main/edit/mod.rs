@@ -594,7 +594,7 @@ impl MainView {
         self.editor.as_ref()?.entry.clone()
     }
 
-    pub(super) fn is_editing(&self) -> bool {
+    pub(crate) fn is_editing(&self) -> bool {
         self.editor.is_some()
     }
 
@@ -715,6 +715,9 @@ impl MainView {
 
     fn begin(&mut self, mut session: EditSession, window: &mut Window, cx: &mut Context<Self>) {
         self.close_menu(window, cx);
+        // Nothing lies over the window now, but the first start can wait for a
+        // file. A form ends that, as everything does that somebody opens.
+        self.state.update(cx, |state, cx| state.close_overlay(cx));
         // It would stand where the form is drawn.
         self.leave_news(cx);
         self.hide_secrets(cx);

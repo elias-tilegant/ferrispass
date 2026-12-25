@@ -78,6 +78,8 @@ pub struct Run(u64);
 #[derive(Default)]
 struct Display {
     newest: u64,
+    /// The run of the last countdown there was.
+    counted: u64,
     shown: Option<Shown>,
 }
 
@@ -118,6 +120,7 @@ pub fn say(run: Run, said: Said, cx: &mut App) {
 /// countdown began.
 pub fn count_down(lasts: Duration, cancellation: CancellationToken, cx: &mut App) -> Run {
     let run = begin(cx);
+    cx.global_mut::<Display>().counted = run.0;
     let ends = cx.background_executor().now() + lasts;
     cx.spawn(async move |cx| {
         while cx.update(|cx| counts(run, ends, &cancellation, cx)) {
@@ -197,6 +200,13 @@ fn close_after(run: Run, cx: &mut App) {
 pub fn is_newest(run: Run, cx: &App) -> bool {
     cx.try_global::<Display>()
         .is_some_and(|display| display.newest == run.0)
+}
+
+/// Whether no other countdown has begun since `run`, which was one. Then what
+/// the main window says about a countdown is still about this one.
+pub fn is_the_last_countdown(run: Run, cx: &App) -> bool {
+    cx.try_global::<Display>()
+        .is_some_and(|display| display.counted == run.0)
 }
 
 /// Takes the display away. What it was about goes on, and can still be told

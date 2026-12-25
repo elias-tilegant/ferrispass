@@ -15,7 +15,7 @@ use crate::app::services::{activity, lock, shortcuts};
 use crate::app::settings::{AppSettings, TextSize};
 use crate::app::shortcuts::Combo;
 use crate::app::time::wall_clock_for_test;
-use crate::app::{Overlay, PasswordChange, with_shared_shell};
+use crate::app::{PasswordChange, with_shared_shell};
 use crate::autotype::hotkey::fake as refuses;
 use crate::biometric::{BiometricRegistry, memory::InMemoryBiometricStore};
 use crate::keepass::{EntryDraft, VaultDocument};
@@ -24,9 +24,11 @@ use crate::platform::{minimized, on_display};
 use crate::ui::ds::a11y_prefs::fake::VOICEOVER;
 use crate::ui::ds::components::main_window::heard::{self, Heard};
 use crate::ui::ds::tokens::{TEXT_SIZE_LARGE, TEXT_SIZE_STANDARD};
+use crate::ui::screens::drawn;
 use crate::ui::vm::settings::Page;
 use crate::ui::vm::settings::vault::Act;
 use crate::ui::vm::start::sheet_page;
+use crate::ui::windows::connect;
 use crate::ui::windows::main::tests::unsaved;
 use crate::ui::windows::settings::{self, tests as options};
 
@@ -101,7 +103,7 @@ pub(super) fn notices(cx: &mut TestAppContext, window: AnyWindowHandle) -> usize
         .expect("the window")
 }
 
-fn says(cx: &mut TestAppContext, window: AnyWindowHandle, words: &str) -> bool {
+pub(super) fn says(cx: &mut TestAppContext, window: AnyWindowHandle, words: &str) -> bool {
     let said = heard::again(&mut VisualTestContext::from_window(window, cx));
     let mut texts = said.iter().flat_map(Heard::texts);
     texts.any(|text| text.contains(words))
@@ -111,7 +113,7 @@ pub(super) fn is_unlocked(cx: &mut TestAppContext, app: &Start) -> bool {
     app.state.read_with(cx, |state, _| state.has_any_unlocked())
 }
 
-fn close_all(cx: &mut TestAppContext) {
+pub(super) fn close_all(cx: &mut TestAppContext) {
     cx.update(|cx| {
         for window in cx.windows() {
             let _ = window.update(cx, |_, window, _| window.remove_window());
@@ -274,6 +276,7 @@ fn minimize_reaches_the_first_start(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_picture_in_the_dock_has_no_password(cx: &mut TestAppContext) {
     const OWN: &str = "regen tuba blechdach sieben";
+    const TYPED: &str = "flussdiamant";
     // What is on the page is said only then.
     VOICEOVER.set(true);
     let state = with_all_windows(cx);
@@ -294,19 +297,22 @@ fn the_picture_in_the_dock_has_no_password(cx: &mut TestAppContext) {
     };
 
     let words = app.up_to_the_words(cx, "Im Dock");
-    let (first, _) = words.split_once(' ').unwrap();
-    app.type_text(cx, first);
-    assert!(says(cx, app.window, first), "a typed word");
+    app.type_text(cx, TYPED);
+    assert!(says(cx, app.window, TYPED), "a typed word");
     to_the_dock(cx);
-    assert!(!says(cx, app.window, first));
+    assert!(!says(cx, app.window, TYPED));
     and_back(cx);
-    assert!(says(cx, app.window, first));
+    assert!(says(cx, app.window, TYPED));
 
     to_the_dock(cx);
     app.with(cx, |view, _, cx| view.back(cx));
     assert!(says(cx, app.window, &words), "the words to read");
     to_the_dock(cx);
-    assert!(!says(cx, app.window, &words) && !says(cx, app.window, first));
+    // One of the words alone can also stand in a text of the page.
+    let all: Vec<&str> = words.split(' ').collect();
+    for two in all.windows(2) {
+        assert!(!says(cx, app.window, &two.join(" ")));
+    }
     and_back(cx);
     assert!(says(cx, app.window, &words));
 
@@ -582,11 +588,15 @@ fn the_settings_open_the_main_window_beside_the_first_start(cx: &mut TestAppCont
     app.with_a_vault(cx, "Von dort");
     let vault = file("Von dort");
     open_settings(cx, Some(&vault));
+    // The first copy has a window of its own, and that needs no main one.
     options::run(cx, Act::SetUpSync, &vault);
     let main = cx.update(|cx| actions::main_window(cx)).expect("a window");
+    assert_eq!(main, app.window);
+    let copies = cx.update(|cx| connect::shown_for_test(cx));
+    assert_eq!(copies, Some((connect::About::Copy, vault.clone())));
+    options::run(cx, Act::Unlock, &vault);
+    let main = cx.update(|cx| actions::main_window(cx)).expect("a window");
     assert!(app.is_there(cx) && main != app.window && is_in_front(cx, main));
-    let overlay = app.state.read_with(cx, |state, _| state.overlay().clone());
-    assert_eq!(overlay, Overlay::Connect);
 }
 
 /// There is no main window before there is a vault. Whatever asks for it gets
@@ -815,7 +825,7 @@ fn a_vault_that_arrives_waits_for_an_entry_too(cx: &mut TestAppContext) {
 
 /// A file in iCloud Drive is on its way instead. The entry ends that, as
 /// everything does that somebody opens over a download, and the page does not
-/// wait for ever.
+/// wait for ever. Until then the main window shows its vault and no dialog.
 #[cfg(target_os = "macos")]
 #[gpui::test]
 fn an_entry_ends_the_wait_for_a_file(cx: &mut TestAppContext) {
@@ -831,8 +841,11 @@ fn an_entry_ends_the_wait_for_a_file(cx: &mut TestAppContext) {
     app.with(cx, |view, _, cx| view.act(cx, FirstStart::existing_file));
 
     to_the_front(cx, app.window);
+    drawn::take();
     app.at_once(cx, |view, _, cx| view.take_file(vault.clone(), cx));
     app.on(cx, Step::Unlock);
+    let old = drawn::take();
+    assert!(old.is_empty(), "{old:?}");
     app.at_once(cx, |view, window, cx| {
         let is_here = view.service.read(cx).is_here(cx);
         assert!(!is_here && !view.asks_for_password(window, cx), "not yet");

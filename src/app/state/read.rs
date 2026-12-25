@@ -13,8 +13,9 @@
 
 use super::*;
 use crate::app::editor::EditSession;
+use crate::app::health::has_a_password_to_estimate;
 use crate::keepass::{
-    EntryFile, EntryTimes, EntryVersions, HistorySeen, VersionPart, WholeVersion,
+    EntryFile, EntryTimes, EntryVersions, Guess, HistorySeen, VersionPart, WholeVersion,
 };
 
 /// Which vault something was read from, and in which state. Two equal ids
@@ -84,6 +85,14 @@ impl<'a> OpenVault<'a> {
     /// without a code that can be made.
     pub fn code_period(&self, entry_id: &str) -> Option<Duration> {
         self.document.code_period(entry_id)
+    }
+
+    /// How hard the password of `entry` is to guess, unless it has none to
+    /// estimate. "Security" goes by the same rules.
+    pub fn guess(&self, entry: &VaultEntry) -> Option<Guess> {
+        self.document.guess(&entry.id, |password| {
+            has_a_password_to_estimate(entry, password)
+        })
     }
 
     /// The entries of `place`, or what `query` finds when it has words, in
@@ -165,6 +174,8 @@ pub enum VaultStanding {
 pub struct KnownVault {
     pub path: PathBuf,
     pub standing: VaultStanding,
+    /// It is open, and its sync waits for somebody to sign in again.
+    pub signed_out: bool,
 }
 
 impl AppState {
@@ -216,11 +227,16 @@ impl AppState {
             .into_iter()
             .map(|path| KnownVault {
                 standing: standing(&path),
+                signed_out: matches!(
+                    self.sync_status_for(&path),
+                    Some(SyncStatus::Reconnect { .. })
+                ),
                 path,
             })
             .chain(locked.into_iter().map(|path| KnownVault {
                 path,
                 standing: VaultStanding::Locked,
+                signed_out: false,
             }))
             .collect()
     }

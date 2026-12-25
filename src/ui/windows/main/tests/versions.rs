@@ -1098,7 +1098,7 @@ fn a_long_list_comes_in_parts(cx: &mut TestAppContext) {
 }
 
 /// The first new row comes up where the verb was. The second half of a double
-/// click does not open it.
+/// click does not open it, however slow it is.
 #[gpui::test]
 fn a_double_click_on_more_opens_no_version(cx: &mut TestAppContext) {
     let app = open(cx, with_versions());
@@ -1109,12 +1109,12 @@ fn a_double_click_on_more_opens_no_version(cx: &mut TestAppContext) {
         view.more_versions(&click, window, cx);
     });
     assert_eq!(app.list_len(cx), 200);
-    for (counts, open) in [(false, Some(None)), (true, Some(Some(100)))] {
+    for (click, open) in [(2, None), (2, None), (1, Some(100))] {
         app.with(cx, |view, window, cx| {
-            let click = by_mouse(view, 2, cx);
+            let click = by_mouse(view, click, cx);
             view.open_version(&click, 100, window, cx);
         });
-        assert_eq!(app.on_versions(cx), open, "after a moment: {counts}");
+        assert_eq!(app.on_versions(cx), Some(open), "click {click}");
         app.wait(cx, A_MOMENT);
     }
 }

@@ -20,6 +20,8 @@ use crate::update::UpdateStatus;
 const RECENTS_LIMIT: usize = 4;
 
 pub fn render(shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {
+    #[cfg(test)]
+    super::drawn::note("welcome");
     let recents: Vec<RecentEntry> = shell.state().read(cx).recents().to_vec();
     let update_status = shell.state().read(cx).update_status().clone();
 

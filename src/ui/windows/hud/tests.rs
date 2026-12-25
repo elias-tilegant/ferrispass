@@ -236,6 +236,11 @@ fn a_lock_takes_it_away_at_once(cx: &mut TestAppContext) {
 
 /// Presses and lets go the button `part`, `held` after it went down.
 fn click(cx: &mut TestAppContext, part: &'static str, held: Duration) {
+    nth_click(cx, part, 1, held);
+}
+
+/// The same, as the `nth` of several clicks that macOS takes together.
+fn nth_click(cx: &mut TestAppContext, part: &'static str, nth: usize, held: Duration) {
     let window = window(cx);
     let mut cx = VisualTestContext::from_window(window, cx);
     let place = cx
@@ -247,13 +252,19 @@ fn click(cx: &mut TestAppContext, part: &'static str, held: Duration) {
         _ => place.left() + px(8.),
     };
     let position = gpui::point(x, y);
-    cx.simulate_mouse_down(position, MouseButton::Left, Modifiers::default());
+    cx.simulate_event(MouseDownEvent {
+        position,
+        button: MouseButton::Left,
+        modifiers: Modifiers::default(),
+        click_count: nth,
+        first_mouse: false,
+    });
     cx.executor().advance_clock(held);
     let up = MouseUpEvent {
         position,
         button: MouseButton::Left,
         modifiers: Modifiers::default(),
-        click_count: 1,
+        click_count: nth,
     };
     cx.simulate_event(up);
     cx.run_until_parked();
@@ -267,6 +278,23 @@ fn a_click_means_what_was_on_the_screen(cx: &mut TestAppContext) {
     told(cx, NONE_FITS);
     cx.executor().advance_clock(REST - Duration::from_millis(1));
     click(cx, "ok", REST * 2);
+    assert_eq!(said(cx), Some(NONE_FITS));
+    click(cx, "ok", Duration::ZERO);
+    assert_eq!(said(cx), None);
+}
+
+/// A double click in the app below, and the display comes up under the pointer
+/// before its first half. The second half comes late enough for a press of its
+/// own, and is none.
+#[gpui::test]
+fn the_second_half_of_a_double_click_presses_nothing(cx: &mut TestAppContext) {
+    start(cx);
+    told(cx, NONE_FITS);
+    let ms = Duration::from_millis;
+    cx.executor().advance_clock(ms(100));
+    nth_click(cx, "ok", 1, ms(50));
+    cx.executor().advance_clock(ms(170));
+    nth_click(cx, "ok", 2, ms(50));
     assert_eq!(said(cx), Some(NONE_FITS));
     click(cx, "ok", Duration::ZERO);
     assert_eq!(said(cx), None);

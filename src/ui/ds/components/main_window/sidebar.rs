@@ -1264,6 +1264,7 @@ pub struct SyncLine {
     press: Press,
     state: SyncState,
     open: bool,
+    measured: Option<Measured>,
 }
 
 impl SyncLine {
@@ -1273,7 +1274,14 @@ impl SyncLine {
             press: Press::new(id, words),
             state,
             open: false,
+            measured: None,
         }
+    }
+
+    /// Keeps in `at` where the line is, for what hangs over it.
+    pub fn measured(mut self, at: &Measured) -> Self {
+        self.measured = Some(at.clone());
+        self
     }
 
     /// Whether the popover over the line is open.
@@ -1352,6 +1360,7 @@ impl RenderOnce for SyncLine {
             .text_color(text)
             .when(self.open, |this| this.bg(hover))
             .when(pressable, |this| this.hover(move |style| style.bg(hover)))
+            .children(self.measured.map(measure))
             .child(glyph(self.state.glyph(), IconSize::Standard16).text_color(ink))
             .child(
                 FadingName::new(words, surface)

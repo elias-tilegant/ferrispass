@@ -1,8 +1,16 @@
 //! Input field events, the vault switcher, and picking a vault file.
 
+use std::path::Path;
+
+use super::news::holds_something;
 use super::*;
+use crate::app::About;
 use crate::app::start::Folders;
+use crate::app::start::flow::is_keepass;
 use crate::platform::key_repeat;
+use crate::tr;
+use crate::ui::vm::panel::display_untrusted;
+use crate::ui::vm::start::no_vault;
 use crate::ui::vm::switcher::Stop;
 
 impl AppShell {
@@ -17,6 +25,7 @@ impl AppShell {
             InputEvent::Change => {
                 self.state
                     .update(cx, |state, _| state.held_changed(Held::TypedInMain));
+                self.password_changed(cx);
             }
             InputEvent::PressEnter { .. } => self.submit_password(window, cx),
             _ => {}
@@ -154,7 +163,7 @@ impl AppShell {
         let then = Self::after_the_answer(window, cx, |shell, window, cx| {
             shell.go_to_the_stop(goes, window, cx);
         });
-        if !self.stays_with_this_vault(then, cx) {
+        if !self.stays_with_this_vault(then, window, cx) {
             self.go_to_the_stop(stop, window, cx);
         }
     }
@@ -208,11 +217,16 @@ impl AppShell {
     }
 
     pub fn prompt_for_vault_path(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // macOS puts this on the button of the dialog.
+        let open = match self.has_the_new_window() {
+            true => tr!("start.existing.open"),
+            false => "Select a KeePass database".into(),
+        };
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Select a KeePass database".into()),
+            prompt: Some(open),
         });
 
         let shell = cx.entity();
@@ -224,6 +238,9 @@ impl AppShell {
                     shell.update(cx, |shell, cx| {
                         // Somebody can have gone on in the window behind the
                         // panel.
+                        if shell.does_not_open(&path, window, cx) {
+                            return;
+                        }
                         let chosen = path.clone();
                         let then = Self::after_the_answer(window, cx, |shell, window, cx| {
                             shell.select_vault_path(chosen, window, cx);
@@ -270,6 +287,9 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.does_not_open(&file, window, cx) {
+            return;
+        }
         let opens = file.clone();
         let then = Self::after_the_answer(window, cx, |shell, window, cx| {
             shell.open_recent(opens, window, cx);
@@ -277,6 +297,62 @@ impl AppShell {
         if !self.draft_keeps_the_vault(then, cx) {
             self.open_recent(file, window, cx);
         }
+    }
+
+    /// Whether `file` does not get to the lock screen of this window, now or at
+    /// all. Somebody sees why.
+    fn does_not_open(&mut self, file: &Path, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.says_it_is_no_vault(file, window, cx)
+            || self.the_save_comes_first(window, cx)
+            || self.fetches(file, cx)
+    }
+
+    /// Whether `file` cannot be a vault, and says so then. What is on the
+    /// screen stays, so nothing typed has to go for it.
+    fn says_it_is_no_vault(
+        &mut self,
+        file: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.has_the_new_window() || is_keepass(file) {
+            return false;
+        }
+        let name = file.file_name().unwrap_or_default().to_string_lossy();
+        self.answer_about_a_file(no_vault(&name), window, cx);
+        true
+    }
+
+    /// Says what became of a file that somebody has just chosen or brought.
+    /// What only offers something makes room for the answer. A dialog that
+    /// holds something stays, and the answer waits on the slip.
+    fn answer_about_a_file(
+        &mut self,
+        words: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.lies_over(cx).is_some_and(holds_something) {
+            self.state.update(cx, |state, cx| {
+                state.leave_notice(words, About::Nothing);
+                cx.notify();
+            });
+            return;
+        }
+        self.uncover(cx);
+        self.answer(words, window, cx);
+    }
+
+    /// The window for one more vault is busy with another one, so `file` did
+    /// not get there.
+    pub(crate) fn file_did_not_come(
+        &mut self,
+        file: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let name = display_untrusted(&file.file_name().unwrap_or_default().to_string_lossy());
+        self.answer_about_a_file(tr!("start.another.is_busy", file = name), window, cx);
     }
 
     pub(super) fn select_vault_path(
