@@ -37,9 +37,9 @@ impl App {
     }
 }
 
-/// "Sign in…" goes, and "Lock all" comes to where it was.
+/// "Sign in…" goes, and what was below it comes to where it was.
 #[gpui::test]
-fn a_press_for_sign_in_locks_nothing(cx: &mut TestAppContext) {
+fn a_press_for_sign_in_does_nothing_else(cx: &mut TestAppContext) {
     let app = both_signed_out(cx);
     app.menu_of_home(cx);
     let sign_in = Runs::Command(CommandId::VAULT_SIGN_IN);
@@ -50,6 +50,8 @@ fn a_press_for_sign_in_locks_nothing(cx: &mut TestAppContext) {
     // The key that was on its way to it.
     app.keys(cx, "enter");
     assert!(app.is_open(cx) && shown(cx).is_none());
+
+    assert!(!settings::tests::is_open(cx));
 
     // The press was there before anything was drawn again.
     for by_number in [true, false] {
@@ -73,6 +75,29 @@ fn a_press_for_sign_in_locks_nothing(cx: &mut TestAppContext) {
         });
         assert!(app.is_open(cx) && shown(cx).is_none(), "{by_number}");
         assert!(!app.menu_is_open(cx));
+        assert!(!settings::tests::is_open(cx), "{by_number}");
+    }
+}
+
+/// Every vault has its page in the settings, also one that is locked. The menu
+/// of the only one says more than how to lock it that way.
+#[gpui::test]
+fn the_menu_of_a_vault_leads_to_its_settings(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    app.state.update(cx, |state, cx| {
+        state.remember_for_test("/tmp/Archive.kdbx");
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let shown = (app.state).read_with(cx, |state, _| state.current_vault_path());
+    for vault in [shown.expect("a vault"), "/tmp/Archive.kdbx".into()] {
+        app.with(cx, |view, window, cx| {
+            let about = Subject::Vault(vault.clone());
+            view.open_row_menu(about, point(px(40.), px(300.)), None, window, cx);
+        });
+        app.choose(cx, CommandId::VAULT_SETTINGS);
+        assert_eq!(settings::tests::place(cx), Place::Vault(vault));
+        assert!(app.is_open(cx), "nothing else changes");
     }
 }
 

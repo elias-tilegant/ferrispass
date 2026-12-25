@@ -620,6 +620,9 @@ impl MainView {
                 }
                 CommandId::VAULT_SIGN_IN => connect::open(About::SignInAgain, path.clone(), cx),
                 CommandId::VAULT_SYNC => window.dispatch_action(Box::new(SyncNow), cx),
+                CommandId::VAULT_SETTINGS => {
+                    settings::open(Some(Place::Vault(path.clone())), cx);
+                }
                 CommandId::APP_LOCK_ALL => window.dispatch_action(Box::new(LockVault), cx),
                 _ => {}
             },

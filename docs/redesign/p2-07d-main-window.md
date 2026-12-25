@@ -102,7 +102,7 @@ Deleting a folder moves it to the trash with everything in it, and ⌘Z or "Undo
 
 On an entry, also one in the trash, on a folder and on a vault. It has the commands that the "…" of the page and the keyboard have, in the same words and with the same keys, because all of them come from the table in `src/app/registry`. `Surface` says where a command is offered. On a Mac without a mouse button ⌃⏎ opens it for the row the keyboard is on. VoiceOver has an action of its own to show such a menu, and GPUI does not pass it on. With VoiceOver it is ⌃⏎ as well, or the "…" of the page.
 
-A right click on an entry selects it, so the page shows what the menu is about. A folder or a vault is not opened by it; its row stays marked while the menu is open. "Show password" is left out, because the eye on the page does it where the value stands.
+A right click on an entry selects it, so the page shows what the menu is about. A folder or a vault is not opened by it; its row stays marked while the menu is open. The menu of a vault leads to its page in the settings, whether it is open or locked. "Show password" is left out, because the eye on the page does it where the value stands.
 
 ### Taking an entry to a folder
 
