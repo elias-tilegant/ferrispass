@@ -44,7 +44,10 @@ use crate::keepass::history;
 use crate::keepass::limits::KdfCost;
 use crate::keepass::repository::{STANDARD_FIELDS, collect_custom_fields, find_group_id};
 
+mod as_saved;
 pub mod words;
+
+pub(crate) use as_saved::as_saved;
 
 pub use words::FieldName;
 use words::Setting;
@@ -482,6 +485,17 @@ pub fn diff(local: &Database, remote: &Database) -> ConflictReport {
     }
 }
 
+/// Whether `merged`, which `remote` is already in, holds anything `remote` does
+/// not.
+///
+/// [`ConflictReport::has_local_contribution`] is about the copy from before the
+/// merge. It has to say yes to a folder that was renamed there, because it cannot
+/// tell from the name who has the new one. After the merge both have it.
+pub fn has_something_new_for(merged: &Database, remote: &Database) -> bool {
+    let left = diff(merged, remote);
+    left.has_local_contribution() || left.needs_a_decision()
+}
+
 /// The database's own settings when the two copies disagree and no change
 /// time can rank them.
 ///
@@ -511,6 +525,8 @@ fn metadata_conflict(local: &Database, remote: &Database) -> Option<MetadataConf
         .then_some(MetadataConflict { fields })
 }
 
+/// Which folders are open is no difference. It is how somebody looks at the
+/// vault, and goes along with the next change.
 fn structural_state_differs(local: &Database, remote: &Database) -> bool {
     if local.deleted_objects != remote.deleted_objects || meta_local_contributes(local, remote) {
         return true;
@@ -534,7 +550,6 @@ fn structural_state_differs(local: &Database, remote: &Database) -> bool {
             || local_group.notes != remote_group.notes
             || !group_icons_equivalent(&local_group, &remote_group)
             || !custom_data_equivalent(&local_group.custom_data, &remote_group.custom_data)
-            || local_group.is_expanded != remote_group.is_expanded
             || local_group.default_autotype_sequence != remote_group.default_autotype_sequence
             || local_group.enable_autotype != remote_group.enable_autotype
             || local_group.enable_searching != remote_group.enable_searching

@@ -668,6 +668,7 @@ impl AppState {
         self.vault_session_is_current(target, session_id)
             .then(|| self.database_clone_for(target))
             .flatten()
+            .map(crate::keepass::merge::as_saved)
     }
 
     /// The keys the cloud copy of the vault may open with, its own first.
