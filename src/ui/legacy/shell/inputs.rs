@@ -6,6 +6,7 @@ use super::*;
 use crate::app::start::Folders;
 use crate::app::start::flow::is_keepass;
 use crate::platform::key_repeat;
+use crate::tr;
 use crate::ui::vm::start::no_vault;
 use crate::ui::vm::switcher::Stop;
 
@@ -213,11 +214,16 @@ impl AppShell {
     }
 
     pub fn prompt_for_vault_path(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // macOS puts this on the button of the dialog.
+        let open = match self.has_the_new_window() {
+            true => tr!("start.existing.open"),
+            false => "Select a KeePass database".into(),
+        };
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Select a KeePass database".into()),
+            prompt: Some(open),
         });
 
         let shell = cx.entity();

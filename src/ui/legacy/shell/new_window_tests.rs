@@ -234,6 +234,17 @@ fn no_command_leaves_a_toast(cx: &mut TestAppContext) {
     );
 }
 
+/// macOS shows this word on the button of its dialog.
+#[gpui::test]
+fn the_file_dialog_has_a_word_on_its_button(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    app.dispatch(cx, &OpenVault);
+    cx.simulate_path_prompt_response(|options| {
+        assert_eq!(options.prompt, Some(tr!("start.existing.open")));
+        None
+    });
+}
+
 /// The menu bar has these commands on the lock screen as well.
 #[gpui::test]
 fn a_command_for_an_entry_says_that_the_vault_is_locked(cx: &mut TestAppContext) {
