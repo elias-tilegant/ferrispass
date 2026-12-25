@@ -532,6 +532,42 @@ fn after_the_cross_the_keyboard_is_on_the_row_below(cx: &mut TestAppContext) {
     assert!(has_keys, "the row under it has the keyboard");
 }
 
+/// The same after the page that the line leads to: the line is not there any
+/// more when somebody comes back from it with the keyboard.
+#[gpui::test]
+fn after_the_page_the_keyboard_is_on_the_row_below(cx: &mut TestAppContext) {
+    let app = updated(cx);
+    let foot = Zone::Foot as usize;
+    let on_the_row = |cx: &mut TestAppContext| {
+        app.with(cx, |view, window, _| {
+            view.zone_focus[foot].is_focused(window)
+        })
+    };
+    app.with(cx, |view, window, cx| {
+        window.focus(&view.zone_focus[foot], cx);
+    });
+    // Over the × to the line.
+    app.keys(cx, "shift-tab shift-tab");
+    app.tap(cx, "enter");
+    assert!(app.shows_news(cx));
+    assert!(app.news_have_the_keys(cx));
+    app.keys(cx, "escape");
+    assert!(!app.shows_news(cx));
+    assert_eq!(app.line(cx), None);
+    assert!(on_the_row(cx));
+
+    let cursor = |cx: &mut TestAppContext| app.view.read_with(cx, |view, _| view.cursors[foot]);
+    let before = cursor(cx);
+    app.keys(cx, "down");
+    assert!(
+        on_the_row(cx) && cursor(cx) != before,
+        "it moves on from there"
+    );
+    app.keys(cx, "tab");
+    assert!(!on_the_row(cx));
+    assert!(app.with(cx, |_, window, cx| window.focused(cx).is_some()));
+}
+
 /// One line at a time. While somebody reads the page nothing takes the place
 /// of its line, not even an update.
 #[gpui::test]

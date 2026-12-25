@@ -383,7 +383,8 @@ fn news_line(line: &NewsLine, this: &WeakEntity<MainView>) -> HintLine {
                 Tool::new("main-news-hide", FpIcon::Close, tr!("news.line.hide"))
                     .on_click(on(this, MainView::hide_the_line)),
             )
-            .on_click(on(this, |main, _: &ClickEvent, window, cx| {
+            .on_click(on(this, |main, click, window, cx| {
+                main.leaves_the_line(click, window, cx);
                 main.open_news(About::Running, window, cx);
             })),
     }
@@ -405,7 +406,8 @@ fn update_line(update: &UpdateHint, this: &WeakEntity<MainView>) -> HintLine {
         }
         UpdateHint::Failed(_) => {
             let line = line.failed();
-            line.on_click(on(this, |main, _: &ClickEvent, window, cx| {
+            line.on_click(on(this, |main, click, window, cx| {
+                main.leaves_the_line(click, window, cx);
                 main.open_what_failed(window, cx);
             }))
         }

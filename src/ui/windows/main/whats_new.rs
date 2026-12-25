@@ -142,10 +142,24 @@ impl MainView {
     ) {
         self.state
             .update(cx, |state, cx| state.hide_the_greeting(cx));
-        if matches!(click, ClickEvent::Keyboard(_)) {
-            window.focus(&self.zone_focus[Zone::Foot as usize], cx);
-        } else {
+        if !self.leaves_the_line(click, window, cx) {
             self.back_to_the_list(click, window, cx);
         }
+    }
+
+    /// A press on the line or on its ×. With the keyboard it goes on from the
+    /// row below, also when somebody comes back from the page: the line is gone
+    /// then, or it is another one. Says whether it was the keyboard.
+    pub(super) fn leaves_the_line(
+        &self,
+        click: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let by_key = matches!(click, ClickEvent::Keyboard(_));
+        if by_key {
+            window.focus(&self.zone_focus[Zone::Foot as usize], cx);
+        }
+        by_key
     }
 }
