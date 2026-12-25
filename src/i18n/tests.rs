@@ -18,6 +18,8 @@ use serde::Deserialize;
 use super::*;
 use crate::tr;
 
+mod past_the_catalogue;
+
 // ------------------------------------------------------------ catalogues --
 
 /// One language of the app's own catalogues, flattened: `common.cancel`,
