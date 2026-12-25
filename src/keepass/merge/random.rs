@@ -1754,7 +1754,7 @@ fn nothing_is_lost_whatever_the_macs_do() {
         // The first cases are few, and the time of day has a say in them. A
         // question too many is a nuisance. A secret that is gone is not.
         let most = match why {
-            Rare::LostByWrongClock | Rare::LostByAThird => 2 + cases / 500,
+            Rare::LostByWrongClock | Rare::LostByAThird => 1 + cases / 2000,
             _ => 5 + cases / 100,
         };
         assert!(count <= most, "{count} times {why:?}");

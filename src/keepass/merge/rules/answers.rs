@@ -170,20 +170,52 @@ fn an_answer_that_has_lost_its_version_is_still_known() {
 /// as is believed when it is ahead.
 #[test]
 fn the_time_of_the_last_exchange_is_held_against_two_clocks() {
-    let (ours, theirs, id) = two_passwords(Some(0));
     let questions = |ours: &Database, theirs: &Database, together| {
         let known = Known::new(Some(at(together)), []);
         compare(ours, theirs, &known).questions().len()
     };
+    // The move has made a version with a time the other side does not know.
+    // It is all that is left of what both had.
+    let (mut base, id) = vault();
+    base.meta.history_max_items = Some(1);
+    set(&mut base, id, 5, fields::PASSWORD, "second");
+    let mut changed = base.clone();
+    let root = changed.root().id();
+    relocate(&mut changed, id, 8, root);
+    set(&mut changed, id, 40, fields::PASSWORD, "third");
+    history::enforce_limits(&mut changed);
     // Not changed here since then, so the other one is newer.
-    assert_eq!(questions(&ours, &theirs, 6), 0);
+    assert_eq!(questions(&base, &changed, 5), 1);
+    assert_eq!(questions(&base, &changed, 6), 0);
     // Not changed there, by a clock that is a few minutes behind perhaps.
-    assert_eq!(questions(&theirs, &ours, 6), 1);
-    assert_eq!(questions(&theirs, &ours, 5), 1);
+    assert_eq!(questions(&changed, &base, 15), 1);
+    assert_eq!(questions(&changed, &base, 16), 0);
+}
+
+/// The other side says by its time alone that it has not changed since the last
+/// exchange. A third device can have sent an older change after it, and a clock
+/// can have been wrong. If nothing from before that is left here to say so, a
+/// password would go without a word. That is so in a vault that keeps no
+/// versions, whatever the time is.
+#[test]
+fn a_time_nothing_confirms_does_not_replace_a_password() {
+    let (ours, theirs, id) = two_passwords(Some(0));
     let mut later = theirs;
     set(&mut later, id, 20, fields::PASSWORD, "theirs");
-    assert_eq!(questions(&later, &ours, 15), 1);
-    assert_eq!(questions(&later, &ours, 16), 0);
+    for minute in [6, 16, 19] {
+        let known = Known::new(Some(at(minute)), []);
+        let report = compare(&later, &ours, &known);
+        assert_eq!(report.questions().len(), 1, "{minute}");
+        // What is here has come from here. If that is older, it was not changed.
+        assert_eq!(compare(&ours, &later, &known).questions(), [], "{minute}");
+    }
+    // A note goes by its time.
+    let (mut ours, id) = vault();
+    ours.meta.history_max_items = Some(0);
+    let theirs = ours.clone();
+    set(&mut ours, id, 20, fields::NOTES, "a note");
+    let report = compare(&ours, &theirs, &Known::new(Some(at(16)), []));
+    assert_eq!(report.questions(), []);
 }
 
 /// 0.9.6 brings the marker along and can leave out the version. A question too

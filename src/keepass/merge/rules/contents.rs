@@ -279,27 +279,38 @@ fn a_refused_version_without_a_time_is_not_the_common_one() {
 
 /// Moving an entry makes a version that holds the same. In a short history
 /// only that one is left of what both have had, with a time nobody else knows.
-/// That proves nothing about a password, but the last exchange does.
+/// That proves nothing about a password. The last exchange does, where a
+/// version from before it is left: `moves` is how many came after it.
 #[test]
 fn a_password_that_only_reads_alike_goes_by_the_last_exchange() {
-    for limit in [1, 2, 10] {
+    for (limit, moves, is_left) in [(1, 1, false), (2, 2, false), (10, 10, false), (10, 9, true)] {
         let (mut base, id) = vault();
         base.meta.history_max_items = Some(limit);
-        set(&mut base, id, 5, fields::PASSWORD, "second");
+        let mut entry = base.entry_mut(id).expect("it");
+        entry.set_protected(fields::PASSWORD, "second");
+        entry.times.last_modification = Some(at(5));
         let mut theirs = base.clone();
         let root = theirs.root().id();
-        for minute in 20..20 + limit as i64 {
+        relocate(&mut theirs, id, 7, root);
+        // This one has the time of the exchange before it, and is no common one.
+        for minute in 20..20 + moves {
             relocate(&mut theirs, id, minute, root);
         }
+        let mut entry = theirs.entry_mut(id).expect("it");
+        let earlier = entry.history.take().expect("some");
+        let mut earlier = earlier.get_entries().clone();
+        earlier.retain(|version| version.times.last_modification != Some(at(5)));
+        entry.history = Some(history::history_of(earlier));
         set(&mut theirs, id, 40, fields::PASSWORD, "third");
         history::enforce_limits(&mut theirs);
+
         let question = asked(&base, &theirs, &Known::default());
         assert_eq!(whats(&question), [What::Password], "{limit}");
-        for (here, there) in [(&base, &theirs), (&theirs, &base)] {
-            let report = compare(here, there, &Known::new(Some(at(18)), []));
-            assert_eq!(report.questions(), [], "{limit}");
-            let merged = apply(here, there, &Answers::default(), &report).expect("the merge");
-            assert_eq!(value(&merged, id, fields::PASSWORD), "third", "{limit}");
-        }
+        let known = Known::new(Some(at(18)), []);
+        assert_eq!(compare(&base, &theirs, &known).questions(), [], "{limit}");
+        // Nothing from before the exchange is left there to say that the other
+        // one has not been changed since. So its time is not enough.
+        let report = compare(&theirs, &base, &known);
+        assert_eq!(report.questions().is_empty(), is_left, "{limit}, {moves}");
     }
 }

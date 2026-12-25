@@ -306,6 +306,10 @@ impl Judge<'_> {
     /// says. Then the other one had the same, and still has it if anything is
     /// left from before that. The clock that dated the exchange can have been
     /// ahead, and a device that was offline then can have sent something since.
+    ///
+    /// If nothing is left, the time of the other side stands alone. That is no
+    /// proof for a password. What this side holds has come from here, so for
+    /// this side it is.
     fn was_shared(&mut self, side: Side, versions: &[Vec<EntryRef<'_>>; 2]) -> bool {
         let (this, other) = match side {
             Side::Local => (0, 1),
@@ -324,7 +328,7 @@ impl Judge<'_> {
             changed.is_some() && changed < together
         };
         if !versions[other].iter().any(is_from_before) {
-            return true;
+            return side == Side::Local;
         }
         let holds = parts(now, &mut self.contents[this]);
         let contents = &mut self.contents[other];
