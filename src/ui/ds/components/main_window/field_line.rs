@@ -882,7 +882,10 @@ impl RenderOnce for FieldLine {
                 .pl(u(dimension::SPACE_2))
                 .child(tool)
         };
-        let ring = ring.map(Yielding::new);
+        let ring = ring.map(|ring| {
+            // At the first line, as the tools are.
+            Yielding::new(ring.when(compared, |this| this.h(u(height))))
+        });
         let clear = clear.map(|verb| {
             let verb = aside(verb.into_any_element());
             if revealed {
@@ -1665,6 +1668,40 @@ mod tests {
                 };
                 assert!((at(value).center().y - label).abs() <= px(1.), "{case}");
                 assert!((at("fp-tool").center().y - label).abs() <= px(1.), "{case}");
+            }
+        }
+    }
+
+    /// The time a code has left stands level with its dots and its button,
+    /// also in a line that is compared with another one.
+    #[gpui::test]
+    fn the_time_of_a_code_stands_at_its_line(cx: &mut TestAppContext) {
+        let wide = EntryShape::for_width(px(628.), px(13.));
+        let narrow = EntryShape::for_width(px(360.), px(13.));
+        for (form, shape) in [
+            (Form::Field, wide),
+            (Form::Side, wide),
+            (Form::Side, narrow),
+            (Form::Close, wide),
+            (Form::Close, narrow),
+        ] {
+            let cx = probe::window(cx, move |window, _| {
+                window.set_rem_size(px(13.));
+                let (left, period) = (Duration::from_secs(21), Duration::from_secs(30));
+                let line = FieldLine::code("code", shape, "This Mac", left, period)
+                    .on_copy("Copy the code from this Mac", |_, _, _| {});
+                let line = match form {
+                    Form::Field => line,
+                    Form::Side => line.side(),
+                    Form::Close => line.close(),
+                };
+                div().w(px(560.)).child(line).into_any_element()
+            });
+            let mut at = |name| cx.debug_bounds(name).expect("it is drawn").center().y;
+            let ring = at("fp-field-ring");
+            for beside in ["fp-field-dots", "fp-tool"] {
+                let case = format!("{form:?} {}, {beside}", shape.brief());
+                assert!((at(beside) - ring).abs() <= px(1.), "{case}");
             }
         }
     }
