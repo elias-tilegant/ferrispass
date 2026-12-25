@@ -900,3 +900,19 @@ fn a_question_waits_and_its_answer_stays_here(cx: &mut TestAppContext) {
         end(reader);
     }
 }
+
+/// Another vault is being connected, and somebody takes minutes for it. The others
+/// go on.
+#[gpui::test]
+fn a_vault_syncs_while_another_is_being_connected(cx: &mut TestAppContext) {
+    at_home!("a_vault_syncs_while_another_is_being_connected");
+    let all = All::new(2, cx);
+    let (reader, onedrive) = (&all.reader, &all.onedrive);
+    reader.act(cx, |state, cx| state.open_overlay(Overlay::Connect, cx));
+    all.others_add("Theirs");
+    reader.interval(cx);
+    assert_eq!(onedrive.done(), [Done::Looked, Done::Fetched]);
+    assert!(reader.has("Theirs", cx) && reader.is_up_to_date(cx));
+    let overlay = (reader.state).read_with(cx, |state, _| state.overlay().clone());
+    assert_eq!(overlay, Overlay::Connect, "it stays where it is");
+}

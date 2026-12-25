@@ -337,17 +337,14 @@ impl AppState {
         let Some(session) = self.sync_session_for(target) else {
             return;
         };
-        // Skip vaults mid-operation, and don't fire while the user is in a
-        // Connect / Conflict overlay - auto-merging underneath them would
-        // be jarring.
+        // Skip vaults mid-operation, and don't fire while the user answers a
+        // question about two versions - auto-merging underneath it would be
+        // jarring. Connecting is no reason: it is about another vault, or this
+        // one is busy or signed out meanwhile, and it can take minutes in a
+        // window of its own.
         let activity = self.sync_activity_for(target);
         let busy = activity == Some(SyncActivity::Busy);
-        if busy
-            || matches!(
-                self.overlay,
-                Overlay::Conflict | Overlay::FileConflict | Overlay::Connect
-            )
-        {
+        if busy || matches!(self.overlay, Overlay::Conflict | Overlay::FileConflict) {
             return;
         }
         // One auto-sync request per vault at a time. A stalled Graph call
