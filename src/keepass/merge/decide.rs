@@ -16,7 +16,8 @@ use super::answered::{Answered, seconds};
 use super::common::{Line, Lines, line_of, told};
 use super::deleted::{Fate, Gone};
 use super::parts::{
-    Mix, Part, Weighed, differing, has_a_cover_of_its_own, is_kept, is_secret, parts, weigh,
+    Mix, Part, Weighed, differing, has_a_cover_of_its_own, is_hidden, is_kept, is_open, is_secret,
+    parts, weigh,
 };
 use super::question::{Known, Reason, Thing, Why};
 use super::{
@@ -424,9 +425,7 @@ fn covers_more(this: &EntryRef<'_>, other: &EntryRef<'_>) -> bool {
     let mut fields = this.fields.iter();
     fields.any(|(key, value)| {
         let there = other.fields.get(key);
-        value.is_protected()
-            && there.is_some_and(|there| !there.is_protected())
-            && !has_a_cover_of_its_own(key)
+        is_hidden(value) && there.is_some_and(is_open) && !has_a_cover_of_its_own(key)
     }) || this.named_attachments().any(|(name, attachment)| {
         let there = other.attachment_by_name(name);
         attachment.data.is_protected() && there.is_some_and(|there| !there.data.is_protected())

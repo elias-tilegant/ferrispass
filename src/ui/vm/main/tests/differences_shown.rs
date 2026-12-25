@@ -411,6 +411,8 @@ fn the_page_says_why_it_is_not_saved() {
             trying: false,
         };
         assert!(window.outcome() == Some(&expected), "{trouble:?}");
+        let elsewhere = window.vm.unsaved_beside_the_page();
+        assert!(elsewhere.is_none(), "{trouble:?}: once is enough");
         assert_eq!(window.number(), number);
         assert!(window.vm.answering(Side::Remote).is_none());
     }

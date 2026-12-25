@@ -46,6 +46,7 @@ use crate::keepass::merge::question::What;
 use crate::platform::key_repeat;
 use crate::tr;
 use crate::ui::vm::main::{EntryKey, EscState, EscStep, FieldId, Page, Place, PressedBy, esc};
+use crate::ui::windows::hud;
 
 /// Whether a command is done, or somebody else on the way of the key has to
 /// have it.
@@ -74,6 +75,8 @@ struct Frame {
     main: Entity<MainView>,
     /// An entry is on the screen, for what works wherever the keyboard is.
     entry: bool,
+    /// Something will be typed in a moment.
+    counts_down: bool,
     /// An entry or a folder is.
     page: bool,
     /// The form for an entry is open, which has a list of the folders.
@@ -97,6 +100,7 @@ impl Frame {
         Self {
             main: view.clone(),
             entry: page && main.vm.page().and_then(Page::entry).is_some(),
+            counts_down: hud::counts_down(cx),
             page,
             form: main.is_editing() && main.list_is_on_screen(),
             asks,
@@ -313,12 +317,18 @@ pub fn commands(root: Div, view: &Entity<MainView>, window: &Window, cx: &App) -
         Then::Done
     });
 
-    // The typing into another window is the old code's.
-    let root = on_the_entry(
-        root,
-        view,
-        |main, _: &PerformAutoTypeForSelected, window, cx| main.hand_over(window, cx),
-    );
+    // The typing into another window is the old code's. A press of its key ends
+    // a countdown, also when the entry is not on the screen any more.
+    let hands_over =
+        |main: &mut MainView,
+         _: &PerformAutoTypeForSelected,
+         window: &mut Window,
+         cx: &mut Context<MainView>| { main.hand_over(window, cx) };
+    let root = if view.counts_down {
+        on(root, view, hands_over)
+    } else {
+        on_the_entry(root, view, hands_over)
+    };
 
     let types = view.main.clone();
     let root = root.on_key_down(move |press: &KeyDownEvent, window, cx| {

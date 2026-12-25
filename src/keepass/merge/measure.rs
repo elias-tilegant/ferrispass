@@ -214,12 +214,15 @@ fn many_versions_take_as_long_as_they_are_many() {
     }
 }
 
+/// Tried three times: a Mac that is busy with something else can take any time
+/// for one of them.
 fn is_as_long_as_many(what: &str, few: usize, vaults: impl Fn(usize) -> [Database; 2]) {
-    let [few, many] = [few, 10 * few].map(|many| time_for(vaults(many)));
-    eprintln!("{what}: {few:?} and {many:?}");
-    for (few, many) in few.into_iter().zip(many) {
-        assert!(many < few * 40, "{what}: {few:?} and {many:?}");
-    }
+    let is_so = (0..3).any(|_| {
+        let [few, many] = [few, 10 * few].map(|many| time_for(vaults(many)));
+        eprintln!("{what}: {few:?} and {many:?}");
+        few.into_iter().zip(many).all(|(few, many)| many < few * 40)
+    });
+    assert!(is_so, "{what}");
 }
 
 /// What a prepared file can have a hundred thousand of.

@@ -19,8 +19,8 @@
 //!    has nothing to send. The save after the last answer meets the cloud, and
 //!    brings its questions again. An answer about one copy says nothing about
 //!    the other one.
-//! 5. Whoever wants to edit an entry in question gets to it once the vault has
-//!    what settles that entry, and not if something else has come up.
+//! 5. Whoever wants to edit an entry in question gets to it once their answers
+//!    are in the file. If the questions go in any other way, so does the wish.
 //! 6. Questions, answers and the other copy go with the lock and with the
 //!    vault, and those about the cloud with the connection. Nothing of it is
 //!    written down.
@@ -205,15 +205,10 @@ struct Held {
     asked: Asked,
     way: Way,
     stamp: u64,
-}
-
-/// What somebody wants to do first. They get to it once the vault has what
-/// settles that entry: before that they would edit a version that is over, and
-/// theirs would be the latest.
-struct Wish {
-    thing: Thing,
-    then: Then,
-    is_ready: bool,
+    /// What somebody wants to do first. They get to it once the file has the
+    /// answers: before that they would edit a version that is over, and theirs
+    /// would be the latest.
+    wish: Option<(Thing, Then)>,
 }
 
 /// Everything about questions that wait for a person.
@@ -227,7 +222,8 @@ pub(super) struct Decisions {
     wanted: Option<VaultSessionId>,
     held: HashMap<VaultSessionId, Held>,
     settled: HashMap<VaultSessionId, Vec<Thing>>,
-    wishes: HashMap<VaultSessionId, Wish>,
+    /// The wishes whose time has come.
+    ready: HashMap<VaultSessionId, (Thing, Then)>,
 }
 
 /// Numbers only, as with [`Differences`].
@@ -249,25 +245,17 @@ impl Decisions {
 
     /// With the lock. What page the window has stays as it is.
     pub(super) fn forget(&mut self) {
+        self.wanted = None;
         self.held.clear();
         self.settled.clear();
-        self.wishes.clear();
+        self.ready.clear();
         self.next_stamp();
     }
 
     pub(super) fn forget_vault(&mut self, vault: VaultSessionId) {
         self.held.remove(&vault);
         self.settled.remove(&vault);
-        self.wishes.remove(&vault);
-    }
-
-    /// The vault has everything that was to come in. If nobody is asked about
-    /// anything any more, what somebody wanted to do first is possible now.
-    fn nothing_is_missing(&mut self, vault: VaultSessionId) {
-        let wish = self.wishes.get_mut(&vault);
-        if let Some(wish) = wish.filter(|_| !self.held.contains_key(&vault)) {
-            wish.is_ready = true;
-        }
+        self.ready.remove(&vault);
     }
 
     /// What waits for an answer about the cloud copy of this vault, or about
@@ -288,8 +276,8 @@ impl Decisions {
         if let Some(held) = self.held.remove(&vault) {
             let things = held.asked.places.into_keys();
             self.settled.entry(vault).or_default().extend(things);
+            self.ready.extend(held.wish.map(|wish| (vault, wish)));
         }
-        self.nothing_is_missing(vault);
         true
     }
 }
@@ -298,7 +286,6 @@ impl Decisions {
 #[derive(Clone, Copy)]
 pub struct Differences<'a> {
     held: &'a Held,
-    wish: Option<&'a Wish>,
     phase: Phase,
 }
 
@@ -357,7 +344,7 @@ impl<'a> Differences<'a> {
 
     /// What happens to an entry once everything is decided.
     pub fn then(&self) -> Option<(&'a Thing, Then)> {
-        self.wish.map(|wish| (&wish.thing, wish.then))
+        self.held.wish.as_ref().map(|(thing, then)| (thing, *then))
     }
 
     /// Another number after each change of anything but the phase. An answer
@@ -417,8 +404,7 @@ impl AppState {
                 Some(trouble) => Phase::Failed(trouble),
             },
         };
-        let wish = self.decisions.wishes.get(&vault.0);
-        Some(Differences { held, wish, phase })
+        Some(Differences { held, phase })
     }
 
     /// Whether somebody is asked about this entry, answered or not.
@@ -439,17 +425,13 @@ impl AppState {
         then: Then,
         cx: &mut Context<Self>,
     ) -> bool {
-        self.decisions.wishes.remove(&entry.vault.0);
+        self.forget_then(entry.vault);
         let thing = in_question(entry).filter(|_| self.is_in_question(entry));
-        let Some(thing) = thing else {
+        let held = self.decisions.held.get_mut(&entry.vault.0);
+        let Some((thing, held)) = thing.zip(held) else {
             return false;
         };
-        let wish = Wish {
-            thing,
-            then,
-            is_ready: false,
-        };
-        self.decisions.wishes.insert(entry.vault.0, wish);
+        held.wish = Some((thing, then));
         cx.notify();
         true
     }
@@ -457,19 +439,17 @@ impl AppState {
     /// Somebody has left the questions for later, and does not want to edit
     /// anything any more.
     pub fn forget_then(&mut self, vault: OpenVaultId) {
-        self.decisions.wishes.remove(&vault.0);
+        self.decisions.ready.remove(&vault.0);
+        if let Some(held) = self.decisions.held.get_mut(&vault.0) {
+            held.wish = None;
+        }
     }
 
     /// What somebody wanted to do and can do now, once. The window looks after
     /// every change of the state. If it closes just then, its vaults are locked
     /// and the wish has gone with them.
     pub fn take_ready(&mut self, vault: OpenVaultId) -> Option<(Thing, Then)> {
-        let wish = self.decisions.wishes.remove(&vault.0)?;
-        if wish.is_ready {
-            return Some((wish.thing, wish.then));
-        }
-        self.decisions.wishes.insert(vault.0, wish);
-        None
+        self.decisions.ready.remove(&vault.0)
     }
 
     /// What was decided and has got into the file since the last time, once.
@@ -572,9 +552,10 @@ impl AppState {
         // An answer counts only for the vault it was given for.
         if self.compare_again(vault, cx) {
             let held = self.decisions.held.get(&vault);
-            return match held.map_or(0, |held| held.asked.open()) {
-                0 => Answered::Saves,
-                open => Answered::Marked { open },
+            return match held.map(|held| held.asked.open()) {
+                Some(0) => Answered::Saves,
+                Some(open) => Answered::Marked { open },
+                None => Answered::Stale,
             };
         }
         let target = self.path_for_vault_session(vault);
@@ -587,7 +568,6 @@ impl AppState {
         };
         // The next save or sync compares again, and somebody can answer
         // something else then.
-        self.decisions.forget_vault(vault);
         let message = format!("Merge blocked: {error}");
         match &*held.theirs {
             Theirs::Cloud { session, .. } => {
@@ -743,7 +723,7 @@ impl AppState {
         };
         if let Err(error) = can_be_merged(document.database(), &theirs) {
             let status = SyncStatus::Failed(format!("Merge blocked: {error}"));
-            self.forget_questions(session.vault, true);
+            self.nobody_asks(session.vault, true);
             self.apply_sync_status_for_session(target, session, status, cx);
             return;
         }
@@ -784,14 +764,14 @@ impl AppState {
         mut asked: Asked,
         cx: &mut Context<Self>,
     ) {
-        let mut stamp = None;
+        let (mut stamp, mut wish) = (None, None);
+        self.decisions.ready.remove(&vault);
         let before = self.decisions.held.remove(&vault);
         if let Some(before) = before.filter(|it| it.theirs.is_cloud() == theirs.is_cloud()) {
             asked.follow(&before.asked, before.way != Way::Asking);
             let is_like = before.way == Way::Asking && asked.is_like(&before.asked);
             stamp = is_like.then_some(before.stamp);
-        } else {
-            self.decisions.wishes.remove(&vault);
+            wish = before.wish;
         }
         if stamp.is_none() {
             cx.notify();
@@ -802,6 +782,7 @@ impl AppState {
             asked,
             way: Way::Asking,
             stamp: stamp.unwrap_or_else(|| self.decisions.next_stamp()),
+            wish,
         };
         self.decisions.held.insert(vault, held);
         if is_answered {
@@ -809,38 +790,13 @@ impl AppState {
         }
     }
 
-    /// A merge without a question settles what was asked about the copy in the
-    /// cloud, or about the file. It is on its way into the vault.
+    /// What was asked about the copy in the cloud, or about the file, has gone
+    /// without an answer: both have the same, a merge settles it, or something
+    /// lies there that can't be opened or merged. What somebody wanted to do
+    /// goes with it.
     pub(super) fn nobody_asks(&mut self, vault: VaultSessionId, about_the_cloud: bool) {
         if self.decisions.waits_for(vault, about_the_cloud).is_some() {
             self.decisions.held.remove(&vault);
-        }
-    }
-
-    /// Such a merge has ended. If the vault doesn't have it, somebody has
-    /// changed something in the meantime, or the save has failed. Nobody knows
-    /// when the next one comes, and an editor must not open hours later.
-    pub(super) fn a_merge_has_ended(&mut self, vault: VaultSessionId, installed: bool) {
-        if installed {
-            self.decisions.nothing_is_missing(vault);
-        } else if !self.decisions.held.contains_key(&vault) {
-            let wishes = &mut self.decisions.wishes;
-            wishes.retain(|of, wish| *of != vault || wish.is_ready);
-        }
-    }
-
-    /// The cloud has what the vault has.
-    pub(super) fn the_cloud_has_the_same(&mut self, vault: VaultSessionId) {
-        self.nobody_asks(vault, true);
-        self.decisions.nothing_is_missing(vault);
-    }
-
-    /// Another copy lies there than the one somebody is asked about, and it
-    /// can't be opened, or nothing can be merged with it. An answer would be
-    /// about something that is gone.
-    pub(super) fn forget_questions(&mut self, vault: VaultSessionId, about_the_cloud: bool) {
-        if self.decisions.waits_for(vault, about_the_cloud).is_some() {
-            self.decisions.forget_vault(vault);
         }
     }
 
@@ -849,7 +805,7 @@ impl AppState {
     pub(super) fn forget_the_cloud(&mut self, vault: VaultSessionId) {
         let held = self.decisions.held.get(&vault);
         if held.is_some_and(|held| held.theirs.is_cloud()) {
-            self.decisions.forget_vault(vault);
+            self.decisions.held.remove(&vault);
         }
     }
 

@@ -16,7 +16,9 @@ use super::answered::{Answer, Given};
 use super::common::told;
 use super::decide::{Content, FolderPlan, Moves, Place, Plan};
 use super::deleted::{self, Fate, Gone, Item, Record};
-use super::parts::{Mix, Part, has_a_cover_of_its_own, is_kept, is_usual, part_of_field};
+use super::parts::{
+    Mix, Part, has_a_cover_of_its_own, is_hidden, is_kept, is_open, is_usual, part_of_field,
+};
 use super::question::{Answers, Thing};
 use super::{
     ApplyError, Contents, Side, archive_the_losing_version, force_group_winner, is_future_dated,
@@ -219,7 +221,7 @@ pub(super) fn bring_across(
 fn copy(entry: &mut EntryMut<'_>, other: &EntryRef<'_>, part: &Part<String>) {
     match part {
         Part::Field(key) => {
-            let Some(value) = other.fields.get(key) else {
+            let Some(value) = other.fields.get(key).filter(|value| is_kept(value)) else {
                 entry.fields.remove(key);
                 return;
             };
@@ -234,9 +236,9 @@ fn copy(entry: &mut EntryMut<'_>, other: &EntryRef<'_>, part: &Part<String>) {
             entry.fields.insert(key.clone(), value);
         }
         Part::Hidden(key) => {
-            let is_hidden = other.fields.get(key).is_some_and(Value::is_protected);
-            if let (Some(here), true) = (entry.fields.get(key), other.fields.contains_key(key)) {
-                let value = with_cover(here.get(), is_hidden);
+            let there = other.fields.get(key).filter(|value| is_kept(value));
+            if let (Some(here), Some(there)) = (entry.fields.get(key), there) {
+                let value = with_cover(here.get(), there.is_protected());
                 entry.fields.insert(key.clone(), value);
             }
         }
@@ -247,7 +249,8 @@ fn copy(entry: &mut EntryMut<'_>, other: &EntryRef<'_>, part: &Part<String>) {
                 _ => false,
             };
             entry.fields.retain(|key, _| !belongs(key));
-            let theirs = other.fields.iter().filter(|(key, _)| belongs(key));
+            let theirs = other.fields.iter();
+            let theirs = theirs.filter(|(key, value)| belongs(key) && is_kept(value));
             let theirs = theirs.map(|(key, value)| (key.clone(), value.clone()));
             entry.fields.extend(theirs);
         }
@@ -296,8 +299,8 @@ pub(super) fn unite_the_covers(merged: &mut Database, sides: [&Database; 2], pla
             continue;
         };
         for side in sides.into_iter().flatten() {
-            for (key, _) in side.fields.iter().filter(|(_, value)| value.is_protected()) {
-                let open = entry.fields.get(key).filter(|value| !value.is_protected());
+            for (key, _) in side.fields.iter().filter(|(_, value)| is_hidden(value)) {
+                let open = entry.fields.get(key).filter(|value| is_open(value));
                 if let Some(open) = open.filter(|_| !has_a_cover_of_its_own(key)) {
                     let covered = with_cover(open.get(), true);
                     entry.fields.insert(key.clone(), covered);

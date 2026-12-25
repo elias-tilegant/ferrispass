@@ -33,8 +33,12 @@ impl Commands<'_, '_> {
     }
 
     /// What a command does before anything that covers the entry, or the entry
-    /// itself, may turn it away.
+    /// itself, may turn it away. That listens too, so macOS would offer the
+    /// command in the menu bar where the new window leaves it out.
     fn first<A: Action>(mut self, run: Run<A>) -> Self {
+        if self.left_out.has::<A>() {
+            return self;
+        }
         self.root = self.root.capture_action(self.cx.listener(run));
         self
     }
