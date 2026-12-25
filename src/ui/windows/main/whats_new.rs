@@ -5,7 +5,9 @@
 //! them again. Meanwhile nobody sees an entry, and no key means one
 //! (`on_screen.rs`). Whatever leads to something in the vault closes the page
 //! first: a place in the sidebar, a link, a new entry, the search, and a word
-//! in the head of the list.
+//! in the head of the list. The form of an entry and this page are never there
+//! together: the page is one of the ways out of the form, and a form that
+//! begins takes the page away.
 //!
 //! The page itself is in `windows/news.rs`. Without an open vault the window
 //! has no such view, and the shell shows the page alone.
@@ -32,12 +34,26 @@ pub(super) struct Opened {
 
 impl MainView {
     /// Shows the page, and nothing while a dialog lies over the window. This is
-    /// the one way in. An editor in the place of the entry has to refuse here
-    /// while something in it is not saved.
+    /// the one way in. The form of an entry asks first what is to become of
+    /// what is not saved.
     pub(crate) fn open_news(&mut self, about: About, window: &mut Window, cx: &mut Context<Self>) {
-        if self.session.is_none() || self.is_covered(cx) {
+        // Withdrawn since somebody asked. Then nothing here changes.
+        let is_there = NewsPane::has_something_to_say(&about, self.state.read(cx));
+        if self.session.is_none() || self.is_covered(cx) || !is_there {
             return;
         }
+        if !self.is_editing() {
+            return self.show_news(about, window, cx);
+        }
+        let shows = |main: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            // It can be withdrawn while somebody reads the question.
+            main.back_to_reading(window, cx);
+            main.show_news(about, window, cx);
+        };
+        self.leave_then(shows, window, cx);
+    }
+
+    fn show_news(&mut self, about: About, window: &mut Window, cx: &mut Context<Self>) {
         let open = self.whats_new.as_ref();
         if open.is_some_and(|open| open.pane.read(cx).is_about(&about)) {
             return self.focus_list(window, cx);
@@ -71,7 +87,6 @@ impl MainView {
                 })
             },
         };
-        // Withdrawn since somebody asked. Then nothing here changes.
         let Some(pane) = NewsPane::new(self.state.clone(), about, host, window, cx) else {
             return;
         };

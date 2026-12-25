@@ -2,12 +2,13 @@
 //!
 //! Many programs write into a vault, and people call things what they like.
 //! A name can be empty, or have nothing in it but spaces and marks nobody
-//! sees. Whether it can be read is decided here and nowhere else: a row, a
-//! page, the quick access panel and a message all ask, and say "Untitled" or
-//! leave the name out for the same names.
+//! sees. Whether it can be read is decided in one place, [`can_be_read`]: a
+//! row, a page, the quick access panel, the editor and a message all ask, and
+//! say "Untitled" or leave the name out for the same names.
 
 use gpui::SharedString;
 
+pub(crate) use crate::domain::can_be_read;
 use crate::domain::{shows_nothing, shows_nothing_alone, start_of, whole};
 use crate::keepass::repository::UNTITLED;
 use crate::tr;
@@ -20,12 +21,6 @@ pub fn cleaned(text: &str) -> String {
     text.chars()
         .filter(|c| !c.is_control() && !turns_direction(*c))
         .collect()
-}
-
-/// Whether there is anything in `name` that somebody could see. Of a very
-/// long one only the start is looked at, and the rest counts as something.
-pub fn can_be_read(name: &str) -> bool {
-    whole(name).is_none_or(|name| !name.chars().all(shows_nothing_alone))
 }
 
 /// `name` cleaned and without what nobody sees around it, or `None` when it

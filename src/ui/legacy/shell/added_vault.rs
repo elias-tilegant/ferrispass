@@ -71,7 +71,7 @@ impl AppShell {
 
     fn is_in_the_middle_of_something(&self, cx: &App) -> bool {
         self.waiting_lock(cx).is_some()
-            || self.entry_form_is_dirty(cx)
+            || self.has_an_unsaved_entry(cx)
             || matches!(
                 self.state.read(cx).overlay(),
                 Overlay::Connect

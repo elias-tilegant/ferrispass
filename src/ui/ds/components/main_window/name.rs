@@ -731,6 +731,8 @@ pub(super) struct Fitting {
     leaves_out: bool,
     /// Whether a shorter wording stands where the longest would end.
     at_the_end: bool,
+    /// Whether a wording stands in the middle of its room.
+    in_the_middle: bool,
     shown: Option<usize>,
 }
 
@@ -781,6 +783,7 @@ impl Fitting {
             after: None,
             leaves_out: false,
             at_the_end: false,
+            in_the_middle: false,
             shown: None,
         }
     }
@@ -809,6 +812,11 @@ impl Fitting {
     /// a line.
     pub fn at_the_end(mut self) -> Self {
         self.at_the_end = true;
+        self
+    }
+
+    pub fn in_the_middle(mut self) -> Self {
+        self.in_the_middle = true;
         self
     }
 
@@ -893,6 +901,9 @@ impl Element for Fitting {
             let mut origin = bounds.origin;
             if fits && self.at_the_end {
                 origin.x += bounds.size.width - wide;
+            }
+            if fits && self.in_the_middle {
+                origin.x += (bounds.size.width - wide) / 2.;
             }
             words.prepaint_at(origin, window, cx);
             if !fits || (self.leaves_out && at > 0) {

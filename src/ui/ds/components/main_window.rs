@@ -25,6 +25,7 @@ mod edit_bar;
 mod edit_head;
 mod edit_kinds;
 mod edit_password;
+mod edit_picks;
 mod edit_place;
 mod edit_rule;
 mod edit_words;
@@ -70,12 +71,11 @@ pub use edit_bar::{EditBar, SaveButton};
 pub use edit_head::{EditSays, EditTitle, SaysRoom};
 pub use edit_kinds::{KindChoice, KindPick, KindWords, KindsOpen};
 pub use edit_password::{OtherVersion, PasswordField};
+pub use edit_picks::Picks;
 pub use edit_place::{PlaceChoice, PlaceList, PlacePick, PlaceWord};
 pub use edit_rule::{RuleKind, RuleList, RulePick};
 pub use edit_words::AddLine;
-pub use editor::{
-    EditField, EditLine, EditNote, EditPart, HiddenField, RemovedField, Replaced, SelectField,
-};
+pub use editor::{EditField, EditLine, EditNote, EditPart, HiddenField, RemovedField, SelectField};
 pub use entry_head::{EntryTitle, EntryTop, FirstStep, Notice, NoticeTone};
 pub use entry_list::EntryList;
 pub use entry_row::{ENTRY_ROW, ENTRY_ROW_GAP, EntryRow, RowName, RowWord};

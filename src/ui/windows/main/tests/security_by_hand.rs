@@ -251,11 +251,11 @@ fn a_double_click_goes_one_step_into_another_vault(cx: &mut TestAppContext) {
     assert_eq!(app.vault_name(cx), "Work");
     app.wait(cx, Duration::from_millis(150));
     app.click_on(cx, "fp-main-action");
-    assert_eq!(app.overlay(cx), Overlay::None);
+    assert!(!app.is_editing(cx));
     app.wait(cx, Duration::from_secs(2));
     app.click_on(cx, "fp-main-action");
-    assert!(matches!(app.overlay(cx), Overlay::EditEntry { .. }));
-    app.close_dialog(cx);
+    assert_eq!(app.edited(cx).as_ref(), Some(&garden));
+    app.leave_the_editor(cx);
 
     let radio = app.lines(cx).iter().position(|line| line == "Radio");
     assert_eq!(radio, Some(3));
@@ -264,7 +264,7 @@ fn a_double_click_goes_one_step_into_another_vault(cx: &mut TestAppContext) {
     app.go_to_security(cx);
     app.keys(cx, "enter enter");
     assert_eq!(app.vault_name(cx), "Work");
-    assert!(matches!(app.overlay(cx), Overlay::EditEntry { .. }));
+    assert!(app.is_editing(cx));
 }
 
 /// Somebody whose keyboard is on the large button goes on with Return, and
@@ -288,7 +288,7 @@ fn a_key_on_the_large_button_goes_on_at_once(cx: &mut TestAppContext) {
         app.with(cx, |view, window, cx| view.press_advice(click, window, cx));
         assert_eq!(app.shown(cx).as_ref(), Some(&mail));
         app.keys(cx, "enter");
-        matches!(app.overlay(cx), Overlay::EditEntry { .. })
+        app.is_editing(cx)
     };
     app.wait(cx, Duration::from_secs(2));
     assert!(!press(cx, &click()));
@@ -346,9 +346,7 @@ fn quick_keys_end_on_the_entry_and_in_its_vault(cx: &mut TestAppContext) {
         assert_eq!(app.lines(cx)[1..], rows);
     }
     app.keys(cx, "home down enter");
-    let id = app.shown(cx).expect("an entry").as_str().to_string();
-    assert_eq!(app.title(cx).as_ref(), Some(&rows[1]));
-    assert_eq!(app.overlay(cx), Overlay::EditEntry { entry_id: id });
+    assert_eq!(app.edited(cx), Some(app.id(cx, &rows[1])));
 }
 
 /// A copy of a vault has the same ids, and only the folders of the vault that
@@ -557,9 +555,6 @@ fn the_large_button_means_the_entry(cx: &mut TestAppContext) {
     let app = open(cx, consultant());
     app.go_to_security(cx);
     let system = app.pick(cx, "NHQ 100");
-    let edits = Overlay::EditEntry {
-        entry_id: system.as_str().to_string(),
-    };
     let folder = app.folder_id(cx, "Nordhafen AG");
     for naming in [false, true] {
         app.keys_to_folder(cx, "Nordhafen AG");
@@ -574,8 +569,8 @@ fn the_large_button_means_the_entry(cx: &mut TestAppContext) {
         assert_eq!(app.shown(cx).as_ref(), Some(&system));
         app.click_on(cx, "fp-main-action");
         assert_eq!(app.naming(cx), None, "{naming}");
-        assert_eq!(app.overlay(cx), edits, "{naming}");
-        app.close_dialog(cx);
+        assert_eq!(app.edited(cx).as_ref(), Some(&system), "{naming}");
+        app.leave_the_editor(cx);
     }
 }
 
@@ -593,7 +588,7 @@ fn return_presses_no_button_of_a_page_that_is_not_there(cx: &mut TestAppContext)
     app.wait(cx, Duration::from_secs(2));
     app.keys(cx, "enter");
     assert_eq!(app.shown(cx), None);
-    assert_eq!(app.overlay(cx), Overlay::None);
+    assert!(!app.is_editing(cx) && app.overlay(cx) == Overlay::None);
 }
 
 // ------------------------------------------------- the end of the list --

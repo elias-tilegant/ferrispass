@@ -328,6 +328,35 @@ fn a_version_that_is_the_same_has_no_button() {
     assert!(window.vm.press_bring_back(Instant::now()) == BringsBack::Nothing);
 }
 
+/// The last change of the entry is on its way into the file, or did not get
+/// there. The page says so in the place of the button, and has it again as soon
+/// as the file has the change.
+#[test]
+fn nothing_comes_back_while_a_change_waits_for_the_file() {
+    let mut window = open_shop();
+    let shop = window.vm.selected().expect("the shop").clone();
+    window.change(|document| {
+        let mut editing = document.edit_entry(shop.as_str()).expect("the shop");
+        let opened = editing.in_vault().expect("the shop");
+        let (mut mine, folder) = (opened.fields().clone(), opened.group_id().to_string());
+        mine.notes = "Closed on Mondays.".into();
+        let saved = document.save_editing(&mut editing, &mine, &folder, None, false);
+        saved.expect("it is in the open vault");
+    });
+    window.refresh();
+    window.open_versions();
+    window.open_version(1);
+    let why = "Your last change to this entry is not saved yet. After that you can bring back \
+               an earlier version.";
+    assert!(window.version().1.back == WayBack::None(why.into()));
+    assert!(window.vm.press_bring_back(Instant::now()) == BringsBack::Nothing);
+
+    window.change(|document| document.note_in_file(document.generation()));
+    assert!(window.refresh().page);
+    assert_eq!(window.version().1.number, 1, "it stays open");
+    assert!(matches!(window.version().1.back, WayBack::Offered { .. }));
+}
+
 /// A vault that keeps fewer versions, or none.
 #[test]
 fn what_a_vault_does_not_keep_is_said_first() {
@@ -726,6 +755,38 @@ fn a_version_counts_what_it_leaves_out_by_its_own_kind() {
     window.open_versions();
     window.open_version(0);
     assert!(window.version().0.left_out == left_out);
+}
+
+/// A card has lines of its own. A version calls them what the page does and
+/// shows no more of them, whatever the file says about them.
+#[test]
+fn a_version_of_a_card_has_its_words_and_its_dots() {
+    let mut window = open(vault(|root| {
+        new("Buchladen")
+            .field("Number", "0000111122223333")
+            .field("CVV", "123")
+            .field("PIN", "0815")
+            .field("Holder", "Nele Weiss")
+            .add(root);
+    }));
+    window.pick("Buchladen");
+    window.change(|document| {
+        change_shop(document, |mut entry| {
+            step(&mut entry, at(22, 9, 0), |entry| {
+                entry.set_unprotected("Number", "0000111122224444");
+                entry.set_unprotected("CVV", "456");
+            });
+        });
+    });
+    window.refresh();
+    assert!(window.entry().kind == ListKind::Card);
+    window.open_versions();
+    let what = window.versions().rows[0].what.to_string();
+    assert_eq!(what, "Card number and Security code");
+    window.open_version(0);
+    let fields = &window.version().0.fields;
+    let is_hidden = fields.iter().map(FieldVm::is_secret);
+    assert_eq!(is_hidden.collect::<Vec<_>>(), [true, true, true, false]);
 }
 
 /// The list grows in the state of the vault it was opened in. A change that

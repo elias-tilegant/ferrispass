@@ -231,26 +231,6 @@ pub(crate) fn holds_something(cx: &mut TestAppContext) -> bool {
     has_read || !typed(cx).is_empty() || step(cx).is_some()
 }
 
-/// Types the title of a new entry into the editor of the main window.
-pub(crate) fn begin_an_entry(
-    cx: &mut TestAppContext,
-    state: &Entity<AppState>,
-    main: AnyWindowHandle,
-) {
-    state.update(cx, |state, cx| {
-        state.open_overlay(crate::app::Overlay::AddEntry, cx)
-    });
-    let typed = main.update(cx, |_, window, cx| {
-        let title = crate::app::with_shared_shell(cx, |shell, cx| {
-            shell.mark_entry_form_pristine(cx);
-            shell.new_entry_title_input().clone()
-        });
-        let title = title.expect("its shell");
-        title.update(cx, |title, cx| title.set_value("Router", window, cx));
-    });
-    typed.expect("the main window");
-}
-
 pub(crate) fn run(cx: &mut TestAppContext, act: vault_vm::Act, vault: &Path) {
     with(cx, |view, window, cx| view.run(act, vault, window, cx));
 }

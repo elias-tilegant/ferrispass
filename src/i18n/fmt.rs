@@ -36,8 +36,9 @@ pub fn date<Tz: TimeZone>(at: &DateTime<Tz>) -> String {
     format(at, Style::Date)
 }
 
-/// A date written out, for paper: "28. Oktober 2026" or "October 28, 2026".
-/// In `language` and not in that of macOS, like the text around it.
+/// A date written out: "28. Oktober 2026" or "October 28, 2026". For paper, and
+/// for a day that somebody can type, so that what stands there can be read
+/// again. In `language` and not in that of macOS, like the text around it.
 pub fn written_date(date: NaiveDate, language: Language) -> String {
     let month = date.month0() as usize;
     match language {

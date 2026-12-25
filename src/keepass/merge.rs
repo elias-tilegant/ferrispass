@@ -1381,6 +1381,14 @@ pub(super) struct Contents {
     pictures: HashMap<CustomIconId, [u8; 32]>,
 }
 
+#[cfg(test)]
+impl Contents {
+    /// Nothing has been read yet.
+    pub(super) fn is_empty(&self) -> bool {
+        self.attachments.is_empty() && self.pictures.is_empty()
+    }
+}
+
 /// A digest over everything an archived version carries, matching what
 /// `entry_content_eq` compares for a current one.
 ///
@@ -1485,7 +1493,7 @@ pub(super) fn history_version_digest(version: &EntryRef<'_>, contents: &mut Cont
 /// How far ahead of our clock a `last_modification` may sit and still count
 /// as evidence. Covers ordinary drift between two machines; past it the
 /// timestamp is a claim about the future, not a record of the past.
-const MAX_CLOCK_SKEW: chrono::TimeDelta = chrono::TimeDelta::minutes(10);
+pub(super) const MAX_CLOCK_SKEW: chrono::TimeDelta = chrono::TimeDelta::minutes(10);
 
 /// Returns the strictly-newer side, or `None` when the timestamps are tied,
 /// one is missing, or one sits implausibly far in the future (all ambiguous -
@@ -3237,7 +3245,7 @@ fn entry_to_snapshot(e: &EntryRef<'_>) -> EntrySnapshot {
             modified: e.times.last_modification,
             tags: e.tags.clone(),
             custom_data: e.custom_data.clone(),
-            custom_fields: collect_custom_fields(e),
+            custom_fields: collect_custom_fields(&e.fields),
             autotype: e.autotype.clone(),
             foreground_color: e.foreground_color.clone(),
             background_color: e.background_color.clone(),
@@ -9795,6 +9803,39 @@ mod tests {
                 let merged = merged_with(local, remote, Side::Local);
                 assert_eq!(earlier_notes(&merged, id), ["a", "a"], "{what}");
             }
+        }
+    }
+
+    /// Two devices change the password of one entry in the same second. Whoever
+    /// is asked loses neither: the one that is not taken is an earlier version
+    /// on both devices, and nobody is asked twice.
+    #[test]
+    fn what_loses_against_a_change_of_the_same_second_is_an_earlier_version() {
+        let mut base = Database::new();
+        let id = add(&mut base, "GitHub", "the first one");
+        let [now, before] = [0, 60].map(|ago| Times::now() - chrono::TimeDelta::seconds(ago));
+        base.entry_mut(id).expect("entry").times.last_modification = Some(before);
+        let changed = |password: &str| {
+            let mut changed = base.clone();
+            let mut entry = changed.entry_mut(id).expect("entry");
+            history::archive(&mut entry);
+            entry.set_protected(fields::PASSWORD, password);
+            entry.times.last_modification = Some(now);
+            changed
+        };
+        let (ours, theirs) = (changed("ours"), changed("theirs"));
+        for (side, kept, lost) in [
+            (Side::Local, "ours", "theirs"),
+            (Side::Remote, "theirs", "ours"),
+        ] {
+            assert_eq!(diff(&ours, &theirs).conflicts.len(), 1, "somebody is asked");
+            let merged = merged_with(&ours, &theirs, side);
+            let entry = merged.entry(id).expect("entry");
+            assert_eq!(entry.get(fields::PASSWORD), Some(kept));
+            assert_eq!(earlier_passwords(&merged, id), ["the first one", lost]);
+            assert!(!diff(&theirs, &merged).needs_a_decision());
+            let there = merged_with(&theirs, &merged, Side::Local);
+            assert_eq!(earlier_passwords(&there, id), ["the first one", lost]);
         }
     }
 

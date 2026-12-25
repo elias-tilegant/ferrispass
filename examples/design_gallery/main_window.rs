@@ -29,7 +29,8 @@ use ferrispass::ui::ds::tokens::dimension;
 use ferrispass::ui::ds::typography::{TextStyle, TextStyled as _, u};
 use gpui::{
     AnyElement, App, AppContext as _, Div, Entity, FocusHandle, Hsla, InteractiveElement as _,
-    IntoElement, ParentElement as _, ScrollHandle, SharedString, Styled as _, Window, div, px,
+    IntoElement, ParentElement as _, RenderOnce, ScrollHandle, SharedString, Styled as _, Window,
+    div, px,
 };
 use gpui_component::input::InputState;
 use zeroize::Zeroizing;
@@ -61,6 +62,7 @@ pub struct Samples {
     fields: editor::Fields,
     focus: [FocusHandle; 5],
     scroll: [ScrollHandle; 3],
+    lists: HangRoom,
     /// Whether a state of the editor shows a ring where the keyboard is in it.
     /// Not for somebody who goes through the window with Tab.
     pub rings: bool,
@@ -81,10 +83,17 @@ impl Samples {
             fields: editor::Fields::new(narrow, window, cx),
             focus: std::array::from_fn(|_| cx.focus_handle()),
             scroll: std::array::from_fn(|_| ScrollHandle::new()),
+            lists: HangRoom::default(),
             rings: true,
             icons: Site::ALL.map(|site| custom_icon::decode(&site_icon(site))),
             days: security::Days::new(cx),
         }
+    }
+
+    /// The input behind a field of the editor.
+    #[cfg(test)]
+    pub fn field(&self, key: &str) -> &Entity<InputState> {
+        self.fields.line(key)
     }
 
     fn website(&self, site: Site) -> EntryTile {
@@ -777,6 +786,18 @@ pub fn entries(samples: &Samples, scene: Scene, focused: bool, cx: &App) -> Div 
     list_of(samples, head, groups, focused)
 }
 
+/// The first row of a list with none selected. It has the ring while the
+/// keyboard is in the list, as in the app.
+#[derive(IntoElement)]
+struct FirstRow(EntryRow, FocusHandle);
+
+impl RenderOnce for FirstRow {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        let has_keys = self.1.is_focused(window) && window.last_input_was_keyboard();
+        self.0.ringed(has_keys)
+    }
+}
+
 /// A list of `groups` under `head`. A group without a name has no head.
 fn list_of(
     samples: &Samples,
@@ -785,6 +806,8 @@ fn list_of(
     focused: bool,
 ) -> Div {
     let count = groups.iter().map(|(_, rows)| rows.len()).sum();
+    let mut rows = groups.iter().flat_map(|(_, rows)| rows);
+    let none_selected = !rows.any(EntryRow::is_selected);
     let mut at = 0;
     let mut list = EntryList::new(
         "entries",
@@ -802,6 +825,11 @@ fn list_of(
                 row
             } else {
                 row.list_focused(false)
+            };
+            let row = if none_selected && at == 0 {
+                FirstRow(row, samples.focus[3].clone()).into_any_element()
+            } else {
+                row.into_any_element()
             };
             // Rows of two lines stand 2 apart.
             list = list.child(
@@ -1076,7 +1104,7 @@ fn wifi_entry(samples: &Samples, shape: EntryShape, _: &App) -> EntryColumn {
         FieldLine::text(
             "network",
             shape,
-            ferrispass::tr!("main.edit.network"),
+            ferrispass::tr!("editor.label.network"),
             "Hausboot-5G",
         )
         .on_copy(say("Netzwerk kopieren", "Copy network"), |_, _, _| {}),

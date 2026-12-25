@@ -7,6 +7,7 @@ use crate::app::actions::LockVault;
 use crate::app::services::menubar;
 use crate::app::start::purpose::Way;
 use crate::app::{Overlay, with_shared_shell};
+use crate::ui::windows::main::tests::unsaved;
 use crate::ui::windows::settings::tests as options;
 
 const WORK: &str = "/nonexistent/ferrispass-one-more-tests/Work.kdbx";
@@ -47,13 +48,6 @@ fn is_listed(cx: &mut TestAppContext, app: &Start, vault: &Path) -> bool {
     })
 }
 
-fn has_a_draft(cx: &mut TestAppContext) -> bool {
-    let is_dirty = |cx: &mut App| {
-        with_shared_shell(cx, |shell, cx| shell.entry_form_is_dirty(cx)).expect("a shell")
-    };
-    cx.update(is_dirty)
-}
-
 // --------------------------------------------- a lock that asks first --
 
 /// Every way to a lock that somebody can choose.
@@ -87,7 +81,7 @@ fn a_lock_that_asks_first_leaves_nothing_typed(cx: &mut TestAppContext) {
         let settings = open_settings(cx, Some(Path::new(WORK)));
         options::begin_to_change_the_password(cx, TYPED);
         assert_eq!(options::typed(cx), TYPED);
-        options::begin_an_entry(cx, &app.state, main);
+        unsaved::begin(cx, main);
         let pages = cx.update(|cx| first_start::running(cx)).unwrap();
 
         let press = |cx: &mut TestAppContext, window| {
@@ -121,11 +115,13 @@ fn a_lock_that_asks_first_leaves_nothing_typed(cx: &mut TestAppContext) {
             "{by:?}"
         );
         assert!(!holds(cx), "{by:?}: the keys are free");
-        assert!(is_unlocked(cx, &app) && has_a_draft(cx), "{by:?}");
+        assert!(
+            is_unlocked(cx, &app) && unsaved::is_asked_about(cx),
+            "{by:?}"
+        );
         assert!(is_in_front(cx, main), "{by:?}: it asks");
 
-        cx.simulate_keystrokes(main, "cmd-l");
-        cx.run_until_parked();
+        unsaved::give_up(cx, main);
         assert!(!is_unlocked(cx, &app), "{by:?}: that was the answer");
     }
 }
@@ -138,13 +134,13 @@ fn a_lock_that_asks_first_takes_the_words_of_a_first_start(cx: &mut TestAppConte
     let app = first_start(cx, state);
     app.with_a_vault(cx, "Noch abzuschreiben");
     let main = open_main(cx);
-    options::begin_an_entry(cx, &app.state, main);
+    unsaved::begin(cx, main);
     to_the_front(cx, app.window);
     app.keys(cx, "cmd-l");
     cx.run_until_parked();
     app.on(cx, Step::Sheet);
     assert!(!app.flow(cx, FirstStart::holds_a_secret));
-    assert!(is_unlocked(cx, &app) && has_a_draft(cx));
+    assert!(is_unlocked(cx, &app) && unsaved::is_asked_about(cx));
     assert!(is_in_front(cx, main));
 }
 
@@ -169,11 +165,14 @@ fn a_lock_that_asks_first_ends_a_sign_in(cx: &mut TestAppContext) {
         }
         unlock_another(cx, &app);
         let main = open_main(cx);
-        options::begin_an_entry(cx, &app.state, main);
+        unsaved::begin(cx, main);
         to_the_front(cx, app.window);
         app.keys(cx, "cmd-l");
         cx.run_until_parked();
-        assert!(is_in_front(cx, main) && has_a_draft(cx), "it asks");
+        assert!(
+            is_in_front(cx, main) && unsaved::is_asked_about(cx),
+            "it asks"
+        );
         assert_eq!(app.page(cx), super::Page::Join(JoinPage::Link), "{is_in}");
         app.view.read_with(cx, |view, cx| {
             let join = view.joins(cx).expect("the pages for it");

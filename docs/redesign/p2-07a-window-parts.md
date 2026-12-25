@@ -84,11 +84,13 @@ Names come from people and labels in several languages, so any of them can be to
 | A host, an id | Is cut in its middle, with a tooltip. No dot, dash or space is left beside the ellipsis | `CutValue::new` |
 | A verb | Its short words, then no words but its glyph, then cut; with a tooltip each time | `QuietVerb` |
 | What a copy says beside its value | The short sentence, then none. VoiceOver reads the long one | `Fitting` |
-| The dots of a secret | Get fewer, before a word or a verb beside them is cut. They say no length | `FieldLine`, `HiddenField` |
+| The dots of a secret | Get fewer, before a word or a verb beside them is cut. They say no length | `FieldLine`, `HiddenField`, `PasswordField` |
+| Typed text in a field | Fades at its end until somebody is in the field. A hidden secret does not | `EditField` |
+| The kinds of a new entry | Stand closer, then one word opens a list of them | `KindWords` |
 | The ring of a code | Is left out whole, before anything beside it is cut | `Yielding` |
 | The verb that clears a copy | Is cut at its end, with a tooltip. Beside a shown secret it is left out whole, so that the secret does not move | `FieldLine` |
 
-A part never lies on another, and nothing reaches out of its line. Where a line has room for some of its parts, the rest goes on below: the fields of an `EditLine`, each with its label, and the verbs of an `EditBar`.
+A part never lies on another, and nothing reaches out of its line. Where a line has room for some of its parts, the rest goes on below: the fields of an `EditLine`, each with its label, the words of an `AddLine`, and the question of an `EditBar` under its answers. In a narrow entry the verbs of that bar lose their keys, the count its long words.
 
 A name written from right to left starts at the right and fades at the left.
 
@@ -96,18 +98,40 @@ A control without a handler is no stop for Tab and has no hand for a pointer.
 
 ## The editor
 
-The same axis. The edge of a field is 10 further out than its text, so a value does not move when the entry is edited.
+The same axis. A field starts 11 before the axis, so a value stays where it is when somebody starts to edit. Tile, name, user and password do not move; `nothing_jumps_when_somebody_starts_to_edit` measures it.
 
 | Part | For | Not for |
 |---|---|---|
-| `EditBar` | How much is not saved, Cancel and Save, and in the same place the question on leaving. The short words stand wherever the long ones have no room. In the stacked entry the count is left out, the question gets a line under its answers, and so does one that is too long to stand beside them | A dialog. Nothing covers the window |
-| `EditTitle` | Tile, title and up to two picks | A third pick, which gets an `EditLine` |
-| `EditLine` | A label with one field, or a few short ones beside each other, which go on in a second line without room. A changed value has a heavier label, also the second or third of a line | Two long fields: each needs its line |
-| `EditField` | Typing: one line, several lines, or a frame around an input of the caller's. A press anywhere in the frame is one in the field | The secret itself: it comes in a `SecretInput`, which wipes its text, through `EditField::framing` |
-| `HiddenField` | A secret nobody has started to change | A secret that shows or is typed, for which there is `EditField::framing` |
-| `SelectField` | A value to pick. It opens nothing itself | Free text |
-| `EditNote` | A wrong value, whom a change reaches, whether the entry is complete | A failure to save, for which there is `Notice` |
+| `EditBar` | How much is not saved, Cancel and Save. In the same place the question on leaving, `EditBar::asks`, and the three ways on after a save that failed, `EditBar::failed` | A dialog. Nothing covers the window |
 | `SaveButton` | Saving. Calm while something is wrong, and then it leads there | Any other button |
+| `EditTitle` | Tile and name, and under it a word for the kind and one for the place | A third word, which gets an `EditLine` |
+| `KindWords` | What the entry is. A new one has the kinds as words while they fit beside the axis, otherwise one word opens a list of them | Deciding which kinds there are: it shows what it is given |
+| `PlaceWord` with a `PlaceList` | The vault and the folder in one word, with a plain list, or with a tree and a line to search in | Moving the entry: the caller does that when it saves |
+| `EditSays` | One sentence about the whole entry, in the room the main action has while it is read: what is missing, that it changed elsewhere, that saving failed. The names in it lead to their fields | A wrong value, which says so under its field |
+| `EditLine` | A label with one field, or a few short ones beside each other, which close up first and then go on in a second line | Two long fields: each needs its line |
+| `EditField` | Typing: one line, several lines, or a frame around an input of the caller's. A press anywhere in the frame is one in the field | A password, for which there is `PasswordField` |
+| `HiddenField` | A hidden secret with tools of the caller's, such as the key of a one-time code. Typing or pasting replaces all of it | A password or a number, for which there is `PasswordField` |
+| `PasswordField` | The password: hidden, shown, typed or empty, with the eye and the die. Without the die it is the field for the number, the PIN and the security code of a card | Making passwords: it says that the die was pressed |
+| `RuleList` | What the die rolls: the kind with an example, the length, symbols, and how strong the last one is | A page of settings |
+| `OtherVersion` | The value from elsewhere under the field, with the verb that takes it | A choice between two entries |
+| `SelectField` | A value to pick. It opens nothing itself | Free text |
+| `EditNote` | A line under a field: a hint, what was rolled, or what is wrong with the value | A failure to save, for which there is `EditSays::failed` |
+| `RemovedField` | What becomes of a value somebody removed, where its field was, with the arrow that brings it back. Is another field with the same label left, an `EditNote` under that one says it | A question whether to remove it |
+| `AddLine` | What the entry can have besides, a word each | What it has already |
+
+A changed value has a dark, heavier label and an arrow in its field that takes this one change back: `changed` and `on_undo` of every field, and of the words under the name. Color is not needed to see it.
+
+The notice after a new password was saved is a `Notice` of the reading view. With two verbs they stand below its sentence.
+
+### The die
+
+After a roll the die in the password field shows another side, never the same twice in a row. After a click it hops and turns once. After a key, while VoiceOver runs, with Reduce Motion, and near a production sign-in with `PasswordField::still`, only the side changes. The new password is there at once and nothing waits for the die.
+
+### Lists
+
+A list hangs under the word or field that opened it, over everything beside it. The keyboard is on the list, which marks one row; the arrow keys and the pointer move the same mark. Return takes the row, Escape and a press outside close the list. A letter goes to the next row that starts with it, a digit takes the row that shows it.
+
+An entry cuts off what hangs out of it, so a list near its lower edge needs room. `HangRoom` gives it: the caller hands the same one to `EntryColumn::lists` and to the parts that have lists, and the entry scrolls as far as the list needs.
 
 ## Controls
 
@@ -124,6 +148,9 @@ The same axis. The edge of a field is 10 further out than its text, so a value d
 - A one-time code never reaches a part. The line shows how long it holds.
 - A shown secret has no tooltip, however long it is. It wraps instead.
 - `FieldLine` has no `Debug`.
+- `PasswordField::revealed` and `OtherVersion::revealed` take a secret in the same way, and `assistive` holds for them too. While somebody types, the password is in the caller's `SecretInput`, which wipes itself; `SecretInput::in_password_field` takes its frame and its own eye away.
+- The number of a card, its PIN and its security code are secrets like a password: `FieldLine::number` and `PasswordField::number`. The number shows in groups of four if it has 13 to 19 digits, and as it was typed otherwise: a library card is a card too. A copy has no groups, so the caller copies the value and not what shows.
+- `HiddenField` and `PasswordField` say that somebody typed or pasted over a hidden secret, `Replaced`. Nothing of the old one is left then.
 
 ## Focus and VoiceOver
 
@@ -145,13 +172,13 @@ What happens without a key press is read out by itself, once:
 | What is new in the list | Politely | `Voice::News` |
 | Saved, or how much a search found | Politely, when the window says so | `Announcement` |
 | The question on leaving, and the one before a production system | At once | `EditBar::asks`, `StateLine::asks`, `StateLine::confirms` |
-| A wrong value | At once | `EditNote::wrong` |
-| A failed save | At once | `Notice` in the tone `Danger` |
+| The count of changes, a line under a field, what is missing, and how strong a rolled password is, once when they change | Politely | `EditBar`, `EditNote`, `EditSays`, `RuleList::says` |
+| A failed save | At once | `EditSays::failed`, and `Notice` in the tone `Danger` |
 | A sync that needs somebody | At once, when the window says so | `Announcement::at_once` |
 
 `announced` in `nodes.rs` makes such a line. It is a text with a value and a live node, not a node with the role status or alert. AccessKit reads out the value of a live node on a Mac and nothing else, and makes a group of either role. The text must not count down, or VoiceOver would read each second: the parts take the sentence apart from the words with the seconds on the screen, and it says "cleared in 10 seconds" for as long as the copy runs.
 
-A notice of another tone, the count in the editor and what is still missing are read in their place and not by themselves. They stand there from the start, and somebody would hear them with every entry they open.
+A notice of another tone and what the reading view says is missing are read in their place and not by themselves. They stand there from the start, and somebody would hear them with every entry they open. In the editor the same kind of line answers what somebody just did.
 
 ## Tokens
 
@@ -173,7 +200,8 @@ A second color world changes the `ground.*` values and nothing else.
 | Main window, many folders | The same with 14 folders, so that the sidebar scrolls |
 | Main window, a private vault | A private person's: mail, films, books, a bank, the Wi-Fi and a note, with the folders "Family" and "Finances" |
 | Main window, no folders | The same without a folder and without a sync. The entry that is open says nothing about its kind, because it is not certain |
-| Main window, the editor | The consultant's entry while it is edited, with the keyboard in the password |
+| Editor parts | Every part of the editor in every state, in a wide and a narrow entry |
+| Editor, ... | One page for each state of the editor, at 1180 by 760 and at 900 by 600. First the entries of a private person, then those of a consultant. |
 | Main window, long names | The parts with long German words, a name of 60 characters, none, an emoji and an Arabic one, in an entry 350, 521, 551 and 601 wide |
 
 Names, hosts and icons are made up. The lock button is the chest, `Chest`, whose lid shuts under the pointer; a locked vault has the shut one at its end.
@@ -201,7 +229,7 @@ Names, hosts and icons are made up. The lock button is the chest, `Chest`, whose
 | The row the keys come to is in view and clear of the fade | `the_row_the_keys_come_to_is_in_view` |
 | An entry fades at its lower edge without a handle of the caller's | `a_column_fades_without_a_handle_of_the_callers` |
 | A control answers Return, Space and a click, and one without a handler is no stop | `the_controls_work_from_the_keyboard`, `the_line_of_the_sync_works_from_the_keyboard`, `a_control_without_a_handler_is_no_stop` |
-| The focus is always seen | `a_list_without_a_row_to_stand_on_shows_the_focus`, `an_empty_zone_is_no_stop`, `a_hidden_field_shows_its_focus_and_covers_no_verb`, `the_search_keeps_the_focus`, `the_focus_stays_on_a_system_that_was_opened` |
+| The focus is always seen | `a_list_without_a_row_to_stand_on_shows_the_focus`, `an_empty_zone_is_no_stop`, `a_hidden_field_shows_its_focus_and_covers_no_tool`, `the_ring_follows_the_input`, `the_search_keeps_the_focus`, `the_focus_stays_on_a_system_that_was_opened` |
 | A press reaches what is seen under it | `the_head_that_sticks_keeps_its_clicks`, `a_press_that_leaves_the_chevron_opens_nothing`, `all_of_a_field_takes_a_press` |
 | What is cut can be read whole | `a_title_can_be_read_whole`, `a_fact_can_be_read_whole`, `long_words_stay_in_the_button_and_beside_it`, `a_long_kind_keeps_off_the_pick`, `a_legend_leaves_vaults_out_and_crushes_none` |
 | Nothing lies on anything else | `a_long_label_takes_more_lines`, `the_lines_end_at_one_edge`, `the_landscape_stands_under_the_label`, `a_notice_keeps_its_sign_beside_the_sentence`, `the_first_step_keeps_its_name`, `the_words_of_a_copy_keep_to_their_room`, `no_column_reaches_into_the_next`, `the_bar_has_room_for_long_words`, `fields_go_on_below_with_their_labels`, `every_word_of_a_row_keeps_its_room`, `a_name_keeps_its_room_at_every_depth` |
@@ -211,6 +239,17 @@ Names, hosts and icons are made up. The lock button is the chest, `Chest`, whose
 | The middle is cut cleanly, and as little of it as possible | `nothing_stands_beside_the_ellipsis`, `a_value_without_its_middle_fills_its_room` |
 | The sidebar takes no room from the entry | `the_sidebar_grows_into_free_room_only` |
 | The samples of a private person say nothing about work | `a_private_vault_says_nothing_about_work` |
+| From reading to editing nothing moves | `nothing_jumps_when_somebody_starts_to_edit`, `a_value_stays_where_it_was`, `a_line_is_as_high_as_one_that_is_read`, `a_sentence_moves_nothing` |
+| One change can be taken back | `the_arrow_takes_one_change_back`, `the_tools_of_two_fields_are_apart` |
+| What was removed says what becomes of it, in its place | `a_removed_field_leaves_its_line` |
+| The number of a card has groups of four, and any other is shown as it was typed | `the_number_of_a_card_has_groups_of_four`, `the_number_of_a_card_shows_in_groups`, `the_number_of_a_card_is_read_in_groups` |
+| Typed text fades instead of being cut, and nothing measures a hidden secret | `a_long_text_fades_until_somebody_is_in_it`, `the_input_of_the_caller_fades_as_well` |
+| The die is quick, and still where it has to be | `the_die_rolls`, `the_die_is_still_near_production` |
+| A list has one mark and keeps its keys to itself | `one_mark_for_the_keys_and_the_pointer`, `the_keys_of_a_list`, `a_list_leaves_the_keys_of_the_window` |
+| A list has room in the entry | `an_entry_makes_room_for_its_list` |
+| The kinds end with the fields below them | `the_words_end_with_the_fields` |
+| The rule for SAP GUI is there for an SAP system only | `sap_gui_is_for_sap_systems` |
+| The editor takes no color from the ground | `the_editor_takes_nothing_from_the_ground` |
 | A copy moves nothing | `a_copy_does_not_move_the_lines`, `a_shown_secret_does_not_move_when_it_is_copied`, `the_state_line_moves_nothing` |
 
 Each of these was made to fail once by taking its rule out:

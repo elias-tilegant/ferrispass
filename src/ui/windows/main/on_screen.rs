@@ -193,8 +193,12 @@ pub(super) struct Noticed {
 }
 
 impl MainView {
+    /// The entry on the page. While one is edited there is none: what is in the
+    /// form is not what is saved.
     pub(super) fn the_entry(&self) -> Option<TheEntry> {
-        if self.shows_news() {
+        // The form has the page, and its verbs have a way of their own
+        // (`edit/answer.rs`).
+        if self.is_editing() || self.shows_news() {
             return None;
         }
         let (key, in_trash, starred) = match self.vm.page()? {
@@ -208,6 +212,13 @@ impl MainView {
             starred,
             trash_is_off: self.vm.trash_is_off(),
         })
+    }
+
+    /// The page of the versions, unless a new entry or the page about a version
+    /// has its place.
+    pub(super) fn the_versions(&self) -> Option<TheVersions> {
+        let hidden = self.is_editing() || self.shows_news();
+        self.vm.the_versions().filter(|_| !hidden)
     }
 
     pub(super) fn the_buttons(&self) -> Option<TheButtons> {
@@ -229,17 +240,14 @@ impl MainView {
 
     /// A question has its answers where that button is.
     pub(super) fn the_advice(&self) -> Option<TheAdvice> {
-        if self.vm.asks() || self.deleting.is_some() || self.shows_news() {
+        let hidden = self.is_editing() || self.shows_news();
+        if self.vm.asks() || self.deleting.is_some() || hidden {
             return None;
         }
         Some(TheAdvice {
             entry: self.the_entry(),
             does: self.advised()?,
         })
-    }
-
-    pub(super) fn the_versions(&self) -> Option<TheVersions> {
-        self.vm.the_versions().filter(|_| !self.shows_news())
     }
 
     /// What ⌘Z takes back. The head of the list says it.

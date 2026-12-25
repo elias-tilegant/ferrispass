@@ -461,6 +461,7 @@ impl Texts {
             read,
             changed: _,
             asks: _,
+            edit_waits: _,
         } = versions;
         self.key(key);
         let read = read.iter().flat_map(|read| &read.list.list);

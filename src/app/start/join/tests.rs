@@ -58,12 +58,16 @@ fn at_the_list() -> Join {
     join.sign_in().unwrap();
     join.code_came(code());
     assert_eq!(join.signed_in(account()), Some(Ask::List));
-    join.listed(vec![
+    join.listed(three());
+    join
+}
+
+fn three() -> Vec<DriveItemHit> {
+    vec![
         file("Team Beratung", "Beratung/Dokumente"),
         file("Projekt Hafen", "Projekte/Zug%C3%A4nge"),
         file("Umzug", "Verwaltung/Shared%20Documents"),
-    ]);
-    join
+    ]
 }
 
 #[test]
@@ -164,6 +168,58 @@ fn without_a_link_there_is_a_list_to_search() {
     join.type_search("gibt es nicht");
     assert!(join.choices().is_empty());
     assert_eq!(join.take(), None);
+}
+
+/// Something held "Use this one" up. Once that is out of the way the same vault
+/// is fetched, and once only.
+#[test]
+fn what_was_held_up_is_taken_again() {
+    let (mut join, file) = held_up();
+    assert_eq!(join.take_held_up(), Some(Ask::Fetch(file)));
+    assert_eq!(join.take_held_up(), None, "it is on its way");
+    join.fetch_is_over();
+    assert_eq!(join.take_held_up(), None, "nobody wants it any more");
+}
+
+/// By the time nothing is in the way any more, somebody can want something
+/// else. Being on the same page again is not the same as having pressed there.
+#[test]
+fn what_nobody_wants_any_more_is_not_taken() {
+    type Since = fn(&mut Join);
+    let since: [(&str, Since); 5] = [
+        ("another one", |join| join.choose(2)),
+        ("left", |join| {
+            join.back();
+        }),
+        ("left, and back", |join| {
+            join.back();
+            join.listed(three());
+            join.choose(1);
+        }),
+        ("taken by hand", |join| {
+            join.take().expect("it can be pressed again");
+        }),
+        ("taken by hand, and that is over", |join| {
+            join.take().expect("it can be pressed again");
+            join.fetch_is_over();
+        }),
+    ];
+    for (what, since) in since {
+        let (mut join, _) = held_up();
+        since(&mut join);
+        assert_eq!(join.take_held_up(), None, "{what}");
+    }
+}
+
+/// The second vault of the list was taken, and something came first.
+fn held_up() -> (Join, Box<DriveItemHit>) {
+    let mut join = at_the_list();
+    join.choose(1);
+    let Some(Ask::Fetch(file)) = join.take() else {
+        panic!("there is a vault to take");
+    };
+    join.is_held_up((*file).clone());
+    (join, file)
 }
 
 #[test]

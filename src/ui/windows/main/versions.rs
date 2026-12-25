@@ -357,7 +357,12 @@ impl MainView {
                     Ok(BroughtBack::WouldLoseNow) => self.asks_about_the_version(window, cx),
                     // Something was changed that this page has not heard of.
                     // Nobody here led to the list that comes now.
-                    Ok(BroughtBack::IsTheSame | BroughtBack::Changed | BroughtBack::InTrash) => {
+                    Ok(
+                        BroughtBack::IsTheSame
+                        | BroughtBack::Changed
+                        | BroughtBack::InTrash
+                        | BroughtBack::EditWaits,
+                    ) => {
                         self.vm.read_versions_again();
                         self.catch_up(window, cx);
                     }
@@ -606,6 +611,8 @@ impl PagePane {
             this: &this,
             page: &shown.page,
             shape: view.shape(window, cx),
+            // What is still to do belongs to the entry of today.
+            step: None,
         };
         let news = |id: &'static str, words| {
             Notice::new(id, on.shape, NoticeTone::News, FpIcon::Clock, words)

@@ -278,7 +278,7 @@ main:
       other:
         en: "%{count} more tags are not in this menu"
         de: "%{count} weitere Schlagwörter stehen nicht in diesem Menü"
-    # An entry without an address, such as a Wi-Fi password.
+    # An entry without an address, such as the code of a bicycle lock.
     password:
       en: Password
       de: Passwort
@@ -296,6 +296,9 @@ main:
     servers:
       en: Servers
       de: Server
+    cards:
+      en: Cards
+      de: Karten
     notes:
       en: Notes
       de: Notizen
@@ -512,22 +515,10 @@ main:
       en: Handed to SAP GUI, %{time}. Launch file is deleted in %{seconds} s.
       de: An SAP GUI übergeben, %{time}. Startdatei wird in %{seconds} s gelöscht.
   field:
-    user:
-      en: User
-      de: Benutzer
     # The user SAP GUI signs in with, when the entry has another one.
     sap_user:
       en: SAP user
       de: SAP-Benutzer
-    password:
-      en: Password
-      de: Passwort
-    website:
-      en: Website
-      de: Website
-    address:
-      en: Address
-      de: Adresse
     # For a field somebody added whose name has no sign that can be shown.
     unnamed:
       en: Untitled field
@@ -553,9 +544,6 @@ main:
       en: Copy %{field}
       de: "%{field} kopieren"
   line:
-    label:
-      en: System line
-      de: Systemlinie
     leads_to:
       en: Leads to
       de: Führt zu
@@ -568,24 +556,9 @@ main:
       en: shown
       de: geöffnet
   facts:
-    server:
-      en: Server
-      de: Server
-    program:
-      en: App
-      de: Programm
-    portal:
-      en: Portal
-      de: Portal
     window:
       en: Window
       de: Fenster
-    valid_until:
-      en: Valid until
-      de: Gültig bis
-    notes:
-      en: Notes
-      de: Notizen
     changed:
       en: Changed
       de: Geändert
@@ -819,59 +792,10 @@ main:
     symbols:
       en: Symbols
       de: Sonderzeichen
-    # How strong a password is, one word.
-    strength:
-      weak:
-        en: Weak
-        de: Schwach
-      medium:
-        en: Medium
-        de: Mittel
-      strong:
-        en: Strong
-        de: Stark
-    # What a password is made of, after its strength.
-    made_of:
-      mixed:
-        en: "%{strength}, %{count} characters, mixed."
-        de: "%{strength}, %{count} Zeichen, gemischt."
-      easy_to_type:
-        en: "%{strength}, %{count} characters, easy to type."
-        de: "%{strength}, %{count} Zeichen, abtippbar."
-      words:
-        en: "%{strength}, %{count} words."
-        de: "%{strength}, %{count} Wörter."
-      digits:
-        en: "%{strength}, %{count} digits."
-        de: "%{strength}, %{count} Ziffern."
-      sap_gui:
-        en: "%{strength}, %{count} characters, for SAP GUI."
-        de: "%{strength}, %{count} Zeichen, für SAP GUI."
-      # In a narrow entry, where the kind has no room.
-      short:
-        en: "%{strength}, %{count} characters."
-        de: "%{strength}, %{count} Zeichen."
-    # Under the length of six digits.
-    digits_hint:
-      en: Enough only where a few wrong tries lock the account.
-      de: Das reicht nur, wo nach wenigen falschen Versuchen gesperrt wird.
-    old_stays:
-      en: The old one stays under Earlier versions.
-      de: Das bisherige bleibt unter Frühere Versionen.
-    old_stays_short:
-      en: The old one is kept.
-      de: Das bisherige bleibt erhalten.
-    old_is_gone:
-      en: This vault keeps no earlier versions. Once saved, the old password is gone, and the website may still ask you for it.
-      de: Dieser Tresor hebt keine früheren Versionen auf. Nach dem Sichern ist das bisherige Passwort weg, auf der Website brauchst du es vielleicht noch.
-    # What is still to do elsewhere, before the entry is saved.
-    then_website:
-      en: After saving, change it on the website too.
-      de: Ändere es nach dem Sichern auch auf der Website.
-    # The same after it, in the notice of the entry.
-    now_website:
-      en: The new password is saved. Now change it on the website too.
-      de: Das neue Passwort ist gesichert. Ändere es jetzt auch auf der Website.
+    # What the head of the list calls it, once it is copied.
+    previous:
+      en: Previous password
+      de: Voriges Passwort
     copy_previous:
       en: Copy the previous one
       de: Voriges kopieren
@@ -886,28 +810,6 @@ main:
     kind:
       en: Kind
       de: Art
-    kinds:
-      web:
-        en: Web login
-        de: Web-Zugang
-      note:
-        en: Note
-        de: Notiz
-      wifi:
-        en: Wi-Fi
-        de: WLAN
-      card:
-        en: Card
-        de: Karte
-      server:
-        en: Server
-        de: Server
-      remote_access:
-        en: Remote access
-        de: Fernzugang
-      sap:
-        en: SAP system
-        de: SAP-System
     more_kinds:
       en: More
       de: Mehr
@@ -952,36 +854,53 @@ main:
     add_one:
       en: "Add: %{field}"
       de: "Hinzufügen: %{field}"
-    one_time_code:
-      en: One-time code
-      de: Einmalcode
-    tags:
-      en: Tags
-      de: Schlagwörter
-    own_field:
-      en: Custom field
-      de: Eigenes Feld
-    file:
-      en: File
-      de: Datei
     field_menu:
       en: Rename, hide, remove
       de: Umbenennen, verbergen, entfernen
+    # The rows of that menu. A field that is hidden has "Always show" instead.
+    own:
+      rename:
+        en: Rename
+        de: Umbenennen
+      hide:
+        en: Hide
+        de: Verbergen
+      always_show:
+        en: Always show
+        de: Immer zeigen
+      remove:
+        en: Remove
+        de: Entfernen
+    # The chevron at a field somebody types in, with what is often there.
+    suggestions:
+      en: "Suggestions: %{field}"
+      de: "Vorschläge: %{field}"
     remove:
       en: Remove %{field}
       de: "%{field} entfernen"
+    # What stands where a field was that somebody took away.
+    removed:
+      en: Removed
+      de: Entfernt
+    removed_one:
+      en: "%{name} removed"
+      de: "%{name} entfernt"
+    # What the empty fields say.
+    field_name_empty:
+      en: Name of the field
+      de: Name des Feldes
+    website_empty:
+      en: Address, if there is one
+      de: Adresse, wenn es eine gibt
     user_empty:
       en: Name or email
       de: Name oder E-Mail
-    network:
-      en: Network
-      de: Netzwerk
-    card_number:
-      en: Card number
-      de: Kartennummer
-    role:
-      en: Role
-      de: Rolle
+    network_empty:
+      en: Name of the network
+      de: Name des Netzwerks
+    not_needed:
+      en: Not needed
+      de: Nicht nötig
     in_days:
       one:
         en: in %{count} day
@@ -989,35 +908,19 @@ main:
       other:
         en: in %{count} days
         de: in %{count} Tagen
-    key_found:
-      en: Key recognized. Once saved, you can copy the code.
-      de: Schlüssel erkannt. Nach dem Sichern kannst du den Code kopieren.
-    key_is_a_code:
-      en: This is a code, not the key. The key is on the website next to the QR code, and it is longer.
-      de: Das ist ein Code, nicht der Schlüssel. Der steht auf der Website beim QR-Code und ist länger.
-    # The sentence about the whole entry.
-    missing:
-      one:
-        en: "Still missing to sign in: %{fields}."
-        de: "Zum Anmelden fehlt noch %{fields}."
-      other:
-        en: "Still missing to sign in: %{fields}."
-        de: "Zum Anmelden fehlen noch %{fields}."
-    and:
-      en: and
-      de: und
+    # The key of a one-time code.
+    key_empty:
+      en: Key or link from the website
+      de: Schlüssel oder Link von der Website
+    key_empty_short:
+      en: Key or link
+      de: Schlüssel oder Link
     go_to:
       en: Go to %{field}
       de: Zum Feld %{field}
-    complete:
-      en: Everything is there to sign in.
-      de: Alles da zum Anmelden.
     applies_to:
       en: Once saved, this applies to all in %{vault}.
       de: Gilt nach dem Sichern für alle in %{vault}.
-    system_number_wrong:
-      en: Two digits, for example 00, or the whole port, for example 3200.
-      de: Zwei Ziffern, zum Beispiel 00, oder der ganze Port, zum Beispiel 3200.
     # Something is not what is saved, and the way back.
     changed:
       en: changed
@@ -1049,6 +952,12 @@ main:
     save_first:
       en: Save first?
       de: Erst sichern?
+    # The same while a save is not in the file yet, because it runs or failed,
+    # and somebody typed on after it. "Discard" takes only that away, so "too"
+    # and "new" have to be in it.
+    save_rest_first:
+      en: Save the new changes too?
+      de: Auch die neuen Änderungen sichern?
     discard:
       en: Discard
       de: Verwerfen
@@ -1058,13 +967,6 @@ main:
     keep_editing_short:
       en: Back
       de: Zurück
-    # Saving failed: why, and then where the changes are or what happens next.
-    not_saved:
-      en: "Not saved: %{reason}"
-      de: "Nicht gesichert: %{reason}"
-    no_room:
-      en: there is no room left on this Mac.
-      de: Auf diesem Mac ist kein Platz mehr.
     close:
       en: Close
       de: Schließen
@@ -1074,20 +976,35 @@ main:
     only_here:
       en: Not saved yet, only in FerrisPass
       de: Noch nicht gesichert, nur in FerrisPass
-    # Somebody else changed the same field meanwhile.
-    changed_elsewhere:
-      en: The password was changed elsewhere too, %{when}.
-      de: Das Passwort wurde auch woanders geändert, %{when}.
-    other_from:
-      en: From %{time}
-      de: Von %{time}
-    take_this_one:
-      en: Take this one
-      de: Dieses nehmen
-    # Two sentences, each on a line of its own.
+    # The password was changed elsewhere too, and this one is saved now. Two
+    # sentences, each on a line of its own.
     yours_applies:
       en: "If you save, your password applies.\nThe other one stays under Earlier versions."
       de: "Wenn du sicherst, gilt dein Passwort.\nDas andere bleibt unter Frühere Versionen."
+    yours_applies_field:
+      en: If you save, your value applies.
+      de: Wenn du sicherst, gilt dein Wert.
+    # Why "Save" cannot save yet.
+    nothing_changed:
+      en: Nothing changed yet
+      de: Noch nichts geändert
+    on_its_way:
+      en: Saving…
+      de: Wird gesichert …
+    no_name:
+      en: The name is still missing
+      de: Der Name fehlt noch
+    no_field_name:
+      en: This field needs a name.
+      de: Das Feld braucht einen Namen.
+    odd_date:
+      en: "Write the date like this: %{example}"
+      de: "Schreib das Datum so: %{example}"
+    # A sync, or somebody who gave the change up elsewhere, took what was saved
+    # here out of the vault again.
+    saved_is_replaced:
+      en: "No longer saved: the vault has something else by now. What you typed is still here."
+      de: "Nicht mehr gesichert: Im Tresor steht inzwischen etwas anderes. Deine Eingabe ist noch da."
 # The question before the first sign-in to a production system since the
 # vault was unlocked. "SAP client" is a word of SAP entries. The system comes
 # with the folders it is in, "Nordhafen AG, SAP, NHP": two customers can both
@@ -1100,3 +1017,7 @@ entry:
     production_question_plain:
       en: "%{system} is a production system. Sign in?"
       de: "%{system} ist ein Produktivsystem. Anmelden?"
+    # In the empty field for the server, in the editor.
+    server_empty:
+      en: Application server or address
+      de: Anwendungsserver oder Adresse

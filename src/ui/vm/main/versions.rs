@@ -15,7 +15,7 @@ use std::time::Instant;
 use chrono::{DateTime, Days, Local, Utc};
 use gpui::SharedString;
 
-use super::detail::{self, DetailVm, Fact, FieldId, label_elsewhere};
+use super::detail::{self, DetailVm, Fact, FieldId, label_on, place_on};
 use super::index::{Index, Indexed, ListKind};
 use super::named::enumerated;
 use super::{EntryKey, MainWindowVm, Page, Reveal, RevealBy, Surroundings};
@@ -38,6 +38,8 @@ pub(super) struct Versions {
     /// The entry changed while this was open.
     pub(super) changed: bool,
     pub(super) asks: Option<Question<usize>>,
+    /// An edit of the entry is not in the file yet.
+    pub(super) edit_waits: bool,
 }
 
 /// The list as it was read last.
@@ -55,6 +57,7 @@ pub(super) struct Shown {
     open: Option<usize>,
     changed: bool,
     asks: bool,
+    edit_waits: bool,
 }
 
 /// What the list is once the vault has changed.
@@ -73,6 +76,7 @@ impl Versions {
             open: self.open,
             changed: self.changed,
             asks: self.asks.is_some(),
+            edit_waits: self.edit_waits,
         }
     }
 
@@ -249,6 +253,7 @@ impl MainWindowVm {
             read: None,
             changed: false,
             asks: None,
+            edit_waits: false,
         });
     }
 
@@ -410,6 +415,7 @@ impl MainWindowVm {
         let Some(versions) = &mut self.versions else {
             return;
         };
+        versions.edit_waits = vault.has_unsaved_edit(versions.key.as_str());
         match versions.read_in(index.id, vault) {
             Now::TheSame => {}
             Now::Another => self.reveal = None,
@@ -573,6 +579,9 @@ fn way_back(
     let Some(parts) = words(changes, kind) else {
         return WayBack::None(tr!("versions.same"));
     };
+    if versions.edit_waits {
+        return WayBack::None(tr!("versions.edit_waits"));
+    }
     if costs.loses_now && versions.asks.is_some() {
         let lost = match costs.older {
             0 => tr!("versions.loses_now"),
@@ -603,7 +612,17 @@ fn way_back(
 fn words(difference: &Difference, kind: ListKind) -> Option<SharedString> {
     let mut parts: Vec<SharedString> = Vec::new();
     let mut more = difference.more;
-    for part in &difference.parts {
+    let mut named: Vec<&VersionPart> = difference.parts.iter().collect();
+    // The lines of a card in the order its page has them. The core knows them
+    // by their keys only.
+    let is_field = |part: &VersionPart| matches!(part, VersionPart::Field(_));
+    for fields in named.chunk_by_mut(|one, other| is_field(one) && is_field(other)) {
+        fields.sort_by_key(|part| match part {
+            VersionPart::Field(key) => place_on(kind, key),
+            _ => 0,
+        });
+    }
+    for part in named {
         let word = word(part, kind);
         // A field somebody added can be called like a usual one.
         if parts.contains(&word) {
@@ -617,18 +636,18 @@ fn words(difference: &Difference, kind: ListKind) -> Option<SharedString> {
 
 fn word(part: &VersionPart, kind: ListKind) -> SharedString {
     match part {
-        VersionPart::Password => tr!("main.field.password"),
-        VersionPart::User => tr!("main.field.user"),
-        VersionPart::Address if kind == ListKind::Web => tr!("main.field.website"),
-        VersionPart::Address => tr!("main.field.address"),
+        VersionPart::Password => tr!("editor.label.password"),
+        VersionPart::User => tr!("editor.label.user"),
+        VersionPart::Address if kind == ListKind::Web => tr!("editor.label.website"),
+        VersionPart::Address => tr!("editor.label.address"),
         VersionPart::Title => tr!("versions.part.title"),
         VersionPart::OneTimeCode => tr!("glossary.one_time_code"),
         VersionPart::Passkey => tr!("versions.part.passkey"),
-        VersionPart::Notes => tr!("main.facts.notes"),
-        VersionPart::Field(key) => label_elsewhere(key),
+        VersionPart::Notes => tr!("editor.label.notes"),
+        VersionPart::Field(key) => label_on(kind, key),
         VersionPart::Expires => tr!("versions.part.expires"),
         VersionPart::Files => tr!("versions.part.files"),
-        VersionPart::Tags => tr!("versions.part.tags"),
+        VersionPart::Tags => tr!("editor.label.tags"),
         VersionPart::Star => tr!("versions.part.star"),
         VersionPart::Icon => tr!("versions.part.icon"),
         VersionPart::Folder => tr!("versions.part.folder"),

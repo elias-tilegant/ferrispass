@@ -78,7 +78,7 @@ mod vault_page;
 mod versions;
 
 pub use changed_file::FileConflict;
-pub use editor::{EditorSave, EditorState, PreviousCopy};
+pub use editor::{EditorDiscard, EditorSave, EditorState, PreviousCopy};
 pub(crate) use failed_saves::UnsavedVault;
 pub use health::{
     EntryInVault, FileState, HealthStamp, HideError, OpenVaultId, VaultHealth, VaultPasswords,
@@ -333,6 +333,9 @@ pub struct AppState {
     /// The entry the new main window was asked to show and has not shown yet.
     /// It goes with the vault, like the choice above.
     show_request: Option<String>,
+    /// Whether the editor of the new main window has something to lose
+    /// (`removal.rs`).
+    unsaved_form: Option<removal::UnsavedForm>,
     /// The page about a version that the main window is asked for.
     asked_news: Option<crate::news::About>,
     /// The production systems somebody has said yes to since their vault was
@@ -816,6 +819,7 @@ impl Default for AppState {
             vault: VaultStatus::default(),
             explicit_selection: None,
             show_request: None,
+            unsaved_form: None,
             asked_news: None,
             confirmed: Confirmed::default(),
             active_vault_session_id: None,

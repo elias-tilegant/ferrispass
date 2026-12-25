@@ -21,6 +21,13 @@ glossary:
     secure_note:
       en: Note
       de: Notiz
+    wifi:
+      en: Wi-Fi
+      de: WLAN
+    # Any card with a number, a bank card as well as one of a library.
+    card:
+      en: Card
+      de: Karte
   vault:
     personal:
       en: Personal vault

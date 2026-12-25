@@ -23,7 +23,7 @@ pub(super) fn tags_and_files(
     let named = files.first.iter();
     let named = named.map(|name| names::some_name(name).unwrap_or_else(unnamed));
     let files = enumerated(named.collect(), files.count - files.first.len());
-    let tags = tags.map(|tags| Fact::text(tr!("versions.part.tags"), tags));
+    let tags = tags.map(|tags| Fact::text(tr!("editor.label.tags"), tags));
     let files = files.map(|files| Fact::text(tr!("versions.part.files"), files));
     tags.into_iter().chain(files)
 }

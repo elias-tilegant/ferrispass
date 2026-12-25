@@ -116,6 +116,9 @@ pub struct Join {
 
     /// Counts the questions. The answers to all but the last are late.
     question: u64,
+    /// What "Use this one" was about when something else came first, and the
+    /// count from then.
+    held_up: Option<(DriveItemHit, u64)>,
     is_waiting: bool,
     trouble: Option<Stop>,
     refusal: Option<Refusal>,
@@ -396,17 +399,38 @@ impl Join {
         }
     }
 
+    /// The vault "Use this one" is about.
+    fn meant(&self) -> Option<&DriveItemHit> {
+        match self.page() {
+            _ if self.is_waiting => None,
+            Page::Found => self.file.as_ref(),
+            Page::Which => self.choices().get(self.chosen).copied(),
+            _ => None,
+        }
+    }
+
     /// "Use this one".
     pub fn take(&mut self) -> Option<Ask> {
-        if self.is_waiting {
+        let file = self.meant()?.clone();
+        self.ask(Ask::Fetch(Box::new(file)))
+    }
+
+    /// Something else comes before `file`. The page is as it was before
+    /// [`Self::take`].
+    pub fn is_held_up(&mut self, file: DriveItemHit) {
+        self.fetch_is_over();
+        self.held_up = Some((file, self.question));
+    }
+
+    /// Takes what was held up, once that is out of the way. Nothing happens if
+    /// somebody has chosen another one since, has taken it by hand or has left
+    /// the page, even if they are back by now.
+    pub fn take_held_up(&mut self) -> Option<Ask> {
+        let (file, question) = self.held_up.take()?;
+        if self.question != question || self.meant() != Some(&file) {
             return None;
         }
-        let file = match self.page() {
-            Page::Found => self.file.clone()?,
-            Page::Which => (*self.choices().get(self.chosen)?).clone(),
-            _ => return None,
-        };
-        self.ask(Ask::Fetch(Box::new(file)))
+        self.take()
     }
 
     /// The file is on this Mac, or nobody fetches it any more. The page stays:

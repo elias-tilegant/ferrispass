@@ -1061,6 +1061,29 @@ fn nothing_unsaved_is_removed(cx: &mut TestAppContext) {
     });
 }
 
+/// The editor of the main window says which vault its form is of. Whichever
+/// one is in front, only that one stays because of it.
+#[gpui::test]
+fn a_form_holds_up_its_own_vault(cx: &mut TestAppContext) {
+    if !run_in_own_home(module_path!(), "a_form_holds_up_its_own_vault") {
+        return;
+    }
+    for of in ["one", "two"] {
+        let app = bench(&["one", "two"], cx);
+        app.open("one", cx);
+        app.open("two", cx);
+        app.state.update(cx, |state, _| {
+            let vault = VaultSession(state.vault_session_id_for(&app.path(of)));
+            state.ask_for_an_unsaved_form(move |_| Some(vault));
+        });
+        let other = if of == "one" { "two" } else { "one" };
+        assert_eq!(app.remove(of, cx), Err(RemovalRefused::Unsaved), "{of}");
+        assert_eq!(app.remove(other, cx), Ok(()), "{of}");
+        assert_eq!(app.remove(of, cx), Err(RemovalRefused::Unsaved), "{of}");
+        assert!(app.unlocked(of, cx) && !app.unlocked(other, cx), "{of}");
+    }
+}
+
 /// What the question before "Disconnect" says about the Microsoft sign-in.
 #[gpui::test]
 fn the_sign_in_stays_for_the_vaults_that_need_it(cx: &mut TestAppContext) {

@@ -12,6 +12,7 @@
 //! text; with references there is no second copy to wipe.
 
 use super::*;
+use crate::app::editor::EditSession;
 use crate::keepass::{EntryTimes, EntryVersions, FileNames, VersionPart, WholeVersion};
 
 /// Which vault something was read from, and in which state. Two equal ids
@@ -42,6 +43,13 @@ impl SnapshotId {
 /// is meant only together with this. The default is no vault at all.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct VaultSession(pub(super) Option<VaultSessionId>);
+
+impl VaultSession {
+    /// The one that `editor` was opened on.
+    pub fn of(editor: &EditSession) -> Self {
+        Self(Some(editor.vault()))
+    }
+}
 
 /// The vault that is open, to read from.
 #[derive(Clone, Copy)]
@@ -105,6 +113,11 @@ impl<'a> OpenVault<'a> {
     /// One of them, by the number the list gave it.
     pub fn version(&self, entry_id: &str, number: usize) -> Option<WholeVersion> {
         self.document.version(entry_id, number)
+    }
+
+    /// Whether the entry has an edit that is not in the file yet.
+    pub fn has_unsaved_edit(&self, entry_id: &str) -> bool {
+        self.document.has_unsaved_edit(entry_id)
     }
 
     /// When a value of this entry was last copied or used since the vault
