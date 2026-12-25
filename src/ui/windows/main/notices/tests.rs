@@ -6,9 +6,9 @@ use std::path::PathBuf;
 use gpui::{Modifiers, MouseUpEvent, Point, TestAppContext, accesskit};
 
 use super::*;
-use crate::app::actions;
 use crate::app::services::lock::{LockReason, lock_all};
 use crate::app::services::settings::{SettingsEvent, SettingsStore, keep_in_memory};
+use crate::app::{Overlay, actions};
 use crate::platform::finder::shown;
 use crate::ui::ds::components::main_window::heard::{self, Heard};
 use crate::ui::windows::main::tests::{App, consultant, new, open, open_locked, vault};
@@ -65,6 +65,15 @@ fn an_answer_lies_before_what_waits(cx: &mut TestAppContext) {
 #[gpui::test]
 fn what_came_behind_an_answer_is_read_out_after_it(cx: &mut TestAppContext) {
     let app = open(cx, vault(|_| {}));
+    another_screen(&app, cx);
+    leave(&app, cx, "unseen", About::Nothing);
+    answer(&app, cx);
+    app.close_dialog(cx);
+    assert_eq!(says(&app, cx).as_deref(), Some(ANSWER));
+    press_the_cross(&app, cx);
+    assert!(read_out(&app, cx, "unseen"));
+    press_the_cross(&app, cx);
+
     for text in ["one", "two"] {
         answer(&app, cx);
         leave(&app, cx, text, About::Nothing);
@@ -126,10 +135,98 @@ fn an_answer_goes_with_its_vault(cx: &mut TestAppContext) {
     }
 }
 
+/// One press can end an answer and give the next, with no frame in between. And
+/// another screen can have hidden the slip by then.
+#[gpui::test]
+fn what_was_read_stays_read(cx: &mut TestAppContext) {
+    let app = open(cx, vault(|_| {}));
+    leave(&app, cx, "one", About::Nothing);
+    assert!(read_out(&app, cx, "one"));
+    type Before = fn(&App, &mut TestAppContext);
+    let ways: [(&str, Before); 2] = [("another screen", another_screen), ("an answer", answer)];
+    for (what, before) in ways {
+        before(&app, cx);
+        app.with(cx, |view, window, cx| {
+            view.acted(window, cx);
+            view.say(ANSWER, cx);
+        });
+        app.close_dialog(cx);
+        assert_eq!(says(&app, cx).as_deref(), Some(ANSWER), "{what}");
+        press_the_cross(&app, cx);
+        assert_eq!(says(&app, cx).as_deref(), Some("one"), "{what}");
+        assert!(!read_out(&app, cx, "one"), "{what}");
+    }
+}
+
+/// It can name something in the vault.
+#[gpui::test]
+fn nothing_keeps_the_words_of_an_answer(cx: &mut TestAppContext) {
+    let app = open(cx, vault(|_| {}));
+    let is_kept = |cx: &mut TestAppContext| {
+        app.with(cx, |view, _, cx| {
+            let notices = view.host.notices.read(cx);
+            notices.answer.is_some() || notices.drawn.what().is_some()
+        })
+    };
+    type Ends = fn(&App, &mut TestAppContext);
+    let ways: [(&str, Ends); 3] = [
+        ("the cross", press_the_cross),
+        ("the next press", |app, cx| {
+            app.with(cx, |view, window, cx| view.acted(window, cx));
+        }),
+        ("a lock", |app, cx| app.lock(cx)),
+    ];
+    for (what, ends) in ways {
+        answer(&app, cx);
+        assert!(is_kept(cx), "{what}");
+        ends(&app, cx);
+        assert!(!is_kept(cx), "{what}");
+    }
+}
+
+/// What waited comes up in the same place.
+#[gpui::test]
+fn a_press_on_an_answer_is_for_nothing_else(cx: &mut TestAppContext) {
+    let app = open(cx, vault(|_| {}));
+    leave(&app, cx, "one", About::Nothing);
+    look(&app, cx);
+
+    // It was on its way when the answer went.
+    answer(&app, cx);
+    look(&app, cx);
+    app.with(cx, |view, window, cx| {
+        let now = cx.background_executor().now();
+        let is_meant = |view: &MainView, cx: &gpui::App| {
+            let notices = view.host.notices.read(cx);
+            notices.is_meant(LiesOn::Ground, now, cx)
+        };
+        assert!(is_meant(view, cx));
+        view.acted(window, cx);
+        assert!(!is_meant(view, cx));
+    });
+    assert_eq!(says(&app, cx).as_deref(), Some("one"));
+
+    // And the second half of a double click.
+    answer(&app, cx);
+    press_the_cross(&app, cx);
+    look(&app, cx);
+    let cross = the_cross(&app, cx);
+    click_once_more(&app, cx, cross);
+    assert_eq!(says(&app, cx).as_deref(), Some("one"));
+}
+
 /// The window says it as an answer to something somebody has just done.
 fn answer(app: &App, cx: &mut TestAppContext) {
     app.view.update(cx, |view, cx| view.say(ANSWER, cx));
     cx.run_until_parked();
+}
+
+/// It stands in the place of the vault, and has no slip.
+fn another_screen(app: &App, cx: &mut TestAppContext) {
+    app.state
+        .update(cx, |state, cx| state.open_overlay(Overlay::Conflict, cx));
+    cx.run_until_parked();
+    assert!(app.at(cx, "fp-slip").is_none());
 }
 
 fn leave(app: &App, cx: &mut TestAppContext, text: &'static str, about: About) {

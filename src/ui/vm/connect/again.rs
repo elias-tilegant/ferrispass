@@ -209,12 +209,21 @@ fn done(settings: Option<&SyncConfig>, facts: &Facts, shown: Shown) -> Page {
             then = tr!("save.sync_waits")
         ))),
         // Another try would only find the same again. The settings of the vault
-        // have the words for both, and what helps.
+        // say more about each of them, and what helps.
         SyncStage::Question(SyncQuestion::OtherPassword) => {
             to_the_settings(stopped(tr!("connect.again.worked.other_password")))
         }
         SyncStage::Failed(SyncFailure::FileGone) => {
             to_the_settings(stopped(tr!("connect.again.worked.file_gone")))
+        }
+        SyncStage::Failed(SyncFailure::NoAccess) => {
+            to_the_settings(stopped(tr!("connect.again.worked.no_access")))
+        }
+        SyncStage::Failed(SyncFailure::MayNotChange) => {
+            to_the_settings(stopped(tr!("connect.again.worked.may_not_change")))
+        }
+        SyncStage::Failed(SyncFailure::NoRoom) => {
+            to_the_settings(stopped(tr!("connect.again.worked.no_room")))
         }
         SyncStage::Conflict | SyncStage::Question(_) => not_yet()
             .lead(tr!("connect.again.worked.main_window"))
