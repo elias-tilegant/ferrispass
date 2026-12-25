@@ -419,3 +419,39 @@ fn an_invented_answer_that_could_be_real_counts_as_one() {
         assert_eq!(passwords_before(&merged, id).contains(&password), stays);
     }
 }
+
+/// Two copies with different damage in the plugin data. They settle it once
+/// and have nothing to write after that.
+#[test]
+fn what_nobody_can_read_does_not_go_back_and_forth() {
+    let damaged = |db: &Database, id, word: &str| {
+        let mut db = with_an_invented_answer(db, id, format!("took -1 {word}"));
+        // In an earlier version as well, as KeePassXC leaves it.
+        let mut entry = db.entry_mut(id).expect("it");
+        let of_now = entry.custom_data.clone();
+        history::archive(&mut entry);
+        let earlier = entry.history.take().expect("a version");
+        let mut versions = earlier.get_entries().clone();
+        for version in &mut versions {
+            version.custom_data.clone_from(&of_now);
+        }
+        entry.history = Some(history::history_of(versions));
+        drop(entry);
+        db
+    };
+    let (base, id) = vault();
+    let (one, two) = (damaged(&base, id, "one"), damaged(&base, id, "two"));
+    let first = [
+        without_a_word(&one, &two, id),
+        without_a_word(&two, &one, id),
+    ];
+    let second = [
+        without_a_word(&first[0], &first[1], id),
+        without_a_word(&first[1], &first[0], id),
+    ];
+    assert!(first == second, "each has written the damage of the other");
+    let entry = first[0].entry(id).expect("it");
+    let versions = common::line_of(&entry).into_iter();
+    let mut keys = versions.flat_map(|version| version.custom_data.clone().into_keys());
+    assert_eq!(keys.find(|key| key.starts_with("FerrisPass.")), None);
+}

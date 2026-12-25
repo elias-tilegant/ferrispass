@@ -145,10 +145,6 @@ impl Answered {
         self.stayed.extend(other.stayed);
     }
 
-    fn is_empty(&self) -> bool {
-        self.given.is_empty() && self.stayed.is_empty()
-    }
-
     /// Only what is said about deletions the vault still knows of, and about
     /// the last one. That can be one by another program, which leaves nothing.
     fn forget_old_deletions(&mut self, id: Uuid, recorded: &HashSet<(Uuid, i64)>) {
@@ -431,7 +427,8 @@ pub(super) type Given = Vec<(Uuid, NaiveDateTime, Answer)>;
 
 /// Give the merged vault the answers of both sides and the new ones, and what
 /// has `stayed` in the trash. They stand with the entry, and in none of its
-/// earlier versions.
+/// earlier versions. A marker nobody can read goes. Two devices that each have
+/// another one would write them back and forth.
 pub(super) fn unite(
     merged: &mut Database,
     sides: [&Database; 2],
@@ -454,9 +451,6 @@ pub(super) fn unite(
             .into_iter()
             .flatten()
             .for_each(|other| answered.unite(other));
-        if answered.is_empty() {
-            return;
-        }
         answered.keep_the_latest();
         answered.forget_old_deletions(id.uuid(), &recorded);
         answered.write(&mut entry.custom_data);
@@ -470,9 +464,6 @@ pub(super) fn unite(
             .into_iter()
             .flatten()
             .for_each(|other| answered.unite(other));
-        if answered.is_empty() {
-            continue;
-        }
         answered.keep_the_latest();
         answered.forget_old_deletions(id.uuid(), &recorded);
         if let Some(mut folder) = merged.group_mut(id) {
