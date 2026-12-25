@@ -567,6 +567,32 @@ fn it_is_there_while_nothing_is_selected() {
     assert_eq!(window.vm.apart(), None);
 }
 
+/// A sync can take away what was there before the page for all of them: the
+/// hundredth entry, or the one somebody came from. Then the first question
+/// comes up, and the page is never empty.
+#[test]
+fn back_leads_to_a_question_if_what_was_before_is_gone() {
+    let mut window = window_with(many(0, 100));
+    window.goes_on();
+    window.decide(|all| drop(all.questions.remove(0)));
+    assert!(window.vm.all_at_once().is_some());
+    assert!(window.vm.go_back());
+    window.refresh();
+    assert_eq!(window.asks().as_deref(), Some("Angabe 0001"));
+
+    let mut window = window_with(many(0, 10));
+    window.vm.step(1);
+    window.refresh();
+    assert_eq!(window.asks().as_deref(), Some("Angabe 0001"));
+    window.vm.ask_about_all();
+    window.refresh();
+    window.decide(|all| drop(all.questions.remove(1)));
+    assert!(window.vm.all_at_once().is_some());
+    assert!(window.vm.go_back());
+    window.refresh();
+    assert_eq!(window.asks().as_deref(), Some("Angabe 0000"));
+}
+
 /// Whoever comes from an entry sees the question about it.
 #[test]
 fn a_way_to_one_question_leads_there() {

@@ -11,7 +11,7 @@ use std::rc::Rc;
 use gpui::SharedString;
 
 use super::super::named::enumerated;
-use super::super::{Apart, Choice, MainWindowVm};
+use super::super::{Apart, Choice, How, MainWindowVm};
 use super::many::has_two_passwords;
 use super::{AnswerVm, SIDES, ToDecide, from, is_only_two, name_of, saved, values};
 use crate::app::AppState;
@@ -254,13 +254,31 @@ impl MainWindowVm {
         Some(self.asked_at_once()?.stamp)
     }
 
-    /// Back to the question that was selected before. Returns whether the page
-    /// was there.
+    /// Back to the question that was selected before, or to the page before the
+    /// first one. A sync can have taken either away, and then the first
+    /// question comes up. Returns whether the page was there.
     pub(in super::super) fn leave_all_at_once(&mut self) -> bool {
         let Some(asked) = self.care.at_once.take() else {
             return false;
         };
-        self.select(asked.before);
+        let list = self.care.differences.as_ref();
+        let is_listed = |choice: &Choice| {
+            list.is_some_and(|list| list.page.has(&choice.key, list.vault.session()))
+        };
+        let before = asked.before.filter(is_listed);
+        let first = || {
+            let key = self.first_to_decide()?;
+            Some(Choice {
+                key,
+                how: How::Suggested,
+                in_trash: false,
+            })
+        };
+        let choice = match before {
+            None if self.care.has_an_overview() => None,
+            before => before.or_else(first),
+        };
+        self.select(choice);
         true
     }
 
