@@ -285,6 +285,7 @@ impl EntryRow {
         self
     }
 
+    /// A row without it leads nowhere, and does not light up under the pointer.
     pub fn on_click(
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -326,12 +327,13 @@ impl RenderOnce for EntryRow {
             (false, _) => rest,
         };
         let group: SharedString = format!("entry {}", self.id).into();
+        let lights_up = !self.selected && self.on_click.is_some();
         let fading = |text: SharedString| {
             let name = FadingName::new(text, surface);
-            if self.selected {
-                name
-            } else {
+            if lights_up {
                 name.hover(group.clone(), hover)
+            } else {
+                name
             }
         };
         let links = self.opens.is_some();
@@ -490,6 +492,22 @@ impl RenderOnce for EntryRow {
                             .children(role),
                     )
                 })
+        } else if word.is_some() && self.second.is_none() && role.is_none() && done.is_none() {
+            // The word would be alone on a second line. It stands at the end
+            // of the only one, and below where the name needs that for itself.
+            let name = div()
+                .debug_selector(|| "fp-entry-name".into())
+                .flex()
+                .flex_grow_1()
+                .min_w(px(0.))
+                .max_w_full()
+                .child(fading(self.name.clone()));
+            line()
+                .flex_wrap()
+                .gap_y(u(1.))
+                .text_style(title)
+                .child(name)
+                .children(word.map(|word| word.ml_auto()))
         } else {
             // Without anything to say on the second line the first stands in
             // the middle.
@@ -541,9 +559,7 @@ impl RenderOnce for EntryRow {
             .rounded(px(dimension::RADIUS_MD))
             .text_color(colors.text_primary.hsla)
             .when(self.selected || self.held, |this| this.bg(surface))
-            .when(!self.selected, |this| {
-                this.hover(move |style| style.bg(hover))
-            })
+            .when(lights_up, |this| this.hover(move |style| style.bg(hover)))
             .role(if own.is_some() {
                 Role::Button
             } else {
@@ -618,6 +634,7 @@ mod tests {
     use super::super::nodes::heard;
     use super::*;
     use crate::app::kinds::Sid;
+    use crate::ui::ds::tokens::TEXT_SIZE_STANDARD;
 
     fn parts() -> RowParts {
         RowParts::new("SAP system", "NHP 100")
@@ -638,6 +655,27 @@ mod tests {
         )
         .second("N.WEISS")
         .role("Production", true)
+    }
+
+    /// Only a row that leads somewhere answers to the pointer.
+    #[gpui::test]
+    fn a_row_that_leads_nowhere_does_not_light_up(cx: &mut TestAppContext) {
+        let lights_up = [true, false].map(|leads| {
+            let cx = probe::window(cx, move |_, _| {
+                let row = row("a").when(leads, |row| row.on_click(|_, _, _| {}));
+                div().w(u(300.)).child(row).into_any_element()
+            });
+            let row = cx.debug_bounds("fp-entry-row").expect("the row");
+            cx.simulate_mouse_move(row.center(), None, Modifiers::default());
+            cx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+                let hover = cx.ds().colors.bg_hover.hsla;
+                let mut painted = window.painted_quads().into_iter();
+                painted.any(|quad| quad.background == hover.into())
+            })
+        });
+        assert_eq!(lights_up, [true, false]);
     }
 
     /// A check mark ends the first line, behind the role, and leaves the
@@ -758,6 +796,42 @@ mod tests {
                 assert!(heard::tooltip_at(cx, user).is_some());
             }
         }
+    }
+
+    /// What a row says about an entry without a user stands beside the name,
+    /// in the middle of the row, as long as the whole name has room there.
+    #[gpui::test]
+    fn a_word_alone_stands_beside_the_name(cx: &mut TestAppContext) {
+        let lines = |cx: &mut TestAppContext, width: f32, name: &'static str| {
+            let cx = probe::window(cx, move |window, _| {
+                window.set_rem_size(px(TEXT_SIZE_STANDARD));
+                let named = RowName::new(RowParts::new("", name));
+                let row = EntryRow::new("row", EntryTile::new(FpIcon::Key), name, named)
+                    .word(RowWord::Due("expired".into()));
+                div().w(px(width)).child(row).into_any_element()
+            });
+            let of = |cx: &mut gpui::VisualTestContext, part| cx.debug_bounds(part).expect(part);
+            let (row, first, word) = (
+                of(cx, "fp-entry-row"),
+                of(cx, "fp-entry-name"),
+                of(cx, "fp-entry-word"),
+            );
+            assert_eq!(word.right(), row.right() - px(8.), "{width}: {word:?}");
+            let above = row.center().y - first.center().y;
+            let below = word.center().y - row.center().y;
+            assert!((above - below).abs() < px(1.), "{width}: {above} {below}");
+            if above >= px(1.) {
+                return false;
+            }
+            assert!(first.right() + px(8.) <= word.left(), "{width}: beside it");
+            // In tests a letter is as wide as 0.6 of the size.
+            let whole = px(name.len() as f32 * 0.6 * TextStyle::RowTitle.size());
+            assert!(first.size.width >= whole, "{width}: the whole name");
+            true
+        };
+        assert!(lines(cx, 300., "Passport"));
+        assert!(!lines(cx, 130., "Passport"));
+        assert!(!lines(cx, 300., "Membership of the allotment garden club"));
     }
 
     /// In a compact row without a name the user starts where the name would.

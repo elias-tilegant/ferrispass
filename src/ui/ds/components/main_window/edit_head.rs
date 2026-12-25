@@ -19,8 +19,8 @@ use super::control::{Press, outside_ring};
 use super::edit_kinds::KindWords;
 use super::edit_place::PlaceWord;
 use super::editor::{EditField, INSET, edit_line};
-use super::name::wrapped;
 use super::nodes::{announced, spoken};
+use super::prose::prose;
 use super::tile::EntryTile;
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
@@ -354,7 +354,7 @@ impl RenderOnce for EditSays {
         let shown = if names {
             Some(self.with_names(style, window, cx))
         } else {
-            says.clone().map(|words| wrapped(words).min_w(px(0.)))
+            says.clone().map(|words| prose(words).min_w(px(0.)))
         };
         // The whole sentence is read out from behind its words, so that the
         // names in it are buttons beside it and not inside of a text.

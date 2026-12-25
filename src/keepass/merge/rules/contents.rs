@@ -620,6 +620,104 @@ fn what_the_file_does_not_keep_is_not_taken_over() {
     }
 }
 
+/// Somebody has emptied an own field here and hidden it there. Nobody is asked
+/// about that, and it does not come back as a hidden one full of blanks.
+#[test]
+fn an_emptied_field_is_not_hidden() {
+    for [here, there] in [[5, 6], [6, 5]] {
+        let (mut base, id) = vault();
+        change(&mut base, id, 1, |entry| {
+            entry.set_unprotected("PIN", "1234")
+        });
+        let (mut ours, mut theirs) = (base.clone(), base);
+        change(&mut ours, id, here, |entry| {
+            entry.set_unprotected("PIN", "  ")
+        });
+        change(&mut theirs, id, there, |entry| {
+            entry.set_protected("PIN", "1234")
+        });
+        for (one, two) in [(&ours, &theirs), (&theirs, &ours)] {
+            let merged = answered(one, two, &Known::default(), Side::Local);
+            let entry = merged.entry(id).expect("it");
+            assert!(!entry.fields.get("PIN").is_some_and(is_kept), "{here}");
+        }
+    }
+}
+
+/// One of two people has given a hidden field something else, and the other one
+/// has emptied it. An open vault still has the empty one, and that one is not
+/// hidden. What is left of the field is, whoever is asked and whatever they say.
+#[test]
+fn a_hidden_field_somebody_has_emptied_there_keeps_its_cover() {
+    let is_covered = |merged: &Database, id| {
+        let entry = merged.entry(id).expect("it");
+        let pin = entry.fields.get("PIN").filter(|pin| is_kept(pin));
+        assert!(pin.is_none_or(|pin| pin.is_protected()));
+        pin.map(|pin| pin.get().clone())
+    };
+    for (minute, is_in_the_trash) in [(5, false), (10, false), (5, true), (10, true)] {
+        let (mut base, id) = vault();
+        change(&mut base, id, 1, |entry| entry.set_protected("PIN", "1234"));
+        if is_in_the_trash {
+            let bin = trash(&base);
+            relocate(&mut base, id, 2, bin);
+        }
+        let (mut ours, mut theirs) = (base.clone(), base);
+        change(&mut ours, id, minute, |entry| {
+            entry.set_protected("PIN", "5678")
+        });
+        change(&mut theirs, id, 6, |entry| {
+            entry.set_unprotected("PIN", "  ")
+        });
+        for side in [Side::Local, Side::Remote] {
+            for (one, two, taken) in [
+                (&ours, &theirs, side),
+                (&theirs, &ours, decide::other_side(side)),
+            ] {
+                let merged = answered(one, two, &Known::default(), taken);
+                let pin = is_covered(&merged, id);
+                if !is_in_the_trash {
+                    let expected = (side == Side::Local).then_some("5678");
+                    assert_eq!(pin.as_deref(), expected, "{minute}");
+                }
+            }
+        }
+    }
+}
+
+/// The same without a question. Two clocks were ahead, and in one second two
+/// people have hidden two things in the field. One of them had emptied it
+/// before. Somebody has decided between that one and the other thing: it stays
+/// empty. That is news about the cover, and what the field holds was changed
+/// by somebody who knew the empty one.
+#[test]
+fn a_cover_does_not_go_with_an_answer_that_is_not_taken() {
+    let (mut base, id) = vault();
+    change(&mut base, id, 1, |entry| entry.set_protected("PIN", "1234"));
+    let (mut emptied, mut other) = (base.clone(), base);
+    change(&mut other, id, 60, |entry| {
+        entry.set_protected("PIN", "4711")
+    });
+    change(&mut emptied, id, 6, |entry| {
+        entry.set_unprotected("PIN", "  ")
+    });
+    let there = {
+        let _clock = At::minute(20);
+        answered(&emptied, &other, &Known::default(), Side::Local)
+    };
+    let mut here = emptied;
+    change(&mut here, id, 60, |entry| {
+        entry.set_protected("PIN", "5678")
+    });
+    for (one, two) in [(&here, &there), (&there, &here)] {
+        let merged = without_a_word(one, two, id);
+        let entry = merged.entry(id).expect("it");
+        let pin = entry.fields.get("PIN").expect("the field");
+        assert_eq!(pin.get(), "5678");
+        assert!(pin.is_protected());
+    }
+}
+
 /// Nothing says who has it from whom, so the field is asked about. Whoever takes
 /// it takes it hidden.
 #[test]

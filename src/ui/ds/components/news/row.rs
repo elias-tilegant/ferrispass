@@ -9,10 +9,11 @@ use gpui::{
 
 use super::super::main_window::axis::{Hairline, label, line};
 use super::super::main_window::nodes::spoken;
+use super::super::main_window::prose::in_company;
 use super::super::main_window::{EntryShape, QuietVerb, VerbTone};
 use super::super::security::hang::{Room, hang, sign};
 use super::super::settings::{InView, KeyCaps};
-use super::head::{in_company, sentence};
+use super::head::sentence;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::tokens::dimension;

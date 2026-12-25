@@ -34,8 +34,9 @@ use super::control::{
 };
 use super::mark::VaultMark;
 use super::measure::lines_in;
-use super::name::{CutValue, FadingName, Fitting, Yielding, wrapped};
+use super::name::{CutValue, FadingName, Fitting, Yielding};
 use super::nodes::{announced, spoken};
+use super::prose::prose;
 use crate::i18n::fmt;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
@@ -609,7 +610,7 @@ impl RenderOnce for VoiceLine {
             }
             Voice::Refusal { words, says } => {
                 let above = (LINE - TextStyle::Callout.line_height()) / 2.;
-                let drawn = wrapped(words)
+                let drawn = prose(words)
                     .debug_selector(|| "fp-list-refusal".into())
                     .min_w(px(0.));
                 let line = line.h_auto().py(u(above)).whitespace_normal();

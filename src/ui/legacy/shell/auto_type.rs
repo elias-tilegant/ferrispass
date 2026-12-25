@@ -71,7 +71,7 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         let Some(entry_id) = self.selected_entry_id(cx) else {
-            self.tell(tr!("typing.select_first"), window, cx);
+            self.tell(tr!("main.action.select_first"), window, cx);
             return;
         };
         // Quick preconditions check before we surface a countdown the

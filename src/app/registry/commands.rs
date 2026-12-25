@@ -37,6 +37,7 @@ impl CommandId {
     pub const VAULT_UNLOCK: CommandId = CommandId("vault.unlock");
     pub const VAULT_SIGN_IN: CommandId = CommandId("vault.sign_in_vault");
     pub const VAULT_SYNC: CommandId = CommandId("vault.sync_vault");
+    pub const VAULT_SETTINGS: CommandId = CommandId("vault.vault_settings");
     pub const VAULT_NEW: CommandId = CommandId("vault.new_vault");
     pub const VAULT_OPEN_FILE: CommandId = CommandId("vault.open_vault_file");
     pub const VAULT_ADD_SHAREPOINT: CommandId = CommandId("vault.add_sharepoint");
@@ -391,6 +392,17 @@ pub(super) static COMMANDS: &[CommandSpec] = &[
         surfaces: &[Surface::VaultMenu],
         target: TargetKind::Vault,
         enabled: unlocked,
+        touches_secret: false,
+    },
+    // The settings have a page for each vault, also for one that is locked.
+    CommandSpec {
+        id: CommandId::VAULT_SETTINGS,
+        label_key: "action.vault_settings.label",
+        label: || tr!("action.vault_settings.label"),
+        keys: &[],
+        surfaces: &[Surface::VaultMenu],
+        target: TargetKind::Vault,
+        enabled: always,
         touches_secret: false,
     },
     // The ways to a vault that is not in the list of vaults.

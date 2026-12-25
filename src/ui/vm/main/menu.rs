@@ -64,6 +64,7 @@ fn part(id: CommandId) -> u8 {
         | CommandId::ENTRY_MOVE
         | CommandId::ENTRY_HIDE_NOTICE
         | CommandId::FOLDER_RENAME
+        | CommandId::VAULT_SETTINGS
         | CommandId::APP_LOCK_ALL => 2,
         CommandId::ENTRY_TO_TRASH
         | CommandId::FOLDER_TO_TRASH
@@ -213,6 +214,7 @@ impl MainWindowVm {
                         )
                     )
             }
+            CommandId::VAULT_SETTINGS => true,
             _ => standing != VaultStanding::Locked,
         }
     }

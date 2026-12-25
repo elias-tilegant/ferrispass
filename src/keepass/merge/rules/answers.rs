@@ -2,14 +2,12 @@
 //! question, and nobody is asked the same twice. One test for each way in
 //! which the versions alone do not say it.
 
-use keepass::db::{CustomDataItem, CustomDataValue};
-
 use super::answered::seconds;
 use super::common::told;
 use super::*;
 
 /// "ours" at 5, "theirs" at 6.
-fn two_passwords(limit: Option<isize>) -> (Database, Database, EntryId) {
+pub(super) fn two_passwords(limit: Option<isize>) -> (Database, Database, EntryId) {
     let (mut base, id) = vault();
     if let Some(limit) = limit {
         base.meta.history_max_items = Some(limit);
@@ -21,7 +19,7 @@ fn two_passwords(limit: Option<isize>) -> (Database, Database, EntryId) {
 }
 
 /// What comes out if somebody answers this at that minute.
-fn answered_at(minute: i64, one: &Database, two: &Database, side: Side) -> Database {
+pub(super) fn answered_at(minute: i64, one: &Database, two: &Database, side: Side) -> Database {
     let _clock = At::minute(minute);
     answered(one, two, &NOBODY_KNOWS(), side)
 }
@@ -66,6 +64,185 @@ fn an_answer_is_not_replaced_by_another_one_without_a_question() {
         set(&mut here, id, 41, fields::NOTES, "");
         is_asked_about_its_password(&here, &there, id, &format!("{limit}, a tag"));
     }
+}
+
+pub(super) const NEITHER: Both<bool> = Both {
+    here: false,
+    there: false,
+};
+pub(super) const THERE: Both<bool> = Both {
+    here: false,
+    there: true,
+};
+
+/// Both sides hold what they held when somebody has answered here. But it is
+/// what somebody else has decided on there by now, or has gone back to. The
+/// answer from before does not count against that. With a star since the change
+/// only the answer itself says that there was one.
+#[test]
+fn an_answer_does_not_go_over_one_given_since_then() {
+    let with_a_star = |db: &Database, id: EntryId, minute: i64| {
+        let mut db = db.clone();
+        change(&mut db, id, minute, |entry| {
+            entry.tags.push("Favorite".into());
+        });
+        db
+    };
+    for (limit, has_a_star) in [(0, false), (1, false), (10, false), (10, true)] {
+        let (ours, mut theirs, id) = two_passwords(Some(limit));
+        if has_a_star {
+            theirs = with_a_star(&theirs, id, 7);
+        }
+        let before = asked(&ours, &theirs, &NOBODY_KNOWS());
+        let here = answered_at(20, &ours, &theirs, Side::Local);
+        let decided = answered_at(30, &theirs, &ours, Side::Local);
+        let mut gone_back = theirs.clone();
+        set(&mut gone_back, id, 30, fields::PASSWORD, "tried");
+        set(&mut gone_back, id, 31, fields::PASSWORD, "theirs");
+        for there in [&decided, &gone_back] {
+            assert_eq!(value(there, id, fields::PASSWORD), "theirs");
+            let now = asked(&here, there, &NOBODY_KNOWS());
+            let changed = now.changed_since_the_answer(&before, Side::Local);
+            assert_eq!(changed, THERE, "{limit} {has_a_star}");
+        }
+        // Nothing was decided there, and nobody has answered here yet.
+        let now = asked(&ours, &with_a_star(&theirs, id, 30), &NOBODY_KNOWS());
+        // Without earlier versions the star looks like another one.
+        let expected = if limit == 0 { THERE } else { NEITHER };
+        assert_eq!(now.changed_since(&before), expected, "{limit}");
+    }
+}
+
+/// A folder and the vault itself have no earlier versions, so what is asked
+/// about them stays open until somebody answers it here. The other side has
+/// the names it had, and by now somebody has decided on them there.
+#[test]
+fn a_name_somebody_has_decided_on_there_is_asked_about_once_more() {
+    let (ours, theirs, _) = two_names();
+    let mut known = NOBODY_KNOWS();
+    let before = compare(&ours, &theirs, &known);
+    known.keep(&before, &Answers::default());
+    let decided = answered_at(30, &theirs, &ours, Side::Local);
+    for (there, expected) in [(&theirs, NEITHER), (&decided, THERE)] {
+        let now = compare(&ours, there, &known);
+        assert_eq!(now.questions().len(), 2);
+        for (now, before) in now.questions().iter().zip(before.questions()) {
+            assert_eq!(now.differences, before.differences);
+            assert_eq!(now.changed_since(before), expected, "{now:?}");
+        }
+    }
+}
+
+/// The folder and the vault are called "ours" and "theirs", since the same
+/// second.
+fn two_names() -> (Database, Database, GroupId) {
+    let (ours, _) = vault();
+    let folder = folder(&ours, "Work");
+    let [ours, theirs] = ["ours", "theirs"].map(|name| {
+        let mut db = ours.clone();
+        db.meta.database_name = Some(name.into());
+        db.meta.database_name_changed = Some(at(5));
+        rename_folder(&mut db, folder, 5, name);
+        db
+    });
+    (ours, theirs, folder)
+}
+
+fn rename_folder(db: &mut Database, id: GroupId, minute: i64, name: &str) {
+    let mut folder = db.group_mut(id).expect("the folder");
+    folder.name = name.into();
+    folder.times.last_modification = Some(at(minute));
+}
+
+/// Two people are asked what a folder is called, and answer it in two ways.
+/// The later of the two does not win without a word.
+#[test]
+fn two_names_given_to_a_folder_are_asked_about_once_more() {
+    let (ours, theirs, id) = two_names();
+    let name = |db: &Database| db.group(id).expect("the folder").name.clone();
+    let about_the_folder = |one: &Database, two: &Database| -> Vec<Question> {
+        let report = diff(one, two);
+        let questions = report.questions().iter();
+        let of_folder = questions.filter(|it| it.thing == Thing::Folder(id.uuid()));
+        of_folder.cloned().collect()
+    };
+    let settled = |one: &Database, two: &Database| {
+        assert_eq!(about_the_folder(one, two), []);
+        name(&answered(one, two, &NOBODY_KNOWS(), Side::Local))
+    };
+    let here = answered_at(20, &ours, &theirs, Side::Local);
+    let there = answered_at(30, &ours, &theirs, Side::Remote);
+    for (one, two) in [(&here, &there), (&there, &here)] {
+        let question = &about_the_folder(one, two)[0];
+        assert_eq!(whats(question), [What::Name]);
+        let why = question.content.expect("a reason");
+        assert_eq!(why.reason, Reason::BothChanged);
+        // Whatever is said now, both agree afterwards.
+        for side in [Side::Local, Side::Remote] {
+            let merged = answered_at(40, one, two, side);
+            for before in [one, two] {
+                assert_eq!(settled(before, &merged), name(&merged), "{side:?}");
+            }
+        }
+    }
+    // An answer counts against what it was given about, and the same answer
+    // twice is one.
+    for before in [&ours, &theirs] {
+        assert_eq!(settled(before, &here), "ours");
+        assert_eq!(settled(before, &there), "theirs");
+    }
+    let again = answered_at(50, &theirs, &ours, Side::Local);
+    assert_eq!(settled(&there, &again), "theirs");
+    // Somebody has given it another name since. That is the later one.
+    let mut renamed = here.clone();
+    rename_folder(&mut renamed, id, 60, "renamed");
+    assert_eq!(settled(&renamed, &there), "renamed");
+}
+
+/// A folder keeps the last five answers. The one that has decided about the
+/// name from there still says so when that answer has no room here.
+#[test]
+fn a_name_that_was_decided_on_is_not_asked_about_for_ever() {
+    let (ours, theirs, id) = two_names();
+    let there = answered_at(30, &ours, &theirs, Side::Remote);
+    let mut here = ours;
+    for minute in [40, 50, 60, 70, 80] {
+        let mut other = here.clone();
+        other.group_mut(id).expect("the folder").name = "other".into();
+        here = answered_at(minute, &here, &other, Side::Local);
+    }
+    let is_asked = |one: &Database, two: &Database| {
+        let report = diff(one, two);
+        let mut questions = report.questions().iter();
+        questions.any(|question| question.thing == Thing::Folder(id.uuid()))
+    };
+    assert!(is_asked(&here, &there));
+    let merged = answered_at(90, &here, &there, Side::Local);
+    assert!(!is_asked(&merged, &there));
+    assert!(!is_asked(&there, &merged));
+}
+
+/// A clock was ahead there once, so its times do not say when it got what it
+/// holds. A password that was changed and taken back is a decision all the
+/// same.
+#[test]
+fn a_change_after_a_clock_was_ahead_is_not_missed() {
+    let (base, id) = vault();
+    let (mut ours, mut theirs) = (base.clone(), base);
+    set(&mut ours, id, 5, fields::PASSWORD, "ours");
+    set(&mut theirs, id, 60, fields::NOTES, "by a fast clock");
+    set(&mut theirs, id, 6, fields::PASSWORD, "theirs");
+    let before = asked(&ours, &theirs, &NOBODY_KNOWS());
+    let here = answered_at(10, &ours, &theirs, Side::Local);
+    let mut gone_back = theirs.clone();
+    set(&mut gone_back, id, 20, fields::PASSWORD, "tried");
+    set(&mut gone_back, id, 21, fields::PASSWORD, "theirs");
+    for (there, expected) in [(&theirs, NEITHER), (&gone_back, THERE)] {
+        let now = asked(&ours, there, &NOBODY_KNOWS());
+        assert_eq!(now.changed_since(&before), expected);
+    }
+    let now = asked(&here, &gone_back, &NOBODY_KNOWS());
+    assert_eq!(now.changed_since_the_answer(&before, Side::Local), THERE);
 }
 
 /// An answer gets the time after the later one of the two. That can be the
@@ -294,8 +471,13 @@ fn an_answer_about_a_folder_holds_as_well() {
                     assert_eq!(places(&merged.expect("the merge")), (place, place));
                 }
             }
-            let report = diff(&here, &there);
-            assert_eq!(report.questions().len(), 2, "{ahead}, {minute}");
+            let now = diff(&here, &there);
+            assert_eq!(now.questions().len(), 2, "{ahead}, {minute}");
+            // Both stand where they stood when it was answered here.
+            for (now, before) in now.questions().iter().zip(report.questions()) {
+                let changed = now.changed_since_the_answer(before, Side::Local);
+                assert_eq!(changed, THERE, "{ahead}, {minute}");
+            }
         }
     }
 }

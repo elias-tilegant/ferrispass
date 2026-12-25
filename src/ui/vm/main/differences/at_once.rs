@@ -283,12 +283,12 @@ impl MainWindowVm {
     }
 
     /// What an answer for all is about, while the page asks for one.
-    pub fn answering_all(&self) -> Option<Answering> {
+    pub fn answering_all(&self) -> Option<Answering<Vec<Thing>>> {
         let mark = self.mark_of_all()?;
         let list = self.care.differences.as_ref()?;
         Some(Answering {
             vault: list.vault,
-            things: list.page.meant_at_once(),
+            about: list.page.meant_at_once(),
             stamp: mark.stamp,
         })
     }

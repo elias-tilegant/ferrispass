@@ -31,16 +31,16 @@ use crate::keepass::SaveTrouble;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::RowParts;
 use crate::ui::ds::components::main_window::{
-    Announcement, ENTRY_ROW_GAP, EntryList, EntryRow, EntryTile, FOLD, GROUP_HEAD,
+    Announcement, ENTRY_ROW_GAP, EntryList, EntryRow, EntryTile, FOLD, GONE_ROWS, GROUP_HEAD,
     GROUP_HEAD_STICKS, GroupHead, KindWord, ListFoot, ListHead, ListZone, QuietVerb, RowName,
-    RowWord, SearchCapsule, TileLetter, Tool, VaultMark, Voice, WindowThread, list_width,
-    more_below,
+    RowWord, SearchCapsule, TileLetter, Tool, VaultMark, Voice, WindowThread, gone_above,
+    list_width, more_below,
 };
 use crate::ui::ds::components::security::ListEnd;
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::tokens::{TEXT_SIZE_STANDARD, dimension};
 use crate::ui::ds::typography::u;
-use crate::ui::vm::main::differences::DifferenceRow;
+use crate::ui::vm::main::differences::{Behind, DifferenceRow};
 use crate::ui::vm::main::{
     Apart, EndDoes, EntryKey, EntryRow as RowVm, FolderRow, ListEnd as EndVm, ListItem, ListKind,
     Narrow, Step,
@@ -272,8 +272,9 @@ impl MainView {
     ) {
         self.close_menu(window, cx);
         // There is nothing left to ask about it.
-        match self.vm.entry_of_a_decided_row(key) {
-            Some(entry) => self.show_entry(&entry, window, cx),
+        match self.vm.behind_a_decided_row(key) {
+            Some(Behind::Entry(entry)) => self.show_entry(&entry, window, cx),
+            Some(Behind::Folder(place)) => self.go_to(place, window, cx),
             None => self.pick(key, window, cx),
         }
         self.focus_list(window, cx);
@@ -544,20 +545,16 @@ impl Measured {
 
     /// How far the list has to be scrolled down for the item `at` to be in
     /// view, from `top` in a list of the height `view`. It keeps clear of the
-    /// head that sticks above and of the fade below. On the way down it stops
-    /// where the list begins with a whole row under the head of its group, or
-    /// with the head of a group itself.
+    /// head that sticks above, or of the fade there, and of the fade below. On
+    /// the way down it stops where the list begins with a whole row under the
+    /// head of its group, or with the head of a group itself.
     fn scroll_to(&self, at: usize, top: Pixels, view: Pixels) -> Pixels {
         let unit = self.text_size / TEXT_SIZE_STANDARD;
         let headed = self
             .items
             .iter()
             .any(|item| matches!(item, ListItem::Head(_)));
-        let above = if headed {
-            px(GROUP_HEAD.0 * unit)
-        } else {
-            px(0.)
-        };
+        let above = px(unit * if headed { GROUP_HEAD.0 } else { GONE_ROWS });
         // Behind the last entry comes what ends the list, which no key goes to.
         let ends = |item: &&ListItem| matches!(item, ListItem::End(_));
         let ends = self.items[at + 1..].iter().take_while(ends).count();
@@ -799,7 +796,7 @@ impl RowsPane {
         };
         let compact = measured.density == ListDensity::Compact;
         let main = main.read(cx);
-        let mut is_meant = false;
+        let (mut is_meant, mut leads) = (false, true);
         let (key, drawn) = match measured.items.get(at) {
             Some(ListItem::Head(name)) => {
                 return GroupHead::new(name.clone())
@@ -813,6 +810,9 @@ impl RowsPane {
             Some(ListItem::Folder(row)) => (&row.key, folder_part(row, main.vault_name())),
             Some(ListItem::Difference(row)) => {
                 is_meant = row.is_meant && main.asks_about_all();
+                // Once all is decided there is no question behind it any more.
+                leads = main.vm.all_decided().is_none()
+                    || main.vm.behind_a_decided_row(&row.key).is_some();
                 (&row.key, difference_part(row))
             }
             // Its place. The row itself is drawn over it (`ends`).
@@ -833,10 +833,12 @@ impl RowsPane {
             .list_focused(main.list_has_focus(window, cx))
             .in_list(&main.list_focus)
             .place(measured.places[at], measured.count)
-            .on_click(on(&self.main, {
+            .when(leads, |drawn| {
                 let key = key.clone();
-                move |main, _, window, cx| main.click_row(&key, window, cx)
-            }))
+                drawn.on_click(on(&self.main, move |main, _, window, cx| {
+                    main.click_row(&key, window, cx);
+                }))
+            })
             .on_menu(on(&self.main, {
                 let key = key.clone();
                 move |main, at: &Point<Pixels>, window, cx| {
@@ -989,7 +991,7 @@ impl Render for RowsPane {
         let head = measured
             .head_at(-self.scroll.offset().y)
             .map(|(name, pushed)| GroupHead::new(name.clone()).pushed(pushed));
-        let follows = self.scroll.clone();
+        let (follows, above) = (self.scroll.clone(), self.scroll.clone());
         let rows = v_virtual_list(
             cx.entity(),
             "main-rows",
@@ -1002,6 +1004,7 @@ impl Render for RowsPane {
             .child(
                 EntryList::new("main-entries", tr!("main.region.entries"), focus)
                     .more(move || more_below(&follows))
+                    .gone(move || gone_above(&above))
                     .sticky(head)
                     .empty(empty)
                     .child(rows)
@@ -1136,6 +1139,16 @@ mod tests {
             .collect()
     }
 
+    fn without_heads(count: usize) -> Rc<[ListItem]> {
+        let end = EndVm {
+            does: EndDoes::ShowHidden,
+            words: "Show hidden notices".into(),
+            verb: None,
+            first: false,
+        };
+        std::iter::repeat_n(end, count).map(ListItem::End).collect()
+    }
+
     /// The head that sticks is the one whose group is under the edge, and
     /// none until the name of the first head has come to its place.
     /// A word that fits stays as it is, and needs no tooltip then.
@@ -1228,5 +1241,11 @@ mod tests {
             "never past the end"
         );
         assert_eq!(measured.scroll_to(0, px(100.), view), px(0.));
+
+        // Without heads the fade above is what a row has to be clear of.
+        let plain = Measured::of(&without_heads(20), 13., TwoLines);
+        let row = plain.edges[1];
+        let up = plain.scroll_to(3, px(400.), view);
+        assert_eq!(up, row * 3. - px(GONE_ROWS), "under the fade above");
     }
 }

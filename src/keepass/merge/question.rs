@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::hash::{BuildHasher as _, Hash, RandomState};
+use std::ops::Deref;
 use std::sync::{Arc, OnceLock};
 
 use chrono::NaiveDateTime;
@@ -53,6 +54,20 @@ pub struct Open {
     pub place: bool,
     /// Whether it goes for good.
     pub deletion: bool,
+    /// What somebody has answered to that.
+    pub said: Option<Said>,
+}
+
+/// An answer that was given while another question was still open. The vault
+/// does not have it yet, so its versions do not say it. It counts all the same:
+/// what they would settle against it is asked about once more.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Said {
+    Takes(Side),
+    /// What one side has deleted stays.
+    Keeps,
+    /// It goes.
+    Deletes,
 }
 
 impl Open {
@@ -60,6 +75,11 @@ impl Open {
     /// question.
     pub(super) fn is_any(self) -> bool {
         self != Self::default()
+    }
+
+    /// Whether somebody has taken the other side.
+    pub(super) fn is_against(self, winner: Side) -> bool {
+        matches!(self.said, Some(Said::Takes(taken)) if taken != winner)
     }
 }
 
@@ -78,15 +98,17 @@ impl Known {
     }
 
     /// Hold on to what is asked now, for the next time the two copies are
-    /// compared. What a command changes in the meantime does not become part
-    /// of a question, and does not take anything out of it.
-    pub fn keep(&mut self, report: &ConflictReport) {
+    /// compared, and to the `answers` that wait. What a command changes in the
+    /// meantime does not become part of a question, and does not take anything
+    /// out of it.
+    pub fn keep(&mut self, report: &ConflictReport, answers: &Answers) {
         let questions = || report.questions().iter();
         let open = questions().map(|question| {
             let open = Open {
                 content: question.content.is_some(),
                 place: question.place.is_some(),
                 deletion: question.deleted.is_some(),
+                said: answers.of(&question.thing).map(|side| question.says(side)),
             };
             (question.thing.clone(), open)
         });
@@ -123,7 +145,32 @@ pub enum Setting {
     /// The name of a picture somebody has added.
     IconName(Uuid),
     /// One value another program keeps in the vault.
-    OtherProgram(String),
+    OtherProgram(Named),
+}
+
+/// The name of something in a vault, given by a person or by another program.
+/// It can say as much as a value, so it is never printed.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Named(String);
+
+impl<T: Into<String>> From<T> for Named {
+    fn from(name: T) -> Self {
+        Self(name.into())
+    }
+}
+
+impl Deref for Named {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for Named {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("..")
+    }
 }
 
 /// Something for each side.
@@ -240,6 +287,10 @@ pub(super) struct Marks {
     sides: [BTreeMap<u64, u64>; 2],
     /// Which of them the answer is about.
     asked: BTreeSet<u64>,
+    /// When the other side got what is asked about, and what somebody has
+    /// answered there. It can hold the same as before because a person has
+    /// decided so, and their word counts as much as the one given here.
+    decided_there: BTreeMap<u64, u64>,
 }
 
 /// A number for what one side holds. It is another one in every run, so
@@ -259,6 +310,10 @@ impl Marks {
         self.asked.insert(mark(what));
     }
 
+    pub(super) fn note_decided_there(&mut self, what: impl Hash, when: impl Hash) {
+        self.decided_there.insert(mark(what), mark(when));
+    }
+
     /// Only what is asked now or was asked then. A star, another icon or
     /// another folder is no reason to ask again, if nobody asks about it.
     /// `here` is the side that this one has had since then.
@@ -267,7 +322,14 @@ impl Marks {
             let mut asked = self.asked.union(&earlier.asked);
             asked.any(|what| self.sides[side].get(what) != earlier.sides[then].get(what))
         };
-        let changed = [differs(0, usize::from(here == Side::Remote)), differs(1, 1)];
+        let is_decided_since = self.decided_there.iter().any(|(what, now)| {
+            let then = earlier.decided_there.get(what);
+            then.is_some_and(|then| then != now)
+        });
+        let changed = [
+            differs(0, usize::from(here == Side::Remote)),
+            differs(1, 1) || is_decided_since,
+        ];
         // More is asked than before, although both hold what they held: a time
         // says less by now. The answer was not about that.
         if changed == [false; 2] && !self.asked.is_subset(&earlier.asked) {
@@ -308,6 +370,14 @@ impl Question {
         })
     }
 
+    fn says(&self, side: Side) -> Said {
+        match self.deleted {
+            None => Said::Takes(side),
+            Some(deletion) if deletion.on == side => Said::Deletes,
+            Some(_) => Said::Keeps,
+        }
+    }
+
     /// Whether nothing is gone with either answer: only what is in an entry
     /// differs, and the version of the side that is not taken stays among the
     /// earlier ones.
@@ -334,7 +404,7 @@ impl Question {
     /// too. It is another one as soon as one of them is, and says nothing
     /// outside of this run of the program.
     pub fn fingerprint(&self) -> u64 {
-        let Marks { sides, asked } = &self.marks;
+        let Marks { sides, asked, .. } = &self.marks;
         let held = asked
             .iter()
             .map(|what| (what, sides.each_ref().map(|side| side.get(what))));
@@ -394,7 +464,7 @@ pub enum What {
     Expires,
     Tags,
     /// An own field, with its name.
-    Own(String),
+    Own(Named),
     Attachments,
     Icon,
     TypingOn,

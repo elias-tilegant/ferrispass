@@ -19,7 +19,7 @@ use super::parts::{
     Mix, Part, Weighed, differing, has_a_cover_of_its_own, is_hidden, is_kept, is_open, is_secret,
     parts, weigh,
 };
-use super::question::{Known, Reason, Thing, Why};
+use super::question::{Known, Open, Reason, Said, Thing, Why};
 use super::{
     Contents, MAX_CLOCK_SKEW, Side, entry_holds_the_same, expiry_equivalent, is_future_dated,
     timestamp_winner,
@@ -140,7 +140,7 @@ impl Judge<'_> {
         is_live: [bool; 2],
     ) -> EntryPlan {
         let open = self.known.open_about(&Thing::Entry(ours.id().uuid()));
-        let place = place(ours, theirs, is_live, open.place);
+        let place = place(ours, theirs, is_live, open);
         let is_live = !self.ends_in_trash(ours, theirs, place.as_ref());
         EntryPlan {
             id: ours.id(),
@@ -215,8 +215,9 @@ impl Judge<'_> {
             },
         );
         let thing = Thing::Entry(ours.id().uuid());
+        let open = self.known.open_about(&thing);
         let mut still_open = false;
-        if self.known.open_about(&thing).content {
+        if open.content {
             let still = if let Some(before) = self.known.parts.get(&thing) {
                 // A star here gives this side the later time. That does not
                 // answer the part of the question that a time could settle.
@@ -234,7 +235,11 @@ impl Judge<'_> {
             };
             let is_settled = |part: &Part<&str>| {
                 let is_only_looks = matches!(part, Part::Tags | Part::Icon);
-                is_only_looks || weighed.asked.contains(part) || settled_by_versions.contains(part)
+                let winner = weighed.mix.picks.get(part);
+                is_only_looks
+                    || weighed.asked.contains(part)
+                    || settled_by_versions.contains(part)
+                        && !winner.is_some_and(|winner| open.is_against(*winner))
             };
             let still: Vec<_> = still.into_iter().filter(|part| !is_settled(part)).collect();
             still_open = !still.is_empty();
@@ -500,8 +505,11 @@ impl Moves {
 
     /// Whether one of two people was asked about a deletion and has kept it,
     /// and the other one has agreed to it.
-    fn is_against(&self, other: &Self) -> bool {
-        self.answered.is_against(&other.answered) || other.answered.is_against(&self.answered)
+    fn are_opposed([here, there]: [&Self; 2], open: Open) -> bool {
+        let [here, there] = [&here.answered, &there.answered];
+        here.is_against(there)
+            || there.is_against(here)
+            || (open.said == Some(Said::Keeps) && there.has_let_go())
     }
 
     /// Whether somebody has answered here about the last move of the other
@@ -514,9 +522,10 @@ impl Moves {
 
     /// The side that knows the last move of the other one, and whether it has
     /// to be asked if there is none: also if both have an answer.
-    fn ahead([here, there]: [&Self; 2], is_open: bool) -> (Option<Side>, bool) {
+    fn ahead([here, there]: [&Self; 2], open: Open) -> (Option<Side>, bool) {
+        let is_open = open.place;
         let knows = [here.know(there, is_open), there.know(here, is_open)];
-        match knows {
+        let (ahead, is_asked) = match knows {
             _ if here.now == there.now => (None, is_open),
             [true, false] => (Some(Side::Local), false),
             [false, true] => (Some(Side::Remote), false),
@@ -531,7 +540,11 @@ impl Moves {
                     is_open || both.all(|side| side.answered.has_moved(side.now)),
                 )
             }
+        };
+        if is_open && ahead.is_some_and(|side| open.is_against(side)) {
+            return (None, true);
         }
+        (ahead, is_asked)
     }
 }
 
@@ -582,7 +595,7 @@ fn place(
     ours: &EntryRef<'_>,
     theirs: &EntryRef<'_>,
     is_live: [bool; 2],
-    is_open: bool,
+    open: Open,
 ) -> Option<Place> {
     let folders = [ours, theirs].map(|entry| entry.parent().id().uuid());
     let times = [ours, theirs].map(|entry| told(entry.times.location_changed));
@@ -600,12 +613,12 @@ fn place(
     }
     let later = timestamp_winner(times[0], times[1]);
     let [here, there] = [ours, theirs].map(Moves::of);
-    if here.is_against(&there) {
+    if Moves::are_opposed([&here, &there], open) {
         // Also if one of the two is in the trash. Nothing would be lost, but
         // two people have said opposite things.
         return Some(Place::Asked(Why::of(times, false)));
     }
-    let (known, is_open) = Moves::ahead([&here, &there], is_open);
+    let (known, is_open) = Moves::ahead([&here, &there], open);
     let winner = match known.or(later) {
         Some(winner) if known.is_some() || !is_open || is_live != [true; 2] => winner,
         still_open if is_live == [true; 2] => {
@@ -634,18 +647,41 @@ fn place(
     })
 }
 
+/// Why nobody could tell which name and which settings a folder has. Nothing,
+/// if its time says it.
+pub(super) fn content_of_folder(folders: [&GroupRef<'_>; 2], is_open: bool) -> Option<Why> {
+    let times = folders.map(|folder| folder.times.last_modification);
+    let is_told = timestamp_winner(times[0], times[1]).is_some();
+    let is_told = is_told && !is_answered_in_two_ways(folders);
+    (is_open || !is_told).then(|| Why::of(times.map(told), is_open))
+}
+
+/// Whether two people have answered in two ways what a folder is called, and
+/// neither has heard of the other one. The times only say who was asked last.
+fn is_answered_in_two_ways(folders: [&GroupRef<'_>; 2]) -> bool {
+    let times = folders.map(|folder| seconds(folder.times.last_modification));
+    let [here, there] = folders.map(Answered::of_folder);
+    let is_news = |time, to: &Answered, of: &Answered| {
+        let known: Vec<_> = to.choices(time).collect();
+        // Later answers can have pushed that one out. The one that was about it
+        // still names it.
+        !to.is_about(time) && of.choices(time).any(|choice| !known.contains(&choice))
+    };
+    is_news(times[0], &there, &here) && is_news(times[1], &here, &there)
+}
+
 /// Where a folder belongs that is in two places. Nothing, if its time says it.
 pub(super) fn place_of_folder(
     ours: &GroupRef<'_>,
     theirs: &GroupRef<'_>,
-    is_open: bool,
+    open: Open,
 ) -> Option<Result<FolderPlan, Why>> {
     let times = [ours, theirs].map(|folder| told(folder.times.location_changed));
     let [here, there] = [ours, theirs].map(Moves::of_folder);
-    if here.is_against(&there) {
+    if Moves::are_opposed([&here, &there], open) {
         return Some(Err(Why::of(times, false)));
     }
-    let (known, is_open) = Moves::ahead([&here, &there], is_open);
+    let (known, is_open) = Moves::ahead([&here, &there], open);
     if let Some(winner) = known {
         let plan = FolderPlan {
             id: ours.id(),
@@ -659,8 +695,8 @@ pub(super) fn place_of_folder(
 
 /// The side that has a folder where it is going to be, or nothing if somebody
 /// has to say it.
-pub(super) fn who_has_the_place([ours, theirs]: [&GroupRef<'_>; 2], is_open: bool) -> Option<Side> {
-    match place_of_folder(ours, theirs, is_open) {
+pub(super) fn who_has_the_place([ours, theirs]: [&GroupRef<'_>; 2], open: Open) -> Option<Side> {
+    match place_of_folder(ours, theirs, open) {
         Some(Ok(plan)) => Some(plan.winner),
         Some(Err(_)) => None,
         None => claimed_later([ours, theirs].map(|folder| told(folder.times.location_changed))),

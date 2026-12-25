@@ -12,15 +12,17 @@
 //!    in the file.
 //! 3. An answer counts for what somebody has seen. Whenever the two copies are
 //!    compared once more, it stays if neither side holds anything else in what
-//!    it decides. Otherwise the question comes again and says which side has
-//!    changed. A call with an old stamp does nothing. If the copy it was about
-//!    is gone and nothing can be merged with the new one, all of it goes.
+//!    it decides, and nobody has decided it on the other side since. Otherwise
+//!    the question comes again and says which side has changed. A call with an
+//!    old stamp does nothing. If the copy it was about is gone and nothing can
+//!    be merged with the new one, all of it goes.
 //! 4. One copy at a time, and the file comes first: a vault that can't be saved
 //!    has nothing to send. The save after the last answer meets the cloud, and
 //!    brings its questions again. An answer about one copy says nothing about
 //!    the other one.
 //! 5. Whoever wants to edit an entry in question gets to it once their answers
-//!    are in the file. If the questions go in any other way, so does the wish.
+//!    are in the file. If the question about it goes in any other way, so does
+//!    the wish.
 //! 6. Questions, answers and the other copy go with the lock and with the
 //!    vault, and those about the cloud with the connection. Nothing of it is
 //!    written down.
@@ -29,6 +31,7 @@
 //! [`AppState::ask_in_the_window`]. Without that a question opens the conflict
 //! screen as before, and nothing is held here.
 
+use super::sync::merge_blocked;
 use super::*;
 use crate::keepass::merge::question::{Both, Question, Thing};
 use crate::keepass::merge::{Answers, ApplyError, Known, apply, can_be_merged, compare};
@@ -155,10 +158,11 @@ impl Asked {
         self.answers.give(thing, side);
     }
 
-    /// What is known for the next time: the same, and what is asked now.
+    /// What is known for the next time: the same, what is asked now and what
+    /// was answered to that.
     fn known_next(&self) -> Known {
         let mut known = self.known.clone();
-        known.keep(&self.report);
+        known.keep(&self.report, &self.answers);
         known
     }
 
@@ -253,6 +257,7 @@ impl Decisions {
     }
 
     pub(super) fn forget_vault(&mut self, vault: VaultSessionId) {
+        self.wanted.take_if(|wanted| *wanted == vault);
         self.held.remove(&vault);
         self.settled.remove(&vault);
         self.ready.remove(&vault);
@@ -376,21 +381,26 @@ impl AppState {
     }
 
     /// Another window leads to the questions about the vault at `path`, which
-    /// is in front by now. Returns whether there are any.
+    /// is in front by now. Returns whether the page has any. It has them until
+    /// the answers are in the file, and says so if they can't get there.
     pub fn show_differences(&mut self, path: &Path, cx: &mut Context<Self>) -> bool {
-        let is_asked = self.has_to_decide(path);
-        self.decisions.wanted = self.vault_session_id_for(path).filter(|_| is_asked);
-        if is_asked {
+        let vault = self.vault_session_id_for(path);
+        let vault = vault.filter(|vault| self.decisions.held.contains_key(vault));
+        self.decisions.wanted = vault;
+        if vault.is_some() {
             cx.notify();
         }
-        is_asked
+        vault.is_some()
     }
 
-    /// Whether the main window is to show the questions now, once. As with
+    /// Whether the main window is to show the questions now, once. They can
+    /// have gone while a dialog was over it. As with
     /// [`Self::take_show_request`] nothing is notified.
     pub fn take_wanted_differences(&mut self) -> bool {
         let wanted = self.decisions.wanted.take();
-        wanted.is_some() && wanted == self.active_vault_session_id
+        wanted.is_some_and(|vault| {
+            self.active_vault_session_id == Some(vault) && self.decisions.held.contains_key(&vault)
+        })
     }
 
     /// What is to be decided about this vault, until all of it is in the file.
@@ -426,6 +436,10 @@ impl AppState {
         cx: &mut Context<Self>,
     ) -> bool {
         self.forget_then(entry.vault);
+        if self.is_in_question(entry) {
+            // Something else can have settled it since.
+            self.compare_again(entry.vault.0, cx);
+        }
         let thing = in_question(entry).filter(|_| self.is_in_question(entry));
         let held = self.decisions.held.get_mut(&entry.vault.0);
         let Some((thing, held)) = thing.zip(held) else {
@@ -568,7 +582,7 @@ impl AppState {
         };
         // The next save or sync compares again, and somebody can answer
         // something else then.
-        let message = format!("Merge blocked: {error}");
+        let message = merge_blocked(&error);
         match &*held.theirs {
             Theirs::Cloud { session, .. } => {
                 let status = SyncStatus::Failed(message);
@@ -722,8 +736,8 @@ impl AppState {
             return;
         };
         if let Err(error) = can_be_merged(document.database(), &theirs) {
-            let status = SyncStatus::Failed(format!("Merge blocked: {error}"));
-            self.nobody_asks(session.vault, true);
+            let status = SyncStatus::Failed(merge_blocked(&error));
+            self.nobody_asks(session.vault, true, cx);
             self.apply_sync_status_for_session(target, session, status, cx);
             return;
         }
@@ -771,7 +785,12 @@ impl AppState {
             asked.follow(&before.asked, before.way != Way::Asking);
             let is_like = before.way == Way::Asking && asked.is_like(&before.asked);
             stamp = is_like.then_some(before.stamp);
-            wish = before.wish;
+            // Not if nobody is asked about it any more, and nobody here has
+            // decided it.
+            wish = before.wish.filter(|(thing, _)| {
+                let was_open = before.way == Way::Asking && before.asked.is_about(thing);
+                asked.is_about(thing) || !was_open
+            });
         }
         if stamp.is_none() {
             cx.notify();
@@ -794,9 +813,15 @@ impl AppState {
     /// without an answer: both have the same, a merge settles it, or something
     /// lies there that can't be opened or merged. What somebody wanted to do
     /// goes with it.
-    pub(super) fn nobody_asks(&mut self, vault: VaultSessionId, about_the_cloud: bool) {
+    pub(super) fn nobody_asks(
+        &mut self,
+        vault: VaultSessionId,
+        about_the_cloud: bool,
+        cx: &mut Context<Self>,
+    ) {
         if self.decisions.waits_for(vault, about_the_cloud).is_some() {
             self.decisions.held.remove(&vault);
+            cx.notify();
         }
     }
 

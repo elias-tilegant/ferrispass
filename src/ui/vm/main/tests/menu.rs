@@ -145,7 +145,7 @@ fn the_menu_goes_with_where_a_thing_is() {
 }
 
 /// Only what can be done with a vault that stands like this. The one that is
-/// shown has no "Open", and a locked one nothing but the way in.
+/// shown has no "Open", and a locked one only the way in and to its settings.
 #[test]
 fn the_menu_of_a_vault_goes_with_its_lock() {
     let mut window = open(household());
@@ -153,8 +153,11 @@ fn the_menu_of_a_vault_goes_with_its_lock() {
     window.refresh();
     let shown = Subject::Vault(VAULT.into());
     let locked = Subject::Vault(LOCKED_VAULT.into());
-    assert_eq!(of(&window, &shown), ["Lock everything [cmd-l]"]);
-    assert_eq!(of(&window, &locked), ["Unlock…"]);
+    assert_eq!(
+        of(&window, &shown),
+        ["Vault settings…", "Lock everything [cmd-l]"]
+    );
+    assert_eq!(of(&window, &locked), ["Unlock…", "-", "Vault settings…"]);
     assert_eq!(
         window.vm.name_of(&locked).as_deref(),
         Some("Archiv"),
@@ -168,7 +171,12 @@ fn the_menu_of_a_vault_goes_with_its_lock() {
     window.refresh();
     assert_eq!(
         of(&window, &shown),
-        ["Sync now [cmd-r]", "-", "Lock everything [cmd-l]"]
+        [
+            "Sync now [cmd-r]",
+            "-",
+            "Vault settings…",
+            "Lock everything [cmd-l]"
+        ]
     );
     assert!(of(&window, &Subject::Vault("/gone.kdbx".into())).is_empty());
     let standing = |path: &str| {
@@ -195,6 +203,8 @@ fn nothing_is_only_in_the_menu_of_a_row() {
         CommandId::VAULT_UNLOCK,
         // The foot of the sidebar, for the vault that is shown.
         CommandId::VAULT_SIGN_IN,
+        // The settings have a list of the vaults.
+        CommandId::VAULT_SETTINGS,
     ];
     let mut seen = 0;
     for spec in commands() {

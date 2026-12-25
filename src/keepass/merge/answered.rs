@@ -49,7 +49,7 @@ pub(super) fn seconds(time: Option<NaiveDateTime>) -> i64 {
 }
 
 /// One of two things was taken, and named by the time it was made at.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) struct Choice {
     pub took: i64,
     pub against: i64,
@@ -69,9 +69,9 @@ impl Choice {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) struct Answer {
-    /// Two versions of an entry.
+    /// Two versions of an entry, or what a folder was called and held.
     pub content: Option<Choice>,
     /// Two folders, by when it was moved there.
     pub folder: Option<Choice>,
@@ -103,7 +103,7 @@ impl Answer {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Answered {
     /// All answers, by when they were given.
-    given: BTreeMap<i64, BTreeSet<Answer>>,
+    pub given: BTreeMap<i64, BTreeSet<Answer>>,
     /// The deletions an entry has outlived in the trash, because it had a
     /// version they did not know. Nobody has said so, and it is no answer. But
     /// that version can be gone everywhere soon. Then a device that had known
@@ -187,6 +187,12 @@ impl Answered {
     pub(super) fn choices(&self, time: i64) -> impl Iterator<Item = &Choice> {
         let answers = self.given.get(&time).into_iter().flatten();
         answers.filter_map(|answer| answer.content.as_ref())
+    }
+
+    /// Whether somebody has decided here about the version of this time.
+    pub(super) fn is_about(&self, time: i64) -> bool {
+        let mut choices = self.all().filter_map(|answer| answer.content.as_ref());
+        choices.any(|choice| choice.names(time))
     }
 
     /// Every version somebody has decided about, and what came out of it. The
@@ -308,6 +314,11 @@ impl Answered {
         kept.any(|deletion| {
             agreed(other, deletion) && !agreed(self, deletion) && !other.has_kept(deletion)
         })
+    }
+
+    /// Whether somebody has agreed here to a deletion.
+    pub(super) fn has_let_go(&self) -> bool {
+        self.all().any(|answer| answer.gone.is_some())
     }
 
     fn write(&self, data: &mut PluginData) {

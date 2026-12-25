@@ -1,7 +1,7 @@
 //! "All decided": what the page and the list say once every answer is in the
 //! file, and what ends that.
 
-use super::super::differences::AllDecided;
+use super::super::differences::{AllDecided, Behind};
 use super::super::sidebar::EndSign;
 use super::differences::{deleted, one_of_each, settings, two_folders, two_passwords, two_secrets};
 use super::differences_at_once::{another, window_with};
@@ -158,7 +158,8 @@ fn one_entry_goes_on_with_that_entry() {
     assert_eq!(window.decided().expect("the page").goes_on, "To the entry");
     assert_eq!(window.vm.decided_entry(), Some(&entry));
     let row = window.list().keys().next().expect("a row").clone();
-    assert_eq!(window.vm.entry_of_a_decided_row(&row), Some(entry));
+    let behind = window.vm.behind_a_decided_row(&row);
+    assert!(behind == Some(Behind::Entry(entry)));
 
     window.delete(SHOP);
     window.refresh();
@@ -169,12 +170,12 @@ fn one_entry_goes_on_with_that_entry() {
     window.refresh();
     assert!(window.vm.apart().is_none() && window.sign_of_the_row().is_none());
 
-    // An entry this vault never had, and something that is none.
-    for question in [two_passwords(), settings(false)] {
+    // An entry and a folder this vault never had, and something that is neither.
+    for question in [two_passwords(), two_folders(), settings(false)] {
         let window = all_decided(vec![question], Side::Local);
         assert_eq!(window.vm.decided_entry(), None);
         let row = window.list().keys().next().expect("a row");
-        assert_eq!(window.vm.entry_of_a_decided_row(row), None);
+        assert!(window.vm.behind_a_decided_row(row).is_none());
     }
 }
 

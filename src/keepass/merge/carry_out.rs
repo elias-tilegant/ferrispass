@@ -12,7 +12,7 @@ use chrono::NaiveDateTime;
 use keepass::db::{Database, EntryId, EntryMut, EntryRef, GroupId, Icon, Times, Value};
 use uuid::Uuid;
 
-use super::answered::{Answer, Given};
+use super::answered::{Answer, Given, seconds};
 use super::common::told;
 use super::decide::{Content, FolderPlan, Moves, Place, Plan};
 use super::deleted::{self, Fate, Gone, Item, Record};
@@ -236,8 +236,10 @@ fn copy(entry: &mut EntryMut<'_>, other: &EntryRef<'_>, part: &Part<String>) {
             entry.fields.insert(key.clone(), value);
         }
         Part::Hidden(key) => {
-            let there = other.fields.get(key).filter(|value| is_kept(value));
-            if let (Some(here), Some(there)) = (entry.fields.get(key), there) {
+            // One with nothing in it says nothing about that.
+            let [here, there] = [&entry.fields, &other.fields]
+                .map(|fields| fields.get(key).filter(|value| is_kept(value)));
+            if let (Some(here), Some(there)) = (here, there) {
                 let value = with_cover(here.get(), there.is_protected());
                 entry.fields.insert(key.clone(), value);
             }
@@ -360,12 +362,20 @@ pub(super) fn folder(
     given: Option<&mut Given>,
 ) -> Result<(), ApplyError> {
     let id = folder.id.uuid();
-    let moved = [&*ours, &*theirs].map(|db| {
-        let folder = db.group(folder.id);
-        folder.and_then(|folder| folder.times.location_changed)
-    });
+    let times = |db: &Database| db.group(folder.id).map(|folder| folder.times.clone());
+    let before = [times(ours), times(theirs)].map(Option::unwrap_or_default);
     let at = force_group_winner(ours, theirs, &id.to_string(), folder.winner, asked)?;
-    if let Some(given) = given.filter(|_| asked[1]) {
+    let Some(given) = given else { return Ok(()) };
+    if let Some(at) = times(ours).and_then(|now| now.last_modification)
+        && asked[0]
+    {
+        let versions = before
+            .each_ref()
+            .map(|times| seconds(times.last_modification));
+        given.push((id, at, Answer::about_versions(versions, folder.winner)));
+    }
+    if asked[1] {
+        let moved = before.map(|times| times.location_changed);
         given.push((id, at, Answer::about_folders(moved, folder.winner)));
     }
     Ok(())

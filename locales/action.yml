@@ -139,6 +139,11 @@ action:
     label:
       en: Sync now
       de: Jetzt abgleichen
+  # Its page in the settings.
+  vault_settings:
+    label:
+      en: Vault settings…
+      de: Einstellungen des Tresors …
   new_entry:
     label:
       en: New entry

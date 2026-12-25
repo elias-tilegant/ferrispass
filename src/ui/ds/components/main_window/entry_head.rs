@@ -17,9 +17,9 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, ClickEvent, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    accesskit::Live, div, prelude::FluentBuilder as _, px, relative,
+    App, ClickEvent, ElementId, FontFeatures, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, accesskit::Live, div, prelude::FluentBuilder as _, px, relative,
 };
 
 use super::EntryShape;
@@ -28,8 +28,10 @@ use super::axis::{Hairline, label, line, thirds};
 use super::control::{Press, QuietVerb, Tool, VerbTone, outside_ring};
 use super::main_action::MainAction;
 use super::mark::VaultMark;
+use super::measure::width_in;
 use super::name::{CutValue, FadingName, seen, wrapped};
 use super::nodes::{announced, spoken};
+use super::prose::prose;
 use super::tile::EntryTile;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
@@ -136,7 +138,7 @@ fn is_long(title: &str) -> bool {
 }
 
 impl RenderOnce for EntryTitle {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.ds().colors;
         let shape = self.shape;
         let small = self.small;
@@ -171,49 +173,47 @@ impl RenderOnce for EntryTitle {
             .map(|(what, _)| what.clone())
             .chain(self.place.clone())
             .collect();
-        let has_place = self.place.is_some();
+        let parts = [
+            self.what.map(|(word, production)| {
+                wrapped(word).when(production, |this| {
+                    this.font_weight(TextStyle::Headline.weight())
+                        .text_color(colors.status_attention_text.hsla)
+                })
+            }),
+            self.place
+                .map(|place| wrapped(place).debug_selector(|| "fp-entry-place".into())),
+        ];
+        let style = if small {
+            TextStyle::Callout
+        } else {
+            TextStyle::Body
+        };
+        let sign = width_in(&DOT.into(), style, FontFeatures::default(), window);
+        let gap = 2. * u(SPACE).to_pixels(window.rem_size()) + sign;
         let what = (!says.is_empty()).then(|| {
             spoken(
                 div()
                     .id((self.id.clone(), "what"))
                     .debug_selector(|| "fp-entry-what".into())
                     .role(Role::Label)
-                    .aria_value(says.join(", "))
-                    .flex()
-                    .flex_wrap(),
+                    .aria_value(says.join(", ")),
             )
             .when(long && !small, |this| this.pt(u(dimension::SPACE_4)))
-            .text_style(if small {
-                TextStyle::Callout
-            } else {
-                TextStyle::Body
-            })
+            .text_style(style)
             .text_color(colors.text_secondary.hsla)
-            .children(self.what.map(|(word, production)| {
-                div()
-                    .flex()
-                    .min_w(px(0.))
-                    .gap(u(SPACE))
-                    .child(wrapped(word).min_w(px(0.)).when(production, |this| {
-                        this.font_weight(TextStyle::Headline.weight())
-                            .text_color(colors.status_attention_text.hsla)
-                    }))
-                    // The dot stays with what is before it, so that no line
-                    // starts with one.
-                    .when(has_place, |this| {
-                        this.pr(u(SPACE)).child(
-                            div()
-                                .debug_selector(|| "fp-entry-dot".into())
-                                .flex_none()
-                                .child(DOT),
-                        )
-                    })
-            }))
-            .children(self.place.map(|place| {
-                wrapped(place)
-                    .debug_selector(|| "fp-entry-place".into())
-                    .min_w(px(0.))
-            }))
+            // Each part has the room for the dot before it, which is beside the
+            // line for the first one of a line. So the dot is only between two.
+            .overflow_x_hidden()
+            .child(div().flex().flex_wrap().ml(-gap).children(
+                parts.into_iter().flatten().enumerate().map(|(n, part)| {
+                    div()
+                        .relative()
+                        .min_w(px(0.))
+                        .pl(gap)
+                        .when(n > 0, |this| this.child(dot(gap)))
+                        .child(part.min_w(px(0.)))
+                }),
+            ))
         });
         let who = self.who.filter(|_| !small).map(|(mark, words)| {
             spoken(
@@ -254,6 +254,19 @@ impl RenderOnce for EntryTitle {
             cx,
         )
     }
+}
+
+/// The dot in the middle of the `gap` before a part of the line.
+fn dot(gap: Pixels) -> impl IntoElement {
+    div()
+        .debug_selector(|| "fp-entry-dot".into())
+        .absolute()
+        .top_0()
+        .left_0()
+        .w(gap)
+        .flex()
+        .justify_center()
+        .child(DOT)
 }
 
 /// How serious a notice is.
@@ -348,7 +361,7 @@ impl RenderOnce for Notice {
                     this.flex_1().min_w(relative(0.5))
                 }
             })
-            .child(self.sentence.clone());
+            .child(prose(self.sentence.clone()));
         // What failed cannot wait. The rest is found in its place under the
         // title, or somebody would hear it with every entry they open.
         let live = match self.tone {
@@ -1017,9 +1030,9 @@ mod tests {
     }
 
     /// Where the place has no room beside what the entry is, it stands on a
-    /// line of its own, and the dot stays behind on the first.
+    /// line of its own, and no line has the dot at one of its ends.
     #[gpui::test]
-    fn no_line_starts_with_the_dot(cx: &mut TestAppContext) {
+    fn the_dot_stands_only_between_two_parts(cx: &mut TestAppContext) {
         for word in ["Production system", "Entwicklungssystem", "Login"] {
             let mut wrapped = 0;
             for width in (90..420).step_by(15) {
@@ -1038,11 +1051,13 @@ mod tests {
                 let line = cx.debug_bounds("fp-entry-what").expect("the line");
                 let dot = cx.debug_bounds("fp-entry-dot").expect("the dot");
                 let place = cx.debug_bounds("fp-entry-place").expect("the place");
-                assert!(dot.left() > line.left() + px(20.), "{word}, {width}");
-                if place.top() > dot.top() + px(4.) {
+                assert_eq!(dot.top(), place.top(), "{word}, {width}");
+                if place.top() > line.top() + px(4.) {
                     wrapped += 1;
                     assert_eq!(place.left(), line.left(), "{word}, {width}");
+                    assert!(dot.right() <= line.left(), "{word}, {width}: out of view");
                 } else {
+                    assert!(dot.left() > line.left() + px(20.), "{word}, {width}");
                     assert!(place.left() >= dot.right(), "{word}, {width}");
                 }
             }

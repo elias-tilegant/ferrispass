@@ -681,6 +681,66 @@ fn a_new_change_and_the_way_on_come_first() {
     assert_eq!(page(&question, &around).why[0], first);
 }
 
+/// What somebody wanted to do goes on after the last answer, and not after this
+/// one while others are open. If the answers can't be saved, nothing is left to
+/// decide first.
+#[test]
+fn the_way_on_is_promised_as_it_comes() {
+    let mut copies = copies();
+    copies.passwords(today());
+    let question = copies.asked();
+    let not_saved = || Outcome::NotSaved {
+        says: "Not saved.".into(),
+        again: None,
+        trying: false,
+    };
+    let [at_once, after_all] = [
+        [
+            "Decide this first. Editing opens right after.",
+            "Decide this first. Then you can change the password.",
+        ],
+        [
+            "Decide this first. Editing opens once everything is decided.",
+            "Decide this first. You can change the password once everything is decided.",
+        ],
+    ];
+    let (open, answered) = (None, Some(Side::Local));
+    let cases = [
+        ("the only one", open, 1, None, Some(at_once)),
+        ("with another one", open, 2, None, Some(after_all)),
+        (
+            "answered with another one",
+            answered,
+            1,
+            None,
+            Some(after_all),
+        ),
+        (
+            "while it is saved",
+            answered,
+            0,
+            Some(Outcome::Saving),
+            Some(at_once),
+        ),
+        ("not saved", answered, 0, Some(not_saved()), None),
+    ];
+    for (name, answer, open, outcome, expected) in cases {
+        for (at, then) in [Then::Edit, Then::ChangePassword].into_iter().enumerate() {
+            let around = Around {
+                then: Some(then),
+                answer,
+                open,
+                outcome: outcome.clone(),
+                ..around()
+            };
+            let why = page(&question, &around).why;
+            let first = why.first().filter(|why| why.starts_with("Decide"));
+            let expected = expected.map(|sentences| sentences[at]);
+            assert_eq!(first.map(|why| why.as_ref()), expected, "{name}");
+        }
+    }
+}
+
 /// The one for the side a change is made on.
 pub(crate) fn one_of(side: &str, here: &'static str, there: &'static str) -> &'static str {
     if side == "here" { here } else { there }
@@ -1555,7 +1615,7 @@ fn a_page_does_not_grow_without_end() {
     let one = question.differences.last().expect("one").clone();
     question.differences = (0..100_000)
         .map(|at| Difference {
-            what: What::Own(format!("Feld {at}")),
+            what: What::Own(format!("Feld {at}").into()),
             ..one.clone()
         })
         .collect();

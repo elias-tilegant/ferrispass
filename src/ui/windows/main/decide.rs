@@ -290,9 +290,7 @@ impl MainView {
     ) {
         self.stop_waiting(cx);
         self.page_pane.update(cx, |pane, _| pane.begin_again());
-        let around = window.context_stack();
-        let was_here = around.iter().any(|context| context.contains(QUESTION));
-        if !by_hand && was_here {
+        if !by_hand && self.keys_were_in(QUESTION, window) {
             self.take_focus(window, cx);
         }
     }
@@ -393,9 +391,7 @@ impl MainView {
             return;
         };
         self.state.update(cx, |state, cx| {
-            for thing in &asked.things {
-                state.answer_difference(asked.vault, thing, side, asked.stamp, cx);
-            }
+            state.answer_difference(asked.vault, &asked.about, side, asked.stamp, cx);
         });
     }
 
@@ -427,18 +423,28 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.verb_above_the_buttons(click, window, cx, |main, window, cx| {
+            let entry = main.vm.page().and_then(Page::entry);
+            let undecided = entry.and_then(|page| page.undecided.as_ref());
+            if let Some(thing) = undecided.map(|undecided| undecided.thing.clone()) {
+                main.open_differences(Some(&thing), window, cx);
+                main.another_page_came(click);
+            }
+        });
+    }
+
+    /// Such a line comes up by itself, so a press counts once it has stood there
+    /// for a moment.
+    pub(super) fn verb_above_the_buttons(
+        &mut self,
+        click: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        goes: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>),
+    ) {
         let began = self.began(click, cx).at;
-        if !self.means_the_buttons(began, window, cx) {
-            return;
-        }
-        let entry = self.vm.page().and_then(Page::entry);
-        let undecided = entry.and_then(|page| page.undecided.as_ref());
-        let Some(thing) = undecided.map(|undecided| undecided.thing.clone()) else {
-            return;
-        };
-        self.open_differences(Some(&thing), window, cx);
-        if matches!(click, ClickEvent::Mouse(_)) {
-            self.noticed.rests.for_another_page();
+        if self.means_the_buttons(began, window, cx) {
+            goes(self, window, cx);
         }
     }
 
@@ -464,7 +470,8 @@ impl MainView {
     /// one more try, if all of them have one and the file has none.
     fn go_on_deciding(&mut self, click: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.vm.all_decided().is_some() {
-            return self.go_on_from_all_decided(window, cx);
+            self.go_on_from_all_decided(window, cx);
+            return self.another_page_came(click);
         }
         let page = self.vm.difference().cloned();
         if let Some(outcome) = page.as_ref().and_then(|page| page.outcome.as_ref()) {
@@ -488,9 +495,7 @@ impl MainView {
             Some(GoesTo::Row(key)) => self.go_on_with_row(&key, window, cx),
             Some(GoesTo::AllAtOnce) => self.ask_about_all(window, cx),
         }
-        if matches!(click, ClickEvent::Mouse(_)) {
-            self.noticed.rests.for_another_page();
-        }
+        self.another_page_came(click);
     }
 
     /// "Later" decides nothing and goes back to where somebody came from. So
@@ -509,9 +514,13 @@ impl MainView {
             return;
         }
         self.go_back(window, cx);
+        self.another_page_came(click);
+    }
+
+    /// The second half of a double click does not mean what is under the mouse
+    /// now.
+    pub(super) fn another_page_came(&mut self, click: &ClickEvent) {
         if matches!(click, ClickEvent::Mouse(_)) {
-            // The second half of a double click does not mean what is under
-            // the mouse now.
             self.noticed.rests.for_another_page();
         }
     }

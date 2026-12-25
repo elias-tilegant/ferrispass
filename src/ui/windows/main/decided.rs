@@ -21,7 +21,7 @@ use crate::ui::ds::components::main_window::{Announcement, EntryColumn, EntrySha
 use crate::ui::ds::components::security::{PageHead, SideNote};
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::u;
-use crate::ui::vm::main::{EntryKey, Place};
+use crate::ui::vm::main::{Apart, EntryKey, Place};
 
 /// The page, while there is something to say.
 pub(super) fn page(
@@ -61,7 +61,10 @@ impl MainView {
         let Some(vault) = shown.and_then(|shown| OpenVaultId::of(shown.session())) else {
             return;
         };
-        let is_here = self.vm.decides_on() == Some(vault);
+        // Whoever searches meanwhile, or reads what is new, is somewhere else, and
+        // a form would take what they type.
+        let at_the_page = self.vm.apart() == Some(Apart::Differences(vault));
+        let is_here = at_the_page && self.page_is_on_screen();
         let covered = self.covered;
         let (things, ready) = self.state.update(cx, |state, _| {
             // It waits until nothing lies over the window.
@@ -106,20 +109,18 @@ impl MainView {
 
     /// The question is decided and the answer is in the file: what somebody
     /// wanted to do with the entry opens by itself, as the page has said. Not
-    /// if the answer took the entry away.
+    /// if the answer took the entry away, or if somebody writes something else.
     pub(super) fn go_on_with_the_wish(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((key, then)) = self.wish.take() else {
             return;
         };
-        if self.is_editing() || !self.vm.is_live(&key) {
+        // A form would take what somebody types into the name of a folder or is
+        // about to search for. "All decided" leads to the entry as well.
+        let writes = self.naming.is_some() || self.search_has_focus(window, cx);
+        if writes || self.is_editing() || !self.vm.is_live(&key) {
             return;
         }
-        if self.vm.decides_on().is_some() && self.vm.comes_from(&key) {
-            self.go_back(window, cx);
-        }
-        if self.shown() != Some(&key) {
-            self.show_entry(&key, window, cx);
-        }
+        self.back_to_the_entry(&key, window, cx);
         let begin = match then {
             Then::Edit => Begin::Name,
             Then::ChangePassword => Begin::In(EntryField::Password),
@@ -127,18 +128,25 @@ impl MainView {
         self.edit_entry(key, begin, window, cx);
     }
 
-    /// To the entry it was about, or to all of them. Whoever came from that
-    /// entry is back in the list it was in. The keyboard is in the list.
+    /// To the entry it was about, or to all of them. The keyboard is in the
+    /// list.
     pub(super) fn go_on_from_all_decided(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.vm.decided_entry().cloned() {
-            Some(entry) if self.vm.comes_from(&entry) => {
-                self.go_back(window, cx);
-            }
-            Some(entry) => self.show_entry(&entry, window, cx),
-            None => {
-                self.go_to(Place::AllItems, window, cx);
-                self.focus_list(window, cx);
-            }
+            Some(entry) => self.back_to_the_entry(&entry, window, cx),
+            None => self.go_to(Place::AllItems, window, cx),
+        }
+        self.focus_list(window, cx);
+    }
+
+    /// Whoever came from that entry is back in the list it was in. The answer
+    /// may have given it another folder or name, so that the list does not have
+    /// it any more: then it is shown among all of them.
+    fn back_to_the_entry(&mut self, entry: &EntryKey, window: &mut Window, cx: &mut Context<Self>) {
+        if self.vm.decides_on().is_some() && self.vm.comes_from(entry) {
+            self.go_back(window, cx);
+        }
+        if self.shown() != Some(entry) {
+            self.show_entry(entry, window, cx);
         }
     }
 }

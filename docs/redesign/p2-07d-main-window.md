@@ -102,7 +102,7 @@ Deleting a folder moves it to the trash with everything in it, and ⌘Z or "Undo
 
 On an entry, also one in the trash, on a folder and on a vault. It has the commands that the "…" of the page and the keyboard have, in the same words and with the same keys, because all of them come from the table in `src/app/registry`. `Surface` says where a command is offered. On a Mac without a mouse button ⌃⏎ opens it for the row the keyboard is on. VoiceOver has an action of its own to show such a menu, and GPUI does not pass it on. With VoiceOver it is ⌃⏎ as well, or the "…" of the page.
 
-A right click on an entry selects it, so the page shows what the menu is about. A folder or a vault is not opened by it; its row stays marked while the menu is open. "Show password" is left out, because the eye on the page does it where the value stands.
+A right click on an entry selects it, so the page shows what the menu is about. A folder or a vault is not opened by it; its row stays marked while the menu is open. The menu of a vault leads to its page in the settings, whether it is open or locked. "Show password" is left out, because the eye on the page does it where the value stands.
 
 ### Taking an entry to a folder
 
@@ -172,7 +172,7 @@ A list with the keyboard and no selected row has no frame around itself. If Tab 
 
 The view adds a key context, `MainWindow`, beside the one of the app while a vault shows and nothing lies over it. Return and Escape are bound to the unlock screen for the whole app. Inside the new context they mean the entry and the way back. A button that has the focus keeps Return for itself: Return on "Cancel" does not sign in.
 
-The menu bar offers what these keys do at the moment, and the rest is gray. With no entry on the screen that is everything about an entry, from "Edit Entry" to the copies. While the keyboard is on a folder in the sidebar, "Edit Entry" and "Delete Entry" mean the folder.
+The menu bar offers what these keys do at the moment, and the rest is gray. With no entry on the screen that is everything about an entry, from "Edit Entry" to the copies. While the keyboard is on a folder in the sidebar, "Edit Entry" and "Delete Entry" mean the folder. With a folder of the trash on the page they are the only two.
 
 Tab stays in a dialog that lies over the window, whatever has the focus when it opens. `tab_stays_in_the_dialog` tries every dialog in both directions.
 
@@ -199,6 +199,8 @@ A vault can have its trash switched off. FerrisPass leaves that setting alone: �
 
 The keys that copy, show, change or type an entry do nothing to one in the trash, and the head of the list says that it has to be restored first. The buttons on its page work. A copy made there does not put the entry among the ones that were used.
 
+While no entry is shown, the menu bar offers none of this, and the keys do nothing but let the head of the list say to select one first. ⌘⌫ says nothing, because after the last entry the head of the list offers the way back. The keys stay silent where the page is about something else: a form, an earlier version, a folder, a difference between two copies, the page about a version and "When someone leaves". In a vault without an entry there is none to select.
+
 ⌘D is the star here. In the old window it duplicates, which has moved to the menu of the entry.
 
 ## Secrets
@@ -211,7 +213,7 @@ The keys that copy, show, change or type an entry do nothing to one in the trash
 
 ## To check on a Mac
 
-1. Press ⌘E and ⇧⌘C with nothing selected. Nothing happens, and both are gray in the menu bar. macOS may beep, as with any key whose command is gray.
+1. Press ⌘E and ⇧⌘C with nothing selected, and hold one of them down. The head of the list says to select an entry first, there is no beep, and both are gray in the menu bar.
 
 ## What it does not do yet
 

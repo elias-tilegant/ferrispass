@@ -7,7 +7,7 @@ use super::menu::MenuKind;
 use super::*;
 use crate::app::actions::{
     CopyCode, CopyPassword, CopyUrl, CopyUsername, DeleteEntry, DuplicateEntry, EditEntry,
-    MoveEntryToGroup, OpenWhatsNew, PerformAutoTypeForSelected,
+    MainToggleStar, MoveEntryToGroup, OpenWhatsNew, PerformAutoTypeForSelected,
 };
 use crate::app::registry::CommandId;
 use crate::ui::vm::main::{Place, Zone};
@@ -17,39 +17,43 @@ const ANYWHERE: [&str; 5] = ["user", "password", "code", "address", "type"];
 /// What a key means that is there for a folder too.
 const EITHER: [&str; 2] = ["edit", "delete"];
 /// What it means only for the entry.
-const FROM_THE_LIST: [&str; 2] = ["duplicate", "move"];
+const FROM_THE_LIST: [&str; 3] = ["star", "duplicate", "move"];
 /// ⌘C on the page about a version is there for the text somebody selects.
 const TEXT: [&str; 1] = ["user"];
 
+/// What the last frame of the window offers.
+pub(super) fn offered_in(window: &Window, cx: &gpui::App) -> Vec<&'static str> {
+    let commands: [(&'static str, &dyn gpui::Action); 10] = [
+        ("user", &CopyUsername),
+        ("password", &CopyPassword),
+        ("code", &CopyCode),
+        ("address", &CopyUrl),
+        ("type", &PerformAutoTypeForSelected),
+        ("edit", &EditEntry),
+        ("delete", &DeleteEntry),
+        ("star", &MainToggleStar),
+        ("duplicate", &DuplicateEntry),
+        ("move", &MoveEntryToGroup),
+    ];
+    let there = |it: &(_, &dyn gpui::Action)| window.is_action_available(it.1, cx);
+    let there = commands.into_iter().filter(there);
+    there.map(|(name, _)| name).collect()
+}
+
 impl App {
-    fn offered(&self, cx: &mut TestAppContext) -> Vec<&'static str> {
-        let commands: [(&'static str, &dyn gpui::Action); 9] = [
-            ("user", &CopyUsername),
-            ("password", &CopyPassword),
-            ("code", &CopyCode),
-            ("address", &CopyUrl),
-            ("type", &PerformAutoTypeForSelected),
-            ("edit", &EditEntry),
-            ("delete", &DeleteEntry),
-            ("duplicate", &DuplicateEntry),
-            ("move", &MoveEntryToGroup),
-        ];
+    pub(super) fn offered(&self, cx: &mut TestAppContext) -> Vec<&'static str> {
         self.window
-            .update(cx, |_, window, cx| {
-                let there = |it: &(_, &dyn gpui::Action)| window.is_action_available(it.1, cx);
-                let there = commands.into_iter().filter(there);
-                there.map(|(name, _)| name).collect()
-            })
+            .update(cx, |_, window, cx| offered_in(window, cx))
             .expect("the window")
     }
 
     #[track_caller]
-    fn has(&self, cx: &mut TestAppContext, groups: &[&[&str]], when: &str) {
+    pub(super) fn has(&self, cx: &mut TestAppContext, groups: &[&[&str]], when: &str) {
         assert_eq!(self.offered(cx), groups.concat(), "{when}");
     }
 }
 
-const ALL: [&[&str]; 3] = [&ANYWHERE, &EITHER, &FROM_THE_LIST];
+pub(super) const ALL: [&[&str]; 3] = [&ANYWHERE, &EITHER, &FROM_THE_LIST];
 
 #[gpui::test]
 fn nothing_is_offered_without_an_entry(cx: &mut TestAppContext) {
@@ -99,6 +103,20 @@ fn a_folder_has_what_its_keys_do(cx: &mut TestAppContext) {
         &[&EITHER],
         "on a folder beside the page about a version",
     );
+
+    // One of the trash is a row of its list, and has a page.
+    app.keys(cx, "escape");
+    app.keys_to_folder(cx, "Work");
+    app.keys(cx, "cmd-backspace");
+    app.with(cx, |view, window, cx| {
+        view.go_to(Place::Trash, window, cx);
+        view.take_focus(window, cx);
+    });
+    app.keys(cx, "home");
+    app.view.read_with(cx, |view, _| {
+        assert!(view.vm.page().and_then(Page::folder).is_some());
+    });
+    app.has(cx, &[&EITHER], "with a folder of the trash on the page");
 }
 
 /// It goes with the entry, also when nobody here has taken it away.

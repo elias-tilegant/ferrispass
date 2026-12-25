@@ -42,7 +42,7 @@ impl StillOpen {
             ..Known::default()
         };
         let first = asked(&ours, &theirs, &known);
-        known.keep(&compare(&ours, &theirs, &known));
+        known.keep(&compare(&ours, &theirs, &known), &Answers::default());
         Self {
             ours,
             theirs,
@@ -510,7 +510,7 @@ fn a_folder_that_is_moved_or_renamed_meanwhile() {
         let mut known = Known::default();
         let first = asked(&ours, &theirs, &known);
         assert_eq!(whats(&first), [What::Folder]);
-        known.keep(&compare(&ours, &theirs, &known));
+        known.keep(&compare(&ours, &theirs, &known), &Answers::default());
 
         let mut work = ours.group_mut(id).expect("it");
         work.name = "Office".into();

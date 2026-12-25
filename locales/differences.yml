@@ -292,6 +292,13 @@ differences:
     password_first:
       en: Decide this first. Then you can change the password.
       de: Entscheide das zuerst. Danach kannst du das Passwort ändern.
+    # The same while other questions are open too.
+    edit_after_all:
+      en: Decide this first. Editing opens once everything is decided.
+      de: Entscheide das zuerst. Das Bearbeiten öffnet sich, sobald alles entschieden ist.
+    password_after_all:
+      en: Decide this first. You can change the password once everything is decided.
+      de: Entscheide das zuerst. Das Passwort kannst du ändern, sobald alles entschieden ist.
     # The answer was about something that is another one by now.
     again:
       en: "%{on_first} it has changed once more. Your answer was for what was there before."

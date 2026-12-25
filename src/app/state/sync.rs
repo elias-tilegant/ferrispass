@@ -4,11 +4,18 @@
 use super::changed_file::all_picks;
 use super::merge_save::{MergeSave, MergeSaved, save_merge};
 use super::*;
+use crate::keepass::merge::ApplyError;
 
 /// Whether a push that has come back may ask something: if it was allowed to,
 /// or if the request that waited for it is.
 fn asks(interactive: bool, pending: Option<&QueuedSyncRequest>, session: SyncSession) -> bool {
     interactive || pending.is_some_and(|it| it.session == session && it.interactive)
+}
+
+/// What the log and the old window say about two copies that cannot be put
+/// together.
+pub(super) fn merge_blocked(error: &ApplyError) -> String {
+    format!("Merge blocked: {error}")
 }
 
 impl AppState {
@@ -229,7 +236,7 @@ impl AppState {
             return;
         }
         let at = chrono::Local::now();
-        self.nobody_asks(session.vault, true);
+        self.nobody_asks(session.vault, true, cx);
         self.apply_sync_status(target, SyncStatus::Synced { at, auto_merged }, cx);
         // Only the vault in front has one.
         if self.is_active_vault(target) && self.overlay == Overlay::Conflict {
@@ -627,7 +634,7 @@ impl AppState {
         );
 
         if parsed.is_err() {
-            self.nobody_asks(session.vault, true);
+            self.nobody_asks(session.vault, true, cx);
         }
         match parsed {
             Ok((remote_db, key)) => {
@@ -684,17 +691,17 @@ impl AppState {
                     ) {
                         Ok(merged) => merged,
                         Err(error) => {
-                            self.nobody_asks(session.vault, true);
+                            self.nobody_asks(session.vault, true, cx);
                             self.apply_sync_status_for_session(
                                 target,
                                 session,
-                                SyncStatus::Failed(format!("Merge blocked: {error}")),
+                                SyncStatus::Failed(merge_blocked(&error)),
                                 cx,
                             );
                             return;
                         }
                     };
-                    self.nobody_asks(session.vault, true);
+                    self.nobody_asks(session.vault, true, cx);
                     self.commit_merged_for(
                         target,
                         session,
@@ -874,7 +881,7 @@ impl AppState {
                 self.route_sync_status_for_session(
                     &target,
                     session,
-                    SyncStatus::Failed(format!("Merge blocked: {error}")),
+                    SyncStatus::Failed(merge_blocked(&error)),
                 );
                 self.overlay = Overlay::None;
                 cx.notify();

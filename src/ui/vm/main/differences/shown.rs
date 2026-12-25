@@ -77,12 +77,13 @@ pub struct TheQuestion {
     mark: Mark,
 }
 
-/// What an answer is for: these things, as they were on the screen. The app
-/// takes none that comes with an old stamp.
+/// What an answer is about: one thing or all of them, as they were on the
+/// screen. The app takes none that comes with an old stamp, and each that it
+/// takes makes a new one.
 #[derive(Clone, PartialEq, Eq)]
-pub struct Answering {
+pub struct Answering<About> {
     pub vault: OpenVaultId,
-    pub things: Vec<Thing>,
+    pub about: About,
     pub stamp: u64,
 }
 
@@ -371,7 +372,7 @@ impl MainWindowVm {
     /// What `side` as an answer is for. `None` once nothing can be answered any
     /// more, and if it is the answer already: a second press on it is none, and
     /// nothing has to be read again after it.
-    pub fn answering(&self, side: Side) -> Option<Answering> {
+    pub fn answering(&self, side: Side) -> Option<Answering<Thing>> {
         let asked = self.care.asked.as_ref()?;
         if asked.page.outcome.is_some() {
             return None;
@@ -380,7 +381,7 @@ impl MainWindowVm {
         answers.find(|answer| answer.side == side && !answer.chosen)?;
         Some(Answering {
             vault: asked.vault,
-            things: vec![asked.thing.clone()],
+            about: asked.thing.clone(),
             stamp: asked.mark.stamp,
         })
     }

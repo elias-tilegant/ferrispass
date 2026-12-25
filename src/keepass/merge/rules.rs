@@ -1,7 +1,9 @@
 //! One test for each rule about what is a difference and what is asked.
 
 use chrono::{NaiveDateTime, TimeDelta};
-use keepass::db::{Database, Entry, EntryId, GroupId, Times, Value, fields};
+use keepass::db::{
+    CustomDataItem, CustomDataValue, Database, Entry, EntryId, GroupId, Times, Value, fields,
+};
 
 use super::*;
 use crate::domain::{VaultGroup, VaultSnapshot};
@@ -16,6 +18,7 @@ mod deletions;
 mod settled;
 mod together;
 mod trash;
+mod waiting;
 
 fn at(minute: i64) -> NaiveDateTime {
     static START: std::sync::OnceLock<NaiveDateTime> = std::sync::OnceLock::new();
@@ -118,16 +121,19 @@ const CONTENT: Open = Open {
     content: true,
     place: false,
     deletion: false,
+    said: None,
 };
 const PLACE: Open = Open {
     content: false,
     place: true,
     deletion: false,
+    said: None,
 };
 const DELETION: Open = Open {
     content: false,
     place: false,
     deletion: true,
+    said: None,
 };
 
 /// As another program does it.
@@ -1718,6 +1724,54 @@ fn nothing_prints_what_a_vault_holds() {
     assert!(!one.contains("hush") && !one.contains("Bank"), "{one}");
     set(&mut theirs, id, 6, fields::PASSWORD, "hush");
     assert_eq!(printed(&ours, &theirs), one, "it tells the length");
+}
+
+/// Not what somebody has called a field either, or another program its value.
+#[test]
+fn nothing_prints_a_name_out_of_a_vault() {
+    let (base, id) = vault();
+    let [ours, theirs] = [5, 6].map(|minute| {
+        let mut db = base.clone();
+        change(&mut db, id, minute, |entry| {
+            entry.set_protected("hush-field", format!("hush-{minute}"));
+        });
+        let value = CustomDataValue::String(format!("hush-{minute}"));
+        let item = CustomDataItem {
+            value: Some(value),
+            last_modification_time: Some(at(5)),
+        };
+        db.meta.custom_data.insert("hush-program".into(), item);
+        db
+    });
+    let report = diff(&ours, &theirs);
+    let [entry, setting] = report.questions() else {
+        panic!("{} questions", report.questions().len());
+    };
+    let what = What::Own("hush-field".into());
+    assert_eq!(whats(entry), [what]);
+    let thing = question::Setting::OtherProgram("hush-program".into());
+    assert_eq!(setting.thing, Thing::Setting(thing));
+    let mut answers = Answers::default();
+    let mut known = Known::default();
+    known.keep(&report, &Answers::default());
+    let mut printed = String::new();
+    for one in [entry, setting] {
+        answers.give(one.thing.clone(), Side::Local);
+        let (thing, values, settled) = (&one.thing, &one.differences, &one.settled);
+        printed += &format!(
+            "{one:?} {thing:?} {values:?} {settled:?} {}",
+            one.name.len()
+        );
+        printed += &format!(
+            "{:?} {:?} {:?}",
+            whats(one),
+            one.kind(),
+            one.loses_nothing()
+        );
+    }
+    printed += &format!("{answers:?} {known:?} {:?}", answers.missing(&report));
+    assert!(!printed.contains("hush"), "{printed}");
+    assert!(printed.contains("Own") && printed.contains("OtherProgram"));
 }
 
 /// The command every vault runs. It leaves the marker the next merge needs.

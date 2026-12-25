@@ -11,8 +11,8 @@ use gpui::{
 };
 
 use super::super::main_window::axis::{Hairline, line};
-use super::super::main_window::name::wrapped;
 use super::super::main_window::nodes::spoken;
+use super::super::main_window::prose;
 use super::super::main_window::{EntryShape, QuietVerb};
 use crate::i18n::fmt;
 use crate::ui::ds::ActiveTokens as _;
@@ -124,12 +124,12 @@ pub(super) fn title(
             .font_weight(MEDIUM)
             .text_color(cx.ds().colors.text_primary.hsla),
     )
-    .child(wrapped(words))
+    .child(prose(words))
 }
 
 /// A quieter sentence under a title.
 pub(super) fn sentence(words: SharedString, cx: &App) -> Div {
-    wrapped(words)
+    prose(words)
         .debug_selector(|| "fp-line-sentence".into())
         .text_style(TextStyle::Callout)
         .text_color(cx.ds().colors.text_secondary.hsla)

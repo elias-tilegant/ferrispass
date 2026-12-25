@@ -8,7 +8,8 @@ use keepass::db::{
 };
 use uuid::Uuid;
 
-use super::common::told;
+use super::answered::Answered;
+use super::common::{Line, line_of, told};
 use super::decide::{Content, EntryPlan, Place, other_side, stays};
 use super::deleted::{Fate, Gone, Item};
 use super::parts::{Mix, Part, Parts, differing, is_kept, part_of_field, parts};
@@ -88,7 +89,7 @@ fn rows_of(part: &Part<String>) -> Vec<What> {
             fields::PASSWORD => What::Password,
             fields::URL => What::Website,
             fields::NOTES => What::Notes,
-            _ => What::Own(key.clone()),
+            _ => What::Own(key.as_str().into()),
         }],
         Part::OneTimeKey => vec![What::OneTimeKey],
         Part::Passkey => vec![What::Passkey],
@@ -291,11 +292,18 @@ pub(super) fn about_entry(
         }
         marks.note(side, What::Folder, entry.parent().id().uuid());
     }
-    for part in &asked {
-        marks.ask(part);
+    let versions = line_of(theirs);
+    let mut line = Line::new(&versions, &mut contents[1]);
+    let is_asked: BTreeSet<&Part<String>> = asked.iter().collect();
+    for part in differing(&here, &there) {
+        if is_asked.contains(&part.owned()) {
+            marks.ask(part);
+            marks.note_decided_there(part, line.decided(part));
+        }
     }
     if place.is_some() {
         marks.ask(What::Folder);
+        marks.note_decided_there(What::Folder, theirs.times.location_changed);
     }
     let mut differences: Vec<Difference> = rows(asked.iter().cloned())
         .into_iter()
@@ -440,10 +448,23 @@ pub(super) fn about_deleted(
     let has_it = other_side(gone.on);
     marks.note(gone.on, "deleted", gone.at);
     marks.ask("deleted");
+    let (above, answered) = match gone.item {
+        Item::Folder(id) => {
+            let folder = holder.group(id)?;
+            (folder.parent()?.id(), Answered::of_folder(&folder))
+        }
+        Item::Entry(id) => {
+            let entry = holder.entry(id)?;
+            (entry.parent().id(), Answered::of_entry(&entry))
+        }
+    };
+    marks.note(has_it, What::Folder, above.uuid());
+    if has_it == Side::Remote {
+        marks.note_decided_there("deleted", answered.given);
+    }
     let (name, folders, settled, deleted) = match gone.item {
         Item::Folder(id) => {
             let folder = holder.group(id)?;
-            let above = folder.parent()?.id();
             let entries = entries_below(&folder, contents);
             marks.note(has_it, "entries", &entries);
             marks.ask("entries");
@@ -461,8 +482,7 @@ pub(super) fn about_deleted(
                 marks.ask(part);
             }
             let held = parts(&entry, contents);
-            let folder = entry.parent().id();
-            let mut settled = vec![(What::Folder, Shown::Folder(way_to(holder, folder)))];
+            let mut settled = vec![(What::Folder, Shown::Folder(way_to(holder, above)))];
             settled.extend(rows(held.keys().map(|part| part.owned())).into_iter().map(
                 |(what, parts)| {
                     let shown = entry_row(&entry, &what, &parts);
@@ -472,7 +492,7 @@ pub(super) fn about_deleted(
             settled.sort_by(|one, other| one.0.cmp(&other.0));
             (
                 entry.get(fields::TITLE).unwrap_or_default().to_string(),
-                way_to(holder, folder),
+                way_to(holder, above),
                 settled,
                 deletion(&entry.times, 1),
             )
@@ -580,8 +600,7 @@ pub(super) fn about_folder(
         };
         if differs && content.is_some() {
             marks.ask(&what);
-        }
-        if differs && content.is_some() {
+            marks.note_decided_there(&what, theirs.times.last_modification);
             differences.push(Difference { what, values });
         } else if values.here != Shown::NotSet && !differs {
             settled.push((what, values.here));
@@ -593,6 +612,7 @@ pub(super) fn about_folder(
     }
     if place.is_some() {
         marks.ask(What::Folder);
+        marks.note_decided_there(What::Folder, theirs.times.location_changed);
         differences.push(Difference {
             what: What::Folder,
             values: Both::of(sides.map(|folder| Shown::Folder(above(folder)))),
@@ -621,7 +641,7 @@ pub(super) fn setting_of(field: &MetaField) -> Setting {
         MetaField::RecycleBin => Setting::Trash,
         MetaField::EntryTemplatesGroup => Setting::Templates,
         MetaField::Settings => Setting::Rest,
-        MetaField::CustomData(key) => Setting::OtherProgram(key.clone()),
+        MetaField::CustomData(key) => Setting::OtherProgram(key.as_str().into()),
         MetaField::CustomIcon(id) => Setting::IconName(id.uuid()),
     }
 }
@@ -728,6 +748,7 @@ pub(super) fn about_setting(sides: [&Database; 2], field: &MetaField, is_open: b
     differences.retain(|one| one.values.here != one.values.there || is_one_value);
     for one in &differences {
         marks.ask(&one.what);
+        marks.note_decided_there(&one.what, times[1]);
     }
     Question {
         thing: Thing::Setting(setting),

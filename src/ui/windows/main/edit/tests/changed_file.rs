@@ -128,11 +128,9 @@ fn the_other_version_can_be_chosen(cx: &mut TestAppContext) {
     the_page_shows_the_choice(Side::Remote, "Post", cx);
 }
 
-/// Whoever types on while the file is written is not interrupted. The form
-/// says what is the matter. Its button saves what they typed first, and then
-/// leads to the question.
-#[gpui::test]
-fn the_question_waits_for_who_types_on(cx: &mut TestAppContext) {
+/// The form of "Mailbox", with a user typed after a save that failed because
+/// another program has changed the entry too.
+fn typed_after_the_save(cx: &mut TestAppContext) -> Saved {
     let saved = Saved::with_a_file(cx);
     let app = &saved.app;
     app.edit_entry(cx, "Mailbox");
@@ -147,6 +145,16 @@ fn the_question_waits_for_who_types_on(cx: &mut TestAppContext) {
         editor.session.set_text(EntryField::Username, "nora");
         editor.touched = true;
     });
+    saved
+}
+
+/// Whoever types on while the file is written is not interrupted. The form
+/// says what is the matter. Its button saves what they typed first, and then
+/// leads to the question.
+#[gpui::test]
+fn the_question_waits_for_who_types_on(cx: &mut TestAppContext) {
+    let saved = typed_after_the_save(cx);
+    let app = &saved.app;
     assert_eq!(app.overlay(cx), Overlay::None);
     assert_eq!(app.form(cx, |form| form.state), BOTH_CHANGED);
     assert_eq!(app.value(cx, EntryField::Username), "nora");
@@ -169,6 +177,19 @@ fn the_question_waits_for_who_types_on(cx: &mut TestAppContext) {
     saved.choose(cx, Side::Local);
     assert_eq!(saved.titles(), ["Alarm", "MailboxX", "Savings!"]);
     assert_eq!(saved.user_of("MailboxX").as_deref(), Some("nora"));
+}
+
+/// "Save" in the form takes what was typed first, and asks nothing about it.
+#[gpui::test]
+fn what_was_typed_is_saved_before_the_differences(cx: &mut TestAppContext) {
+    let saved = typed_after_the_save(cx);
+    let app = &saved.app;
+    app.wait(cx, QUESTION_RESTS);
+    app.keys(cx, "cmd-s");
+    assert!(!app.asks_to_save(cx) && app.is_editing(cx));
+    assert!(!app.form(cx, |form| form.touched));
+    let words = app.form(cx, Editor::save_words);
+    assert_eq!(words, Some(tr!("save.choose")));
 }
 
 /// The question is about another entry, and the form of this one leads there as

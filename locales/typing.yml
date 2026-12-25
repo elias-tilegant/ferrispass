@@ -2,9 +2,6 @@ _version: 2
 # What FerrisPass says about typing into another app: why it did not, or that it
 # did. The settings of it are in app_settings.yml.
 typing:
-  select_first:
-    en: Select an entry first.
-    de: Wähl zuerst einen Eintrag aus.
   unlock_first:
     en: Unlock the vault first.
     de: Entsperr zuerst den Tresor.

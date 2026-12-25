@@ -50,7 +50,7 @@ use super::control::{
     MenuHandler, Press, Tool, Underlay, inside_edge, inside_ring, keep_press, opens_menu,
     outside_ring,
 };
-use super::fold::{FOLD, fold, more_below};
+use super::fold::{FOLD, GONE, fold, fold_above, gone_above, more_below};
 use super::in_view::{DRAWN_WHOLE, brought_into_view, rows_to_draw};
 use super::mark::{MarkOn, VaultMark};
 use super::name::{FadingName, Fitting, tip, yields};
@@ -1201,15 +1201,21 @@ impl RenderOnce for PlaceZone {
                 .children(content),
         );
         match scrolls {
-            Some(scroll) => div()
-                .debug_selector(|| "fp-place-middle".into())
-                .relative()
-                .flex_1()
-                .min_h(px(0.))
-                .children(follow)
-                .child(zone)
-                .child(fold(colors.ground_bg.hsla, move || more_below(&scroll)))
-                .into_any_element(),
+            Some(scroll) => {
+                let above = scroll.clone();
+                div()
+                    .debug_selector(|| "fp-place-middle".into())
+                    .relative()
+                    .flex_1()
+                    .min_h(px(0.))
+                    .children(follow)
+                    .child(zone)
+                    .child(fold_above(colors.ground_bg.hsla, GONE, move || {
+                        gone_above(&above)
+                    }))
+                    .child(fold(colors.ground_bg.hsla, move || more_below(&scroll)))
+                    .into_any_element()
+            }
             None => div().flex_none().child(zone).into_any_element(),
         }
     }
