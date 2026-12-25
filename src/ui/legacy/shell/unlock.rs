@@ -230,6 +230,7 @@ impl AppShell {
     /// The prompt, the keychain read and the open are the shared flow in
     /// `app::unlock::touch_id`, the same one the quick access panel uses.
     fn start_biometric_unlock(&mut self, automatic: bool, cx: &mut Context<Self>) {
+        self.visit.asked_by_itself = automatic;
         let shell = cx.entity().downgrade();
         let on_done = Box::new(move |answer: Answer, cx: &mut App| {
             if automatic && answer == Answer::Interrupted {

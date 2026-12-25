@@ -138,6 +138,8 @@ pub(super) struct LockVisit {
     saved_password_outdated: bool,
     /// What became of something other than a try to unlock.
     answer: Option<SharedString>,
+    /// The prompt of macOS came by itself.
+    pub(super) asked_by_itself: bool,
     /// macOS did not shield the password field when the caret came into it.
     pub(super) shield_refused: bool,
     /// The key file that lay next to the vault. Its path in the field is
@@ -460,7 +462,13 @@ impl AppShell {
         if self.unlock_form_paused(cx) {
             // What opens the vault now is the answer to the dialog.
             self.visit.sent_by = None;
-            self.visit.answer = None;
+            // Nobody has read the sentence yet if the dialog came by itself,
+            // such as when a file brings the window to the front.
+            if !self.visit.asked_by_itself {
+                self.visit.answer = None;
+            }
+        } else {
+            self.visit.asked_by_itself = false;
         }
         let failure = {
             let state = self.state.read(cx);

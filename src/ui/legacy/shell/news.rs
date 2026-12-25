@@ -19,7 +19,7 @@ use crate::ui::windows::main::moves_the_window;
 use crate::ui::windows::news::Host;
 
 /// Whether something would be lost with the dialog, or is decided in it.
-fn holds_something(overlay: &Overlay) -> bool {
+pub(super) fn holds_something(overlay: &Overlay) -> bool {
     match overlay {
         Overlay::Settings
         | Overlay::AddGroup { .. }

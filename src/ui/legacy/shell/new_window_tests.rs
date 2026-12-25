@@ -10,6 +10,7 @@ use super::*;
 use crate::app::VaultStatus;
 use crate::tr;
 use crate::ui::screens::drawn;
+use crate::ui::vm::start::no_vault;
 use crate::ui::windows::main::tests::{consultant, open};
 
 /// Each has a page of its own that is on its way.
@@ -260,6 +261,40 @@ fn what_everybody_sees_is_not_said(cx: &mut TestAppContext) {
     assert_eq!(toasts_after(None, cx), 0);
     assert_eq!(toasts_after(Some(Outcome::Typed { entry_title }), cx), 0);
     assert_eq!(toasts_after(Some(Outcome::NoPassword), cx), 1);
+}
+
+/// A page that somebody decides something on stays, and nobody would see an
+/// answer behind it. So it waits on the slip.
+#[gpui::test]
+fn an_answer_about_a_file_waits_for_what_is_decided(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    let words = no_vault("Foto.png");
+    let brings = |cx: &mut TestAppContext| {
+        shell(app.window, cx, |shell, window, cx| {
+            shell.open_vault_from_outside("/nonexistent/Foto.png".into(), window, cx);
+        });
+        cx.run_until_parked();
+        app.state.update(cx, |state, cx| {
+            let notice = state.notice().map(|(notice, _)| notice.clone());
+            if let Some(notice) = &notice {
+                state.close_notice(notice.number, cx);
+            }
+            notice.map(|notice| notice.text)
+        })
+    };
+    for overlay in [Overlay::Conflict, Overlay::FileConflict] {
+        app.state
+            .update(cx, |state, cx| state.open_overlay(overlay.clone(), cx));
+        cx.run_until_parked();
+        assert_eq!(brings(cx).as_ref(), Some(&words), "{overlay:?}");
+        assert_eq!(app.overlay(cx), overlay);
+    }
+    // The list only offers something, and the answer stands where answers do.
+    app.state.update(cx, |state, cx| {
+        state.open_overlay(Overlay::VaultSwitcher, cx);
+    });
+    assert_eq!(brings(cx), None);
+    assert_eq!(app.overlay(cx), Overlay::None);
 }
 
 /// macOS shows this word on the button of its dialog.

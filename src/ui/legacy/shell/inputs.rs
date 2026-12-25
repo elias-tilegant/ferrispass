@@ -2,7 +2,9 @@
 
 use std::path::Path;
 
+use super::news::holds_something;
 use super::*;
+use crate::app::About;
 use crate::app::start::Folders;
 use crate::app::start::flow::is_keepass;
 use crate::platform::key_repeat;
@@ -235,8 +237,7 @@ impl AppShell {
                     shell.update(cx, |shell, cx| {
                         // Somebody can have gone on in the window behind the
                         // panel.
-                        if shell.says_it_is_no_vault(&path, window, cx) || shell.fetches(&path, cx)
-                        {
+                        if shell.does_not_open(&path, window, cx) {
                             return;
                         }
                         let chosen = path.clone();
@@ -285,7 +286,7 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.says_it_is_no_vault(&file, window, cx) || self.fetches(&file, cx) {
+        if self.does_not_open(&file, window, cx) {
             return;
         }
         let opens = file.clone();
@@ -295,6 +296,13 @@ impl AppShell {
         if !self.draft_keeps_the_vault(then, cx) {
             self.open_recent(file, window, cx);
         }
+    }
+
+    /// Whether `file` does not get to the lock screen of this window, now or at
+    /// all. Somebody sees why.
+    fn does_not_open(&mut self, file: &Path, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.says_it_is_no_vault(file, window, cx)
+            || self.fetches(file, cx)
     }
 
     /// Whether `file` cannot be a vault, and says so then. What is on the
@@ -309,8 +317,28 @@ impl AppShell {
             return false;
         }
         let name = file.file_name().unwrap_or_default().to_string_lossy();
-        self.answer(no_vault(&name), window, cx);
+        self.answer_about_a_file(no_vault(&name), window, cx);
         true
+    }
+
+    /// Says what became of a file that somebody has just chosen or brought.
+    /// What only offers something makes room for the answer. A dialog that
+    /// holds something stays, and the answer waits on the slip.
+    fn answer_about_a_file(
+        &mut self,
+        words: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if holds_something(self.state.read(cx).overlay()) {
+            self.state.update(cx, |state, cx| {
+                state.leave_notice(words, About::Nothing);
+                cx.notify();
+            });
+            return;
+        }
+        self.state.update(cx, |state, cx| state.close_overlay(cx));
+        self.answer(words, window, cx);
     }
 
     pub(super) fn select_vault_path(

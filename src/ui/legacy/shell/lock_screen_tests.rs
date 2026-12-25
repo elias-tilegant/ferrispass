@@ -2041,6 +2041,61 @@ fn no_vault_below_the_field(way: &str, cx: &mut TestAppContext) {
     assert_eq!(lock.ask(cx).error, None, "{way}");
 }
 
+/// What lies over the screen would hide the answer. The list of vaults and the
+/// page about a version only offer something, so they make room for it.
+#[gpui::test]
+fn what_lies_over_the_screen_makes_room_for_an_answer(cx: &mut TestAppContext) {
+    app(cx);
+    let words = no_vault("Rechnung.pdf");
+    let news = Overlay::News(crate::news::About::Running);
+    for over in [Overlay::VaultSwitcher, news] {
+        for touch_id in [TouchId::NoSensor, TouchId::Ready] {
+            let lock = Lock::in_the_new_window(cx, touch_id);
+            lock.state
+                .update(cx, |state, cx| state.open_overlay(over.clone(), cx));
+            cx.run_until_parked();
+            lock.bring(cx, "the Finder", "/nonexistent/Rechnung.pdf".into());
+            let overlay = (lock.state).read_with(cx, |state, _| state.overlay().clone());
+            assert_eq!(overlay, Overlay::None, "{over:?}");
+            assert_eq!(lock.ask(cx).error.as_ref(), Some(&words), "{over:?}");
+        }
+    }
+}
+
+/// The file brings the window to the front, and Touch ID asks by itself then.
+/// The sentence stays until somebody does something.
+#[gpui::test]
+fn a_prompt_that_comes_by_itself_leaves_the_answer(cx: &mut TestAppContext) {
+    app(cx);
+    let words = no_vault("Rechnung.pdf");
+    let lock = Lock::in_the_new_window(cx, TouchId::Ready);
+    lock.view(cx).deactivate_window();
+    let other = lock.path.with_file_name("beside.kdbx");
+    write_vault(&other);
+    let id = EnrollmentId::new_random();
+    lock.store.enroll(&id, "pw").expect("enrol");
+    lock.state.update(cx, |state, _| {
+        let mut registry = BiometricRegistry::new();
+        registry.upsert(other.clone(), enrolment(id));
+        state.install_biometric(lock.store.clone(), registry);
+    });
+    lock.in_window(cx, |shell, window, cx| {
+        shell.select_vault_path(other, window, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(lock.store.retrieve_calls().len(), 0);
+
+    lock.store.fail_next_retrieve(BiometricError::UserCancelled);
+    lock.bring(cx, "the Finder", "/nonexistent/Rechnung.pdf".into());
+    lock.activate(cx);
+    assert_eq!(lock.store.retrieve_calls().len(), 1, "it asks by itself");
+    assert_eq!(lock.ask(cx).error.as_ref(), Some(&words));
+
+    lock.store.fail_next_retrieve(BiometricError::UserCancelled);
+    lock.press(cx, &Way::TouchId.button(false));
+    assert_eq!(lock.ask(cx).error, None);
+}
+
 /// With Touch ID there is no field, and a vault that nothing opens has none
 /// either. Each has a line for it.
 #[gpui::test]
