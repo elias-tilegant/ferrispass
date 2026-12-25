@@ -67,6 +67,13 @@ fn a_second_return_does_not_reach_the_next_page(cx: &mut TestAppContext) {
     app.end();
 }
 
+#[gpui::test]
+fn a_return_waits_also_on_a_page_that_comes_by_itself(cx: &mut TestAppContext) {
+    let app = just_signed_in("turning-by-itself", cx);
+    returns_count_after_a_moment(CopyPage::Plan, cx);
+    app.end();
+}
+
 /// The button went down on one page and comes up on the next one.
 #[gpui::test]
 fn a_click_belongs_to_the_button_it_began_on(cx: &mut TestAppContext) {
