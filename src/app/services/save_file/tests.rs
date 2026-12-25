@@ -9,7 +9,7 @@ use gpui::{TestAppContext, VisualTestContext};
 use tempfile::TempDir;
 use zeroize::Zeroizing;
 
-use super::system::{panel, while_it_opens};
+use super::system::{one_came_up, panel, while_it_opens};
 use super::*;
 use crate::app::services::lock::lock_waits;
 
@@ -179,7 +179,7 @@ fn a_lock_ends_it_at_any_time(cx: &mut TestAppContext) {
     let heard = app.press("Vertrag.pdf");
     app.lock();
     app.cx.run_until_parked();
-    assert!(panel().is_none());
+    assert!(!one_came_up(), "it shows for a moment over the lock screen");
     assert_eq!(*heard.borrow(), [Ended::Stopped]);
     // While it asks.
     let heard = app.press("Vertrag.pdf");
@@ -193,7 +193,18 @@ fn a_lock_ends_it_at_any_time(cx: &mut TestAppContext) {
     let heard = app.press("Vertrag.pdf");
     app.cx.run_until_parked();
     let place = app.folder.path().join("Vertrag.pdf");
+    panel().expect("the panel").answer(Some(place.clone()));
+    app.lock();
+    app.cx.run_until_parked();
+    assert_eq!(*heard.borrow(), [Ended::Stopped]);
+    // Once it is on its way to the disk.
+    let heard = app.press("Vertrag.pdf");
+    app.cx.run_until_parked();
     panel().expect("the panel").answer(Some(place));
+    let is_written = |cx: &mut App| !cx.default_global::<AllOnTheirWay>().writing.is_empty();
+    while !app.cx.update(|_, cx| is_written(cx)) {
+        assert!(app.cx.executor().tick(), "nobody writes it");
+    }
     app.lock();
     app.cx.run_until_parked();
     assert_eq!(*heard.borrow(), [Ended::Stopped]);

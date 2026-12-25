@@ -250,6 +250,11 @@ pub(crate) mod system {
         last.filter(|panel| panel.hears.borrow().is_some())
     }
 
+    /// Whether one has ever come up, also if it has closed again.
+    pub(crate) fn one_came_up() -> bool {
+        LAST.with_borrow(Option::is_some)
+    }
+
     /// Does `this` while the next panel opens. macOS tells the app then that
     /// its window is no longer in front.
     pub(crate) fn while_it_opens(this: impl FnOnce() + 'static) {
