@@ -101,16 +101,13 @@ impl Diary {
         let Some((stay, before)) = self.stays.split_last() else {
             return false;
         };
-        let is_an_update = if before.is_empty() {
-            self.used_0_9
-        } else {
-            before.iter().all(|earlier| earlier.version < stay.version)
-        };
+        let mut used = before.iter().filter(|stay| stay.first_unlock.is_some());
+        let is_new = used.all(|earlier| earlier.version < stay.version);
         let days = |at: i64| (self.now - at).div_euclid(DAY);
         let in_time = stay
             .first_unlock
             .is_some_and(|at| (-1..7).contains(&days(at)));
-        is_an_update && self.was_here_before() && in_time && !stay.ended
+        is_new && self.was_here_before() && in_time && !stay.ended
     }
 
     /// Somebody who has never unlocked anything was not.
@@ -124,15 +121,16 @@ impl Diary {
         if !self.was_here_before() {
             return Before::None;
         }
-        let mut later = self.stays.last().expect("a start").version;
+        // Going back below it makes the file forget it.
+        let mut lowest = self.stays.last().expect("a start").version;
         for stay in self.stays.iter().rev().skip(1) {
-            if stay.version > later {
+            if stay.first_unlock.is_none() {
+                lowest = lowest.min(stay.version);
+            } else if stay.version < lowest {
+                return Before::Version(version(stay.version));
+            } else {
                 return Before::Unknown;
             }
-            if stay.first_unlock.is_some() {
-                return Before::Version(version(stay.version));
-            }
-            later = stay.version;
         }
         Before::V0_9
     }

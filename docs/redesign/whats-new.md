@@ -36,7 +36,7 @@ It goes by the last version a vault was unlocked with on this Mac.
 
 ## The line
 
-- It comes with the first unlock after an update. It goes when the page was opened, with its ×, after seven days, or when there is a newer version. For the same version it does not come back, also not after going back to an older one and coming again.
+- It comes with the first unlock after an update. It goes when the page was opened, with its ×, after seven days, or when there is a newer version. For the same version it does not come back, also not after going back to an older one and coming again. A version that was only started, and in which nobody unlocked a vault, does not count.
 - A clock that is set back by more than a day ends it. Otherwise it could stay for years.
 - While its page is open it stays, as the chosen place, also when an update turns up. Locking closes the page.
 - "Update not installed" leads to the page with the reason and another try. Its sign is the triangle of an open security hole in the color of "Not saved", not red: the version from before still runs.

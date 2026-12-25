@@ -235,6 +235,32 @@ mod tests {
         assert_eq!(*next.before(), Before::V0_9, "with nothing unlocked yet");
     }
 
+    /// It was started and put aside before anybody was in a vault. So nobody
+    /// has seen its line, and it is none that somebody had.
+    #[test]
+    fn a_version_nobody_has_unlocked_anything_with_does_not_count() {
+        let text = r#"{"version":"1.0.0","before":"0.9","first_unlock":5,
+            "over":true,"highest":"1.0.0"}"#;
+        let mut record: Record = serde_json::from_str(text).expect("a record");
+        let mut start = |running: &str, unlocks: bool| {
+            let found = Found::Record(record.clone());
+            let mut greeting = Greeting::start(found, &version(running), true);
+            if unlocks {
+                greeting.unlocked(100);
+            }
+            let text = serde_json::to_string(greeting.to_write().expect("something new"));
+            record = serde_json::from_str(&text.expect("a text")).expect("a record");
+            greeting.written();
+            (greeting.is_there(100), greeting.before().clone())
+        };
+        let first = Before::Version(version("1.0.0"));
+        assert_eq!(start("1.1.0", false), (false, first.clone()));
+        assert_eq!(start("1.0.0", true), (false, Before::Unknown), "seen");
+        assert_eq!(start("1.1.0", true), (true, first), "for the first time");
+        assert_eq!(start("1.0.0", true).0, false);
+        assert_eq!(start("1.1.0", true).0, false, "and not again");
+    }
+
     /// 0.9 looks for none of this and a later version may know more.
     #[test]
     fn a_file_with_more_in_it_is_still_read() {

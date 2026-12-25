@@ -38,10 +38,10 @@ pub struct Record {
     first_unlock: Option<i64>,
     /// The line for this version is not wanted any more.
     over: bool,
-    /// The highest version that ever ran here. Who goes back and comes again
-    /// has seen its line.
-    #[serde(with = "as_text")]
-    highest: Version,
+    /// The highest version a vault was unlocked with. Who goes back and comes
+    /// again has seen its line.
+    #[serde(default, with = "as_text_if_any")]
+    highest: Option<Version>,
 }
 
 /// What was found when FerrisPass started.
@@ -81,27 +81,11 @@ impl Greeting {
             before,
             first_unlock: None,
             over,
-            highest: now.clone(),
+            highest: None,
         };
         let (record, unwritten) = match found {
             Found::Record(record) if record.version == now => (record, false),
-            Found::Record(record) if record.version < now => (record.updated_to(&now), true),
-            // An older version was put back. What it had before nobody knows.
-            Found::Record(record) => {
-                let before = if record.was_never_used() {
-                    Before::None
-                } else {
-                    Before::Unknown
-                };
-                let highest = record.highest.max(record.version);
-                (
-                    Record {
-                        highest,
-                        ..first(before, true)
-                    },
-                    true,
-                )
-            }
+            Found::Record(record) => (record.followed_by(&now), true),
             Found::Damaged => (first(Before::Unknown, true), true),
             Found::Nothing { used_before: true } => (first(Before::V0_9, false), true),
             Found::Nothing { used_before: false } => (first(Before::None, true), true),
@@ -165,6 +149,8 @@ impl Greeting {
         }
         if self.record.first_unlock.is_none() {
             self.record.first_unlock = Some(now);
+            let highest = self.record.highest.take();
+            self.record.highest = highest.max(Some(self.record.version.clone()));
             self.unwritten = true;
         }
         self.time_passes(now);
@@ -214,21 +200,25 @@ impl Greeting {
 }
 
 impl Record {
-    /// Nobody has unlocked anything on this Mac, with no version.
-    fn was_never_used(&self) -> bool {
-        self.first_unlock.is_none() && self.before == Before::None
-    }
-
-    fn updated_to(self, now: &Version) -> Self {
+    /// Another version runs now, a newer one or an older one that was put back.
+    fn followed_by(self, now: &Version) -> Self {
+        // A version nobody has unlocked a vault with is none they had.
+        let had = match self.first_unlock {
+            Some(_) => Before::Version(self.version),
+            None => self.before,
+        };
+        let before = match had {
+            // What an older version had before, nobody knows.
+            Before::Version(had) if had >= *now => Before::Unknown,
+            had => had,
+        };
+        let is_seen = self.highest.as_ref().is_some_and(|highest| now <= highest);
         Self {
-            over: *now <= self.highest || self.was_never_used(),
-            // A version nobody has unlocked a vault with is none they had.
-            before: match self.first_unlock {
-                Some(_) => Before::Version(self.version),
-                None => self.before,
-            },
+            // Without a version before it is a new installation still.
+            over: is_seen || before == Before::None,
+            before,
             first_unlock: None,
-            highest: self.highest.max(now.clone()),
+            highest: self.highest,
             version: now.clone(),
         }
     }
@@ -254,6 +244,26 @@ mod as_text {
     ) -> Result<Version, D::Error> {
         let text = String::deserialize(deserializer)?;
         Version::parse(&text).map_err(serde::de::Error::custom)
+    }
+}
+
+mod as_text_if_any {
+    use super::*;
+
+    pub(super) fn serialize<S: Serializer>(
+        version: &Option<Version>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        let text = version.as_ref().map(Version::to_string);
+        text.serialize(serializer)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<Version>, D::Error> {
+        let text = Option::<String>::deserialize(deserializer)?;
+        text.map(|text| Version::parse(&text).map_err(serde::de::Error::custom))
+            .transpose()
     }
 }
 
