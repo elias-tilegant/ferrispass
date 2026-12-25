@@ -99,6 +99,12 @@ impl AppState {
             self.try_restore_sync_binding(target.to_path_buf(), cx);
             return;
         };
+        // The file has another version of something, or it lacks the answers.
+        // The save after that sends the vault.
+        if self.decides_before_the_cloud(session.vault) {
+            self.apply_sync_status_for_session(target, session, SyncStatus::Waiting, cx);
+            return;
+        }
         let bytes_source = match published {
             Some(published) => BytesSource::Published(published),
             None => match self.current_bytes_reader_for_session(target, session.vault) {
@@ -223,7 +229,7 @@ impl AppState {
             return;
         }
         let at = chrono::Local::now();
-        self.nobody_asks_about_the_cloud(session.vault);
+        self.the_cloud_has_the_same(session.vault);
         self.apply_sync_status(target, SyncStatus::Synced { at, auto_merged }, cx);
         // Only the vault in front has one.
         if self.is_active_vault(target) && self.overlay == Overlay::Conflict {
@@ -620,6 +626,9 @@ impl AppState {
             VaultStatus::Open { path, .. } if path.as_path() == target
         );
 
+        if parsed.is_err() {
+            self.forget_questions(session.vault, true);
+        }
         match parsed {
             Ok((remote_db, key)) => {
                 self.note_copy_opened(target, session.vault, true);
@@ -640,7 +649,6 @@ impl AppState {
                     self.ask_about_the_cloud(target, session, theirs, report, known, cx);
                     return;
                 }
-                self.nobody_asks_about_the_cloud(session.vault);
 
                 let editing = matches!(
                     self.overlay,
@@ -676,6 +684,7 @@ impl AppState {
                     ) {
                         Ok(merged) => merged,
                         Err(error) => {
+                            self.forget_questions(session.vault, true);
                             self.apply_sync_status_for_session(
                                 target,
                                 session,
@@ -685,6 +694,7 @@ impl AppState {
                             return;
                         }
                     };
+                    self.nobody_asks(session.vault, true);
                     self.commit_merged_for(
                         target,
                         session,

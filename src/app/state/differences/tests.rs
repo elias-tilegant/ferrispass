@@ -8,6 +8,7 @@ use keepass::db::fields;
 
 use super::*;
 use crate::domain::VaultGroup;
+use crate::keepass::KeePassRepository;
 
 /// Two versions of one entry, asked about `count` times under other ids.
 fn questions(count: usize) -> ConflictReport {
@@ -40,8 +41,19 @@ fn asked_about(
 ) -> OpenVaultId {
     let snapshot = VaultSnapshot::new(VaultGroup::default());
     let document = VaultDocument::new(Database::new(), snapshot, "pw".to_string(), None);
+    let path = PathBuf::from("/nowhere/work.kdbx");
+    asked_about_this(state, path, document, report, cx)
+}
+
+fn asked_about_this(
+    state: &mut AppState,
+    path: PathBuf,
+    document: VaultDocument,
+    report: ConflictReport,
+    cx: &mut Context<AppState>,
+) -> OpenVaultId {
     let generation = document.generation();
-    state.open_for_test(PathBuf::from("/nowhere/work.kdbx"), document);
+    state.open_for_test(path, document);
     let vault = state.active_vault_session_id.expect("an open vault");
     let theirs = Theirs::Cloud {
         database: Box::new(Database::new()),
@@ -86,43 +98,81 @@ fn an_answer_does_not_look_at_every_question(cx: &mut TestAppContext) {
 }
 
 /// Everything is answered, and the two cannot be put together all the same.
-/// The vault is what it was, and the page can say so.
+/// The vault is what it was, and nobody is asked any more: the save or the
+/// sync has failed, and goes on as after any other failure.
 #[gpui::test]
 fn a_merge_that_cannot_be_made_changes_nothing(cx: &mut TestAppContext) {
-    let state = cx.new(|_| AppState::default());
-    state.update(cx, |state, cx| {
-        // Each new vault has a root of its own.
-        let vault = asked_about(state, questions(1), cx);
-        let before = state.document_for_test().database().clone();
-        let asked = state.differences(vault).expect("a question");
-        let (thing, stamp) = (asked.questions()[0].thing.clone(), asked.stamp());
-        for try_again in [false, true] {
-            if try_again {
-                state.retry_differences(vault, cx);
+    for is_cloud in [true, false] {
+        let state = cx.new(|_| AppState::default());
+        let folder = tempfile::tempdir().expect("a folder");
+        state.update(cx, |state, cx| {
+            // Each new vault has a root of its own.
+            let vault = if is_cloud {
+                asked_about(state, questions(1), cx)
             } else {
-                state.answer_difference(vault, &thing, Side::Remote, stamp, cx);
+                let path = folder.path().join("work.kdbx");
+                let write = || {
+                    let mut bytes = Vec::new();
+                    let key = keepass::DatabaseKey::new().with_password("pw");
+                    Database::new().save(&mut bytes, key).expect("the bytes");
+                    std::fs::write(&path, bytes).expect("the file");
+                };
+                write();
+                let document = KeePassRepository::open_with_password(&path, "pw");
+                let document = document.expect("it opens");
+                write();
+                let abort = crate::keepass::SaveAbortHandle::default();
+                let file = document.changed_file_reader(&path, &abort)();
+                let file = file.unwrap_or_else(|why| panic!("{}", why.message));
+                let vault = asked_about_this(state, path, document, questions(1), cx);
+                let held = state.decisions.held.get_mut(&vault.0).expect("a question");
+                held.theirs = Rc::new(Theirs::File(Box::new(file)));
+                state.mark_vault_session_unpersisted(vault.0);
+                vault
+            };
+            let before = state.document_for_test().database().clone();
+            let asked = state.differences(vault).expect("a question");
+            let (thing, stamp) = (asked.questions()[0].thing.clone(), asked.stamp());
+            let wish = Wish {
+                thing: thing.clone(),
+                then: Then::Edit,
+                is_ready: false,
+            };
+            state.decisions.wishes.insert(vault.0, wish);
+            let answered = state.answer_difference(vault, &thing, Side::Remote, stamp, cx);
+            assert_eq!(answered, Answered::Stale);
+            assert!(state.differences(vault).is_none());
+            assert!(state.decisions.wishes.is_empty());
+            assert!(state.take_settled(vault).is_empty());
+            assert!(*state.document_for_test().database() == before);
+            match is_cloud {
+                true => assert!(matches!(&state.sync_status, SyncStatus::Failed(_))),
+                false => assert_eq!(state.save_trouble(), Some(SaveTrouble::ChangedElsewhere)),
             }
-            let asked = state.differences(vault).expect("it is not decided");
-            let trouble = SaveTrouble::ChangedElsewhere;
-            assert_eq!(asked.phase(), Phase::Failed(trouble));
-            assert_eq!(asked.answer(&thing), Some(Side::Remote));
-        }
-        assert!(*state.document_for_test().database() == before);
-        assert!(state.take_settled(vault).is_empty());
-    });
+        });
+    }
 }
 
 /// The other copy is a whole vault, open in memory. It goes when its vault is
-/// closed. A lock does the same, see `a_lock_forgets_the_answers`.
+/// closed, in front or behind another one. A lock does the same, see
+/// `a_lock_forgets_the_answers`.
 #[gpui::test]
 fn what_is_held_goes_with_its_vault(cx: &mut TestAppContext) {
     let state = cx.new(|_| AppState::default());
     state.update(cx, |state, cx| {
-        asked_about(state, questions(2), cx);
-        assert_eq!(state.decisions.held.len(), 1);
-        let words = format!("{:?}", state.decisions);
-        assert!(!words.contains("theirs"), "{words}");
-        state.close_vault(Path::new("/nowhere/work.kdbx"));
-        assert!(state.decisions.held.is_empty());
+        for is_in_front in [true, false] {
+            asked_about(state, questions(2), cx);
+            assert_eq!(state.decisions.held.len(), 1);
+            let words = format!("{:?}", state.decisions);
+            assert!(!words.contains("theirs"), "{words}");
+            if !is_in_front {
+                state.park_active();
+                let snapshot = VaultSnapshot::new(VaultGroup::default());
+                let other = VaultDocument::new(Database::new(), snapshot, "pw".to_string(), None);
+                state.open_for_test(PathBuf::from("/nowhere/private.kdbx"), other);
+            }
+            state.close_vault(Path::new("/nowhere/work.kdbx"));
+            assert!(state.decisions.held.is_empty());
+        }
     });
 }

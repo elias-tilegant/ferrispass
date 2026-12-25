@@ -27,6 +27,8 @@ use crate::ui::windows::panel::tests::run_in_own_home;
 mod answer;
 mod icons;
 mod in_the_window;
+#[cfg(target_os = "macos")]
+mod interrupted;
 mod new_password;
 
 const PASSWORD: &str = "pw";

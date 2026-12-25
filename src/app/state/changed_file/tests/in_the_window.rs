@@ -5,10 +5,10 @@
 use super::*;
 use crate::app::differences::{Answered, Other, Phase, Then};
 use crate::app::{EntryInVault, OpenVaultId, PasswordChange};
-use crate::keepass::merge::question::{Both, Thing};
+use crate::keepass::merge::question::{Both, Setting, Thing};
 use crate::sync::config::SyncProvider;
 
-fn about(entry: EntryId) -> Thing {
+pub(super) fn about(entry: EntryId) -> Thing {
     Thing::Entry(entry.uuid())
 }
 
@@ -26,7 +26,7 @@ const HERE: Both<bool> = Both {
 };
 
 /// Like the bench of the other tests, with the new main window.
-fn window(cx: &mut TestAppContext) -> Bench {
+pub(super) fn window(cx: &mut TestAppContext) -> Bench {
     let app = bench(cx);
     app.state.update(cx, |state, _| state.ask_in_the_window());
     app
@@ -34,7 +34,7 @@ fn window(cx: &mut TestAppContext) -> Bench {
 
 /// What the page would draw.
 #[derive(Debug, PartialEq)]
-struct Page {
+pub(super) struct Page {
     open: usize,
     answers: Vec<Option<Side>>,
     other: Other,
@@ -42,7 +42,7 @@ struct Page {
 }
 
 impl Bench {
-    fn vault(&self, cx: &mut TestAppContext) -> OpenVaultId {
+    pub(super) fn vault(&self, cx: &mut TestAppContext) -> OpenVaultId {
         self.state.read_with(cx, |state, _| {
             OpenVaultId(state.active_vault_session_id.expect("an open vault"))
         })
@@ -62,7 +62,7 @@ impl Bench {
         })
     }
 
-    fn page(&self, cx: &mut TestAppContext) -> Option<Page> {
+    pub(super) fn page(&self, cx: &mut TestAppContext) -> Option<Page> {
         let vault = self.vault(cx);
         self.questions_of(vault, cx)
     }
@@ -82,7 +82,7 @@ impl Bench {
     }
 
     /// An answer to what is on the page now.
-    fn decide(&self, thing: &Thing, side: Side, cx: &mut TestAppContext) -> Answered {
+    pub(super) fn decide(&self, thing: &Thing, side: Side, cx: &mut TestAppContext) -> Answered {
         let (vault, stamp) = (self.vault(cx), self.stamp(cx));
         self.state.update(cx, |state, cx| {
             state.answer_difference(vault, thing, side, stamp, cx)
@@ -124,7 +124,7 @@ impl Bench {
         });
     }
 
-    fn sync_status(&self, cx: &mut TestAppContext) -> SyncStatus {
+    pub(super) fn sync_status(&self, cx: &mut TestAppContext) -> SyncStatus {
         self.state
             .read_with(cx, |state, _| state.sync_status.clone())
     }
@@ -145,6 +145,8 @@ fn a_question_about_the_file_waits_and_its_answer_saves(cx: &mut TestAppContext)
         let app = window(cx);
         let file = app.open("work.kdbx", cx);
         app.change_the_same_thing(&file, cx);
+        let rounds = 2_000;
+        file.change(|theirs| theirs.config.kdf_config = KdfConfig::Aes { rounds });
         app.save(cx);
         let asking = |open: usize| Page {
             open,
@@ -185,6 +187,7 @@ fn a_question_about_the_file_waits_and_its_answer_saves(cx: &mut TestAppContext)
         assert_eq!(username(&saved, file.bank).as_deref(), Some(taken));
         assert_eq!(username(&saved, file.mail).as_deref(), Some("since then"));
         assert!(earlier_users(&saved, file.bank).contains(&other.to_string()));
+        assert_eq!(saved.config.kdf_config, KdfConfig::Aes { rounds });
         app.lock(cx);
     }
 }
@@ -392,6 +395,15 @@ fn answers_that_are_not_saved_say_so(cx: &mut TestAppContext) {
     let phase = app.page(cx).expect("it is not in the file").phase;
     assert_eq!(phase, Phase::Failed(SaveTrouble::Missing));
     assert_eq!(app.decide(&bank, Side::Local, cx), Answered::Stale);
+    app.state.update(cx, |state, cx| {
+        state.take_back_answer(vault, &bank, cx);
+        state.look_at_differences(vault, cx);
+    });
+    let page = app.page(cx).expect("it is not in the file");
+    assert_eq!(
+        (page.phase, page.answers),
+        (phase, vec![Some(Side::Remote)])
+    );
     assert_eq!(app.settled(cx), []);
 
     fs::rename(&away, &file.path).expect("the file comes back");
@@ -438,48 +450,266 @@ fn an_edit_waits_for_the_answer(cx: &mut TestAppContext) {
     app.decide(&bank, Side::Local, cx);
     assert_eq!(ready(cx), None);
     app.decide(&mail, Side::Local, cx);
-    assert!(!decide_first(file.mail, Then::Edit, cx), "it is decided");
     assert_eq!(ready(cx), None, "nobody knows whether the file gets it");
     cx.run_until_parked();
     assert_eq!(ready(cx), Some((bank, Then::Edit)));
     assert_eq!(ready(cx), None, "once");
-
-    // "Later" takes the wish back.
-    app.change_the_same_thing(&file, cx);
-    app.save(cx);
-    assert!(decide_first(file.bank, Then::Edit, cx));
-    app.state.update(cx, |state, _| state.forget_then(vault));
-    app.decide(&about(file.bank), Side::Local, cx);
-    cx.run_until_parked();
-    app.is_saved(&file, cx);
-    assert_eq!(ready(cx), None);
 }
 
-/// The other program takes its change back, so there is nothing to decide any
-/// more. The next save is an ordinary one.
+/// "Later" takes the wish back, and so does somebody who edits another entry
+/// in the meantime.
 #[gpui::test]
-fn a_question_can_go_by_itself(cx: &mut TestAppContext) {
+fn a_wish_can_be_taken_back(cx: &mut TestAppContext) {
+    let app = window(cx);
+    for is_later in [true, false] {
+        let file = app.open(&format!("{is_later}.kdbx"), cx);
+        app.change_the_same_thing(&file, cx);
+        app.save(cx);
+        let vault = app.vault(cx);
+        app.state.update(cx, |state, cx| {
+            let entry = |id: EntryId| EntryInVault {
+                vault,
+                id: id.to_string().into(),
+            };
+            assert!(state.decide_first(&entry(file.bank), Then::Edit, cx));
+            if is_later {
+                state.forget_then(vault);
+            } else {
+                assert!(!state.decide_first(&entry(file.papers), Then::Edit, cx));
+            }
+            assert_eq!(state.differences(vault).expect("a question").then(), None);
+        });
+        app.decide(&about(file.bank), Side::Local, cx);
+        cx.run_until_parked();
+        app.is_saved(&file, cx);
+        let ready = app.state.update(cx, |state, _| state.take_ready(vault));
+        assert_eq!(ready, None);
+    }
+}
+
+/// The other program has taken over one of the two changes and goes on from
+/// there. Nobody has to decide about that entry any more, but the vault gets
+/// its new version only with the other answer. It can be edited after that, or
+/// the edit would be the later one of the two.
+#[gpui::test]
+fn an_edit_waits_for_the_version_it_is_about(cx: &mut TestAppContext) {
     let app = window(cx);
     let file = app.open("work.kdbx", cx);
-    let before = file.read();
-    app.change_the_same_thing(&file, cx);
-    app.save(cx);
     let vault = app.vault(cx);
+    app.change_two(&file, &file, cx);
+    app.save(cx);
+    let [bank, mail] = [file.bank, file.mail].map(about);
     let entry = EntryInVault {
         vault,
-        id: file.bank.to_string().into(),
+        id: file.mail.to_string().into(),
     };
     let waits = app
         .state
         .update(cx, |state, cx| state.decide_first(&entry, Then::Edit, cx));
     assert!(waits);
-    file.write(&before);
+    let ready = |cx: &mut TestAppContext| app.state.update(cx, |state, _| state.take_ready(vault));
+
+    let bank_of_theirs = file.saved();
+    let ours = app.state.update(cx, |state, _| {
+        let ours = state.document_for_test().database();
+        ours.entry(file.mail).expect("the entry").times.clone()
+    });
+    let at = ours.last_modification.expect("a time");
+    file.write(&bytes_of(&bank_of_theirs, PASSWORD));
+    file.change(|theirs| {
+        rename_user(theirs, file.mail, "ours", at);
+        let next = at + Duration::seconds(1);
+        rename_user(theirs, file.mail, "from there", next);
+    });
     app.save(cx);
+    assert_eq!(app.page(cx).expect("the other question").answers, [None]);
+    assert_eq!(ready(cx), None);
+    app.decide(&bank, Side::Local, cx);
+    cx.run_until_parked();
     app.is_saved(&file, cx);
-    assert_eq!(app.page(cx), None);
-    assert_eq!(app.settled(cx), [], "nobody has decided it");
-    let ready = app.state.update(cx, |state, _| state.take_ready(vault));
-    assert_eq!(ready, Some((about(file.bank), Then::Edit)));
+    assert_eq!(ready(cx), Some((mail, Then::Edit)));
+    let saved = file.saved();
+    assert_eq!(username(&saved, file.mail).as_deref(), Some("from there"));
+}
+
+/// The other program takes its change back, or it has gone on from ours. There
+/// is nothing to decide any more, and the next save is an ordinary one. The
+/// entry can be edited once the vault has what is new.
+#[gpui::test]
+fn a_question_can_go_by_itself(cx: &mut TestAppContext) {
+    let app = window(cx);
+    for has_gone_on in [false, true] {
+        let file = app.open(&format!("{has_gone_on}.kdbx"), cx);
+        let before = file.read();
+        let at = app.change_the_same_thing(&file, cx);
+        app.save(cx);
+        let vault = app.vault(cx);
+        let entry = EntryInVault {
+            vault,
+            id: file.bank.to_string().into(),
+        };
+        let waits = app
+            .state
+            .update(cx, |state, cx| state.decide_first(&entry, Then::Edit, cx));
+        assert!(waits);
+        file.write(&before);
+        let expected = if has_gone_on {
+            file.change(|theirs| {
+                rename_user(theirs, file.bank, "ours", at);
+                let next = at + Duration::seconds(1);
+                rename_user(theirs, file.bank, "from there", next);
+            });
+            "from there"
+        } else {
+            "ours"
+        };
+        app.state.update(cx, |state, cx| state.save_on_request(cx));
+        let mut ready = None;
+        while ready.is_none() && cx.executor().tick() {
+            ready = app.state.update(cx, |state, _| state.take_ready(vault));
+        }
+        assert_eq!(ready, Some((about(file.bank), Then::Edit)));
+        app.state.update(cx, |state, _| {
+            let vault = state.document_for_test().database();
+            assert_eq!(username(vault, file.bank).as_deref(), Some(expected));
+        });
+        cx.run_until_parked();
+        app.is_saved(&file, cx);
+        assert_eq!(app.page(cx), None);
+        assert_eq!(app.settled(cx), [], "nobody has decided it");
+    }
+}
+
+/// A merge without a question does not get into the vault, because somebody
+/// goes on working in it or because the file cannot be written. Nobody knows
+/// when it will, so whoever wanted to edit an entry has to say so again.
+#[gpui::test]
+fn a_wish_goes_with_a_merge_that_does_not_come(cx: &mut TestAppContext) {
+    let app = window(cx);
+    let mut overtaken = 0;
+    for step in 0..STEPS {
+        let file = app.open(&format!("{step}.kdbx"), cx);
+        let before = file.read();
+        app.change_the_same_thing(&file, cx);
+        app.save(cx);
+        let vault = app.vault(cx);
+        let entry = EntryInVault {
+            vault,
+            id: file.bank.to_string().into(),
+        };
+        app.state
+            .update(cx, |state, cx| state.decide_first(&entry, Then::Edit, cx));
+        file.write(&before);
+        app.state.update(cx, |state, cx| state.save_on_request(cx));
+        for _ in 0..step {
+            cx.executor().tick();
+        }
+        let ready =
+            |cx: &mut TestAppContext| app.state.update(cx, |state, _| state.take_ready(vault));
+        let was_asking = app.page(cx).is_some();
+        let was_ready = ready(cx).is_some();
+        app.change_here(file.papers, "goes on", cx);
+        cx.run_until_parked();
+        app.save(cx);
+        app.is_saved(&file, cx);
+        if !was_asking && !was_ready {
+            overtaken += 1;
+            assert_eq!(ready(cx), None, "step {step}");
+        }
+    }
+    assert!(overtaken > 0, "no step was in between");
+}
+
+/// The same with the copy in the cloud. Either it is the one of the last sync
+/// again, or it has something else that comes in without a question. That is
+/// settled then, also if this Mac cannot save it yet.
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn a_question_about_the_cloud_can_go_by_itself(cx: &mut TestAppContext) {
+    if !run_in_own_home(
+        module_path!(),
+        "a_question_about_the_cloud_can_go_by_itself",
+    ) {
+        return;
+    }
+    for has_something_new in [false, true] {
+        let app = window(cx);
+        let drive = tempfile::tempdir().expect("a folder for the cloud");
+        let file = app.open("work.kdbx", cx);
+        let cloud = app.connect(&file, drive.path(), cx);
+        let before = cloud.read();
+        app.change_two(&file, &cloud, cx);
+        app.save(cx);
+        assert_eq!(app.page(cx).expect("questions").open, 2);
+        cloud.write(&before);
+        if has_something_new {
+            cloud.change(|theirs| {
+                add_entry(theirs, "New elsewhere");
+            });
+            let away = file.path.with_extension("away");
+            fs::rename(&file.path, &away).expect("the file moves");
+            app.state.update(cx, |state, cx| state.auto_sync_all(cx));
+            cx.run_until_parked();
+            assert_eq!(app.page(cx), None);
+            fs::rename(&away, &file.path).expect("the file comes back");
+        }
+        app.edit(file.papers, "since then", cx);
+        app.is_saved(&file, cx);
+        assert_eq!(app.page(cx), None);
+        assert_eq!(app.settled(cx), [], "nobody has decided it");
+        assert!(matches!(app.sync_status(cx), SyncStatus::Synced { .. }));
+        let saved = cloud.saved();
+        assert_eq!(username(&saved, file.bank).as_deref(), Some("ours"));
+        assert_eq!(titles(&saved).contains("New elsewhere"), has_something_new);
+        app.lock(cx);
+    }
+}
+
+/// A save is on its way when the last answer comes, and has the vault as it
+/// was before. It says nothing about the answer. The page stays until that is
+/// in the file as well.
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn the_page_stays_until_its_answer_is_saved(cx: &mut TestAppContext) {
+    if !run_in_own_home(module_path!(), "the_page_stays_until_its_answer_is_saved") {
+        return;
+    }
+    let app = window(cx);
+    let mut met = 0;
+    for step in 0..STEPS {
+        let drive = tempfile::tempdir().expect("a folder for the cloud");
+        let file = app.open(&format!("{step}.kdbx"), cx);
+        let cloud = app.connect(&file, drive.path(), cx);
+        let here = app.change_here(file.bank, "ours", cx);
+        cloud.change(|theirs| rename_user(theirs, file.bank, "theirs", here));
+        app.save(cx);
+        assert_eq!(app.page(cx).expect("a question").open, 1);
+        app.start_edit(file.mail, "since then", cx);
+        for _ in 0..step {
+            cx.executor().tick();
+        }
+        met += app
+            .state
+            .read_with(cx, |state, _| state.saves_in_flight.len());
+        assert_eq!(
+            app.decide(&about(file.bank), Side::Remote, cx),
+            Answered::Saves
+        );
+        while cx.executor().tick() {
+            if app.page(cx).is_none() {
+                let user = username(&file.saved(), file.bank);
+                assert_eq!(user.as_deref(), Some("theirs"), "step {step}");
+            }
+        }
+        assert_eq!(app.page(cx), None, "step {step}");
+        app.is_saved(&file, cx);
+        assert_eq!(app.settled(cx), [about(file.bank)]);
+        assert_eq!(
+            username(&cloud.saved(), file.mail).as_deref(),
+            Some("since then")
+        );
+    }
+    assert!(met > 0, "no save was on its way");
 }
 
 /// Changed here and deleted for good there. The old screen keeps it without a
@@ -679,6 +909,14 @@ fn a_question_about_the_cloud_waits_and_its_answer_syncs(cx: &mut TestAppContext
     assert_eq!(app.stamp(cx), stamp, "the same questions");
     assert!(matches!(app.sync_status(cx), SyncStatus::Waiting));
 
+    // The cloud would refuse that edit until somebody has answered, so the
+    // timer does not send it.
+    app.state.update(cx, |state, cx| {
+        state.auto_sync_all(cx);
+        assert!(state.syncs_in_flight.is_empty());
+    });
+    cx.run_until_parked();
+
     cloud.change(|theirs| {
         let at = theirs.entry(file.bank).expect("it").times.last_modification;
         rename_user(theirs, file.bank, "theirs again", at.expect("a time"));
@@ -725,8 +963,14 @@ fn the_file_is_asked_about_before_the_cloud(cx: &mut TestAppContext) {
     app.change_the_same_thing(&file, cx);
     app.save(cx);
     assert_eq!(other(cx), Some(Other::File));
-    app.state.update(cx, |state, cx| state.auto_sync_all(cx));
+    app.state.update(cx, |state, cx| {
+        state.auto_sync_all(cx);
+        assert!(state.auto_sync_in_flight.is_empty(), "it can wait");
+    });
     cx.run_until_parked();
+    app.state.update(cx, |state, cx| state.sync_now(cx));
+    cx.run_until_parked();
+    assert!(matches!(app.sync_status(cx), SyncStatus::Waiting));
     app.state.update(cx, |state, cx| {
         let session = state.sync_session_for(&file.path).expect("it is synced");
         let etag = "of the other Mac".to_string();
@@ -780,6 +1024,40 @@ fn a_disconnected_vault_has_nothing_to_decide(cx: &mut TestAppContext) {
     assert_eq!(app.page(cx).expect("the question").other, Other::File);
 }
 
+/// The vault has the answers, its file not yet, and somebody disconnects it.
+/// What the vault has stays, and the copy from the cloud goes.
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn a_disconnected_vault_keeps_its_answers(cx: &mut TestAppContext) {
+    if !run_in_own_home(module_path!(), "a_disconnected_vault_keeps_its_answers") {
+        return;
+    }
+    let app = window(cx);
+    let drive = tempfile::tempdir().expect("a folder for the cloud");
+    let file = app.open("work.kdbx", cx);
+    let cloud = app.connect(&file, drive.path(), cx);
+    app.change_two(&file, &cloud, cx);
+    app.save(cx);
+    let away = file.path.with_extension("away");
+    fs::rename(&file.path, &away).expect("the file moves");
+    for entry in [file.bank, file.mail] {
+        app.decide(&about(entry), Side::Remote, cx);
+    }
+    cx.run_until_parked();
+    assert!(app.page(cx).is_some(), "it is not in the file");
+    app.state
+        .update(cx, |state, _| state.forget_sync_relationship(&file.path));
+    assert_eq!(app.page(cx), None);
+
+    fs::rename(&away, &file.path).expect("the file comes back");
+    app.save(cx);
+    app.is_saved(&file, cx);
+    let saved = file.saved();
+    for entry in [file.bank, file.mail] {
+        assert_eq!(username(&saved, entry).as_deref(), Some("theirs"));
+    }
+}
+
 /// The save has met another version of the entry somebody has just edited.
 /// They give the edit up, so nothing is left to decide, and the vault gets
 /// what the file has.
@@ -812,6 +1090,128 @@ fn a_given_up_edit_takes_its_question_along(cx: &mut TestAppContext) {
     app.is_saved(&file, cx);
     let saved = file.saved();
     assert_eq!(username(&saved, file.bank).as_deref(), Some("theirs"));
+}
+
+/// The answer is in the vault, and somebody gives up the edit it was about:
+/// at once, or after the save has failed. The answer counts, and once the file
+/// has it nothing is left to decide.
+#[cfg(unix)]
+#[gpui::test]
+fn an_edit_given_up_after_the_answer(cx: &mut TestAppContext) {
+    let app = window(cx);
+    for side in [Side::Local, Side::Remote] {
+        for has_failed in [false, true] {
+            let what = format!("{side:?}, failed: {has_failed}");
+            let file = app.open(&format!("{side:?} {has_failed}.kdbx"), cx);
+            let bank = file.bank.to_string();
+            let mut editor = app
+                .state
+                .update(cx, |state, _| state.open_editor(&bank).expect("the entry"));
+            editor.set_text(EntryField::Username, "ours");
+            app.state.update(cx, |state, cx| {
+                let saved = state.save_editor(&mut editor, None, cx);
+                saved.expect("no field is wrong");
+                let document = state.document_for_test();
+                let entry = document.database().entry(file.bank).expect("the entry");
+                let at = entry.times.last_modification.expect("a time");
+                file.change(|theirs| rename_user(theirs, file.bank, "theirs", at));
+            });
+            cx.run_until_parked();
+            let away = file.path.with_extension("away");
+            if has_failed {
+                fs::rename(&file.path, &away).expect("the file moves");
+            }
+            let answered = app.decide(&about(file.bank), side, cx);
+            assert_eq!(answered, Answered::Saves, "{what}");
+            if has_failed {
+                cx.run_until_parked();
+                assert_eq!(app.trouble(cx), Some(SaveTrouble::Missing), "{what}");
+            }
+            let given_up = app
+                .state
+                .update(cx, |state, cx| state.discard_editor(&mut editor, cx));
+            // Of an edit that has lost nothing is on its way.
+            let expected = match (side, has_failed) {
+                (Side::Local, false) => EditorDiscard::StillSaving,
+                _ => EditorDiscard::Done,
+            };
+            assert!(matches!(given_up, Ok(it) if it == expected), "{what}");
+            cx.run_until_parked();
+            if has_failed {
+                fs::rename(&away, &file.path).expect("the file comes back");
+                app.save(cx);
+            }
+            assert_eq!(app.page(cx), None, "{what}");
+            app.is_saved(&file, cx);
+            let is = match (side, has_failed) {
+                (Side::Local, false) => "ours",
+                _ => "theirs",
+            };
+            let saved = file.saved();
+            assert_eq!(username(&saved, file.bank).as_deref(), Some(is), "{what}");
+        }
+    }
+}
+
+/// The same with the cloud, where the answers are in the vault twice: once as
+/// they were given, and once with what the save has decoded. Another edit is
+/// given up after the save has failed.
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn an_edit_given_up_after_the_answer_about_the_cloud(cx: &mut TestAppContext) {
+    if !run_in_own_home(
+        module_path!(),
+        "an_edit_given_up_after_the_answer_about_the_cloud",
+    ) {
+        return;
+    }
+    for is_before in [true, false] {
+        let app = window(cx);
+        let drive = tempfile::tempdir().expect("a folder for the cloud");
+        let file = app.open("work.kdbx", cx);
+        let cloud = app.connect(&file, drive.path(), cx);
+        let here = app.change_here(file.bank, "ours", cx);
+        cloud.change(|theirs| rename_user(theirs, file.bank, "theirs", here));
+        app.save(cx);
+        assert_eq!(app.page(cx).expect("a question").open, 1);
+
+        let away = file.path.with_extension("away");
+        fs::rename(&file.path, &away).expect("the file moves");
+        if !is_before {
+            app.decide(&about(file.bank), Side::Remote, cx);
+            cx.run_until_parked();
+        }
+        let mail = file.mail.to_string();
+        let mut editor = app
+            .state
+            .update(cx, |state, _| state.open_editor(&mail).expect("the entry"));
+        editor.set_text(EntryField::Username, "typed");
+        app.state.update(cx, |state, cx| {
+            let saved = state.save_editor(&mut editor, None, cx);
+            saved.expect("no field is wrong");
+        });
+        cx.run_until_parked();
+        if is_before {
+            app.decide(&about(file.bank), Side::Remote, cx);
+            cx.run_until_parked();
+        }
+        assert_eq!(app.trouble(cx), Some(SaveTrouble::Missing));
+        let given_up = app
+            .state
+            .update(cx, |state, cx| state.discard_editor(&mut editor, cx));
+        assert!(matches!(given_up, Ok(EditorDiscard::Done)));
+        fs::rename(&away, &file.path).expect("the file comes back");
+        app.save(cx);
+        assert_eq!(app.page(cx), None, "{is_before}");
+        app.is_saved(&file, cx);
+        assert!(matches!(app.sync_status(cx), SyncStatus::Synced { .. }));
+        for copy in [&file, &cloud] {
+            let saved = copy.saved();
+            let users = [file.bank, file.mail].map(|entry| username(&saved, entry));
+            assert_eq!(users.map(Option::unwrap), ["theirs", "before"]);
+        }
+        app.lock(cx);
+    }
 }
 
 /// The page comes up after more was changed. It shows what is there now, and
@@ -867,4 +1267,226 @@ fn without_a_page_everything_is_as_before(cx: &mut TestAppContext) {
         };
         assert!(!state.decide_first(&entry, Then::Edit, cx));
     });
+}
+
+/// Both copies hold the same other version. What was answered about one of
+/// them says nothing about the other one, and nobody has seen that one before.
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn an_answer_is_about_one_copy(cx: &mut TestAppContext) {
+    if !run_in_own_home(module_path!(), "an_answer_is_about_one_copy") {
+        return;
+    }
+    let app = window(cx);
+    let drive = tempfile::tempdir().expect("a folder for the cloud");
+    let file = app.open("work.kdbx", cx);
+    let cloud = app.connect(&file, drive.path(), cx);
+    let before = file.read();
+    app.change_two(&file, &cloud, cx);
+    app.save(cx);
+    let bank = about(file.bank);
+    let answered = app.decide(&bank, Side::Remote, cx);
+    assert_eq!(answered, Answered::Marked { open: 1 });
+
+    let there = cloud.saved();
+    let there = there.entry(file.bank).expect("the entry").times.clone();
+    let at = there.last_modification.expect("a time");
+    file.write(&before);
+    let written = file.change(|theirs| rename_user(theirs, file.bank, "theirs", at));
+    app.save(cx);
+    let page = app.page(cx).expect("a question");
+    assert_eq!((page.other, page.answers), (Other::File, vec![None]));
+    assert_eq!(app.again(&bank, cx), NOBODY);
+    assert!(file.read() == written, "nobody has decided that yet");
+}
+
+/// The answer is in the vault, and the file has another version by the time it
+/// is saved. Only there something has changed: that the vault has what was
+/// taken is no change here.
+#[cfg(unix)]
+#[gpui::test]
+fn an_answer_is_no_change_of_the_vault(cx: &mut TestAppContext) {
+    for side in [Side::Local, Side::Remote] {
+        let app = window(cx);
+        let file = app.open("work.kdbx", cx);
+        app.change_three_things(&file, cx);
+        app.save(cx);
+        let away = file.path.with_extension("away");
+        fs::rename(&file.path, &away).expect("the file moves");
+        let folder = Thing::Folder(file.old_folder.uuid());
+        let name = Thing::Setting(Setting::Name);
+        for thing in [&folder, &name, &about(file.bank)] {
+            app.decide(thing, side, cx);
+        }
+        cx.run_until_parked();
+        assert_eq!(app.trouble(cx), Some(SaveTrouble::Missing));
+
+        fs::rename(&away, &file.path).expect("the file comes back");
+        let at = app.state.update(cx, |state, _| {
+            let vault = state.document_for_test().database();
+            let folder = vault.group(file.old_folder).expect("the folder");
+            folder.times.last_modification
+        });
+        file.change(|theirs| {
+            let mut folder = theirs.group_mut(file.old_folder).expect("the folder");
+            folder.name = "theirs again".to_string();
+            folder.times.last_modification = at;
+        });
+        app.save(cx);
+        let page = app.page(cx).expect("the folder is asked about again");
+        assert_eq!(page.open, 1, "{side:?}");
+        assert_eq!(app.again(&folder, cx), THERE, "{side:?}");
+        app.lock(cx);
+    }
+}
+
+/// Somebody wants to edit an entry that is in question in the cloud, and then
+/// the file has a question about something else. The editor must not open while
+/// they look at that one, and not after it either: the first question is back.
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn a_wish_goes_when_another_copy_has_a_question(cx: &mut TestAppContext) {
+    if !run_in_own_home(
+        module_path!(),
+        "a_wish_goes_when_another_copy_has_a_question",
+    ) {
+        return;
+    }
+    let app = window(cx);
+    let drive = tempfile::tempdir().expect("a folder for the cloud");
+    let file = app.open("work.kdbx", cx);
+    let cloud = app.connect(&file, drive.path(), cx);
+    let vault = app.vault(cx);
+    let here = app.change_here(file.mail, "ours", cx);
+    cloud.change(|theirs| rename_user(theirs, file.mail, "another Mac", here));
+    app.save(cx);
+    let mail = EntryInVault {
+        vault,
+        id: file.mail.to_string().into(),
+    };
+    let waits = app
+        .state
+        .update(cx, |state, cx| state.decide_first(&mail, Then::Edit, cx));
+    assert!(waits);
+    let ready = |cx: &mut TestAppContext| app.state.update(cx, |state, _| state.take_ready(vault));
+
+    app.change_the_same_thing(&file, cx);
+    app.save(cx);
+    assert_eq!(app.page(cx).expect("a question").other, Other::File);
+    assert_eq!(ready(cx), None, "the file asks about another entry");
+    app.decide(&about(file.bank), Side::Local, cx);
+    cx.run_until_parked();
+    let page = app.page(cx).expect("the first question again");
+    assert_eq!(page.other, Other::Cloud(SyncProvider::ICloudDrive));
+    assert_eq!(ready(cx), None);
+    app.state.read_with(cx, |state, _| {
+        let asked = state.differences(vault).expect("a question");
+        assert_eq!(asked.then(), None);
+    });
+}
+
+/// What can lie in the place of the copy somebody is asked about.
+#[cfg(target_os = "macos")]
+#[derive(Clone, Copy, Debug)]
+enum Instead {
+    /// Nothing can be merged with it. There would be something to ask about.
+    AnotherVault,
+    /// The same, and nothing would be in question.
+    AnotherVaultWithoutAQuestion,
+    AnotherPassword,
+    Damaged,
+}
+
+#[cfg(target_os = "macos")]
+impl Instead {
+    fn bytes(self, before: &Database, at: NaiveDateTime) -> Vec<u8> {
+        let mut other = Database::new();
+        other.meta.database_name = Some("another".into());
+        match self {
+            Self::AnotherVault => other.meta.database_name_changed = Some(at),
+            Self::AnotherVaultWithoutAQuestion => {
+                other.meta.database_name_changed = Some(long_ago());
+            }
+            Self::AnotherPassword => return bytes_of(before, "another password"),
+            Self::Damaged => {
+                let mut bytes = bytes_of(before, PASSWORD);
+                bytes.truncate(bytes.len() / 2);
+                return bytes;
+            }
+        }
+        bytes_of(&other, PASSWORD)
+    }
+}
+
+/// While somebody decides, something else takes the place of the copy they are
+/// asked about. Their answers would be about a copy that is not there any
+/// more, so the questions go, and it is said why.
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn questions_go_with_the_copy_they_were_about(cx: &mut TestAppContext) {
+    if !run_in_own_home(module_path!(), "questions_go_with_the_copy_they_were_about") {
+        return;
+    }
+    for instead in [
+        Instead::AnotherVault,
+        Instead::AnotherVaultWithoutAQuestion,
+        Instead::AnotherPassword,
+        Instead::Damaged,
+    ] {
+        for is_cloud in [true, false] {
+            let what = format!("cloud: {is_cloud}, {instead:?}");
+            let app = window(cx);
+            let drive = tempfile::tempdir().expect("a folder for the cloud");
+            let file = app.open("work.kdbx", cx);
+            let other = match is_cloud {
+                true => app.connect(&file, drive.path(), cx),
+                false => File {
+                    path: file.path.clone(),
+                    ..file
+                },
+            };
+            let at = app.state.update(cx, |state, _| {
+                let document = state.document_for_test();
+                let mut ours = document.database().clone();
+                let at = Times::now();
+                ours.meta.database_name = Some("ours".into());
+                ours.meta.database_name_changed = Some(at);
+                let ours = DecodedDatabase::new(ours, document.known_icons());
+                document.replace_database(ours);
+                at
+            });
+            app.change_two(&file, &other, cx);
+            app.save(cx);
+            assert!(app.page(cx).is_some(), "{what}");
+            let mail = EntryInVault {
+                vault: app.vault(cx),
+                id: file.mail.to_string().into(),
+            };
+            app.state
+                .update(cx, |state, cx| state.decide_first(&mail, Then::Edit, cx));
+
+            let there = other.write(&instead.bytes(&other.saved(), at));
+            if is_cloud {
+                app.state.update(cx, |state, cx| state.auto_sync_all(cx));
+                cx.run_until_parked();
+                let status = app.sync_status(cx);
+                let says_why = match instead {
+                    Instead::AnotherPassword => matches!(status, SyncStatus::Question { .. }),
+                    _ => matches!(status, SyncStatus::Failed(_)),
+                };
+                assert!(says_why, "{what}: {status:?}");
+            } else {
+                app.save(cx);
+                let trouble = app.trouble(cx).expect("the save says why");
+                assert_ne!(trouble, SaveTrouble::BothChanged, "{what}");
+            }
+            assert_eq!(app.page(cx), None, "{what}");
+            let ready = app
+                .state
+                .update(cx, |state, _| state.take_ready(mail.vault));
+            assert_eq!(ready, None, "{what}");
+            assert!(other.read() == there, "{what}");
+            app.lock(cx);
+        }
+    }
 }
