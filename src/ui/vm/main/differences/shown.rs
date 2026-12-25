@@ -26,6 +26,9 @@ use crate::ui::vm::security::names::VaultNames;
 pub(in super::super) struct OnThePage {
     pub(in super::super) key: EntryKey,
     pub(in super::super) thing: Thing,
+    /// Where the question is among all of them, as long as they have the same
+    /// stamp. Every line of the page asks for it in every frame.
+    pub(in super::super) at: usize,
     pub(in super::super) language: Language,
     /// "Today at 10:42" is another day's sentence tomorrow.
     pub(in super::super) today: NaiveDate,
@@ -192,7 +195,7 @@ impl MainWindowVm {
             self.care.asked = before;
             return false;
         }
-        let Some(question) = all.question(&thing) else {
+        let Some((at, question)) = all.find(&thing) else {
             return before.is_some();
         };
         let mut around = all.around(state, around, &thing);
@@ -213,6 +216,7 @@ impl MainWindowVm {
             stamp: all.stamp,
             key,
             thing,
+            at,
             language,
             today,
             number,
@@ -241,8 +245,8 @@ impl MainWindowVm {
     fn asked_about(&self) -> Option<&Question> {
         let asked = self.care.asked.as_ref()?;
         let (_, all) = self.care.to_decide.as_ref()?;
-        let is_that = all.stamp == asked.stamp;
-        is_that.then(|| all.question(&asked.thing)).flatten()
+        let question = all.questions.get(asked.at)?;
+        (all.stamp == asked.stamp && question.thing == asked.thing).then_some(question)
     }
 
     // ------------------------------------------------------------- values --
@@ -337,9 +341,10 @@ impl MainWindowVm {
 }
 
 impl ToDecide {
-    fn question(&self, thing: &Thing) -> Option<&Question> {
-        let mut questions = self.questions.iter();
-        questions.find(|question| question.thing == *thing)
+    /// The question about `thing`, and its place among all of them.
+    fn find(&self, thing: &Thing) -> Option<(usize, &Question)> {
+        let mut questions = self.questions.iter().enumerate();
+        questions.find(|(_, question)| question.thing == *thing)
     }
 
     /// What the vault is called, if others read it as well.

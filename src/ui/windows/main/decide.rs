@@ -568,9 +568,11 @@ impl MainView {
     /// What the copy of a side looks like at its line, and whether it was made
     /// this moment.
     pub(super) fn copy_of_side(&self, what: &What, side: Side) -> (Face, bool) {
+        // Every line asks this in every frame, and only one can be it.
+        let is_of_it = |from: &FromSide| (&from.what, from.side) == (what, side);
         match &self.copied {
             Some(copied)
-                if copied.side.is_some()
+                if copied.side.as_ref().is_some_and(is_of_it)
                     && Some(&copied.key) == self.vm.selected()
                     && copied.side == self.line_of_side(what, side) =>
             {

@@ -5,6 +5,7 @@ use std::collections::HashMap as Map;
 use std::time::Instant;
 
 use proptest::prelude::*;
+use uuid::Uuid;
 
 use super::super::differences::{TheQuestion, Value};
 use super::differences::{
@@ -87,6 +88,33 @@ fn a_copy_gets_the_value_of_its_side() {
     let page = asks(vec![settings(false)]);
     let page = page.vm.difference().expect("the page");
     assert!(!page.has_one(&What::User) && !page.has_a_password());
+}
+
+/// The page keeps the place of its question, since every line asks for its
+/// value in every frame. Another one can go before it, and then it is at
+/// another place. Until the page is built again it has no values: they would be
+/// those of another question.
+#[test]
+fn a_page_has_the_values_of_its_own_question() {
+    let [_, other] = a_secret_changes(LATER_PASSWORD);
+    let mut question = two_passwords();
+    question.thing = Thing::Entry(Uuid::new_v4());
+    let mut window = asks(vec![other, question]);
+    let password = |window: &Window| {
+        let is = |value| window.is_value(&What::Password, Side::Remote, value);
+        [is("s3cret-other"), is("s3cret-there")]
+    };
+    assert_eq!(password(&window), [true, false]);
+    window.vm.step(1);
+    window.refresh();
+    assert_eq!(password(&window), [false, true]);
+
+    let (_, all) = window.vm.care.to_decide.as_mut().expect("the questions");
+    all.questions.remove(0);
+    all.stamp += 1;
+    assert_eq!(password(&window), [false, false], "it is not built yet");
+    window.refresh();
+    assert_eq!(password(&window), [false, true]);
 }
 
 /// Only what is covered can be shown, and what is no secret never counts.
