@@ -236,7 +236,7 @@ impl Words {
 
     /// Those of its languages that are no longer than a name may be. The other
     /// one is as good as missing.
-    fn as_a_name(self) -> Option<Self> {
+    fn if_a_name(self) -> Option<Self> {
         let fits = |text: &String| text.chars().nth(LONGEST_NAME).is_none();
         let words = Self {
             de: self.de.filter(fits),
@@ -346,13 +346,13 @@ fn hole<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Hole>, D::E
 }
 
 fn a_name<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Words, D::Error> {
-    let words = Words::deserialize(deserializer)?.as_a_name();
+    let words = Words::deserialize(deserializer)?.if_a_name();
     words.ok_or_else(|| D::Error::custom("too long for a name"))
 }
 
 fn name<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Words>, D::Error> {
     let words: Option<Words> = lenient(deserializer)?;
-    Ok(words.and_then(Words::as_a_name))
+    Ok(words.and_then(Words::if_a_name))
 }
 
 #[cfg(test)]

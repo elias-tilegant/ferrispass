@@ -257,8 +257,8 @@ mod tests {
         assert_eq!(start("1.1.0", false), (false, first.clone()));
         assert_eq!(start("1.0.0", true), (false, Before::Unknown), "seen");
         assert_eq!(start("1.1.0", true), (true, first), "for the first time");
-        assert_eq!(start("1.0.0", true).0, false);
-        assert_eq!(start("1.1.0", true).0, false, "and not again");
+        assert!(!start("1.0.0", true).0);
+        assert!(!start("1.1.0", true).0, "and not again");
     }
 
     /// 0.9 looks for none of this and a later version may know more.

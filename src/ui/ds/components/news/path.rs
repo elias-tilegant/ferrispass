@@ -207,7 +207,7 @@ mod tests {
         cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
         cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
         cx.run_until_parked();
-        let selected = cx.update(|window, cx| TextSelection::selected_text(window, cx));
+        let selected = cx.update(TextSelection::selected_text);
         assert_eq!(selected, text);
     }
 }

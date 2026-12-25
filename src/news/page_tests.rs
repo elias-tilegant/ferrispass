@@ -141,6 +141,26 @@ fn all_conditions_hold_for_one_vault() {
     assert_eq!(count(&[]), [0, 0, 1], "while everything is locked");
 }
 
+/// Somebody new is shown what FerrisPass can do, by the newest version that has
+/// anything for them. One that has something only for others has not.
+#[test]
+fn somebody_new_sees_the_newest_version_with_something_for_them() {
+    let thing = |name: &str, only: &str| {
+        let thing = json!({"name": {"en": name}, "text": {"en": "B."}, "only_for": [only]});
+        json!([thing])
+    };
+    let shows = |newest: &str| {
+        let words = from_manifest(json!([
+            {"version": "1.1.0", "things": thing("first", "english")},
+            {"version": "1.2.0", "things": thing("second", newest)},
+        ]));
+        let page = page(&version("1.2.0"), &Before::None, &words, READER);
+        page.things.first().map(|thing| thing.name.clone())
+    };
+    assert_eq!(shows("english").as_deref(), Some("second"));
+    assert_eq!(shows("german").as_deref(), Some("first"));
+}
+
 /// The button would open something the version that runs does not have.
 #[test]
 fn what_is_not_installed_has_no_buttons() {
