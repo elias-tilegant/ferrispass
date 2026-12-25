@@ -467,7 +467,12 @@ file cargo wrote next to it (`ferrispass.d`, `ferrispass-cli.d`) is missing,
 names no file in this checkout, or names a file that no longer exists or is
 newer than the binary.
 The dep-info lists what cargo compiled into the binary, so a change to a test
-module or a license text alone does not stop the build.
+module alone does not stop the build.
+
+Before cargo builds anything, `scripts/library-list.py` lists the Rust libraries
+that a release links, with the texts of their licenses, for the window "About
+FerrisPass". It needs `python3`, which comes with Xcode, and stops the build when
+it finds no text for a license.
 
 `--skip-notarize` leaves out notarization, stapling and the final Gatekeeper
 check, and still builds the updater artefacts: `.app.tar.gz`, the CLI archive
