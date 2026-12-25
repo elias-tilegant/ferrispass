@@ -234,6 +234,34 @@ fn no_command_leaves_a_toast(cx: &mut TestAppContext) {
     );
 }
 
+/// The old window says both in its corner.
+#[gpui::test]
+fn what_everybody_sees_is_not_said(cx: &mut TestAppContext) {
+    use crate::autotype::{ForegroundInfo, Outcome};
+    cx.update(crate::app::services::settings::keep_in_memory);
+    let app = open(cx, consultant());
+    let foreground = ForegroundInfo {
+        pid: 0,
+        app_name: "Safari".into(),
+        window_title: "Mail".into(),
+        browser: true,
+    };
+    let toasts_after = |outcome: Option<Outcome>, cx: &mut TestAppContext| {
+        shell(app.window, cx, |shell, window, cx| {
+            window.clear_notifications(cx);
+            match outcome {
+                Some(outcome) => shell.notify_auto_type_outcome(outcome, &foreground, window, cx),
+                None => shell.on_action_toggle_theme(&ToggleTheme, window, cx),
+            }
+            window.notifications(cx).len()
+        })
+    };
+    let entry_title = "Mailbox".to_owned();
+    assert_eq!(toasts_after(None, cx), 0);
+    assert_eq!(toasts_after(Some(Outcome::Typed { entry_title }), cx), 0);
+    assert_eq!(toasts_after(Some(Outcome::NoPassword), cx), 1);
+}
+
 /// macOS shows this word on the button of its dialog.
 #[gpui::test]
 fn the_file_dialog_has_a_word_on_its_button(cx: &mut TestAppContext) {
