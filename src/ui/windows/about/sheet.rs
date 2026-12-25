@@ -249,7 +249,9 @@ impl RenderOnce for AboutSheet {
                 let does = does.clone();
                 page.scrolls(list.when_some(self.library, |list, (focus, meant)| {
                     list.keys(&focus, meant, move |at, window, cx| {
-                        does(Does::Leads(at, opens[at].leads), window, cx)
+                        if let Some(row) = opens.get(at) {
+                            does(Does::Leads(at, row.leads), window, cx);
+                        }
                     })
                 }))
             }

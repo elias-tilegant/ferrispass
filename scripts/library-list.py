@@ -15,11 +15,11 @@ is there once:
 
 What a crate says about its license is read as an expression: of "MIT OR
 Apache-2.0" one text is enough, of "Apache-2.0 AND ISC" both have to be there.
-Which license a file has the text of is seen by a sentence out of that license. A
+Which license a file has the text of is seen by sentences out of that license. A
 text that is not in the crate, and not above it in the repository it comes from,
-is taken from `scripts/licenses/` with the names of the authors. When there is
-none either, or something cannot be read, this fails and says for which crate, so
-that no release leaves one out. Needs cargo and rustc.
+is taken from `scripts/licenses/` with the names of the authors, and this says for
+which crate. When there is none either, or something cannot be read, it fails and
+names the crate, so that no release leaves one out. Needs cargo and rustc.
 """
 
 import json
@@ -35,16 +35,24 @@ APP = "ferrispass"
 # The app reads so much (MOST_BYTES in src/about/libraries.rs).
 MOST_BYTES = 4 * 1024 * 1024
 
-# "LICENSE", "LICENSE-MIT.md", "MIT-LICENSE", "LICENSE-Apache-2.0". What ends in
-# ".rs" or ".svg" is something else that is called so.
-NAMED = r"([\w.]+-)?({})([-_](\w|[-+]|\.\d)*)?(\.(txt|md))?"
-A_LICENSE = re.compile(NAMED.format("licen[sc]e|copying|unlicense"), re.I)
+# "LICENSE", "LICENSE-MIT.md", "LICENSE.MIT", "MIT_LICENSE", "Apache-2.0-LICENSE".
+# Better one too many than one that is missed, for then our text takes the place of
+# theirs.
+NAMED = r"(.*[-_. ])?({})\d*([-_. ].*)?"
+A_LICENSE = re.compile(NAMED.format("licen[sc]es?|copying|unlicense"), re.I)
 # These go along, but they are not the license.
-BESIDE_IT = re.compile(NAMED.format("copyright|notice|patents"), re.I)
+BESIDE_IT = re.compile(NAMED.format("copyrights?|notices?|patents|third[-_ ]?party"), re.I)
+# A program, a picture or data that is only called so.
+NO_TEXT = re.compile(
+    r".*\.(rs|cc?|cpp|hh?|hpp|mm?|go|py|m?js|ts|css|sh|rb|java|swift|svg|png|jpe?g|gif|ico"
+    r"|webp|pdf|rtf|docx?|html?|xml|json|toml|ya?ml|spdx|csv|lock|hbs|tmpl|patch|conf|cfg)",
+    re.I,
+)
 # What lies there is about files that are not part of the app.
 NOT_LINKED = re.compile(r"(.*[-_])?(tests?|testdata|benches|examples|scripts|fuzz|docs?)")
 
-# What the text of each license says, in small letters and on one line. Nobody can
+# What the text of each license says, in small letters and on one line. Its title is
+# not enough: a file that only says where the license is has that too. Nobody can
 # tell whether the text of any other license is there.
 SAYS = {
     "0BSD": ["this software for any purpose with or without fee is hereby granted"],
@@ -54,24 +62,54 @@ SAYS = {
         "redistributions in binary form must reproduce the above copyright",
         "without specific prior written permission",
     ],
-    "BSL-1.0": ["boost software license - version 1.0"],
+    "BSL-1.0": [
+        "boost software license - version 1.0",
+        "the copyright notices in the software and this entire statement",
+    ],
     "bzip2-1.0.6": ["the origin of this software must not be misrepresented", "bzip2"],
-    "CC0-1.0": ["cc0 1.0 universal", "affirmer"],
-    "GPL-3.0": ["gnu general public license version 3, 29 june 2007"],
+    "CC0-1.0": [
+        "cc0 1.0 universal",
+        "affirmer hereby overtly, fully, permanently, irrevocably and unconditionally waives",
+    ],
+    "GPL-3.0": [
+        "gnu general public license version 3, 29 june 2007",
+        "17. interpretation of sections 15 and 16. if the disclaimer of warranty",
+    ],
     "ISC": [
         "this software for any purpose with or without fee is hereby granted",
         "provided that the above copyright notice and this permission notice appear",
     ],
-    "LLVM-exception": ["llvm exceptions to the apache 2.0 license"],
+    "LLVM-exception": [
+        "llvm exceptions to the apache 2.0 license",
+        "portions of this software are embedded into an object form",
+    ],
     "MIT": [
         "permission is hereby granted, free of charge, to any person obtaining a copy",
         "the above copyright notice and this permission notice",
     ],
     "MIT-0": ["permission is hereby granted, free of charge, to any person obtaining a copy"],
-    "MPL-2.0": ["mozilla public license version 2.0", "covered software"],
-    "Unicode-3.0": ["unicode license v3", "any person obtaining a copy of data files"],
-    "Unlicense": ["this is free and unencumbered software released into the public domain"],
+    "MPL-2.0": [
+        "mozilla public license version 2.0",
+        "10.4. distributing source code form that is incompatible with secondary licenses",
+    ],
+    "Unicode-3.0": [
+        "unicode license v3",
+        "this copyright and permission notice appear with all copies",
+    ],
+    "Unlicense": [
+        "this is free and unencumbered software released into the public domain",
+        "we make this dedication for the benefit of the public at large",
+    ],
     "Zlib": ["this notice may not be removed or altered from any source distribution"],
+}
+
+# What it does not say. Some licenses are another one with a condition more, so its
+# text would do for both.
+SAYS_NOT = {
+    "0BSD": ["provided that the above copyright notice"],
+    "BSD-2-Clause": ["without specific prior written permission"],
+    "BSD-3-Clause": ["all advertising materials mentioning features or use of this software"],
+    "MIT-0": ["permission notice"],
 }
 
 # Those in `scripts/licenses/`. The first one that is enough is taken.
@@ -137,7 +175,9 @@ def files(package):
 def about_a_license(folder, names):
     is_theirs = os.path.basename(folder) == "LICENSES"
     for name in names:
-        if A_LICENSE.fullmatch(name) or (is_theirs and name.endswith((".txt", ".md"))):
+        if NO_TEXT.fullmatch(name):
+            continue
+        if A_LICENSE.fullmatch(name) or is_theirs:
             yield os.path.join(folder, name), True
         elif BESIDE_IT.fullmatch(name):
             yield os.path.join(folder, name), False
@@ -230,12 +270,21 @@ def parsed(name, license):
     return fail() if words else whole
 
 
+def is_text_of(license, text):
+    license = re.sub(r"(-or-later|-only|\+)$", "", license)
+    says, says_not = SAYS.get(license), SAYS_NOT.get(license, [])
+    return (
+        says is not None
+        and all(one in text for one in says)
+        and not any(one in text for one in says_not)
+    )
+
+
 def missing(license, texts):
     """Which texts have to be added so that `license` has all it needs. `None` if
     one of them is nowhere."""
     if isinstance(license, str):
-        says = SAYS.get(re.sub(r"(-or-later|-only|\+)$", "", license))
-        if says and any(all(one in text for one in says) for text in texts):
+        if any(is_text_of(license, text) for text in texts):
             return []
         return [license] if license in STANDARD else None
     sign, parts = license
@@ -249,7 +298,9 @@ def missing(license, texts):
 
 
 def standard(license, name, authors):
-    """The text of a license for a crate that does not bring it."""
+    """The text of a license for a crate that does not bring it. A crate that is new
+    in the log of a release may have one that was not found."""
+    print(f"  {name}: {license} from scripts/licenses/", file=sys.stderr)
     text = read(os.path.join(ROOT, "scripts", "licenses", f"{license}.txt"), name)
     people = [re.sub(r"\s*<[^>]*>", "", author) for author in authors]
     return text.replace("{authors}", ", ".join(people) or f"The authors of {name}")
