@@ -1489,7 +1489,10 @@ fn copied_says() -> SharedString {
 
 fn copy_runs() -> Voice {
     Voice::Copied {
-        words: say("Passwort kopiert, noch 7 s", "Password copied, 7 s left"),
+        words: [
+            say("Passwort kopiert, noch 7 s", "Password copied, 7 s left"),
+            say("Kopiert, noch 7 s", "Copied, 7 s left"),
+        ],
         says: copied_says(),
         clear: Box::new(
             QuietVerb::new("clear-copy", say("Jetzt leeren", "Clear now")).on_click(|_, _, _| {}),

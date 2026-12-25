@@ -417,8 +417,9 @@ pub enum Voice {
     },
     /// A copy that counts down, while its own line is not on the screen.
     Copied {
-        /// The time it has left: "Password copied, 7 s left".
-        words: SharedString,
+        /// The time it has left: "Password copied, 7 s left". Where that has
+        /// no room it is the second wording, "Copied, 7 s left".
+        words: [SharedString; 2],
         /// What VoiceOver reads out, the same for as long as the copy runs:
         /// "Password copied, on the clipboard for 10 seconds".
         says: SharedString,
@@ -629,7 +630,7 @@ impl RenderOnce for VoiceLine {
                 read_out(line, self.id, drawn, says, Some(verb)).into_any_element()
             }
             Voice::Copied { words, says, clear } => {
-                let drawn = FadingName::new(words, surface).fill();
+                let drawn = Fitting::new(words, u(TextStyle::Callout.line_height())).saying_less();
                 read_out(line, self.id, drawn, says, Some(clear)).into_any_element()
             }
         }
@@ -1219,7 +1220,8 @@ mod tests {
                 VoiceLine::new(
                     "voice",
                     Voice::Copied {
-                        words: format!("Password copied, {left} s left").into(),
+                        words: ["Password copied", "Copied"]
+                            .map(|copied| format!("{copied}, {left} s left").into()),
                         says: "Password copied, on the clipboard for 10 seconds".into(),
                         clear: Box::new(QuietVerb::new("clear", "Clear now")),
                     },
@@ -1234,6 +1236,37 @@ mod tests {
                 )]
             );
             assert_eq!(heard::names(&said), ["", "Clear now"]);
+        }
+    }
+
+    /// How long a copy is there is never cut: a long field gives way to it, and
+    /// stands in the tooltip.
+    #[gpui::test]
+    fn the_seconds_of_a_copy_have_room(cx: &mut TestAppContext) {
+        const LONG: &str = "Voriges Passwort kopiert, noch 12 s";
+        for (width, short) in [(500., false), (276., true)] {
+            let cx = probe::window(cx, move |window, _| {
+                window.set_rem_size(px(15.));
+                let voice = Voice::Copied {
+                    words: [LONG.into(), "Kopiert, noch 12 s".into()],
+                    says: "".into(),
+                    clear: Box::new(QuietVerb::new("clear", "Jetzt leeren")),
+                };
+                div()
+                    .w(px(width))
+                    .child(VoiceLine::new("voice", voice))
+                    .into_any_element()
+            });
+            let words = if short {
+                "fp-wording-last"
+            } else {
+                "fp-wording-0"
+            };
+            let words = cx.debug_bounds(words).expect("the words");
+            let verb = cx.debug_bounds("fp-quiet-verb").expect("the verb");
+            assert!(words.right() <= verb.left(), "{width}: {words:?} {verb:?}");
+            let tip = heard::tooltip_at(cx, words.center());
+            assert_eq!(tip.is_some(), short, "{width}");
         }
     }
 
