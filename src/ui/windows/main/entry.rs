@@ -119,6 +119,7 @@ impl PagePane {
         self.shown_buttons.waits_again(now);
         self.shown_advice.waits_again(now);
         self.shown_versions.waits_again(now);
+        self.shown_no_entry.waits_again(now);
     }
 
     pub(super) fn scroll_handle(&self) -> &ScrollHandle {
@@ -166,6 +167,7 @@ impl PagePane {
         self.shown_buttons = Drawn::default();
         self.shown_advice = Drawn::default();
         self.shown_versions = Drawn::default();
+        self.shown_no_entry = Drawn::default();
         self.goes_to_the_question = false;
         self.begin_again();
     }

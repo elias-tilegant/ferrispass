@@ -99,6 +99,30 @@ fn a_key_says_that_it_wants_an_entry(cx: &mut TestAppContext) {
     assert_eq!(said(&app, cx), None, "it goes with the next thing");
 }
 
+/// Once there is a day, that page has entries to select like any other.
+#[gpui::test]
+fn a_key_wants_an_entry_when_someone_leaves(cx: &mut TestAppContext) {
+    AppState::share_for_test(&path("Club"));
+    let app = open(cx, vault(|_| {}));
+    app.unlock(cx, "Club", household());
+    app.lock_screen_is_gone(cx);
+    let vault = app.vault_id(cx);
+    app.state.update(cx, |state, cx| {
+        let today = chrono::Local::now().date_naive();
+        state.set_last_day(vault, Some(today), cx).expect("kept");
+    });
+    app.open_leaving(cx);
+    app.wait(cx, QUESTION_RESTS);
+    assert_eq!(app.shown(cx), None);
+    let why = tr!("main.action.select_first");
+    for (key, press) in KEYS {
+        app.view.update(cx, |view, _| view.news = None);
+        press(&app, cx);
+        assert_eq!(said(&app, cx).as_ref(), Some(&why), "{key}");
+        assert!(app.at(cx, "fp-list-voice").is_some(), "{key}");
+    }
+}
+
 /// Where the page is about something else the sentence would be wrong, or in
 /// the way.
 #[gpui::test]
@@ -178,6 +202,17 @@ fn a_key_that_was_on_its_way_says_nothing(cx: &mut TestAppContext) {
         view.close_news(window, cx);
         view.news = None;
     });
+    is_silent_for_a_moment(cx);
+
+    // A menu has just gone by itself.
+    app.with(cx, |view, window, cx| {
+        view.news = None;
+        view.menu_goes(false, window, cx);
+    });
+    is_silent_for_a_moment(cx);
+
+    app.lock(cx);
+    app.unlock(cx, "Home", household());
     is_silent_for_a_moment(cx);
 
     app.with(cx, |view, window, cx| {

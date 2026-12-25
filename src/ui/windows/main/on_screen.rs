@@ -391,7 +391,8 @@ impl MainView {
     /// Whether a key about an entry has none here and says so. The form, the
     /// earlier versions, a folder and the page about a version are about
     /// something else. In a vault without an entry there is none to select, and
-    /// when someone leaves, the first thing to choose is a day.
+    /// when someone leaves, the first thing to choose is a day. Once there is
+    /// one, that page has entries to select like any other.
     pub(super) fn wants_an_entry(&self) -> bool {
         let hidden = self.is_editing() || self.shows_news();
         !hidden
@@ -402,7 +403,14 @@ impl MainView {
                     | Page::EmptyPlace(_)
                     | Page::NoMatch(_),
                 ) => true,
-                Some(Page::Apart) => self.vm.apart() == Some(Apart::Security),
+                Some(Page::Apart) => match self.vm.apart() {
+                    Some(Apart::Security) => true,
+                    Some(Apart::Leaving(_)) => self
+                        .vm
+                        .leaving()
+                        .is_some_and(|page| page.day.chosen.is_some() && !page.groups.is_empty()),
+                    None => false,
+                },
                 Some(Page::Entry(_) | Page::Versions(_) | Page::Folder(_) | Page::NewVault)
                 | None => false,
             }
