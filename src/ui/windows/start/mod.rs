@@ -35,6 +35,7 @@ use gpui_component::input::{InputEvent, InputState};
 
 use crate::app::actions::{LockVault, START_CONTEXT, menus_follow_the_language};
 use crate::app::services::first_start::{self, FirstStartService, LastPage};
+use crate::app::services::incoming;
 use crate::app::services::join::JoinService;
 use crate::app::services::menubar;
 use crate::app::services::settings::SettingsStore;
@@ -49,8 +50,9 @@ use crate::ui::ds::a11y_prefs;
 use crate::ui::ds::components::main_window::{EntryShape, MainAction, QuietVerb};
 use crate::ui::ds::components::start::{DropArea, StartFrame};
 use crate::ui::ds::{ActiveTokens as _, DsTokens};
-use crate::ui::vm::panel::{display_untrusted, vault_name};
+use crate::ui::vm::panel::vault_name;
 use crate::ui::widgets::secret_input::SecretInput;
+use crate::ui::windows::held_file::HeldFile;
 use crate::ui::windows::{input, main};
 
 mod done;
@@ -69,8 +71,8 @@ use secret_keys::SecretKeys;
 use slots::Slots;
 pub(crate) use window::{
     closed, cover, fit_with_title, handle, is_in_front_of_the_main_one, is_wanted, open,
-    open_another, open_the_main_window, options_over_the_window_in_front, titlebar,
-    with_the_main_window,
+    open_another, open_file, open_the_main_window, options_over_the_window_in_front,
+    takes_the_place_of, titlebar, with_the_main_window,
 };
 
 /// How long the button says "Copied".
@@ -119,7 +121,7 @@ pub struct StartView {
     /// is still good for.
     clock: Option<Task<()>>,
     /// The file that is held over the window.
-    held: Option<SharedString>,
+    held: Option<HeldFile>,
     /// The words are not on the page, because a picture of it goes to the
     /// Dock. They come back with the window or on another page.
     covered: bool,
@@ -650,13 +652,13 @@ impl StartView {
 
     fn drop_files(&mut self, files: &ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
         self.let_go(window, cx);
-        if let Some(file) = files.paths().first() {
+        if let Some(file) = incoming::one_of(files.paths()) {
             self.take_file(file.clone(), cx);
         }
     }
 
     fn take_file(&mut self, file: PathBuf, cx: &mut Context<Self>) {
-        crate::app::services::incoming::open(file, cx);
+        incoming::open(file, cx);
     }
 
     /// The page is back, and with it the caret where it was.
@@ -667,16 +669,11 @@ impl StartView {
         }
     }
 
-    /// The name of the file that is held over the window.
     fn hold_files(&mut self, files: &ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
         if !self.flow(cx).takes_a_file() {
             return;
         }
-        let name = files
-            .paths()
-            .first()
-            .map(|file| display_untrusted(file_name(file)));
-        let held = Some(name.unwrap_or_default());
+        let held = Some(HeldFile::of(files));
         if self.held != held {
             self.held = held;
             self.lock_follows(window, cx);
@@ -706,9 +703,7 @@ impl StartView {
             cx.defer_in(window, Self::let_go);
             return None;
         }
-        let name = self.held.clone()?;
-        let name = Some(name).filter(|name| !name.is_empty());
-        Some(DropArea::new(tr!("start.let_go"), name).held())
+        self.held.as_ref().map(HeldFile::area)
     }
 
     // -------------------------------------------------------- drawing --

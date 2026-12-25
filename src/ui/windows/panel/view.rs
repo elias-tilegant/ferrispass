@@ -817,6 +817,7 @@ impl PanelView {
             // The next press finds the row in view.
             Press::Asked => self.show_selected_row(cx),
             Press::NotSeenYet => {
+                self.presses.ask_again();
                 let runs = match command {
                     CommandId::ENTRY_PRIMARY => self.vm.read(cx).main_action(),
                     command => Some(command),

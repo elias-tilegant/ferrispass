@@ -122,11 +122,15 @@ pub fn open_beside_the_new_window(place: Option<Place>, cx: &mut App) -> bool {
 
 /// The same on the page of the vault in the main window.
 pub fn open_for_the_vault_in_front(cx: &mut App) -> bool {
-    let vault = crate::app::with_shared_state(cx, |state, _| match state.vault_status() {
+    let vault = crate::app::with_shared_state(cx, |state, _| vault_in_front(state));
+    open_beside_the_new_window(vault.flatten(), cx)
+}
+
+pub(crate) fn vault_in_front(state: &AppState) -> Option<Place> {
+    match state.vault_status() {
         VaultStatus::Open { path, .. } => Some(Place::Vault(path.clone())),
         _ => None,
-    });
-    open_beside_the_new_window(vault.flatten(), cx)
+    }
 }
 
 /// Opens the window or brings it to the front, on `place` if there is one. It

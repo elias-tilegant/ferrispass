@@ -20,6 +20,7 @@
 //!   what the first start needs of them.
 
 mod another;
+mod fetched;
 mod lock_screen;
 
 use std::path::{Path, PathBuf};
@@ -445,7 +446,7 @@ impl FirstStartService {
     /// says so, or goes on with what somebody was doing.
     pub fn take_file(&mut self, file: PathBuf, cx: &mut Context<Self>) -> bool {
         if !self.flow.files_are_for_it() {
-            return false;
+            return self.takes_another(&file, cx);
         }
         if self.flow.is_making() {
             // Something else must not take the place of a vault that waits.

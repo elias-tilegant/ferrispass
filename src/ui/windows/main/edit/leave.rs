@@ -218,6 +218,16 @@ impl MainView {
         self.unsaved_entry(cx).is_some()
     }
 
+    /// The same for a lock that asks nobody. What is in the vault and not in
+    /// its file waits behind the lock, so that is not lost. The state must not
+    /// be in the middle of a change.
+    pub(crate) fn loses_at_a_lock(&self, cx: &App) -> bool {
+        self.editor.as_ref().is_some_and(|editor| {
+            editor.would_lose(self.state.read(cx))
+                || editor.boxes.iter().any(|field| field.is_typed_in(cx))
+        })
+    }
+
     /// The vault that somebody typed it into.
     pub(crate) fn unsaved_entry(&self, cx: &App) -> Option<VaultSession> {
         let editor = self.editor.as_ref()?;

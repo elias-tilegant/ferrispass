@@ -19,7 +19,7 @@ use crate::ui::windows::main::moves_the_window;
 use crate::ui::windows::news::Host;
 
 /// Whether something would be lost with the dialog, or is decided in it.
-fn holds_something(overlay: &Overlay) -> bool {
+pub(super) fn holds_something(overlay: &Overlay) -> bool {
     match overlay {
         Overlay::Settings
         | Overlay::AddGroup { .. }
@@ -47,8 +47,8 @@ impl AppShell {
         let is_open = matches!(state.vault_status(), VaultStatus::Open { .. });
         // A lock takes a draft with it.
         let writes = is_open && self.entry_form_is_dirty(cx);
-        if writes || holds_something(state.overlay()) {
-            window.push_notification(tr!("news.close_this_first"), cx);
+        if writes || self.lies_over(cx).is_some_and(holds_something) {
+            self.tell(tr!("news.close_this_first"), window, cx);
             return;
         }
         let Some(view) = self.main_view.clone().filter(|_| is_open) else {
@@ -57,9 +57,7 @@ impl AppShell {
                 .state
                 .update(cx, |state, cx| state.open_overlay(page, cx));
         };
-        self.state.update(cx, |state, cx| {
-            state.close_overlay(cx);
-        });
+        self.uncover(cx);
         // The view hears a moment later that the dialog is gone.
         window.defer(cx, move |window, cx| {
             view.update(cx, |view, cx| view.open_news(about, window, cx));

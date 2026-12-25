@@ -151,8 +151,8 @@ impl RuleList {
         self
     }
 
-    /// How strong the password is that was just rolled, "Strong, 20
-    /// characters, mixed." The first sentence is the loud one; what there is
+    /// How hard the password is to guess that was just rolled, "Hard to guess,
+    /// 20 characters, mixed." The first sentence is the loud one; what there is
     /// to know about it can follow. VoiceOver reads all of it out.
     pub fn says(mut self, words: impl Into<SharedString>) -> Self {
         self.says = words.into();

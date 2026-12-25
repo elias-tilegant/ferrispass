@@ -1306,12 +1306,12 @@ fn ferris_keeps_still_under_a_dialog(cx: &mut TestAppContext) {
 
 // ---------------------------------------------------- what is in the way --
 
-/// Nothing goes for the page: a draft in the editor, a decision, a sign-in.
+/// Nothing goes for the page: a draft in the editor, a decision.
 #[gpui::test]
 fn nothing_is_lost_for_the_page(cx: &mut TestAppContext) {
     let app = open(cx, consultant());
     app.lock_screen_is_gone(cx);
-    for overlay in [Overlay::NotSaved, Overlay::Connect, Overlay::Conflict] {
+    for overlay in [Overlay::NotSaved, Overlay::FileConflict, Overlay::Conflict] {
         app.state
             .update(cx, |state, cx| state.open_overlay(overlay.clone(), cx));
         cx.run_until_parked();
@@ -1339,16 +1339,12 @@ fn nothing_is_lost_for_the_page(cx: &mut TestAppContext) {
 fn a_dialog_without_anything_in_it_makes_room(cx: &mut TestAppContext) {
     let app = open(cx, consultant());
     app.lock_screen_is_gone(cx);
-    for overlay in [Overlay::VaultSwitcher, Overlay::AddVault, Overlay::About] {
-        app.state
-            .update(cx, |state, cx| state.open_overlay(overlay, cx));
-        cx.run_until_parked();
-        app.dispatch(cx, &OpenWhatsNew);
-        assert_eq!(app.overlay(cx), Overlay::None);
-        assert!(app.shows_news(cx));
-        assert!(app.news_have_the_keys(cx));
-        app.keys(cx, "escape");
-    }
+    app.open_dialog(cx);
+    app.dispatch(cx, &OpenWhatsNew);
+    assert_eq!(app.overlay(cx), Overlay::None);
+    assert!(app.shows_news(cx));
+    assert!(app.news_have_the_keys(cx));
+    app.keys(cx, "escape");
     app.keys(cx, "cmd-n");
     app.dispatch(cx, &OpenWhatsNew);
     assert!(app.shows_news(cx), "an editor with nothing in it as well");

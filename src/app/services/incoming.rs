@@ -38,8 +38,13 @@ fn vault_among(urls: &[String]) -> Option<PathBuf> {
         .iter()
         .filter_map(|url| url::Url::parse(url).ok()?.to_file_path().ok())
         .collect();
-    let vault = files.iter().find(|file| is_keepass(file)).cloned();
-    vault.or_else(|| files.into_iter().next())
+    one_of(&files).cloned()
+}
+
+/// The one of these files to open.
+pub fn one_of(files: &[PathBuf]) -> Option<&PathBuf> {
+    let vault = files.iter().find(|file| is_keepass(file));
+    vault.or_else(|| files.first())
 }
 
 /// Opens the files from the Finder from now on.

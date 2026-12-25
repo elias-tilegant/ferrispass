@@ -31,6 +31,8 @@ use crate::ui::widgets::interaction::Interaction as _;
 use crate::ui::widgets::provider_row::{Provider, provider_row};
 
 pub fn render(shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {
+    #[cfg(test)]
+    super::drawn::note("connect");
     let flow = shell
         .state()
         .read(cx)

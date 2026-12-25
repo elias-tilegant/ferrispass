@@ -16,6 +16,8 @@ use crate::ui::widgets::interaction::Interaction as _;
 use crate::update::UpdateInfo;
 
 pub fn render(shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {
+    #[cfg(test)]
+    super::drawn::note("whats_new");
     let info = match shell.state().read(cx).overlay() {
         Overlay::WhatsNew { info } => info.clone(),
         _ => return div().into_any_element(),

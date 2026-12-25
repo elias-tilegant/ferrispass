@@ -81,8 +81,5 @@ fn automatic_lock_discards_the_draft_and_says_so(cx: &mut TestAppContext) {
         ));
     });
     let notice = take_error_notice().expect("the user has to be told the draft is gone");
-    assert!(
-        notice.contains("unsaved changes were discarded"),
-        "unexpected notice: {notice}"
-    );
+    assert_eq!(notice, *crate::tr!("notice.lost_draft"));
 }

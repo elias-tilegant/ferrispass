@@ -554,7 +554,7 @@ impl Form<'_> {
                     list = list.symbols(on);
                 }
                 Some(match editor.session.rolled() {
-                    Some(rule) => list.says(rolled_text(rule)),
+                    Some(rule) => list.says(rolled_text(rule, &editor.session.fields().password)),
                     None => list,
                 })
             }
@@ -646,16 +646,10 @@ impl Form<'_> {
             if !session.is_changed(&password) {
                 return None;
             }
-            let fields = session.fields();
-            let about = [
-                fields.title.as_str(),
-                fields.username.as_str(),
-                fields.url.as_str(),
-            ];
-            let words = typed_text(&fields.password, &about)?;
+            let words = typed_text(session.kind(), session.fields())?;
             return Some(EditNote::new(id, words));
         };
-        let made_of = rolled_text(rule);
+        let made_of = rolled_text(rule, &session.fields().password);
         let away = matches!(self.editor.open, Some(Open::Rule(_)));
         let note = match session.after_roll(self.keeps_versions) {
             Some(AfterRoll::Lost(words)) => return Some(EditNote::hint(id, words)),

@@ -30,7 +30,12 @@ use crate::ui::ds::components::start::BACK;
 use crate::ui::windows::main::new_main_window;
 
 mod another;
+#[cfg(target_os = "macos")]
+mod fetched;
 mod keys;
+mod no_vault;
+#[cfg(target_os = "macos")]
+mod on_its_way;
 mod one_more;
 mod outside;
 mod room;

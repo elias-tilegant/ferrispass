@@ -3,6 +3,7 @@
 //! submodules.
 
 use crate::news::About;
+use crate::ui::windows::held_file::HeldFile;
 use crate::ui::windows::news::NewsPane;
 use crate::{
     app::{
@@ -69,12 +70,14 @@ mod commands;
 pub mod entry_edit;
 mod forms;
 mod handlers;
+mod held_file;
 mod inputs;
 mod lock;
 mod lock_screen;
 mod lock_waits;
 mod new_window;
 mod news;
+mod notices;
 mod render;
 mod secrets;
 mod tasks;
@@ -104,6 +107,8 @@ pub struct AppShell {
     state: Entity<AppState>,
     /// The vault in its new shape, while the switch for it is on.
     main_view: Option<Entity<MainView>>,
+    /// A file from the Finder is over the window.
+    held_file: Option<HeldFile>,
     /// The page about a version, while no vault shows that it could be in.
     news_alone: Option<(About, Entity<NewsPane>)>,
     password_input: Entity<InputState>,
@@ -168,6 +173,9 @@ pub struct AppShell {
     /// dialog that was when the state last changed.
     dialog_focus: FocusHandle,
     dialog_seen: Option<std::mem::Discriminant<Overlay>>,
+    /// The slip with what came by itself, for the new view and for its lock
+    /// screen.
+    notices: Entity<crate::ui::windows::main::Notices>,
     /// The focus while the sheet about a failed save is open.
     save_advice_focus: FocusHandle,
     /// Held debounce task for the search input. Replacing it cancels the prior task
@@ -359,6 +367,8 @@ impl AppShell {
         });
 
         let focus_handle = cx.focus_handle();
+        let notices =
+            cx.new(|cx| crate::ui::windows::main::Notices::new(state.clone(), window, cx));
         // Grab focus immediately so cmd-f / cmd-l / cmd-, fire on the very first
         // keystroke. Without this the window has no focused element until the
         // user clicks something, and key dispatch has no path to walk.
@@ -396,6 +406,7 @@ impl AppShell {
 
         let _subscriptions = vec![
             cx.observe_in(&state, window, |shell: &mut AppShell, state, window, cx| {
+                shell.leave_an_old_dialog(window, cx);
                 // Re-render whenever AppState notifies AND keep the
                 // TOTP tick in sync with whether a vault is currently open.
                 shell.sync_totp_tick(cx);
@@ -405,7 +416,8 @@ impl AppShell {
                 // Auto-mask: if the user moves to a different entry (or
                 // locks the vault), drop any reveal we held. Compared by
                 // id so re-renders against the same entry don't trigger.
-                let (current_id, vault, editor_is_open, covered) = {
+                let covered = shell.is_covered(cx);
+                let (current_id, vault, editor_is_open) = {
                     let state = state.read(cx);
                     (
                         state.vault_browser().and_then(|b| b.selected_entry_id),
@@ -414,7 +426,6 @@ impl AppShell {
                             state.overlay(),
                             Overlay::AddEntry | Overlay::EditEntry { .. }
                         ),
-                        state.overlay().is_active(),
                     )
                 };
                 // Reacting to a state change, not to a paint: this writes
@@ -424,7 +435,7 @@ impl AppShell {
                 shell.sync_kdf_check(cx);
                 shell.sync_lock_visit(window, cx);
                 shell.schedule_automatic_biometric_unlock(window, cx);
-                shell.show_pending_notice(window, cx);
+                shell.show_what_is_to_be_said(window, cx);
                 let other_vault = shell.vault_seen != vault;
                 let editor_closed = shell.entry_editor_was_open && !editor_is_open;
                 shell.vault_seen = vault;
@@ -571,6 +582,9 @@ impl AppShell {
                 }
                 shell.schedule_automatic_biometric_unlock(window, cx);
                 shell.lock_screen_is_back(window, cx);
+                // Somebody may come from Finder, where a copy went into the
+                // trash.
+                (shell.state).update(cx, |state, cx| state.look_after_notices(cx));
                 // Last, since the caret may have come into the field just now.
                 if password_focus.is_focused(window) {
                     shell.hold_secure_input(window, cx);
@@ -627,6 +641,7 @@ impl AppShell {
         let mut shell = Self {
             state,
             main_view: None,
+            held_file: None,
             news_alone: None,
             password_input,
             password_to_enroll: None,
@@ -650,6 +665,7 @@ impl AppShell {
             focus_handle,
             dialog_focus: cx.focus_handle(),
             dialog_seen: None,
+            notices,
             save_advice_focus: cx.focus_handle(),
             search_debounce: None,
             pending_perma_delete: None,
@@ -704,27 +720,12 @@ impl AppShell {
             shell.sync_kdf_check(cx);
             shell.sync_lock_visit(window, cx);
             shell.schedule_automatic_biometric_unlock(window, cx);
-            shell.show_pending_notice(window, cx);
+            shell.show_what_is_to_be_said(window, cx);
         });
         // Reachable from the app-level Cmd+W and Cmd+Q handlers and the lock,
         // which have to ask the editor whether it holds an unsaved draft.
         crate::app::share_shell(cx.weak_entity(), cx);
         shell
-    }
-
-    /// Failures raised where no window was in hand park a message on the
-    /// state. Shows it, once.
-    fn show_pending_notice(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let notice = self
-            .state
-            .update(cx, |state, _| state.take_pending_notice());
-        if let Some(message) = notice {
-            Self::notify_error(window, message, cx);
-        }
-        let merged = self.state.update(cx, |state, _| state.take_merged_files());
-        for vault in merged {
-            window.push_notification(crate::tr!("save.merged", vault = vault), cx);
-        }
     }
 
     pub fn settings_tab(&self) -> SettingsTab {
@@ -811,6 +812,8 @@ mod focus_tests;
 mod lock_screen_tests;
 #[cfg(test)]
 mod lock_tests;
+#[cfg(test)]
+mod new_window_tests;
 #[cfg(test)]
 mod news_tests;
 #[cfg(test)]
