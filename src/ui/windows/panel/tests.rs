@@ -2319,7 +2319,7 @@ fn nothing_in_the_panel_logs_a_title() {
 // ------------------------------------------------------- Return and copies --
 
 /// Whether `file` holds tests: a `tests.rs`, or a file in a `tests` folder.
-fn is_test_source(file: &Path) -> bool {
+pub(crate) fn is_test_source(file: &Path) -> bool {
     file.ends_with("tests.rs") || file.parent().is_some_and(|dir| dir.ends_with("tests"))
 }
 

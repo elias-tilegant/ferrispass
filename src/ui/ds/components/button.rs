@@ -221,6 +221,8 @@ pub struct Button {
     edged: bool,
     /// Whether it lies in a box on the page.
     boxed: bool,
+    /// Whether it lies on something that floats over another app.
+    floating: bool,
     /// Instead of the text style of the button's size.
     label_style: Option<TextStyle>,
     default: DefaultRole,
@@ -275,6 +277,7 @@ impl Button {
             keys: Vec::new(),
             edged: false,
             boxed: false,
+            floating: false,
             label_style: None,
             default: DefaultRole::default(),
             disabled: false,
@@ -365,6 +368,14 @@ impl Button {
         self
     }
 
+    /// For a secondary button on the display that floats over another app. In
+    /// dark that is lighter than the page, and the usual surface would be a
+    /// hole in it.
+    pub(super) fn floating(mut self) -> Self {
+        self.floating = true;
+        self
+    }
+
     /// The label in the regular weight, for a button on the line of the one
     /// action a view is for, which alone is semibold there.
     pub(super) fn regular(mut self) -> Self {
@@ -420,6 +431,11 @@ impl Button {
             let (mut surface, mut hover, text) = self.kind.colors(colors);
             if self.boxed {
                 let paper = colors.bg_entry_hover.hsla;
+                surface = Some(paper);
+                hover = paper.blend(text.opacity(0.06));
+            }
+            if self.floating {
+                let paper = colors.bg_keycap.hsla;
                 surface = Some(paper);
                 hover = paper.blend(text.opacity(0.06));
             }

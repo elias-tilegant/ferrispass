@@ -34,8 +34,8 @@ typing:
     en: The entry was deleted in the meantime, so nothing was typed.
     de: Der Eintrag wurde inzwischen gelöscht. Deshalb wurde nichts getippt.
   no_password:
-    en: The entry that fits has no password, so nothing was typed.
-    de: Der passende Eintrag hat kein Passwort. Deshalb wurde nichts getippt.
+    en: The entry has no password, so nothing was typed.
+    de: Der Eintrag hat kein Passwort. Deshalb wurde nichts getippt.
   # KeePass has a switch for it in every entry and every folder.
   turned_off:
     en: Typing is turned off for “%{entry}”. You can change that in KeePassXC.

@@ -13,6 +13,7 @@ use crate::tr;
 use crate::ui::ds::components::probe;
 use crate::ui::screens::drawn;
 use crate::ui::vm::start::no_vault;
+use crate::ui::windows::hud;
 use crate::ui::windows::main::tests::{consultant, open};
 
 /// Connecting lies over the old window and not over the new one. Whoever asks
@@ -188,17 +189,12 @@ fn the_old_window_draws_all_of_it(cx: &mut TestAppContext) {
     assert_eq!(old_screens(false, cx), BTreeSet::from(OLD));
 }
 
-/// What still says something in the corner of the window: Auto-Type, which
-/// somebody has started in another program.
-const IN_THE_CORNER: [&str; 1] = ["PerformAutoTypeForSelected"];
-
 /// The new window says in place what became of a command, or keeps it on the
 /// slip. Nothing comes up in its corner.
 #[gpui::test]
 fn no_command_leaves_a_toast(cx: &mut TestAppContext) {
     cx.update(crate::app::services::settings::keep_in_memory);
     let app = open(cx, consultant());
-    let mut in_the_corner = BTreeSet::new();
     for state in ["nothing selected", "an entry", "under a dialog", "locked"] {
         let begin = |cx: &mut TestAppContext| {
             app.close_dialog(cx);
@@ -238,6 +234,10 @@ fn no_command_leaves_a_toast(cx: &mut TestAppContext) {
             }
             begin(cx);
             app.dispatch(cx, &*command);
+            if name == "PerformAutoTypeForSelected" {
+                // It counts down first, and says then what became of it.
+                app.wait(cx, Duration::from_secs(10));
+            }
             let toasts = (app.window)
                 .update(cx, |_, window, cx| {
                     let there = window.notifications(cx).len();
@@ -245,21 +245,9 @@ fn no_command_leaves_a_toast(cx: &mut TestAppContext) {
                     there
                 })
                 .unwrap();
-            if IN_THE_CORNER.contains(&name) {
-                // It counts down first, and says once more what became of it.
-                app.wait(cx, Duration::from_secs(10));
-                app.see(cx)
-                    .update(|window, cx| window.clear_notifications(cx));
-                in_the_corner.extend((toasts > 0).then(|| name.to_owned()));
-            } else {
-                assert_eq!(toasts, 0, "{name} with {state}");
-            }
+            assert_eq!(toasts, 0, "{name} with {state}");
         }
     }
-    assert_eq!(
-        in_the_corner,
-        BTreeSet::from(IN_THE_CORNER.map(String::from))
-    );
 }
 
 /// The old window says both in its corner.
@@ -278,7 +266,11 @@ fn what_everybody_sees_is_not_said(cx: &mut TestAppContext) {
         shell(app.window, cx, |shell, window, cx| {
             window.clear_notifications(cx);
             match outcome {
-                Some(outcome) => shell.notify_auto_type_outcome(outcome, &foreground, window, cx),
+                Some(outcome) => {
+                    assert!(window.is_window_active(), "or the display says it");
+                    let run = hud::begin(cx);
+                    shell.notify_auto_type_outcome(run, outcome, &foreground, window, cx)
+                }
                 None => shell.on_action_toggle_theme(&ToggleTheme, window, cx),
             }
             window.notifications(cx).len()
@@ -287,7 +279,7 @@ fn what_everybody_sees_is_not_said(cx: &mut TestAppContext) {
     let entry_title = "Mailbox".to_owned();
     assert_eq!(toasts_after(None, cx), 0);
     assert_eq!(toasts_after(Some(Outcome::Typed { entry_title }), cx), 0);
-    assert_eq!(toasts_after(Some(Outcome::NoPassword), cx), 1);
+    assert_eq!(toasts_after(Some(Outcome::NoPassword), cx), 0);
 }
 
 /// A page that somebody decides something on stays, and nobody would see an

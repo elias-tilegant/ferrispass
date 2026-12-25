@@ -198,7 +198,7 @@ impl StartView {
                     window::fit(window, cx);
                 }
             }),
-            input::count_key_presses(window, cx),
+            input::follow(window, cx),
         ];
         for input in [&name, &own, &again, &link, &search, &lock.password] {
             subscriptions.push(cx.subscribe_in(input, window, Self::field_changed));
