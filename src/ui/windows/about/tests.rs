@@ -604,6 +604,23 @@ fn the_window_follows_the_text_size(cx: &mut TestAppContext) {
     assert_eq!(on_display::fake::take_looked_at(), ["About FerrisPass"]);
 }
 
+/// macOS shows its name in the menu, and AppKit finds the window by it.
+#[gpui::test]
+fn its_name_follows_the_language(cx: &mut TestAppContext) {
+    let _app = bench(cx);
+    open_it(cx);
+    shown_in::with(Language::German, || {
+        said(cx);
+        cx.run_until_parked();
+        let name = see(cx).window_title();
+        assert_eq!(name.as_deref(), Some("Über FerrisPass"));
+        settings::tests::make_the_text(cx, TextSize::Large);
+        said(cx);
+        cx.run_until_parked();
+        assert_eq!(on_display::fake::take_looked_at(), ["Über FerrisPass"]);
+    });
+}
+
 /// On a very small display the end of a page scrolls.
 #[test]
 fn it_is_not_larger_than_the_display() {

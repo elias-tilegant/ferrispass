@@ -42,6 +42,7 @@ use crate::ui::ds::typography::u;
 use crate::ui::ds::{ActiveTokens as _, DsTokens};
 use crate::ui::vm::about::{self as vm, Leads, Page};
 use crate::ui::windows::main::{moves_the_window, new_main_window};
+use crate::ui::windows::name::WindowName;
 use crate::ui::windows::{input, start};
 
 mod sheet;
@@ -195,6 +196,7 @@ struct Before {
 
 struct AboutView {
     content: Content,
+    name: WindowName,
     /// The pages that lead here, the first one first.
     before: Vec<Before>,
     /// Read once somebody goes to the licenses. `None` inside is an app
@@ -223,6 +225,7 @@ impl AboutView {
         let content = Content::of(Page::About, None).expect("the first page is always there");
         let mut view = Self {
             content,
+            name: WindowName::new(title),
             before: Vec::new(),
             libraries: None,
             language: current_language(),
@@ -247,17 +250,18 @@ impl AboutView {
         if std::mem::replace(&mut self.fits, text_size) == text_size {
             return;
         }
+        let name = self.name.now().clone();
         window.defer(cx, move |window, cx| {
             let room = window.display(cx);
             let room = room.map(|display| display.visible_bounds().size);
             window.resize(size_for(text_size, room));
-            let buttons = start::titlebar(title(), text_size);
+            let buttons = start::titlebar(name.clone(), text_size);
             if let Some(at) = buttons.traffic_light_position {
                 window.set_traffic_light_position(at);
             }
             // GPUI hands the size to macOS a moment later, in the order in
             // which such things were asked for.
-            cx.spawn(async |_| on_display::keep_on_display(&title()))
+            cx.spawn(async move |_| on_display::keep_on_display(&name))
                 .detach();
         });
     }
@@ -429,6 +433,7 @@ impl Render for AboutView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The settings draw every window anew for another language, and say
         // nothing else about it.
+        self.name.follow_the_language(window, cx);
         if self.language != current_language() {
             self.language = current_language();
             let libraries = self.libraries.clone().flatten();

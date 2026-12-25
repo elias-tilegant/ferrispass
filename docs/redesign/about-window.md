@@ -18,6 +18,7 @@ A small window that says which version this is and leads on: to what is new, to 
 - There is one. Asking again brings it to the front, on the page it is on.
 - It says nothing about a vault. So it opens while everything is locked, stays when something locks, and locks nothing when it closes. It lies over no entry that is being written, because it is a window of its own.
 - It has one size for each text size and follows the settings. On a display without the room it is smaller, and the page scrolls.
+- Its name is in the language of the app, also when that changes while it is open. macOS shows the name in the menu "Window", and AppKit finds the window by it. The settings do the same with theirs (`src/ui/windows/name.rs`).
 - A page that opens has the keyboard on its title. "Back" and Escape give it to the row that led there, at the place the page was scrolled to. Escape on the first page closes the window.
 - The arrow keys go from row to row, and scroll a license. ⌘C copies the version on the first page and what is selected in a license.
 - "What's new" opens the page about this version in the main window, and this window closes.
@@ -36,6 +37,7 @@ The script asks cargo which crates a release has: no build scripts, no macros, n
 
 - "About FerrisPass" in the menu, with the main window open, hidden and closed.
 - VoiceOver: the title first, "Copied" once, "Opens the browser" with each row that does.
+- The name of the window in the menu "Window" after another language in the settings.
 - Another text size in the settings while the window lies at the edge of a display.
 - Both ways to report, up to the page of GitHub, and "Source code".
 - A part of the GPL selected over several paragraphs, and copied.
