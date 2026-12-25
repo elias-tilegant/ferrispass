@@ -1681,7 +1681,7 @@ const STANDARD_MESSAGES: [&str; 24] = [
 ];
 
 /// Texts that open alike on purpose.
-const MEANT_ALIKE: [&[&str]; 19] = [
+const MEANT_ALIKE: [&[&str]; 21] = [
     // Quick access and the main window name the same step, each with what its
     // keys can do: the panel's bar has room for the user and offers ⌘1, the
     // window's button and its line do not.
@@ -1731,6 +1731,10 @@ const MEANT_ALIKE: [&[&str]; 19] = [
         "vault_settings.disconnect.sign_in_stays",
         "vault_settings.disconnect.unreadable",
     ],
+    // One vault from a link, or all there are.
+    &["join.looking.for_the_link", "join.looking.for_the_list"],
+    // What the account may not do.
+    &["join.no_access.file", "join.no_access.may_not_search"],
     // What a vault loses that is no longer shown, one thing or two.
     &[
         "vault_settings.remove.both",
@@ -1749,7 +1753,7 @@ const SAME_OPENING: usize = 4;
 
 /// One message in several forms, of which a page shows the one that fits. To
 /// the rule they are one text, as the two forms of a plural are.
-const FORMS: [&str; 2] = ["start.ready.vault", "start.where"];
+const FORMS: [&str; 3] = ["start.reach.menu_bar", "start.ready.vault", "start.where"];
 
 /// The first words of `text`, lower case, placeholders as `%`. `None` for a
 /// text too short to compare.

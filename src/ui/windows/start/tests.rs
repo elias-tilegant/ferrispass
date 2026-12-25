@@ -24,6 +24,7 @@ use crate::app::start::recall::Mark;
 use crate::app::{VaultStatus, share_state_for_test};
 use crate::i18n::{Language, shown_in};
 use crate::platform::secure_input::{self, fake::FakeApi};
+use crate::sync::shared_vault::{Account, Stop};
 use crate::sync::{http, tokens};
 use crate::ui::ds::components::start::BACK;
 use crate::ui::windows::main::new_main_window;
@@ -762,6 +763,43 @@ fn the_search_for_the_vault_can_be_tried_again(cx: &mut TestAppContext) {
     microsoft.is_busy.set(false);
     app.keys(cx, "enter");
     assert_eq!(app.page(cx), Page::Join(JoinPage::Found));
+}
+
+/// An account that may not search cannot do so on the next try either. Return
+/// leads to the link, which works without a search. For any other refusal it
+/// asks once more.
+#[gpui::test]
+fn whoever_may_not_search_is_led_to_the_link(cx: &mut TestAppContext) {
+    let _microsoft = microsoft("Suchen", 200);
+    let app = start(cx);
+    let refused = |cx: &mut TestAppContext, with_link: bool| {
+        app.with(cx, |view, _, cx| {
+            view.join_act(cx, |join| {
+                if with_link {
+                    join.type_link(LINK);
+                    join.link_done();
+                } else {
+                    join.no_link();
+                }
+                join.sign_in();
+                join.signed_in(Account {
+                    address: "nora@example.org".into(),
+                    is_guest: false,
+                    one_drive: None,
+                });
+                join.failed(Stop::NoAccess);
+                None
+            });
+        });
+        assert_eq!(app.page(cx), Page::Join(JoinPage::NoAccess));
+    };
+    app.keys(cx, "3");
+    refused(cx, false);
+    app.keys(cx, "enter");
+    assert_eq!(app.page(cx), Page::Join(JoinPage::Link));
+    refused(cx, true);
+    app.keys(cx, "enter");
+    assert_ne!(app.page(cx), Page::Join(JoinPage::Link));
 }
 
 /// Without a link and an account nobody knows of an organization. So the page

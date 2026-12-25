@@ -271,7 +271,7 @@ fn an_own_password_has_one_field_and_a_sentence_of_its_own() {
     let page = german(|| confirm_page(&start));
     assert_eq!(
         page.wrong.unwrap(),
-        "Das war ein anderes. Schau ruhig noch mal nach."
+        "Das ist nicht das Passwort, das du gewählt hast. Schau ruhig noch mal nach."
     );
     assert_eq!(page.calm.unwrap(), "Noch ist nichts angelegt.");
     assert_eq!(page.why_not.unwrap(), "Das Passwort stimmt noch nicht");
@@ -411,17 +411,18 @@ fn the_keys_are_spelled_out_and_named_only_if_they_are_set_up() {
     };
     assert_eq!(
         german(|| reach_page(&shortcut(false), true)).said,
-        "Halt Control, Option und Command, dann tipp P.\nProbier es gleich aus."
+        "Der Schnellzugriff findet deine Passwörter aus jedem Programm. \
+         Halt Control, Option und Command gedrückt und tipp P."
     );
     let page = german(|| reach_page(&shortcut(true), true));
     assert_eq!(page.said, "Genau so");
     assert!(page.works_everywhere.is_some());
-    let does_the_same = "Ein Klick auf die Truhe tut dasselbe.".into();
+    let does_the_same = "Die Truhe öffnet den Schnellzugriff auch.".into();
     assert_eq!(page.menu_bar, Some(does_the_same));
     // Without a shortcut there is nothing it could do as well.
     let alone = german(|| reach_page(&Shortcut::NotSetUp, true));
     assert!(alone.said.contains("Truhe"));
-    let does_it = "Die Truhe öffnet die Suche in jeder App.".into();
+    let does_it = "Die Truhe öffnet den Schnellzugriff.".into();
     assert_eq!(alone.menu_bar, Some(does_it));
     for has_icon in [true, false] {
         let hint = german(|| first_entry_hint(&shortcut(false), has_icon));
@@ -606,7 +607,9 @@ fn the_page_for_typing_from_memory_is_right_with_every_fact() {
             });
             page.says("othing has been created yet", !start.is_making());
             page.says("Creating", start.is_making());
-            page.says("different one", is_wrong);
+            let own = start.takes_own();
+            page.says("not the password you chose", is_wrong && own);
+            page.says("different", is_wrong && !own);
             page.says("not right yet", is_wrong);
             page.says(
                 "Nothing has been typed",
@@ -731,10 +734,10 @@ fn a_file_that_is_there_is_named_in_quotation_marks() {
                 texts.say(file_trouble(&start));
                 texts
             });
-            page.says("is not a KeePass file", ending == "pdf");
+            page.says("is not a vault", ending == "pdf");
             let from_icloud = goes_to_icloud(&start, &file);
             page.says("from iCloud Drive", ending == "kdbx" && from_icloud);
-            page.says("cannot get at the file", ending == "kdbx" && !from_icloud);
+            page.says("can't reach the file", ending == "kdbx" && !from_icloud);
         }
     }
 }
@@ -760,11 +763,11 @@ fn the_last_page_is_right_with_every_shortcut() {
         });
         let is_set_up = matches!(shortcut, Shortcut::Ready { .. });
         let failed = *shortcut == Shortcut::NotSetUp;
-        page.says("does the same", is_set_up && has_icon);
+        page.says("opens Quick Access too", is_set_up && has_icon);
         page.says("could not be set up", failed && has_icon);
         page.says("has no shortcut", !is_set_up && !(failed && has_icon));
         page.says("try it", false);
-        page.says("Try it", *shortcut == ready(false));
+        page.says("Hold down", *shortcut == ready(false));
         // Nothing speaks of a chest that is not there.
         if !has_icon {
             page.says("chest", false);

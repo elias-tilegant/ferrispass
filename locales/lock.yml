@@ -27,8 +27,8 @@ lock:
   key_file:
     # The button that brings up the field, for a vault that may need one.
     use:
-      en: Unlock with a key file
-      de: Mit Schlüsseldatei entsperren
+      en: Choose key file…
+      de: Schlüsseldatei wählen …
     label:
       en: Key file
       de: Schlüsseldatei

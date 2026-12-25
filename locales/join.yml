@@ -44,7 +44,7 @@ join:
       en: No link has been pasted yet
       de: Noch ist kein Link eingefügt
     none:
-      en: I have no link
+      en: I don't have a link
       de: Ich habe keinen Link
   sign_in:
     title:
@@ -109,10 +109,10 @@ join:
       de: Kopiert
     open_again:
       en: Open the page again
-      de: Seite noch mal öffnen
+      de: Seite erneut öffnen
     says_no:
-      en: The browser says no
-      de: Der Browser zeigt eine Absage
+      en: Get help with signing in
+      de: Hilfe beim Anmelden zeigen
     expired:
       en: The code has expired.
       de: Der Code ist abgelaufen.
@@ -133,8 +133,8 @@ join:
         en: A new code is on its way
         de: Ein neuer Code kommt
       text:
-        en: The one before no longer counts.
-        de: Der vorige zählt nicht mehr.
+        en: The previous one no longer works.
+        de: Der vorige gilt nicht mehr.
   # Between the browser and the vault.
   looking:
     title:
@@ -144,8 +144,8 @@ join:
       en: Now FerrisPass looks for the vault.
       de: Jetzt sucht FerrisPass den Tresor.
     for_the_list:
-      en: Now the vaults come that your account has access to.
-      de: Jetzt kommen die Tresore, auf die dein Konto Zugriff hat.
+      en: Now FerrisPass looks for the vaults your account has access to.
+      de: Jetzt sucht FerrisPass die Tresore, auf die dein Konto Zugriff hat.
     # Above what went wrong.
     stopped:
       en: Only the vault is still missing.
@@ -158,7 +158,7 @@ join:
   # only the browser says.
   blocked:
     title:
-      en: The IT can help
+      en: IT can help here
       de: Hier hilft die IT
     has_to_allow:
       en: "An organization may have to allow FerrisPass first: the one of your account, or the one that keeps the vault. Or it blocks signing in with a code."
@@ -171,8 +171,8 @@ join:
     # For everybody else.
     nobody:
       title:
-        en: Microsoft said no
-        de: Microsoft hat abgelehnt
+        en: Microsoft refused the sign-in
+        de: Microsoft hat die Anmeldung abgelehnt
       text:
         en: Only the browser says why. This is what you can try.
         de: Warum, steht nur im Browser. Das kannst du versuchen.
@@ -199,7 +199,7 @@ join:
           de: Verwaltet jemand dein Konto für dich, muss diese Person FerrisPass vielleicht erst erlauben.
     letter:
       title:
-        en: Text for the IT
+        en: Message for IT
         de: Text für die IT
       text:
         en: I would like to use a KeePass vault with FerrisPass. Please approve the app for the organization and allow signing in with a device code.
@@ -214,12 +214,16 @@ join:
         en: Copy text
         de: Text kopieren
     then:
-      en: Once the IT has agreed, sign in here again.
+      en: Once IT has approved FerrisPass, sign in here again.
       de: Hat die IT zugestimmt, meldest du dich hier noch einmal an.
     sign_in_again:
       en: Sign in again
-      de: Noch mal anmelden
+      de: Erneut anmelden
   no_access:
+    # The same page for an account that may not search. It leads to the link.
+    may_not_search:
+      en: This account may not search
+      de: Dieses Konto darf nicht suchen
     title:
       en: You have no access here
       de: Hier fehlt dir der Zugriff
@@ -229,14 +233,14 @@ join:
       de: Dieses Konto darf die Datei nicht öffnen. Bitte die Person, der sie gehört, sie für dich freizugeben.
     # Without a link, when the account may not even look for files.
     search:
-      en: Searching for files is not allowed for this account. It can still work with a link to the file.
-      de: Dieses Konto darf nicht nach Dateien suchen. Mit einem Link zur Datei kann es trotzdem gehen.
+      en: FerrisPass can't look for files with this account. With a link to the file it can still work.
+      de: FerrisPass kann mit diesem Konto nicht nach Dateien suchen. Mit einem Link zur Datei kann es trotzdem gehen.
     other_account:
       en: Maybe another account of yours has access.
       de: Vielleicht hat ein anderes Konto von dir Zugriff.
     again:
       en: Try again
-      de: Noch mal versuchen
+      de: Erneut versuchen
     use_another:
       en: Use a different account
       de: Mit anderem Konto anmelden
@@ -261,7 +265,7 @@ join:
         en: No vault found
         de: Kein Tresor gefunden
       text:
-        en: "Microsoft finds no vault that\n“%{account}” has access to."
+        en: "Microsoft can't find a vault that\n“%{account}” has access to."
         de: "Microsoft findet keinen Tresor, auf den\n„%{account}“ Zugriff hat."
       link:
         title:
@@ -279,10 +283,7 @@ join:
           de: Frisch geteilte Dateien findet Microsoft manchmal erst nach einer Weile.
       again:
         en: Search again
-        de: Noch mal suchen
-      account:
-        en: Another account
-        de: Anderes Konto
+        de: Erneut suchen
     paste_link:
       en: Paste link
       de: Link einfügen
@@ -317,13 +318,13 @@ join:
       de: Ob das die Organisation deines Kontos ist, weiß FerrisPass nicht. Bist du nicht sicher, frag kurz nach.
     private_hint:
       en: It is in a private OneDrive. If you are not sure whose it is, ask first.
-      de: Er liegt in einem privaten OneDrive. Bist du nicht sicher, wessen es ist, frag kurz nach.
+      de: Er liegt in einem privaten OneDrive. Bist du nicht sicher, wem er gehört, frag kurz nach.
     unknown_hint:
       en: Microsoft does not say whose it is. If you are not sure, ask first.
       de: Microsoft sagt nicht, wem er gehört. Bist du nicht sicher, frag kurz nach.
     saved:
       en: Last saved
-      de: Zuletzt gespeichert
+      de: Zuletzt gesichert
     account:
       en: Your account
       de: Dein Konto
@@ -338,8 +339,8 @@ join:
       en: Fetching the vault…
       de: Tresor wird geholt …
     not_this:
-      en: A different one
-      de: Ein anderer
+      en: Use another link
+      de: Anderen Link nehmen
   # Where a file is and when it was saved.
   place:
     documents:
@@ -357,8 +358,8 @@ join:
       de: gestern um %{time}
   # On the lock screen of the vault. It can be somebody's own as well.
   its_password:
-    en: "It has a master password of its own, not the one for Microsoft.\nIf somebody shares it with you, ask them for it."
-    de: "Er hat ein eigenes Master-Passwort, nicht das von Microsoft.\nTeilt ihn jemand mit dir, frag dort danach."
+    en: "It has a master password of its own, not the one for Microsoft.\nIf somebody shares it with you, ask that person for it."
+    de: "Er hat ein eigenes Master-Passwort, nicht das von Microsoft.\nTeilt ihn jemand mit dir, frag diese Person danach."
   trouble:
     offline:
       en: Microsoft cannot be reached. Check your connection and try again.
