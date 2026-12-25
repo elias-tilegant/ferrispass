@@ -1915,6 +1915,7 @@ const MEANT_ALIKE: [&[&str]; 31] = [
         "vault_settings.connect.not_copied",
     ],
     &[
+        "vault_settings.disconnect.not_yet",
         "vault_settings.disconnect.sign_in_stays",
         "vault_settings.disconnect.unreadable",
     ],

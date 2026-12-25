@@ -64,6 +64,48 @@ fn one_matter_is_one_notice(cx: &mut TestAppContext) {
     assert_eq!(shown(&state, cx), is("not at all", 1));
     leaves("not at all either", still_listed("/b"), cx);
     assert_eq!(shown(&state, cx), is("not at all", 2));
+
+    // One file can be in the way of both.
+    let connected = |vault: &str, says: &'static str| About::StillConnected {
+        vault: vault.into(),
+        file: Some(InTheWay {
+            file: "/settings.json".into(),
+            without: says.into(),
+        }),
+    };
+    leaves("still connected", connected("/a", "this one"), cx);
+    leaves("connected as well", connected("/b", "that one"), cx);
+    leaves("connected as before", connected("/a", "this one"), cx);
+    assert_eq!(shown(&state, cx), is("not at all", 4));
+}
+
+fn number(state: &Entity<AppState>, cx: &mut TestAppContext) -> u64 {
+    state.read_with(cx, |state, _| state.notice().expect("a notice").0.number)
+}
+
+/// Other words are another thing to read, in the same place of the row. The
+/// same ones are not, unless somebody has pressed the button and hears them as
+/// the answer.
+#[gpui::test]
+fn other_words_have_another_number(cx: &mut TestAppContext) {
+    let state = state(cx);
+    let leaves = |text: &'static str, cx: &mut TestAppContext| {
+        state.update(cx, |state, _| state.leave_notice(text, still_listed("/a")));
+    };
+    leaves("one", cx);
+    state.update(cx, |state, _| state.leave_pending_notice("behind it"));
+    let first = number(&state, cx);
+    leaves("one", cx);
+    assert_eq!(number(&state, cx), first, "from the background");
+    leaves("another", cx);
+    assert_eq!(shown(&state, cx), is("another", 2));
+    let second = number(&state, cx);
+    assert!(second > first);
+    state.update(cx, |state, _| {
+        state.answer_in_the_notice("another", still_listed("/a"));
+    });
+    assert_eq!(shown(&state, cx), is("another", 2));
+    assert!(number(&state, cx) > second);
 }
 
 /// A lock takes no notice along: nobody has read it yet.
@@ -113,29 +155,43 @@ fn a_file_that_is_gone_takes_its_notice_along(cx: &mut TestAppContext) {
 }
 
 /// The file that could not be read is no longer in the way, so there is nothing
-/// to look at. What is left to do is to remove the vault again.
+/// to look at and nothing to say of it. The vault is still in the list, or
+/// still connected.
 #[gpui::test]
-fn a_file_that_is_out_of_the_way_leaves_the_removal(cx: &mut TestAppContext) {
+fn a_file_that_is_out_of_the_way_leaves_the_rest(cx: &mut TestAppContext) {
     let folder = tempfile::tempdir().expect("a folder");
-    let file = folder.path().join("settings.json");
-    std::fs::write(&file, "{").expect("a file");
+    let path = folder.path().join("settings.json");
     let state = state(cx);
     let look = |cx: &mut TestAppContext| {
-        state.update(cx, |state, cx| {
-            state.look_after_notices(cx);
-            state.notice().expect("it is still listed").0.about.clone()
+        state.update(cx, |state, cx| state.look_after_notices(cx));
+        state.read_with(cx, |state, _| {
+            let notice = state.notice().expect("it is as before").0;
+            (notice.text.clone(), notice.about.clone())
         })
     };
-    let about = About::StillListed {
-        vault: "/a".into(),
-        file: Some(file.clone()),
-    };
-    state.update(cx, |state, _| {
-        state.leave_notice("still there", about.clone());
-    });
-    assert_eq!(look(cx), about);
-    std::fs::remove_file(&file).expect("it goes");
-    assert_eq!(look(cx), still_listed("/a"));
+    let listed = |vault, file| About::StillListed { vault, file };
+    let connected = |vault, file| About::StillConnected { vault, file };
+    let kinds: [fn(PathBuf, Option<InTheWay>) -> About; 2] = [listed, connected];
+    for about in kinds {
+        std::fs::write(&path, "{").expect("a file");
+        let file = InTheWay {
+            file: path.clone(),
+            without: "it is still there".into(),
+        };
+        let with = about("/a".into(), Some(file));
+        state.update(cx, |state, _| {
+            state.notices = Notices::default();
+            state.leave_notice("a file cannot be read", with.clone());
+        });
+        assert_eq!(look(cx), ("a file cannot be read".into(), with));
+        let before = number(&state, cx);
+        std::fs::remove_file(&path).expect("it goes");
+        assert_eq!(
+            look(cx),
+            ("it is still there".into(), about("/a".into(), None))
+        );
+        assert!(number(&state, cx) > before, "it is another thing to read");
+    }
 }
 
 /// A place is named by its folder and never by a path.
@@ -177,6 +233,7 @@ enum Do {
     ClosesAnOldOne(u64),
     Settles(u8),
     Shows(u8),
+    EndsASync(u8),
     EndsALock,
 }
 
@@ -189,6 +246,7 @@ fn anything() -> impl Strategy<Value = Do> {
         2 => Just(About::Nothing),
         1 => Just(About::Lock),
         3 => (0..3u8).prop_map(|vault| About::StillListed { vault: self::vault(vault), file: None }),
+        2 => (0..3u8).prop_map(|vault| About::StillConnected { vault: self::vault(vault), file: None }),
         2 => (0..3u8).prop_map(|vault| About::Waits(self::vault(vault))),
         1 => (0..3u8).prop_map(|file| About::File(self::vault(file))),
     ];
@@ -198,18 +256,20 @@ fn anything() -> impl Strategy<Value = Do> {
         1 => (0..20u64).prop_map(Do::ClosesAnOldOne),
         1 => (0..3u8).prop_map(Do::Settles),
         1 => (0..3u8).prop_map(Do::Shows),
+        1 => (0..3u8).prop_map(Do::EndsASync),
         1 => Just(Do::EndsALock),
     ]
 }
 
 proptest! {
     /// Whatever comes and goes: no sentence and no matter is there twice, a
-    /// number means one notice for good, what somebody reads does not change
-    /// its place, and nothing goes without a reason.
+    /// number means one notice with one text for good, what somebody reads does
+    /// not change its place, and nothing goes without a reason.
     #[test]
     fn none_is_lost_and_none_is_there_twice(steps in prop::collection::vec(anything(), 0..40)) {
         let mut state = AppState::default();
         let mut seen = 0;
+        let mut texts = std::collections::HashMap::new();
         for step in steps {
             let before = state.notices.waiting.clone();
             let may_go: Box<dyn Fn(&Notice) -> bool> = match step.clone() {
@@ -238,6 +298,13 @@ proptest! {
                     state.vault_is_shown(&vault(of));
                     Box::new(move |it| it.about == About::Waits(vault(of)))
                 }
+                Do::EndsASync(of) => {
+                    state.sync_ends_again(&vault(of));
+                    Box::new(move |it| {
+                        let vault = vault(of);
+                        it.about == About::StillConnected { vault, file: None }
+                    })
+                }
                 Do::EndsALock => {
                     state.lock_has_ended();
                     Box::new(|it| it.about == About::Lock)
@@ -246,7 +313,7 @@ proptest! {
             let now = &state.notices.waiting;
             for (at, one) in now.iter().enumerate() {
                 for other in &now[at + 1..] {
-                    prop_assert!(one.number < other.number, "the oldest first");
+                    prop_assert!(one.number != other.number, "{step:?}");
                     prop_assert!(!one.about.is_the_same_matter(&other.about), "{step:?}");
                     prop_assert!(one.text != other.text, "{step:?}");
                 }
@@ -258,7 +325,15 @@ proptest! {
                 }
                 let is_known = before.iter().any(|it| it.number == one.number);
                 prop_assert!(is_known || one.number > seen, "a number means one notice");
+                let said = texts.entry(one.number).or_insert_with(|| one.clone());
+                prop_assert_eq!(&*said, one, "and one text");
             }
+            // The others stay in the order they came in.
+            let stay = |all: &[Notice], in_: &[Notice]| -> Vec<u64> {
+                let numbers = all.iter().map(|it| it.number);
+                numbers.filter(|it| in_.iter().any(|other| other.number == *it)).collect()
+            };
+            prop_assert_eq!(stay(&before, now), stay(now, &before), "{:?}", step);
             seen = seen.max(now.iter().map(|it| it.number).max().unwrap_or(0));
             for gone in before.iter().filter(|it| now.iter().all(|now| now.number != it.number)) {
                 prop_assert!(may_go(gone), "{gone:?} went with {step:?}");

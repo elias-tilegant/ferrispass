@@ -86,7 +86,14 @@ fn click_once_more(app: &App, cx: &mut TestAppContext, position: Point<Pixels>) 
     cx.run_until_parked();
 }
 
-/// Puts the keyboard on the cross with Tab, as somebody does.
+fn still_listed() -> About {
+    About::StillListed {
+        vault: "/nowhere/Vaults/Summer.kdbx".into(),
+        file: None,
+    }
+}
+
+/// Puts the keyboard on its first button with Tab, as somebody does.
 #[track_caller]
 fn tab_to_the_slip(app: &App, cx: &mut TestAppContext) {
     for _ in 0..80 {
@@ -136,6 +143,59 @@ fn it_is_read_out_where_it_came(cx: &mut TestAppContext) {
     assert!(!read_out(&app, cx, "one"));
     press_the_cross(&app, cx);
     assert!(read_out(&app, cx, "two"), "it comes up here");
+}
+
+/// Other words are another thing to read, on whichever screen they come. The
+/// second half of a double click does not mean them, nor what moved with them.
+#[gpui::test]
+fn other_words_are_another_notice(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    app.pick(cx, "NHP 100");
+    leave(&app, cx, "one", still_listed());
+    look(&app, cx);
+    let entry = app.at(cx, "fp-sheet-entry").expect("the page").center();
+    let row = app.at(cx, "fp-entry-row").expect("a row").center();
+    app.click(cx, entry);
+    let shown = app.shown(cx);
+    leave(&app, cx, "now two", still_listed());
+    click_once_more(&app, cx, row);
+    assert_eq!(app.shown(cx), shown);
+    app.click(cx, row);
+    assert_ne!(app.shown(cx), shown, "the test needs another row");
+
+    app.lock(cx);
+    assert!(!read_out(&app, cx, "now two"));
+    leave(&app, cx, "and three", still_listed());
+    assert!(read_out(&app, cx, "and three"));
+}
+
+/// Its settings lead on from there. With the file that is in the way it can be
+/// shown.
+#[gpui::test]
+fn a_vault_that_is_still_connected_has_only_its_file(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    let names = |cx: &mut TestAppContext| {
+        let heard = heard(&app, cx);
+        let has = |name: gpui::SharedString| heard.iter().any(|node| node.name == *name);
+        (
+            has(tr!("vault_settings.file.show")),
+            has(tr!("vault_settings.remove.again")),
+        )
+    };
+    let connected = |file: Option<&str>| About::StillConnected {
+        vault: "/nowhere/Vaults/Summer.kdbx".into(),
+        file: file.map(|file| InTheWay {
+            file: file.into(),
+            without: "one".into(),
+        }),
+    };
+    leave(&app, cx, "one", connected(None));
+    assert_eq!(names(cx), (false, false));
+    leave(&app, cx, "one, and a file", connected(Some(COPY)));
+    assert_eq!(names(cx), (true, false));
+    shown::there_is(&[COPY]);
+    press_the_verb(&app, cx);
+    assert_eq!(shown::take(), [Path::new(COPY)]);
 }
 
 /// Escape belongs to what the keyboard is on. Closing the last slip gives the
@@ -309,6 +369,19 @@ fn a_vault_that_cannot_be_removed_now_says_why(cx: &mut TestAppContext) {
         let (notice, waiting) = state.notice().expect("a notice");
         assert_eq!((&notice.about, waiting), (&still, 1));
     });
+
+    // Whoever presses once more hears it once more: VoiceOver reads a text that
+    // is new, and one with the same words only if it is another one to GPUI.
+    let text = |cx: &mut TestAppContext| {
+        let heard = heard(&app, cx);
+        let text = heard.into_iter().find(|node| node.value == now);
+        text.expect("the slip says it")
+    };
+    let before = text(cx);
+    press_the_verb(&app, cx);
+    let after = text(cx);
+    assert_eq!(after.live, Some(accesskit::Live::Polite));
+    assert_ne!(before.key, after.key);
 }
 
 /// The button does what the settings do, and the slip goes with its reason.

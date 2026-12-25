@@ -154,6 +154,10 @@ impl AppState {
                     // Whoever has unlocked it again wants it, and nothing here
                     // leads to the file or to another removal.
                     let file = why.unreadable().filter(|_| !is_wanted);
+                    let file = file.map(|file| InTheWay {
+                        file,
+                        without: in_a_row([Some(not_now.clone()), off.clone()]).into(),
+                    });
                     let stays = match why {
                         StillConnected::AsBefore(_) if file.is_some() => {
                             crate::tr!("vault_settings.remove.unreadable", vault = vault)

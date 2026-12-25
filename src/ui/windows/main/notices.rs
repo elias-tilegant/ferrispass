@@ -21,7 +21,7 @@ use gpui::{
 use super::MainView;
 use super::on_screen::Drawn;
 use crate::app::actions::{CancelUnlock, MainEscape, notify_main_window};
-use crate::app::{About, AppState, Notice};
+use crate::app::{About, AppState, InTheWay, Notice};
 use crate::platform::finder;
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
@@ -213,9 +213,12 @@ impl Notices {
                 }
             },
         );
-        let slip = Slip::new("notice", on, tr!("notice.name"), notice.text.clone(), tool)
+        // By its number, so that VoiceOver reads the same words once more when
+        // they are the answer to a press.
+        let (id, name) = (("notice", number), tr!("notice.name"));
+        let slip = Slip::new(id, on, name, notice.text.clone(), tool)
             .read_out(notices.came == Some((number, on)))
-            .verb(verb(this, &notices.state, &notice.about))
+            .verb(verb(this, &notice.about, cx))
             .count((waiting > 1).then(|| tr!("notice.count", count = waiting)))
             .track_focus(&notices.focus);
         let height = slip.height(wide, window) + px(GROUND_MARGIN);
@@ -231,33 +234,60 @@ impl Notices {
     }
 }
 
-/// The one thing to do about it, if there is one.
-fn verb(this: &Entity<Notices>, state: &Entity<AppState>, about: &About) -> Option<QuietVerb> {
-    let (it, state) = (this.clone(), state.clone());
-    match about {
-        About::Nothing | About::Waits(_) | About::Lock | About::Settings => None,
-        About::File(file)
-        | About::StillListed {
-            file: Some(file), ..
-        } => {
-            let file = file.clone();
-            let shows = QuietVerb::new("notice-show", tr!("vault_settings.file.show"));
-            Some(shows.on_click(move |click, window, cx| {
-                if Notices::means_it(&it, click, cx) {
-                    show(&state, &file, window, cx);
-                }
-            }))
-        }
-        About::StillListed { vault, file: None } => {
-            let vault = vault.clone();
-            let again = QuietVerb::new("notice-again", tr!("vault_settings.remove.again"));
-            Some(again.on_click(move |click, _, cx| {
-                if Notices::means_it(&it, click, cx) {
-                    remove_again(&state, &vault, cx);
-                }
-            }))
+/// The one thing to do about a notice.
+enum Does<'a> {
+    Show(&'a Path),
+    Remove(&'a Path),
+}
+
+impl<'a> Does<'a> {
+    /// A vault that is still connected has none without a file: its settings
+    /// lead on from there.
+    fn about(about: &'a About) -> Option<Self> {
+        match about {
+            About::File(file)
+            | About::StillListed {
+                file: Some(InTheWay { file, .. }),
+                ..
+            }
+            | About::StillConnected {
+                file: Some(InTheWay { file, .. }),
+                ..
+            } => Some(Self::Show(file)),
+            About::StillListed { vault, file: None } => Some(Self::Remove(vault)),
+            About::StillConnected { file: None, .. }
+            | About::Nothing
+            | About::Waits(_)
+            | About::Lock
+            | About::Settings => None,
         }
     }
+}
+
+fn verb(this: &Entity<Notices>, about: &About, cx: &App) -> Option<QuietVerb> {
+    let it = this.clone();
+    let notices = this.read(cx);
+    let state = notices.state.clone();
+    Some(match Does::about(about)? {
+        Does::Show(file) => {
+            let file = file.to_path_buf();
+            QuietVerb::new("notice-show", tr!("vault_settings.file.show"))
+                .on_click(move |click, window, cx| {
+                    if Notices::means_it(&it, click, cx) {
+                        show(&state, &file, window, cx);
+                    }
+                })
+        }
+        Does::Remove(vault) => {
+            let vault = vault.to_path_buf();
+            QuietVerb::new("notice-again", tr!("vault_settings.remove.again"))
+                .on_click(move |click, _, cx| {
+                    if Notices::means_it(&it, click, cx) {
+                        remove_again(&state, &vault, cx);
+                    }
+                })
+        }
+    })
 }
 
 /// Without the file there is nothing to say any more. If its whole folder is
@@ -283,7 +313,7 @@ fn remove_again(state: &Entity<AppState>, vault: &Path, cx: &mut App) {
         let not_now = tr!("vault_settings.remove.not_now", vault = name);
         let (vault, file) = (vault.to_path_buf(), None);
         let says = format!("{not_now} {}", not_removed(why));
-        state.leave_notice(says, About::StillListed { vault, file });
+        state.answer_in_the_notice(says, About::StillListed { vault, file });
         cx.notify();
     });
 }

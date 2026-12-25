@@ -421,13 +421,27 @@ fn sync_settings_that_stay_keep_the_vault(cx: &mut TestAppContext) {
     };
     disconnect(cx);
     let about = names_it("is still connected.", cx);
-    assert_eq!(about, About::File(settings.clone()));
-    assert_eq!(app.remove("one", cx), Ok(()));
-    let still = About::StillListed {
-        vault: one.clone(),
-        file: Some(settings.clone()),
+    let About::StillConnected { vault, file } = about else {
+        panic!("another matter");
     };
-    assert_eq!(names_it("is still in the list.", cx), still);
+    let file = file.expect("the button shows it");
+    assert_eq!((vault, file.file), (one.clone(), settings.clone()));
+    assert!(file.without.ends_with("is still connected."));
+    app.state.update(cx, |state, cx| {
+        state
+            .complete_biometric_enrollment(app.path("one"), None, PASSWORD, cx)
+            .expect("it is stored");
+    });
+    assert_eq!(app.remove("one", cx), Ok(()));
+    let about = names_it("is still in the list. A file", cx);
+    let About::StillListed { vault, file } = about else {
+        panic!("another matter");
+    };
+    let file = file.expect("the button shows it");
+    assert_eq!((vault, file.file), (one.clone(), settings.clone()));
+    let without = file.without;
+    let is_so = without.ends_with("is still in the list. Touch ID is turned off for it.");
+    assert!(is_so, "{without}");
     assert_eq!(app.listed(cx).len(), 2);
     std::fs::remove_dir(&settings).unwrap();
 
@@ -533,6 +547,43 @@ fn a_removal_that_fails_for_an_open_vault_offers_nothing(cx: &mut TestAppContext
             state.close_notice(number, cx);
         });
         std::fs::remove_dir(&settings).expect("it goes");
+    }
+}
+
+/// What was said about a vault that is still connected goes as soon as somebody
+/// disconnects or removes it again. It would not be true any more.
+#[gpui::test]
+fn no_word_about_a_sync_outlives_it(cx: &mut TestAppContext) {
+    if !run_in_own_home(module_path!(), "no_word_about_a_sync_outlives_it") {
+        return;
+    }
+    for removes in [false, true] {
+        let app = bench(&["one"], cx);
+        let one = app.path("one");
+        let settings = crate::sync::config::config_path_for(&one).expect("a place");
+        let disconnect = |cx: &mut TestAppContext| {
+            let ended = (app.state).update(cx, |state, cx| state.disconnect_sync_for(&one, cx));
+            assert_eq!(ended, Ok(()));
+            cx.run_until_parked();
+        };
+        let is_said = |cx: &mut TestAppContext| {
+            app.state.read_with(cx, |state, _| {
+                let about = state.notice().map(|(notice, _)| &notice.about);
+                matches!(about, Some(About::StillConnected { vault, .. }) if *vault == one)
+            })
+        };
+        std::fs::create_dir_all(&settings).expect("a folder");
+        disconnect(cx);
+        assert!(is_said(cx));
+        std::fs::remove_dir(&settings).expect("it goes");
+        crate::sync::config::save(&icloud(&one)).expect("it is written");
+        if removes {
+            assert_eq!(app.remove("one", cx), Ok(()));
+        } else {
+            disconnect(cx);
+        }
+        app.state
+            .read_with(cx, |state, _| assert!(state.notice().is_none()));
     }
 }
 

@@ -540,6 +540,10 @@ vault_settings:
     unreadable:
       en: “%{vault}” is still connected. A file with sync settings cannot be read.
       de: „%{vault}“ ist noch verbunden. Eine Datei mit Angaben zum Abgleich ist nicht lesbar.
+    # The same once the file is gone. The settings lead on from there.
+    not_yet:
+      en: “%{vault}” is still connected.
+      de: „%{vault}“ ist noch verbunden.
     # The other notice. The vault still says that it is synced.
     data_stays:
       en: “%{vault}” is not fully disconnected. Its sync settings could not be deleted. Try again.

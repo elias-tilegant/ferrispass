@@ -25,7 +25,7 @@ pub use state::read;
 pub use state::{
     About, AnotherConnects, AppState, BiometricAttempt, BiometricLaunch, ConflictState,
     ConnectFlow, CopyValueKind, EditorDiscard, EditorSave, EditorState, EntryInVault,
-    FaviconDownloadStatus, FileState, HealthStamp, HideError, LibrarySelection, Notice,
+    FaviconDownloadStatus, FileState, HealthStamp, HideError, InTheWay, LibrarySelection, Notice,
     OpenVaultId, Overlay, PasswordChange, PasswordRefused, PreviousCopy, RemovalRefused,
     SaveStatus, ShownEntry, SignInAfterwards, StoredForVault, SyncActivity, SyncBinding,
     SyncFailure, SyncNeeds, SyncOverview, SyncQuestion, SyncStage, SyncStatus, SyncTone,

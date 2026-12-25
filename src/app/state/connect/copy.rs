@@ -484,7 +484,8 @@ impl AppState {
                         Left::Tied(place) if state.has_no_settings(&vault) => Left::Copy(place),
                         left => left,
                     };
-                    let (says, about) = left.says(&state.name_in_the_list(&vault));
+                    let name = state.name_in_the_list(&vault);
+                    let (says, about) = left.says(vault, &name);
                     state.leave_notice(says, about);
                 }
                 state.no_copy_is_left(number, cx);
@@ -589,7 +590,7 @@ fn leave(made: &SyncConfig) -> Option<Left> {
 }
 
 impl Left {
-    fn says(&self, vault: &str) -> (gpui::SharedString, About) {
+    fn says(&self, target: PathBuf, vault: &str) -> (gpui::SharedString, About) {
         match self {
             Self::Tied(_) => {
                 let says = crate::tr!("vault_settings.connect.stays", vault = vault);
@@ -609,7 +610,7 @@ impl Left {
                 );
                 (says, about_the_copy(place))
             }
-            Self::Sync(why) => says(why, vault),
+            Self::Sync(why) => says(why, target, vault),
         }
     }
 }

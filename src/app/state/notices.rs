@@ -26,11 +26,15 @@ pub enum About {
     /// A file that somebody may want to look at, such as a copy that stays.
     /// Without the file there is nothing to say.
     File(PathBuf),
-    /// A vault that somebody has removed and that is still in the list. `file`
-    /// is what stands in the way, if somebody can look at it.
+    /// A vault that somebody has removed and that is still in the list.
     StillListed {
         vault: PathBuf,
-        file: Option<PathBuf>,
+        file: Option<InTheWay>,
+    },
+    /// A vault that somebody has disconnected and that is still connected.
+    StillConnected {
+        vault: PathBuf,
+        file: Option<InTheWay>,
     },
     /// A vault that waits behind what somebody is in the middle of.
     Waits(PathBuf),
@@ -40,12 +44,22 @@ pub enum About {
     Settings,
 }
 
+/// A file that stood in the way of something and that somebody can look at.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InTheWay {
+    pub file: PathBuf,
+    /// What the notice says once the file is gone. What it is about is as
+    /// before.
+    pub without: SharedString,
+}
+
 impl About {
     /// Whether two notices are about one matter. Then the later one is right.
     fn is_the_same_matter(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Nothing, _) => false,
-            (Self::StillListed { vault, .. }, Self::StillListed { vault: other, .. }) => {
+            (Self::StillListed { vault, .. }, Self::StillListed { vault: other, .. })
+            | (Self::StillConnected { vault, .. }, Self::StillConnected { vault: other, .. }) => {
                 vault == other
             }
             (one, other) => one == other,
@@ -56,7 +70,8 @@ impl About {
 /// One of them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Notice {
-    /// Tells it from the others for as long as FerrisPass runs.
+    /// Tells it from the others for as long as FerrisPass runs, and from what it
+    /// said before: with other words it is another one to read.
     pub number: u64,
     pub text: SharedString,
     pub about: About,
@@ -70,7 +85,9 @@ pub(super) struct Notices {
 }
 
 impl Notices {
-    fn leave(&mut self, text: SharedString, about: About) {
+    /// `is_answer`: to a press on the notice itself. The same words are said
+    /// once more then.
+    fn leave(&mut self, text: SharedString, about: About, is_answer: bool) {
         // It can be like one in its words and like another in its matter. The
         // older one stays where it is, and the other goes.
         let mut stays = None;
@@ -79,6 +96,10 @@ impl Notices {
             is_new || *stays.get_or_insert(it.number) == it.number
         });
         if let Some(it) = (self.waiting.iter_mut()).find(|it| Some(it.number) == stays) {
+            if is_answer || (&it.text, &it.about) != (&text, &about) {
+                self.last += 1;
+                it.number = self.last;
+            }
             (it.text, it.about) = (text, about);
             return;
         }
@@ -114,7 +135,13 @@ impl AppState {
     /// Leaves a notice. The same sentence twice is one, and so are two about
     /// one matter.
     pub(crate) fn leave_notice(&mut self, text: impl Into<SharedString>, about: About) {
-        self.notices.leave(text.into(), about);
+        self.notices.leave(text.into(), about, false);
+    }
+
+    /// What came of a press on a notice. It is read out also if it is what the
+    /// notice has said all the time.
+    pub(crate) fn answer_in_the_notice(&mut self, text: impl Into<SharedString>, about: About) {
+        self.notices.leave(text.into(), about, true);
     }
 
     /// The same for one that nobody can do anything about.
@@ -145,6 +172,14 @@ impl AppState {
         });
     }
 
+    /// The sync of `vault` is being ended once more, and what comes of it is
+    /// said anew.
+    pub(super) fn sync_ends_again(&mut self, vault: &Path) {
+        self.notices.drop_where(
+            |about| matches!(about, About::StillConnected { vault: of, .. } if of == vault),
+        );
+    }
+
     /// `vault` is on the screen, so nobody has to be told where it is.
     pub(super) fn vault_is_shown(&mut self, vault: &Path) {
         self.notices
@@ -166,17 +201,24 @@ impl AppState {
 
     /// Looks whether the files that notices are about are still there. Somebody
     /// may have just deleted one in Finder. A disk that is not there right now
-    /// says nothing about its files. A file that stood in the way of a removal
-    /// and does no more leaves the removal to be done again. Whether a file was
-    /// gone.
+    /// says nothing about its files. A file that stood in the way of something
+    /// and does no more leaves that to be done again. Whether a file was gone.
     pub(crate) fn look_after_notices(&mut self, cx: &mut Context<Self>) -> bool {
         let is_gone = |file: &Path| !file.exists() && file.parent().is_some_and(Path::is_dir);
         let mut went = self
             .notices
             .drop_where(|about| matches!(about, About::File(file) if is_gone(file)));
-        for notice in &mut self.notices.waiting {
-            if let About::StillListed { file, .. } = &mut notice.about {
-                went |= file.take_if(|file| is_gone(file)).is_some();
+        let Notices { waiting, last } = &mut self.notices;
+        for notice in waiting {
+            let (About::StillListed { file, .. } | About::StillConnected { file, .. }) =
+                &mut notice.about
+            else {
+                continue;
+            };
+            if let Some(gone) = file.take_if(|it| is_gone(&it.file)) {
+                *last += 1;
+                (notice.number, notice.text) = (*last, gone.without);
+                went = true;
             }
         }
         if went {
