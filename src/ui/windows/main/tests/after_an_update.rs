@@ -1,5 +1,6 @@
 //! The first start after an update from 0.9.6, on the files that it leaves.
-//! They are written out here as 0.9.6 writes them.
+//! They are written out here as 0.9.6 writes them. Every field was compared
+//! with the types at the tag v0.9.6 that write them.
 
 use std::path::Path;
 use std::sync::Arc;
