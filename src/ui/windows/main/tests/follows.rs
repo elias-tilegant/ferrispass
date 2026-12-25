@@ -1,7 +1,10 @@
 //! Neither Tab nor an arrow key leads to something out of sight on the right
 //! side of the window, on whichever page the keyboard is.
 
+use std::collections::HashMap;
+
 use super::*;
+use crate::ui::vm::main::tests::differences as asked;
 
 impl App {
     /// The ring around what has the keyboard, if that is on the page and not
@@ -42,11 +45,27 @@ impl App {
         );
     }
 
+    /// Whether the keyboard is on one of the two that begin the block with the
+    /// answers.
+    fn is_at_the_answers(&self, cx: &mut TestAppContext) -> bool {
+        self.with(cx, |view, window, cx| {
+            if view.vm.difference().is_none() {
+                return false;
+            }
+            let stops = view.page_pane.read(cx).decides.stops();
+            stops.more.is_focused(window) || stops.first_answer.is_focused(window)
+        })
+    }
+
     /// Goes through the page with Tab and back again. Returns how many stops it
     /// has.
     #[track_caller]
     fn goes_through_the_page(&self, cx: &mut TestAppContext, case: &str) -> usize {
-        let mut stops = 0;
+        let (mut stops, mut is_over) = (0, true);
+        let end = |cx: &mut TestAppContext, is_over: bool| {
+            let block = self.at(cx, "fp-held-block").filter(|_| is_over);
+            block.map(|block| block.top())
+        };
         for _ in 0..200 {
             self.goes_on_with(cx, "tab");
             let ring = self.ring_on_the_page(cx);
@@ -57,11 +76,18 @@ impl App {
                 Some(ring) if stops == 0 && zone.contains(&ring.center()) => continue,
                 Some(_) => stops += 1,
             }
-            self.assert_the_ring_shows(cx, None, &format!("{case}, {stops} down"));
+            is_over &= !self.is_at_the_answers(cx);
+            let end = end(cx, is_over);
+            self.assert_the_ring_shows(cx, end, &format!("{case}, {stops} down"));
         }
+        let mut was_there = false;
         for back in 0..stops {
             self.goes_on_with(cx, "shift-tab");
-            self.assert_the_ring_shows(cx, None, &format!("{case}, {back} up"));
+            let is_there = self.is_at_the_answers(cx);
+            is_over |= was_there && !is_there;
+            was_there = is_there;
+            let end = end(cx, is_over);
+            self.assert_the_ring_shows(cx, end, &format!("{case}, {back} up"));
         }
         stops
     }
@@ -82,4 +108,25 @@ fn a_long_entry_goes_where_the_keyboard_goes(cx: &mut TestAppContext) {
     app.pick(cx, "Bookshop");
     let stops = app.goes_through_the_page(cx, "an entry");
     assert!(stops > 20, "{stops} stops");
+}
+
+/// What Tab leads to is never behind the answers either.
+#[gpui::test]
+fn nothing_has_the_keyboard_behind_the_answers(cx: &mut TestAppContext) {
+    let (vault, _) = asked::one_of_each();
+    let app = open(cx, vault);
+    app.lock_screen_is_gone(cx);
+    app.is_asked(cx, vec![asked::all_different()], HashMap::new());
+    for (width, height) in [(1_200., 800.), (900., 600.)] {
+        app.see(cx)
+            .simulate_resize(gpui::size(px(width), px(height)));
+        app.with(cx, |view, window, cx| {
+            view.open_differences(None, window, cx);
+        });
+        app.wait(cx, Duration::from_millis(400));
+        let case = format!("{width} x {height}");
+        assert!(app.at(cx, "fp-more-below").is_some(), "{case}");
+        let stops = app.goes_through_the_page(cx, &case);
+        assert!(stops > 10, "{case}: {stops} stops");
+    }
 }

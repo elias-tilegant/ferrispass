@@ -23,7 +23,7 @@ use zeroize::Zeroizing;
 use super::MainView;
 use super::at_once;
 use super::copy::{Face, FromSide};
-use super::differences::{Asking, CodeLine, Press, Reading};
+use super::differences::{Asking, CodeLine, Press, Reading, Stops};
 use super::entry::{ALWAYS, PagePane, says_of_a_copy};
 use super::list::difference_tile;
 use crate::app::services::one_time_code::{self, Copying};
@@ -31,7 +31,7 @@ use crate::keepass::merge::Side;
 use crate::keepass::merge::question::What;
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
-use crate::ui::ds::components::main_window::{EntryTile, FieldLine, LiveLine};
+use crate::ui::ds::components::main_window::{Edge, EntryTile, FieldLine, LiveLine};
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::vm::main::differences::{DifferencePage, Value};
 use crate::ui::vm::panel::{PanelError, web_url};
@@ -48,10 +48,13 @@ pub(super) struct Decides {
     /// Which question the rest is about.
     number: Option<u64>,
     reading: Reading,
+    /// What the last frame of the page says about what shows over the answers.
+    edge: Edge,
+    stops: Option<Stops>,
     codes: Vec<Code>,
     /// The stops for Tab of the copy buttons, so that the keyboard can come
     /// back to the one a copy was made with.
-    stops: Vec<((What, Side), FocusHandle)>,
+    copies: Vec<((What, Side), FocusHandle)>,
 }
 
 /// The line of a one-time code, which draws itself while it counts.
@@ -96,14 +99,19 @@ impl Decides {
         self.codes.len()
     }
 
+    #[cfg(test)]
+    pub fn stops(&self) -> &Stops {
+        self.stops.as_ref().expect("a question is on the page")
+    }
+
     /// Whether the answers to `page` lead to the rest of it.
     pub fn lead_on(&self, page: &DifferencePage) -> bool {
         self.reading.holds_back(page)
     }
 
     pub fn side_focus(&self, what: &What, side: Side) -> Option<&FocusHandle> {
-        let mut stops = self.stops.iter();
-        stops.find_map(|((of, at), focus)| ((of, *at) == (what, side)).then_some(focus))
+        let mut copies = self.copies.iter();
+        copies.find_map(|((of, at), focus)| ((of, *at) == (what, side)).then_some(focus))
     }
 
     /// This is the question on the page now, and these of its lines have a
@@ -115,10 +123,10 @@ impl Decides {
                 ..Self::default()
             };
         }
-        self.stops.retain(|(line, _)| lines.contains(line));
+        self.copies.retain(|(line, _)| lines.contains(line));
         for line in lines {
             if self.side_focus(&line.0, line.1).is_none() {
-                self.stops.push((line, cx.focus_handle()));
+                self.copies.push((line, cx.focus_handle()));
             }
         }
     }
@@ -163,6 +171,12 @@ impl PagePane {
         let lines = lines_of(&page).filter(|(what, side, _)| page.copies(what, *side));
         let lines = lines.map(|(what, side, _)| (what.clone(), side));
         self.decides.is_about(number, lines.collect(), cx);
+        self.decides.edge = Edge::default();
+        let stops = self.decides.stops.get_or_insert_with(|| Stops {
+            more: cx.focus_handle(),
+            first_answer: cx.focus_handle(),
+        });
+        let stops = stops.clone();
         let codes = lines_of(&page).filter(|(.., value)| **value == Value::Code);
         let codes: Vec<Side> = codes.map(|(_, side, _)| side).collect();
         self.has_codes(if counts { &codes } else { &[] }, window, cx);
@@ -190,13 +204,15 @@ impl PagePane {
             .vm
             .selected()
             .and_then(|key| view.vm.list()?.difference(key));
-        let pressed = this.clone();
+        let (pressed, read) = (this.clone(), this.clone());
         let asking = Asking {
             page: &page,
             shape,
             scroll: self.scroll_handle(),
             assistive: view.assistive,
             reading: &self.decides.reading,
+            edge: &self.decides.edge,
+            stops: &stops,
             entry_tile: &|| row.map_or_else(|| EntryTile::new(FpIcon::Key), difference_tile),
             shown: &shown,
             says_copy: &|line, what, side| {
@@ -208,6 +224,9 @@ impl PagePane {
                 let _ = pressed.update(cx, |main, cx| {
                     main.press_in_question(press, click, window, cx);
                 });
+            }),
+            on_read: Rc::new(move |window, cx| {
+                let _ = read.update(cx, |main, cx| main.go_to_the_answers(window, cx));
             }),
         };
         Some(in_question(asking.draw()))
@@ -343,14 +362,29 @@ impl MainView {
                 self.acted(window, cx);
             }
             Press::OpenWebsite => self.open_website_in_question(window, cx),
-            Press::ToTheEnd => self.page_pane.update(cx, |pane, cx| {
-                pane.scroll_handle().scroll_to_bottom();
+            Press::ReadOn => self.page_pane.update(cx, |pane, cx| {
+                pane.decides.edge.read_on(pane.scroll_handle(), window);
                 cx.notify();
             }),
             Press::GoOn => self.go_on_deciding(click, window, cx),
             Press::Later => {}
         }
         self.back_to_the_list(click, window, cx);
+    }
+
+    /// The verb that led on is gone, and the keyboard was on it. It goes to the
+    /// first answer. The next press was still for the verb, so the answers
+    /// count a moment later, also when they had not waited.
+    fn go_to_the_answers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        let first = self.page_pane.update(cx, |pane, _| {
+            pane.shown_answers.waits_again(now);
+            let stops = pane.decides.stops.as_ref();
+            stops.map(|stops| stops.first_answer.clone())
+        });
+        if let Some(first) = first {
+            window.focus(&first, cx);
+        }
     }
 
     fn has_answer(&self, side: Side) -> bool {

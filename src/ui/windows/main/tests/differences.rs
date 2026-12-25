@@ -8,14 +8,14 @@ use std::rc::Rc;
 use gpui::{AnyElement, ScrollHandle, VisualTestContext};
 use zeroize::Zeroizing;
 
-use super::super::differences::{Asking, CodeLine, Press, Reading, id_of, own_picture};
+use super::super::differences::{Asking, CodeLine, Press, Reading, Stops, id_of, own_picture};
 use super::*;
 use crate::app::read::VaultSession;
 use crate::app::settings::TextSize;
 use crate::keepass::merge::Side;
 use crate::keepass::merge::question::{Question, What};
 use crate::ui::ds;
-use crate::ui::ds::components::main_window::{EntryShape, EntryTile, heard};
+use crate::ui::ds::components::main_window::{Edge, EntryShape, EntryTile, heard};
 use crate::ui::ds::components::probe;
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::vm::main::EntryKey;
@@ -53,6 +53,7 @@ struct Drawn<'a> {
     height: Rc<Cell<f32>>,
     /// Whether the answers waited, in each frame so far.
     waited: Rc<RefCell<Vec<bool>>>,
+    stops: Stops,
 }
 
 fn drawn(cx: &mut TestAppContext, page: DifferencePage, look: Look) -> Drawn<'_> {
@@ -61,7 +62,12 @@ fn drawn(cx: &mut TestAppContext, page: DifferencePage, look: Look) -> Drawn<'_>
     let height = Rc::new(Cell::new(look.height));
     let waited = Rc::new(RefCell::new(Vec::new()));
     let reading = Reading::default();
+    let stops = cx.update(|cx| Stops {
+        more: cx.focus_handle(),
+        first_answer: cx.focus_handle(),
+    });
     let cx = probe::window(cx, {
+        let stops = stops.clone();
         let (presses, scroll) = (presses.clone(), scroll.clone());
         let (height, waited) = (height.clone(), waited.clone());
         move |window, _| {
@@ -71,7 +77,7 @@ fn drawn(cx: &mut TestAppContext, page: DifferencePage, look: Look) -> Drawn<'_>
                 ..look
             };
             let presses = presses.clone();
-            let asks = asking(&page, look, &scroll, &reading, presses, &waited);
+            let asks = asking(&page, look, &scroll, (&reading, &stops), presses, &waited);
             div()
                 .w(px(look.width))
                 .h(px(look.height))
@@ -85,6 +91,7 @@ fn drawn(cx: &mut TestAppContext, page: DifferencePage, look: Look) -> Drawn<'_>
         scroll,
         height,
         waited,
+        stops,
     }
 }
 
@@ -92,7 +99,7 @@ fn asking(
     page: &DifferencePage,
     look: Look,
     scroll: &ScrollHandle,
-    reading: &Reading,
+    (reading, stops): (&Reading, &Stops),
     presses: Presses,
     waited: &RefCell<Vec<bool>>,
 ) -> AnyElement {
@@ -115,11 +122,14 @@ fn asking(
         scroll,
         assistive: false,
         reading,
+        edge: &Edge::default(),
+        stops,
         entry_tile: &|| EntryTile::new(FpIcon::TypeWeb),
         shown: &shown,
         says_copy: &|line, _, _| line,
         code: &code,
         on_press: Rc::new(move |press, _, _, _| presses.borrow_mut().push(press)),
+        on_read: Rc::new(|_, _| {}),
     };
     waited.borrow_mut().push(reading.holds_back(page));
     asking.draw()
@@ -159,6 +169,22 @@ impl Drawn<'_> {
         }
         self.presses.take()
     }
+
+    /// Presses both answers, and what says that something is hidden if it is
+    /// there. All of them are at the lower edge, so nothing scrolls for it.
+    fn press_what_is_held(&mut self) -> Vec<Press> {
+        let first = self.stops.first_answer.clone();
+        self.cx.update(|window, cx| window.focus(&first, cx));
+        heard::press(self.cx, "space");
+        self.cx.update(|window, cx| window.focus_next(cx));
+        heard::press(self.cx, "space");
+        if self.hides_something() {
+            let more = self.stops.more.clone();
+            self.cx.update(|window, cx| window.focus(&more, cx));
+            heard::press(self.cx, "space");
+        }
+        self.presses.take()
+    }
 }
 
 /// Questions of every kind.
@@ -187,7 +213,7 @@ fn said(press: &Press) -> (&'static str, Option<Side>, bool) {
         Press::Copy(what, side) => ("copy", Some(*side), *what == What::Password),
         Press::Answer(side) => ("answer", Some(*side), false),
         Press::OpenWebsite => ("website", None, false),
-        Press::ToTheEnd => ("end", None, false),
+        Press::ReadOn => ("on", None, false),
         Press::GoOn => ("next", None, false),
         Press::Later => ("later", None, false),
     }
@@ -395,10 +421,14 @@ fn only_a_page_that_goes_on_waits(cx: &mut TestAppContext) {
             let heard = page.heard();
             let says = heard.iter().any(|node| node.value.contains(&*look_first));
             assert_eq!(says, hides, "{at}");
-            let presses = page.press_all();
-            let answers = presses.iter().filter(|press| said(press).0 == "answer");
-            assert_eq!(answers.count(), if hides { 0 } else { 2 }, "{at}");
-            assert_eq!(presses.contains(&Press::ToTheEnd), hides, "{at}");
+            let presses = page.press_what_is_held();
+            let kinds: Vec<_> = presses.iter().map(|press| said(press).0).collect();
+            let expected = if hides {
+                &["on"; 3][..]
+            } else {
+                &["answer"; 2]
+            };
+            assert_eq!(kinds, expected, "{at}");
         }
     }
     assert!(seen[0] > 10 && seen[1] > 10, "both were drawn: {seen:?}");
@@ -440,9 +470,9 @@ fn a_page_that_loses_nothing_does_not_wait(cx: &mut TestAppContext) {
     let mut page = drawn(cx, asks, low);
     assert!(page.hides_something());
     assert!(!page.waited.borrow().contains(&true));
-    let presses = page.press_all();
-    let answers = presses.iter().filter(|press| said(press).0 == "answer");
-    assert_eq!(answers.count(), 2);
+    let presses = page.press_what_is_held();
+    let kinds: Vec<_> = presses.iter().map(|press| said(press).0).collect();
+    assert_eq!(kinds, ["answer", "answer", "on"]);
 }
 
 /// Somebody who has scrolled to the end, or has made the window larger, has
@@ -529,9 +559,13 @@ fn how_much_is_hidden_comes_before_the_answers(cx: &mut TestAppContext) {
     let heard = page.heard();
     let names = heard::names(&heard);
     assert!(names.iter().any(|name| name.ends_with(" more details")));
-    let presses = page.press_all();
-    let end = presses.iter().position(|press| *press == Press::ToTheEnd);
-    assert!(presses[end.expect("it leads there") + 1] == Press::Answer(Side::Local));
+    let (first, more) = (page.stops.first_answer.clone(), page.stops.more.clone());
+    let is_before = page.cx.update(|window, cx| {
+        window.focus(&first, cx);
+        window.focus_prev(cx);
+        more.is_focused(window)
+    });
+    assert!(is_before, "Shift-Tab goes from the first answer to it");
 }
 
 /// A one-time code is covered on both sides, with the time it has left, and

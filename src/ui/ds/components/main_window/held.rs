@@ -9,17 +9,17 @@
 //!
 //! What has to be read before somebody answers reports to an [`Edge`], and
 //! the block says how much of it is still hidden: [`MoreBelow`] stands on the
-//! line over it, where the page fades, and leads there. All of this is known
-//! once the page is laid out and costs no second frame.
+//! line over it, where the page fades, and leads on, [`Edge::read_on`]. All of
+//! this is known once the page is laid out and costs no second frame.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, ClickEvent, Div, Element, ElementId, GlobalElementId,
-    HitboxBehavior, Hsla, InspectorElementId, InteractiveElement as _, IntoElement, LayoutId,
-    ParentElement as _, Pixels, RenderOnce, SharedString, Styled as _, Window, canvas, div, fill,
-    point, px, size,
+    AnyElement, App, AvailableSpace, Bounds, ClickEvent, Div, Element, ElementId, FocusHandle,
+    GlobalElementId, HitboxBehavior, Hsla, InspectorElementId, InteractiveElement as _,
+    IntoElement, LayoutId, ParentElement as _, Pixels, RenderOnce, ScrollHandle, SharedString,
+    Styled as _, Window, canvas, div, fill, point, px, size,
 };
 
 use super::EntryShape;
@@ -29,7 +29,7 @@ use super::fold::FOLD;
 use super::name::fade_down;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::tokens::dimension;
-use crate::ui::ds::typography::u;
+use crate::ui::ds::typography::{TextStyle, u};
 
 /// How far the block reaches beyond the column, in pixels: over the light
 /// under the pointer and the focus ring of the lines behind it.
@@ -66,6 +66,18 @@ impl Edge {
             |_, (), _, _| {},
         );
         part.relative().child(end.absolute().inset_0())
+    }
+
+    /// Goes on down `page` by what can be read over the block, less a line, so
+    /// that nobody loses the place. However long a page is, all of it was on
+    /// the screen when this comes to its end.
+    pub fn read_on(&self, page: &ScrollHandle, window: &Window) {
+        let points = |points| u(points).to_pixels(window.rem_size());
+        let (over, _) = self.room(page.bounds());
+        let line = points(TextStyle::Body.line_height());
+        let by = (over.size.height - points(FOLD) - line).max(line);
+        let at = page.offset();
+        page.set_offset(point(at.x, (at.y - by).max(-page.max_offset().y)));
     }
 
     /// Whether the block stands at the edge and not in its place, in the
@@ -263,8 +275,14 @@ impl<P: Fn(Bounds<Pixels>, &mut Window) + 'static> Element for Held<P> {
         let ring_behind = window.take_autoscroll();
         // Before the answers, for Tab and for VoiceOver.
         let below = self.edge.0.below.get();
-        let more = self.more.take().filter(|_| below > 0);
-        self.said = more.map(|more| more.on_the_line(below, bounds, self.ground, window, cx));
+        let more = self.more.take();
+        self.said = more.and_then(|more| {
+            if below == 0 {
+                more.goes_away(window, cx);
+                return None;
+            }
+            Some(more.on_the_line(below, bounds, self.ground, window, cx))
+        });
         window.with_element_offset(point(px(0.), up), |window| self.block.prepaint(window, cx));
         // The keyboard in a block at the edge is in view.
         let ring_here = window.take_autoscroll().filter(|_| !self.edge.holds());
@@ -303,12 +321,15 @@ type Words = Box<dyn Fn(usize) -> (SharedString, SharedString)>;
 
 type Leads = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
+type Gone = Box<dyn FnOnce(&mut Window, &mut App)>;
+
 /// How much of what has to be read is hidden behind the block, as a verb that
-/// leads there: "3 more". VoiceOver reads all of the words. With nothing
-/// hidden it is not there.
+/// leads on: "3 more". VoiceOver reads all of the words. With nothing hidden it
+/// is not there.
 pub struct MoreBelow {
     words: Words,
     leads: Leads,
+    stop: Option<(FocusHandle, Gone)>,
 }
 
 impl MoreBelow {
@@ -319,6 +340,26 @@ impl MoreBelow {
         Self {
             words: Box::new(words),
             leads: Box::new(leads),
+            stop: None,
+        }
+    }
+
+    /// `focus` is the stop of the verb for Tab, and `gone` runs after a frame
+    /// without the verb if the keyboard was on it. It has to give the keyboard
+    /// to something else.
+    pub fn when_gone(
+        mut self,
+        focus: FocusHandle,
+        gone: impl FnOnce(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.stop = Some((focus, Box::new(gone)));
+        self
+    }
+
+    fn goes_away(self, window: &mut Window, cx: &mut App) {
+        let stop = self.stop.filter(|(focus, _)| focus.is_focused(window));
+        if let Some((_, gone)) = stop {
+            window.defer(cx, gone);
         }
     }
 
@@ -339,6 +380,10 @@ impl MoreBelow {
             .tone(VerbTone::Primary)
             .leads_down()
             .on_click(self.leads);
+        let verb = match self.stop {
+            Some((focus, _)) => verb.focus_handle(focus),
+            None => verb,
+        };
         let mut said = div()
             .debug_selector(|| "fp-more-below".into())
             .flex()
@@ -374,6 +419,9 @@ mod tests {
         seen: Rc<RefCell<Vec<usize>>>,
         behind: Rc<Cell<usize>>,
         led: Rc<Cell<usize>>,
+        edge: Rc<RefCell<Edge>>,
+        stop: FocusHandle,
+        gone: Rc<Cell<usize>>,
     }
 
     /// A page of 400 with `parts` parts of 100, the block, and 60 after it.
@@ -383,14 +431,21 @@ mod tests {
             seen: Rc::default(),
             behind: Rc::default(),
             led: Rc::default(),
+            edge: Rc::default(),
+            stop: cx.update(|cx| cx.focus_handle()),
+            gone: Rc::default(),
         };
         let (scroll, seen) = (shown.scroll.clone(), shown.seen.clone());
         let (behind, led) = (shown.behind.clone(), shown.led.clone());
+        let (last, stop) = (shown.edge.clone(), shown.stop.clone());
+        let gone = shown.gone.clone();
         let cx = probe::window(cx, move |_, _| {
             let shape = EntryShape::for_width(px(628.), px(13.));
             let edge = Edge::default();
+            last.replace(edge.clone());
             let seen = seen.clone();
             let led = led.clone();
+            let gone = gone.clone();
             let mut column = EntryColumn::new("entry", "Entry", shape)
                 .scroll(&scroll)
                 .edge(&edge);
@@ -409,7 +464,8 @@ mod tests {
                     (whole.into(), format!("{more} more").into())
                 },
                 move |_, _, _| led.set(led.get() + 1),
-            );
+            )
+            .when_gone(stop.clone(), move |_, _| gone.set(gone.get() + 1));
             let block = HeldBlock::new(&edge, shape)
                 .child(div().w_full().h(px(40.)))
                 .more(more)
@@ -435,6 +491,59 @@ mod tests {
             window.refresh();
             window.draw(cx).clear(cx);
         });
+    }
+
+    /// The verb leads on by what can be read over the block and no further, so
+    /// each part of a long page was on the screen, and the end is reached.
+    #[gpui::test]
+    fn reading_on_leaves_nothing_out(cx: &mut TestAppContext) {
+        for parts in [5, 20] {
+            let (cx, shown) = page(cx, parts);
+            let (fold, line) = cx.update(|window, _| {
+                let points = |points| u(points).to_pixels(window.rem_size());
+                (points(FOLD), points(TextStyle::Body.line_height()))
+            });
+            let top = shown.scroll.bounds().top();
+            // How far down the page has been seen, from its beginning.
+            let mut seen = line;
+            let mut presses = 0;
+            loop {
+                let start = -shown.scroll.offset().y;
+                assert!(
+                    start + line <= seen + px(0.1),
+                    "{parts} parts, press {presses}"
+                );
+                let block = at(cx, "fp-held-block");
+                seen = start + block.top() - fold - top;
+                if shown.seen.borrow().last() == Some(&0) {
+                    break;
+                }
+                let edge = shown.edge.borrow().clone();
+                cx.update(|window, _| edge.read_on(&shown.scroll, window));
+                let y = -f32::from(shown.scroll.offset().y);
+                scroll_to(cx, &shown, y);
+                assert!(px(y) > start, "{parts} parts: it goes on");
+                presses += 1;
+            }
+            assert_eq!(presses > 2, parts == 20, "{presses} for {parts} parts");
+        }
+    }
+
+    /// Whatever takes the verb away, the keyboard is told where to go, and
+    /// only if it was there.
+    #[gpui::test]
+    fn the_verb_says_that_it_is_gone(cx: &mut TestAppContext) {
+        let (cx, shown) = page(cx, 6);
+        let all = f32::from(shown.scroll.max_offset().y);
+        scroll_to(cx, &shown, all);
+        assert_eq!(shown.gone.get(), 0, "the keyboard is somewhere else");
+        scroll_to(cx, &shown, 0.);
+        cx.update(|window, cx| window.focus(&shown.stop, cx));
+        scroll_to(cx, &shown, 1.);
+        assert_eq!(shown.gone.get(), 0, "it is still there");
+        scroll_to(cx, &shown, all);
+        cx.run_until_parked();
+        assert!(shown.gone.get() > 0);
     }
 
     /// Where everything has room, the block follows what it is about.

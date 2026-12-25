@@ -10,7 +10,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, ClickEvent, ElementId, InteractiveElement as _, IntoElement,
+    AnyElement, App, ClickEvent, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
     KeyboardClickEvent, ParentElement as _, ScrollHandle, SharedString, Styled as _, Window, div,
     prelude::FluentBuilder as _,
 };
@@ -40,8 +40,8 @@ pub(super) enum Press {
     Copy(What, Side),
     Answer(Side),
     OpenWebsite,
-    /// Leads to the end of the page, where all of it was on the screen.
-    ToTheEnd,
+    /// Leads on down the page, until all of it was on the screen.
+    ReadOn,
     /// Leads to the next question, once this one has an answer.
     GoOn,
     Later,
@@ -69,6 +69,9 @@ impl Stands {
 }
 
 type OnPress = Rc<dyn Fn(Press, &ClickEvent, &mut Window, &mut App)>;
+
+/// Runs once nothing is hidden any more.
+type OnRead = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// Whether all of a page was on the screen, as its frames have said. Whoever
 /// shows the page keeps one for each question, and takes a new one when
@@ -148,6 +151,9 @@ pub(super) struct Asking<'a> {
     pub scroll: &'a ScrollHandle,
     pub assistive: bool,
     pub reading: &'a Reading,
+    /// What the page and its answers know of each other in this frame.
+    pub edge: &'a Edge,
+    pub stops: &'a Stops,
     /// The picture of the entry in the list. A folder and the vault have
     /// their own.
     pub entry_tile: &'a dyn Fn() -> EntryTile,
@@ -158,6 +164,17 @@ pub(super) struct Asking<'a> {
     /// Draws the line of a one-time code, which counts down by itself.
     pub code: &'a dyn Fn(CodeLine) -> AnyElement,
     pub on_press: OnPress,
+    /// Runs when nothing is hidden any more and the keyboard was on the verb
+    /// that led on.
+    pub on_read: OnRead,
+}
+
+/// The stops for Tab that the keyboard is moved between.
+#[derive(Clone)]
+pub(super) struct Stops {
+    /// The verb that says how much is hidden and leads on.
+    pub more: FocusHandle,
+    pub first_answer: FocusHandle,
 }
 
 /// An element by what it stands for. An own field can have any name, so the
@@ -191,7 +208,7 @@ impl Asking<'_> {
 
     pub fn draw(&self) -> AnyElement {
         let (page, shape) = (self.page, self.shape);
-        let edge = Edge::default();
+        let edge = self.edge;
         let later = QuietVerb::new("difference-later", tr!("save.two_versions.later"))
             .keys("escape")
             .edged()
@@ -237,10 +254,12 @@ impl Asking<'_> {
                 let all = tp!("differences.more", count);
                 (all, tr!("differences.more_in_short", count = count))
             },
-            self.on(Press::ToTheEnd),
+            self.on(Press::ReadOn),
         );
+        let read = Rc::clone(&self.on_read);
+        let more = more.when_gone(self.stops.more.clone(), move |window, cx| read(window, cx));
         let reading = self.reading.clone();
-        let asks = HeldBlock::new(&edge, shape)
+        let asks = HeldBlock::new(edge, shape)
             .child(self.answers())
             .more(more)
             .on_seen(move |hidden, window, cx| {
@@ -255,7 +274,7 @@ impl Asking<'_> {
         let column = EntryColumn::new("main-difference", tr!("differences.name"), shape)
             .verbs([later.into_any_element()])
             .scroll(self.scroll)
-            .edge(&edge)
+            .edge(edge)
             .child(top)
             .child(
                 body(shape)
@@ -472,10 +491,14 @@ impl Asking<'_> {
             let drawn = Answer::new(id, answer.label.clone(), answer.says.clone())
                 .chosen(answer.chosen)
                 .on_click(self.on(if waits {
-                    Press::ToTheEnd
+                    Press::ReadOn
                 } else {
                     Press::Answer(answer.side)
                 }));
+            let drawn = match at {
+                0 => drawn.focus_handle(self.stops.first_answer.clone()),
+                _ => drawn,
+            };
             at += 1;
             // The answer that deletes stands beside the one that keeps
             // everything, and is quieter.

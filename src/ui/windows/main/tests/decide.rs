@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use zeroize::Zeroizing;
 
-use super::super::differences::Press;
+use super::super::differences::{Press, Stops};
 use super::differences_list::to_decide;
 use super::*;
 use crate::app::actions::{CopyPassword, CopyUsername, MainShowPassword};
@@ -79,6 +79,27 @@ impl App {
             let stop = stop.clone();
             window.focus(&stop, cx);
         });
+    }
+
+    fn in_a_small_window(&self, cx: &mut TestAppContext) {
+        let least = gpui::size(px(LEAST_SIZE.0), px(LEAST_SIZE.1));
+        self.see(cx).simulate_resize(least);
+        cx.run_until_parked();
+    }
+
+    /// Puts the keyboard on "3 more", as Tab does.
+    fn focus_the_verb_that_leads_on(&self, cx: &mut TestAppContext) {
+        self.keys(cx, "tab");
+        self.with(cx, |view, window, cx| {
+            let more = view.page_pane.read(cx).decides.stops().more.clone();
+            window.focus(&more, cx);
+        });
+    }
+
+    fn is_at(&self, cx: &mut TestAppContext, stop: fn(&Stops) -> &FocusHandle) -> bool {
+        self.with(cx, |view, window, cx| {
+            stop(view.page_pane.read(cx).decides.stops()).is_focused(window)
+        })
     }
 
     fn answer_on_the_page(&self, cx: &mut TestAppContext) -> Option<Side> {
@@ -483,15 +504,21 @@ fn an_answer_is_not_for_what_came_since(cx: &mut TestAppContext) {
 }
 
 /// Where a side would be gone, an answer waits until all of it was on the
-/// screen. A click on it leads there, and another question begins anew.
+/// screen. A click on it leads on, and another question begins anew.
 #[gpui::test]
 fn an_answer_waits_for_the_rest(cx: &mut TestAppContext) {
     let app = asks(cx, vec![asked::all_different_without_versions()]);
+    app.in_a_small_window(cx);
     let goes_on = |cx: &mut TestAppContext| app.at(cx, "fp-more-below").is_some();
-    assert!(goes_on(cx));
-    app.click_on(cx, "fp-answer-1");
-    assert_eq!(app.answer_on_the_page(cx), None);
-    assert!(!goes_on(cx), "it leads to the end");
+    let mut presses = 0;
+    while goes_on(cx) {
+        app.wait(cx, A_MOMENT);
+        app.click_on(cx, "fp-answer-1");
+        assert_eq!(app.answer_on_the_page(cx), None);
+        presses += 1;
+        assert!(presses < 10, "it leads on");
+    }
+    assert!(presses > 1, "this page is longer than two views");
     // The second half of a double click. The question has been there for long,
     // but not its answers.
     app.wait(cx, Duration::from_millis(200));
@@ -505,6 +532,59 @@ fn an_answer_waits_for_the_rest(cx: &mut TestAppContext) {
     app.scroll_page(cx, -4_000.);
     app.click_on(cx, "fp-answer-0");
     assert_eq!(app.answer_on_the_page(cx), Some(Side::Local));
+}
+
+/// The verb that says how much is hidden goes once nothing is. The keyboard was
+/// on it, so it goes to the first answer, and a press right after that was
+/// still for the verb.
+#[track_caller]
+fn goes_on_to_the_answers(cx: &mut TestAppContext, question: Question) {
+    let app = asks(cx, vec![question]);
+    app.in_a_small_window(cx);
+    app.wait(cx, A_MOMENT);
+    app.focus_the_verb_that_leads_on(cx);
+    let mut presses = 0;
+    while app.is_at(cx, |stops| &stops.more) {
+        app.tap(cx, "space");
+        presses += 1;
+        assert!(presses < 10, "it leads on");
+    }
+    assert!(presses > 1, "this page is longer than two views");
+    assert!(app.at(cx, "fp-more-below").is_none());
+    assert!(app.is_at(cx, |stops| &stops.first_answer));
+    app.tap(cx, "space");
+    assert_eq!(app.answer_on_the_page(cx), None);
+    app.wait(cx, A_MOMENT);
+    app.tap(cx, "space");
+    assert!(app.answer_on_the_page(cx).is_some());
+}
+
+#[gpui::test]
+fn the_keyboard_goes_on_to_answers_that_waited(cx: &mut TestAppContext) {
+    goes_on_to_the_answers(cx, asked::all_different_without_versions());
+}
+
+#[gpui::test]
+fn the_keyboard_goes_on_to_answers_that_did_not_wait(cx: &mut TestAppContext) {
+    goes_on_to_the_answers(cx, asked::all_different());
+}
+
+/// The same when the wheel takes the verb away. Where it stays, the keyboard
+/// does, and what the wheel does is nothing to a keyboard somewhere else.
+#[gpui::test]
+fn the_wheel_does_not_leave_the_keyboard_on_nothing(cx: &mut TestAppContext) {
+    let app = asks(cx, vec![asked::all_different()]);
+    app.in_a_small_window(cx);
+    app.focus_the_verb_that_leads_on(cx);
+    app.scroll_page(cx, 40.);
+    assert!(app.is_at(cx, |stops| &stops.more));
+    app.scroll_page(cx, 4_000.);
+    assert!(app.is_at(cx, |stops| &stops.first_answer));
+
+    app.scroll_page(cx, -4_000.);
+    app.focus_copy_of(cx, &What::Password, Side::Remote);
+    app.scroll_page(cx, 4_000.);
+    assert!(!app.is_at(cx, |stops| &stops.first_answer));
 }
 
 /// While somebody compares both passwords, a sync brings another one that is as
@@ -552,10 +632,16 @@ fn an_answer_that_was_given_does_not_spare_the_rest(cx: &mut TestAppContext) {
     app.click_on(cx, "fp-answer-1");
     assert_eq!(app.answer_on_the_page(cx), Some(Side::Remote));
     app.keys(cx, "down up");
-    app.wait(cx, A_MOMENT);
-    app.click_on(cx, "fp-answer-0");
-    assert_eq!(app.answer_on_the_page(cx), Some(Side::Remote));
-    app.wait(cx, A_MOMENT);
+    let goes_on = |cx: &mut TestAppContext| app.at(cx, "fp-more-below").is_some();
+    assert!(goes_on(cx));
+    for _ in 0..10 {
+        app.wait(cx, A_MOMENT);
+        if !goes_on(cx) {
+            break;
+        }
+        app.click_on(cx, "fp-answer-0");
+        assert_eq!(app.answer_on_the_page(cx), Some(Side::Remote));
+    }
     app.click_on(cx, "fp-answer-0");
     assert_eq!(app.answer_on_the_page(cx), Some(Side::Local));
 }
