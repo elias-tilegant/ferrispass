@@ -563,9 +563,14 @@ impl QuietVerb {
 
     /// The same words wherever it stands. The label is there for VoiceOver and
     /// in the tooltip.
-    pub fn always_short(mut self, words: impl Into<SharedString>) -> Self {
+    pub fn always_short(self, words: impl Into<SharedString>) -> Self {
+        self.short(words).in_few_words()
+    }
+
+    /// With the short words from the start, if it has any.
+    pub(super) fn in_few_words(mut self) -> Self {
         self.narrow = true;
-        self.short(words)
+        self
     }
 
     /// The verb as it stands in an entry of `shape`: with the short words

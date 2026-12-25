@@ -81,6 +81,11 @@ impl SaveButton {
         self
     }
 
+    /// It says more than "Save".
+    fn says_more(&self) -> bool {
+        (self.short.as_ref()).is_some_and(|short| *short != self.press.name)
+    }
+
     pub fn accessibility_id(mut self, id: AccessibilityId) -> Self {
         self.press = self.press.identified(id);
         self
@@ -285,10 +290,17 @@ impl RenderOnce for EditBar {
                 verbs.push(close.description(words.clone()));
             }
         }
+        // Three long answers are more than a row holds before the entry is
+        // narrow, so the button keeps its words and the others give way.
+        let button_says_more = self.save.as_ref().is_some_and(SaveButton::says_more);
+        let gives_way = shape.tight() && button_says_more && matches!(self.says, Says::Asks(_));
         let verbs: Vec<_> = verbs
             .into_iter()
             .map(|verb| {
                 let verb = verb.in_shape(shape);
+                if gives_way {
+                    return verb.in_few_words();
+                }
                 if shape.narrow() {
                     verb.keys_unseen()
                 } else {
@@ -595,6 +607,54 @@ mod tests {
             if !under {
                 assert!(question.right() <= verbs.left(), "{step}");
             }
+        }
+    }
+
+    /// What a save does to an entry that was deleted takes many words. In an
+    /// entry that is not narrow the answers stand in one row all the same, and
+    /// "keep" has its long words wherever there is room for them.
+    #[gpui::test]
+    fn the_answers_stand_in_one_row(cx: &mut TestAppContext) {
+        for (width, points, fewer) in [
+            (521., 13., true),
+            (600., 13., true),
+            (602., 15., true),
+            (628., 15., true),
+            (601., 13., false),
+            (628., 13., false),
+            (694., 15., false),
+        ] {
+            let mut keep = |words: &'static str| {
+                let cx = probe::window(cx, move |window, _| {
+                    window.set_rem_size(px(points));
+                    let shape = EntryShape::for_width(px(width), px(points));
+                    let bar = EditBar::asks(
+                        "bar",
+                        shape,
+                        "Erst sichern?",
+                        QuietVerb::new("discard", "Verwerfen").keys("cmd-backspace"),
+                        QuietVerb::new("keep", "Weiter bearbeiten").short("Bleiben"),
+                        SaveButton::new("save", words).short("Sichern"),
+                    );
+                    div()
+                        .debug_selector(|| "whole".into())
+                        .w(px(width - 2. * shape.margin()))
+                        .child(bar)
+                        .into_any_element()
+                });
+                let whole = cx.debug_bounds("whole").expect("the bar");
+                let verbs = cx.debug_bounds("fp-edit-verbs").expect("the answers");
+                let keep = cx.debug_bounds("fp-quiet-verb").expect("the last verb");
+                let save = cx.debug_bounds("fp-save-button").expect("the button");
+                let step = format!("{width} at {points}: {keep:?} {save:?}");
+                assert_eq!(keep.center().y, save.center().y, "{step}");
+                assert!(keep.right() <= save.left(), "{step}");
+                assert!(verbs.left() >= whole.left(), "{step}");
+                assert!(save.right() <= whole.right() + px(0.5), "{step}");
+                keep.size.width
+            };
+            let (beside_many, beside_few) = (keep("Wiederherstellen und sichern"), keep("Sichern"));
+            assert_eq!(beside_many < beside_few, fewer, "{width} at {points}");
         }
     }
 
