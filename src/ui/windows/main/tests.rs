@@ -16,6 +16,7 @@ mod differences_list;
 mod drag;
 mod drawing;
 mod files;
+mod first_frame;
 mod first_star;
 mod folders;
 mod follows;

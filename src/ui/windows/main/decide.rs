@@ -288,9 +288,7 @@ impl MainView {
     ) {
         self.stop_waiting(cx);
         self.page_pane.update(cx, |pane, _| pane.begin_again());
-        let around = window.context_stack();
-        let was_here = around.iter().any(|context| context.contains(QUESTION));
-        if !by_hand && was_here {
+        if !by_hand && self.keys_were_in(QUESTION, window) {
             self.take_focus(window, cx);
         }
     }

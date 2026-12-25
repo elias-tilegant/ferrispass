@@ -21,26 +21,29 @@ const FROM_THE_LIST: [&str; 3] = ["star", "duplicate", "move"];
 /// ⌘C on the page about a version is there for the text somebody selects.
 const TEXT: [&str; 1] = ["user"];
 
+/// What the last frame of the window offers.
+pub(super) fn offered_in(window: &Window, cx: &gpui::App) -> Vec<&'static str> {
+    let commands: [(&'static str, &dyn gpui::Action); 10] = [
+        ("user", &CopyUsername),
+        ("password", &CopyPassword),
+        ("code", &CopyCode),
+        ("address", &CopyUrl),
+        ("type", &PerformAutoTypeForSelected),
+        ("edit", &EditEntry),
+        ("delete", &DeleteEntry),
+        ("star", &MainToggleStar),
+        ("duplicate", &DuplicateEntry),
+        ("move", &MoveEntryToGroup),
+    ];
+    let there = |it: &(_, &dyn gpui::Action)| window.is_action_available(it.1, cx);
+    let there = commands.into_iter().filter(there);
+    there.map(|(name, _)| name).collect()
+}
+
 impl App {
-    fn offered(&self, cx: &mut TestAppContext) -> Vec<&'static str> {
-        let commands: [(&'static str, &dyn gpui::Action); 10] = [
-            ("user", &CopyUsername),
-            ("password", &CopyPassword),
-            ("code", &CopyCode),
-            ("address", &CopyUrl),
-            ("type", &PerformAutoTypeForSelected),
-            ("edit", &EditEntry),
-            ("delete", &DeleteEntry),
-            ("star", &MainToggleStar),
-            ("duplicate", &DuplicateEntry),
-            ("move", &MoveEntryToGroup),
-        ];
+    pub(super) fn offered(&self, cx: &mut TestAppContext) -> Vec<&'static str> {
         self.window
-            .update(cx, |_, window, cx| {
-                let there = |it: &(_, &dyn gpui::Action)| window.is_action_available(it.1, cx);
-                let there = commands.into_iter().filter(there);
-                there.map(|(name, _)| name).collect()
-            })
+            .update(cx, |_, window, cx| offered_in(window, cx))
             .expect("the window")
     }
 
@@ -50,7 +53,7 @@ impl App {
     }
 }
 
-const ALL: [&[&str]; 3] = [&ANYWHERE, &EITHER, &FROM_THE_LIST];
+pub(super) const ALL: [&[&str]; 3] = [&ANYWHERE, &EITHER, &FROM_THE_LIST];
 
 #[gpui::test]
 fn nothing_is_offered_without_an_entry(cx: &mut TestAppContext) {
