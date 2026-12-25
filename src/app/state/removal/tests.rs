@@ -591,12 +591,12 @@ fn the_vault_in_front_is_no_exception(cx: &mut TestAppContext) {
         state.connect_operations.advance()
     });
     assert_eq!(disconnect(cx), Err(AnotherConnects));
-    app.state.update(cx, |state, _| {
+    app.state.update(cx, |state, cx| {
         assert!(state.connect_operations.is_current(operation));
         assert!(state.has_sync_binding_for(&one));
         let notice = state.take_pending_notice().expect("it says why");
         assert!(notice.contains("being connected"), "{notice}");
-        state.unwind_connect_flow();
+        state.unwind_connect_flow(cx);
     });
     assert_eq!(app.stored("one", cx), EVERYTHING);
     assert_eq!(disconnect(cx), Ok(()));
@@ -720,7 +720,7 @@ fn a_removal_holds_up_no_later_connection(cx: &mut TestAppContext) {
         .read_with(cx, |state, _| state.connect_operations.clone());
     for name in ["one", "two"] {
         assert_eq!(app.remove(name, cx), Ok(()));
-        assert_eq!(gate.inner.cleanup_pending.load(Ordering::Acquire), 0);
+        assert_eq!(unpoisoned(&gate.inner.cleanups).pending, 0);
     }
     assert_eq!(app.listed(cx), ["three"]);
 }
@@ -752,7 +752,7 @@ fn nothing_ends_while_another_vault_is_being_connected(cx: &mut TestAppContext) 
         (
             Some(ConnectFlow::ICloudTransferring {
                 message,
-                publishes: true,
+                publishes: Some(CopyNumber::next()),
             }),
             None,
             false,
@@ -837,14 +837,11 @@ fn a_dialog_goes_with_the_vault_it_is_about(cx: &mut TestAppContext) {
         return;
     }
     let _keychain = crate::sync::tokens::fake::empty();
-    let publishes = ConnectFlow::ICloudTransferring {
-        message: String::new(),
-        publishes: true,
-    };
     let steps = [
-        (ConnectFlow::Authorizing, true),
-        (ConnectFlow::Failed("expired".into()), true),
-        (publishes, false),
+        (Some(ConnectFlow::Authorizing), true),
+        (Some(ConnectFlow::Failed("expired".into())), true),
+        // The dialog of a first copy.
+        (None, false),
     ];
     for (step, signs_in) in steps {
         for in_front in [true, false] {
@@ -860,12 +857,15 @@ fn a_dialog_goes_with_the_vault_it_is_about(cx: &mut TestAppContext) {
             let one = app.path("one");
             app.state.update(cx, |state, _| {
                 state.overlay = Overlay::Connect;
-                state.connect_flow = Some(step.clone());
+                state.connect_flow = step.clone();
                 if signs_in {
                     state.reconnect_target = Some(sharepoint(&one, "me@example.invalid"));
                 } else {
-                    let operation = state.connect_operations.advance();
-                    state.connecting = Some((one.clone(), operation));
+                    let (copy, _) = state.a_copy_begins(&one);
+                    state.connect_flow = Some(ConnectFlow::ICloudTransferring {
+                        message: String::new(),
+                        publishes: Some(copy),
+                    });
                 }
             });
             assert_eq!(app.remove("one", cx), Ok(()), "{said}");
@@ -1275,6 +1275,46 @@ fn a_sync_that_comes_back_too_late_leaves_no_settings(cx: &mut TestAppContext) {
         let place = settings.map(|settings| settings.remote_url);
         let answered = (name == "kept").then(|| "/nowhere/personal.kdbx".to_owned());
         assert_eq!(place, answered, "{name}");
+    }
+}
+
+/// Somebody disconnects a vault and opens it again at once, or saves in it. The
+/// settings are still there for a moment, and it does not take them up again.
+#[gpui::test]
+fn a_vault_that_is_being_disconnected_finds_no_sync(cx: &mut TestAppContext) {
+    if !run_in_own_home(
+        module_path!(),
+        "a_vault_that_is_being_disconnected_finds_no_sync",
+    ) {
+        return;
+    }
+    use crate::sync::config;
+    let _cloud = crate::sync::test_cloud::TestCloud::with(Vec::new());
+    // The tasks run in another order each time.
+    for round in 0..20 {
+        let was_open = round % 2 == 1;
+        let app = bench(&["Haus"], cx);
+        let vault = app.path("Haus");
+        config::save(&icloud(&vault)).expect("it is written");
+        if was_open {
+            app.open("Haus", cx);
+        }
+        app.state.update(cx, |state, cx| {
+            assert_eq!(state.disconnect_sync_for(&vault, cx), Ok(()));
+        });
+        if !was_open {
+            app.open("Haus", cx);
+        }
+        app.state.update(cx, |state, cx| {
+            state.try_restore_sync_binding(vault.clone(), cx);
+        });
+        cx.run_until_parked();
+        assert!(!config::is_on_record(&vault), "{round}");
+        app.state.read_with(cx, |state, _| {
+            assert!(!state.has_sync_binding_for(&vault), "{round}");
+            let status = state.sync_status();
+            assert!(matches!(status, SyncStatus::Disconnected), "{round}");
+        });
     }
 }
 

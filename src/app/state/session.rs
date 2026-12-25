@@ -180,7 +180,7 @@ impl AppState {
         self.overlay = overlay;
         self.drop_file_conflict();
         if leaving_connect {
-            self.unwind_connect_flow();
+            self.unwind_connect_flow(cx);
         }
         cx.notify();
     }
@@ -194,7 +194,7 @@ impl AppState {
         self.overlay = Overlay::None;
         self.drop_file_conflict();
         if leaving_connect {
-            self.unwind_connect_flow();
+            self.unwind_connect_flow(cx);
         }
         if leaving_whats_new {
             let _ = crate::update::mark_whats_new_auto_shown(crate::app::APP_VERSION);
@@ -210,8 +210,10 @@ impl AppState {
     /// "Connect SharePoint" click would also re-open into whichever sub-step
     /// the user left it on (e.g. a stale "Failed" message), and a reconnect
     /// that was abandoned would leave its target armed: the next plain
-    /// Connect's token would rebind that vault instead of opening the picker.
-    pub(super) fn unwind_connect_flow(&mut self) {
+    /// Connect's token would rebind that vault instead of opening the picker. A
+    /// first copy the overlay is about is cancelled.
+    pub(super) fn unwind_connect_flow(&mut self, cx: &mut Context<Self>) {
+        self.cancel_the_copy_in_the_dialog(cx);
         self.give_up_connection();
     }
 

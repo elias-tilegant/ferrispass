@@ -4,6 +4,7 @@ use std::time::{Duration, SystemTime};
 use proptest::prelude::*;
 
 use super::*;
+use crate::sync::config::SyncConfig;
 use crate::sync::graph::GraphError;
 use crate::sync::icloud::ICloudError;
 
@@ -71,7 +72,7 @@ fn a_copy_in_icloud_drive() {
     assert_eq!(copy.create(), Some(Ask::Make));
     assert_eq!(copy.page(), Page::Making);
     assert_eq!(copy.create(), None, "one press is enough");
-    assert_eq!(copy.made(), Some(Ask::Sync));
+    copy.made();
     assert_eq!(copy.page(), Page::Syncing, "no check before the first sync");
     copy.synced(true);
     assert_eq!(copy.page(), Page::Done);
@@ -248,7 +249,15 @@ fn what_went_wrong_has_a_page_of_its_own() {
         (stays(), Page::MayBeThere, Some(Ask::Make)),
         // The vault is tied to it, and needs a sign-in.
         (
-            NotCopied::WithoutSignIn(ServiceError::SettingsChanged),
+            NotCopied::WithoutSignIn {
+                why: ServiceError::SettingsChanged,
+                made: Box::new(SyncConfig::new_icloud(
+                    "/v".into(),
+                    "/there".into(),
+                    String::new(),
+                    String::new(),
+                )),
+            },
             Page::NotSignedIn,
             None,
         ),
@@ -353,7 +362,7 @@ proptest! {
                 }
                 16 if before == Page::Browser => copy.not_signed_in(Stop::Offline),
                 17 if before == Page::Wait => copy.not_signed_in(Stop::Other),
-                18 if before == Page::Making => copy.made(),
+                18 if before == Page::Making => { copy.made(); None }
                 19 if before == Page::Making => { copy.not_made(&NotMade::NameIsTaken.into(), None); None }
                 20 if before == Page::Making => { copy.not_made(&stays(), None); None }
                 21 if before == Page::Syncing => { copy.synced(false); None }

@@ -8,16 +8,24 @@ How a vault that is open on this Mac gets a copy somewhere else. The window for 
 
 - **The account.** If the vaults on this Mac sync with one Microsoft account and its sign-in still works, nobody has to sign in. With two accounts nobody but the person knows which one is meant. Somebody who was invited to an organization has no OneDrive there, so that one does not count.
 - **The name** is the one of the vault file, without what a disk, iCloud Drive, Windows or OneDrive refuses. If nothing is left of it, it is "FerrisPass". If the name is taken, the file there stays as it is, and a second copy gets the next number. In iCloud Drive FerrisPass can look for a free one. OneDrive says it name by name.
-- **Cancelling.** A copy in iCloud Drive goes again, also during the first sync. The vault then has no sync, as before. One that is on its way to OneDrive cannot be cancelled. Closing the window is the same as cancelling.
-- **A lock** is not. It ends the pages and the sign-in, and what is being made goes on. The vault finds its copy when it is unlocked. If nothing came of it, a notice says so, as it does if the window was closed.
+- **Cancelling.** A copy in iCloud Drive goes again, at every moment until the first sync has worked. The vault then has no sync, as before. One that is on its way to OneDrive cannot be cancelled. Closing the window is the same as cancelling.
+- **A lock** is not. It ends the pages and the sign-in, and what is being made goes on. The vault finds its copy when it is unlocked. If the lock came before the copy was begun, there is none. If nothing came of it, a notice says so, as it does if the window was closed.
+- **Disconnecting** a vault whose copy is being made does not stop the copy. It stays, as after every disconnect, but the vault is not tied to it, and a notice says where it is.
 
-No copy is begun while another vault is being connected.
+## How far a copy is
+
+`AppState` has one entry for each copy, with a number of its own. The code is in `src/app/state/connect/copy.rs`. The copy is being made, or the vault is tied to it and no sync has worked yet, or nobody wants it any more. "Cancel", a lock, a disconnect, the end of every step and the window all ask this entry, so they cannot say different things. It goes when the first sync has worked, when the vault is disconnected, or when what is left of the copy is cleaned up.
+
+- It belongs to the vault, not to a window or a dialog. Another connection does not end it. The end of an older copy closes no dialog of a newer one.
+- As soon as the vault is tied, the first sync begins, whoever is watching. So what was saved while the copy was being made arrives.
+- Whoever gives up a copy reserves its cleanup at the same moment. Everything that is connected after that waits for it in the background. So a second copy of the same vault begins when the first one is gone.
+- Until its end the vault does not look for settings on disk. They can be those of a copy that goes again.
 
 ## A new copy in iCloud Drive
 
-`service::publish_icloud_binding` puts the file into iCloud Drive and ties both together. It never replaces a file. If the last folder of the path is missing, it makes it. If something goes wrong after that, the copy goes again, and so does the folder if FerrisPass has made it and it is still empty.
+`service::publish_icloud_binding` puts the file into iCloud Drive and ties both together. It never replaces a file. If the last folder of the path is missing, it makes it. If something goes wrong after that, the copy goes again, and so does the folder if FerrisPass has made it and it is still empty. If the copy cannot be removed, the error says where it is.
 
-`service::take_back_from_icloud` does the same for somebody who cancels. It deletes the copy only while it is byte for byte the one that was made. Otherwise another Mac, or this one, has used it by then: it stays, the vault goes on syncing with it, and a notice says so. The folder stays in any case. The settings go first and come back if the copy cannot go. If they cannot come back either, the notice says where the copy is.
+`service::take_back_from_icloud` does the same for somebody who cancels. It deletes the copy only while it is byte for byte what this vault has sent. Otherwise another Mac has used it by then: it stays, the vault goes on syncing with it, and a notice says so. The folder stays in any case. The settings go first and come back if the copy cannot go. If they cannot come back either, or the vault has others by then, the notice says where the copy is.
 
 ## A new copy in OneDrive
 

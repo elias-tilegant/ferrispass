@@ -47,6 +47,12 @@ impl AppState {
             return;
         }
 
+        // Whoever ends this doubt sends what is saved by then. What waited here
+        // would go out later than that, and be older.
+        if self.settings_are_in_doubt(target) {
+            return;
+        }
+
         // One push per vault at a time - see `syncs_in_flight`. Queue a
         // follow-up instead of racing; it runs once the in-flight push
         // completes and uses the newest request's exact session + bytes.

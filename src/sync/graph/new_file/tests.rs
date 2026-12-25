@@ -722,7 +722,7 @@ fn a_copy_that_settings_lead_to_stays() {
     keychain.before_it_answers(move || folder_is(true));
     let error = local.copies().unwrap_err();
     folder_is(false);
-    assert!(matches!(error, NotCopied::WithoutSignIn(_)), "{error}");
+    assert!(matches!(error, NotCopied::WithoutSignIn { .. }), "{error}");
     assert_eq!(local.settings().unwrap().item_id, NAME);
     assert_eq!(there.file().unwrap(), "ours");
 }

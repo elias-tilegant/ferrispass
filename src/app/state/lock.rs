@@ -132,6 +132,7 @@ impl AppState {
         self.deferred_conflicts.clear();
         self.sync_history.clear();
         self.connect_operations.advance();
+        self.no_copy_begins_any_more();
         self.connect_flow = None;
         self.pending_sync = None;
         self.reconnect_target = None;
@@ -169,6 +170,7 @@ impl AppState {
         self.sync = None;
         self.sync_status = SyncStatus::Disconnected;
         self.connect_operations.advance();
+        self.no_copy_begins_any_more();
         self.connect_flow = None;
         self.pending_sync = None;
         self.reconnect_target = None;

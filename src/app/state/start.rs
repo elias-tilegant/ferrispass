@@ -120,12 +120,17 @@ impl AppState {
     /// vault also holds its place while it is being opened, and while a lock
     /// waits for its save.
     pub(crate) fn places(&self) -> Places {
+        Places::beside(&self.open_files())
+    }
+
+    /// What [`Places::beside`] has to know, for whoever asks in the background.
+    pub(crate) fn open_files(&self) -> Vec<PathBuf> {
         let mut open = self.unlocked_paths();
         if let VaultStatus::Opening { path, .. } = &self.vault {
             open.push(path.clone());
         }
         open.extend((self.deferred_lock_sessions.values()).map(|held| held.path.clone()));
-        Places::beside(&open)
+        open
     }
 
     /// Opens a vault file that somebody has chosen, dropped on the window or
@@ -173,12 +178,12 @@ impl AppState {
         let publishes = matches!(
             self.connect_flow,
             Some(ConnectFlow::ICloudTransferring {
-                publishes: true,
+                publishes: Some(_),
                 ..
             })
         );
         if self.connect_flow.is_some() && !publishes {
-            self.unwind_connect_flow();
+            self.give_up_connection();
         }
     }
 
@@ -267,7 +272,7 @@ impl AppState {
             Some(
                 ConnectFlow::Downloading
                     | ConnectFlow::ICloudTransferring {
-                        publishes: false,
+                        publishes: None,
                         ..
                     }
             )
@@ -446,13 +451,13 @@ mod tests {
     fn only_a_vault_on_its_way_here_is_not_waited_for(cx: &mut TestAppContext) {
         let state = cx.new(|_| AppState::default());
         state.update(cx, |state, cx| {
-            for publishes in [false, true] {
+            for publishes in [None, Some(CopyNumber::next())] {
                 state.connect_flow = Some(ConnectFlow::ICloudTransferring {
                     message: String::new(),
                     publishes,
                 });
                 state.open_vault_file("/a/Alt.kdbx".into(), Path::new("/a"), cx);
-                assert_eq!(state.connect_flow.is_some(), publishes);
+                assert_eq!(state.connect_flow.is_some(), publishes.is_some());
             }
         });
     }

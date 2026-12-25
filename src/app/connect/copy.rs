@@ -90,9 +90,10 @@ pub enum Ask {
     Code,
     /// The copy, with [`FirstCopy::name`], and in iCloud Drive in
     /// [`FirstCopy::folder`]. The answer is [`FirstCopy::made`] or
-    /// [`FirstCopy::not_made`].
+    /// [`FirstCopy::not_made`]. The first sync comes right after it, and that
+    /// one's answer is [`FirstCopy::synced`].
     Make,
-    /// The first sync. The answer is [`FirstCopy::synced`].
+    /// The first sync once more, after one that has not worked.
     Sync,
 }
 
@@ -382,8 +383,10 @@ impl FirstCopy {
     }
 
     /// The copy is there, and the vault is tied to it.
-    pub fn made(&mut self) -> Option<Ask> {
-        self.ask(Page::Syncing, Ask::Sync)
+    pub fn made(&mut self) {
+        if self.page == Page::Making {
+            self.go(Page::Syncing);
+        }
     }
 
     /// `free` is a name that is free, if this one is not and the caller can look.
@@ -439,8 +442,7 @@ impl FirstCopy {
         true
     }
 
-    /// It could not even begin: the vault has a sync by now, or another one is
-    /// being connected.
+    /// It could not even begin: the vault is locked, or has a sync by now.
     pub fn not_begun(&mut self) {
         self.go(Page::Failed);
     }
@@ -467,7 +469,7 @@ pub fn page_for(why: &NotCopied) -> Page {
     };
     match why {
         NotCopied::CopyStays { .. } | NotCopied::NotMade(NotMade::NobodyKnows) => Page::MayBeThere,
-        NotCopied::WithoutSignIn(_) => Page::NotSignedIn,
+        NotCopied::WithoutSignIn { .. } => Page::NotSignedIn,
         NotCopied::NotMade(NotMade::NameIsTaken) => Page::Taken,
         NotCopied::NotMade(NotMade::NoRoom) => Page::NoRoom,
         NotCopied::NotMade(NotMade::FolderIsTaken) => Page::FolderTaken,

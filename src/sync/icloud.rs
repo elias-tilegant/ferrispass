@@ -36,6 +36,13 @@ pub enum ICloudError {
         #[source]
         source: io::Error,
     },
+    /// A new file is there, something is wrong with it, and it could not be
+    /// removed. Somebody else can have changed it by then.
+    #[error("{why}. The new file is still there: {path}")]
+    Stays {
+        path: PathBuf,
+        why: Box<ICloudError>,
+    },
 }
 
 pub struct ICloudRead {
@@ -155,10 +162,28 @@ fn request_download(path: &Path) -> Result<(), ICloudError> {
 /// file lies in it, and the download, goes the real way.
 #[cfg(test)]
 pub(crate) mod fake_drive {
+    use std::cell::Cell;
     use std::path::{Path, PathBuf};
     use std::sync::{Mutex, PoisonError};
 
     static FOLDERS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+    type Meanwhile = Box<dyn FnOnce(&Path)>;
+
+    thread_local! {
+        static MEANWHILE: Cell<Option<Meanwhile>> = const { Cell::new(None) };
+    }
+
+    /// Runs `meanwhile` with the next new file, before anybody has looked at it.
+    pub(crate) fn once_it_is_written(meanwhile: impl FnOnce(&Path) + 'static) {
+        MEANWHILE.set(Some(Box::new(meanwhile)));
+    }
+
+    pub(super) fn it_is_written(path: &Path) {
+        if let Some(meanwhile) = MEANWHILE.take() {
+            meanwhile(path);
+        }
+    }
 
     pub(crate) fn add(folder: &Path) {
         // The way a bookmark names it.
@@ -286,37 +311,53 @@ fn create_in(folder: &Path, path: &Path, bytes: &[u8]) -> Result<ICloudRead, ICl
     let mut file = options
         .open(path)
         .map_err(|source| io_error(path, source))?;
-    if let Err(source) = file.write_all(bytes).and_then(|()| file.sync_all()) {
-        drop(file);
-        let _ = fs::remove_file(path);
-        return Err(io_error(path, source));
-    }
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
     drop(file);
+    if let Err(source) = written {
+        let removed = fs::remove_file(path).map_err(|source| io_error(path, source));
+        return Err(or_it_stays(removed, path, io_error(path, source)));
+    }
+    #[cfg(test)]
+    fake_drive::it_is_written(path);
     let created = match is_icloud_item(path) {
         true => create_bookmark(path)
             .and_then(|bookmark| read(&bookmark))
             .and_then(|after| published_or_conflict(bytes, after)),
         false => Err(ICloudError::NotICloud),
     };
-    if created.is_err() {
-        let _ = remove_unchanged(path, &revision(bytes));
-    }
-    created
+    created.map_err(|why| or_it_stays(remove_unchanged(path, &revision(bytes)), path, why))
 }
 
-/// Deletes a copy that was just made, if it still has the content of `revision`.
-/// Otherwise it is in use, and this is a [`ICloudError::Conflict`]. One that is
-/// gone already is fine.
-pub fn take_back(bookmark: &str, revision: &str) -> Result<(), ICloudError> {
+/// Why there is no new file at `path`, or why there is one all the same.
+fn or_it_stays(removed: Result<(), ICloudError>, path: &Path, why: ICloudError) -> ICloudError {
+    match removed {
+        Ok(()) => why,
+        Err(_) => ICloudError::Stays {
+            path: path.to_path_buf(),
+            why: Box::new(why),
+        },
+    }
+}
+
+/// Deletes a copy that was just made at `path`, if it still has the content of
+/// `revision`. Otherwise it is in use, and this is a [`ICloudError::Conflict`].
+/// One that is gone already is fine, but not if the folder is gone with it: then
+/// iCloud Drive is switched off, and the file is still in the cloud.
+pub fn take_back(bookmark: &str, path: &Path, revision: &str) -> Result<(), ICloudError> {
     #[cfg(test)]
     if let Some(answer) = super::test_cloud::take_back(revision) {
         return answer;
     }
     match resolve_bookmark(bookmark) {
         Ok((path, _)) => remove_unchanged(&path, revision),
-        Err(ICloudError::Missing) => Ok(()),
+        Err(ICloudError::Missing) if is_deleted(path) => Ok(()),
         Err(error) => Err(error),
     }
+}
+
+fn is_deleted(path: &Path) -> bool {
+    let is_missing = |error: io::Error| error.kind() == io::ErrorKind::NotFound;
+    fs::symlink_metadata(path).is_err_and(is_missing) && path.parent().is_some_and(Path::is_dir)
 }
 
 fn remove_unchanged(path: &Path, revision: &str) -> Result<(), ICloudError> {
@@ -655,17 +696,50 @@ mod tests {
         assert!(!at("drive/FerrisPass/Team.kdbx").exists());
     }
 
+    /// Another Mac writes to the file as soon as it is there. Then it is not ours
+    /// to delete any more, and nobody says that there is none.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_new_copy_that_cannot_go_again_is_not_kept_quiet() {
+        let drive = tempfile::tempdir().expect("a folder");
+        fake_drive::add(drive.path());
+        let there = drive.path().join("FerrisPass/Haus.kdbx");
+        for is_changed in [true, false] {
+            fake_drive::once_it_is_written(move |path| match is_changed {
+                true => fs::write(path, "from another Mac").expect("it is changed"),
+                false => fs::remove_file(path).expect("it is deleted"),
+            });
+            let why = create_remote(&there, b"ours").expect_err("it is not ours");
+            assert_eq!(there.exists(), is_changed);
+            let ICloudError::Stays { path, why } = why else {
+                assert!(!is_changed);
+                continue;
+            };
+            assert!(is_changed && matches!(*why, ICloudError::Conflict));
+            assert_eq!(path, there);
+            fs::remove_file(&there).expect("for the next one");
+        }
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     fn a_copy_is_taken_back_only_while_nobody_has_changed_it() {
         let drive = tempfile::tempdir().expect("a folder");
         fake_drive::add(drive.path());
-        let path = drive.path().join("Haus.kdbx");
+        let path = drive.path().join("FerrisPass/Haus.kdbx");
         let made = create_remote(&path, b"ours").expect("a copy");
-        let take_back = || take_back(&made.refreshed_bookmark, &made.revision);
+        let take_back = || take_back(&made.refreshed_bookmark, &path, &made.revision);
         fs::write(&path, "from another Mac").expect("it is changed");
         assert!(matches!(take_back(), Err(ICloudError::Conflict)));
         assert_eq!(fs::read(&path).expect("it stays"), b"from another Mac");
+        fs::write(&path, "ours").expect("it is as before");
+        // Somebody switches iCloud Drive off.
+        let folder = path.parent().expect("a folder");
+        let away = drive.path().join("away");
+        fs::rename(folder, &away).expect("it is away");
+        fs::remove_file(away.join("Haus.kdbx")).expect("not on this Mac");
+        assert!(matches!(take_back(), Err(ICloudError::Missing)));
+        fs::rename(&away, folder).expect("it is there again");
         fs::write(&path, "ours").expect("it is as before");
         take_back().expect("it goes");
         assert!(!path.exists());

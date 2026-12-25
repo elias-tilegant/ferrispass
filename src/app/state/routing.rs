@@ -159,7 +159,7 @@ impl AppState {
         );
         let goes_along = match self.overlay {
             Overlay::Connect if offers_to_connect => {
-                self.unwind_connect_flow();
+                self.give_up_connection();
                 true
             }
             Overlay::AddEntry
@@ -389,6 +389,7 @@ impl AppState {
         match &status {
             SyncStatus::Synced { at, .. } => {
                 self.last_synced.insert(target.to_path_buf(), *at);
+                self.the_first_sync_has_worked(target);
             }
             SyncStatus::Disconnected => {
                 self.last_synced.remove(target);
@@ -515,7 +516,7 @@ impl AppState {
     /// reconnect rebind, which must *set* a binding rather than mutate one
     /// in place (`with_sync_binding_mut_for` can't, since after an expired
     /// restore `self.sync` is `None`).
-    fn rebind_sync(&mut self, target: &Path, binding: SyncBinding) -> bool {
+    pub(super) fn rebind_sync(&mut self, target: &Path, binding: SyncBinding) -> bool {
         if self.is_active_vault(target) {
             self.sync = Some(binding);
             true

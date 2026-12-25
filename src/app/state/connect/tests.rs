@@ -12,6 +12,7 @@ use super::*;
 use crate::sync::config::SyncProvider;
 use crate::sync::http::fake;
 use crate::sync::icloud::fake_drive;
+use crate::sync::service::{NotCopied, ServiceError};
 use crate::ui::windows::panel::tests::run_in_own_home;
 
 fn path(name: &str) -> PathBuf {
@@ -55,7 +56,19 @@ fn sign_in(vault: PathBuf) -> SyncConfig {
 }
 
 /// The vault is getting its first copy, as far as the state knows.
-fn publish(state: &mut AppState, vault: PathBuf) -> u64 {
+fn publish(state: &mut AppState, vault: PathBuf) -> CopyNumber {
+    state.a_copy_begins(&vault).0
+}
+
+fn publishes(copy: CopyNumber) -> ConnectFlow {
+    ConnectFlow::ICloudTransferring {
+        message: String::new(),
+        publishes: Some(copy),
+    }
+}
+
+/// The new sign-in of the vault is being written, as far as the state knows.
+fn write_sign_in(state: &mut AppState, vault: PathBuf) -> u64 {
     let operation = state.connect_operations.advance();
     state.route_sync_status(&vault, SyncStatus::Connecting);
     state.connecting = Some((vault, operation));
@@ -72,7 +85,7 @@ const SIGN_IN_NEEDED: &str = "Reconnect { detail: None }";
 #[gpui::test]
 fn closing_the_dialog_is_about_its_vault(cx: &mut TestAppContext) {
     type Begin = fn(&mut AppState);
-    let steps: [(Begin, Option<&str>, &str); 5] = [
+    let steps: [(Begin, Option<&str>, &str); 7] = [
         (|state| state.connect_flow = None, None, DISCONNECTED),
         // The offer of a copy in iCloud Drive, and a new vault.
         (
@@ -100,10 +113,26 @@ fn closing_the_dialog_is_about_its_vault(cx: &mut TestAppContext) {
         ),
         (
             |state| {
-                publish(state, path("Mine"));
+                write_sign_in(state, path("Mine"));
+            },
+            Some("Mine"),
+            SIGN_IN_NEEDED,
+        ),
+        (
+            |state| {
+                let copy = publish(state, path("Mine"));
+                state.connect_flow = Some(publishes(copy));
             },
             Some("Mine"),
             DISCONNECTED,
+        ),
+        // That one has a window of its own.
+        (
+            |state| {
+                publish(state, path("Mine"));
+            },
+            None,
+            CONNECTING,
         ),
     ];
     for (begin, about, afterwards) in steps {
@@ -127,12 +156,12 @@ fn closing_the_dialog_is_about_its_vault(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_new_sign_in_ends_with_its_own_answer(cx: &mut TestAppContext) {
     mine_behind_another(cx).update(cx, |state, _| {
-        let earlier = publish(state, path("Mine"));
+        let earlier = write_sign_in(state, path("Mine"));
         state.give_up_connection();
         state.reconnect_target = Some(sign_in(path("Mine")));
         state.connection_ended(earlier);
         assert_eq!(state.connects_for(), Some(&*path("Mine")));
-        let operation = publish(state, path("Mine"));
+        let operation = write_sign_in(state, path("Mine"));
         state.connection_ended(operation);
         assert_eq!(state.connects_for(), None);
     });
@@ -188,7 +217,8 @@ fn a_first_copy_says_so_at_its_own_vault(cx: &mut TestAppContext) {
             }
             // There is no such folder, and no file behind the vault either.
             state.publish_to_icloud(path("Mine"), "/nowhere/Mine.kdbx".into(), cx);
-            assert_eq!(state.connects_for(), Some(&*path("Mine")));
+            assert!(state.is_being_connected(&path("Mine")));
+            assert_eq!(state.connects_for().is_some(), is_offered);
             assert_eq!(state.connect_flow.is_some(), is_offered);
             if is_offered {
                 assert!(state.switch_to_unlocked(&path("Other"), cx));
@@ -202,7 +232,7 @@ fn a_first_copy_says_so_at_its_own_vault(cx: &mut TestAppContext) {
         state.update(cx, |state, _| {
             assert_eq!(status(state, "Mine"), DISCONNECTED);
             assert_eq!(status(state, "Other"), FAILED);
-            assert!(state.connects_for().is_none());
+            assert!(!state.is_being_connected(&path("Mine")));
             let said = notice(state);
             let in_the_dialog = match &state.connect_flow {
                 Some(ConnectFlow::Failed(why)) => why.clone(),
@@ -221,72 +251,149 @@ fn a_first_copy_says_so_at_its_own_vault(cx: &mut TestAppContext) {
     }
 }
 
-/// One that worked closes its own dialog and no editor.
+/// One that is over closes its own dialog and no editor. The dialog can be about
+/// a newer copy by then, of the same vault or of another one.
 #[gpui::test]
-fn a_copy_that_came_about_closes_only_its_dialog(cx: &mut TestAppContext) {
+fn the_end_of_a_copy_closes_only_its_dialog(cx: &mut TestAppContext) {
     let steps = [
-        (true, Overlay::Connect),
-        (true, Overlay::AddEntry),
-        (false, Overlay::AddEntry),
+        (Some(true), Overlay::Connect),
+        (Some(true), Overlay::AddEntry),
+        (Some(false), Overlay::Connect),
+        (None, Overlay::AddEntry),
     ];
-    for (is_shown, overlay) in steps {
-        mine_behind_another(cx).update(cx, |state, _| {
-            let operation = publish(state, path("Mine"));
-            state.overlay = overlay.clone();
-            state.connect_flow = is_shown.then(|| ConnectFlow::ICloudTransferring {
-                message: String::new(),
-                publishes: true,
+    for (is_its_own, overlay) in steps {
+        for has_worked in [true, false] {
+            mine_behind_another(cx).update(cx, |state, cx| {
+                let copy = publish(state, path("Mine"));
+                state.overlay = overlay.clone();
+                state.connect_flow = is_its_own.map(|is_its_own| match is_its_own {
+                    true => publishes(copy),
+                    false => publishes(CopyNumber::next()),
+                });
+                let session = state.vault_session_id_for(&path("Mine")).expect("unlocked");
+                let binding = SyncBinding {
+                    config: sign_in(path("Mine")),
+                    access_token: AccessToken::provider_placeholder(),
+                };
+                let made = match has_worked {
+                    true => Ok(Some((binding, KeyNumber::default()))),
+                    false => Err(ServiceError::LocalVault("no".into()).into()),
+                };
+                let copied = state.copy_came(copy, session, made, cx);
+                state.say_what_became_of_the_copy(&path("Mine"), copy, copied);
+                // The first sync begins at once.
+                let expected = [DISCONNECTED, "Syncing"][usize::from(has_worked)];
+                assert_eq!(status(state, "Mine"), expected);
+                assert_eq!(status(state, "Other"), FAILED);
+                let is_closed = is_its_own == Some(true) && has_worked;
+                let stays = match overlay {
+                    Overlay::Connect if is_closed => Overlay::None,
+                    _ => overlay.clone(),
+                };
+                assert_eq!(state.overlay, stays);
+                let is_open = matches!(
+                    state.connect_flow,
+                    Some(ConnectFlow::ICloudTransferring { .. })
+                );
+                assert_eq!(is_open, is_its_own == Some(false));
             });
-            let session = state.sync_session_for(&path("Mine")).expect("unlocked");
-            let binding = SyncBinding {
-                config: sign_in(path("Mine")),
-                access_token: AccessToken::provider_placeholder(),
-            };
-            let copied = Ok(Some((binding, KeyNumber::default())));
-            let copied = state.copy_came(&path("Mine"), session, operation, copied);
-            state.say_what_became_of_the_copy(&path("Mine"), copied);
-            assert_eq!(status(state, "Mine"), "Idle");
-            assert_eq!(status(state, "Other"), FAILED);
-            let stays = match overlay {
-                Overlay::Connect => Overlay::None,
-                editor => editor,
-            };
-            assert_eq!(state.overlay, stays);
-            assert!(state.connect_flow.is_none());
+        }
+    }
+}
+
+/// What is saved while a copy is being made goes out with its first sync. Until
+/// then it waits nowhere else, where it would come later and be older.
+#[gpui::test]
+fn a_save_during_a_copy_waits_for_its_first_sync(cx: &mut TestAppContext) {
+    let state = cx.new(|_| AppState::default());
+    state.update(cx, |state, cx| {
+        let vault = path("Mine");
+        open(state, vault.clone());
+        let before = state.sync_session_for(&vault).expect("it is open");
+        publish(state, vault.clone());
+        for something_is_sent in [false, true] {
+            if something_is_sent {
+                // By the sync that the vault had before.
+                let push = QueuedSync::new(before);
+                state.syncs_in_flight.insert(vault.clone(), push);
+            }
+            state.sync_now_for_path(&vault, cx);
+            assert!(state.pushes_awaiting_restore.is_empty());
+            let mut pushes = state.syncs_in_flight.values();
+            assert!(pushes.all(|push| push.pending.is_none()));
+            assert_eq!(status(state, "Mine"), CONNECTING);
+        }
+    });
+}
+
+/// A lock came before the copy had begun. That there is none is only said if the
+/// vault has no other: one that could not be taken back is still its copy.
+#[gpui::test]
+fn a_copy_that_never_began_is_only_missed_if_there_is_no_other(cx: &mut TestAppContext) {
+    use crate::sync::config;
+    for has_another in [false, true] {
+        let state = cx.new(|_| AppState::default());
+        state.update(cx, |state, cx| {
+            let vault = path("Never begun");
+            open(state, vault.clone());
+            if has_another {
+                config::save(&sign_in(vault.clone())).expect("they are written");
+            }
+            let session = state.vault_session_id_for(&vault).expect("it is open");
+            let copy = publish(state, vault.clone());
+            state.no_copy_begins_any_more();
+            let came = state.copy_came(copy, session, Ok(None), cx);
+            assert_eq!(matches!(came, Copied::LockedBefore), !has_another);
         });
+        config::delete(&path("Never begun")).expect("they are gone");
     }
 }
 
 /// The dialog can be about the vault in front by the time the place is chosen.
-/// It stays as it is.
+/// It stays as it is, and the copy is made beside it.
 #[gpui::test]
 fn a_first_copy_does_not_end_another_connection(cx: &mut TestAppContext) {
-    const ANOTHER: &str = "being connected right now";
     let others = [
-        (
-            ConnectFlow::Authorizing,
-            Some(sign_in(path("Other"))),
-            ANOTHER,
-        ),
-        (ConnectFlow::ICloudActions, None, ANOTHER),
+        (ConnectFlow::Authorizing, Some("Other"), CONNECTING),
+        (ConnectFlow::ICloudActions, None, CONNECTING),
         // This vault is what the dialog is about, which is there to see.
-        (ConnectFlow::Authorizing, Some(sign_in(path("Mine"))), ""),
+        (ConnectFlow::Authorizing, Some("Mine"), DISCONNECTED),
     ];
-    for (step, target, says) in others {
+    for (step, target, expected) in others {
         mine_behind_another(cx).update(cx, |state, cx| {
             state.overlay = Overlay::Connect;
             state.connect_flow = Some(step.clone());
-            state.reconnect_target = target;
+            state.reconnect_target = target.map(|name| sign_in(path(name)));
             let operation = state.connect_operations.advance();
             state.publish_to_icloud(path("Mine"), "/nowhere/Mine.kdbx".into(), cx);
             assert!(state.connect_operations.is_current(operation));
             let stays = format!("{:?}", Some(step));
             assert_eq!(format!("{:?}", state.connect_flow), stays);
-            assert_eq!(status(state, "Mine"), DISCONNECTED);
-            let said = notice(state);
-            assert!(said.contains(says) && said.is_empty() == says.is_empty());
+            assert_eq!(status(state, "Mine"), expected);
+            assert_eq!(notice(state), "");
         });
     }
+}
+
+/// The first copy of one vault is on its way, and the old dialog makes one of
+/// another vault. Neither ends the other, and closing the dialog cancels only its
+/// own.
+#[gpui::test]
+fn two_vaults_can_get_a_copy_at_once(cx: &mut TestAppContext) {
+    mine_behind_another(cx).update(cx, |state, cx| {
+        publish(state, path("Mine"));
+        state.overlay = Overlay::Connect;
+        state.connect_flow = Some(ConnectFlow::ICloudActions);
+        state.publish_to_icloud(path("Other"), "/nowhere/Other.kdbx".into(), cx);
+        assert_eq!(state.connects_for(), Some(&*path("Other")));
+        for name in ["Mine", "Other"] {
+            assert_eq!(status(state, name), CONNECTING);
+        }
+        state.close_overlay(cx);
+        assert_eq!(status(state, "Mine"), CONNECTING);
+        assert_eq!(status(state, "Other"), DISCONNECTED);
+        assert_eq!(notice(state), "");
+    });
 }
 
 /// The dialogs for the two files stay open for as long as somebody likes. By
@@ -303,14 +410,7 @@ fn a_place_that_cannot_be_ends_no_other_connection(cx: &mut TestAppContext) {
             ConnectFlow::Authorizing,
             Some(sign_in(path("Other"))),
         ),
-        (
-            Overlay::Connect,
-            ConnectFlow::ICloudTransferring {
-                message: String::new(),
-                publishes: true,
-            },
-            None,
-        ),
+        (Overlay::Connect, publishes(CopyNumber::next()), None),
         (Overlay::None, ConnectFlow::Downloading, None),
     ];
     for place in places {
@@ -382,8 +482,8 @@ fn a_vault_in_icloud_drive_is_told_so_itself(cx: &mut TestAppContext) {
     });
 }
 
-/// Nobody has cancelled a first copy that ends because something else is
-/// connected. So it is said.
+/// Nobody has cancelled a new sign-in that ends because something else is
+/// connected. So it is said. A first copy goes on beside it.
 #[gpui::test]
 fn a_connection_that_is_pushed_aside_says_so(cx: &mut TestAppContext) {
     type Begin = fn(&mut AppState, &mut Context<AppState>);
@@ -396,9 +496,11 @@ fn a_connection_that_is_pushed_aside_says_so(cx: &mut TestAppContext) {
     for begin in others {
         let state = mine_behind_another(cx);
         state.update(cx, |state, cx| {
-            publish(state, path("Mine"));
+            write_sign_in(state, path("Mine"));
+            publish(state, path("Other"));
             begin(state, cx);
-            assert_eq!(status(state, "Mine"), DISCONNECTED);
+            assert_eq!(status(state, "Mine"), SIGN_IN_NEEDED);
+            assert_eq!(status(state, "Other"), CONNECTING);
             let said = notice(state);
             assert!(said.contains("“Mine” was not connected"), "{said}");
             // A second one pushes nothing aside.
@@ -409,11 +511,11 @@ fn a_connection_that_is_pushed_aside_says_so(cx: &mut TestAppContext) {
     }
 }
 
-/// The same for a new sign-in, which is always for the vault in front. Nothing
+/// The same beside a new sign-in, which is always for the vault in front. Nothing
 /// comes of this one, and the vault asks for it again.
 #[gpui::test]
-fn a_new_sign_in_pushes_a_first_copy_aside(cx: &mut TestAppContext) {
-    if !run_in_own_home(module_path!(), "a_new_sign_in_pushes_a_first_copy_aside") {
+fn a_new_sign_in_leaves_a_first_copy_alone(cx: &mut TestAppContext) {
+    if !run_in_own_home(module_path!(), "a_new_sign_in_leaves_a_first_copy_alone") {
         return;
     }
     let _server = fake::serve(|_| (400, "{}".into()));
@@ -425,15 +527,15 @@ fn a_new_sign_in_pushes_a_first_copy_aside(cx: &mut TestAppContext) {
         publish(state, path("Mine"));
         state.start_sharepoint_reconnect(cx);
         assert_eq!(state.connects_for(), Some(&*path("Other")));
-        assert_eq!(status(state, "Mine"), DISCONNECTED);
-        assert!(notice(state).contains("“Mine” was not connected"));
+        assert_eq!(status(state, "Mine"), CONNECTING);
+        assert_eq!(notice(state), "");
     });
     cx.run_until_parked();
     state.update(cx, |state, cx| {
         assert!(matches!(state.connect_flow, Some(ConnectFlow::Failed(_))));
         state.close_overlay(cx);
         assert_eq!(status(state, "Other"), SIGN_IN_NEEDED);
-        assert_eq!(status(state, "Mine"), DISCONNECTED);
+        assert_eq!(status(state, "Mine"), CONNECTING);
     });
 }
 
@@ -507,15 +609,15 @@ fn a_cancelled_copy_only_says_what_is_there(cx: &mut TestAppContext) {
         (false, stays(), true),
     ] {
         mine_behind_another(cx).update(cx, |state, cx| {
-            let operation = publish(state, path("Mine"));
+            let copy = publish(state, path("Mine"));
             if cancelled {
-                state.unwind_connect_flow();
+                state.cancel_the_copy(copy, cx);
                 state.open_overlay(Overlay::Connect, cx);
                 state.connect_flow = Some(ConnectFlow::PickProvider);
             }
-            let session = state.sync_session_for(&path("Mine")).expect("unlocked");
-            let copied = state.copy_came(&path("Mine"), session, operation, Err(why));
-            state.say_what_became_of_the_copy(&path("Mine"), copied);
+            let session = state.vault_session_id_for(&path("Mine")).expect("unlocked");
+            let copied = state.copy_came(copy, session, Err(why), cx);
+            state.say_what_became_of_the_copy(&path("Mine"), copy, copied);
             assert_eq!(notice(state).contains("was not copied"), is_said);
             assert_eq!(status(state, "Mine"), DISCONNECTED);
             let is_open = matches!(state.connect_flow, Some(ConnectFlow::PickProvider));
@@ -527,19 +629,14 @@ fn a_cancelled_copy_only_says_what_is_there(cx: &mut TestAppContext) {
 /// Somebody cancels the first copy of one vault while another one is being
 /// connected. That one goes on.
 #[gpui::test]
-fn taking_a_copy_back_ends_no_other_connection(cx: &mut TestAppContext) {
+fn cancelling_a_copy_ends_no_other_connection(cx: &mut TestAppContext) {
     let state = mine_behind_another(cx);
     state.update(cx, |state, cx| {
-        publish(state, path("Other"));
-        state.cancel_the_copy(&path("Mine"), Some(sign_in(path("Mine"))), cx);
-        assert!(state.is_being_connected(&path("Other")));
-    });
-    cx.run_until_parked();
-    state.update(cx, |state, _| {
-        assert!(state.is_being_connected(&path("Other")));
+        write_sign_in(state, path("Other"));
+        let copy = publish(state, path("Mine"));
+        state.cancel_the_copy(copy, cx);
         assert_eq!(status(state, "Mine"), DISCONNECTED);
-        // Nothing was there to take back.
-        assert_eq!(notice(state), "");
+        assert!(state.is_being_connected(&path("Other")));
     });
 }
 
