@@ -43,7 +43,8 @@ pub enum Step {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ended {
     Saved(PathBuf),
-    /// Somebody cancelled, no panel came up, or a lock came first.
+    /// Somebody cancelled, a lock came first, or the panel asks about another
+    /// file.
     Stopped,
     Failed(Trouble),
 }
@@ -55,6 +56,7 @@ impl Trouble {
             Self::Taken => tr!("save_file.taken"),
             Self::IsAVault => tr!("save_file.is_a_vault"),
             Self::CannotLook => tr!("save_file.cannot_look"),
+            Self::NoPanel => tr!("save_file.no_panel"),
             Self::Disk(SaveTrouble::NoRoom) => tr!("save.why.no_room"),
             Self::Disk(SaveTrouble::NotAllowed) => tr!("save.why.not_allowed"),
             Self::Disk(_) => tr!("save.why.not_written"),
@@ -82,12 +84,20 @@ struct AllOnTheirWay {
 
 impl Global for AllOnTheirWay {}
 
+/// Whether the panel asks about a file, or comes up in a moment. No other one
+/// can be saved then.
+pub fn asks(cx: &App) -> bool {
+    let all = cx.try_global::<AllOnTheirWay>();
+    all.is_some_and(|all| all.asking.is_some())
+}
+
 /// Asks over `window` where to save `file`, and writes it there. `hears` gets
 /// each [`Step`] of that once. While the panel asks about another file nothing
 /// comes up.
 ///
 /// The panel opens a moment later, and only if `window` is in front then:
-/// another app can be there by now, and a lock can have come.
+/// another app can be there by now, and a lock can have come. Without a lock
+/// it is [`Trouble::NoPanel`] that no panel came up.
 pub fn save_as(
     file: EntryFile,
     window: AnyWindowHandle,
@@ -108,22 +118,21 @@ pub fn save_as(
         place: place.clone(),
     });
     cx.spawn(async move |cx| {
-        let place = if ask(&file, &name, window, place, cx) {
-            chosen.recv().await.ok().flatten()
-        } else {
-            None
+        let place = match ask(&file, &name, window, place, cx) {
+            Ok(()) => chosen.recv().await.ok().flatten().ok_or(Ended::Stopped),
+            Err(ended) => Err(ended),
         };
         cx.update(|cx| {
             let all = cx.default_global::<AllOnTheirWay>();
             all.asking.take_if(|asking| asking.file.is(&file));
-            if place.is_some() && !file.is_stopped() {
+            if place.is_ok() && !file.is_stopped() {
                 all.writing.push(file.clone());
                 hears(Step::Writes, cx);
             }
         });
         let ended = match place {
-            Some(place) => write_to(&file, place, cx).await,
-            None => Ended::Stopped,
+            Ok(place) => write_to(&file, place, cx).await,
+            Err(ended) => ended,
         };
         // Whatever it was, nothing of it waits any longer.
         file.stop();
@@ -136,7 +145,7 @@ pub fn save_as(
     .detach();
 }
 
-/// Opens the panel, and says whether it did.
+/// Opens the panel, or says how it ended without one.
 ///
 /// The app's state is not borrowed while it opens: the panel takes the
 /// window's place in front, and GPUI hears of that at once.
@@ -146,32 +155,37 @@ fn ask(
     window: AnyWindowHandle,
     place: Sender<Option<PathBuf>>,
     cx: &mut AsyncApp,
-) -> bool {
+) -> Result<(), Ended> {
+    if file.is_stopped() {
+        return Err(Ended::Stopped);
+    }
     let window = window.update(cx, |_, window, _| {
         let is_in_front = window.is_window_active();
         is_in_front.then(|| system::window_of(window)).flatten()
     });
-    let Some(window) = window.ok().flatten().filter(|_| !file.is_stopped()) else {
-        return false;
+    let Some(window) = window.ok().flatten() else {
+        return Err(Ended::Failed(Trouble::NoPanel));
     };
     let message = tr!("save_file.message");
     let panel = system::open(name, &message, &window, move |path| {
         let _ = place.try_send(path);
     });
-    let Some(panel) = panel else {
-        return false;
-    };
     // A lock can come while macOS opens it.
     if file.is_stopped() {
-        panel.close();
-        return false;
+        if let Some(panel) = panel {
+            panel.close();
+        }
+        return Err(Ended::Stopped);
     }
+    let Some(panel) = panel else {
+        return Err(Ended::Failed(Trouble::NoPanel));
+    };
     cx.update(|cx| {
         if let Some(asking) = &mut cx.default_global::<AllOnTheirWay>().asking {
             asking.panel = Some(panel);
         }
     });
-    true
+    Ok(())
 }
 
 async fn write_to(file: &Leaving, place: PathBuf, cx: &AsyncApp) -> Ended {
@@ -236,7 +250,7 @@ mod system {
 /// No panel comes up in a test.
 #[cfg(test)]
 pub(crate) mod system {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::path::PathBuf;
     use std::rc::Rc;
 
@@ -255,6 +269,12 @@ pub(crate) mod system {
     thread_local! {
         static LAST: RefCell<Option<SavePanel>> = const { RefCell::new(None) };
         static MEANWHILE: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+        static REFUSES: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// macOS does not open the next panel, as when the window has another sheet.
+    pub(crate) fn the_next_does_not_open() {
+        REFUSES.set(true);
     }
 
     /// The panel that is open.
@@ -301,6 +321,9 @@ pub(crate) mod system {
         assert!(panel().is_none(), "a second panel comes up");
         if let Some(this) = MEANWHILE.take() {
             this();
+        }
+        if REFUSES.take() {
+            return None;
         }
         let opened = SavePanel {
             name: name.to_owned(),

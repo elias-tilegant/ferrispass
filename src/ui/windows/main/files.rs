@@ -13,12 +13,12 @@ use gpui::{App, ClickEvent, Context, SharedString, Window};
 use super::entry::{On, PagePane, fact_line};
 use super::versions::FromVersion;
 use super::{MainView, Told, on};
-use crate::app::services::save_file::{Ended, Step, Trouble, save_as};
+use crate::app::services::save_file::{Ended, Step, Trouble, asks, save_as};
 use crate::tr;
 use crate::ui::ds::components::main_window::{
     Fact, Facts, QuietVerb, StateLine, VerbSize, in_a_sentence,
 };
-use crate::ui::vm::main::{EntryKey, FileId, FileLine, FileLines};
+use crate::ui::vm::main::{EntryKey, FileLine, FileLines};
 
 /// So many characters of a name are drawn in the head of the list, where the
 /// reason is what somebody has to read. With its quotes that is one line of a
@@ -91,26 +91,22 @@ impl MainView {
         if !self.means_the_files(click, key, version, window, cx) {
             return;
         }
-        self.acted(window, cx);
-        self.stop_waiting(cx);
         let whose = Whose {
             key: key.clone(),
             version,
             file: line.id.number(),
         };
-        if self
-            .files
-            .iter()
-            .any(|it| it.whose == whose && it.goes_on())
-        {
+        let mut all = self.files.iter();
+        // There is one panel, and no other file is read for nothing.
+        if asks(cx) || all.any(|it| it.whose == whose && it.goes_on()) {
             return;
         }
-        let FileId { at, name, .. } = &line.id;
+        self.acted(window, cx);
+        self.stop_waiting(cx);
+        let id = &line.id;
         let from = version.map(|from| (from.number, from.seen));
-        let file = self
-            .state
-            .read(cx)
-            .file(key.as_str(), from, *at, name.as_str());
+        let state = self.state.read(cx);
+        let file = state.file(key.as_str(), from, id.at, |name| id.is_of(name));
         let Some(file) = file else {
             // Another file has its place by now. The page shows that, and says
             // so at its top.
@@ -150,8 +146,7 @@ impl MainView {
                 let whole = self.files[at].name.clone();
                 let words = |file| tr!("save_file.not_saved", file = file, why = why.says());
                 let in_short = words(in_a_sentence(&whole, IN_A_SENTENCE));
-                self.say(words(whole), cx);
-                self.news_in_short = Some(in_short);
+                self.set_news(Some(words(whole)), Some(in_short), cx);
                 None
             }
             Step::Ended(Ended::Saved(_) | Ended::Stopped) => None,
@@ -197,6 +192,12 @@ impl MainView {
         self.acted(window, cx);
         let first = self.lines_of(key).and_then(|files| files.lines.get(had));
         let first = first.map(|line| line.id.number());
+        // The first of the new lines is there now.
+        self.has_moved_under(click, cx);
+        if first.is_none() {
+            // A sync has taken the rest away, and this button is gone.
+            return self.leave_the_page(window, cx);
+        }
         self.page_pane.update(cx, |pane, cx| {
             pane.new_file.0 = first;
             if matches!(click, ClickEvent::Keyboard(_)) {
@@ -204,8 +205,6 @@ impl MainView {
             }
             cx.notify();
         });
-        // The first of the new lines is there now.
-        self.has_moved_under(click, cx);
         self.back_to_the_list(click, window, cx);
     }
 

@@ -618,7 +618,8 @@ impl PagePane {
             Shows::List(list) => {
                 if list.changed {
                     let words = [tr!("versions.changed"), tr!("versions.new_list")];
-                    top = top.notice(on.news("main-versions-changed", words.join(" ")));
+                    let news = on.news("main-versions-changed", words.join(" "));
+                    top = top.notice(news.answers());
                 }
                 let rows = on.list_of_versions(list, rows, self, this_pane);
                 let below = body(on.shape);

@@ -7,7 +7,6 @@ use keepass::db::EntryRef;
 use zeroize::Zeroizing;
 
 use super::EntryFile;
-use crate::domain::{start_of, whole};
 use crate::keepass::document::{HistorySeen, VaultDocument, find_entry_id};
 use crate::keepass::history;
 
@@ -17,13 +16,14 @@ impl VaultDocument {
     /// `version` is the number of an earlier version, and `None` the entry as
     /// it is.
     ///
-    /// An entry can have a hundred thousand files, so a page asks for a few.
+    /// An entry can have a hundred thousand files, so a page asks for a few. A
+    /// name can have millions of letters, so whoever keeps one cuts it.
     pub fn name_files(
         &self,
         entry_id: &str,
         version: Option<usize>,
         most: usize,
-        mut each: impl FnMut(String, bool),
+        mut each: impl FnMut(&str, bool),
     ) -> usize {
         let count = self.look_into(entry_id, version, |entry| {
             let mut files: Vec<_> = entry.named_attachments().collect();
@@ -34,7 +34,7 @@ impl VaultDocument {
             }
             files.sort_unstable_by_key(|(name, _)| *name);
             for (name, file) in files {
-                each(shown(name), file.data.get().is_empty());
+                each(name, file.data.get().is_empty());
             }
             count
         });
@@ -42,16 +42,16 @@ impl VaultDocument {
     }
 
     /// One file, for a button somebody pressed: the one at the place `at` of
-    /// [`Self::name_files`], if that is still the one with this `name`. A sync
-    /// can put another file there between the frame and the press. The number
-    /// of an earlier version counts only as long as the entry is as it was
-    /// `seen`.
+    /// [`Self::name_files`], if that is still the one the button was drawn for,
+    /// which `is_it` says by the name. A sync can put another file there
+    /// between the frame and the press. The number of an earlier version counts
+    /// only as long as the entry is as it was `seen`.
     pub fn file(
         &self,
         entry_id: &str,
         version: Option<(usize, HistorySeen)>,
         at: usize,
-        name: &str,
+        is_it: impl FnOnce(&str) -> bool,
     ) -> Option<EntryFile> {
         if let Some((_, seen)) = version
             && self.versions(entry_id, 0)?.seen != seen
@@ -64,10 +64,9 @@ impl VaultDocument {
             if at >= files.len() {
                 return None;
             }
-            let (_, (whole_name, file), _) =
-                files.select_nth_unstable_by_key(at, |(name, _)| *name);
-            (shown(whole_name) == name).then(|| EntryFile {
-                name: whole_name.to_string(),
+            let (_, (name, file), _) = files.select_nth_unstable_by_key(at, |(name, _)| *name);
+            is_it(name).then(|| EntryFile {
+                name: name.to_string(),
                 contents: Arc::new(Zeroizing::new(file.data.get().clone())),
                 is_protected: file.data.is_protected(),
             })
@@ -89,14 +88,6 @@ impl VaultDocument {
         };
         let version = entry.historical(history::place_of(&entry, number)?)?;
         Some(look(&version))
-    }
-}
-
-/// A name for a page. In a file it can have millions of letters.
-fn shown(name: &str) -> String {
-    match whole(name) {
-        Some(name) => name.to_string(),
-        None => format!("{}\u{2026}", start_of(name)),
     }
 }
 
@@ -139,7 +130,7 @@ mod tests {
     ) -> (Vec<(String, bool)>, usize) {
         let mut names = Vec::new();
         let count = document.name_files(id, version, most, |name, empty| {
-            names.push((name, empty));
+            names.push((name.to_string(), empty));
         });
         (names, count)
     }
@@ -165,10 +156,12 @@ mod tests {
             assert_eq!(names, expected[..most.min(41)], "{most}");
         }
         for (at, (name, _)) in expected.iter().enumerate() {
-            let file = document.file(&id, None, at, name).expect("a file");
+            let file = document
+                .file(&id, None, at, |it| it == name)
+                .expect("a file");
             assert_eq!(file.name(), name);
         }
-        assert!(document.file(&id, None, 41, "39.pdf").is_none());
+        assert!(document.file(&id, None, 41, |_| true).is_none());
         assert_eq!(named(&document, "no entry", None, 5), (Vec::new(), 0));
     }
 
@@ -186,7 +179,7 @@ mod tests {
         let seen = document.versions(&id, 0).expect("an entry").seen;
         let contents = |version: Option<usize>, at, name| {
             let version = version.map(|number| (number, seen));
-            let file = document.file(&id, version, at, name);
+            let file = document.file(&id, version, at, |it| it == name);
             file.map(|file| file.contents().to_vec())
         };
         assert_eq!(contents(None, 0, "a.txt").as_deref(), Some(&b""[..]));
@@ -208,30 +201,16 @@ mod tests {
             |entry| put(entry, "b.txt", "now"),
         ]);
         let seen = document.versions(&id, 0).expect("an entry").seen;
-        assert!(document.file(&id, None, 0, "b.txt").is_some());
-        assert!(document.file(&id, Some((0, seen)), 0, "b.txt").is_some());
+        let is_b = |name: &str| name == "b.txt";
+        assert!(document.file(&id, None, 0, is_b).is_some());
+        assert!(document.file(&id, Some((0, seen)), 0, is_b).is_some());
 
         let entry = find_entry_id(&document.database, &id).expect("the entry");
         let mut entry = document.database.entry_mut(entry).expect("the entry");
         put(&mut entry, "a.txt", "from elsewhere");
         document.refresh_snapshot();
-        assert!(document.file(&id, None, 0, "b.txt").is_none());
-        assert!(document.file(&id, None, 1, "b.txt").is_some());
-        assert!(document.file(&id, Some((0, seen)), 0, "b.txt").is_none());
-    }
-
-    /// Two names that only differ where a page cuts them are two files.
-    #[test]
-    fn a_name_nobody_reads_to_its_end_is_cut() {
-        let (document, id) = grown(&[|entry| {
-            for end in ["a", "b"] {
-                put(entry, &format!("{}{end}", "x".repeat(1_000_000)), end);
-            }
-        }]);
-        let (names, _) = named(&document, &id, None, 5);
-        assert!(names.iter().all(|(name, _)| name.len() < 20_000));
-        let second = document.file(&id, None, 1, &names[1].0).expect("a file");
-        assert_eq!(second.contents(), b"b");
-        assert_eq!(second.name().len(), 1_000_001);
+        assert!(document.file(&id, None, 0, is_b).is_none());
+        assert!(document.file(&id, None, 1, is_b).is_some());
+        assert!(document.file(&id, Some((0, seen)), 0, is_b).is_none());
     }
 }

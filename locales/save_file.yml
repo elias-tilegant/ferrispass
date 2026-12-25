@@ -49,6 +49,10 @@ save_file:
   taken:
     en: Another file is there by now. FerrisPass has not replaced it.
     de: Dort liegt inzwischen eine andere Datei. FerrisPass hat sie nicht ersetzt.
+  # macOS did not open the panel that asks where.
+  no_panel:
+    en: The save panel did not open. Try again.
+    de: Der Dialog zum Sichern ging nicht auf. Versuch es noch einmal.
   # It could be a vault.
   cannot_look:
     en: FerrisPass can't read the file that is there, and has not replaced it. Choose another name.

@@ -625,7 +625,8 @@ impl Texts {
                 id:
                     FileId {
                         at: _,
-                        name: given,
+                        start: given,
+                        is_cut: _,
                         number: _,
                     },
                 name,

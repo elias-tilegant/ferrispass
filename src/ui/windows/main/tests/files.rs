@@ -10,7 +10,7 @@ use tempfile::TempDir;
 use super::super::list::Says;
 use super::super::versions::FromVersion;
 use super::*;
-use crate::app::services::save_file::system::{one_came_up, panel};
+use crate::app::services::save_file::system::{one_came_up, panel, the_next_does_not_open};
 use crate::keepass::append_version;
 use crate::ui::ds::components::main_window::heard;
 use crate::ui::vm::main::{FileLine, Shows};
@@ -309,7 +309,10 @@ fn the_page_begins_again_after_a_change(cx: &mut TestAppContext) {
 }
 
 /// The second version from the top is another one after a sync. The list
-/// comes instead and says why.
+/// comes instead and says why, and VoiceOver reads that out.
+///
+/// It comes before anybody looks for the file: every press brings the page up
+/// to date first, and a version that is still open then has its files.
 #[gpui::test]
 fn a_press_means_the_version_that_was_drawn(cx: &mut TestAppContext) {
     let bench = bench(cx);
@@ -347,6 +350,9 @@ fn a_press_means_the_version_that_was_drawn(cx: &mut TestAppContext) {
     assert!(!one_came_up());
     assert!(bench.version(cx).is_none());
     assert!(list_is_new(cx));
+    let all = heard::again(&mut bench.app.see(cx));
+    let answer = "The entry has just changed. This is the new list.";
+    assert!(heard::read_out(&all).contains(&(answer, Live::Polite)));
 }
 
 /// There is one panel, and a line that is on its way takes no second press.
@@ -367,6 +373,49 @@ fn a_second_press_does_nothing(cx: &mut TestAppContext) {
     panel().expect("the panel").answer(None);
     cx.run_until_parked();
     assert_eq!(bench.says(cx).0, [""; 0]);
+}
+
+/// While the panel asks, a press on another line does nothing at all: that line
+/// keeps what it says, and nobody looks for its file.
+#[gpui::test]
+fn a_press_beside_the_panel_does_nothing(cx: &mut TestAppContext) {
+    let bench = bench(cx);
+    let lines = bench.lines(cx);
+    bench.press(cx, None, &lines[2]);
+    bench.choose(cx, "Receipt.pdf");
+    let mut gone = lines[1].clone();
+    gone.id.at = 7;
+    bench.press(cx, None, &lines[0]);
+    for line in [&lines[2], &gone] {
+        bench.press(cx, None, line);
+        assert_eq!(bench.says(cx).0, ["“Receipt.pdf” is saved."]);
+        assert!(!bench.has_changed(cx));
+    }
+    assert_eq!(panel().expect("the panel").name, "Contract.pdf");
+    panel().expect("the panel").answer(None);
+    cx.run_until_parked();
+    bench.press(cx, None, &gone);
+    assert!(bench.has_changed(cx), "after that it is looked for");
+}
+
+/// Nobody presses a button without an answer, also if macOS opens no panel.
+#[gpui::test]
+fn a_panel_that_does_not_open_is_said_under_the_line(cx: &mut TestAppContext) {
+    let bench = bench(cx);
+    let lines = bench.lines(cx);
+    let says = |cx: &mut TestAppContext| {
+        let all = heard::again(&mut bench.app.see(cx));
+        let mut texts = all.iter().flat_map(heard::Heard::texts);
+        texts.any(|it| it == "Not saved. The save panel did not open. Try again.")
+    };
+    the_next_does_not_open();
+    bench.press(cx, None, &lines[0]);
+    assert!(says(cx));
+    bench.press(cx, None, &lines[0]);
+    assert!(!says(cx));
+    panel().expect("the panel").answer(None);
+    cx.run_until_parked();
+    assert!(!says(cx), "somebody has cancelled");
 }
 
 /// The reason stands under the line until the next press.
@@ -456,6 +505,12 @@ fn a_long_name_leaves_room_for_the_reason(cx: &mut TestAppContext) {
         let all = heard::again(&mut bench.app.see(cx));
         assert!(heard::read_out(&all).contains(&(expected[1].as_str(), Live::Polite)));
     }
+    // Both go together with the next press.
+    let left = bench.app.with(cx, |view, window, cx| {
+        view.acted(window, cx);
+        (view.news.clone(), view.news_in_short.clone())
+    });
+    assert_eq!(left, (None, None));
     // What is said after that has its own words.
     bench
         .app
@@ -568,8 +623,46 @@ fn the_keyboard_goes_on_with_the_rest(cx: &mut TestAppContext) {
             panel().expect("the panel").answer(None);
             cx.run_until_parked();
         }
+        let first_new = |cx: &mut TestAppContext| {
+            let view = &bench.app.view;
+            view.read_with(cx, |view, cx| view.page_pane.read(cx).new_file.0)
+        };
+        assert_eq!(first_new(cx), Some(bench.lines(cx)[5].id.number()));
         bench.app.pick(cx, "Garden");
+        // It can have a file of the same name.
+        assert_eq!(first_new(cx), None);
         bench.app.pick(cx, "Bicycle");
         assert_eq!(bench.lines(cx).len(), 5);
     }
+}
+
+/// A sync takes the other files away between the frame and the press. There is
+/// no new line, and the button is gone, so the keyboard goes back to the list.
+#[gpui::test]
+fn the_keyboard_does_not_stay_where_nothing_is(cx: &mut TestAppContext) {
+    let bench = bench(cx);
+    bench.app.the_sync_does(cx, |database| {
+        change_entry(database, "Bicycle", |mut entry| {
+            for number in 0..9 {
+                put(&mut entry, &format!("Bill {number}.txt"), "paid");
+            }
+        });
+    });
+    bench.app.wait(cx, A_MOMENT);
+    bench.app.keys(cx, "tab");
+    assert!(!bench.app.list_has_the_keyboard(cx));
+    bench.app.with(cx, |view, window, cx| {
+        view.state.update(cx, |state, _| {
+            state.document_for_test().synced_for_test(|database| {
+                change_entry(database, "Bicycle", |mut entry| {
+                    for number in 0..9 {
+                        entry.remove_attachment_by_name(&format!("Bill {number}.txt"));
+                    }
+                });
+            });
+        });
+        view.more_files(&by_key(), &bench.key, None, window, cx);
+    });
+    assert_eq!(bench.lines(cx).len(), 3);
+    assert!(bench.app.list_has_the_keyboard(cx));
 }

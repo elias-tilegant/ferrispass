@@ -12,7 +12,7 @@ use gpui::SharedString;
 
 use super::{DetailVm, EntryKey, MainWindowVm, names};
 use crate::app::read::OpenVault;
-use crate::domain::whole;
+use crate::domain::{start_of, whole};
 use crate::{tp, tr};
 
 /// So many files have a line at first.
@@ -28,21 +28,44 @@ const AT_ONCE: usize = 100;
 pub struct FileId {
     /// Its place by the alphabet.
     pub at: usize,
-    /// As the vault gave it, for the way back to the file.
-    pub name: SharedString,
+    /// Its name as the vault has it, for the way back to the file. Of a very
+    /// long one it is the start.
+    pub(super) start: SharedString,
+    /// The name goes on after that. Nobody can tell this from the start alone.
+    pub(super) is_cut: bool,
     pub(super) number: u64,
 }
 
 impl FileId {
-    fn new(at: usize, name: String) -> Self {
+    fn new(at: usize, name: &str) -> Self {
         static NUMBERS: LazyLock<RandomState> = LazyLock::new(RandomState::new);
+        let (start, is_cut) = (start_of(name), whole(name).is_none());
         // What was cut can be the start of several names.
-        let twin = whole(&name).is_none().then_some(at);
+        let number = NUMBERS.hash_one((start, is_cut.then_some(at)));
         Self {
             at,
-            number: NUMBERS.hash_one((&name, twin)),
-            name: name.into(),
+            start: start.to_string().into(),
+            is_cut,
+            number,
         }
+    }
+
+    /// Whether the line was made for the file of this `name`, as far as anybody
+    /// has looked at it.
+    pub fn is_of(&self, name: &str) -> bool {
+        start_of(name) == self.start.as_ref() && whole(name).is_none() == self.is_cut
+    }
+
+    /// The name for the page. It is cleaned before it says that it was cut, so
+    /// that one of signs nobody can see is not three dots.
+    fn shown(&self) -> SharedString {
+        let Some(name) = names::some_name(&self.start) else {
+            return tr!("versions.unnamed_file");
+        };
+        if self.is_cut && !name.ends_with('\u{2026}') {
+            return format!("{name}\u{2026}").into();
+        }
+        name
     }
 
     /// What stands for the name as long as the app runs, see
@@ -91,9 +114,10 @@ pub(super) fn read(
     let most = unfolded.map_or(AT_FIRST, |it| it.most);
     let mut lines = Vec::new();
     let count = vault.name_files(key.as_str(), version, most, |name, is_empty| {
+        let id = FileId::new(lines.len(), name);
         lines.push(FileLine {
-            name: names::some_name(&name).unwrap_or_else(|| tr!("versions.unnamed_file")),
-            id: FileId::new(lines.len(), name),
+            name: id.shown(),
+            id,
             is_empty,
         });
     });

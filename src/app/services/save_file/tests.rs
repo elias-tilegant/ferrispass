@@ -9,7 +9,7 @@ use gpui::{TestAppContext, VisualTestContext};
 use tempfile::TempDir;
 use zeroize::Zeroizing;
 
-use super::system::{one_came_up, panel, while_it_opens};
+use super::system::{one_came_up, panel, the_next_does_not_open, while_it_opens};
 use super::*;
 use crate::app::services::lock::lock_waits;
 
@@ -250,7 +250,33 @@ fn no_panel_comes_up_behind_another_app(cx: &mut TestAppContext) {
     let heard = app.press("Vertrag.pdf");
     app.cx.run_until_parked();
     assert!(panel().is_none());
+    assert_eq!(*heard.borrow(), [Ended::Failed(Trouble::NoPanel)]);
+}
+
+/// macOS opens none, as when another sheet hangs on the window. Whoever has
+/// pressed hears of it, and can press again. After a lock nobody waits.
+#[gpui::test]
+fn a_panel_that_does_not_open_is_said(cx: &mut TestAppContext) {
+    let mut app = bench(cx);
+    let asks_now = |app: &mut Bench| app.cx.update(|_, cx| asks(cx));
+    assert!(!asks_now(&mut app));
+    the_next_does_not_open();
+    let heard = app.press("Vertrag.pdf");
+    assert!(asks_now(&mut app), "before it is there");
+    app.cx.run_until_parked();
+    assert_eq!(*heard.borrow(), [Ended::Failed(Trouble::NoPanel)]);
+    assert_eq!((asks_now(&mut app), app.on_their_way()), (false, 0));
+
+    let context = app.cx.to_async();
+    while_it_opens(move || context.update(|cx| stop_all(cx).detach()));
+    the_next_does_not_open();
+    let heard = app.press("Vertrag.pdf");
+    app.cx.run_until_parked();
     assert_eq!(*heard.borrow(), [Ended::Stopped]);
+
+    app.press("Vertrag.pdf");
+    app.cx.run_until_parked();
+    assert!(panel().is_some() && asks_now(&mut app));
 }
 
 /// Whoever wanted the file hears why there is none.

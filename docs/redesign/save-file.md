@@ -9,11 +9,14 @@ The code is in `src/app/services/save_file.rs`, the panel in `src/platform/save_
 Every file of an entry has a quiet row below the fields, with "Save As…" at its end. So has every file of an earlier version. The first five stand there, and "7 more files" shows the rest. An entry can have a thousand, and the page draws each row in every frame, so one press shows 100 at most: that takes 14 ms, and a thousand rows took 115. From about 500 rows on every frame takes longer than it should. If somebody ever has an entry like that, the page can draw only the rows that are on the screen. A file with nothing in it says "empty".
 
 - **A press means the file that was drawn.** The row keeps the place of the file and its name, and a version also what the page had seen of its entry. If a sync has put another file there, nothing is saved. The page begins again at its top, says there that the entry has just changed, and shows what is in it now. From a version it is the list of the versions that says so.
-- While the panel asks, the verb is gray and takes no second press. While the file is written, it says "Saving…".
+- **On the page of the entry the name decides.** If a newer file has the same name by the time of the press, that one is saved. The page shows the entry as it is now, and the newer file is what somebody means there. For the same reason "Saving…" stays on the row of that name while the older one is still being written.
+- While the panel asks, the verb is gray and takes no second press, and a press on another row does nothing. While the file is written, the verb says "Saving…".
+- If macOS does not open the panel, the row says so. That happens when another app has come to the front in that moment, or when the window has a sheet already.
 - "Saved" stands before the verb until somebody goes to another page or the entry changes. A file with the same name that came later was not saved.
 - The reason for a refusal stands under the row until the next press. If another entry is on the page by then, the head of the list says it, with the name of the file. There a long name is cut to 36 characters, so that the reason is what one reads. VoiceOver reads out all of it.
 - A lock forgets all of it.
 - A file is always one row. A long name is cut in the middle, and all of it is in a tooltip. In a narrow entry the German verb is shorter, and a check stands for "Saved".
+- Of a very long name the page looks at the first 10,000 bytes. If nobody can read anything there, the row says "Untitled file". The panel still gets the whole name.
 
 ## The panel
 

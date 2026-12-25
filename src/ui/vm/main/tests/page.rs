@@ -1202,6 +1202,44 @@ fn the_rest_of_the_files_comes_with_a_press() {
     assert_eq!(files(&window).0.len(), 5);
 }
 
+/// Of a very long name the page has only the start. It is cleaned before it says
+/// that it goes on. Two names that differ after the cut are two files.
+#[test]
+fn a_very_long_name_of_a_file_is_cut() {
+    let unseen = "\u{202e}".repeat(10_000);
+    // The cut comes before the bicycle, which has four bytes.
+    let long = |end| format!("{}\u{1f6b2}{end}", "x".repeat(9_997));
+    let names = [
+        format!("Bill{unseen}.pdf"),
+        long("a"),
+        long("b"),
+        unseen.clone(),
+    ];
+    let mut window = page_of(new("Fahrrad"));
+    window.change(|document| {
+        document.synced_for_test(|database| {
+            let id = database.iter_all_entries().next().map(|entry| entry.id());
+            let id = id.expect("the only entry");
+            let mut entry = database.entry_mut(id).expect("the entry");
+            for name in &names {
+                entry.add_attachment(name, ::keepass::db::Value::protected(vec![1]));
+            }
+        });
+    });
+    window.refresh();
+    let lines = &window.entry().files.lines;
+    let shown: Vec<&str> = lines.iter().map(|line| line.name.as_ref()).collect();
+    let cut = format!("{}\u{2026}", "x".repeat(200));
+    assert_eq!(shown, ["Bill\u{2026}", &cut, &cut, "Untitled file"]);
+    let numbers = lines.iter().map(|line| line.id.number());
+    assert_eq!(numbers.collect::<HashSet<_>>().len(), names.len());
+    for (line, name) in lines.iter().zip(&names) {
+        assert!(line.id.is_of(name));
+        assert!(!line.id.is_of(&line.id.start), "that is another file");
+        assert!(!line.id.is_of(&line.name));
+    }
+}
+
 #[test]
 fn the_line_under_the_title_names_kind_folder_and_vault() {
     in_german(|| {

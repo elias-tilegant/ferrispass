@@ -109,7 +109,7 @@ impl<'a> OpenVault<'a> {
         entry_id: &str,
         version: Option<usize>,
         most: usize,
-        each: impl FnMut(String, bool),
+        each: impl FnMut(&str, bool),
     ) -> usize {
         self.document.name_files(entry_id, version, most, each)
     }
@@ -245,16 +245,17 @@ impl AppState {
     }
 
     /// One file, for the button that saves it, by what the button was drawn
-    /// with. `None` once that is another file. See [`VaultDocument::file`].
+    /// with. `None` once that is another file, which `is_it` says by the name.
+    /// See [`VaultDocument::file`].
     pub fn file(
         &self,
         entry_id: &str,
         version: Option<(usize, HistorySeen)>,
         at: usize,
-        name: &str,
+        is_it: impl FnOnce(&str) -> bool,
     ) -> Option<EntryFile> {
         let vault = self.open_vault()?;
-        vault.document.file(entry_id, version, at, name)
+        vault.document.file(entry_id, version, at, is_it)
     }
 }
 

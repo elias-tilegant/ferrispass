@@ -681,6 +681,8 @@ impl MainView {
         }
         if (&before.page, &before.versions) != (&self.settled.page, &self.settled.versions) {
             self.files.retain(files::OnItsWay::goes_on);
+            // Another page can have a file of the same name.
+            self.page_pane.update(cx, |pane, _| pane.new_file.0 = None);
         }
         if before.versions != self.settled.versions && !by_hand {
             self.versions_went(window, cx);
@@ -788,8 +790,8 @@ impl MainView {
     /// The same, after somebody did something. What an earlier press led to
     /// is no longer the news.
     fn acted(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.news.take().is_some() {
-            self.draw_head(cx);
+        if self.news.is_some() {
+            self.set_news(None, None, cx);
         }
         let told = &mut self.told;
         if told.take_if(|it| it.1 == Told::HasChanged).is_some() {
@@ -826,7 +828,17 @@ impl MainView {
     /// Says in the head of the list what could not be done. The text names
     /// no value.
     fn say(&mut self, words: impl Into<SharedString>, cx: &mut Context<Self>) {
-        (self.news, self.news_in_short) = (Some(words.into()), None);
+        self.set_news(Some(words.into()), None, cx);
+    }
+
+    /// The news and what is short for it come and go together.
+    fn set_news(
+        &mut self,
+        news: Option<SharedString>,
+        in_short: Option<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        (self.news, self.news_in_short) = (news, in_short);
         self.draw_head(cx);
     }
 
