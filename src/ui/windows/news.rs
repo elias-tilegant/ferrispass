@@ -21,6 +21,7 @@
 //! 5. The title has the keyboard when the page opens. Tab goes on from there.
 
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
@@ -40,6 +41,8 @@ use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::main_window::{Announcement, EntryShape, FOLD};
 use crate::ui::ds::typography::u;
 use crate::ui::vm::news::NewsPage;
+use crate::ui::vm::question::QUESTION_RESTS;
+use crate::ui::windows::main::Drawn;
 use crate::ui::windows::settings::{self, Place};
 use crate::ui::windows::start;
 use crate::update::{Trouble, UpdateInfo, UpdateStatus};
@@ -142,6 +145,11 @@ pub(crate) struct NewsPane {
     /// What the open vaults say about the rows. A large vault takes a moment to
     /// say it, so it is asked for only when other vaults are open.
     facts: Vec<VaultFacts>,
+    /// What Return installs, and since when that is on the screen.
+    for_return: Drawn<String>,
+    /// How long something new has to stand there. Nobody waits for the page they
+    /// have just opened; what changes on it later comes by itself.
+    rests: Duration,
     /// What VoiceOver reads out since the page is open: that a download is
     /// done, or a quarter of it.
     said: Option<SharedString>,
@@ -184,6 +192,8 @@ impl NewsPane {
                 page: Rc::new(page),
                 made_of,
                 facts,
+                for_return: Drawn::default(),
+                rests: Duration::ZERO,
                 said: None,
                 _subscriptions: [follows, returns],
             }
@@ -227,6 +237,7 @@ impl NewsPane {
         if made_of == self.made_of {
             return;
         }
+        self.rests = QUESTION_RESTS;
         if !self.make(made_of, cx) {
             // Withdrawn. It is not free to be dropped while it says so.
             let back = self.host.back.clone();
@@ -387,11 +398,22 @@ impl NewsPane {
         }
     }
 
-    /// Return, where nothing on the page has the keyboard. Only the button of
-    /// an update that waits for a yes says that it is there for Return.
-    fn primary(&mut self, drawn: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some((act @ Act::Install, _)) = self.page.act {
-            self.act(act, drawn, window, cx);
+    /// The version Return installs, where nothing on the page has the keyboard.
+    /// Only the button of an update that waits for a yes says that it is there
+    /// for Return.
+    fn return_installs(&self) -> Option<String> {
+        let installs = matches!(self.page.act, Some((Act::Install, _)));
+        let offered = self.offered().filter(|_| installs)?;
+        Some(offered.version.clone())
+    }
+
+    /// GPUI draws what is new before it hands over a key. So a frame that has
+    /// the button is not enough: it has to have been on the screen for a moment.
+    fn press_return(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let version = self.return_installs();
+        let now = cx.background_executor().now();
+        if self.for_return.is_meant(version.as_ref(), now) {
+            self.act(Act::Install, version.as_deref(), window, cx);
         }
     }
 
@@ -505,7 +527,9 @@ impl Render for NewsPane {
             .unwrap_or_else(|| EntryShape::in_the_middle(window.viewport_size().width, text_size));
         let pane = cx.weak_entity();
         let drawn = self.offered().map(|info| info.version.clone());
-        let drawn_for_a_key = drawn.clone();
+        let now = cx.background_executor().now();
+        self.for_return
+            .shows(self.return_installs(), self.rests, now);
         let sheet = NewsSheet::new(
             self.page.clone(),
             shape,
@@ -552,14 +576,14 @@ impl Render for NewsPane {
                     join::copy(text, cx);
                 }
             })
-            .on_key_down(cx.listener(move |pane, press: &KeyDownEvent, window, cx| {
+            .on_key_down(cx.listener(|pane, press: &KeyDownEvent, window, cx| {
                 let key = &press.keystroke;
                 let on_nothing = pane.title.is_focused(window) || pane.focus.is_focused(window);
                 // While Return is held down it does not come here: the view and
                 // the window stop its repeats.
                 if key.key == "enter" && !key.modifiers.modified() && on_nothing {
                     cx.stop_propagation();
-                    pane.primary(drawn_for_a_key.as_deref(), window, cx);
+                    pane.press_return(window, cx);
                 }
             }))
             .child(sheet)

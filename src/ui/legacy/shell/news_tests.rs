@@ -149,6 +149,7 @@ fn the_keyboard_is_on_the_page(cx: &mut TestAppContext) {
     update_is(&app, cx, UpdateStatus::Downloading { info, progress });
     // The button is gone, and its keys belong to the page.
     update_is(&app, cx, UpdateStatus::Available(fake::info("1.0.1")));
+    app.wait(cx, Duration::from_secs(1));
     app.down(cx, "enter");
     assert_eq!(fake::installed().len(), 1);
 }

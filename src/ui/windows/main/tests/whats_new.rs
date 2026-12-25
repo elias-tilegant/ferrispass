@@ -10,6 +10,7 @@ use crate::news::{About, Act, Found, RUNS, ThingId, VAULTS_ASKED};
 use crate::platform::finder::shown;
 use crate::ui::ds::components::main_window::heard;
 use crate::ui::vm::main::{Does as VmDoes, Place, Zone};
+use crate::ui::vm::question::QUESTION_RESTS;
 use crate::ui::windows::news::{Does, NewsPane};
 use crate::ui::windows::panel;
 use crate::update::{Trouble, UpdateStatus, fake};
@@ -797,6 +798,31 @@ fn return_installs_the_update(cx: &mut TestAppContext) {
     assert!(app.is_open(cx));
 }
 
+/// The update could not be installed, and just as it is there again, before
+/// anybody has seen the button for it, somebody presses Return.
+#[gpui::test]
+fn return_means_a_button_that_has_been_there_for_a_moment(cx: &mut TestAppContext) {
+    RUNS.set(Some((1, 0, 0)));
+    fake::reset();
+    let app = open(cx, consultant());
+    let info = fake::info("1.0.1");
+    let failed = UpdateStatus::InstallFailed {
+        info: info.clone(),
+        trouble: Trouble::NotReached,
+        reason: String::new(),
+        release_changed: false,
+    };
+    app.update_is(cx, failed);
+    app.ask(cx, offer("1.0.1"));
+    app.tap(cx, "enter");
+    app.update_is(cx, UpdateStatus::Available(info));
+    app.tap(cx, "enter");
+    assert_eq!(fake::installed().len(), 0);
+    app.wait(cx, QUESTION_RESTS);
+    app.tap(cx, "enter");
+    assert_eq!(fake::installed().len(), 1);
+}
+
 /// Return on another button is for that button.
 #[gpui::test]
 fn return_on_back_goes_back(cx: &mut TestAppContext) {
@@ -868,6 +894,7 @@ fn a_press_means_the_version_that_was_shown(cx: &mut TestAppContext) {
         });
     });
     assert_eq!(fake::installed().len(), 0);
+    app.wait(cx, QUESTION_RESTS);
     app.tap(cx, "enter");
     let installed = fake::installed();
     assert_eq!(installed.len(), 1);

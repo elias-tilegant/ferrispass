@@ -38,7 +38,7 @@ use crate::ui::vm::question::QUESTION_RESTS;
 use crate::ui::vm::security::MainAction;
 
 /// What the last frame showed, and from when on a press means it.
-pub(super) struct Drawn<T> {
+pub(crate) struct Drawn<T> {
     what: Option<T>,
     counts_from: Option<Instant>,
 }
@@ -71,7 +71,7 @@ impl<T: PartialEq> Drawn<T> {
     }
 
     /// Whether a press that began at `at` means `now`, what is there by now.
-    fn is_meant(&self, now: Option<&T>, at: Instant) -> bool {
+    pub fn is_meant(&self, now: Option<&T>, at: Instant) -> bool {
         now.is_some()
             && self.what.as_ref() == now
             && self.counts_from.is_some_and(|from| at >= from)
