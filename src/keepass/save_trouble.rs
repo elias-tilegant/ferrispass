@@ -112,7 +112,7 @@ impl SaveTrouble {
         }
     }
 
-    pub(super) fn of_io(error: &io::Error) -> Self {
+    pub(crate) fn of_io(error: &io::Error) -> Self {
         let too_large = error
             .get_ref()
             .and_then(|inner| inner.downcast_ref::<LimitExceeded>())

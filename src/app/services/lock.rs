@@ -11,12 +11,12 @@
 //! 2. The order is fixed: secure event input, a shortcut field that listens
 //!    in the settings, the Auto-Type token, the quick access panel, the vaults
 //!    (set aside while a save is open), our copy on the clipboard, the launch
-//!    files, and then the views, which hear [`Locked`] once all of that is
-//!    done.
+//!    files, a file of an entry on its way to a disk, and then the views, which
+//!    hear [`Locked`] once all of that is done.
 //! 3. [`wipe`] is the one place that clears the clipboard and the launch
-//!    files. A lock ends in it, and so do quitting, however the quit started,
-//!    and any other change of the open vault, which this service sees by
-//!    itself.
+//!    files and stops such a file. A lock ends in it, and so do quitting,
+//!    however the quit started, and any other change of the open vault, which
+//!    this service sees by itself.
 //!    `a_lock_and_its_wipe_have_one_place` in `tests/architecture.rs` holds
 //!    who may call what.
 //! 4. A view clears what is its own and nothing else.
@@ -34,7 +34,7 @@ use std::time::{Duration, SystemTime};
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Subscription, Task};
 
 use super::settings::{SettingsEvent, SettingsStore};
-use super::{activity, clipboard, launches, save_retry, shortcuts};
+use super::{activity, clipboard, launches, save_file, save_retry, shortcuts};
 #[cfg(target_os = "macos")]
 use crate::app::VaultStatus;
 use crate::app::{AppState, actions};
@@ -180,6 +180,8 @@ pub(crate) fn lock_waits(cx: &mut App) {
             cx.emit(LockWaits);
         });
     }
+    // The question is in the main window, behind that panel.
+    save_file::stop_asking(cx);
 }
 
 /// How often somebody or something wanted everything locked. Whoever opens
@@ -190,10 +192,12 @@ pub(crate) fn locks(cx: &App) -> u64 {
 }
 
 /// Clears our copy on the clipboard, if it is still the newest thing there,
-/// and deletes the launch files.
+/// deletes the launch files and stops the files of entries that are being
+/// saved to a disk.
 pub(crate) fn wipe(cx: &mut App) {
     clipboard::clear_owned(cx);
     launches::delete_all(cx);
+    save_file::stop_all(cx).detach();
 }
 
 /// Locks if nobody has used the app or the Mac for longer than the settings
@@ -265,9 +269,10 @@ impl LockService {
                 // The settings come last: a disk that hangs must not hold up
                 // the rest.
                 cx.on_app_quit(|_, cx| {
+                    let half_written = save_file::stop_all(cx);
                     wipe(cx);
                     SettingsStore::flush(cx);
-                    async {}
+                    half_written
                 }),
             ],
             state,

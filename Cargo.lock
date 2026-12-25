@@ -2082,6 +2082,7 @@ dependencies = [
  "url",
  "usvg 0.46.0",
  "uuid",
+ "xattr",
  "zeroize",
  "zxcvbn",
 ]
