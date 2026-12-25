@@ -6,6 +6,7 @@
 //! folder an entry is in. They stay open, and the page says so. An answer that
 //! was given before stays as it is.
 
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::SharedString;
@@ -189,10 +190,13 @@ pub(super) fn kinds(
 /// What differs in these, by its names, the one most of them have first.
 pub(super) fn what_differs(questions: &[&Question]) -> SharedString {
     let mut names: Vec<(SharedString, usize)> = Vec::new();
+    // Where each stands in there: own fields can have thousands of names.
+    let mut places: HashMap<SharedString, usize> = HashMap::new();
     for question in questions {
         for difference in &question.differences {
             let name = values::name(&difference.what, &question.thing);
-            match names.iter_mut().find(|(known, _)| *known == name) {
+            let place = *places.entry(name.clone()).or_insert(names.len());
+            match names.get_mut(place) {
                 Some((_, count)) => *count += 1,
                 None => names.push((name, 1)),
             }

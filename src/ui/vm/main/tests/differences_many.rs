@@ -13,7 +13,9 @@ use super::differences::{
 use super::differences_at_once::{another, window_with};
 use super::*;
 use crate::keepass::merge::Side;
-use crate::keepass::merge::question::{Kind, Question, Reason, Thing, Which, Why};
+use crate::keepass::merge::question::{
+    Difference, Kind, Question, Reason, Thing, What, Which, Why,
+};
 
 /// So many secrets come first, and one more of them does not.
 const FEW: usize = 20;
@@ -689,6 +691,31 @@ fn a_verb_that_goes_on_does_not_print_a_name() {
     assert_eq!(next.label, "Continue with Buchladen 0001");
     let printed = format!("{next:?} {:?}", window.vm);
     assert!(!printed.contains("Buchladen"));
+}
+
+/// Other programs put fields of their own into every entry, and each can have
+/// another name. The page counts them and is there at once.
+#[test]
+fn thousands_of_names_are_counted_at_once() {
+    let mut questions = many(0, 5_000);
+    for (at, question) in questions.iter_mut().enumerate() {
+        let one = question.differences[0].clone();
+        let fields = (0..8).map(|field| Difference {
+            what: What::Own(format!("Feld {at} {field}")),
+            ..one.clone()
+        });
+        question.differences = fields.collect();
+    }
+    let started = std::time::Instant::now();
+    let mut window = window_with(questions);
+    assert_eq!(
+        window.counts(),
+        ["5000 Details: Feld 0 0, Feld 0 1, Feld 0 2 and 39,997 more."]
+    );
+    window.vm.step(1);
+    window.refresh();
+    window.answers(Side::Local);
+    assert!(started.elapsed().as_secs() < 2);
 }
 
 /// Which of the made-up questions a place holds, and whether it has an answer.
