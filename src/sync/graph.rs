@@ -395,7 +395,10 @@ pub fn download_content(
         .bearer_auth(&token.access_token);
     #[cfg(test)]
     let request = match http::fake::answer(request) {
-        Ok(answer) if answer.status == 200 => return Ok((answer.body.into(), "1".into())),
+        Ok(answer) if answer.status == 200 => {
+            let file = http::fake::take_file();
+            return Ok(file.unwrap_or_else(|| (answer.body.into(), "1".into())));
+        }
         Ok(http::MetadataResponse { status, body, .. }) => {
             return Err(refused(status, &body));
         }

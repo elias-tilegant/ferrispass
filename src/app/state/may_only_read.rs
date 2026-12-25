@@ -1,0 +1,182 @@
+//! A vault somebody else has shared for reading only.
+//!
+//! What others change still comes in. What is changed here stays on this Mac, and
+//! a merge does not send it. After an upload that was refused, the next one goes
+//! out only when somebody causes it: with a save, "Sync now", a new sign-in, or the
+//! next unlock. Whether there is something to send is not kept here.
+//! [`AppState::local_is_ahead_of_the_cloud`] knows that from the file.
+
+use super::*;
+use crate::sync::graph::GraphError;
+
+/// What the merge has to hand of the file in the cloud.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Look {
+    IfItChanged,
+    /// After an upload that was refused. The file here can hold something of its
+    /// own, or be another file with the same in it.
+    AtAllOfIt {
+        may_ask: bool,
+    },
+}
+
+impl AppState {
+    /// Whether an upload has been refused since somebody caused one, because the
+    /// account may not change the file.
+    pub(super) fn may_only_read(&self, target: &Path, session: SyncSession) -> bool {
+        self.may_only_read.get(target) == Some(&session)
+    }
+
+    /// The upload was refused for the permission. Changes of others can be there
+    /// all the same.
+    pub(super) fn is_refused(
+        &mut self,
+        target: &Path,
+        session: SyncSession,
+        why: GraphError,
+        may_ask: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.may_only_read.insert(target.to_path_buf(), session);
+        let status = self.note_sync_failure(target, ServiceError::MayNotChange(why));
+        self.apply_sync_status_for_session(target, session, status, cx);
+        self.is_answered(target, cx);
+        self.look_there(target, session, Look::AtAllOfIt { may_ask }, cx);
+    }
+
+    /// Whether the interval only looks at the copy of this vault, and does not send
+    /// the file again after a sync that failed. Nobody gets anything out of a whole
+    /// file sent to a place that does not take it.
+    pub(super) fn only_looks(&self, target: &Path, session: SyncSession) -> bool {
+        let is_shut = matches!(
+            self.sync_failures.get(target),
+            Some(SyncFailure::NoAccess | SyncFailure::FileGone)
+        );
+        is_shut || self.may_only_read(target, session)
+    }
+
+    /// Whether what a look in the background has found still counts. Not after
+    /// somebody has started a sync.
+    pub(super) fn takes_a_look(&self, target: &Path, session: SyncSession) -> bool {
+        match self.sync_activity_for(target) {
+            Some(SyncActivity::Resting) => true,
+            Some(SyncActivity::Failed) => self.only_looks(target, session),
+            _ => false,
+        }
+    }
+
+    /// The account gets to the file. If it did not before, somebody has given it a
+    /// permission, and that can be the one to change it as well. Returns whether
+    /// what was found still counts.
+    pub(super) fn a_look_worked(&mut self, target: &Path, session: SyncSession) -> bool {
+        let counts = self.takes_a_look(target, session);
+        self.gone_once.remove(target);
+        let was = self.sync_failures.get(target).copied();
+        if was == Some(SyncFailure::NoAccess) {
+            self.may_only_read.remove(target);
+        }
+        if matches!(was, Some(SyncFailure::NoAccess | SyncFailure::FileGone)) {
+            self.sync_failures.remove(target);
+        }
+        counts
+    }
+
+    /// A look in the background did not work. Most of the time nobody hears of it,
+    /// and the next one works. But a permission that was taken away stays away, and
+    /// so does a file that is not there twice. OneDrive also says that for a moment
+    /// while somebody replaces the file.
+    pub(super) fn a_look_failed(
+        &mut self,
+        target: &Path,
+        session: SyncSession,
+        error: ServiceError,
+        cx: &mut Context<Self>,
+    ) {
+        let stays = match SyncFailure::of(&error) {
+            SyncFailure::NoAccess => true,
+            SyncFailure::FileGone => {
+                self.gone_once.insert(target.to_path_buf(), session) == Some(session)
+            }
+            _ => false,
+        };
+        if stays && self.takes_a_look(target, session) {
+            let status = self.note_sync_failure(target, error);
+            self.apply_sync_status_for_session(target, session, status, cx);
+        }
+    }
+
+    /// The file there is the one this vault has merged last.
+    pub(super) fn nothing_new_there(
+        &mut self,
+        target: &Path,
+        session: SyncSession,
+        cx: &mut Context<Self>,
+    ) {
+        let bound = self.snapshot_sync_inputs_for_session(target, session.vault);
+        let is_ahead = !self.only_folders_moved(target, session.vault)
+            && bound.is_some_and(|(config, _)| Self::local_is_ahead_of_the_cloud(target, &config));
+        if !is_ahead {
+            self.is_synced(target, session, 0, cx);
+        } else if self.may_only_read(target, session) {
+            self.keeps_its_changes(target, session, cx);
+        } else {
+            self.sync_now_for_path_inner(target, session, false, None, cx);
+        }
+    }
+
+    /// The vault holds everything the file there has at `there`, and that file
+    /// takes nothing. `is_ahead` says whether the vault has more.
+    pub(super) fn has_all_that_is_there(
+        &mut self,
+        target: &Path,
+        session: SyncSession,
+        there: String,
+        is_ahead: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let file = self.revision_of_the_file(target, session.vault);
+        if is_ahead {
+            // More than folders, and a save on its way must not say otherwise.
+            self.only_folders_moved.remove(&session.vault);
+        }
+        let mut updated = None;
+        self.with_sync_binding_mut_for_session(target, session, |binding| {
+            let config = &mut binding.config;
+            config.last_etag = there;
+            if !is_ahead && file.is_some() {
+                config.uploaded_local_revision = file;
+            } else if is_ahead && config.uploaded_local_revision == file {
+                // It was sent once, and an older one lies there now.
+                config.uploaded_local_revision = None;
+            }
+            updated = Some(config.clone());
+        });
+        if let Some(config) = updated {
+            // Best effort: otherwise the next look finds the same once more.
+            let _ = crate::sync::config::save(&config);
+        }
+        self.nothing_new_there(target, session, cx);
+    }
+
+    /// The file on this Mac, if the vault is in it as it is open.
+    fn revision_of_the_file(&self, target: &Path, vault: VaultSessionId) -> Option<String> {
+        let document = self.document_for_session(target, vault)?;
+        let revision = crate::sync::config::local_revision(&std::fs::read(target).ok()?);
+        (document.is_in_file() && document.is_the_file(&revision)).then_some(revision)
+    }
+
+    fn keeps_its_changes(&mut self, target: &Path, session: SyncSession, cx: &mut Context<Self>) {
+        self.is_answered(target, cx);
+        if self.sync_failures.get(target) == Some(&SyncFailure::MayNotChange) {
+            return;
+        }
+        let status = "This account may only read the file in the cloud. \
+                      Your changes stay on this Mac.";
+        self.sync_failures
+            .insert(target.to_path_buf(), SyncFailure::MayNotChange);
+        self.apply_sync_status_for_session(target, session, SyncStatus::Failed(status.into()), cx);
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -229,10 +229,11 @@ vault_settings:
     may_not_change:
       en: "%{account} isn’t allowed to change the file in %{place}."
       de: "%{account} darf die Datei in %{place} nicht ändern."
-    ask_to_edit:
-      en: Whoever owns it can let you edit it.
-      de: Die Person, der sie gehört, kann sie dir zum Bearbeiten freigeben.
-    # After it, and after the same about the access.
+    # After that.
+    only_here:
+      en: What others change still arrives. Your changes stay on this Mac until you are allowed to edit the file.
+      de: Was andere ändern, kommt weiter an. Deine Änderungen bleiben auf diesem Mac, bis du die Datei bearbeiten darfst.
+    # After somebody was asked for the access.
     then_again:
       en: Then sync again.
       de: Gleiche danach noch einmal ab.

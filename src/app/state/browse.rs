@@ -122,6 +122,7 @@ impl AppState {
     /// silently if the group has vanished mid-flight (rare race when
     /// the user clicks while a sync overwrites the tree).
     pub fn toggle_group_expanded(&mut self, group_id: &str, cx: &mut Context<Self>) {
+        let has_nothing_to_send = self.has_nothing_to_send();
         let VaultStatus::Open { document, .. } = &mut self.vault else {
             return;
         };
@@ -130,8 +131,68 @@ impl AppState {
         };
         let new_value = !group.is_expanded;
         if document.set_group_expanded(group_id, new_value).is_ok() {
+            if has_nothing_to_send && let Some(session) = self.active_vault_session_id {
+                let generation = document.generation();
+                self.only_folders_moved.insert(session, generation);
+            }
             cx.notify();
             self.save_async_local_only(cx);
+        }
+    }
+
+    /// Whether the cloud has all of the vault in front but which folders are open.
+    fn has_nothing_to_send(&self) -> bool {
+        let VaultStatus::Open { path, document, .. } = &self.vault else {
+            return false;
+        };
+        let session = self.active_vault_session_id;
+        if session.is_some_and(|session| self.only_folders_moved(path, session)) {
+            return true;
+        }
+        let config = match &self.sync {
+            Some(binding) => Some(binding.config.clone()),
+            // The sign-in is still being restored.
+            None => crate::sync::config::load_unlocked(path).ok().flatten(),
+        };
+        let sent = config.and_then(|config| config.uploaded_local_revision);
+        document.is_in_file() && sent.is_some_and(|sent| document.is_the_file(&sent))
+    }
+
+    /// Whether folders were opened or closed since the cloud had all of the vault,
+    /// and nothing else has changed. The file can be another one by then.
+    pub(super) fn only_folders_moved(&self, target: &Path, vault: VaultSessionId) -> bool {
+        let document = self.document_for_session(target, vault);
+        document.is_some_and(|document| {
+            self.only_folders_moved.get(&vault) == Some(&document.generation())
+        })
+    }
+
+    /// The vault was saved as `bytes`, as it was at `generation`. If only folders
+    /// were opened or closed since the cloud had all of it, the cloud still has.
+    /// Otherwise the next interval would send the whole file for that.
+    pub(super) fn note_moved_folders(
+        &mut self,
+        target: &Path,
+        vault: VaultSessionId,
+        generation: Option<u64>,
+        bytes: &[u8],
+    ) {
+        if generation.is_none() || self.only_folders_moved.get(&vault).copied() != generation {
+            return;
+        }
+        self.only_folders_moved.remove(&vault);
+        let Some(session) = self.sync_session_for(target) else {
+            return;
+        };
+        let mut updated = None;
+        self.with_sync_binding_mut_for_session(target, session, |binding| {
+            let revision = crate::sync::config::local_revision(bytes);
+            binding.config.uploaded_local_revision = Some(revision);
+            updated = Some(binding.config.clone());
+        });
+        if let Some(config) = updated {
+            // Best effort: otherwise it goes up once.
+            let _ = crate::sync::config::save(&config);
         }
     }
 

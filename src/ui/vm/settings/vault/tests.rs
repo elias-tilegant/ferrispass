@@ -605,8 +605,8 @@ fn the_state_of_the_sync_reads_like_the_design() {
             SyncStage::Failed(SyncFailure::MayNotChange),
             "Nicht abgeglichen",
             "anna@example.invalid darf die Datei in SharePoint nicht ändern. \
-             Die Person, der sie gehört, kann sie dir zum Bearbeiten freigeben. \
-             Gleiche danach noch einmal ab.",
+             Was andere ändern, kommt weiter an. Deine Änderungen bleiben auf diesem \
+             Mac, bis du die Datei bearbeiten darfst.",
         ),
         (
             SharePoint,
@@ -650,10 +650,12 @@ fn nothing_arrives_by_hand_while_the_sync_is_refused() {
         often.is_some_and(|about| about.contains("sync yourself"))
     };
     assert!(promised(SyncStage::UpToDate));
+    // Only the way there is shut. What others change comes in after a save as well.
+    let may_not_change = SyncStage::Failed(SyncFailure::MayNotChange);
+    assert!(promised(may_not_change));
     for why in [
         SyncFailure::FileGone,
         SyncFailure::NoAccess,
-        SyncFailure::MayNotChange,
         SyncFailure::NoRoom,
     ] {
         assert!(!promised(SyncStage::Failed(why)), "{why:?}");
@@ -1302,6 +1304,7 @@ fn check(facts: &Facts) {
     let gone = SyncStage::Failed(SyncFailure::FileGone);
     let copy = facts.place.is_some() && stage != Some(gone);
     let moving = matches!(stage, Some(SyncStage::Connecting | SyncStage::Running));
+    let may_only_read = stage == Some(SyncStage::Failed(SyncFailure::MayNotChange));
 
     // What stays, and only that.
     same(has("The file stays"), file, "the file stays if it is there");
@@ -1330,8 +1333,13 @@ fn check(facts: &Facts) {
     let ahead = sync.is_some_and(|sync| sync.ahead);
     same(
         has("on this Mac only"),
-        ahead && is_known && file && !moving,
+        ahead && is_known && file && !moving && !may_only_read,
         "changes that were not sent are said",
+    );
+    same(
+        has("Your changes stay on this Mac"),
+        is_known && may_only_read,
+        "who may only read hears where the changes stay",
     );
     let is_good = page.sync.as_ref().is_some_and(|row| row.sign == Sign::Good);
     let is_from_today = sync.is_some_and(|sync| {

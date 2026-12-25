@@ -1006,6 +1006,27 @@ impl ServiceError {
     }
 }
 
+/// The same as [`upload_after_save`] for a file that holds nothing the copy does
+/// not have.
+pub fn only_fetch(
+    config: &SyncConfig,
+    token: &AccessToken,
+) -> Result<UploadAfterSave, ServiceError> {
+    match refresh_check(config, token)? {
+        RefreshCheck::Same => Ok(UploadAfterSave::Synced {
+            new_etag: config.last_etag.clone(),
+            item: None,
+        }),
+        RefreshCheck::RemoteAhead { .. } => {
+            let (remote_bytes, remote_etag) = download_remote(config, token)?;
+            Ok(UploadAfterSave::Conflict {
+                remote_bytes,
+                remote_etag,
+            })
+        }
+    }
+}
+
 pub fn refresh_check(
     config: &SyncConfig,
     token: &AccessToken,

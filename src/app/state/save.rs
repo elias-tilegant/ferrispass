@@ -307,6 +307,10 @@ impl AppState {
                     );
                 } else if durable {
                     state.note_saved_state(session_id, generation);
+                    if let Some(receipt) = &receipt {
+                        let bytes = receipt.published().bytes;
+                        state.note_moved_folders(&target, session_id, generation, &bytes);
+                    }
                     if state.save_worked(session_id) {
                         // Also for a vault nobody looks at.
                         cx.notify();
