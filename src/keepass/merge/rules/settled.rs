@@ -99,3 +99,35 @@ fn the_attachments_of_both_sides_are_counted() {
     let question = comes_out_as_said(&ours, &theirs, id);
     assert_eq!(whats(&question), [What::Password]);
 }
+
+/// Another program has left the time out here, and somebody has answered there
+/// in this second. The library takes a time that is missing for the one of now,
+/// and refuses two versions of one time.
+#[test]
+fn a_time_that_is_missing_does_not_stop_the_merge() {
+    let (mut ours, id) = vault();
+    let mut theirs = ours.clone();
+    let mut entry = ours.entry_mut(id).expect("it");
+    entry.times.last_modification = None;
+    drop(entry);
+    let mut entry = theirs.entry_mut(id).expect("it");
+    let item = CustomDataItem {
+        value: Some(CustomDataValue::String("took 1 against 2".into())),
+        last_modification_time: None,
+    };
+    entry.custom_data.insert("FerrisPass.Answer.3".into(), item);
+    drop(entry);
+    for ahead in [0, 1, 0, 1] {
+        let now = Times::now() + TimeDelta::seconds(ahead);
+        let mut entry = theirs.entry_mut(id).expect("it");
+        entry.times.last_modification = Some(now);
+        drop(entry);
+        let report = diff(&ours, &theirs);
+        assert_eq!(report.questions(), []);
+        let merged = apply(&ours, &theirs, &Answers::default(), &report).expect("the merge");
+        assert_eq!(
+            merged.entry(id).expect("it").times.last_modification,
+            Some(now)
+        );
+    }
+}

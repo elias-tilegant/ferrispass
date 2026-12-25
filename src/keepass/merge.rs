@@ -2067,11 +2067,12 @@ fn archive_what_time_replaces(
         .iter_all_entries()
         .filter_map(|ours| {
             let theirs = remote.entry(ours.id())?;
-            // As the fork reads a time that is missing.
-            let our_time = ours.times.last_modification.unwrap_or(now);
             let their_time = theirs.times.last_modification;
             let their_time = their_time.unwrap_or_else(Times::epoch);
-            let winner = match our_time.cmp(&their_time) {
+            // As the fork reads a time that is missing: the one of now.
+            let our_time = ours.times.last_modification;
+            let our_time = our_time.or((now > their_time).then_some(now));
+            let winner = match our_time.cmp(&Some(their_time)) {
                 std::cmp::Ordering::Greater => Side::Local,
                 std::cmp::Ordering::Less => Side::Remote,
                 std::cmp::Ordering::Equal => return None,
@@ -2081,6 +2082,14 @@ fn archive_what_time_replaces(
         .collect();
     for (id, winner) in replaced {
         archive_the_losing_version(local, remote, id, winner, contents)?;
+        // The other side can have the time of now, or that of a clock that is a
+        // second ahead. The fork would take the two for one time, and refuse.
+        if winner == Side::Remote
+            && let Some(mut entry) = local.entry_mut(id)
+        {
+            let time = &mut entry.times.last_modification;
+            *time = time.or(Some(Times::epoch()));
+        }
     }
     Ok(())
 }
