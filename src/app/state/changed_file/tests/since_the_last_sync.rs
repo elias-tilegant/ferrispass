@@ -272,3 +272,31 @@ fn what_comes_from_another_file_ends_what_is_known(cx: &mut TestAppContext) {
     app.is_synced(cx);
     assert!(app.known(&file, cx).together.is_some());
 }
+
+/// The same while somebody is asked about the cloud. What is open stays open,
+/// but the time from when it was asked does not.
+#[gpui::test]
+fn a_question_does_not_keep_the_time(cx: &mut TestAppContext) {
+    if !run_in_own_home(module_path!(), "a_question_does_not_keep_the_time") {
+        return;
+    }
+    let app = window(cx);
+    let drive = tempfile::tempdir().expect("a folder for the cloud");
+    let file = app.open("work.kdbx", cx);
+    let cloud = app.connect(&file, drive.path(), cx);
+    app.sync_once(&file, "first", cx);
+    app.change_two(&file, &cloud, cx);
+    app.save(cx);
+    let known = app.known(&file, cx);
+    assert!(known.together.is_some());
+
+    file.change(|theirs| {
+        add_entry(theirs, "Elsewhere");
+    });
+    app.save(cx);
+    assert!(titles(&file.saved()).contains("Elsewhere"));
+    assert_eq!(app.page(cx).expect("the questions").open, 2);
+    let now = app.known(&file, cx);
+    assert_eq!(now.together, None);
+    assert_eq!(now.open, known.open);
+}

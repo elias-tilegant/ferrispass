@@ -230,7 +230,7 @@ fn copy(entry: &mut EntryMut<'_>, other: &EntryRef<'_>, part: &Part<String>) {
             };
             // Whether it is hidden is a part of its own, unless it is new
             // here. The password is hidden whatever the other program wrote.
-            let is_hidden = match entry.fields.get(key).filter(|here| is_kept(here)) {
+            let is_hidden = match entry.fields.get(key) {
                 Some(here) if !is_usual(key) => here.is_protected(),
                 Some(here) => here.is_protected() || value.is_protected(),
                 None => value.is_protected(),
@@ -239,8 +239,8 @@ fn copy(entry: &mut EntryMut<'_>, other: &EntryRef<'_>, part: &Part<String>) {
             entry.fields.insert(key.clone(), value);
         }
         Part::Hidden(key) => {
-            let there = other.fields.get(key).filter(|value| is_kept(value));
-            if let (Some(here), Some(there)) = (entry.fields.get(key), there) {
+            let both = (entry.fields.get(key), other.fields.get(key));
+            if let (Some(here), Some(there)) = both {
                 let value = with_cover(here.get(), there.is_protected());
                 entry.fields.insert(key.clone(), value);
             }
@@ -252,8 +252,7 @@ fn copy(entry: &mut EntryMut<'_>, other: &EntryRef<'_>, part: &Part<String>) {
                 _ => false,
             };
             entry.fields.retain(|key, _| !belongs(key));
-            let theirs = other.fields.iter();
-            let theirs = theirs.filter(|(key, value)| belongs(key) && is_kept(value));
+            let theirs = other.fields.iter().filter(|(key, _)| belongs(key));
             let theirs = theirs.map(|(key, value)| (key.clone(), value.clone()));
             entry.fields.extend(theirs);
         }

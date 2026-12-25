@@ -335,7 +335,6 @@ impl AppState {
         let activity = self.sync_activity_for(target);
         let busy = activity == Some(SyncActivity::Busy);
         if busy
-            || self.decides_before_the_cloud(session.vault)
             || matches!(
                 self.overlay,
                 Overlay::Conflict | Overlay::FileConflict | Overlay::Connect

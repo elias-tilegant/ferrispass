@@ -450,6 +450,9 @@ fn an_edit_waits_for_the_answer(cx: &mut TestAppContext) {
     app.decide(&bank, Side::Local, cx);
     assert_eq!(ready(cx), None);
     app.decide(&mail, Side::Local, cx);
+    app.state.read_with(cx, |state, _| {
+        assert!(!state.is_in_question(&entry(file.bank)), "it is decided");
+    });
     assert_eq!(ready(cx), None, "nobody knows whether the file gets it");
     cx.run_until_parked();
     assert_eq!(ready(cx), Some((bank, Then::Edit)));
@@ -485,6 +488,34 @@ fn a_wish_can_be_taken_back(cx: &mut TestAppContext) {
         let ready = app.state.update(cx, |state, _| state.take_ready(vault));
         assert_eq!(ready, None);
     }
+}
+
+/// Their answers get into the file while they look at another vault, and the
+/// next question comes before they are back. It comes before the editor too.
+#[gpui::test]
+fn a_wish_that_waits_ends_with_the_next_question(cx: &mut TestAppContext) {
+    let app = window(cx);
+    let file = app.open("work.kdbx", cx);
+    let vault = app.vault(cx);
+    let bank = EntryInVault {
+        vault,
+        id: file.bank.to_string().into(),
+    };
+    app.change_the_same_thing(&file, cx);
+    app.save(cx);
+    let waits = app
+        .state
+        .update(cx, |state, cx| state.decide_first(&bank, Then::Edit, cx));
+    assert!(waits);
+    app.decide(&about(file.bank), Side::Local, cx);
+    cx.run_until_parked();
+    app.is_saved(&file, cx);
+
+    app.change_the_same_thing(&file, cx);
+    app.save(cx);
+    assert_eq!(app.page(cx).expect("the next question").open, 1);
+    let ready = app.state.update(cx, |state, _| state.take_ready(vault));
+    assert_eq!(ready, None);
 }
 
 /// The other program has taken over one of the two changes and goes on from
@@ -950,6 +981,41 @@ fn the_file_is_asked_about_before_the_cloud(cx: &mut TestAppContext) {
         let users = [file.bank, file.mail].map(|entry| username(&saved, entry));
         assert_eq!(users.map(Option::unwrap), ["ours", "another Mac"]);
     }
+}
+
+/// The timer sends nothing before that either, and the question stays, whether
+/// the file is still there or not.
+#[gpui::test]
+fn the_timer_waits_for_an_answer_about_the_file(cx: &mut TestAppContext) {
+    if !run_in_own_home(
+        module_path!(),
+        "the_timer_waits_for_an_answer_about_the_file",
+    ) {
+        return;
+    }
+    let app = window(cx);
+    let drive = tempfile::tempdir().expect("a folder for the cloud");
+    let file = app.open("work.kdbx", cx);
+    let cloud = app.connect(&file, drive.path(), cx);
+    let there = fs::read(&cloud.path).expect("the copy");
+    app.change_the_same_thing(&file, cx);
+    app.save(cx);
+    let away = file.path.with_extension("away");
+    for is_there in [true, false] {
+        if !is_there {
+            fs::rename(&file.path, &away).expect("the file moves");
+        }
+        app.state.update(cx, |state, cx| state.auto_sync_all(cx));
+        cx.run_until_parked();
+        assert_eq!(app.page(cx).expect("the question").open, 1);
+        assert!(fs::read(&cloud.path).expect("the copy") == there);
+    }
+    fs::rename(&away, &file.path).expect("the file comes back");
+    app.decide(&about(file.bank), Side::Local, cx);
+    cx.run_until_parked();
+    app.is_saved(&file, cx);
+    assert!(fs::read(&cloud.path).expect("the copy") != there);
+    assert!(matches!(app.sync_status(cx), SyncStatus::Synced { .. }));
 }
 
 /// Without the connection nobody has a question about the cloud any more, and

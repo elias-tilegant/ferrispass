@@ -426,22 +426,27 @@ fn without_a_common_time_a_note_goes_by_the_later_one() {
 }
 
 /// The library refuses two entries that hold the same with one time and are
-/// written in two ways. Both devices take the same one of the two.
+/// written in two ways. Both devices take the one without empty fields, as it
+/// is in the file. The other one would not be there after the next save, and
+/// they would never come to rest.
 #[test]
 fn two_ways_to_write_the_same_become_one() {
-    let (base, id) = vault();
-    let (ours, mut theirs) = (base.clone(), base);
-    let mut entry = theirs.entry_mut(id).expect("it");
-    entry.set_unprotected(fields::NOTES, "");
-    let names = |db: &Database| {
-        let entry = db.entry(id).expect("it");
-        let names: BTreeSet<String> = entry.fields.keys().cloned().collect();
-        names
-    };
-    assert!(names(&ours) != names(&theirs));
-    let merged = without_a_word(&ours, &theirs, id);
-    let there = without_a_word(&theirs, &ours, id);
-    assert_eq!(names(&merged), names(&there));
+    for key in ["AAA", fields::NOTES, "zzz"] {
+        let (base, id) = vault();
+        let (ours, mut theirs) = (base.clone(), base);
+        let mut entry = theirs.entry_mut(id).expect("it");
+        entry.set_unprotected(key, "");
+        let names = |db: &Database| {
+            let entry = db.entry(id).expect("it");
+            let names: BTreeSet<String> = entry.fields.keys().cloned().collect();
+            names
+        };
+        assert!(names(&ours) != names(&theirs));
+        for (here, there) in [(&ours, &theirs), (&theirs, &ours)] {
+            let merged = without_a_word(here, there, id);
+            assert_eq!(names(&merged), names(&ours), "{key}");
+        }
+    }
 }
 
 /// The same vault after it was saved and opened again.
@@ -597,7 +602,9 @@ fn an_empty_field_covers_nothing() {
 
 /// Somebody has emptied a field there, and what is left in memory only looks
 /// like something. Whoever takes that has no such field, and not a hidden one
-/// with blanks in it that the file would keep.
+/// with blanks in it that the file would keep. Whoever takes the other side
+/// still has it hidden. Both have changed something else as well, so one of the
+/// two gets a part of the other.
 #[test]
 fn what_the_file_does_not_keep_is_not_taken_over() {
     for key in [fields::PASSWORD, "PIN", fields::OTP, "TimeOtp-Secret"] {
@@ -606,16 +613,29 @@ fn what_the_file_does_not_keep_is_not_taken_over() {
             change(&mut base, id, 1, |entry| entry.set_protected(key, "1234"));
             let (mut ours, mut theirs) = (base.clone(), base);
             change(&mut ours, id, here, |entry| {
-                entry.set_protected(key, "5678")
+                entry.set_protected(key, "5678");
+                entry.set_unprotected(fields::NOTES, "a note");
             });
             change(&mut theirs, id, there, |entry| {
-                entry.set_unprotected(key, "  ")
+                entry.set_unprotected(key, "  ");
+                entry.set_unprotected(fields::URL, "https://bank.example");
             });
+            let what = match key {
+                fields::PASSWORD => What::Password,
+                "PIN" => What::Own("PIN".into()),
+                _ => What::OneTimeKey,
+            };
+            let question = asked(&ours, &theirs, &Known::default());
+            let mut rows = question.differences.iter();
+            let row = rows.find(|row| row.what == what).expect("the row");
+            assert_eq!(row.values.there, Shown::NotSet, "{key}");
             let taken = answered(&ours, &theirs, &Known::default(), Side::Remote);
             let entry = taken.entry(id).expect("it");
             assert!(!entry.fields.get(key).is_some_and(is_kept), "{key}");
             let taken = answered(&ours, &theirs, &Known::default(), Side::Local);
-            assert_eq!(taken.entry(id).expect("it").get(key), Some("5678"));
+            let entry = taken.entry(id).expect("it");
+            let value = entry.fields.get(key).expect("it");
+            assert_eq!((value.get().as_str(), value.is_protected()), ("5678", true));
         }
     }
 }

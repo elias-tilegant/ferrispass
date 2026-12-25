@@ -585,7 +585,6 @@ impl AppState {
                     document.answered(merged, file.database(), &answers, &Known::default(), icons)
                 };
                 self.replace_database_for_session(&target, vault, merged, cx);
-                self.has_something_from_elsewhere(&target, vault);
                 self.request_save_over(target, vault, &file, cx);
             }
             Err(error) => self.merge_is_blocked(merge, &error, cx),

@@ -498,9 +498,7 @@ impl AppState {
 
     /// One more try for answers that did not get into the file.
     pub fn retry_differences(&mut self, vault: OpenVaultId, cx: &mut Context<Self>) {
-        let held = self.decisions.held.get(&vault.0);
-        let waits = held.is_some_and(|held| matches!(held.way, Way::InTheVault(_)));
-        if let Some(target) = self.path_for_vault_session(vault.0).filter(|_| waits) {
+        if let Some(target) = self.path_for_vault_session(vault.0) {
             self.request_save_for_session(target, vault.0, true, cx);
         }
     }
@@ -614,9 +612,6 @@ impl AppState {
         };
         let answered = document.answered(merged, theirs, answers, known, icons);
         self.replace_database_for_session(target, vault, answered, cx);
-        if !held.theirs.is_cloud() {
-            self.has_something_from_elsewhere(target, vault);
-        }
         let state = self.document_generation_for_session(target, vault);
         let state = state.unwrap_or_default();
         held.way = Way::InTheVault(state);
@@ -644,13 +639,6 @@ impl AppState {
         Ok(())
     }
 
-    /// The vault has something the cloud has never heard of, with its own times.
-    pub(super) fn has_something_from_elsewhere(&self, target: &Path, vault: VaultSessionId) {
-        if let Some(document) = self.document_for_session(target, vault) {
-            document.has_something_from_elsewhere();
-        }
-    }
-
     /// Before a sync asks for the copy in the cloud, or sends the vault and may
     /// get it back.
     pub(super) fn looks_at_the_copy(&mut self, target: &Path, vault: VaultSessionId) {
@@ -662,8 +650,7 @@ impl AppState {
     }
 
     /// What is known about a vault and its copy in the cloud, beyond what the
-    /// two say: when they were last the same, and what is asked by now. Once
-    /// the vault has the answers, that is nothing.
+    /// two say: when they were last the same, and what is asked by now.
     pub(super) fn known_about_the_cloud(&self, target: &Path, vault: VaultSessionId) -> Known {
         let document = self.document_for_session(target, vault);
         let Some((document, binding)) = document.zip(self.sync_binding_for(target)) else {
@@ -674,14 +661,10 @@ impl AppState {
             binding.config.last_exchange.time(),
             &binding.config.last_exchange.in_question,
         );
-        let held = self.decisions.held.get(&vault);
-        let Some(held) = held.filter(|held| held.theirs.is_cloud()) else {
+        let Some(held) = self.decisions.waits_for(vault, true) else {
             return known;
         };
-        let mut next = match held.way {
-            Way::InTheVault(_) => Known::default(),
-            _ => held.asked.known_next(),
-        };
+        let mut next = held.asked.known_next();
         next.together = known.together;
         next
     }
@@ -690,7 +673,6 @@ impl AppState {
     /// closes it only once the file has it.
     fn note_what_is_open(&mut self, target: &Path, session: SyncSession) {
         let held = self.decisions.held.get(&session.vault);
-        let held = held.filter(|held| held.theirs.is_cloud());
         let open = held.map(|held| held.asked.known_next().in_writing());
         let open = open.unwrap_or_default();
         let mut updated = None;
