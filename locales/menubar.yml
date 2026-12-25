@@ -21,8 +21,8 @@ menubar:
       de: FerrisPass, entsperrt
     # The name stays the same while the time runs. The seconds are its value.
     copy:
-      en: FerrisPass, copy on the clipboard
-      de: FerrisPass, Kopie in der Zwischenablage
+      en: FerrisPass, something copied is on the clipboard
+      de: FerrisPass, Kopiertes in der Zwischenablage
   # The lines on top of the menu.
   status:
     open:
@@ -49,24 +49,24 @@ menubar:
       minutes:
         one:
           en: Synced %{count} minute ago
-          de: Abgeglichen vor %{count} Minute
+          de: Vor %{count} Minute abgeglichen
         other:
           en: Synced %{count} minutes ago
-          de: Abgeglichen vor %{count} Minuten
+          de: Vor %{count} Minuten abgeglichen
       hours:
         one:
           en: Synced %{count} hour ago
-          de: Abgeglichen vor %{count} Stunde
+          de: Vor %{count} Stunde abgeglichen
         other:
           en: Synced %{count} hours ago
-          de: Abgeglichen vor %{count} Stunden
+          de: Vor %{count} Stunden abgeglichen
       days:
         one:
           en: Synced %{count} day ago
-          de: Abgeglichen vor %{count} Tag
+          de: Vor %{count} Tag abgeglichen
         other:
           en: Synced %{count} days ago
-          de: Abgeglichen vor %{count} Tagen
+          de: Vor %{count} Tagen abgeglichen
   sync:
     # Why "Sync now" is grey.
     unlock_first:
@@ -84,8 +84,8 @@ menubar:
     # action.clear_copy.label with the time left when the menu opened.
     clear:
       one:
-        en: Clear copy now (%{count} second left)
-        de: Kopie jetzt löschen (noch %{count} Sekunde)
+        en: Clear clipboard now (%{count} second left)
+        de: Zwischenablage jetzt leeren (noch %{count} Sekunde)
       other:
-        en: Clear copy now (%{count} seconds left)
-        de: Kopie jetzt löschen (noch %{count} Sekunden)
+        en: Clear clipboard now (%{count} seconds left)
+        de: Zwischenablage jetzt leeren (noch %{count} Sekunden)

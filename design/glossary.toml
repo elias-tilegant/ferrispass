@@ -59,11 +59,12 @@ avoid_en = ["database", "KDBX"]
 allow_keys = ["msg.security_model", "start.existing.ending", "start.existing.not_keepass"]
 
 [[term]]
+# What unlocks a vault has one name, whoever else has the vault too.
 id = "passwords"
-de = ["Master-Passwort", "Team-Passwort", "Gemerktes Team-Passwort"]
-en = ["Master password", "Team password", "Saved team password"]
-avoid_de = ["AutoOpen"]
-avoid_en = ["AutoOpen"]
+de = ["Master-Passwort"]
+en = ["Master password"]
+avoid_de = ["AutoOpen", "Team-Passwort"]
+avoid_en = ["AutoOpen", "team password"]
 
 [[term]]
 # Opening is for websites and files; the phrase rules below catch an opened

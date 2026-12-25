@@ -29,8 +29,6 @@ msg.security_model                   security settings and help
 glossary.vault.personal              vault kinds in the sidebar and in labels
 glossary.vault.team                  vault kinds in the sidebar and in labels
 glossary.vault.other_vault           vault kinds in the sidebar and in labels
-glossary.password.team               unlocking a team vault
-glossary.password.saved_team         unlocking a team vault
 glossary.favorite                    entry lists and quick access
 glossary.pinned_for_everyone         entry lists and quick access
 menubar.notch.hidden                 the menu bar item, when the notch hides it

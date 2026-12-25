@@ -158,8 +158,8 @@ action:
       de: Jetzt abgleichen
   clear_copy:
     label:
-      en: Clear copy now
-      de: Kopie jetzt löschen
+      en: Clear clipboard now
+      de: Zwischenablage jetzt leeren
   lock_all:
     label:
       en: Lock everything

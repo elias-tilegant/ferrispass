@@ -153,19 +153,19 @@ app_settings:
       de: Jetzt suchen
     again:
       en: Try again
-      de: Noch einmal
+      de: Erneut versuchen
     never:
-      en: Has not looked for updates yet.
+      en: FerrisPass has not checked for updates yet.
       de: Noch nicht nach Updates gesucht.
     last:
       en: Last checked %{when}.
-      de: Zuletzt gesucht %{when}.
+      de: "Zuletzt gesucht: %{when}."
     nothing_newer:
       en: There was nothing newer.
       de: Da gab es nichts Neueres.
     # The last look found this version, before FerrisPass was started again.
     was_there:
-      en: Version %{version} was there.
+      en: Version %{version} was available.
       de: Da gab es Version %{version}.
     checking:
       en: Checking…
@@ -180,7 +180,7 @@ app_settings:
       en: The answer from GitHub could not be verified.
       de: Die Antwort von GitHub ließ sich nicht prüfen.
     found:
-      en: Version %{version} is here
+      en: Version %{version} is available
       de: Version %{version} ist da
     whats_new:
       en: What’s new
@@ -189,8 +189,8 @@ app_settings:
       en: Install
       de: Installieren
     found_about:
-      en: You have %{version}. It restarts only when you say so.
-      de: Du hast %{version}. Neu gestartet wird erst, wenn du es sagst.
+      en: You have %{version}. FerrisPass restarts only when you say so.
+      de: Du hast %{version}. FerrisPass startet erst neu, wenn du es sagst.
     # Not there before the first bytes, nor when GitHub does not say how much
     # it is.
     percent:
@@ -217,8 +217,8 @@ app_settings:
       de: Leg FerrisPass zuerst in den Ordner Programme.
     # The one failure after which it is not certain which version is there.
     unresolved:
-      en: A copy of the app as it was is at %{path}.
-      de: Die App, wie sie war, liegt als Kopie unter %{path}.
+      en: A copy of the previous FerrisPass is at %{path}.
+      de: Eine Kopie des bisherigen FerrisPass liegt unter %{path}.
     # After it, while the copy is there.
     put_back:
       en: If FerrisPass no longer starts, drag this copy to its old place.
@@ -227,8 +227,8 @@ app_settings:
       en: You still have %{version}.
       de: Du hast weiter %{version}.
     at_launch:
-      en: Look for updates at launch
-      de: Beim Start nach Updates sehen
+      en: Check for updates at launch
+      de: Beim Start nach Updates suchen
     at_launch_about:
       en: FerrisPass then asks GitHub. You decide when to install.
       de: FerrisPass fragt dann bei GitHub nach. Installiert wird erst, wenn du es sagst.
@@ -266,8 +266,8 @@ app_settings:
       en: After %{time} without input %{where}
       de: Nach %{time} ohne Eingabe %{where}
     not_after:
-      en: "%{never} after a time without input"
-      de: "%{never} nach einer Zeit ohne Eingabe"
+      en: "After a time without input: %{never}"
+      de: "Nach einer Zeit ohne Eingabe: %{never}"
     in_ferrispass:
       en: in FerrisPass
       de: in FerrisPass
@@ -298,15 +298,15 @@ app_settings:
       de: "Sofort gesperrt wird bei Bildschirmschoner und Bildschirmsperre, wenn Bildschirm oder Mac schlafen, beim Benutzerwechsel und wenn du das Hauptfenster schließt."
   copying:
     name:
-      en: Clear what you copied after %{time}
-      de: Kopiertes löschen nach %{time}
+      en: Clear the clipboard after %{time}
+      de: Zwischenablage leeren nach %{time}
     # Only for whoever chose it before it was taken away.
     never:
-      en: "%{never} clear what you copied after a time"
-      de: "%{never} Kopiertes nach einer Zeit löschen"
+      en: "Clear the clipboard: %{never}"
+      de: "Zwischenablage leeren: %{never}"
     label:
-      en: Time until what you copied is cleared
-      de: Zeit, nach der Kopiertes gelöscht wird
+      en: Time until the clipboard is cleared
+      de: Zeit bis zum Leeren der Zwischenablage
     about:
       en: Only what FerrisPass copied. At once when locking.
       de: Nur, was FerrisPass kopiert hat. Beim Sperren sofort.
@@ -332,7 +332,7 @@ app_settings:
       en: Quick Access appears above the app in front of you.
       de: Der Schnellzugriff erscheint über dem Programm vor dir.
     type_in:
-      en: Shortcut to type in
+      en: Shortcut for typing
       de: Kürzel zum Eintippen
     type_in_about:
       en: Press it while the sign-in window is in front.
@@ -347,7 +347,7 @@ app_settings:
     # The permission is missing or the order cannot be read, and the rows
     # below say which.
     type_in_later:
-      en: It types nothing yet. What is missing is below.
+      en: It doesn't type anything yet. See below what is missing.
       de: Noch tippt es nichts. Was fehlt, steht darunter.
     space:
       en: Space
@@ -368,10 +368,10 @@ app_settings:
       en: Press the new keys
       de: Neue Tasten drücken
     press_about:
-      en: Two of ⌘, ⌥ and ⌃ and one more key. With ⇧, ⌘ or ⌃ is enough. If something else opens, the shortcut is already in use. Esc cancels.
-      de: Zwei von ⌘, ⌥ und ⌃ und noch eine Taste. Mit ⇧ reicht auch ⌘ oder ⌃. Öffnet sich dabei etwas anderes, ist das Kürzel schon vergeben. Esc bricht ab.
+      en: Press two of ⌘, ⌥ and ⌃ together with another key. If you also hold ⇧, one of ⌘ and ⌃ is enough. If something else opens, the shortcut is already in use. Esc cancels.
+      de: Drück zwei von ⌘, ⌥ und ⌃ und eine weitere Taste. Hältst du auch ⇧, reicht ⌘ oder ⌃. Öffnet sich dabei etwas anderes, ist das Kürzel schon vergeben. Esc bricht ab.
     still:
-      en: "%{keys} still applies. Esc cancels."
+      en: "%{keys} is still your shortcut. Esc cancels."
       de: Es gilt weiter %{keys}. Esc bricht ab.
     still_none:
       en: So far there is none. Esc cancels.
@@ -380,7 +380,7 @@ app_settings:
       en: "%{first} or %{second}"
       de: "%{first} oder %{second}"
     fresh:
-      en: "%{keys} applies. Try it right away."
+      en: "%{keys} is set. Try it right away."
       de: "%{keys} gilt. Probier es gleich aus."
     fresh_else:
       en: If nothing happens, choose another one.
@@ -413,10 +413,10 @@ app_settings:
         en: Add ⌘, ⌥ or ⌃.
         de: Nimm ⌘, ⌥ oder ⌃ dazu.
       type_in_has_it:
-        en: This is already your shortcut to type in.
+        en: This is already your shortcut for typing.
         de: Das ist schon dein Kürzel zum Eintippen.
       open_has_it:
-        en: You already open Quick Access with this.
+        en: This shortcut already opens Quick Access.
         de: Damit öffnest du schon den Schnellzugriff.
       in_ferrispass:
         en: FerrisPass itself uses %{keys}. Choose other keys.
@@ -439,16 +439,16 @@ app_settings:
       de: Ein Klick darauf öffnet den Schnellzugriff ebenfalls.
     # The icon is off and there is no shortcut.
     way_back:
-      en: Without the icon and a shortcut you open FerrisPass in the Dock.
-      de: Ohne Symbol und Kürzel öffnest du FerrisPass im Dock.
+      en: Without the icon and a shortcut, you open FerrisPass from the Dock.
+      de: Ohne Symbol und Kürzel öffnest du FerrisPass über das Dock.
 
   typing:
     name:
-      en: Type in with a shortcut
-      de: Per Kürzel eintippen
+      en: Type user name and password with a shortcut
+      de: Benutzer und Passwort per Kürzel eintippen
     about:
-      en: FerrisPass types user and password into the window in front of you when exactly one entry safely fits it. For a browser, select the entry yourself and press ⇧⌘T in FerrisPass.
-      de: FerrisPass tippt Benutzer und Passwort in das Fenster vor dir, wenn genau ein Eintrag sicher dazu passt. Für den Browser wählst du den Eintrag selbst und drückst in FerrisPass ⇧⌘T.
+      en: Made for the sign-in windows of apps. FerrisPass types only when exactly one entry clearly fits the window in front. For a browser, select the entry in FerrisPass and press ⇧⌘T.
+      de: Für Anmeldefenster von Programmen. FerrisPass tippt nur, wenn eindeutig genau ein Eintrag zum vorderen Fenster passt. Für den Browser wählst du den Eintrag in FerrisPass aus und drückst ⇧⌘T.
     permission:
       en: Permission is missing
       de: Erlaubnis fehlt noch
@@ -462,10 +462,10 @@ app_settings:
       en: Change…
       de: Ändern …
     usual:
-      en: User, password, Return
+      en: User name, password, Return
       de: Benutzer, Passwort, Eingabetaste
     user_only:
-      en: Only the user, then Return
+      en: Only the user name, then Return
       de: Nur der Benutzer, dann die Eingabetaste
     pause:
       en: With a short pause before the password
@@ -479,7 +479,7 @@ app_settings:
     # What is typed one after the other, each as a small key. The Tab and the
     # Return key show their signs.
     user:
-      en: User
+      en: User name
       de: Benutzer
     password:
       en: Password
@@ -500,7 +500,7 @@ app_settings:
       en: It needs %{user} or %{password}.
       de: Darin fehlt noch %{user} oder %{password}.
     own_before:
-      en: The order before it still applies.
+      en: The previous order is still used.
       de: Es gilt weiter die Reihenfolge davor.
     own_until_then:
       en: Until then nothing is typed.

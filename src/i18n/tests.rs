@@ -1681,7 +1681,7 @@ const STANDARD_MESSAGES: [&str; 24] = [
 ];
 
 /// Texts that open alike on purpose.
-const MEANT_ALIKE: [&[&str]; 17] = [
+const MEANT_ALIKE: [&[&str]; 19] = [
     // Quick access and the main window name the same step, each with what its
     // keys can do: the panel's bar has room for the user and offers ⌘1, the
     // window's button and its line do not.
@@ -1730,6 +1730,16 @@ const MEANT_ALIKE: [&[&str]; 17] = [
     &[
         "vault_settings.disconnect.sign_in_stays",
         "vault_settings.disconnect.unreadable",
+    ],
+    // What a vault loses that is no longer shown, one thing or two.
+    &[
+        "vault_settings.remove.both",
+        "vault_settings.remove.touch_id",
+    ],
+    // Where the password is, and that it is about to be another one.
+    &[
+        "vault_settings.touch_id.changing",
+        "vault_settings.touch_id.turned_on",
     ],
 ];
 

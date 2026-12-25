@@ -535,7 +535,7 @@ mod tests {
     #[test]
     fn a_version_goes_from_here_to_ready() {
         let found = row(UpdateStatus::Available(info("99.1.0", "- Faster")), None);
-        assert_eq!(found.name, "Version 99.1 is here");
+        assert_eq!(found.name, "Version 99.1 is available");
         assert_eq!(
             actions(&found),
             [UpdateAction::WhatsNew, UpdateAction::Install]

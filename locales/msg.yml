@@ -39,8 +39,8 @@ msg:
     en: Folders have no earlier versions. The other version is gone afterwards.
     de: Für Ordner gibt es keine frühere Version. Die andere Fassung ist danach weg.
   team_password_changed:
-    en: The file in SharePoint no longer unlocks with the saved team password. Last saved by %{person}, %{time}. Usually the team password was changed. If you didn't get the new one from this person, ask.
-    de: Die Datei in SharePoint lässt sich mit dem gemerkten Team-Passwort nicht mehr entsperren. Zuletzt gespeichert von %{person}, %{time}. Meist wurde das Team-Passwort geändert. Hast du das neue nicht von dieser Person, frag nach.
+    en: The file in SharePoint no longer unlocks with the saved master password. Last saved by %{person}, %{time}. Usually the password was changed. If you didn't get the new one from this person, ask.
+    de: Die Datei in SharePoint lässt sich mit dem gemerkten Master-Passwort nicht mehr entsperren. Zuletzt gesichert von %{person}, %{time}. Meist wurde das Passwort geändert. Hast du das neue nicht von dieser Person, frag nach.
   protection_raised:
     one:
       en: From now on, unlocking takes about %{count} second. If this is news to you, ask around.
@@ -79,5 +79,5 @@ msg:
     en: Delete '%{entry}' from this vault for good? Older copies (SharePoint versions, backups) may still contain it. If it has to stay secret, change the password in the system.
     de: "'%{entry}' endgültig aus diesem Tresor löschen? Ältere Kopien (SharePoint-Versionen, Sicherungskopien) können ihn noch enthalten. Muss er geheim bleiben, ändere das Passwort im System."
   security_model:
-    en: Every vault is a KeePass file that is decrypted only on its members' devices. SharePoint holds the encrypted file, its name, its versions and who saved it last. The master password never leaves the Mac; with Touch ID it is kept in the keychain on this Mac. Team passwords are stored encrypted in each member's personal vault. FerrisPass uses the Files.ReadWrite.All permission.
-    de: Jeder Tresor ist eine KeePass-Datei, die nur auf den Geräten der Mitglieder entschlüsselt wird. In SharePoint liegen die verschlüsselte Datei, ihr Name, ihre Versionen und wer sie zuletzt gespeichert hat. Das Master-Passwort verlässt den Mac nie, mit Touch ID liegt es im lokalen Schlüsselbund. Team-Passwörter liegen verschlüsselt im persönlichen Tresor jedes Mitglieds. FerrisPass nutzt die Berechtigung Files.ReadWrite.All.
+    en: Every vault is a KeePass file that is decrypted only on its members' devices. SharePoint holds the encrypted file, its name, its versions and who saved it last. The master password never leaves the Mac; with Touch ID it is kept in the keychain on this Mac. Passwords of team vaults are stored encrypted in each member's personal vault. FerrisPass uses the Files.ReadWrite.All permission.
+    de: Jeder Tresor ist eine KeePass-Datei, die nur auf den Geräten der Mitglieder entschlüsselt wird. In SharePoint liegen die verschlüsselte Datei, ihr Name, ihre Versionen und wer sie zuletzt gesichert hat. Das Master-Passwort verlässt den Mac nie, mit Touch ID liegt es im lokalen Schlüsselbund. Passwörter von Team-Tresoren liegen verschlüsselt im persönlichen Tresor jedes Mitglieds. FerrisPass nutzt die Berechtigung Files.ReadWrite.All.

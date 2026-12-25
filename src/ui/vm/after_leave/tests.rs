@@ -144,14 +144,14 @@ fn without_a_day_it_asks_for_one() {
     assert_eq!(
         steps(&vm),
         [
-            "1 Take away access. End the sharing of the file in SharePoint. \
+            "1 Remove access. In SharePoint, stop sharing the file with this person. \
              > Open in SharePoint",
-            "2 Change the team password. Afterwards everyone who stays needs the new one. \
+            "2 Change the vault’s master password. Afterwards everyone who stays needs the new one. \
              > Change…",
             "3 Change the passwords of the entries. \
              Choose the last day. The list then shows what is still the same.",
-            "4 Earlier versions in SharePoint. They still open with the old team password, \
-             and so does every copy someone already has.",
+            "4 Version history in SharePoint. The older files there still open with the old \
+             master password, and so does every copy someone already has.",
         ]
     );
 }
@@ -168,7 +168,7 @@ fn with_a_day_it_says_what_is_left() {
             "NHP 100 / me",
             "Mail / me",
             "Printer / me",
-            "[Not known whether new]",
+            "[Can’t tell if new]",
             "Door / me",
             "[New since 11-30]",
             "Wiki / 12-10",
@@ -201,7 +201,7 @@ fn with_a_day_it_says_what_is_left() {
         );
         assert_eq!(
             steps(&vm)[2],
-            "3 Passwörter der Einträge wechseln. \
+            "3 Passwörter der Einträge ändern. \
              2 von 6 sind seitdem neu. Links steht, was noch fehlt. (2 von 6)"
         );
     });
@@ -223,7 +223,10 @@ fn a_check_mark_only_for_what_is_known() {
     let vm = show(&state, id);
     assert_eq!(done(&vm), [false, false, true, false]);
     assert_eq!(&*vm.line, "All new");
-    assert_eq!(&*vm.steps[2].why, "The one entry is new since 11-30.");
+    assert_eq!(
+        &*vm.steps[2].why,
+        "The one password has been changed since 11-30."
+    );
     assert_eq!(vm.steps[2].progress, None);
 
     // The day is still there after the next unlock.
@@ -286,7 +289,13 @@ fn nothing_is_done_before_it_is_in_the_file(cx: &mut TestAppContext) {
         let (line, team_password, entries) = look(state);
         assert_eq!(line, "All new");
         assert_eq!(team_password, (true, "Changed on 12-01.".into()));
-        assert_eq!(entries, (true, "The one entry is new since 11-30.".into()));
+        assert_eq!(
+            entries,
+            (
+                true,
+                "The one password has been changed since 11-30.".into()
+            )
+        );
     });
 }
 
@@ -364,7 +373,7 @@ fn a_vault_without_versions_says_that_it_cannot_tell() {
             "NHP 100 / me",
             "Mail / me",
             "Printer / me",
-            "[Not known whether new]",
+            "[Can’t tell if new]",
             "Door / me",
             "Shop / me",
             "Wiki / me",
@@ -374,7 +383,7 @@ fn a_vault_without_versions_says_that_it_cannot_tell() {
         steps(&vm)[2],
         "3 Change the passwords of the entries. FerrisPass can\u{2019}t tell which are new, \
          because this vault keeps no earlier versions. What was changed since then is under \
-         \u{201c}Not known whether new\u{201d}."
+         \u{201c}Can’t tell if new\u{201d}."
     );
 }
 

@@ -5,7 +5,7 @@
 //!   switch and no ×: typing in without a shortcut does nothing.
 //! - Without a shortcut and without the icon, FerrisPass opens from the Dock.
 //!   The row of the icon says so while that is the only way.
-//! - The rows below "Type in with a shortcut" are there while it is on, and
+//! - The rows below "Type user name and password with a shortcut" are there while it is on, and
 //!   the one about the permission only while it is missing.
 //! - Nobody is asked to try the shortcut for typing in, or told that it
 //!   worked, while the permission is missing or the order cannot be read.
@@ -541,7 +541,7 @@ mod tests {
         assert_eq!(
             texts(&fresh),
             [
-                (Tone::Try, "⇧⌘Space applies. Try it right away.".into()),
+                (Tone::Try, "⇧⌘Space is set. Try it right away.".into()),
                 (
                     Tone::Plain,
                     "If nothing happens, choose another one.".into()
@@ -579,7 +579,7 @@ mod tests {
             texts(&same),
             [(
                 Tone::Bad,
-                "You already open Quick Access with this.".to_owned()
+                "This shortcut already opens Quick Access.".to_owned()
             )]
         );
     }
@@ -615,7 +615,7 @@ mod tests {
             ("F5", "Add ⌘, ⌥ or ⌃.", "Nimm ⌘, ⌥ oder ⌃ dazu."),
             (
                 "⌃⌥⌘V",
-                "This is already your shortcut to type in.",
+                "This is already your shortcut for typing.",
                 "Das ist schon dein Kürzel zum Eintippen.",
             ),
         ] {
@@ -623,7 +623,10 @@ mod tests {
             assert_eq!(texts(&row)[0], (Tone::Bad, english.to_owned()));
             assert_eq!(
                 texts(&row)[1],
-                (Tone::Plain, "⌃⌥⌘P still applies. Esc cancels.".to_owned())
+                (
+                    Tone::Plain,
+                    "⌃⌥⌘P is still your shortcut. Esc cancels.".to_owned()
+                )
             );
             assert!(matches!(row.shows, Shows::Refused(_)));
             assert_eq!(row.remove, None);
@@ -733,9 +736,9 @@ mod tests {
         });
         assert_eq!(does, ["ferrispass::PerformAutoTypeForSelected"]);
         let says = || facts().page().typing.about.text;
-        assert!(says().ends_with("select the entry yourself and press ⇧⌘T in FerrisPass."));
+        assert!(says().ends_with("select the entry in FerrisPass and press ⇧⌘T."));
         german(|| {
-            let end = "wählst du den Eintrag selbst und drückst in FerrisPass ⇧⌘T.";
+            let end = "wählst du den Eintrag in FerrisPass aus und drückst ⇧⌘T.";
             assert!(says().ends_with(end), "{}", says());
         });
     }
@@ -743,7 +746,7 @@ mod tests {
     #[test]
     fn an_order_shows_what_it_types() {
         let usual = order(sequence::DEFAULT_SEQUENCE);
-        assert_eq!(usual.parts, keys(&["User", "⇥", "Password", "⏎"]));
+        assert_eq!(usual.parts, keys(&["User name", "⇥", "Password", "⏎"]));
         assert_eq!(usual.broken, None);
         let chosen = |text: &str| {
             let chosen: Vec<_> = order(text)
@@ -804,7 +807,7 @@ mod tests {
         let good = sequence::DEFAULT_SEQUENCE;
         let later = vec![(
             Tone::Plain,
-            "It types nothing yet. What is missing is below.".to_owned(),
+            "It doesn't type anything yet. See below what is missing.".to_owned(),
         )];
         for field in [Field::Set(keys), Field::Fresh(keys), Field::Worked(keys)] {
             assert_eq!(notes(field.clone(), false, good), later);
@@ -851,7 +854,7 @@ mod tests {
             ];
             for (text, why) in refused {
                 let note = write_order(text, cx).expect("it types nothing of an entry");
-                let says = format!("{why} The order before it still applies.");
+                let says = format!("{why} The previous order is still used.");
                 assert_eq!(note.text, says, "{text}");
                 assert_eq!(stored(cx), "{USERNAME}{TAB}{PASSWORD}");
             }

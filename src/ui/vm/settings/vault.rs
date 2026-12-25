@@ -218,7 +218,9 @@ impl Act {
             Self::SetUpSync => tr!("vault_settings.sync.set_up"),
             Self::SyncNow => tr!("vault_settings.sync.now"),
             Self::SignIn => tr!("vault_settings.sync.sign_in"),
-            Self::LookAtVersions | Self::LookAtCost => tr!("vault_settings.sync.look"),
+            // As in the main window, where this leads.
+            Self::LookAtVersions => tr!("save.choose"),
+            Self::LookAtCost => tr!("vault_settings.sync.look"),
             Self::Disconnect => tr!("vault_settings.sync.disconnect"),
             Self::GetIcons => tr!("vault_settings.icons.get"),
             Self::Remove => tr!("vault_settings.remove.ask"),
@@ -644,7 +646,11 @@ impl Facts {
             SyncStage::Failed(SyncFailure::FileGone) => (
                 not_synced(),
                 Sign::Attention,
-                vec![Some(tr!("vault_settings.sync.file_gone", place = place))],
+                vec![
+                    Some(tr!("vault_settings.sync.file_gone", place = place)),
+                    // Without the file on this Mac there is nothing to set up.
+                    (self.file_is_there).then(|| tr!("vault_settings.sync.start_over")),
+                ],
                 None,
             ),
             SyncStage::Failed(SyncFailure::Other) => (
