@@ -81,7 +81,7 @@ pub use entry_list::EntryList;
 pub use entry_row::{ENTRY_ROW, ENTRY_ROW_GAP, EntryRow, RowName, RowWord};
 pub use facts::{Fact, Facts, NoteText};
 pub use field_line::FieldLine;
-pub use fold::{FOLD, fold, more_below};
+pub use fold::{FOLD, GONE, GONE_ROWS, fold, fold_above, gone_above, more_below};
 pub use in_view::{DRAWN_WHOLE, brought_into_view, rows_to_draw};
 pub use list_head::{
     GROUP_HEAD, GROUP_HEAD_STICKS, GroupHead, KindWord, ListHead, ListZone, SearchCapsule, Voice,

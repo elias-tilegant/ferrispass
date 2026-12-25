@@ -287,6 +287,15 @@ pub(super) fn fade_down(surface: Hsla) -> Background {
     )
 }
 
+/// The same from the top: `surface`, and nothing below.
+pub(super) fn fade_up(surface: Hsla) -> Background {
+    linear_gradient(
+        180.,
+        linear_color_stop(surface, 0.),
+        linear_color_stop(surface.opacity(0.), 1.),
+    )
+}
+
 /// The tooltip with all of `whole`.
 pub(in crate::ui::ds::components) fn tip(
     whole: SharedString,

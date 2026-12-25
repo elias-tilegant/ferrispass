@@ -29,9 +29,10 @@ use crate::domain::FaviconImage;
 use crate::keepass::SaveTrouble;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::main_window::{
-    Announcement, ENTRY_ROW_GAP, EntryList, EntryRow, EntryTile, FOLD, GROUP_HEAD,
+    Announcement, ENTRY_ROW_GAP, EntryList, EntryRow, EntryTile, FOLD, GONE_ROWS, GROUP_HEAD,
     GROUP_HEAD_STICKS, GroupHead, KindWord, ListHead, ListZone, QuietVerb, RowName, RowWord,
-    SearchCapsule, TileLetter, Tool, VaultMark, Voice, WindowThread, list_width, more_below,
+    SearchCapsule, TileLetter, Tool, VaultMark, Voice, WindowThread, gone_above, list_width,
+    more_below,
 };
 use crate::ui::ds::components::security::ListEnd;
 use crate::ui::ds::icons::FpIcon;
@@ -518,20 +519,16 @@ impl Measured {
 
     /// How far the list has to be scrolled down for the item `at` to be in
     /// view, from `top` in a list of the height `view`. It keeps clear of the
-    /// head that sticks above and of the fade below. On the way down it stops
-    /// where the list begins with a whole row under the head of its group, or
-    /// with the head of a group itself.
+    /// head that sticks above, or of the fade there, and of the fade below. On
+    /// the way down it stops where the list begins with a whole row under the
+    /// head of its group, or with the head of a group itself.
     fn scroll_to(&self, at: usize, top: Pixels, view: Pixels) -> Pixels {
         let unit = self.text_size / TEXT_SIZE_STANDARD;
         let headed = self
             .items
             .iter()
             .any(|item| matches!(item, ListItem::Head(_)));
-        let above = if headed {
-            px(GROUP_HEAD.0 * unit)
-        } else {
-            px(0.)
-        };
+        let above = px(unit * if headed { GROUP_HEAD.0 } else { GONE_ROWS });
         // Behind the last entry comes what ends the list, which no key goes to.
         let ends = |item: &&ListItem| matches!(item, ListItem::End(_));
         let ends = self.items[at + 1..].iter().take_while(ends).count();
@@ -918,7 +915,7 @@ impl Render for RowsPane {
         let head = measured
             .head_at(-self.scroll.offset().y)
             .map(|(name, pushed)| GroupHead::new(name.clone()).pushed(pushed));
-        let follows = self.scroll.clone();
+        let (follows, above) = (self.scroll.clone(), self.scroll.clone());
         let rows = v_virtual_list(
             cx.entity(),
             "main-rows",
@@ -930,6 +927,7 @@ impl Render for RowsPane {
         around.child(
             EntryList::new("main-entries", tr!("main.region.entries"), focus)
                 .more(move || more_below(&follows))
+                .gone(move || gone_above(&above))
                 .sticky(head)
                 .empty(empty)
                 .child(rows)
@@ -1034,6 +1032,16 @@ mod tests {
             .collect()
     }
 
+    fn without_heads(count: usize) -> Rc<[ListItem]> {
+        let end = EndVm {
+            does: EndDoes::ShowHidden,
+            words: "Show hidden notices".into(),
+            verb: None,
+            first: false,
+        };
+        std::iter::repeat_n(end, count).map(ListItem::End).collect()
+    }
+
     /// The head that sticks is the one whose group is under the edge, and
     /// none until the name of the first head has come to its place.
     /// A word that fits stays as it is, and needs no tooltip then.
@@ -1126,5 +1134,11 @@ mod tests {
             "never past the end"
         );
         assert_eq!(measured.scroll_to(0, px(100.), view), px(0.));
+
+        // Without heads the fade above is what a row has to be clear of.
+        let plain = Measured::of(&without_heads(20), 13., TwoLines);
+        let row = plain.edges[1];
+        let up = plain.scroll_to(3, px(400.), view);
+        assert_eq!(up, row * 3. - px(GONE_ROWS), "under the fade above");
     }
 }
