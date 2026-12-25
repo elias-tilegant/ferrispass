@@ -24,6 +24,7 @@ mod act;
 mod column;
 mod head;
 mod older;
+mod path;
 mod picture;
 mod row;
 #[cfg(test)]

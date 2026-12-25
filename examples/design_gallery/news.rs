@@ -166,9 +166,8 @@ fn offered(moment: Moment, words: &[Release], reader: Reader<'_>) -> NewsPage {
         _ => UpdateStatus::Available(info.clone()),
     };
     let [runs, comes] = [0, 2].map(|patch| Version::new(1, 0, patch));
-    let page = NewsPage::about_an_update(&status, &info, |_| {
-        news::brings(&runs, &comes, words, reader)
-    });
+    let brings = |_: &UpdateInfo| news::brings(&runs, &comes, words, reader);
+    let page = NewsPage::about_an_update(&status, &info, |_| true, brings);
     page.expect("a page")
 }
 

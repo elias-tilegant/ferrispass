@@ -54,6 +54,8 @@ It goes by the last version a vault was unlocked with on this Mac.
 
 The column has the measures of an entry, with the sentences on its axis and the labels before it, and stands in the middle of the room that the list and the entry had. The one copper surface is the button for an update that can be installed or started. A version that is running has none. A security hole has a sign and words, never red. The picture of Quick Access shows the shortcut that is set, and none without one. The picture of Security shows made-up entries.
 
+If an install failed and nobody knows which version is in its place, the page names the copy of the app that was kept. The folder is a hidden one, so "Show in Finder" selects it there. It starts nothing, and without the copy there is no button. "Try again" is missing, because it could take the copy away. A path breaks only after a slash, and the sentence with it can be selected.
+
 Return installs an update only while the button for it is there and the keyboard is on the page, not on another button, and not for a key that has been held down since before. A press counts for the version whose words were on the page. "Restart" has no key, because it locks everything.
 
 ## Words from the network
@@ -84,4 +86,5 @@ The page is tested in the real main window, with the browser, the clipboard, Git
 - Install 0.9.6 over it, open it once, and install 1.0 again: no line.
 - With VoiceOver: the line says what it opens, the page reads from top to bottom, and the end of a download is said once.
 - An update from the page: the button, the bar, the restart.
+- An install that cannot be undone: "Show in Finder" opens the hidden folder with the app selected, and does not start it.
 - ⌘W, then "What's New" in the menu "Help": the window comes back with the page, and "Back" leads to the lock screen.

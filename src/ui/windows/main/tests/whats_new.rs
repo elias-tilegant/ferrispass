@@ -7,6 +7,7 @@ use crate::app::time::wall_clock_for_test;
 use crate::i18n::{Language, shown_in};
 use crate::keepass::SaveTrouble;
 use crate::news::{About, Act, Found, RUNS, ThingId};
+use crate::platform::finder::shown;
 use crate::ui::ds::components::main_window::heard;
 use crate::ui::vm::main::{Does as VmDoes, Place, Zone};
 use crate::ui::windows::news::{Does, NewsPane};
@@ -626,6 +627,55 @@ fn what_was_not_installed_leads_to_its_page(cx: &mut TestAppContext) {
     app.keys(cx, "escape");
     assert_eq!(app.shown(cx), Some(key));
     assert_eq!(app.line(cx).as_deref(), Some("Update not installed"));
+}
+
+/// Nobody knows which version is in its place: the page names the copy of the
+/// app that was kept and shows it in Finder, as long as it is there. There is
+/// no other try, which could take it away.
+#[gpui::test]
+fn the_copy_that_was_kept_can_be_found(cx: &mut TestAppContext) {
+    RUNS.set(Some((1, 0, 0)));
+    fake::reset();
+    let app = open(cx, consultant());
+    let kept = "/Applications/.ferrispass-update-Ab12Cd/FerrisPass.app";
+    let failed = UpdateStatus::InstallFailed {
+        info: fake::info("1.0.1"),
+        trouble: Trouble::Unresolved { kept: kept.into() },
+        reason: String::new(),
+        release_changed: false,
+    };
+    app.update_is(cx, failed);
+    shown::there_is(&[kept]);
+    app.click_on(cx, "fp-hint-line");
+    let pane = app.news_pane(cx).expect("the page");
+    let act = |cx: &mut TestAppContext| {
+        pane.read_with(cx, |pane, _| {
+            let (_, words) = pane.words().act.clone()?;
+            Some(words.to_string())
+        })
+    };
+    assert_eq!(act(cx).as_deref(), Some("Show in Finder"));
+    app.tap(cx, "enter");
+    assert_eq!(shown::take(), [] as [PathBuf; 0], "Return is not its key");
+    app.click_on(cx, "fp-main-action");
+    assert_eq!(shown::take(), [PathBuf::from(kept)]);
+
+    // It was put back in its place, and nobody has come back to this window.
+    shown::there_is(&[]);
+    app.click_on(cx, "fp-main-action");
+    assert_eq!(shown::take(), [] as [PathBuf; 0]);
+    assert_eq!(act(cx), None);
+    assert_eq!(app.at(cx, "fp-main-action"), None);
+    let sentence =
+        |cx: &mut TestAppContext| pane.read_with(cx, |pane, _| pane.words().sentence.clone());
+    assert!(sentence(cx).is_some_and(|words| words.contains(kept)));
+
+    shown::there_is(&[kept]);
+    app.see(cx).deactivate_window();
+    app.with(cx, |_, window, _| window.activate_window());
+    cx.run_until_parked();
+    assert_eq!(act(cx).as_deref(), Some("Show in Finder"));
+    assert_eq!(fake::installed().len(), 0);
 }
 
 /// Return installs what the page shows, once, wherever the keyboard is on it

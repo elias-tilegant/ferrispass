@@ -278,7 +278,7 @@ fn offer(status: &UpdateStatus, info: &UpdateInfo) -> Option<NewsPage> {
         vaults: &[USUAL],
     };
     shown_in::with(language, || {
-        NewsPage::about_an_update(status, info, |info| info.brings(reader))
+        NewsPage::about_an_update(status, info, |_| true, |info| info.brings(reader))
     })
 }
 
@@ -356,7 +356,7 @@ fn the_head_of_an_update_says_how_it_stands() {
             failed(&info, kept),
             is_not,
             "Die App, wie sie war, liegt als Kopie unter /Applications/.old/FerrisPass.app.".into(),
-            None,
+            Some((Act::ShowCopy, "Im Finder zeigen")),
         ),
     ] {
         let page = offer(&status, &info).expect("a page");

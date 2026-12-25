@@ -5,6 +5,8 @@
 //! the text on the screen. Both pages have the same shape, so one view draws
 //! them.
 
+use std::path::Path;
+
 use gpui::SharedString;
 
 use super::main::UpdateHint;
@@ -20,8 +22,7 @@ use crate::{tp, tr};
 pub struct NewsPage {
     pub title: SharedString,
     pub sentence: Option<SharedString>,
-    /// Where the copy of the app is that the sentence names. It is long, and
-    /// somebody may want to copy it.
+    /// Where the copy of the app is that the sentence names.
     pub path: Option<SharedString>,
     pub ferris: Option<Ferris>,
     pub act: Option<(Act, SharedString)>,
@@ -148,10 +149,12 @@ impl NewsPage {
     }
 
     /// The page about a version that is not installed. `shown` is the one it
-    /// was about until now. `None` when there is none any more.
+    /// was about until now. `None` when there is none any more. `can_show` says
+    /// whether the copy of the app that was kept is still in its place.
     pub fn about_an_update(
         status: &UpdateStatus,
         shown: &UpdateInfo,
+        can_show: impl FnOnce(&Path) -> bool,
         brings: impl FnOnce(&UpdateInfo) -> Brings,
     ) -> Option<Self> {
         let (info, offer) = Offer::of(status, shown)?;
@@ -167,11 +170,15 @@ impl NewsPage {
             texts: about_the_holes.into_iter().map(Into::into).collect(),
             to_do: one_text(&left),
         });
+        let mut head = Self::head_of(&offer, &shown_text(&info.version));
+        if matches!(&offer, Offer::Failed(Trouble::Unresolved { kept }) if !can_show(kept)) {
+            head.act = None;
+        }
         Some(Self {
             to_do: if notice.is_some() { None } else { to_do(&left) },
             notices: notice.into_iter().collect(),
             rows: rows.into_iter().map(Row::of).collect(),
-            ..Self::head_of(&offer, &shown_text(&info.version))
+            ..head
         })
     }
 
@@ -210,6 +217,7 @@ impl NewsPage {
                 Act::Install => tr!("app_settings.updates.install"),
                 Act::Restart => tr!("app_settings.updates.restart"),
                 Act::Again => tr!("app_settings.updates.again"),
+                Act::ShowCopy => tr!("vault_settings.file.show"),
             };
             (act, words)
         });

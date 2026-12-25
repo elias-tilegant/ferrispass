@@ -209,7 +209,7 @@ impl EntryShape {
 
     /// The room a value has at least, in points, for a line that is set in
     /// another way where it does not fit.
-    pub(super) fn value_room(self) -> f32 {
+    pub(in crate::ui::ds::components) fn value_room(self) -> f32 {
         // Without a width it is the narrowest entry of the step.
         let width = self.width.unwrap_or_else(|| {
             let mut borders = EntryStep::BORDERS.into_iter();

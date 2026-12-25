@@ -102,7 +102,7 @@ impl NewsSheet {
             Act::Install => button,
             // It locks everything, so no key does it by accident.
             Act::Restart => button.keys(""),
-            Act::Again => button.calm(true),
+            Act::Again | Act::ShowCopy => button.calm(true),
         };
         NewsAct::button(self.shape, button)
     }
@@ -178,7 +178,7 @@ impl RenderOnce for NewsSheet {
         let (page, shape) = (self.page.clone(), self.shape);
         let mut head = NewsHead::new("news-head", shape, page.title.clone())
             .sentence(page.sentence.clone())
-            .selectable(page.path.is_some());
+            .path(page.path.clone());
         if let Some(focus) = &self.title {
             head = head.focus_handle(focus);
         }

@@ -37,6 +37,8 @@ pub enum Act {
     Install,
     Restart,
     Again,
+    /// Shows the copy of the app that was kept, in Finder.
+    ShowCopy,
 }
 
 impl Offer {
@@ -64,7 +66,7 @@ impl Offer {
             Self::There => Some(Act::Install),
             Self::Ready => Some(Act::Restart),
             // Another try could take away the copy of the app.
-            Self::Failed(Trouble::Unresolved { .. }) => None,
+            Self::Failed(Trouble::Unresolved { .. }) => Some(Act::ShowCopy),
             Self::NotSure(_) | Self::Failed(_) => Some(Act::Again),
             Self::Asks | Self::Loads(_) => None,
         }
@@ -130,7 +132,12 @@ mod tests {
                 Offer::Failed(Trouble::NotReplaced),
                 Some(Act::Again),
             ),
-            (&unresolved, &shown, Offer::Failed(kept), None),
+            (
+                &unresolved,
+                &shown,
+                Offer::Failed(kept),
+                Some(Act::ShowCopy),
+            ),
         ] {
             assert_eq!(Offer::of(status, &shown), Some((release, offer.clone())));
             assert_eq!(offer.act(), act, "{offer:?}");

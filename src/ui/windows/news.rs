@@ -13,8 +13,9 @@
 //!    Whoever shows it drops it then: scrolled to the end or unfolded, it
 //!    begins at the top the next time.
 //! 3. It says what is true now. The rows follow the open vaults, the page about
-//!    an update follows the update, and it closes when that is withdrawn. A
-//!    press means what stood on the button when it was drawn, or nothing.
+//!    an update follows the update, and it closes when that is withdrawn. The
+//!    copy of the app that was kept can be gone, and then nothing leads there.
+//!    A press means what stood on the button when it was drawn, or nothing.
 //! 4. Its texts are inside the app or in the signed list of versions, and both
 //!    are plain text. The one address it opens is written down here.
 //! 5. The title has the keyboard when the page opens. Tab goes on from there.
@@ -34,13 +35,14 @@ use crate::app::services::{join, shortcuts};
 use crate::app::{AppState, OpenVaultId};
 use crate::i18n::{Language, current_language};
 use crate::news::{About, Act, Offer, Open, ThingId};
+use crate::platform::finder;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::main_window::{Announcement, EntryShape, FOLD};
 use crate::ui::ds::typography::u;
 use crate::ui::vm::news::NewsPage;
 use crate::ui::windows::settings::{self, Place};
 use crate::ui::windows::start;
-use crate::update::{UpdateInfo, UpdateStatus};
+use crate::update::{Trouble, UpdateInfo, UpdateStatus};
 
 mod sheet;
 #[cfg(test)]
@@ -140,7 +142,7 @@ pub(crate) struct NewsPane {
     /// What VoiceOver reads out since the page is open: that a download is
     /// done, or a quarter of it.
     said: Option<SharedString>,
-    _subscription: Subscription,
+    _subscriptions: [Subscription; 2],
 }
 
 impl NewsPane {
@@ -161,6 +163,11 @@ impl NewsPane {
             let follows = cx.observe_in(&state, window, |pane: &mut Self, _, window, cx| {
                 pane.follow(window, cx);
             });
+            let returns = cx.observe_window_activation(window, |pane: &mut Self, window, cx| {
+                if window.is_window_active() {
+                    pane.look_again(cx);
+                }
+            });
             Self {
                 older: page.earlier.iter().map(|_| cx.focus_handle()).collect(),
                 state,
@@ -173,7 +180,7 @@ impl NewsPane {
                 page: Rc::new(page),
                 made_of,
                 said: None,
-                _subscription: follows,
+                _subscriptions: [follows, returns],
             }
         }))
     }
@@ -220,6 +227,13 @@ impl NewsPane {
             let back = self.host.back.clone();
             window.defer(cx, move |window, cx| back(window, cx));
         }
+        cx.notify();
+    }
+
+    /// Whoever comes back from Finder may have put the copy of the app in its
+    /// place.
+    fn look_again(&mut self, cx: &mut Context<Self>) {
+        self.make(self.made_of.clone(), cx);
         cx.notify();
     }
 
@@ -336,21 +350,25 @@ impl NewsPane {
         let Some(shown) = self.offered().filter(|info| Some(&*info.version) == drawn) else {
             return;
         };
-        let is_meant = {
+        let meant = {
             let status = self.state.read(cx).update_status();
-            Offer::of(status, shown).is_some_and(|(info, offer)| {
-                info.version == shown.version && offer.act() == Some(act)
-            })
+            Offer::of(status, shown)
+                .filter(|(info, offer)| info.version == shown.version && offer.act() == Some(act))
+                .map(|(_, offer)| offer)
         };
-        if !is_meant {
-            return;
-        }
+        let Some(offer) = meant else { return };
         match act {
             Act::Install => self.state.update(cx, |state, cx| state.install_update(cx)),
             Act::Again => self
                 .state
                 .update(cx, |state, cx| state.try_update_again(cx)),
             Act::Restart => window.dispatch_action(Box::new(RestartToUpdate), cx),
+            Act::ShowCopy => match offer {
+                Offer::Failed(Trouble::Unresolved { kept }) if finder::can_show(&kept) => {
+                    finder::show(&kept, cx);
+                }
+                _ => self.look_again(cx),
+            },
         }
     }
 
@@ -427,8 +445,8 @@ fn page(about: &About, state: &AppState, language: Language) -> Option<(NewsPage
             let status = state.update_status();
             let (now, _) = Offer::of(status, shown)?;
             let now = Box::new(now.clone());
-            let page =
-                NewsPage::about_an_update(status, shown, |info| state.news_of(info, language))?;
+            let brings = |info: &UpdateInfo| state.news_of(info, language);
+            let page = NewsPage::about_an_update(status, shown, finder::can_show, brings)?;
             Some((page, About::Update(now)))
         }
     }

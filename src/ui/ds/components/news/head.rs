@@ -5,13 +5,13 @@ use gpui::{
     RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
-use gpui_base::SelectableText;
 
 use super::super::main_window::EntryShape;
 use super::super::main_window::axis::{Hairline, line};
 use super::super::main_window::control::outside_ring;
 use super::super::main_window::name::wrapped;
 use super::super::main_window::nodes::spoken;
+use super::path::WithPath;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
@@ -47,7 +47,7 @@ pub struct NewsHead {
     shape: EntryShape,
     title: SharedString,
     sentence: Option<SharedString>,
-    selectable: bool,
+    path: Option<SharedString>,
     focus: Option<FocusHandle>,
 }
 
@@ -65,7 +65,7 @@ impl NewsHead {
             shape,
             title,
             sentence: None,
-            selectable: false,
+            path: None,
             focus: None,
         }
     }
@@ -75,10 +75,10 @@ impl NewsHead {
         self
     }
 
-    /// Whether the sentence can be selected and copied. It is for one that
-    /// names a file: somebody has to find that file.
-    pub fn selectable(mut self, selectable: bool) -> Self {
-        self.selectable = selectable;
+    /// The file the sentence names. Somebody has to find it, so the sentence can
+    /// be selected and copied then, and breaks where the path can be read on.
+    pub fn path(mut self, path: Option<SharedString>) -> Self {
+        self.path = path;
         self
     }
 
@@ -112,16 +112,18 @@ impl RenderOnce for NewsHead {
         .child(wrapped(in_company(&self.title)))
         .children(ringed.then(|| outside_ring(colors.focus_ring.hsla, Some(dimension::RADIUS_XS))));
         let under = self.sentence.map(|text| {
-            let words = if self.selectable {
-                let marked = colors.bg_selected.hsla;
-                let id = (self.id.clone(), "path");
-                let words = SelectableText::new(id, text.clone()).selection_color(marked);
-                let node = div().id((self.id.clone(), "sentence"));
-                div()
-                    .cursor_text()
-                    .child(spoken(node.role(Role::Label).aria_value(text)).child(words))
+            let id = ElementId::from((self.id.clone(), "sentence"));
+            let words = if let Some(path) = self.path {
+                let words = WithPath {
+                    id: (id.clone(), "words").into(),
+                    text: text.clone(),
+                    path,
+                    room: self.shape.value_room(),
+                };
+                let node = div().id(id).role(Role::Label).aria_value(text);
+                div().child(spoken(node).child(words))
             } else {
-                sentence((self.id.clone(), "sentence"), text)
+                sentence(id, text)
             };
             words
                 .debug_selector(|| "fp-news-sentence".into())
