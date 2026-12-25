@@ -21,9 +21,9 @@
 //! tree, and one line says what is going on.
 
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
-    Role, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
-    Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, ClickEvent, Context, Div, InteractiveElement as _, IntoElement,
+    ParentElement as _, Role, ScrollHandle, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::InputContentType;
 
@@ -162,11 +162,12 @@ pub(super) fn scrolls(
     content: Stateful<Div>,
     scroll: &ScrollHandle,
     window: &Window,
-    cx: &Context<AppShell>,
+    cx: &App,
 ) -> Div {
     let surface = cx.ds().colors.bg_window.hsla;
     let (above, below) = (scroll.clone(), scroll.clone());
-    let end = u(END).to_pixels(window.rem_size());
+    // The layout puts it on a pixel of the screen, which can be a little more.
+    let end = u(END).to_pixels(window.rem_size()) + px(1.);
     let is_cut = move || below.max_offset().y + below.offset().y > end;
     div()
         .relative()
@@ -734,12 +735,70 @@ pub(crate) fn unlock_duration(cost: &KdfCost) -> String {
 
 #[cfg(test)]
 mod tests {
+    use gpui::TestAppContext;
+
     use super::*;
     use crate::app::unlock::failure::UnlockFailure;
+    use crate::ui::ds::components::probe;
+    use crate::ui::ds::tokens::{TEXT_SIZE_LARGE, TEXT_SIZE_STANDARD};
     use crate::ui::vm::lock::{
         Facts,
         tests::{ask, facts},
     };
+
+    /// The layout puts every part on a pixel of the screen, so the room at the
+    /// end can be a little higher than it says. There is a fade only over
+    /// something that is cut.
+    #[gpui::test]
+    fn the_fade_is_only_over_what_is_cut(cx: &mut TestAppContext) {
+        let looks = [TEXT_SIZE_STANDARD, TEXT_SIZE_LARGE]
+            .into_iter()
+            .flat_map(|text| [(text, 1.0), (text, 2.0)]);
+        for (text, scale) in looks {
+            let mut seen = [0; 2];
+            for step in 0..60 {
+                let parts = [33.3, 41.9].map(|high| high * text / TEXT_SIZE_STANDARD);
+                let high = parts.iter().sum::<f32>() - 15.0 + step as f32 * 0.5;
+                let scroll = ScrollHandle::new();
+                let cx = probe::window(cx, move |window, cx| {
+                    window.set_rem_size(px(text));
+                    let [first, last] = parts.map(|high| div().flex_none().h(px(high)));
+                    let content = div()
+                        .id("content")
+                        .child(first)
+                        .child(last.debug_selector(|| "last".into()));
+                    div()
+                        .flex()
+                        .flex_col()
+                        .h(px(high))
+                        .debug_selector(|| "all".into())
+                        .child(scrolls(content, &scroll, window, cx))
+                        .into_any_element()
+                });
+                cx.simulate_scale_factor_change(scale);
+                cx.run_until_parked();
+                let [last, all] = ["last", "all"].map(|it| cx.debug_bounds(it).expect(it));
+                let cut = f32::from(last.bottom() - all.bottom());
+                let fades = cx.update(|window, _| {
+                    let quads = window.painted_quads();
+                    let high = u(crate::ui::ds::components::main_window::FOLD);
+                    let high = f32::from(high.to_pixels(window.rem_size())) * scale;
+                    quads
+                        .iter()
+                        .any(|it| (it.bounds.size.height.0 - high).abs() < 1.0)
+                });
+                let about = format!("{cut} are cut of {high} at {text} points and {scale}");
+                if cut <= 0.0 {
+                    assert!(!fades, "{about}");
+                    seen[0] += 1;
+                } else if cut > 1.5 {
+                    assert!(fades, "{about}");
+                    seen[1] += 1;
+                }
+            }
+            assert!(seen.iter().all(|seen| *seen > 5), "{seen:?}");
+        }
+    }
 
     /// The space above gives way first, then the figure, then the space below
     /// it. The largest state fits until all of them are at their least. A bar
