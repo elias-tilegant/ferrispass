@@ -211,6 +211,37 @@ fn windows(typing: Option<&AutoType>) -> Shown {
     Shown::Names(names.collect())
 }
 
+/// What makes up one row about typing. The page shows less of it.
+fn typing_held(typing: Option<&AutoType>, what: &What) -> Option<String> {
+    let windows = typing.map_or(&[][..], |typing| &typing.associations);
+    Some(match what {
+        What::TypingOn => typing.is_none_or(|typing| typing.enabled).to_string(),
+        What::TypingSequence => {
+            let own = typing.and_then(|typing| typing.default_sequence.clone());
+            own.unwrap_or_default()
+        }
+        What::TypingWindows => {
+            let windows = windows.iter();
+            let windows = windows.map(|one| format!("{}: {}", one.window, one.sequence));
+            windows.collect::<Vec<_>>().join("\n")
+        }
+        What::TypingInTwoWays => {
+            let in_two = typing.and_then(|typing| typing.data_transfer_obfuscation);
+            in_two.unwrap_or(false).to_string()
+        }
+        _ => return None,
+    })
+}
+
+/// Two values that are not the same and read alike are hidden, like a
+/// password. Somebody can look at what it is.
+fn told_apart(values: Both<Shown>, held: [&str; 2]) -> Both<Shown> {
+    if values.here != values.there || held[0] == held[1] {
+        return values;
+    }
+    Both::of(held.map(|held| Shown::Text(Text::new(held, true))))
+}
+
 /// The rows of a page, each once, with the parts it is about.
 fn rows(parts: impl IntoIterator<Item = Part<String>>) -> Vec<(What, Vec<Part<String>>)> {
     let mut rows: Vec<(What, Vec<Part<String>>)> = Vec::new();
@@ -280,20 +311,17 @@ pub(super) fn about_entry(
     }
     let mut differences: Vec<Difference> = rows(asked.iter().cloned())
         .into_iter()
-        .map(|(what, parts)| Difference {
-            values: Both::of(sides.map(|entry| entry_row(entry, &what, &parts))),
-            what,
-        })
-        // Typing is one part with several rows, and only some of them differ.
-        .filter(|one| {
-            one.values.here != one.values.there
-                || !matches!(
-                    one.what,
-                    What::TypingOn
-                        | What::TypingSequence
-                        | What::TypingWindows
-                        | What::TypingInTwoWays
-                )
+        .filter_map(|(what, parts)| {
+            let values = Both::of(sides.map(|entry| entry_row(entry, &what, &parts)));
+            // Typing is one part with several rows, and only some of them
+            // differ.
+            let held = sides.map(|entry| typing_held(entry.autotype.as_ref(), &what));
+            let values = match &held {
+                [Some(here), Some(there)] if here == there => return None,
+                [Some(here), Some(there)] => told_apart(values, [here, there]),
+                _ => values,
+            };
+            Some(Difference { what, values })
         })
         .collect();
     let folder =
@@ -531,24 +559,25 @@ pub(super) fn about_folder(
             present(!compared_custom_data(&folder.custom_data).is_empty())
         }),
     ];
-    let plugin_data_differs =
-        compared_custom_data(&ours.custom_data) != compared_custom_data(&theirs.custom_data);
     let (mut differences, mut settled) = (Vec::new(), Vec::new());
     let mut marks = Marks::default();
     for (what, shown) in rows {
         let values = Both::of(sides.map(shown));
-        let differs =
-            values.here != values.there || (what == What::OtherPrograms && plugin_data_differs);
-        for (side, folder) in [(Side::Local, ours), (Side::Remote, theirs)] {
-            // What a page does not say: the keys behind the dots, and what is
-            // in the data of other programs.
-            let held = match what {
-                What::TypingSequence => format!("{:?}", folder.default_autotype_sequence),
-                What::OtherPrograms => format!("{:?}", compared_custom_data(&folder.custom_data)),
-                _ => String::new(),
-            };
+        // What a page does not say: the keys behind the dots, and what is in
+        // the data of other programs.
+        let held = sides.map(|folder| match what {
+            What::TypingSequence => folder.default_autotype_sequence.clone().unwrap_or_default(),
+            What::OtherPrograms => format!("{:?}", compared_custom_data(&folder.custom_data)),
+            _ => String::new(),
+        });
+        let differs = values.here != values.there || held[0] != held[1];
+        for (side, held) in [(Side::Local, &held[0]), (Side::Remote, &held[1])] {
             marks.note(side, &what, (values.on(side), held));
         }
+        let values = match what {
+            What::TypingSequence => told_apart(values, [&held[0], &held[1]]),
+            _ => values,
+        };
         if differs && content.is_some() {
             marks.ask(&what);
         }

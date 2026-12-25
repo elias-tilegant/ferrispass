@@ -11,6 +11,7 @@ use crate::keepass::repository::find_entry_id;
 
 mod answers;
 mod commands;
+mod contents;
 mod deletions;
 mod together;
 

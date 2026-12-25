@@ -16,7 +16,7 @@ use super::answered::{Answer, Given};
 use super::common::told;
 use super::decide::{Content, FolderPlan, Moves, Place, Plan};
 use super::deleted::{self, Fate, Gone, Item, Record};
-use super::parts::{Mix, Part, is_usual, part_of_field};
+use super::parts::{Mix, Part, has_a_cover_of_its_own, is_usual, part_of_field};
 use super::question::{Answers, Thing};
 use super::{
     ApplyError, Contents, Side, archive_the_losing_version, force_group_winner, is_future_dated,
@@ -282,6 +282,42 @@ fn with_cover(value: &str, is_hidden: bool) -> Value<String> {
         Value::protected(value)
     } else {
         Value::unprotected(value)
+    }
+}
+
+/// What one side protects is protected, whichever of the two the rest is from.
+/// Some programs leave that out, and nobody has taken it off.
+pub(super) fn unite_the_covers(merged: &mut Database, sides: [&Database; 2], plan: &Plan) {
+    for entry in plan.entries.iter().filter(|it| it.covers != [false; 2]) {
+        let sides = sides.map(|db| db.entry(entry.id));
+        let Some(mut entry) = merged.entry_mut(entry.id) else {
+            continue;
+        };
+        for side in sides.into_iter().flatten() {
+            for (key, _) in side.fields.iter().filter(|(_, value)| value.is_protected()) {
+                let open = entry.fields.get(key).filter(|value| !value.is_protected());
+                if let Some(open) = open.filter(|_| !has_a_cover_of_its_own(key)) {
+                    let covered = with_cover(open.get(), true);
+                    entry.fields.insert(key.clone(), covered);
+                }
+            }
+            for (name, _) in side
+                .named_attachments()
+                .filter(|(_, it)| it.data.is_protected())
+            {
+                let open = entry
+                    .as_ref()
+                    .attachment_by_name(name)
+                    .and_then(|attachment| {
+                        let is_open = !attachment.data.is_protected();
+                        is_open.then(|| attachment.data.get().clone())
+                    });
+                if let Some(data) = open {
+                    entry.remove_attachment_by_name(name);
+                    entry.add_attachment(name, Value::protected(data));
+                }
+            }
+        }
     }
 }
 

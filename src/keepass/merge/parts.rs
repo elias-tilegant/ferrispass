@@ -98,13 +98,22 @@ pub(super) fn is_usual(key: &str) -> bool {
     USUAL.contains(&key)
 }
 
+/// The counter of a one-time key that has no clock.
+const COUNTER: &str = "HmacOtp-Counter";
+
+/// Whether somebody has decided if this field is hidden. What the others say
+/// about that is up to the program that wrote them.
+pub(super) fn has_a_cover_of_its_own(key: &str) -> bool {
+    matches!(part_of_field(key), Part::Field(key) if !is_usual(key))
+}
+
 /// Which part a field belongs to.
 pub(super) fn part_of_field(key: &str) -> Part<&str> {
     // The counter goes up with every code, so it is not the key.
     let one_time = key == fields::OTP
         || ["TOTP Seed", "TOTP Settings"].contains(&key)
         || key.starts_with("TimeOtp-")
-        || (key.starts_with("HmacOtp-") && key != "HmacOtp-Counter");
+        || (key.starts_with("HmacOtp-") && key != COUNTER);
     if one_time {
         Part::OneTimeKey
     } else if key.starts_with("KPEX_PASSKEY_") {
@@ -317,6 +326,8 @@ pub(super) fn weigh<'a>(
             Some(Story {
                 ahead: Some(side), ..
             }) => Some(side),
+            // Codes of one key were made on both devices.
+            _ if part == Part::Field(COUNTER) => Some(further(ours, theirs)),
             Some(story) if part == Part::Tags => {
                 let had = story.had.as_ref();
                 tags = Some(tags_together(had, ours.get(&part), theirs.get(&part)));
@@ -343,13 +354,16 @@ impl<'a> Weighed<'a> {
     }
 
     /// A password belongs to its user name. Somebody who has to choose between
-    /// two of them chooses between two ways to sign in. And whether a field is
+    /// two of them chooses between two ways to sign in. Whether a field is
     /// hidden goes with what it holds, or a hidden value would come out open.
+    /// And a counter goes with its key.
     fn with_what_belongs_to_it(mut self) -> Self {
         let Mix { picks, .. } = &mut self.mix;
         let has_password = self.asked.contains(&Part::Field(fields::PASSWORD));
+        let has_key = self.asked.contains(&Part::OneTimeKey);
         let belongs = |part: &Part<&'a str>| match part {
             Part::Field(fields::USERNAME) => has_password,
+            Part::Field(COUNTER) => has_key,
             Part::Hidden(key) => self.asked.contains(&Part::Field(key)),
             _ => false,
         };
@@ -357,8 +371,29 @@ impl<'a> Weighed<'a> {
         let with: Vec<_> = every.filter(belongs).collect();
         picks.retain(|(part, _)| !with.contains(part));
         self.asked.extend(with);
+        let mut keys = picks.iter().filter(|(part, _)| *part == Part::OneTimeKey);
+        let key = keys.next().map(|(_, side)| *side);
+        for (part, side) in picks {
+            if *part == Part::Field(COUNTER) {
+                *side = key.unwrap_or(*side);
+            }
+        }
         self.asked.sort_unstable();
         self
+    }
+}
+
+/// The side whose counter is the higher one. A code from before it works
+/// nowhere any more.
+fn further(ours: &Parts<'_>, theirs: &Parts<'_>) -> Side {
+    let [ours, theirs] = [ours, theirs].map(|side| match side.get(&Part::Field(COUNTER)) {
+        Some(Held::Text(text)) => text.trim().parse::<u64>().ok(),
+        _ => None,
+    });
+    if ours >= theirs {
+        Side::Local
+    } else {
+        Side::Remote
     }
 }
 

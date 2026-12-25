@@ -25,7 +25,7 @@ use super::merge::answered::is_answer;
 use super::merge::{Contents, Side, history_version_digest};
 
 /// A history with these versions, given from the oldest to the newest.
-fn history_of(versions: Vec<Entry>) -> History {
+pub(crate) fn history_of(versions: Vec<Entry>) -> History {
     // `add_entry` puts one version in front of all others, which takes minutes
     // for the longest list a small file can hold.
     History::from(versions)

@@ -14,7 +14,9 @@ use keepass::db::{EntryId, EntryRef, GroupId, GroupRef, Times};
 use super::answered::{Answered, seconds};
 use super::common::{Line, Lines, line_of, told};
 use super::deleted::{Fate, Gone};
-use super::parts::{Mix, Part, Weighed, differing, is_secret, parts, weigh};
+use super::parts::{
+    Mix, Part, Weighed, differing, has_a_cover_of_its_own, is_secret, parts, weigh,
+};
 use super::question::{Known, Reason, Thing, Why};
 use super::{
     Contents, MAX_CLOCK_SKEW, Side, entry_holds_the_same, expiry_equivalent, is_future_dated,
@@ -57,6 +59,8 @@ pub(super) struct EntryPlan {
     pub id: EntryId,
     pub content: Option<Content>,
     pub place: Option<Place>,
+    /// Which side protects something that is open on the other one.
+    pub covers: [bool; 2],
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -113,7 +117,9 @@ impl EntryPlan {
     }
 
     pub(super) fn has_something_to_do(&self) -> bool {
-        !matches!(self.content, None | Some(Content::ByTime(_))) || self.place.is_some()
+        !matches!(self.content, None | Some(Content::ByTime(_)))
+            || self.place.is_some()
+            || self.covers != [false; 2]
     }
 }
 
@@ -151,6 +157,7 @@ impl Judge<'_> {
             id: ours.id(),
             content,
             place: place(differs),
+            covers: [covers_more(ours, theirs), covers_more(theirs, ours)],
         }
     }
 
@@ -383,23 +390,37 @@ fn owned(mix: Mix<&str>) -> Mix<String> {
     }
 }
 
-/// The side that hides more, for two that hold the same. The protection of an
-/// attachment or of a usual field is not asked about, and must not get lost.
+/// Whether one of two versions protects something that is open in the other
+/// one, and that nobody has decided on.
+fn covers_more(this: &EntryRef<'_>, other: &EntryRef<'_>) -> bool {
+    let mut fields = this.fields.iter();
+    fields.any(|(key, value)| {
+        let there = other.fields.get(key);
+        value.is_protected()
+            && there.is_some_and(|there| !there.is_protected())
+            && !has_a_cover_of_its_own(key)
+    }) || this.named_attachments().any(|(name, attachment)| {
+        let there = other.attachment_by_name(name);
+        attachment.data.is_protected() && there.is_some_and(|there| !there.data.is_protected())
+    })
+}
+
+/// Which of two spellings of the same both devices take. The other side, if
+/// there is only one.
 fn better_kept(ours: &EntryRef<'_>, theirs: &EntryRef<'_>) -> Side {
-    let hidden = |entry: &EntryRef<'_>| {
-        let fields = entry.fields.values().filter(|value| value.is_protected());
-        let attachments = entry.attachments();
-        let attachments = attachments.filter(|attachment| attachment.data.is_protected());
-        let mut names: Vec<&String> = entry.fields.keys().collect();
+    let spelling = |entry: &EntryRef<'_>| {
+        let mut names: Vec<String> = entry.fields.keys().cloned().collect();
         names.sort_unstable();
-        let names = names.into_iter().cloned().collect::<Vec<_>>();
+        let typing = entry.autotype.as_ref();
         (
-            fields.count() + attachments.count(),
-            entry.tags.clone(),
             names,
+            entry.tags.clone(),
+            typing.map(|typing| typing.data_transfer_obfuscation),
+            entry.override_url.is_some(),
+            entry.quality_check,
         )
     };
-    if hidden(ours) >= hidden(theirs) {
+    if spelling(ours) > spelling(theirs) {
         Side::Local
     } else {
         Side::Remote
@@ -647,7 +668,7 @@ impl Plan {
                 Some(Place::MovedHere) => true,
                 _ => false,
             };
-            content || place
+            content || place || plan.covers[0]
         };
         self.entries.iter().any(sends)
             || self

@@ -1775,7 +1775,10 @@ pub fn apply(
     }
     // The database's own settings, each with its own answer.
     force_metadata_winners(&mut merged, &mut source, |setting| {
-        answers.of(&Thing::Setting(setting))
+        let thing = Thing::Setting(setting);
+        let mut questions = report.questions().iter();
+        let is_asked = questions.any(|question| question.thing == thing);
+        answers.of(&thing).filter(|_| is_asked)
     });
     reconcile_unsurfaced_metadata(&mut merged, &mut source)?;
     carry_out::moves_of_folders(&mut merged, &mut source);
@@ -1818,6 +1821,7 @@ pub fn apply(
         .iter()
         .filter_map(deleted::Gone::has_stayed);
     answered::unite(&mut merged, [local, remote], given, stayed);
+    carry_out::unite_the_covers(&mut merged, [local, remote], &report.plan);
     for gone in to_trash {
         carry_out::throw_away(&mut merged, gone);
     }

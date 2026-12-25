@@ -1,0 +1,305 @@
+//! What belongs together in one entry, and what nobody has done: a cover some
+//! program has left out, a counter that has gone on, a line that reads alike.
+
+use keepass::db::{AutoType, AutoTypeAssociation};
+
+use super::*;
+
+const KEY: &str = "HmacOtp-Secret-Base32";
+const COUNTER: &str = "HmacOtp-Counter";
+
+fn attach(db: &mut Database, id: EntryId, name: &str, is_hidden: bool) {
+    let mut entry = db.entry_mut(id).expect("the entry");
+    entry.remove_attachment_by_name(name);
+    let data = vec![1, 2, 3];
+    let data = if is_hidden {
+        Value::protected(data)
+    } else {
+        Value::unprotected(data)
+    };
+    entry.add_attachment(name, data);
+}
+
+fn is_covered(db: &Database, id: EntryId, name: &str) -> bool {
+    let entry = db.entry(id).expect("the entry");
+    let attachment = entry
+        .attachment_by_name(name)
+        .map(|it| it.data.is_protected());
+    attachment.unwrap_or_else(|| entry.fields[name].is_protected())
+}
+
+/// Both merge, and then nobody has anything left to send.
+fn comes_to_rest(ours: &Database, theirs: &Database) -> [Database; 2] {
+    let merge = |here: &Database, there: &Database| {
+        let report = diff(here, there);
+        assert_eq!(report.questions(), []);
+        let merged = apply(here, there, &Answers::default(), &report).expect("the merge");
+        (merged, report.has_local_contribution())
+    };
+    let ours = merge(ours, theirs).0;
+    let theirs = merge(theirs, &ours).0;
+    for (here, there) in [(&ours, &theirs), (&theirs, &ours)] {
+        assert!(!merge(here, there).1, "there is something to send");
+    }
+    [ours, theirs]
+}
+
+/// Whatever else has changed, and whichever side is the later one.
+#[test]
+fn what_is_protected_on_one_side_is_protected() {
+    for (minute, is_changed) in [(0, false), (5, false), (5, true)] {
+        let (mut ours, id) = vault();
+        let mut theirs = ours.clone();
+        for (db, covered, open) in [(&mut ours, "a", "b"), (&mut theirs, "b", "a")] {
+            attach(db, id, covered, true);
+            attach(db, id, open, false);
+        }
+        let mut entry = ours.entry_mut(id).expect("it");
+        entry.set_protected(fields::NOTES, "a note");
+        entry.set_unprotected(fields::PASSWORD, "first");
+        let mut entry = theirs.entry_mut(id).expect("it");
+        entry.set_unprotected(fields::NOTES, "a note");
+        if is_changed {
+            set(&mut theirs, id, minute, fields::URL, "example.org");
+        }
+        theirs.entry_mut(id).expect("it").times.last_modification = Some(at(minute));
+        for db in comes_to_rest(&ours, &theirs) {
+            for name in ["a", "b", fields::NOTES, fields::PASSWORD] {
+                assert!(
+                    is_covered(&db, id, name),
+                    "{name} at {minute}, {is_changed}"
+                );
+            }
+        }
+    }
+}
+
+/// Some programs write no time for an entry. The library does not move one.
+#[test]
+fn an_entry_without_a_time_can_be_moved() {
+    let (mut ours, id) = vault();
+    ours.entry_mut(id).expect("it").times.last_modification = None;
+    let mut theirs = ours.clone();
+    let root = theirs.root().id();
+    let mut entry = theirs.entry_mut(id).expect("it");
+    entry.move_to(root).expect("the top");
+    entry.times.location_changed = Some(at(5));
+    let merged = without_a_word(&ours, &theirs, id);
+    assert_eq!(merged.entry(id).expect("it").parent().id(), root);
+}
+
+#[test]
+fn a_counter_goes_with_its_key() {
+    let (mut base, id) = vault();
+    set(&mut base, id, 1, KEY, "OLD");
+    set(&mut base, id, 2, COUNTER, "50");
+    let with = |minute, key: Option<&str>, counter: Option<&str>| {
+        let mut db = base.clone();
+        change(&mut db, id, minute, |entry| {
+            for (field, value) in [(KEY, key), (COUNTER, counter)] {
+                match value {
+                    Some(value) => entry.set_unprotected(field, value),
+                    None => drop(entry.fields.remove(field)),
+                }
+            }
+        });
+        db
+    };
+    let used = with(6, Some("OLD"), Some("51"));
+    let both = |db: &Database| [KEY, COUNTER].map(|field| value(db, id, field));
+
+    // A code of the old key was made after there was a new one, or none.
+    let replaced = with(5, Some("NEW"), Some("0"));
+    assert_eq!(both(&without_a_word(&replaced, &used, id)), ["NEW", "0"]);
+    let removed = with(5, None, None);
+    let merged = without_a_word(&removed, &used, id);
+    assert!(!merged.entry(id).expect("it").fields.contains_key(COUNTER));
+
+    // Two new keys: each with its own counter.
+    let other = with(6, Some("OTHER"), Some("7"));
+    for (side, expected) in [(Side::Local, ["NEW", "0"]), (Side::Remote, ["OTHER", "7"])] {
+        let merged = answered(&replaced, &other, &Known::default(), side);
+        assert_eq!(both(&merged), expected);
+    }
+
+    // Codes of one key on two devices. The later one was behind.
+    let more = with(5, Some("OLD"), Some("60"));
+    assert_eq!(both(&without_a_word(&more, &used, id)), ["OLD", "60"]);
+}
+
+/// One side has changed a hidden field, the other one has changed it and taken
+/// its cover off.
+#[test]
+fn the_cover_goes_with_the_answer() {
+    let (mut base, id) = vault();
+    change(&mut base, id, 1, |entry| entry.set_protected("PIN", "1111"));
+    let (mut ours, mut theirs) = (base.clone(), base);
+    change(&mut ours, id, 5, |entry| entry.set_protected("PIN", "2222"));
+    set(&mut theirs, id, 6, "PIN", "3333");
+    for (side, expected) in [
+        (Side::Local, ("2222", true)),
+        (Side::Remote, ("3333", false)),
+    ] {
+        let merged = answered(&ours, &theirs, &Known::default(), side);
+        let is_hidden = merged.entry(id).expect("it").fields["PIN"].is_protected();
+        assert_eq!((value(&merged, id, "PIN").as_str(), is_hidden), expected);
+    }
+}
+
+/// What a page shows of a sequence and of a window leaves something out. Two
+/// that read alike are still asked about, and the page has to say so.
+#[test]
+fn a_line_that_reads_alike_is_not_the_same() {
+    let typing = |sequence: &str, window: &str| AutoType {
+        enabled: true,
+        default_sequence: Some(sequence.into()),
+        data_transfer_obfuscation: None,
+        associations: vec![AutoTypeAssociation {
+            window: "Browser".into(),
+            sequence: window.into(),
+        }],
+    };
+    let first = "{USERNAME}{TAB}pin1{ENTER}";
+    for (ours, theirs, expected) in [
+        (
+            (first, "one"),
+            ("{USERNAME}{TAB}pin2{ENTER}", "one"),
+            What::TypingSequence,
+        ),
+        (
+            (first, "{PASSWORD}"),
+            (first, "{USERNAME}"),
+            What::TypingWindows,
+        ),
+    ] {
+        let (base, id) = vault();
+        let with = |(sequence, window): (&str, &str)| {
+            let mut db = base.clone();
+            change(&mut db, id, 5, |entry| {
+                entry.autotype = Some(typing(sequence, window));
+            });
+            db
+        };
+        let question = asked(&with(ours), &with(theirs), &Known::default());
+        assert_eq!(whats(&question), [expected.clone()]);
+        assert!(question.settled.iter().all(|(what, _)| *what != expected));
+        let values = &question.differences[0].values;
+        assert!(values.here != values.there);
+        for shown in [&values.here, &values.there] {
+            assert!(matches!(shown, Shown::Text(text) if text.is_hidden()));
+        }
+    }
+    // The same for a folder.
+    let (base, _) = vault();
+    let with = |sequence: &str| {
+        let mut db = base.clone();
+        let work = folder(&db, "Work");
+        let mut work = db.group_mut(work).expect("it");
+        work.default_autotype_sequence = Some(sequence.into());
+        work.times.last_modification = Some(at(5));
+        db
+    };
+    let report = diff(&with(first), &with("{USERNAME}{TAB}pin2{ENTER}"));
+    let [question] = report.questions() else {
+        panic!("{:?}", report.questions());
+    };
+    assert_eq!(whats(question), [What::TypingSequence]);
+}
+
+/// Somebody has answered about the name. Before anything was merged, it was
+/// changed again on the other side.
+#[test]
+fn an_answer_about_a_setting_counts_for_what_is_asked() {
+    let (base, _) = vault();
+    let named = |name: &str, minute| {
+        let mut db = base.clone();
+        db.meta.database_name = Some(name.into());
+        db.meta.database_name_changed = Some(at(minute));
+        db
+    };
+    let (ours, theirs) = (named("ours", 5), named("later", 9));
+    let mut answers = Answers::default();
+    answers.give(Thing::Setting(question::Setting::Name), Side::Local);
+    let report = diff(&ours, &theirs);
+    assert_eq!(report.questions(), []);
+    let merged = apply(&ours, &theirs, &answers, &report).expect("the merge");
+    assert_eq!(merged.meta.database_name.as_deref(), Some("later"));
+}
+
+/// A file can say that the top folder of the other vault was deleted.
+#[test]
+fn nobody_is_asked_about_the_top_folder() {
+    let (ours, _) = vault();
+    let (mut theirs, _) = vault();
+    let top = ours.root().id();
+    theirs.deleted_objects.insert(top.uuid(), Some(at(9)));
+    let record = deleted::Record::of_folder(&ours.root(), at(9));
+    deleted::note(&mut theirs, [(top.uuid(), record)]);
+    let known = Known::new(Some(at(-5)), []);
+    for (here, there) in [(&ours, &theirs), (&theirs, &ours)] {
+        let report = compare(here, there, &known);
+        let is_top = |question: &Question| question.thing == Thing::Folder(top.uuid());
+        assert!(!report.questions().iter().any(is_top));
+    }
+}
+
+/// The version an older FerrisPass has refused has no time. The limit of the
+/// vault has taken it away on one side only.
+#[test]
+fn a_refused_version_without_a_time_is_not_the_common_one() {
+    let (mut base, id) = vault();
+    base.meta.history_max_items = Some(10);
+    let mut refused = Entry::clone(&base.entry(id).expect("it"));
+    refused.set_protected(fields::PASSWORD, "refused");
+    refused.times.last_modification = Some(Times::epoch());
+    for minute in 1..=9 {
+        set(&mut base, id, minute, fields::URL, &format!("{minute}"));
+    }
+    set(&mut base, id, 60, fields::PASSWORD, "second");
+    let mut entry = base.entry_mut(id).expect("it");
+    let mut versions = vec![refused];
+    let earlier = entry.history.take().expect("some");
+    versions.extend(earlier.get_entries().iter().rev().take(8).rev().cloned());
+    entry.history = Some(history::history_of(versions));
+
+    let mut ours = base.clone();
+    set(&mut ours, id, 62, fields::PASSWORD, "temp");
+    set(&mut ours, id, 65, fields::PASSWORD, "refused");
+    history::enforce_limits(&mut ours);
+    let mut noted = base.clone();
+    set(&mut noted, id, 66, fields::NOTES, "a note");
+    let merged = without_a_word(&ours, &noted, id);
+    let both = [fields::PASSWORD, fields::NOTES].map(|field| value(&merged, id, field));
+    assert_eq!(both, ["refused", "a note"]);
+    let mut third = base;
+    set(&mut third, id, 66, fields::PASSWORD, "third");
+    let question = asked(&ours, &third, &Known::default());
+    assert_eq!(whats(&question), [What::Password]);
+}
+
+/// Moving an entry makes a version that holds the same. In a short history
+/// only that one is left of what both have had, with a time nobody else knows.
+/// That proves nothing about a password, but the last exchange does.
+#[test]
+fn a_password_that_only_reads_alike_goes_by_the_last_exchange() {
+    for limit in [1, 2, 10] {
+        let (mut base, id) = vault();
+        base.meta.history_max_items = Some(limit);
+        set(&mut base, id, 5, fields::PASSWORD, "second");
+        let mut theirs = base.clone();
+        let root = theirs.root().id();
+        for minute in 20..20 + limit as i64 {
+            relocate(&mut theirs, id, minute, root);
+        }
+        set(&mut theirs, id, 40, fields::PASSWORD, "third");
+        history::enforce_limits(&mut theirs);
+        let question = asked(&base, &theirs, &Known::default());
+        assert_eq!(whats(&question), [What::Password], "{limit}");
+        for (here, there) in [(&base, &theirs), (&theirs, &base)] {
+            let report = compare(here, there, &Known::new(Some(at(18)), []));
+            assert_eq!(report.questions(), [], "{limit}");
+            let merged = apply(here, there, &Answers::default(), &report).expect("the merge");
+            assert_eq!(value(&merged, id, fields::PASSWORD), "third", "{limit}");
+        }
+    }
+}
