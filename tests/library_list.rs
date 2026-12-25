@@ -52,6 +52,12 @@ fn the_app_reads_every_library_of_the_list() {
 /// Runs `code` with the script as `its` and `given` as `it`. The value of it, or
 /// what the script says when it stops.
 fn ask(code: &str, given: Value) -> Result<Value, String> {
+    let (value, says) = ask_and_hear(code, given);
+    value.ok_or(says)
+}
+
+/// The same with what the script says beside the value.
+fn ask_and_hear(code: &str, given: Value) -> (Option<Value>, String) {
     const RUN: &str = r#"
 import importlib.util, json, sys
 spec = importlib.util.spec_from_file_location("its", sys.argv[1])
@@ -75,11 +81,11 @@ print(json.dumps(eval(sys.argv[2])))
         .expect("give it");
     drop(stdin);
     let out = python.wait_with_output().expect("an end");
-    if out.status.success() {
-        Ok(serde_json::from_slice(&out.stdout).expect("JSON"))
-    } else {
-        Err(String::from_utf8_lossy(&out.stderr).into_owned())
-    }
+    let value = out
+        .status
+        .success()
+        .then(|| serde_json::from_slice(&out.stdout).expect("JSON"));
+    (value, String::from_utf8_lossy(&out.stderr).into_owned())
 }
 
 /// AND binds closer than OR, and a stroke is an OR.
@@ -160,9 +166,15 @@ impl Crate {
 
     /// The first line of each text it gets, or what the script says.
     fn texts(&self) -> Result<Vec<String>, String> {
+        let (texts, says) = self.texts_and_log();
+        texts.ok_or(says)
+    }
+
+    fn texts_and_log(&self) -> (Option<Vec<String>>, String) {
         let code = "[text.splitlines()[0] for text in its.texts_of(it)]";
-        let texts = ask(code, self.package.clone())?;
-        Ok(serde_json::from_value(texts).expect("texts"))
+        let (texts, says) = ask_and_hear(code, self.package.clone());
+        let texts = texts.map(|texts| serde_json::from_value(texts).expect("texts"));
+        (texts, says)
     }
 }
 
@@ -231,6 +243,208 @@ fn every_part_of_a_license_has_its_text() {
     assert!(says.contains("acme") && says.contains("NEW-1.0"), "{says}");
 }
 
+/// Our text has the names from `Cargo.toml` and not their copyright line. So the
+/// log of a release says who gets it: one that is new there may have a license
+/// that was not found.
+#[test]
+fn the_log_says_who_gets_our_text() {
+    let ours = Crate::new("MIT OR Apache-2.0").texts_and_log();
+    assert_eq!(ours.0.expect("a text"), ["MIT License"]);
+    assert_eq!(ours.1.trim(), "acme: MIT from scripts/licenses/");
+    let theirs = Crate::new("MIT").with("LICENSE", text_of("MIT.txt", "theirs"));
+    let theirs = theirs.texts_and_log();
+    assert_eq!(theirs.0.expect("its text"), ["theirs"]);
+    assert_eq!(theirs.1, "");
+}
+
+/// A file that only says which license it is, or where it can be read, is not
+/// its text.
+#[test]
+fn a_title_is_no_license() {
+    for (license, title) in [
+        (
+            "GPL-3.0-or-later",
+            "Licensed under the GNU General Public License\nVersion 3, 29 June 2007. \
+             See https://www.gnu.org/licenses/gpl-3.0.txt",
+        ),
+        (
+            "BSL-1.0",
+            "Boost Software License - Version 1.0 - August 17th, 2003\n\
+             See https://www.boost.org/LICENSE_1_0.txt",
+        ),
+        (
+            "Apache-2.0 WITH LLVM-exception",
+            "Apache-2.0 with LLVM Exceptions to the Apache 2.0 License",
+        ),
+        (
+            "CC0-1.0",
+            "CC0 1.0 Universal. The Affirmer waives all rights.",
+        ),
+        (
+            "MPL-2.0",
+            "Mozilla Public License Version 2.0. This is Covered Software.",
+        ),
+        (
+            "Unlicense",
+            "This is free and unencumbered software released into the public domain.\n\
+             See https://unlicense.org",
+        ),
+        (
+            "Unicode-3.0",
+            "Unicode License V3\nSee https://www.unicode.org/license.txt",
+        ),
+    ] {
+        let made = Crate::new(license)
+            .with("LICENSE", title)
+            .with("LICENSE-APACHE", text_of("Apache-2.0.txt", "Apache"));
+        let says = made.texts().expect_err(license);
+        assert!(says.contains(license), "{license}: {says}");
+    }
+    let whole = std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("LICENSE"));
+    let made = Crate::new("GPL-3.0-or-later").with("COPYING", whole.expect("our license"));
+    assert_eq!(made.texts().expect("its text").len(), 1);
+}
+
+/// Some licenses are another one with a condition more. Both are there only if
+/// both texts are.
+#[test]
+fn no_text_does_for_two_licenses() {
+    let does_for = ask(
+        "[[one, other] for one in its.SAYS for other in its.SAYS
+            if its.missing(other, [' ... '.join(its.SAYS[one])]) == []]",
+        Value::Null,
+    );
+    let licenses = ask("list(its.SAYS)", Value::Null).expect("licenses");
+    let licenses = licenses.as_array().expect("licenses");
+    let itself: Vec<_> = licenses.iter().map(|one| json!([one, one])).collect();
+    assert!(itself.len() > 10);
+    assert_eq!(does_for, Ok(json!(itself)));
+
+    let bsd = |more: &str| {
+        format!(
+            "BSD\n\n{more}Redistributions in binary form must reproduce the above copyright \
+             notice.\nNeither the name nor those of others may be used without specific\nprior \
+             written permission."
+        )
+    };
+    let unicode = "UNICODE LICENSE V3\n\nPermission is hereby granted, free of charge, to any \
+        person obtaining a copy\nof data files, provided that this copyright and permission \
+        notice appear with\nall copies.";
+    let advertises = "All advertising materials mentioning features or use of this software\n\
+        must display an acknowledgement. ";
+    for (case, (license, text)) in [
+        ("MIT AND MIT-0", text_of("MIT.txt", "MIT")),
+        ("MIT-0 AND Unicode-3.0", unicode.to_string()),
+        ("0BSD AND ISC", ISC.to_string()),
+        ("BSD-2-Clause", bsd("")),
+        ("BSD-3-Clause", bsd(advertises)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let says = Crate::new(license).with("LICENSE", text).texts();
+        let says = says.expect_err("a text is missing");
+        assert!(says.contains(license), "case {case}: {says}");
+    }
+    for (license, text, first) in [
+        ("BSD-3-Clause", bsd(""), "BSD"),
+        ("Unicode-3.0", unicode.to_string(), "UNICODE LICENSE V3"),
+    ] {
+        let made = Crate::new(license).with("LICENSE", text);
+        assert_eq!(made.texts().expect("its text"), [first]);
+    }
+}
+
+/// If one is missed, our text takes the place of theirs.
+#[test]
+fn a_license_is_known_by_its_name() {
+    let kinds = |names: &[&str]| {
+        let kinds = ask(
+            "[list(its.about_a_license('', [one])) for one in it]",
+            json!(names),
+        );
+        let kinds = kinds.expect("what they are");
+        serde_json::from_value::<Vec<Vec<(String, bool)>>>(kinds).expect("what they are")
+    };
+    for (names, expected) in [
+        (
+            &[
+                "LICENSE",
+                "license",
+                "LICENCE.txt",
+                "LICENSES",
+                "LICENSE.md",
+                "LICENSE.markdown",
+                "LICENSE.rst",
+                "LICENSE-MIT",
+                "LICENSE-MIT.md",
+                "LICENSE.MIT",
+                "LICENSE.MIT.txt",
+                "LICENSE.APACHE",
+                "LICENSE.APACHE-2.0",
+                "LICENSE.BSD",
+                "LICENSE.ZLIB",
+                "LICENSE_MIT",
+                "LICENSE_1_0.txt",
+                "LICENSE-2.0.txt",
+                "LICENSE-Apache-2.0_WITH_LLVM-exception",
+                "LICENSE-THIRD-PARTY",
+                "MIT-LICENSE",
+                "MIT_LICENSE",
+                "MIT LICENSE.txt",
+                "Apache-2.0-LICENSE",
+                "BSD-3-Clause-LICENSE",
+                "THIRD-PARTY-LICENSES.md",
+                "COPYING",
+                "COPYING3",
+                "COPYING.LESSER",
+                "UNLICENSE",
+            ][..],
+            Some(true),
+        ),
+        (
+            &[
+                "NOTICE",
+                "NOTICES.txt",
+                "COPYRIGHT",
+                "COPYRIGHT.md",
+                "PATENTS",
+                "THIRD_PARTY",
+                "THIRD-PARTY-NOTICES.txt",
+            ],
+            Some(false),
+        ),
+        (
+            &[
+                "license.rs",
+                "copying.rs",
+                "license_check.py",
+                "LICENSE.html",
+                "LICENSE.json",
+                "LICENSE.spdx",
+                "LICENSE.toml",
+                "LICENSE.pdf",
+                "license.svg",
+                "copyright.svg",
+                "notice.PNG",
+                "README.md",
+                "licensee",
+                "noticeable.txt",
+                "MIT.txt",
+            ],
+            None,
+        ),
+    ] {
+        for (name, kind) in names.iter().zip(kinds(names)) {
+            let expected: Vec<_> = expected
+                .map(|is| (name.to_string(), is))
+                .into_iter()
+                .collect();
+            assert_eq!(kind, expected, "{name}");
+        }
+    }
+}
+
 /// The words about patents and the names go along. They are not the license, and
 /// a file that is only called so is nothing.
 #[test]
@@ -252,8 +466,10 @@ fn only_a_license_is_a_license() {
         "LICENSE-Apache-2.0",
         "LICENSE-Apache-2.0_WITH_LLVM-exception",
         "APACHE-LICENSE",
+        "LICENSE.APACHE",
         "COPYING",
         "LICENSES/Apache-2.0.txt",
+        "LICENSES/Apache-2.0",
         "src/other/LICENSE",
     ] {
         let made = Crate::new("Apache-2.0").with(name, text_of("Apache-2.0.txt", "theirs"));

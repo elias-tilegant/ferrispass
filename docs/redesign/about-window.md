@@ -34,7 +34,7 @@ The texts of FerrisPass itself, the two fonts and the icons are in the app. "Sof
 
 The script asks cargo which crates a release has: no build scripts, no macros, no tests. It needs `python3`, `cargo` and `rustc`, installs nothing and builds nothing. What cargo takes from a repository is shown with its commit instead of a version.
 
-The texts are the files in each crate. NOTICE, COPYRIGHT and PATENTS go along and do not count as a license. What a crate says about its license is read as an expression: of "MIT OR Apache-2.0" one text is enough, of "Apache-2.0 AND ISC" both have to be there. The script knows the text of a license by a sentence in it. A crate from a repository may have its license at the root of that. Where the MIT or the Apache license is still missing, it is added with the names of the authors.
+The texts are the files in each crate. NOTICE, COPYRIGHT, PATENTS and THIRD_PARTY go along and do not count as a license. What a crate says about its license is read as an expression: of "MIT OR Apache-2.0" one text is enough, of "Apache-2.0 AND ISC" both have to be there. The script knows the text of a license by sentences in it. A title is not enough, and no text does for two licenses. A crate from a repository may have its license at the root of that. Where the MIT or the Apache license is still missing, it is added with the names of the authors, and the log of the release says for which crate.
 
 The script fails, and the release with it, for a license without a text or with one it does not know, and for a file that is not text in UTF-8 or Latin-1. It names the crate. `tests/library_list.rs` runs it with every full test run, so that this shows when a library is added and not on the day of a release.
 
