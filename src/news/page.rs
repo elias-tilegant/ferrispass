@@ -45,6 +45,16 @@ pub struct VaultFacts {
     pub sharepoint: bool,
 }
 
+/// What is said while everything is locked: nearly every vault has a master
+/// password, and of the rest nobody knows.
+const LOCKED: VaultFacts = VaultFacts {
+    trash: false,
+    earlier_versions: false,
+    master_password: true,
+    sap: false,
+    sharepoint: false,
+};
+
 /// Who reads the page.
 #[derive(Clone, Copy, Debug)]
 pub struct Reader<'a> {
@@ -54,19 +64,26 @@ pub struct Reader<'a> {
 }
 
 impl Reader<'_> {
+    /// Whether there is an open vault for which all of it holds. One that has a
+    /// trash beside another one on SharePoint is no vault with both.
     fn is_one_of(&self, only_for: &[OnlyFor]) -> bool {
-        let any = |has: fn(&VaultFacts) -> bool| self.vaults.iter().any(has);
-        only_for.iter().all(|condition| match condition {
+        let holds = |condition: &OnlyFor, vault: &VaultFacts| match condition {
             OnlyFor::English => self.language == Language::English,
             OnlyFor::German => self.language == Language::German,
-            OnlyFor::Trash => any(|vault| vault.trash),
-            OnlyFor::EarlierVersions => any(|vault| vault.earlier_versions),
-            // Nearly every vault has one, so it is said while nothing is known.
-            OnlyFor::MasterPassword => self.vaults.is_empty() || any(|vault| vault.master_password),
-            OnlyFor::Sap => any(|vault| vault.sap),
-            OnlyFor::Sharepoint => any(|vault| vault.sharepoint),
+            OnlyFor::Trash => vault.trash,
+            OnlyFor::EarlierVersions => vault.earlier_versions,
+            OnlyFor::MasterPassword => vault.master_password,
+            OnlyFor::Sap => vault.sap,
+            OnlyFor::Sharepoint => vault.sharepoint,
             OnlyFor::Unknown => false,
-        })
+        };
+        let vaults: &[VaultFacts] = if self.vaults.is_empty() {
+            &[LOCKED]
+        } else {
+            self.vaults
+        };
+        let fits = |vault: &VaultFacts| only_for.iter().all(|condition| holds(condition, vault));
+        vaults.iter().any(fits)
     }
 
     fn read(&self, words: &Words) -> Option<String> {
@@ -289,6 +306,7 @@ fn changes(since: &[&Release], reader: &Reader<'_>) -> Vec<Change> {
 fn things(since: &[&Release], reader: &Reader<'_>) -> Vec<BigThing> {
     let things = since.iter().flat_map(|words| &words.things);
     things
+        .filter(|thing| reader.is_one_of(&thing.only_for))
         .filter_map(|thing| {
             Some(BigThing {
                 id: thing.id,

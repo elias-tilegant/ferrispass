@@ -24,7 +24,7 @@ A new file also goes into `INSIDE` in `src/news/words.rs`. The `date` is the day
 | `changed` | what works differently: `text`, and `keys` such as `cmd-shift-c` in front of it |
 | `things` | at most two worth a picture: `name`, `text` and `id`, which is `quick_access` or `security` |
 | `rows` | everything else, at most six: `label`, `text`, and `open` for a button, which is `emergency_sheet` or `text_size` |
-| `only_for` | in a row or in `changed`, for whom it is true. All of them have to hold: `english`, `german`, and `trash`, `earlier_versions`, `master_password`, `sap`, `sharepoint` for a vault that is open |
+| `only_for` | in `things`, `rows` or `changed`, for whom it is true: `english`, `german`, and `trash`, `earlier_versions`, `master_password`, `sap`, `sharepoint` for a vault that is open. All of them have to hold, and for the same vault |
 
 An installed app leaves out what it cannot read, and a row with a condition it does not know. So a later version can add a field.
 

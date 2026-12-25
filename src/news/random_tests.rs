@@ -290,9 +290,9 @@ struct Invented {
     from_0_9: bool,
     security: bool,
     to_do: bool,
-    things: usize,
-    changed: Vec<Option<OnlyFor>>,
-    rows: Vec<Option<OnlyFor>>,
+    things: Vec<Vec<OnlyFor>>,
+    changed: Vec<Vec<OnlyFor>>,
+    rows: Vec<Vec<OnlyFor>>,
 }
 
 const CONDITIONS: [OnlyFor; 8] = [
@@ -307,18 +307,18 @@ const CONDITIONS: [OnlyFor; 8] = [
 ];
 
 fn invented() -> impl Strategy<Value = Invented> {
-    let conditions = || {
-        let one = prop::option::of(prop::sample::select(CONDITIONS.to_vec()));
-        prop::collection::vec(one, 0..5)
+    let conditions = |most: usize| {
+        let one = prop::sample::select(CONDITIONS.to_vec());
+        prop::collection::vec(prop::collection::vec(one, 0..3), 0..most)
     };
     (
         prop::bool::weighted(0.9),
         prop::bool::weighted(0.2),
         prop::bool::weighted(0.3),
         prop::bool::weighted(0.3),
-        0..3usize,
-        conditions(),
-        conditions(),
+        conditions(3),
+        conditions(5),
+        conditions(5),
     )
         .prop_map(
             |(is_there, from_0_9, security, to_do, things, changed, rows)| Invented {
@@ -342,11 +342,11 @@ fn words(all: &[Invented]) -> Vec<Release> {
     let is_a_release = |name: &str| !name.contains('-');
     let versions = VERSIONS.iter().filter(|name| is_a_release(name)).zip(all);
     let news = versions.filter(|(_, it)| it.is_there).map(|(name, it)| {
-        let conditional = |what: &str, all: &[Option<OnlyFor>]| -> Vec<Value> {
-            let with_condition = |(at, only): (usize, &Option<OnlyFor>)| {
-                let only: Vec<_> = only.iter().collect();
-                json!({"label": text(name, "label", at), "text": text(name, what, at), "only_for": only,
-                    "open": "text_size"})
+        let conditional = |what: &str, all: &[Vec<OnlyFor>]| -> Vec<Value> {
+            let with_condition = |(at, only): (usize, &Vec<OnlyFor>)| {
+                let called = text(name, "name", at);
+                json!({"id": "security", "name": called, "label": called, "text": text(name, what, at),
+                    "only_for": only, "open": "text_size"})
             };
             all.iter().enumerate().map(with_condition).collect()
         };
@@ -355,8 +355,7 @@ fn words(all: &[Invented]) -> Vec<Release> {
             "headline": text(name, "headline", 0),
             "changed": conditional("changed", &it.changed),
             "rows": conditional("row", &it.rows),
-            "things": (0..it.things).map(|at| json!({"id": "security",
-                "name": text(name, "name", at), "text": text(name, "thing", at)})).collect::<Vec<_>>(),
+            "things": conditional("thing", &it.things),
         });
         let hole = json!({"title": text(name, "hole", 0), "text": text(name, "hole", 1)});
         // The first is the same for all of them.
@@ -371,7 +370,7 @@ fn words(all: &[Invented]) -> Vec<Release> {
         if it.to_do {
             news["to_do"] = to_do;
         }
-        if it.to_do || it.things > 0 || !it.changed.is_empty() {
+        if it.to_do || !it.things.is_empty() || !it.changed.is_empty() {
             news["sentence"] = text(name, "sentence", 0);
         }
         news
@@ -391,21 +390,26 @@ fn vaults() -> impl Strategy<Value = Vec<VaultFacts>> {
     prop::collection::vec(one, 0..4)
 }
 
-/// Whether a sentence with this condition is true for somebody.
-fn is_true(only: Option<OnlyFor>, german: bool, vaults: &[VaultFacts]) -> bool {
+/// Whether a sentence with these conditions is true for somebody. The vaults
+/// that are left after each of them have all of it.
+fn is_true(only: &[OnlyFor], german: bool, vaults: &[VaultFacts]) -> bool {
     let locked = vaults.is_empty();
-    let one = |has: &dyn Fn(&VaultFacts) -> bool| vaults.iter().any(has);
-    match only {
-        None => true,
-        Some(OnlyFor::English) => !german,
-        Some(OnlyFor::German) => german,
-        Some(OnlyFor::Trash) => one(&|vault| vault.trash),
-        Some(OnlyFor::EarlierVersions) => one(&|vault| vault.earlier_versions),
-        Some(OnlyFor::MasterPassword) => locked || one(&|vault| vault.master_password),
-        Some(OnlyFor::Sap) => one(&|vault| vault.sap),
-        Some(OnlyFor::Sharepoint) => one(&|vault| vault.sharepoint),
-        Some(OnlyFor::Unknown) => false,
+    let mut left = vaults.to_vec();
+    for condition in only {
+        match condition {
+            OnlyFor::English if german => return false,
+            OnlyFor::German if !german => return false,
+            OnlyFor::English | OnlyFor::German => {}
+            OnlyFor::Trash => left.retain(|vault| vault.trash),
+            OnlyFor::EarlierVersions => left.retain(|vault| vault.earlier_versions),
+            OnlyFor::MasterPassword => left.retain(|vault| vault.master_password),
+            OnlyFor::Sap => left.retain(|vault| vault.sap),
+            OnlyFor::Sharepoint => left.retain(|vault| vault.sharepoint),
+            OnlyFor::Unknown => return false,
+        }
     }
+    let said_while_locked = [OnlyFor::English, OnlyFor::German, OnlyFor::MasterPassword];
+    !left.is_empty() || locked && only.iter().all(|it| said_while_locked.contains(it))
 }
 
 /// The version and the number a text of [`text`] comes from.
@@ -463,27 +467,29 @@ proptest! {
         // Every sentence is true, and no true one is missing.
         for (what, texts) in [
             ("row", rows.iter().map(|row| &row.text).collect::<Vec<_>>()),
+            ("thing", things.iter().map(|thing| &thing.text).collect()),
             ("changed", changed.iter().map(|change| &change.text).collect()),
         ] {
             let conditions = |version: &Version| {
                 let words = of(version);
-                if what == "row" { &words.rows } else { &words.changed }
+                match what {
+                    "row" => &words.rows,
+                    "thing" => &words.things,
+                    _ => &words.changed,
+                }
             };
             for text in &texts {
                 let (version, at) = origin(text);
                 prop_assert!(is_since(&version), "{} for {:?}", text, &before);
-                prop_assert!(is_true(conditions(&version)[at], german, &vaults), "{}", text);
+                prop_assert!(is_true(&conditions(&version)[at], german, &vaults), "{}", text);
             }
             if before != Before::None && had.is_some() {
                 let true_ones: usize = since.iter()
                     .map(|words| conditions(&words.version).iter()
-                        .filter(|only| is_true(**only, german, &vaults)).count())
+                        .filter(|only| is_true(only, german, &vaults)).count())
                     .sum();
                 prop_assert_eq!(texts.len(), true_ones, "{}", what);
             }
-        }
-        for thing in &things {
-            prop_assert!(is_since(&origin(&thing.text).0));
         }
 
         // What is left to do stands there once, and never beside a sentence
@@ -533,8 +539,11 @@ proptest! {
             for text in &update.texts {
                 let (version, at) = origin(&text.text);
                 prop_assert_eq!(&version, &update.version);
+                let words = of(&version);
                 if text.text.contains(" row ") {
-                    prop_assert!(is_true(of(&version).rows[at], german, &vaults));
+                    prop_assert!(is_true(&words.rows[at], german, &vaults));
+                } else if text.text.contains(" thing ") {
+                    prop_assert!(is_true(&words.things[at], german, &vaults));
                 }
             }
         }

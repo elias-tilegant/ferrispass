@@ -80,6 +80,40 @@ fn six_of_the_updates_before_are_enough() {
     assert_eq!(earlier, [8, 7, 6, 5, 4, 3]);
 }
 
+/// Neither of the two vaults has both. With one that has, or while a condition
+/// alone is asked for, it is true.
+#[test]
+fn all_conditions_hold_for_one_vault() {
+    let text = json!({"en": "Something."});
+    let only = |only: &[&str]| json!({"name": text, "label": text, "text": text, "only_for": only});
+    let words = from_manifest(json!([{
+        "version": "1.1.0",
+        "things": [only(&["trash", "sharepoint"]), only(&["trash"])],
+        "rows": [only(&["trash", "sharepoint"]), only(&["sharepoint", "english"])],
+        "changed": [only(&["trash", "sharepoint"]), only(&["english"])],
+    }]));
+    let nothing = VaultFacts::default();
+    let trash = VaultFacts {
+        trash: true,
+        ..nothing
+    };
+    let sharepoint = VaultFacts {
+        sharepoint: true,
+        ..nothing
+    };
+    let count = |vaults: &[VaultFacts]| {
+        let language = Language::English;
+        let reader = Reader { language, vaults };
+        let page = page(&version("1.1.0"), &had("1.0.0"), &words, reader);
+        let brings = brings(&version("1.0.0"), &version("1.1.0"), &words, reader);
+        assert_eq!(brings.rows.len(), page.things.len() + page.rows.len());
+        [page.things.len(), page.rows.len(), page.changed.len()]
+    };
+    assert_eq!(count(&[trash, sharepoint]), [1, 1, 1]);
+    assert_eq!(count(&[trash, VAULT]), [2, 2, 2]);
+    assert_eq!(count(&[]), [0, 0, 1], "while everything is locked");
+}
+
 /// The button would open something the version that runs does not have.
 #[test]
 fn what_is_not_installed_has_no_buttons() {

@@ -159,6 +159,9 @@ pub struct Thing {
     #[serde(deserialize_with = "a_name")]
     pub name: Words,
     pub text: Words,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub only_for: Vec<OnlyFor>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -192,7 +195,7 @@ pub enum Open {
     TextSize,
 }
 
-/// For whom something is true. All of them have to hold.
+/// For whom something is true. All of them have to hold, and for one vault.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OnlyFor {
@@ -200,13 +203,13 @@ pub enum OnlyFor {
     German,
     /// A vault that is open puts what is deleted into its trash.
     Trash,
-    /// One keeps earlier versions of its entries.
+    /// It keeps earlier versions of its entries.
     EarlierVersions,
-    /// One has a master password and not only a key file.
+    /// It has a master password and not only a key file.
     MasterPassword,
-    /// One has an entry for an SAP system.
+    /// It has an entry for an SAP system.
     Sap,
-    /// One is synced with SharePoint.
+    /// It is synced with SharePoint.
     Sharepoint,
     /// A condition of a later FerrisPass.
     #[serde(other)]

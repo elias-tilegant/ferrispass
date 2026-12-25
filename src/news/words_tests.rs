@@ -201,7 +201,12 @@ fn a_later_kind_of_words_loses_only_what_nobody_can_read() {
         "headline": 7, "sentence": good,
         "to_do": [good, 5, {"de": 1}, good],
         "changed": "nothing",
-        "things": [{"id": "video", "name": good, "text": good}, {"name": good}],
+        "things": [
+            {"id": "video", "name": good, "text": good},
+            {"name": good},
+            {"name": good, "text": good, "only_for": "sap"},
+            {"name": good, "text": good, "only_for": ["people_with_a_printer"]},
+        ],
         "rows": [
             {"label": good, "text": good, "open": "browser"},
             {"label": good, "text": {"fr": "Bon."}},
@@ -217,8 +222,9 @@ fn a_later_kind_of_words_loses_only_what_nobody_can_read() {
     assert!(words.sentence.is_some());
     assert_eq!(words.to_do.len(), 2);
     assert_eq!(words.changed, []);
-    assert_eq!(words.things.len(), 1);
+    assert_eq!(words.things.len(), 2);
     assert_eq!(words.things[0].id, None);
+    assert_eq!(words.things[1].only_for, [OnlyFor::Unknown]);
     // The last two say for whom they are in a way nobody understands, so they
     // are for nobody. The one before has a condition that never holds.
     assert_eq!(words.rows.len(), 2);
