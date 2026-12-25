@@ -17,6 +17,7 @@ mod into_the_form;
 mod keys_in_the_sidebar;
 mod menus;
 mod much;
+mod no_entry;
 mod one_thing;
 mod other_commands;
 mod pages;
