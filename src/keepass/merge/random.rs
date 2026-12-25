@@ -1815,7 +1815,11 @@ impl World {
         let keeps_all = self.setup.limit < 0;
         let mut secrets = secrets_of(merged);
         let mut outcomes = Vec::new();
-        for entry in merged.iter_all_entries() {
+        // In one order, or a story that fails has counted something else in
+        // every run.
+        let mut entries: Vec<_> = merged.iter_all_entries().collect();
+        entries.sort_unstable_by_key(|entry| entry.id().uuid());
+        for entry in entries {
             let id = entry.id();
             let is_judged = !by_0_9_5;
             let is_settled_by_0_9_5 = self.settled_by_0_9_5.contains(&id);
