@@ -9,6 +9,7 @@ use crate::app::start::Folders;
 use crate::app::start::flow::is_keepass;
 use crate::platform::key_repeat;
 use crate::tr;
+use crate::ui::vm::panel::display_untrusted;
 use crate::ui::vm::start::no_vault;
 use crate::ui::vm::switcher::Stop;
 
@@ -162,7 +163,7 @@ impl AppShell {
         let then = Self::after_the_answer(window, cx, |shell, window, cx| {
             shell.go_to_the_stop(goes, window, cx);
         });
-        if !self.stays_with_this_vault(then, cx) {
+        if !self.stays_with_this_vault(then, window, cx) {
             self.go_to_the_stop(stop, window, cx);
         }
     }
@@ -302,6 +303,7 @@ impl AppShell {
     /// all. Somebody sees why.
     fn does_not_open(&mut self, file: &Path, window: &mut Window, cx: &mut Context<Self>) -> bool {
         self.says_it_is_no_vault(file, window, cx)
+            || self.the_save_comes_first(window, cx)
             || self.fetches(file, cx)
     }
 
@@ -339,6 +341,18 @@ impl AppShell {
         }
         self.state.update(cx, |state, cx| state.close_overlay(cx));
         self.answer(words, window, cx);
+    }
+
+    /// The window for one more vault is busy with another one, so `file` did
+    /// not get there.
+    pub(crate) fn file_did_not_come(
+        &mut self,
+        file: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let name = display_untrusted(&file.file_name().unwrap_or_default().to_string_lossy());
+        self.answer_about_a_file(tr!("start.another.is_busy", file = name), window, cx);
     }
 
     pub(super) fn select_vault_path(

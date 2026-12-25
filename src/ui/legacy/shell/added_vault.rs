@@ -17,9 +17,8 @@ impl AppShell {
 
     /// Opens the window that makes or joins one more vault. Nothing changes in
     /// this one, so an entry that is not saved yet may wait.
-    pub(super) fn add_a_vault(&mut self, way: Way, cx: &mut Context<Self>) {
-        // Only the vault that waits for its save matters then.
-        if self.waiting_lock(cx).is_some() {
+    pub(super) fn add_a_vault(&mut self, way: Way, window: &mut Window, cx: &mut Context<Self>) {
+        if self.the_save_comes_first(window, cx) {
             return;
         }
         self.state.update(cx, |state, cx| {
@@ -41,7 +40,6 @@ impl AppShell {
                 state.close_overlay(cx);
             }
         });
-        // It does not come while a lock waits for a save.
         start::open_file(self.state.clone(), file.to_path_buf(), cx);
         true
     }

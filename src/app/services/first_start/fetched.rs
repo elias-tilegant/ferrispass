@@ -14,11 +14,11 @@ use crate::app::state::Fetched;
 
 impl FirstStartService {
     /// Goes for `file`, also in the place of one that is on its way or waits
-    /// for its password. Pages for something else stay.
-    pub fn fetch(&mut self, file: PathBuf, cx: &mut Context<Self>) {
+    /// for its password. Pages for something else stay, and then this is false.
+    pub fn fetch(&mut self, file: PathBuf, cx: &mut Context<Self>) -> bool {
         let is_for_a_file = self.flow.purpose() == Purpose::Another(Way::File);
         if !is_for_a_file || self.flow.step() == Step::Over {
-            return;
+            return false;
         }
         self.round += 1;
         let round = self.round;
@@ -40,6 +40,7 @@ impl FirstStartService {
             });
         })
         .detach();
+        true
     }
 
     fn came(&mut self, fetched: Fetched, cx: &mut Context<Self>) {

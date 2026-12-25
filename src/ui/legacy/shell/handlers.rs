@@ -16,7 +16,7 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.stays_with_this_vault(|cx| run_in_the_main_window(&OpenVault, cx), cx) {
+        if self.stays_with_this_vault(|cx| run_in_the_main_window(&OpenVault, cx), window, cx) {
             return;
         }
         self.prompt_for_vault_path(window, cx);
@@ -30,7 +30,11 @@ impl AppShell {
     ) {
         // Opening the switcher replaces the entry editor, so the draft has
         // to be settled first.
-        if self.stays_with_this_vault(|cx| run_in_the_main_window(&OpenVaultSwitcher, cx), cx) {
+        if self.stays_with_this_vault(
+            |cx| run_in_the_main_window(&OpenVaultSwitcher, cx),
+            window,
+            cx,
+        ) {
             return;
         }
         // Toggle: ⌘O while the switcher is already open closes it. Same
@@ -53,12 +57,12 @@ impl AppShell {
     pub(super) fn on_action_open_add_vault(
         &mut self,
         _: &OpenAddVault,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         // Every overlay replaces the entry editor, so a draft in it has to
         // be settled first.
-        if self.stays_with_this_vault(|cx| run_in_the_main_window(&OpenAddVault, cx), cx) {
+        if self.stays_with_this_vault(|cx| run_in_the_main_window(&OpenAddVault, cx), window, cx) {
             return;
         }
         self.state
@@ -361,12 +365,16 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         if self.has_the_new_window() {
-            self.add_a_vault(Way::Join, cx);
+            self.add_a_vault(Way::Join, window, cx);
             return;
         }
         // Every overlay replaces the entry editor, so a draft in it has to
         // be settled first.
-        if self.stays_with_this_vault(|cx| run_in_the_main_window(&AddSharePointVault, cx), cx) {
+        if self.stays_with_this_vault(
+            |cx| run_in_the_main_window(&AddSharePointVault, cx),
+            window,
+            cx,
+        ) {
             return;
         }
         self.picker_query_input
@@ -567,7 +575,7 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         if self.has_the_new_window() {
-            self.add_a_vault(Way::New, cx);
+            self.add_a_vault(Way::New, window, cx);
         } else {
             window.push_notification("Create-vault flow is coming soon.", cx);
         }

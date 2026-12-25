@@ -2,7 +2,7 @@
 //! comes in the window for one more vault, and the main one goes to it.
 
 use super::another::{Another, WORK, ask_for, main_with_a_vault, make_it_real};
-use super::together::says;
+use super::together::{self, first_start, says, with_all_windows};
 use super::*;
 use crate::app::start::Folders;
 use crate::app::start::purpose::Way;
@@ -96,24 +96,105 @@ fn an_unsaved_entry_may_wait(cx: &mut TestAppContext) {
     assert_eq!(app.on_screen(cx), (Some(WORK.into()), true));
 }
 
-/// A lock that waits for its save comes first. The file changes nothing then.
+/// What somebody has begun in the window for one more vault stays, and so does
+/// the emergency sheet of a first one. The main window is in front and says why
+/// the file did not come, also with the list of vaults over it.
+#[gpui::test]
+fn a_file_that_finds_another_vault_there_is_not_forgotten(cx: &mut TestAppContext) {
+    type Begin = fn(&mut TestAppContext) -> (Start, Entity<AppState>, AnyWindowHandle);
+    let begun: [(&str, Begin); 3] = [
+        ("Name angefangen", |cx| {
+            let main = main_with_a_vault(cx);
+            let start = ask_for(&main, Way::New, cx);
+            start.type_name(cx, "Angefangen");
+            (start, main.state.clone(), main.window)
+        }),
+        ("Link angefangen", |cx| {
+            let main = main_with_a_vault(cx);
+            let start = ask_for(&main, Way::Join, cx);
+            start.type_text(cx, "https://example.com/angefangen");
+            (start, main.state.clone(), main.window)
+        }),
+        ("Blatt noch da", |cx| {
+            let state = with_all_windows(cx);
+            let start = first_start(cx, state.clone());
+            start.with_a_vault(cx, "Blatt mit Worten");
+            let main = together::open_main(cx);
+            (start, state, main)
+        }),
+    ];
+    for (name, begin) in begun {
+        let mut cx = cx.new_app();
+        let cx = &mut cx;
+        let vault = in_the_cloud(name);
+        let (start, state, main) = begin(cx);
+        let page = start.page(cx);
+        state.update(cx, |state, cx| {
+            state.open_overlay(Overlay::VaultSwitcher, cx);
+        });
+        cx.update(|cx| incoming::open(vault, cx));
+        cx.run_until_parked();
+        assert_eq!(start.page(cx), page, "{name}");
+        assert!(!file(name).exists(), "{name}");
+        let words = tr!("start.another.is_busy", file = format!("{name}.kdbx"));
+        assert!(says(cx, main, &words), "{name}");
+        let overlay = state.read_with(cx, |state, _| state.overlay().clone());
+        assert_eq!(overlay, Overlay::None, "{name}");
+        let active = cx.update(|cx| cx.active_window());
+        assert_eq!(active, Some(main), "{name}");
+    }
+}
+
+/// A lock that waits for its save comes first. Nothing else changes then,
+/// whatever somebody tries, and the screen says what comes first.
 #[gpui::test]
 fn nothing_comes_while_a_lock_waits(cx: &mut TestAppContext) {
     let vault = in_the_cloud("Zu früh");
+    let here = file("Zu früh und hier");
+    make_it_real(&here, "Zu früh und hier");
     let main = main_with_a_vault(cx);
     // The vault has no file, so it cannot be saved.
     main.state.update(cx, |state, cx| state.save_async(cx));
     cx.update(|cx| lock_all(LockReason::Idle, cx));
     cx.run_until_parked();
-    cx.update(|cx| crate::app::services::incoming::open(vault, cx));
-    cx.run_until_parked();
-    assert_eq!(cx.update(|cx| handle(cx)), None);
-    main.state.read_with(cx, |state, _| {
-        assert!(matches!(
-            state.vault_status(),
-            VaultStatus::LockedPendingSave
-        ));
-    });
+    type Tries<'a> = Box<dyn Fn(&mut TestAppContext) + 'a>;
+    let open = |file: PathBuf| -> Tries {
+        Box::new(move |cx| cx.update(|cx| incoming::open(file.clone(), cx)))
+    };
+    let run = |command: Box<dyn gpui::Action>| -> Tries {
+        let main = &main;
+        Box::new(move |cx| main.dispatch(cx, &*command))
+    };
+    let tries: [Tries; 6] = [
+        open(vault),
+        open(here),
+        run(Box::new(actions::CreateVault)),
+        run(Box::new(actions::AddSharePointVault)),
+        run(Box::new(actions::OpenVault)),
+        run(Box::new(actions::OpenVaultSwitcher)),
+    ];
+    for (n, tries) in tries.iter().enumerate() {
+        tries(cx);
+        cx.run_until_parked();
+        assert_eq!(cx.update(|cx| handle(cx)), None, "{n}");
+        assert!(!cx.did_prompt_for_paths(), "{n}");
+        assert_eq!(main.overlay(cx), Overlay::None, "{n}");
+        main.state.read_with(cx, |state, _| {
+            let waits = matches!(state.vault_status(), VaultStatus::LockedPendingSave);
+            assert!(waits, "{n}");
+        });
+        let said = cx.update(|cx| {
+            with_shared_shell(cx, |shell, _| shell.answer_on_the_lock_screen()).flatten()
+        });
+        assert_eq!(said, Some(tr!("lock.waiting.comes_first")), "{n}");
+        // Such as Quit, which has something else to say.
+        main.window
+            .update(cx, |_, window, cx| {
+                with_shared_shell(cx, |shell, cx| shell.tell("something else", window, cx))
+            })
+            .unwrap();
+        cx.run_until_parked();
+    }
 }
 
 /// The page for a file that did not come offers another one, and nothing that

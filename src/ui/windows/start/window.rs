@@ -10,7 +10,7 @@
 //! it is for everything else. A second request brings the same window to the
 //! front.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gpui::{
@@ -245,6 +245,18 @@ pub(crate) fn takes_the_place_of(main: AnyWindowHandle, state: &Entity<AppState>
     .detach();
 }
 
+/// The pages are busy with something else, and stay where they are. Somebody
+/// has asked for `file` in the main window, which is in front and says why
+/// nothing came.
+fn file_did_not_come(file: &Path, cx: &mut App) {
+    let Some(main) = actions::main_window(cx) else {
+        return;
+    };
+    let _ = main.update(cx, |_, window, cx| {
+        with_shared_shell(cx, |shell, cx| shell.file_did_not_come(file, window, cx));
+    });
+}
+
 /// Opens the window or brings it to the front, with the keyboard or without.
 fn come(
     state: Entity<AppState>,
@@ -265,7 +277,9 @@ fn come(
     if let Some(file) = file {
         // The first picture of the window has the right page already.
         let pages = first_start::begin(&state, purpose, last_page.clone(), cx);
-        pages.update(cx, |pages, cx| pages.fetch(file, cx));
+        if !pages.update(cx, |pages, cx| pages.fetch(file.clone(), cx)) {
+            return file_did_not_come(&file, cx);
+        }
     }
     if let Some(there) = there {
         let _ = there.update(cx, |_, window, cx| {
