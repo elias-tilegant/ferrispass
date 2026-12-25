@@ -1901,10 +1901,11 @@ const MEANT_ALIKE: [&[&str]; 40] = [
     // Another password there, which somebody decides about, and one that a
     // sign-in was refused with.
     &["differences.entry.cloud.password", "main.action.refused"],
-    // What became of the entry in the file.
+    // What the other side has done with something deleted here. "And moved"
+    // is one thing more.
     &[
-        "differences.entry.file.changed",
-        "differences.entry.file.deleted",
+        "differences.what.deleted_here.both",
+        "differences.what.deleted_here.changed",
     ],
     // What is in the file by now: another password, or another copy of the
     // vault.

@@ -131,7 +131,7 @@ fn the_entry_says_whose_values_it_shows() {
                 "Deleted here, changed in iCloud Drive",
                 "Whether it stays is up to you.",
             ],
-            "The entry was changed in the file. Whether it stays is up to you.",
+            "The entry is still in the file. Whether it stays is up to you.",
         ),
         (
             &each[2],

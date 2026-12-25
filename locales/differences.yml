@@ -162,9 +162,10 @@ differences:
       deleted:
         en: The entry was deleted in the file.
         de: In der Datei wurde der Eintrag gelöscht.
-      changed:
-        en: The entry was changed in the file.
-        de: In der Datei wurde der Eintrag geändert.
+      # Deleted here, and whatever else has happened to it there.
+      still_there:
+        en: The entry is still in the file.
+        de: In der Datei ist der Eintrag noch da.
     which:
       password:
         en: Which one stays is up to you.
@@ -235,11 +236,32 @@ differences:
       en: "%{count} settings are different"
       de: "%{count} Einstellungen sind verschieden"
     deleted_there:
-      en: Changed here, deleted %{on}
-      de: Hier geändert, %{on} gelöscht
+      changed:
+        en: Changed here, deleted %{on}
+        de: Hier geändert, %{on} gelöscht
+      moved:
+        en: Moved here, deleted %{on}
+        de: Hier verschoben, %{on} gelöscht
+      both:
+        en: Changed and moved here, deleted %{on}
+        de: Hier geändert und verschoben, %{on} gelöscht
+      # Nothing is new about it: somebody has kept it before.
+      kept:
+        en: Still here, deleted %{on}
+        de: Hier noch da, %{on} gelöscht
     deleted_here:
-      en: Deleted here, changed %{on}
-      de: Hier gelöscht, %{on} geändert
+      changed:
+        en: Deleted here, changed %{on}
+        de: Hier gelöscht, %{on} geändert
+      moved:
+        en: Deleted here, moved %{on}
+        de: Hier gelöscht, %{on} verschoben
+      both:
+        en: Deleted here, changed and moved %{on}
+        de: Hier gelöscht, %{on} geändert und verschoben
+      kept:
+        en: Deleted here, still %{on}
+        de: Hier gelöscht, %{on} noch da
   # The number at the start of "Two settings are different".
   number:
     two:
@@ -320,6 +342,9 @@ differences:
     changed_and_deleted:
       en: "Changed %{on} %{when}, deleted forever %{on_there} %{when_there}."
       de: "Geändert %{on} %{when}, %{on_there} %{when_there} endgültig gelöscht."
+    moved_and_deleted:
+      en: "Moved %{on} %{when}, deleted forever %{on_there} %{when_there}."
+      de: "Verschoben %{on} %{when}, %{on_there} %{when_there} endgültig gelöscht."
     same_count:
       en: Both sides have the same number, but not the same files.
       de: Auf beiden Seiten gleich viele, aber nicht dieselben.

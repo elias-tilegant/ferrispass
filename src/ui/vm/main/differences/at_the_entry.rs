@@ -79,7 +79,7 @@ fn in_the_cloud(question: &Question, place: SyncProvider) -> (SharedString, Vec<
 fn in_the_file(question: &Question) -> Vec<SharedString> {
     let (what, asks) = match question.deleted.as_ref().map(|deletion| deletion.on) {
         Some(Side::Remote) => (tr!("differences.entry.file.deleted"), whether()),
-        Some(Side::Local) => (tr!("differences.entry.file.changed"), whether()),
+        Some(Side::Local) => (tr!("differences.entry.file.still_there"), whether()),
         None if is_only_place(question) => (tr!("differences.entry.file.folder"), which_folder()),
         None if is_only_two(question, &What::Password) => (
             tr!("differences.entry.file.password"),

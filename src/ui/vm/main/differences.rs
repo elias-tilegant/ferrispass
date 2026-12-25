@@ -597,9 +597,18 @@ fn doubt(question: &Question, is_shared: bool) -> Option<DoubtVm> {
 fn heading(question: &Question, other: Other) -> SharedString {
     if let Some(deletion) = &question.deleted {
         let on = on(other, Side::Remote);
-        return match deletion.on {
-            Side::Remote => tr!("differences.what.deleted_there", on = on),
-            Side::Local => tr!("differences.what.deleted_here", on = on),
+        let is_new = (deletion.is_changed, deletion.is_moved);
+        return match (deletion.on, is_new) {
+            (Side::Remote, (true, false)) => {
+                tr!("differences.what.deleted_there.changed", on = on)
+            }
+            (Side::Remote, (false, true)) => tr!("differences.what.deleted_there.moved", on = on),
+            (Side::Remote, (true, true)) => tr!("differences.what.deleted_there.both", on = on),
+            (Side::Remote, (false, false)) => tr!("differences.what.deleted_there.kept", on = on),
+            (Side::Local, (true, false)) => tr!("differences.what.deleted_here.changed", on = on),
+            (Side::Local, (false, true)) => tr!("differences.what.deleted_here.moved", on = on),
+            (Side::Local, (true, true)) => tr!("differences.what.deleted_here.both", on = on),
+            (Side::Local, (false, false)) => tr!("differences.what.deleted_here.kept", on = on),
         };
     }
     match &question.differences[..] {
@@ -682,13 +691,24 @@ fn why(question: &Question, around: &Around) -> Vec<SharedString> {
 fn deleted(deletion: &Deletion, around: &Around) -> SharedString {
     let has_it = opposite(deletion.on);
     let moment = |at: NaiveDateTime| Moment::of(at, around.now);
-    match (deletion.changed.map(moment), deletion.at.map(moment)) {
-        (Some(changed), Some(gone)) => tr!(
+    // Of an entry somebody has kept before, the time of its last change is
+    // no reason to ask.
+    let is_new = deletion.is_changed || deletion.is_moved;
+    let changed = deletion.changed.filter(|_| is_new);
+    match (changed.map(moment), deletion.at.map(moment)) {
+        (Some(changed), Some(gone)) if deletion.is_changed => tr!(
             "differences.why.changed_and_deleted",
             on = here_or_on(around.other, has_it),
             when = changed.when(),
             on_there = here_or_on(around.other, deletion.on),
             when_there = gone.when_after(&changed)
+        ),
+        (Some(moved), Some(gone)) => tr!(
+            "differences.why.moved_and_deleted",
+            on = here_or_on(around.other, has_it),
+            when = moved.when(),
+            on_there = here_or_on(around.other, deletion.on),
+            when_there = gone.when_after(&moved)
         ),
         (None, Some(gone)) => tr!(
             "differences.why.deleted",
